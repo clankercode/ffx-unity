@@ -717,6 +717,42 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void APointerPassingOverAnotherBattlerDoesNotTakeOverAClick()
+        {
+            // a click on party member 1 from the fiends: the swap and walk take a few taps, and the pointer passes over
+            // fiend 22 on its way back; the click's battler is the one confirmed, never the one passed over
+            var w = new AimWalk();
+            w.Aim(1, true, 0);
+            Assert.That(Walk(w, 2, 20, 3, 100), Is.EqualTo(CommandList.Down), "the swap to the party");
+            w.Aim(22, false, 0.05);
+            Assert.That(w.Want, Is.EqualTo(1), "a hover doesn't take over a click's walk");
+            Assert.That(Walk(w, 2, 0, 2, 105), Is.EqualTo(CommandList.Left));
+            Assert.That(Walk(w, 2, 1, 2, 110), Is.EqualTo(CommandList.Confirm));
+            // a hover's walk that a click moves elsewhere confirms the clicked one; one a hover moves doesn't confirm
+            w = new AimWalk();
+            w.Aim(21, false, 0);
+            w.Aim(22, false, 0.01);
+            Assert.That(Walk(w, 2, 22, 3, 100), Is.EqualTo(0), "a hover arrives without Confirm");
+            w.Aim(20, true, 1);
+            w.Aim(21, true, 1.01);
+            Assert.That(Walk(w, 2, 21, 3, 200), Is.EqualTo(CommandList.Confirm), "the last click wins");
+        }
+
+        [Test]
+        public void ATapInFlightWhenThePickClosesIsNotASideChangeInTheNext()
+        {
+            // a walk tap along the fiends, then the pick closed before it was read back; the next turn's pick opens on
+            // the party (the game's own choice), which is no side change of the walk's to learn a layout from
+            var w = new AimWalk();
+            w.Aim(21, false, 0);
+            Assert.That(w.Tick(true, 20, 3, 1, 1u << 20, true, true, -1, 100, 0), Is.EqualTo(CommandList.Right));
+            Assert.That(w.Tick(false, -1, 0, 0, 0, false, false, -1, 101, 0), Is.EqualTo(0));
+            w.Aim(1, false, 10);
+            Assert.That(w.Tick(true, 0, 2, 0, 1u, true, true, -1, 300, 10), Is.EqualTo(CommandList.Right),
+                "it walks with B28's Right: nothing learnt from the old pick");
+        }
+
+        [Test]
         public void SidesSwappingBackAndForthStop()
         {
             // a known layout whose walk keeps swapping (not the game's rule): two unexpected swaps at most

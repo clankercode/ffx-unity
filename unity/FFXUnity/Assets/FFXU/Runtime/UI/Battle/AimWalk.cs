@@ -57,12 +57,21 @@ namespace FFXU.Runtime.UI.Battle
         {
             if (actor < 0 || now - _confirmedAt < ConfirmGap) return;
             if (Want == actor && (_confirm || !confirm)) return;
-            if (Want != actor) { Replan(); _swaps = 0; }
+            // a click commits: a pointer passing over another battler while the click's walk runs doesn't take it
+            // over (it would confirm the one passed over)
+            if (Want >= 0 && _confirm && !confirm) return;
+            if (Want != actor) { Replan(); _swaps = 0; _confirm = false; }
             Want = actor; _confirm |= confirm; _since = now;
         }
 
         /// <summary>Drops the walk (a key or pad press of the player's, the Esc menu). A tap already sent still settles.</summary>
         internal void Cancel() { Want = -1; _confirm = false; }
+
+        /// <summary>
+        /// The game's pick is shut (call it every frame it is, walking or not): a tap in flight ends with it, so the
+        /// next pick, which opens where the game says, isn't read as a side change that tap made.
+        /// </summary>
+        internal void PickClosed() { _waiting = false; _swapTap = false; _sideAt = -1; }
 
         private void Replan() { _taps = 0; _last = -1; _backward = false; }
 
@@ -78,6 +87,7 @@ namespace FFXU.Runtime.UI.Battle
         internal int Tick(bool picking, int character, int count, int side, uint mask, bool switchable, bool listed,
             int cursorType, uint update, double now)
         {
+            if (!picking) PickClosed();
             if (Want < 0) return 0;
             if (!picking || !listed || now - _since > GiveUp) { Cancel(); return 0; }
             if (_waiting && unchecked(update - _sentAt) < Settle) return 0;
