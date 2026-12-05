@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -9,6 +10,7 @@ using FFXU.Runtime.UI.Battle.Overdrive;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
+using Unity.Profiling;
 
 namespace FFXU.Runtime.UI.Battle
 {
@@ -30,6 +32,7 @@ namespace FFXU.Runtime.UI.Battle
     /// <c>--camera-shots=DIR</c> saves a picture of each camera and of the toolbar open; <c>--camera-clip=DIR</c>
     /// records every frame at 60 fps from the first step to the end, with the toolbar open. Fails within about 5 s when
     /// stuck (40 s while a battle opens, a message window waits or an action plays).
+    /// With <c>--camera-cost=SECONDS</c> instead of the flag it measures what the toolbar costs (<see cref="MeasureCost"/>).
     /// </summary>
     internal sealed class BattleCameraSelfTest : MonoBehaviour
     {
@@ -40,8 +43,14 @@ namespace FFXU.Runtime.UI.Battle
         private const double SlowSeconds = 40.0;
         /// <summary>How long each camera stays before the next step, so a clip shows each one.</summary>
         private const double HoldSeconds = 0.4;
+        /// <summary>
+        /// The cost check's phases, in one battle that waits for a command: the setting off, on (the indicator), on
+        /// with the bar open, and off again (the two off phases bracket the on ones).
+        /// </summary>
+        private static readonly (string Name, bool On, bool Bar)[] CostPhases =
+            { ("off-1", false, false), ("on", true, false), ("on-bar", true, true), ("off-2", false, false) };
 
-        private enum Phase { Start, Wait, Learn, Verify, Attack, Return, Auto, Again, Done }
+        private enum Phase { Start, Wait, Learn, Verify, Attack, Return, Auto, Again, Cost, Done }
 
         private Phase _phase;
         private int _frame, _count, _pick, _want, _held, _steps, _autos, _shots, _drawnChecks;
@@ -60,6 +69,8 @@ namespace FFXU.Runtime.UI.Battle
         private float _drawnMin = float.MaxValue, _drawnMax;
         private uint _lastUpdate, _restores;
         private string _lastKey = "", _shotDir = "", _clipDir = "", _tag = "", _look = "remastered", _menuSeen = "";
+        /// <summary>The cost check (<c>--camera-cost=SECONDS</c>): how long each phase is measured; 0: the check itself runs.</summary>
+        private double _costSeconds;
         private Vector3? _startEye, _lastPlace, _lastDrawn;
         private readonly StringBuilder _names = new();
         private FrameClip? _clip;
@@ -67,7 +78,8 @@ namespace FFXU.Runtime.UI.Battle
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
-            if (!GameSettings.Flag("selftest-battle-cameras") && GameSettings.Arg("selftest-battle-cameras") == null) return;
+            if (!GameSettings.Flag("selftest-battle-cameras") && GameSettings.Arg("selftest-battle-cameras") == null
+                && GameSettings.Arg("camera-cost") == null) return;
             new GameObject("Battle camera check").AddComponent<BattleCameraSelfTest>();
         }
 
@@ -76,6 +88,9 @@ namespace FFXU.Runtime.UI.Battle
             _started = _updateAt = _stepAt = Time.realtimeSinceStartupAsDouble;
             _look = GameSettings.ForceClassic ? "classic" : "remastered";
             _tag = GameSettings.Arg("camera-tag") ?? "";
+            // the cost check: 2 to 40 s a phase (8)
+            if (GameSettings.Arg("camera-cost") != null)
+                _costSeconds = Math.Clamp(double.TryParse(GameSettings.Arg("camera-cost"), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds) ? seconds : 8, 2, 40);
             if (GameSettings.Arg("camera-shots") is { } sdir)
                 _shotDir = Path.IsPathRooted(sdir) ? sdir : Path.Combine(Paths.Data, sdir);
             if (_shotDir.Length > 0) Directory.CreateDirectory(_shotDir);
@@ -109,11 +124,18 @@ namespace FFXU.Runtime.UI.Battle
                 case Phase.Return: RunReturn(host, s, now); break;
                 case Phase.Auto: RunAuto(host, s, now); break;
                 case Phase.Again: RunAgain(host, s, now); break;
+                case Phase.Cost: break; // the cost check's own routine drives (MeasureCost)
             }
         }
 
         private void RunStart(GameHost host, Snapshot s, double now)
         {
+            if (_costSeconds > 0 && BattleCameraBar.Forced != null)
+            {
+                Finish(false, "the cost check switches the setting itself: give it neither --battle-cameras nor --selftest-battle-cameras");
+                return;
+            }
+            if (_costSeconds > 0) UserSettings.Current.BattleCameras = true;
             if (!BattleCameraBar.Enabled)
             {
                 // (--battle-cameras=off wins over the flag): nothing is read or drawn, so there is nothing to check
@@ -184,6 +206,7 @@ namespace FFXU.Runtime.UI.Battle
             }
             _pick = BattleCameraBar.Auto;
             _count = 0;
+            if (_costSeconds > 0) { Next(Phase.Cost, now); StartCoroutine(MeasureCost()); return; }
             if (_clipDir.Length > 0)
             {
                 _clip = new FrameClip(_clipDir, 1800);
@@ -550,6 +573,267 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         private string SummaryShots() => _shots > 0 ? $"; {_shots} picture(s) in {_shotDir}" : "";
+
+        // ---- the cost check ----------------------------------------------------------------------------------------
+
+        /// <summary>
+        /// <c>--camera-cost=SECONDS</c> (<c>docs/lanes/RULES.md</c>: frame time is the work, not the gap). In one
+        /// battle that waits for a command, four phases (<see cref="CostPhases"/>), each measured SECONDS after 1.5 s
+        /// with the frames uncapped (a capped frame's sleep hides a cost). Each frame gives the main thread's time less
+        /// its waits (the limiter's sleep, the present waits), the render thread's and the GPU's; each is logged as
+        /// mean, p95 and p99, the time between frames beside them. The setting is switched in memory as Settings ›
+        /// Game's row switches it (nothing is saved). Then the toolbar's own code is timed on its own (<see
+        /// cref="OwnCost"/>). Run it on x-left with <c>--exclusive</c> and cite the run's GPU line with its numbers.
+        /// </summary>
+        private IEnumerator MeasureCost()
+        {
+            var hud = BattleHudView.Current!;
+            var host = GameHost.Instance!;
+            bool saved = UserSettings.Current.BattleCameras;
+            int vsync = QualitySettings.vSyncCount, cap = Application.targetFrameRate;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+            var r = new CostRecorders
+            {
+                Main = Recorder("CPU Main Thread Frame Time"), Wait = Recorder("CPU Main Thread Present Wait Time"),
+                GfxWait = Recorder("Gfx.WaitForPresentOnGfxThread"), FrameRate = Recorder("WaitForTargetFPS"),
+                Render = Recorder("CPU Render Thread Frame Time"), Gpu = Recorder("GPU Frame Time"),
+            };
+            var phases = new List<(string Name, bool On, CostSamples Samples)>();
+            string? failure = null;
+            try
+            {
+                foreach (var (name, setting, bar) in CostPhases)
+                {
+                    UserSettings.Current.BattleCameras = setting;
+                    hud.CameraBar.OpenBar(false);
+                    // woken again, the module reads the battle anew and places the game's camera once it has stood still
+                    double deadline = Time.realtimeSinceStartupAsDouble + 10;
+                    while (failure == null && setting && !(hud.CameraBar.Drawn && hud.Cameras.Auto && hud.Cameras.Showing == hud.Cameras.GameShot))
+                    {
+                        if (Time.realtimeSinceStartupAsDouble > deadline) failure = $"{name}: the toolbar was not drawn again (drawn {hud.CameraBar.Drawn}, showing {hud.Cameras.Showing}, the game's own {hud.Cameras.GameShot})";
+                        yield return null;
+                    }
+                    if (failure != null) break;
+                    hud.CameraBar.OpenBar(bar);
+                    yield return new WaitForSecondsRealtime(1.5f);
+                    var samples = new CostSamples();
+                    double end = Time.realtimeSinceStartupAsDouble + _costSeconds;
+                    while (Time.realtimeSinceStartupAsDouble < end)
+                    {
+                        yield return null;
+                        if (host.View.Current is not { } s) continue;
+                        samples.Take(s, hud, r);
+                    }
+                    phases.Add((name, setting, samples));
+                    Debug.Log("ffx camera-cost: " + samples.Line(name, _costSeconds));
+                }
+            }
+            finally
+            {
+                r.Stop();
+                QualitySettings.vSyncCount = vsync;
+                Application.targetFrameRate = cap;
+                UserSettings.Current.BattleCameras = saved;
+                hud.CameraBar.OpenBar(false);
+            }
+            if (failure == null)
+                foreach (var (name, _, samples) in phases)
+                {
+                    // a phase that measured something else is no baseline: the toolbar not as asked, or the game not waiting
+                    if (!samples.AsAsked(name)) failure = $"{name}: the toolbar was drawn on {samples.Percent(samples.Drawn)} of frames and its bar open on {samples.Percent(samples.Open)}, the game waiting for a command on {samples.Percent(samples.Waiting)}";
+                }
+            if (failure != null) { Finish(false, "camera-cost: " + failure); yield break; }
+            // off while nobody has read for a moment, then on again (the module wakes at the next boundary)
+            UserSettings.Current.BattleCameras = false;
+            yield return new WaitForSecondsRealtime(0.5f);
+            string own = OwnCost(host, hud, false);
+            UserSettings.Current.BattleCameras = true;
+            double awake = Time.realtimeSinceStartupAsDouble + 10;
+            while (!(hud.Cameras.HasList && hud.CameraBar.Drawn))
+            {
+                if (Time.realtimeSinceStartupAsDouble > awake) break;
+                yield return null;
+            }
+            if (hud.Cameras.HasList) own += "; " + OwnCost(host, hud, true);
+            else failure = "the list was not read back within 10 s of the setting switched on again";
+            UserSettings.Current.BattleCameras = saved;
+            Debug.Log("ffx camera-cost: the toolbar's own code: " + own);
+            if (failure != null) { Finish(false, "camera-cost: " + failure); yield break; }
+            var c = hud.Cameras;
+            Finish(true, $"camera-cost: {c.Name} waiting for a command, {Screen.width}x{Screen.height}, {phases.Count} phases of {_costSeconds.ToString("F0", CultureInfo.InvariantCulture)} s uncapped:"
+                + $" main-thread work {Averaged(phases, p => p.Work)}"
+                + $"; render thread {Averaged(phases, p => p.Render)}"
+                + $"; GPU {Averaged(phases, p => p.Gpu)}"
+                + $"; the toolbar's own code {own}");
+        }
+
+        /// <summary>
+        /// A counter's means over the phases, "off 6.120 ms, on 6.131 ms (+0.011), the bar open 6.140 ms (+0.020)":
+        /// off is the mean of the two off phases, and the others' additions stand against it.
+        /// </summary>
+        private static string Averaged(List<(string Name, bool On, CostSamples Samples)> phases, Func<CostSamples, List<double>> list)
+        {
+            double off = 0, on = double.NaN, bar = double.NaN;
+            int offs = 0;
+            foreach (var (_, isOn, samples) in phases)
+            {
+                double v = CostSamples.Mean(list(samples));
+                if (double.IsNaN(v)) return "n/a";
+                if (isOn)
+                {
+                    if (samples.BarOpen) bar = v;
+                    else on = v;
+                }
+                else { off += v; offs++; }
+            }
+            if (offs == 0 || double.IsNaN(on)) return "n/a";
+            off /= offs;
+            string delta(double v) => (v - off).ToString("+0.000;-0.000", CultureInfo.InvariantCulture);
+            string ms(double v) => v.ToString("F3", CultureInfo.InvariantCulture) + " ms";
+            return $"off {ms(off)}, on {ms(on)} ({delta(on)})" + (double.IsNaN(bar) ? "" : $", the bar open {ms(bar)} ({delta(bar)})");
+        }
+
+        /// <summary>
+        /// The toolbar's own code on its own, the game waiting: per update what <see cref="BattleHudView"/> calls for it
+        /// and per frame what it places, with the setting <paramref name="on"/>. The least of five batches (a
+        /// collection in one would show in its time, not in the code's).
+        /// </summary>
+        private string OwnCost(GameHost host, BattleHudView hud, bool on)
+        {
+            UserSettings.Current.BattleCameras = on;
+            var game = host.Game!;
+            var s = host.View.Current!;
+            var text = BattleData.Shared.Text!;
+            // as BattleHudView calls them each update
+            void Update()
+            {
+                hud.Cameras.Render(game, s, BattleCameras.Trace || BattleCameraBar.Enabled);
+                hud.CameraBar.Render(s, game, BattleCameraBar.Enabled && text.BattleStatus(s).Length != 0);
+            }
+            double best = double.MaxValue;
+            long bytes = 0;
+            const int updates = 1000;
+            for (int batch = 0; batch < 5; batch++)
+            {
+                for (int i = 0; i < updates; i++) Update();
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp(), b0 = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < updates; i++) Update();
+                double took = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1e6 / System.Diagnostics.Stopwatch.Frequency / updates;
+                if (took < best) { best = took; bytes = (GC.GetAllocatedBytesForCurrentThread() - b0 + updates / 2) / updates; }
+            }
+            // per frame: the toolbar's place, as BattleHudView places it (no key or L3 is pressed)
+            const int frames = 20000;
+            for (int i = 0; i < 2000; i++) hud.CameraBar.Place(host);
+            long f0 = System.Diagnostics.Stopwatch.GetTimestamp(), fb = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < frames; i++) hud.CameraBar.Place(host);
+            double perFrame = (System.Diagnostics.Stopwatch.GetTimestamp() - f0) * 1e6 / System.Diagnostics.Stopwatch.Frequency / frames;
+            long frameBytes = (GC.GetAllocatedBytesForCurrentThread() - fb + frames / 2) / frames;
+            return FormattableString.Invariant(
+                $"{(on ? "on" : "off")} {best:F2} us per update ({bytes} B), {perFrame:F3} us per frame ({frameBytes} B)");
+        }
+
+        /// <summary>One of the frame's counters: the render thread's and the main thread's (Render), or the limiter's sleep (Internal).</summary>
+        private static ProfilerRecorder Recorder(string name)
+        {
+            try
+            {
+                return ProfilerRecorder.StartNew(name == "WaitForTargetFPS" ? ProfilerCategory.Internal : ProfilerCategory.Render, name);
+            }
+            catch (ArgumentException) { return default; }
+        }
+
+        private struct CostRecorders
+        {
+            internal ProfilerRecorder Main, Wait, GfxWait, FrameRate, Render, Gpu;
+
+            internal void Stop()
+            {
+                if (Main.Valid) Main.Dispose();
+                if (Wait.Valid) Wait.Dispose();
+                if (GfxWait.Valid) GfxWait.Dispose();
+                if (FrameRate.Valid) FrameRate.Dispose();
+                if (Render.Valid) Render.Dispose();
+                if (Gpu.Valid) Gpu.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// One phase of the cost check: what was drawn and whether the game waited, and per frame the main thread's
+        /// work (its time less its waits), that time and the waits, the render thread's time, the GPU's, and the time
+        /// between frames.
+        /// </summary>
+        private sealed class CostSamples
+        {
+            private readonly List<double> _work = new(4096), _raw = new(4096), _wait = new(4096), _render = new(4096), _gpu = new(4096), _gap = new(4096);
+            private uint _update;
+            internal int Frames, Updates, Drawn, Open, Waiting;
+            /// <summary>Whether the bar was open at all in the phase (the third phase pins it).</summary>
+            internal bool BarOpen;
+            internal List<double> Work => _work;
+            internal List<double> Render => _render;
+            internal List<double> Gpu => _gpu;
+
+            /// <summary>The mean of a list, NaN when it is empty (a counter the player does not keep).</summary>
+            internal static double Mean(List<double> values)
+            {
+                if (values.Count == 0) return double.NaN;
+                double sum = 0;
+                foreach (var v in values) sum += v;
+                return sum / values.Count;
+            }
+
+            internal void Take(Snapshot s, BattleHudView hud, in CostRecorders r)
+            {
+                Frames++;
+                if (s.Update != _update) { _update = s.Update; Updates++; }
+                Drawn += hud.CameraBar.Drawn ? 1 : 0;
+                Open += hud.CameraBar.Open ? 1 : 0;
+                BarOpen |= hud.CameraBar.Open;
+                Waiting += Idle(s) ? 1 : 0;
+                _gap.Add(Time.unscaledDeltaTime * 1000.0);
+                double main = Last(r.Main);
+                if (main > 0)
+                {
+                    double wait = Math.Max(LastOrNothing(r.Wait), LastOrNothing(r.GfxWait)) + LastOrNothing(r.FrameRate);
+                    _raw.Add(main);
+                    _wait.Add(wait);
+                    _work.Add(Math.Max(0.0, main - wait));
+                }
+                double render = Last(r.Render);
+                if (render > 0) _render.Add(render);
+                double gpu = Last(r.Gpu);
+                if (gpu > 0) _gpu.Add(gpu);
+            }
+
+            /// <summary>The phase showed what it was meant to: the toolbar drawn (or not) and its bar open (or not) all through, and the game waiting.</summary>
+            internal bool AsAsked(string name)
+            {
+                bool on = name == "on" || name == "on-bar", bar = name == "on-bar";
+                return Frames > 0 && (on ? Drawn == Frames : Drawn == 0) && (bar ? Open == Frames : Open == 0) && Waiting >= Frames * 19 / 20;
+            }
+
+            internal string Percent(int part) => (100.0 * part / Math.Max(1, Frames)).ToString("F1", CultureInfo.InvariantCulture) + "%";
+
+            internal string Line(string name, double seconds) => FormattableString.Invariant(
+                $"{name} ({seconds:F0} s uncapped: {Frames} frames, {Updates} updates; the toolbar drawn on {Percent(Drawn)} of frames, its bar open on {Percent(Open)}, the game waiting on {Percent(Waiting)}):") + FormattableString.Invariant(
+                $" mainWork {Stat(_work)}, mainRaw {Stat(_raw)}, wait {Stat(_wait)}, render {Stat(_render)}, gpu {Stat(_gpu)}, gap {Stat(_gap)} ({Screen.width}x{Screen.height})");
+
+            /// <summary>The counter's last value in ms, negative without one.</summary>
+            private static double Last(ProfilerRecorder r) => r.Valid && r.Count > 0 && r.LastValue > 0 ? r.LastValue * 1e-6 : -1;
+            private static double LastOrNothing(ProfilerRecorder r) => r.Valid && r.Count > 0 && r.LastValue >= 0 ? r.LastValue * 1e-6 : 0;
+
+            /// <summary>Mean, p95 and p99 of a phase's frames in ms.</summary>
+            private static string Stat(List<double> values)
+            {
+                if (values.Count == 0) return "n/a";
+                values.Sort();
+                double mean = Mean(values);
+                double p95 = values[Math.Min(values.Count - 1, (int)(values.Count * 0.95))];
+                double p99 = values[Math.Min(values.Count - 1, (int)(values.Count * 0.99))];
+                return FormattableString.Invariant($"mean {mean:F3} ms / p95 {p95:F3} ms / p99 {p99:F3} ms (n={values.Count})");
+            }
+        }
 
         // ---- the helpers -------------------------------------------------------------------------------------------
 

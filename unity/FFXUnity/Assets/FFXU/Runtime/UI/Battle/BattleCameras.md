@@ -159,6 +159,14 @@ scene's cameras are judged, and each picture taken, after each shot has shown fo
 screenshot of that frame was black once, with the scene not drawn yet; the recorded frames around it never were).
 `--battle-camera-trace` logs the list and every change of the shot showing.
 
+**The cost** (`--camera-cost=SECONDS` instead of the flag, and without `--battle-cameras`: it switches the setting
+itself). In one battle that waits for a command, four phases (the setting off, on, on with the bar open, off again),
+each measured SECONDS with the frames uncapped, since a capped frame's sleep hides a cost. Each phase logs the main
+thread's work (its time less its waits: the limiter's sleep and the present waits), the render thread's and the GPU's,
+each as mean, p95 and p99, with the time between frames beside them (`ffx camera-cost: ...`), then the toolbar's own
+code is timed on its own, per update and per frame, off and on. Run it on x-left with `--exclusive` and cite the run's
+`GPU during the run` line. With the setting off nothing is read: the HUD asks the game only for what it asked before.
+
 ## Limits
 
 - 22 formation files have no idle entry of this shape (no `0x1c`, or a split entry). There FFXU offers nothing: no

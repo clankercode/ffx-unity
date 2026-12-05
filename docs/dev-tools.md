@@ -338,12 +338,18 @@ them and how a pick is made.
   camera and of the toolbar open (their names take `--camera-tag=NAME`); `--camera-clip=DIR` records every frame at
   60 fps (`frames.csv` + JPEGs; encode with `ffmpeg -framerate 60`). Fails in about 5 s when a step or a window stalls
   (40 s while a battle opens, a message window waits or an action plays).
+- `--camera-cost=SECONDS --devsave=7 --battle=6,0,0` (instead of the check's flag, and without `--battle-cameras`: it
+  switches the setting itself) measures what the toolbar costs in a battle that waits for a command: four phases (off, on,
+  on with the bar open, off again), each SECONDS uncapped, logging per phase the main thread's work (its time less its
+  waits), the render thread's and the GPU's, each as mean, p95 and p99 (`ffx camera-cost: ...`), then the toolbar's own
+  code per update and per frame. Run it on x-left with `--exclusive` and cite the run's `GPU during the run` line.
 
 ```
 tools/xleft.sh run --timeout 170 -- --devsave=7 --battle=6,0,0 --language=en --assume-focus \
   --selftest-battle-cameras --camera-shots=camera-shots --camera-tag=besaid6
 tools/xleft.sh run --timeout 170 -- --devsave=7 --battle=8,0,0 --language=en --assume-focus --width=960 --height=720 \
   --look=classic --selftest-battle-cameras --camera-shots=camera-shots --camera-tag=garuda8-4x3
+tools/xleft.sh run --exclusive --timeout 200 -- --devsave=7 --battle=6,0,0 --language=en --assume-focus --camera-cost=8
 ```
 
 ## Level import (editor only)

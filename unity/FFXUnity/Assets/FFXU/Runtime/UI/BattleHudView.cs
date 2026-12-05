@@ -109,7 +109,8 @@ namespace FFXU.Runtime.UI
             _overdrive.Render(text.Game, s);
             _cameras.Render(text.Game, s, BattleCameras.Trace || BattleCameraBar.Enabled);
             // the status line ("Stole Grenade!") sits under the top middle too: the toolbar stands back while it shows
-            _cameraBar.Render(s, text.Game, text.BattleStatus(s).Length != 0);
+            // (read only while the toolbar is on, so with it off nothing more is asked of the game)
+            _cameraBar.Render(s, text.Game, BattleCameraBar.Enabled && text.BattleStatus(s).Length != 0);
             if (_battle && !s.World.Battle) _portraits.Clear();
             _battle = s.World.Battle;
 
