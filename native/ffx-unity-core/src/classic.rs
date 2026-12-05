@@ -524,6 +524,33 @@ impl Classic {
         })
     }
 
+    /// Every field map in the map catalogue with its exits (the map numbers its event script
+    /// jumps to with constant arguments, without repeats): `{"maps":{"70":[...],...}}`.
+    /// Read in one pass using each event's script path from `map_table()`, avoiding per-map
+    /// archive scans and thread spawns (lane B64). `None` without the archive.
+    #[must_use]
+    pub fn all_map_exits(&self) -> Option<String> {
+        let o = lock(&self.open).clone()?;
+        let table = o.importer.map_table();
+        let mut by_map = serde_json::Map::new();
+        for level in &table.levels {
+            for event in &level.events {
+                let mut to: Vec<u16> = Vec::new();
+                if let Ok(bytes) = o.importer.read(&event.script)
+                    && let Ok(container) = ffx_script::Container::parse(bytes)
+                {
+                    for (m, _) in ffx_import::exits::exits(&container.script) {
+                        if !to.contains(&m) {
+                            to.push(m);
+                        }
+                    }
+                }
+                by_map.insert(event.map.to_string(), serde_json::json!(to));
+            }
+        }
+        Some(serde_json::json!({"maps": by_map}).to_string())
+    }
+
     /// The map catalogue (`ffx_import::Importer::map_catalogue`) as JSON,
     /// with place names in `languages` (empty: all eight); `None` without
     /// the archive. The first call reads every event script (a few tenths

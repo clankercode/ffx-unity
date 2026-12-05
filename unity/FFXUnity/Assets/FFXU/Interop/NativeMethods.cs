@@ -201,6 +201,10 @@ namespace FFXU.Interop
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_map_exits(IntPtr g, long map, [Out] byte[] buf, uint cap);
 
+        /// <summary>Lane B64: every catalogue field map's script exits in one pass as JSON.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_classic_all_map_exits(IntPtr g, [Out] byte[] buf, uint cap);
+
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_encounter_maps(IntPtr g, [Out] byte[] buf, uint cap);
 

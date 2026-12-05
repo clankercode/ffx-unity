@@ -416,6 +416,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     so. Cost at 1080p: SMAA +0.08 to +0.11 ms GPU, FXAA +0.03, MSAA 4× +0.12.
     Result:
 
+61. **Debug launcher › Room graph** (lane B64 `room-graph`; landed a0d029e; in the first build after 051). Press `~`,
+    then "Room graph": every room (329) as a dot in its region (23, laid out roughly as the world map), lines for the
+    exits between rooms (arrows where an exit only goes one way), your room marked in gold and centred. Drag to pan,
+    the wheel zooms, `F` fits all, `C` goes back to your room, type a place or map number in the search box; hover a
+    room for its exits, click it for details. The first open reads the game files for about half a second, then it
+    is cached. Say whether the regions sit where you expect them. Only exits a room's script names directly are
+    lines, so a few story jumps (the airship's destinations) are missing.
+    Result:
+
 ## Done
 
 (None yet.)
