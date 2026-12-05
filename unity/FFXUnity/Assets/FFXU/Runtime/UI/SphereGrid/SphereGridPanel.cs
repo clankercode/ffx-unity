@@ -6,10 +6,10 @@ namespace FFXU.Runtime.UI.SphereGrid
     /// <summary>One row of the sphere grid's open list panel (12 bytes in the game's panel record).</summary>
     internal sealed class SphereGridPanelEntry
     {
-        /// <summary>The entry's first word (a command id on the ability lists, 0 on the item list).</summary>
+        /// <summary>The entry's first word (a command id on the ability lists 2..5, 0 on the item list).</summary>
         internal uint A;
-        /// <summary>The entry's second word: a menu-text id on the Move/Use and confirmation panels, an item id on
-        /// the sphere list, id - 0x3000 on the ability lists.</summary>
+        /// <summary>The entry's second word: a menu-text id on panels 6, 7, 9, 10 and 11, an item id on panel 8,
+        /// id - 0x3000 on the ability lists 2..5.</summary>
         internal uint B;
         internal bool Locked;
         internal int NameLength;
@@ -29,9 +29,15 @@ namespace FFXU.Runtime.UI.SphereGrid
         internal const int EntriesAt = 176, EntryBytes = 32, HelpAt = 40;
         internal const short CommandPanel = 7, ItemsPanel = 8, ConfirmPanel = 0xb;
 
+        /// <summary>The panels whose rows are named by <c>MsMenuGetText(9, id)</c>: 6, 7, 9, 10, 11.</summary>
+        internal static bool MenuTextPanel(int panel) => panel is 6 or 7 or 9 or 10 or 11;
+        /// <summary>The command/ability panels 2..5, whose rows are named by command id A.</summary>
+        internal static bool AbilityPanel(int panel) => panel is 2 or 3 or 4 or 5;
+
         internal uint Update;
         internal bool Open;
         internal byte Zoom;
+        /// <summary>The panel to draw: the open list, or the shown help page's panel (6, 1, 3, 2, 4, 5); -1 none.</summary>
         internal short Panel = -1;
         internal uint Handler;
         internal bool Shown;

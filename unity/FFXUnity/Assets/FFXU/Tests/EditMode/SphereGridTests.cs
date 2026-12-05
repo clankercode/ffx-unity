@@ -92,6 +92,13 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void PanelNameSourcesFollowTheGamesPanelKinds()
+        {
+            Assert.That(Enumerable.Range(0, 12).Where(SphereGridPanel.MenuTextPanel), Is.EqualTo(new[] { 6, 7, 9, 10, 11 }));
+            Assert.That(Enumerable.Range(0, 12).Where(SphereGridPanel.AbilityPanel), Is.EqualTo(new[] { 2, 3, 4, 5 }));
+        }
+
+        [Test]
         public void ZoomScaleMatchesTheGamesTable() =>
             Assert.That(new[] { 0, 1, 2, 3, 4, -1 }.Select(SphereGridPanel.ZoomScale),
                 Is.EqualTo(new[] { 1f, 0.5f, 0.25f, 0.125f, 1f, 1f }));
