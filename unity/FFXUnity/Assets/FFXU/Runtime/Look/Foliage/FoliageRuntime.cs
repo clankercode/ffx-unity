@@ -52,7 +52,9 @@ namespace FFXU.Runtime.Looks.Foliage
             public readonly List<int> Submeshes = new();
         }
 
-        private readonly Dictionary<Material, (FoliageKind Kind, Material? Look)> _materials = new();
+        private readonly Dictionary<Material, (FoliageKind Kind, Material? Look, FoliageMeasures Measures, float MinY, float MaxY)> _materials = new();
+        private readonly List<string> _waterLog = new();
+        private Vector4 _lastLight;
         private readonly List<Swap> _swaps = new();
         private readonly List<FoliageGrass.Ground> _ground = new();
         private FoliageGrass? _grass;
@@ -231,10 +233,11 @@ namespace FFXU.Runtime.Looks.Foliage
             float level = cols.Count > 0 ? Mathf.Clamp01(Mathf.Max(cols[0].x, Mathf.Max(cols[0].y, cols[0].z))) : .6f;
             Shader.SetGlobalVector(LightId, new Vector4(toLight.x, toLight.y, toLight.z, Mathf.Lerp(.5f, 1, level)));
             bool high = _applied == FoliageQuality.High;
-            Shader.SetGlobalVector(LookId, new Vector4(MotionScale, high ? .6f : .4f, 1, 0));
+            _lastLight = new Vector4(toLight.x, toLight.y, toLight.z, Mathf.Lerp(.5f, 1, level));
+            Shader.SetGlobalVector(LookId, new Vector4(MotionScale * WindScale, (high ? .6f : .4f) * TranslucencyScale, VariationScale, MotionScale * CurrentScale));
             Shader.SetGlobalFloat(GrassDebugId, GrassDebug ? 1 : 0);
             if (_on) FollowTextures();
-            if (_grass != null && StateView3D.ClassicCamera is { } camera && _on && GrassOn) _grass.Draw(camera);
+            if (_grass != null && StateView3D.ClassicCamera is { } camera && (_on || _grassSolo) && GrassOn) _grass.Draw(camera);
         }
 
         private static readonly int TexId = Shader.PropertyToID("_Tex");
@@ -259,9 +262,12 @@ namespace FFXU.Runtime.Looks.Foliage
 
         /// <summary>Whether the generated grass draws (<c>--foliage-grass=off</c> leaves only the game's own plants upgraded).</summary>
         public bool GrassOn = GameSettings.Arg("foliage-grass") != "off";
+        internal bool _grassSolo;
 
         /// <summary>A check may still the motion (0) for a still picture with the look's shading only.</summary>
         public float MotionScale = 1;
+        /// <summary>Per-feature scales for isolation checks (default 1 = all active).</summary>
+        public float WindScale = 1, CurrentScale = 1, TranslucencyScale = 1, VariationScale = 1;
 
         // ---- a room ----------------------------------------------------------------------------------------------------
 
@@ -270,8 +276,10 @@ namespace FFXU.Runtime.Looks.Foliage
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             if (_shader == null) { Debug.LogWarning("ffx foliage: the FoliageMap shader is missing"); return; }
             var parts = world.MapParts;
-            // the room's water: the highest level water surface's height
+            // the room's water: the highest level water surface's height (merging sibling water meshes at the same height)
             WaterLevel = null;
+            _waterLog.Clear();
+            var levelWaters = new List<Bounds>();
             foreach (var p in parts)
             {
                 if (p.Renderer == null) continue;
@@ -279,10 +287,56 @@ namespace FFXU.Runtime.Looks.Foliage
                     if (m != null && m.shader != null && m.shader.name == "FFXU/Classic/Water")
                     {
                         var b = p.Renderer.bounds;
-                        // a sea that reaches the horizon, or a pool: a level surface
-                        if (b.size.y < .05f * Mathf.Max(b.size.x, b.size.z) && (WaterLevel == null || b.max.y > WaterLevel))
-                        { WaterLevel = b.max.y; WaterArea = new Rect(b.min.x, b.min.z, b.size.x, b.size.z); }
+                        bool level = b.size.y < .05f * Mathf.Max(b.size.x, b.size.z);
+                        if (level) levelWaters.Add(b);
+                        bool picked = level && (WaterLevel == null || b.max.y > WaterLevel);
+                        if (picked) WaterLevel = b.max.y;
+                        _waterLog.Add($"water {p.Renderer.name}: y=[{b.min.y:F1},{b.max.y:F1}] x=[{b.min.x:F0},{b.max.x:F0}] z=[{b.min.z:F0},{b.max.z:F0}] level={level}");
                     }
+            }
+            if (WaterLevel is { } topWater)
+            {
+                bool first = true;
+                float minX = 0, minZ = 0, maxX = 0, maxZ = 0;
+                foreach (var b in levelWaters)
+                {
+                    if (Mathf.Abs(b.max.y - topWater) > 5f) continue;
+                    if (first) { minX = b.min.x; minZ = b.min.z; maxX = b.max.x; maxZ = b.max.z; first = false; }
+                    else { minX = Mathf.Min(minX, b.min.x); minZ = Mathf.Min(minZ, b.min.z); maxX = Mathf.Max(maxX, b.max.x); maxZ = Mathf.Max(maxZ, b.max.z); }
+                }
+                if (!first) WaterArea = Rect.MinMaxRect(minX, minZ, maxX, maxZ);
+            }
+            // pre-accumulate mesh shape and world bounds per unique Classic/Map material across ALL parts (matching foliage-census.py)
+            var shapeByMat = new Dictionary<Material, (FoliageMeasures M, float MinY, float MaxY, float SumX, float SumZ, int Verts)>();
+            var posBuf = new List<Vector3>();
+            var idxBuf = new List<int>();
+            foreach (var p in parts)
+            {
+                var r = p.Renderer;
+                if (r == null || p.Mesh == null || !p.Mesh.isReadable) continue;
+                var shared = r.sharedMaterials;
+                posBuf.Clear();
+                p.Mesh.GetVertices(posBuf);
+                var toWorld = r.localToWorldMatrix;
+                float shapeScale = r.transform.lossyScale.y * .1f;
+                for (int s = 0; s < p.Mesh.subMeshCount && s < shared.Length; s++)
+                {
+                    var m = shared[s];
+                    if (m == null || m.shader == null || m.shader.name != "FFXU/Classic/Map") continue;
+                    if (!shapeByMat.TryGetValue(m, out var acc))
+                        acc = (new FoliageMeasures(), float.PositiveInfinity, float.NegativeInfinity, 0, 0, 0);
+                    idxBuf.Clear();
+                    p.Mesh.GetTriangles(idxBuf, s);
+                    FoliageRules.MeasureShape(posBuf, idxBuf, shapeScale, ref acc.M);
+                    for (int k = 0; k < idxBuf.Count; k++)
+                    {
+                        var wp = toWorld.MultiplyPoint3x4(posBuf[idxBuf[k]]);
+                        if (wp.y < acc.MinY) acc.MinY = wp.y;
+                        if (wp.y > acc.MaxY) acc.MaxY = wp.y;
+                        acc.SumX += wp.x; acc.SumZ += wp.z; acc.Verts++;
+                    }
+                    shapeByMat[m] = acc;
+                }
             }
             var counts = new Dictionary<FoliageKind, int>();
             int plants = 0, triangles = 0;
@@ -299,7 +353,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 {
                     var m = shared[i];
                     if (m == null) continue;
-                    var (kind, made) = Classify(m, p.Mesh, r);
+                    var (kind, made, _, _, _) = Classify(m, shapeByMat);
                     if (kind == FoliageKind.Ground && i < p.Mesh.subMeshCount)
                         _ground.Add(new FoliageGrass.Ground { Renderer = r, Mesh = p.Mesh, Submesh = i, Material = m });
                     if (made == null) continue;
@@ -391,37 +445,81 @@ namespace FFXU.Runtime.Looks.Foliage
             Plants = PlantTriangles = 0;
             Census = "";
             WaterLevel = null;
+            _waterLog.Clear();
         }
 
-        /// <summary>One material's class (measured once per room) and its foliage copy (null: drawn as it is).</summary>
-        private (FoliageKind, Material?) Classify(Material m, Mesh mesh, Renderer r)
+        /// <summary>Detailed audit of what the rules caught, what drew with FFXU/Foliage/Map, and near-misses (Step 1).</summary>
+        internal string AuditSummary()
+        {
+            var sb = new System.Text.StringBuilder();
+            var byKind = new Dictionary<FoliageKind, int>();
+            var trisByKind = new Dictionary<FoliageKind, int>();
+            foreach (var kv in _materials)
+            {
+                var k = kv.Value.Kind;
+                byKind[k] = byKind.TryGetValue(k, out int n) ? n + 1 : 1;
+                trisByKind[k] = trisByKind.TryGetValue(k, out int t) ? t + kv.Value.Measures.Triangles : kv.Value.Measures.Triangles;
+            }
+            int drawnRenderers = 0, totalSwaps = _swaps.Count;
+            var drawnMats = new HashSet<Material>();
+            foreach (var s in _swaps)
+            {
+                if (s.Renderer == null) continue;
+                bool active = s.Renderer.enabled && s.Renderer.gameObject.activeInHierarchy;
+                if (active) drawnRenderers++;
+                foreach (var sm in s.Renderer.sharedMaterials)
+                    if (active && sm != null && sm.shader != null && sm.shader.name == "FFXU/Foliage/Map") drawnMats.Add(sm);
+            }
+            sb.AppendLine($"  audit unique materials ({_materials.Count}): Leaf={byKind.GetValueOrDefault(FoliageKind.Leaf)} ({trisByKind.GetValueOrDefault(FoliageKind.Leaf)}t), "
+                + $"Grass={byKind.GetValueOrDefault(FoliageKind.Grass)} ({trisByKind.GetValueOrDefault(FoliageKind.Grass)}t), "
+                + $"Frond={byKind.GetValueOrDefault(FoliageKind.Frond)} ({trisByKind.GetValueOrDefault(FoliageKind.Frond)}t), "
+                + $"SeaPlant={byKind.GetValueOrDefault(FoliageKind.SeaPlant)} ({trisByKind.GetValueOrDefault(FoliageKind.SeaPlant)}t), "
+                + $"Ground={byKind.GetValueOrDefault(FoliageKind.Ground)} ({trisByKind.GetValueOrDefault(FoliageKind.Ground)}t), "
+                + $"None={byKind.GetValueOrDefault(FoliageKind.None)}");
+            sb.AppendLine($"  audit drawn with FFXU/Foliage/Map: {drawnMats.Count} unique mat(s) across {drawnRenderers}/{totalSwaps} enabled swap renderer(s)");
+            sb.AppendLine($"  audit light: dir=({_lastLight.x:F2},{_lastLight.y:F2},{_lastLight.z:F2}) level={_lastLight.w:F2}; water={(WaterLevel is { } wl ? wl.ToString("F1") : "none")} area=({WaterArea.xMin:F0},{WaterArea.yMin:F0})..({WaterArea.xMax:F0},{WaterArea.yMax:F0})");
+            foreach (var w in _waterLog) sb.AppendLine("  audit " + w);
+            if (_grass != null && _grass.Parts.Count > 0)
+                sb.AppendLine($"  audit grass parts: {string.Join("; ", _grass.Parts)} (lifted={_grass.Lifted}, kept={_grass.Blades})");
+            foreach (var kv in _materials)
+            {
+                var (k, _, x, minY, maxY) = kv.Value;
+                bool nearMiss = k == FoliageKind.None && x.Triangles > 0 && ((x.Cut && x.CutShare > .08f) || (!x.Cut && x.YellowGreenShare > .25f));
+                if (k == FoliageKind.None && !nearMiss) continue;
+                bool under = WaterLevel is { } wlvl && minY < wlvl - 1f;
+                sb.AppendLine($"  audit mat {(nearMiss ? "MISS" : k.ToString()),-6} tris={x.Triangles,4} cut={(x.Cut ? 1 : 0)} 2s={(x.TwoSided ? 1 : 0)} csh={x.CutShare:F2} rag={x.Ragged:F1} g={x.GreenShare:F2} yg={x.YellowGreenShare:F2} sat={x.Saturation:F2} up={x.UprightShare:F2} h={x.Height:F1} y=[{minY:F0},{maxY:F0}] uw={(under ? 1 : 0)} {kv.Key.name}");
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>One material's class (measured once per room over all its parts) and its foliage copy (null: drawn as it is).</summary>
+        private (FoliageKind, Material?, FoliageMeasures, float, float) Classify(Material m,
+            Dictionary<Material, (FoliageMeasures M, float MinY, float MaxY, float SumX, float SumZ, int Verts)> shapeByMat)
         {
             if (_materials.TryGetValue(m, out var known)) return known;
             var x = new FoliageMeasures();
             string family = m.shader != null ? m.shader.name : "";
-            if (family != "FFXU/Classic/Map") return _materials[m] = (FoliageKind.None, null);
+            if (family != "FFXU/Classic/Map") return _materials[m] = (FoliageKind.None, null, x, 0, 0);
+            float minY = 0, maxY = 0;
+            if (shapeByMat.TryGetValue(m, out var acc) && acc.Verts > 0)
+            {
+                x = acc.M;
+                minY = acc.MinY;
+                maxY = acc.MaxY;
+                Vector2 avgXZ = new Vector2(acc.SumX / acc.Verts, acc.SumZ / acc.Verts);
+                x.UnderWater = WaterLevel is { } w && maxY < w + 2f && minY < w - 2f && WaterArea.Contains(avgXZ);
+            }
             bool alphaTest = m.IsKeywordEnabled("FFX_ALPHA_TEST");
             bool blend = m.GetFloat("_DstBlend") > .5f;
             bool depth = m.GetFloat("_ZWrite") > .5f;
             x.Cut = alphaTest || blend && depth;
             x.TwoSided = m.GetFloat("_Cull") < .5f;
-            // the shape over every part that uses it would be best; the first part's is close enough to classify
-            var positions = new List<Vector3>();
-            var indices = new List<int>();
-            mesh.GetVertices(positions);
-            for (int s = 0; s < mesh.subMeshCount; s++)
-            {
-                if (s >= r.sharedMaterials.Length || r.sharedMaterials[s] != m) continue;
-                indices.Clear();
-                mesh.GetTriangles(indices, s);
-                FoliageRules.MeasureShape(positions, indices, r.transform.lossyScale.y * .1f, ref x);
-            }
             var tex = m.HasProperty("_Tex") ? m.GetTexture("_Tex") : null;
             if (tex != null && ReadSmall(tex) is { } texels)
                 FoliageRules.MeasureTexture(texels, ProbeSize, alphaTest ? Mathf.Max(.02f, m.GetFloat("_AlphaThreshold")) : .5f, ref x);
             var kind = FoliageRules.Classify(x);
             Material? look = null;
-            if (kind is FoliageKind.Leaf or FoliageKind.Grass or FoliageKind.Frond)
+            if (kind is FoliageKind.Leaf or FoliageKind.Grass or FoliageKind.Frond or FoliageKind.SeaPlant)
             {
                 // a copy on the foliage shader: every property and keyword of the game's material carried over
                 look = new Material(_shader) { name = m.name + " (foliage)", hideFlags = HideFlags.DontSave };
@@ -429,10 +527,10 @@ namespace FFXU.Runtime.Looks.Foliage
                 look.shaderKeywords = m.shaderKeywords;
                 look.renderQueue = m.renderQueue;
             }
-            return _materials[m] = (kind, look);
+            return _materials[m] = (kind, look, x, minY, maxY);
         }
 
-        private const int ProbeSize = 32;
+        private const int ProbeSize = 64;
         private int _reads;
 
         /// <summary>A texture's 32 x 32 copy, read back once per material (the game's textures are not readable).</summary>
@@ -466,7 +564,7 @@ namespace FFXU.Runtime.Looks.Foliage
             var indices = new List<int>();
             for (int s = 0; s < source.subMeshCount && s < kinds.Length; s++)
             {
-                if (kinds[s] is not (FoliageKind.Leaf or FoliageKind.Grass or FoliageKind.Frond)) continue;
+                if (kinds[s] is not (FoliageKind.Leaf or FoliageKind.Grass or FoliageKind.Frond or FoliageKind.SeaPlant)) continue;
                 indices.Clear();
                 source.GetTriangles(indices, s);
                 Array.Clear(part, 0, part.Length);

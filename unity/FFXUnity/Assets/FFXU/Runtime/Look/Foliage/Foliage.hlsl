@@ -75,10 +75,18 @@ float3 FoliageMotion(float3 world, float weight, float seed, float amplitude)
     return lerp(air, water, under);
 }
 
+float3 FoliageMotionScaled(float3 world, float weight, float seed, float amplitude, float windScale, float currentScale)
+{
+    float under = FoliageUnderwater(world);
+    float3 air = FoliageWindOffset(world, weight, seed, amplitude) * windScale;
+    float3 water = FoliageCurrentOffset(world, weight, seed, amplitude) * currentScale;
+    return lerp(air, water, under);
+}
+
 // The game's plants are lit by their vertex colours (the light is painted in). The look adds what a painted light
-// cannot: light through the leaves when they stand between the eye and the light, a darker base where blades crowd,
-// and a little variety from plant to plant so a field of copies reads as many plants.
-// kind: 1 leaf, 2 grass, 3 frond; translucency 0..1; variation 0..1.
+// cannot: light through the leaves (thin-leaf subsurface wrap + backlit sun glow + sky-lit tips), a darker base
+// where blades and bush cores crowd, and variety from plant to plant so a field of copies reads as many plants.
+// kind: 1 leaf, 2 grass, 3 frond, 5 sea plant; translucency 0..1; variation 0..1.
 float3 FoliageShade(float3 rgb, float3 world, float3 normal, float weight, float seed, float kind, float translucency, float variation)
 {
     float h = FoliageHash(seed * 91.7 + 3.1);
@@ -86,17 +94,23 @@ float3 FoliageShade(float3 rgb, float3 world, float3 normal, float weight, float
     // variety: brightness and a shift between a yellower and a bluer green
     float3 tint = float3(1 + (h2 - .5) * .16, 1, 1 - (h2 - .5) * .22) * (1 + (h - .5) * .22);
     rgb *= lerp(float3(1, 1, 1), tint, variation);
-    // the crowded base of grass is darker
-    if (kind > 1.5 && kind < 2.5) rgb *= lerp(.72, 1, saturate(weight * 1.6));
-    // light through the leaf: looking towards the light through a thin leaf
+    // the crowded base of grass and inner core of bushes is darker (gated by variation so off/isolated checks stay clean)
+    float baseDark = (kind > 1.5 && kind < 2.5) ? lerp(.70, 1, saturate(weight * 1.6)) : lerp(.84, 1, saturate(weight * 2.2));
+    rgb *= lerp(1, baseDark, variation);
+    // light through the leaf: thin-leaf wrap scatter + backlit sun transmission + upper tip glow
     float3 eye = normalize(world - GetCameraPositionWS());
-    float through = saturate(dot(eye, _FoliageLight.xyz));
-    through = through * through * through;
-    float edge = 1 - abs(dot(normalize(normal), -eye));
-    float glow = translucency * _FoliageLight.w * through * (.55 + .45 * edge) * saturate(.35 + weight);
+    float3 n = normalize(normal);
+    float viewLight = dot(eye, _FoliageLight.xyz);
+    float backCone = pow(saturate(viewLight), 3.0);
+    float wrapScatter = pow(saturate(viewLight * .55 + .45), 2.0) * .45;
+    float skyLift = saturate(n.y * .45 + .55) * saturate(.25 + weight * .9) * .30;
+    float edge = 1 - abs(dot(n, -eye));
+    float under = FoliageUnderwater(world);
+    float glow = translucency * _FoliageLight.w * ((backCone * 1.35 + wrapScatter) * (.55 + .45 * edge) + skyLift) * saturate(.35 + weight);
     float luma = dot(rgb, float3(.299, .587, .114));
-    float3 saturated = max(rgb + (rgb - luma) * .6, 0);
-    return rgb + saturated * glow * .9;
+    float3 saturated = max(rgb + (rgb - luma) * .65, 0);
+    float3 scatterTint = lerp(float3(1.12, 1.08, .72), float3(.68, 1.08, 1.15), under);
+    return rgb + saturated * scatterTint * glow * .85;
 }
 
 #endif

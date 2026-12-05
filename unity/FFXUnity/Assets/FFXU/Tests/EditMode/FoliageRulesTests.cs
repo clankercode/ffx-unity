@@ -28,8 +28,20 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void ATallUprightCardIsALeafNotGrass()
         {
-            var m = Leafy(); m.UprightShare = .8f; m.Height = 40;
+            // a 15 m tree billboard is upright and green, never grass
+            var m = Leafy(); m.UprightShare = .8f; m.Height = 15;
             Assert.AreEqual(FoliageKind.Leaf, FoliageRules.Classify(m));
+        }
+
+        [Test]
+        public void AnUnderwaterColouredCoralCardIsASeaPlant()
+        {
+            var m = Leafy();
+            m.TwoSided = false; m.UnderWater = true; m.GreenShare = 0; m.YellowGreenShare = 0; m.Saturation = .52f;
+            Assert.AreEqual(FoliageKind.SeaPlant, FoliageRules.Classify(m));
+            // the same card above water is left alone (not mistaken for a plant)
+            m.UnderWater = false;
+            Assert.AreEqual(FoliageKind.None, FoliageRules.Classify(m));
         }
 
         [Test]

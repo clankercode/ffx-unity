@@ -84,6 +84,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 bool besaid = room.Contains("bsil") || room.Contains("bsvr");
                 _report.AppendLine($"{room}: {foliage.Plants} plant part(s), {foliage.PlantTriangles} triangles [{foliage.Census}], "
                     + $"{foliage.GroundParts} grassy ground part(s), {foliage.Blades} blade(s), water {(foliage.WaterLevel is { } w ? w.ToString("F1", CultureInfo.InvariantCulture) : "none")}, set up {foliage.SetupMs:F1} ms");
+                if (GameSettings.Flag("foliage-audit")) _report.Append(foliage.AuditSummary());
                 if (besaid && foliage.Plants == 0) { ok = false; _report.AppendLine($"  FAIL: no plant recognised in {room}"); }
                 yield return Pictures(host, foliage, $"{step:00}-{room}", r => ok &= r);
                 if (!GameSettings.Flag("foliage-no-views") && (foliage.Plants >= 5 || foliage.Blades > 0)) yield return Views(host, foliage, $"{step:00}-{room}");
@@ -233,7 +234,8 @@ namespace FFXU.Runtime.Looks.Foliage
                 for (int i = 0; i < 4; i++) yield return null;
                 foliage.Apply(false);
                 yield return null;
-                yield return Shot(Path.Combine(_dir, shot + "-classic.png"), t => Destroy(t));
+                Texture2D? viewClassic = null;
+                yield return Shot(Path.Combine(_dir, shot + "-classic.png"), t => viewClassic = t);
                 bool grass = foliage.GrassOn;
                 foliage.Apply(true);
                 foliage.GrassOn = false;
@@ -242,9 +244,30 @@ namespace FFXU.Runtime.Looks.Foliage
                 foliage.GrassOn = grass;
                 yield return null;
                 yield return Shot(Path.Combine(_dir, shot + "-foliage.png"), t => Destroy(t));
+                if (GameSettings.Flag("foliage-audit") && viewClassic != null)
+                    yield return AuditView(foliage, shot, viewClassic);
+                if (viewClassic != null) Destroy(viewClassic);
                 GameStateView.Frozen = false;
                 host.HoldPause(this, false);
                 if (clip > 0) yield return Record(host, shot + "-clip", clip, false, Late);
+                int auditClip = GameSettings.Int("foliage-audit-clip", 0);
+                if (auditClip > 0 && GameSettings.Flag("foliage-audit"))
+                {
+                    // isolated motion clips: wind-only on above-water plants, current-only on underwater
+                    bool isUnder = view.Name == "underwater";
+                    if (view.Name == "plants" || isUnder)
+                    {
+                        foliage.GrassOn = false;
+                        foliage.WindScale = isUnder ? 0 : 1;
+                        foliage.CurrentScale = isUnder ? 1 : 0;
+                        foliage.TranslucencyScale = 0;
+                        foliage.VariationScale = 0;
+                        yield return null;
+                        yield return Record(host, shot + (isUnder ? "-current-only-clip" : "-wind-only-clip"), auditClip, false, Late);
+                        foliage.WindScale = foliage.CurrentScale = foliage.TranslucencyScale = foliage.VariationScale = 1;
+                        foliage.GrassOn = grass;
+                    }
+                }
             }
             holder.Hold = null;
             _room.Clear();
@@ -359,19 +382,104 @@ namespace FFXU.Runtime.Looks.Foliage
             return null;
         }
 
+        private IEnumerator AuditView(FoliageRuntime foliage, string shot, Texture2D offTex)
+        {
+            bool wasGrass = foliage.GrassOn;
+            var features = new (string Tag, bool Plants, bool Grass, float Wind, float Current, float Trans, float Var)[]
+            {
+                ("wind", true, false, 1, 0, 0, 0),
+                ("current", true, false, 0, 1, 0, 0),
+                ("translucency", true, false, 0, 0, 1, 0),
+                ("variation", true, false, 0, 0, 0, 1),
+                ("grass", false, true, 1, 0, 0, 0),
+            };
+            var offPx = offTex.GetPixels32();
+            int w = offTex.width, h = offTex.height;
+            foreach (var f in features)
+            {
+                foliage.Apply(f.Plants);
+                foliage._grassSolo = !f.Plants && f.Grass;
+                foliage.GrassOn = f.Grass;
+                foliage.WindScale = f.Wind;
+                foliage.CurrentScale = f.Current;
+                foliage.TranslucencyScale = f.Trans;
+                foliage.VariationScale = f.Var;
+                yield return null;
+                yield return null;
+                Texture2D? pic = null;
+                yield return Shot(Path.Combine(_dir, $"{shot}-only-{f.Tag}.png"), t => pic = t);
+                if (pic != null)
+                {
+                    var px = pic.GetPixels32();
+                    var diffPx = new Color32[px.Length];
+                    long d12 = 0, d2 = 0, sum = 0;
+                    int maxD = 0;
+                    for (int i = 0; i < px.Length && i < offPx.Length; i++)
+                    {
+                        int dr = Math.Abs(px[i].r - offPx[i].r);
+                        int dg = Math.Abs(px[i].g - offPx[i].g);
+                        int db = Math.Abs(px[i].b - offPx[i].b);
+                        int s = dr + dg + db;
+                        sum += s;
+                        if (s > 12) d12++;
+                        if (s > 2) d2++;
+                        int m = Math.Max(dr, Math.Max(dg, db));
+                        if (m > maxD) maxD = m;
+                        diffPx[i] = new Color32((byte)Math.Min(255, dr * 8), (byte)Math.Min(255, dg * 8), (byte)Math.Min(255, db * 8), 255);
+                    }
+                    var diffTex = new Texture2D(w, h, TextureFormat.RGB24, false);
+                    diffTex.SetPixels32(diffPx);
+                    diffTex.Apply();
+                    try { File.WriteAllBytes(Path.Combine(_dir, $"{shot}-diff8-{f.Tag}.png"), diffTex.EncodeToPNG()); }
+                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Debug.LogError($"ffx foliage audit: {e.Message}"); }
+                    Destroy(diffTex);
+                    Destroy(pic);
+                    double mean = sum / (3.0 * Math.Max(1, px.Length));
+                    _report.AppendLine(FormattableString.Invariant(
+                        $"    audit {shot} [{f.Tag}-only vs off]: px>12={d12}, px>2={d2}, mean={mean:F3}, max={maxD}"));
+                }
+            }
+            foliage._grassSolo = false;
+            foliage.WindScale = foliage.CurrentScale = foliage.TranslucencyScale = foliage.VariationScale = 1;
+            foliage.GrassOn = wasGrass;
+            foliage.Apply(true);
+            yield return null;
+        }
+
         // ---- the cost --------------------------------------------------------------------------------------------------
+
+        private static ProfilerRecorder StartRecorder(ProfilerCategory cat, string name)
+        {
+            try { return ProfilerRecorder.StartNew(cat, name); }
+            catch (ArgumentException) { return default; }
+        }
+
+        private static double Percentile(List<double> sorted, double p) =>
+            sorted.Count == 0 ? 0 : sorted[Math.Min(sorted.Count - 1, (int)(sorted.Count * p))];
+
+        private static double Mean(List<double> values)
+        {
+            if (values.Count == 0) return 0;
+            double s = 0;
+            for (int i = 0; i < values.Count; i++) s += values[i];
+            return s / values.Count;
+        }
 
         private IEnumerator Cost(GameHost host, FoliageRuntime foliage, int seconds)
         {
             int was = Application.targetFrameRate, vsync = QualitySettings.vSyncCount;
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = -1;
-            ProfilerRecorder gpu = default, main = default;
-            try { gpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time"); } catch (ArgumentException) { }
-            try { main = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread"); } catch (ArgumentException) { }
+            ProfilerRecorder gpu = StartRecorder(ProfilerCategory.Render, "GPU Frame Time"),
+                main = StartRecorder(ProfilerCategory.Render, "CPU Main Thread Frame Time"),
+                render = StartRecorder(ProfilerCategory.Render, "CPU Render Thread Frame Time"),
+                wait = StartRecorder(ProfilerCategory.Render, "CPU Main Thread Present Wait Time"),
+                gfxWait = StartRecorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
             var timings = new FrameTiming[1];
-            var sums = new double[2, 3];
-            var counts = new int[2];
+            var gpuS = new[] { new List<double>(), new List<double>() };
+            var mainWorkS = new[] { new List<double>(), new List<double>() };
+            var renderS = new[] { new List<double>(), new List<double>() };
+            var gapS = new[] { new List<double>(), new List<double>() };
             for (int phase = 0; phase < 4; phase++)
             {
                 bool on = phase % 2 == 1;
@@ -382,22 +490,36 @@ namespace FFXU.Runtime.Looks.Foliage
                 {
                     yield return null;
                     if (++n <= 0) continue;
-                    double g = gpu.Valid && gpu.LastValue > 0 ? gpu.LastValue * 1e-6 : 0;
+                    double g = gpu.Valid && gpu.Count > 0 && gpu.LastValue > 0 ? gpu.LastValue * 1e-6 : 0;
                     if (g <= 0) { FrameTimingManager.CaptureFrameTimings(); if (FrameTimingManager.GetLatestTimings(1, timings) > 0) g = timings[0].gpuFrameTime; }
+                    double m = main.Valid && main.Count > 0 ? main.LastValue * 1e-6 : 0;
+                    double w = wait.Valid && wait.Count > 0 ? wait.LastValue * 1e-6 : 0;
+                    double gw = gfxWait.Valid && gfxWait.Count > 0 ? gfxWait.LastValue * 1e-6 : 0;
+                    double r = render.Valid && render.Count > 0 ? render.LastValue * 1e-6 : 0;
                     int k = on ? 1 : 0;
-                    sums[k, 0] += g; sums[k, 1] += Time.unscaledDeltaTime * 1000; sums[k, 2] += main.Valid ? main.LastValue * 1e-6 : 0;
-                    counts[k]++;
+                    if (g > 0) gpuS[k].Add(g);
+                    if (m > 0) mainWorkS[k].Add(Math.Max(0, m - Math.Max(w, gw)));
+                    if (r > 0) renderS[k].Add(r);
+                    gapS[k].Add(Time.unscaledDeltaTime * 1000);
                 }
             }
             foliage.Apply(true);
-            gpu.Dispose(); main.Dispose();
+            if (gpu.Valid) gpu.Dispose();
+            if (main.Valid) main.Dispose();
+            if (render.Valid) render.Dispose();
+            if (wait.Valid) wait.Dispose();
+            if (gfxWait.Valid) gfxWait.Dispose();
             Application.targetFrameRate = was;
             QualitySettings.vSyncCount = vsync;
-            double G(int k) => sums[k, 0] / Math.Max(1, counts[k]);
-            double F(int k) => sums[k, 1] / Math.Max(1, counts[k]);
-            double M(int k) => sums[k, 2] / Math.Max(1, counts[k]);
-            _report.AppendLine(FormattableString.Invariant(
-                $"  cost ({seconds} s a phase, uncapped, {Screen.width}x{Screen.height}): GPU {G(0):F3} -> {G(1):F3} ms (+{G(1) - G(0):F3}), frame {F(0):F2} -> {F(1):F2} ms ({1000 / Math.Max(.01, F(0)):F0} -> {1000 / Math.Max(.01, F(1)):F0} fps), main thread {M(0):F3} -> {M(1):F3} ms; {foliage.Plants} plant part(s), {foliage.Blades} blade(s)"));
+            for (int k = 0; k < 2; k++) { gpuS[k].Sort(); mainWorkS[k].Sort(); renderS[k].Sort(); gapS[k].Sort(); }
+            _report.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "  cost ({0} s a phase, uncapped, {1}x{2}): main-work mean {3:F3}->{4:F3} ms (p95 {5:F3}->{6:F3}), render-thread mean {7:F3}->{8:F3} ms (p95 {9:F3}->{10:F3}), GPU mean {11:F3}->{12:F3} ms (+{13:F3}, p95 {14:F3}->{15:F3}), frame-gap mean {16:F2}->{17:F2} ms (p95 {18:F2}->{19:F2}); {20} plant part(s), {21} blade(s)",
+                seconds, Screen.width, Screen.height,
+                Mean(mainWorkS[0]), Mean(mainWorkS[1]), Percentile(mainWorkS[0], .95), Percentile(mainWorkS[1], .95),
+                Mean(renderS[0]), Mean(renderS[1]), Percentile(renderS[0], .95), Percentile(renderS[1], .95),
+                Mean(gpuS[0]), Mean(gpuS[1]), Mean(gpuS[1]) - Mean(gpuS[0]), Percentile(gpuS[0], .95), Percentile(gpuS[1], .95),
+                Mean(gapS[0]), Mean(gapS[1]), Percentile(gapS[0], .95), Percentile(gapS[1], .95),
+                foliage.Plants, foliage.Blades));
         }
 
         private void Finish(bool pass, string why)

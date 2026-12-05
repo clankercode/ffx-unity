@@ -168,11 +168,26 @@ namespace FFXU.Runtime.Looks.Foliage
                 if (onGround != null)
                 {
                     int kept = before;
+                    float onMinY = float.PositiveInfinity, onMaxY = float.NegativeInfinity;
+                    float offMinY = float.PositiveInfinity, offMaxY = float.NegativeInfinity;
                     for (int i = before; i < list.Count; i++)
-                        if (onGround(list[i].Position)) list[kept++] = list[i];
+                    {
+                        float by = list[i].Position.y;
+                        if (onGround(list[i].Position))
+                        {
+                            if (by < onMinY) onMinY = by; if (by > onMaxY) onMaxY = by;
+                            list[kept++] = list[i];
+                        }
+                        else { if (by < offMinY) offMinY = by; if (by > offMaxY) offMaxY = by; }
+                    }
                     // a part that is mostly off the ground (a canopy, a roof) grows nothing, not a fringe at its edge
                     int scattered = list.Count - before;
-                    if (scattered > 0) Parts.Add($"{s.Ground.Renderer.name}#{s.Ground.Submesh} {kept - before}/{scattered}");
+                    if (scattered > 0)
+                    {
+                        string onY = float.IsInfinity(onMinY) ? "-" : $"[{onMinY:F0},{onMaxY:F0}]";
+                        string offY = float.IsInfinity(offMinY) ? "-" : $"[{offMinY:F0},{offMaxY:F0}]";
+                        Parts.Add($"{s.Ground.Renderer.name}#{s.Ground.Submesh} {kept - before}/{scattered} onY={onY} offY={offY}");
+                    }
                     if (kept - before < scattered * .4f) kept = before;
                     Lifted += list.Count - kept;
                     list.RemoveRange(kept, list.Count - kept);
@@ -213,6 +228,8 @@ namespace FFXU.Runtime.Looks.Foliage
             _buffer = null;
             _groups.Clear();
             Samples.Clear();
+            Parts.Clear();
+            Lifted = 0;
             Blades = 0;
         }
 
