@@ -223,5 +223,139 @@ namespace FFXU.Tests.EditMode
                 Object.DestroyImmediate(mesh);
             }
         }
+
+        private static (ClassicLibrary.Instance Inst, Transform[] Bones) SkinnedChain(string name)
+        {
+            var rootGo = new GameObject(name);
+            var mesh = new Mesh();
+            var b0 = new GameObject("SkeletonNode_0").transform;
+            b0.SetParent(rootGo.transform, false);
+            b0.localPosition = new Vector3(0f, 1f, 0f);
+            var b1 = new GameObject("SkeletonNode_1").transform;
+            b1.SetParent(b0, false);
+            b1.localPosition = new Vector3(0.5f, 0.25f, -0.5f);
+            var b2 = new GameObject("SkeletonNode_2").transform;
+            b2.SetParent(b1, false);
+            b2.localPosition = new Vector3(-0.25f, 0.75f, 0.25f);
+            var skin = rootGo.AddComponent<SkinnedMeshRenderer>();
+            skin.bones = new[] { b0, b1, b2 };
+            var inst = new ClassicLibrary.Instance(rootGo);
+            inst.Parts.Add(new ClassicLibrary.Part(skin, mesh, default, 0, 0));
+            return (inst, new[] { b0, b1, b2 });
+        }
+
+        private static Actor SkinnedActor(float[] m0, float[] m1, float[] m2, bool extraBone = false)
+        {
+            var bones = new List<Bone>
+            {
+                new Bone { Matrix = m0 },
+                new Bone { Matrix = m1 },
+                new Bone { Matrix = m2 },
+            };
+            if (extraBone) bones.Add(new Bone { Matrix = GameElement(Vector3.zero, Quaternion.identity) });
+            return new Actor
+            {
+                Slot = 1,
+                Id = 0x0001,
+                Kind = 0,
+                Model = "c001",
+                Drawn = true,
+                Alpha = 1f,
+                World = Root(Quaternion.identity, 1f, Vector3.zero),
+                Bones = bones,
+            };
+        }
+
+        private static void AssertSameBones(Transform[] actual, Transform[] expected, string label)
+        {
+            for (int i = 0; i < actual.Length; i++)
+            {
+                Assert.That(Vector3.Distance(actual[i].localPosition, expected[i].localPosition), Is.LessThan(1e-5f), $"{label} bone {i} pos");
+                Assert.That(Quaternion.Angle(actual[i].localRotation, expected[i].localRotation), Is.LessThan(1e-3f), $"{label} bone {i} rot");
+                Assert.That(Vector3.Distance(actual[i].localScale, expected[i].localScale), Is.LessThan(1e-5f), $"{label} bone {i} scale");
+            }
+        }
+
+        [Test]
+        public void BoneDriverReusesPastOnlyForSameActorOneDecodeLaterAndMatchesRecompute()
+        {
+            // Lane B71: BoneDriver swaps _present into _past only when blend is true, the driver has decoded before,
+            // decoded == _decoded + 1, and prev is the exact Actor instance _present was computed from. Otherwise it
+            // recomputes both, and every case must match a driver that never reuses (invalidated before each Tick).
+            var (inst, bones) = SkinnedChain("reuse-actual");
+            var (refInst, refBones) = SkinnedChain("reuse-ref");
+            try
+            {
+                var driver = new StateView3D.BoneDriver(inst);
+                var reference = new StateView3D.BoneDriver(refInst);
+                var id = new float[] { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+
+                var a1 = SkinnedActor(
+                    GameElement(new Vector3(1f, 2f, 3f), Quaternion.Euler(15f, 30f, -10f)),
+                    GameElement(new Vector3(2f, 4f, 1f), Quaternion.Euler(-20f, 60f, 25f)),
+                    id); // unposed (Solid == false)
+                var a2 = SkinnedActor(
+                    GameElement(new Vector3(3f, 2.5f, 2f), Quaternion.Euler(35f, 50f, 5f)),
+                    GameElement(new Vector3(4f, 5f, -1f), Quaternion.Euler(-5f, 95f, 40f)),
+                    GameElement(new Vector3(4.5f, 6f, 0f), Quaternion.Euler(10f, 120f, -15f)));
+                var a3 = SkinnedActor(
+                    GameElement(new Vector3(-1f, 3f, 5f), Quaternion.Euler(-30f, 15f, 45f)),
+                    GameElement(new Vector3(0f, 6f, 4f), Quaternion.Euler(25f, -45f, 10f)),
+                    id);
+                var otherPrev = SkinnedActor(
+                    GameElement(new Vector3(9f, -2f, 7f), Quaternion.Euler(70f, -25f, 15f)),
+                    GameElement(new Vector3(8f, 1f, 6f), Quaternion.Euler(-50f, 10f, -35f)),
+                    GameElement(new Vector3(7f, 2f, 5f), Quaternion.Euler(5f, 40f, 60f)));
+                var a4Extra = SkinnedActor(
+                    GameElement(new Vector3(2f, 1f, -3f), Quaternion.Euler(5f, 10f, 15f)),
+                    GameElement(new Vector3(3f, 2f, -2f), Quaternion.Euler(15f, 20f, 25f)),
+                    GameElement(new Vector3(4f, 3f, -1f), Quaternion.Euler(25f, 30f, 35f)),
+                    extraBone: true);
+
+                void Step(Actor cur, Actor prev, long decoded, float alpha, bool expectReuse, string label, StateView3D.BodyOverride over = null)
+                {
+                    driver.Tick(cur, prev, decoded, alpha, over);
+                    reference.Invalidate();
+                    reference.Tick(cur, prev, decoded, alpha, over);
+                    Assert.That(driver.LastReusedPast, Is.EqualTo(expectReuse), $"{label}: reuse flag");
+                    AssertSameBones(bones, refBones, label);
+                }
+
+                // 1. First decode: no prior pose to reuse.
+                Step(a1, null, 1, 1f, false, "first decode");
+                // 2. Same actor one decode later (including unposed bone 2 from a1 becoming _past): must reuse and match.
+                Step(a2, a1, 2, 0.35f, true, "consecutive same prev");
+                // 3. Same decode again (interpolating between updates): keeps prior LastReusedPast and matches.
+                Step(a2, a1, 2, 0.75f, true, "same decode re-interpolate");
+                // 4. Different Actor reference on decoded + 1 (e.g. skipped native update decoded into a spare): must recompute.
+                Step(a3, otherPrev, 3, 0.4f, false, "different prev instance");
+                // 5. Skipped decode (decoded == _decoded + 2, e.g. culled/hidden for an update): must NOT reuse even with same ref.
+                Step(a2, a3, 5, 0.5f, false, "skipped decode");
+                // 6. Consecutive after skipped decode with same prev: reuses again.
+                Step(a3, a2, 6, 0.25f, true, "consecutive after skip");
+                // 7. Cut (prev == null): no reuse.
+                Step(a1, null, 7, 1f, false, "cut prev null");
+                // 8. Bone count change (blend false): no reuse; next matching count reuses.
+                Step(a4Extra, a1, 8, 0.5f, false, "bone count mismatch");
+                Step(a4Extra, a4Extra, 9, 0.5f, true, "matching extra bone count");
+                // 9. Direct BodyOverride still updates _present from game pose without corrupting next decode's reuse.
+                var direct = new StateView3D.BodyOverride { Direct = true };
+                driver.Tick(a1, a4Extra, 10, 0.5f, direct);
+                reference.Invalidate();
+                reference.Tick(a1, a4Extra, 10, 0.5f, direct);
+                Assert.That(driver.LastReusedPast, Is.False, "direct override mismatch bone count");
+                Step(a2, a1, 11, 0.6f, true, "consecutive after direct override");
+                // 10. Invalidate (pooled actor): _decoded = -1 prevents reuse on next Tick.
+                driver.Invalidate();
+                Step(a3, a2, 12, 0.5f, false, "after invalidate");
+            }
+            finally
+            {
+                Object.DestroyImmediate(inst.Root);
+                Object.DestroyImmediate(inst.Parts[0].Mesh);
+                Object.DestroyImmediate(refInst.Root);
+                Object.DestroyImmediate(refInst.Parts[0].Mesh);
+            }
+        }
     }
 }
