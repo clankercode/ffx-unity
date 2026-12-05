@@ -697,8 +697,17 @@ Three rules a client should match (the rest of MODFIX is desktop-only key handli
   `runtime/web/games/ffx-mp/netlab*.mjs`. PROMO60 also detaches a running shared battle on a fallback settle, as the
   handover note above says. An FFXU client could add the same lab later; it's optional.
 
-## 2026-12-05: Possess, walking as an NPC in your room (design; implementation started, not merged)
+## 2026-12-05: Possess, walking as an NPC in your room (merged: mod main `cbb2865`, relay main `37675d1`)
 
+- **Merged** (2026-12-05). The spec is now relay `docs/protocol.md` §3 "The Pose and its tails" and mod
+  `docs/design.md` §3.14. The offsets are final as below. The change is Pose (channel 1) only, additive: no new
+  capability bit, no new BattleRules bit, no battle-channel change.
+- **Receiver rules:**
+  - read the tail only when the payload is at least 39 bytes;
+  - a slot over 127 or a key of 0 means none;
+  - never reject a Pose because of a tail, and ignore any bytes after it.
+- **Defined fallback:** a client without the room's NPCs keeps drawing the avatar or ring.
+- **Test helper:** `ffxmp-bot --presence-sim --possess <slot>:<key>` sends 39-byte Poses.
 - **What:** a player can take over an NPC in their own room and walk as it.
 - **Spec:** ff33's `notes/mp-possess/brief.md`.
 - **Wire:** a Pose tail, sent only while possessing: byte 36 is the slot (`u8`, `0xFF` = none) and bytes 37-38 are the
