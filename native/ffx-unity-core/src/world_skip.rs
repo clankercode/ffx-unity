@@ -119,6 +119,13 @@ pub fn set_skipping(on: bool) {
     SKIP.store(on, Ordering::Relaxed);
 }
 
+/// Skips the effects' mesh draws (or keeps them) from the next frame on, when
+/// `FFXU_SKIP_VFX_DRAW=1` chained their hooks: the audit's switch
+/// (`FFXU_AUDIT_VFX_FROM`), as `set_skipping` is for the world draw.
+pub fn set_vfx_skipping(on: bool) {
+    SKIP_VFX.store(on, Ordering::Relaxed);
+}
+
 /// How many world draws were skipped so far (diagnostics).
 #[must_use]
 pub fn skipped() -> u64 {
