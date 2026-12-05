@@ -1,0 +1,280 @@
+// FFXU (lane B74, hotkey-capture): live self-test verifying FFXU hotkeys stay quiet under capture and text focus.
+#nullable enable
+using System;
+using System.Collections;
+using FFXU.Runtime.DebugTools;
+using FFXU.Runtime.Media;
+using FFXU.Runtime.RoomMap;
+using FFXU.Runtime.UI;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+
+namespace FFXU.Runtime
+{
+    /// <summary>
+    /// <c>--selftest-hotkey-capture --devsave=7 --assume-focus --mute</c>. Drives all input through virtual
+    /// InputSystem devices (never calling views directly): opens the debug launcher with <c>~</c>, picks Room graph,
+    /// focuses its search box with <c>/</c>, types <c>m-</c> and presses R3 (plus F8/F9) while search has focus,
+    /// verifies the room map stays shut, FPS display / frame times / sound replacements don't flip, and the search
+    /// box holds <c>m-</c>. Then closes the graph while holding <c>m</c> to verify held-key release blocking, releases
+    /// <c>m</c>, and presses <c>m</c> freshly to confirm the room map opens again.
+    /// </summary>
+    [DefaultExecutionOrder(1115)]
+    internal sealed class HotkeyCaptureTest : MonoBehaviour
+    {
+        private const double StepLimit = 5.0;
+        private const double LoadLimit = 25.0;
+
+        private Keyboard? _keys;
+        private Gamepad? _pad;
+        private bool _finished;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (GameSettings.Flag("selftest-hotkey-capture"))
+                new GameObject("Hotkey capture self-test").AddComponent<HotkeyCaptureTest>();
+        }
+
+        private void Start() => StartCoroutine(Run());
+
+        private void OnDestroy() => RemoveDevices();
+
+        private static void Say(string what) => Debug.Log($"ffx selftest hotkey-capture: {what}");
+
+        private void EnsureKeyboard()
+        {
+            if (_keys != null) return;
+            InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+            _keys = InputSystem.AddDevice<Keyboard>();
+        }
+
+        private void Press(params Key[] keys)
+        {
+            EnsureKeyboard();
+            _keys!.MakeCurrent();
+            InputSystem.QueueStateEvent(_keys, new KeyboardState(keys));
+        }
+
+        private IEnumerator Tap(Key key)
+        {
+            Press(key);
+            for (int i = 0; i < 3; i++) yield return null;
+            Press();
+            for (int i = 0; i < 3; i++) yield return null;
+        }
+
+        private IEnumerator TypeKey(Key key, char ch)
+        {
+            EnsureKeyboard();
+            _keys!.MakeCurrent();
+            InputSystem.QueueStateEvent(_keys, new KeyboardState(key));
+            InputSystem.QueueTextEvent(_keys, ch);
+            for (int i = 0; i < 3; i++) yield return null;
+            InputSystem.QueueStateEvent(_keys, new KeyboardState());
+            for (int i = 0; i < 3; i++) yield return null;
+        }
+
+        private void SendPad(GamepadState state)
+        {
+            if (_pad == null)
+            {
+                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+                _pad = InputSystem.AddDevice<Gamepad>();
+            }
+            _pad.MakeCurrent();
+            InputSystem.QueueStateEvent(_pad, state);
+        }
+
+        private IEnumerator TapPad(GamepadButton button)
+        {
+            SendPad(new GamepadState().WithButton(button));
+            for (int i = 0; i < 3; i++) yield return null;
+            SendPad(new GamepadState());
+            for (int i = 0; i < 3; i++) yield return null;
+        }
+
+        private void RemoveDevices()
+        {
+            if (_keys != null)
+            {
+                InputSystem.QueueStateEvent(_keys, new KeyboardState());
+                InputSystem.RemoveDevice(_keys);
+                _keys = null;
+            }
+            if (_pad != null)
+            {
+                InputSystem.QueueStateEvent(_pad, new GamepadState());
+                InputSystem.RemoveDevice(_pad);
+                _pad = null;
+            }
+        }
+
+        private static bool Ready() =>
+            GameHost.Instance is { Started: true } host && !host.StartupPackPending && host.View.Current is { } s
+            && s.World.PlayerControl && !s.World.Battle && !s.World.MapChange && Ui.Instance is { Pause: { Warm: true } };
+
+        private IEnumerator Run()
+        {
+            double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 150);
+            double readySince = -1;
+            while (true)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now > deadline) { Finish(false, "the field with player control never came"); yield break; }
+                if (GameHost.Instance is { Error: { Length: > 0 } error }) { Finish(false, $"the game failed: {error}"); yield break; }
+                if (Ready()) { if (readySince < 0) readySince = now; } else readySince = -1;
+                if (readySince >= 0 && now - readySince > 1.5) break;
+                yield return null;
+            }
+
+            var host = GameHost.Instance!;
+            if (FindAnyObjectByType<FpsOverlay>() is not { } overlay) { Finish(false, "FpsOverlay not installed"); yield break; }
+            FpsHud.InstallForTest(overlay);
+            if (MapView.Instance is not { } roomMap) { Finish(false, "MapView not installed"); yield break; }
+            if (DebugLauncher.Instance is not { } launcher) { Finish(false, "DebugLauncher not installed"); yield break; }
+            if (RoomGraphView.Instance is not { } graph) { Finish(false, "RoomGraphView not installed"); yield break; }
+            for (int i = 0; i < 5; i++) yield return null;
+
+            // 1. Open debug launcher with ~ and walk to Room graph via keyboard.
+            Say("in field; opening debug launcher via ~");
+            yield return Tap(Key.Backquote);
+            double began = Time.realtimeSinceStartupAsDouble;
+            while (!launcher.IsOpen)
+            {
+                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "~ did not open debug launcher"); yield break; }
+                yield return null;
+            }
+
+            int entries = LauncherEntries.Entries.Count;
+            int steps = 0;
+            while (steps <= entries && (uint)launcher.Cursor < (uint)entries && LauncherEntries.Entries[launcher.Cursor].Id != "room-graph")
+            {
+                yield return Tap(Key.DownArrow);
+                steps++;
+            }
+            if ((uint)launcher.Cursor >= (uint)entries || LauncherEntries.Entries[launcher.Cursor].Id != "room-graph")
+            { Finish(false, "could not navigate debug launcher to 'room-graph'"); yield break; }
+            yield return Tap(Key.Enter);
+
+            began = Time.realtimeSinceStartupAsDouble;
+            while (!graph.IsOpen)
+            {
+                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "Enter did not open Room graph"); yield break; }
+                yield return null;
+            }
+            began = Time.realtimeSinceStartupAsDouble;
+            while (graph.IsLoading || graph.Model == null || graph.Layout == null)
+            {
+                if (!string.IsNullOrEmpty(graph.LoadError)) { Finish(false, $"room graph load error: {graph.LoadError}"); yield break; }
+                if (Time.realtimeSinceStartupAsDouble - began > LoadLimit) { Finish(false, "room graph load timed out"); yield break; }
+                yield return null;
+            }
+            if (!host.Captured || host.HotkeysFree)
+            { Finish(false, $"expected captured/blocked hotkeys while room graph open (captured={host.Captured}, free={host.HotkeysFree})"); yield break; }
+            Say("ok   room graph open and capturing input");
+
+            // 2. Focus search via /, then type "m-" and press R3, F8, F9 through InputSystem devices.
+            yield return Tap(Key.Slash);
+            began = Time.realtimeSinceStartupAsDouble;
+            while (graph.InputState != RoomGraphInputState.Search)
+            {
+                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "/ did not focus room graph search"); yield break; }
+                yield return null;
+            }
+            if (!FfxuKeys.TextFieldFocused())
+            { Finish(false, "FfxuKeys.TextFieldFocused() was false while search TextField had focus"); yield break; }
+
+            bool fpsBefore = FpsHud.Requested;
+            bool frameTimesBefore = overlay.IsShowing;
+            bool audioBefore = AudioReplacements.Enabled;
+            if (roomMap.State.HoldsGame || MapView.Active)
+            { Finish(false, "room map was unexpectedly open before typing"); yield break; }
+
+            yield return TypeKey(Key.M, 'm');
+            yield return TypeKey(Key.Minus, '-');
+            yield return TapPad(GamepadButton.RightStick);
+            yield return Tap(Key.F8);
+            yield return Tap(Key.F9);
+            for (int i = 0; i < 4; i++) yield return null;
+
+            string typed = graph.SearchField?.value ?? "";
+            if (typed != "m-")
+            { Finish(false, $"expected search box to hold 'm-', got '{typed}'"); yield break; }
+            if (roomMap.State.HoldsGame || MapView.Active)
+            { Finish(false, "m or R3 opened the room map while room graph search held input"); yield break; }
+            if (FpsHud.Requested != fpsBefore)
+            { Finish(false, $"'-' flipped FPS display wish ({fpsBefore} -> {FpsHud.Requested}) while room graph search held input"); yield break; }
+            if (overlay.IsShowing != frameTimesBefore)
+            { Finish(false, "F9 toggled frame times while room graph held input"); yield break; }
+            if (AudioReplacements.Enabled != audioBefore)
+            { Finish(false, "F8 toggled sound replacements while room graph held input"); yield break; }
+            Say($"ok   search holds '{typed}'; room map shut, FPS wish={FpsHud.Requested}, F8/F9 stayed quiet");
+
+            // 3. First Esc exits search; second Esc closes graph while holding M (verifies held-key release block).
+            yield return Tap(Key.Escape);
+            began = Time.realtimeSinceStartupAsDouble;
+            while (graph.InputState == RoomGraphInputState.Search)
+            {
+                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "first Esc did not leave search"); yield break; }
+                yield return null;
+            }
+
+            // Hold M while pressing and releasing Escape to close the graph.
+            Press(Key.M, Key.Escape);
+            for (int i = 0; i < 3; i++) yield return null;
+            Press(Key.M);
+            began = Time.realtimeSinceStartupAsDouble;
+            while (graph.IsOpen || RoomGraphView.Open || host.Captured)
+            {
+                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "second Esc did not close room graph / release capture"); yield break; }
+                yield return null;
+            }
+            // Keep M held for several frames after release: room map must NOT open from the held key.
+            for (int i = 0; i < 8; i++) yield return null;
+            if (roomMap.State.HoldsGame || MapView.Active)
+            { Finish(false, "M held across capture release opened the room map"); yield break; }
+            Press();
+            for (int i = 0; i < 6; i++) yield return null;
+            Say("ok   graph closed; M held across capture release stayed quiet");
+
+            // 4. Fresh M press now opens the room map again.
+            yield return Tap(Key.M);
+            began = Time.realtimeSinceStartupAsDouble;
+            while (!roomMap.State.HoldsGame)
+            {
+                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "fresh M after closing graph did not open room map"); yield break; }
+                yield return null;
+            }
+            Say("ok   fresh M opened room map");
+
+            // Cleanly close room map before exiting.
+            yield return Tap(Key.Escape);
+            began = Time.realtimeSinceStartupAsDouble;
+            while (roomMap.State.HoldsGame || host.Captured)
+            {
+                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "Esc did not close room map"); yield break; }
+                yield return null;
+            }
+
+            Finish(true, "room graph search kept 'm-' with room map/FPS/F8/F9 quiet, held M blocked at release, fresh M opened room map");
+        }
+
+        private void Finish(bool pass, string why)
+        {
+            if (_finished) return;
+            _finished = true;
+            RemoveDevices();
+            string line = $"ffx selftest: {(pass ? "PASS" : "FAIL")} (selftest-hotkey-capture: {why})";
+            if (pass) Debug.Log(line); else Debug.LogError(line);
+            StartCoroutine(Exit(pass));
+        }
+
+        private static IEnumerator Exit(bool pass)
+        {
+            yield return new WaitForSecondsRealtime(1f);
+            Application.Quit(pass ? 0 : 1);
+        }
+    }
+}
