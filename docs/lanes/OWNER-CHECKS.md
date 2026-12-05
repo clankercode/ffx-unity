@@ -277,6 +277,38 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     blades of grass. Walk Besaid's beach, the crossroads, the valley and the village. Settings › Graphics, "Foliage":
     Off, Low or High (High by default). Entering a room can hitch once for a moment while the grass is set up.
     Result:
+43. **Painted rooms line up with their doors at any window shape** (your save 62; lane B51; landed 178f763; in the
+    first build after 043). In rooms with a painted background, the 3D doors, props and people now sit on their
+    painted places at 4:3, 16:9 and wider windows such as yours (about 2.23:1), as the camera pans or sways. Past 16:9
+    the painting's sides are filled with a soft, darkened blur of its own edges instead of black. Load your save 62
+    (the Liki's door) in your usual window. At 16:9 nothing changes.
+    Result:
+44. **GPU upscalers for movies, and for the game below 100% Render scale** (lane B45; landed 996217b; in the first
+    build after 044). Settings › Graphics › Upscalers picks how full-screen movies are scaled up: Off (bilinear),
+    Lanczos, AMD FSR 1 (the default, at 80% sharpness), NVIDIA NIS or Anime4K (Fast or Quality). "Apply to: Movies and
+    the game" also scales the game picture whenever Render scale is under 100%; the menus stay sharp at full size.
+    Watch a CG movie (the Luca one on save 22, or any) with FSR 1 and then Off, and look at faces and edges. The
+    side-by-side gallery at http://x-boss:10435/ffxu/upscalers/index.html is waiting for your picks.
+    Result:
+45. **Mouse aim follows each battle's target keys** (lane B49; landed b6ae6dc; in the first build after 044). Each
+    battle's camera sets which arrow keys walk the target cursor along a side and which swap sides. The mouse now
+    matches it: hovering walks the cursor along the side you point at and never swaps sides, and clicking a body on
+    the other side swaps and picks that one. Try it in the Kimahri fight and the Garuda fight, where the camera turns,
+    and in any ordinary fight.
+    Result:
+46. **Third person nearer, with see-through scenery** (your request; lane B41; landed ca284c5; in the first build
+    after 044). Third person now sits about a third as far back as before, and a wall or tree between the camera and
+    Tidus thins to a fine dither around him instead of hiding him. The mouse wheel (or the operations menu's row)
+    sets the distance from 0.45× to 10×. Tab locks the cursor to the camera; with the lock on, E answers a choice and
+    Q backs out, W/S move a choice's cursor, and at a Cloister the skip offer takes E and Q too. R recentres. In the
+    Free camera the wheel sets the field of view. Walk Besaid's village and the beach in Third person; talk to the
+    save sphere with the lock on.
+    Result:
+47. **The battle results over the world, in glass** (your request; lane B50; landed 0625f45; in the first build
+    after 044). In Remastered the battle results now sit over a frosted picture of the place you were in before the
+    battle, as the Esc menu does; Settings › Graphics › menu backdrop picks Glass, Blur or Dim. Classic keeps its
+    gradient. Win any fight in Besaid and watch the results open and close (no flash on closing).
+    Result:
 
 ## Done
 

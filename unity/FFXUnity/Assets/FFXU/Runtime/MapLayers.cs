@@ -15,11 +15,20 @@ namespace FFXU.Runtime
     internal sealed class MapLayers
     {
         public static readonly int[] BlendedMaps = { 0xa0, 0xa1, 0x101, 0x16c };
+        /// <summary>
+        /// Lane B51 (<c>room-aspect</c>): the PC game's target aspect (16:9). Squeezed 2D rooms keep the PS2's 4:3
+        /// camera aspect across a 4/3 vertical squeeze, giving horizontal scale (4/3) / (16/9) = 3/4 against height;
+        /// unsqueezed 2D screens also fill the 16:9 frame. Scaling layer x by <see cref="HorizontalScale"/> matches
+        /// <see cref="StateView3D"/>'s 3D Hor+ projection at every window shape.
+        /// </summary>
+        internal const float PaintingAspect = 16f / 9f;
         private static readonly Regex LayerName = new(@"scene(\d+)layer(\d+)", RegexOptions.CultureInvariant);
         private string _wanted = "", _pending = "", _ready = "", _shown = "";
         private Task<ClassicLibrary.Instance?>? _task;
         private ClassicLibrary.Instance? _readyModel, _model;
         private readonly List<(Renderer Renderer, int Scene, int Id, float Depth)> _layers = new();
+        private readonly List<Renderer> _visible = new();
+        private RoomSideFill? _sideFill;
         private int _map = -1;
         // lane B19: the shown layers' texture animations (null: this room's layers have none)
         private TextureAnimations? _animations;
@@ -37,7 +46,60 @@ namespace FFXU.Runtime
         /// <summary>Lane B19: the layers' texture animations take the frames the game shows (nothing in a room without them).</summary>
         internal void Animate(FFXU.Interop.FfxGame game, long decoded, long update, bool held) =>
             _animations?.Tick(game, decoded, update, held, _lib?.TextureRequests);
-        internal void Dispose() { _animations?.Dispose(); _animations = null; }
+        /// <summary>
+        /// Horizontal clip-space scale for 2D layers at <paramref name="windowAspect"/>: <c>PaintingAspect / windowAspect</c>.
+        /// Exactly 1 at 16:9, wider than 1 (cropping sides to match 3D) below 16:9, narrower than 1 above 16:9.
+        /// </summary>
+        internal static float HorizontalScale(float windowAspect) =>
+            float.IsFinite(windowAspect) && windowAspect > 1e-4f ? PaintingAspect / windowAspect : 1f;
+        /// <summary>The <c>_ffx_layer_window</c> global vector: (offsetY, scaleY, shiftX, shiftY).</summary>
+        internal static Vector4 LayerWindow(GameStateView.CameraFrame c) => c.Squeezed
+            ? new Vector4(.33333337f - 2 * c.Pan, 4f / 3, c.Shift.x, c.Shift.y) : new Vector4(0, 1, c.Shift.x, c.Shift.y);
+        /// <summary>The painting's horizontal clip-space edges (-scaleX + shiftX, +scaleX + shiftX).</summary>
+        internal static (float LeftX, float RightX) PaintingBoundsNdcFromScale(float scaleX, float shiftX) =>
+            (-scaleX + shiftX, scaleX + shiftX);
+        /// <summary>The painting's horizontal clip-space edges at <paramref name="windowAspect"/> and <paramref name="shiftX"/>.</summary>
+        internal static (float LeftX, float RightX) PaintingBoundsNdc(float windowAspect, float shiftX) =>
+            PaintingBoundsNdcFromScale(HorizontalScale(windowAspect), shiftX);
+        /// <summary>True when the window is wider than the 16:9 painting and at least one side strip is visible.</summary>
+        internal static bool NeedsSideFill(float windowAspect, float shiftX)
+        {
+            float scaleX = HorizontalScale(windowAspect);
+            if (scaleX >= 1f - 1e-4f) return false;
+            var (leftX, rightX) = PaintingBoundsNdcFromScale(scaleX, shiftX);
+            return leftX > -1f || rightX < 1f;
+        }
+        /// <summary>
+        /// Maps a 2D layer PS2 pixel (<paramref name="px"/> in 0..512, <paramref name="py"/> in 0..448) to logical
+        /// NDC, mirroring <c>ClassicSurface.hlsl</c>'s <c>FFX_LAYER</c> vertex block.
+        /// </summary>
+        internal static Vector2 LayerToNdc(float px, float py, GameStateView.CameraFrame c, float windowAspect)
+        {
+            float scaleX = HorizontalScale(windowAspect);
+            var w = LayerWindow(c);
+            float x = (px - 256f) / 256f * scaleX + w.z;
+            float y = (-(py - 224f) / 224f + w.w) * w.y + w.x;
+            return new Vector2(x, y);
+        }
+        /// <summary>
+        /// The 3D camera projection <see cref="StateView3D"/> builds for <paramref name="c"/> at
+        /// <paramref name="windowAspect"/>, exposed here for mapping tests.
+        /// </summary>
+        internal static Matrix4x4 Projection3D(GameStateView.CameraFrame c, float windowAspect, float near, float far)
+        {
+            float squeeze = c.Squeezed ? 4f / 3f : 1f;
+            float h = near * Mathf.Tan(c.FovY / 2f) / squeeze;
+            float w = h * windowAspect;
+            float dx = -c.Shift.x * w;
+            float dy = -(c.Shift.y * squeeze + (c.Squeezed ? c.OffsetY : 0f)) * h;
+            return Matrix4x4.Frustum(-w + dx, w + dx, -h + dy, h + dy, near, far);
+        }
+        private static float CurrentAspect()
+        {
+            if (StateView3D.ClassicCamera is { } cam && cam.pixelHeight > 0) return cam.aspect;
+            return Screen.height > 0 ? Screen.width / (float)Screen.height : PaintingAspect;
+        }
+        internal void Dispose() { _animations?.Dispose(); _animations = null; _sideFill?.Dispose(); _sideFill = null; }
         internal void Load(ClassicLibrary lib, Transform parent, string level, CancellationToken cancel)
         {
             _lib = lib;
@@ -70,7 +132,7 @@ namespace FFXU.Runtime
             _animations?.Dispose(); _animations = null;
             _shown = level; _layers.Clear(); _map = -1;
             _model = level == _ready ? _readyModel : null;
-            if (_model == null) return;
+            if (_model == null) { _sideFill?.SetInactive(); return; }
             _model.Root.SetActive(true);
             foreach (var part in _model.Parts)
             {
@@ -88,7 +150,7 @@ namespace FFXU.Runtime
         internal void Tick(Snapshot s, float far, GameStateView.CameraFrame c)
         {
             if (_ready == _shown && _readyModel != null && _readyModel != _model) Show(_shown);
-            if (_layers.Count == 0) return;
+            if (_layers.Count == 0) { _sideFill?.SetInactive(); return; }
             if (_map != s.World.Map)
             {
                 _map = s.World.Map;
@@ -96,17 +158,29 @@ namespace FFXU.Runtime
                 for (int i = 0; i < _layers.Count; i++)
                     foreach (var mat in _layers[i].Renderer.sharedMaterials) ClassicMaterials.LayerPass(mat, atc, 2501 + i);
             }
+            float aspect = CurrentAspect();
+            float scaleX = HorizontalScale(aspect);
+            var window = LayerWindow(c);
             Shader.SetGlobalFloat("_ffx_layer_far", far * .99f);
-            Shader.SetGlobalVector("_ffx_layer_window", c.Squeezed
-                ? new Vector4(.33333337f - 2*c.Pan,4f/3,c.Shift.x,c.Shift.y) : new Vector4(0,1,c.Shift.x,c.Shift.y));
+            Shader.SetGlobalFloat("_ffx_layer_scale_x", scaleX);
+            Shader.SetGlobalVector("_ffx_layer_window", window);
             var live = s.Layers.Valid ? s.Layers : null;
+            _visible.Clear();
             foreach (var (r, scene, id, _) in _layers)
             {
                 bool shown = true;
                 if (live != null)
                     foreach (var e in live.Entries) if (e.Scene == scene && e.Id == id) shown = e.Shown;
-                r.enabled = shown && scene == (live?.Scene ?? 0) && (live?.Drawn ?? true);
+                bool on = shown && scene == (live?.Scene ?? 0) && (live?.Drawn ?? true);
+                r.enabled = on;
+                if (on) _visible.Add(r);
             }
+            if (_visible.Count > 0 && NeedsSideFill(aspect, c.Shift.x))
+            {
+                _sideFill ??= RoomSideFill.Create();
+                _sideFill?.SetActive(_visible, scaleX, window);
+            }
+            else _sideFill?.SetInactive();
         }
     }
 }
