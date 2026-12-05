@@ -6,7 +6,9 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using Unity.Collections;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace FFXU.Runtime
 {
@@ -19,13 +21,16 @@ namespace FFXU.Runtime
     /// where the main thread spent each frame (<c>ffxu_host_cost</c>: frame, animate, update, render, flip, the time
     /// outside the frame, the main thread's CPU and <c>Sg_CanSpeedUp</c>'s answers). The host's sampler writes each
     /// entry's samples under the run's data folder (<c>host-cost/samples.ENTRY.*</c>). A scene that never settles fails
-    /// within the timeout.
+    /// within the timeout. <c>--host-cost-clip=DIR</c> (under the run's data folder unless rooted) holds the frame rate at
+    /// 60 and keeps every rendered frame of each entry's window as a JPEG (<c>DIR/ENTRY/NNNN.jpg</c>, with
+    /// <c>DIR/frames.csv</c>: the update and time of each), to see that the characters move: not a timing run.
     /// </summary>
     internal sealed class HostCostTest : MonoBehaviour
     {
         private string _plan = "";
         private bool _started;
         private double _lastInput;
+        private ClipWriter? _clip;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -68,6 +73,11 @@ namespace FFXU.Runtime
             foreach (var overlay in FindObjectsByType<StateOverlay>(FindObjectsSortMode.None)) overlay.enabled = false;
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = GameSettings.Int("host-cost-fps", 120);
+            if (GameSettings.Arg("host-cost-clip") is { Length: > 0 } clipDir)
+            {
+                _clip = new ClipWriter(Path.GetFullPath(Path.IsPathRooted(clipDir) ? clipDir : Path.Combine(Paths.Data, clipDir)));
+                Application.targetFrameRate = 60;
+            }
             float seconds = GameSettings.Int("host-cost-seconds", 6);
             int loaded = GameSettings.Int("devsave", 0);
             var summary = new StringBuilder();
@@ -141,9 +151,16 @@ namespace FFXU.Runtime
             long updateFrom = host.View.Current?.Update ?? 0;
             var updateMs = new List<double>();
             double updates = 0, updateSum = 0, start = Time.realtimeSinceStartupAsDouble;
+            _clip?.Start(name);
+            var endOfFrame = new WaitForEndOfFrame();
             while (Time.realtimeSinceStartupAsDouble - start < seconds)
             {
                 Fight(host);
+                if (_clip != null)
+                {
+                    yield return endOfFrame;
+                    if (host.View.Current is { } shown) _clip.Frame(shown.Update);
+                }
                 yield return null;
                 if (game.Timing() is { } window && Field(window, "updates") is double n && n > 0)
                 {
@@ -182,10 +199,70 @@ namespace FFXU.Runtime
             return double.TryParse(end < 0 ? line.Substring(at) : line.Substring(at, end - at), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : null;
         }
 
-        private static void Finish(bool pass, string why)
+        private void Finish(bool pass, string why)
         {
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} (host-cost: {why})");
+            StartCoroutine(Quit(pass));
+        }
+
+        private IEnumerator Quit(bool pass)
+        {
+            // a clip's last frames are written on worker threads
+            if (_clip != null) yield return new WaitForSecondsRealtime(1.5f);
             Application.Quit(pass ? 0 : 1);
+        }
+
+        /// <summary>Every rendered frame of an entry as a JPEG, with the update it shows (lane R5's writer).</summary>
+        private sealed class ClipWriter
+        {
+            private readonly string _dir;
+            private readonly StreamWriter _csv;
+            private string _tag = "";
+            private int _frame, _pending;
+
+            public ClipWriter(string dir)
+            {
+                _dir = dir;
+                Directory.CreateDirectory(dir);
+                _csv = new StreamWriter(Path.Combine(dir, "frames.csv")) { AutoFlush = true };
+                _csv.WriteLine($"# rows from the top: {!SystemInfo.graphicsUVStartsAtTop}; {SystemInfo.graphicsDeviceType}");
+                _csv.WriteLine("clip,frame,update,real_time_s");
+            }
+
+            public void Start(string tag)
+            {
+                _tag = tag;
+                _frame = 0;
+                Directory.CreateDirectory(Path.Combine(_dir, tag));
+            }
+
+            public void Frame(long update)
+            {
+                if (_pending > 24) { _csv.WriteLine($"{_tag},skipped,{update},{Time.realtimeSinceStartupAsDouble:F4}"); return; }
+                var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
+                ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
+                string file = Path.Combine(_dir, _tag, $"{_frame:0000}.jpg");
+                _csv.WriteLine($"{_tag},{_frame},{update},{Time.realtimeSinceStartupAsDouble:F4}");
+                _frame++;
+                System.Threading.Interlocked.Increment(ref _pending);
+                int w = rt.width, h = rt.height;
+                AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, request =>
+                {
+                    RenderTexture.ReleaseTemporary(rt);
+                    if (request.hasError) { System.Threading.Interlocked.Decrement(ref _pending); return; }
+                    var data = new NativeArray<byte>(request.GetData<byte>(), Allocator.Persistent);
+                    System.Threading.Tasks.Task.Run(() =>
+                    {
+                        try
+                        {
+                            var jpg = ImageConversion.EncodeNativeArrayToJPG(data, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB, (uint)w, (uint)h, 0, 88);
+                            File.WriteAllBytes(file, jpg.ToArray());
+                            jpg.Dispose();
+                        }
+                        finally { data.Dispose(); System.Threading.Interlocked.Decrement(ref _pending); }
+                    });
+                });
+            }
         }
     }
 }
