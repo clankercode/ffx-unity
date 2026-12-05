@@ -153,6 +153,10 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
       the "All enemies"/"All allies" heading to confirm. Grenade itself wasn't reachable by the check; try it.
     - Auron's Bushido shows your keys (for example ↓←↑→ S D X C) or your pad's buttons.
     Result:
+23. **Klikk's subtitle when Rikku arrives** (landed 2cca0e7; in the first build after 035). Your save 32: in the
+    Klikk fight, when Rikku arrives, the window should show her line ("Gimme a break!!!"), not Tidus's earlier "Just
+    hold on. I'll get more wood!". Checked live on save 32 up to the grenade tutorial.
+    Result:
 
 ## Done
 
