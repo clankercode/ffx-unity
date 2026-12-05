@@ -1,0 +1,7 @@
+# A sample FFXU mod (docs/modding.md): a toast when a battle starts and when it ends, with how long it took.
+id = "battle-log"
+name = "Battle log"
+version = "1.0.0"
+api = 1
+entry = "main.lua"
+enabled = true

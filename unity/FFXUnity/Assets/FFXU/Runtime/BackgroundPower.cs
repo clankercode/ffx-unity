@@ -88,7 +88,11 @@ namespace FFXU.Runtime
         /// <summary>Checks and benches that end the run themselves but aren't <see cref="Boot.SelfEndingFlags"/>: each sets
         /// its own frame rate (most of them unlimited), and on the test box's desktop the focus moves whenever another
         /// player opens a window, so a throttle would cap their timings at 30 fps (LookTest fails on it).</summary>
-        internal static readonly string[] CheckFlags = { "--look-test", "--screen-bench", "--fx-sandbox", "--map-chest-check", "--pose-shots", "--setup-sea-stills" };
+        internal static readonly string[] CheckFlags =
+        {
+            "--look-test", "--screen-bench", "--fx-sandbox", "--map-chest-check", "--pose-shots", "--setup-sea-stills",
+            "--camera-cost",
+        };
 
         /// <summary>Whether <paramref name="args"/> run a self-ending check: <see cref="Boot.IsSelfEnding"/>, the picture
         /// and timing checks (<see cref="Setup.LoadingScreen.PictureFlags"/>) and <see cref="CheckFlags"/>.</summary>
