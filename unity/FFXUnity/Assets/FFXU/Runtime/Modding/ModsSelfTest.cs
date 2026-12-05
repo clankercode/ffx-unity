@@ -158,6 +158,7 @@ namespace FFXU.Modding
             Debug.Log("ffx selftest mods: check ok: battle-log's start toast: " + startToast);
             double battleDeadline = Time.realtimeSinceStartupAsDouble + 180, nextTap = 0;
             string endToast = null;
+            int boosters = 0; // F2 and F4 once each: the snapshot's flags lag a tap, and a second tap turns them off again
             while (endToast == null)
             {
                 var s = host.View.Current;
@@ -167,9 +168,11 @@ namespace FFXU.Modding
                 if (s != null && now >= nextTap)
                 {
                     nextTap = now + .5;
-                    if (s.World.Battle && !s.Boosters.Powerup) host.Tap(0x3c); // F2: the game's own boosters end it
-                    else if (s.World.Battle && !s.Boosters.AutoBattle) host.Tap(0x3e); // F4
-                    else host.TapUpdates(0x1c, 2); // Enter: the turns and the results
+                    // the game's own boosters (some battles refuse Auto battle), then Enter: the default command each
+                    // turn, and the results
+                    if (s.World.Battle && boosters == 0 && !s.Boosters.Powerup) { host.Tap(0x3c); boosters = 1; } // F2
+                    else if (s.World.Battle && boosters <= 1 && !s.Boosters.AutoBattle) { host.Tap(0x3e); boosters = 2; } // F4
+                    else { boosters = Math.Max(boosters, 2); host.TapUpdates(0x1c, 2); }
                 }
                 endToast = Find(mods.Toasts, toasts, "Battle 1 over in ");
                 yield return null;
