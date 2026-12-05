@@ -178,6 +178,25 @@ The game's mix comes out one bus at a time: music, ambience (a `loop`-group even
 - `--media-whole-mix` turns the buses off: the whole mix is stretched as one (B18 slice 2's way), the A/B baseline.
 - `--audio-bus-dump=S` writes S seconds of each bus's input and the output to `bus-dump/<bus>.f32` and `out.f32` in the run's data folder (raw stereo float at 48 kHz), from the sample's start; with `--media-whole-mix`, `effects.f32` holds the whole mix as it came in. Fetch them with `tools/test-box.sh (not published) fetch STAMP/data/bus-dump`.
 
+## Master and Background volume
+
+Settings > Audio's Master, and Background (the share kept while the window doesn't have the focus), act in two places
+that never both scale one sound. The listener volume (`AudioListener.volume`) scales the clip sources: movies and
+replacement tracks. `GameAudio.Gain` scales the game's own mix, inside GameAudio's filter, eased over 0.1 s
+(`GainRamp`). Unity applies the listener volume to a source before its filters run, so it never reaches the mix
+GameAudio writes in `OnAudioFilterRead` (lane B34, measured on test-box: the same output level at listener volume 0.406
+and 0.055, which is why Background did nothing).
+
+`--selftest-focus-audio --audio --devsave=7 --language=en` (a GPU run on test-box, sound on, no `--assume-focus`)
+sets Master 0.406 with Background 0.135, then 1, for the run only. It sends the window's focus events and measures
+`AudioListener.GetOutputData` against each source's raw level: a bare filter-written tone (the gotcha, logged only),
+a clip tone, and the game's mix. It passes when the clip and the game leave Unity at Master × (focused ? 1 :
+Background), within 15% (`ffx focus-audio:` lines in the log).
+
+```
+tools/test-box.sh (not published) run --timeout 240 -- --devsave=7 --language=en --audio --selftest-focus-audio --selftest-timeout=200
+```
+
 ## Characters ready before a room shows
 
 A room is not shown until every character the game is drawing in it has its model (or the model failed, or 8 s have passed). The previous picture stays up meanwhile, and the loading screen, once its delay has passed, stays up with it. When those characters are already in the snapshot, the room shows on the same frame the map is ready. A map that was already loaded is ready before the event jump places anyone, so that entry waits a moment for them (at most about a second and a half) and then for their models. `--no-hold` is the old reveal, for comparison.

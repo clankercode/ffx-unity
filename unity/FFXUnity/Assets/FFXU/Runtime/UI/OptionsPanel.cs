@@ -703,11 +703,6 @@ namespace FFXU.Runtime.UI
         }
         private static bool _focused = true;
         private static void OnFocus(bool focused) { _focused = focused; ApplyAudio(UserSettings.Effective()); }
-        /// <summary>
-        /// Master and Background go to the AudioListener (one place: the game's mix, the replacement tracks and the
-        /// movies all play through it, so nothing is scaled twice); the game's master stays at its own level.
-        /// Movies scale a replacement movie's soundtrack (MovieView.Volume).
-        /// </summary>
         private static string BusSpeedText(bool gameSpeed, string arg) =>
             (gameSpeed ? "Game speed" : "Normal") + (GameSettings.Arg(arg) != null ? " (this run)" : "");
 
@@ -718,12 +713,28 @@ namespace FFXU.Runtime.UI
             FfxGame.SetAudioRealtime(FfxGame.AmbienceBus, !s.AmbienceAtGameSpeed);
         }
 
+        /// <summary>The share of the volume that leaves the game: Master (0 when muted) × Background (0 when muted) while
+        /// the window hasn't the focus.</summary>
+        internal static float OutputGain(UserSettings s, bool focused)
+        {
+            float master = s.MuteMaster ? 0 : s.Master;
+            float background = s.MuteBackground ? 0 : s.Background;
+            return master * (focused ? 1 : background);
+        }
+
+        /// <summary>
+        /// Master and Background, in two places that never both scale one sound: the AudioListener for the clip sources
+        /// (replacement tracks and movies), and <see cref="GameAudio.Gain"/> for the game's mix, which Unity's listener
+        /// volume doesn't reach (lane B34: it scales a source before its filters, and GameAudio writes the mix in its
+        /// filter). A muted run (AudioPolicy) keeps the listener at 0. The game's master stays at its own level.
+        /// Movies scale a replacement movie's soundtrack (MovieView.Volume).
+        /// </summary>
         private static void ApplyAudio(UserSettings s)
         {
             ApplyBusSpeeds(s);
-            float master = s.MuteMaster ? 0 : s.Master;
-            float background = s.MuteBackground ? 0 : s.Background;
-            AudioListener.volume = master * (_focused ? 1 : background);
+            float gain = OutputGain(s, _focused);
+            AudioListener.volume = AudioPolicy.Muted ? 0 : gain;
+            GameAudio.Gain = gain;
             if (Media.MovieView.Instance is { } movies) movies.Volume = s.MuteMovies ? 0 : s.Movies;
             if (GameHost.Instance is { Started: true, Game: { } game } && _gameVolumes != Key(s))
             {

@@ -11,6 +11,9 @@ namespace FFXU.Runtime
     /// desktop that is only a preference: the output device's rate and speaker layout win. The mix
     /// is then resampled (<see cref="AudioResampler"/>) and put on the first two channels, as the
     /// ABI header asks of the caller. The audio thread allocates nothing and never throws.
+    /// Unity applies <c>AudioListener.volume</c> to a source before its filters run, so the mix this filter writes
+    /// is never scaled by it (measured on test-box, lane B34: the same output RMS at listener volume 0.406 and 0.055).
+    /// Master and Background are applied here instead, as <see cref="Gain"/>, eased over <see cref="GainRamp.Seconds"/>.
     /// </summary>
     [RequireComponent(typeof(AudioSource))]
     public sealed class GameAudio : MonoBehaviour
@@ -24,11 +27,30 @@ namespace FFXU.Runtime
         /// <summary>Set in <see cref="Attach"/> on the main thread (Unity's API may not be touched on the audio thread).</summary>
         private volatile bool _muted;
         public long PulledFrames => Interlocked.Read(ref _pulled);
+        private static float _gain = 1;
+        /// <summary>The level the game's mix leaves Unity at (Master × Background when unfocused; OptionsPanel sets it,
+        /// read lock-free on the audio thread). Clip sources (movies, replacements) follow the listener volume instead.</summary>
+        internal static float Gain
+        {
+            get => Volatile.Read(ref _gain);
+            set => Volatile.Write(ref _gain, float.IsNaN(value) ? 1 : Math.Max(0, Math.Min(1, value)));
+        }
+        private GainRamp _ramp = new(1);
+        /// <summary>Diagnostics (<c>--selftest-focus-audio</c>): when on, the audio thread sums the squares of the mix's
+        /// first channel before the gain (<see cref="MeterRms"/>).</summary>
+        internal static volatile bool Meter;
+        private static double _meterSum;
+        private static long _meterFrames;
+        private static readonly object MeterLock = new();
+        internal static void MeterReset() { lock (MeterLock) { _meterSum = 0; _meterFrames = 0; } }
+        internal static float MeterRms { get { lock (MeterLock) return _meterFrames == 0 ? 0 : (float)Math.Sqrt(_meterSum / _meterFrames); } }
+        private int _rate = SampleRate;
 
         internal void Attach(Interop.FfxGame game)
         {
             _source = GetComponent<AudioSource>();
             _muted = AudioPolicy.Muted;
+            _ramp = new GainRamp(Gain); // starts at the level, no fade-in
             Configure();
             // A looping silent stereo clip schedules the filter even when the game mix is empty.
             _clock = AudioClip.Create("FFXU mix clock", 1024, 2, SampleRate, false);
@@ -67,10 +89,18 @@ namespace FFXU.Runtime
         private void Configure()
         {
             int rate = AudioSettings.outputSampleRate > 0 ? AudioSettings.outputSampleRate : SampleRate;
+            _rate = rate;
             // A new resampler per configuration: the audio thread may still finish a block with the old one.
             Volatile.Write(ref _resampler, new AudioResampler(SampleRate, rate));
             if (rate != SampleRate)
                 Debug.Log($"ffx: audio output is {rate} Hz; the game's {SampleRate} Hz mix is resampled");
+        }
+
+        private static void MeterBlock(float[] data, int channels)
+        {
+            double sum = 0; long n = 0;
+            for (int i = 0; i < data.Length; i += channels) { sum += data[i] * data[i]; n++; }
+            lock (MeterLock) { _meterSum += sum; _meterFrames += n; }
         }
 
         private void OnAudioFilterRead(float[] data, int channels)
@@ -90,11 +120,49 @@ namespace FFXU.Runtime
                 Interlocked.Add(ref _pulled, pulled);
                 // A muted run (AudioPolicy) pulls as a normal run does and hands Unity silence.
                 if (_muted) Array.Clear(data, 0, data.Length);
+                else
+                {
+                    if (Meter) MeterBlock(data, channels);
+                    _ramp.Apply(data, channels, Gain, _rate);
+                }
             }
             catch (Exception)
             {
                 Array.Clear(data, 0, data.Length); // nothing may leave the audio thread
             }
+        }
+    }
+
+    /// <summary>
+    /// A gain that moves to its target in a straight line, at most the whole 0-1 range in <see cref="Seconds"/>, so a
+    /// focus switch or a volume step doesn't click. One thread uses an instance at a time; allocates nothing.
+    /// </summary>
+    public sealed class GainRamp
+    {
+        public const double Seconds = 0.1;
+        public float Current { get; private set; }
+        public GainRamp(float start) => Current = start;
+
+        /// <summary>Scales <paramref name="data"/> (interleaved, <paramref name="channels"/> wide) by the gain, which moves
+        /// toward <paramref name="target"/> by 1 / (<see cref="Seconds"/> × <paramref name="rate"/>) per frame.</summary>
+        public void Apply(float[] data, int channels, float target, int rate)
+        {
+            if (channels <= 0) return;
+            float g = Current;
+            int frames = data.Length / channels;
+            if (g == target)
+            {
+                if (g != 1) for (int i = 0; i < data.Length; i++) data[i] *= g;
+                return;
+            }
+            float step = (float)(1.0 / (Seconds * Math.Max(1, rate)));
+            for (int f = 0, o = 0; f < frames; f++, o += channels)
+            {
+                g = g < target ? Math.Min(target, g + step) : Math.Max(target, g - step);
+                for (int c = 0; c < channels; c++) data[o + c] *= g;
+            }
+            for (int i = frames * channels; i < data.Length; i++) data[i] *= g;
+            Current = g;
         }
     }
 
