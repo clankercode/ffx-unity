@@ -173,8 +173,16 @@ namespace FFXU.Runtime.Looks.Foliage
             rgb.SetPixels32(texture.GetPixels32());
             rgb.Apply();
             Destroy(texture);
-            File.WriteAllBytes(path, rgb.EncodeToPNG());
-            Debug.Log($"ffx foliage check: picture {path}");
+            // a failed write must not end the coroutine with the game held: the check goes on and says so
+            try
+            {
+                File.WriteAllBytes(path, rgb.EncodeToPNG());
+                Debug.Log($"ffx foliage check: picture {path}");
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                Debug.LogError($"ffx foliage check: picture {path} not written: {e.Message}");
+            }
             done(rgb);
         }
 
@@ -260,7 +268,7 @@ namespace FFXU.Runtime.Looks.Foliage
             string dir = Path.Combine(_dir, name);
             _stopWriter = false;
             Directory.CreateDirectory(dir);
-            int was = Application.targetFrameRate;
+            int was = Application.targetFrameRate, vsync = QualitySettings.vSyncCount;
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = 60;
             var writer = new Thread(() =>
@@ -336,6 +344,7 @@ namespace FFXU.Runtime.Looks.Foliage
             if (rt != null) { rt.Release(); Destroy(rt); }
             if (small != null) { small.Release(); Destroy(small); }
             Application.targetFrameRate = was;
+            QualitySettings.vSyncCount = vsync;
             dts.Sort();
             double median = dts.Count > 0 ? dts[dts.Count / 2] : 0, p95 = dts.Count > 0 ? dts[(int)(dts.Count * .95)] : 0;
             _report.AppendLine(FormattableString.Invariant($"  {name}: {kept} frames in {seconds} s, frame time median {median:F1} ms, p95 {p95:F1} ms (16.7 ms is 60 fps): {dir}"));

@@ -164,6 +164,9 @@ namespace FFXU.Tests.EditMode
             Assert.IsTrue(FoliageRuntime.OnGround(floor, new Vector3(on.x, middle.y + 2, on.z)), "a blade on the floor");
             Assert.IsFalse(FoliageRuntime.OnGround(floor, new Vector3(on.x, middle.y + 120, on.z)), "a canopy over the floor");
             Assert.IsFalse(FoliageRuntime.OnGround(floor, new Vector3(on.x, middle.y - 200, on.z)), "a cave under it");
+            // the field clamps to its edge: a point far beyond it, at the floor's height, is not beside the floor
+            var far = new Vector3(floor.FieldRect.x + floor.FieldRect.z + 500, middle.y + 2, on.z);
+            Assert.IsFalse(FoliageRuntime.OnGround(floor, far), "far outside the floor's field");
         }
 
         [Test]
