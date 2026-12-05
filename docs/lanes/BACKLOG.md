@@ -654,7 +654,21 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   frame rate. Classic stays the game's own. The flashing at ×1.5/×2 goes to lane always-1x first; its report lists
   what the falling water is made of (meshes, UV scroll, texture frames, effects), and the brief starts from that.
   Same family as the underwater look and the foliage lanes; a choice gallery (water styles) before building.
+  Lane R10 `falling-water` (Opus high, brief `docs/lanes/briefs/R10-falling-water.md`, 2026-12-06 03:50): survey
+  every fall, three styles in a gallery for the owner's pick, then build it with a Settings row.
 
+- **More plant life (lane R9 `flora`): landed 559f8bf** (owner check 57; agy review fixed 5: a NullReferenceException
+  without a GPU, foliage running before ShadowView (prop casters 21 → 6), moss on Luca's docks and stadium, a
+  145 ms atlas hitch on the first room, a stray duplicate block). GPU +0.34 ms at the crossroads with all on. Left:
+  - `ShadowSettings.HasMapShadowMaterial` (`Runtime/Look/Shadows/ShadowSettings.cs:162-168`) matches only
+    `FFXU/Classic/Map`, so switching Shadows Off → Low/High inside a room drops the swapped `FFXU/Foliage/Map` and
+    `FFXU/Flora/MossMap` prop casters (21 → 6 in `bsvr00`). Accept those two shaders there.
+  - Kilika woods (`klyt00`): the game's upside-down river reflection sits below the water plane, and
+    `FloraUnderwater` grew 249 plants on it. Skip mirrored meshes or require real seabed depth.
+  - Big rooms set up slowly: `SetRoom`'s synchronous `ReadPixels` probes (93-234 reads, 53-158 ms) and `bsil00`'s
+    `BuildGrass` (164 ms on x-left, mostly cliff blades it then discards).
+  - `bsil07`'s sapling bushes on sloped ground.
+  - The owner's gallery picks (keep / change / drop per layer) are still to come.
 - **Recreated trees and bushes on Besaid (foliage approach C)** (owner's pick in the foliage gallery, 2026-12-05
   evening: approach A+B for now, and "Yes, as a later lane" for C). New tree and bush models placed where the game's
   plants stand, in Remastered only. Lane R6 `foliage` writes the scope and risks in its report; brief after R6 lands.
@@ -771,3 +785,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 - **Pose capability bit 7** (ffx-multiplayer, 2026-12-06, PvP step 3, not merged yet): 0x80 = "not taking duels right
   now", meaningful only with 0x40 (PvP). It fills the capability byte, so a later capability needs a new Pose byte:
   keep FFXU's Pose length check lenient when we build one.
+- **Battle sync: the turn timeout** (ffx-multiplayer, 2026-12-06, mod main b7cb616, turn-timeout race fix; no wire
+  change; their `docs/design.md` §3.8, "The turn timeout, for every implementation"). Any battle client:
+  - stops the owner's turn clock at the confirm, not at the next counted turn;
+  - fires a timeout only while the menu is open and no own command was sent for (turn, actor), so at most one command
+    goes out per (battle, turn, actor);
+  - counts a seat move after the owner's confirm but before the turn is counted as a lost menu.
+  Otherwise a late confirm sends a second command and the battle desyncs.
