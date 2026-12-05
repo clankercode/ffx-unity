@@ -1,0 +1,459 @@
+// FFXU (lane B59, intro-fire): Remastered volumetric fire replacement for the opening campfire (znkd06-fp0)
+// and detected environmental braziers/flame cards. Smooth on game time at 1x, 2x and 4x; zero per-frame allocations.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using FFXU.Runtime.Effects;
+using FFXU.Runtime.Effects.Remaster;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.RenderGraphModule;
+using UnityEngine.Rendering.Universal;
+using Camera = UnityEngine.Camera;
+
+namespace FFXU.Runtime.Looks.Fire
+{
+    internal sealed class FireReplacement : EffectReplacement
+    {
+        internal const string CampfireKey = "znkd06-fp0";
+        private const int MaxFires = 12;
+        private const int FlameLayers = 5;
+        private const int EmbersPerFire = 18;
+        private const int QuadsPerFire = 1 + FlameLayers + EmbersPerFire; // 1 coal glow + 5 flame tongues + 18 embers
+        private const int MaxVertices = MaxFires * QuadsPerFire * 4;
+        private const int MaxIndices = MaxFires * QuadsPerFire * 6;
+        private const MeshUpdateFlags Quiet = MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontRecalculateBounds
+            | MeshUpdateFlags.DontNotifyMeshUsers | MeshUpdateFlags.DontResetBoneBounds;
+
+        private struct Vertex
+        {
+            public Vector3 Pos;
+            public Vector4 A;
+            public Vector4 B;
+        }
+
+        private static readonly int TimeId = Shader.PropertyToID("_FireTime");
+        private static readonly int GammaId = Shader.PropertyToID("_FireGamma");
+        private static readonly int SceneDepthId = Shader.PropertyToID("_FireSceneDepth");
+        private static readonly int LightPosRadiusId = Shader.PropertyToID("_FireLightPosRadius");
+        private static readonly int LightColorPowerId = Shader.PropertyToID("_FireLightColorPower");
+        private static readonly int LightSeedId = Shader.PropertyToID("_FireLightSeed");
+
+        private static readonly Vector4 WarmLightColor = new Vector4(0.92f, 0.42f, 0.09f, 1f);
+
+        private readonly Vertex[] _vertices = new Vertex[MaxVertices];
+        private readonly ushort[] _indices = new ushort[MaxIndices];
+        private readonly FireSource[] _sources = new FireSource[MaxFires];
+        private readonly Matrix4x4[] _lightMatrices = new Matrix4x4[MaxFires];
+        private readonly MaterialPropertyBlock[] _lightBlocks = new MaterialPropertyBlock[MaxFires];
+        private readonly List<FireSource> _extraFires = new List<FireSource>(FireDetector.MaxDetected);
+
+        private readonly LightPass _lightPass;
+        private readonly FlamePass _flamePass;
+        private readonly Action<ScriptableRenderContext, Camera> _enqueue;
+
+        private Shader? _shader;
+        private Mesh? _mesh;
+        private Mesh? _cubeMesh;
+        private Material? _material;
+        private Camera? _camera;
+        private UniversalAdditionalCameraData? _cameraData;
+
+        private bool _hooked;
+        private bool _disposed;
+        private bool _campfireActive;
+        private FireSource _campfire;
+        private int _sourceCount;
+        private int _vertexCount;
+        private int _indexCount;
+        private int _started;
+        private double _clock;
+
+        internal int ActiveFires => _sourceCount;
+        internal int Vertices => _vertexCount;
+        internal int Indices => _indexCount;
+        internal long FlamePassFrames { get; private set; }
+        internal long LightPassFrames { get; private set; }
+        internal double Clock => _clock;
+        public override int Started => _started;
+        public override int Showing => _sourceCount;
+        public override string Describe() => $"{_sourceCount} fire(s), {_vertexCount} verts, flame passes {FlamePassFrames}, light passes {LightPassFrames}";
+
+        internal FireReplacement()
+        {
+            _lightPass = new LightPass(this);
+            _flamePass = new FlamePass(this);
+            _enqueue = Enqueue;
+            for (int i = 0; i < MaxFires; i++) _lightBlocks[i] = new MaterialPropertyBlock();
+        }
+
+        internal void SetExtraFires(List<FireSource> extras)
+        {
+            _extraFires.Clear();
+            int n = Math.Min(extras.Count, FireDetector.MaxDetected);
+            for (int i = 0; i < n; i++) _extraFires.Add(extras[i]);
+        }
+
+        public override void OnStart(string id, in EffectContext c)
+        {
+            if (id != CampfireKey) return;
+            _campfireActive = true;
+            _started++;
+            UpdateCampfireBounds(c.Anchor);
+        }
+
+        public override void OnStop(string id, in EffectContext c)
+        {
+            if (id != CampfireKey) return;
+            _campfireActive = false;
+        }
+
+        public override void Tick(string id, in EffectContext c)
+        {
+            if (id == CampfireKey)
+            {
+                _campfireActive = true;
+                UpdateCampfireBounds(c.Anchor);
+            }
+            if (id != null && id != CampfireKey) return;
+
+            _clock += c.Dt;
+
+            if (!FireLook.On)
+            {
+                _sourceCount = 0;
+                _vertexCount = _indexCount = 0;
+                return;
+            }
+
+            _sourceCount = 0;
+            if (_campfireActive) _sources[_sourceCount++] = _campfire;
+            for (int i = 0; i < _extraFires.Count && _sourceCount < MaxFires; i++)
+                _sources[_sourceCount++] = _extraFires[i];
+
+            _vertexCount = _indexCount = 0;
+            if (_sourceCount == 0 || c.Camera == null) return;
+            if (!EnsureResources()) return;
+            Build(c.Camera, c.Gamma);
+        }
+
+        /// <summary>Direct build entry point for EditMode verification (zero-alloc mesh generation check).</summary>
+        internal void BuildForTest(FireSource source, Camera camera, float dt, bool gamma)
+        {
+            _clock += dt;
+            _sources[0] = source;
+            _sourceCount = 1;
+            _vertexCount = _indexCount = 0;
+            if (!EnsureResources()) return;
+            Build(camera, gamma);
+        }
+
+        private void UpdateCampfireBounds(in Matrix4x4 anchor)
+        {
+            Vector3 basePos = anchor.GetColumn(3);
+            float radius = 5.4f;
+            float height = 14.5f;
+            var draw = EffectsRuntime.Instance?.Draw;
+            if (draw != null && FireDetector.MeasureEffect(draw.Capture, draw.IdOf, CampfireKey, out var measuredBase, out float r, out float h))
+            {
+                basePos = measuredBase;
+                radius = r;
+                height = h;
+            }
+            else
+            {
+                basePos.y -= 4.0f;
+            }
+            _campfire = new FireSource
+            {
+                Base = basePos,
+                Radius = radius,
+                Height = height,
+                LightRadius = 68f,
+                Intensity = 1.05f,
+                LightPower = 0.72f,
+                Seed = 0x5A4E4B44u
+            };
+        }
+
+        private bool EnsureResources()
+        {
+            if (_disposed) return false;
+            if (_shader == null) _shader = Resources.Load<Shader>("FfxuRemasterFire");
+            if (_shader == null) return false;
+
+            if (_mesh == null)
+            {
+                _mesh = new Mesh { name = "FFXU Remaster Fire", hideFlags = HideFlags.HideAndDontSave };
+                _mesh.MarkDynamic();
+                _mesh.SetVertexBufferParams(MaxVertices,
+                    new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3),
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 4),
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float32, 4));
+                _mesh.SetIndexBufferParams(MaxIndices, IndexFormat.UInt16);
+                _mesh.subMeshCount = 1;
+                _mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e6f);
+            }
+            if (_cubeMesh == null) _cubeMesh = MakeUnitCube();
+            if (_material == null) _material = new Material(_shader) { name = "FFXU Remaster Fire", hideFlags = HideFlags.HideAndDontSave };
+            if (!_hooked && Application.isPlaying)
+            {
+                _hooked = true;
+                RenderPipelineManager.beginCameraRendering += _enqueue;
+            }
+            return true;
+        }
+
+        private void Build(Camera camera, bool gamma)
+        {
+            var eye = camera.transform;
+            Vector3 right = eye.right;
+            Vector3 up = eye.up;
+            // Upright billboard horizontal axis: keeps flame tongues rising vertically along world +Y.
+            Vector3 flatRight = Vector3.Cross(Vector3.up, eye.forward);
+            if (flatRight.sqrMagnitude < 1e-6f) flatRight = right;
+            else flatRight.Normalize();
+            Vector3 flatForward = Vector3.Cross(flatRight, Vector3.up).normalized;
+
+            float t = (float)(_clock % 10000.0);
+
+            for (int f = 0; f < _sourceCount; f++)
+            {
+                ref var s = ref _sources[f];
+                float seedF = (s.Seed & 0xFFFFu) / 65535f;
+
+                // 1. Warm coal-bed glow nestled at the base of the fire.
+                Vector3 coalCenter = s.Base + Vector3.up * (s.Height * 0.10f);
+                AddCenteredQuad(coalCenter, right, up, s.Radius * 1.45f, s.Radius * 1.05f,
+                    new Vector4(0, 0, seedF, 2f), new Vector4(0.55f * s.Intensity, 1f, 0f, 1f));
+
+                // 2. Five overlapping volumetric flame sheets staggered around the pit for rich 3D depth.
+                for (int l = 0; l < FlameLayers; l++)
+                {
+                    float layerNorm = l / (float)(FlameLayers - 1);
+                    float ang = seedF * 6.2832f + l * 1.2566f;
+                    float radial = l == 0 ? 0f : s.Radius * (0.16f + 0.18f * (l & 1));
+                    Vector3 offset = flatRight * (Mathf.Cos(ang) * radial)
+                                   + flatForward * (Mathf.Sin(ang) * radial)
+                                   + Vector3.up * (-s.Height * 0.04f + l * s.Height * 0.02f);
+
+                    float width = s.Radius * (l == 0 ? 1.15f : (0.78f + 0.34f * Hash01(s.Seed, (uint)l, 1)));
+                    float height = s.Height * (l == 0 ? 1.15f : (0.82f + 0.42f * Hash01(s.Seed, (uint)l, 2)));
+                    float speed = 0.85f + 0.40f * Hash01(s.Seed, (uint)l, 3);
+                    float layerSeed = seedF + l * 0.317f;
+                    float layerIntensity = s.Intensity * (l == 0 ? 0.68f : 0.42f);
+
+                    AddBaseQuad(s.Base + offset, flatRight, Vector3.up, width, height,
+                        new Vector4(0, 0, layerSeed, 0f), new Vector4(layerIntensity, speed, layerNorm, 1f));
+                }
+
+                // 3. Eighteen rising sparks/embers drifting upward on gentle spirals and cooling as they climb.
+                for (int e = 0; e < EmbersPerFire; e++)
+                {
+                    float r0 = Hash01(s.Seed, (uint)e, 10);
+                    float r1 = Hash01(s.Seed, (uint)e, 11);
+                    float r2 = Hash01(s.Seed, (uint)e, 12);
+                    float r3 = Hash01(s.Seed, (uint)e, 13);
+                    float life = 1.6f + 2.2f * r0;
+                    float phase = ((t / life) + r1) % 1.0f;
+                    if (phase < 0f) phase += 1f;
+
+                    float swirl = r2 * 6.2832f + phase * (2.6f + 2.4f * r3) * ((e & 1) == 0 ? 1f : -1f);
+                    float spread = s.Radius * (0.25f + 0.75f * r3) * (0.55f + 0.95f * phase);
+                    float rise = s.Height * (0.15f + (1.55f + 0.85f * r0) * phase);
+                    Vector3 pos = s.Base
+                                + flatRight * (Mathf.Cos(swirl) * spread)
+                                + flatForward * (Mathf.Sin(swirl) * spread)
+                                + Vector3.up * rise;
+
+                    float fadeIn = Mathf.Clamp01(phase * 6f);
+                    float fadeOut = Mathf.Clamp01((1f - phase) * 2.5f);
+                    float size = Mathf.Clamp(s.Radius * (0.045f + 0.045f * r2), 0.16f, 0.55f) * (0.65f + 0.35f * fadeOut);
+                    float temp = 1f - phase * 0.85f;
+
+                    AddCenteredQuad(pos, right, up, size, size,
+                        new Vector4(0, 0, r1 + r2, 1f), new Vector4(0.95f * s.Intensity * fadeIn * fadeOut, 1f, temp, 1f));
+                }
+
+                // 4. Warm local firelight volume matrix + property block.
+                Vector3 lightCenter = s.Base + Vector3.up * (s.Height * 0.38f);
+                float diam = s.LightRadius * 2f;
+                _lightMatrices[f] = Matrix4x4.TRS(lightCenter, Quaternion.identity, new Vector3(diam, diam, diam));
+                var block = _lightBlocks[f];
+                block.SetVector(LightPosRadiusId, new Vector4(lightCenter.x, lightCenter.y, lightCenter.z, s.LightRadius));
+                block.SetVector(LightColorPowerId, new Vector4(WarmLightColor.x, WarmLightColor.y, WarmLightColor.z, s.LightPower));
+                block.SetFloat(LightSeedId, seedF * 31.4f);
+            }
+
+            _mesh!.SetVertexBufferData(_vertices, 0, 0, _vertexCount, 0, Quiet);
+            _mesh.SetIndexBufferData(_indices, 0, 0, _indexCount, Quiet);
+            _mesh.SetSubMesh(0, new SubMeshDescriptor(0, _indexCount) { firstVertex = 0, vertexCount = _vertexCount }, Quiet);
+            _material!.SetFloat(TimeId, t);
+            _material.SetFloat(GammaId, gamma ? 1f : 0f);
+        }
+
+        private void AddBaseQuad(Vector3 baseCenter, Vector3 right, Vector3 up, float halfWidth, float height, Vector4 a, Vector4 b)
+        {
+            if (_vertexCount + 4 > MaxVertices || _indexCount + 6 > MaxIndices) return;
+            int v = _vertexCount;
+            _vertices[v + 0] = new Vertex { Pos = baseCenter - right * halfWidth, A = new Vector4(-1f, 0f, a.z, a.w), B = b };
+            _vertices[v + 1] = new Vertex { Pos = baseCenter + right * halfWidth, A = new Vector4(1f, 0f, a.z, a.w), B = b };
+            _vertices[v + 2] = new Vertex { Pos = baseCenter + right * halfWidth + up * height, A = new Vector4(1f, 1f, a.z, a.w), B = b };
+            _vertices[v + 3] = new Vertex { Pos = baseCenter - right * halfWidth + up * height, A = new Vector4(-1f, 1f, a.z, a.w), B = b };
+            EmitQuadIndices(v);
+        }
+
+        private void AddCenteredQuad(Vector3 center, Vector3 right, Vector3 up, float halfW, float halfH, Vector4 a, Vector4 b)
+        {
+            if (_vertexCount + 4 > MaxVertices || _indexCount + 6 > MaxIndices) return;
+            int v = _vertexCount;
+            _vertices[v + 0] = new Vertex { Pos = center - right * halfW - up * halfH, A = new Vector4(-1f, -1f, a.z, a.w), B = b };
+            _vertices[v + 1] = new Vertex { Pos = center + right * halfW - up * halfH, A = new Vector4(1f, -1f, a.z, a.w), B = b };
+            _vertices[v + 2] = new Vertex { Pos = center + right * halfW + up * halfH, A = new Vector4(1f, 1f, a.z, a.w), B = b };
+            _vertices[v + 3] = new Vertex { Pos = center - right * halfW + up * halfH, A = new Vector4(-1f, 1f, a.z, a.w), B = b };
+            EmitQuadIndices(v);
+        }
+
+        private void EmitQuadIndices(int v)
+        {
+            _indices[_indexCount++] = (ushort)v;
+            _indices[_indexCount++] = (ushort)(v + 1);
+            _indices[_indexCount++] = (ushort)(v + 2);
+            _indices[_indexCount++] = (ushort)v;
+            _indices[_indexCount++] = (ushort)(v + 2);
+            _indices[_indexCount++] = (ushort)(v + 3);
+            _vertexCount += 4;
+        }
+
+        private static float Hash01(uint seed, uint a, uint b)
+        {
+            uint h = seed ^ (a * 374761393u) ^ (b * 668265263u);
+            h = (h ^ (h >> 13)) * 1274126177u;
+            h ^= h >> 16;
+            return (h & 0xFFFFu) / 65535f;
+        }
+
+        private static Mesh MakeUnitCube()
+        {
+            var m = new Mesh { name = "FFXU Fire Light Volume", hideFlags = HideFlags.HideAndDontSave };
+            m.vertices = new[]
+            {
+                new Vector3(-0.5f, -0.5f, -0.5f), new Vector3(0.5f, -0.5f, -0.5f),
+                new Vector3(0.5f,  0.5f, -0.5f), new Vector3(-0.5f,  0.5f, -0.5f),
+                new Vector3(-0.5f, -0.5f,  0.5f), new Vector3(0.5f, -0.5f,  0.5f),
+                new Vector3(0.5f,  0.5f,  0.5f), new Vector3(-0.5f,  0.5f,  0.5f)
+            };
+            m.triangles = new[]
+            {
+                0, 2, 1, 0, 3, 2, // -Z
+                4, 5, 6, 4, 6, 7, // +Z
+                0, 1, 5, 0, 5, 4, // -Y
+                2, 3, 7, 2, 7, 6, // +Y
+                0, 4, 7, 0, 7, 3, // -X
+                1, 2, 6, 1, 6, 5  // +X
+            };
+            m.bounds = new Bounds(Vector3.zero, Vector3.one);
+            return m;
+        }
+
+        private void Enqueue(ScriptableRenderContext context, Camera camera)
+        {
+            if (_sourceCount == 0 || _indexCount == 0 || camera == null || camera != StateView3D.ClassicCamera || !FireLook.On) return;
+            if (camera != _camera) { _camera = camera; _cameraData = camera.GetUniversalAdditionalCameraData(); }
+            var renderer = _cameraData?.scriptableRenderer;
+            if (renderer == null) return;
+            renderer.EnqueuePass(_lightPass);
+            renderer.EnqueuePass(_flamePass);
+        }
+
+        private void DrawLights(RasterCommandBuffer cmd)
+        {
+            if (_sourceCount == 0 || _cubeMesh == null || _material == null) return;
+            LightPassFrames++;
+            for (int i = 0; i < _sourceCount; i++)
+                cmd.DrawMesh(_cubeMesh, _lightMatrices[i], _material, 0, 1, _lightBlocks[i]);
+        }
+
+        private void DrawFlames(RasterCommandBuffer cmd)
+        {
+            if (_indexCount == 0 || _mesh == null || _material == null) return;
+            FlamePassFrames++;
+            cmd.DrawMesh(_mesh, Matrix4x4.identity, _material, 0, 0);
+        }
+
+        public override void Kill()
+        {
+            _campfireActive = false;
+            _extraFires.Clear();
+            _sourceCount = 0;
+            _vertexCount = _indexCount = 0;
+        }
+
+        public override void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            if (_hooked) { _hooked = false; RenderPipelineManager.beginCameraRendering -= _enqueue; }
+            Kill();
+            CoreUtils.Destroy(_mesh);
+            CoreUtils.Destroy(_cubeMesh);
+            CoreUtils.Destroy(_material);
+            _mesh = null;
+            _cubeMesh = null;
+            _material = null;
+        }
+
+        private sealed class LightPass : ScriptableRenderPass
+        {
+            private readonly FireReplacement _owner;
+            internal LightPass(FireReplacement owner)
+            {
+                _owner = owner;
+                renderPassEvent = (RenderPassEvent)((int)RenderPassEvent.AfterRenderingTransparents - 1);
+                requiresIntermediateTexture = true;
+            }
+            private sealed class Data { public FireReplacement Owner = null!; public TextureHandle Depth; }
+            public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
+            {
+                var resources = frameData.Get<UniversalResourceData>();
+                var depth = resources.activeDepthTexture;
+                if (!depth.IsValid()) return;
+                using var builder = graph.AddRasterRenderPass<Data>("FFXU remaster fire light", out var data);
+                data.Owner = _owner;
+                data.Depth = depth;
+                builder.SetRenderAttachment(resources.activeColorTexture, 0, AccessFlags.ReadWrite);
+                builder.UseTexture(depth);
+                builder.AllowGlobalStateModification(true);
+                builder.AllowPassCulling(false);
+                builder.SetRenderFunc(static (Data d, RasterGraphContext ctx) =>
+                {
+                    ctx.cmd.SetGlobalTexture(SceneDepthId, d.Depth);
+                    d.Owner.DrawLights(ctx.cmd);
+                });
+            }
+        }
+
+        private sealed class FlamePass : ScriptableRenderPass
+        {
+            private readonly FireReplacement _owner;
+            internal FlamePass(FireReplacement owner)
+            {
+                _owner = owner;
+                renderPassEvent = (RenderPassEvent)((int)RenderPassEvent.AfterRenderingTransparents + 1);
+                requiresIntermediateTexture = true;
+            }
+            private sealed class Data { public FireReplacement Owner = null!; }
+            public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
+            {
+                var resources = frameData.Get<UniversalResourceData>();
+                using var builder = graph.AddRasterRenderPass<Data>("FFXU remaster fire flames", out var data);
+                data.Owner = _owner;
+                builder.SetRenderAttachment(resources.activeColorTexture, 0, AccessFlags.ReadWrite);
+                if (resources.activeDepthTexture.IsValid())
+                    builder.SetRenderAttachmentDepth(resources.activeDepthTexture, AccessFlags.Read);
+                builder.AllowPassCulling(false);
+                builder.SetRenderFunc(static (Data d, RasterGraphContext ctx) => d.Owner.DrawFlames(ctx.cmd));
+            }
+        }
+    }
+}

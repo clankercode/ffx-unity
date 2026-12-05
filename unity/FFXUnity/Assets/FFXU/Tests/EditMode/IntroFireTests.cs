@@ -1,8 +1,10 @@
 // FFXU (lane B59, intro-fire): EditMode tests for the opening black overlay, credits pass, smoothed texture animations, and fire features.
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using FFXU.Runtime;
 using FFXU.Runtime.Effects;
+using FFXU.Runtime.Effects.Remaster;
 using FFXU.Runtime.Looks.Fire;
 using FFXU.Tests;
 using NUnit.Framework;
@@ -264,6 +266,111 @@ public sealed class IntroFireTests
             anims.Dispose();
             Object.DestroyImmediate(mat);
             if (own != null) Object.DestroyImmediate(own);
+        }
+    }
+
+    [Test]
+    public void FireLookRespectsClassicAndFireOffFlag()
+    {
+        Assert.That(FireLook.Parse("off"), Is.False);
+        Assert.That(FireLook.Parse("classic"), Is.False);
+        Assert.That(FireLook.Parse("on"), Is.True);
+        Assert.That(FireLook.Parse("remastered"), Is.True);
+        Assert.That(FireLook.Parse(null), Is.Null);
+
+        Assert.That(FireLook.Effective(null, forceClassic: false, remasteredEffects: true), Is.True, "on by default in Remastered");
+        Assert.That(FireLook.Effective(false, forceClassic: false, remasteredEffects: true), Is.False, "--fire=off disables fire in Remastered");
+        Assert.That(FireLook.Effective(null, forceClassic: true, remasteredEffects: true), Is.False, "--look=classic always keeps Classic fire");
+        Assert.That(FireLook.Effective(true, forceClassic: true, remasteredEffects: true), Is.False, "--look=classic overrides --fire=on");
+        Assert.That(FireLook.Effective(null, forceClassic: false, remasteredEffects: false), Is.False, "RemasteredEffects off disables fire");
+    }
+
+    [Test]
+    public void FireDetectorFindsBraziersAndIgnoresAlwaysAtOneCandlesAndCoolEffects()
+    {
+        var frame = new EffectDrawView.Frame();
+        var ids = new List<string>();
+
+        void AddCard(string id, Vector3 center, float w, float h, Color col, uint flags)
+        {
+            int first = frame.VertexCount;
+            int idxFirst = frame.IndexCount;
+            frame.Positions[first + 0] = center + new Vector3(-w * 0.5f, 0f, 0f);
+            frame.Positions[first + 1] = center + new Vector3(w * 0.5f, 0f, 0f);
+            frame.Positions[first + 2] = center + new Vector3(w * 0.5f, h, 0f);
+            frame.Positions[first + 3] = center + new Vector3(-w * 0.5f, h, 0f);
+            for (int k = 0; k < 4; k++) frame.Colours[first + k] = col;
+            frame.Indices[idxFirst + 0] = 0; frame.Indices[idxFirst + 1] = 1; frame.Indices[idxFirst + 2] = 2;
+            frame.Indices[idxFirst + 3] = 0; frame.Indices[idxFirst + 4] = 2; frame.Indices[idxFirst + 5] = 3;
+            frame.VertexCount += 4;
+            frame.IndexCount += 6;
+            frame.Draws.Add(new EffectDrawView.Draw
+            {
+                Pass = EffectDrawView.PassMain,
+                Flags = flags,
+                First = first,
+                Vertices = 4,
+                IndexFirst = idxFirst,
+                IndexCount = 6,
+                BlendAt = -1
+            });
+            ids.Add(id);
+        }
+
+        // 0: big warm brazier flame card -> should be detected
+        AddCard("luka00-fp3", new Vector3(10, 0, 20), 6f, 9f, new Color(0.95f, 0.45f, 0.08f, 0.8f), 0xA);
+        // 1: temple candle on AlwaysAtOne -> must NOT be touched
+        AddCard("bsyt03-fp0", new Vector3(0, 0, 0), 5f, 8f, new Color(0.95f, 0.50f, 0.10f, 0.8f), 0xA);
+        // 2: cool blue additive waterfall/pyrefly -> must NOT be detected
+        AddCard("bsil05-fp99", new Vector3(20, 0, 0), 6f, 10f, new Color(0.20f, 0.70f, 0.95f, 0.8f), 0xA);
+        // 3: non-additive warm card -> must NOT be detected
+        AddCard("luka00-fp9", new Vector3(-10, 0, 0), 6f, 10f, new Color(0.95f, 0.45f, 0.08f, 0.8f), 0x8);
+
+        var found = new List<FireSource>(FireDetector.MaxDetected);
+        FireDetector.DetectExtraFires(frame, i => ids[i], found);
+        Assert.That(found, Has.Count.EqualTo(1));
+        Assert.That(found[0].Base.x, Is.EqualTo(10f).Within(0.1f));
+        Assert.That(found[0].Height, Is.EqualTo(9f).Within(0.1f));
+
+        // Campfire is never on AlwaysAtOne.
+        Assert.That(AlwaysAtOne.Effect(FireReplacement.CampfireKey), Is.False, "campfire must speed up smoothly, not freeze at 1x");
+    }
+
+    [Test]
+    public void FireReplacementBuildsVolumetricMeshWithZeroPerFrameAllocations()
+    {
+        var camGo = new GameObject("fire test cam");
+        var cam = camGo.AddComponent<Camera>();
+        cam.transform.position = new Vector3(0f, 10f, -20f);
+        cam.transform.LookAt(Vector3.zero);
+        using var fire = new FireReplacement();
+        var src = new FireSource
+        {
+            Base = Vector3.zero,
+            Radius = 5.4f,
+            Height = 14.5f,
+            LightRadius = 68f,
+            Intensity = 1.0f,
+            LightPower = 0.7f,
+            Seed = 12345u
+        };
+        try
+        {
+            // Warm up once (creates mesh & material).
+            fire.BuildForTest(src, cam, 1f / 60f, gamma: true);
+            Assert.That(fire.Vertices, Is.GreaterThan(0));
+            Assert.That(fire.Indices, Is.GreaterThan(0));
+
+            double before = fire.Clock;
+            Allocations.None("remaster fire steady-state build", () =>
+            {
+                for (int i = 0; i < 32; i++) fire.BuildForTest(src, cam, 1f / 60f, gamma: true);
+            });
+            Assert.That(fire.Clock, Is.GreaterThan(before + 0.5));
+        }
+        finally
+        {
+            Object.DestroyImmediate(camGo);
         }
     }
 }
