@@ -875,6 +875,14 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
      never move): skip a part whose matrix hasn't changed.
   6. `GameStateView.Actors()` rebuilt for each caller (`GameStateView.cs`, 0.06 ms a frame): cache it per frame.
 
+  **Landed 8fa8f738** (lane B71, Opus; agy review: land with follow-ups, 2 review commits: an EditMode test that
+  the bone-past reuse matches a recompute, and the bench now says "unavailable" for per-frame GC on Mono, where it
+  read a false 0.0). Review re-measure, Classic kami01 on x-left: 221.6 → 237.1 fps, work p99 10.50 → 8.27 ms,
+  update-frame mean 9.60 → 7.61 ms, render and GPU unchanged; ×2 battle pictures show no snap. Also left:
+  - `ClothView.cs:221` still calls `view.Interpolates` when the motion isn't measured (two transforms per character).
+  - Remastered kami01 draws 409 more than Classic (GPU 2.82 ms, still fine).
+  - Single 24-40 ms present stalls stay in the bench's max: the present-wait recorder runs 1-2 frames late.
+
 ## Design
 
 - **A full UI design pass** (owner, 2026-12-03): today's menus, subtitles, HUD and screens are functional first
