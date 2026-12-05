@@ -24,6 +24,10 @@ namespace FFXU.Runtime
         public BenchDist frame_gap = new(), main_work = new(), main_work_minus_present_wait = new(), main_present_wait = new(),
             render_thread = new(), gpu_frame = new(), unity_main_thread = new();
         public double gc_alloc_kb_per_frame = -1;
+        // lane B71: the work on frames that took a new game update (a snapshot decoded: the game runs 30 updates a
+        // second, so these carry the per-update costs) and on the frames between, which only interpolate
+        public BenchDist work_update_frames = new(), work_between_frames = new();
+        public string[] slowest_frames = Array.Empty<string>();
     }
 
     [Serializable]
@@ -59,6 +63,9 @@ namespace FFXU.Runtime
             _values[Count++] = (float)ms;
             return true;
         }
+
+        /// <summary>The newest sample (ms), -1 before the first.</summary>
+        public double Last => Count == 0 ? -1 : _values[Count - 1];
 
         public BenchDist Dist()
         {
@@ -137,6 +144,16 @@ namespace FFXU.Runtime
             long ticks = System.Diagnostics.Stopwatch.GetTimestamp() - start;
             if (!Spans.TryGetValue(name, out var span)) Spans.Add(name, span = new Span());
             span.ThisFrame += ticks;
+        }
+
+        /// <summary>Appends this frame's spans of at least <paramref name="minMs"/> (before <see cref="EndFrame"/>).</summary>
+        internal static void Describe(System.Text.StringBuilder into, double minMs)
+        {
+            foreach (var kv in Spans)
+            {
+                double ms = kv.Value.ThisFrame * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                if (ms >= minMs) into.Append(" probe/").Append(kv.Key).Append(' ').Append(ms.ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
+            }
         }
 
         /// <summary>Closes a frame: every span's time this frame becomes one sample (0 where it did not run).</summary>

@@ -54,6 +54,11 @@ namespace FFXU.Runtime
             _unityMain = new(BenchSamples.Capacity);
         private double _gcAllocSum; private int _gcAllocCount; private long _allocStart;
         private readonly FrameTiming[] _timingsBuffer = new FrameTiming[1];
+        private readonly BenchSeries _workUpdate = new(BenchSamples.Capacity), _workBetween = new(BenchSamples.Capacity);
+        private long _decodedSeen = -1;
+        // the slowest frames' work and what in them took the time (kept small: a fixed list, filled after the frame)
+        private const int SlowKept = 8;
+        private readonly List<(double Ms, string What)> _slowest = new();
         // the summon scene's driver
         private const int Confirm = 0x1c, Up = 0xc8, Down = 0xd0;
         private int _summonStep;
@@ -127,9 +132,29 @@ namespace FFXU.Runtime
             // the present wait on the main thread (in FinishFrameRendering when the render thread is behind)
             double wait = _presentWait.Valid && _presentWait.Count > 0 ? Math.Max(0, _presentWait.LastValue * 1e-6) : 0;
             _presentWaits.Add(wait);
-            _workLessPresent.Add(Math.Max(0, ms - wait));
+            double work = Math.Max(0, ms - wait);
+            _workLessPresent.Add(work);
             _workStart = -1;
+            long decoded = GameHost.Instance?.View.Decoded ?? -1;
+            bool update = decoded != _decodedSeen;
+            _decodedSeen = decoded;
+            (update ? _workUpdate : _workBetween).Add(work);
+            if (_slowest.Count < SlowKept || work > _slowest[_slowest.Count - 1].Ms) NoteSlow(work, update);
             BenchProbe.EndFrame();
+        }
+
+        /// <summary>Keeps the slowest frames with the loop systems and probes over 0.25 ms in them (rare: allocates).</summary>
+        private void NoteSlow(double work, bool update)
+        {
+            var what = new System.Text.StringBuilder();
+            what.Append(work.ToString("F2", CultureInfo.InvariantCulture)).Append(" ms").Append(update ? " (update)" : "").Append(':');
+            foreach (var t in _loopTimings)
+                if (t.Series is { Count: > 0 } series && series.Last >= 0.25)
+                    what.Append(' ').Append(t.Name).Append(' ').Append(series.Last.ToString("F2", CultureInfo.InvariantCulture));
+            BenchProbe.Describe(what, 0.25);
+            _slowest.Add((work, what.ToString()));
+            _slowest.Sort((a, b) => b.Ms.CompareTo(a.Ms));
+            if (_slowest.Count > SlowKept) _slowest.RemoveAt(SlowKept);
         }
 
         private readonly List<Timing> _timings = new();
@@ -406,6 +431,9 @@ namespace FFXU.Runtime
             report.render_thread = _renderMs.Dist();
             report.gpu_frame = _gpuMs.Dist();
             report.unity_main_thread = _unityMain.Dist();
+            report.work_update_frames = _workUpdate.Dist();
+            report.work_between_frames = _workBetween.Dist();
+            report.slowest_frames = _slowest.ConvertAll(x => x.What).ToArray();
             try
             {
                 string path = Path.GetFullPath(GameSettings.Arg("bench-json") ?? Path.Combine(Paths.Data, $"bench-{_scene}.json"));
