@@ -108,6 +108,7 @@ namespace FFXU.Runtime.Media
             _sound.mute = AudioPolicy.Muted; // a replacement's own soundtrack follows the run's audio rule
             _settings = ScriptableObject.CreateInstance<PanelSettings>();
             _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("GameUiTheme");
+            _settings.scaleMode = PanelScaleMode.ConstantPixelSize;
             _settings.sortingOrder = 5; // above world, below the game's messages and UI
             var document = gameObject.AddComponent<UIDocument>();
             document.panelSettings = _settings;
@@ -136,9 +137,9 @@ namespace FFXU.Runtime.Media
 
         private void Resize(float width, float height)
         {
-            float w = Mathf.Min(width, height * (16f / 9));
-            _image.style.width = Mathf.Max(0, w);
-            _image.style.height = Mathf.Max(0, w * (9f / 16));
+            var size = UpscaleSettings.MovieTargetSize(Mathf.RoundToInt(width), Mathf.RoundToInt(height));
+            _image.style.width = size.x;
+            _image.style.height = size.y;
         }
 
         /// <summary>Asks the game to skip the movie playing. The picture goes (black until the game ends the movie) and
