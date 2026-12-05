@@ -1,0 +1,133 @@
+// FFXU's generated grass (lane R6, foliage): FoliageGrass.cs draws one clump per instance (three tapered blades of
+// its generated mesh), placed from a structured buffer. Each clump takes its colour from the ground texture under it
+// and goes through the classic map's own fog, curve and colour scale (ClassicSurface.hlsl), so it reads as part of
+// the ground. Clumps on texels that aren't green or yellow-green, under the room's water, or beyond the fade
+// distance collapse to nothing. Nothing here comes from the game's files.
+Shader "Hidden/FFXU/Look/FoliageGrass"
+{
+    Properties
+    {
+        _Tex("Ground texture", 2D) = "white" {}
+        _MaterialColour("Ground colour", Vector) = (1,1,1,1)
+        _FogEffect("Fog", Float) = 1
+        _UvOffset("Ground UV offset", Vector) = (0,0,0,0)
+        _GrassCut("Ground alpha cut (-1 none)", Float) = -1
+        _MaxDistance("Fade distance", Float) = 400
+    }
+    HLSLINCLUDE
+    #include "Assets/FFXU/Runtime/Shaders/ClassicSurface.hlsl"
+    #include "Assets/FFXU/Runtime/Look/Foliage/Foliage.hlsl"
+    // Graphics.RenderMeshPrimitives: the instance index through Unity's indirect arguments (Vulkan's SV_InstanceID
+    // counts from the draw's first instance)
+
+    // FoliageGrass.Blade (48 bytes)
+    struct GrassBlade { float3 position; float seed; float2 uv; uint material; uint pad; float4 colour; };
+    StructuredBuffer<GrassBlade> _Blades;
+    int _InstanceBase;
+    float _MaxDistance, _GrassCut;
+    float _FoliageGrassDebug; // global: 1 draws every clump, magenta (--foliage-grass-debug)
+
+    struct GrassAttributes { float3 p:POSITION; };
+    struct GrassVaryings { float4 clip:SV_POSITION; float3 world:TEXCOORD0; float3 colour:TEXCOORD1; };
+
+    // 1 on green and yellow-green (hue about 45-170 degrees, saturation above about .18), 0 elsewhere, soft between.
+    // Keep in step with FoliageGrass.GreenMask.
+    float GrassMask(float3 c)
+    {
+        float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)), d = mx - mn;
+        float sat = d / max(mx, 1e-4);
+        float hue;
+        if (d < 1e-5) hue = 0;
+        else if (mx == c.r) hue = 60 * fmod((c.g - c.b) / d + 6, 6);
+        else if (mx == c.g) hue = 60 * ((c.b - c.r) / d + 2);
+        else hue = 60 * ((c.r - c.g) / d + 4);
+        return smoothstep(.15, .21, sat) * smoothstep(40, 50, hue) * (1 - smoothstep(165, 175, hue)) * smoothstep(.03, .08, mx);
+    }
+
+    GrassVaryings GrassVert(GrassAttributes i, uint svInstanceID : SV_InstanceID)
+    {
+        GrassVaryings o;
+        GrassBlade b = _Blades[_InstanceBase + (int)svInstanceID];
+        float k = i.p.z, y = i.p.y;
+        float seed = frac(b.seed + k * .3183);
+        float h1 = FoliageHash(seed * 17.31 + 1.7), h2 = FoliageHash(seed * 29.17 + 5.3);
+        float h3 = FoliageHash(seed * 41.93 + 9.1), h4 = FoliageHash(b.seed * 53.7 + 2.9);
+
+        // the ground under the clump: its colour, and whether grass grows there
+        float4 g = SAMPLE_TEXTURE2D_LOD(_Tex, sampler_Tex, b.uv + _UvOffset.xy, 1);
+        float alive = GrassMask(g.rgb) > h4 * .98 + .01 ? 1 : 0;
+        if (_GrassCut >= 0) alive *= step(_GrassCut, g.a);
+        alive *= step(FoliageUnderwater(b.position), .5);
+        if (_FoliageGrassDebug > .5) alive = 1;
+        // distance fade: the last quarter of the distance shrinks the clump to nothing
+        float far = length(b.position - GetCameraPositionWS());
+        float fade = saturate((_MaxDistance - far) / (.25 * _MaxDistance));
+        fade *= fade * (3 - 2 * fade);
+
+        // the blade: 1.5-4.5 units tall (15-45 cm), 3-6 cm wide, turned around the clump, leaning out and bending
+        float height = lerp(1.5, 4.5, h1 * h1) * fade * alive;
+        float halfWidth = lerp(.15, .3, h2) * (1 - .8 * pow(y, 1.5));
+        float angle = b.seed * 6.2831853 + k * 2.0944 + (h3 - .5) * .9;
+        float2 across = float2(cos(angle), sin(angle));
+        float2 facing = float2(-across.y, across.x);
+        float2 rootOffset = facing * (h2 - .5) * .5 + across * (h3 - .5) * .4;
+        float lean = lerp(.1, .5, h3) * height;
+        float3 world = b.position;
+        world.xz += (rootOffset + across * (i.p.x * halfWidth)) * fade + facing * lean * y * y;
+        world.y += height * y * (1 - .15 * (lean / max(height, 1e-3)) * y);
+        world += FoliageMotion(world, pow(y, 1.5), seed, height * .35);
+
+        // colour: the ground's texel and painted light, darker at the root, lighter at the tip
+        float3 normal = normalize(float3(facing.x, .35, facing.y));
+        float3 rgb = g.rgb * b.colour.rgb * _MaterialColour.rgb * (1 + _Emissiveness.rgb);
+        rgb = FoliageShade(rgb, world, normal, y, seed, 2, .45, .6);
+        rgb *= lerp(1, 1.18, y);
+        if (_FoliageGrassDebug > .5) rgb = float3(1, 0, 1);
+
+        o.world = world;
+        o.colour = rgb;
+        o.clip = TransformWorldToHClip(world);
+        // a collapsed clump: outside the clip volume, so nothing rasterises
+        if (height <= 0) o.clip = float4(2, 2, 2, 1);
+        return o;
+    }
+
+    float4 GrassFrag(GrassVaryings i) : SV_Target
+    {
+        float depth = -TransformWorldToView(i.world).z;
+        float3 c = Fog(i.colour, depth);
+        c = Curve(c * _ffx_colour_scale);
+        return saturate(float4(OutputColour(c), 1));
+    }
+
+    float4 GrassDepthFrag(GrassVaryings i) : SV_Target { return 0; }
+    ENDHLSL
+
+    SubShader
+    {
+        Tags { "RenderPipeline"="UniversalPipeline" "RenderType"="Opaque" "Queue"="Geometry" }
+        Pass
+        {
+            Tags { "LightMode"="UniversalForward" }
+            Cull Off
+            ZWrite On
+            HLSLPROGRAM
+            #pragma vertex GrassVert
+            #pragma fragment GrassFrag
+            #pragma target 4.5
+            ENDHLSL
+        }
+        Pass
+        {
+            Tags { "LightMode"="DepthOnly" }
+            Cull Off
+            ZWrite On
+            ColorMask 0
+            HLSLPROGRAM
+            #pragma vertex GrassVert
+            #pragma fragment GrassDepthFrag
+            #pragma target 4.5
+            ENDHLSL
+        }
+    }
+}
