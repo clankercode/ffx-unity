@@ -167,6 +167,16 @@ each as mean, p95 and p99, with the time between frames beside them (`ffx camera
 code is timed on its own, per update and per frame, off and on. Run it on test-box with `--exclusive` and cite the run's
 `GPU during the run` line. With the setting off nothing is read: the HUD asks the game only for what it asked before.
 
+Nothing is made per update or per boundary while the setting is on (the rule is no allocation in a steady state): the
+shots keep their objects and are read again in place, the battle's name is decoded only when its bytes change, and the
+native state is worked on where it lies. Before that a read made eleven objects, 528 B. Measured in Besaid 6 on test-box
+with the GPU held alone (1861×1024; others 2.5% of the GPU on average, 3.5% at most; shader clock 800-815 MHz; box CPU
+29% on average, 36% at most): the toolbar's own code 1.0 µs per update and 0.03 µs per frame, 0 B (off: 0.1 µs and
+0.003 µs); the frame's work is the same within the spread of the two off phases, main thread 2.98 ms off against
+2.99 ms on and 2.93 ms with the bar open, render thread 0.89 against 0.88 and 0.90 ms, GPU 2.43 against 2.42 and
+2.43 ms (means; the p95s alike too: 5.4-5.6, 1.2 and 2.5 ms). The game thread as well (`--selftest-host-cost`): its
+observers at the boundary took 0.45 ms with the setting off and with it on, at the game's 30 updates a second.
+
 ## Limits
 
 - 22 formation files have no idle entry of this shape (no `0x1c`, or a split entry). There FFXU offers nothing: no
