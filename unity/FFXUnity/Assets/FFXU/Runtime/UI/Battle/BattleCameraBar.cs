@@ -56,7 +56,7 @@ namespace FFXU.Runtime.UI.Battle
         private readonly VisualElement _tool, _bar;
         private readonly Label _indicator, _name, _keyCap, _padCap;
         private readonly Button _prev, _next, _auto;
-        private bool _drawn, _open, _pinned;
+        private bool _drawn, _open, _pinned, _wasEnabled;
         private double _leftAt = -1;
         /// <summary>The ask of a moment ago (the native side confirms it within an update or two), and when it was made.</summary>
         private int? _asked;
@@ -166,7 +166,12 @@ namespace FFXU.Runtime.UI.Battle
         {
             var c = _cameras;
             _game = game;
-            bool show = Shown(Enabled, s, c.HasList, c.Showing, c.Pick, c.Pending, statusLine);
+            bool enabled = Enabled;
+            // the setting switched off with a camera held: auto at once (the native side would otherwise keep the pick
+            // until it has gone four seconds without a reader)
+            if (!enabled && _wasEnabled && c.Pick >= 0) c.PickShot(game, Auto);
+            _wasEnabled = enabled;
+            bool show = Shown(enabled, s, c.HasList, c.Showing, c.Pick, c.Pending, statusLine);
             _drawn = show;
             if (!show)
             {
