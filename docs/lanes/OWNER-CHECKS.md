@@ -474,6 +474,29 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     or `0x46`), keyboard, mouse and pad; Esc closes and the game plays on. Is it readable and useful?
     Result:
 
+68. **Room graph by keyboard and pad** (lane B72 `graph-keys`; landed bdbfee3; in the first build after 055). `~` ›
+    Room graph: arrows (or the D-pad) move a selection ring between rooms, Enter opens the card, Tab/↓ walk its rows,
+    Enter on Warp warps. Right stick pans, triggers or PageUp/PageDown zoom, RB (R1) centres on the current room, `/`
+    (pad Y) searches: press `/`, type part of a name (say `bsvr`), ↓, Enter, then Enter on Warp. The hint line at the
+    bottom should match the device you last used. Does it feel quick, and can you reach the room you want?
+    Result:
+
+69. **Switch Classic / Remastered while playing** (lane B67 `live-look`; landed f2ef9bb; in the first build after
+    055). Press F7 anywhere (field, battle, the Esc menu, the field menu), or use Settings › Graphics › Look. The
+    whole picture flips on the next frame and the game keeps running: foliage, flora, shadows, fire, pyreflies,
+    underwater, anti-aliasing. Press it a few times in Kilika's woods and at the opening campfire. The first switch
+    to Classic can stutter once (about 24 ms); later ones shouldn't. Does Classic look like the original, and does
+    any part stay in the wrong look?
+    Result:
+
+70. **Hotkeys stay quiet while you type** (lane B74 `hotkey-capture`; landed 523c84bf; in the first build after
+    057). A test can't type on a real keyboard in the player, so this needs your hands. `~` › Room graph, press `/`,
+    type `m-` and press F9: the search should read `m-`, and the room map, FPS display and frame times should stay
+    put. Then Esc (leaves the search), Esc (closes the graph), M: the room map should open. Do the same in the Atel
+    view's search (`~` › Atel scripts) and in the game's name entry (rename an aeon or Tidus). Also hold a direction
+    through a room change: you should keep walking on the other side.
+    Result:
+
 ## Done
 
 (None yet.)

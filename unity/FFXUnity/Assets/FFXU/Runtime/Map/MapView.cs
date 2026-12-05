@@ -154,7 +154,8 @@ namespace FFXU.Runtime.RoomMap
         {
             Instance = this;
             var args = Environment.GetCommandLineArgs();
-            bool own = GameSettings.Arg("map-shots") != null || GameSettings.Arg("map-bench") != null || GameSettings.Arg("map-chest-check") != null;
+            bool own = GameSettings.Arg("map-shots") != null || GameSettings.Arg("map-bench") != null || GameSettings.Arg("map-chest-check") != null
+                || GameSettings.Flag("selftest-hotkey-capture");
             // the checks' and the sweep's pictures stay as they are: no map unless a run asks for it
             _automated = FpsHud.IsAutomated(args) && !own && GameSettings.Arg("minimap") != "on";
             foreach (var arg in args)
@@ -519,8 +520,10 @@ namespace FFXU.Runtime.RoomMap
             var k = Keyboard.current;
             var pad = Gamepad.current;
             bool focused = host.Focused; // a key pressed in the window counts as focus (GameHost)
-            bool toggle = focused && (FfxuKeys.Pressed(k, FfxuAction.RoomMap) || pad != null && pad.rightStickButton.wasPressedThisFrame);
-            bool back = focused && (k != null && (k.escapeKey.wasPressedThisFrame || k.backspaceKey.wasPressedThisFrame || k.xKey.wasPressedThisFrame)
+            bool toggle = _state.HoldsGame
+                ? focused && !FfxuKeys.TextFieldFocused() && (FfxuKeys.Pressed(k, FfxuAction.RoomMap) || pad != null && pad.rightStickButton.wasPressedThisFrame)
+                : FfxuKeys.PressedFree(host, k, FfxuAction.RoomMap) || FfxuKeys.PadPressedFree(host, pad, FfxuKeys.PadRightStick);
+            bool back = focused && !FfxuKeys.TextFieldFocused() && (k != null && (k.escapeKey.wasPressedThisFrame || k.backspaceKey.wasPressedThisFrame || k.xKey.wasPressedThisFrame)
                 || pad != null && (pad.buttonEast.wasPressedThisFrame || pad.startButton.wasPressedThisFrame)
                 || UI.PcMenuRouting.MouseBack);
             if (menu || !available) { if (_state.Active) _state.Reset(); }
