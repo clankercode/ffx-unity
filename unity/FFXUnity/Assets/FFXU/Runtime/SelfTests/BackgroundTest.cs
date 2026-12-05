@@ -29,9 +29,10 @@ namespace FFXU.Runtime.SelfTests
     /// time less the frame limiter's sleep and the wait for present) and the render thread's and GPU's time, the game's
     /// updates and clock, and the game mix pulled a second (with underruns). With Save power it fails when an unfocused
     /// window runs above 30 fps, a hidden one above 10 frames or 1.5 pictures a second, when the game's update rate or
-    /// clock or the mix's pace moves by more than 2% from the focused phase, when underruns appear, or when the first frame
-    /// after the restore is not at the player's pace within one frame time of it. With Full speed it only measures (the
-    /// "before"). Wall-clock stamps on each phase line match <c>tools/test-box.sh (not published)</c>'s GPU log.</para>
+    /// clock or the mix's pace moves by more than 2% from the focused phase, when underruns appear, or when the first
+    /// picture after the restore is not the next frame, at the player's pace, within one frame time plus a frame's work
+    /// (the focused phase's p99) of it. With Full speed it only measures (the "before"). Wall-clock stamps on each phase
+    /// line match <c>tools/test-box.sh (not published)</c>'s GPU log.</para>
     /// </summary>
     internal sealed class BackgroundTest : MonoBehaviour
     {
@@ -197,9 +198,16 @@ namespace FFXU.Runtime.SelfTests
                 + "{4:F1} ms after the change (a frame at the limit is {5:F1} ms); pace {6} (player's {7}): {8}",
                 restoreFrame, changedFrame, (changedAt - restoreAt) * 1000, firstFrame, gap * 1000, frameTime * 1000, applied, player, paceBack ? "ok" : "WRONG"));
             if (!paceBack) _failures.Add($"restore: pace {applied}, not the player's {player}");
-            // the first picture within one frame time of the change (+5 ms); a real restore seen within 400 ms of asking
-            // (the watch's 100 ms poll plus one 10 Hz frame, twice over)
-            if (gap > frameTime + 0.005) _failures.Add(F("restore: first picture {0:F1} ms after the change", gap * 1000));
+            // the first picture is the very next frame (none waits for the hidden pace's 1-in-10 draw), within one
+            // frame time of the change plus a frame's own work (the focused phase's p99, at least 5 ms: test-box glcore
+            // 054638 drew it at 17.2 ms with the limit's 11.1 and a p99 of 12.8, which is not a late restore); a real
+            // restore seen within 400 ms of asking (the watch's 100 ms poll plus one 10 Hz frame, twice over)
+            if (firstFrame < 0 || firstFrame > changedFrame + 1)
+                _failures.Add($"restore: first picture at frame {firstFrame}, not the next frame ({changedFrame + 1})");
+            double slack = Math.Max(0.005, focused.MainP99 / 1000);
+            if (gap > frameTime + slack)
+                _failures.Add(F("restore: first picture {0:F1} ms after the change (allowed {1:F1})",
+                    gap * 1000, (frameTime + slack) * 1000));
             if (how.StartsWith("real", StringComparison.Ordinal) && reached && changedAt - restoreAt > 0.4)
                 _failures.Add(F("restore: seen {0:F0} ms after asking", (changedAt - restoreAt) * 1000));
             _restoreNote = F("restore seen {0:F0} ms after asking, first picture {1:F1} ms later", (changedAt - restoreAt) * 1000, gap * 1000);

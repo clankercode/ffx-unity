@@ -311,10 +311,11 @@ logs the process's CPU from `/proc/self/stat` (% of a core) and its busiest thre
 main thread's work (less the limiter's sleep and the present wait), the render thread's and the GPU's time, the game's
 update rate and clock, and the mix pulled a second, with wall-clock stamps to match the GPU log. With Save power it
 fails when unfocused runs above 30 fps, minimized above 10 frames or 1.5 pictures a second, the game's update rate,
-clock or mix moves more than 2% from focused, underruns appear, the first picture after the restore isn't at the
-player's pace within a frame time (+5 ms) of the change, or a real restore is seen later than 400 ms after asking. The
-PASS line names the minimize (real or simulated), the restore's delays, and whether the mix was checked (not under
-`--mute`, where the mix isn't pulled). With `--background=full` it only measures (the "before").
+clock or mix moves more than 2% from focused, underruns appear, the first picture after the restore isn't the next
+frame, at the player's pace, within a frame time plus the focused phase's p99 frame work (at least 5 ms) of the change,
+or a real restore is seen later than 400 ms after asking. The PASS line names the minimize (real or simulated), the
+restore's delays, and whether the mix was checked (not under `--mute`, where the mix isn't pulled). With
+`--background=full` it only measures (the "before").
 
 ```
 tools/test-box.sh (not published) run --timeout 300 -- --devsave=7 --language=en --frame-limit=90 --selftest-background
