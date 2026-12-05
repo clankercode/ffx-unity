@@ -16,6 +16,8 @@ namespace FFXU.Runtime.Looks.Fire
         public float Radius;
         public float Height;
         public float LightRadius;
+        /// <summary>Lane B65: how far the light pass reaches (0: the whole <see cref="LightRadius"/>).</summary>
+        public float LightReach;
         public float Intensity;
         public float LightPower;
         public uint Seed;
@@ -23,7 +25,13 @@ namespace FFXU.Runtime.Looks.Fire
 
     internal static class FireDetector
     {
-        internal const int MaxDetected = 10;
+        /// <summary>
+        /// The most fires taken in one room (lane B65: Kilika temple, klyt05, has 12 brazier cards; at 10 the last two
+        /// stayed the game's). A fire past it keeps the game's card: only a detected fire's card is hidden.
+        /// </summary>
+        internal const int MaxDetected = 12;
+        // effects measured per capture before the shape filters (more than are kept, so a glow can't crowd out a fire)
+        private const int BucketCapacity = 32;
         /// <summary>The least height over width (of the effect's draws together) taken as a flame, not a glow.</summary>
         internal const float MinFlameAspect = 1.15f;
 
@@ -35,7 +43,7 @@ namespace FFXU.Runtime.Looks.Fire
             public int Draws;
         }
 
-        private static readonly Bucket[] Buckets = new Bucket[MaxDetected];
+        private static readonly Bucket[] Buckets = new Bucket[BucketCapacity];
 
         /// <summary>
         /// Computes bounds of a single effect id (e.g. <c>znkd06-fp0</c>) from the capture. Prefers additive
@@ -92,12 +100,16 @@ namespace FFXU.Runtime.Looks.Fire
 
         /// <summary>
         /// Scans <paramref name="frame"/> for big warm additive flame cards (braziers, torches) in the current room.
-        /// Explicitly skips <see cref="AlwaysAtOne"/> entries (temple candles), already-registered replacements,
-        /// non-field-program draws, and cool/oversized/tiny effects. Allocates zero bytes.
+        /// Explicitly skips <see cref="AlwaysAtOne"/> entries (temple candles), already-registered replacements
+        /// (except the fire's own hidden cards, <paramref name="ownCard"/>: lane B65), non-field-program draws, and
+        /// cool/oversized/tiny effects. <paramref name="ids"/> gets each kept fire's effect id, in the same order.
+        /// Allocates zero bytes.
         /// </summary>
-        internal static void DetectExtraFires(EffectDrawView.Frame frame, Func<int, string?> idOf, List<FireSource> output)
+        internal static void DetectExtraFires(EffectDrawView.Frame frame, Func<int, string?> idOf, List<FireSource> output,
+            List<string>? ids = null, Func<string, bool>? ownCard = null)
         {
             output.Clear();
+            ids?.Clear();
             int bucketCount = 0;
 
             for (int i = 0; i < frame.Draws.Count; i++)
@@ -106,7 +118,8 @@ namespace FFXU.Runtime.Looks.Fire
                 if (d.Pass != EffectDrawView.PassMain || d.LineList || d.Vertices < 4 || d.IndexCount < 6) continue;
                 string? id = idOf(i);
                 if (id == null || id.IndexOf("-fp", StringComparison.Ordinal) < 0) continue;
-                if (AlwaysAtOne.Effect(id) || EffectReplacements.IsRegistered(id)) continue;
+                if (AlwaysAtOne.Effect(id)) continue;
+                if (EffectReplacements.IsRegistered(id) && (ownCard == null || !ownCard(id))) continue;
 
                 var look = EffectDrawView.LookOf(d, frame.Blends);
                 bool additive = (d.Flags & 2) != 0 || (look.Dst == BlendMode.One && look.Op == BlendOp.Add);
@@ -158,7 +171,7 @@ namespace FFXU.Runtime.Looks.Fire
                 }
                 if (bIdx < 0)
                 {
-                    if (bucketCount >= MaxDetected) continue;
+                    if (bucketCount >= BucketCapacity) continue;
                     bIdx = bucketCount++;
                     Buckets[bIdx] = new Bucket { Id = id, Min = dMin, Max = dMax, Draws = 1 };
                 }
@@ -172,7 +185,7 @@ namespace FFXU.Runtime.Looks.Fire
                 }
             }
 
-            for (int k = 0; k < bucketCount; k++)
+            for (int k = 0; k < bucketCount && output.Count < MaxDetected; k++)
             {
                 var bk = Buckets[k];
                 float spanX = bk.Max.x - bk.Min.x;
@@ -193,11 +206,16 @@ namespace FFXU.Runtime.Looks.Fire
                     Radius = radius,
                     Height = height,
                     LightRadius = Mathf.Clamp(radius * 7.5f, 22f, 56f),
+                    // lane B65: the pass stops short, as the campfire's does (the cube covered the screen near a brazier)
+                    LightReach = Mathf.Min(Mathf.Clamp(radius * 7.5f, 22f, 56f), FireReplacement.DetectedLightReachMax),
                     Intensity = 0.65f,
                     LightPower = 0.45f,
                     Seed = HashId(bk.Id)
                 });
+                ids?.Add(bk.Id);
             }
+            // the buckets hold strings the capture owns: let them go
+            for (int k = 0; k < bucketCount; k++) Buckets[k].Id = null!;
         }
 
         internal static uint HashId(string id)

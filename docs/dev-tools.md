@@ -108,6 +108,19 @@ Real-time shadows in the Remastered look (lane R7, `unity/FFXUnity/Assets/FFXU/R
 
 `--selftest-shadows --devsave=N --assume-focus` holds the game in each room and takes pictures with Off, Low and High at the same update (`shadow-shots/<room>-off|low|high.png` in the data folder), logs the room's light (`ffx selftest shadows: <room> ...: travel ... elevation ... strength ...`), and fails when a room with a strength above 0.05 changes fewer than 200 pixels. `--shadow-rooms=MAP,...` walks on to those map numbers (the room check's walker) and repeats there. `--shadow-walk=S` holds the forward key for S seconds in Third person with the view orbiting, every frame kept as a JPEG at a 60 fps cap (`shadow-shots/walk-<room>/`). `--shadow-cost=S` measures S seconds each of Off, Low, High and Off again, uncapped and held (`ffx shadows: cost` lines, `shadow-shots/cost.txt`): use it on an `--exclusive` GPU run.
 
+`--shadows-classic-map-only` (dev builds) counts only `FFXU/Classic/Map` materials as map casters, as before lane
+B65, so a planted room's props drop out after Shadows Off then On (`bsvr00`: 6 casters instead of 21). It exists
+for before-and-after pictures.
+
+## Opening campfire check
+
+`--selftest-intro-fire=DIR` (dev builds) starts a New Game, waits for the opening campfire and keeps four pictures
+(black credits, halfway fade, fire off, fire on). With `--intro-fire-bench=FILE` it then measures the fire off, on
+and off again (`--intro-bench-seconds=S` a phase, uncapped; use `--exclusive`): main-thread work minus waits, the
+render thread and the GPU (mean/p95/p99), as `ffxu intro-fire bench` log lines and JSON. `--intro-bench-reaches=56,30`
+measures the fire on once per firelight reach (lane B65; 56 is the old pass, 30 the default). `--fire-light-reach=N`
+sets the campfire's reach for a whole run.
+
 ## Benchmarks
 
 Build a Linux player (`FFXU_UNITY_SOURCE=head tools/unity.sh build linux64`) and set `FFXU_GUI_ISOLATION` to the directory of the `isolating-gui-runs` skill. Then:
@@ -277,6 +290,51 @@ Background), within 15% (`ffx focus-audio:` lines in the log).
 tools/test-box.sh (not published) run --timeout 240 -- --devsave=7 --language=en --audio --selftest-focus-audio --selftest-timeout=200
 ```
 
+## In the background (lane B61)
+
+Settings › Display › "In the background": **Save power** (the default) or **Full speed**; `--background=full|save` for
+one run. With Save power, Unity's frame is paced down while the window isn't in front, and only the frame: the game runs
+on its own thread in the native core, its mix is pulled on Unity's audio thread, and the autosave is the game's, so game
+time, music, ambience, a movie's sound and the autosave keep their pace.
+
+- **Minimized or hidden:** the player loop runs at 10 Hz and draws one picture a second (`OnDemandRendering`; 30 Hz,
+  still one picture a second, while a movie is open, whose decoder Unity's frame paces).
+- **Behind another window:** at most 30 fps, VSync off.
+- **Focused:** the player's frame limit and VSync, untouched. Coming back restores them in the same frame; no resolution
+  is changed, so there is nothing to flash, and the last picture stays up until the next one.
+
+`BackgroundPower` decides; `WindowWatch` reads the window's state on its own thread every 250 ms (100 ms while hidden):
+on X11 and XWayland a private xcb connection reads the window's `WM_STATE` (Iconic) and `_NET_WM_STATE_HIDDEN`, and the
+root's `_NET_ACTIVE_WINDOW`; on Windows `IsIconic` and the foreground window. A native Wayland window
+(`-force-wayland`, test-box's Vulkan runs) can't be read: there only Unity's focus counts, so minimized runs as
+"behind another window" (30 fps). Unity's focus counts too, but a "focus lost" throttles only after 0.5 s, never while
+the window system says the window is active, and never within 2 s of a key, click, pad button or stick in the window
+(the KDE focus flaps of lane B20). A frame limit or VSync another part of FFXU sets (a bench, a check) while focused
+becomes the pace to come back to. A "focus gained" or a key restores at once. Self-checks, benches and picture
+checks (`--look-bench`, `--map-bench`, `--screen-bench`, `--look-test`, ...), `--assume-focus` runs, the editor and
+batch mode never throttle unless the run passes `--background=` or
+`--selftest-background` (an unknown `--background=` value is ignored with a warning). The log's `ffx: background:` lines give each change.
+
+`--selftest-background --devsave=7 --language=en --frame-limit=90 [--background=full|save] [--background-seconds=S]
+[--background-sim]` (a windowed run on test-box, no `--assume-focus`) measures S seconds (30) each of focused, unfocused
+(focus lost through GameHost, the window system set to "another window active") and minimized (the player asks the
+window manager to iconify its own window, as `xdotool windowminimize` does, and the watch must see it; simulated when it
+can't, or with `--background-sim`; the PASS line says which), then restores it. Each phase (`ffx background: phase`)
+logs the process's CPU from `/proc/self/stat` (% of a core) and its busiest threads, frames and pictures a second, the
+main thread's work (less the limiter's sleep and the present wait), the render thread's and the GPU's time, the game's
+update rate and clock, and the mix pulled a second, with wall-clock stamps to match the GPU log. With Save power it
+fails when unfocused runs above 30 fps, minimized above 10 frames or 1.5 pictures a second, the game's update rate,
+clock or mix moves more than 2% from focused, underruns appear, the first picture after the restore isn't the next
+frame, at the player's pace, within a frame time plus the focused phase's p99 frame work (at least 5 ms) of the change,
+or a real restore is seen later than 400 ms after asking. The PASS line names the minimize (real or simulated), the
+restore's delays, and whether the mix was checked (not under `--mute`, where the mix isn't pulled). With
+`--background=full` it only measures (the "before").
+
+```
+tools/test-box.sh (not published) run --timeout 300 -- --devsave=7 --language=en --frame-limit=90 --selftest-background
+tools/test-box.sh (not published) run --timeout 300 -- --devsave=7 --language=en --frame-limit=90 --selftest-background --background=full
+```
+
 ## Characters ready before a room shows
 
 A room is not shown until every character the game is drawing in it has its model (or the model failed, or 8 s have passed). The previous picture stays up meanwhile, and the loading screen, once its delay has passed, stays up with it. When those characters are already in the snapshot, the room shows on the same frame the map is ready. A map that was already loaded is ready before the event jump places anyone, so that entry waits a moment for them (at most about a second and a half) and then for their models. `--no-hold` is the old reveal, for comparison.
@@ -378,7 +436,9 @@ rules found. `--foliage-walk=20,41` walks on to those maps first (a picture pair
 the third-person camera for the pictures; `--foliage-clip=S` keeps every frame at a 60 fps cap for S seconds while
 the leader walks (`clip/0000.jpg`..., `ffmpeg -framerate 60`); `--foliage-cost=S` measures the look on against off,
 S seconds a phase, uncapped (use `--exclusive`). Fails when a Besaid room has no plant. See
-`Runtime/Look/Foliage/README.md`.
+`Runtime/Look/Foliage/README.md`. `--flora-seabed-log` (dev builds) prints one `ffx flora seabed:` line per
+seabed candidate part: its bounds, the water level, the normals, and the share of triangles that mirror about the
+water onto land above it (`reflection=True` parts get no sea plants, lane B65).
 
 ## Progress builds (`tools/release.sh`)
 

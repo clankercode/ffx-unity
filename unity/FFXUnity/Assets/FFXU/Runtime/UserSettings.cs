@@ -132,6 +132,12 @@ namespace FFXU.Runtime
         // Command line: --skip-fmv=on|off.
         public bool SkipFmvButton = true;
 
+        // lane B61 (background-power): "In the background: Full speed / Save power" on the Display page. False (the
+        // default, Save power): minimized or hidden, Unity's frame runs at 10 Hz and draws one picture a second, and behind
+        // another window it is capped at 30 fps (BackgroundPower); the game, its sound and its clock never slow. True:
+        // the player's frame limit always. Command line: --background=full|save.
+        public bool BackgroundFullSpeed;
+
         // lane B62 (lua-mods): Settings › Mods. Mods: the Lua mod loader on or off (default on). EnabledMods and
         // DisabledMods: the player's choice per mod id, over the mod's own `enabled` in its mod.toml. --no-mods turns the
         // loader off for a run; automated runs (self-tests, benchmarks, developer saves, the sweep) run without mods unless
@@ -215,6 +221,7 @@ namespace FFXU.Runtime
             run.AmbienceAtGameSpeed = BusSpeed(arg("ambience-speed"), AmbienceAtGameSpeed);
             run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), automated || SkipIntro);
             run.SkipFmvButton = Switch(arg("skip-fmv"), SkipFmvButton);
+            run.BackgroundFullSpeed = BackgroundPolicy.ParseFullSpeed(arg("background")) ?? BackgroundFullSpeed;
             run.MenuBackground = MenuBackground.WithOverrides(arg);
             run.Upscale = (Upscale ?? new Looks.Upscale.UpscaleSettings()).WithOverrides(arg, flag);
             run.Clamp();
