@@ -37,6 +37,9 @@ namespace FFXU.Runtime.UI.Battle
             public int Battler, Size, Shown;
             public bool Ready, Framed;
             public string Why;
+            /// <summary>For the checks: how the picture was framed last (<see cref="Aim"/>'s path).</summary>
+            public string? Path;
+            public Vector3 Box, HeadIn;
             public double Drawn;
             /// <summary>The bar's pass that last asked for this slot.</summary>
             public int Used;
@@ -74,6 +77,14 @@ namespace FFXU.Runtime.UI.Battle
             public Transform? FaceBone;
             public Vector3 FaceMin, FaceMax;
             public bool FaceLogged;
+            // lane B37: the body's points, sampled once and posed every frame (PortraitBody); the framing mode,
+            // decided once (Auto: not yet)
+            public PortraitBody? Body;
+            public bool Sampled;
+            /// <summary>A rigid body's shapes over its first frames, until its mode is decided.</summary>
+            public readonly List<PortraitShape> Shapes = new();
+            public PortraitMode Mode;
+            public string? ModeWhy;
             public readonly List<Draw> Draws = new();
         }
 
@@ -269,6 +280,9 @@ namespace FFXU.Runtime.UI.Battle
                 if (!InUse(c)) continue;
                 line.Append(line.Length > 0 ? "; " : "").Append("slot ").Append(i).Append(" battler ").Append(c.Battler).Append(' ').Append(c.Size).Append(" px")
                     .Append(c.Ready ? " ready" : " no picture").Append(c.Ready || c.Why == null ? "" : " (" + c.Why + ")");
+                if (c.Path != null)
+                    line.Append(" framed ").Append(c.Path).Append(" (box ").Append(c.Box.ToString("F1"))
+                        .Append(float.IsNaN(c.HeadIn.x) ? ", no head point)" : ", head point at " + c.HeadIn.ToString("F2") + " of it)");
                 if (c.Framed) line.Append(" at ").Append(c.Centre.ToString("F1")).Append(" radius ").Append(c.Radius.ToString("F1"))
                     .Append(" from ").Append(c.Direction.ToString("F2"));
             }
@@ -485,7 +499,7 @@ namespace FFXU.Runtime.UI.Battle
             if (list.Draws.Count == 0) return Skip(ref c, "nothing to draw");
             if (now - list.First < 0.25) return Skip(ref c, "new");
             if (!Aim(actor, b, model, list, out var centre, out var direction, out float radius, out float close)) return Skip(ref c, "no framing");
-            c.Close = close;
+            c.Close = close; c.Path = _path; c.Box = _box; c.HeadIn = _headIn;
             if (c.Framed && (centre - c.Centre).sqrMagnitude < 2.25f * c.Radius * c.Radius)
             {
                 // The camera turns and zooms gently, but stays on its subject. A leap crosses the field in a few
@@ -533,7 +547,8 @@ namespace FFXU.Runtime.UI.Battle
             }
             c.Drawn = now; c.Shown = c.Size;
             Drawn++;
-            if (b.Monster) _outlined |= 1 << cell;
+            // lane B37: the party and the aeons too (the owner: "add outlines for the characters in CTB too")
+            if (b.Monster || !NoPartyOutline) _outlined |= 1 << cell;
             if (!c.Ready) { c.Ready = true; Version++; c.ToneAt = now; }
             // once its picture has settled, a fiend's slot is read back once for its colours (after the frame's draws)
             else if (b.Monster && c.Tone == 0 && now - c.ToneAt > ToneDelay && _probeCell < 0) _probeCell = cell;
@@ -565,23 +580,26 @@ namespace FFXU.Runtime.UI.Battle
         }
         private const int ProbeSize = 32;
 
-        /// <summary>The fiends' slots drawn this frame (a bit each), to be outlined.</summary>
+        /// <summary>The slots drawn this frame (a bit each), to be outlined.</summary>
         private int _outlined;
         private RenderTexture? _copy;
         private Material? _outline;
         private MaterialPropertyBlock? _outlineProps;
         private static readonly int PoSource = Shader.PropertyToID("_PoSource"), PoRect = Shader.PropertyToID("_PoRect"),
             PoTexel = Shader.PropertyToID("_PoTexel"), PoBack = Shader.PropertyToID("_PoBack"), PoColour = Shader.PropertyToID("_PoColour");
-        /// <summary>The fiends' outline (display values) and its width, in pixels of a slot 52 px across.</summary>
+        /// <summary>The avatars' outline (display values) and its width, in pixels of a slot 52 px across.</summary>
         internal static readonly Color OutlineColour = new(.96f, .90f, .78f, .9f);
         internal const float OutlineWidth = 1.6f;
         /// <summary>For the checks: no outline (<c>--no-portrait-outline</c>).</summary>
         internal static bool NoOutline = GameSettings.Flag("no-portrait-outline");
+        /// <summary>For the checks: the fiends' outline only, as before lane B37 (<c>--no-party-outline</c>).</summary>
+        internal static bool NoPartyOutline = GameSettings.Flag("no-party-outline");
 
         /// <summary>
-        /// Lane B28 (the owner): a fiend reads against any ground with a light outline round it. Once a frame with a fiend
-        /// drawn, the avatars' texture is copied (resolved) and each fiend's slot gets the outline: the ground's pixels
-        /// within <see cref="OutlineWidth"/> of the fiend's, told apart by the slot's flat backdrop colour.
+        /// Lane B28 (the owner): a fiend reads against any ground with a light outline round it; lane B37 gives the party
+        /// and the aeons the same. Once a frame, the avatars' texture is copied (resolved) and each slot drawn gets the
+        /// outline: the ground's pixels within <see cref="OutlineWidth"/> of the model's, told apart by the slot's flat
+        /// backdrop colour (a fiend's own contrast, <see cref="PartyBack"/> for the party).
         /// </summary>
         private void Outline(CommandBuffer cmd)
         {
@@ -615,7 +633,7 @@ namespace FFXU.Runtime.UI.Battle
                 props.SetTexture(PoSource, _copy);
                 props.SetVector(PoRect, new Vector4(c.At.x / (float)Width, c.At.y / (float)Height, c.Size / (float)Width, c.Size / (float)Height));
                 props.SetVector(PoTexel, new Vector4(1f / c.Size, 1f / c.Size, Mathf.Max(1, OutlineWidth * c.Size / 52f), 0));
-                props.SetVector(PoBack, c.Back);
+                props.SetVector(PoBack, Backdrop(i));
                 props.SetVector(PoColour, colour);
                 cmd.SetViewport(new Rect(c.At.x, c.At.y, c.Size, c.Size));
                 cmd.DrawProcedural(Matrix4x4.identity, _outline, 0, MeshTopology.Triangles, 3, 1, props);
@@ -888,6 +906,9 @@ namespace FFXU.Runtime.UI.Battle
             return true;
         }
 
+        private string? _path;
+        private Vector3 _box, _headIn;
+
         /// <summary>
         /// Where a battler's portrait camera looks: at a party member's head and shoulders, at a fiend's or an aeon's
         /// head and upper body when the game gives its head point (<see cref="HeadFrame"/>), else at all of a fiend
@@ -896,7 +917,7 @@ namespace FFXU.Runtime.UI.Battle
         /// </summary>
         private bool Aim(Actor a, BattlerInfo b, ClassicLibrary.Instance model, DrawList list, out Vector3 centre, out Vector3 direction, out float radius, out float close)
         {
-            close = 0;
+            close = 0; _path = null;
             var root = GameStateView.FieldPoint(a.Position);
             direction = Vector3.forward; centre = root; radius = 0;
             // the meshes say where the body is (a skeleton may hold bones far from it)
@@ -913,6 +934,9 @@ namespace FFXU.Runtime.UI.Battle
             centre = box.center;
             // the party's own are people whatever their pose; anything else is framed by its shape
             bool person = b.Index < 8;
+            // lane B37: everyone else in a mode read off its shape (PortraitFraming)
+            if (!person && ForcedMode != PortraitMode.Legacy)
+                return Modes(b, model, list, root, box, out centre, out direction, out radius, out close);
             int bones = a.Bones.Count;
             if (person)
             {
@@ -925,19 +949,22 @@ namespace FFXU.Runtime.UI.Battle
                     // newest snapshot's: in a fast move those are further apart than the picture is wide
                     radius = .19f * list.Height;
                     centre = .5f * (list.HeadBone.position + list.CrownBone.position) - .22f * radius * Vector3.up;
+                    _path = "person";
                 }
-                else radius = .36f * size.magnitude;
+                else { radius = .36f * size.magnitude; _path = "person (no head)"; }
             }
             else if (b.HasHead && Face(model, list, GameStateView.FieldPoint(new Vector3(b.HeadX, b.HeadY, b.HeadZ)), box, out var faceCentre, out float faceRadius, out float faceReach))
             {
                 // lane B28: on the part of the body the game's head point hangs on (its point 1's bone), not on all of it
                 centre = faceCentre; radius = faceRadius; close = faceReach;
+                _path = "face";
             }
             else if (b.HasHead && HeadFrame(GameStateView.FieldPoint(new Vector3(b.HeadX, b.HeadY, b.HeadZ)),
                          GameStateView.FieldPoint(new Vector3(b.HeadX, b.Feet, b.HeadZ)), box, out var headCentre, out float headRadius))
             {
                 // a skin that cannot be read: on the head point itself
                 centre = headCentre; radius = headRadius;
+                _path = "head point";
             }
             else if (h > 1.35f * w)
             {
@@ -959,19 +986,168 @@ namespace FFXU.Runtime.UI.Battle
                 }
                 if (n > 0) centre = sum / n;
                 centre.y = top - .50f * radius;
+                _path = "tall";
             }
             // all of it: a little inside its box, whose corners a body does not reach
-            else radius = .30f * size.magnitude;
+            else { radius = .30f * size.magnitude; _path = "all"; }
             if (!(radius > 1e-3f) || float.IsNaN(centre.x + centre.y + centre.z)) return false;
+            // for the checks: the body's box and where the head point is in it (0..1 each way; NaN: none)
+            _box = size;
+            _headIn = new Vector3(float.NaN, 0, 0);
+            if (b.HasHead)
+            {
+                var hp = GameStateView.FieldPoint(new Vector3(b.HeadX, b.HeadY, b.HeadZ));
+                _headIn = new Vector3((hp.x - min.x) / Mathf.Max(size.x, 1e-3f), (hp.y - min.y) / Mathf.Max(size.y, 1e-3f), (hp.z - min.z) / Mathf.Max(size.z, 1e-3f));
+            }
 
-            // its opponents' side
+            direction = Facing(b, root);
+            return true;
+        }
+
+        /// <summary>Its opponents' side (so it is seen from the front), turned a little to one side, from a little above.</summary>
+        private Vector3 Facing(BattlerInfo b, Vector3 root)
+        {
             int others = b.Monster ? _partyCount : _foeCount;
             Vector3 flat = others > 0 ? (b.Monster ? _partyAt : _foesAt) / others - root : Ui.Camera != null ? Ui.Camera.transform.position - root : Vector3.forward;
             flat.y = 0;
             flat = flat.sqrMagnitude < 1e-6f ? Vector3.forward : flat.normalized;
             flat = Quaternion.AngleAxis(24, Vector3.up) * flat;
-            direction = flat * Mathf.Cos(8 * Mathf.Deg2Rad) + Vector3.up * Mathf.Sin(8 * Mathf.Deg2Rad);
+            return flat * Mathf.Cos(8 * Mathf.Deg2Rad) + Vector3.up * Mathf.Sin(8 * Mathf.Deg2Rad);
+        }
+
+        /// <summary>For the checks: every fiend and aeon framed in one mode (<c>--portrait-mode=humanoid|quadruped|midpoint|frame-all|legacy</c>).</summary>
+        internal static PortraitMode ForcedMode = PortraitFraming.Forced(GameSettings.Arg("portrait-mode"));
+        /// <summary>The posed points (a body without readable meshes gives its parts' box corners: room for 40 parts).</summary>
+        private static readonly Vector3[] Posed = new Vector3[Mathf.Max(PortraitBody.Most, 320)];
+        /// <summary>A body's points at rest, for its mode (once per model).</summary>
+        private static readonly Vector3[] AtRest = new Vector3[PortraitBody.Most];
+        /// <summary>How far a quadruped's picture turns from its head-on view towards its side (degrees).</summary>
+        internal const float QuarterTurn = 55f;
+        /// <summary>Each model's mode once decided (by its file, <c>m209</c>): every instance and every battle gets the same.</summary>
+        private static readonly Dictionary<string, (PortraitMode Mode, string Why)> ModeOf = new();
+        /// <summary>A body with no skin (rigid parts only) has no bind pose: its shape is read over this many frames.</summary>
+        internal const int RigidFrames = 12;
+
+        /// <summary>
+        /// Lane B37: a fiend's or an aeon's picture in its mode. The mode is decided once per model
+        /// (<c>--portrait-mode</c>, else <see cref="PortraitFraming.ByModel"/>, else its shape at rest: a skin's bind
+        /// pose, whatever pose the body is first seen in; a rigid body's over its first <see cref="RigidFrames"/> frames);
+        /// the picture is then fit, each frame, to the part of the posed body the mode frames, as the camera sees it.
+        /// </summary>
+        private bool Modes(BattlerInfo b, ClassicLibrary.Instance model, DrawList list, Vector3 root, Bounds box,
+            out Vector3 centre, out Vector3 direction, out float radius, out float close)
+        {
+            close = 0; centre = box.center; direction = Vector3.forward; radius = 0;
+            if (!list.Sampled)
+            {
+                list.Sampled = true;
+                int element = b.HasHead ? HeadElement(model) : -1;
+                list.Body = PortraitBody.Sample(model, element >= 0 ? BoneName + element : null);
+            }
+            int count = list.Body != null ? list.Body.Pose(Posed) : 0;
+            if (count < 8) count = BoxCorners(model);
+            var head = b.HasHead ? GameStateView.FieldPoint(new Vector3(b.HeadX, b.HeadY, b.HeadZ)) : new Vector3(box.center.x, box.max.y, box.center.z);
+            if (list.Mode == PortraitMode.Auto && !Decide(b, model, list, box, head, count)) return false;
+            var mode = list.Mode;
+            direction = Facing(b, root);
+            if (mode == PortraitMode.Quadruped)
+            {
+                // from the side and a little in front: the way its head points along the body, turned to the camera's side
+                Vector3 mid = Vector3.zero;
+                for (int i = 0; i < count; i++) mid += Posed[i];
+                if (count > 0) mid /= count;
+                var forward = head - mid;
+                forward.y = 0;
+                if (forward.sqrMagnitude > 1e-6f)
+                {
+                    forward.Normalize();
+                    var side = Vector3.Cross(Vector3.up, forward);
+                    if (Vector3.Dot(side, direction) < 0) side = -side;
+                    var flat = forward * Mathf.Cos(QuarterTurn * Mathf.Deg2Rad) + side * Mathf.Sin(QuarterTurn * Mathf.Deg2Rad);
+                    direction = flat * Mathf.Cos(8 * Mathf.Deg2Rad) + Vector3.up * Mathf.Sin(8 * Mathf.Deg2Rad);
+                }
+            }
+            if (!PortraitFraming.Fit(mode, Posed, count, head, direction, out centre, out radius)) return false;
+            // a head and shoulders keep the cut-off in front of the face (a raised arm is not drawn)
+            if (mode == PortraitMode.Humanoid) close = radius;
+            _path = list.ModeWhy == "forced" ? ForcedPaths[(int)mode] : list.ModeWhy == "by model" ? ModelPaths[(int)mode] : ShapePaths[(int)mode];
+            _box = box.size;
+            _headIn = new Vector3(float.NaN, 0, 0);
+            if (b.HasHead)
+            {
+                Vector3 min = box.min, size = box.size;
+                _headIn = new Vector3((head.x - min.x) / Mathf.Max(size.x, 1e-3f), (head.y - min.y) / Mathf.Max(size.y, 1e-3f), (head.z - min.z) / Mathf.Max(size.z, 1e-3f));
+            }
             return true;
+        }
+        private static readonly string[] ForcedPaths = Paths("forced"), ModelPaths = Paths("by model"), ShapePaths = Paths("by shape");
+        private static string[] Paths(string why)
+        {
+            var all = new string[(int)PortraitMode.Legacy + 1];
+            for (int i = 0; i < all.Length; i++) all[i] = PortraitFraming.Name((PortraitMode)i) + " (" + why + ")";
+            return all;
+        }
+
+        private static string ModelName(ClassicLibrary.Instance model)
+        {
+            string name = model.Root.name;
+            return name.Substring(name.LastIndexOf(' ') + 1);
+        }
+
+        /// <summary>
+        /// Decides <paramref name="list"/>'s mode (false while a rigid body's shape is still being read: no picture yet).
+        /// <paramref name="count"/> of <see cref="Posed"/> hold the body as it stands now.
+        /// </summary>
+        private static bool Decide(BattlerInfo b, ClassicLibrary.Instance model, DrawList list, Bounds box, Vector3 head, int count)
+        {
+            string name = ModelName(model);
+            if (ForcedMode != PortraitMode.Auto) { list.Mode = ForcedMode; list.ModeWhy = "forced"; return true; }
+            if (ModeOf.TryGetValue(name, out var known)) { list.Mode = known.Mode; list.ModeWhy = known.Why; return true; }
+            PortraitShape shape;
+            var body = list.Body;
+            if (body != null && body.RestIsBound)
+            {
+                // the skin as bound: the same shape whatever pose the body is in now
+                shape = body.RestShape(head, AtRest);
+            }
+            else
+            {
+                // rigid parts only: the shape read over its first frames (a bob or a swing averages out)
+                float parts = 0, whole = Mathf.Max(box.size.x * box.size.y * box.size.z, 1e-6f);
+                foreach (var part in model.Parts)
+                    if (part.Renderer != null && part.Renderer.enabled)
+                    {
+                        var size = part.Renderer.bounds.size;
+                        parts += size.x * size.y * size.z;
+                    }
+                list.Shapes.Add(PortraitFraming.Measure(Posed, count, head, parts / whole));
+                if (list.Shapes.Count < RigidFrames && !PortraitFraming.ByModel.ContainsKey(name)) return false;
+                shape = PortraitFraming.Mean(list.Shapes);
+            }
+            if (PortraitFraming.ByModel.TryGetValue(name, out var listed)) { list.Mode = listed; list.ModeWhy = "by model"; }
+            else { list.Mode = PortraitFraming.Classify(shape); list.ModeWhy = "by shape"; }
+            ModeOf[name] = (list.Mode, list.ModeWhy);
+            list.Shapes.Clear();
+            // for the checks: the shape as first seen too (what decided the mode before the rest pose did)
+            var seen = PortraitFraming.Measure(Posed, count, head, body != null ? body.RestSolid : shape.Solid);
+            Debug.Log($"ffx portraits: {model.Root.name} framed {PortraitFraming.Name(list.Mode)} ({list.ModeWhy}; "
+                + $"{(body != null && body.RestIsBound ? "at rest" : "over its first frames")}, {shape}{(b.HasHead ? "" : ", no head point")}; "
+                + $"as first seen {PortraitFraming.Name(PortraitFraming.Classify(seen))}, {seen})");
+            return true;
+        }
+
+        /// <summary>A body with no readable mesh: its drawn parts' box corners, into <see cref="Posed"/>.</summary>
+        private static int BoxCorners(ClassicLibrary.Instance model)
+        {
+            int n = 0;
+            foreach (var part in model.Parts)
+            {
+                if (part.Renderer == null || !part.Renderer.enabled) continue;
+                var b = part.Renderer.bounds;
+                for (int k = 0; k < 8 && n < Posed.Length; k++)
+                    Posed[n++] = new Vector3((k & 1) == 0 ? b.min.x : b.max.x, (k & 2) == 0 ? b.min.y : b.max.y, (k & 4) == 0 ? b.min.z : b.max.z);
+            }
+            return n;
         }
     }
 }
