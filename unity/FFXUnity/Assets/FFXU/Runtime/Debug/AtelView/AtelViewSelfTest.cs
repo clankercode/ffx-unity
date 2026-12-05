@@ -14,7 +14,8 @@ using UnityEngine.InputSystem.LowLevel;
 namespace FFXU.Runtime.DebugTools
 {
     /// <summary>
-    /// <c>--selftest-atel-view --devsave=7 --assume-focus [--battle=F,G,N] [--atel-shots=DIR] [--atel-cost=S]</c>.
+    /// <c>--selftest-atel-view --devsave=7 --assume-focus [--battle=F,G,N] [--atel-shots=DIR] [--atel-cost=S]
+    /// [--atel-step-until-moved=N]</c>.
     /// Waits for field control (or active battle when <c>--battle</c> is set), opens the debug launcher with <c>~</c>,
     /// chooses "Atel scripts", checks the workers list and disassembly (or clear battle notice), pauses at the frame
     /// boundary, steps 1 update and verifies a PC change or wait state, resumes, closes with Esc, checks control
@@ -404,6 +405,53 @@ namespace FFXU.Runtime.DebugTools
             }
             yield return Shot(shots, "04-stepped.png");
             if (_finished) yield break;
+
+            // 4b. Optional (--atel-step-until-moved=N): the default check passes on a waiting worker alone, so it never
+            // proves the view shows a moved PC. Step one update at a time, up to N, until a worker of the shown
+            // controller reports PcMoved; select it and take a picture of the lit row and its new PC line.
+            int stepLimit = GameSettings.Int("atel-step-until-moved", 0);
+            if (stepLimit > 0)
+            {
+                int foundWorker = -1, steps = 0;
+                uint movedFrom = 0, movedTo = 0;
+                var pcPrev = new Dictionary<int, uint>();
+                for (int i = 0; i < view.LastLiveWorkers.Count; i++)
+                    if (view.LastLiveWorkers[i].Controller == script.Controller) pcPrev[view.LastLiveWorkers[i].Index] = view.LastLiveWorkers[i].PcOffset;
+                while (foundWorker < 0 && steps < stepLimit)
+                {
+                    ulong seqAt = view.LastSeq;
+                    if (!view.StepOne()) { Finish(false, "StepOne() failed while looking for a move: " + view.StatusText); yield break; }
+                    steps++;
+                    began = Time.realtimeSinceStartupAsDouble;
+                    while (view.LastSeq == seqAt || !game.IsPaused)
+                    {
+                        if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, $"step {steps} did not advance and re-park"); yield break; }
+                        yield return null;
+                    }
+                    for (int i = 0; i < view.LastLiveWorkers.Count; i++)
+                    {
+                        var lw = view.LastLiveWorkers[i];
+                        if (lw.Controller != script.Controller) continue;
+                        if (lw.PcMoved && foundWorker < 0)
+                        {
+                            foundWorker = lw.Index;
+                            movedFrom = pcPrev.TryGetValue(lw.Index, out uint was) ? was : uint.MaxValue;
+                            movedTo = lw.PcOffset;
+                        }
+                        pcPrev[lw.Index] = lw.PcOffset;
+                    }
+                }
+                if (foundWorker < 0) { Finish(false, $"no worker of controller {script.Controller} moved its PC in {steps} steps"); yield break; }
+                view.SelectWorker(foundWorker);
+                for (int i = 0; i < 3; i++) yield return null;
+                int pcLine = view.State.CurrentPcLineIndex(foundWorker);
+                bool lit = view.State.TryGetLiveWorker(foundWorker, out var shown) && shown.PcMoved;
+                Say($"moved PC after {steps} more step(s): worker #{foundWorker} 0x{movedFrom:x4} -> 0x{movedTo:x4}, " +
+                    $"shown line {pcLine}, row lit={lit}, selected={view.SelectedWorker}");
+                if (pcLine < 0 || !lit) { Finish(false, $"moved worker #{foundWorker} not shown as moved (line {pcLine}, lit {lit})"); yield break; }
+                yield return Shot(shots, "04b-moved.png");
+                if (_finished) yield break;
+            }
 
             // 5. Resume via the view.
             if (!view.SetPause(false)) { Finish(false, "SetPause(false) failed: " + view.StatusText); yield break; }
