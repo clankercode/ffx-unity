@@ -486,7 +486,8 @@ namespace FFXU.Runtime
             if (_finish) yield break;
 
             // walk, then back to Game and Third: he keeps the view's heading
-            if (modes.Drawn != CameraMode.First) { modes.Ask(CameraMode.Game); yield return Frames(3); modes.Ask(CameraMode.First); yield return Seconds(1.2, $"{tag}: First person again"); }
+            yield return Steady(modes, $"{tag}: First person again");
+            if (_finish) yield break;
             var here = Leader(State!)!.Value;
             float walkYaw = modes.OrbitYaw, run = -1;
             foreach (float offset in new[] { 0f, 90f, -90f, 180f, 45f, -45f })
@@ -663,15 +664,8 @@ namespace FFXU.Runtime
             Verdict(started, "turn: Confirm with the view turned to the person started a talk");
             if (_finish) yield break;
             // through the talk
-            double end = Time.realtimeSinceStartupAsDouble + 40;
-            double next = 0;
-            while (!_finish && Time.realtimeSinceStartupAsDouble < end)
-            {
-                if (State is { } s && s.World.PlayerControl && s.Messages.Count == 0 && modes.Drawn == CameraMode.First) break;
-                if (Time.realtimeSinceStartupAsDouble >= next) { next = Time.realtimeSinceStartupAsDouble + .5; Host.TapUpdates(0x2e, 2); }
-                Progress($"{tag}: through the talk ({modes.Suspended})");
-                yield return null;
-            }
+            yield return Steady(modes, $"{tag}: through the talk");
+            if (_finish) yield break;
             yield return Seconds(.6, $"{tag}: after the talk");
         }
 
