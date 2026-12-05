@@ -1,0 +1,308 @@
+// FFXU (lane B67, live-look): the one Classic / Remastered state and each feature's switch, without a game or a GPU.
+using System;
+using System.Collections.Generic;
+using FFXU.Runtime;
+using FFXU.Runtime.Effects.Remaster;
+using FFXU.Runtime.Looks;
+using FFXU.Runtime.Looks.AntiAliasing;
+using FFXU.Runtime.Looks.Fire;
+using FFXU.Runtime.Looks.Foliage;
+using FFXU.Runtime.Looks.Underwater;
+using FFXU.Runtime.UI;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+
+namespace FFXU.Tests
+{
+    public sealed class LiveLookTests
+    {
+        [TearDown] public void TearDown() => LiveLook.ForgetForTest();
+
+        // ---- the state ---------------------------------------------------------------------------------------------
+
+        [Test]
+        public void TheCommandLineValueIsParsed()
+        {
+            Assert.That(LiveLook.Parse("classic"), Is.True);
+            Assert.That(LiveLook.Parse("Classic"), Is.True);
+            Assert.That(LiveLook.Parse("original"), Is.True);
+            Assert.That(LiveLook.Parse("remastered"), Is.False);
+            Assert.That(LiveLook.Parse("new"), Is.False);
+            Assert.That(LiveLook.Parse(null), Is.Null);
+            Assert.That(LiveLook.Parse("sepia"), Is.Null);
+        }
+
+        [Test]
+        public void ASwitchRaisesTheEventOnceAndCountsIt()
+        {
+            LiveLook.ResetForTest(classic: false, pinned: false);
+            var seen = new List<bool>();
+            LiveLook.Changed += seen.Add;
+            Assert.That(LiveLook.Toggle("test"), Is.True);
+            Assert.That(LiveLook.Classic, Is.True);
+            Assert.That(LiveLook.Revision, Is.EqualTo(1));
+            Assert.That(LiveLook.Set(true, "test"), Is.True, "already Classic: no change, but not refused");
+            Assert.That(LiveLook.Revision, Is.EqualTo(1));
+            Assert.That(LiveLook.Toggle("test"), Is.True);
+            Assert.That(LiveLook.Classic, Is.False);
+            Assert.That(seen, Is.EqualTo(new[] { true, false }));
+            Assert.That(LiveLook.Switchable, Is.True);
+            Assert.That(LiveLook.ClassicOnly, Is.False);
+        }
+
+        [Test]
+        public void TheCommandLinePinsTheLook()
+        {
+            LiveLook.ResetForTest(classic: true, pinned: true);
+            int raised = 0;
+            LiveLook.Changed += _ => raised++;
+            Assert.That(LiveLook.Toggle("F7"), Is.False, "F7 refused");
+            Assert.That(LiveLook.Set(false, "Settings"), Is.False, "the row refused");
+            Assert.That(LiveLook.Classic, Is.True);
+            Assert.That(LiveLook.Revision, Is.Zero);
+            Assert.That(raised, Is.Zero);
+            Assert.That(LiveLook.ClassicOnly, Is.True, "--look=classic builds nothing Remastered");
+            Assert.That(GameSettings.ForceClassic, Is.True, "the old name forwards to the live state");
+
+            LiveLook.ResetForTest(classic: false, pinned: true);
+            Assert.That(LiveLook.Toggle("F7"), Is.False);
+            Assert.That(LiveLook.ClassicOnly, Is.False, "--look=remastered: pinned, not Classic");
+        }
+
+        [Test]
+        public void TheSavedSettingRoundTripsAndDefaultsToRemastered()
+        {
+            Assert.That(new UserSettings().ClassicLook, Is.False);
+            string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ffxu-live-look-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var s = new UserSettings { ClassicLook = true };
+                s.Save(dir);
+                Assert.That(UserSettings.Load(dir).ClassicLook, Is.True);
+            }
+            finally { if (System.IO.Directory.Exists(dir)) System.IO.Directory.Delete(dir, true); }
+        }
+
+        [Test]
+        public void F7IsAFixedWithheldKey()
+        {
+            var info = FfxuKeys.Info(FfxuAction.LookToggle);
+            Assert.That(info.Default, Is.EqualTo(Key.F7));
+            Assert.That(info.Rebindable, Is.False);
+            Assert.That(info.Withheld, Is.True, "the game never gets it");
+            Assert.That(info.Fixed, Is.EqualTo("F7"));
+            Assert.That(FfxuKeys.Withheld(Key.F7), Is.True);
+            Assert.That(FfxuKeys.Reserved(Key.F7), Is.True);
+        }
+
+        [Test]
+        public void TheGraphicsLookRowSwitchesAndSavesTheLook()
+        {
+            bool savedBefore = UserSettings.Current.ClassicLook;
+            GameObject host = null;
+            PauseView view = null;
+            try
+            {
+                LiveLook.ResetForTest(classic: false, pinned: false);
+                host = new GameObject("Live look options test");
+                var ui = host.AddComponent<Ui>();
+                view = new PauseView(new UnityEngine.UIElements.VisualElement(), ui);
+                view.OpenForTest();
+                var options = view.Options;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.GraphicsPage);
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GraphicsPage, "Look", out string before), Is.True);
+                Assert.That(before, Does.Contain("Remastered"));
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "Look", 1), Is.True);
+                Assert.That(LiveLook.Classic, Is.True, "a step switches the look");
+                options.LookChanged(true); // the switch's own listener needs Ui.Instance, absent in EditMode
+                Assert.That(UserSettings.Current.ClassicLook, Is.True, "and the choice is kept for the next launch");
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GraphicsPage, "Look", out string after), Is.True);
+                Assert.That(after, Does.Contain("Classic"));
+            }
+            finally
+            {
+                UserSettings.Current.ClassicLook = savedBefore;
+                view?.Dispose();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        // ---- each feature's switch ----------------------------------------------------------------------------------
+
+        [Test]
+        public void TheSettingsThatReadTheLookFollowIt()
+        {
+            var u = new UserSettings { Shadows = 2, Foliage = FoliageQuality.High, Underwater = UnderwaterLook.On };
+            LiveLook.ResetForTest(classic: false, pinned: false);
+            Assert.That(FoliageRuntime.Effective(u), Is.EqualTo(FoliageQuality.High));
+            Assert.That(UnderwaterRuntime.Effective(u), Is.EqualTo(UnderwaterLook.On));
+            Assert.That(ShadowSettings.ChangesPipeline(u), Is.True);
+            Assert.That(GroundShadowRuleOff(u), Is.False, "Remastered with Shadows on: real shadows, no blobs");
+
+            LiveLook.Toggle("test");
+            Assert.That(FoliageRuntime.Effective(u), Is.EqualTo(FoliageQuality.Off));
+            Assert.That(FoliageRuntime.Built(u), Is.EqualTo(FoliageQuality.High), "kept built in a switchable run");
+            Assert.That(UnderwaterRuntime.Effective(u), Is.EqualTo(UnderwaterLook.Off));
+            Assert.That(ShadowSettings.ChangesPipeline(u), Is.False);
+            Assert.That(GroundShadowRuleOff(u), Is.True, "Classic draws the ground blobs");
+            Assert.That(FoliageRuntime.Label(u), Does.Contain("classic"));
+
+            LiveLook.ResetForTest(classic: true, pinned: true);
+            Assert.That(FoliageRuntime.Built(u), Is.EqualTo(FoliageQuality.Off), "--look=classic builds none");
+        }
+
+        private static bool GroundShadowRuleOff(UserSettings u) =>
+            Runtime.Looks.GroundShadowRule.ShouldDraw((ShadowLevel)u.Shadows, LiveLook.Classic, false);
+
+        [Test]
+        public void TheEffectsAndTheFireFollowTheLook()
+        {
+            LiveLook.ResetForTest(classic: false, pinned: false);
+            var u = UserSettings.Current;
+            bool effects = u.RemasteredEffects;
+            Assert.That(FireLook.On, Is.EqualTo(effects && (FireLook.Forced ?? true)));
+            LiveLook.Toggle("test");
+            Assert.That(FireLook.On, Is.False, "Classic hands the fire back");
+            Assert.That(RemasterRuntime.Effective(true, LiveLook.Classic), Is.False);
+            Assert.That(PyreflyLook.Label(u, null, LiveLook.Classic), Is.EqualTo("Classic (Classic look)"));
+        }
+
+        [Test]
+        public void ForgettingTakenEventsGivesTheirClassicDrawsBack()
+        {
+            EffectReplacements.Reset();
+            try
+            {
+                var step = new List<FxEvent>();
+                var bytes = new byte[FxEvent.Size];
+                Words(1, 67, 0, 1, 1, 0x115d7, 0xfffe0800, 2u | 1u << 8, Bits(-303.5f), Bits(-8.5f), Bits(-461.75f), 44).CopyTo(bytes, 0);
+                Assert.That(FxEvent.Decode(bytes, step), Is.True);
+                EffectReplacements.Register(EffectReplacements.FootstepKey(FootSurfaces.Sand), new Quiet());
+                Assert.That(EffectReplacements.Take(step[0], "/map/bsil/bsil00/"), Is.Not.Null);
+                uint word = 3u << 24 | 44u << 8;
+                Assert.That(EffectReplacements.Skips(null, word), Is.True, "Remastered: the replacement stands in");
+                EffectReplacements.ForgetTaken();
+                Assert.That(EffectReplacements.Skips(null, word), Is.False, "Classic: the game's own is drawn again");
+            }
+            finally { EffectReplacements.Reset(); FootSurfaces.Reset(); }
+        }
+
+        private sealed class Quiet : EffectReplacement { }
+        private static byte[] Words(params uint[] words)
+        {
+            var b = new byte[words.Length * 4];
+            for (int i = 0; i < words.Length; i++) BitConverter.GetBytes(words[i]).CopyTo(b, i * 4);
+            return b;
+        }
+        private static uint Bits(float f) => (uint)BitConverter.SingleToInt32Bits(f);
+
+        [Test]
+        public void AntiAliasingIsOffInClassicAndBackAfter()
+        {
+            LiveLook.ResetForTest(classic: false, pinned: false);
+            var s = new UserSettings { AntiAliasing = (int)AntiAliasingMode.Smaa };
+            try
+            {
+                AntiAliasingRuntime.Apply(s, null);
+                Assert.That(AntiAliasingRuntime.ActiveMode, Is.EqualTo(AntiAliasingMode.Smaa));
+                LiveLook.Toggle("test");
+                AntiAliasingRuntime.Apply(s, null);
+                Assert.That(AntiAliasingRuntime.ActiveMode, Is.EqualTo(AntiAliasingMode.Off));
+                Assert.That(AntiAliasingRuntime.ChangesPipeline(s), Is.False);
+                LiveLook.Toggle("test");
+                AntiAliasingRuntime.Apply(s, null);
+                Assert.That(AntiAliasingRuntime.ActiveMode, Is.EqualTo(AntiAliasingMode.Smaa), "the setting was kept");
+            }
+            finally
+            {
+                LiveLook.ResetForTest(classic: true, pinned: true);
+                AntiAliasingRuntime.Apply(s, null);
+            }
+        }
+
+        [Test]
+        public void ThePipelinesShadowFieldsAreRestoredExactlyInClassic()
+        {
+            var urp = ScriptableObject.CreateInstance<UniversalRenderPipelineAsset>();
+            try
+            {
+                urp.mainLightShadowmapResolution = 512; urp.shadowCascadeCount = 1; urp.shadowDistance = 77;
+                urp.cascade2Split = .3f; urp.cascade4Split = new Vector3(.1f, .3f, .6f); urp.cascadeBorder = .05f;
+                urp.shadowDepthBias = .4f; urp.shadowNormalBias = .6f;
+                var s = new UserSettings { Shadows = 2 };
+                LiveLook.ResetForTest(classic: false, pinned: false);
+                ShadowSettings.Apply(s, urp);
+                Assert.That(urp.mainLightShadowmapResolution, Is.EqualTo(2048), "Remastered High");
+                Assert.That(ShadowSettings.On, Is.True);
+                LiveLook.Toggle("test");
+                ShadowSettings.Apply(s, urp);
+                Assert.That(ShadowSettings.On, Is.False);
+                Assert.That(urp.mainLightShadowmapResolution, Is.EqualTo(512));
+                Assert.That(urp.shadowCascadeCount, Is.EqualTo(1));
+                Assert.That(urp.shadowDistance, Is.EqualTo(77));
+                Assert.That(urp.cascade2Split, Is.EqualTo(.3f));
+                Assert.That(urp.cascade4Split, Is.EqualTo(new Vector3(.1f, .3f, .6f)));
+                Assert.That(urp.cascadeBorder, Is.EqualTo(.05f));
+                Assert.That(urp.shadowDepthBias, Is.EqualTo(.4f));
+                Assert.That(urp.shadowNormalBias, Is.EqualTo(.6f));
+                LiveLook.Toggle("test");
+                ShadowSettings.Apply(s, urp);
+                Assert.That(urp.mainLightShadowmapResolution, Is.EqualTo(2048), "and Remastered again");
+            }
+            finally
+            {
+                LiveLook.ResetForTest(classic: true, pinned: true);
+                ShadowSettings.Apply(new UserSettings(), null);
+                UnityEngine.Object.DestroyImmediate(urp);
+            }
+        }
+
+        [Test]
+        public void ShadowCastersAndReceiversStayReadyInASwitchableRun()
+        {
+            var shader = Shader.Find("FFXU/Classic/Map");
+            Assume.That(shader, Is.Not.Null, "the classic map shader is in the project");
+            var m = new Material(shader);
+            var go = new GameObject("caster");
+            try
+            {
+                m.SetFloat("_SrcBlend", (float)BlendMode.One); m.SetFloat("_DstBlend", (float)BlendMode.Zero);
+                var r = go.AddComponent<MeshRenderer>();
+                LiveLook.ResetForTest(classic: true, pinned: false);
+                ShadowSettings.Material(m, "map");
+                ShadowSettings.Renderer(r, "chr", null);
+                Assert.That(m.GetFloat("_ShadowReceive"), Is.EqualTo(1), "a live Classic keeps the receive flag (the keyword is off)");
+                Assert.That(r.shadowCastingMode, Is.EqualTo(ShadowCastingMode.On));
+                LiveLook.ResetForTest(classic: true, pinned: true);
+                ShadowSettings.Material(m, "map");
+                ShadowSettings.Renderer(r, "chr", null);
+                Assert.That(m.GetFloat("_ShadowReceive"), Is.EqualTo(0), "--look=classic: as before this lane");
+                Assert.That(r.shadowCastingMode, Is.EqualTo(ShadowCastingMode.Off));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); UnityEngine.Object.DestroyImmediate(m); }
+        }
+
+        [Test]
+        public void PickupToastsGiveWayInClassic()
+        {
+            Assume.That(PickupToasts.Forced, Is.Null, "no --pickups= in the test run");
+            LiveLook.ResetForTest(classic: false, pinned: false);
+            bool remastered = PickupToasts.Active;
+            Assert.That(remastered, Is.EqualTo(!UserSettings.Current.ClassicPickups));
+            LiveLook.Toggle("test");
+            Assert.That(PickupToasts.Active, Is.False, "Classic: the game's own window");
+        }
+
+        [Test]
+        public void TheScreenPassesFollowTheLook()
+        {
+            Assert.That(Runtime.Looks.ScreenPasses.ScreenPassesRuntime.ClassicLook(null, true), Is.True);
+            Assert.That(Runtime.Looks.ScreenPasses.ScreenPassesRuntime.ClassicLook(null, false), Is.False);
+            Assert.That(Runtime.Looks.ScreenPasses.ScreenPassesRuntime.ClassicLook("remastered", true), Is.False, "--screen-look wins");
+        }
+    }
+}
