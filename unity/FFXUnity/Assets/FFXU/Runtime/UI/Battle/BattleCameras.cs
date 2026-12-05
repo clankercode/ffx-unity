@@ -15,7 +15,8 @@ namespace FFXU.Runtime.UI.Battle
     /// <c>native/include/ffx_unity_battle_cameras.h</c>). The game shows one of them while it waits for a command; an
     /// action plays its own cameras and brings the shot back. Where each shot puts the camera is learned by the native
     /// side from the live camera while the game waits, so the shot showing can be named without any camera maths.
-    /// Nothing is written to the game unless a pick is made, and nothing is read unless something asks for the list.
+    /// Nothing is written to the game unless a pick is made, and nothing is read unless something asks for the list
+    /// (the toolbar's setting, <see cref="BattleCameraBar"/>, or the trace).
     /// </summary>
     internal sealed class BattleCameras
     {
@@ -43,17 +44,16 @@ namespace FFXU.Runtime.UI.Battle
 
         /// <summary>
         /// Lane B52: <c>--battle-camera-trace</c> logs each battle's list once and every change of the camera shown.
-        /// It is the only thing that asks for the list so far (the toolbar's setting follows in step 4).
         /// </summary>
         internal static readonly bool Trace = GameSettings.Flag("battle-camera-trace");
 
         /// <summary>The aeons by the id the idle switch tests (8-14), as the battle's actor records number them.</summary>
         private static readonly string[] Aeons = { "Valefor", "Ifrit", "Ixion", "Shiva", "Bahamut", "Anima", "Yojimbo" };
 
-        /// <summary>A shot's name: the default, an aeon's, or the id.</summary>
+        /// <summary>A shot's name, by who it was made for: the party's default, an aeon's, or the id.</summary>
         internal static string NameOf(short? id)
         {
-            if (id == null) return "Default";
+            if (id == null) return "Party";
             int v = id.Value;
             if (v >= 8 && v <= 14) return Aeons[v - 8];
             // the three sisters share their id range; which is which the switch does not say
@@ -145,13 +145,14 @@ namespace FFXU.Runtime.UI.Battle
         private int _tracedShowing = -2, _tracedPick = -2, _tracedGame = -2;
 
         /// <summary>
-        /// Once per decoded update, while a battle runs and something asks for the list (so far only the trace): reads
-        /// the native side's newest state, and with <c>--battle-camera-trace</c> logs each battle's list and every
-        /// change of the camera shown. Outside a battle, or with nobody asking, nothing is read.
+        /// Once per decoded update: while a battle runs and something asks for the list (<paramref name="wanted"/>: the
+        /// toolbar's setting or the trace), reads the native side's newest state; with <c>--battle-camera-trace</c>
+        /// logs each battle's list and every change of the camera shown. Outside a battle, or with nobody asking,
+        /// nothing is read.
         /// </summary>
-        internal void Render(FfxGame? game, Snapshot s)
+        internal void Render(FfxGame? game, Snapshot s, bool wanted)
         {
-            if (!s.World.Battle || game == null)
+            if (!s.World.Battle || game == null || !wanted)
             {
                 if (Trace && InBattle)
                 {
@@ -161,9 +162,8 @@ namespace FFXU.Runtime.UI.Battle
                 }
                 return;
             }
-            if (!Trace) return;
             int n = game.BattleCameras(_bytes);
-            if (n >= Header && Parse(_bytes, n)) TraceChanges(s.Update);
+            if (n >= Header && Parse(_bytes, n) && Trace) TraceChanges(s.Update);
         }
 
         /// <summary>Logs the battle's list when it first appears and every change of the shot showing.</summary>
@@ -194,7 +194,7 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>
         /// Asks for shot <paramref name="k"/> (0-based), or for the game's own camera with a negative one. The native
         /// side applies it at its next frame boundary while the state is being read (<see cref="Render"/>); a pick
-        /// made with nobody reading gives itself back to the game.
+        /// made with nobody reading gives itself back to the game. A pick out of the list is not asked.
         /// </summary>
         internal bool PickShot(FfxGame? game, int k) =>
             game != null && (k < 0 || (HasList && k < Shots.Count)) && game.BattleCameraPick(k);

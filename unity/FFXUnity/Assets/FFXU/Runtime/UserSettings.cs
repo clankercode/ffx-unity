@@ -128,6 +128,10 @@ namespace FFXU.Runtime
         // Command line: --skip-fmv=on|off.
         public bool SkipFmvButton = true;
 
+        // lane B52 (battle-cameras): "Battle camera controls" on the Game page. False (the default): no toolbar in a
+        // battle, and nothing of the battle's cameras is read or written. Command line: --battle-cameras=on|off.
+        public bool BattleCameras;
+
         /// <remarks>The opening plays by default in every build (the owner, 2026-12-04); a saved value still wins.</remarks>
         public static UserSettings Load(string directory)
         {
@@ -185,6 +189,7 @@ namespace FFXU.Runtime
             run.AmbienceAtGameSpeed = BusSpeed(arg("ambience-speed"), AmbienceAtGameSpeed);
             run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), automated || SkipIntro);
             run.SkipFmvButton = Switch(arg("skip-fmv"), SkipFmvButton);
+            run.BattleCameras = Switch(arg("battle-cameras"), BattleCameras);
             run.MenuBackground = MenuBackground.WithOverrides(arg);
             run.Upscale = (Upscale ?? new Looks.Upscale.UpscaleSettings()).WithOverrides(arg, flag);
             run.Clamp();

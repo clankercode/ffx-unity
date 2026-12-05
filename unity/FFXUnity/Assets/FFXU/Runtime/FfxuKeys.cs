@@ -10,7 +10,7 @@ namespace FFXU.Runtime
     /// <summary>FFXU's own actions (not the game's), in the order the Controls page lists them.</summary>
     internal enum FfxuAction
     {
-        QuickSave, Settings, SpeedDown, SpeedUp, FpsHud, RoomMap, SoundReplacements, SkipMovie,
+        QuickSave, Settings, SpeedDown, SpeedUp, FpsHud, RoomMap, CameraNext, SoundReplacements, SkipMovie,
         CameraLock, OwnConfirm, OwnCancel, OwnMenu, MoveForward, MoveLeft, MoveBack, MoveRight, FreeDown, FreeUp,
         Menu, OperationsMenu, SpeedChord, SkipScene, FrameTimes, DeveloperPanel,
     }
@@ -68,6 +68,9 @@ namespace FFXU.Runtime
             Always(FfxuAction.SpeedUp, "speed-up", "Game speed up", Key.RightBracket),
             Always(FfxuAction.FpsHud, "fps", "FPS display", Key.Minus),
             Always(FfxuAction.RoomMap, "room-map", "Room map", Key.M, "R3"),
+            // lane B52 (battle-cameras): step the battle's cameras while its toolbar is on; L3 steps the same way. The
+            // game's default table binds nothing to . (DIK 0x34), so it is never the command window's.
+            Always(FfxuAction.CameraNext, "camera-next", "Battle camera: next", Key.Period, "L3"),
             Always(FfxuAction.SoundReplacements, "sound-replacements", "Sound replacements", Key.F8),
             new FfxuKeyInfo { Action = FfxuAction.SkipMovie, Id = "skip-movie", Label = "Skip a movie", Default = Key.End },
             Camera(FfxuAction.CameraLock, "camera-lock", "Camera lock", Key.Tab, FfxuScope.OwnModes),

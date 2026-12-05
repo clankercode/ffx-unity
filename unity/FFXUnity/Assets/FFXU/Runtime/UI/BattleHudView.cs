@@ -23,9 +23,11 @@ namespace FFXU.Runtime.UI
         /// <summary>Lane B28: the Overdrive mini-games' screens.</summary>
         private readonly OverdriveScreens _overdrive;
         internal OverdriveScreens Overdrive => _overdrive;
-        /// <summary>Lane B52: the battle's idle cameras (read only while <c>--battle-camera-trace</c> asks).</summary>
+        /// <summary>Lane B52: the battle's idle cameras (read only while the toolbar's setting or the trace asks).</summary>
         private readonly BattleCameras _cameras = new();
         internal BattleCameras Cameras => _cameras;
+        private readonly BattleCameraBar _cameraBar;
+        internal BattleCameraBar CameraBar => _cameraBar;
         private readonly List<Gauge> _gauges = new();
         private readonly List<int> _gaugeActors = new();
 
@@ -66,6 +68,7 @@ namespace FFXU.Runtime.UI
             _party.style.right = BattleLayout.Margin; _party.style.bottom = BattleLayout.Margin;
             Ui.Show(_party, false);
             _overdrive = new OverdriveScreens(_safe);
+            _cameraBar = new BattleCameraBar(_safe, _cameras);
         }
 
         internal void Render(Snapshot s, UiText text)
@@ -104,7 +107,9 @@ namespace FFXU.Runtime.UI
                 MeasuredBytes += System.GC.GetAllocatedBytesForCurrentThread() - bytes;
             }
             _overdrive.Render(text.Game, s);
-            _cameras.Render(text.Game, s);
+            _cameras.Render(text.Game, s, BattleCameras.Trace || BattleCameraBar.Enabled);
+            // the status line ("Stole Grenade!") sits under the top middle too: the toolbar stands back while it shows
+            _cameraBar.Render(s, text.Game, text.BattleStatus(s).Length == 0);
             if (_battle && !s.World.Battle) _portraits.Clear();
             _battle = s.World.Battle;
 
@@ -140,6 +145,7 @@ namespace FFXU.Runtime.UI
                 MeasuredBytes += System.GC.GetAllocatedBytesForCurrentThread() - bytes;
             }
             _overdrive.Place(GameHost.Instance?.View.Alpha ?? 1f);
+            _cameraBar.Place(GameHost.Instance);
             if (_popCount == 0 || Ui.Camera == null) return;
             for (int i = 0; i < _popCount; i++)
             {
