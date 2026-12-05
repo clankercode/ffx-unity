@@ -15,16 +15,18 @@ namespace FFXU.Runtime.Looks.Underwater
     /// <item>outside one, <c>g_AtelInWater</c>: the map's flag, or the camera below the room's water level (the field
     /// and its cutscenes).</item>
     /// </list>
-    /// Only with a library from before byte 50 does it fall back on what the game draws: its underwater overlay
-    /// effects (<see cref="Overlays"/>) or the swim ripple (the field's distortion grid with its plain white tint).
-    /// The grid alone never counts while the flags are there: the game uses the same grid for heat haze.
+    /// Where the flags read dry but one of the game's listed underwater overlays draws (<see cref="Overlays"/>: Baaj's
+    /// room, whose flags stay 0 while the player swims there), the overlay counts. Only with a library from before
+    /// byte 50 does the swim ripple (the distortion grid with its plain white tint) count too: the game uses the same
+    /// grid for heat haze.
     /// A short hold keeps an update without a sign from flickering the look.
     /// </summary>
     public sealed class UnderwaterSense
     {
         /// <summary>
         /// The game's underwater overlay effects, by their stable id (<c>level-fpN</c>, as <c>EffectView</c> names
-        /// them). Each was found with <c>--underwater-probe</c> as a sheet that covers the view, and checked by
+        /// them), one row per map. A fallback for scenes the game's flags miss (Baaj), and the draws hidden while the
+        /// look is on. Each was found with <c>--underwater-probe</c> as a sheet that covers the view, and checked by
         /// leaving it out (<c>--underwater-skip</c>): README, "Evidence".
         /// </summary>
         public static readonly HashSet<string> Overlays = new HashSet<string>(StringComparer.Ordinal)
@@ -64,12 +66,25 @@ namespace FFXU.Runtime.Looks.Underwater
         {
             double now = Time.realtimeSinceStartupAsDouble;
             Water = water;
-            string why = water >= 0 ? FromFlags(water, s.World.Battle)
-                : overlayShown ? "overlay" : fx != null && IsSwimGrid(fx.Distortion.Visible, fx.Draw.Capture) ? "swim" : "";
+            string why = Decide(water, s.World.Battle, overlayShown,
+                water < 0 && fx != null && IsSwimGrid(fx.Distortion.Visible, fx.Draw.Capture));
             if (why.Length > 0) { _lastSeen = now; _lastWhy = why; }
             Under = now - _lastSeen <= Hold;
             Why = Under ? _lastWhy : "";
             Surface = Foliage.FoliageRuntime.Instance?.WaterLevel;
+        }
+
+        /// <summary>
+        /// The decision: the game's flags first; then one of the listed overlays (Baaj's room is under water while its
+        /// flags read dry, as the probe showed); the swim grid only without the flags (an older library), since the
+        /// same grid is heat haze elsewhere.
+        /// </summary>
+        public static string Decide(int water, bool battle, bool overlayShown, bool swimGrid)
+        {
+            string flags = FromFlags(water, battle);
+            if (flags.Length > 0) return flags;
+            if (overlayShown) return "overlay";
+            return water < 0 && swimGrid ? "swim" : "";
         }
 
         /// <summary>

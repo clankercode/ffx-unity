@@ -41,24 +41,34 @@ in header byte 50, `0x80 | bits` (0 from a library before this lane):
 | 4 | save event `+0x28` | "in water", set by the events (`Atel_SetEventWaterFlag`) |
 | 8 | save event `+0x29` | the map's underwater flag |
 
-In a battle, bit 1 decides; outside one, bit 2 (field and cutscenes alike). Bits 4 and 8 are carried for the probe
-and later use. A short hold (0.35 s) keeps a missing update from flickering the look.
+In a battle, bit 1 decides; outside one, bit 2. Bits 4 and 8 are carried for the probe and later use. A short
+hold (0.35 s) keeps a missing update from flickering the look.
 
-Only with an older library (no byte 50) does FFXU fall back on what the game draws: one of the overlay effects
-above, or the swim ripple's white grid. The grid alone never counts while the flags are there, so a hot room's heat
-haze never gets the underwater look.
+### The search for a field state, and the list as a fallback
+
+Battles have a clean flag (`MsBattleWater`). For the field and cutscenes the candidates were:
+- `g_AtelInWater` (`0x01326b83`): `AtelUpdateWaterStatus` keeps it, from the map's flag (`yiGetMapStatus`, save event
+  `+0x29`) outside battles, or the camera's height against ctrl work 0's water level (`+0x208`).
+- the save event's `+0x28` ("in water", `Atel_SetEventWaterFlag` from an event's work byte or `g_AtelInWater`) and
+  `+0x29` (the map's flag).
+- `MCFP_IN_WATER` (`0x01326cf0`, `AtelSetMCFPInWater`): four words the scripts set; not read (no clear meaning).
+
+At Baaj (owner save 30, `bjyt02`) the probe showed these flags at 0 for most of the scene: bits 2 and 4 come on for
+about a seventh of it, during the opening, and stay 0 while the player swims, while the game draws its underwater
+overlay all along. So the field's flags don't cover Baaj, and the list of overlay ids stays as the fallback, in one
+table (`UnderwaterSense.Overlays`, a comment naming each map): a listed overlay drawing counts as under water when the
+flags read dry. The swim ripple (the distortion grid with its white tint) counts only with an older library that has
+no byte 50, never alongside the flags, because the same grid is heat haze in hot rooms.
 
 The room's water surface (foliage's water finder, `FoliageRuntime.WaterLevel`, R6) is read when the room has one, to
 fade the surface light with depth below it.
 
 ## How the overlay is hidden, Remastered only
 
-`EffectDrawView.Build` counts the overlay effects as it builds the frame's draws and leaves them out while
-`UnderwaterRuntime.Replaces` is true:
-- the look is on (Settings › Graphics › Underwater: On, the default; or `--underwater=on`), and
-- the game's flags say under water (with an older library: always, as the overlay itself is the sign).
-
-An overlay the flags don't back stays the game's. Under the Classic look (`--look=classic`, the sweep)
+`EffectDrawView.Build` counts the listed overlay effects as it builds the frame's draws and leaves them out while
+`UnderwaterRuntime.Replaces` is true: Remastered, with the look on (Settings › Graphics › Underwater: On, the default;
+or `--underwater=on`). A listed overlay drawing is itself a sign of water, so whenever one is hidden the look is on in
+its place. Under the Classic look (`--look=classic`, the sweep)
 `UnderwaterRuntime` is never created, so `Replaces` is always false and every draw is as before. With the setting
 Off, the same holds in Remastered. The distortion grid is never touched.
 

@@ -44,13 +44,13 @@ namespace FFXU.Runtime.Looks.Underwater
             : Forced is { } f ? f + " (this run)" : settings.Underwater.ToString();
 
         /// <summary>
-        /// Whether FFXU's look stands in for the game's underwater overlay: the setting is On, the look can draw, and
-        /// the game's flags say under water (with an older library the overlay itself is the sign). The effect draws
-        /// ask this per draw of an overlay effect (<see cref="UnderwaterSense.IsOverlay"/>), so an overlay the flags
-        /// don't back stays the game's. Under Classic the runtime is never made, so it is always false and the game's
-        /// overlay draws as before.
+        /// Whether FFXU's look stands in for the game's underwater overlay: the setting is On and the look can draw
+        /// (a listed overlay drawing is itself a sign of water, so the look is on whenever one is hidden). The effect
+        /// draws ask this per draw of an overlay effect (<see cref="UnderwaterSense.IsOverlay"/>). Under Classic the
+        /// runtime is never made, so it is always false and the game's overlay draws as before; with Underwater: Off
+        /// it is false too.
         /// </summary>
-        public static bool Replaces => Instance is { } u && u._on && (u.Sense.Water < 0 || u.Sense.Under);
+        public static bool Replaces => Instance is { } u && u._on;
 
         /// <summary>A check may force the setting.</summary>
         public UnderwaterLook? Override;

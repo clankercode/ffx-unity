@@ -36,9 +36,9 @@ namespace FFXU.Runtime.Looks.Underwater
         /// </summary>
         public static UnderwaterParams Default => new UnderwaterParams
         {
-            FogColour = new Color(0.010f, 0.055f, 0.085f), FogAmount = 1f,
-            Absorb = new Vector3(0.0105f, 0.0042f, 0.0030f),
-            FogStart = 8f,
+            FogColour = new Color(0.004f, 0.020f, 0.036f), FogAmount = 1f,
+            Absorb = new Vector3(0.0055f, 0.0024f, 0.0017f),
+            FogStart = 14f,
             LightColour = new Color(0.55f, 0.85f, 0.95f), LightDirection = new Vector3(0.25f, -1f, 0.15f).normalized, DepthFade = 0.004f,
             CausticScale = 0.012f, CausticStrength = 0.9f, CausticTint = 0.6f, CausticFacing = 1.5f,
             ShaftStrength = 0.10f, ShaftScale = 0.045f, ShaftLength = 260f, ShaftSamples = 10,
