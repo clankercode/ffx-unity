@@ -5,7 +5,7 @@
 #include "Assets/FFXU/Runtime/Shaders/ClassicSurface.hlsl"
 #include "Assets/FFXU/Runtime/Look/Foliage/Foliage.hlsl"
 
-// x: motion scale (0 still .. 1), y: translucency, z: variation (set once a frame by FoliageRuntime)
+// x: wind motion scale (0 still .. 1), y: translucency, z: variation, w: current motion scale (set once a frame by FoliageRuntime)
 float4 _FoliageLook;
 
 struct FoliageAttributes
@@ -29,7 +29,7 @@ FoliageVaryings FoliageVert(FoliageAttributes i)
     a.colourRG = i.colourRG; a.colourBA = i.colourBA; a.colour = i.colour;
     Varyings c = Vert(a);
     FoliageVaryings o;
-    float3 world = c.world + FoliageMotion(c.world, i.foliage.x, i.foliage.y, i.foliage.z) * _FoliageLook.x;
+    float3 world = c.world + FoliageMotionScaled(c.world, i.foliage.x, i.foliage.y, i.foliage.z, _FoliageLook.x, _FoliageLook.w);
     o.world = world;
     o.clip = TransformWorldToHClip(world);
     o.uv = c.uv; o.normal = c.normal; o.tangent = c.tangent; o.colour = c.colour;
@@ -42,6 +42,10 @@ float4 FoliageFrag(FoliageVaryings v) : SV_Target
     Varyings c;
     c.clip = v.clip; c.uv = v.uv; c.world = v.world; c.normal = v.normal; c.tangent = v.tangent; c.colour = v.colour;
     float4 colour = Frag(c);
-    colour.rgb = FoliageShade(colour.rgb, v.world, v.normal, v.foliage.x, v.foliage.y, v.foliage.z, _FoliageLook.y, _FoliageLook.z);
+    // attenuate leaf shading by the classic map's own fog factor so distant fogged trees don't glow through fog
+    float depth = -TransformWorldToView(v.world).z;
+    float fogT = saturate((depth - _ffx_fog.x) / max(_ffx_fog.y - _ffx_fog.x, .01));
+    float fogVis = 1 - min(pow(fogT, max(_ffx_fog.z, .001)), _ffx_fog.w) * _FogEffect;
+    colour.rgb = FoliageShade(colour.rgb, v.world, v.normal, v.foliage.x, v.foliage.y, v.foliage.z, _FoliageLook.y * fogVis, _FoliageLook.z * fogVis);
     return colour;
 }

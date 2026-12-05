@@ -17,6 +17,8 @@ namespace FFXU.Runtime.Looks.Foliage
         Frond = 3,
         /// <summary>A level, uncut ground surface whose texture is mostly green: where generated grass may grow.</summary>
         Ground = 4,
+        /// <summary>A cut, ragged, coloured underwater plant card (coral, anemone, kelp, sea fan).</summary>
+        SeaPlant = 5,
     }
 
     /// <summary>What a material does and what its texture looks like: the rules' input.</summary>
@@ -24,7 +26,7 @@ namespace FFXU.Runtime.Looks.Foliage
     {
         /// <summary>Alpha-tested, or blended with depth written (a surface that blends only to soften its edge).</summary>
         public bool Cut;
-        public bool TwoSided, Water;
+        public bool TwoSided, Water, UnderWater;
         /// <summary>The share of the texture the cut removes.</summary>
         public float CutShare;
         /// <summary>Kept texels next to a cut one, over the square root of the kept area: long broken edges score high.</summary>
@@ -50,8 +52,8 @@ namespace FFXU.Runtime.Looks.Foliage
     public static class FoliageRules
     {
         public const float MinCutShare = .15f, MinRagged = 3, MinGreenish = .35f, GrassUpright = .6f, GrassGreenish = .6f,
-            GrassMaxHeight = 25, FrondSaturation = .25f, GroundGreenish = .45f, GroundGreen = .15f, GroundSaturation = .35f,
-            GroundMaxUpright = .35f;
+            GrassMaxHeight = 4.5f, FrondSaturation = .25f, SeaPlantSaturation = .18f, SeaPlantGreenish = .25f,
+            GroundGreenish = .45f, GroundGreen = .15f, GroundSaturation = .35f, GroundMaxUpright = .35f;
 
         public static FoliageKind Classify(in FoliageMeasures m)
         {
@@ -60,6 +62,10 @@ namespace FFXU.Runtime.Looks.Foliage
                 return m.UprightShare > GrassUpright && m.Height < GrassMaxHeight && m.YellowGreenShare > GrassGreenish ? FoliageKind.Grass : FoliageKind.Leaf;
             if (m.Cut && m.CutShare > MinCutShare && m.Ragged > MinRagged && m.TwoSided && m.Saturation > FrondSaturation)
                 return FoliageKind.Frond;
+            // underwater coral, sea fans, anemones and kelp are often one-sided and pink/red/purple/cyan rather than green
+            if (m.UnderWater && m.Cut && m.CutShare > MinCutShare && m.Ragged > MinRagged
+                && (m.Saturation > SeaPlantSaturation || m.YellowGreenShare > SeaPlantGreenish))
+                return FoliageKind.SeaPlant;
             if (!m.Cut && m.YellowGreenShare > GroundGreenish && m.GreenShare > GroundGreen && m.Saturation > GroundSaturation && m.UprightShare < GroundMaxUpright)
                 return FoliageKind.Ground;
             return FoliageKind.None;
