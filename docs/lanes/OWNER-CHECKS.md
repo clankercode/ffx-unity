@@ -174,6 +174,22 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     name entry and save screens keep the plain look. The very first V press may stutter once (the glass is made
     then). Checked on developer save 7 headless; the game's own save and load menus weren't reached.
     Result:
+27. **Tabs over the battle command window** (landed 2531590; in the first build after 037). In any battle, three
+    short tabs sit on the command window's top edge: "◂ Overdrive/Trigger", "Commands", "Equip ▸". The lit one follows
+    the game's own page (Left and Right on the d-pad), and the Weapon list under Equip keeps Equip lit. Click a tab
+    to switch where one press would (from Commands to either side, or back); the far side and deeper lists do nothing.
+    The Overdrive tab turns gold when an Overdrive is ready. Both looks. Checked by a self-check clicking all 5 moves
+    on Tidus's turn; not yet by hand with a real mouse.
+    Result:
+28. **Skipping a Cloister of Trials** (landed e130387; in the first build after 037). Your save
+    `ffx_008-in-cloister` (Besaid's cloister, unfinished): about half a second after you have control, a panel
+    "Cloister of Trials" offers "Skip it + Destruction Sphere", "Skip it" and "Play it myself". Try each from a fresh
+    load: the first ends in the next room with the Rod of Wisdom in your items; the second ends there with the
+    hidden chest still closed; the third closes the panel and changes nothing. Esc or the mouse's back button
+    dismisses it like the third; the game doesn't pause meanwhile. Settings › Game › "Cloister of Trials" set to Off
+    stops the offer. Checked live at Besaid only (all three choices); the other five cloisters need a save inside
+    them. The "Prize taken" line may name the item in Japanese (BACKLOG, UI polish).
+    Result:
 
 ## Done
 
