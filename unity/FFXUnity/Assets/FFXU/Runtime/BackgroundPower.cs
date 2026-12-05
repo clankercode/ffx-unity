@@ -108,6 +108,11 @@ namespace FFXU.Runtime
         }
 
         public static string Label(bool fullSpeed) => fullSpeed ? "Full speed" : "Save power";
+
+        /// <summary>Whether the game's own picture work stops (lane B69, <c>ffxu_set_hidden</c>): only while the window is
+        /// hidden and Save power is chosen. The game keeps its time, sound and autosave; the native core skips the draw
+        /// that feeds its null device (the particle fill, the mesh draws, the shadow pass), from its next frame boundary.</summary>
+        public static bool GameHidden(WindowState state, bool savePower) => savePower && state == WindowState.Hidden;
     }
 
     /// <summary>
@@ -157,6 +162,12 @@ namespace FFXU.Runtime
         internal static bool FullSpeed => CommandLineFullSpeed ?? UserSettings.Current.BackgroundFullSpeed;
 
         private WindowWatch? _watch;
+        /// <summary>The game the hidden flag was last given to, and the value (lane B69): a game started later, or a
+        /// new one after the title, is told again.</summary>
+        private FFXU.Interop.FfxGame? _hiddenGame;
+        private bool _hiddenSent;
+        /// <summary>What the game was last told: its picture work stops (lane B69), for the self-check.</summary>
+        internal static bool GameHiddenSent { get; private set; }
         private double _unfocusedSince = -1, _lastInput = double.NegativeInfinity, _lastGained = double.NegativeInfinity;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -188,6 +199,8 @@ namespace FFXU.Runtime
                 + $"window state from {_watch?.Kind ?? "Unity's focus only"}");
         }
 
+        private void OnApplicationQuit() => TellGame(false);
+
         private void OnDestroy()
         {
             if (Instance != this) return;
@@ -197,6 +210,10 @@ namespace FFXU.Runtime
             Instance = null;
             State = WindowState.Focused;
             Apply(_player);
+            TellGame(false);
+            _hiddenGame = null;
+            _hiddenSent = false;
+            GameHiddenSent = false;
         }
 
         /// <summary>Settings' frame limit and VSync (OptionsPanel.ApplyFrameLimit): applied at once unless the window is
@@ -230,16 +247,36 @@ namespace FFXU.Runtime
             bool test = TestUnityFocus != null;
             var state = BackgroundPolicy.Classify(unityFocused, probe, _unfocusedSince < 0 ? 0 : now - _unfocusedSince,
                 test ? double.PositiveInfinity : now - _lastInput, test ? double.PositiveInfinity : now - _lastGained);
+            bool leavingHidden = State == WindowState.Hidden && state != WindowState.Hidden;
+            if (leavingHidden) TellGame(BackgroundPolicy.GameHidden(state, !FullSpeed));
             if (state != State)
             {
                 State = state;
                 ChangedFrame = Time.frameCount;
-                ChangedAt = now;
+                ChangedAt = leavingHidden ? Time.realtimeSinceStartupAsDouble : now;
                 var pace = BackgroundPolicy.Plan(state, !FullSpeed, _player, MovieOpen);
                 Debug.Log($"ffx: background: {state} at frame {Time.frameCount} (focus {unityFocused}, window {probe}) -> {pace}");
             }
             // every frame: a change of the row ("In the background") takes effect at once; Apply returns when unchanged
             Apply(BackgroundPolicy.Plan(State, !FullSpeed, _player, MovieOpen));
+            TellGame(BackgroundPolicy.GameHidden(State, !FullSpeed));
+        }
+
+        /// <summary>Gives the game the hidden flag when it or the game changed (one native call per change).</summary>
+        private void TellGame(bool hidden)
+        {
+            var game = GameHost.Instance?.Game;
+            if (game == null || !game.IsRunning) { _hiddenGame = null; return; }
+            if (ReferenceEquals(game, _hiddenGame) && hidden == _hiddenSent) return;
+            double t0 = Time.realtimeSinceStartupAsDouble;
+            if (!game.SetHidden(hidden)) return;
+            double waitMs = (Time.realtimeSinceStartupAsDouble - t0) * 1000.0;
+            Debug.Log(hidden
+                ? $"ffx: background: the game's picture work stops (frame {Time.frameCount})"
+                : $"ffx: background: the game's picture work runs (frame {Time.frameCount}, waited {waitMs:F1} ms)");
+            _hiddenGame = game;
+            _hiddenSent = hidden;
+            GameHiddenSent = hidden;
         }
 
         private static bool MovieOpen => Media.MovieView.Instance is { IsActive: true };

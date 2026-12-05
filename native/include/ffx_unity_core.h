@@ -173,6 +173,13 @@ void ffxu_mouse_exited(ffxu_game *g);
 void ffxu_set_window(ffxu_game *g, const ffxu_vec2i *size, const ffxu_vec2i *screen,
                      const ffxu_vec2i *origin);
 void ffxu_set_focus(ffxu_game *g, int32_t focused);
+/* Lane B69: the window is minimized (1) or shown (0). From the next frame
+ * boundary, hidden frames skip the game's draw work for the null device; the
+ * game, its clock and its sound run on. Returns 1 when accepted. */
+int32_t ffxu_set_hidden(ffxu_game *g, int32_t on);
+/* Lane B69: the hidden flag's state as JSON (asked, frame, frames, fills,
+ * meshes, shadows). Returns the length, as the other text calls. */
+int32_t ffxu_hidden_state(ffxu_game *g, char *buf, uint32_t cap);
 void ffxu_set_poll_pads(ffxu_game *g, int32_t on);
 /* Increment (wrapping is allowed) when any pad input changes. The game
  * decodes a pad only when packet_number differs from its last poll. */
