@@ -421,6 +421,9 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   (find the flag the chest's script checks; B16's pickup work knows the grant path) or the chest model's opened
   motion, whichever the game itself uses, so an opened chest stays opened after a reload. A test with one opened
   and one closed chest. **Group with:** the next map round (below).
+  **Landed 8752f06** (lane B58 `map-chests`, owner check 55): opened is read from the chest actor's motion
+  (0x50021002/0x50021000/0x50021003 opened, 0x50021001 closed), which every one of the 264 chest workers sets on
+  open and on room load; culled chests still update. Review: land, no fixes.
 - **Dragging the room map in a large room is close to its GPU budget** (B12's bench, 2026-12-04). In Besaid
   Village (79 parts, 53 blended layers) the room map costs 0.96 ms of GPU time while the room is redrawn every
   frame, against a 1 ms budget; a larger room may go over. The minimap there also costs 0.33 ms on the main
@@ -659,6 +662,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 - **Classic: draw the game's blob shadows** (from R7's finding above). Read `SceneInputs.chars.dyn_geo` and draw
   its quads as the game does (texture, blend, depth bias), in Classic, and in Remastered while real-time shadows are
   Off. A fidelity task: check against the reference pictures (a character standing on Besaid beach, save 7).
+  **Landed 9f9c9ce** (lane B57 `blob-shadows`, owner check 54): a soft directional shadow from each character's
+  feet, pelvis, torso and head, projected on the floor's depth (not the game's quad, which FFXU's null GPU never
+  fills on solution-4 maps). Classic and Remastered Shadows Off only; GPU +0.036 ms. Left from its review:
+  2D prerendered rooms with no 3D floor depth get no shadow (add a flat ground-plane fallback); non-humanoid
+  bosses and fiends use bone-spread capsules (refine if a big boss looks wrong); a dead check at
+  `GroundShadowRule.cs:147-148` (test the raw height before the clamp).
 - **Rikku's goggles still look wrong** (owner, 2026-12-05, build 034) — fixed on lane `rikku-goggles` (B40). Not
   hidden parts: B22's read is right (the renderer's segment hide bytes match the model flags in save 32 and
   developer saves 3, 4, 5 and 7; parts 2 and 3 are two hood pieces sharing one geometry). The goggle lens (c041
@@ -739,3 +748,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   and 16 armour); a Flee in a duel forfeits for the fleeing team; a Ready step after a preview card (both confirm
   before a duel). Vectors: `docs/pvp-vectors.json` on `pvp-duel` (sha256 5ed4ee64c4fa3224). Nothing to do until FFXU
   builds a multiplayer client; read their step-3 notes then.
+- **Shared display rules, UX fix batch B** (ffx-multiplayer, 2026-12-06, mod main d49184e; no wire change; their
+  `docs/design.md` §5). Player colours: in join order, a later member whose pick is already shown takes the next free
+  colour after it (Sky, Amber, Orchid, Leaf, Rose, Lemon, Teal, Coral; all taken keeps the pick); earlier members
+  never change; resolved once, drawn everywhere. Who-commands-whom lists name only joined characters (`ply_save`
+  +0x2c bit 4); a Co-op Party guest sees the 7 main characters, Seymour only if he joined that guest's save; a player
+  holding only unjoined characters reads "not in the party yet", never "Spectating". Bit 4 may mean "ever joined".

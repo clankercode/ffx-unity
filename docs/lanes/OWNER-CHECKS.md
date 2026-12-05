@@ -357,6 +357,20 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Settings row comes later. Try the opening movie or the Luca one (dev save 22).
     Result:
 
+54. **Soft ground shadows under characters** (lane B57; landed 9f9c9ce; in the first build after 048). In
+    Classic, and in Remastered with Shadows Off, every character near the camera now has a soft shadow on the
+    ground, long and pointing away from the room's light, that bends over slopes and splits under striding legs.
+    Remastered Low and High keep only the real-time shadows. Walk Besaid's beach (dev save 7) in Classic. Say if
+    the shadow is too dark or too light, or wrong in any room. Rooms with a flat painted background get none yet.
+    Result:
+
+55. **Opened chests look opened on the map** (lane B58; landed 8752f06; in the first build after 048). On the
+    minimap and the room map (M), a chest you've opened is drawn dimmer and hollow, and no longer pinned to the
+    minimap's edge; a closed one stays solid gold. It's read from the chest itself, so it stays right after a
+    reload. Open a chest on Besaid (dev save 6 has two), then save and load. A chest with rewards left (the Kilika
+    temple one) stays closed until it's empty.
+    Result:
+
 ## Done
 
 (None yet.)

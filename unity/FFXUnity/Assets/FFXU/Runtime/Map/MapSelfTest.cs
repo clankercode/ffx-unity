@@ -26,13 +26,14 @@ namespace FFXU.Runtime.RoomMap
         private static readonly float[] OpeningSteps = { 0, .14f, .28f, .42f, .56f, .7f, .85f, 1 };
         private static readonly Key[] Arrows = { Key.UpArrow, Key.DownArrow, Key.LeftArrow, Key.RightArrow };
         private readonly bool[] _arrows = new bool[4];
-        private string? _shots, _bench, _walkError;
+        private string? _shots, _bench, _chestCheck, _walkError;
         private bool _started;
 
         private void Awake()
         {
             _shots = GameSettings.Arg("map-shots");
             _bench = GameSettings.Arg("map-bench");
+            _chestCheck = GameSettings.Arg("map-chest-check");
             MapRenderer.SkipLayers = GameSettings.Arg("map-layers") == "off";
         }
 
@@ -75,6 +76,7 @@ namespace FFXU.Runtime.RoomMap
             double settle = Time.realtimeSinceStartupAsDouble + (double.TryParse(GameSettings.Arg("map-settle"), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) ? seconds : 4);
             while (Time.realtimeSinceStartupAsDouble < settle) yield return null;
             if (_bench != null) yield return Bench(map, host, _bench);
+            else if (_chestCheck != null) yield return ChestCheck(map, host, _chestCheck, Late);
             else yield return Shots(map, host, _shots!);
         }
 
@@ -254,6 +256,236 @@ namespace FFXU.Runtime.RoomMap
             bool ok = paused && claimed && still == held && after > still && !host.Game.IsPaused && shut;
             Finish(ok, $"{minimap}; opened at update {before}, turned {map.Turned:F0} deg; held {held} -> {still} (parked {paused}, the map's own pause {claimed}); "
                 + $"shut {shut} after {frames} frame(s) and ran on to {after} (parked {host.Game.IsPaused})");
+        }
+
+        /// <summary>
+        /// Lane B58 (map-chests): <c>--map-chest-check=DIR [--map-chest-worker=16]</c>. Captures the minimap and room
+        /// map before opening a chest, opens it, captures both after, quick-saves and reloads, and captures both again,
+        /// verifying the chest transitions from closed (<c>MarkerKind.Chest</c>) to opened (<c>MarkerKind.OpenedChest</c>)
+        /// and stays opened after reload.
+        /// </summary>
+        private IEnumerator ChestCheck(MapView map, GameHost host, string dir, Func<bool> late)
+        {
+            if (!Path.IsPathRooted(dir)) dir = Path.Combine(Paths.Data, dir);
+            dir = Path.GetFullPath(dir);
+            Directory.CreateDirectory(dir);
+            int worker = GameSettings.Int("map-chest-worker", 16);
+            var game = host.Game!;
+            var ui = UI.Ui.Instance;
+            if (ui == null) { Finish(false, "no UI host for chest check"); yield break; }
+
+            void LogChests(string stage)
+            {
+                var actors = host.View.Actors();
+                var sb = new StringBuilder($"ffx map chest ({stage}): player={map.PlayerAt:F1}, summary=[{map.Summary}]");
+                for (int i = 0; i < actors.Count; i++)
+                {
+                    var a = actors[i].Actor;
+                    if (a.Kind != 5 || a.Model != "f002" && a.Model != "f170") continue;
+                    var kind = MapMarkers.Classify(a.Kind, a.Model, a.Player, a.Motion);
+                    float dist = Vector3.Distance(map.PlayerAt, actors[i].Root.Origin);
+                    sb.Append($" | slot={a.Slot} model={a.Model} motion=0x{a.Motion:x8} kind={kind} hidden=0x{a.Hidden:x} dist={dist:F1} pos={actors[i].Root.Origin:F1}");
+                }
+                Debug.Log(sb.ToString());
+            }
+
+            IEnumerator CapturePair(string prefix)
+            {
+                map.ForcedProgress = null;
+                if (map.State.Active) map.State.Close();
+                int wait = 0;
+                while (map.State.Active && wait++ < 120) yield return null;
+                for (int k = 0; k < 5; k++) yield return null;
+                yield return Shot(dir, prefix + "-minimap");
+                map.ForcedProgress = 1f;
+                for (int k = 0; k < 6; k++) yield return null;
+                yield return Shot(dir, prefix + "-room");
+                map.ForcedProgress = null;
+                map.State.Close();
+                wait = 0;
+                while (map.State.Active && wait++ < 120) yield return null;
+                for (int k = 0; k < 4; k++) yield return null;
+            }
+
+            (int Closed, int Opened) CountLiveChests()
+            {
+                int closed = 0, opened = 0;
+                var actors = host.View.Actors();
+                for (int i = 0; i < actors.Count; i++)
+                {
+                    var a = actors[i].Actor;
+                    if (!MapMarkers.Present(a)) continue;
+                    var kind = MapMarkers.Classify(a.Kind, a.Model, a.Player, a.Motion);
+                    if (kind == MarkerKind.Chest) closed++;
+                    else if (kind == MarkerKind.OpenedChest) opened++;
+                }
+                return (closed, opened);
+            }
+
+            IEnumerator WalkNear(Vector3 target, float stopDist)
+            {
+                if (Flat(target - map.PlayerAt).magnitude <= stopDist) yield break;
+                var walkMesh = map.RoomData?.Walk;
+                if (walkMesh == null) yield break;
+                var way = MapRoute.Find(walkMesh, map.PlayerAt, target);
+                if (way.Count == 0) yield break;
+                host.Capture(this, true);
+                float side = 1, best = float.MaxValue, dodge = 0;
+                double start = Time.realtimeSinceStartupAsDouble, progressed = start, moved = start, dodgeUntil = 0;
+                var last = map.PlayerAt;
+                int flips = 0, dodges = 0;
+                while (!late() && Flat(target - map.PlayerAt).magnitude > stopDist)
+                {
+                    double now = Time.realtimeSinceStartupAsDouble;
+                    var s = host.View.Current;
+                    if (s == null || !s.World.PlayerControl) { Steer(host, Vector3.zero, side); progressed = moved = now; yield return null; continue; }
+                    var p = map.PlayerAt;
+                    int near = 0;
+                    float nearest = float.MaxValue;
+                    for (int i = 0; i < way.Count; i++)
+                    {
+                        float d = Flat(way[i] - p).sqrMagnitude;
+                        if (d < nearest) { nearest = d; near = i; }
+                    }
+                    int aim = Mathf.Min(near + 1, way.Count - 1);
+                    while (aim < way.Count - 1 && Flat(way[aim] - p).sqrMagnitude < 36) aim++;
+                    var towards = Flat(way[aim] - p);
+                    float left = towards.magnitude + (way.Count - 1 - aim) * 1000f;
+                    if (left < best - 1) { best = left; progressed = now; flips = 0; }
+                    if (Flat(p - last).sqrMagnitude > 1) { last = p; moved = now; }
+                    if (now >= dodgeUntil && now - moved > .7)
+                    {
+                        dodges++;
+                        dodge = (dodges % 2 == 1 ? 1 : -1) * Mathf.Min(55 + 10 * (dodges / 2), 110);
+                        dodgeUntil = now + .5 + .15 * (dodges / 2);
+                        moved = now;
+                    }
+                    else if (now - progressed > 5)
+                    {
+                        if (++flips > 2) { Debug.LogWarning($"ffx map chest: WalkNear stopped stuck at {p:F1} (dist {Flat(target - p).magnitude:F1} to {target:F1})"); break; }
+                        side = -side; best = float.MaxValue; progressed = now;
+                    }
+                    Steer(host, now < dodgeUntil ? Quaternion.Euler(0, dodge, 0) * towards : towards, side);
+                    yield return null;
+                }
+                Steer(host, Vector3.zero, side);
+                host.Capture(this, false);
+                for (int k = 0; k < 8; k++) yield return null;
+            }
+
+            Vector3? FindChestPos(int index)
+            {
+                var actors = host.View.Actors();
+                int seen = 0;
+                for (int i = 0; i < actors.Count; i++)
+                {
+                    var a = actors[i].Actor;
+                    if (a.Kind != 5 || a.Model != "f002" && a.Model != "f170" || !MapMarkers.Present(a)) continue;
+                    if (seen++ == index) return actors[i].Root.Origin;
+                }
+                return null;
+            }
+
+            // Walk near the target chest (slot 12 = index 1 on Besaid beach for worker 16) so it is inside the minimap circle.
+            int chestIndex = GameSettings.Int("map-chest-index", 1);
+            if (FindChestPos(chestIndex) is { } targetPos) yield return WalkNear(targetPos, 55f);
+
+            LogChests("before");
+            var before = CountLiveChests();
+            if (before.Closed < 1) { Finish(false, $"no closed chest before opening (closed={before.Closed}, opened={before.Opened})"); yield break; }
+            yield return CapturePair("before");
+
+            // Open the chest through its talk trigger (same path as PickupSelfTest).
+            if (!game.PickupTestTalk(worker)) { Finish(false, $"talk request to worker {worker} refused: {game.LastError}"); yield break; }
+            double startedOpen = Time.realtimeSinceStartupAsDouble, lastProgress = startedOpen;
+            uint lastUpdate = host.View.Current?.Update ?? 0, pressedAt = 0;
+            bool sawOpenMotion = false;
+            while (!late())
+            {
+                var s = host.View.Current;
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (s != null && s.Update != lastUpdate) { lastUpdate = s.Update; lastProgress = now; }
+                else if (now - lastProgress > 5) { Finish(false, $"stalled opening worker {worker} at update {lastUpdate}"); yield break; }
+                if (s != null)
+                {
+                    // Press confirm if a classic reward window is shown.
+                    for (int i = 0; i < s.Messages.Count; i++)
+                        if (s.Messages[i].State == 2 && (pressedAt == 0 || s.Update >= pressedAt + 10))
+                        {
+                            pressedAt = s.Update;
+                            host.TapUpdates(0x2e, 2);
+                            break;
+                        }
+                    var nowCounts = CountLiveChests();
+                    if (nowCounts.Opened > before.Opened) sawOpenMotion = true;
+                    bool free = s.World.PlayerControl && !s.World.Battle && !s.World.MapLoading && !s.World.Paused && s.Menus.MainMask == 0;
+                    if (sawOpenMotion && free && s.Messages.Count == 0 && now - startedOpen > 2.2) break;
+                }
+                if (now - startedOpen > 15) { Finish(false, $"timed out waiting for worker {worker} to open (sawOpenMotion={sawOpenMotion})"); yield break; }
+                yield return null;
+            }
+            if (late()) { Finish(false, "timed out after opening chest"); yield break; }
+            // Wait for the opening animation to settle onto the open stand (0x50021002) and map to show.
+            double afterSettle = Time.realtimeSinceStartupAsDouble + 1.8;
+            while (Time.realtimeSinceStartupAsDouble < afterSettle) yield return null;
+            while (!late() && !map.Showing) yield return null;
+            if (late()) { Finish(false, "timed out waiting for map to show after opening chest"); yield break; }
+
+            LogChests("after");
+            var after = CountLiveChests();
+            if (after.Opened != before.Opened + 1 || after.Closed != before.Closed - 1)
+            {
+                Finish(false, $"after open expected closed={before.Closed - 1} opened={before.Opened + 1}, got closed={after.Closed} opened={after.Opened}");
+                yield break;
+            }
+            yield return CapturePair("after");
+
+            // Quick-save in the isolated run directory, then reload it and confirm the chest stays opened.
+            double waitSave = Time.realtimeSinceStartupAsDouble;
+            while (!late() && (game.SaveAvailability != 1 || ui.SaveBusy))
+            {
+                if (Time.realtimeSinceStartupAsDouble - waitSave > 5) { Finish(false, $"save not available (avail={game.SaveAvailability}, busy={ui.SaveBusy})"); yield break; }
+                yield return null;
+            }
+            if (late()) { Finish(false, "timed out waiting for save availability"); yield break; }
+            ui.SaveHere(game);
+            if (!ui.SaveBusy) { Finish(false, $"quick save did not start: {game.LastError}"); yield break; }
+            double savingSince = Time.realtimeSinceStartupAsDouble;
+            while (!late() && ui.SaveBusy)
+            {
+                if (Time.realtimeSinceStartupAsDouble - savingSince > 15) { Finish(false, "quick save timed out"); yield break; }
+                yield return null;
+            }
+            if (late()) { Finish(false, "timed out during quick save"); yield break; }
+            var entry = ui.SaveLibrary.Read().Find(e => !e.Stock);
+            if (entry == null || !ui.LoadSave(entry)) { Finish(false, "quick save not listed or load refused"); yield break; }
+            double loadSince = Time.realtimeSinceStartupAsDouble;
+            // Wait for reload to settle back into field control with the map showing.
+            bool leftControl = false;
+            while (!late())
+            {
+                var s = host.View.Current;
+                double now = Time.realtimeSinceStartupAsDouble;
+                bool free = s != null && s.World.PlayerControl && !s.World.Battle && !s.World.MapLoading && !s.World.Paused && !s.World.MapChange && !ui.SaveBusy;
+                if (!free) leftControl = true;
+                if (free && map.Showing && (leftControl || now - loadSince > 3.0)) break;
+                if (now - loadSince > 30) { Finish(false, $"reload timed out (free={free}, showing={map.Showing}, busy={ui.SaveBusy})"); yield break; }
+                yield return null;
+            }
+            if (late()) { Finish(false, "timed out waiting for save reload"); yield break; }
+            double reloadSettle = Time.realtimeSinceStartupAsDouble + 4.0;
+            while (Time.realtimeSinceStartupAsDouble < reloadSettle) yield return null;
+            if (FindChestPos(chestIndex) is { } reloadTarget) yield return WalkNear(reloadTarget, 55f);
+
+            LogChests("reload");
+            var reloaded = CountLiveChests();
+            if (reloaded.Opened != after.Opened || reloaded.Closed != after.Closed)
+            {
+                Finish(false, $"after reload expected closed={after.Closed} opened={after.Opened}, got closed={reloaded.Closed} opened={reloaded.Opened}");
+                yield break;
+            }
+            yield return CapturePair("reload");
+            Finish(true, $"before closed={before.Closed} opened={before.Opened}; after closed={after.Closed} opened={after.Opened}; reload closed={reloaded.Closed} opened={reloaded.Opened}; pictures in {dir}");
         }
 
         private static IEnumerator Shot(string dir, string name)
