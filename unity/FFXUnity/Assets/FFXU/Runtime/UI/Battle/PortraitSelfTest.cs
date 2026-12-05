@@ -215,9 +215,9 @@ namespace FFXU.Runtime.UI.Battle
                 if (cell < 0 || !portraits.Ready(cell)) { missing++; line.Append($"; {name} ({b.Index}): no picture"); continue; }
                 var slug = new System.Text.StringBuilder();
                 foreach (char c in name) if (char.IsLetterOrDigit(c)) slug.Append(char.ToLowerInvariant(c));
-                float fill = SaveCell(portraits, cell, Path.Combine(_dir, $"{_label}-{b.Index:00}-{slug}.png"));
+                var fill = SaveCell(portraits, cell, Path.Combine(_dir, $"{_label}-{b.Index:00}-{slug}.png"));
                 saved++;
-                line.Append($"; {name} ({b.Index}, {(b.Monster ? "fiend" : "party")}): {portraits.Size(cell)} px, model fills {fill:P0} of the disc; {BattlePortraits.Where(s, b)}");
+                line.Append($"; {name} ({b.Index}, {(b.Monster ? "fiend" : "party")}): {portraits.Size(cell)} px, model fills {fill.Share:P0} of the disc ({fill}); {BattlePortraits.Where(s, b)}");
             }
             Debug.Log($"ffx portraits: battle {_label}: {saved} saved{line}");
             if (saved == 0) { Finish(false, "no avatar was saved"); yield break; }
@@ -225,10 +225,62 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         /// <summary>
-        /// Saves one slot as the bar draws it: the picture inside the disc, the rest transparent. Returns the share of
-        /// the disc's pixels that differ from the slot's backdrop (how much of it the model fills).
+        /// How a picture fills its disc: the share of the disc's pixels that differ from the backdrop, that share in each
+        /// quarter (top left, top right, bottom left, bottom right, as seen), where the filled pixels' middle is (from the
+        /// disc's centre, in radii, x right and y up) and how far they reach (the box they span, in diameters).
         /// </summary>
-        private static float SaveCell(BattlePortraits portraits, int cell, string path)
+        internal struct Fill
+        {
+            public float Share, TopLeft, TopRight, BottomLeft, BottomRight, X, Y, Width, Height;
+            public override string ToString() =>
+                FormattableString.Invariant($"quarters TL {TopLeft:P0} TR {TopRight:P0} BL {BottomLeft:P0} BR {BottomRight:P0}, middle {X:+0.00;-0.00} {Y:+0.00;-0.00}, spans {Width:F2}x{Height:F2}");
+        }
+
+        /// <summary>
+        /// The disc's fill from a slot's pixels (row 0 at the bottom, <paramref name="size"/> square): a pixel is the
+        /// model where it differs from <paramref name="back"/> by more than a small step.
+        /// </summary>
+        internal static Fill Measure(Color[] pixels, int size, Color back)
+        {
+            var f = new Fill();
+            int inside = 0, filled = 0, minX = size, maxX = -1, minY = size, maxY = -1;
+            var quarter = new int[4];
+            var quarterFilled = new int[4];
+            double sx = 0, sy = 0;
+            float r = size * .5f;
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = x + .5f - r, dy = y + .5f - r;
+                    if (dx * dx + dy * dy > r * r) continue;
+                    // quarters as seen: row 0 is the bottom
+                    int q = (dy >= 0 ? 0 : 2) + (dx >= 0 ? 1 : 0);
+                    inside++; quarter[q]++;
+                    var p = pixels[y * size + x];
+                    if (Mathf.Abs(p.r - back.r) + Mathf.Abs(p.g - back.g) + Mathf.Abs(p.b - back.b) <= .04f) continue;
+                    filled++; quarterFilled[q]++;
+                    sx += dx; sy += dy;
+                    minX = Math.Min(minX, x); maxX = Math.Max(maxX, x); minY = Math.Min(minY, y); maxY = Math.Max(maxY, y);
+                }
+            if (inside == 0) return f;
+            f.Share = filled / (float)inside;
+            f.TopLeft = quarterFilled[0] / (float)Math.Max(1, quarter[0]);
+            f.TopRight = quarterFilled[1] / (float)Math.Max(1, quarter[1]);
+            f.BottomLeft = quarterFilled[2] / (float)Math.Max(1, quarter[2]);
+            f.BottomRight = quarterFilled[3] / (float)Math.Max(1, quarter[3]);
+            if (filled > 0)
+            {
+                f.X = (float)(sx / filled / r); f.Y = (float)(sy / filled / r);
+                f.Width = (maxX - minX + 1) / (float)size; f.Height = (maxY - minY + 1) / (float)size;
+            }
+            return f;
+        }
+
+        /// <summary>
+        /// Saves one slot as the bar draws it: the picture inside the disc, the rest transparent. Returns how the model
+        /// fills the disc (<see cref="Measure"/>).
+        /// </summary>
+        private static Fill SaveCell(BattlePortraits portraits, int cell, string path)
         {
             var uv = portraits.Uv(cell);
             int w = portraits.Width, h = portraits.Height, size = portraits.Size(cell);
@@ -239,8 +291,7 @@ namespace FFXU.Runtime.UI.Battle
             copy.ReadPixels(new Rect(x0, y0, size, size), 0, 0);
             RenderTexture.active = active;
             var pixels = copy.GetPixels();
-            var back = portraits.Backdrop(cell);
-            int inside = 0, filled = 0;
+            var fill = Measure(pixels, size, portraits.Backdrop(cell));
             float r = size * .5f;
             for (int y = 0; y < size; y++)
                 for (int x = 0; x < size; x++)
@@ -248,15 +299,12 @@ namespace FFXU.Runtime.UI.Battle
                     int k = y * size + x;
                     float dx = x + .5f - r, dy = y + .5f - r;
                     if (dx * dx + dy * dy > r * r) { pixels[k] = Color.clear; continue; }
-                    inside++;
-                    var p = pixels[k];
-                    if (Mathf.Abs(p.r - back.r) + Mathf.Abs(p.g - back.g) + Mathf.Abs(p.b - back.b) > .04f) filled++;
-                    pixels[k] = p.gamma; pixels[k].a = 1;
+                    pixels[k] = pixels[k].gamma; pixels[k].a = 1;
                 }
             copy.SetPixels(pixels);
             File.WriteAllBytes(path, copy.EncodeToPNG());
             Destroy(copy);
-            return inside == 0 ? 0 : filled / (float)inside;
+            return fill;
         }
 
         private bool FieldReady(Snapshot s, double now)
