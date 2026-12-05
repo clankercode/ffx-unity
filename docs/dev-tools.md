@@ -218,3 +218,65 @@ The game's message windows fade by the game's own opening and closing: the drawn
 ## Manual save round trip
 
 Run two player processes sequentially under `timeout` in private GUI isolation. For both, set `FFX_NO_STEAM=1` and use the same explicit `--data-dir` below `.scratch` (empty before the first run). With private Xvfb pass `--assume-focus`; without a window manager the native input device may not acquire focus. Run `--selftest-saves` first to write a manual Besaid save, then `--selftest-saves=load` to check loading that save from the title menu. Keep the resulting private test folder out of git.
+
+## Level import (editor only)
+
+An editor tool for finding a room's meshes, materials and textures (lane R6 uses it to find Besaid's foliage). It runs
+`ffx-import --out .scratch/level-import map <level>` on the game found by `FFX_GAME_DIR` (else `tools/find-game.sh`),
+then loads the room's `.glb` with glTFast into a new untitled scene, with the player's classic materials
+(`ClassicMaterials.Apply`), at the player's map scale. Each renderer is named `<mesh> [mat N: <texture file>]`.
+The importer is `FFXU_IMPORT_BIN`, else the shared Cargo target's `release/ffx-import` (build it with
+`cargo build --release -p ffx-import` in `native/`). The code is the editor-only assembly
+`Assets/FFXU/Editor/LevelImport/` (`FFXU.Editor.LevelImport`).
+
+- **FFXU › Level import › Import room...** asks for a level path or name (`/map/bsil/bsil03/`, `bsil03`) and opens the
+  browser when the import is done.
+- **FFXU › Level import › Browser** lists the room's materials: index, texture, effect, alpha mode, blend, two-sided,
+  triangles, renderers, a thumbnail and the foliage census class when `.scratch/foliage/census/<room>.json` exists
+  (`tools/foliage-census.py`). A text filter and a "Foliage only" toggle narrow the list; **Select** selects the
+  renderers that use a material and frames them in the Scene view. The list is kept in memory only: after a script
+  reload, import the room again.
+- **Batch:** one line per material (index, texture, census class, alpha, triangles) and a summary line
+  (`FFXU level import: <room> (<level>): N materials, ...`), then the editor exits 0 (1 on a failure). Through the
+  locks, as `tools/unity.sh` runs the editor (use its mirror, `.scratch/unity-mirror/FFXUnity`, when the project is
+  open in an editor):
+
+  ```
+  flock .scratch/unity.lock tools/capped.sh nice -n 15 unity run <project> --log-file .scratch/level-import.log --no-tail -- \
+      -nographics -executeMethod FFXU.Editor.LevelImport.ImportBatch -ffxuRoom /map/bsil/bsil03/ [-ffxuOut <dir>]
+  ```
+
+**It never ships.** Everything the import writes is in the ignored `.scratch/level-import/` (an `-ffxuOut` under
+`Assets/` is refused), the scene is never saved, and every imported object, mesh, material and texture is marked
+not to be saved. The build guard (`LevelImportBuildGuard`, an `IPreprocessBuildWithReport`) fails any player build when
+an asset under `Assets/` is a `.glb`, `.gltf`, `.dds` or `.ktx2`, or when a scene or anything a scene uses has a path
+through `level-import` or `.scratch`; on a pass it logs `FFXU build guard: no imported level in the build`. The
+EditMode tests `LevelImportGuardTests` cover the rule (`LevelImportGuard.Forbidden`), check the project, and read a
+sample census.
+
+## Foliage census (lane R6)
+
+`tools/foliage-census.py --out .scratch/foliage/census --import-dir <dir of .glb>` (or room `.glb` files as arguments)
+reads rooms exported by `ffx-import map` and scores every material by what it does (alpha cut, blend, two-sided),
+what its texture looks like (the share cut away, how ragged the cut's edge is, the share of green and yellow-green
+texels, saturation) and the shape of its meshes (how upright, how tall). It writes per room a JSON list of every
+material with its measures and class (`leaf-card`, `frond`, `grass-card`, `ground-grass`, `other`), a contact sheet
+of the candidates' textures, and `summary.json`. The thresholds are the runtime's (`Runtime/Look/Foliage/FoliageRules.cs`):
+keep them in step. Everything it writes is derived from the game: keep it under `.scratch/`. The level import's
+browser shows the class next to each material when the room's census JSON exists.
+
+```sh
+export FFX_GAME_DIR="${FFX_GAME_DIR:-$(tools/find-game.sh)}"
+for r in bsil/bsil00 bsil/bsil03 bsvr/bsvr00; do .build/cargo-target/release/ffx-import --out .scratch/foliage/import map /map/$r/; done
+tools/foliage-census.py --out .scratch/foliage/census --import-dir .scratch/foliage/import/map
+```
+
+## Foliage check (lane R6)
+
+`--selftest-foliage=DIR --devsave=N` (dev builds, on the test box): in each room it reaches, the same held frame in
+the classic look and the foliage look (`NN-room-classic.png`, `NN-room-foliage.png`), and `report.txt` with what the
+rules found. `--foliage-walk=20,41` walks on to those maps first (a picture pair in each); `--foliage-turn=DEG` turns
+the third-person camera for the pictures; `--foliage-clip=S` keeps every frame at a 60 fps cap for S seconds while
+the leader walks (`clip/0000.jpg`..., `ffmpeg -framerate 60`); `--foliage-cost=S` measures the look on against off,
+S seconds a phase, uncapped (use `--exclusive`). Fails when a Besaid room has no plant. See
+`Runtime/Look/Foliage/README.md`.
