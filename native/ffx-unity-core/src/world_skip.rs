@@ -29,7 +29,7 @@
 //! `FFXU_GAME_WORLD_RENDER=1` (Unity's `--game-world-render`) keeps the
 //! game's draw, for an A/B.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use ffx_host::exec::{Exec, Next};
 use ffx_host::table::{Args, Link, Ret, Table};
@@ -40,6 +40,21 @@ pub const CULLED_SORTED: u32 = 0x009f_3c30;
 
 static SKIP: AtomicBool = AtomicBool::new(true);
 static SKIPPED: AtomicU64 = AtomicU64::new(0);
+
+/// `PhyreScene_DrawMostVFX(scene)`: the host's effect capture reads the
+/// frame at its entry (`ffx_host::vfx`), then the effects' meshes are drawn
+/// between their draw events.
+pub const DRAW_MOST_VFX: u32 = 0x0065_0670;
+/// `PRendererBase::renderMeshInstance(renderer; instance, contexts, x, y)`
+/// (thiscall, `ret 0x10`) -> 0 or an error: one mesh drawn.
+pub const RENDER_MESH_INSTANCE: u32 = 0x005b_9a90;
+
+/// The effects' mesh draws skipped (`FFXU_SKIP_VFX_DRAW=1`; off unless asked
+/// for): an experiment, under its own audit (docs/performance.md).
+static SKIP_VFX: AtomicBool = AtomicBool::new(false);
+/// How deep the main thread is in `DrawMostVFX` (0: outside).
+static IN_VFX: AtomicU32 = AtomicU32::new(0);
+static VFX_SKIPPED: AtomicU64 = AtomicU64::new(0);
 
 /// Whether the game's world draw is skipped, from the environment's
 /// `FFXU_GAME_WORLD_RENDER` (`1`: keep the game's draw).
@@ -55,6 +70,53 @@ pub fn register(table: &mut Table) {
         Ordering::Relaxed,
     );
     assert!(table.chain(CULLED_SORTED, Link::Rust(culled_sorted)));
+    let vfx = std::env::var_os("FFXU_SKIP_VFX_DRAW").is_some_and(|v| v == "1");
+    SKIP_VFX.store(vfx, Ordering::Relaxed);
+    if vfx {
+        assert!(table.chain(DRAW_MOST_VFX, Link::Rust(draw_most_vfx)));
+        assert!(table.chain(RENDER_MESH_INSTANCE, Link::Rust(render_mesh_instance)));
+    }
+}
+
+/// How many effect mesh draws were skipped so far (diagnostics).
+#[must_use]
+pub fn vfx_skipped() -> u64 {
+    VFX_SKIPPED.load(Ordering::Relaxed)
+}
+
+/// Marks the main thread inside `DrawMostVFX` (whose entry the capture has
+/// already read, as the host's wrapper runs first).
+fn draw_most_vfx(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if !e.is_main() {
+        return next.call(e, args);
+    }
+    IN_VFX.fetch_add(1, Ordering::Relaxed);
+    let r = next.call(e, args);
+    IN_VFX.fetch_sub(1, Ordering::Relaxed);
+    r
+}
+
+/// Inside `DrawMostVFX` on the main thread, an effect mesh is not drawn
+/// (the original's success, 0); the draw events in between still run.
+fn render_mesh_instance(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if SKIP_VFX.load(Ordering::Relaxed) && e.is_main() && IN_VFX.load(Ordering::Relaxed) > 0 {
+        VFX_SKIPPED.fetch_add(1, Ordering::Relaxed);
+        return Ret::eax(0);
+    }
+    next.call(e, args)
+}
+
+/// Whether the world draw is skipped now.
+#[must_use]
+pub fn skipping() -> bool {
+    SKIP.load(Ordering::Relaxed)
+}
+
+/// Skips the world draw (or keeps it) from the next frame on: the audit's
+/// switch (`crate::world_audit`, `FFXU_AUDIT_SKIP_FROM`), so a run can keep
+/// the game's draw until a chosen update.
+pub fn set_skipping(on: bool) {
+    SKIP.store(on, Ordering::Relaxed);
 }
 
 /// How many world draws were skipped so far (diagnostics).
@@ -86,9 +148,34 @@ mod tests {
     }
 
     #[test]
+    fn the_effect_mesh_hooks_chain_onto_ported_entries() {
+        // registered only with FFXU_SKIP_VFX_DRAW=1, which the tests never set: chained here by hand
+        let mut table = ffx_host::ports::table();
+        for addr in [DRAW_MOST_VFX, RENDER_MESH_INSTANCE] {
+            assert!(
+                table.get(addr).is_some(),
+                "{addr:#x} is in ffx-host's table"
+            );
+        }
+        assert!(table.chain(DRAW_MOST_VFX, Link::Rust(draw_most_vfx)));
+        assert!(table.chain(RENDER_MESH_INSTANCE, Link::Rust(render_mesh_instance)));
+        for addr in [DRAW_MOST_VFX, RENDER_MESH_INSTANCE] {
+            let entry = table.get(addr).expect("still registered");
+            assert!(
+                matches!(entry.port, ffx_host::table::Port::Chain(_)),
+                "{addr:#x}"
+            );
+        }
+        assert_eq!(vfx_skipped(), 0, "off unless asked for");
+    }
+
+    #[test]
     fn the_hook_goes_on_the_ported_world_draw() {
         let mut table = ffx_host::ports::table();
-        assert!(table.get(CULLED_SORTED).is_some(), "ffx-host ports renderWorldCulledSorted");
+        assert!(
+            table.get(CULLED_SORTED).is_some(),
+            "ffx-host ports renderWorldCulledSorted"
+        );
         register(&mut table);
         let entry = table.get(CULLED_SORTED).expect("still registered");
         assert!(
