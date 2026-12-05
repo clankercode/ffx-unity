@@ -147,6 +147,8 @@ namespace FFXU.Tests.EditMode
             Assert.That(FloraUnderwater.MirroredShare(bed, up, new[] { 0, 1, 2 }, root, water, area, above), Is.EqualTo(0f));
             // no land above the water: nothing is a reflection
             Assert.That(FloraUnderwater.MirroredShare(copy, up, tris, root, water, area, new HashSet<long>()), Is.EqualTo(0f));
+            // meshes without normals return an empty array from Mesh.normals; MirroredShare must not index into it
+            Assert.That(FloraUnderwater.MirroredShare(copy, System.Array.Empty<Vector3>(), new[] { 0, 1, 2 }, root, water, area, above), Is.EqualTo(1f));
         }
 
         [Test]
