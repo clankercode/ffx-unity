@@ -188,6 +188,10 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   black backdrop stayed up and the camera kept saying "movie" after a long unfocused pause during the movie. The owner's
   save 44 and log: `.scratch/owner-2026-12-05/movie-black-44/` (read-only). Given to lane B42 `resume-control` as its
   second bug.
+- **First person's eye about 12 inches too high** (owner, 2026-12-05 evening: "the 1st person camera is like 12 inches
+  above where it should be based on tidus's character model"). `CameraModes.First` puts the eye at the highest bone
+  (likely a hair spike), less 6% of his height. Fix: the head bone's eye level. Given to B39's reviewer
+  (review-first-person-turn) as part of that review.
 - **A stale subtitle when Rikku arrives in the Klikk fight** (owner, 2026-12-05: a line like "Hang on, I'll get more
   wood" shows, likely a cached earlier line not cleared). Find which line it is and why it outlives its window (the
   message view's cache, or the subtitle path). The owner's save 32 is just before Klikk:
