@@ -61,7 +61,8 @@ entry, move it into that lane's brief and delete it here.
   covers any overlap, but a window in the gap above the box (the new-game choice's title, "Character Advancement
   System Selection") shows at full brightness while the rest of the game is dimmed. Dim the game's own windows too
   while the menu is open (one shared overlay between the game's windows and the pause layer, or the windows' own
-  tint), without hiding or moving them.
+  tint), without hiding or moving them. Done on lane `message-text` (B29): the menu's still is behind the
+  game's windows and the dim is over them (`PcMenuBackdrop`), the world as bright as before.
 - **The autosave indicator becomes a running chocobo** (owner, 2026-12-03, "eventually"). Replace the autosave
   notice and label with a small, cute, chibi-style chocobo running happily. It must be FFXU's own original art: an
   animated sprite sheet or a small stylised 3D model, made by us, with nothing from the game. It should be short
@@ -87,7 +88,8 @@ entry, move it into that lane's brief and delete it here.
   or 3) and at 100% when open, so the game's own open and close animation shows as two jumps. Capture the title's
   choice windows at 60 fps on x-left, then fade by the game's own open/close progress (or a short eased fade in
   FFXU, 0.15-0.2 s), the same for every message window. Small; next free slot, or the next lane that touches
-  `MessageView`.
+  `MessageView`. Done on lane `message-text` (B29): windows fade by the game's drawn rectangle over its full
+  one, eased between updates (`WindowFade`); `--selftest-message-fade`, largest step 0.17 (was 0.35).
 - **Consistent mouse cursor** (owner, 2026-12-04): shown on every clickable menu, hidden in play after 2-3 s idle.
   The lead's first fix is lane `cursor-menus` (the load screen showed no cursor); a Sonnet survey lists every
   clickable surface and the open questions (pad use, movies, battle, focus) for the follow-up.
@@ -108,7 +110,9 @@ entry, move it into that lane's brief and delete it here.
   message text drops it. Draw the icon for the player's current device: the key bound to that game button for
   keyboard (from `GameInput`'s bindings), and the pad's glyph for a pad (Xbox or PlayStation by the pad), at the
   text's size. The same in battle help, the field menu and every other text view. "For later" (owner).
-  **Group with:** the next `MessageView` lane (the new-game choice fade above, and any message-text work).
+  **Group with:** the next `MessageView` lane (the new-game choice fade above, and any message-text work). Done on
+  lane `message-text` (B29): `ButtonGlyphs` (one lookup for every view) and `ButtonCodes`; the battle views can call
+  it too.
 - **Text input** (owner, 2026-12-04): given to ffx-unity-agy1 as lane `name-entry` (FFXU's own text box for the
   game's name entry). Its follow-up covers any other place the game asks for text.
 
@@ -118,7 +122,9 @@ entry, move it into that lane's brief and delete it here.
   FFXU draws the stored text unconverted. Do the same per-letter conversion where the game does (which windows
   and speakers are Al Bhed: find the flag the game checks), from the snapshot's known-letter bits (add them), in
   messages, subtitles and battle lines; Japanese kana by the documented shift. A test with no letters known, some
-  known, and all known. **Group with:** the message-text lane (key prompts, choice fade).
+  known, and all known. **Group with:** the message-text lane (key prompts, choice fade). Done on lane
+  `message-text` (B29): the game's own `TOConvAlbhedWord` per window (flag `0x4000`), native tests; the live check
+  after Klikk is an owner check.
 - **The Al Bhed compilation sphere's "select save data" menu never closes, and the mouse walks the character**
   (owner, 2026-12-04). Two bugs:
   1. After the sphere's save menu (the game's own save/load flow: `SaveLoadView` or FFXU's `AnywhereLoadView`,
@@ -128,7 +134,8 @@ entry, move it into that lane's brief and delete it here.
      though the game's menu is gone, so the taps walk Tidus. A list must stop sending taps the moment the game's
      own menu is closed (check the game's menu state, not just the view being shown).
   Reproduce with a save at an Al Bhed compilation sphere (the owner may hand one over). **Group with:** the
-  message-text lane, or a saves follow-up.
+  message-text lane, or a saves follow-up. Done on lane `message-text` (B29): the save screen closes in
+  the game's state 0x14, and a list sends no tap once the game's menu has closed (`MenuList.GameMenuOpen`).
 - **Quicksave thumbnails had see-through holes** (owner, 2026-12-04; the six newest copied read-only to the main
   tree's `.scratch/owner-2026-12-04/quicksave-thumbs/`, up to 84% transparent). The thumbnail kept the camera
   picture's alpha. Fixed in the lead's lane `cursor-menus` (`SaveThumbnail.Opaque`, with a test).
