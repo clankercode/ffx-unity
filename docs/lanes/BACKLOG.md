@@ -180,10 +180,8 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   what matters is where he walks and what he faces when the view goes back to Game. Ops-cameras code
   (`Runtime/Cameras/`).
 - **The field menu's backdrop may flash for one frame when it closes** (review of B50 results-glass, 2026-12-05).
-  `FieldMenuBackdrop.cs:47` gives its layer the `.ui-dimmer` class; when the fade ends, `PcMenuBackdrop.SetDim(-1)`
-  clears the inline colour and the stylesheet's 0.68 dim shows for a frame before the layer goes. B50 fixed the same
-  flash on the results (3d27499: the layer positioned inline, no class dim). Check with a 60 fps clip of the game's
-  menu (V) closing; fix the same way if it flashes. Small.
+  Checked by B56 `menu-flash` (2026-12-06): it does not. The layer goes off screen in the same update the menu
+  closes, before the fade ends, so the class dim never shows. Glass, Blur and Dim, 60 fps, no flash. No code change.
 - **Third and First person: a nearer camera, see-through scenery, keys for choices** (owner, 2026-12-05 evening).
   Lane B41 `third-person-view` (`docs/lanes/briefs/B41-third-person-view.md`).
   - Third person's distance: back to a third of now (`ThirdBoomHeights` 9.6 → 3.2: "it's very far away a lot of the
@@ -357,10 +355,14 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   (`Runtime/UI/NameEntryView.cs` `TypeGlyph`, `NameEntryRules.cs` around line 130) stops at the game's
   `max_chars` with "Maximum 8 characters." Instead: keep typing, draw the characters past the limit in red (the
   counter too), and disable Confirm (and Enter) until it fits. Lane B53 `name-limit` (agy, 2026-12-05 23:49); the
-  Skip FMV button below waits for sphere-grid, which edits `CutsceneSkip.cs`.
+  Skip FMV button is lane B60 (a new file; it does not edit `CutsceneSkip.cs`).
 - **A "Skip FMV" button in the lower left while a movie plays** (owner, 2026-12-05 evening). Configurable (see
   `GLOSSARY.md`): Settings can turn it off. A click skips the movie the way Ctrl+Shift+Right does (lane
   `cutscene-skip`), only where the game lets it be skipped. Hidden until the mouse moves, both looks. Small.
+  **Landed 06c3704** (lane B60, `Runtime/UI/SkipFmvButton.cs`, `--skip-fmv=on|off`, owner check 53). Left: the
+  Settings › Graphics row, once controls-extra (B54) has landed its `OptionsPanel.cs` changes:
+  `Choice(GraphicsPage, "Skip FMV button", () => OnOff(Run().SkipFmvButton), _ => _prefs.SkipFmvButton =
+  !_prefs.SkipFmvButton, "skip-fmv");`
 - **Always 1×: flickering lights and other animations that look wrong sped up** (owner, 2026-12-05 evening: "light
   flickering (eg in besaid temple) is distracting at higher speeds and doesn't look great, so we should just keep it
   at 1x. We'll group some animations into this 'always 1x' bucket, too, as we find them"). One list in the code of
@@ -501,11 +503,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## Effects
 
-- **Strip the underwater screen texture; FFXU's own underwater effect instead** (owner, 2026-12-05). The texture the
-  game lays over the whole screen underwater (in battles and some cutscenes, Baaj with the Sahagin) goes, replaced by
-  a modern underwater look of our own: caustics on the world, depth fog and colour falling off with distance, light
-  shafts, particles drifting, a gentle refraction wobble. Both looks keep the game's (Classic keeps the overlay).
-  Supersedes "The underwater battle overlay stutters at high fps" below. Test with the owner's save 30
+- **Strip the underwater screen texture; FFXU's own underwater effect instead** (owner, 2026-12-05). **Landed
+  2e032c8** (review: land with follow-ups, 7afd9e1). Remastered hides the overlay in the Besaid fight and at Baaj and
+  draws our water (fog starts at 6 m). Classic and Off keep the game's. Owner check 52. Left: cost self-test recorded
+  the frame gap, not main-thread work; other scenes' overlay ids (S.S. Liki, Moonflow, Via Purifico, Gagazet); a
+  lighter Besaid fight; gate `--underwater-debug` on a dev build. Test with the owner's save 30
   (`.scratch/owner-2026-12-05/baaj-underwater/`).
 - **Every 3D animation smooth, never stepping at the game's 30 Hz** (owner, 2026-12-05: "ALL 3d animations like
   that should be converted / handled in a proper modern way"). Example: the rocks that fall in Baaj before the
