@@ -28,6 +28,7 @@ namespace FFXU.Runtime.Looks.Flora
         private static readonly int BaseId = Shader.PropertyToID("_InstanceBase");
         private static readonly int MaxDistId = Shader.PropertyToID("_MaxDistance");
         private static readonly int AtlasId = Shader.PropertyToID("_FloraAtlas");
+        private static readonly int AlphaToMaskId = Shader.PropertyToID("_AlphaToMask");
 
         private readonly Material? _material;
         private readonly Mesh _bushMesh, _fernMesh;
@@ -50,6 +51,7 @@ namespace FFXU.Runtime.Looks.Flora
             {
                 _material = new Material(shader) { name = "FloraBush", enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
                 _material.SetTexture(AtlasId, FloraTextures.Atlas);
+                if (QualitySettings.antiAliasing > 1) _material.SetFloat(AlphaToMaskId, 1f);
             }
             _bushMesh = BushClusterMesh();
             _fernMesh = FullFernMesh();

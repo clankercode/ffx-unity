@@ -57,6 +57,7 @@ namespace FFXU.Runtime.Looks.Flora
             copy.CopyPropertiesFromMaterial(classic);
             copy.shaderKeywords = classic.shaderKeywords;
             copy.renderQueue = classic.renderQueue;
+            copy.SetShaderPassEnabled("ShadowCaster", classic.GetShaderPassEnabled("ShadowCaster"));
             _created.Add(copy);
             MaterialCount++;
             TriangleCount += triangles;

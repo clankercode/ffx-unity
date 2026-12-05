@@ -79,16 +79,12 @@ Shader "FFXU/Flora/MossMap"
             AlphaToMask [_AlphaToMask]
             HLSLPROGRAM
             #pragma vertex MossVert
-            #pragma fragment MossFrag
+            #pragma fragment MossDepthFrag
             #pragma target 3.5
-            #pragma multi_compile_local _ FFX_FOG
-            #pragma multi_compile_local _ FFX_ALPHA_TEST
-            #pragma multi_compile_local _ FFX_PREMUL
             #pragma multi_compile_local _ FFX_UV_ANIM
             #pragma multi_compile_local _ FFX_UV1
             #pragma multi_compile_local _ FFX_UV_MORPH
             #pragma multi_compile_local _ FFX_UV_SCROLL
-            #pragma multi_compile_local _ FFX_COLOUR_MORPH
             #define FFX_MAP 1
             #include "../FloraMossSurface.hlsl"
             ENDHLSL

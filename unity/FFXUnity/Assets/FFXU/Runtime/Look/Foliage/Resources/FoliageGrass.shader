@@ -97,7 +97,8 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
     float4 GrassFrag(GrassVaryings i) : SV_Target
     {
         float depth = -TransformWorldToView(i.world).z;
-        float3 c = Fog(i.colour, depth);
+        float3 c = i.colour * FfxuMapShadow(i.colour, i.world, float3(0, 1, 0));
+        c = Fog(c, depth);
         c = Curve(c * _ffx_colour_scale);
         return saturate(float4(OutputColour(c), 1));
     }
@@ -117,6 +118,7 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
             #pragma vertex GrassVert
             #pragma fragment GrassFrag
             #pragma target 4.5
+            #pragma multi_compile_fragment _ FFXU_SHADOWS // lane R7: real-time shadows (Remastered)
             ENDHLSL
         }
         Pass

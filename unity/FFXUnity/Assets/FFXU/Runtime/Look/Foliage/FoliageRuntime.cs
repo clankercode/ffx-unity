@@ -19,7 +19,7 @@ namespace FFXU.Runtime.Looks.Foliage
     /// <para>The Classic look (<c>--look=classic</c>, the sweep) never gets here: the room keeps the game's materials
     /// and meshes untouched.</para>
     /// </summary>
-    [DefaultExecutionOrder(110)] // after StateView3D (100): a room is set up the frame it is shown
+    [DefaultExecutionOrder(160)] // after StateView3D (100) and ShadowView (150): prop shadow casters are classified on Classic/Map before materials swap
     public sealed class FoliageRuntime : MonoBehaviour
     {
         public static FoliageRuntime? Instance { get; private set; }
@@ -707,6 +707,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 look.CopyPropertiesFromMaterial(m);
                 look.shaderKeywords = m.shaderKeywords;
                 look.renderQueue = m.renderQueue;
+                look.SetShaderPassEnabled("ShadowCaster", m.GetShaderPassEnabled("ShadowCaster"));
                 if (QualitySettings.antiAliasing > 1 && m.IsKeywordEnabled("FFX_ALPHA_TEST"))
                     look.SetFloat("_AlphaToMask", 1f);
             }

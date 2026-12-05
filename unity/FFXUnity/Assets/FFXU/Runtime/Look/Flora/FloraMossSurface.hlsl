@@ -48,6 +48,12 @@ Varyings MossVert(Attributes i)
     return Vert(i);
 }
 
+float4 MossDepthFrag(Varyings v) : SV_Target
+{
+    SeeThroughClip(v.world, v.clip);
+    return 0;
+}
+
 float4 MossFrag(Varyings v) : SV_Target
 {
     float4 colour = Frag(v);
