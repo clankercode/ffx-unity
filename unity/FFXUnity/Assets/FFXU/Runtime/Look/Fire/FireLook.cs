@@ -32,6 +32,6 @@ namespace FFXU.Runtime.Looks.Fire
             !forceClassic && remasteredEffects && (forced ?? true);
 
         /// <summary>Whether the Remastered fire look is active this frame (always false under Classic).</summary>
-        public static bool On => Effective(Override ?? Forced, GameSettings.ForceClassic, UserSettings.Current.RemasteredEffects);
+        public static bool On => Effective(Override ?? Forced, LiveLook.Classic, UserSettings.Current.RemasteredEffects);
     }
 }

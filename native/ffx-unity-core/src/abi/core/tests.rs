@@ -239,6 +239,76 @@ impl Pacing {
 }
 
 // The host platform is process-lifetime, so these checks use one boot.
+/// Lane B69: hidden, the game keeps its update rate while the draw's leaves
+/// are skipped; shown again, nothing more is skipped.
+/// This process's CPU (utime + stime) per thread name over `span`, as
+/// "name %, ..." (% of one core), busiest first (lane B69's evidence).
+fn thread_cpu(span: Duration) -> String {
+    fn ticks() -> std::collections::HashMap<String, u64> {
+        let mut out = std::collections::HashMap::new();
+        for e in std::fs::read_dir("/proc/self/task").into_iter().flatten().flatten() {
+            let Ok(stat) = std::fs::read_to_string(e.path().join("stat")) else { continue };
+            let (Some(open), Some(close)) = (stat.find('('), stat.rfind(')')) else { continue };
+            let f: Vec<&str> = stat[close + 2..].split(' ').collect();
+            let t = f.get(11).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0)
+                + f.get(12).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+            *out.entry(stat[open + 1..close].to_owned()).or_insert(0) += t;
+        }
+        out
+    }
+    let a = ticks();
+    let start = Instant::now();
+    sleep(span);
+    let b = ticks();
+    let dt = start.elapsed().as_secs_f64();
+    let mut rows: Vec<(String, f64)> = b
+        .iter()
+        .map(|(k, v)| (k.clone(), (v - a.get(k).copied().unwrap_or(0)) as f64 / dt))
+        .filter(|r| r.1 > 0.0)
+        .collect();
+    rows.sort_by(|x, y| y.1.total_cmp(&x.1));
+    let total: f64 = rows.iter().map(|r| r.1).sum();
+    let top: Vec<String> = rows.iter().take(5).map(|(k, v)| format!("{k} {v:.1}%")).collect();
+    format!("total {total:.1}% ({})", top.join(", "))
+}
+
+fn check_hidden(g: *mut Game, shown_rate: f64) {
+    let state = || -> serde_json::Value {
+        serde_json::from_str(&text(g, ffxu_hidden_state)).unwrap()
+    };
+    let n = |v: &serde_json::Value, k: &str| v[k].as_u64().unwrap();
+    let before = state();
+    assert_eq!(before["asked"], false);
+    let shown_cpu = thread_cpu(Duration::from_secs(2));
+    assert_eq!(unsafe { ffxu_set_hidden(g, 1) }, 1);
+    let first = unsafe { ffxu_snapshot_update(g) };
+    wait_for(g, || unsafe { ffxu_snapshot_update(g) } >= first + 2);
+    let a = unsafe { ffxu_snapshot_update(g) };
+    let start = Instant::now();
+    sleep(Duration::from_secs(2));
+    let b = unsafe { ffxu_snapshot_update(g) };
+    let rate = (b - a) as f64 / start.elapsed().as_secs_f64();
+    let hidden = state();
+    eprintln!("hidden: {a} -> {b} ({rate:.1} updates/s, shown {shown_rate:.1}); {hidden}");
+    let hidden_cpu = thread_cpu(Duration::from_secs(2));
+    eprintln!("CPU % of a core by thread, shown: {shown_cpu}");
+    eprintln!("CPU % of a core by thread, hidden: {hidden_cpu}");
+    assert!((24.0..=36.0).contains(&rate), "hidden kept the update rate: {rate}");
+    assert!(n(&hidden, "frames") > n(&before, "frames") + 40);
+    assert!(n(&hidden, "meshes") > n(&before, "meshes"), "mesh draws skipped");
+    assert!(n(&hidden, "shadows") > n(&before, "shadows"), "shadow passes skipped");
+    assert_eq!(unsafe { ffxu_set_hidden(g, 0) }, 1);
+    let back = unsafe { ffxu_snapshot_update(g) };
+    wait_for(g, || unsafe { ffxu_snapshot_update(g) } >= back + 2);
+    let shown = state();
+    sleep(Duration::from_millis(500));
+    let later = state();
+    assert_eq!(later["frame"], false);
+    for k in ["frames", "fills", "meshes", "shadows"] {
+        assert_eq!(n(&later, k), n(&shown, k), "{k} skipped while shown");
+    }
+}
+
 #[test]
 fn headless_real_clock_and_besaid_devsave() {
     let Ok(dir) = std::env::var("FFX_GAME_DIR") else {
@@ -452,6 +522,7 @@ fn headless_real_clock_and_besaid_devsave() {
     assert!(b > a, "fast mode stalled snapshot publishing");
     assert_eq!(unsafe { ffxu_set_fast(g, 0) }, 1);
     assert!((24.0..=36.0).contains(&rate));
+    check_hidden(g, rate);
     let shared = unsafe { g.as_ref().unwrap() }.shared().unwrap();
     let pacing = Pacing::observe(&shared);
     let parked = || unsafe { ffxu_is_paused(g) } == 1;

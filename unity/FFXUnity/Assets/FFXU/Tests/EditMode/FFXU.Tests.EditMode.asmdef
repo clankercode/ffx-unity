@@ -10,6 +10,8 @@
         "MoonSharp.Interpreter",
         "Unity.InputSystem",
         "Unity.RenderPipelines.Core.Runtime",
+        "Unity.RenderPipelines.Core.Runtime",
+        "Unity.RenderPipelines.Universal.Runtime",
         "FFXU.Shadow",
         "FFXU.Game.Saves"
     ],

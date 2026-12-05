@@ -229,7 +229,7 @@ namespace FFXU.Tests
             settings.ClassicPyreflies = true;
             Assert.That(PyreflyLook.Label(settings, null, false), Is.EqualTo("Classic"));
             Assert.That(PyreflyLook.Label(settings, true, false), Is.EqualTo("Smoke (this run)"));
-            Assert.That(PyreflyLook.Label(settings, true, true), Is.EqualTo("Classic (this run)"), "--look=classic draws the game's own, whatever --pyreflies says");
+            Assert.That(PyreflyLook.Label(settings, true, true), Is.EqualTo("Classic (Classic look)"), "the Classic look draws the game's own, whatever --pyreflies says");
         }
 
         [TestCase(null, false, ExpectedResult = null)]

@@ -103,6 +103,50 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheGamesPictureWorkStopsOnlyWhileHiddenWithSavePower()
+        {
+            // lane B69: ffxu_set_hidden follows the window, minimized only, and never under Full speed
+            Assert.That(BackgroundPolicy.GameHidden(WindowState.Hidden, true), Is.True);
+            Assert.That(BackgroundPolicy.GameHidden(WindowState.Hidden, false), Is.False);
+            Assert.That(BackgroundPolicy.GameHidden(WindowState.Unfocused, true), Is.False);
+            Assert.That(BackgroundPolicy.GameHidden(WindowState.Focused, true), Is.False);
+        }
+
+        [Test]
+        public void AMinimizedSaveKeepsTheLastDrawnFieldPicture()
+        {
+            // shown: only the frame just before is good
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.Freezable(99, 100, 50, false), Is.True);
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.Freezable(95, 100, 50, false), Is.False);
+            // minimized (one frame in 10 drawn): the last drawn picture of this stretch of field play, up to two pictures old
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.Freezable(91, 100, 50, true), Is.True);
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.Freezable(100 - FFXU.Runtime.Saves.SaveThumbnail.HiddenHold, 100, 50, true), Is.True);
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.Freezable(99 - FFXU.Runtime.Saves.SaveThumbnail.HiddenHold, 100, 50, true), Is.False);
+            // a picture from before this stretch of field play (another room, a menu) is never used
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.Freezable(91, 100, 95, true), Is.False);
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.Freezable(-2, 1, int.MinValue, true), Is.False);
+        }
+
+        [Test]
+        public void AMinimizedThumbnailNeverCrossesARoomChangeOrLoad()
+        {
+            var stamp = new FFXU.Runtime.Saves.SaveThumbnail.SceneStamp(0x46, 120, 0, "/map/bsil/bsil00/", "bs/bsil0000", 500);
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.SameStretch(stamp, 0x46, 120, 0, "/map/bsil/bsil00/", "bs/bsil0000", 500, false), Is.True);
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.SameStretch(stamp, 0x46, 120, 0, "/map/bsil/bsil00/", "bs/bsil0000", 560, false), Is.True);
+            // another room (map, level, or event changed)
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.SameStretch(stamp, 0x47, 120, 0, "/map/bsil/bsil00/", "bs/bsil0000", 560, false), Is.False);
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.SameStretch(stamp, 0x46, 120, 0, "/map/bsil/bsil02/", "bs/bsil0000", 560, false), Is.False);
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.SameStretch(stamp, 0x46, 120, 0, "/map/bsil/bsil00/", "bs/bsil0200", 560, false), Is.False);
+            // a save load into the same room resets EventFrame (or changes story/entrance)
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.SameStretch(stamp, 0x46, 120, 0, "/map/bsil/bsil00/", "bs/bsil0000", 12, false), Is.False);
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.SameStretch(stamp, 0x46, 110, 0, "/map/bsil/bsil00/", "bs/bsil0000", 560, false), Is.False);
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.SameStretch(stamp, 0x46, 120, 1, "/map/bsil/bsil00/", "bs/bsil0000", 560, false), Is.False);
+            // loading or map change in progress, or no valid stamp
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.SameStretch(stamp, 0x46, 120, 0, "/map/bsil/bsil00/", "bs/bsil0000", 560, true), Is.False);
+            Assert.That(FFXU.Runtime.Saves.SaveThumbnail.SameStretch(default, 0x46, 120, 0, "/map/bsil/bsil00/", "bs/bsil0000", 560, false), Is.False);
+        }
+
+        [Test]
         public void TheSettingDefaultsToSavePowerAndTheCommandLineWins()
         {
             var settings = new UserSettings();
