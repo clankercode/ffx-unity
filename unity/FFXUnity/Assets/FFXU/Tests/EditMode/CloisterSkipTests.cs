@@ -208,5 +208,19 @@ namespace FFXU.Tests
             buf[0] = (byte)'X';
             Assert.That(CloisterState.TryDecode(buf, out _), Is.False, "bad magic");
         }
+
+        [Test]
+        public void SceneReadyBlocksOfferUntilFieldMapMatchesLoadedScene()
+        {
+            const string lvl = "/map/bvyt/bvyt11/";
+            Assert.That(CloisterRules.IsSceneReady(false, false, false, 306, 306, lvl, lvl), Is.True);
+            Assert.That(CloisterRules.IsSceneReady(true, false, false, 306, 306, lvl, lvl), Is.False, "startup pack pending");
+            Assert.That(CloisterRules.IsSceneReady(false, true, false, 306, 306, lvl, lvl), Is.False, "map changing");
+            Assert.That(CloisterRules.IsSceneReady(false, false, true, 306, 306, lvl, lvl), Is.False, "scene loading");
+            Assert.That(CloisterRules.IsSceneReady(false, false, false, 23, 306, lvl, lvl), Is.False, "still on title map");
+            Assert.That(CloisterRules.IsSceneReady(false, false, false, 306, 306, "", ""), Is.False, "empty level");
+            Assert.That(CloisterRules.IsSceneReady(false, false, false, 306, 306, lvl, "/map/title/"), Is.False, "3D view still on previous map");
+            Assert.That(CloisterRules.IsSceneReady(false, false, false, 306, 306, lvl, null), Is.False, "3D view not loaded yet");
+        }
     }
 }
