@@ -64,17 +64,23 @@ name entry, menus, battles or movies, and Esc or Ctrl+Shift+Right cancels it.
   nothing is scaled twice. Music, Sound effects and Voice go to the game's own
   levels (`FfxGame.SetAudioVolume`), at start-up and on change only. Movies sets
   `MovieView.Volume`.
-- **Graphics.** The defaults are render scale 100 %, no upscaler and no AA:
-  the reference picture. The Upscaling and Anti-aliasing rows are not shown.
-  They return once the classic camera's post path is proven: StateView3D sets
-  `renderPostProcessing = false` on that camera, and URP's FSR, STP and AA all
-  need it (turning it on would also apply the pipeline's default volume).
-  Render scale stays: below 100 % it is a plain bilinear stretch, and its row
-  says "stretched". It applies to a runtime copy of the pipeline asset, never
-  the tracked one, and the copy's upscaling filter is left as shipped.
-  Brightness multiplies the decode by `_PcBrightness`. At 1.0 (the default,
-  also the shader property's default) that is an exact float identity, so the
-  decode is bit-identical to the classic one.
+- **Graphics.** The Classic defaults are render scale 100 %, no game upscaling
+  and no AA: the reference picture (`--look=classic` keeps the Classic picture
+  bit-identical to the reference sweep). Render scale below 100 % uses the
+  selected GPU upscaler (`Runtime/Look/Upscale/`, lane B45) when Apply to is
+  "Movies and the game", or a plain bilinear stretch otherwise. Anti-aliasing
+  (`Runtime/Look/AntiAliasing/`, lane B63; `--aa=off|fxaa|smaa|msaa2|msaa4`)
+  is Remastered-only and defaults to SMAA: Settings › Graphics › Anti-aliasing
+  steps through Off / FXAA / SMAA (plus MSAA 2× / MSAA 4× on backends with
+  hardware MSAA depth resolve, such as Vulkan) with immediate effect and no
+  black frame; in Classic the row is greyed out as "Off (Classic look)". FXAA
+  and SMAA run as standalone RenderGraph passes on `LookPasses` at
+  `AfterRenderingPostProcessing - 1` (leaving `renderPostProcessing = false` on
+  `ClassicCamera`, before UI Toolkit and movies so text and FMVs stay sharp).
+  Render scale, real-time Shadows and MSAA apply to a runtime copy of the
+  pipeline asset, never the tracked one. Brightness multiplies the decode by
+  `_PcBrightness`. At 1.0 (the default, also the shader property's default) that
+  is an exact float identity, so the decode is bit-identical to the classic one.
 - **Warm-up.** `PauseView.WarmUp` runs from the first `Ui` frame after the game
   starts, whether Ui was built at scene load or deferred after setup. It shows
   each page at opacity 0.01 for a frame (an opacity-0 tree is skipped by the
