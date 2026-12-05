@@ -116,6 +116,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 		private void LeaveProcessor()
 		{
 			m_ExecutionNesting -= 1;
+			m_Script.NativeCallDepth -= 1;
 			m_OwningThreadID = -1;
 
 			if (m_Parent != null)
@@ -141,6 +142,13 @@ namespace MoonSharp.Interpreter.Execution.VM
 
 		private void EnterProcessor()
 		{
+			// FFXU patch (lane B62): cap CLR-to-Lua re-entry depth so recursive callbacks (table.sort, string.gsub,
+			// metamethods, xpcall, coroutine.resume) throw ScriptRuntimeException instead of CLR StackOverflowException.
+			if (m_Script.Options.MaxCallDepth > 0 && m_Script.NativeCallDepth >= m_Script.Options.MaxCallDepth)
+			{
+				throw new ScriptRuntimeException("call stack depth limit exceeded (re-entrant native call)");
+			}
+
 			int threadID = GetThreadId();
 
 			if (m_OwningThreadID >= 0 && m_OwningThreadID != threadID && m_Script.Options.CheckThreadAccess)
@@ -152,6 +160,7 @@ namespace MoonSharp.Interpreter.Execution.VM
 			m_OwningThreadID = threadID;
 
 			m_ExecutionNesting += 1;
+			m_Script.NativeCallDepth += 1;
 
 			if (m_Parent != null)
 			{

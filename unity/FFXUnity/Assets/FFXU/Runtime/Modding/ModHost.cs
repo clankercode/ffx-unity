@@ -42,7 +42,7 @@ namespace FFXU.Modding
         /// <summary>Log lines a mod may write per second (the rest are dropped, with one line saying so).</summary>
         public const int LogLinesPerSecond = 50;
         public const int PanelLines = 16, PanelLineLength = 120, TitleLength = 64, ToastLength = 120;
-        public const int MaxStringLength = 1 << 20, MaxUnpack = 8192;
+        public const int MaxStringLength = 1 << 20, MaxUnpack = 8192, MaxCallDepth = 32, MaxSortDepth = 4;
         public const string SettingsFile = "settings.toml";
 
         internal static readonly string[] EventNames = { "update", "frame", "map_loaded", "battle_start", "battle_end", "menu_opened" };
@@ -84,7 +84,7 @@ end";
             internal readonly ModState Pushed = new ModState();
             internal bool PushedOnce, PauseHeld, HandlersDirty;
             internal DynValue ReadOnly;
-            internal int LogSecond = -1, LogLines;
+            internal int LogSecond = -1, LogLines, SortDepth;
             internal readonly DynValue[] Args0 = new DynValue[0], Args1 = new DynValue[1], Args2 = new DynValue[2];
             /// <summary>The number of handlers registered now, all events (for the tests).</summary>
             public int HandlerCount { get { int n = 0; foreach (var h in Handlers) if (h != null) foreach (var f in h) if (f != null) n++; return n; } }
@@ -233,6 +233,7 @@ end";
             script.Options.DebugPrint = s => ModLog(m, s);
             script.Options.MaxStringLength = MaxStringLength;
             script.Options.NativeStepCheck = m.Budget.Check;
+            script.Options.MaxCallDepth = MaxCallDepth;
             script.AttachDebugger(m.Budget);
             m.Script = script;
             var g = script.Globals;
@@ -254,7 +255,19 @@ end";
             {
                 GuardTableMutator(tbl, "insert");
                 GuardTableMutator(tbl, "remove");
-                GuardTableMutator(tbl, "sort");
+                var origSort = tbl.Get("sort");
+                if (!origSort.IsNil())
+                {
+                    tbl.Set("sort", DynValue.NewCallback((c, a) =>
+                    {
+                        DenyReadOnly(a[0], "table.sort");
+                        if (m.SortDepth >= MaxSortDepth)
+                            throw new ScriptRuntimeException("table.sort: too deeply nested");
+                        m.SortDepth++;
+                        try { return c.GetScript().Call(origSort, a.GetArray()); }
+                        finally { m.SortDepth--; }
+                    }, "sort"));
+                }
                 tbl.Set("concat", DynValue.NewCallback((c, a) => TableConcat(m, c, a), "concat"));
                 var origUnpack = tbl.Get("unpack");
                 if (!origUnpack.IsNil())
