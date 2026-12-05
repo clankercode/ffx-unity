@@ -364,6 +364,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     the shadow is too dark or too light, or wrong in any room. Rooms with a flat painted background get none yet.
     Result:
 
+55. **Opened chests look opened on the map** (lane B58; landed 8752f06; in the first build after 048). On the
+    minimap and the room map (M), a chest you've opened is drawn dimmer and hollow, and no longer pinned to the
+    minimap's edge; a closed one stays solid gold. It's read from the chest itself, so it stays right after a
+    reload. Open a chest on Besaid (dev save 6 has two), then save and load. A chest with rewards left (the Kilika
+    temple one) stays closed until it's empty.
+    Result:
+
 ## Done
 
 (None yet.)

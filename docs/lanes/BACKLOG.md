@@ -421,6 +421,9 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   (find the flag the chest's script checks; B16's pickup work knows the grant path) or the chest model's opened
   motion, whichever the game itself uses, so an opened chest stays opened after a reload. A test with one opened
   and one closed chest. **Group with:** the next map round (below).
+  **Landed 8752f06** (lane B58 `map-chests`, owner check 55): opened is read from the chest actor's motion
+  (0x50021002/0x50021000/0x50021003 opened, 0x50021001 closed), which every one of the 264 chest workers sets on
+  open and on room load; culled chests still update. Review: land, no fixes.
 - **Dragging the room map in a large room is close to its GPU budget** (B12's bench, 2026-12-04). In Besaid
   Village (79 parts, 53 blended layers) the room map costs 0.96 ms of GPU time while the room is redrawn every
   frame, against a 1 ms budget; a larger room may go over. The minimap there also costs 0.33 ms on the main
