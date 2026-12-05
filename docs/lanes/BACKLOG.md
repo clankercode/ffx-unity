@@ -49,6 +49,13 @@ entry, move it into that lane's brief and delete it here.
   like that which allows live reloading"; design section 11.0). Lane B62 `lua-mods` (Opus high, brief
   `docs/lanes/briefs/B62-lua-mods.md`, 2026-12-06 02:33): MoonSharp, `<data>/mods/<id>/mod.toml`, a sandboxed API v1
   (state, events, overlay panel, toasts, speed/pause/quick save), reload on save, a Mods page, two sample mods.
+  **Landed 2e5c761** (owner check 64; agy review fixed 8 in two rounds: read-only tables, native-call budgets and
+  1 MiB caps, reload stamp, pause rollback, re-entry depth, symlink containment, errors pcall can't catch; 30 + 12
+  live attack mods refused). Left:
+  - Each panel redraw allocates about 32 KB (KopiLua `str_format` scratch buffers, a fresh table per tick in
+    `hello-ffxu`): pool the buffers or cut the sample's per-update formatting.
+  - `ffxu.state.party` reads the save's front line: during a summon or a swap, read the active battlers instead (as
+    `BattleHudView` does).
 
 ## Battle UI
 
