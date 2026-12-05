@@ -319,6 +319,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     nothing is shown. Try a fight with and without a Sensor weapon (your save 51 has one), and Scan a fiend.
     Result:
 
+49. **Names past the limit show in red** (your request; lane B53; landed d1ccb67; in the first build after 045). On
+    the naming screen (a new game's "Name Tidus", an aeon, the airship password) you can now type past the limit,
+    up to twice it: the extra letters are red, the box and the counter turn red, and Confirm, Enter and the pad's
+    confirm do nothing until you delete back to the limit. Try typing a long name, then backspacing until it fits.
+    Result:
+
 ## Done
 
 (None yet.)
