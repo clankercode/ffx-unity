@@ -179,7 +179,8 @@ namespace FFXU.Runtime.UI
                 int id = StagedIds != null ? StagedIds[2 * i] | StagedIds[2 * i + 1] << 8
                     : known ? list.Cells[i].Id : m.BattleIds[2 * i] | m.BattleIds[2 * i + 1] << 8;
                 bool blank = id == ListCell.Empty || known && list.Cells[i].Blank;
-                _rows.Add(blank ? "" : RowName(s, text, id));
+                // a piece of gear (Weapon, Armor) is named from its equipment record, as the help line names it
+                _rows.Add(blank ? "" : known && list.Cells[i].Gear >= 0 ? text.GearName(list.Cells[i].Gear) : RowName(s, text, id));
                 _enabled.Add(!blank);
                 // battle-ui-3: what the game greys (TOCheckBtlCommandUse below 0: a tutorial's locked command, too
                 // little MP, nothing left to throw)
@@ -317,6 +318,8 @@ namespace FFXU.Runtime.UI
         internal static int SideConfirms;
         /// <summary>The window kind of the game's left page (<c>TOBtlSetCommand</c> with 0xffff).</summary>
         internal const int SpecialsWindow = 0xc;
+        /// <summary>The window kind of the game's right page (Weapon, Armor, Escape…).</summary>
+        internal const int RightWindow = 0xd;
 
         /// <summary>The help box, for the layout checks.</summary>
         internal VisualElement HelpBox => _helpBox;

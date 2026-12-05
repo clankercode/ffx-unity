@@ -38,7 +38,7 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         private double _started, _readySince = -1, _progressAt, _nextTap, _stepAt;
         private uint _lastUpdate, _tapAt;
         private string _menuSeen = "";
-        private bool _finish, _cost, _listOnly;
+        private bool _finish, _cost, _listOnly, _gearList;
         private int _listSettled;
         private FrameClip? _clip;
         private int _clipTail = -1;
@@ -77,9 +77,13 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                 "kimahri" => (3, OverdriveWindow.None, "Ronso Rage"),
                 "yuna" => (1, OverdriveWindow.None, "Grand Summon"),
                 "rikku" => (6, OverdriveWindow.None, "Mix"),
+                // lane B28: the left page's gear lists (Tidus's), named from the equipment records
+                "weapon" => (0, OverdriveWindow.None, "Weapon"),
+                "armor" => (0, OverdriveWindow.None, "Armor"),
                 _ => (0, OverdriveWindow.Swordplay, "Swordplay"),
             };
             _listOnly = _kind == OverdriveWindow.None;
+            _gearList = _name is "Weapon" or "Armor";
             if (GameSettings.Arg("overdrive-clip") is { } dir)
             {
                 _clip = new FrameClip(Path.IsPathRooted(dir) ? dir : Path.Combine(Paths.Data, dir), 1500);
@@ -170,7 +174,7 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         {
             var m = s.Menus;
             var list = data.View.List;
-            if (m.BattleCharacter != _actor || !list.Open || list.Window == BattleMenuView.SpecialsWindow || m.BattleDepth < 1 || m.BattleTarget.Open)
+            if (m.BattleCharacter != _actor || !list.Open || list.Window == Page || m.BattleDepth < 1 || m.BattleTarget.Open)
             { _listSettled = 0; return false; }
             // the window draws what it was given last frame: a few frames still before it is read
             if (++_listSettled < 20) return true;
@@ -183,7 +187,7 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             {
                 var cell = list.Cells[i];
                 if (cell.Blank) continue;
-                string name = text != null ? BattleMenuView.RowName(s, text, cell.Id) : $"0x{cell.Id:x4}";
+                string name = text != null ? Named(s, text, cell) : $"0x{cell.Id:x4}";
                 names.Append(names.Length > 0 ? ", " : "").Append(name).Append(cell.Locked ? " (greyed)" : "").Append(cell.HasValue ? " " + cell.Value : "");
             }
             if (rows.Columns != list.Columns) { Finish(false, $"the window lays the {_name} list out in {rows.Columns} column(s), the game in {list.Columns}"); return true; }
@@ -198,7 +202,7 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                     if (drawn.Length > 0) { Finish(false, $"the game's blank cell {at} is drawn as \"{drawn}\""); return true; }
                     continue;
                 }
-                string want = text != null ? BattleMenuView.RowName(s, text, cell.Id) : drawn;
+                string want = text != null ? Named(s, text, cell) : drawn;
                 // a raw id is never a name (FFXU once drew the summon lists' battler indices as 0x0008)
                 if (drawn.StartsWith("0x", StringComparison.Ordinal) || drawn == "?") { Finish(false, $"cell {at} is drawn as the raw \"{drawn}\", not a name"); return true; }
                 if (drawn != want) { Finish(false, $"cell {at} is drawn as \"{drawn}\", the game's is \"{want}\""); return true; }
@@ -209,12 +213,25 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                 if (cell.Locked) greyed++;
             }
             if (shown == 0) { Finish(false, $"the {_name} list is open but no row is drawn ({Where(s, data)})"); return true; }
+            if (_gearList)
+            {
+                int gear = 0;
+                for (int i = 0; i < list.Count; i++) if (!list.Cells[i].Blank && list.Cells[i].Gear >= 0) gear++;
+                if (gear == 0) { Finish(false, $"the {_name} list (window 0x{list.Window:x}) has no gear cell: {names}"); return true; }
+            }
             ScreenCapture.CaptureScreenshot(Path.Combine(Paths.Data, $"overdrive-{_name.Replace(' ', '-').ToLowerInvariant()}-{(GameSettings.ForceClassic ? "classic" : "remastered")}.png"));
             Log($"{_name} list open at update {s.Update}: window 0x{list.Window:x}, level {list.Depth}, {list.Count} cell(s) in {list.Columns} column(s), cursor {list.Cursor}: {names}");
             Log($"{shown} row(s) drawn as the game has them ({greyed} greyed), top {view.Top}, {view.AboveCount} more above, {view.BelowCount} more below");
             Finish(true, $"{_name}: {_passed} turn(s) passed; {_log}");
             return true;
         }
+
+        /// <summary>The page the list is under: the right one (0xd) for the gear lists, else the left (specials) one.</summary>
+        private int Page => _gearList ? BattleMenuView.RightWindow : BattleMenuView.SpecialsWindow;
+
+        /// <summary>A cell's name as the window draws it: a piece of gear from its record, else its id's.</summary>
+        private static string Named(Snapshot s, UiText text, ListCell cell) =>
+            cell.Gear >= 0 ? text.GearName(cell.Gear) : BattleMenuView.RowName(s, text, cell.Id);
 
         /// <summary>Until the character's Overdrive runs: others pass with Attack; the character opens their left page and picks the first Overdrive.</summary>
         private void Turn(Snapshot s, BattleData data, GameHost host, double now)
@@ -227,24 +244,27 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             if (m.BattleTarget.Open) press = Confirm;
             else if (m.BattleWindow == 0 || m.BattleIds.Length < 2 || m.BattleCharacter < 0) return;
             else if (m.BattleCharacter != _actor) press = m.BattleDepth == 0 && m.BattleCursor != 0 ? CommandList.Up : Confirm;
-            else if (m.BattleDepth == 0 && !(list.Open && list.Window == BattleMenuView.SpecialsWindow))
+            else if (m.BattleDepth == 0 && !(list.Open && list.Window == Page))
             {
+                // the gear lists are on the right page (Weapon, Armor, Escape), which is always there
+                if (_gearList) { press = Right; goto Send; }
                 // the left page opens only when the game says the character can pay an Overdrive (MsCheckLeftWindow bit 2)
-                if (data.View.Find(_actor) is not { } t || (t.Left & 2) == 0) return;
+                if (!_gearList && (data.View.Find(_actor) is not { } t || (t.Left & 2) == 0)) return;
                 press = Left;
             }
             else if (list.Open)
             {
                 int want = -1;
                 // on the left page the first Overdrive (it costs the gauge); in a list under it, its first usable entry
-                bool page = list.Window == BattleMenuView.SpecialsWindow;
+                bool page = list.Window == Page;
                 for (int i = 0; i < list.Count && want < 0; i++)
-                    if (!list.Cells[i].Blank && !list.Cells[i].Locked && (!page || list.Cells[i].Overdrive)) want = i;
-                if (want < 0) { Finish(false, $"no Overdrive to choose on the character's page ({Where(s, data)})"); return; }
+                    if (!list.Cells[i].Blank && !list.Cells[i].Locked && (!page || (_gearList ? data.Text?.Kernel(list.Cells[i].Id) == _name : list.Cells[i].Overdrive))) want = i;
+                if (want < 0) { Finish(false, $"no {(_gearList ? _name : "Overdrive")} to choose on the character's page ({Where(s, data)})"); return; }
                 int step = CommandList.Step(list.Cursor, want, list.Columns, list.Count);
                 press = step != 0 ? step : Confirm;
             }
             else press = Confirm;
+            Send:
             string seen = $"{m.BattleCharacter}/{m.BattleDepth}/{m.BattleCursor}/{m.BattleTarget.Open}/{list.Open}/{list.Cursor}";
             bool settled = seen == _menuSeen;
             _menuSeen = seen;

@@ -340,6 +340,11 @@ pub struct Cell {
     pub value: Option<u32>,
     /// It costs Overdrive gauge (`MsGetComData` `+0x26`, `limit_cost`).
     pub overdrive: bool,
+    /// A piece of gear (the Weapon and Armor lists' `0x5000 + slot`, lane
+    /// B28): its `g_Equipment` record as `MsGetSaveWeaponName` names it,
+    /// the `w_name` record `| character << 16 | kana << 24`; 0 for any
+    /// other cell.
+    pub gear: u32,
 }
 
 /// The open command list as the game lays it out (`g_BtlActionDepth`'s
@@ -537,6 +542,24 @@ fn growth(mem: &mut impl Mem) -> Vec<Growth> {
         .collect()
 }
 
+/// A gear cell's name record (`0x5000 + slot`, the Weapon and Armor
+/// lists' ids, `MsGetSaveWeaponList`): its slot's `w_name` record and
+/// character, and the kana flag, as `MsGetSaveWeaponName` reads them; 0
+/// for another id or a free slot.
+fn gear_record(mem: &mut impl Mem, id: u16) -> u32 {
+    if id >> 12 != 5 {
+        return 0;
+    }
+    let slot = ffx_battle::save::bridge::ms_get_save_weapon(mem, u32::from(id), 0);
+    if slot == 0 || mem.read::<u8>(slot.wrapping_add(2)) == 0 {
+        return 0;
+    }
+    let name = u32::from(mem.read::<u16>(slot));
+    let character = u32::from(mem.read::<u8>(slot.wrapping_add(4)));
+    let kana = u32::from(mem.read::<u32>(SAVE_MENU) & 8 != 0);
+    name | character << 16 | kana << 24 | 1 << 31
+}
+
 /// The exchange list of the results screen while it is open and the spoils
 /// don't fit.
 fn gear(mem: &mut impl Mem) -> Vec<Gear> {
@@ -645,7 +668,7 @@ fn command_list(mem: &mut impl Mem) -> Option<List> {
         #[allow(clippy::cast_possible_truncation)] // at most LIST_CELLS
         let id: u16 = if at == 0 { 0xff } else { mem.read(at.wrapping_add(2 * k as u32)) };
         if id == 0xff {
-            cells.push(Cell { id, usable: -4, value: None, overdrive: false });
+            cells.push(Cell { id, usable: -4, value: None, overdrive: false, gear: 0 });
             continue;
         }
         let usable = command_use(mem, actor, u32::from(id));
@@ -662,6 +685,7 @@ fn command_list(mem: &mut impl Mem) -> Option<List> {
             usable: i8::try_from(usable.clamp(-128, 127)).unwrap_or(-1),
             value,
             overdrive,
+            gear: gear_record(mem, id),
         });
     }
     let byte = |v: i16| u8::try_from(v.clamp(0, 255)).unwrap_or(0);
@@ -782,7 +806,7 @@ pub const VERSION: u16 = 3;
 const HEADER: usize = 68;
 const BATTLER: usize = 72;
 const GEAR: usize = 8;
-const CELL: usize = 8;
+const CELL: usize = 12;
 
 /// The view as bytes (little-endian; `native/include/ffx_unity_battle.h`).
 #[must_use]
@@ -877,6 +901,7 @@ pub fn encode(v: &View) -> Vec<u8> {
         b.extend(c.id.to_le_bytes());
         b.extend([c.usable.cast_unsigned(), u8::from(c.value.is_some()) | u8::from(c.overdrive) << 1]);
         b.extend(c.value.unwrap_or(0).to_le_bytes());
+        b.extend(c.gear.to_le_bytes());
     }
     b
 }
@@ -1334,8 +1359,8 @@ mod tests {
         assert_eq!(&b[52..60], [1, 1, 0, 6, 0, 2, 4, 2]);
         assert_eq!((u16::from_le_bytes([b[62], b[63]]), u16::from_le_bytes([b[64], b[65]])), (3, 5));
         let at = b.len() - 5 * CELL;
-        assert_eq!(&b[at..at + CELL], [0x00, 0x20, b[at + 2], 1, 12, 0, 0, 0]);
-        assert_eq!(&b[at + 2 * CELL..at + 3 * CELL], [0xff, 0, 0xfc, 0, 0, 0, 0, 0]);
+        assert_eq!(&b[at..at + CELL], [0x00, 0x20, b[at + 2], 1, 12, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(&b[at + 2 * CELL..at + 3 * CELL], [0xff, 0, 0xfc, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         // no level: no list
         m.put(BTL_ACTION_DEPTH, &[0xff]);
         assert!(read(&m, 1, &mut Overkills::default()).list.is_none());
@@ -1403,6 +1428,33 @@ mod tests {
         assert_eq!(l.cells.iter().map(|c| (c.id, c.overdrive)).collect::<Vec<_>>(), [(0x3119, true), (0xff, false), (0x3101, false)]);
         let b = encode(&v);
         assert_eq!(b[b.len() - 3 * CELL + 3] & 2, 2);
+    }
+
+    #[test]
+    fn a_gear_cell_carries_its_name_record() {
+        // the Weapon list (window 7): 0x5002 (character 1's weapon, name 0x1234), 0x5005 (a free slot), then a command
+        let m = battle();
+        let equipment = 0x0113_0f2cu32;
+        m.put(equipment + 2 * 22, &[0x34, 0x12, 1, 0, 1, 0, 1]);
+        m.u32(SAVE_MENU, 8);
+        let list = 0x3500_0000u32;
+        m.put(list, &[0x02, 0x50, 0x05, 0x50, 0x01, 0x30]);
+        let w = BTL_LEVELS + BTL_LEVEL;
+        m.put(BTL_ACTION_DEPTH, &[1]);
+        m.u32(w + 0x20, list);
+        m.put(w + 6, &[7, 0]);
+        m.put(w + 0x44, &[3, 0]);
+        let before = m.0.borrow().clone();
+        let v = read(&m, 0, &mut Overkills::default());
+        assert_eq!(*m.0.borrow(), before, "the read wrote into the game");
+        let l = v.list.clone().expect("the weapon list");
+        assert_eq!(l.window, 7);
+        let gear: Vec<_> = l.cells.iter().map(|c| (c.id, c.gear)).collect();
+        assert_eq!(gear, [(0x5002, 0x1234 | 1 << 16 | 1 << 24 | 1 << 31), (0x5005, 0), (0x3001, 0)]);
+        let b = encode(&v);
+        assert_eq!(b[66], 12, "a cell is 12 bytes");
+        let first = b.len() - 3 * CELL;
+        assert_eq!(u32::from_le_bytes(b[first + 8..first + 12].try_into().unwrap()), 0x1234 | 1 << 16 | 1 << 24 | 1 << 31);
     }
 
     #[test]
