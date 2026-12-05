@@ -16,6 +16,11 @@ namespace FFXU.Runtime.UI
     {
         internal static Ui Instance { get; private set; }
         internal MessageView Messages { get; private set; }
+        /// <summary>
+        /// The game's text as the views draw it (the bound language, cached), for tests and checks. Named apart from
+        /// <see cref="Text(Label, string)"/>.
+        /// </summary>
+        internal UiText GameText => _text;
         internal BattleMenuView Battle { get; private set; }
         internal FlashScreens Flash { get; private set; }
         internal PauseView Pause { get; private set; }

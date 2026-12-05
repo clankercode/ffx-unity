@@ -64,8 +64,8 @@ namespace FFXU.Runtime.SelfTests
             {
                 if (m.Window >= MessageWindows.Count || m.State != 2) continue;
                 var frame = _windows.Frames[m.Window];
-                string drawn = MessageView.Clean(game.MessageText(s.Update, m.Window, "us") ?? "");
-                string stored = MessageView.Clean(game.DecodeText(m.Text, "us"));
+                string drawn = MessageView.Clean(ui.GameText.Message(s, m));
+                string stored = MessageView.Clean(ui.GameText.Decoded(m.Text));
                 string key = $"{m.Window}:{stored}";
                 if (!_seen.Add(key)) continue;
                 Debug.Log($"ffx: albhed: window {m.Window} al-bhed {frame.AlBhed} letters 0x{_windows.AlBhedLetters:x7}"
