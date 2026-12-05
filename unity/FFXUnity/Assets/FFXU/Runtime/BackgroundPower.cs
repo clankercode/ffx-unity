@@ -85,6 +85,24 @@ namespace FFXU.Runtime
         public static bool Allowed(bool editor, bool batch, bool assumeFocus, bool selfEnding, bool asked) =>
             !editor && !batch && (asked || !(assumeFocus || selfEnding));
 
+        /// <summary>Checks and benches that end the run themselves but aren't <see cref="Boot.SelfEndingFlags"/>: each sets
+        /// its own frame rate (most of them unlimited), and on the test box's desktop the focus moves whenever another
+        /// player opens a window, so a throttle would cap their timings at 30 fps (LookTest fails on it).</summary>
+        internal static readonly string[] CheckFlags = { "--look-test", "--screen-bench", "--fx-sandbox", "--map-chest-check", "--pose-shots", "--setup-sea-stills" };
+
+        /// <summary>Whether <paramref name="args"/> run a self-ending check: <see cref="Boot.IsSelfEnding"/>, the picture
+        /// and timing checks (<see cref="Setup.LoadingScreen.PictureFlags"/>) and <see cref="CheckFlags"/>.</summary>
+        public static bool IsCheckRun(string[] args)
+        {
+            if (Boot.IsSelfEnding(args)) return true;
+            foreach (string arg in args)
+            {
+                foreach (string flag in Setup.LoadingScreen.PictureFlags) if (arg.StartsWith(flag, StringComparison.Ordinal)) return true;
+                foreach (string flag in CheckFlags) if (arg.StartsWith(flag, StringComparison.Ordinal)) return true;
+            }
+            return false;
+        }
+
         public static string Label(bool fullSpeed) => fullSpeed ? "Full speed" : "Save power";
     }
 
@@ -146,7 +164,7 @@ namespace FFXU.Runtime
                 Debug.LogWarning($"ffx: background: unknown --background={bg} (full or save); Settings' choice is used");
             bool asked = GameSettings.Flag("selftest-background") || CommandLineFullSpeed != null;
             if (!BackgroundPolicy.Allowed(Application.isEditor, Application.isBatchMode, GameSettings.Flag("assume-focus"),
-                    Boot.IsSelfEnding(Environment.GetCommandLineArgs()), asked))
+                    BackgroundPolicy.IsCheckRun(Environment.GetCommandLineArgs()), asked))
             {
                 Debug.Log("ffx: background: off for this run (a self-check, --assume-focus, the editor or batch mode)");
                 return;

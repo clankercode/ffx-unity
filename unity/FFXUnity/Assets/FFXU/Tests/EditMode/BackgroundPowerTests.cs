@@ -86,6 +86,21 @@ namespace FFXU.Tests
             Assert.That(BackgroundPolicy.Allowed(false, true, false, false, true), Is.False);
         }
 
+        [TestCase("--look-bench=8", true)]
+        [TestCase("--look-test=glass", true)]
+        [TestCase("--map-bench=out.json", true)]
+        [TestCase("--map-shots=DIR", true)]
+        [TestCase("--screen-bench=out.json", true)]
+        [TestCase("--fx-sandbox", true)]
+        [TestCase("--selftest-background", true)]
+        [TestCase("--bench=7", true)]
+        [TestCase("--devsave=7", false)]
+        [TestCase("--frame-limit=90", false)]
+        public void BenchesAndPictureChecksCountAsCheckRuns(string arg, bool check)
+        {
+            Assert.That(BackgroundPolicy.IsCheckRun(new[] { "FFXUnity.x86_64", arg }), Is.EqualTo(check));
+        }
+
         [Test]
         public void TheSettingDefaultsToSavePowerAndTheCommandLineWins()
         {
