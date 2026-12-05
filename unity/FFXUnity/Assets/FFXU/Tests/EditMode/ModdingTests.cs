@@ -18,6 +18,7 @@ namespace FFXU.Tests
             public readonly List<string> Errors = new List<string>();
             public readonly Dictionary<string, string> Panels = new Dictionary<string, string>();
             public string SpeedRefusal;
+            public string PauseRefusal;
 
             public void Log(string modId, string text, bool error)
             {
@@ -34,7 +35,7 @@ namespace FFXU.Tests
             }
 
             public string RequestSpeed(double speed) { Calls.Add("speed " + speed); return SpeedRefusal; }
-            public string RequestPause(object owner, bool on) { Calls.Add("pause " + on); return null; }
+            public string RequestPause(object owner, bool on) { Calls.Add("pause " + on); return PauseRefusal; }
             public string RequestQuickSave() { Calls.Add("save"); return "no saving here"; }
 
             public List<string> Logs(string modId)
@@ -505,6 +506,25 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
             Load();
             Assert.That(_services.Logs("ask").GetRange(0, 4), Is.EqualTo(new[] { "false not in battle", "true", "true", "false no saving here" }));
             Assert.That(_services.Calls, Does.Contain("speed 2"));
+        }
+
+        [Test]
+        public void DisabledModReleasesPauseAndRefusedPauseDoesNotStick()
+        {
+            Write("pauser", "ffxu.request.pause(true)");
+            var host = Load();
+            Assert.That(_services.Calls, Does.Contain("pause True"));
+            host.SetEnabled("pauser", false);
+            Assert.That(_services.Calls, Does.Contain("pause False"), "disabling a mod releases its pause hold");
+
+            _services.Calls.Clear();
+            _services.PauseRefusal = "busy";
+            Write("refused", "local ok, why = ffxu.request.pause(true) ffxu.log(tostring(ok) .. ' ' .. tostring(why))");
+            host.Reload("refused");
+            Assert.That(_services.Logs("refused"), Does.Contain("false busy"));
+            _services.Calls.Clear();
+            host.UnloadAll();
+            Assert.That(_services.Calls, Does.Not.Contain("pause False"), "a refused pause was never held");
         }
 
         [Test]
