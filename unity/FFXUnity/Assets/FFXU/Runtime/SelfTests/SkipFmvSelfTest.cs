@@ -24,7 +24,7 @@ namespace FFXU.Runtime
         private const double MovieStartLimitSeconds = 25.0;
         private const double StallSeconds = 5.0;
 
-        private bool _expectOff;
+        private bool _expectOff, _settingsMode;
         private string? _shotPath;
         private Mouse? _mouse;
         private InputSettings.BackgroundBehavior _prevBackground;
@@ -42,12 +42,36 @@ namespace FFXU.Runtime
         {
             string? arg = GameSettings.Arg("selftest-skip-fmv");
             _expectOff = string.Equals(arg, "off", StringComparison.OrdinalIgnoreCase);
+            _settingsMode = string.Equals(arg, "settings", StringComparison.OrdinalIgnoreCase);
             string? shot = GameSettings.Arg("skip-fmv-shot");
             if (!string.IsNullOrEmpty(shot))
                 _shotPath = Path.IsPathRooted(shot) ? shot : Path.Combine(Paths.Data, shot);
         }
 
-        private void Start() => StartCoroutine(Run());
+        private void Start() => StartCoroutine(_settingsMode ? RunSettings() : Run());
+
+        private IEnumerator RunSettings()
+        {
+            double started = Time.realtimeSinceStartupAsDouble;
+            double timeout = GameSettings.Int("selftest-timeout", 90);
+            while (Ui.Instance is not { Pause: { Warm: true } } || GameHost.Instance is not { Started: true, View: { Current: { World: { PlayerControl: true, MapLoading: false } } } })
+            {
+                if (GameHost.Instance is { Error: { Length: > 0 } } bad) { Finish(false, bad.Error); yield break; }
+                if (Time.realtimeSinceStartupAsDouble - started > timeout) { Finish(false, "timed out waiting for field"); yield break; }
+                yield return null;
+            }
+            var ui = Ui.Instance!;
+            ui.Pause.OpenSettings();
+            yield return Frames(4);
+            ui.Pause.SetCategoryForTest(OptionsPanel.GraphicsPage);
+            yield return Frames(4);
+            if (!ui.Pause.Options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "Skip FMV button", 0))
+            { Finish(false, "Skip FMV button row not found on Graphics page"); yield break; }
+            yield return Frames(6);
+            ui.Pause.Options.TryRowTextForTest(OptionsPanel.GraphicsPage, "Skip FMV button", out string text);
+            if (_shotPath != null) yield return CaptureShot(_shotPath);
+            Finish(true, $"Graphics page row: \"{text}\"");
+        }
 
         private IEnumerator Run()
         {

@@ -27,6 +27,7 @@ pub(crate) mod name_entry;
 pub(crate) mod pickups; // lane B16 (pickup-toasts)
 pub(crate) mod saves;
 mod setup;
+mod sphere_grid; // lane B32 (sphere-grid)
 mod texanim; // lane B19 (room-animations)
 
 use std::ffi::{CStr, c_char};
