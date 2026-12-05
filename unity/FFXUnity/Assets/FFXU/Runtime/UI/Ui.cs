@@ -513,7 +513,8 @@ namespace FFXU.Runtime.UI
                 return true;
             }
             if (!_closingSave && (Keyboard.current?.escapeKey.wasPressedThisFrame == true ||
-                Keyboard.current?.xKey.wasPressedThisFrame == true || Gamepad.current?.buttonEast.wasPressedThisFrame == true))
+                Keyboard.current?.xKey.wasPressedThisFrame == true || Gamepad.current?.buttonEast.wasPressedThisFrame == true
+                || PcMenuRouting.MouseBack))
                 _saves.GoBack();
             else if (!_closingSave && host.Focused) NavigateSaves();
             if (_closingSave && now >= _closeDeadline)
