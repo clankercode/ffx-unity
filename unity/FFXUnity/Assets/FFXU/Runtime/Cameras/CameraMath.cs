@@ -43,12 +43,29 @@ namespace FFXU.Runtime.Cameras
         /// the game's camera in battles, cutscenes and other scenes without the player's control, movies, menus, rooms
         /// drawn in 2D and room changes, and with no leader to follow.
         /// </summary>
-        public static CameraMode Effective(CameraMode asked, in Scene s)
+        public static CameraMode Effective(CameraMode asked, in Scene s) => Effective(asked, s, false);
+
+        /// <summary>
+        /// The same with the camera lock (lane B41, Tab): <paramref name="locked"/> keeps Third and First through
+        /// cutscenes and talks (no player control). What can't be drawn from the player's own camera still wins: a
+        /// battle (its own stage and cameras), a movie (full screen), a menu (full screen, or one that holds the
+        /// input), a 2D room (its pictures fit only the game's view), a room change (nothing to draw yet) and no
+        /// leader (nobody to follow).
+        /// </summary>
+        public static CameraMode Effective(CameraMode asked, in Scene s, bool locked)
         {
             if (asked is CameraMode.Game or CameraMode.Free) return asked;
-            bool gameWins = s.Battle || !s.PlayerControl || s.Menu || s.Movie || !s.Scene3d || s.Loading || !s.Leader;
+            bool gameWins = s.Battle || (!s.PlayerControl && !locked) || s.Menu || s.Movie || !s.Scene3d || s.Loading || !s.Leader;
             return gameWins ? CameraMode.Game : asked;
         }
+
+        /// <summary>
+        /// Whether the cursor is locked to the view (the mouse turns the camera) in Third and First person (lane B41):
+        /// only while the mode has the input, and, with the camera lock off, not while something on the screen takes
+        /// a click (a choice window, the cloister skip's offer, an input dialog). With the lock on the cursor stays
+        /// locked and keys answer.
+        /// </summary>
+        public static bool CursorLocked(bool hasInput, bool locked, bool clickable) => hasInput && (locked || !clickable);
 
         /// <summary>
         /// Resuming waits until the scene has let go for <paramref name="settle"/> seconds (the control comes and goes
@@ -177,6 +194,10 @@ namespace FFXU.Runtime.Cameras
                 if (used[i] && heights[i] > best) { best = heights[i]; at = i; }
             return at;
         }
+
+        /// <summary>Whether element <paramref name="i"/> counts for the leader's size: every element while the skin is not
+        /// known (<paramref name="used"/> null), otherwise only those the drawn skin follows (lane B41).</summary>
+        public static bool Counts(bool[]? used, int i) => used == null || i < used.Length && used[i];
 
         // ---- the third-person camera ------------------------------------------------------------------------------------
 

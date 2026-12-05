@@ -339,9 +339,22 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
 - **The results** (`BattleEndView`) follow the game's own count, so Confirm, a
   click or a tap skips it as in the game. Each character has the bar to the
   next sphere level with a pip per level gained; "+N AP" and "+N gil" stay on
-  screen and fill as they are counted. The game fades the battle out before
-  this screen and draws its menu background, so the layer paints a backdrop of
-  its own. When the gear won does not fit, the game's exchange runs: the gear
+  screen and fill as they are counted. Before the results open, `MsBattleProcess`
+  fades the battle to black (`Sg_FadeOut(10)`, held as an opaque black screen
+  filter until `TkBtlEndCtrl` state 8 calls `Sg_FadeIn(15)`) and frees the
+  battle (`MS_BATTLE_FREE`). While `TkBtlEnd` runs inside `TkMenuMainLoop`,
+  `Sg_MainLoop` skips its world `update` and `draw` passes; `AtelExecMenuCtrl`
+  reloads the field map and characters in the background mid-results, but
+  `PhyreScene`'s camera matrix (`+0xfa04`) stays on the battle arena and the
+  field characters are not drawn (`0/0`) until results close. Because neither
+  the live field nor the live battle is drawable during `TkBtlEnd`,
+  `ResultsBackdropCapture` captures one pre-fade frame at
+  `BeforeRenderingPostProcessing + 1` (before `ScreenPass`'s shatter and fade):
+  the overworld frame on the first frame a battle starts from a clean field room
+  (giving the overworld camera behind the glass), falling back to the battle's
+  last unfaded frame when the battle-end fade starts (for cutscene or chained
+  battles), and keeping the sea-glass gradient when nothing can be captured or
+  in Classic. When the gear won does not fit, the game's exchange runs: the gear
   held (rows from `ffxu_battle_view`, six shown as in the game, scrolled with
   the game's Up and Down) beside the gear won. The exchange needs the panel's
   height, and the AP is counted by then, so the characters' rows fold to name
