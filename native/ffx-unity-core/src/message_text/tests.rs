@@ -84,6 +84,7 @@ fn unmapped_replacement_is_not_a_valid_empty_string() {
         reader: &reader,
         writes: Default::default(),
         language: 1,
+        albhed: false,
         reads: Default::default(),
         tracking: false,
     };
@@ -112,6 +113,7 @@ fn dictionary_wrapped_argument_uses_the_full_byte_range() {
         reader: &reader,
         writes: Default::default(),
         language: 1,
+        albhed: false,
         reads: Default::default(),
         tracking: false,
     };
@@ -141,6 +143,7 @@ fn host_writes_to_dispatcher_scratch_do_not_invalidate_cached_text() {
         reader: &reader,
         writes: Default::default(),
         language: 1,
+        albhed: false,
         reads: Default::default(),
         tracking: false,
     };
@@ -285,6 +288,7 @@ fn cached_line_is_reused_but_reexpanded_after_live_variable_changes() {
         reader: &reader,
         writes: Default::default(),
         language: 1,
+        albhed: false,
         reads: Default::default(),
         tracking: false,
     };
@@ -420,6 +424,7 @@ fn a_panicking_line_is_skipped_until_it_changes_and_the_others_still_expand() {
         reader: &reader,
         writes: Default::default(),
         language: 1,
+        albhed: false,
         reads: Default::default(),
         tracking: false,
     };
@@ -469,6 +474,7 @@ fn battle_help_expands_again_when_its_text_changes_at_the_same_address() {
         reader: &reader,
         writes: Default::default(),
         language: 1,
+        albhed: false,
         reads: Default::default(),
         tracking: false,
     };
@@ -593,4 +599,271 @@ fn the_sign_window_shows_the_command_in_use_when_no_cue_line_is_up() {
     assert_eq!(super::capture(&reader, &battle, &mut cache).battle_status.as_deref(), Some(&b"\x36"[..]));
     let field = Arc::new(ffx_state::Snapshot::default());
     assert!(super::capture(&reader, &field, &mut cache).battle_status.is_none());
+}
+
+/// Lane B29: a window's TO record and message record, as the game lays them out (window.rs, yi.rs).
+fn window_memory(kind: i16, state: u16, rect: [f32; 4], drawn: [f32; 4], albhed: bool) -> BTreeMap<u32, u8> {
+    let mut bytes = BTreeMap::new();
+    let mut put = |addr: u32, data: &[u8]| {
+        for (i, b) in data.iter().enumerate() {
+            bytes.insert(addr + i as u32, *b);
+        }
+    };
+    // window 1's TO record at 0x9000, its message record at 0x9100
+    put(super::TO_WINDOWS + 4, &0x9000u32.to_le_bytes());
+    put(0x9000, &1u16.to_le_bytes());
+    put(0x9004, &kind.to_le_bytes());
+    put(0x9008, &state.to_le_bytes());
+    for (k, v) in rect.iter().enumerate() {
+        put(0x9028 + 4 * k as u32, &v.to_le_bytes());
+    }
+    for (k, v) in drawn.iter().enumerate() {
+        put(0x9048 + 4 * k as u32, &v.to_le_bytes());
+    }
+    put(super::TO_MSG_WINDOWS + 4, &0x9100u32.to_le_bytes());
+    put(0x9110, &(if albhed { 0x4000u16 } else { 0 }).to_le_bytes());
+    bytes
+}
+
+fn frame_of(bytes: &BTreeMap<u32, u8>, window: u32) -> super::WindowFrame {
+    let reader = |at: u32, out: &mut [u8]| {
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = *bytes.get(&(at + i as u32)).unwrap_or(&0);
+        }
+        true
+    };
+    let mem = super::Overlay {
+        reader: &reader,
+        writes: Default::default(),
+        language: 1,
+        albhed: false,
+        reads: Default::default(),
+        tracking: false,
+    };
+    super::window_frame(&mem, window)
+}
+
+#[test]
+fn a_growing_window_is_as_open_as_the_game_draws_it() {
+    // kind 0 grows from the left edge: x1 drawn at a third of the width (two of its six frames)
+    let rect = [100.0, 300.0, 400.0, 380.0];
+    let f = frame_of(&window_memory(0, 1, rect, [100.0, 300.0, 200.0, 380.0], false), 1);
+    assert!(f.known);
+    assert_eq!((f.kind, f.state), (0, 1));
+    assert!((f.openness - 1.0 / 3.0).abs() < 1e-6, "{}", f.openness);
+    // closing, the same share
+    let f = frame_of(&window_memory(0, 3, rect, [100.0, 300.0, 200.0, 380.0], false), 1);
+    assert!((f.openness - 1.0 / 3.0).abs() < 1e-6);
+    // open: whole whatever the drawn rectangle says; closed (4): none
+    assert_eq!(frame_of(&window_memory(0, 2, rect, [0.0; 4], false), 1).openness, 1.0);
+    assert_eq!(frame_of(&window_memory(0, 4, rect, rect, false), 1).openness, 0.0);
+    // a slide (kind 3) drops in from y 0: half its height drawn
+    let f = frame_of(&window_memory(3, 1, [0.0, 0.0, 512.0, 416.0], [0.0, 0.0, 512.0, 208.0], false), 1);
+    assert!((f.openness - 0.5).abs() < 1e-6);
+}
+
+#[test]
+fn a_window_without_a_record_or_a_rectangle_is_unknown() {
+    // another window's slot: no record
+    assert_eq!(frame_of(&window_memory(0, 1, [0.0, 0.0, 10.0, 10.0], [0.0; 4], false), 2), super::WindowFrame::default());
+    // an empty rectangle gives no share
+    let f = frame_of(&window_memory(0, 1, [5.0, 5.0, 5.0, 9.0], [5.0, 5.0, 5.0, 9.0], false), 1);
+    assert!(!f.known);
+    // NaN drawn edges
+    let f = frame_of(&window_memory(0, 1, [0.0, 0.0, 10.0, 10.0], [0.0, 0.0, f32::NAN, 10.0], false), 1);
+    assert!(!f.known);
+}
+
+#[test]
+fn an_albhed_window_is_flagged_and_the_letters_follow_the_switch() {
+    assert!(frame_of(&window_memory(0, 2, [0.0, 0.0, 10.0, 10.0], [0.0; 4], true), 1).albhed);
+    assert!(!frame_of(&window_memory(0, 2, [0.0, 0.0, 10.0, 10.0], [0.0; 4], false), 1).albhed);
+    assert_eq!(super::albhed_letters(0, 0b101), 0b101);
+    assert_eq!(super::albhed_letters(0, 0xffff_ffff), 0x03ff_ffff);
+    assert_eq!(super::albhed_letters(-1, 0x03ff_ffff), 0);
+    assert_eq!(super::albhed_letters(1, 0), 0x03ff_ffff);
+    // any other switch value leaves the collected bits
+    assert_eq!(super::albhed_letters(2, 7), 7);
+}
+
+#[test]
+fn the_window_frames_are_encoded_as_the_header_says() {
+    let mut text = super::FrameText {
+        albhed_letters: 0x0102_0304,
+        albhed_forced: true,
+        ..Default::default()
+    };
+    text.frames[3] = super::WindowFrame { known: true, kind: 2, state: 3, openness: 0.25, albhed: true };
+    let bytes = crate::abi::message_text::encode_windows(77, &text);
+    assert_eq!(bytes.len(), 108);
+    assert_eq!(&bytes[0..4], &77u32.to_le_bytes());
+    assert_eq!(&bytes[4..8], &0x0102_0304u32.to_le_bytes());
+    assert_eq!(bytes[8], 1);
+    let w = &bytes[12 + 3 * 12..12 + 4 * 12];
+    assert_eq!(&w[..6], &[1, 1, 2, 0, 3, 0]);
+    assert_eq!(f32::from_le_bytes(w[8..12].try_into().unwrap()), 0.25);
+    assert!(bytes[12..12 + 3 * 12].iter().all(|&b| b == 0));
+}
+
+/// Lane B29: an Al Bhed window's text through the game's `TOConvAlbhedWord` tables (made up here: the game fills them
+/// from its dictionary). `known` is the collected letters, `switch` the force flag.
+fn albhed_memory(language_table: u32, entries: &[(u8, u8, u8)], known: u32, switch: i32, text: &[u8]) -> BTreeMap<u32, u8> {
+    let mut bytes = BTreeMap::new();
+    let mut put = |addr: u32, data: &[u8]| {
+        for (i, b) in data.iter().enumerate() {
+            bytes.insert(addr + i as u32, *b);
+        }
+    };
+    for &(code, translated, letter) in entries {
+        put(language_table + u32::from(code) * 4 + 1, &[translated, letter]);
+    }
+    put(super::ALBHED_KNOWN, &known.to_le_bytes());
+    put(super::ALBHED_SWITCH, &switch.to_le_bytes());
+    put(0x7000, text);
+    bytes
+}
+
+fn albhed_resolve(bytes: &BTreeMap<u32, u8>, language: u8) -> Vec<u8> {
+    let reader = |at: u32, out: &mut [u8]| {
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = *bytes.get(&(at + i as u32)).unwrap_or(&0);
+        }
+        true
+    };
+    let mut mem = super::Overlay {
+        reader: &reader,
+        writes: Default::default(),
+        language,
+        albhed: true,
+        reads: Default::default(),
+        tracking: false,
+    };
+    let mut cache = super::TextCache::default();
+    cache.resolve(&mut mem, 0, 0, 0x7000, 64).to_vec()
+}
+
+/// The Western table (`0x018762a8`): `A`..`Z` are codes 0x50..=0x69, `a`..`z` 0x70..=0x89; each letter's own bit.
+fn western_albhed() -> Vec<(u8, u8, u8)> {
+    // a made-up cipher: each letter becomes the next (A -> B, ..., Z -> A)
+    (0..26u8)
+        .flat_map(|k| [(0x50 + k, 0x50 + (k + 1) % 26, k), (0x70 + k, 0x70 + (k + 1) % 26, k)])
+        .collect()
+}
+
+#[test]
+fn an_albhed_line_in_english_translates_the_letters_not_known() {
+    let table = 0x0187_62a8;
+    // "Hi! {VAR}" : H i ! then a name macro, which the game draws untranslated
+    let text = [0x57, 0x78, 0x02, 0x12, 0x30, 0];
+    // no letter known: every letter changes, the punctuation and the macro code stay
+    let none = albhed_resolve(&albhed_memory(table, &western_albhed(), 0, 0, &text), 1);
+    assert_eq!(&none[..3], &[0x58, 0x79, 0x02]);
+    // H (bit 7) known: it stays, i (bit 8) still changes
+    let some = albhed_resolve(&albhed_memory(table, &western_albhed(), 1 << 7, 0, &text), 1);
+    assert_eq!(&some[..3], &[0x57, 0x79, 0x02]);
+    // all known: the English line as stored
+    let all = albhed_resolve(&albhed_memory(table, &western_albhed(), 0x03ff_ffff, 0, &text), 1);
+    assert_eq!(&all[..3], &[0x57, 0x78, 0x02]);
+    // the switch forces all (1) or none (-1) whatever was collected
+    let forced = albhed_resolve(&albhed_memory(table, &western_albhed(), 0, 1, &text), 1);
+    assert_eq!(&forced[..3], &[0x57, 0x78, 0x02]);
+    let forced = albhed_resolve(&albhed_memory(table, &western_albhed(), 0x03ff_ffff, -1, &text), 1);
+    assert_eq!(&forced[..3], &[0x58, 0x79, 0x02]);
+}
+
+#[test]
+fn a_run_of_dashes_in_an_albhed_line_keeps_every_dash() {
+    // 0x47 ("-") repeated is one code to TOSkipCode; the letters around it still change
+    let table = 0x0187_62a8;
+    let text = [0x57, 0x47, 0x47, 0x47, 0x78, 0];
+    let none = albhed_resolve(&albhed_memory(table, &western_albhed(), 0, 0, &text), 1);
+    assert_eq!(none, vec![0x58, 0x47, 0x47, 0x47, 0x79]);
+}
+
+#[test]
+fn an_albhed_line_in_japanese_uses_the_kana_table() {
+    // language 0 (not English): single-byte codes 0x5f..=0xae through 0x0187626c; 0xaf.. stay
+    let table = 0x0187_626c;
+    let entries = [(0x60u8, 0x61u8, 3u8), (0x70, 0x71, 4)];
+    let text = [0x60, 0x70, 0xb0, 0];
+    let none = albhed_resolve(&albhed_memory(table, &entries, 0, 0, &text), 0);
+    assert_eq!(none, vec![0x61, 0x71, 0xb0]);
+    let some = albhed_resolve(&albhed_memory(table, &entries, 1 << 4, 0, &text), 0);
+    assert_eq!(some, vec![0x61, 0x70, 0xb0]);
+    let all = albhed_resolve(&albhed_memory(table, &entries, 0x03ff_ffff, 0, &text), 0);
+    assert_eq!(all, vec![0x60, 0x70, 0xb0]);
+}
+
+#[test]
+fn an_albhed_line_in_korean_shifts_the_kana_ids() {
+    // language 9: two-byte kana; id = byte - 0x30 (one byte from 0x30), letter (id - 0x5e) % 26; an unknown one is
+    // shifted by 0x255 (0x1a0 back above 0x2b4) and re-encoded as page byte and low byte
+    let id = 0x5e + 2; // letter 2
+    let text = [(0x30 + id) as u8, 0];
+    let none = albhed_resolve(&albhed_memory(0, &[], 0, 0, &text), 9);
+    let shifted = id + 0x255;
+    let page = shifted / 0xd0;
+    assert!((1..=4).contains(&page), "page {page}");
+    assert_eq!(none, vec![(page + 0x2b) as u8, ((page + 1) * 0x30 + shifted) as u8]);
+    let known = albhed_resolve(&albhed_memory(0, &[], 1 << 2, 0, &text), 9);
+    assert_eq!(known, text[..1].to_vec(), "a known letter stays");
+    let all = albhed_resolve(&albhed_memory(0, &[], 0, 1, &text), 9);
+    assert_eq!(all, text[..1].to_vec());
+}
+
+#[test]
+fn a_window_that_is_not_albhed_is_never_translated() {
+    let table = 0x0187_62a8;
+    let bytes = albhed_memory(table, &western_albhed(), 0, 0, &[0x57, 0x78, 0]);
+    let reader = |at: u32, out: &mut [u8]| {
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = *bytes.get(&(at + i as u32)).unwrap_or(&0);
+        }
+        true
+    };
+    let mut mem = super::Overlay {
+        reader: &reader,
+        writes: Default::default(),
+        language: 1,
+        albhed: false,
+        reads: Default::default(),
+        tracking: false,
+    };
+    let mut cache = super::TextCache::default();
+    assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 64), &[0x57, 0x78]);
+    // the same text as an Al Bhed window is resolved again, not served from the cache
+    mem.albhed = true;
+    assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 64), &[0x58, 0x79]);
+}
+
+#[test]
+fn learning_a_letter_changes_the_cached_line() {
+    use std::cell::Cell;
+    let table = 0x0187_62a8;
+    let bytes = albhed_memory(table, &western_albhed(), 0, 0, &[0x57, 0x78, 0]);
+    let known = Cell::new(0u32);
+    let reader = |at: u32, out: &mut [u8]| {
+        for (i, b) in out.iter_mut().enumerate() {
+            let a = at + i as u32;
+            *b = if (super::ALBHED_KNOWN..super::ALBHED_KNOWN + 4).contains(&a) {
+                known.get().to_le_bytes()[(a - super::ALBHED_KNOWN) as usize]
+            } else {
+                *bytes.get(&a).unwrap_or(&0)
+            };
+        }
+        true
+    };
+    let mut mem = super::Overlay {
+        reader: &reader,
+        writes: Default::default(),
+        language: 1,
+        albhed: true,
+        reads: Default::default(),
+        tracking: false,
+    };
+    let mut cache = super::TextCache::default();
+    assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 64), &[0x58, 0x79]);
+    // a primer found: H is known now
+    known.set(1 << 7);
+    assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 64), &[0x57, 0x79]);
 }
