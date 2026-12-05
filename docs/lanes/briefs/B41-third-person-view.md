@@ -61,10 +61,22 @@ One commit each; stop after any step if the next turns out large, and say so in 
      the camera in"), see-through by default.
    - Both looks (Classic and Remastered). Characters and NPCs in the way fade the same way, or say why not.
    - Cost: measure it on the test box (budgets are guides, RULES).
-3. **Tab frees the mouse** in Third and First person: one press unlocks the cursor so a choice can be clicked; another
-   locks it again (and so does closing the choice, if that reads better: say which). While a choice window is up and
-   the cursor is locked, a small hint says "Tab: use the mouse". Check whether the game itself uses Tab (its key
-   table); in Third and First Tab becomes FFXU's.
+3. **Tab locks you into your camera** (replaces "Tab frees the mouse"; owner, 2026-12-05 evening: "in 1st person
+   mode, we should let tab toggle locking us to 1st person and not use the scene camera. Maybe we can make this a
+   toggle for both 1st and 3rd person in this way: if there is a reason to control the camera (cutscene camera) or
+   unlock the mouse (like an input dialog) then we do, that would be with lock off, and tab toggles lock so that it
+   locks you in to the camera."). One toggle, for Third and First person:
+   - **Lock off (the default, as now):** the game's camera takes over when the scene wants it (a cutscene or talk,
+     `!PlayerControl`: `CameraMath.Effective`), and the cursor is freed whenever there's something to click: a
+     choice window (`MessageView.Choices`), the cloister skip's offer, any input dialog. It locks again when that
+     closes. So with lock off a choice is clicked without pressing anything.
+   - **Lock on (Tab):** you stay in your own camera through cutscenes and talks, and the cursor stays locked (keys
+     and E/Q answer choices). Only what can't be drawn from your camera still wins: a battle, a movie, a full-screen
+     menu, a 2D room, a room change, no leader. Say in the report which reasons you kept and why.
+   - Tab again turns it off. A short line says which ("Camera locked: Tab to let scenes take over" / "Camera follows
+     scenes: Tab to lock"), and the operations menu's Camera section shows it as a row too.
+   - Check whether the game itself uses Tab (its key table); in Third and First Tab becomes FFXU's.
+   - Pure rules in `CameraMath` with tests (which reasons win with lock on and off; when the cursor is free).
 4. **E, Q and R** in Third and First person only:
    - E presses the game's confirm (whatever key the player bound to it; C by default);
    - Q presses cancel (X by default);
@@ -84,11 +96,11 @@ One commit each; stop after any step if the next turns out large, and say so in 
 
 - The 3-save sweep (7, 15, 27) stays exact at ×1 (Game mode, nothing changes).
 - `--selftest-ops-cameras` passes; give it a stage for each new thing (see-through: the leader's chest is seen from a
-  camera behind a wall; Tab: the cursor unlocks and locks; E/Q/R: a press reaches the game as confirm, cancel and
+  camera behind a wall; Tab: lock on keeps the mode through a talk, lock off gives way and frees the cursor at a choice; E/Q/R: a press reaches the game as confirm, cancel and
   triangle). It stops in about 5 s when stuck (RULES).
 - Live, developer save 7 (Besaid beach) and save 8 (the village, huts and the temple): pictures in Third person
   behind a hut wall and a palm, both looks, and a 60 fps clip of walking through the village with scenery passing
-  between camera and leader. A talk with a choice answered with the mouse after Tab (the cloister skip's offer counts).
+  between camera and leader. A talk with a choice answered with the mouse (lock off) and with E (lock on); the cloister skip's offer counts.
 - Gates:
   - `tools/unity.sh check`;
   - `tools/unity.sh test` (EditMode, 0 failed);
@@ -96,7 +108,7 @@ One commit each; stop after any step if the next turns out large, and say so in 
 
 ## Files you own
 
-- In `Runtime/Cameras/CameraModes.cs`: the zoom constants and row, `Third`, `Lock` and the Tab toggle, the Camera
+- In `Runtime/Cameras/CameraModes.cs` and `CameraMath.cs`: the zoom constants and row, `Third`, `Lock`, the Tab camera lock and its give-way rule (`Effective`), the Camera
   section's new row. `Runtime/Cameras/RoomColliders.cs`.
 - In `Runtime/GameInput.cs`: the E/Q/R aliases and Tab in own modes.
 - A see-through shader include (new file under `Runtime/Shaders/` or `Runtime/Cameras/`) and the smallest hook in

@@ -157,7 +157,9 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
     time"), and the "Third-person distance" option goes up to about 10×.
   - Scenery between the camera and the leader goes mostly see-through instead of pulling the camera in ("quite
     distracting"), as the minimap does with what's above the floor.
-  - Tab frees the mouse to click a choice in a message (the cloister skip, a reply in a talk).
+  - Tab locks you into your camera (owner, later the same evening, replacing "Tab frees the mouse"): lock off (the
+    default) lets cutscenes take the camera and frees the cursor at a choice or input dialog; lock on keeps Third or
+    First through scenes with the cursor locked.
   - E confirms (as C), Q cancels (as X) and R is triangle (as V), in Third and First person only. Free keeps Q/E for
     down and up.
   - In Free, the wheel changes the field of view (owner, 2026-12-05 evening: "otherwise it's just stuck on whatever it
@@ -291,6 +293,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   pass can serve the game's render scale below 100% (the "Upscaling and anti-aliasing" item). Measure the cost
   per frame at 1080p and 4K on x-left; check licences before copying any shader code (MIT is fine, no GPL).
   **Group with:** the AV1 movie swap below, then the upscaling item.
+- **Name entry: type past the limit, shown in red, Confirm disabled** (owner, 2026-12-05 evening: "text input should
+  let you type more than 8 chars but after 8 they go red and confirm button disabled"). FFXU's name entry
+  (`Runtime/UI/NameEntryView.cs` `TypeGlyph`, `NameEntryRules.cs` around line 130) stops at the game's
+  `max_chars` with "Maximum 8 characters." Instead: keep typing, draw the characters past the limit in red (the
+  counter too), and disable Confirm (and Enter) until it fits. Small; group with the Skip FMV button below as a
+  small-UI job (Kiro, after sphere-grid).
 - **A "Skip FMV" button in the lower left while a movie plays** (owner, 2026-12-05 evening). Configurable (see
   `GLOSSARY.md`): Settings can turn it off. A click skips the movie the way Ctrl+Shift+Right does (lane
   `cutscene-skip`), only where the game lets it be skipped. Hidden until the mouse moves, both looks. Small.
