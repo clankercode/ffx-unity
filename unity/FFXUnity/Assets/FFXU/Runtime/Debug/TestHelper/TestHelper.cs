@@ -429,7 +429,7 @@ namespace FFXU.Runtime.DebugTools
                 v.Text.style.unityFontStyleAndWeight = r.Header ? FontStyle.Bold : StyleKeyword.Null;
                 v.Element.style.marginTop = r.Header && i > 0 ? 10 : 0;
             }
-            if (_scroll != null && _cursor >= 0 && _cursor != _shownCursor && _cursor < _current.Count)
+            if (_scroll?.panel != null && _cursor >= 0 && _cursor != _shownCursor && _cursor < _current.Count)
             {
                 _shownCursor = _cursor;
                 _scroll.ScrollTo(_rowViews[_cursor].Item1);
