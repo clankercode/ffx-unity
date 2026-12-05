@@ -6,6 +6,7 @@ using System;
 using System.IO;
 using System.Threading.Tasks;
 using FFXU.Interop;
+using FFXU.Runtime.Looks.Upscale;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
@@ -85,6 +86,8 @@ namespace FFXU.Runtime.Media
         internal bool HoldingForTest => _ahead;
         internal int HoldsForTest { get; private set; }
         private float _master = 1;
+        private MovieUpscaler? _upscaler;
+        internal MovieUpscaler Upscaler => _upscaler ??= new MovieUpscaler();
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install() => new GameObject("MovieView").AddComponent<MovieView>();
@@ -320,7 +323,7 @@ namespace FFXU.Runtime.Media
             }
             if (_video.texture != null && _video.frame >= 0)
             {
-                _image.image = _video.texture;
+                _image.image = Upscaler.Present(_video.texture, _video.frame, _active.seq, Screen.width, Screen.height, UpscalerRuntime.Effective);
                 _back.style.display = DisplayStyle.Flex;
                 _visible = true;
                 // the game's fade follows its frame; shown at the picture's moment (behind it, the heard sound's clock), so a
@@ -654,6 +657,8 @@ namespace FFXU.Runtime.Media
             _video.errorReceived -= OnError;
             _video.seekCompleted -= OnSeekCompleted;
             Mute(false);
+            _upscaler?.Dispose();
+            _upscaler = null;
             Destroy(_settings);
         }
     }
