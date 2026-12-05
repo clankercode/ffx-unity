@@ -5,15 +5,29 @@ namespace FFXU.Runtime
     [Serializable]
     public sealed class BenchReport
     {
-        public string scene = "", gpu = "", graphics_api = "", level = "";
+        public string scene = "", gpu = "", graphics_api = "", level = "", look = "", args = "";
         public int width, height, frames, over_6_25_ms, over_10_ms, over_16_7_ms;
         public int logical_cpus;
         public double load_1m_start = -1, load_1m_end = -1;
         public BenchCost[] main_thread_costs = Array.Empty<BenchCost>();
         public int gc_gen0, gc_gen1, gc_gen2;
+        public double gc_per_second;
+        // The time between frames (Time's wall clock): padded by the limiter's sleep, VSync and the present wait.
         public float fps, mean_ms, p50_ms, p99_ms, max_ms;
         // Negative means unavailable; a missing profiler counter is not a zero cost.
         public double main_thread_ms = -1, draw_calls = -1, gpu_ms = -1, seconds;
+        // lane B71: the work, not the gap. main_work: the player loop from the end of
+        // TimeUpdate.WaitForLastPresentationAndUpdateTime (Unity's frame-limit sleep and its wait for the last present)
+        // to the end of PostLateUpdate, timed on the main thread. main_work_minus_present_wait: that less the main
+        // thread's Gfx.WaitForPresentOnGfxThread where the marker reports (it sits in FinishFrameRendering when the
+        // render thread is behind). render_thread and gpu: Unity's frame timing counters (a few frames behind).
+        public BenchDist frame_gap = new(), main_work = new(), main_work_minus_present_wait = new(), main_present_wait = new(),
+            render_thread = new(), gpu_frame = new(), unity_main_thread = new();
+        public double gc_alloc_kb_per_frame = -1;
+        // lane B71: the work on frames that took a new game update (a snapshot decoded: the game runs 30 updates a
+        // second, so these carry the per-update costs) and on the frames between, which only interpolate
+        public BenchDist work_update_frames = new(), work_between_frames = new();
+        public string[] slowest_frames = Array.Empty<string>();
     }
 
     [Serializable]
@@ -22,6 +36,52 @@ namespace FFXU.Runtime
         public string marker = "";
         public double ms_per_frame;
         public int sampled_frames;
+        // lane B71: the system's own p99 over the frames it ran (ms), -1 when not kept
+        public double p99_ms = -1;
+    }
+
+    /// <summary>Lane B71: mean and percentiles of one per-frame series, in ms; samples 0 means unavailable.</summary>
+    [Serializable]
+    public sealed class BenchDist
+    {
+        public int samples;
+        public double mean = -1, p50 = -1, p95 = -1, p99 = -1, max = -1;
+    }
+
+    /// <summary>Lane B71: a fixed-capacity series of per-frame milliseconds with its distribution.</summary>
+    public sealed class BenchSeries
+    {
+        private readonly float[] _values;
+        public int Count { get; private set; }
+        public BenchSeries(int capacity) => _values = new float[capacity];
+
+        /// <summary>Adds one sample (ms); negatives, NaN and infinities are dropped. False when full.</summary>
+        public bool Add(double ms)
+        {
+            if (Count == _values.Length) return false;
+            if (ms < 0 || double.IsNaN(ms) || double.IsInfinity(ms)) return true;
+            _values[Count++] = (float)ms;
+            return true;
+        }
+
+        /// <summary>The newest sample (ms), -1 before the first.</summary>
+        public double Last => Count == 0 ? -1 : _values[Count - 1];
+
+        public BenchDist Dist()
+        {
+            var d = new BenchDist { samples = Count };
+            if (Count == 0) return d;
+            var sorted = new float[Count];
+            Array.Copy(_values, sorted, Count);
+            Array.Sort(sorted);
+            double sum = 0;
+            foreach (var v in sorted) sum += v;
+            d.mean = sum / Count;
+            d.p50 = At(sorted, .50); d.p95 = At(sorted, .95); d.p99 = At(sorted, .99); d.max = sorted[Count - 1];
+            return d;
+        }
+
+        private static double At(float[] sorted, double rank) => sorted[Math.Max(0, (int)Math.Ceiling(rank * sorted.Length) - 1)];
     }
 
     public sealed class BenchSamples
@@ -54,6 +114,66 @@ namespace FFXU.Runtime
                 _report.max_ms = _stats.Max;
                 return _report;
             }
+        }
+    }
+}
+
+namespace FFXU.Runtime
+{
+    /// <summary>
+    /// Lane B71: named spans of main-thread work the bench reports per frame (a release player has no per-script
+    /// profiler markers). <c>long t = BenchProbe.Begin(); ... BenchProbe.End("name", t);</c> costs one branch while no
+    /// bench runs. For diagnosis: a probe left in a feature's file should be removed once its cost is known.
+    /// </summary>
+    public static class BenchProbe
+    {
+        internal static bool On;
+        private static readonly System.Collections.Generic.Dictionary<string, Span> Spans = new(System.StringComparer.Ordinal);
+        internal static void Reset() => Spans.Clear();
+
+        internal sealed class Span
+        {
+            internal long Ticks, ThisFrame;
+            internal BenchSeries Series = new(BenchSamples.Capacity);
+        }
+
+        public static long Begin() => On ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+
+        public static void End(string name, long start)
+        {
+            if (!On || start == 0) return;
+            long ticks = System.Diagnostics.Stopwatch.GetTimestamp() - start;
+            if (!Spans.TryGetValue(name, out var span)) Spans.Add(name, span = new Span());
+            span.ThisFrame += ticks;
+        }
+
+        /// <summary>Appends this frame's spans of at least <paramref name="minMs"/> (before <see cref="EndFrame"/>).</summary>
+        internal static void Describe(System.Text.StringBuilder into, double minMs)
+        {
+            foreach (var kv in Spans)
+            {
+                double ms = kv.Value.ThisFrame * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                if (ms >= minMs) into.Append(" probe/").Append(kv.Key).Append(' ').Append(ms.ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
+            }
+        }
+
+        /// <summary>Closes a frame: every span's time this frame becomes one sample (0 where it did not run).</summary>
+        internal static void EndFrame()
+        {
+            foreach (var span in Spans.Values)
+            {
+                span.Series.Add(span.ThisFrame * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                span.Ticks += span.ThisFrame;
+                span.ThisFrame = 0;
+            }
+        }
+
+        internal static void Report(System.Collections.Generic.List<BenchCost> into, int frames)
+        {
+            foreach (var kv in Spans)
+                into.Add(new BenchCost { marker = "probe/" + kv.Key,
+                    ms_per_frame = kv.Value.Ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / System.Math.Max(frames, 1),
+                    sampled_frames = kv.Value.Series.Count, p99_ms = kv.Value.Series.Dist().p99 });
         }
     }
 }
