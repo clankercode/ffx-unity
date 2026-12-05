@@ -208,8 +208,18 @@ namespace FFXU.Runtime.UI.Battle
         {
             if (st == null || !st.ShowInfo || st.TargetActor != actorIndex || st.TargetMaxHp <= 0)
                 return "";
-            return FormatHp(st.TargetHp, st.TargetMaxHp);
+            // the row asks each update while aiming: build the text only when the numbers change
+            if (st.TargetHp != _hpShown || st.TargetMaxHp != _maxShown || _hpText == null)
+            {
+                _hpShown = st.TargetHp;
+                _maxShown = st.TargetMaxHp;
+                _hpText = FormatHp(_hpShown, _maxShown);
+            }
+            return _hpText;
         }
+
+        private static int _hpShown, _maxShown;
+        private static string? _hpText;
 
         /// <summary>Formats an element bitmask as a comma-separated list (e.g. "Fire, Ice"), or "" if none.</summary>
         public static string FormatElements(byte mask)
