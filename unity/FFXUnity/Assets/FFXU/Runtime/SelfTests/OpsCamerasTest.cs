@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -638,17 +639,28 @@ namespace FFXU.Runtime
                     continue;
                 }
                 blocked++;
-                lastBlockedYaw = modes.OrbitYaw;
                 // the chest on the screen, against the same frame with the fade off
                 var chest = cam.WorldToScreenPoint(modes.Chest);
                 if (chest.z <= 0) continue;
                 var on = Grab(cam, chest);
                 SeeThroughFade.Suppressed = true;
                 var off = Grab(cam, chest);
+                // the collider line can catch what is not drawn there (a frond's edge, an unseen collider): judged only
+                // when the fade-off picture really hides the leader (it matches the picture without the leader)
+                var leader = LeaderRenderers(modes);
+                foreach (var r in leader) r.forceRenderingOff = true;
+                var gone = Grab(cam, chest);
+                foreach (var r in leader) r.forceRenderingOff = false;
                 SeeThroughFade.Suppressed = false;
-                float diff = 0;
-                for (int k = 0; k < on.Length; k++) diff += Mathf.Abs(on[k].r - off[k].r) + Mathf.Abs(on[k].g - off[k].g) + Mathf.Abs(on[k].b - off[k].b);
-                diff /= on.Length;
+                float diff = Diff(on, off), shows = Diff(off, gone);
+                if (leader.Count > 0 && shows > .02f)
+                {
+                    blocked--;
+                    Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx selftest ops-cameras: b41 see-through: at {0:F0}°: the room's collider at {1:F0} units is on the line, but the leader shows without the fade ({2:F3}): not judged",
+                        i * 22.5f, (hit - cam.transform.position).magnitude, shows));
+                    continue;
+                }
+                lastBlockedYaw = modes.OrbitYaw;
                 bool through = diff > .02f;
                 if (through) seen++;
                 Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx selftest ops-cameras: b41 see-through: at {0:F0}°: the room at {1:F0} units from the camera, boom pulled in {2:F1}, fade {3}, chest pixels differ by {4:F3} with the fade off",
@@ -683,6 +695,22 @@ namespace FFXU.Runtime
             Verdict(mostIn < .01f, $"b41 see-through: the boom was never pulled in at scenery (at most {mostIn:F2} units)");
             Verdict(blocked == 0 || seen == blocked, $"b41 see-through: the leader's chest shows through the room in every blocked view ({seen} of {blocked} of 16 views blocked)");
             if (blocked == 0) Debug.Log("ffx selftest ops-cameras: b41 see-through: nothing stood in the way here (no view to judge)");
+        }
+
+        private static float Diff(Color[] a, Color[] b)
+        {
+            float d = 0;
+            for (int k = 0; k < a.Length; k++) d += Mathf.Abs(a[k].r - b[k].r) + Mathf.Abs(a[k].g - b[k].g) + Mathf.Abs(a[k].b - b[k].b);
+            return d / a.Length;
+        }
+
+        /// <summary>The leader's drawn renderers (not already hidden), for a picture without the leader.</summary>
+        private static List<Renderer> LeaderRenderers(CameraModes modes)
+        {
+            var list = new List<Renderer>();
+            if (modes.LeaderSlot < 0 || StateView3D.Instance?.ActorRoot((ushort)modes.LeaderSlot) is not { } root) return list;
+            foreach (var r in root.GetComponentsInChildren<Renderer>()) if (!r.forceRenderingOff) list.Add(r);
+            return list;
         }
 
         /// <summary>A 9×9 block of the world camera's picture around a screen point, rendered now.</summary>
