@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using FFXU.Runtime.DebugTools;
+using FFXU.Runtime.UI.Text;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -327,6 +328,380 @@ namespace FFXU.Tests
             Assert.That(view.IsOpen, Is.False);
             Assert.That(view.HoverCardVisible, Is.False);
             Assert.That(root.Q("room-graph-layer").style.display.value, Is.EqualTo(DisplayStyle.None));
+        }
+
+        // ---- 6. Room warp button state, entrance picker, and stall-tracker tests (lane B66) -----------------------------
+
+        [Test]
+        public void EntrancesParseFromExitsJsonAndRoundTripThroughCache()
+        {
+            string catalogue = @"{
+                ""languages"": [""us""],
+                ""levels"": [
+                    {
+                        ""kind"": ""field"",
+                        ""level"": ""/map/bsil/bsil00/"",
+                        ""code"": ""bsil"",
+                        ""place"": { ""us"": ""Besaid - Beach"" },
+                        ""events"": [
+                            { ""name"": ""bsil0000"", ""map"": 70, ""place"": { ""us"": ""Besaid - Beach"" } },
+                            { ""name"": ""bsvr0000"", ""map"": 17, ""place"": { ""us"": ""Besaid Village"" } }
+                        ]
+                    }
+                ]
+            }";
+            string exits = @"{ ""maps"": { ""70"": [17], ""17"": [70] }, ""entrances"": { ""70"": [2, 0, 2], ""17"": [1] } }";
+
+            var model = RoomGraphData.ParseCatalogueAndExits(catalogue, exits, "us", "v2|lang:us");
+            Assert.That(model.RoomsByMap[70].Entrances, Is.EqualTo(new[] { 0, 2 }));
+            Assert.That(model.RoomsByMap[17].Entrances, Is.EqualTo(new[] { 1 }));
+
+            Assert.That(RoomWarpRules.PickerEntrances(model.RoomsByMap[70]), Is.EqualTo(new[] { 0, 2 }));
+            Assert.That(RoomWarpRules.DefaultEntrance(model.RoomsByMap[70]), Is.EqualTo(0));
+            Assert.That(RoomWarpRules.PickerEntrances(model.RoomsByMap[17]), Is.Empty, "single entrance hides picker");
+            Assert.That(RoomWarpRules.DefaultEntrance(model.RoomsByMap[17]), Is.EqualTo(0), "single entrance defaults to 0");
+
+            string path = RoomGraphData.CachePath(_tempDir);
+            RoomGraphData.SaveCache(path, model);
+            var reloaded = RoomGraphData.TryLoadCache(path, model.CacheKey);
+            Assert.That(reloaded, Is.Not.Null);
+            Assert.That(reloaded.RoomsByMap[70].Entrances, Is.EqualTo(new[] { 0, 2 }));
+            Assert.That(reloaded.RoomsByMap[17].Entrances, Is.EqualTo(new[] { 1 }));
+        }
+
+        [Test]
+        public void WarpButtonReflectsRefusalShowsEntrancePickerOnlyWhenMultipleAndClosesGraphOnPress()
+        {
+            _host = new GameObject("room-warp ui test");
+            var view = _host.AddComponent<RoomGraphView>();
+            var root = new VisualElement();
+            Assert.That(view.Build(root), Is.True);
+
+            var rooms = new[]
+            {
+                new RoomNode(70, "bsil0000", "/map/bsil/bsil00/", "bsil", "Besaid - Beach", "besaid"),
+                new RoomNode(17, "bsvr0000", "/map/bsvr/bsvr00/", "bsvr", "Besaid Village", "besaid"),
+            };
+            var exits = new Dictionary<int, IReadOnlyList<int>> { { 70, new[] { 17 } }, { 17, new[] { 70 } } };
+            var entrances = new Dictionary<int, IReadOnlyList<int>> { { 70, new[] { 0, 2, 4 } }, { 17, new[] { 0 } } };
+            var model = RoomGraphData.BuildModel("warp-ui-key", "us", rooms, exits, entrances);
+
+            string refusal = "cannot warp during a battle";
+            int requestedMap = -1, requestedEntrance = -1;
+            view.WarpCheckOverride = (m, e) => refusal;
+            view.WarpRequestOverride = (m, e) => { requestedMap = m; requestedEntrance = e; return true; };
+
+            view.OpenForTest(model, currentMap: 70);
+            view.SelectRoom(70);
+            Assert.That(view.WarpButton.enabledSelf, Is.False, "greyed while refused");
+            Assert.That(view.WarpReasonLabel.text, Is.EqualTo("cannot warp during a battle"));
+            Assert.That(view.WarpReasonLabel.style.display.value, Is.Not.EqualTo(DisplayStyle.None));
+            Assert.That(view.EntrancePickerRow.style.display.value, Is.Not.EqualTo(DisplayStyle.None), "multiple entrances show picker");
+            Assert.That(view.SelectedEntrance, Is.EqualTo(0));
+            Assert.That(view.WarpWarningLabel.text, Does.Contain("it can change story progress"));
+            Assert.That(view.WarpWarningLabel.text, Does.Contain("load a save from before the warp"));
+            Assert.That(view.TriggerWarpForTest(), Is.False, "refused warp does not fire");
+
+            // Single-entrance room hides picker and uses entrance 0.
+            view.SelectRoom(17);
+            Assert.That(view.EntrancePickerRow.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(view.SelectedEntrance, Is.EqualTo(0));
+
+            // Clear refusal: button enables, pressing closes the graph and requests the jump.
+            refusal = null;
+            view.SelectRoom(70);
+            view.SelectEntranceForTest(2);
+            Assert.That(view.WarpButton.enabledSelf, Is.True);
+            Assert.That(view.WarpReasonLabel.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(view.TriggerWarpForTest(), Is.True);
+            Assert.That(view.IsOpen, Is.False, "pressing Warp closes the room graph");
+            Assert.That(requestedMap, Is.EqualTo(70));
+            Assert.That(requestedEntrance, Is.EqualTo(2));
+            Assert.That(view.WarpTracker.Status, Is.EqualTo(RoomWarpStatus.Pending));
+        }
+
+        [Test]
+        public void WarpTrackerArrivesWithControlAndEnforcesStallAndTimeoutRules()
+        {
+            // 1. Happy path: room changes from 70 -> 17 and leader regains control.
+            var t = new RoomWarpTracker();
+            t.Start(targetMap: 17, entrance: 0, targetName: "Besaid Village", fromMap: 70, startUpdate: 100, startEventFrame: 50, nowSeconds: 10.0);
+            Assert.That(t.Tick(new RoomWarpSample(101, 70, 51, playerControl: false, mapChange: true, sceneLoading: false, battle: false), 10.5), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(t.Tick(new RoomWarpSample(110, 17, 1, playerControl: false, mapChange: false, sceneLoading: true, battle: false), 11.2), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(t.Tick(new RoomWarpSample(120, 17, 12, playerControl: true, mapChange: false, sceneLoading: false, battle: false), 12.0), Is.EqualTo(RoomWarpStatus.Arrived));
+            Assert.That(t.Message, Does.Contain("#17"));
+            Assert.That(t.Message, Does.Contain("2.0 s"));
+
+            // 2. 5 s game-update stall fails immediately.
+            var stalled = new RoomWarpTracker();
+            stalled.Start(17, 0, "Besaid Village", 70, 200, 10, 100.0);
+            Assert.That(stalled.Tick(new RoomWarpSample(200, 70, 10, false, true, false, false), 104.9), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(stalled.Tick(new RoomWarpSample(200, 70, 10, false, true, false, false), 105.0), Is.EqualTo(RoomWarpStatus.Failed));
+            Assert.That(stalled.Message, Does.Contain("no game update for 5 s"));
+
+            // 3. 10 s arrival timeout when room never reaches target (even while updates keep ticking).
+            var timedOut = new RoomWarpTracker();
+            timedOut.Start(17, 0, "Besaid Village", 70, 300, 10, 200.0);
+            Assert.That(timedOut.Tick(new RoomWarpSample(310, 70, 20, true, false, false, false), 204.0), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(timedOut.Tick(new RoomWarpSample(320, 70, 30, true, false, false, false), 208.0), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(timedOut.Tick(new RoomWarpSample(330, 70, 40, true, false, false, false), 210.0), Is.EqualTo(RoomWarpStatus.Failed));
+            Assert.That(timedOut.Message, Does.Contain("10 s"));
+            Assert.That(timedOut.Message, Does.Contain("never changed"));
+
+            // 4. Arrived in target room, loaded, but leader never regains control for 5 s (stuck event/dialog).
+            var noCtrl = new RoomWarpTracker();
+            noCtrl.Start(17, 0, "Besaid Village", 70, 400, 10, 300.0);
+            Assert.That(noCtrl.Tick(new RoomWarpSample(410, 17, 5, false, false, false, false), 301.0), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(noCtrl.Tick(new RoomWarpSample(450, 17, 45, false, false, false, false), 305.5), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(noCtrl.Tick(new RoomWarpSample(460, 17, 55, false, false, false, false), 306.0), Is.EqualTo(RoomWarpStatus.Failed));
+            Assert.That(noCtrl.Message, Does.Contain("regain control"));
+
+            // 5. Same-room warp waits for transition before declaring arrival.
+            var same = new RoomWarpTracker();
+            same.Start(70, 2, "Besaid - Beach", 70, 500, 80, 400.0);
+            Assert.That(same.Tick(new RoomWarpSample(501, 70, 81, true, false, false, false), 400.2), Is.EqualTo(RoomWarpStatus.Pending), "must not arrive before transition starts");
+            Assert.That(same.Tick(new RoomWarpSample(505, 70, 82, false, true, false, false), 400.5), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(same.Tick(new RoomWarpSample(520, 70, 10, true, false, false, false), 401.5), Is.EqualTo(RoomWarpStatus.Arrived));
+
+            // 6. The target's script moves on to a third room (Omega Ruins 258 -> 271): an arrival naming both, once the
+            //    leader holds control there for a second; a passing third room doesn't count.
+            var redirect = new RoomWarpTracker();
+            redirect.Start(258, 0, "Omega Ruins", 18, 700, 10, 600.0);
+            Assert.That(redirect.Tick(new RoomWarpSample(701, 18, 11, false, true, false, false), 600.2), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(redirect.Tick(new RoomWarpSample(710, 258, 1, false, false, true, false), 601.0), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(redirect.Tick(new RoomWarpSample(720, 271, 5, true, false, false, false), 602.0), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(redirect.Tick(new RoomWarpSample(725, 271, 10, true, false, false, false), 602.5), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(redirect.Tick(new RoomWarpSample(735, 271, 20, true, false, false, false), 603.0), Is.EqualTo(RoomWarpStatus.Arrived));
+            Assert.That(redirect.RedirectedTo, Is.EqualTo(271));
+            Assert.That(redirect.Message, Does.Contain("#258").And.Contain("moved on to #271"));
+            var passing = new RoomWarpTracker();
+            passing.Start(17, 0, "Besaid Village", 70, 800, 10, 700.0);
+            Assert.That(passing.Tick(new RoomWarpSample(801, 69, 1, true, false, false, false), 700.5), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(passing.Tick(new RoomWarpSample(805, 17, 1, false, true, false, false), 701.2), Is.EqualTo(RoomWarpStatus.Pending), "left the third room before it settled");
+            Assert.That(passing.RedirectedTo, Is.EqualTo(-1));
+
+            // 7. Native refusal / host error fails immediately.
+            var natErr = new RoomWarpTracker();
+            natErr.Start(17, 0, "Besaid Village", 70, 600, 10, 500.0);
+            Assert.That(natErr.Tick(new RoomWarpSample(601, 70, 11, true, false, false, false, nativeError: "field menu is open"), 500.1), Is.EqualTo(RoomWarpStatus.Failed));
+            Assert.That(natErr.Message, Does.Contain("field menu is open"));
+        }
+
+        // ---- 7. Keyboard & pad navigation, card rows, search, and hints (lane B72) --------------------------------------
+
+        [Test]
+        public void DirectionPickingFindsNearestInEachDirectionHandlesTiesAndEmptyCones()
+        {
+            // Fixed screen/world layout (+X right, +Y down, -Y up):
+            var positions = new Dictionary<int, Vector2>
+            {
+                { 10, new Vector2(0f, 0f) },        // origin
+                { 11, new Vector2(80f, 10f) },      // nearest right (within ±45°)
+                { 12, new Vector2(200f, 0f) },      // farther right
+                { 13, new Vector2(-60f, -20f) },    // nearest left (within ±45°)
+                { 14, new Vector2(15f, -90f) },     // nearest up (-Y)
+                { 15, new Vector2(-10f, 110f) },    // nearest down (+Y)
+                { 16, new Vector2(40f, 95f) },      // ~67° from right (outside right cone, inside down cone, nearer than 15)
+            };
+
+            Assert.That(RoomGraphNavigation.PickNearestInDirection(10, positions, Vector2.right), Is.EqualTo(11), "nearest right");
+            Assert.That(RoomGraphNavigation.PickNearestInDirection(10, positions, Vector2.left), Is.EqualTo(13), "nearest left");
+            Assert.That(RoomGraphNavigation.PickNearestInDirection(10, positions, Vector2.down), Is.EqualTo(14), "nearest up (-Y)");
+            Assert.That(RoomGraphNavigation.PickNearestInDirection(10, positions, Vector2.up), Is.EqualTo(16), "nearest down (+Y, 16 is closer than 15 and within ±45°)");
+
+            // From the rightmost node (12), nothing lies further right.
+            Assert.That(RoomGraphNavigation.PickNearestInDirection(12, positions, Vector2.right), Is.EqualTo(-1), "no room that way");
+
+            // From the leftmost node (13), nothing lies further left.
+            Assert.That(RoomGraphNavigation.PickNearestInDirection(13, positions, Vector2.left), Is.EqualTo(-1), "no room left of leftmost");
+
+            // Tie-breaking 1: exact same distance -> tighter angle wins.
+            var angleTie = new Dictionary<int, Vector2>
+            {
+                { 1, new Vector2(0f, 0f) },
+                { 2, new Vector2(100f * Mathf.Cos(30f * Mathf.Deg2Rad), 100f * Mathf.Sin(30f * Mathf.Deg2Rad)) },
+                { 3, new Vector2(100f, 0f) }, // exact 0° alignment
+            };
+            Assert.That(RoomGraphNavigation.PickNearestInDirection(1, angleTie, Vector2.right), Is.EqualTo(3), "exact alignment wins distance tie");
+
+            // Tie-breaking 2: exact same distance and symmetric angle -> lowest map ID wins deterministically.
+            var symTie = new Dictionary<int, Vector2>
+            {
+                { 1, new Vector2(0f, 0f) },
+                { 50, new Vector2(100f, -50f) },
+                { 20, new Vector2(100f, 50f) },
+            };
+            Assert.That(RoomGraphNavigation.PickNearestInDirection(1, symTie, Vector2.right), Is.EqualTo(20), "lowest map ID breaks symmetric tie");
+
+            // Invalid origin or zero direction returns -1.
+            Assert.That(RoomGraphNavigation.PickNearestInDirection(999, positions, Vector2.right), Is.EqualTo(-1));
+            Assert.That(RoomGraphNavigation.PickNearestInDirection(10, positions, Vector2.zero), Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void ViewFollowsSelectionWhenNearViewportEdge()
+        {
+            Vector2 viewSize = new Vector2(1280f, 720f);
+            Vector2 pan = Vector2.zero;
+            float zoom = 1f;
+
+            // Well inside the viewport: pan stays unchanged.
+            Vector2 centered = RoomGraphNavigation.EnsureVisiblePan(new Vector2(50f, -40f), pan, zoom, viewSize);
+            Assert.That(centered, Is.EqualTo(pan));
+
+            // Far past the right edge: pan shifts right so point sits inside safe margin.
+            Vector2 farRight = new Vector2(900f, 0f);
+            Vector2 newPan = RoomGraphNavigation.EnsureVisiblePan(farRight, pan, zoom, viewSize);
+            Assert.That(newPan.x, Is.GreaterThan(pan.x));
+            Vector2 screenAfter = RoomGraphView.WorldToScreen(farRight, newPan, zoom, viewSize);
+            Assert.That(screenAfter.x, Is.LessThanOrEqualTo(viewSize.x - 100f));
+            Assert.That(screenAfter.x, Is.GreaterThanOrEqualTo(100f));
+
+            // Far past top-left: pan shifts up-left.
+            Vector2 farTopLeft = new Vector2(-800f, -500f);
+            Vector2 panTL = RoomGraphNavigation.EnsureVisiblePan(farTopLeft, pan, zoom, viewSize);
+            Vector2 spTL = RoomGraphView.WorldToScreen(farTopLeft, panTL, zoom, viewSize);
+            Assert.That(spTL.x, Is.GreaterThanOrEqualTo(48f));
+            Assert.That(spTL.y, Is.GreaterThanOrEqualTo(44f));
+        }
+
+        [Test]
+        public void CardRowWalkingEntranceCycleLinkSelectionAndSearchWorkThroughView()
+        {
+            _host = new GameObject("room-graph nav test");
+            var view = _host.AddComponent<RoomGraphView>();
+            var root = new VisualElement();
+            Assert.That(view.Build(root), Is.True);
+
+            var rooms = new[]
+            {
+                new RoomNode(70, "bsil0000", "/map/bsil/bsil00/", "bsil", "Besaid - Beach", "besaid"),
+                new RoomNode(17, "bsvr0000", "/map/bsvr/bsvr00/", "bsvr", "Besaid Village", "besaid"),
+                new RoomNode(45, "ptkl0000", "/map/ptkl/ptkl00/", "ptkl", "Kilika - Port", "kilika"),
+            };
+            var exits = new Dictionary<int, IReadOnlyList<int>>
+            {
+                { 70, new[] { 17 } },
+                { 17, new[] { 70 } },
+                { 45, new[] { 70 } }, // one-way incoming into 70
+            };
+            var entrances = new Dictionary<int, IReadOnlyList<int>>
+            {
+                { 70, new[] { 0, 2, 4 } },
+                { 17, new[] { 0 } },
+                { 45, new[] { 0 } },
+            };
+            var model = RoomGraphData.BuildModel("nav-key", "us", rooms, exits, entrances);
+            view.WarpCheckOverride = (m, e) => null;
+
+            // Open starts with current room selected and hover card shown.
+            view.OpenForTest(model, currentMap: 70);
+            Assert.That(view.CursorMap, Is.EqualTo(70));
+            Assert.That(view.HoverCardVisible, Is.True);
+            Assert.That(view.DetailsCardVisible, Is.False);
+            Assert.That(view.InputState, Is.EqualTo(RoomGraphInputState.Graph));
+
+            // Pin details card for selected room -> starts focused on Warp here; Entrance is above, links below.
+            view.OpenCardForCursor();
+            Assert.That(view.DetailsCardVisible, Is.True);
+            Assert.That(view.InputState, Is.EqualTo(RoomGraphInputState.Card));
+            Assert.That(view.CardRowCount, Is.EqualTo(4), "Entrance, Warp, Exit #17, One-way incoming #45");
+            Assert.That(view.FocusedCardRowKind, Is.EqualTo(RoomGraphCardRowKind.Warp));
+
+            // Walk up to Entrance row and cycle entrances forward and backward.
+            view.StepCardRow(-1);
+            Assert.That(view.FocusedCardRowKind, Is.EqualTo(RoomGraphCardRowKind.Entrance));
+            Assert.That(view.SelectedEntrance, Is.EqualTo(0));
+            view.StepEntrance(1);
+            Assert.That(view.SelectedEntrance, Is.EqualTo(2));
+            view.StepEntrance(1);
+            Assert.That(view.SelectedEntrance, Is.EqualTo(4));
+            view.StepEntrance(1);
+            Assert.That(view.SelectedEntrance, Is.EqualTo(0), "wraps around forward");
+            view.StepEntrance(-1);
+            Assert.That(view.SelectedEntrance, Is.EqualTo(4), "wraps around backward");
+
+            // Walk down past Warp to Exit #17, then apply it to select room 17.
+            view.StepCardRow(1);
+            Assert.That(view.FocusedCardRowKind, Is.EqualTo(RoomGraphCardRowKind.Warp));
+            view.StepCardRow(1);
+            Assert.That(view.FocusedCardRowKind, Is.EqualTo(RoomGraphCardRowKind.Link));
+            Assert.That(view.FocusedCardRowTargetMap, Is.EqualTo(17));
+            view.ApplyFocusedCardRow();
+            Assert.That(view.SelectedMap, Is.EqualTo(17));
+            Assert.That(view.CursorMap, Is.EqualTo(17));
+            Assert.That(view.CardRowCount, Is.EqualTo(2), "single-entrance room 17 has Warp + Exit #70");
+            Assert.That(view.FocusedCardRowKind, Is.EqualTo(RoomGraphCardRowKind.Warp));
+
+            // First Esc (UnpinCard) closes details card and returns to Graph mode with hover card on cursor room.
+            view.UnpinCard();
+            Assert.That(view.DetailsCardVisible, Is.False);
+            Assert.That(view.IsOpen, Is.True);
+            Assert.That(view.InputState, Is.EqualTo(RoomGraphInputState.Graph));
+            Assert.That(view.CursorMap, Is.EqualTo(17));
+            Assert.That(view.HoverCardVisible, Is.True);
+
+            // Search focus, walk matches with down/up, confirm jumps and opens card.
+            view.FocusSearch(fromSlash: true);
+            Assert.That(view.InputState, Is.EqualTo(RoomGraphInputState.Search));
+            view.SetSearchQueryForTest("Besaid");
+            Assert.That(view.SearchMatches.Count, Is.EqualTo(2));
+            Assert.That(view.SearchMatchIndex, Is.EqualTo(0));
+            view.StepSearchMatch(1);
+            Assert.That(view.SearchMatchIndex, Is.EqualTo(1));
+            int chosenMap = view.SearchMatches[1].Map;
+            Assert.That(view.ConfirmSearchMatch(), Is.True);
+            Assert.That(view.InputState, Is.EqualTo(RoomGraphInputState.Card));
+            Assert.That(view.SelectedMap, Is.EqualTo(chosenMap));
+            Assert.That(view.FocusedCardRowKind, Is.EqualTo(RoomGraphCardRowKind.Warp));
+        }
+
+        [Test]
+        public void HintTextMatchesEachStateAndInputDevice()
+        {
+            // Pure HintText checks across Graph / Card / Search and Keyboard / Xbox / PlayStation.
+            string kbGraph = RoomGraphNavigation.HintText(RoomGraphInputState.Graph, PromptDevice.Keyboard);
+            Assert.That(kbGraph, Does.Contain("WASD").And.Contain("Enter").And.Contain("/: search").And.Contain("Esc: close"));
+
+            string kbCardNoEnt = RoomGraphNavigation.HintText(RoomGraphInputState.Card, PromptDevice.Keyboard, hasEntrancePicker: false);
+            Assert.That(kbCardNoEnt, Does.Contain("↑↓: rows").And.Contain("Enter: apply").And.Contain("Esc: back"));
+            Assert.That(kbCardNoEnt, Does.Not.Contain("entrance"));
+
+            string kbCardEnt = RoomGraphNavigation.HintText(RoomGraphInputState.Card, PromptDevice.Keyboard, hasEntrancePicker: true);
+            Assert.That(kbCardEnt, Does.Contain("←→: entrance").And.Contain("Enter: apply"));
+
+            string kbSearch = RoomGraphNavigation.HintText(RoomGraphInputState.Search, PromptDevice.Keyboard);
+            Assert.That(kbSearch, Does.Contain("↑↓: matches").And.Contain("Enter: jump").And.Contain("Esc: cancel"));
+
+            string xboxGraph = RoomGraphNavigation.HintText(RoomGraphInputState.Graph, PromptDevice.Xbox);
+            Assert.That(xboxGraph, Does.Contain("LT/RT: zoom").And.Contain("A: card").And.Contain("Y: search").And.Contain("X: fit").And.Contain("RB: current").And.Contain("B: close"));
+
+            string psGraph = RoomGraphNavigation.HintText(RoomGraphInputState.Graph, PromptDevice.PlayStation);
+            Assert.That(psGraph, Does.Contain("L2/R2: zoom").And.Contain("×: card").And.Contain("Δ: search").And.Contain("□: fit").And.Contain("R1: current").And.Contain("○: close"));
+
+            string psCard = RoomGraphNavigation.HintText(RoomGraphInputState.Card, PromptDevice.PlayStation, hasEntrancePicker: true);
+            Assert.That(psCard, Does.Contain("×: apply").And.Contain("○: back").And.Contain("←→: entrance"));
+
+            string xboxSearch = RoomGraphNavigation.HintText(RoomGraphInputState.Search, PromptDevice.Xbox);
+            Assert.That(xboxSearch, Does.Contain("A: jump").And.Contain("B: cancel"));
+
+            // Live view hint label reflects state & device transitions.
+            _host = new GameObject("room-graph hint test");
+            var view = _host.AddComponent<RoomGraphView>();
+            var root = new VisualElement();
+            Assert.That(view.Build(root), Is.True);
+            view.OpenForTest(MakeSampleModel("hint-key"), currentMap: 70);
+            view.SetPromptDeviceForTest(PromptDevice.Keyboard);
+            Assert.That(view.HintLabel.text, Is.EqualTo(kbGraph));
+
+            view.SetPromptDeviceForTest(PromptDevice.Xbox);
+            Assert.That(view.HintLabel.text, Is.EqualTo(xboxGraph));
+
+            view.OpenCardForCursor();
+            Assert.That(view.HintLabel.text, Is.EqualTo(RoomGraphNavigation.HintText(RoomGraphInputState.Card, PromptDevice.Xbox, hasEntrancePicker: false)));
+
+            view.FocusSearch();
+            Assert.That(view.HintLabel.text, Is.EqualTo(xboxSearch));
         }
 
         // ---- Helpers ----------------------------------------------------------------------------------------------------

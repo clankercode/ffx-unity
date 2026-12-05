@@ -156,6 +156,7 @@ fn run_frame_jobs(exec: &mut Exec, args: &Args, next: Next) -> Ret {
         };
         crate::abi::saves::observe(exec);
         crate::abi::name_entry::observe(exec);
+        crate::map_jump::observe(exec);
         for job in jobs {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(exec)))
                 .unwrap_or_else(|_| Err("boundary job panicked".into()));
@@ -183,6 +184,8 @@ pub(crate) struct Game {
     pub(crate) shatter: Vec<u8>,
     /// Lane B22: `ffxu_hidden_parts`' result (asked for every frame).
     pub(crate) parts: Vec<u8>,
+    /// Lane B68: `ffxu_atel_workers`' held binary buffer (only filled while Atel view is open).
+    pub(crate) atel_workers: Vec<u8>,
     pub(crate) fx: Vec<u8>,
     pub(crate) fx_topologies: Arc<[u8]>,
     pub(crate) cloth: Vec<u8>,
@@ -341,6 +344,7 @@ impl Game {
             dream: Vec::new(),
             shatter: Vec::new(),
             parts: Vec::new(),
+            atel_workers: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
@@ -374,6 +378,7 @@ impl Game {
         };
         let limit = Duration::from_secs_f64(seconds);
         let start = Instant::now();
+        crate::hidden::set_hidden(false);
         self.bridge.close();
         self.boundary.stop();
         self.bridge.audio.stop();
@@ -397,6 +402,8 @@ impl Game {
         }
         crate::abi::name_entry::reset();
         crate::cloister::reset();
+        crate::map_jump::reset();
+        crate::hidden::reset();
         true
     }
 
@@ -557,6 +564,11 @@ impl Game {
         self.running() && self.boundary.state().parked
     }
 
+    pub(crate) fn is_pause_held(&self) -> bool {
+        let state = self.boundary.state();
+        self.running() && (state.parked || state.requested)
+    }
+
     pub(crate) fn step(&mut self, n: u32) -> bool {
         if !self.running() {
             return self.fail("game is not running");
@@ -606,6 +618,46 @@ impl Game {
 
     pub(crate) fn request(&mut self, request: Request) -> bool {
         self.enqueue(Job::Request(request))
+    }
+
+    /// Cheap main-thread pre-check for `ffxu_map_jump_check`: returns `None` when a jump to
+    /// `(map, entrance)` would be allowed right now, else the refusal text. Until the game thread has read the gate
+    /// since the last ask (the read runs only while asked), the text is "checking the game's state".
+    pub(crate) fn check_map_jump(&self, map: i32, entrance: i32) -> Option<String> {
+        self.check_map_jump_with(map, entrance, true)
+    }
+
+    fn check_map_jump_with(&self, map: i32, entrance: i32, cold_refuses: bool) -> Option<String> {
+        if let Err(err) = crate::map_jump::check_target(map, entrance) {
+            return Some(err);
+        }
+        if self.shared().is_none() || !self.running() {
+            return Some("game is not running or has not booted".into());
+        }
+        if self.is_paused() {
+            return Some("cannot warp while the game is paused".into());
+        }
+        crate::map_jump::want();
+        let Some(gate) = crate::map_jump::cached_gate() else {
+            return cold_refuses.then(|| "checking the game's state".into());
+        };
+        crate::map_jump::check_gate(&gate).err().map(str::to_owned)
+    }
+
+    /// Validates and queues `AtelSetEventJump2(map, entrance, 0)` on the game thread at the next
+    /// frame boundary (lane B66). Returns `true` when queued; sets `self.error` when refused. A gate not read yet
+    /// doesn't refuse here: the job reads it live on the game thread before it jumps.
+    pub(crate) fn request_map_jump(&mut self, map: i32, entrance: i32) -> bool {
+        if let Some(reason) = self.check_map_jump_with(map, entrance, false) {
+            return self.fail(&reason);
+        }
+        let (target_map, target_entrance) = match crate::map_jump::check_target(map, entrance) {
+            Ok(v) => v,
+            Err(reason) => return self.fail(&reason),
+        };
+        self.enqueue_boundary_job(move |exec| {
+            crate::map_jump::execute_on_game_thread(exec, target_map, target_entrance)
+        })
     }
 
     pub(crate) fn set_battle_party(&mut self, party: [u8; 8]) -> bool {
@@ -758,9 +810,7 @@ fn run_game(
     crate::movie_eof::register(&mut table);
     crate::fmod_trace::register(&mut table);
     crate::cloth_note::register(&mut table);
-    if crate::abi::diagnostics::atel_stall_enabled() {
-        crate::atel_stall::register(&mut table);
-    }
+    let atel_stall = crate::abi::diagnostics::atel_stall_enabled();
     crate::abi::saves::register(&mut table, &documents);
     crate::fxevents::register(&mut table);
     crate::fxglow::register(&mut table);
@@ -769,6 +819,7 @@ fn run_game(
     crate::abi::pickups::register(&mut table);
     crate::host_cost::register(&mut table); // lane N3: only with FFXU_HOST_COST=1
     crate::world_skip::register(&mut table); // lane N3: the game's world draw, which FFXU never shows
+    crate::hidden::register(&mut table); // lane B69: the draw's leaves skipped while minimized
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,
         Err(e) => return format!("boot: {e}"),
@@ -795,6 +846,7 @@ fn run_game(
     crate::dream::observe(s); // lane B23: files each update's flashback filter quads
     crate::shatter::observe(s); // lane B23: files each update's battle-entry transition
     crate::parts::observe(s); // lane B22: the parts of each character the game hides
+    crate::atel_stall::observe(s, atel_stall); // lane B68: shared frame-boundary worker sampler + stall check
     if std::env::var_os("FFX_NO_VFX").is_none() {
         s.vfx.set_enabled(true);
         crate::fxowner::observe(s);
@@ -853,6 +905,7 @@ mod tests {
             dream: Vec::new(),
             shatter: Vec::new(),
             parts: Vec::new(),
+            atel_workers: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),

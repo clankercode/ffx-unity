@@ -438,6 +438,10 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     the GPU goes nearly idle (25% → 0.5% busy on the test box); behind another window it runs at 30 fps. Click back:
     full speed at once. The whole process still uses about 1.5 cores minimized (was about 2.4): most of that is the
     game's own threads, which a native follow-up will quiet. Wayland sessions can't see a minimize (30 fps only).
+    **Updated** (lane B69 `hidden-power`, landed b521402, in the first build after 055): minimized now uses about
+    0.9 of a core (the game's own update and an ffx-host thread floor are most of it). Minimize in a battle while a
+    spell plays and restore: the effects should be there on the first frame back, and a save made while minimized
+    should show that room's picture.
     Result:
 
 64. **Lua mods with live reload** (lane B62 `lua-mods`; landed 2e5c761; in the first build after 053). Settings ›
@@ -453,6 +457,28 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     at the top middle: a slim toolbar steps through the shots the game picks from while no one acts (7-9 a
     formation), with Auto to give the camera back. An attack or a spell still plays its own camera, then returns to
     your shot. Try a real pad's L3, and switch the setting off mid-battle (the game's camera should come back at once).
+    Result:
+
+66. **Room graph: Warp** (lane B66 `room-warp`; landed be47e9f; in the first build after 054). Use a save you don't
+    mind changing (a warp runs the room's own arrival event, which can move story progress, and the game autosaves on
+    arrival; loading an earlier save is the only undo). `~` › Room graph, click a room, then Warp on its card: you
+    arrive at its entrance with control. Try a room far ahead in the story, one in another region, and Warp with the
+    field menu open or in a battle (the button greys with the reason). Warp is mouse-only for now. Do the rooms you
+    land in work, and does the card say clearly what a warp changes?
+    Result:
+
+67. **Atel scripts view** (lane B68 `atel-view`; landed d3470ad; in the first build after 054). `~` › Atel scripts:
+    the room's script on the right (instructions with native names), its workers on the left (camera and actor
+    badges, the ones that moved lit, waiting ones dimmed), the live PC highlighted. Pause, then Step 1: one update
+    runs and the PCs move. Try it in a battle (the controller chips switch scripts), search (`/`, e.g. a native name
+    or `0x46`), keyboard, mouse and pad; Esc closes and the game plays on. Is it readable and useful?
+    Result:
+
+68. **Room graph by keyboard and pad** (lane B72 `graph-keys`; landed bdbfee3; in the first build after 055). `~` ›
+    Room graph: arrows (or the D-pad) move a selection ring between rooms, Enter opens the card, Tab/↓ walk its rows,
+    Enter on Warp warps. Right stick pans, triggers or PageUp/PageDown zoom, RB (R1) centres on the current room, `/`
+    (pad Y) searches: press `/`, type part of a name (say `bsvr`), ↓, Enter, then Enter on Warp. The hint line at the
+    bottom should match the device you last used. Does it feel quick, and can you reach the room you want?
     Result:
 
 ## Done
