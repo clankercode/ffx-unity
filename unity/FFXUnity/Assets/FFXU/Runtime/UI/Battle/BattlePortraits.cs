@@ -37,6 +37,9 @@ namespace FFXU.Runtime.UI.Battle
             public int Battler, Size, Shown;
             public bool Ready, Framed;
             public string Why;
+            /// <summary>For the checks: how the picture was framed last (<see cref="Aim"/>'s path).</summary>
+            public string? Path;
+            public Vector3 Box, HeadIn;
             public double Drawn;
             /// <summary>The bar's pass that last asked for this slot.</summary>
             public int Used;
@@ -269,6 +272,9 @@ namespace FFXU.Runtime.UI.Battle
                 if (!InUse(c)) continue;
                 line.Append(line.Length > 0 ? "; " : "").Append("slot ").Append(i).Append(" battler ").Append(c.Battler).Append(' ').Append(c.Size).Append(" px")
                     .Append(c.Ready ? " ready" : " no picture").Append(c.Ready || c.Why == null ? "" : " (" + c.Why + ")");
+                if (c.Path != null)
+                    line.Append(" framed ").Append(c.Path).Append(" (box ").Append(c.Box.ToString("F1"))
+                        .Append(float.IsNaN(c.HeadIn.x) ? ", no head point)" : ", head point at " + c.HeadIn.ToString("F2") + " of it)");
                 if (c.Framed) line.Append(" at ").Append(c.Centre.ToString("F1")).Append(" radius ").Append(c.Radius.ToString("F1"))
                     .Append(" from ").Append(c.Direction.ToString("F2"));
             }
@@ -485,7 +491,7 @@ namespace FFXU.Runtime.UI.Battle
             if (list.Draws.Count == 0) return Skip(ref c, "nothing to draw");
             if (now - list.First < 0.25) return Skip(ref c, "new");
             if (!Aim(actor, b, model, list, out var centre, out var direction, out float radius, out float close)) return Skip(ref c, "no framing");
-            c.Close = close;
+            c.Close = close; c.Path = _path; c.Box = _box; c.HeadIn = _headIn;
             if (c.Framed && (centre - c.Centre).sqrMagnitude < 2.25f * c.Radius * c.Radius)
             {
                 // The camera turns and zooms gently, but stays on its subject. A leap crosses the field in a few
@@ -888,6 +894,9 @@ namespace FFXU.Runtime.UI.Battle
             return true;
         }
 
+        private string? _path;
+        private Vector3 _box, _headIn;
+
         /// <summary>
         /// Where a battler's portrait camera looks: at a party member's head and shoulders, at a fiend's or an aeon's
         /// head and upper body when the game gives its head point (<see cref="HeadFrame"/>), else at all of a fiend
@@ -896,7 +905,7 @@ namespace FFXU.Runtime.UI.Battle
         /// </summary>
         private bool Aim(Actor a, BattlerInfo b, ClassicLibrary.Instance model, DrawList list, out Vector3 centre, out Vector3 direction, out float radius, out float close)
         {
-            close = 0;
+            close = 0; _path = null;
             var root = GameStateView.FieldPoint(a.Position);
             direction = Vector3.forward; centre = root; radius = 0;
             // the meshes say where the body is (a skeleton may hold bones far from it)
@@ -925,19 +934,22 @@ namespace FFXU.Runtime.UI.Battle
                     // newest snapshot's: in a fast move those are further apart than the picture is wide
                     radius = .19f * list.Height;
                     centre = .5f * (list.HeadBone.position + list.CrownBone.position) - .22f * radius * Vector3.up;
+                    _path = "person";
                 }
-                else radius = .36f * size.magnitude;
+                else { radius = .36f * size.magnitude; _path = "person (no head)"; }
             }
             else if (b.HasHead && Face(model, list, GameStateView.FieldPoint(new Vector3(b.HeadX, b.HeadY, b.HeadZ)), box, out var faceCentre, out float faceRadius, out float faceReach))
             {
                 // lane B28: on the part of the body the game's head point hangs on (its point 1's bone), not on all of it
                 centre = faceCentre; radius = faceRadius; close = faceReach;
+                _path = "face";
             }
             else if (b.HasHead && HeadFrame(GameStateView.FieldPoint(new Vector3(b.HeadX, b.HeadY, b.HeadZ)),
                          GameStateView.FieldPoint(new Vector3(b.HeadX, b.Feet, b.HeadZ)), box, out var headCentre, out float headRadius))
             {
                 // a skin that cannot be read: on the head point itself
                 centre = headCentre; radius = headRadius;
+                _path = "head point";
             }
             else if (h > 1.35f * w)
             {
@@ -959,10 +971,19 @@ namespace FFXU.Runtime.UI.Battle
                 }
                 if (n > 0) centre = sum / n;
                 centre.y = top - .50f * radius;
+                _path = "tall";
             }
             // all of it: a little inside its box, whose corners a body does not reach
-            else radius = .30f * size.magnitude;
+            else { radius = .30f * size.magnitude; _path = "all"; }
             if (!(radius > 1e-3f) || float.IsNaN(centre.x + centre.y + centre.z)) return false;
+            // for the checks: the body's box and where the head point is in it (0..1 each way; NaN: none)
+            _box = size;
+            _headIn = new Vector3(float.NaN, 0, 0);
+            if (b.HasHead)
+            {
+                var hp = GameStateView.FieldPoint(new Vector3(b.HeadX, b.HeadY, b.HeadZ));
+                _headIn = new Vector3((hp.x - min.x) / Mathf.Max(size.x, 1e-3f), (hp.y - min.y) / Mathf.Max(size.y, 1e-3f), (hp.z - min.z) / Mathf.Max(size.z, 1e-3f));
+            }
 
             // its opponents' side
             int others = b.Monster ? _partyCount : _foeCount;
