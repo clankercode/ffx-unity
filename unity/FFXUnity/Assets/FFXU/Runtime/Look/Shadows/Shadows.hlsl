@@ -1,0 +1,62 @@
+// FFXU (lane R7, shadows): the main light's real-time shadow for the classic shaders, Remastered look only.
+// Under the global keyword FFXU_SHADOWS (ShadowSettings turns it on with Shadows Low or High, never in Classic);
+// without it every function here is a constant 1 and the classic shaders draw exactly what they drew before.
+#ifndef FFXU_SHADOWS_INCLUDED
+#define FFXU_SHADOWS_INCLUDED
+#if FFXU_SHADOW_CASTER
+    // the ShadowCaster pass: the classic vertex (skinning, cloth, morphs) moved into the light's clip space with
+    // URP's depth and normal biases (_LightDirection is set per light by URP's shadow pass)
+    #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
+    float3 _LightDirection;
+    float4 FfxuShadowCasterClip(float3 world, float3 normal)
+    {
+        float lenSq = dot(normal, normal);
+        float3 n = lenSq > 1e-8 ? normal * rsqrt(lenSq) : _LightDirection;
+        return ApplyShadowClamping(TransformWorldToHClip(ApplyShadowBias(world, n, _LightDirection)));
+    }
+    float3 FfxuMapShadow(float3 baked, float3 world, float3 normal) { return 1; }
+    float FfxuKeyShadow(float3 world) { return 1; }
+#elif FFXU_SHADOWS
+    // URP's cascaded main-light shadow map, soft filtered (the asset's soft shadows are on in Low and High)
+    #ifndef _MAIN_LIGHT_SHADOWS_CASCADE
+    #define _MAIN_LIGHT_SHADOWS_CASCADE 1
+    #endif
+    #ifndef _SHADOWS_SOFT
+    #define _SHADOWS_SOFT 1
+    #endif
+    #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
+    // x: the room's strength (0 none, 1 full), y: 1 while shadows are drawn
+    float4 _FfxuShadow;
+    // the light that casts: the direction towards it (world)
+    float4 _FfxuShadowToLight;
+    /// <summary>The shadow at a point: 1 lit, 0 in full shadow, faded out towards the shadow distance.</summary>
+    float FfxuShadow(float3 world)
+    {
+        float s = MainLightRealtimeShadow(TransformWorldToShadowCoord(world));
+        return lerp(s, 1, GetMainLightShadowFade(world));
+    }
+    /// <summary>
+    /// The map's receive term: a factor for the baked colour. Lit ground (bright baked colour) darkens by the room's
+    /// strength; ground the artists already shaded hardly changes; faces turned from the light are left alone (their
+    /// bake has the shade).
+    /// </summary>
+    float3 FfxuMapShadow(float3 baked, float3 world, float3 normal)
+    {
+        if (_FfxuShadow.y < .5 || _FfxuShadow.x <= 0) return 1;
+        float lum = dot(baked, float3(.299, .587, .114));
+        float lit = smoothstep(.08, .45, lum);
+        float facing = dot(normal, normal) < 1e-8 ? 1 : saturate(dot(normalize(normal), _FfxuShadowToLight.xyz) * 4 + .5);
+        float k = _FfxuShadow.x * lit * facing * (1 - FfxuShadow(world));
+        return 1 - k;
+    }
+    /// <summary>The characters' key light (light 0) under the shadow, by the room's strength.</summary>
+    float FfxuKeyShadow(float3 world)
+    {
+        if (_FfxuShadow.y < .5 || _FfxuShadow.x <= 0) return 1;
+        return 1 - _FfxuShadow.x * (1 - FfxuShadow(world));
+    }
+#else
+    float3 FfxuMapShadow(float3 baked, float3 world, float3 normal) { return 1; }
+    float FfxuKeyShadow(float3 world) { return 1; }
+#endif
+#endif

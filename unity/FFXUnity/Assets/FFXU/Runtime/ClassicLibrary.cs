@@ -182,6 +182,7 @@ namespace FFXU.Runtime
                 var x = valid ? _extras.Materials[index] : new MaterialExtras();
                 Textures.TryGetValue(valid ? _extras.BaseTextures[index] : -1, out var tex);
                 m = ClassicMaterials.Apply(x, tex, order, _kind == "chr", _kind == "map2d");
+                Looks.ShadowSettings.Material(m, _kind); // lane R7: casts and receives (Remastered only)
                 if (ClassicMaterials.IsWater(x)) _fetch.BindWater(m, x, _name);
                 return _materials[(index, order)] = m;
             }
@@ -210,8 +211,7 @@ namespace FFXU.Runtime
                     for (int i = 0; i < mats.Length; i++) mats[i] = MaterialFor(mesh.materialIndices[i], order);
                     r.sharedMaterials = mats;
                     if (_kind == "chr") Effects.ClothView.Bind(result, r, meta, mats, _extras.Cloth[mesh.meshIndex], mesh.primitiveIndices);
-                    r.shadowCastingMode = ShadowCastingMode.Off;
-                    r.receiveShadows = false;
+                    Looks.ShadowSettings.Renderer(r, _kind, meta.ObjId); // lane R7: casters (Remastered only)
                     // lane B22: each submesh's game model id (submesh i is primitive primitiveIndices[i])
                     var ids = mesh.meshIndex < _extras.PrimitiveModelIds.Length ? _extras.PrimitiveModelIds[mesh.meshIndex] : Array.Empty<int>();
                     var submeshModels = new int[mesh.primitiveIndices.Length];
