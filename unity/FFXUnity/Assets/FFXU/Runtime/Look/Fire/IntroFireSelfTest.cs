@@ -64,7 +64,7 @@ namespace FFXU.Runtime.Looks.Fire
             foreach (var o in FindObjectsByType<FpsOverlay>(FindObjectsSortMode.None)) o.enabled = false;
         }
 
-        private static bool CampfireInFrame(FireRuntime fireRt, out Vector3 vp)
+        internal static bool CampfireInFrame(FireRuntime fireRt, out Vector3 vp)
         {
             vp = default;
             var cam = StateView3D.ClassicCamera;
@@ -82,7 +82,7 @@ namespace FFXU.Runtime.Looks.Fire
         /// Advances from loopdemo (0x15d) -> Title (0x17) -> New Game -> znkd0600 (0x15d, party around the campfire).
         /// Matches MediaSelfTest.FromTitle without touching any save file.
         /// </summary>
-        private IEnumerator EnterNewGameCampfire(GameHost host, EffectsRuntime effects, FireRuntime fireRt, Func<bool> late)
+        internal static IEnumerator EnterNewGameCampfire(GameHost host, EffectsRuntime effects, FireRuntime fireRt, Func<bool> late)
         {
             bool leftInitial = false;
             bool sawTitle = false;

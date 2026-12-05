@@ -11,6 +11,7 @@ look data).
 | Caustic glass | `CausticGlass/` | The two together: moving frosted water glass over a picture |
 | Look passes | `LookPasses.cs` | The full-screen passes that are on this frame; the world camera enqueues them |
 | Test view | `LookTest.cs` | `--look-test=...`: pictures and costs (dev builds) |
+| Live look | `LiveLook/` | The one Classic / Remastered state: F7, Settings › Graphics › Look, `--look=` (lane B67) |
 
 ## Caustics
 
@@ -205,3 +206,38 @@ The menu's own bench (`--selftest-pc-menu-bench --devsave=7`) on the same box, t
   background, 4 ms of the open frame are in the late-update scripts and rendering stays at 1 ms. That spike is
   not the glass's (it does nothing on the open frame) and is in the project's backlog.
 - With the glass starting on the open frame instead of after the still, a warm open passed 6 of 10.
+
+## Live look (Classic / Remastered)
+
+`LiveLook` is the whole game's look. `LiveLook.Classic` is true while the game's own picture is drawn (what the
+developer-save sweep measures); every remaster feature reads it each frame or listens to `LiveLook.Changed`.
+
+- **Who sets it.** F7 (`FfxuAction.LookToggle`, fixed and kept from the game), the Settings › Graphics row "Look", and
+  at start the saved `UserSettings.ClassicLook`. `--look=classic` or `--look=remastered` pins it for the run: F7 and the
+  row do nothing (the row says "(command line)"), so the sweep can't be switched by accident.
+- **Pinned Classic** (`LiveLook.ClassicOnly`) builds nothing of the Remastered look, exactly as before the switch
+  existed: no foliage copies, no shadow casters or receive flags, no underwater runtime, no flora atlas.
+- **A switchable run** keeps both looks resident, so the frame of the press is already the other look and builds
+  nothing: the room's foliage is built for the Remastered setting and only handed back (`FoliageRuntime.Apply(false)`),
+  materials keep their shadow receive flag and renderers their caster mode (with the `FFXU_SHADOWS` keyword off they
+  change nothing drawn), and the runtime copy of the pipeline asset is made at start.
+
+What each feature does on a switch:
+
+| Feature | On F7 |
+| --- | --- |
+| Foliage and flora (wind, moss, grass, bushes, sea plants) | Materials and meshes swapped back and forth; grass and flora passes stop drawing |
+| Shadows | Quality Off/Low/High re-applied the same frame; Off restores the pipeline's 8 shadow fields |
+| Anti-aliasing | Post pass removed or added, MSAA samples on the pipeline copy and camera re-applied |
+| Ground blobs | Drawn in Classic (and Remastered with Shadows Off), read per frame |
+| Underwater | The look snaps off or on (no ease); the game's overlay draws come back with the rebuilt capture |
+| Recreated effects (footprints, pyreflies, fire) | Handed back at the press: running ones killed, taken events forgotten so the game's own draws return |
+| Dream filter, battle shatter | The screen passes' look is read per frame |
+| Ragdolls | A KO'd fighter lying as a ragdoll is handed back to the game's pose |
+| Item pickups | Toasts in Remastered, the game's window in Classic (from the next pickup) |
+| Battle UI colours (tabs, Sensor, Overdrive screens) | USS class switched at the next render |
+| Results and field-menu backdrops | Read per frame |
+| Render scale and upscaler | Not part of the look (the player's display choice in both looks) |
+
+Nothing waits for a room load. The self-check and costs: `docs/dev-tools.md`, "Live look check".
+

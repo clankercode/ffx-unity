@@ -134,6 +134,45 @@ render thread and the GPU (mean/p95/p99), as `ffxu intro-fire bench` log lines a
 measures the fire on once per firelight reach (lane B65; 56 is the old pass, 30 the default). `--fire-light-reach=N`
 sets the campfire's reach for a whole run.
 
+## Live look check
+
+F7 (or Settings › Graphics › Look) switches the whole game between the Classic and the Remastered look while playing
+(lane B67, `unity/FFXUnity/Assets/FFXU/Runtime/Look/README.md`, "Live look"). `--look=classic` or `--look=remastered`
+pins the look for a run; the sweep runs with `--look=classic`, so F7 can't switch it.
+
+`--selftest-live-look=DIR` (dev builds) proves the switch against the pinned looks. With the sweep's own hold
+(`--devsave=N --shot=FILE --hold-shot --hold-update=U --hide-actors`), at the held update it takes `start.png`, presses
+F7 on a virtual keyboard and takes the press frame (`press.png`) and the second frame after it (`after2.png`), then
+F7 again (`back-press.png`, `back2.png`). It fails when the press frame and the second frame differ (the switch took
+more than one frame), when the start and the way back differ (something wasn't restored), or when F7 changed a pinned
+run's picture. Run it three times per save, unpinned, `--look=classic` and `--look=remastered`, and compare the
+unpinned run's `press.png` with the Classic run's `start.png` (and `back2.png` with the Remastered one's) using
+`tools/compare-refs.py`.
+
+`--live-look-cost=N` (with `--selftest-live-look=DIR`, no hold) waits for the field (`--live-look-campfire`: the
+opening's campfire from a New Game), runs uncapped and presses F7 N times a second apart. `DIR/cost.txt` and
+`ffxu look cost:` lines give, per look and for the press frames, the player loop's work (the profiler's "Main
+Thread"), the main thread's frame time minus its named waits, the render thread and the GPU (mean, p95, p99, max; the
+GPU's worst of the press frame and the three after it, its timings arriving late), then every frame over 16 ms with
+its distance to the nearest press. Use an `--exclusive` GPU run. `--live-look-markers` (diagnosis, off by default)
+also logs the biggest main-thread profiler markers on the slow frames after a press.
+`--live-look-steady=S` instead holds the start look S seconds with no press and adds the memory in use at the end
+(process resident, Unity's own, the graphics driver's, managed); with `--look=classic` (nothing Remastered built) and
+unpinned with `--live-look-start=classic` (everything resident, switched off) it gives what keeping the Remastered
+parts loaded costs in Classic.
+
+### The wipe view (designed, not built)
+
+A dev-menu "Look wipe" that splits the screen at a draggable line, Classic left, Remastered right, needs both looks in
+one frame. The look is global state today: the `FFXU_SHADOWS` keyword, the foliage's shared-material swap, the
+effect capture's skip list and the pipeline asset's shadow and MSAA fields are per frame, not per camera. The design:
+a second camera that renders the world into a half-width target only while the wipe is open, with
+`RenderPipelineManager.beginCameraRendering` putting the Classic state in place for that camera (keyword off, the
+game's materials through a per-renderer `MaterialPropertyBlock`-free swap list, the classic effect mesh) and
+`endCameraRendering` putting the Remastered state back; a final pass composites the two at the line. Its cost is a
+second world render (about the Classic frame's GPU time again) and two material swaps per frame, which is why it
+waits for its own lane.
+
 ## Benchmarks
 
 Build a Linux player (`FFXU_UNITY_SOURCE=head tools/unity.sh build linux64`) and set `FFXU_GUI_ISOLATION` to the directory of the `isolating-gui-runs` skill. Then:

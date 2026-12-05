@@ -123,7 +123,7 @@ namespace FFXU.Runtime.UI
             // Right, and only where that one tap is the game's page switch (TOBtlGetMainPad, TOBtlGetLeftPad/RightPad)
             _tabs = new VisualElement { name = "battle-tabs", pickingMode = PickingMode.Ignore };
             _tabs.AddToClassList("battle-tabs");
-            _tabs.EnableInClassList("battle-tabs-classic", GameSettings.ForceClassic);
+            _tabs.EnableInClassList("battle-tabs-classic", Looks.LiveLook.Classic);
             _panel.Add(_tabs);
             for (int i = 0; i < 3; i++)
             {
@@ -153,7 +153,7 @@ namespace FFXU.Runtime.UI
             _helpBox.AddToClassList("battle-help-box");
             safe.Add(_helpBox);
             _help = Ui.Label(_helpBox, "battle-help");
-            _sensor = new SensorView(safe, _helpBox, _help, GameSettings.ForceClassic);
+            _sensor = new SensorView(safe, _helpBox, _help, Looks.LiveLook.Classic);
             _end = new BattleEndView(root, ui);
             _status = new BattleStatusLine(root);
             Ui.Show(_panel, false);
@@ -177,8 +177,17 @@ namespace FFXU.Runtime.UI
             });
         }
 
+        private int _lookRevision = Looks.LiveLook.Revision;
+
         internal void Render(Snapshot s, UiText text)
         {
+            if (_lookRevision != Looks.LiveLook.Revision)
+            {
+                // lane B67: F7 in a battle: the tabs' and the Sensor's colours follow the look
+                _lookRevision = Looks.LiveLook.Revision;
+                _tabs.EnableInClassList("battle-tabs-classic", Looks.LiveLook.Classic);
+                _sensor.SetClassic(Looks.LiveLook.Classic);
+            }
             _end.Render(s, text);
             _status.Render(s, text);
             var sensor = BattleData.Shared.Sensor;
