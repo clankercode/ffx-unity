@@ -111,7 +111,7 @@ namespace FFXU.Runtime
         private void Update()
         {
             bool started = GameHost.Instance is { Started: true };
-            if (started && Keyboard.current?.minusKey.wasPressedThisFrame == true) Visible = !Visible;
+            if (started && FfxuKeys.Pressed(FfxuAction.FpsHud)) Visible = !Visible;
             bool show = Visible && started && !_overlay.IsShowing;
             if (show != IsShowing)
             {
