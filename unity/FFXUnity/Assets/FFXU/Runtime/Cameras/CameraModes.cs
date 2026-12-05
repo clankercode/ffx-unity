@@ -94,6 +94,12 @@ namespace FFXU.Runtime.Cameras
         /// <summary>The third-person boom at zoom 1, in leader heights (3.2 at first; the owner asked for 3× that,
         /// 2026-12-05). The room's walls and scenery still pull it in.</summary>
         internal const float ThirdBoomHeights = 9.6f;
+        /// <summary>
+        /// The third-person boom also stops at the walkable floor's edge (the walk mesh), not only at the room's own
+        /// scenery. Off by default (owner, 2026-12-05: "yes, we'll correct issues later if they arise"): on narrow paths
+        /// the floor's edge kept the camera within about 2 body heights. The operations menu's Camera section toggles it.
+        /// </summary>
+        internal static bool StopAtFloorEdge;
         private readonly object _pauseOwner = new object();
         private bool _holding, _locked;
         private Vector3 _freePosition, _pivot, _eye;
@@ -132,6 +138,7 @@ namespace FFXU.Runtime.Cameras
             OperationRows.Remove(Section);
             OperationRows.Add(Section, "Mode", ReadMode, direction => Ask((CameraMode)(((int)Asked + Math.Sign(direction) + 4) % 4)));
             OperationRows.Number(Section, "Third-person distance", () => _zoom, v => _zoom = v, MinZoom, MaxZoom, .15f, "0.00", "×");
+            OperationRows.Toggle(Section, "Boom stops at the floor's edge", () => StopAtFloorEdge, v => StopAtFloorEdge = v);
         }
 
         private string ReadMode()
@@ -444,7 +451,8 @@ namespace FFXU.Runtime.Cameras
             var wanted = CameraMath.Orbit(_pivot, _yaw, pitch, h * ThirdBoomHeights * _zoom);
             // the boom stops at the floor's edge (the walk mesh), and in front of the room's own plants, rocks and
             // overhangs (its triangles): pulled in at once, let out again slowly so it doesn't pump
-            var at = CameraMath.ClampBoom(_pivot, wanted, _floor, 0, h * .2f, h * .6f);
+            // past the floor's edge the boom still keeps clear of the floor below it (the room's triangles stop it at walls)
+            var at = CameraMath.ClampBoom(_pivot, wanted, _floor, StopAtFloorEdge ? 0 : float.PositiveInfinity, h * .2f, h * .6f);
             _room.Tick(StateView3D.Instance);
             float full = (at - _pivot).magnitude;
             float reach = Mathf.Max(_room.Reach(_pivot, at, h * .12f), Mathf.Min(full, h * .3f));
