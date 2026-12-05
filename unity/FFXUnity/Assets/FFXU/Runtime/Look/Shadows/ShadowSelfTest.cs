@@ -82,7 +82,13 @@ namespace FFXU.Runtime.Looks
 
         private IEnumerator Run()
         {
-            while (!Settled()) { if (Time.realtimeSinceStartupAsDouble > 240) { Finish(false, "the field never settled"); yield break; } yield return null; }
+            // a developer save may open on a scene: the field settles when the player has control (at most 4 minutes)
+            while (!Settled())
+            {
+                if (Time.realtimeSinceStartupAsDouble > 240) { Finish(false, "the field never settled"); yield break; }
+                Progress("waiting for the field (a scene may be playing)");
+                yield return null;
+            }
             Progress("settled");
             yield return Seconds(2, "the room settles");
             yield return Room();
