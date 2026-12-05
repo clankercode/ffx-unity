@@ -161,6 +161,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Weapon and Armor lists (Right on the command menu, to the page with Weapon/Armor/Escape). Each row should name the
     piece ("Longsword", "Metal Shield"), never `0x5000` or a blank. Checked on developer save 51 in both looks.
     Result:
+25. **The operations menu's X, and pauses that don't undo each other** (landed with ops-close; in the first build
+    after 036). Open the operations menu (`\` twice): an X at its top right closes it with a click, and the click
+    doesn't reach the game. Then: set Camera › Mode to Free (the game holds), open F12, press "Pause updates", then
+    "Resume updates": the game should stay held (F12 says who still holds it) until you leave Free. The same with the
+    room map (M) opened and closed while Free holds. No run clicked the X with a real mouse yet.
+    Result:
 
 ## Done
 
