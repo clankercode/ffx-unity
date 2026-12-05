@@ -271,6 +271,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     game's normal pace while everything else runs fast. At ×1 nothing changes. Settings › Game, "Flickering lights at
     normal speed", turns it off. Your save 51 (Valefor and Garuda) at ×2 shows the falls.
     Result:
+42. **Plants in the wind and grass on the ground** (your picks A and B; lane R6; landed da8a520; in the first build
+    after 042). In Remastered the game's own plants bend in passing gusts of wind, let light through their leaves and
+    vary a little in tint; plants under water sway with a current instead. Grassy ground near the paths grows real
+    blades of grass. Walk Besaid's beach, the crossroads, the valley and the village. Settings › Graphics, "Foliage":
+    Off, Low or High (High by default). Entering a room can hitch once for a moment while the grass is set up.
+    Result:
 
 ## Done
 
