@@ -29,8 +29,8 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 # The classes, in the order the contact sheet shows them.
-CLASSES = ("leaf-card", "frond", "grass-card", "ground-grass", "other")
-FOLIAGE = {"leaf-card", "frond", "grass-card", "ground-grass"}
+CLASSES = ("leaf-card", "frond", "grass-card", "sea-plant", "ground-grass", "other")
+FOLIAGE = {"leaf-card", "frond", "grass-card", "sea-plant", "ground-grass"}
 
 
 def read_glb(path):
@@ -166,11 +166,14 @@ def classify(m):
     cut_share = m["texture"]["cut_share"] if m["texture"] else 0
     upright = m["mesh"]["upright_share"]
     if cut and cut_share > .15 and ragged > 3 and greenish > .35:
-        return "grass-card" if upright > .6 and m["mesh"]["bounds"] and m["mesh"]["bounds"][1][1] - m["mesh"]["bounds"][0][1] < 25 and greenish > .6 else "leaf-card"
+        return "grass-card" if upright > .6 and m["mesh"]["bounds"] and m["mesh"]["bounds"][1][1] - m["mesh"]["bounds"][0][1] < 4.5 and greenish > .6 else "leaf-card"
     saturation = _saturation(m["texture"]["mean_rgb"]) if m["texture"] else 0
     # a frond: a dry or brown palm leaf, cut, ragged and two-sided (not a white bird or a grey cloth: coloured)
     if cut and cut_share > .15 and ragged > 3 and m["two_sided"] and saturation > .25:
         return "frond"
+    # underwater coral, anemones, sea fans and kelp: often one-sided and pink/red/purple/cyan
+    if m.get("underwater") and cut and cut_share > .15 and ragged > 3 and (saturation > .18 or greenish > .25):
+        return "sea-plant"
     # ground grass: a level, uncut surface whose texture is mostly green and saturated (not a green cloth or sand)
     green = m["texture"]["green_share"] if m["texture"] else 0
     if not cut and greenish > .45 and green > .15 and saturation > .35 and upright < .35:
