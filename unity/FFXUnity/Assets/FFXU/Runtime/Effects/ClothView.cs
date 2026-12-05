@@ -146,6 +146,14 @@ namespace FFXU.Runtime.Effects
         public int Late { get; private set; }
         public int MovingUpdates { get; private set; }
         public int TidusMovingUpdates { get; private set; }
+        /// <summary>
+        /// Lane B71: whether a fresh update measures how far each cloth point moved in its character's space (two
+        /// inverse matrices a character and two transforms a point; about 1.4 ms an update at kami01 under Mono). Only
+        /// the effects self-test reads it (<see cref="MovingUpdates"/>, <see cref="TidusMovingUpdates"/>, Shown's
+        /// Moving and MostMoved); without it those stay 0.
+        /// </summary>
+        internal static bool MeasureMotion { get; set; } =
+            GameSettings.Flag("selftest-effects") || GameSettings.Flag("selftest-effects-battle");
         public (int Characters, int Segments, int Vertices, int Weighted, int Moving, float MostMoved, int Unmatched) Shown { get; private set; }
 
         private Frame Ensure(FfxGame game, uint update, uint keep)
@@ -207,8 +215,9 @@ namespace FFXU.Runtime.Effects
                 if (model == null || !f.Shown) continue;
                 bool any = false;
                 if (model.Cloth.Count == 0 && cur == null) continue;
-                Matrix4x4 inverse = GameStateView.FieldTransform(a.World).Matrix.inverse;
-                Matrix4x4 beforeInverse = f.Previous != null ? GameStateView.FieldTransform(f.Previous.World).Matrix.inverse : inverse;
+                bool measure = MeasureMotion;
+                Matrix4x4 inverse = measure ? GameStateView.FieldTransform(a.World).Matrix.inverse : Matrix4x4.identity;
+                Matrix4x4 beforeInverse = measure && f.Previous != null ? GameStateView.FieldTransform(f.Previous.World).Matrix.inverse : inverse;
                 if (f.Previous == null || !view.Interpolates(f.Previous, a)) beforeInverse = inverse;
                 foreach (var item in model.Cloth)
                 {
@@ -233,7 +242,7 @@ namespace FFXU.Runtime.Effects
                             _texels[2 * next + 1] = Texel(q, w);
                             if (w <= 0 || !Finite(q)) continue;
                             weighted++;
-                            if (pi < 0 || wb <= 0 || !Finite(old)) continue;
+                            if (!measure || pi < 0 || wb <= 0 || !Finite(old)) continue;
                             float distance = Vector3.Distance(inverse.MultiplyPoint3x4(q), beforeInverse.MultiplyPoint3x4(old));
                             most = Mathf.Max(most, distance);
                             if (distance > .0001f) { moving++; tidus |= a.Model == "c001"; }

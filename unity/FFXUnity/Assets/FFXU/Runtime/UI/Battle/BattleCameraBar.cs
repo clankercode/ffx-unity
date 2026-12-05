@@ -66,13 +66,16 @@ namespace FFXU.Runtime.UI.Battle
         private Key _shownKey;
         /// <summary>The game of the last update (a click's ask goes through it).</summary>
         private FfxGame? _game;
+        /// <summary>The look revision the classic class was set for (lane B67: F7 switches it while playing).</summary>
+        private int _lookRevision;
 
         internal BattleCameraBar(VisualElement safe, BattleCameras cameras)
         {
             _cameras = cameras;
             _tool = new VisualElement { name = "battle-cameras" };
             _tool.AddToClassList("cam-tool");
-            _tool.EnableInClassList("cam-classic", GameSettings.ForceClassic);
+            _tool.EnableInClassList("cam-classic", Looks.LiveLook.Classic);
+            _lookRevision = Looks.LiveLook.Revision;
             safe.Add(_tool);
             _indicator = new Label { name = "battle-cameras-indicator", pickingMode = PickingMode.Position };
             _indicator.AddToClassList("cam-indicator");
@@ -166,6 +169,11 @@ namespace FFXU.Runtime.UI.Battle
         {
             var c = _cameras;
             _game = game;
+            if (_lookRevision != Looks.LiveLook.Revision)
+            {
+                _lookRevision = Looks.LiveLook.Revision;
+                _tool.EnableInClassList("cam-classic", Looks.LiveLook.Classic);
+            }
             bool enabled = Enabled;
             // the setting switched off with a camera held: auto at once (the native side would otherwise keep the pick
             // until it has gone four seconds without a reader)
@@ -231,9 +239,9 @@ namespace FFXU.Runtime.UI.Battle
         internal void Place(GameHost? host)
         {
             if (_open && !_pinned && _leftAt >= 0 && Time.realtimeSinceStartupAsDouble - _leftAt >= LeaveSeconds) SetOpen(false);
-            if (!_drawn || host == null || !host.Focused || host.Captured || !_cameras.HasList) return;
-            bool pad = Gamepad.current is { } stick && stick.leftStickButton.wasPressedThisFrame;
-            if (pad || FfxuKeys.Pressed(FfxuAction.CameraNext)) Step(host.Game, 1);
+            if (!_drawn || host == null || !_cameras.HasList || !FfxuKeys.HotkeysFree(host)) return;
+            bool pad = FfxuKeys.PadPressedFree(host, Gamepad.current, FfxuKeys.PadLeftStick);
+            if (pad || FfxuKeys.PressedFree(host, FfxuAction.CameraNext)) Step(host.Game, 1);
         }
 
         /// <summary>For the checks and the pictures: the bar open, as a click on the indicator leaves it, or closed.</summary>

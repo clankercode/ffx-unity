@@ -24,6 +24,9 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         internal int CountShown => _count;
         internal VisualElement Root => _root;
 
+        /// <summary>Lane B67: the look's colours (<c>.od-classic</c>), switched live.</summary>
+        internal void SetClassic(bool classic) => _root.EnableInClassList("od-classic", classic);
+
         internal BushidoView(VisualElement parent, bool classic)
         {
             _root = new VisualElement { name = "od-bushido", pickingMode = PickingMode.Ignore };

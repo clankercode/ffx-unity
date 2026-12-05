@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using FFXU.Runtime.DebugTools;
+using FFXU.Runtime.UI.Text;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -484,6 +485,223 @@ namespace FFXU.Tests
             natErr.Start(17, 0, "Besaid Village", 70, 600, 10, 500.0);
             Assert.That(natErr.Tick(new RoomWarpSample(601, 70, 11, true, false, false, false, nativeError: "field menu is open"), 500.1), Is.EqualTo(RoomWarpStatus.Failed));
             Assert.That(natErr.Message, Does.Contain("field menu is open"));
+        }
+
+        // ---- 7. Keyboard & pad navigation, card rows, search, and hints (lane B72) --------------------------------------
+
+        [Test]
+        public void DirectionPickingFindsNearestInEachDirectionHandlesTiesAndEmptyCones()
+        {
+            // Fixed screen/world layout (+X right, +Y down, -Y up):
+            var positions = new Dictionary<int, Vector2>
+            {
+                { 10, new Vector2(0f, 0f) },        // origin
+                { 11, new Vector2(80f, 10f) },      // nearest right (within ±45°)
+                { 12, new Vector2(200f, 0f) },      // farther right
+                { 13, new Vector2(-60f, -20f) },    // nearest left (within ±45°)
+                { 14, new Vector2(15f, -90f) },     // nearest up (-Y)
+                { 15, new Vector2(-10f, 110f) },    // nearest down (+Y)
+                { 16, new Vector2(40f, 95f) },      // ~67° from right (outside right cone, inside down cone, nearer than 15)
+            };
+
+            Assert.That(RoomGraphNavigation.PickNearestInDirection(10, positions, Vector2.right), Is.EqualTo(11), "nearest right");
+            Assert.That(RoomGraphNavigation.PickNearestInDirection(10, positions, Vector2.left), Is.EqualTo(13), "nearest left");
+            Assert.That(RoomGraphNavigation.PickNearestInDirection(10, positions, Vector2.down), Is.EqualTo(14), "nearest up (-Y)");
+            Assert.That(RoomGraphNavigation.PickNearestInDirection(10, positions, Vector2.up), Is.EqualTo(16), "nearest down (+Y, 16 is closer than 15 and within ±45°)");
+
+            // From the rightmost node (12), nothing lies further right.
+            Assert.That(RoomGraphNavigation.PickNearestInDirection(12, positions, Vector2.right), Is.EqualTo(-1), "no room that way");
+
+            // From the leftmost node (13), nothing lies further left.
+            Assert.That(RoomGraphNavigation.PickNearestInDirection(13, positions, Vector2.left), Is.EqualTo(-1), "no room left of leftmost");
+
+            // Tie-breaking 1: exact same distance -> tighter angle wins.
+            var angleTie = new Dictionary<int, Vector2>
+            {
+                { 1, new Vector2(0f, 0f) },
+                { 2, new Vector2(100f * Mathf.Cos(30f * Mathf.Deg2Rad), 100f * Mathf.Sin(30f * Mathf.Deg2Rad)) },
+                { 3, new Vector2(100f, 0f) }, // exact 0° alignment
+            };
+            Assert.That(RoomGraphNavigation.PickNearestInDirection(1, angleTie, Vector2.right), Is.EqualTo(3), "exact alignment wins distance tie");
+
+            // Tie-breaking 2: exact same distance and symmetric angle -> lowest map ID wins deterministically.
+            var symTie = new Dictionary<int, Vector2>
+            {
+                { 1, new Vector2(0f, 0f) },
+                { 50, new Vector2(100f, -50f) },
+                { 20, new Vector2(100f, 50f) },
+            };
+            Assert.That(RoomGraphNavigation.PickNearestInDirection(1, symTie, Vector2.right), Is.EqualTo(20), "lowest map ID breaks symmetric tie");
+
+            // Invalid origin or zero direction returns -1.
+            Assert.That(RoomGraphNavigation.PickNearestInDirection(999, positions, Vector2.right), Is.EqualTo(-1));
+            Assert.That(RoomGraphNavigation.PickNearestInDirection(10, positions, Vector2.zero), Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void ViewFollowsSelectionWhenNearViewportEdge()
+        {
+            Vector2 viewSize = new Vector2(1280f, 720f);
+            Vector2 pan = Vector2.zero;
+            float zoom = 1f;
+
+            // Well inside the viewport: pan stays unchanged.
+            Vector2 centered = RoomGraphNavigation.EnsureVisiblePan(new Vector2(50f, -40f), pan, zoom, viewSize);
+            Assert.That(centered, Is.EqualTo(pan));
+
+            // Far past the right edge: pan shifts right so point sits inside safe margin.
+            Vector2 farRight = new Vector2(900f, 0f);
+            Vector2 newPan = RoomGraphNavigation.EnsureVisiblePan(farRight, pan, zoom, viewSize);
+            Assert.That(newPan.x, Is.GreaterThan(pan.x));
+            Vector2 screenAfter = RoomGraphView.WorldToScreen(farRight, newPan, zoom, viewSize);
+            Assert.That(screenAfter.x, Is.LessThanOrEqualTo(viewSize.x - 100f));
+            Assert.That(screenAfter.x, Is.GreaterThanOrEqualTo(100f));
+
+            // Far past top-left: pan shifts up-left.
+            Vector2 farTopLeft = new Vector2(-800f, -500f);
+            Vector2 panTL = RoomGraphNavigation.EnsureVisiblePan(farTopLeft, pan, zoom, viewSize);
+            Vector2 spTL = RoomGraphView.WorldToScreen(farTopLeft, panTL, zoom, viewSize);
+            Assert.That(spTL.x, Is.GreaterThanOrEqualTo(48f));
+            Assert.That(spTL.y, Is.GreaterThanOrEqualTo(44f));
+        }
+
+        [Test]
+        public void CardRowWalkingEntranceCycleLinkSelectionAndSearchWorkThroughView()
+        {
+            _host = new GameObject("room-graph nav test");
+            var view = _host.AddComponent<RoomGraphView>();
+            var root = new VisualElement();
+            Assert.That(view.Build(root), Is.True);
+
+            var rooms = new[]
+            {
+                new RoomNode(70, "bsil0000", "/map/bsil/bsil00/", "bsil", "Besaid - Beach", "besaid"),
+                new RoomNode(17, "bsvr0000", "/map/bsvr/bsvr00/", "bsvr", "Besaid Village", "besaid"),
+                new RoomNode(45, "ptkl0000", "/map/ptkl/ptkl00/", "ptkl", "Kilika - Port", "kilika"),
+            };
+            var exits = new Dictionary<int, IReadOnlyList<int>>
+            {
+                { 70, new[] { 17 } },
+                { 17, new[] { 70 } },
+                { 45, new[] { 70 } }, // one-way incoming into 70
+            };
+            var entrances = new Dictionary<int, IReadOnlyList<int>>
+            {
+                { 70, new[] { 0, 2, 4 } },
+                { 17, new[] { 0 } },
+                { 45, new[] { 0 } },
+            };
+            var model = RoomGraphData.BuildModel("nav-key", "us", rooms, exits, entrances);
+            view.WarpCheckOverride = (m, e) => null;
+
+            // Open starts with current room selected and hover card shown.
+            view.OpenForTest(model, currentMap: 70);
+            Assert.That(view.CursorMap, Is.EqualTo(70));
+            Assert.That(view.HoverCardVisible, Is.True);
+            Assert.That(view.DetailsCardVisible, Is.False);
+            Assert.That(view.InputState, Is.EqualTo(RoomGraphInputState.Graph));
+
+            // Pin details card for selected room -> starts focused on Warp here; Entrance is above, links below.
+            view.OpenCardForCursor();
+            Assert.That(view.DetailsCardVisible, Is.True);
+            Assert.That(view.InputState, Is.EqualTo(RoomGraphInputState.Card));
+            Assert.That(view.CardRowCount, Is.EqualTo(4), "Entrance, Warp, Exit #17, One-way incoming #45");
+            Assert.That(view.FocusedCardRowKind, Is.EqualTo(RoomGraphCardRowKind.Warp));
+
+            // Walk up to Entrance row and cycle entrances forward and backward.
+            view.StepCardRow(-1);
+            Assert.That(view.FocusedCardRowKind, Is.EqualTo(RoomGraphCardRowKind.Entrance));
+            Assert.That(view.SelectedEntrance, Is.EqualTo(0));
+            view.StepEntrance(1);
+            Assert.That(view.SelectedEntrance, Is.EqualTo(2));
+            view.StepEntrance(1);
+            Assert.That(view.SelectedEntrance, Is.EqualTo(4));
+            view.StepEntrance(1);
+            Assert.That(view.SelectedEntrance, Is.EqualTo(0), "wraps around forward");
+            view.StepEntrance(-1);
+            Assert.That(view.SelectedEntrance, Is.EqualTo(4), "wraps around backward");
+
+            // Walk down past Warp to Exit #17, then apply it to select room 17.
+            view.StepCardRow(1);
+            Assert.That(view.FocusedCardRowKind, Is.EqualTo(RoomGraphCardRowKind.Warp));
+            view.StepCardRow(1);
+            Assert.That(view.FocusedCardRowKind, Is.EqualTo(RoomGraphCardRowKind.Link));
+            Assert.That(view.FocusedCardRowTargetMap, Is.EqualTo(17));
+            view.ApplyFocusedCardRow();
+            Assert.That(view.SelectedMap, Is.EqualTo(17));
+            Assert.That(view.CursorMap, Is.EqualTo(17));
+            Assert.That(view.CardRowCount, Is.EqualTo(2), "single-entrance room 17 has Warp + Exit #70");
+            Assert.That(view.FocusedCardRowKind, Is.EqualTo(RoomGraphCardRowKind.Warp));
+
+            // First Esc (UnpinCard) closes details card and returns to Graph mode with hover card on cursor room.
+            view.UnpinCard();
+            Assert.That(view.DetailsCardVisible, Is.False);
+            Assert.That(view.IsOpen, Is.True);
+            Assert.That(view.InputState, Is.EqualTo(RoomGraphInputState.Graph));
+            Assert.That(view.CursorMap, Is.EqualTo(17));
+            Assert.That(view.HoverCardVisible, Is.True);
+
+            // Search focus, walk matches with down/up, confirm jumps and opens card.
+            view.FocusSearch(fromSlash: true);
+            Assert.That(view.InputState, Is.EqualTo(RoomGraphInputState.Search));
+            view.SetSearchQueryForTest("Besaid");
+            Assert.That(view.SearchMatches.Count, Is.EqualTo(2));
+            Assert.That(view.SearchMatchIndex, Is.EqualTo(0));
+            view.StepSearchMatch(1);
+            Assert.That(view.SearchMatchIndex, Is.EqualTo(1));
+            int chosenMap = view.SearchMatches[1].Map;
+            Assert.That(view.ConfirmSearchMatch(), Is.True);
+            Assert.That(view.InputState, Is.EqualTo(RoomGraphInputState.Card));
+            Assert.That(view.SelectedMap, Is.EqualTo(chosenMap));
+            Assert.That(view.FocusedCardRowKind, Is.EqualTo(RoomGraphCardRowKind.Warp));
+        }
+
+        [Test]
+        public void HintTextMatchesEachStateAndInputDevice()
+        {
+            // Pure HintText checks across Graph / Card / Search and Keyboard / Xbox / PlayStation.
+            string kbGraph = RoomGraphNavigation.HintText(RoomGraphInputState.Graph, PromptDevice.Keyboard);
+            Assert.That(kbGraph, Does.Contain("WASD").And.Contain("Enter").And.Contain("/: search").And.Contain("Esc: close"));
+
+            string kbCardNoEnt = RoomGraphNavigation.HintText(RoomGraphInputState.Card, PromptDevice.Keyboard, hasEntrancePicker: false);
+            Assert.That(kbCardNoEnt, Does.Contain("↑↓: rows").And.Contain("Enter: apply").And.Contain("Esc: back"));
+            Assert.That(kbCardNoEnt, Does.Not.Contain("entrance"));
+
+            string kbCardEnt = RoomGraphNavigation.HintText(RoomGraphInputState.Card, PromptDevice.Keyboard, hasEntrancePicker: true);
+            Assert.That(kbCardEnt, Does.Contain("←→: entrance").And.Contain("Enter: apply"));
+
+            string kbSearch = RoomGraphNavigation.HintText(RoomGraphInputState.Search, PromptDevice.Keyboard);
+            Assert.That(kbSearch, Does.Contain("↑↓: matches").And.Contain("Enter: jump").And.Contain("Esc: cancel"));
+
+            string xboxGraph = RoomGraphNavigation.HintText(RoomGraphInputState.Graph, PromptDevice.Xbox);
+            Assert.That(xboxGraph, Does.Contain("LT/RT: zoom").And.Contain("A: card").And.Contain("Y: search").And.Contain("X: fit").And.Contain("RB: current").And.Contain("B: close"));
+
+            string psGraph = RoomGraphNavigation.HintText(RoomGraphInputState.Graph, PromptDevice.PlayStation);
+            Assert.That(psGraph, Does.Contain("L2/R2: zoom").And.Contain("×: card").And.Contain("Δ: search").And.Contain("□: fit").And.Contain("R1: current").And.Contain("○: close"));
+
+            string psCard = RoomGraphNavigation.HintText(RoomGraphInputState.Card, PromptDevice.PlayStation, hasEntrancePicker: true);
+            Assert.That(psCard, Does.Contain("×: apply").And.Contain("○: back").And.Contain("←→: entrance"));
+
+            string xboxSearch = RoomGraphNavigation.HintText(RoomGraphInputState.Search, PromptDevice.Xbox);
+            Assert.That(xboxSearch, Does.Contain("A: jump").And.Contain("B: cancel"));
+
+            // Live view hint label reflects state & device transitions.
+            _host = new GameObject("room-graph hint test");
+            var view = _host.AddComponent<RoomGraphView>();
+            var root = new VisualElement();
+            Assert.That(view.Build(root), Is.True);
+            view.OpenForTest(MakeSampleModel("hint-key"), currentMap: 70);
+            view.SetPromptDeviceForTest(PromptDevice.Keyboard);
+            Assert.That(view.HintLabel.text, Is.EqualTo(kbGraph));
+
+            view.SetPromptDeviceForTest(PromptDevice.Xbox);
+            Assert.That(view.HintLabel.text, Is.EqualTo(xboxGraph));
+
+            view.OpenCardForCursor();
+            Assert.That(view.HintLabel.text, Is.EqualTo(RoomGraphNavigation.HintText(RoomGraphInputState.Card, PromptDevice.Xbox, hasEntrancePicker: false)));
+
+            view.FocusSearch();
+            Assert.That(view.HintLabel.text, Is.EqualTo(xboxSearch));
         }
 
         // ---- Helpers ----------------------------------------------------------------------------------------------------

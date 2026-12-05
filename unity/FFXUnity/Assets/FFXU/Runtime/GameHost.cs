@@ -33,7 +33,7 @@ namespace FFXU.Runtime
         private readonly HashSet<object> _captors = new();
         private GameAudio? _audio;
         private BootSelfTest? _selfTest;
-        private bool _focused, _assumeFocus, _requestOpen;
+        private bool _focused, _assumeFocus, _requestOpen, _pcCaptured;
         private int _devsave;
         internal bool Focused => _focused;
         private byte[]? _startupPack;
@@ -175,6 +175,8 @@ namespace FFXU.Runtime
                     // --skip-vfx-draw (experiment, lane N3): the game's own draws of the effects' meshes are skipped too
                     // (their capture and draw events still run); off unless asked for (docs/performance.md)
                     if (GameSettings.Flag("skip-vfx-draw")) Environment.SetEnvironmentVariable("FFXU_SKIP_VFX_DRAW", "1");
+                    // --hidden-keep-draw (diagnostics, lane B69's A/B): the game keeps its own draw while minimized
+                    if (GameSettings.Flag("hidden-keep-draw")) Environment.SetEnvironmentVariable("FFXU_HIDDEN_KEEP_DRAW", "1");
                     // --battle-ui-profile (diagnostics, lane B21): the native battle view logs its game-thread cost
                     if (GameSettings.Flag("battle-ui-profile")) Environment.SetEnvironmentVariable("FFXU_BATTLE_PROFILE", "1");
                     // --game-movie-decode (diagnostics, B18's A/B): the game decodes the full-screen movie's picture as it
@@ -273,6 +275,7 @@ namespace FFXU.Runtime
                         Debug.Log($"ffx: request: {result}");
                         _requestOpen = false;
                     }
+                FfxuKeys.TickBlocked();
                 UI.Ui.Instance?.Pause?.ReadOpenInput(this, game);
                 if (!_focused && KeyPressedHere()) SetFocused(true, "a key was pressed in the window");
                 _input.Poll(game, _focused || StartupPackPending, StartupPackPending || _captors.Count != 0, View.Current?.Update ?? -1L);
@@ -419,14 +422,24 @@ namespace FFXU.Runtime
                 if (_captors.Add(who) && _captors.Count == 1 && Started && Game != null)
                     _input.ReleaseForCapture(Game, _focused, View.Current?.Update ?? -1L);
             }
-            else _captors.Remove(who);
+            // FFXU's hotkeys held at release stay quiet until let go; the game's own keys are not blocked here (a
+            // direction or stick held through the loading screen walks on after it), views that want that call
+            // GameInput.BlockHeldInput themselves (the launcher, the room graph, the Atel view, the operations menu)
+            else if (_captors.Remove(who) && _captors.Count == 0) FfxuKeys.BlockHeld();
         }
         internal void CapturePcMenu(bool on)
         {
+            bool was = _pcCaptured;
+            _pcCaptured = on;
             if (Started && Game != null) _input.SetPcCapture(Game, on);
+            if (was && !on) FfxuKeys.BlockHeld();
         }
         /// <summary>A view other than the PC menu holds the player's input (the setup flow, a dialog).</summary>
         internal bool Captured => _captors.Count != 0;
+        /// <summary>The PC menu (Esc / Settings) holds the player's input.</summary>
+        internal bool PcCaptured => _pcCaptured;
+        /// <summary>True while FFXU's non-capturing hotkeys may fire (focused, uncaptured, and no UI Toolkit text field focused).</summary>
+        internal bool HotkeysFree => FfxuKeys.HotkeysFree(this);
         /// <summary>The input's state for a log line (lane B42): focus, captors, pause holds and <see cref="GameInput"/>'s holds.</summary>
         internal string InputState()
         {

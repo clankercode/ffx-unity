@@ -99,7 +99,8 @@ namespace FFXU.Runtime.DebugTools
             if (host.Focused && FfxuKeys.Pressed(keys, FfxuAction.DebugLauncher))
             {
                 if (_open) { Close(); return; }
-                if (MayOpen(host.Captured, Ui.Instance?.NameEntry?.Open == true, PcMenuRouting.Claimed,
+                if (FfxuKeys.PressedFree(host, keys, FfxuAction.DebugLauncher)
+                    && MayOpen(host.Captured, Ui.Instance?.NameEntry?.Open == true, PcMenuRouting.Claimed,
                         Ui.Instance?.Pause?.Blocking == true, RoomMap.MapView.Active, Operations.OperationsMenu.Open))
                 { Show(host); return; }
             }

@@ -24,14 +24,24 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
 
         internal OverdriveScreens(VisualElement parent)
         {
-            Swordplay = new SwordplayView(parent, GameSettings.ForceClassic);
-            Bushido = new BushidoView(parent, GameSettings.ForceClassic);
-            Fury = new FuryView(parent, GameSettings.ForceClassic);
+            bool classic = Looks.LiveLook.Classic;
+            Swordplay = new SwordplayView(parent, classic);
+            Bushido = new BushidoView(parent, classic);
+            Fury = new FuryView(parent, classic);
             Current = this;
         }
 
+        private int _lookRevision = Looks.LiveLook.Revision;
+
         internal void Render(FfxGame? game, Snapshot s)
         {
+            if (_lookRevision != Looks.LiveLook.Revision)
+            {
+                // lane B67: F7 while the screens exist
+                _lookRevision = Looks.LiveLook.Revision;
+                bool classic = Looks.LiveLook.Classic;
+                Swordplay.SetClassic(classic); Bushido.SetClassic(classic); Fury.SetClassic(classic);
+            }
             long t = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             int n = game == null || !s.World.Battle ? 0 : game.BattleOverdrive(_bytes);
             if (n < OverdriveWindow.Bytes || !Window.Parse(_bytes, n)) Window.Close();
