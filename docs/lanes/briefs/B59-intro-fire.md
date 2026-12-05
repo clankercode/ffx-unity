@@ -9,12 +9,15 @@ The owner, 2026-12-06, on the opening (the campfire they are gathered around, ma
 - When it first loads there should be a black overlay, with title-card credits on it, which then fades. FFXU has no black at all.
 - Remaster that fire so it looks much better, and the same kind of fire elsewhere.
 - Speeding up animated textures makes them step and flash instead of moving smoothly.
+- The opening's pyreflies should be the ones we already shipped (`PyreSmoke`), not the game's cards.
+  Classic keeps the game's. Side-by-side 60 fps clips, on a page the lead opens. Don't design a new pyrefly.
 
 ## What to do
 
 1. **The black.** Find what the game draws over the opening (a screen fade, `ScreenFadeView` / `ScreenFilterView`, or a layer) and why FFXU never shows it. Put the black back, on the game's timing, fading out as the game does, with the credits the game draws on it. A picture of the black, and one of it halfway gone.
 2. **The flash.** Animated textures jump a frame when the game speed is above ×1, so a fire flashes. Blend between frames (or sample a smoothed clock) so ×2 and ×4 stay smooth. Do not hide this by adding the campfire to `AlwaysAtOne`: that freezes it at ×1, which is not the ask. A 60 fps clip of the fire at ×1 and at ×2.
 3. **The look.** In Remastered, that campfire and the same kind of fire (braziers, big additive flame cards) should look clearly better: softer, no hard card edge, light on the people near it if that is cheap. Classic stays the game's own. One look, not a gallery. `--fire=off` for the before picture. Temple candles already on `AlwaysAtOne` stay as they are unless the same draw helps them for free.
+4. **The pyreflies.** The opening's pyreflies, in Remastered, use the landed `PyreSmoke` look. Don't design a new one. Classic keeps the game's. Two 60 fps clips of the same moment, side by side, on `~/served-html/ffxu/intro-pyreflies/`. Write `.scratch/intro-fire/PYREFLIES-URL` with the page URL when it is up. If the hook is `EffectDrawView.cs`, report the one line; don't edit it.
 
 ## Checks
 
