@@ -867,3 +867,57 @@ fn learning_a_letter_changes_the_cached_line() {
     known.set(1 << 7);
     assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 64), &[0x57, 0x79]);
 }
+
+/// The owner's stale line in the Klikk fight (lane B29, save 32): in battle the game reopens window 0 for a line of
+/// its own ("Gimme a break!!!"), laid out by its TO message record (`+0x5c` the line's start), while the script's
+/// window record still points at the field's last line ("I'll get more wood!"). The window shows the game's line.
+#[test]
+fn a_window_shows_the_line_the_game_lays_out_not_the_scripts_last_one() {
+    use std::cell::Cell;
+    use std::sync::Arc;
+    let in_use = Cell::new(1u16);
+    let mut bytes: BTreeMap<u32, u8> = BTreeMap::new();
+    let mut put = |addr: u32, data: &[u8]| {
+        for (i, b) in data.iter().enumerate() {
+            bytes.insert(addr + i as u32, *b);
+        }
+    };
+    // the script's window 0 (bank 0): its text at 0x7000, the field's line
+    put(super::MSG_WINDOWS + 8, &0x7000u32.to_le_bytes());
+    put(0x7000, &[0x36, 0x37, 0]);
+    // the TO message record of window 0 at 0x9100: its line at 0x7400, the battle's
+    put(super::TO_MSG_WINDOWS, &0x9100u32.to_le_bytes());
+    put(0x915c, &0x7400u32.to_le_bytes());
+    put(0x7400, &[0x56, 0x78, 0]);
+    let reader = |at: u32, out: &mut [u8]| {
+        for (i, b) in out.iter_mut().enumerate() {
+            let a = at + i as u32;
+            *b = match a {
+                0x9100 => in_use.get().to_le_bytes()[0],
+                0x9101 => in_use.get().to_le_bytes()[1],
+                _ => *bytes.get(&a).unwrap_or(&0),
+            };
+        }
+        true
+    };
+    let snap = Arc::new(ffx_state::Snapshot {
+        world: ffx_state::World {
+            battle: true,
+            ..Default::default()
+        },
+        messages: vec![ffx_state::Message {
+            window: 0,
+            state: 2,
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let mut cache = super::TextCache::default();
+    let shown = super::capture(&reader, &snap, &mut cache);
+    assert_eq!(shown.windows[0].as_deref(), Some(&[0x56, 0x78][..]), "the game's battle line");
+    // a TO record not in use: the script's line, as before
+    in_use.set(0);
+    let mut cache = super::TextCache::default();
+    let shown = super::capture(&reader, &snap, &mut cache);
+    assert_eq!(shown.windows[0].as_deref(), Some(&[0x36, 0x37][..]), "the script's line");
+}
