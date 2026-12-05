@@ -654,6 +654,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   frame rate. Classic stays the game's own. The flashing at ×1.5/×2 goes to lane always-1x first; its report lists
   what the falling water is made of (meshes, UV scroll, texture frames, effects), and the brief starts from that.
   Same family as the underwater look and the foliage lanes; a choice gallery (water styles) before building.
+  Lane R10 `falling-water` (Opus high, brief `docs/lanes/briefs/R10-falling-water.md`, 2026-12-06 03:50): survey
+  every fall, three styles in a gallery for the owner's pick, then build it with a Settings row.
 
 - **Recreated trees and bushes on Besaid (foliage approach C)** (owner's pick in the foliage gallery, 2026-12-05
   evening: approach A+B for now, and "Yes, as a later lane" for C). New tree and bush models placed where the game's
