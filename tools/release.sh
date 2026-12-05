@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
 # A progress build (Linux), replacing the per-build copies of .scratch/release-NNN.sh and publish-NNN.sh.
 #
-#   tools/release.sh [--dry-run] NNN SLUG            build and check this checkout's HEAD
+#   tools/release.sh [--dry-run] [--full] NNN SLUG   build and check this checkout's HEAD
 #   tools/release.sh --publish [--dry-run] NNN SLUG  copy the checked build to the progress folder
 #
 # The build: native (Linux build, install, clippy, tests), the EditMode tests and the Linux player from HEAD
-# (FFXU_UNITY_SOURCE=head), then the smoke checks on the test boxes through tools/xleft.sh. Each step is logged in
+# (FFXU_UNITY_SOURCE=head), then the smoke checks on the test boxes through tools/xleft.sh.
+# What is already proven is reused (--full runs everything), keyed by content (tools/shared.sh):
+# - native: skipped when a passing native build of the same sources (native/, the carried patches, the ffx-rust pin,
+#   the native tools) is stamped and the installed plug-in is the one it built; built and installed again (no clippy
+#   or tests) when only the plug-in differs.
+# - EditMode: skipped when tools/unity.sh test passed on the same Unity project tree with the same plug-in.
+# - The player build and the smoke checks always run. (No separate compile check: EditMode or the player build
+#   compiles every assembly.) Each step is logged in
 # .scratch/release-NNN.log ("== HH:MM:SS step"), and a table of step times ends it. The player is built into
 # .build/release-NNN/linux64; the commit goes to .scratch/release-NNN-commit, and a passing build leaves
 # .scratch/release-NNN.ok, which --publish requires. Each smoke check's output and player log are kept in
@@ -26,12 +33,13 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 . "$root/tools/shared.sh"
 usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
-mode=build dry=0
+mode=build dry=0 full=0
 args=()
 while [[ $# -gt 0 ]]; do
     case $1 in
         --publish) mode=publish ;;
         --dry-run) dry=1 ;;
+        --full) full=1 ;;
         -h|--help) usage ;;
         --*) printf 'Unknown option: %s\n' "$1" >&2; usage ;;
         *) args+=("$1") ;;
@@ -118,10 +126,61 @@ checks=(
     "overdrive|x-left|--selftest-overdrive --battle=6,0,0 --devsave=7 --language=en --assume-focus"
 )
 
+# what can be reused: native_plan is run, install or skip; editmode_plan is run or skip
+native_plan=run editmode_plan=run why_native="" why_editmode=""
+nkey=$(native_key)
+if [[ $full == 1 ]]; then
+    why_native="--full" why_editmode="--full"
+elif [[ -f $proven/native-$nkey ]]; then
+    read -r ncommit nsha _ < "$proven/native-$nkey"
+    if [[ $(plugin_sha) == "$nsha" ]]; then
+        native_plan=skip why_native="native unchanged since $ncommit (the installed plug-in is its build)"
+    else
+        native_plan=install why_native="native unchanged since $ncommit, but the installed plug-in isn't its build: build and install, no clippy or tests"
+    fi
+else
+    why_native="native changed (no passing build of key $nkey)"
+    # Before the stamps existed: an earlier progress build whose log got past the native tests, at a commit with the
+    # same native sources, while the installed plug-in is this checkout's build of those sources too.
+    own_rev=$(cat "$root/.build/native/linux/libffx_unity_core.so.rev" 2>/dev/null || true)
+    if [[ -n $own_rev && $(native_key "$own_rev" || true) == "$nkey" ]] \
+        && cmp -s -- "$root/.build/native/linux/libffx_unity_core.so" "$linux_plugin"; then
+        olds=("$shared"/.scratch/release-[0-9][0-9][0-9]-commit)
+        for (( i = ${#olds[@]} - 1; i >= 0; i-- )); do
+            old=${olds[i]}; [[ -f $old ]] || continue
+            ocommit=$(cat "$old") olog=${old%-commit}.log
+            if [[ $(native_key "$ocommit" || true) == "$nkey" ]] && grep -qE '^== [0-9:]+ unity (check|EditMode)' "$olog" 2>/dev/null; then
+                native_plan=skip why_native="native unchanged since $ocommit (build $(basename "${old%-commit}"), whose native tests passed; the installed plug-in is a build at $own_rev)"
+                break
+            fi
+        done
+    fi
+fi
+# EditMode's key includes the plug-in, so it is known now only when native is skipped; otherwise decided after install
+editmode_decide() {
+    local stamp
+    [[ $full == 1 ]] && return 0
+    stamp=$proven/editmode-$(editmode_key)
+    if [[ -f $stamp ]]; then
+        editmode_plan=skip why_editmode="EditMode passed on these sources: $(cut -d' ' -f1,3- "$stamp")"
+    else
+        editmode_plan=run why_editmode="no passing EditMode run on these sources and plug-in"
+    fi
+}
+
 if [[ $dry == 1 ]]; then
     printf 'release %s-%s from %s (HEAD %s)\n' "$n" "$slug" "$root" "$commit"
-    printf '  native:   build linux, install, clippy, tests\n'
-    printf '  EditMode: run\n'
+    case $native_plan in
+        run) printf '  native:   build linux, install, clippy, tests (%s)\n' "$why_native" ;;
+        install) printf '  native:   build linux, install (%s)\n' "$why_native" ;;
+        skip) printf '  native:   skip (%s)\n' "$why_native" ;;
+    esac
+    if [[ $native_plan == skip ]]; then editmode_decide; fi
+    if [[ $native_plan != skip && $full == 0 ]]; then
+        printf '  EditMode: decided after the plug-in is installed (now: '; editmode_decide; printf '%s)\n' "$editmode_plan"
+    else
+        printf '  EditMode: %s (%s)\n' "$editmode_plan" "$why_editmode"
+    fi
     printf '  player:   %s/linux64 (FFXU_UNITY_SOURCE=head)\n' "$player"
     for c in "${checks[@]}"; do
         IFS='|' read -r name host pargs <<<"$c"
@@ -150,19 +209,29 @@ fail() { step "FAIL $*"; summary; exit 1; }
 waitmem() { while [[ $(free -g | awk '/^Mem:/{print $7}') -lt 8 ]]; do sleep 30; done; }
 export CARGO_BUILD_JOBS=4
 
-begin native build; waitmem
-tools/native.sh build linux >> "$log" 2>&1 || fail native build
-tools/native.sh install-unity linux >> "$log" 2>&1 || fail native install; end
-begin native clippy; waitmem
-tools/native.sh clippy >> "$log" 2>&1 || fail native clippy; end
-begin native test; waitmem
-tools/native.sh test >> "$log" 2>&1 || fail native test; end
+step "native: $native_plan: $why_native"
+if [[ $native_plan != skip ]]; then
+    begin native build; waitmem
+    tools/native.sh build linux >> "$log" 2>&1 || fail native build
+    tools/native.sh install-unity linux >> "$log" 2>&1 || fail native install; end
+fi
+if [[ $native_plan == run ]]; then
+    begin native clippy; waitmem
+    tools/native.sh clippy >> "$log" 2>&1 || fail native clippy; end
+    begin native test; waitmem
+    tools/native.sh test >> "$log" 2>&1 || fail native test; end
+    mkdir -p "$proven"
+    printf '%s %s %s\n' "$commit" "$(plugin_sha)" "$(date -Is)" > "$proven/native-$nkey"
+fi
 
 export FFXU_UNITY_SOURCE=head FFXU_PLAYER_DIR=$player
-begin unity check; waitmem
-tools/unity.sh check >> "$log" 2>&1 || fail unity check; end
-begin unity EditMode; waitmem
-tools/unity.sh test >> "$log" 2>&1 || fail unity EditMode; end
+editmode_decide
+step "EditMode: $editmode_plan: $why_editmode"
+if [[ $editmode_plan == run ]]; then
+    begin unity EditMode; waitmem
+    tools/unity.sh test >> "$log" 2>&1 || fail unity EditMode
+    grep -a -E '^EditMode passed at HEAD' "$log" | tail -1 || true; end
+fi
 begin unity linux64; waitmem
 if ! tools/unity.sh build linux64 >> "$log" 2>&1; then
     # Unity's build tool sometimes fails once (2026-12-04)
