@@ -45,6 +45,15 @@ namespace FFXU.Modding
 
         public void End() => _active = false;
 
+        /// <summary>Checks the deadline inside a long-running native helper (pattern matching, table.concat).</summary>
+        public void Check()
+        {
+            if (!_active) return;
+            if (!Tripped && Stopwatch.GetTimestamp() < _deadline) return;
+            Tripped = true;
+            throw Over();
+        }
+
         public bool IsPauseRequested()
         {
             if (!_active) return false;

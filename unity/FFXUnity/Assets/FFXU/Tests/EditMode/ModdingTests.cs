@@ -271,6 +271,39 @@ ffxu.log('map ' .. ffxu.state.map .. ' ' .. ffxu.state.map_name .. ' ' .. ffxu.s
             Assert.That(_services.Logs("big"), Is.EqualTo(new[] { "false", "false", "false", "8", "loaded Mod big 1.0 (mod API 1)" }));
         }
 
+        [Test]
+        public void NativeCapsStopHugeAllocationsAndPatternDos()
+        {
+            Write("concat", "local s = string.rep('x', 500000); ffxu.on('update', function() local _ = table.concat({s, s, s}) end)");
+            Write("unpack", "ffxu.on('update', function() local _ = table.unpack({}, 1, 200000) end)");
+            Write("gsub", "local s = string.rep('a', 5000); local r = string.rep('b', 1000); ffxu.on('update', function() local _ = string.gsub(s, 'a', r) end)");
+            Write("doubling", "ffxu.on('update', function() local s = 'x'; for i = 1, 25 do s = s .. s end end)");
+            Write("pattern", "local s = string.rep('(', 15000); ffxu.on('update', function() string.find(s, '%b()') end)");
+            Write("recurse", "ffxu.on('update', function() local function f(n) return f(n + 1) + 1 end; f(1) end)");
+            Write("coro", "ffxu.on('update', function() local co = coroutine.create(function() while true do end end); coroutine.resume(co) end)");
+            Write("zz-ok", "ffxu.on('update', function() ffxu.log('still alive') end)");
+            var host = Load();
+            var clock = Stopwatch.StartNew();
+            host.Fire(ModEvent.Update);
+            double ms = clock.Elapsed.TotalMilliseconds;
+            Assert.That(host.Find("concat").Running, Is.False);
+            Assert.That(host.Find("concat").Error, Does.Contain("1 MiB"));
+            Assert.That(host.Find("unpack").Running, Is.False);
+            Assert.That(host.Find("unpack").Error, Does.Contain("unpack"));
+            Assert.That(host.Find("gsub").Running, Is.False);
+            Assert.That(host.Find("gsub").Error, Does.Contain("1 MiB"));
+            Assert.That(host.Find("doubling").Running, Is.False);
+            Assert.That(host.Find("doubling").Error, Does.Contain("1 MiB"));
+            Assert.That(host.Find("pattern").Running, Is.False);
+            Assert.That(host.Find("pattern").Error, Does.Contain("budget"));
+            Assert.That(host.Find("recurse").Running, Is.False);
+            Assert.That(host.Find("coro").Running, Is.False);
+            Assert.That(host.Find("coro").Error, Does.Contain("budget"));
+            Assert.That(host.Find("zz-ok").Running, Is.True);
+            Assert.That(_services.Logs("zz-ok"), Does.Contain("still alive"));
+            Assert.That(ms, Is.LessThan(100), "all native/budget probes cut off quickly without hanging");
+        }
+
         // ---- running ------------------------------------------------------------------------------------------------
 
         [Test]

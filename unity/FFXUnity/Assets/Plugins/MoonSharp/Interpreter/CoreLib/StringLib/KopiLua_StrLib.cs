@@ -224,6 +224,13 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 		}
 
 
+		// FFXU patch (lane B62): check the script's budget periodically inside native pattern-matching loops.
+		private static void CheckNativeStep(LuaState L, ref int steps)
+		{
+			if ((++steps & 255) == 0)
+				L.ExecutionContext.GetScript().Options.NativeStepCheck?.Invoke();
+		}
+
 		private static CharPtr matchbalance(MatchState ms, CharPtr s,
 										   CharPtr p)
 		{
@@ -235,8 +242,10 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 				int b = p[0];
 				int e = p[1];
 				int cont = 1;
+				int steps = 0;
 				while ((s = s.next()) < ms.src_end)
 				{
+					CheckNativeStep(ms.L, ref steps);
 					if (s[0] == e)
 					{
 						if (--cont == 0) return s + 1;
@@ -549,8 +558,10 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 				ms.matchdepth = MAXCCALLS;
 				ms.src_init = s;
 				ms.src_end = s + l1;
+				int steps = 0;
 				do
 				{
+					CheckNativeStep(L, ref steps);
 					CharPtr res;
 					ms.level = 0;
 					// LuaAssert(ms.matchdepth == MAXCCALLS);
@@ -604,10 +615,12 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 			ms.matchdepth = MAXCCALLS;
 			ms.src_init = s;
 			ms.src_end = s + ls;
+			int steps = 0;
 			for (src = s + auxdata.POS;
 				 src <= ms.src_end;
 				 src = src.next())
 			{
+				CheckNativeStep(L, ref steps);
 				CharPtr e;
 				ms.level = 0;
 				//LuaAssert(ms.matchdepth == MAXCCALLS);
@@ -758,8 +771,10 @@ namespace MoonSharp.Interpreter.CoreLib.StringLib
 			ms.matchdepth = MAXCCALLS;
 			ms.src_init = src;
 			ms.src_end = src + srcl;
+			int steps = 0;
 			while (n < max_s)
 			{
+				CheckNativeStep(L, ref steps);
 				CharPtr e;
 				ms.level = 0;
 				//LuaAssert(ms.matchdepth == MAXCCALLS);
