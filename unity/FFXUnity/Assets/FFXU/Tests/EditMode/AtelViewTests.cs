@@ -18,6 +18,7 @@ namespace FFXU.Tests.EditMode
             ""battle"": false,
             ""map"": 999,
             ""event"": ""test0000"",
+            ""place"": ""Synthetic Beach"",
             ""level"": ""/map/test/test00/"",
             ""source"": ""synthetic/test0000.ebp"",
             ""controller"": 0,
@@ -118,6 +119,7 @@ namespace FFXU.Tests.EditMode
             Assert.That(script!.Ready, Is.True);
             Assert.That(script.Map, Is.EqualTo(999));
             Assert.That(script.Event, Is.EqualTo("test0000"));
+            Assert.That(script.Place, Is.EqualTo("Synthetic Beach"));
             Assert.That(script.CameraWorker, Is.EqualTo(1));
             Assert.That(script.ActorCount, Is.EqualTo(2));
             Assert.That(script.Workers.Length, Is.EqualTo(3));
@@ -177,8 +179,8 @@ namespace FFXU.Tests.EditMode
                     Index = 1,
                     Entry = 0,
                     Level = 1,
-                    Wait = 2,
-                    Flags = AtelLiveWorker.FlagHasInstruction | AtelLiveWorker.FlagIsActor | AtelLiveWorker.FlagHasPcOffset,
+                    Wait = 0,
+                    Flags = AtelLiveWorker.FlagHasInstruction | AtelLiveWorker.FlagIsActor | AtelLiveWorker.FlagHasPcOffset | AtelLiveWorker.FlagNativeWait,
                     Pc = 0x0600_008a,
                     PcOffset = 10,
                     Opcode = 0x35,

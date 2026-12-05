@@ -1,23 +1,28 @@
-//! Optional Atel progress diagnostics, sampled on the script thread, and live worker publishing
-//! for the Atel script viewer (`crate::atel_view`).
+//! Optional Atel progress diagnostics and live worker sampling for `crate::atel_view`,
+//! driven from the host's frame-boundary observer (`Shared::observers`).
+//!
+//! Note (lane B68): the pinned ffx-rust's Rust-ported `atel_exec` / `atel_menu_exec` call
+//! `atel_exec_ctrl_works` directly in Rust rather than through `Table`, so chaining `0x008688f0`
+//! never ran in the normal game loop. Observing the frame boundary runs on every update (before
+//! `boundary.wait_at_frame` parks) and keeps both the stall check and the live Atel viewer working
+//! with a single shared reader and zero work when neither is active.
 
-use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use ffx_host::exec::{Exec, Next};
-use ffx_host::table::{Args, Link, Ret, Table};
+use ffx_host::exec::Shared;
 
-use crate::atel_view::{LiveWorker, live_wanted, publish_live, read_workers_exec};
+use crate::atel_view::{LiveWorker, live_wanted, publish_live, read_workers_arena};
 
 const QUIET: Duration = Duration::from_secs(10);
 
 static STALL_ENABLED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Default)]
-struct Watch {
-    previous: Vec<LiveWorker>,
-    current: Vec<LiveWorker>,
+pub(crate) struct Watch {
+    pub(crate) previous: Vec<LiveWorker>,
+    pub(crate) current: Vec<LiveWorker>,
     progress: Progress,
 }
 
@@ -44,50 +49,69 @@ impl Progress {
     }
 }
 
-thread_local! { static WATCH: RefCell<Watch> = RefCell::default(); }
-
-/// Chains `Atel_ExecCtrlWorks` (`0x008688f0`). When neither `stall_enabled` nor an open Atel
-/// viewer (`crate::atel_view::live_wanted`) is active, the hook does one relaxed atomic load and
-/// returns immediately with no reads or allocations.
-pub fn register(table: &mut Table, stall_enabled: bool) {
-    STALL_ENABLED.store(stall_enabled, Ordering::Relaxed);
-    assert!(table.chain(0x0086_88f0, Link::Rust(update))); // Atel_ExecCtrlWorks
+impl Watch {
+    /// Steps one sampled update (pure over the sampled slice, for unit testing and live observer).
+    /// Returns true if the stall check fired for this sample.
+    pub(crate) fn step(
+        &mut self,
+        now: Instant,
+        stall: bool,
+        live: bool,
+        fill: impl FnOnce(&mut Vec<LiveWorker>),
+    ) -> bool {
+        self.current.clear();
+        fill(&mut self.current);
+        if live {
+            publish_live(&self.previous, &self.current);
+        }
+        let stalled = stall
+            && self.progress.sample(
+                now,
+                self.previous != self.current,
+                self.current.iter().any(|w| w.pc != 0),
+            );
+        std::mem::swap(&mut self.previous, &mut self.current);
+        stalled
+    }
 }
 
-fn update(e: &mut Exec, args: &Args, next: Next) -> Ret {
-    let ret = next.call(e, args);
-    let stall = STALL_ENABLED.load(Ordering::Relaxed);
-    let live = live_wanted();
-    if !stall && !live {
-        return ret;
+/// Installs the shared frame-boundary observer for both the optional Atel stall check and the live
+/// Atel script viewer. When neither `stall_enabled` nor an open Atel viewer is active, the observer
+/// returns immediately after two relaxed atomic loads with zero reads and zero allocations.
+pub fn observe(shared: &Arc<Shared>, stall_enabled: bool) {
+    STALL_ENABLED.store(stall_enabled, Ordering::Relaxed);
+    if stall_enabled {
+        eprintln!("ffxu atel stall: armed on frame boundary");
     }
-    WATCH.with_borrow_mut(|watch| {
-        watch.current.clear();
-        read_workers_exec(e, &mut watch.current);
-        if live {
-            publish_live(&watch.previous, &watch.current);
+    let weak = Arc::downgrade(shared);
+    let watch = Arc::new(Mutex::new(Watch::default()));
+    shared.observers.add(Arc::new(move |_| {
+        let stall = STALL_ENABLED.load(Ordering::Relaxed);
+        let live = live_wanted();
+        if !stall && !live {
+            return;
         }
-        if stall
-            && watch.progress.sample(
-                Instant::now(),
-                watch.previous != watch.current,
-                watch.current.iter().any(|w| w.pc != 0),
-            )
-        {
-            for w in &watch.current {
-                let instruction = w.instruction.map_or_else(
+        let Some(s) = weak.upgrade() else {
+            return;
+        };
+        let mut w = watch.lock().unwrap_or_else(PoisonError::into_inner);
+        let stalled = w.step(Instant::now(), stall, live, |out| {
+            read_workers_arena(s.arena(), out);
+        });
+        if stalled {
+            // After swap, `w.previous` holds the snapshot that just triggered the stall report.
+            for row in &w.previous {
+                let instruction = row.instruction.map_or_else(
                     || "none".into(),
                     |(op, operand)| format!("{op:#04x} operand={operand:#06x}"),
                 );
                 eprintln!(
                     "ffxu atel stall: ctrl={} worker={} entry={} level={} wait={} pc={:#x} opcode={instruction}",
-                    w.controller, w.index, w.entry, w.level, w.wait, w.pc
+                    row.controller, row.index, row.entry, row.level, row.wait, row.pc
                 );
             }
         }
-        std::mem::swap(&mut watch.previous, &mut watch.current);
-    });
-    ret
+    }));
 }
 
 #[cfg(test)]

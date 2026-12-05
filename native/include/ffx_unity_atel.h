@@ -27,9 +27,10 @@ int32_t ffxu_atel_disasm(ffxu_game *g, const char *which, char *buf, uint32_t ca
  *   Then per worker (24 bytes):
  *     0:     u8 controller (0..6)
  *     1:     u8 level (0..8)
- *     2:     u8 wait (level::STATE; 0 = running/idle, >0 = waiting)
+ *     2:     u8 wait (level::STATE; 0 = none, 1 = reply wait, 2 = entry wait)
  *     3:     u8 flags (bit 0 = has_instruction, bit 1 = pc_moved,
- *                      bit 2 = is_actor, bit 3 = has_pc_offset)
+ *                      bit 2 = is_actor, bit 3 = has_pc_offset,
+ *                      bit 4 = native_wait (polling a multi-frame native))
  *     4..6:  LE16 index
  *     6..8:  LE16 entry
  *     8..12: LE32 pc (raw guest address, 0 if none)

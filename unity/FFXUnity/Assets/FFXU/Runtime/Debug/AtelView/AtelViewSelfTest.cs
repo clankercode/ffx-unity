@@ -71,55 +71,75 @@ namespace FFXU.Runtime.DebugTools
         {
             if (dir == null) yield break;
             Directory.CreateDirectory(dir);
-            for (int i = 0; i < 6; i++) yield return null;
-            Texture2D rgba = null!;
-            Color32[] px = Array.Empty<Color32>();
+            string file = Path.Combine(dir, name);
             double meanLuma = 0.0;
+            int w = 0, h = 0, byteLen = 0;
             for (int attempt = 0; attempt < 3; attempt++)
             {
-                if (attempt > 0)
+                for (int i = 0; i < (attempt == 0 ? 8 : 14); i++) yield return null;
+                if (File.Exists(file)) File.Delete(file);
+                ScreenCapture.CaptureScreenshot(file);
+
+                double waitStart = Time.realtimeSinceStartupAsDouble;
+                long lastLen = -1;
+                while (Time.realtimeSinceStartupAsDouble - waitStart < 4.0)
                 {
-                    Destroy(rgba);
-                    for (int i = 0; i < 10; i++) yield return null;
+                    yield return null;
+                    if (File.Exists(file))
+                    {
+                        long len = new FileInfo(file).Length;
+                        if (len > 0 && len == lastLen) break;
+                        lastLen = len;
+                    }
                 }
-                yield return new WaitForEndOfFrame();
-                rgba = ScreenCapture.CaptureScreenshotAsTexture();
-                px = rgba.GetPixels32();
-                long sum = 0;
-                int step = Math.Max(1, px.Length / 4096);
-                int sampled = 0;
-                for (int i = 0; i < px.Length; i += step)
+                if (!File.Exists(file) || new FileInfo(file).Length == 0) continue;
+
+                byte[] png = File.ReadAllBytes(file);
+                byteLen = png.Length;
+                var probe = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                meanLuma = 0.0;
+                if (ImageConversion.LoadImage(probe, png))
                 {
-                    sum += px[i].r + px[i].g + px[i].b;
-                    sampled++;
+                    w = probe.width;
+                    h = probe.height;
+                    var px = probe.GetPixels32();
+                    long sum = 0;
+                    int step = Math.Max(1, px.Length / 4096);
+                    int sampled = 0;
+                    for (int i = 0; i < px.Length; i += step)
+                    {
+                        sum += px[i].r + px[i].g + px[i].b;
+                        sampled++;
+                    }
+                    meanLuma = sampled > 0 ? (double)sum / (sampled * 3.0) : 0.0;
                 }
-                meanLuma = sampled > 0 ? (double)sum / (sampled * 3.0) : 0.0;
+                Destroy(probe);
                 if (meanLuma >= 5.0) break;
-                Say($"picture {name} read back blank (attempt {attempt + 1}); retrying");
+                Say($"picture {name} read back blank (attempt {attempt + 1}, meanLuma={meanLuma:F1}); retrying");
             }
-            int w = rgba.width, h = rgba.height;
-            var rgb = new Texture2D(w, h, TextureFormat.RGB24, false);
-            rgb.SetPixels32(px);
-            rgb.Apply();
-            string file = Path.Combine(dir, name);
-            File.WriteAllBytes(file, rgb.EncodeToPNG());
-            Destroy(rgb);
-            Destroy(rgba);
-            Say($"picture {file} ({w}x{h}, meanLuma={meanLuma:F1})");
+            if (!File.Exists(file) || byteLen == 0)
+            {
+                Finish(false, $"screenshot {name} was not written");
+                yield break;
+            }
+            Say($"picture {file} ({w}x{h}, {byteLen} bytes, meanLuma={meanLuma:F1})");
             if (meanLuma < 5.0) Finish(false, $"captured picture {name} appears blank (meanLuma={meanLuma:F1})");
         }
 
         private IEnumerator Run()
         {
-            bool expectBattle = !string.IsNullOrEmpty(GameSettings.Arg("battle"));
+            string? battleArg = GameSettings.Arg("battle");
+            bool expectBattle = !string.IsNullOrEmpty(battleArg);
             double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 150);
+
+            // Wait for field ready first (needed before RequestBattle when --battle=F,G,N is specified).
             double readySince = -1;
             while (true)
             {
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (now > deadline)
                 {
-                    Finish(false, expectBattle ? "battle never started" : "field with player control never came");
+                    Finish(false, "field with player control never came");
                     yield break;
                 }
                 if (GameHost.Instance is { Error: { Length: > 0 } error })
@@ -127,7 +147,7 @@ namespace FFXU.Runtime.DebugTools
                     Finish(false, $"the game failed: {error}");
                     yield break;
                 }
-                if (Ready(expectBattle))
+                if (Ready(expectBattle: false))
                 {
                     if (readySince < 0) readySince = now;
                 }
@@ -141,6 +161,52 @@ namespace FFXU.Runtime.DebugTools
 
             var host = GameHost.Instance!;
             var game = host.Game!;
+
+            // If --battle=F,G,N was passed, queue the battle now and wait for it to start.
+            if (expectBattle)
+            {
+                string[] parts = battleArg!.Split(',');
+                if (parts.Length != 3
+                    || !int.TryParse(parts[0], out int field)
+                    || !int.TryParse(parts[1], out int group)
+                    || !int.TryParse(parts[2], out int formation))
+                {
+                    Finish(false, $"invalid --battle={battleArg} (expected FIELD,GROUP,FORMATION)");
+                    yield break;
+                }
+                Say($"requesting battle {field},{group},{formation}");
+                if (!game.RequestBattle(field, group, formation))
+                {
+                    Finish(false, "RequestBattle failed: " + game.LastError);
+                    yield break;
+                }
+                double battleReadySince = -1;
+                while (true)
+                {
+                    double now = Time.realtimeSinceStartupAsDouble;
+                    if (now > deadline)
+                    {
+                        Finish(false, $"battle {battleArg} never started");
+                        yield break;
+                    }
+                    if (host.Error is { Length: > 0 } err)
+                    {
+                        Finish(false, $"the game failed entering battle: {err}");
+                        yield break;
+                    }
+                    if (Ready(expectBattle: true))
+                    {
+                        if (battleReadySince < 0) battleReadySince = now;
+                    }
+                    else
+                    {
+                        battleReadySince = -1;
+                    }
+                    if (battleReadySince >= 0 && now - battleReadySince > 2.0) break;
+                    yield return null;
+                }
+            }
+
             var snap0 = host.View.Current!;
             string? shots = GameSettings.Arg("atel-shots") is { Length: > 0 } d
                 ? (Path.IsPathRooted(d) ? d : Path.Combine(Paths.Data, d))
@@ -281,9 +347,13 @@ namespace FFXU.Runtime.DebugTools
             // 4. Step 1 update and check for a PC change or a wait.
             if (!view.StepOne()) { Finish(false, "StepOne() failed: " + view.StatusText); yield break; }
             began = Time.realtimeSinceStartupAsDouble;
-            while (view.LastSeq == seqBefore && (host.View.Current?.Update ?? 0) == updateBefore)
+            while (view.LastSeq == seqBefore)
             {
-                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "Step 1 did not advance update or worker seq"); yield break; }
+                if (Time.realtimeSinceStartupAsDouble - began > StepLimit)
+                {
+                    Finish(false, $"Step 1 did not advance live worker seq (stayed at {seqBefore}, update {updateBefore} -> {host.View.Current?.Update})");
+                    yield break;
+                }
                 yield return null;
             }
             // Wait for game to park again after the single step.
@@ -309,9 +379,9 @@ namespace FFXU.Runtime.DebugTools
             }
             Say($"stepped 1 update (update {updateBefore} -> {host.View.Current?.Update}, seq {seqBefore} -> {view.LastSeq}): " +
                 $"live={view.LastLiveWorkers.Count}, activePc={activePcCount}, moved={movedCount}, waiting={waitCount}");
-            if (movedCount == 0 && waitCount == 0 && activePcCount == 0 && !expectBattle)
+            if (movedCount == 0 && waitCount == 0 && !expectBattle)
             {
-                Finish(false, "after Step 1, saw neither PC change nor waiting workers");
+                Finish(false, "after Step 1, saw neither a PC change nor a waiting worker");
                 yield break;
             }
             yield return Shot(shots, "04-stepped.png");
@@ -353,6 +423,15 @@ namespace FFXU.Runtime.DebugTools
                 Finish(false, "player control was not back after closing Atel view");
                 yield break;
             }
+            // Confirm zero native polls occur while closed across 30 frames.
+            long pollsAtClose = view.NativePollCount;
+            for (int i = 0; i < 30; i++) yield return null;
+            if (view.NativePollCount != pollsAtClose)
+            {
+                Finish(false, $"AtelView polled native workers while closed ({pollsAtClose} -> {view.NativePollCount})");
+                yield break;
+            }
+            Say("closed check ok: 0 native polls over 30 closed frames");
             yield return Shot(shots, "06-closed.png");
             if (_finished) yield break;
 

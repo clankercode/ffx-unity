@@ -87,6 +87,7 @@ namespace FFXU.Runtime.DebugTools
         // Cost diagnostics for self-test / profiling.
         private double _lastPollWorkersMs;
         private double _lastUiSyncMs;
+        private long _nativePollCount;
 
         // UI Toolkit elements.
         private VisualElement? _layer;
@@ -110,6 +111,7 @@ namespace FFXU.Runtime.DebugTools
         internal bool NoticeVisible => _noticeCard != null && _noticeCard.style.display.value != DisplayStyle.None;
         internal double LastPollWorkersMs => _lastPollWorkersMs;
         internal double LastUiSyncMs => _lastUiSyncMs;
+        internal long NativePollCount => _nativePollCount;
         internal IReadOnlyList<AtelLiveWorker> LastLiveWorkers => _liveScratch;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -248,7 +250,12 @@ namespace FFXU.Runtime.DebugTools
 
         internal void SelectWorker(int index)
         {
-            if (!_state.SelectWorker(index)) return;
+            bool changed = _state.SelectWorker(index);
+            if (!changed)
+            {
+                ScrollToPcIfFollowing(force: false);
+                return;
+            }
             _lastPcLine = -1;
             SyncDisasmForSelectedWorker();
             _workersList?.RefreshItems();
@@ -497,6 +504,7 @@ namespace FFXU.Runtime.DebugTools
                     battle: _loadedBattle,
                     map: _loadedMap,
                     ev: _loadedEvent,
+                    place: "",
                     level: snap?.World.Level ?? "",
                     source: "",
                     controller: -1,
@@ -517,6 +525,7 @@ namespace FFXU.Runtime.DebugTools
         {
             if (host.Game is not { } game) return;
 
+            _nativePollCount++;
             long t0 = Stopwatch.GetTimestamp();
             int len = game.AtelWorkersInto(ref _workersBuf);
             ulong seq = 0;
@@ -548,7 +557,7 @@ namespace FFXU.Runtime.DebugTools
                         if (oldPcLine >= 0 && oldPcLine < _disasmLineItems.Count) _disasmList.RefreshItem(oldPcLine);
                         if (newPcLine >= 0 && newPcLine < _disasmLineItems.Count) _disasmList.RefreshItem(newPcLine);
                     }
-                    if (_state.Follow && newPcLine >= 0) _disasmList?.ScrollToItem(newPcLine);
+                    if (_state.Follow && newPcLine >= 0) ScrollDisasmToLine(newPcLine);
                 }
                 UpdateWorkerDetailHeader();
             }
@@ -570,18 +579,21 @@ namespace FFXU.Runtime.DebugTools
                 return;
             }
 
-            string place = "";
-            if (host?.Game != null && host.View.Current is { } snap && !script.Battle)
+            string roomHeader;
+            if (script.Battle)
             {
-                string lang = MessageView.LanguageCode(snap.World.Language);
-                // Use event + level + map for clear, always-available identification.
-                place = !string.IsNullOrEmpty(script.Level) ? script.Level : snap.World.Level;
+                roomHeader = $"Battle  ·  map {script.Map}  ·  {(string.IsNullOrEmpty(script.Event) ? "battle" : script.Event)}";
             }
-
-            string roomHeader = script.Battle
-                ? $"Battle  ·  map {script.Map}  ·  {(string.IsNullOrEmpty(script.Event) ? "battle" : script.Event)}"
-                : $"Map {script.Map}  ·  {(string.IsNullOrEmpty(script.Event) ? "event" : script.Event)}"
-                  + (string.IsNullOrEmpty(place) ? "" : "  ·  " + place);
+            else
+            {
+                string title = !string.IsNullOrEmpty(script.Place)
+                    ? script.Place
+                    : (!string.IsNullOrEmpty(script.Level) ? script.Level : (host?.View.Current?.World.Level ?? ""));
+                string evTag = string.IsNullOrEmpty(script.Event) ? "event" : script.Event;
+                roomHeader = string.IsNullOrEmpty(title)
+                    ? $"Map {script.Map}  ·  {evTag}"
+                    : $"{title}  ·  map {script.Map}  ·  {evTag}";
+            }
             Ui.Text(_roomTitleLabel!, roomHeader);
             Ui.Text(_scriptPathLabel!, string.IsNullOrEmpty(script.Source) ? "(no script source)" : script.Source);
 
@@ -668,6 +680,8 @@ namespace FFXU.Runtime.DebugTools
             {
                 for (int i = 0; i < w.Lines.Length; i++) _disasmLineItems.Add(i);
             }
+            // Compute the live PC line BEFORE Rebuild() so BindDisasmRow highlights it immediately.
+            _lastPcLine = _state.CurrentPcLineIndex(_state.SelectedWorker);
             if (_disasmList != null)
             {
                 _disasmList.itemsSource = _disasmLineItems;
@@ -675,7 +689,6 @@ namespace FFXU.Runtime.DebugTools
             }
             RebuildEntryPills(w);
             UpdateWorkerDetailHeader();
-            _lastPcLine = _state.CurrentPcLineIndex(_state.SelectedWorker);
         }
 
         private void RebuildEntryPills(AtelWorkerData? w)
@@ -695,7 +708,7 @@ namespace FFXU.Runtime.DebugTools
                 var pill = MakeBarButton("e" + entryIdx, () =>
                 {
                     int line = w.FindLineByEntry(entryIdx);
-                    if (line >= 0) _disasmList?.ScrollToItem(line);
+                    if (line >= 0) ScrollDisasmToLine(line);
                 });
                 pill.style.height = 20;
                 pill.style.paddingLeft = pill.style.paddingRight = 6;
@@ -740,7 +753,10 @@ namespace FFXU.Runtime.DebugTools
             {
                 string pcStr = live.HasPcOffset ? ("0x" + live.PcOffset.ToString("x4"))
                     : (live.Pc != 0 ? ("0x" + live.Pc.ToString("x8")) : "none");
-                string stateStr = live.PcMoved ? "MOVED" : (live.IsWaiting ? ("WAIT(" + live.Wait + ")") : (live.Pc != 0 ? "RUN" : "IDLE"));
+                string stateStr = live.PcMoved ? "MOVED"
+                    : (live.Wait != 0 ? ("WAIT(" + live.Wait + ")")
+                    : (live.NativeWaiting ? "WAIT"
+                    : (live.Pc != 0 ? "RUN" : "IDLE")));
                 liveStr = $"e{live.Entry}  L{live.Level}  PC {pcStr}  {stateStr}";
             }
             else
@@ -786,7 +802,11 @@ namespace FFXU.Runtime.DebugTools
             if (_state.Matches.Count > 0 && _state.ActiveMatchIndex >= 0)
             {
                 var m = _state.Matches[_state.ActiveMatchIndex];
-                if (m.WorkerIndex == _state.SelectedWorker) _disasmList?.ScrollToItem(m.LineIndex);
+                if (m.WorkerIndex == _state.SelectedWorker) ScrollDisasmToLine(m.LineIndex);
+            }
+            else if (string.IsNullOrEmpty(_state.SearchQuery))
+            {
+                ScrollToPcIfFollowing(force: false);
             }
         }
 
@@ -796,7 +816,7 @@ namespace FFXU.Runtime.DebugTools
             SyncDisasmForSelectedWorker();
             _workersList?.RefreshItems();
             _workersList?.ScrollToItem(match.WorkerIndex);
-            _disasmList?.ScrollToItem(match.LineIndex);
+            ScrollDisasmToLine(match.LineIndex);
             UpdateSearchCountLabel();
             return true;
         }
@@ -818,7 +838,23 @@ namespace FFXU.Runtime.DebugTools
         {
             if (!_state.Follow && !force) return;
             int line = _state.CurrentPcLineIndex(_state.SelectedWorker);
-            if (line >= 0) _disasmList?.ScrollToItem(line);
+            if (line >= 0) ScrollDisasmToLine(line);
+        }
+
+        private void ScrollDisasmToLine(int line)
+        {
+            if (_disasmList == null || line < 0 || line >= _disasmLineItems.Count) return;
+            var sv = _disasmList.Q<ScrollView>();
+            float viewH = _disasmList.contentRect.height;
+            if (sv != null && !float.IsNaN(viewH) && viewH > DisasmRowHeight * 2f)
+            {
+                float targetY = Mathf.Max(0f, line * DisasmRowHeight - viewH * 0.4f);
+                sv.scrollOffset = new Vector2(sv.scrollOffset.x, targetY);
+            }
+            else
+            {
+                _disasmList.ScrollToItem(line);
+            }
         }
 
         private void ShowNotice(string message)
@@ -1267,7 +1303,7 @@ namespace FFXU.Runtime.DebugTools
                 }
                 else if (waiting)
                 {
-                    Ui.Text(ui.StateTag, "WAIT " + live.Wait);
+                    Ui.Text(ui.StateTag, live.Wait != 0 ? ("WAIT " + live.Wait) : "WAIT");
                     ui.StateTag.style.color = TextDim;
                     ui.StateTag.style.backgroundColor = BadgeWaitBg;
                     Ui.Show(ui.StateTag, true);

@@ -791,16 +791,22 @@ impl Classic {
         open.importer.read(path).map_err(|e| e.to_string())
     }
 
-    /// Lane B68 (atel-view): resolves a field map number or event name to `(script_path, event_name, level, map)`.
+    /// Lane B68 (atel-view): resolves a field map number or event name to `(script_path, event_name, level, map, place)`.
     #[must_use]
     pub(crate) fn resolve_event_script(
         &self,
         map: u16,
         event_name: &str,
-    ) -> Option<(String, String, String, u16)> {
+    ) -> Option<(String, String, String, u16, String)> {
         let open = lock(&self.open).clone()?;
         let table = open.importer.map_table();
-        let needle = event_name.trim_end_matches(".ebp");
+        let raw_name = event_name.rsplit('/').next().unwrap_or(event_name);
+        let needle = raw_name.trim_end_matches(".ebp");
+        let place_of = |place_index: Option<u16>| -> String {
+            place_index
+                .and_then(|idx| self.place_name("us", idx))
+                .unwrap_or_default()
+        };
         for level in &table.levels {
             for ev in &level.events {
                 if (!needle.is_empty() && ev.name.eq_ignore_ascii_case(needle))
@@ -811,6 +817,7 @@ impl Classic {
                         ev.name.clone(),
                         level.level.clone(),
                         ev.map,
+                        place_of(ev.place_index),
                     ));
                 }
             }
@@ -824,6 +831,7 @@ impl Classic {
                             ev.name.clone(),
                             level.level.clone(),
                             ev.map,
+                            place_of(ev.place_index),
                         ));
                     }
                 }

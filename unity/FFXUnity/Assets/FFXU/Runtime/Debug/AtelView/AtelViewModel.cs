@@ -204,6 +204,7 @@ namespace FFXU.Runtime.DebugTools
         public readonly bool Battle;
         public readonly int Map;
         public readonly string Event;
+        public readonly string Place;
         public readonly string Level;
         public readonly string Source;
         public readonly int Controller;
@@ -218,6 +219,7 @@ namespace FFXU.Runtime.DebugTools
             bool battle,
             int map,
             string ev,
+            string place,
             string level,
             string source,
             int controller,
@@ -231,6 +233,7 @@ namespace FFXU.Runtime.DebugTools
             Battle = battle;
             Map = map;
             Event = ev;
+            Place = place;
             Level = level;
             Source = source;
             Controller = controller;
@@ -252,6 +255,7 @@ namespace FFXU.Runtime.DebugTools
             bool battle = root.Value<bool?>("battle") ?? false;
             int map = root.Value<int?>("map") ?? 0;
             string ev = root.Value<string>("event") ?? "";
+            string place = root.Value<string>("place") ?? "";
             string level = root.Value<string>("level") ?? "";
             string source = root.Value<string>("source") ?? "";
             int controller = root.Value<int?>("controller") ?? -1;
@@ -333,7 +337,7 @@ namespace FFXU.Runtime.DebugTools
                 }
             }
 
-            return new AtelScriptData(ready, battle, map, ev, level, source, controller, cameraWorker, actorCount, reason, controllers, workers);
+            return new AtelScriptData(ready, battle, map, ev, place, level, source, controller, cameraWorker, actorCount, reason, controllers, workers);
         }
 
         public static string WorkerKindName(int kind, bool battle)
@@ -359,6 +363,7 @@ namespace FFXU.Runtime.DebugTools
         public const byte FlagPcMoved = 1 << 1;
         public const byte FlagIsActor = 1 << 2;
         public const byte FlagHasPcOffset = 1 << 3;
+        public const byte FlagNativeWait = 1 << 4;
 
         public byte Controller;
         public byte Level;
@@ -376,7 +381,8 @@ namespace FFXU.Runtime.DebugTools
         public bool PcMoved => (Flags & FlagPcMoved) != 0;
         public bool IsActor => (Flags & FlagIsActor) != 0;
         public bool HasPcOffset => (Flags & FlagHasPcOffset) != 0;
-        public bool IsWaiting => Wait != 0;
+        public bool NativeWaiting => (Flags & FlagNativeWait) != 0;
+        public bool IsWaiting => Wait != 0 || NativeWaiting;
     }
 
     /// <summary>Zero-allocation decoder for the <c>"ATLW"</c> binary format.</summary>
