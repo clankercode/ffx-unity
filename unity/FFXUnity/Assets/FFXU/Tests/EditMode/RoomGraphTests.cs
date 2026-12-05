@@ -329,6 +329,145 @@ namespace FFXU.Tests
             Assert.That(root.Q("room-graph-layer").style.display.value, Is.EqualTo(DisplayStyle.None));
         }
 
+        // ---- 6. Room warp button state, entrance picker, and stall-tracker tests (lane B66) -----------------------------
+
+        [Test]
+        public void EntrancesParseFromExitsJsonAndRoundTripThroughCache()
+        {
+            string catalogue = @"{
+                ""languages"": [""us""],
+                ""levels"": [
+                    {
+                        ""kind"": ""field"",
+                        ""level"": ""/map/bsil/bsil00/"",
+                        ""code"": ""bsil"",
+                        ""place"": { ""us"": ""Besaid - Beach"" },
+                        ""events"": [
+                            { ""name"": ""bsil0000"", ""map"": 70, ""place"": { ""us"": ""Besaid - Beach"" } },
+                            { ""name"": ""bsvr0000"", ""map"": 17, ""place"": { ""us"": ""Besaid Village"" } }
+                        ]
+                    }
+                ]
+            }";
+            string exits = @"{ ""maps"": { ""70"": [17], ""17"": [70] }, ""entrances"": { ""70"": [2, 0, 2], ""17"": [1] } }";
+
+            var model = RoomGraphData.ParseCatalogueAndExits(catalogue, exits, "us", "v2|lang:us");
+            Assert.That(model.RoomsByMap[70].Entrances, Is.EqualTo(new[] { 0, 2 }));
+            Assert.That(model.RoomsByMap[17].Entrances, Is.EqualTo(new[] { 1 }));
+
+            Assert.That(RoomWarpRules.PickerEntrances(model.RoomsByMap[70]), Is.EqualTo(new[] { 0, 2 }));
+            Assert.That(RoomWarpRules.DefaultEntrance(model.RoomsByMap[70]), Is.EqualTo(0));
+            Assert.That(RoomWarpRules.PickerEntrances(model.RoomsByMap[17]), Is.Empty, "single entrance hides picker");
+            Assert.That(RoomWarpRules.DefaultEntrance(model.RoomsByMap[17]), Is.EqualTo(0), "single entrance defaults to 0");
+
+            string path = RoomGraphData.CachePath(_tempDir);
+            RoomGraphData.SaveCache(path, model);
+            var reloaded = RoomGraphData.TryLoadCache(path, model.CacheKey);
+            Assert.That(reloaded, Is.Not.Null);
+            Assert.That(reloaded.RoomsByMap[70].Entrances, Is.EqualTo(new[] { 0, 2 }));
+            Assert.That(reloaded.RoomsByMap[17].Entrances, Is.EqualTo(new[] { 1 }));
+        }
+
+        [Test]
+        public void WarpButtonReflectsRefusalShowsEntrancePickerOnlyWhenMultipleAndClosesGraphOnPress()
+        {
+            _host = new GameObject("room-warp ui test");
+            var view = _host.AddComponent<RoomGraphView>();
+            var root = new VisualElement();
+            Assert.That(view.Build(root), Is.True);
+
+            var rooms = new[]
+            {
+                new RoomNode(70, "bsil0000", "/map/bsil/bsil00/", "bsil", "Besaid - Beach", "besaid"),
+                new RoomNode(17, "bsvr0000", "/map/bsvr/bsvr00/", "bsvr", "Besaid Village", "besaid"),
+            };
+            var exits = new Dictionary<int, IReadOnlyList<int>> { { 70, new[] { 17 } }, { 17, new[] { 70 } } };
+            var entrances = new Dictionary<int, IReadOnlyList<int>> { { 70, new[] { 0, 2, 4 } }, { 17, new[] { 0 } } };
+            var model = RoomGraphData.BuildModel("warp-ui-key", "us", rooms, exits, entrances);
+
+            string refusal = "cannot warp during a battle";
+            int requestedMap = -1, requestedEntrance = -1;
+            view.WarpCheckOverride = (m, e) => refusal;
+            view.WarpRequestOverride = (m, e) => { requestedMap = m; requestedEntrance = e; return true; };
+
+            view.OpenForTest(model, currentMap: 70);
+            view.SelectRoom(70);
+            Assert.That(view.WarpButton.enabledSelf, Is.False, "greyed while refused");
+            Assert.That(view.WarpReasonLabel.text, Is.EqualTo("cannot warp during a battle"));
+            Assert.That(view.WarpReasonLabel.style.display.value, Is.Not.EqualTo(DisplayStyle.None));
+            Assert.That(view.EntrancePickerRow.style.display.value, Is.Not.EqualTo(DisplayStyle.None), "multiple entrances show picker");
+            Assert.That(view.SelectedEntrance, Is.EqualTo(0));
+            Assert.That(view.WarpWarningLabel.text, Does.Contain("Story flags"));
+            Assert.That(view.TriggerWarpForTest(), Is.False, "refused warp does not fire");
+
+            // Single-entrance room hides picker and uses entrance 0.
+            view.SelectRoom(17);
+            Assert.That(view.EntrancePickerRow.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(view.SelectedEntrance, Is.EqualTo(0));
+
+            // Clear refusal: button enables, pressing closes the graph and requests the jump.
+            refusal = null;
+            view.SelectRoom(70);
+            view.SelectEntranceForTest(2);
+            Assert.That(view.WarpButton.enabledSelf, Is.True);
+            Assert.That(view.WarpReasonLabel.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(view.TriggerWarpForTest(), Is.True);
+            Assert.That(view.IsOpen, Is.False, "pressing Warp closes the room graph");
+            Assert.That(requestedMap, Is.EqualTo(70));
+            Assert.That(requestedEntrance, Is.EqualTo(2));
+            Assert.That(view.WarpTracker.Status, Is.EqualTo(RoomWarpStatus.Pending));
+        }
+
+        [Test]
+        public void WarpTrackerArrivesWithControlAndEnforcesStallAndTimeoutRules()
+        {
+            // 1. Happy path: room changes from 70 -> 17 and leader regains control.
+            var t = new RoomWarpTracker();
+            t.Start(targetMap: 17, entrance: 0, targetName: "Besaid Village", fromMap: 70, startUpdate: 100, startEventFrame: 50, nowSeconds: 10.0);
+            Assert.That(t.Tick(new RoomWarpSample(101, 70, 51, playerControl: false, mapChange: true, sceneLoading: false, battle: false), 10.5), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(t.Tick(new RoomWarpSample(110, 17, 1, playerControl: false, mapChange: false, sceneLoading: true, battle: false), 11.2), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(t.Tick(new RoomWarpSample(120, 17, 12, playerControl: true, mapChange: false, sceneLoading: false, battle: false), 12.0), Is.EqualTo(RoomWarpStatus.Arrived));
+            Assert.That(t.Message, Does.Contain("#17"));
+            Assert.That(t.Message, Does.Contain("2.0 s"));
+
+            // 2. 5 s game-update stall fails immediately.
+            var stalled = new RoomWarpTracker();
+            stalled.Start(17, 0, "Besaid Village", 70, 200, 10, 100.0);
+            Assert.That(stalled.Tick(new RoomWarpSample(200, 70, 10, false, true, false, false), 104.9), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(stalled.Tick(new RoomWarpSample(200, 70, 10, false, true, false, false), 105.0), Is.EqualTo(RoomWarpStatus.Failed));
+            Assert.That(stalled.Message, Does.Contain("no game update for 5 s"));
+
+            // 3. 10 s arrival timeout when room never reaches target (even while updates keep ticking).
+            var timedOut = new RoomWarpTracker();
+            timedOut.Start(17, 0, "Besaid Village", 70, 300, 10, 200.0);
+            Assert.That(timedOut.Tick(new RoomWarpSample(310, 70, 20, true, false, false, false), 204.0), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(timedOut.Tick(new RoomWarpSample(320, 70, 30, true, false, false, false), 208.0), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(timedOut.Tick(new RoomWarpSample(330, 70, 40, true, false, false, false), 210.0), Is.EqualTo(RoomWarpStatus.Failed));
+            Assert.That(timedOut.Message, Does.Contain("10 s"));
+            Assert.That(timedOut.Message, Does.Contain("never changed"));
+
+            // 4. Arrived in target room, loaded, but leader never regains control for 5 s (stuck event/dialog).
+            var noCtrl = new RoomWarpTracker();
+            noCtrl.Start(17, 0, "Besaid Village", 70, 400, 10, 300.0);
+            Assert.That(noCtrl.Tick(new RoomWarpSample(410, 17, 5, false, false, false, false), 301.0), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(noCtrl.Tick(new RoomWarpSample(450, 17, 45, false, false, false, false), 305.5), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(noCtrl.Tick(new RoomWarpSample(460, 17, 55, false, false, false, false), 306.0), Is.EqualTo(RoomWarpStatus.Failed));
+            Assert.That(noCtrl.Message, Does.Contain("regain control"));
+
+            // 5. Same-room warp waits for transition before declaring arrival.
+            var same = new RoomWarpTracker();
+            same.Start(70, 2, "Besaid - Beach", 70, 500, 80, 400.0);
+            Assert.That(same.Tick(new RoomWarpSample(501, 70, 81, true, false, false, false), 400.2), Is.EqualTo(RoomWarpStatus.Pending), "must not arrive before transition starts");
+            Assert.That(same.Tick(new RoomWarpSample(505, 70, 82, false, true, false, false), 400.5), Is.EqualTo(RoomWarpStatus.Pending));
+            Assert.That(same.Tick(new RoomWarpSample(520, 70, 10, true, false, false, false), 401.5), Is.EqualTo(RoomWarpStatus.Arrived));
+
+            // 6. Native refusal / host error fails immediately.
+            var natErr = new RoomWarpTracker();
+            natErr.Start(17, 0, "Besaid Village", 70, 600, 10, 500.0);
+            Assert.That(natErr.Tick(new RoomWarpSample(601, 70, 11, true, false, false, false, nativeError: "field menu is open"), 500.1), Is.EqualTo(RoomWarpStatus.Failed));
+            Assert.That(natErr.Message, Does.Contain("field menu is open"));
+        }
+
         // ---- Helpers ----------------------------------------------------------------------------------------------------
 
         private static RoomEdge? FindEdge(IReadOnlyList<RoomEdge> edges, int a, int b)

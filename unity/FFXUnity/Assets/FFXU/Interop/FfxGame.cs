@@ -171,6 +171,20 @@ namespace FFXU.Interop
         public bool SelfCheckFullGauge(int actor) => ffxu_selfcheck_full_gauge(_game, (uint)actor) != 0;
         public bool RequestDevSave(int n) => ffxu_request_devsave(_game, n) != 0;
         public bool RequestMapJump(int map, int entrance) => ffxu_request_map_jump(_game, map, entrance) != 0;
+        /// <summary>
+        /// Lane B66: cheap pre-check for <see cref="RequestMapJump"/>. Returns <c>null</c> when a jump to
+        /// (<paramref name="map"/>, <paramref name="entrance"/>) is allowed right now, or the native refusal reason.
+        /// </summary>
+        public string? MapJumpRefusal(int map, int entrance)
+        {
+            if (_game == IntPtr.Zero) return "game is not running";
+            try
+            {
+                string reason = ReadText((b, n) => ffxu_map_jump_check(_game, map, entrance, b, n));
+                return reason.Length > 0 ? reason : null;
+            }
+            catch (EntryPointNotFoundException) { return null; }
+        }
         public string[] RequestResults() => ParseArray<string>(ReadText((b, n) => ffxu_request_results(_game, b, n)));
         public double SetSpeed(double speed) => ffxu_set_speed(_game, speed);
         /// <summary>Seconds of the game's mix between the mixer and what is heard (the native queue and the time-stretch,

@@ -1,0 +1,412 @@
+// FFXU (lane B66, room-warp): automated player self-test (--selftest-room-warp).
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using FFXU.Runtime.UI;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+
+namespace FFXU.Runtime.DebugTools
+{
+    /// <summary>
+    /// <c>--selftest-room-warp --devsave=7 --assume-focus [--room-warp-shots=DIR] [--room-warp-list=M1,M2,...]</c>.
+    /// <para>Default mode: waits for field control on Besaid beach (map 70), opens the debug launcher with <c>~</c>,
+    /// chooses Room graph, selects Besaid village (<c>bsvr00</c>, map 17), clicks Warp here, verifies the graph closes,
+    /// input hold releases, the room changes to 17 with leader control, and saves a picture; repeats to Kilika Port
+    /// (<c>ptkl00</c>, map 139); then checks refused room 3 via both the pre-check and <c>RequestMapJump</c>.</para>
+    /// <para>With <c>--room-warp-list=M1,M2,...</c>: warps from the starting developer save to each listed map in turn,
+    /// logging room reached, control, party/actor counts, audio, and any stall (reloading the devsave between hops if
+    /// a room left the player without control).</para>
+    /// </summary>
+    [DefaultExecutionOrder(1112)]
+    internal sealed class RoomWarpSelfTest : MonoBehaviour
+    {
+        private const double StepLimit = 5.0;
+        private const double LoadLimit = 25.0;
+        private const double VisualSettleLimit = 10.0;
+        private const int BesaidVillageMap = 17; // bsvr0000
+        private const int KilikaPortMap = 139;   // ptkl0000
+        private const int RefusedCrashMap = 3;   // empty name in eventid.bin
+
+        private Keyboard? _keys;
+        private bool _finished;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (GameSettings.Flag("selftest-room-warp"))
+                new GameObject("Room warp self-test").AddComponent<RoomWarpSelfTest>();
+        }
+
+        private void Start() => StartCoroutine(Run());
+
+        private static void Say(string what) => Debug.Log($"ffx selftest room-warp: {what}");
+
+        private void Press(params Key[] keys)
+        {
+            if (_keys == null)
+            {
+                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+                _keys = InputSystem.AddDevice<Keyboard>();
+            }
+            _keys.MakeCurrent();
+            InputSystem.QueueStateEvent(_keys, new KeyboardState(keys));
+        }
+
+        private IEnumerator Tap(Key key)
+        {
+            Press(key);
+            for (int i = 0; i < 3; i++) yield return null;
+            Press();
+            for (int i = 0; i < 3; i++) yield return null;
+        }
+
+        private static bool Ready() =>
+            GameHost.Instance is { Started: true } host && !host.StartupPackPending && host.View.Current is { } s
+            && s.World.PlayerControl && !s.World.Battle && !s.World.MapChange && !s.World.SceneLoading
+            && Ui.Instance is { Pause: { Warm: true } };
+
+        private IEnumerator WaitForField(double deadline, int expectedMap = -1)
+        {
+            double readySince = -1;
+            uint lastUpdate = 0;
+            double lastUpdateAt = Time.realtimeSinceStartupAsDouble;
+            while (true)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now > deadline) { Finish(false, "the field with player control never came"); yield break; }
+                if (GameHost.Instance is { Error: { Length: > 0 } error }) { Finish(false, $"the game failed: {error}"); yield break; }
+                if (GameHost.Instance?.View.Current is { } cur)
+                {
+                    if (cur.Update != lastUpdate) { lastUpdate = cur.Update; lastUpdateAt = now; }
+                    else if (now - lastUpdateAt > 5.0) { Finish(false, $"field wait stalled: no game update for 5 s (update {lastUpdate})"); yield break; }
+                }
+                if (Ready() && (expectedMap < 0 || GameHost.Instance!.View.Current!.World.Map == expectedMap))
+                {
+                    if (readySince < 0) readySince = now;
+                }
+                else readySince = -1;
+                if (readySince >= 0 && now - readySince > 1.0) yield break;
+                yield return null;
+            }
+        }
+
+        private IEnumerator Shot(string? dir, string name)
+        {
+            if (dir == null) yield break;
+            Directory.CreateDirectory(dir);
+            for (int i = 0; i < 8; i++) yield return null;
+            Texture2D rgba = null!;
+            Color32[] px = Array.Empty<Color32>();
+            double meanLuma = 0.0;
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                if (attempt > 0)
+                {
+                    Destroy(rgba);
+                    for (int i = 0; i < 10; i++) yield return null;
+                }
+                yield return new WaitForEndOfFrame();
+                rgba = ScreenCapture.CaptureScreenshotAsTexture();
+                px = rgba.GetPixels32();
+                long sum = 0;
+                int step = Math.Max(1, px.Length / 4096);
+                int sampled = 0;
+                for (int i = 0; i < px.Length; i += step)
+                {
+                    sum += px[i].r + px[i].g + px[i].b;
+                    sampled++;
+                }
+                meanLuma = sampled > 0 ? (double)sum / (sampled * 3.0) : 0.0;
+                if (meanLuma >= 5.0) break;
+                Say($"picture {name} read back blank (attempt {attempt + 1}); taking it again");
+            }
+            int w = rgba.width, h = rgba.height;
+            var rgb = new Texture2D(w, h, TextureFormat.RGB24, false);
+            rgb.SetPixels32(px);
+            rgb.Apply();
+            string file = Path.Combine(dir, name);
+            File.WriteAllBytes(file, rgb.EncodeToPNG());
+            Destroy(rgb);
+            Destroy(rgba);
+            Say($"picture {file} ({w}x{h}, meanLuma={meanLuma:F1})");
+            if (meanLuma < 5.0) Finish(false, $"captured picture {name} appears blank (meanLuma={meanLuma:F1})");
+        }
+
+        private IEnumerator OpenGraphViaLauncher(DebugLauncher launcher, RoomGraphView graph)
+        {
+            yield return Tap(Key.Backquote);
+            double began = Time.realtimeSinceStartupAsDouble;
+            while (!launcher.IsOpen)
+            {
+                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "~ did not open debug launcher"); yield break; }
+                yield return null;
+            }
+            if (!launcher.Choose("room-graph")) { Finish(false, "could not choose 'room-graph' entry"); yield break; }
+            began = Time.realtimeSinceStartupAsDouble;
+            while (!graph.IsOpen)
+            {
+                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "Room graph did not open"); yield break; }
+                yield return null;
+            }
+            began = Time.realtimeSinceStartupAsDouble;
+            while (graph.IsLoading || graph.Model == null || graph.Layout == null)
+            {
+                if (!string.IsNullOrEmpty(graph.LoadError)) { Finish(false, $"room graph load error: {graph.LoadError}"); yield break; }
+                if (Time.realtimeSinceStartupAsDouble - began > LoadLimit) { Finish(false, "room graph load timed out"); yield break; }
+                yield return null;
+            }
+        }
+
+        private IEnumerator WaitForVisualSettle(GameHost host, int expectedMap)
+        {
+            double began = Time.realtimeSinceStartupAsDouble;
+            uint lastUpdate = host.View.Current?.Update ?? 0;
+            double lastUpdateAt = began;
+            while (Time.realtimeSinceStartupAsDouble - began < VisualSettleLimit)
+            {
+                var snap = host.View.Current;
+                if (snap != null)
+                {
+                    if (snap.Update != lastUpdate) { lastUpdate = snap.Update; lastUpdateAt = Time.realtimeSinceStartupAsDouble; }
+                    else if (Time.realtimeSinceStartupAsDouble - lastUpdateAt > 5.0) yield break;
+                    bool levelMatches = string.IsNullOrEmpty(snap.World.Level)
+                        || !snap.World.Level.StartsWith("/map/", StringComparison.Ordinal)
+                        || StateView3D.Instance == null
+                        || string.Equals(StateView3D.Instance.MapLevel, snap.World.Level, StringComparison.Ordinal);
+                    if (snap.World.Map == expectedMap && snap.World.PlayerControl && levelMatches)
+                    {
+                        for (int i = 0; i < 12; i++) yield return null;
+                        yield break;
+                    }
+                }
+                yield return null;
+            }
+        }
+
+        private IEnumerator Run()
+        {
+            double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 240);
+            yield return WaitForField(deadline);
+            if (_finished) yield break;
+
+            var host = GameHost.Instance!;
+            var game = host.Game!;
+            if (DebugLauncher.Instance is not { } launcher) { Finish(false, "DebugLauncher is not installed"); yield break; }
+            if (RoomGraphView.Instance is not { } graph) { Finish(false, "RoomGraphView is not installed"); yield break; }
+
+            string? shots = GameSettings.Arg("room-warp-shots") is { Length: > 0 } d
+                ? (Path.IsPathRooted(d) ? d : Path.Combine(Paths.Data, d))
+                : null;
+
+            string? listArg = GameSettings.Arg("room-warp-list");
+            if (!string.IsNullOrWhiteSpace(listArg))
+            {
+                yield return RunMatrix(host, launcher, graph, listArg!, shots, deadline);
+                yield break;
+            }
+
+            int startMap = host.View.Current!.World.Map;
+            Say($"in field (map {startMap}, level {host.View.Current!.World.Level}, {Screen.width}x{Screen.height})");
+
+            // 1. Open launcher -> Room graph, select Besaid Village (bsvr00, map 17), take details-card picture, click Warp.
+            yield return OpenGraphViaLauncher(launcher, graph);
+            if (_finished) yield break;
+
+            if (!graph.Model!.RoomsByMap.ContainsKey(BesaidVillageMap))
+            { Finish(false, $"Besaid village (map {BesaidVillageMap}) missing from graph"); yield break; }
+            if (!graph.Model.RoomsByMap.ContainsKey(KilikaPortMap))
+            { Finish(false, $"Kilika port (map {KilikaPortMap}) missing from graph"); yield break; }
+
+            graph.CenterOnRoom(BesaidVillageMap, 1.45f);
+            graph.SelectRoom(BesaidVillageMap);
+            yield return null;
+            if (!graph.DetailsCardVisible) { Finish(false, "details card did not open for map 17"); yield break; }
+            if (graph.WarpButton == null || !graph.WarpButton.enabledSelf)
+            { Finish(false, $"Warp button unexpectedly disabled for map 17: {graph.WarpReasonLabel?.text}"); yield break; }
+            if (graph.WarpWarningLabel == null || !graph.WarpWarningLabel.text.Contains("Story flags"))
+            { Finish(false, "missing story-flags warning under details card"); yield break; }
+            yield return Shot(shots, "warp-card-bsvr00.png");
+            if (_finished) yield break;
+
+            int beforeCount = graph.WarpFinishedCount;
+            if (!graph.TriggerWarpForTest()) { Finish(false, "TriggerWarpForTest failed for map 17"); yield break; }
+            if (graph.IsOpen || RoomGraphView.Open) { Finish(false, "Room graph did not close on Warp"); yield break; }
+            if (host.Captured) { Finish(false, "input hold was not released on Warp"); yield break; }
+
+            double waitStart = Time.realtimeSinceStartupAsDouble;
+            while (graph.WarpFinishedCount == beforeCount)
+            {
+                if (Time.realtimeSinceStartupAsDouble - waitStart > 16.0)
+                { Finish(false, "warp to map 17 did not finish within 16 s"); yield break; }
+                yield return null;
+            }
+            if (!graph.LastWarpOk) { Finish(false, $"warp to map 17 failed: {graph.LastWarpMessage}"); yield break; }
+            var after1 = host.View.Current!;
+            if (after1.World.Map != BesaidVillageMap || !after1.World.PlayerControl)
+            { Finish(false, $"after warp 1 expected map {BesaidVillageMap} with control, got map {after1.World.Map} control={after1.World.PlayerControl}"); yield break; }
+            yield return WaitForVisualSettle(host, BesaidVillageMap);
+            Say($"ok   warp 1 -> map {after1.World.Map} ({after1.World.Level}), control={after1.World.PlayerControl}, actors={after1.Actors.Count}: {graph.LastWarpMessage}");
+            yield return Shot(shots, "warp-1-bsvr00.png");
+            if (_finished) yield break;
+
+            // 2. Re-open Room graph and warp across regions to Kilika Port (ptkl00, map 139).
+            yield return OpenGraphViaLauncher(launcher, graph);
+            if (_finished) yield break;
+            graph.CenterOnRoom(KilikaPortMap, 1.45f);
+            graph.SelectRoom(KilikaPortMap);
+            yield return null;
+            if (graph.WarpButton == null || !graph.WarpButton.enabledSelf)
+            { Finish(false, $"Warp button unexpectedly disabled for map {KilikaPortMap}: {graph.WarpReasonLabel?.text}"); yield break; }
+
+            beforeCount = graph.WarpFinishedCount;
+            if (!graph.TriggerWarpForTest()) { Finish(false, $"TriggerWarpForTest failed for map {KilikaPortMap}"); yield break; }
+            if (graph.IsOpen || RoomGraphView.Open || host.Captured)
+            { Finish(false, "Room graph did not close/release input on second Warp"); yield break; }
+
+            waitStart = Time.realtimeSinceStartupAsDouble;
+            while (graph.WarpFinishedCount == beforeCount)
+            {
+                if (Time.realtimeSinceStartupAsDouble - waitStart > 16.0)
+                { Finish(false, $"warp to map {KilikaPortMap} did not finish within 16 s"); yield break; }
+                yield return null;
+            }
+            if (!graph.LastWarpOk) { Finish(false, $"warp to map {KilikaPortMap} failed: {graph.LastWarpMessage}"); yield break; }
+            var after2 = host.View.Current!;
+            if (after2.World.Map != KilikaPortMap || !after2.World.PlayerControl)
+            { Finish(false, $"after warp 2 expected map {KilikaPortMap} with control, got map {after2.World.Map} control={after2.World.PlayerControl}"); yield break; }
+            yield return WaitForVisualSettle(host, KilikaPortMap);
+            Say($"ok   warp 2 -> map {after2.World.Map} ({after2.World.Level}), control={after2.World.PlayerControl}, actors={after2.Actors.Count}: {graph.LastWarpMessage}");
+            yield return Shot(shots, "warp-2-ptkl00.png");
+            if (_finished) yield break;
+
+            // 3. Try a refused room (3) and verify refusal text from both pre-check and RequestMapJump.
+            string? checkRefusal = game.MapJumpRefusal(RefusedCrashMap, 0);
+            if (string.IsNullOrEmpty(checkRefusal) || checkRefusal!.IndexOf("crash", StringComparison.OrdinalIgnoreCase) < 0)
+            { Finish(false, $"expected refusal text for room {RefusedCrashMap}, got '{checkRefusal}'"); yield break; }
+            bool accepted = game.RequestMapJump(RefusedCrashMap, 0);
+            string reqErr = game.LastError;
+            if (accepted) { Finish(false, $"RequestMapJump({RefusedCrashMap}, 0) unexpectedly returned true"); yield break; }
+            if (string.IsNullOrEmpty(reqErr) || reqErr.IndexOf("crash", StringComparison.OrdinalIgnoreCase) < 0)
+            { Finish(false, $"RequestMapJump({RefusedCrashMap}, 0) missing refusal text: '{reqErr}'"); yield break; }
+            Say($"ok   refused room {RefusedCrashMap}: check='{checkRefusal}', request='{reqErr}'");
+
+            Finish(true, $"warped {startMap}->{BesaidVillageMap} (bsvr00) -> {KilikaPortMap} (ptkl00) with control and pictures; room {RefusedCrashMap} refused ('{checkRefusal}')");
+        }
+
+        private IEnumerator RunMatrix(
+            GameHost host,
+            DebugLauncher launcher,
+            RoomGraphView graph,
+            string listArg,
+            string? shots,
+            double deadline)
+        {
+            int devSave = GameSettings.Int("devsave", 7);
+            var targets = new List<int>();
+            foreach (string part in listArg.Split(','))
+                if (int.TryParse(part.Trim(), out int m)) targets.Add(m);
+            if (targets.Count == 0) { Finish(false, $"empty --room-warp-list: '{listArg}'"); yield break; }
+
+            // Open once so the graph model is loaded for names/regions.
+            yield return OpenGraphViaLauncher(launcher, graph);
+            if (_finished) yield break;
+            graph.Close();
+            yield return null;
+
+            int passed = 0, failed = 0;
+            for (int i = 0; i < targets.Count; i++)
+            {
+                if (Time.realtimeSinceStartupAsDouble > deadline)
+                { Finish(false, $"matrix timed out before target {i + 1}/{targets.Count} (map {targets[i]})"); yield break; }
+
+                int target = targets[i];
+                string roomLabel = graph.Model != null && graph.Model.RoomsByMap.TryGetValue(target, out var node)
+                    ? $"{node.DisplayName} ({node.EventName}, {RoomGraphRegions.ByRegionId(node.RegionId).Name})"
+                    : $"Map {target}";
+
+                // Ensure clean starting state from the requested devsave before each hop so every room is tested independently.
+                if (i > 0)
+                {
+                    host.Game!.RequestDevSave(devSave);
+                    double waitLoad = Time.realtimeSinceStartupAsDouble;
+                    while (Time.realtimeSinceStartupAsDouble - waitLoad < 1.2) yield return null;
+                    yield return WaitForField(deadline);
+                    if (_finished) yield break;
+                }
+
+                // Wait up to 4 s for native gate to clear (fade finished).
+                double gateWait = Time.realtimeSinceStartupAsDouble;
+                while (host.Game!.MapJumpRefusal(target, 0) != null && Time.realtimeSinceStartupAsDouble - gateWait < 4.0)
+                    yield return null;
+
+                string? refusal = host.Game!.MapJumpRefusal(target, 0);
+                if (refusal != null)
+                {
+                    failed++;
+                    Say($"MATRIX [{i + 1}/{targets.Count}] devsave={devSave} -> map {target} {roomLabel}: REFUSED ({refusal})");
+                    continue;
+                }
+
+                graph.Show(host);
+                yield return null;
+                graph.SelectRoom(target);
+                yield return null;
+                int before = graph.WarpFinishedCount;
+                if (!graph.TriggerWarpForTest())
+                {
+                    graph.Close();
+                    failed++;
+                    Say($"MATRIX [{i + 1}/{targets.Count}] devsave={devSave} -> map {target} {roomLabel}: BUTTON_DISABLED ({graph.WarpReasonLabel?.text})");
+                    continue;
+                }
+
+                double w0 = Time.realtimeSinceStartupAsDouble;
+                while (graph.WarpFinishedCount == before && Time.realtimeSinceStartupAsDouble - w0 < 18.0)
+                    yield return null;
+
+                var s = host.View.Current;
+                int reachedMap = s?.World.Map ?? -1;
+                bool ctrl = s?.World.PlayerControl ?? false;
+                bool btl = s?.World.Battle ?? false;
+                bool mc = s?.World.MapChange ?? false;
+                bool sl = s?.World.SceneLoading ?? false;
+                int actors = s?.Actors.Count ?? 0;
+                int msgs = s?.Messages.Count ?? 0;
+                string lvl = s?.World.Level ?? "";
+                int story = s?.World.Story ?? -1;
+                double mixLevel = 0.0;
+                try { mixLevel = host.Game!.AudioMixLevel(); } catch (Exception) { }
+
+                if (graph.LastWarpOk)
+                {
+                    passed++;
+                    yield return WaitForVisualSettle(host, target);
+                    if (shots != null) yield return Shot(shots, $"matrix-s{devSave}-{i + 1:D2}-m{target}.png");
+                    Say($"MATRIX [{i + 1}/{targets.Count}] devsave={devSave} -> map {target} {roomLabel}: OK reached={reachedMap} level={lvl} control={ctrl} actors={actors} msgs={msgs} battle={btl} story={story} audioMix={mixLevel:F3} ({graph.LastWarpMessage})");
+                }
+                else
+                {
+                    failed++;
+                    Say($"MATRIX [{i + 1}/{targets.Count}] devsave={devSave} -> map {target} {roomLabel}: STALLED/FAIL reached={reachedMap} level={lvl} control={ctrl} actors={actors} msgs={msgs} battle={btl} mapChange={mc} sceneLoading={sl} story={story} audioMix={mixLevel:F3} ({graph.LastWarpMessage})");
+                }
+            }
+
+            Finish(true, $"matrix devsave={devSave}: {passed}/{targets.Count} OK, {failed} failed/stalled");
+        }
+
+        private void Finish(bool pass, string detail)
+        {
+            if (_finished) return;
+            _finished = true;
+            if (pass) Debug.Log($"ffx selftest room-warp PASS: {detail}");
+            else Debug.LogError($"ffx selftest room-warp FAIL: {detail}");
+#if !UNITY_EDITOR
+            Application.Quit(pass ? 0 : 1);
+#endif
+        }
+    }
+}
