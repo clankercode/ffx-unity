@@ -101,16 +101,137 @@ The battle at ×4 did **not** improve: its p95 fell (21.1 → 9.2 ms) only becau
 6 s window. Both runs have one run of slow updates in the game's own update (before: updates 776-811, 24 over 60 ms;
 after: 850-874, 24 over 60 ms; `update_max` 97.9 → 99.7 ms). The skip saves about 0.4 ms of render a frame there.
 
+**Repeated** (x-left, exclusive, one hour later; the same 6 s windows): after again on all five (stamp
+`20261205-120949-1326597`; GPU during the run: others 3.1% on average, 3.7% at most, shader clock 800 MHz; box CPU busy
+23% on average, 28% at most), then before and after once more on Besaid and the battle (stamps
+`20261205-121415-1450371` and `20261205-122023-1628158`; GPU: others 3.0% on average, 3.8% at most in both; box CPU busy
+21% on average, 29% and 28% at most; their second ×4 battle, a repeat in the same run, did not start and is not counted).
+
+| Scene | frame ms | render ms | update_ms mean / p95 | updates/s | ticks/update | `Sg_CanSpeedUp` yes/no |
+|---|---|---|---|---|---|---|
+| Baaj ×1, after | 59.1 | 36.1 | 22.5 / 33.4 | 17.0 | 1.75 | 101/0 |
+| Kilika ×1, after | 25.5 | 10.1 | 14.9 / 17.6 | 30.0 | 1.00 | 4/173 |
+| Besaid ×1, before → after | 34.1 → 21.1 | 21.9 → 7.2 | 11.9 / 13.6 → 13.4 / 18.9 | 29.3 → 30.0 | 1.02 → 1.00 | 162/0 → 180/0 |
+| Battle ×1, before → after | 30.5 → 21.8 | 16.1 → 5.8 | 14.0 / 19.0 → 15.4 / 19.6 | 29.5 → 30.0 | 1.03 → 1.01 | 174/0 → 180/0 |
+| Battle ×4, before → after | 15.7 → 14.3 | 6.6 → 6.2 | 8.6 / 40.9 → 7.6 / 8.6 | 64.4 → 69.8 | 1.40 → 1.35 | 18/369 → 17/402 |
+
+The first pair holds: Kilika's woods at 30 updates and 30 ticks a second (`Sg_CanSpeedUp` still says no there, and no
+longer has to), Besaid's and the battle's frames 9-13 ms shorter, the game's update per tick a little slower with the
+skip in every pair (not explained; the update itself is unchanged, see the proof below). At ×4 the battle's
+`update_max` is 106.9 → 102.8 ms: its slow run of updates is the game's own update in both, and the p95 again only
+says where in the window it fell.
+
 The 3-save sweep (`tools/xleft.sh sweep 7 15 27`) passes with every checkpoint exact (7: 9.282, 15: 6.904, 27: 6.668
-mean difference, within the 12/255 tolerance and within the ranges earlier lanes measured for the same saves).
+mean difference, within the 12/255 tolerance and within the ranges earlier lanes measured for the same saves). The wider
+set passes too, every checkpoint exact: 1: 6.49, 18: 7.61, 22: 10.15, 45: 9.19, 53: 14.81 (53 is one of the sweep's
+noisy saves, inside the 15.5-17.9 earlier lanes measured on it).
+
+## The proof that the skip changes nothing the game or FFXU reads
+
+**The audit** (`native/ffx-unity-core/src/world_audit.rs`, run by the `#[ignore]`d
+`native/ffx-unity-core/tests/world_skip_audit.rs`; nothing of it runs without `FFXU_AUDIT`). The core runs headless
+(no window, no audio device) on ffx-host's virtual clock, with a fixed random seed and ffx-rust's lockstep
+(`FFX_HARNESS`: its seeded character jobs and cloth order), and is driven by update count alone: the developer save at
+update 60, then the scene's keys or battle at fixed updates. From update 400, at each of 300 updates' boundaries, it
+writes the CRC-32 of everything FFXU publishes for that update (the snapshot's encoding with every actor's bones and
+face elements, the effect capture, the cloth capture, the texture animations, the hidden parts, the flashback filter,
+the battle shatter, the effect owners, the battle view) and of every mapped arena region but the threads' stacks,
+1 MB at a time. Three runs per scene: the draw kept (twice, for the noise) and the draw skipped from update 400
+(`FFXU_AUDIT_SKIP_FROM`, so both have the same heap layout until the window). Built on this machine
+(`cargo test --no-run`), run on x-left against its read-only game folder, one process per run, 460 MB of memory each.
+
+| Scene | Updates | What happens | Published, skip vs kept | Ticks |
+|---|---|---|---|---|
+| Save 1, Baaj (bjyt02) | 400-699 | the scene plays itself | identical, all 300 | identical |
+| Save 15, Kilika's woods (klyt00) | 400-699 | walking, Enter taps; a message window 232 of 300 | identical, all 300 | identical |
+| Save 7, Besaid (bsil00) | 400-699 | walking, Enter taps | identical, all 300 | identical |
+| Save 7, battle 3,0,0 (cdsp00_a) | 400-699 | auto-battle, attacks, Overkill | identical, all 300 | identical |
+| Save 24, Luca (lchb13), talking | 400-699 | a message window 251 of 300 | identical, all 300 | identical |
+
+**The noise.** Without ffx-rust's lockstep two identical runs already differ, in the cloth capture and about 100 MB of
+the arena: the cloth race (ffx-rust `docs/host.md`, "The cloth race") and the job threads' unseeded `rand`. With it,
+everything published is identical between two runs of the draw kept, and 107-209 megabytes of arena still differ
+between them (the job threads' scheduling: which worker took which job, its scratch and the render thread's rings).
+
+**What the skip changes in memory, beyond that noise** (named from byte-level dumps at the window's end, Baaj and the
+battle): only the renderer's own data.
+
+- Heap blocks of the drawn mesh instances' skin and parameter buffers (`PMeshInstance_uploadSkinMatrices`, called only
+  from `renderMeshInstance`, `renderBatch` and a third render function): the joint matrices from `+0x280`/`+0x540` and
+  the time a parameter at `+0x1cc` was last set (21.29 s kept, 11.31 s skipped: 300 updates apart);
+- the renderer's index and vertex rings (VirtualAlloc megabytes 12, 32 and 38 from `0x30000000`): the effects' indices
+  now start where the world's did;
+- render globals in `FFX.exe`'s data: the sampler cache, VU0 scratch, the render interface's counters, the shadow
+  splits' camera objects at `0x00ca8548`, and pointers that moved with the heap (`g_pppFpPacketBuf`, the save manager's
+  callback buffer);
+- one byte of two job threads' blocks: which worker ran last.
+
+**Render-to-update dependencies checked.** The game's logic and FFXU read none of the above:
+
+- visibility: `PRenderer`'s check object and the visibility jobs live and die inside the call; the characters' own
+  culling and bounds (`h2_more10`, `m5r_n`) compute their own matrices;
+- "was drawn": the only per-instance mark the call writes is `+0x80` (the skin upload's frame), read only by
+  `renderMeshInstance` itself;
+- joint matrices: `computeJointMatrices` writes only the array it is passed (a scratch block); the snapshot's bones are
+  the game's element records (`ffx_state`), not Phyre's matrices;
+- the effect capture reads at `DrawMostVFX`'s entry; its material reads fall back without the cached hint;
+- the cloth capture reads the live buffer in `graphicCharacterInstanceSetClothVertexBuffers`; the draw's submit fills a
+  staging copy that only the render thread's stage reads;
+- Atel and the update read no renderer state: no field above is in the game's work memory, and the tick counts and
+  every published byte agree for 1,500 updates across the five scenes.
+
+**The pictures** (x-left, shared GPU: not timing runs). Clips of every rendered frame at 60 fps, 5 s each, draw kept
+then skipped, in Kilika's woods and the save 7 battle: `--selftest-host-cost=15@1,7b@1 --host-cost-clip=DIR`
+(`--game-world-render` for the kept). Tidus walks and the save sphere turns in the woods; the battle's attacks, damage
+numbers and Overkill burst play in both. In a crop around the characters the picture changes on 265-297 of each clip's
+~299 frames, and it never stands still for more than 2 frames.
+
+## The effects' mesh draws (an experiment, off)
+
+`--skip-vfx-draw` (`FFXU_SKIP_VFX_DRAW=1`) also skips each effect mesh's `renderMeshInstance` inside `DrawMostVFX`, on
+the main thread, after the capture's read; its draw events still run between them
+(`native/ffx-unity-core/src/world_skip.rs`).
+
+**Its cost** (x-left, exclusive, stamp `20261205-121151-1382668`, against the after run above, `20261205-120949-1326597`,
+the world draw skipped in both; GPU during the run: others 3.0% on average, 3.8% at most, shader clock 800 MHz; box CPU
+busy 23% on average, 32% at most):
+
+| Scene | frame ms | render ms | update_ms mean / p95 | updates/s | ticks/update | effect draws skipped |
+|---|---|---|---|---|---|---|
+| Baaj ×1 | 59.1 → **31.2** | 36.1 → 13.3 | 22.5 / 33.4 → 17.3 / 22.3 | 17.0 → **29.2** | 1.75 → **1.02** | 104,034 |
+| Kilika ×1 | 25.5 → 23.6 | 10.1 → 7.6 | 14.9 / 17.6 → 15.6 / 20.4 | 30.0 → 30.0 | 1.00 → 1.00 | 115,207 |
+| Besaid ×1 | 21.0 → 20.5 | 7.3 → 5.8 | 13.3 / 17.7 → 14.3 / 19.2 | 30.0 → 30.0 | 1.01 → 1.01 | 121,736 |
+| Battle ×1 | 20.8 → 20.5 | 5.3 → 4.6 | 14.9 / 19.2 → 15.4 / 21.0 | 30.0 → 30.0 | 1.01 → 1.01 | 125,080 |
+| Battle ×4 | 14.9 → 14.9 | 6.4 → 6.4 | 8.1 / 10.4 → 8.0 / 9.0 | 67.1 → 68.0 | 1.36 → 1.36 | 127,064 |
+
+Baaj, where the effects are most of the picture, runs at full speed with it: one tick an update, a 31 ms frame.
+Elsewhere it saves 0.5-2.5 ms of render. (The count is cumulative over the run's scenes.)
+
+**Its audit** (as above, but both runs chain the hooks and keep the world draw; one never skips, the other skips the
+effects' meshes from update 400, `FFXU_AUDIT_VFX_FROM`; the log carries the battle effect's magic ID, `0x00c64ca0`):
+
+| Scene | Effect draws skipped | Published, skip vs kept |
+|---|---|---|
+| Save 1, Baaj (bjyt02), 400-699 | 206,973 | identical, all 300 (the effect capture changes every update) |
+| Save 15, Kilika's woods battle 10,0,0 (klyt00_a) | 7,861 | identical, all 300 (attacks, no spell) |
+| Save 15, battle 10,0,2 | 11,961 | identical, all 300 (attacks, no spell) |
+| Save 15, battle 10,0,1: a spell (magic `0x4e`) from update 586 | 17,544 | the effect capture identical, all 300; snapshot and cloth differ |
+
+In the spell battle the difference is not the skip's: three more runs of it (two kept, one skipped) differ from each
+other the same way, kept against kept included (snapshot on 77 updates, cloth on 109). All five runs part at update
+586-591, where the spell starts, and only in one actor (slot 2, model `c002`): its bone matrices by at most 2e-5 and
+its cloth. The skipped run's snapshot matched the first kept run's exactly at updates 640, 659 and 699. So ffx-rust's
+lockstep does not hold this spell's character jobs (or its cloth) fixed (`docs/upstream/ffx-host-null-render-cost.md`),
+and the audit cannot show the skip byte-identical there; it shows it within the noise two kept runs already have.
+
+The flag stays off by default until that noise is gone and the spell battle audits identical, or the lead accepts the
+result as it stands.
 
 ## What is left
 
-- **The effects' draw (Baaj).** `PhyreScene_DrawMostVFX` is 42% of a Baaj frame. The host reads its effect capture at
-  the entry; the rest draws each effect mesh (`renderMeshInstance`), which goes nowhere. It cannot simply be skipped:
-  its draw events (`PhyreScene_processVFXDrawEvent`) run the effects' own callbacks between the meshes, which build
-  geometry other passes and FFXU's hooks read. Skipping only its `renderMeshInstance` calls for the VFX meshes (after
-  the capture) is the next candidate; it needs its own check that no later pass reads what those draws write.
+- **The effects' draw.** `--skip-vfx-draw` takes Baaj to full speed (above) and audits identical in Baaj and two
+  battles; in a battle with a spell the run-to-run noise in one character's bones and cloth hides whether it is exact.
+  Making that spell deterministic under ffx-rust's lockstep comes first, then the audit again, then default on.
 - **The game's update** (`updateFFX`, 30-37% of a frame) is the game's own logic, run as ports; the CPU profile shows
   the executor's floor (arena access and dispatch), not one function. Faster ports are ffx-rust's work.
 - **`Sg_CanSpeedUp`** refuses catch-up on some maps (Kilika's woods) by design: there a frame over 33 ms always slows

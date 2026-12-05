@@ -34,5 +34,13 @@ from 86 to 59 ms; the 3-save sweep matches exactly.
   which run the effects' own callbacks;
 - likely others measured smaller here (the UI and post passes), each to be checked the same way.
 
-The default stays as now; gd-ffx and FFXU would turn it on. Expected effect for `DrawMostVFX`, not yet measured: a large
-part of Baaj's remaining 35 ms of render.
+The default stays as now; gd-ffx and FFXU would turn it on. Measured in FFXU behind its own flag (`--skip-vfx-draw`):
+skipping the effect meshes' `renderMeshInstance` takes a Baaj frame from 59 to 31 ms (36 to 13 ms of render), 17 to 29
+updates a second, one tick an update; elsewhere 0.5-2.5 ms. Its audit is identical in Baaj and two attack-only battles.
+
+**A second finding: a spell is not deterministic under the harness's lockstep.** In Kilika's woods battle 10,0,1
+(save 15), from the frame magic `0x4e` starts, two runs with the same seed, lockstep on and nothing skipped differ in
+one character (`c002`, slot 2): its bone matrices in the snapshot by up to 2e-5 and its cloth capture, on 77 and 109 of
+300 updates. Everything else, including the effect capture, is identical. The seeded jobs and the cloth order
+(`docs/host.md`, "The cloth race") cover the field and attack-only battles, but something in this spell's path still
+depends on thread timing. Worth finding upstream: it is what keeps the effect-draw skip from being proven exact there.
