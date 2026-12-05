@@ -182,6 +182,10 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   animate, zoom in, show any menus, etc). We should only worry about the simplest impl yet"). Brief B32
   (`docs/lanes/briefs/B32-sphere-grid.md`), a Kiro job. The owner's saves on the Al Bhed ship:
   `.scratch/owner-2026-12-05/sphere-grid/` (read-only). A polish lane comes later.
+  **Landed 6fec6c8** (Kiro lane B32; Opus-high review fixed per-update decodes and the cost seam; owner check 56).
+  Left: re-measure the cost with `--exclusive` now that it counts the drawing (0.040/0.088 ms was the update only);
+  panels 9 and 10 were never reached in a test; panel 1 can show a raw `#id`; `CutsceneSkip.cs:355` presses
+  Confirm every 24 updates when the tutorial shows no message (safe only because a choice stops the skip).
 - **The operations menu needs an X at its top right to close it** (owner, 2026-12-05 late). A click closes the menu
   as a second `\` tap or Esc does; hover shows it's a button. Both looks. Small: lead fix or a Kiro job
   (`Runtime/Operations/`).

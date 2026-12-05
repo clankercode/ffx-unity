@@ -371,6 +371,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     temple one) stays closed until it's empty.
     Result:
 
+56. **The sphere grid screen, and a skippable sphere grid tutorial** (lane B32; landed 6fec6c8; in the first build
+    after 049). Open the sphere grid from the field menu: FFXU draws the grid around the cursor and follows it,
+    zooms in three steps, and shows the game's own panels and node help. On the Al Bhed ship, Rikku's sphere grid
+    tutorial now skips with Ctrl+Shift+Right like any other cutscene, ending with you in control. Try your saves 33
+    and 34 (the ship), and the grid on any save. Say if a panel shows a raw `#id` instead of a name.
+    Result:
+
 ## Done
 
 (None yet.)
