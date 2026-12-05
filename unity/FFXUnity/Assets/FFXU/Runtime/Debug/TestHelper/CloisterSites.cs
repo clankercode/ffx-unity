@@ -19,16 +19,18 @@ namespace FFXU.Runtime.DebugTools
         internal readonly byte Bit;
         internal readonly int DevSave, DevSaveMap;
         internal readonly string Walk;
+        /// <summary>Whether the walk's scripted talk/door opens a choice whose first option continues to the cloister (Kilika).</summary>
+        internal readonly bool PickChoice;
 
-        private CloisterSite(string name, ushort room, ushort doneStory, byte bit, int devSave, int devSaveMap, string walk)
+        private CloisterSite(string name, ushort room, ushort doneStory, byte bit, int devSave, int devSaveMap, string walk, bool pickChoice = false)
         {
-            Name = name; Room = room; DoneStory = doneStory; Bit = bit; DevSave = devSave; DevSaveMap = devSaveMap; Walk = walk;
+            Name = name; Room = room; DoneStory = doneStory; Bit = bit; DevSave = devSave; DevSaveMap = devSaveMap; Walk = walk; PickChoice = pickChoice;
         }
 
         internal static readonly CloisterSite[] All =
         {
             new CloisterSite("Besaid", 122, 164, 0x01, 0, 0, ""),
-            new CloisterSite("Kilika", 108, 344, 0x02, 18, 96, "talk:5,pt:0;28;171,44,pt:-1;153;297,108"),
+            new CloisterSite("Kilika", 108, 344, 0x02, 18, 96, "talk:5,pt:0;28;171,44,pt:-1;153;297,108", pickChoice: true),
             new CloisterSite("Djose", 214, 998, 0x04, 46, 82, "81,214"),
             new CloisterSite("Macalania", 239, 1550, 0x08, 58, 80, "239"),
             new CloisterSite("Bevelle", 306, 2145, 0x10, 71, 182, "306"),

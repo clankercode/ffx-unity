@@ -298,7 +298,7 @@ namespace FFXU.Runtime.DebugTools
                 TestHelper.Say(target >= 0 ? $"Walking from room {fromMap} to {target}." : talk ? $"Talking to actor {actor} in room {fromMap}." : $"Walking to a point in room {fromMap}.");
                 _host.Capture(this, true);
                 float side = 1f, best = float.MaxValue, dodge = 0f;
-                double now0 = Time.realtimeSinceStartupAsDouble, progressed = now0, moved = now0, dodgeUntil = 0, lastTap = 0;
+                double now0 = Time.realtimeSinceStartupAsDouble, progressed = now0, moved = now0, dodgeUntil = 0, lastTap = 0, lastChoiceTap = 0, choiceSince = -1;
                 Vector3 lastPos = start;
                 int flips = 0, dodges = 0;
                 bool talked = false;
@@ -310,17 +310,36 @@ namespace FFXU.Runtime.DebugTools
                         var s = _host.View.Current!;
                         if (s.World.Map != fromMap || s.World.MapChange) break;
                         double now = Time.realtimeSinceStartupAsDouble;
+                        if (now - now0 > 90.0) { Fail($"the walk in room {fromMap} ({step}) did not finish in 90 s."); yield break; }
                         if (talk && talked && s.World.PlayerControl && s.World.Story != startStory) { Game.SetSpeed(1.0); break; }
                         if (!s.World.PlayerControl || !PlayerPoint(s, out var p))
                         {
                             if (talk) talked = true;
                             Steer(Vector3.zero, side);
                             if (Math.Abs(Game.Speed - CutsceneSkip.SkipSpeed) > 1e-4) Game.SetSpeed(CutsceneSkip.SkipSpeed);
-                            Confirm(s);
+                            if (CutsceneSkip.HasChoice(s))
+                            {
+                                if (_site.PickChoice)
+                                {
+                                    if (now - lastChoiceTap > 0.5) { _tap(ConfirmScan, 2); lastChoiceTap = now; }
+                                }
+                                else
+                                {
+                                    if (choiceSince < 0) choiceSince = now;
+                                    else if (now - choiceSince > StallSeconds)
+                                    { Fail($"unexpected choice during walk in room {fromMap} ({step})."); yield break; }
+                                }
+                            }
+                            else
+                            {
+                                choiceSince = -1;
+                                Confirm(s);
+                            }
                             progressed = moved = now;
                             yield return null;
                             continue;
                         }
+                        choiceSince = -1;
                         if (Math.Abs(Game.Speed - 1.0) > 1e-4) Game.SetSpeed(1.0);
                         int near = 0; float nearest = float.MaxValue;
                         for (int i = 0; i < way.Count; i++) { float d = Flat(way[i] - p).sqrMagnitude; if (d < nearest) { nearest = d; near = i; } }
@@ -357,6 +376,7 @@ namespace FFXU.Runtime.DebugTools
                 // the next room (a point step is a door or an event that leads out): wait for it with control, confirming
                 // its scenes at the skip's speed
                 double since = Time.realtimeSinceStartupAsDouble;
+                lastChoiceTap = 0;
                 while (true)
                 {
                     if (!Alive(target >= 0 ? $"the way into room {target}" : $"the way out of room {fromMap}")) { Game.SetSpeed(1.0); yield break; }
@@ -365,7 +385,12 @@ namespace FFXU.Runtime.DebugTools
                     {
                         if (s.World.PlayerControl) break;
                         if (Math.Abs(Game.Speed - CutsceneSkip.SkipSpeed) > 1e-4) Game.SetSpeed(CutsceneSkip.SkipSpeed);
-                        Confirm(s);
+                        double now = Time.realtimeSinceStartupAsDouble;
+                        if (CutsceneSkip.HasChoice(s) && _site.PickChoice)
+                        {
+                            if (now - lastChoiceTap > 0.5) { _tap(ConfirmScan, 2); lastChoiceTap = now; }
+                        }
+                        else Confirm(s);
                     }
                     if (Time.realtimeSinceStartupAsDouble - since > 60)
                     { Game.SetSpeed(1.0); Fail($"the next room didn't give control back in 60 s (from {fromMap}, now map {s.World.Map})."); yield break; }
