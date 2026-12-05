@@ -304,8 +304,10 @@ Remastered (default preset):
 | Valefor summon (dev 12, battle 34) | 288 / 293 | 3.17/5.67/6.86 | 0.83/1.30 | 2.19/2.74 | 240 | 0.3 | 7.07/33 |
 
 Values are the mean of the two runs. The repeats agree within 1-3%. The exception is Classic Luca r2 (216 vs 239 fps):
-x-left's CPU was at 43% during it, so that row gives r1 only. No scene allocates: 0.0 KB of GC a frame everywhere.
-The GC/s is the game's own collections, about one every 0.3-1 s.
+x-left's CPU was at 43% during it, so that row gives r1 only. Per-frame managed allocation (`gc_alloc_kb_per_frame`)
+is unavailable on the release Mono player (`GC.GetAllocatedBytesForCurrentThread()` returns 0 on Mono; the profiler
+counter requires a development player). `GC/s` is Unity's Mono Gen-0/1/2 collections (0.0-0.3/s in steady scenes,
+1.2-3.0/s in Luca and during room changes).
 
 What it says:
 

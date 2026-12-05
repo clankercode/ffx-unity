@@ -129,7 +129,8 @@ namespace FFXU.Runtime
             if (_workStart < 0 || _window < 0 || _done) return;
             double ms = (Stopwatch.GetTimestamp() - _workStart) * 1000.0 / Stopwatch.Frequency;
             _work.Add(ms);
-            // the present wait on the main thread (in FinishFrameRendering when the render thread is behind)
+            // the present wait on the main thread (ProfilerRecorder.LastValue lags by a frame or two, so single-frame
+            // present stalls remain in max and slowest_frames while mean/p95/p99 reflect steady-state work)
             double wait = _presentWait.Valid && _presentWait.Count > 0 ? Math.Max(0, _presentWait.LastValue * 1e-6) : 0;
             _presentWaits.Add(wait);
             double work = Math.Max(0, ms - wait);
@@ -264,6 +265,8 @@ namespace FFXU.Runtime
                 _window = _previous = Time.realtimeSinceStartupAsDouble;
                 _gc0 = GC.CollectionCount(0); _gc1 = GC.CollectionCount(1); _gc2 = GC.CollectionCount(2);
                 _allocStart = GC.GetAllocatedBytesForCurrentThread();
+                _decodedSeen = host.View.Decoded;
+                BenchProbe.Reset();
                 BenchProbe.On = true;
                 Debug.Log($"ffx bench: window starts in {state.World.Level} (map {state.World.Map}) at update {state.Update}");
                 if (_scene == "besaid-walk")
@@ -392,7 +395,7 @@ namespace FFXU.Runtime
             { Fail($"frame rate capped during the window (vSync {QualitySettings.vSyncCount}, target {Application.targetFrameRate})"); return; }
             var report = _samples!.Report;
             report.scene = _scene; report.level = _level; report.seconds = seconds;
-            report.look = GameSettings.ForceClassic ? "classic" : "remastered";
+            report.look = Looks.LiveLook.Classic ? "classic" : "remastered";
             report.args = string.Join(" ", Array.FindAll(Environment.GetCommandLineArgs(), a => a.StartsWith("--", StringComparison.Ordinal)
                 && !a.StartsWith("--data-dir", StringComparison.Ordinal) && !a.StartsWith("--documents", StringComparison.Ordinal)
                 && !a.StartsWith("--game-dir", StringComparison.Ordinal) && !a.StartsWith("--bench-json", StringComparison.Ordinal)));
@@ -421,9 +424,15 @@ namespace FFXU.Runtime
             if (_gpuCount > 0) report.gpu_ms = _gpuSum / _gpuCount * 1e-6;
             else if (_gpuMs.Count > 0) report.gpu_ms = _gpuMs.Dist().mean;
             if (_drawCount > 0) report.draw_calls = _drawSum / _drawCount;
-            // the main thread's managed allocations over the window (the profiler's per-frame counter needs a development player)
+            // the main thread's managed allocations over the window (the profiler's per-frame counter needs a development player;
+            // Mono stubs GetAllocatedBytesForCurrentThread() to 0, so leave -1 unavailable rather than reporting a fake 0 KB)
             if (_gcAllocCount > 0) report.gc_alloc_kb_per_frame = _gcAllocSum / _gcAllocCount / 1024;
-            else if (report.frames > 0) report.gc_alloc_kb_per_frame = (GC.GetAllocatedBytesForCurrentThread() - _allocStart) / 1024.0 / report.frames;
+            else if (report.frames > 0)
+            {
+                long allocEnd = GC.GetAllocatedBytesForCurrentThread();
+                if (_allocStart > 0 || allocEnd > 0)
+                    report.gc_alloc_kb_per_frame = Math.Max(0L, allocEnd - _allocStart) / 1024.0 / report.frames;
+            }
             report.frame_gap = new BenchDist { samples = report.frames, mean = report.mean_ms, p50 = report.p50_ms, p99 = report.p99_ms, max = report.max_ms };
             report.main_work = _work.Dist();
             report.main_work_minus_present_wait = _workLessPresent.Dist();
