@@ -261,7 +261,7 @@ namespace FFXU.Runtime.Media
             }
             // The opening story movie is part of the story, not of the start-up "intro": the owner's "Skip intro" left
             // the Otherworld match unseen (2026-12-04). Only runs that end themselves (checks, devsaves) skip it now.
-            if (state.playing && (FfxuKeys.Pressed(FfxuAction.SkipMovie)
+            if (state.playing && (FfxuKeys.PressedFree(GameHost.Instance, FfxuAction.SkipMovie)
                 || (state.id == OpeningMovieId && SkipsOpening)) && Skip()) return;
             if (_failed)
             {
