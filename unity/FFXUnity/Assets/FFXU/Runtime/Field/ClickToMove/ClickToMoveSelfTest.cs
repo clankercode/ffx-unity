@@ -281,7 +281,15 @@ namespace FFXU.Runtime.Field.ClickToMove
                     yield return WaitFrames(10);
                     if (uiErr != null) { Finish(false, uiErr); yield break; }
                 }
-                Debug.Log("ffx click-move review: clicks under the operations menu, debug launcher, F12 panel and the game's field menu started no walk");
+                // lane B74's rule: no field click while a UI Toolkit text field has keyboard focus
+                FfxuKeys.TextFocusOverrideForTest = () => true;
+                try
+                {
+                    yield return ClickUnder("focused text field", uiScreen, ctrl, false, e => uiErr = e);
+                }
+                finally { FfxuKeys.TextFocusOverrideForTest = null; }
+                if (uiErr != null) { Finish(false, uiErr); yield break; }
+                Debug.Log("ffx click-move review: clicks under the operations menu, debug launcher, F12 panel, the game's field menu and a focused text field started no walk");
                 // let the field come back (the menu's backdrop, the camera) before the walks
                 double settle = Time.realtimeSinceStartupAsDouble + 10.0;
                 while (!Settled(host) && Time.realtimeSinceStartupAsDouble < settle) yield return null;
