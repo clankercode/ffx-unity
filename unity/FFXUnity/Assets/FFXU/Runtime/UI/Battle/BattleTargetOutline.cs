@@ -14,8 +14,8 @@ namespace FFXU.Runtime.UI.Battle
 {
     /// <summary>
     /// Lane B28 (owner item 4): while the game picks a target, the battlers it aims at are outlined on the world's
-    /// camera, warm for a foe's side and cool for the party's (an attack against a cure), and the one under the mouse is
-    /// outlined brighter. Their bodies take the mouse too: a battler's screen box under the pointer aims the game at it
+    /// camera, warm for a foe's side and cool for the party's (an attack against a cure), and the one under the mouse at
+    /// once, before the game's cursor has walked there. Their bodies take the mouse too: a battler's screen box under the pointer aims the game at it
     /// (<see cref="BattleData.PickTarget"/>, as a turn row or a mark does) and a click confirms it.
     /// <para>The outline: each aimed battler's renderers drawn flat into a single-sampled mask, then one full-screen pass
     /// puts a soft ring round the mask. Nothing is enqueued while no target is picked. <c>--no-target-outline</c>
@@ -33,10 +33,9 @@ namespace FFXU.Runtime.UI.Battle
         private readonly Pass _pass;
         private readonly Action<ScriptableRenderContext, Camera> _enqueue;
         private readonly List<Renderer> _renderers = new();
-        private readonly List<int> _renderersOf = new();
         private Color _colour;
         private int _aimed;
-        private int _hovered = -1;
+        private bool _disposed;
         internal static long Ticks;
         internal static bool Measure;
         /// <summary>For the checks: the battlers outlined in the last frame drawn, and the frames drawn.</summary>
@@ -55,8 +54,19 @@ namespace FFXU.Runtime.UI.Battle
 
         public void Dispose()
         {
+            if (_disposed) return;
+            _disposed = true;
             RenderPipelineManager.beginCameraRendering -= _enqueue;
-            if (_material != null) UnityEngine.Object.Destroy(_material);
+            Clear();
+            if (_material == null) return;
+            if (Application.isPlaying) UnityEngine.Object.Destroy(_material);
+            else UnityEngine.Object.DestroyImmediate(_material);
+        }
+
+        /// <summary>Nothing outlined (the Esc menu covers the battle; the views stop updating under it).</summary>
+        internal void Clear()
+        {
+            _renderers.Clear(); _aimed = 0; Outlined = 0;
         }
 
         /// <summary>
@@ -73,18 +83,15 @@ namespace FFXU.Runtime.UI.Battle
         internal void Update(Snapshot s, bool open, int side, uint mask, int hovered)
         {
             long start = Measure ? Stopwatch.GetTimestamp() : 0;
-            _renderers.Clear(); _renderersOf.Clear(); _aimed = 0;
-            _hovered = hovered;
-            if (open && !Off && _material != null && StateView3D.Instance is { } world)
+            Clear();
+            if (open && !Off && !_disposed && _material != null && StateView3D.Instance is { } world)
             {
                 _colour = ColourFor(side);
                 for (int i = 0; i < 32; i++)
                 {
                     if ((mask & (1u << i)) == 0 && i != hovered) continue;
                     if (BattleHudView.ActorOf(s, i) is not { } a) continue;
-                    int before = _renderers.Count;
                     if (!world.Renderers(a.Slot, _renderers)) continue;
-                    for (int k = before; k < _renderers.Count; k++) _renderersOf.Add(i);
                     _aimed++;
                 }
             }
