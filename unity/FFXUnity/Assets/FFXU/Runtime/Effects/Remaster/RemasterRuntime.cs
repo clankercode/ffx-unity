@@ -50,7 +50,7 @@ namespace FFXU.Runtime.Effects.Remaster
             if (_applied && master == _master && pyreflies == _pyreflies && footsteps == _footsteps) return;
             _applied = true; _master = master; _pyreflies = pyreflies; _footsteps = footsteps;
             // the events taken before are the game's again: their classic draws come back (lane B67)
-            if (EffectReplacements.Master && !_master) { EffectReplacements.KillAll(); EffectReplacements.ForgetTaken(); }
+            if (EffectReplacements.Master && !_master) { _pending.Clear(); EffectReplacements.KillAll(); EffectReplacements.ForgetTaken(); }
             EffectReplacements.Master = _master;
             EffectReplacements.SetEnabled(PyrefliesSetting, _pyreflies);
             EffectReplacements.SetEnabled(FootstepsSetting, _footsteps);
