@@ -120,6 +120,9 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
      back to the id in hex for any id with no name. Treat the game's empty ids as blank rows (not selectable),
      and keep the hex fallback for development builds only.
   **Group with:** the CTB framing and Overdrive items above (one battle-UI lane after agy1's `battle-ui-3`).
+- **Battle subtitle overlaps the party panel** (review of B47, 2026-12-06). At 1280×720 the bottom-centre
+  battle subtitle's right edge overlaps FFXU's party panel by about 25 px. It is drawn on top and stays readable.
+  Not a placement bug. A battle-HUD follow-up: shorten or inset the subtitle so it clears the panel at 16:9.
 - **Battle status lines are not shown** (owner, 2026-12-04: "Stole Grenade" never appears). The game shows a
   one-line status window at the top during a battle (steals, item use, "Ability learned", escapes, analyses).
   Find the window in the snapshot (a battle message slot or `Menus`), draw it at the top centre for the game's
