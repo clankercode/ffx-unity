@@ -44,7 +44,8 @@ namespace FFXU.Runtime.SelfTests
         {
             DontDestroyOnLoad(gameObject);
             _scene = GameSettings.Arg("aspect-scene") ?? "field";
-            _dir = GameSettings.Arg("aspect-shots") ?? Path.Combine(Application.persistentDataPath, "aspect-shots");
+            // a relative folder is under the run's data folder (as the bench's JSON)
+            _dir = Path.Combine(Paths.Data, GameSettings.Arg("aspect-shots") ?? "aspect-shots");
             Directory.CreateDirectory(_dir);
             if (GameSettings.Arg("aspect-sizes") is { } list)
                 foreach (var item in list.Split(','))
