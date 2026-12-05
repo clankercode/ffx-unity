@@ -170,6 +170,7 @@ namespace FFXU.Runtime
                     s.World.Battle, s.World.MapChange, s.World.SceneLoading || MapLevel != s.World.Level));
                 _camera.projectionMatrix = Viewport.Projection(frame, c.FovY, squeeze, c.Shift, c.Squeezed ? c.OffsetY : 0,
                     _camera.nearClipPlane, _camera.farClipPlane);
+                CutsceneCap.Tick(frame, Time.unscaledDeltaTime);
                 _layers.Tick(s, _camera.farClipPlane, c);
                 // lane B22, checks only (--pose-closeup): look at one character's part from close by instead
                 if (CloseUp is { } look)

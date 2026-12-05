@@ -49,6 +49,9 @@ namespace FFXU.Runtime
         // lane B63: 1 once AntiAliasing is a working choice. A settings.json saved before has no such field (JsonUtility
         // writes every field, so those files all hold the dead row's AntiAliasing 0) and gets the default once on load.
         public int AntiAliasingVersion = 1;
+        // lane B11 (viewport): Settings › Display › Cutscene width, the widest picture a cutscene shows on an ultrawide
+        // window (0 16:9, 1 21:9, 2 Full; Viewport.CutsceneWidth). Command line: --cutscene-width=16:9|21:9|full.
+        public int CutsceneWidth;
         public bool VSync, Glow = true, SkipIntro, AutoHideCursor = true, ShowFps;
         public float RenderScale = 1f, Brightness = 1f, Master = 1f, Music = 1f, Effects = 1f, Voice = 1f, UiScale = 1f;
         // The audio page: Movies scales a replacement movie's own soundtrack; Background is the share of the volume
@@ -229,6 +232,7 @@ namespace FFXU.Runtime
             run.BattleCameras = Switch(arg("battle-cameras"), BattleCameras);
             run.MenuBackground = MenuBackground.WithOverrides(arg);
             run.Upscale = (Upscale ?? new Looks.Upscale.UpscaleSettings()).WithOverrides(arg, flag);
+            if (Viewport.ParseCutsceneWidth(arg("cutscene-width")) is { } cap) run.CutsceneWidth = (int)cap;
             run.Clamp();
             return run;
         }
@@ -270,6 +274,7 @@ namespace FFXU.Runtime
             UiScale = Bounded(UiScale, 0.8f, 1.3f);
             QuickSlots = Mathf.Clamp(QuickSlots, 1, 99);
             Shadows = Mathf.Clamp(Shadows, 0, 2);
+            CutsceneWidth = Mathf.Clamp(CutsceneWidth, 0, 2);
             TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);
             VoiceLanguage = LanguageOverride(VoiceLanguage, "", VoiceLanguages);
             Keys ??= Array.Empty<int>();
