@@ -27,7 +27,8 @@ namespace FFXU.Runtime.Looks.Underwater
     /// <item>while the game is paused (half a second, at the end), the look's clock holds still.</item>
     /// </list>
     /// <c>--shot-dir=DIR</c> writes <c>--shots=N</c> pictures (default 3) a second apart; <c>--underwater-clip=N</c>
-    /// writes N pictures, one per frame at a 60 fps cap (encode them at 60 fps). Stuck for 5 s anywhere: it fails and
+    /// writes N pictures, one per frame at a 60 fps cap (encode them at 60 fps); writing a picture a frame stalls the
+    /// frames, so the jump check is reported but not judged then (use <c>--selftest-game-frames</c> for a clip). Stuck for 5 s anywhere: it fails and
     /// says where. <c>--underwater-cost=S</c> then measures the look's cost: S seconds a phase, Off/On/Off/On, uncapped,
     /// the GPU and frame time (mean and p95) of each (run it with <c>--exclusive</c>). Exits 0 on PASS.
     /// </summary>
@@ -161,7 +162,7 @@ namespace FFXU.Runtime.Looks.Underwater
                 return;
             }
             bool on = runtime != null && _shownFrames == 0 && _hiddenFrames == _overlayFrames && _fullFrames >= _frames * .9
-                && _repeats == 0 && _jumps == 0 && _pausedDrift < 1e-6;
+                && _repeats == 0 && (_jumps == 0 || _clip > 0) && _pausedDrift < 1e-6;
             Finish(on, "FFXU's look in place of the overlay: " + counts);
         }
 
