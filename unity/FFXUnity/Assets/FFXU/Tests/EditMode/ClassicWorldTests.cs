@@ -53,6 +53,54 @@ namespace FFXU.Tests
             finally { Object.DestroyImmediate(material); }
         }
 
+        /// <summary>A character material as the import writes it: the Transparent pass blended, switches as given.</summary>
+        private static Material CharacterMaterial(string switches)
+        {
+            var extras = GltfExtras.Parse("{\"materials\":[{\"extras\":{\"ffx_effect\":\"PS3Data/Shaders/PhyreChrLitShader.fx#00\","
+                + "\"ffx_switches\":{" + switches + "},\"ffx_parameters\":{\"AlphaThreshold\":[0.521]},"
+                + "\"ffx_passes\":[{\"pass\":\"Transparent\",\"cull\":\"FRONT\",\"front_ccw\":false,\"depth_write\":true,"
+                + "\"depth_func\":\"LESS_EQUAL\",\"blend\":{\"src\":\"SRC_ALPHA\",\"dst\":\"INV_SRC_ALPHA\"}}]}}]}");
+            return ClassicMaterials.Apply(extras.Materials[0], null, 0, true, false);
+        }
+
+        [Test]
+        public void ACharacterLensIsBlendedAsTheGameDrawsIt()
+        {
+            // lane B40: Rikku's goggle lens (c041 material 1): ALPHA_ENABLED + SPECULAR_SUGIMOTO, the Transparent pass
+            var lens = CharacterMaterial("\"ALPHA_ENABLED\":\"1\",\"SPECULAR_SUGIMOTO\":\"1\"");
+            try
+            {
+                Assert.That(lens.IsKeywordEnabled("FFX_CHAR_GLASS"), Is.True);
+                // the alpha test: FFX_CHARACTER always cuts at _AlphaThreshold (checked below)
+                Assert.That(lens.GetFloat("_SrcBlend"), Is.EqualTo((float)BlendMode.SrcAlpha));
+                Assert.That(lens.GetFloat("_DstBlend"), Is.EqualTo((float)BlendMode.OneMinusSrcAlpha));
+                Assert.That(lens.GetFloat("_ZWrite"), Is.EqualTo(1));
+                Assert.That(lens.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back));
+                Assert.That(lens.GetFloat("_AlphaThreshold"), Is.EqualTo(.521f).Within(1e-4));
+                Assert.That(lens.renderQueue, Is.GreaterThan((int)RenderQueue.GeometryLast));
+            }
+            finally { Object.DestroyImmediate(lens); }
+        }
+
+        [Test]
+        public void OtherBlendedCharacterMaterialsStayOpaqueWithTheirCut()
+        {
+            // a hair card (ALPHA_ENABLED without SPECULAR_SUGIMOTO) and a plain specular part keep the opaque state
+            foreach (var switches in new[] { "\"ALPHA_ENABLED\":\"1\"", "\"SPECULAR_SUGIMOTO\":\"1\"" })
+            {
+                var m = CharacterMaterial(switches);
+                try
+                {
+                    Assert.That(m.IsKeywordEnabled("FFX_CHAR_GLASS"), Is.False, switches);
+                    Assert.That(m.GetFloat("_AlphaThreshold"), Is.EqualTo(.521f).Within(1e-4), switches);
+                    Assert.That(m.GetFloat("_SrcBlend"), Is.EqualTo((float)BlendMode.One), switches);
+                    Assert.That(m.GetFloat("_DstBlend"), Is.EqualTo((float)BlendMode.Zero), switches);
+                    Assert.That(m.renderQueue, Is.EqualTo(2000), switches);
+                }
+                finally { Object.DestroyImmediate(m); }
+            }
+        }
+
         [Test]
         public void LayerVariantSwitchesSetBlendAndTheCutFollowsDepthWrite()
         {

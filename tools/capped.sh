@@ -28,10 +28,11 @@ fi
 if ! systemctl --user is-active -q ffxu.slice 2>/dev/null; then
     systemctl --user start ffxu.slice
 fi
-# Players never run on this machine (the owner, 2026-12-04: they took 3-6 GB of RAM each). They run on the test box
-# through tools/xleft.sh (headless with --headless, or a visible GPU run). Builds, cargo and the editor still run here.
+# Players never start directly on this machine (the owner, 2026-12-04: they took 3-6 GB of RAM each). They run on the test box
+# through tools/xleft.sh (headless with --headless, or a visible GPU run), or hidden here through tmc with
+# tools/xleft.sh --host x-boss run --headless (2026-12-05). Builds, cargo and the editor still run here.
 if [[ ${FFXU_LOCAL_PLAYER:-} != 1 ]] && printf '%s\n' "$@" | grep -q -E '(^|/)FFXUnity\.x86_64$|^xvfb-run$|/sweep\.py$'; then
-    printf 'capped: players run on x-left, not here: use tools/xleft.sh run --headless (or a GPU run). See docs/lanes/RULES.md.\n' >&2
+    printf 'capped: players run through tools/xleft.sh: hidden here with --host x-boss run --headless, or on x-left. See docs/lanes/RULES.md.\n' >&2
     exit 3
 fi
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
