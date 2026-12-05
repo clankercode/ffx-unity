@@ -146,13 +146,17 @@ namespace FFXU.Runtime.DebugTools
             int passed = 0;
             foreach (var raw in list.Split(','))
             {
-                var site = CloisterSite.Find(raw.Trim());
+                string item = raw.Trim();
+                bool noSphere = item.EndsWith(":no-sphere", System.StringComparison.OrdinalIgnoreCase);
+                string siteName = noSphere ? item.Substring(0, item.Length - ":no-sphere".Length) : item;
+                var site = CloisterSite.Find(siteName);
                 if (site == null) { Finish(false, $"no cloister called '{raw}'"); yield break; }
                 tab.Choose(site);
                 int before = CloisterWarp.Finished;
-                if (!helper.ChooseRow("Warp + skip (with Destruction Sphere)")) { Finish(false, "no 'Warp + skip (with Destruction Sphere)' row"); yield break; }
+                string row = noSphere ? "Warp + skip (no Destruction Sphere)" : "Warp + skip (with Destruction Sphere)";
+                if (!helper.ChooseRow(row)) { Finish(false, $"no '{row}' row"); yield break; }
                 if (!helper.Busy && CloisterWarp.Finished == before) { Finish(false, $"{site.Name}: the warp did not start"); yield break; }
-                Say($"{site.Name}: Warp + skip (with Destruction Sphere) via {site.Source()}");
+                Say($"{site.Name}: {row} via {site.Source()}");
                 while (CloisterWarp.Finished == before)
                 {
                     if (Time.realtimeSinceStartupAsDouble > deadline) { helper.Cancel(); Finish(false, $"{site.Name}: the run's time ran out"); yield break; }
