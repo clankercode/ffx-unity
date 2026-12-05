@@ -1,5 +1,6 @@
 using FFXU.Runtime;
 using FFXU.Runtime.Cameras;
+using FFXU.Runtime.Media;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -36,6 +37,38 @@ namespace FFXU.Tests
         {
             // the bug's state, for the record: the zero vector turned Up into no direction at all
             Assert.That(CameraMath.TurnDirections(1, Vector4.zero), Is.EqualTo(0));
+        }
+
+        // ---- the second bug: a movie's view must not outlive the game's movie ----
+
+        [Test]
+        public void TheViewKeepsItsMovieWhileTheGameShowsIt()
+        {
+            double since = -1;
+            Assert.That(MovieView.GoneFromGame(7, 1, 7, 1, ref since, 10), Is.False);
+            Assert.That(since, Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void TheViewLetsGoAfterTheGraceWhenTheGameNamesAnotherMovieOrNone()
+        {
+            double since = -1;
+            Assert.That(MovieView.GoneFromGame(7, 1, 0, 0, ref since, 10), Is.False, "the first frame only starts the grace");
+            Assert.That(MovieView.GoneFromGame(7, 1, 0, 0, ref since, 10 + MovieView.GoneGrace / 2), Is.False);
+            Assert.That(MovieView.GoneFromGame(7, 1, 0, 0, ref since, 10 + MovieView.GoneGrace), Is.True);
+            since = -1;
+            Assert.That(MovieView.GoneFromGame(7, 1, 7, 2, ref since, 20), Is.False);
+            Assert.That(MovieView.GoneFromGame(7, 1, 7, 2, ref since, 20 + MovieView.GoneGrace), Is.True, "a later open of the same player");
+        }
+
+        [Test]
+        public void AMovieBackInTheGameRestartsTheGrace()
+        {
+            double since = -1;
+            MovieView.GoneFromGame(7, 1, 0, 0, ref since, 10);
+            Assert.That(MovieView.GoneFromGame(7, 1, 7, 1, ref since, 10.5), Is.False);
+            Assert.That(since, Is.EqualTo(-1));
+            Assert.That(MovieView.GoneFromGame(7, 1, 0, 0, ref since, 10.9), Is.False, "a new grace from 10.9");
         }
     }
 }
