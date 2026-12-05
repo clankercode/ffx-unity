@@ -236,11 +236,13 @@ namespace FFXU.Runtime.Field.ClickToMove
 
             // ---- Stage 2: Point behind a wall / corner detour -------------------------------------------------------
             cam = StateView3D.ClassicCamera!;
-            bool foundTrueDetour = FindVisibleFloorTarget(cam, ctrl.Nav, PlayerPos(host), 22f, 220f, requireDetour: true, out Vector2 detourScreen, out Vector3 detourWorld, out int detourWayCount);
+            bool foundTrueDetour = FindVisibleFloorTarget(cam, ctrl.Nav, PlayerPos(host), 22f, 95f, requireDetour: true, maxDeltaY: 16f, out Vector2 detourScreen, out Vector3 detourWorld, out int detourWayCount);
+            if (!foundTrueDetour)
+                foundTrueDetour = FindVisibleFloorTarget(cam, ctrl.Nav, PlayerPos(host), 22f, 200f, requireDetour: true, maxDeltaY: 16f, out detourScreen, out detourWorld, out detourWayCount);
             if (!foundTrueDetour)
             {
                 // Fallback for a fully convex room: pick a visible point at a clear angle from the player.
-                if (!FindVisibleFloorTarget(cam, ctrl.Nav, PlayerPos(host), 20f, 220f, requireDetour: false, out detourScreen, out detourWorld, out detourWayCount))
+                if (!FindVisibleFloorTarget(cam, ctrl.Nav, PlayerPos(host), 20f, 180f, requireDetour: false, maxDeltaY: 20f, out detourScreen, out detourWorld, out detourWayCount))
                 {
                     Finish(false, "stage 2: could not find a second visible floor point");
                     yield break;
@@ -412,16 +414,18 @@ namespace FFXU.Runtime.Field.ClickToMove
                 $"ffx click-move test: stage 5 hovering talk target worker={talkTarget.WorkerId} type={talkTarget.WorkerType} slot={talkTarget.ActorSlot} screen=({talkScreen.x:F0},{talkScreen.y:F0})"));
 
             // Move pointer slightly first then onto target so hover updates cleanly.
+            long outlineBefore = ctrl.HoverOutlineFrames;
             MoveMouse(talkScreen - new Vector2(4f, 4f));
             yield return WaitFrames(2);
             MoveMouse(talkScreen);
-            yield return WaitFrames(5);
+            yield return WaitFrames(6);
 
             if (ctrl.HoveredTalkWorker != talkTarget.WorkerId)
             {
                 Debug.Log($"ffx click-move test: stage 5 hover got worker={ctrl.HoveredTalkWorker} (expected {talkTarget.WorkerId})");
             }
             yield return CaptureShot("08-talk-hover.png");
+            Debug.Log($"ffx click-move test: stage 5 hover outline frames drawn={ctrl.HoverOutlineFrames - outlineBefore}");
 
             int confirmsBefore = ctrl.ConfirmsSent;
             yield return ClickScreen(talkScreen);
@@ -459,7 +463,7 @@ namespace FFXU.Runtime.Field.ClickToMove
                 Finish(false, $"stage 5: clicking worker {talkTarget.WorkerId} did not start a talk (confirms={ctrl.ConfirmsSent - confirmsBefore}, diffWinner={ctrl.LastTalkHadDifferentWinner}, predicted={ctrl.LastPredictedTalkWinner}, stop={ctrl.LastStopReason})");
                 yield break;
             }
-            yield return WaitFrames(8);
+            yield return WaitFrames(20);
             yield return CaptureShot("09-talk-started.png");
             Debug.Log($"ffx click-move test: stage 5 talk started for worker {talkTarget.WorkerId} (confirms={ctrl.ConfirmsSent - confirmsBefore}, diffWinner={ctrl.LastTalkHadDifferentWinner}, predicted={ctrl.LastPredictedTalkWinner}, messages={host.View.Current?.Messages.Count ?? 0}, playerControl={host.View.Current?.World.PlayerControl})");
 
@@ -603,6 +607,19 @@ namespace FFXU.Runtime.Field.ClickToMove
             bool requireDetour,
             out Vector2 bestScreen,
             out Vector3 bestWorld,
+            out int bestWayCount) =>
+            FindVisibleFloorTarget(cam, nav, playerPos, minDist, maxDist, requireDetour, 1000f, out bestScreen, out bestWorld, out bestWayCount);
+
+        private bool FindVisibleFloorTarget(
+            Camera cam,
+            WalkMeshNav nav,
+            Vector3 playerPos,
+            float minDist,
+            float maxDist,
+            bool requireDetour,
+            float maxDeltaY,
+            out Vector2 bestScreen,
+            out Vector3 bestWorld,
             out int bestWayCount)
         {
             bestScreen = default;
@@ -616,6 +633,7 @@ namespace FFXU.Runtime.Field.ClickToMove
                 if (nav.IsBlocked(t)) continue;
                 nav.GetTriangle(t, out Vector3 a, out Vector3 b, out Vector3 c);
                 Vector3 mid = (a + b + c) * (1f / 3f);
+                if (Mathf.Abs(mid.y - playerPos.y) > maxDeltaY) continue;
                 float dist = HorizontalDist(playerPos, mid);
                 if (dist < minDist || dist > maxDist) continue;
                 if (NearAnyExit(mid)) continue;

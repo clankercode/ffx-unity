@@ -35,6 +35,7 @@ namespace FFXU.Runtime.Field.ClickToMove
         private bool _disposed;
 
         internal int HoveredSlot => _hoveredSlot;
+        internal long FramesDrawn { get; private set; }
 
         internal TalkHoverOutline()
         {
@@ -165,70 +166,66 @@ namespace FFXU.Runtime.Field.ClickToMove
             {
                 public TalkHoverOutline Owner = null!;
                 public TextureHandle Mask;
-                public int Width, Height;
+                public Vector4 Texel;
             }
 
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frame)
             {
-                if (_owner._hoveredSlot < 0 || _owner._renderers.Count == 0 || _owner._material == null) return;
+                var o = _owner;
+                if (o._hoveredSlot < 0 || o._renderers.Count == 0 || o._material == null) return;
                 var resources = frame.Get<UniversalResourceData>();
-                var camera = frame.Get<UniversalCameraData>();
-                if (resources.isActiveTargetBackBuffer) return;
 
-                var colorDesc = graph.GetTextureDesc(resources.activeColorTexture);
-                var maskDesc = new TextureDesc(colorDesc.width, colorDesc.height)
-                {
-                    name = "FieldTalkOutlineMask",
-                    colorFormat = GraphicsFormat.R8_UNorm,
-                    msaaSamples = MSAASamples.None,
-                    clearBuffer = true,
-                    clearColor = Color.clear,
-                    filterMode = FilterMode.Bilinear,
-                    wrapMode = TextureWrapMode.Clamp,
-                };
-                var mask = graph.CreateTexture(maskDesc);
+                var desc = graph.GetTextureDesc(resources.activeColorTexture);
+                desc.name = "FieldTalkOutlineMask";
+                desc.colorFormat = GraphicsFormat.R8_UNorm;
+                desc.msaaSamples = MSAASamples.None;
+                desc.depthBufferBits = DepthBits.None;
+                desc.clearBuffer = true;
+                desc.clearColor = Color.clear;
+                desc.filterMode = FilterMode.Bilinear;
+                var mask = graph.CreateTexture(desc);
 
                 using (var b = graph.AddRasterRenderPass<Data>("FieldTalkOutlineMask", out var d))
                 {
-                    d.Owner = _owner;
+                    d.Owner = o;
                     b.SetRenderAttachment(mask, 0, AccessFlags.Write);
-                    b.SetRenderAttachmentDepth(resources.activeDepthTexture, AccessFlags.Read);
                     b.AllowPassCulling(false);
-                    b.SetRenderFunc((Data data, RasterGraphContext ctx) =>
+                    b.SetRenderFunc(static (Data data, RasterGraphContext ctx) =>
                     {
-                        var cmd = ctx.cmd;
-                        var mat = data.Owner._material;
+                        var own = data.Owner;
+                        var mat = own._material;
                         if (mat == null) return;
-                        var list = data.Owner._renderers;
+                        var list = own._renderers;
                         for (int i = 0; i < list.Count; i++)
                         {
                             var r = list[i];
                             if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
                             int subs = r is SkinnedMeshRenderer sm && sm.sharedMesh != null ? sm.sharedMesh.subMeshCount
                                 : r.TryGetComponent<MeshFilter>(out var mf) && mf.sharedMesh != null ? mf.sharedMesh.subMeshCount : 1;
-                            for (int s = 0; s < subs; s++) cmd.DrawRenderer(r, mat, s, 0);
+                            for (int s = 0; s < subs; s++) ctx.cmd.DrawRenderer(r, mat, s, 0);
                         }
                     });
                 }
 
                 using (var b = graph.AddRasterRenderPass<Data>("FieldTalkOutlineRing", out var d))
                 {
-                    d.Owner = _owner;
+                    d.Owner = o;
                     d.Mask = mask;
-                    d.Width = colorDesc.width;
-                    d.Height = colorDesc.height;
-                    b.UseTexture(mask, AccessFlags.Read);
+                    float scale = Mathf.Max(1f, desc.height / 1080f);
+                    d.Texel = new Vector4(1f / Mathf.Max(1, desc.width), 1f / Mathf.Max(1, desc.height), Width * scale, 0f);
+                    b.UseTexture(mask);
                     b.SetRenderAttachment(resources.activeColorTexture, 0, AccessFlags.ReadWrite);
-                    b.AllowPassCulling(false);
-                    b.SetRenderFunc((Data data, RasterGraphContext ctx) =>
+                    b.AllowGlobalStateModification(true);
+                    b.SetRenderFunc(static (Data data, RasterGraphContext ctx) =>
                     {
-                        var mat = data.Owner._material;
+                        var own = data.Owner;
+                        var mat = own._material;
                         if (mat == null) return;
-                        float scale = Mathf.Max(1f, data.Height / 1080f) * Width;
-                        mat.SetTexture(MaskId, data.Mask);
-                        mat.SetVector(TexelId, new Vector4(scale / Mathf.Max(1, data.Width), scale / Mathf.Max(1, data.Height), 0, 0));
-                        mat.SetColor(ColourId, data.Owner._colour);
-                        CoreUtils.DrawFullScreen(ctx.cmd, mat, null, 1);
+                        mat.SetTexture(MaskId, (RTHandle)data.Mask);
+                        mat.SetVector(TexelId, data.Texel);
+                        mat.SetVector(ColourId, own._colour.linear);
+                        ctx.cmd.DrawProcedural(Matrix4x4.identity, mat, 1, MeshTopology.Triangles, 3, 1);
+                        own.FramesDrawn++;
                     });
                 }
             }
