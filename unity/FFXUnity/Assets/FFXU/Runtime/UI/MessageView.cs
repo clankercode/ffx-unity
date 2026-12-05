@@ -404,6 +404,8 @@ namespace FFXU.Runtime.UI
                 Panel = Ui.Panel(root, "message-" + id);
                 Panel.style.minWidth = 280;
                 Panel.style.maxWidth = Length.Percent(68);
+                // lane B29: its opacity changes every frame of a fade: a colour update, not a re-tessellation
+                Panel.usageHints = UsageHints.DynamicColor;
                 Body = Ui.Label(Panel);
                 Body.enableRichText = true;
                 Rows = ui.Menu(Panel, "choices");

@@ -13,7 +13,8 @@ namespace FFXU.Runtime.SelfTests
     /// window holds a button
     /// icon (<c>{0b:c}</c>; the first is the opening's "Go down." on the stairs). Then a picture for the keyboard, an Xbox
     /// pad and a PlayStation pad (<see cref="ButtonGlyphs.UseForTest"/>), and it passes when the drawn text names the
-    /// button in each. It fails when nothing moves for 10 s, and after 400 s. <c>--prompt-line=TEXT</c> instead draws
+    /// button in each. It fails when nothing moves for 10 s, when its walk has not moved the player for 5 s, and after
+    /// 400 s. <c>--prompt-line=TEXT</c> instead draws
     /// TEXT (the game's codes, e.g. <c>{09:30}{0b:32}: Go down.</c>) in a message window of the check's own at the
     /// title, through the same layout, and takes the pictures of that.
     /// </summary>
@@ -24,7 +25,8 @@ namespace FFXU.Runtime.SelfTests
         private double _started, _progress, _nextPress, _nextTap;
         private uint _lastUpdate;
         private int _shot = -1, _wait, _presses;
-        private double _titleAt, _nextLog;
+        private double _titleAt, _nextLog, _walkAt;
+        private Vector3 _walkFrom;
         private string _dir = "", _line = "";
         private string? _inject;
         private bool _pressed, _done;
@@ -99,8 +101,17 @@ namespace FFXU.Runtime.SelfTests
                 Debug.Log($"ffx: button-prompt: map {s.World.Map} control {s.World.PlayerControl} messages "
                     + string.Join(",", s.Messages.ConvertAll(m => $"{m.Window}:{m.State}/{m.Mode:x}/{m.Choice}")));
             }
-            // in the player's control: walk on (up, the way the opening's street leads), as a player does
-            if (s.World.PlayerControl && s.Messages.Count == 0) { host.Tap(0xc8, 0.2); return; }
+            // in the player's control: walk on (up, the way the opening's street leads), as a player does; a walk that
+            // has not moved the player for 5 s is stuck (the game still updating is not progress then)
+            if (s.World.PlayerControl && s.Messages.Count == 0)
+            {
+                var at = s.Actors.Find(a => a.Player)?.Position;
+                if (at is { } p && (_walkAt == 0 || (p - _walkFrom).sqrMagnitude > 1e-4f)) { _walkFrom = p; _walkAt = now; }
+                if (_walkAt > 0 && now - _walkAt > 5) { Finish(false, $"the walk has not moved for 5 s on map {s.World.Map} at {_walkFrom}"); return; }
+                host.Tap(0xc8, 0.2);
+                return;
+            }
+            _walkAt = 0;
             // the choices (first row) and the talking, as a player taps through them
             if (now >= _nextTap && s.Messages.Exists(m => m.State == 2 && ((m.Mode & 0x10) != 0 || m.Choice >= 0)))
             {

@@ -178,7 +178,9 @@ fn albhed_text(mem: &mut Overlay<'_>, bytes: &[u8]) -> Vec<u8> {
         }
         let code = &bytes[i..i + n];
         i += n;
-        if msg::group(u32::from(code[0])) != 4 || matches!(code[0], 5 | 6 | 0x0c | 0x0f | 0x11 | 0x24..=0x2b) {
+        // (a run of 0x47, the dash, is one code to TOSkipCode but no letter in any language: kept whole, not
+        // shortened to the one character the conversion writes)
+        if msg::group(u32::from(code[0])) != 4 || matches!(code[0], 5 | 6 | 0x0c | 0x0f | 0x11 | 0x24..=0x2b | 0x47) {
             out.extend_from_slice(code);
             continue;
         }
