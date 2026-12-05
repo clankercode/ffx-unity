@@ -718,8 +718,19 @@ Three rules a client should match (the rest of MODFIX is desktop-only key handli
   avatar; in Hunt, hide a disguised prey's ring, tag and minimap dot from the hunter.
 - ffx-multiplayer will send the final offsets and the `protocol.md` diff at merge.
 
-## 2026-12-05: Rally call, a rallying cry from afar (design; implementation started, not merged)
+## 2026-12-05: Rally call, a rallying cry from afar (merged: mod main `5869e67`, relay main `4ce32d8`)
 
+- **Merged** (2026-12-05). The spec is now mod `docs/design.md` §3.10; relay protocol §3 updated. Review approved,
+  merged-main gate 1592/0/0, live R1-R3 passed on two desktop games. Final values:
+  - Pose capabilities **bit 3 (`0x08`)** = `RALLY_CALL`;
+  - BattleRules **bit 2 (`0x04`)** = RallyCall, set by the host only when the room rule `rally_call` is on **and** every
+    member, spectators included (not only non-spectators, as the design said), advertises capability bit 3;
+  - a new battle kind **14, Call** (13 bytes): drop it if unknown;
+  - Cmd stays 86 bytes, plus an optional caller byte at offset 86 only under rules bit 2 (the late character id 0..7,
+    `0xFF` = none);
+  - the cheer (+1, capped at 5, every present party actor) is applied at inject and is inside the per-turn hash.
+- **For a future FFXU client:** nothing while it doesn't advertise capability bit 3. A client that implements it must
+  apply the cheer at inject exactly as §3.10 says, or the battle hash splits.
 - **What:** in Co-op with Rally on, a player whose characters are still on the way gets one cry per battle, and every
   party actor present gains Cheer +1 (`Chr+0x65E`, at most 5). It is a host room rule.
 - **Spec:** ff33's `notes/mp-rallycall/brief.md`.
