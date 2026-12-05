@@ -15,7 +15,29 @@ Djose 214, Macalania 239, Bevelle 306, Zanarkand 320, with their steps), but:
 - the Destruction Sphere chests of Kilika, Djose and Macalania aren't known, so "Skip it + Destruction Sphere" is
   greyed there.
 
+## The owner's additions (2026-12-05)
+
+The owner: "make sure it researches all the cloisters online and runs `review-and-fix` over all the cloister skips +
+ensures the destruction sphere is properly counted."
+
+- **Research every cloister online first** (step 0 below): walkthroughs and wikis for each of the six Cloisters of
+  Trials, what completing each one changes, where each Destruction Sphere chest is and what it holds, and how the
+  game counts the Destruction Sphere prizes (for example what Anima at Baaj Temple needs, and any other flag or
+  counter a real opening sets). Write what you find, with the sources' URLs, into
+  `.scratch/cloister-all/RESEARCH.md`, and check the code's tables against it.
+- **The Destruction Sphere counted properly:** "Skip it + Destruction Sphere" must leave the save exactly as a real
+  play-through does: the chest's opened bit, the item, the Destruction Sphere's own state (the sphere taken and
+  placed, the hidden chest revealed), and anything the game counts across cloisters (Anima's requirement and any
+  completion record). Find every write the real sequence makes, compare a skipped save with a played one where you
+  can (a save after a real playthrough of that cloister, or reading the script's writes), and add a check for it.
+- **Review-and-fix over all the cloister skips** at the end: follow the review-and-fix process in
+  `~/.llm-general/skills/review-and-fix/SKILL.md` (review against this brief and B33's, fix, re-review until it
+  passes). If your harness can start a separate reviewer, use one; if not, do each review as its own fresh pass over
+  the diff and the live evidence, and record each round's findings and fixes in `.scratch/cloister-all/REVIEW.md`.
+
 ## What to do
+
+0. **Research** (above): `RESEARCH.md` with sources, and the tables checked against it.
 
 One commit each; stop after any step if the next turns out large, and say so in the report.
 
@@ -41,7 +63,12 @@ One commit each; stop after any step if the next turns out large, and say so in 
    is small and the cloister's "Prize taken" line shows it, fix it here (it may be the text table the run picks, not
    the cloister code). Otherwise leave it and say what you found.
 
+5. **Review-and-fix** over all six cloisters' skips (above), until a review passes.
+
 ## Checks
+
+- Every cloister: "Skip it + Destruction Sphere" (where the chest is known) leaves the same Destruction Sphere state and
+  counts as a real opening, checked by a test or a live read.
 
 - Native: `tools/native.sh test` and `tools/native.sh clippy`. Unity: `tools/unity.sh check` and
   `tools/unity.sh test` (EditMode, 0 failed).
@@ -57,5 +84,5 @@ re-saves settings assets during checks: restore them before committing (RULES).
 ## When done
 
 Commit on `lane/cloister-all` (one commit per step), then write `.scratch/cloister-all/REPORT.md` in your worktree:
-per cloister, how you got in, what each choice did live, the chest (found or not), the pictures and clip, the checks
+the research summary (with `RESEARCH.md`), the review rounds (with `REVIEW.md`), per cloister how you got in, what each choice did live, the chest (found or not), the pictures and clip, the checks
 with their numbers, and anything left over. Write the report last: the lead's watcher wakes on it.
