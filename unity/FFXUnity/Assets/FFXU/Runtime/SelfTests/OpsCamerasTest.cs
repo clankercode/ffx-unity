@@ -64,7 +64,9 @@ namespace FFXU.Runtime
 
         private void Start()
         {
-            // lane B41: the virtual mouse is there from the start, as a real one is
+            // lane B41: the virtual mouse is there from the start, as a real one is. Input flows without the focus first:
+            // a windowed run loses it for a moment at start, and a device disabled then stays disabled (its wheel read 0)
+            InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
             _mouse = InputSystem.AddDevice<Mouse>();
             _clipDir = GameSettings.Arg("ops-clip") is { } dir ? (Path.IsPathRooted(dir) ? dir : Path.Combine(Paths.Data, dir)) : null;
             _costSeconds = GameSettings.Int("ops-cost", 0);
@@ -452,11 +454,15 @@ namespace FFXU.Runtime
         private IEnumerator FreeFov(Camera cam)
         {
             float start = cam.fieldOfView;
-            _mouse!.MakeCurrent();
+            if (!_mouse!.enabled) InputSystem.EnableDevice(_mouse);
+            _mouse.MakeCurrent();
             for (int n = 0; n < 40; n++)
             {
                 InputSystem.QueueStateEvent(_mouse, new MouseState { scroll = new Vector2(0, 120) });
                 yield return Frames(1);
+                if (n == 0)
+                    Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx selftest ops-cameras: b41 free fov: after a notch the virtual mouse reads {0} (enabled {1}, mice {2}, update mode {3}, background {4}, focused {5})",
+                        _mouse.scroll.ReadValue(), _mouse.enabled, Mouse.all.Count, InputSystem.settings.updateMode, InputSystem.settings.backgroundBehavior, Application.isFocused));
                 InputSystem.QueueStateEvent(_mouse, new MouseState());
                 yield return Frames(1);
             }
@@ -605,7 +611,8 @@ namespace FFXU.Runtime
             var bound = choices.RowBound(target);
             var root = choices.Root.panel.visualTree.worldBound;
             var at = new Vector2(bound.center.x * Screen.width / root.width, Screen.height - bound.center.y * Screen.height / root.height);
-            _mouse!.MakeCurrent();
+            if (!_mouse!.enabled) InputSystem.EnableDevice(_mouse);
+            _mouse.MakeCurrent();
             // the pointer comes in from the side over a few frames (a hover then picks the row), then a click
             for (int k = 4; k >= 0; k--) { InputSystem.QueueStateEvent(_mouse, new MouseState { position = at + new Vector2(k * 12, 0) }); yield return Frames(2); }
             yield return Seconds(.4, "b41 lock off: the pointer over the row");
