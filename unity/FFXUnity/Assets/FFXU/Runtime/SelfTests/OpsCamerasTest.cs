@@ -535,6 +535,8 @@ namespace FFXU.Runtime
             yield return Seconds(1.5, $"{tag}: Third person for the clip");
             float face = LeaderActor()!.Yaw;
             modes.OrbitYaw = CameraMath.ViewYawForHeading(face) + 150; // from behind and to one side
+            float zoom = modes.Zoom;
+            modes.Zoom = 0; // the boom at its shortest, so the turn shows
             yield return Seconds(.8, $"{tag}: clip framing");
             Shot("turn-third-before");
             _clip?.Start("turn-third", 240);
@@ -545,6 +547,7 @@ namespace FFXU.Runtime
             modes.TestHeading = float.NaN;
             yield return Seconds(.6, $"{tag}: clip end");
             Shot("turn-third-after");
+            modes.Zoom = zoom;
             Cameras.CameraModes.ForcedTurn = null;
             modes.Ask(CameraMode.Game);
             yield return Seconds(.8, $"{tag}: back to Game");
