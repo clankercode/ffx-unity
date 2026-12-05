@@ -136,6 +136,8 @@ namespace FFXU.Tests
             Assert.That(UpscaleSettings.MovieTargetSize(2560, 1080), Is.EqualTo(new Vector2Int(1920, 1080)));
             // 4:3 (1600x1200) fits 1600x900 inside.
             Assert.That(UpscaleSettings.MovieTargetSize(1600, 1200), Is.EqualTo(new Vector2Int(1600, 900)));
+            // Windowed 1861x1024 rounds to 1820x1024 (matching MovieView.Resize for 1:1 presentation).
+            Assert.That(UpscaleSettings.MovieTargetSize(1861, 1024), Is.EqualTo(new Vector2Int(1820, 1024)));
 
             Assert.That(UpscaleSettings.ShouldUpscale(1280, 720, 1920, 1080), Is.True);
             Assert.That(UpscaleSettings.ShouldUpscale(1280, 720, 1280, 720), Is.False);
