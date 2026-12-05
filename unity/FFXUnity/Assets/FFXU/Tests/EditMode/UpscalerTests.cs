@@ -173,10 +173,40 @@ namespace FFXU.Tests
             for (int phase = 0; phase < NisConstants.PhaseCount; phase++)
             {
                 float sum = 0f;
+                float usmSum = 0f;
                 for (int i = 0; i < 6; i++)
+                {
                     sum += NisConstants.CoefScale[phase * NisConstants.FilterStride + i];
+                    usmSum += NisConstants.CoefUsm[phase * NisConstants.FilterStride + i];
+                }
                 Assert.That(sum, Is.EqualTo(1.0f).Within(0.01f), $"phase {phase} scale sum");
+                Assert.That(usmSum, Is.EqualTo(0.0f).Within(0.01f), $"phase {phase} USM sum (DC-neutral)");
             }
+
+            // Phase symmetry: phase p and phase (64 - p) must be exact mirrors so subpixel filtering has no bias.
+            for (int phase = 1; phase < NisConstants.PhaseCount / 2; phase++)
+            {
+                int mirror = NisConstants.PhaseCount - phase;
+                for (int i = 0; i < 6; i++)
+                {
+                    Assert.That(
+                        NisConstants.CoefScale[phase * NisConstants.FilterStride + i],
+                        Is.EqualTo(NisConstants.CoefScale[mirror * NisConstants.FilterStride + (5 - i)]).Within(1e-5f),
+                        $"CoefScale symmetry phase {phase} tap {i}");
+                    Assert.That(
+                        NisConstants.CoefUsm[phase * NisConstants.FilterStride + i],
+                        Is.EqualTo(NisConstants.CoefUsm[mirror * NisConstants.FilterStride + (5 - i)]).Within(1e-5f),
+                        $"CoefUsm symmetry phase {phase} tap {i}");
+                }
+            }
+
+            // Tile sampling alignment (lane B55): kShift must be -1.5 so tile[px + 2] hits texel center (floor(src) + 0.5)
+            // with zero offset against SamplePerceptual((src + 0.5) * _kSrcNorm).
+            Assert.That(NisConstants.TileShift, Is.EqualTo(-1.5f).Within(1e-6f));
+            int srcBlockStart = 10;
+            int px = 3; // floor(src) == 13
+            Assert.That(NisConstants.TileSampleCoord(srcBlockStart, px + 2), Is.EqualTo(13.5f).Within(1e-6f));
+            Assert.That(NisConstants.TileSampleCoord(srcBlockStart, px + 3), Is.EqualTo(14.5f).Within(1e-6f));
 
             var cfg = NisConstants.Compute(1280, 720, 1920, 1080, 0.5f);
             Assert.That(cfg.ScaleX, Is.EqualTo(1280f / 1920f).Within(1e-6f));
