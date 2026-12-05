@@ -693,16 +693,47 @@ fn the_window_frames_are_encoded_as_the_header_says() {
         albhed_forced: true,
         ..Default::default()
     };
-    text.frames[3] = super::WindowFrame { known: true, kind: 2, state: 3, openness: 0.25, albhed: true };
+    text.frames[3] = super::WindowFrame {
+        known: true,
+        kind: 2,
+        state: 3,
+        anchor: 4,
+        openness: 0.25,
+        albhed: true,
+        pos_x: 256,
+        pos_y: 448,
+        rect: [80.0, 340.0, 432.0, 396.0],
+    };
     let bytes = crate::abi::message_text::encode_windows(77, &text);
-    assert_eq!(bytes.len(), 108);
+    assert_eq!(bytes.len(), 268);
     assert_eq!(&bytes[0..4], &77u32.to_le_bytes());
     assert_eq!(&bytes[4..8], &0x0102_0304u32.to_le_bytes());
     assert_eq!(bytes[8], 1);
-    let w = &bytes[12 + 3 * 12..12 + 4 * 12];
-    assert_eq!(&w[..6], &[1, 1, 2, 0, 3, 0]);
+    let w = &bytes[12 + 3 * 32..12 + 4 * 32];
+    assert_eq!(&w[..8], &[1, 1, 2, 0, 3, 0, 4, 0]);
     assert_eq!(f32::from_le_bytes(w[8..12].try_into().unwrap()), 0.25);
-    assert!(bytes[12..12 + 3 * 12].iter().all(|&b| b == 0));
+    assert_eq!(i16::from_le_bytes(w[12..14].try_into().unwrap()), 256);
+    assert_eq!(i16::from_le_bytes(w[14..16].try_into().unwrap()), 448);
+    let rect: [f32; 4] = core::array::from_fn(|k| {
+        f32::from_le_bytes(w[16 + 4 * k..20 + 4 * k].try_into().unwrap())
+    });
+    assert_eq!(rect, [80.0, 340.0, 432.0, 396.0]);
+    assert!(bytes[12..12 + 3 * 32].iter().all(|&b| b == 0));
+}
+
+#[test]
+fn window_frame_reads_to_rect_and_message_position() {
+    let rect = [86.0, 344.0, 426.0, 396.0];
+    let mut bytes = window_memory(1, 2, rect, rect, false);
+    for (off, val) in [(0x14u32, 256i16.to_le_bytes()), (0x16, 448i16.to_le_bytes()), (0x18, 4u16.to_le_bytes())] {
+        for (i, b) in val.iter().enumerate() {
+            bytes.insert(0x9100 + off + i as u32, *b);
+        }
+    }
+    let f = frame_of(&bytes, 1);
+    assert!(f.known);
+    assert_eq!((f.pos_x, f.pos_y, f.anchor), (256, 448, 4));
+    assert_eq!(f.rect, rect);
 }
 
 /// Lane B29: an Al Bhed window's text through the game's `TOConvAlbhedWord` tables (made up here: the game fills them

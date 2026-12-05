@@ -270,12 +270,39 @@ namespace FFXU.Runtime.UI
             Mathf.Clamp(x / 512f * view.x - size.x * 0.5f, 8, Mathf.Max(8, view.x - size.x - 8)),
             Mathf.Clamp(y / 448f * view.y - size.y - 16, 8, Mathf.Max(8, view.y - size.y - 8)));
 
+        /// <summary>
+        /// Lane B47: maps a TO message window's placed rectangle (<c>g_Windows[i] +0x28..+0x34</c>, in the game's
+        /// 512x416 PS2 UI coordinates) into <paramref name="view"/>, aligning the corner or centre chosen by
+        /// <paramref name="anchor"/> (0 top-left, 1 bottom-left, 2 top-right, 3 bottom-right, 4 centre). Used for
+        /// battle message windows (<c>TODrawAMES*</c>), which never write to <c>g_AtelMsgWindows</c>.
+        /// </summary>
+        public static Vector2 AnchorFrame(Vector2 view, Vector2 size, float x0, float y0, float x1, float y1, ushort anchor)
+        {
+            float sx = view.x / 512f, sy = view.y / 416f;
+            float left, top;
+            switch (anchor)
+            {
+                case 1: left = x0 * sx; top = y1 * sy - size.y; break;
+                case 2: left = x1 * sx - size.x; top = y0 * sy; break;
+                case 3: left = x1 * sx - size.x; top = y1 * sy - size.y; break;
+                case 4: left = (x0 + x1) * 0.5f * sx - size.x * 0.5f; top = (y0 + y1) * 0.5f * sy - size.y * 0.5f; break;
+                default: left = x0 * sx; top = y0 * sy; break;
+            }
+            return new Vector2(
+                Mathf.Clamp(left, 8, Mathf.Max(8, view.x - size.x - 8)),
+                Mathf.Clamp(top, 8, Mathf.Max(8, view.y - size.y - 8)));
+        }
+
         private readonly FFXU.Interop.MessageWindows _frames = new();
         /// <summary>
         /// <c>--message-fade=step</c>: the windows drawn as before lane B29 (full when open, 0.65 while the game opens
         /// or closes them, gone at once), for the before-and-after clips.
         /// </summary>
         private static readonly bool OldStep = GameSettings.Arg("message-fade") == "step";
+        /// <summary>
+        /// <c>--old-message-place</c>: ignore the TO window rectangle in battle (before lane B47), for comparison runs.
+        /// </summary>
+        private static readonly bool OldPlace = GameSettings.Flag("old-message-place");
         private double _lastRender = -1;
 
         internal void Render(Snapshot snap, UiText text, uint hidden = 0)
@@ -321,7 +348,26 @@ namespace FFXU.Runtime.UI
                 w.State = m.State;
                 w.Fade.Update(m.State, w.Openness, update);
                 w.Draw();
-                w.X = m.X; w.Y = m.Y; w.Place();
+                w.X = m.X; w.Y = m.Y;
+                if (snap.World.Battle && !OldPlace)
+                {
+                    if (frame.HasRect)
+                    {
+                        w.UseFrameRect = true;
+                        w.FrameX0 = frame.RectX0; w.FrameY0 = frame.RectY0;
+                        w.FrameX1 = frame.RectX1; w.FrameY1 = frame.RectY1;
+                        w.FrameAnchor = frame.Anchor;
+                    }
+                    else if (m.State != 3)
+                    {
+                        w.UseFrameRect = false;
+                    }
+                }
+                else
+                {
+                    w.UseFrameRect = false;
+                }
+                w.Place();
                 Body = layout.Body;
                 if (layout.Options.Length > 0) Choices = w.Rows;
             }
@@ -404,6 +450,9 @@ namespace FFXU.Runtime.UI
             internal readonly int Id;
             internal string[] Options = Array.Empty<string>();
             internal int X, Y;
+            internal bool UseFrameRect;
+            internal float FrameX0, FrameY0, FrameX1, FrameY1;
+            internal ushort FrameAnchor;
             internal bool Seen, Shown;
             /// <summary>The game's openness at the last update (0..1); -1 unknown; -2 gone from the game.</summary>
             internal float Openness = -1;
@@ -443,6 +492,7 @@ namespace FFXU.Runtime.UI
                 Ui.Show(Panel, false);
                 Fade.Reset();
                 Shown = false;
+                UseFrameRect = false;
                 Openness = -1;
                 _drawn = -1;
             }
@@ -452,7 +502,9 @@ namespace FFXU.Runtime.UI
                 var size = Panel.layout.size;
                 var view = Root.layout.size;
                 if (!Seen || !float.IsFinite(size.x + size.y + view.x + view.y)) return;
-                var at = Anchor(view, size, X, Y);
+                var at = UseFrameRect
+                    ? AnchorFrame(view, size, FrameX0, FrameY0, FrameX1, FrameY1, FrameAnchor)
+                    : Anchor(view, size, X, Y);
                 Panel.style.left = at.x;
                 Panel.style.top = at.y;
             }
