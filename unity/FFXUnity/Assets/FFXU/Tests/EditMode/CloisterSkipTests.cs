@@ -121,6 +121,12 @@ namespace FFXU.Tests
             Assert.That(CloisterRules.Choice1Greyed(timedOut, out reason), Is.True);
             Assert.That(reason, Is.EqualTo(CloisterRules.PrizeTimedOutReason));
             Assert.That(CloisterRules.InitialCursor(timedOut), Is.EqualTo(1));
+
+            // Chest already opened (an earlier visit or by hand): choice 1 greyed, the prize is already the player's.
+            var opened = TrialState(CloisterState.TrialBesaid, 122, hasChest: true, chestOpen: true);
+            Assert.That(CloisterRules.Choice1Greyed(opened, out reason), Is.True);
+            Assert.That(reason, Is.EqualTo(CloisterRules.PrizeTakenReason));
+            Assert.That(CloisterRules.InitialCursor(opened), Is.EqualTo(1));
         }
 
         [Test]
@@ -143,6 +149,8 @@ namespace FFXU.Tests
                 Is.EqualTo("Skip stopped: a battle began"));
             Assert.That(CloisterRules.ResultLine(TrialState(skipState: CloisterState.StateStopped, stopReason: CloisterState.StopChestTimeout), null),
                 Is.EqualTo("Skip stopped: chest did not open in time"));
+            Assert.That(CloisterRules.ResultLine(TrialState(skipState: CloisterState.StateStopped, stopReason: CloisterState.StopLeft), null),
+                Is.EqualTo("Skip stopped: you left the cloister"));
         }
 
         [Test]

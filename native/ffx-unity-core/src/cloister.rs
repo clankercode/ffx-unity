@@ -95,6 +95,8 @@ pub const STOP_CHEST_TIMEOUT: u8 = 3;
 pub const STOP_TIMEOUT: u8 = 4;
 pub const STOP_CANCELLED: u8 = 5;
 pub const STOP_UNSAFE: u8 = 6;
+/// The player left the trial room before the skip sent its completion entries.
+pub const STOP_LEFT: u8 = 7;
 
 /// Bit flags in [`Record::flags`].
 pub const FLAG_PRIZE_TAKEN: u8 = 1 << 0;
@@ -556,8 +558,9 @@ fn is_stalled(mem: &impl Mem, story: u16, stall: Stall) -> bool {
             worker: w,
             entry,
         } => {
+            // The worker table must read (an unreadable one is not the verified state).
             story == want_story
-                && !read_worker_state(mem, w).is_some_and(|x| x.level != 0 && x.entry == entry)
+                && read_worker_state(mem, w).is_some_and(|x| !(x.level != 0 && x.entry == entry))
         }
     }
 }
@@ -905,13 +908,20 @@ impl Machine {
 
         let trial = trial_by_id(run.trial_id)?;
 
-        // Leaving the trial room completes the skip.
+        // Leaving the trial room ends the skip: done once the last completion entry (or the
+        // stall fallback) was sent, or the story reached the trial's done value; otherwise the
+        // player walked out first and nothing was skipped.
         if live.room != run.room || live.map != run.room {
+            let done = run.step >= trial.steps.len() || run.tail_sent || live.story >= trial.done_story;
             eprintln!(
-                "ffxu cloister: left room {} -> {} (step {}, prize {}, fallback {})",
+                "ffxu cloister: left room {} -> {} (step {}, prize {}, fallback {}, done {done})",
                 run.room, live.room, run.step, run.prize_taken, run.tail_sent
             );
             self.run = None;
+            if !done {
+                self.finish_stopped(run.room, STOP_LEFT, run.prize_taken, run.tail_sent);
+                return None;
+            }
             self.last_state = STATE_DONE;
             self.last_stop = STOP_NONE;
             self.last_started_room = run.room;
@@ -1107,6 +1117,29 @@ impl Machine {
         None
     }
 
+    /// Whether `action` is still wanted now: the skip that emitted it still runs in the same
+    /// room and hasn't moved past it (a cancel from Unity's thread can land between the tick
+    /// that emitted it and the call), and a chest request is still the queued one.
+    #[must_use]
+    pub fn action_pending(&self, action: &Action) -> bool {
+        let Some(run) = self.run else {
+            return false;
+        };
+        match *action {
+            Action::Chest { visit, room, .. } => {
+                run.room == room
+                    && visit == self.visit
+                    && self.prize.is_some_and(|p| {
+                        p.visit == visit && p.room == room && p.state == PrizeState::Queued
+                    })
+            }
+            Action::Step {
+                step_index, room, ..
+            } => run.room == room && run.step == usize::from(step_index),
+            Action::Tail { room, .. } => run.room == room && !run.tail_sent,
+        }
+    }
+
     /// Records that `action` actually ran on the game thread.
     pub fn on_action_ran(&mut self, action: &Action, now_ms: u64, vcount: u32) {
         match *action {
@@ -1290,8 +1323,19 @@ pub fn reset() {
 }
 
 /// Game-thread boundary observer: updates the cloister record and executes at most
-/// one due action after re-checking every safe rule.
+/// one due action after re-checking every safe rule. It runs inside the game's own
+/// update (a hook), so a panic is caught here and ends the skip instead of unwinding
+/// into the game.
 pub fn observe(exec: &mut Exec) {
+    let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| observe_inner(exec)));
+    if ok.is_err() {
+        eprintln!("ffxu cloister: observer panicked; skip stopped");
+        let mut g = global().lock().unwrap_or_else(PoisonError::into_inner);
+        g.machine.cancel(STOP_UNSAFE);
+    }
+}
+
+fn observe_inner(exec: &mut Exec) {
     let update = exec.shared().clock.frame();
     let needs_workers = {
         let g = global().lock().unwrap_or_else(PoisonError::into_inner);
@@ -1299,19 +1343,26 @@ pub fn observe(exec: &mut Exec) {
     };
     let live = read_live(exec.arena(), update, needs_workers);
 
-    let (action, visit, now_ms) = {
+    let (action, now_ms) = {
         let mut g = global().lock().unwrap_or_else(PoisonError::into_inner);
         let now_ms = g.now_ms();
         let action = g.machine.tick(&live, now_ms);
-        (action, g.machine.visit(), now_ms)
+        (action, now_ms)
     };
 
     let Some(action) = action else { return };
 
-    // Re-read live state and re-verify safe rules right before touching the game.
+    // Re-read live state and re-verify safe rules right before touching the game. The
+    // lock is held from this check through the call, so a cancel from Unity's thread
+    // either lands before it (and nothing is sent) or after the machine has recorded it.
     let fresh = read_live(exec.arena(), update, matches!(action, Action::Tail { .. }));
+    let mut g = global().lock().unwrap_or_else(PoisonError::into_inner);
+    if !g.machine.action_pending(&action) {
+        eprintln!("ffxu cloister: dropped action (skip cancelled or moved on)");
+        return;
+    }
+    let visit = g.machine.visit();
     if !action_is_safe(&fresh, &action, visit) {
-        let mut g = global().lock().unwrap_or_else(PoisonError::into_inner);
         g.machine.on_action_dropped(&action);
         g.machine.refresh_record(&fresh);
         eprintln!("ffxu cloister: dropped action (unsafe at execution time)");
@@ -1319,7 +1370,6 @@ pub fn observe(exec: &mut Exec) {
     }
 
     let ran = execute_action(exec, &action);
-    let mut g = global().lock().unwrap_or_else(PoisonError::into_inner);
     match ran {
         Ok(()) => {
             g.machine.on_action_ran(&action, now_ms, fresh.vcount);
@@ -1733,6 +1783,73 @@ mod tests {
         f2.u8(BATTLE_PENDING, 1);
         assert!(m2.tick(&read_live(&f2, 2, false), 200).is_none());
         assert_eq!((m2.record().skip_state, m2.record().stop_reason), (STATE_STOPPED, STOP_BATTLE));
+    }
+
+    #[test]
+    fn leaving_before_the_steps_were_sent_is_not_a_skip() {
+        // Choice 1: the player walks out while the chest is still being opened.
+        let f = safe_room(122, 160, b"bs/bsyt0100\0");
+        let mut m = Machine::new();
+        assert_eq!(m.start(&read_live(&f, 1, false), true, 1000), Ok(()));
+        let act = m.tick(&read_live(&f, 2, false), 1016).expect("chest");
+        m.on_action_ran(&act, 1016, 0);
+        f.u16(SAVE_DATA, 103);
+        f.u16(CURRENT_MAP, 103);
+        assert!(m.tick(&read_live(&f, 3, false), 1500).is_none());
+        let rec = m.record();
+        assert_eq!((rec.skip_state, rec.stop_reason), (STATE_STOPPED, STOP_LEFT));
+
+        // A step sent, then the room changes: the skip is done.
+        let f = safe_room(108, 300, b"kl/klyt0100\0");
+        let mut m = Machine::new();
+        assert_eq!(m.start(&read_live(&f, 1, false), false, 100), Ok(()));
+        let s0 = m.tick(&read_live(&f, 2, false), 116).expect("step 0");
+        m.on_action_ran(&s0, 116, 0);
+        f.u16(SAVE_DATA, 107);
+        f.u16(CURRENT_MAP, 107);
+        assert!(m.tick(&read_live(&f, 3, false), 200).is_none());
+        assert_eq!(m.record().skip_state, STATE_DONE);
+    }
+
+    #[test]
+    fn a_cancel_between_tick_and_call_drops_the_action() {
+        let f = safe_room(122, 160, b"bs/bsyt0100\0");
+        let mut m = Machine::new();
+        assert_eq!(m.start(&read_live(&f, 1, false), true, 1000), Ok(()));
+        let chest = m.tick(&read_live(&f, 2, false), 1016).expect("chest");
+        assert!(m.action_pending(&chest));
+        assert!(m.cancel(STOP_CANCELLED));
+        assert!(!m.action_pending(&chest), "cancelled chest request must not run");
+
+        let mut m = Machine::new();
+        assert_eq!(m.start(&read_live(&f, 1, false), false, 1000), Ok(()));
+        let step = m.tick(&read_live(&f, 2, false), 1016).expect("step 0");
+        assert!(m.action_pending(&step));
+        m.on_action_ran(&step, 1016, 0);
+        assert!(!m.action_pending(&step), "a step already sent isn't sent again");
+        assert!(m.cancel(STOP_CANCELLED));
+        assert!(!m.action_pending(&step));
+    }
+
+    #[test]
+    fn zanarkand_stall_needs_a_readable_worker_table() {
+        // Story exactly 2767 but no worker table: not the verified state.
+        let f = safe_room(320, 2767, b"zn/znkd0900\0");
+        let live = read_live(&f, 1, true);
+        assert!(!live.stalled);
+        // Worker 39 running entry 46: not stalled either.
+        f.u16(CTRL0 + ctrl::ACTORS, 40);
+        f.u16(CTRL0 + ctrl::WORKERS, 40);
+        f.u32(CTRL0 + ctrl::WORK, 0x0200_0000);
+        assert!(read_live(&f, 2, true).stalled);
+        let w39 = 0x0200_0000 + worker_offset(39, Classes { actors: 40, c5b8: 0, c558: 0, c2e8: 0 });
+        f.u16(w39 + bridge::signal::sigwork::ENTRY, 46);
+        f.u8(w39 + worker::LEVEL, 1);
+        assert!(!read_live(&f, 3, true).stalled);
+        // Any other story value: not stalled.
+        f.u8(w39 + worker::LEVEL, 0);
+        f.u16(SAVE_DATA + STORY_OFF, 2768);
+        assert!(!read_live(&f, 4, true).stalled);
     }
 
     #[test]

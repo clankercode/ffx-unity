@@ -16,6 +16,7 @@ namespace FFXU.Runtime.UI.Cloister
 
         internal const string PrizeUnavailableReason =
             "This cloister's prize can't be taken by the skip yet; it stays for you.";
+        internal const string PrizeTakenReason = "This cloister's prize is already yours.";
         internal const string PrizeTimedOutReason =
             "The chest request is still in flight; it isn't sent again this visit.";
 
@@ -47,7 +48,12 @@ namespace FFXU.Runtime.UI.Cloister
                 reason = PrizeUnavailableReason;
                 return true;
             }
-            if (state.ChestTimedOut && !state.ChestOpen)
+            if (state.ChestOpen)
+            {
+                reason = PrizeTakenReason;
+                return true;
+            }
+            if (state.ChestTimedOut)
             {
                 reason = PrizeTimedOutReason;
                 return true;
@@ -88,6 +94,7 @@ namespace FFXU.Runtime.UI.Cloister
                     CloisterState.StopTimeout => "Skip stopped: timed out",
                     CloisterState.StopCancelled => "Skip cancelled",
                     CloisterState.StopUnsafe => "Skip unavailable right now",
+                    CloisterState.StopLeft => "Skip stopped: you left the cloister",
                     _ => "Skip stopped",
                 };
             }

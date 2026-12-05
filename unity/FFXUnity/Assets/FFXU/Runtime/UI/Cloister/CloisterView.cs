@@ -15,7 +15,7 @@ namespace FFXU.Runtime.UI.Cloister
     /// </summary>
     internal sealed class CloisterView
     {
-        private const int ArrowUpScan = 0xc8, ArrowDownScan = 0xd0, EnterScan = 0x1c, ConfirmKeyScan = 0x2e;
+        private const int ArrowUpScan = 0xc8, ArrowDownScan = 0xd0, EnterScan = 0x1c, ConfirmKeyScan = 0x2e, SpaceScan = 0x39;
 
         private readonly VisualElement _panel;
         private readonly MenuList _choices;
@@ -139,18 +139,29 @@ namespace FFXU.Runtime.UI.Cloister
 
             if (!_panelVisible) return false;
 
-            if (escape || mouseBack || p?.buttonEast.wasPressedThisFrame == true)
+            // A click on the panel is the panel's: keep the button from the game until it is let go (this runs before
+            // GameInput.Poll, so the press never reaches the game, and the field doesn't see Tidus clicked at).
+            if (Mouse.current is { } mouse && mouse.leftButton.wasPressedThisFrame && PointerOverPanel(mouse))
+                GameInput.BlockHeldInput();
+
+            bool padBack = p?.buttonEast.wasPressedThisFrame == true;
+            if (escape || mouseBack || padBack)
             {
+                // the pad's Cancel would also reach the game (the field menu's button on some layouts)
+                if (padBack) GameInput.BlockHeldInput();
                 PickChoice(2);
                 return true;
             }
 
-            bool up = k?.upArrowKey.wasPressedThisFrame == true || p?.dpad.up.wasPressedThisFrame == true;
-            bool down = k?.downArrowKey.wasPressedThisFrame == true || p?.dpad.down.wasPressedThisFrame == true;
+            bool padUp = p?.dpad.up.wasPressedThisFrame == true, padDown = p?.dpad.down.wasPressedThisFrame == true;
+            bool up = k?.upArrowKey.wasPressedThisFrame == true || padUp;
+            bool down = k?.downArrowKey.wasPressedThisFrame == true || padDown;
             if (up || down)
             {
                 if (k?.upArrowKey.wasPressedThisFrame == true) GameInput.WithholdUntilReleased(ArrowUpScan);
                 if (k?.downArrowKey.wasPressedThisFrame == true) GameInput.WithholdUntilReleased(ArrowDownScan);
+                // the d-pad has no scan code to withhold: keep every held control until let go (it would walk Tidus)
+                if (padUp || padDown) GameInput.BlockHeldInput();
                 MoveCursor(up ? -1 : 1);
             }
 
@@ -162,10 +173,21 @@ namespace FFXU.Runtime.UI.Cloister
             {
                 if (enter) GameInput.WithholdUntilReleased(EnterScan);
                 if (confirmKey) GameInput.WithholdUntilReleased(ConfirmKeyScan);
+                if (space) GameInput.WithholdUntilReleased(SpaceScan);
+                // the pad's Confirm would also reach the game: a check press on whatever Tidus faces
+                if (padConfirm) GameInput.BlockHeldInput();
                 if (!_greyed[_cursor]) PickChoice(_cursor);
             }
 
             return false;
+        }
+
+        private bool PointerOverPanel(Mouse mouse)
+        {
+            if (_panel.panel is not { } panel) return false;
+            Vector2 screen = mouse.position.ReadValue();
+            Vector2 at = RuntimePanelUtils.ScreenToPanel(panel, new Vector2(screen.x, Screen.height - screen.y));
+            return _panel.worldBound.Contains(at);
         }
 
         /// <summary>Programmatic choice trigger for tests and self-checks (0=prize+skip, 1=skip only, 2=manual).</summary>

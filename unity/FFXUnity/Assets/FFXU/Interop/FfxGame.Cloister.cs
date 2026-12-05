@@ -35,6 +35,7 @@ namespace FFXU.Interop
         public const byte StopTimeout = 4;
         public const byte StopCancelled = 5;
         public const byte StopUnsafe = 6;
+        public const byte StopLeft = 7;
 
         public const byte FlagPrizeTaken = 1 << 0;
         public const byte FlagUsedFallback = 1 << 1;
