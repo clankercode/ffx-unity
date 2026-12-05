@@ -33,14 +33,28 @@
 # - x-alpha (48 cores, 123 GB; a GTX 1050 Ti whose driver is broken, so software GL only): no runs or sweeps since
 #   2026-12-04 (the owner: run only on boxes where we use the GPU); sync, dir, fetch and clean still work. The game at
 #   /mnt/work-nvme/shared/ffx-game, the lanes' folders at /mnt/work-nvme/shared/ffxu-runs/<lane>.
+# - x-boss (this machine; 32 cores, a Radeon 8060S): hidden runs only (run --headless), two at once through its own tmc
+#   (game profile ffxu, ~/.config/tmc/games/ffxu); no windowed runs, benchmarks or sweeps. The game at
+#   /data/shared/ffx-game, the lanes' folders at /data/shared/ffxu-runs/<lane>.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 host=${FFXU_XLEFT_HOST:-x-left}
 if [[ ${1:-} == --host ]]; then host=$2; shift 2; fi
 case $host in
     x-alpha) base=/mnt/work-nvme/shared slots=4 gpu=0 ;;
+    x-boss) base=/data/shared slots=2 gpu=1 ;;
     *) base=/data/shared slots=3 gpu=1 ;;
 esac
+# x-boss, the agents' own machine (the owner, 2026-12-05: "we can run unity builds locally again ... load significantly
+# down ... use our local tmc instance"): hidden tmc runs only, on its Radeon 8060S (RADV), two at once. No windowed GPU
+# runs there (they'd open on the owner's desktop), no benchmarks and no sweep: those stay on x-left, so frame times
+# and sweep scores keep comparing like with like.
+if [[ $host == x-boss && ${1:-} == sweep ]]; then
+    printf 'x-boss: the sweep stays on x-left (its scores compare runs there).\n' >&2; exit 2
+fi
+if [[ $host == x-boss && ${1:-} == run ]] && ! printf '%s\n' "$@" | sed '/^--$/q' | grep -qx -- --headless; then
+    printf 'x-boss: hidden runs only (tools/xleft.sh --host x-boss run --headless ...); windowed GPU runs and benchmarks go to x-left.\n' >&2; exit 2
+fi
 # The owner, 2026-12-04: players run only on boxes where we use the GPU. x-alpha's GPU driver is broken (software GL
 # only), so its runs and sweeps are refused; sync, dir, fetch and clean still work there.
 if [[ $gpu == 0 && ${1:-} =~ ^(run|sweep)$ ]]; then
@@ -52,7 +66,7 @@ game=${FFXU_XLEFT_GAME:-$base/ffx-game}
 lane=$(basename -- "$root")
 remote=${FFXU_XLEFT_DIR:-$base/ffxu-runs/$lane}
 local_out=$root/.scratch/xleft
-usage() { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 # A run uses whatever player the box has: say which build that is, and warn when this checkout has built a newer one
 # since its last sync (a lane once spent its GPU turn on the old player, 2026-12-04). Never stops the run.
 player_check() {
