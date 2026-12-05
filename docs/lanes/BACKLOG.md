@@ -3,6 +3,21 @@
 The lead keeps this list. Each entry gives the owner's request, its date, and where it goes. When a lane takes an
 entry, move it into that lane's brief and delete it here.
 
+## Dev tools
+
+- **A debug launcher on `~`, and a test helper window with a Cloisters tab** (owner, 2026-12-05 evening: "debug
+  launcher menu (`~`). kind of like a start menu for debug features"; "test reply/helper window ... tabs for a bunch of
+  different tests. the first one should be 'Cloisters' ... warp to it; warp + skip (no destruction sphere); warp + skip
+  (with destruction sphere)"). Brief B44 (`docs/lanes/briefs/B44-debug-launcher.md`), the next Kiro job after
+  sphere-grid (dev tooling first). Waits on B38 cloister-all landing (its walker and save packs).
+- **Debug launcher › Room graph** (owner, 2026-12-05 evening: "shows all the rooms on a graph, roughly corresponding
+  to a world map; each region should be grouped together. The rooms are visually linked by edges indicating
+  doors/loading zones between the rooms (like what the minimap shows)"). Every room a node, grouped by region (Besaid,
+  Kilika, Luca, ...), laid out roughly as the world map; edges are the rooms' exits, the same exits the room map
+  reads (`MapExit`, the walk mesh's exit lines in `Runtime/RoomMap/`). Pan and zoom; hover names the room and its map
+  number; the current room is marked. Needs a list of every room's exits (read once from the game's files at import,
+  or on first use, cached in the data folder; nothing of the game shipped). After B44.
+
 ## Battle UI
 
 Owner batch 2026-12-05 (afternoon, after build 034). The first four go to lane `battle-polish` (B28) after its
