@@ -57,8 +57,11 @@ namespace FFXU.Runtime
         private uint _thenAt;
         private float _watch;
         private bool _tap, _fight, _closing;
-        private string? _closeUp;
+        private string? _closeUp, _watchActor;
         private int _clipFrames, _clipPending;
+        private bool _watchClipping;
+        private uint _lastTracedUpdate = uint.MaxValue;
+        private StreamWriter? _actorTrace;
         private string _watchLevel = "";
         private int _watchUnmatched = -1;
         private double _watchSettle = -1;
@@ -98,6 +101,7 @@ namespace FFXU.Runtime
             _tap = GameSettings.Flag("pose-tap");
             _fight = GameSettings.Flag("pose-fight");
             _closeUp = GameSettings.Arg("pose-closeup");
+            _watchActor = GameSettings.Arg("pose-watch-actor");
             _clipFrames = Math.Max(0, GameSettings.Int("pose-clip", 0));
             if (_clipFrames > 0) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = 60; }
             _sizeCheck = GameSettings.Flag("pose-size");
@@ -107,6 +111,11 @@ namespace FFXU.Runtime
             foreach (var part in (GameSettings.Arg("pose-walk") ?? "").Split(','))
                 if (int.TryParse(part, out int map) && map > 0) _walks.Enqueue(map);
             _started = Time.realtimeSinceStartupAsDouble;
+        }
+
+        private void OnDestroy()
+        {
+            _actorTrace?.Dispose(); _actorTrace = null;
         }
 
         private void LateUpdate()
@@ -235,8 +244,18 @@ namespace FFXU.Runtime
 
         private void Watch(GameHost host, StateView3D world, Snapshot s, double now)
         {
-            if (_entered == 0) { if (!Ready(world, s)) return; _entered = now; }
-            if (now - _entered > _watch) { Report(host, s, "watch-end"); Finish(true, $"watched {_watch:F0} s, to {s.World.Level}: {_reports} report(s)"); return; }
+            if (_entered == 0)
+            {
+                if (!Ready(world, s)) return;
+                _entered = now;
+                if (_clipFrames > 0 && _closeUp == null && _shotDir != null && !_watchClipping)
+                {
+                    _watchClipping = true;
+                    StartCoroutine(WatchClip(host, _clipFrames));
+                }
+            }
+            TraceWatchActor(host, world, s);
+            if (now - _entered > _watch && !_watchClipping) { Report(host, s, "watch-end"); Finish(true, $"watched {_watch:F0} s, to {s.World.Level}: {_reports} report(s)"); return; }
             // --pose-fight chooses battle actions on purpose (in battle the game may report the player in control);
             // --pose-tap alone stays as it was: Confirm whenever the player has no control
             if (_tap && _fight && s.World.Battle && now >= _nextTap) FightOn(host, s, now);
@@ -339,6 +358,87 @@ namespace FFXU.Runtime
             }
             world.CloseUp = null;
             _closing = false;
+        }
+
+        private IEnumerator WatchClip(GameHost host, int frames)
+        {
+            string dir = Path.Combine(Path.GetFullPath(_shotDir!), "watch-clip");
+            Directory.CreateDirectory(dir);
+            using var csv = new StreamWriter(Path.Combine(dir, "clip.csv"));
+            csv.WriteLine("frame,update,alpha,cut,real_time_s");
+            for (int k = 0; k < frames && !_finish; k++)
+            {
+                yield return new WaitForEndOfFrame();
+                if (_finish) break;
+                var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
+                ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
+                string file = Path.Combine(dir, $"{k:0000}.jpg");
+                int w = rt.width, h = rt.height;
+                System.Threading.Interlocked.Increment(ref _clipPending);
+                UnityEngine.Rendering.AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, request =>
+                {
+                    RenderTexture.ReleaseTemporary(rt);
+                    if (request.hasError) { System.Threading.Interlocked.Decrement(ref _clipPending); return; }
+                    var data = new Unity.Collections.NativeArray<byte>(request.GetData<byte>(), Unity.Collections.Allocator.Persistent);
+                    System.Threading.Tasks.Task.Run(() =>
+                    {
+                        Unity.Collections.NativeArray<byte> jpg = default;
+                        try
+                        {
+                            jpg = ImageConversion.EncodeNativeArrayToJPG(data, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB, (uint)w, (uint)h, 0, 90);
+                            File.WriteAllBytes(file, jpg.ToArray());
+                        }
+                        finally
+                        {
+                            if (jpg.IsCreated) jpg.Dispose();
+                            data.Dispose();
+                            System.Threading.Interlocked.Decrement(ref _clipPending);
+                        }
+                    });
+                });
+                var v = host.View;
+                csv.WriteLine($"{k},{v.Current?.Update ?? 0},{v.Alpha:F3},{(v.Cut ? 1 : 0)},{Time.realtimeSinceStartupAsDouble:F4}");
+            }
+            for (int wait = 0; wait < 600 && System.Threading.Volatile.Read(ref _clipPending) > 0; wait++) yield return null;
+            csv.WriteLine($"# rows from the top: {!SystemInfo.graphicsUVStartsAtTop}");
+            Debug.Log($"ffx pose: watch clip {dir}, {frames} frame(s)");
+            _watchClipping = false;
+        }
+
+        private void TraceWatchActor(GameHost host, StateView3D world, Snapshot s)
+        {
+            if (_watchActor == null || s.Update == _lastTracedUpdate) return;
+            _lastTracedUpdate = s.Update;
+            if (_actorTrace == null && _shotDir != null)
+            {
+                Directory.CreateDirectory(_shotDir);
+                _actorTrace = new StreamWriter(Path.Combine(Path.GetFullPath(_shotDir), $"trace-{_watchActor}.txt")) { AutoFlush = true };
+            }
+            var cloth = EffectsRuntime.Instance?.Cloth;
+            foreach (var a in s.Actors)
+            {
+                if (a.Model != _watchActor) continue;
+                var sb = new StringBuilder();
+                var rootPos = GameStateView.FieldPoint(new Vector3(a.Position[0], a.Position[1], a.Position[2]));
+                var rootM = GameStateView.FieldTransform(a.World);
+                sb.Append($"u={s.Update} t={Time.realtimeSinceStartupAsDouble - _entered:F3}s cut={(host.View.Cut ? 1 : 0)} alpha={host.View.Alpha:F2} ");
+                sb.Append($"id=0x{a.Id:x} slot={a.Slot} drawn={(a.Drawn ? 1 : 0)} hide=0x{a.Hidden:x} mot=0x{a.Motion:x}@{a.MotionFrame:F1} ");
+                sb.Append($"par={a.Parent}:{a.ParentBone} pos={rootPos:F2} wPos={rootM.Origin:F2} ");
+                sb.Append("mdls=[");
+                for (int i = 0; i < a.Models.Count; i++) sb.Append(i == 0 ? "" : ",").Append($"{i}:b{a.Models[i].Base}:{(a.Models[i].Skinned ? "S" : "R")}");
+                sb.Append("] bones=[");
+                for (int i = 0; i < a.Bones.Count; i++)
+                {
+                    var bm = a.Bones[i].Matrix;
+                    var bp = GameStateView.BonePoint(a.World, bm);
+                    sb.Append(i == 0 ? "" : " ").Append($"{i}:({bp.x:F2},{bp.y:F2},{bp.z:F2})");
+                }
+                sb.Append("] ");
+                if (cloth != null && world.ActorModel(a.Slot) is { } inst)
+                    cloth.TraceActor(a.Slot, inst, rootM.Origin, sb);
+                if (_actorTrace != null) _actorTrace.WriteLine(sb.ToString());
+                else Debug.Log($"ffx pose: actor {sb}");
+            }
         }
 
         private static Actor? FindAeon(Snapshot s)
@@ -677,11 +777,13 @@ namespace FFXU.Runtime
                 else why += $"; sizes match for {string.Join(", ", _sized)}";
             }
             _finish = true;
+            _actorTrace?.Dispose(); _actorTrace = null;
             Debug.Log($"ffx selftest pose: {(pass ? "PASS" : "FAIL")} ({why})");
             StartCoroutine(Exit(pass));
         }
-        private static IEnumerator Exit(bool pass)
+        private IEnumerator Exit(bool pass)
         {
+            for (int wait = 0; wait < 600 && System.Threading.Volatile.Read(ref _clipPending) > 0; wait++) yield return null;
             yield return new WaitForEndOfFrame();
             yield return null;
             Application.Quit(pass ? 0 : 1);

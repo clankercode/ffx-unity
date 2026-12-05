@@ -74,6 +74,14 @@ namespace FFXU.Runtime
         // Lane R5 (ragdolls): "KO'd fighters: Ragdoll / Classic" on the Game page. Remastered only (--look=classic keeps
         // the game's own behaviour whatever this says). Command line: --ragdolls=on|off.
         public bool Ragdolls = true;
+        // lane B43 (always-1x): "Flickering lights at normal speed" on the Game page. True (the default): the
+        // animations on the always-1x list (AlwaysAtOne) play at 1x whatever the game speed. --always-1x=off for a run.
+        public bool AlwaysAtOne = true;
+
+        // Lane R6 (foliage): "Foliage: Off / Low / High" on the Graphics page. The Remastered look's wind, leaf shading
+        // and generated grass (Looks.Foliage.FoliageRuntime); --look=classic keeps the game's own plants whatever this
+        // says. Command line: --foliage=off|low|high (on = high).
+        public Looks.Foliage.FoliageQuality Foliage = Looks.Foliage.FoliageQuality.High;
 
         // Lane R7 (shadows): "Shadows: Off / Low / High" on the Graphics page (0, 1, 2). Remastered only (--look=classic
         // draws none whatever this says). Command line: --shadows=off|low|high.
@@ -92,6 +100,10 @@ namespace FFXU.Runtime
         // entering an unfinished Cloister of Trials offers to skip it; false ("Off"): no panel.
         // Command line: --cloister-skip=ask|off.
         public bool CloisterSkipAsk = true;
+
+        // lane B39 (first-person-turn): "First person turns the leader" on the Controls page. True (the default): in the
+        // First person camera the party leader, standing, turns to face where the view looks (Cameras.CameraModes).
+        public bool FirstPersonTurnsLeader = true;
 
         // lane B12 (map): the minimap's settings (on or off, size, opacity, rotation, markers), for the Interface page
         public RoomMap.MapSettings Minimap = new();
