@@ -1,10 +1,12 @@
 using FFXU.Api;
+using FFXU.Runtime.Looks;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
-    /// <summary>Lane B50: battle results backdrop capture selection and closing-state rules.</summary>
+    /// <summary>Lane B50: battle results backdrop capture selection, fallback rules, layer order and fades.</summary>
     public sealed class ResultsBackdropTests
     {
         private static Snapshot Field(string level = "/map/bsil/bsil00/", ushort map = 0x46)
@@ -119,6 +121,78 @@ namespace FFXU.Tests
         public void ClosingStatesMatchTkBtlEndCtrl(uint state, bool expected)
         {
             Assert.That(ResultsBackdropCapture.IsClosingState(state), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void UsesBackdropFollowsLookCaptureAndOverlayRules()
+        {
+            Assert.That(BattleEndView.UsesBackdrop(open: true, closing: false, warm: true, classic: false,
+                overlayBlocking: false, suppressed: false, hasCapture: true, staged: false), Is.True);
+            Assert.That(BattleEndView.UsesBackdrop(open: true, closing: false, warm: true, classic: true,
+                overlayBlocking: false, suppressed: false, hasCapture: true, staged: false), Is.False,
+                "Classic keeps the sea-glass gradient");
+            Assert.That(BattleEndView.UsesBackdrop(open: true, closing: false, warm: true, classic: false,
+                overlayBlocking: false, suppressed: false, hasCapture: false, staged: false), Is.False,
+                "no capture keeps the sea-glass gradient fallback");
+            Assert.That(BattleEndView.UsesBackdrop(open: true, closing: false, warm: true, classic: false,
+                overlayBlocking: false, suppressed: false, hasCapture: false, staged: true), Is.True,
+                "staged exchange over a live field uses live capture");
+            Assert.That(BattleEndView.UsesBackdrop(open: true, closing: true, warm: true, classic: false,
+                overlayBlocking: false, suppressed: false, hasCapture: true, staged: false), Is.False,
+                "closing states release the backdrop for its 0.2 s fade-out");
+            Assert.That(BattleEndView.UsesBackdrop(open: true, closing: false, warm: true, classic: false,
+                overlayBlocking: true, suppressed: false, hasCapture: true, staged: false), Is.False,
+                "Esc/Settings overlay takes the backdrop over");
+            Assert.That(BattleEndView.UsesBackdrop(open: true, closing: false, warm: true, classic: false,
+                overlayBlocking: false, suppressed: true, hasCapture: true, staged: false), Is.False,
+                "suppressed switch keeps the gradient baseline");
+            Assert.That(BattleEndView.UsesBackdrop(open: false, closing: false, warm: true, classic: false,
+                overlayBlocking: false, suppressed: false, hasCapture: true, staged: false), Is.False);
+        }
+
+        [Test]
+        public void UnsupportedHardwareResolvesGlassToBlurAndMatchesFadeTiming()
+        {
+            Assert.That(PcMenuBackdrop.Resolve(MenuBackground.Glass, glassSupported: false), Is.EqualTo(MenuBackground.Blur));
+            Assert.That(PcMenuBackdrop.Resolve(MenuBackground.Blur, glassSupported: false), Is.EqualTo(MenuBackground.Blur));
+            Assert.That(PcMenuBackdrop.Resolve(MenuBackground.Dim, glassSupported: false), Is.EqualTo(MenuBackground.Dim));
+            Assert.That(PcMenuBackdrop.FadeSeconds, Is.EqualTo(0.2f));
+
+            float fade = 0f;
+            int frames = 0;
+            while (fade < 1f && frames < 1000) { fade = PcMenuBackdrop.Step(fade, 1f, 1f / 60f); frames++; }
+            Assert.That(frames / 60f, Is.EqualTo(0.2f).Within(1.01f / 60f));
+            frames = 0;
+            while (fade > 0f && frames < 1000) { fade = PcMenuBackdrop.Step(fade, 0f, 1f / 60f); frames++; }
+            Assert.That(frames / 60f, Is.EqualTo(0.2f).Within(1.01f / 60f));
+        }
+
+        [Test]
+        public void BackdropLayerSitsBehindBattleResultsPanelAndHandoverCutsGlass()
+        {
+            var root = new VisualElement();
+            var safe = FFXU.Runtime.UI.Battle.BattleLayout.Container(root);
+            var layer = new VisualElement { name = "battle-results-backdrop" };
+            root.Insert(root.IndexOf(safe), layer);
+            var results = new PcMenuBackdrop(layer);
+            var esc = new PcMenuBackdrop(new VisualElement());
+            try
+            {
+                Assert.That(root.IndexOf(results.Still), Is.LessThan(root.IndexOf(layer)),
+                    "the backdrop still sits behind the dimmer layer");
+                Assert.That(root.IndexOf(layer), Is.LessThan(root.IndexOf(safe)),
+                    "the dimmer layer sits behind battle-safe so the results panel and text stay sharp on top");
+
+                results.EaseOutForTest(0.75f);
+                esc.Start();
+                Assert.That(results.GlassFade, Is.EqualTo(0f), "opening Settings over results cuts its glass");
+                esc.Stop();
+            }
+            finally
+            {
+                results.Dispose();
+                esc.Dispose();
+            }
         }
     }
 }
