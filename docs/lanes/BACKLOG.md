@@ -97,6 +97,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## UI polish
 
+- **The sphere grid screen, and skippable tutorials** (owner, 2026-12-05 late: "skippable tutorials, like the sphere
+  grid. you talk to rikku on al bhed ship and she takes you through the sphere grid tutorial. The tutorial / sphere grid
+  itself needs to implemented too (currently it just shows the dialog msgs and which node is selected, but it doesn't
+  animate, zoom in, show any menus, etc). We should only worry about the simplest impl yet"). Brief B32
+  (`docs/lanes/briefs/B32-sphere-grid.md`), a Kiro job. The owner's saves on the Al Bhed ship:
+  `.scratch/owner-2026-12-05/sphere-grid/` (read-only). A polish lane comes later.
 - **The operations menu needs an X at its top right to close it** (owner, 2026-12-05 late). A click closes the menu
   as a second `\` tap or Esc does; hover shows it's a button. Both looks. Small: lead fix or a Kiro job
   (`Runtime/Operations/`).
