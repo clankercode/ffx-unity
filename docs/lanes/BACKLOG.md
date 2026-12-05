@@ -673,7 +673,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   what the falling water is made of (meshes, UV scroll, texture frames, effects), and the brief starts from that.
   Same family as the underwater look and the foliage lanes; a choice gallery (water styles) before building.
   Lane R10 `falling-water` (Opus high, brief `docs/lanes/briefs/R10-falling-water.md`, 2026-12-06 03:50): survey
-  every fall, three styles in a gallery for the owner's pick, then build it with a Settings row.
+  every fall, three styles in a gallery for the owner's pick, then build it with a Settings row. Step 1 (2dc30b2):
+  of the falls the developer saves reach, only Besaid's are clear falling water, all effect strips (no map mesh);
+  Macalania Lake Road has a thin one (mcfr04-fp15). Follow-up for `AlwaysAtOne.cs` (not R10's file): its field list
+  misses Besaid's strips bsil05-fp2 and fp7, which can still step above ×1 in Classic.
 
 - **More plant life (lane R9 `flora`): landed 559f8bf** (owner check 57; agy review fixed 5: a NullReferenceException
   without a GPU, foliage running before ShadowView (prop casters 21 → 6), moss on Luca's docks and stadium, a
