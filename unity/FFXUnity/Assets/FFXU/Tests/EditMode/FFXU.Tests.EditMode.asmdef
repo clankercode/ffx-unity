@@ -9,7 +9,9 @@
         "FFXU.Runtime",
         "MoonSharp.Interpreter",
         "Unity.InputSystem",
-        "Unity.RenderPipelines.Core.Runtime"
+        "Unity.RenderPipelines.Core.Runtime",
+        "FFXU.Shadow",
+        "FFXU.Game.Saves"
     ],
     "autoReferenced": false,
     "includePlatforms": [
