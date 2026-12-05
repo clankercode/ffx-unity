@@ -729,3 +729,19 @@ Three rules a client should match (the rest of MODFIX is desktop-only key handli
 - **Lockstep:** each game applies the cheer just before it injects that Cmd. Cheer is inside `battle_hash`.
 - **For a future FFXU client, now:** ignore unknown capability and rules bits. A client that doesn't advertise the
   capability never receives the longer Cmd. ffx-multiplayer will send the final values at merge.
+
+## 2026-12-05: Pursuers, fiends that follow a Rally latecomer (design; build started, not merged)
+
+- **What:** when a Rally latecomer walks in, 1-3 fiends from their own area appear with them. A host room option,
+  off by default.
+- **Spec (once written):** mod `docs/design.md` §3.15.
+- **Planned wire (gated):**
+  - a new channel 8, `Pursuit`, sticky to Others: kind `u8` = 1, zone `u16`, group `u8`, n `u8`, then n ×
+    {formation `u8`, weight `u8`, id0 `u16`, id1 `u16`, id2 `u16`}, n ≤ 16. Drop it if unhandled;
+  - Pose capability **bit 4 (`0x10`)** = PURSUERS (Rally call takes bit 3);
+  - BattleRules **bit 3 (`8`)** = Pursuers (Rally call takes `4`);
+  - BattleStart: when the rules byte has bit 3, a pursuer block follows it: n `u8` (0..3), n × {slot `u8`, id `u16`,
+    chr `u8`};
+  - the host sets the bit only when every member, spectators included, advertises capability bit 4.
+- **For a future FFXU client, now:** nothing, as long as it doesn't advertise capability bit 4: drop channel 8 and
+  ignore unknown rules bits. ffx-multiplayer will send the final values at merge.
