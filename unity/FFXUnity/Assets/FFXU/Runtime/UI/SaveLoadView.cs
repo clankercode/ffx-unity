@@ -13,6 +13,7 @@ namespace FFXU.Runtime.UI
         private readonly string[] _answers = new string[2];
         private int _version = -1, _top, _askedLoad = -1;
         private bool _open;
+        private uint _state;
 
         internal SaveLoadView(VisualElement root, Ui ui)
         {
@@ -21,11 +22,24 @@ namespace FFXU.Runtime.UI
             _box = Ui.Panel(_dim, "save-files", 1040); Ui.Center(_box);
             _help = Ui.Label(_box, "ui-title"); _count = Ui.Label(_box);
             _list = ui.Menu(_box, "slots");
+            _list.GameMenuOpen = () => _open && MachineShowsScreen(_state);
             _dialog = Ui.Panel(_dim, "save-confirmation", 500); Ui.Center(_dialog);
             _dialog.style.top = Length.Percent(40);
             _message = Ui.Label(_dialog); _buttons = ui.Menu(_dialog, "save-buttons", true);
+            _buttons.GameMenuOpen = _list.GameMenuOpen;
             Ui.Show(_dim, false);
         }
+
+        /// <summary>
+        /// Whether the game's save machine (<c>g_SaveMachineState</c>, <c>0x00ce72e8</c>) is in a state that has a
+        /// screen: 1..6 (save), 0xb..0x11 (load) and 0x15..0x1b (the Al Bhed compilation sphere's merge into a save),
+        /// the states <c>SaveDataMachine_Update</c> runs a handler for (ffx-rust <c>ffx-system/src/m5a_savedata.rs</c>,
+        /// <c>machine_update</c>). 0 and 0xa are idle, and 0x14 is where the sphere's merge ends (<c>save_done</c>): no
+        /// handler, no screen. Treating 0x14 as open kept the list up after the sphere, its rows still sending the game
+        /// Up and Down (lane B29).
+        /// </summary>
+        internal static bool MachineShowsScreen(uint saveState) =>
+            saveState is >= 1 and <= 6 or >= 0xb and <= 0x11 or >= 0x15 and <= 0x1b;
 
         /// <summary>Loading (0xb..0x11) confirms on the first button (Yes / Load). Saving keeps the game's button.</summary>
         internal static int ConfirmCursor(uint saveState, int gameButton) =>
@@ -33,7 +47,8 @@ namespace FFXU.Runtime.UI
 
         internal void Render(Snapshot s, FlashScreens flash)
         {
-            bool open = s.Menus.SaveState is not (0 or 0xa) && flash.Shown > 0;
+            bool open = MachineShowsScreen(s.Menus.SaveState) && flash.Shown > 0;
+            _state = s.Menus.SaveState;
             Ui.Show(_dim, open);
             bool wasOpen = _open; _open = open;
             if (!open || wasOpen && _version == flash.Version && _top == s.Menus.SaveTop) return;

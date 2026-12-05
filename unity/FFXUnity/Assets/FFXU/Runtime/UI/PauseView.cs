@@ -343,6 +343,10 @@ namespace FFXU.Runtime.UI
             bool settings = k?.f10Key.wasPressedThisFrame == true;
             if (!_open)
             {
+                // the mouse's back button backs out of the game's own menus (the field menu, shops, save screens, the
+                // sphere grid) as X does; outside them it does nothing (it never opens this menu)
+                if (PcMenuRouting.MouseBack && PcMenuRouting.Route(host.View.Current, host.Captured) == EscapeRoute.GameBack)
+                { host.TapUpdates(PcMenuRouting.CancelScan, 2); return; }
                 if (escape && _skip.Active) { CancelSkip(game, CutsceneSkip.StopReason.UserCancel); return; }
                 if (k != null && !SelfEnding) SpeedHotkeys(host, game, k);
                 if (!(escape || view || settings) || !_warm) return;
@@ -373,7 +377,8 @@ namespace FFXU.Runtime.UI
         private static MenuKeys OpenKeys(Keyboard k, int pad, bool escape, bool view, bool settings) => new MenuKeys
         {
             Escape = escape, View = view, Settings = settings, Pad = pad,
-            Back = escape || pad == 8192 || k?.xKey.wasPressedThisFrame == true || k?.backspaceKey.wasPressedThisFrame == true,
+            Back = escape || pad == 8192 || k?.xKey.wasPressedThisFrame == true || k?.backspaceKey.wasPressedThisFrame == true
+                || PcMenuRouting.MouseBack,
             Up = pad == 1 || k?.upArrowKey.wasPressedThisFrame == true,
             Down = pad == 2 || k?.downArrowKey.wasPressedThisFrame == true,
             Left = pad == 4 || k?.leftArrowKey.wasPressedThisFrame == true,

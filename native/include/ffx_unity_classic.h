@@ -26,6 +26,16 @@ int32_t ffxu_decode_text(ffxu_game *g, const uint8_t *text, uint32_t len, const 
  * in use; empty when closed).
  * Returns -1 if the update/window does not match or text is unavailable. */
 int32_t ffxu_message_text(ffxu_game *g, uint32_t update, uint32_t window, const char *language, char *buf, uint32_t cap);
+/* Lane B29: the message windows of the held snapshot update, as the game draws
+ * them, into out (108 bytes): LE32 update, LE32 Al Bhed letters in effect (bit n
+ * the nth letter known; TOConvAlbhedWord's switch applied), a byte 1 when the
+ * switch forced them, 3 pad bytes; then per window 0..7 (12 bytes): known (its
+ * TO window record is in use), Al Bhed (g_MsgWindows[i] +0x10 is 0x4000), LE16
+ * kind, LE16 state (1 opening, 2 open, 3 closing, 4 closed), 2 pad bytes and an
+ * LE f32 openness (the drawn rectangle's share of the window's, 0..1).
+ * Returns 108 (out is written when cap is at least that), or -1 when update is
+ * not the held snapshot. */
+int32_t ffxu_message_windows(ffxu_game *g, uint32_t update, uint8_t *out, uint32_t cap);
 /* Encoding is selected by the original consumer: 0 Tk/GameCode, 1 Flash/UTF-8. */
 int32_t ffxu_localized_text(ffxu_game *g, uint32_t index, const char *language, uint32_t encoding, char *buf, uint32_t cap);
 int32_t ffxu_kernel_name(ffxu_game *g, int64_t id, const char *language, char *buf, uint32_t cap);

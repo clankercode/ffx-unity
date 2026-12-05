@@ -5,6 +5,48 @@ entry, move it into that lane's brief and delete it here.
 
 ## Battle UI
 
+Owner batch 2026-12-05 (afternoon, after build 034). The first four go to lane `battle-polish` (B28) after its
+Kimahri/Yuna/Rikku checks; the rest need a lane.
+
+- **Spiral Cut didn't work in 033/034:** expected, since the Overdrive screens (Swordplay, Bushido, Fury) landed after
+  034 (13a6d0e). Recheck Spiral Cut in the first build after 034; if the timing bar doesn't show or a press does
+  nothing, that's a B28 bug.
+- **Monster portraits: a darker background that contrasts with the fiend** (owner: "Klikk is quite hard to see in
+  the preview images, probably because of its tail, but also the bg colour kinda blends in"). Pick each enemy
+  portrait's background darker, and away from the fiend's own colours (for example, from the portrait's average hue,
+  turned opposite and darkened). Klikk's tail also fills the frame: check its head framing with the owner's save 32
+  (`.scratch/owner-2026-12-05/klikk/ffx_032-before-klikk`, read-only). The owner also asks for an outline drawn
+  around the enemy inside its CTB icon (the turn-order portrait), so a fiend like Klikk reads against any background.
+- **Greyed-out commands: the hover shows no change** (owner: the highlight, the yellow left border, the colour change
+  and the arrow look the same on a greyed-out row as on a live one, so it's hard to tell you're on one). Grey and
+  wash out those indicators too on a locked row.
+- **Mouse: click to confirm a whole-team target** (owner: "when using grenade, it targets all enemies", and there's
+  nothing to click to confirm). A click on any enemy, or on the target area, while a whole-team target is shown,
+  confirms it; the same for "all allies".
+- **Targets outlined, and the bodies themselves hoverable and clickable** (owner). While choosing a target, draw an
+  outline around each targeted enemy or party member, coloured by intent: attack (warm, red or orange) and healing or
+  support (cool, green or teal). Hovering over a fiend's or ally's body (not only the diamond marker) moves the
+  selection to it, and a click confirms it. Both looks. Needs the models' screen bounds or a picking pass; check the
+  cost against 0.3 ms.
+- **The mouse's back button (button 4) goes back a menu** (owner). In FFXU's menus and in the game's menus, as Esc or X
+  do. Lead fix (small), 2026-12-05.
+- **Equipment names show as `0x5000` when changing weapons or armour in battle** (owner, 2026-12-05 late: "i see
+  like 0x5000 as the name, tho description says Longsword. similarly armor names don't show up"). Sent to
+  battle-polish (B28): gear cells go through `UiText.Kernel()` and fall back to hex; name them from the equipment
+  record (`UiText.Gear`/`weapon_name`), and add Weapon and Armor lists to its list self-check.
+- **Command-window tabs: which list you're in** (owner, 2026-12-05 late: "it often doesn't show whether you're in
+  the main list, or the 'sub' list (weapon/armor/escape), or in the overdrive/trigger list. Maybe we can have like 3
+  short tabs across the top of that UI component"). Sent to battle-polish (B28): three short tabs over the command
+  window, the one the game is on lit, read from the game's page.
+- **Battle camera picker** (owner idea, 2026-12-05 late). With a setting on (for example Settings › Battle › "Battle
+  camera controls"), list the game's ambient battle cameras, the ones it cycles through when no one is acting.
+  Let the player pick one or step through them. Keep the UI out of the way: a small indicator near the top middle
+  of the window, and hovering or clicking it drops down a slim toolbar (previous, next, the camera's name or number,
+  "auto" to hand back to the game). While a fiend or character acts, the game's own action cameras still play; the
+  pick returns after. Needs: where the game keeps its idle battle-camera list and the current one (ffx-rust battle
+  camera code and `docs/formats/battle.md`), and a safe way to choose one (a write the game reads, or a native seam).
+  Both looks. Needs a lane.
+
 - **Locked commands greyed out; Overdrive and Trigger signs** (owner, 2026-12-04): moved from ffx-unity-agy1's
   `battle-ui-3` (not started) to lane B21 `battle-menus` (`docs/lanes/briefs/B21-battle-menus.md`) with the battle-menu
   bugs and status lines below, which touch the same files.
@@ -55,6 +97,29 @@ entry, move it into that lane's brief and delete it here.
 
 ## UI polish
 
+- **Key labels ignore the game's confirm-button swap** (message-text's review, 2026-12-05). `ButtonGlyphs` names the
+  key bound in `GameInput`, but if the player swapped Confirm and Cancel in the game's own config, a prompt for
+  Circle/Cross may name the other key. Read the game's swap setting and label to match. Small; with the next
+  input or settings change.
+- **The sphere grid screen, and skippable tutorials** (owner, 2026-12-05 late: "skippable tutorials, like the sphere
+  grid. you talk to rikku on al bhed ship and she takes you through the sphere grid tutorial. The tutorial / sphere grid
+  itself needs to implemented too (currently it just shows the dialog msgs and which node is selected, but it doesn't
+  animate, zoom in, show any menus, etc). We should only worry about the simplest impl yet"). Brief B32
+  (`docs/lanes/briefs/B32-sphere-grid.md`), a Kiro job. The owner's saves on the Al Bhed ship:
+  `.scratch/owner-2026-12-05/sphere-grid/` (read-only). A polish lane comes later.
+- **The operations menu needs an X at its top right to close it** (owner, 2026-12-05 late). A click closes the menu
+  as a second `\` tap or Esc does; hover shows it's a button. Both looks. Small: lead fix or a Kiro job
+  (`Runtime/Operations/`).
+- **First person: the mouse turns Tidus too** (owner, 2026-12-05: "moving the camera with the mouse doesn't rotate the
+  character; we should lock the character's rotation to the mouse/camera view"). In First person, the leader faces
+  where the view looks, while standing and walking. The game owns his heading, so either steer the game (turn input,
+  as the walk turn does) or draw him turned and hand the game a matching heading. Hidden in First person anyway, so
+  what matters is where he walks and what he faces when the view goes back to Game. Ops-cameras code
+  (`Runtime/Cameras/`).
+- **A stale subtitle when Rikku arrives in the Klikk fight** (owner, 2026-12-05: a line like "Hang on, I'll get more
+  wood" shows, likely a cached earlier line not cleared). Find which line it is and why it outlives its window (the
+  message view's cache, or the subtitle path). The owner's save 32 is just before Klikk:
+  `.scratch/owner-2026-12-05/klikk/ffx_032-before-klikk` (read-only). Give to: message-text (B29) as a follow-up.
 - **The pause menu's blur behind the game's field menu too** (owner, 2026-12-05). Opening the Triangle menu (the
   game's own field menu: items, abilities, equipment, the sphere grid) should blur the field behind it, as the Esc
   menu's backdrop (`PcMenuBackdrop`, R3's caustic glass) does. The game draws that menu itself, so the blur goes
@@ -67,7 +132,8 @@ entry, move it into that lane's brief and delete it here.
   covers any overlap, but a window in the gap above the box (the new-game choice's title, "Character Advancement
   System Selection") shows at full brightness while the rest of the game is dimmed. Dim the game's own windows too
   while the menu is open (one shared overlay between the game's windows and the pause layer, or the windows' own
-  tint), without hiding or moving them.
+  tint), without hiding or moving them. Done on lane `message-text` (B29): the menu's still is behind the
+  game's windows and the dim is over them (`PcMenuBackdrop`), the world as bright as before.
 - **The autosave indicator becomes a running chocobo** (owner, 2026-12-03, "eventually"). Replace the autosave
   notice and label with a small, cute, chibi-style chocobo running happily. It must be FFXU's own original art: an
   animated sprite sheet or a small stylised 3D model, made by us, with nothing from the game. It should be short
@@ -93,7 +159,8 @@ entry, move it into that lane's brief and delete it here.
   or 3) and at 100% when open, so the game's own open and close animation shows as two jumps. Capture the title's
   choice windows at 60 fps on x-left, then fade by the game's own open/close progress (or a short eased fade in
   FFXU, 0.15-0.2 s), the same for every message window. Small; next free slot, or the next lane that touches
-  `MessageView`.
+  `MessageView`. Done on lane `message-text` (B29): windows fade by the game's drawn rectangle over its full
+  one, eased between updates (`WindowFade`); `--selftest-message-fade`, largest step 0.17 (was 0.35).
 - **Consistent mouse cursor** (owner, 2026-12-04): shown on every clickable menu, hidden in play after 2-3 s idle.
   The lead's first fix is lane `cursor-menus` (the load screen showed no cursor); a Sonnet survey lists every
   clickable surface and the open questions (pad use, movies, battle, focus) for the follow-up.
@@ -114,7 +181,9 @@ entry, move it into that lane's brief and delete it here.
   message text drops it. Draw the icon for the player's current device: the key bound to that game button for
   keyboard (from `GameInput`'s bindings), and the pad's glyph for a pad (Xbox or PlayStation by the pad), at the
   text's size. The same in battle help, the field menu and every other text view. "For later" (owner).
-  **Group with:** the next `MessageView` lane (the new-game choice fade above, and any message-text work).
+  **Group with:** the next `MessageView` lane (the new-game choice fade above, and any message-text work). Done on
+  lane `message-text` (B29): `ButtonGlyphs` (one lookup for every view) and `ButtonCodes`; the battle views can call
+  it too.
 - **Text input** (owner, 2026-12-04): given to ffx-unity-agy1 as lane `name-entry` (FFXU's own text box for the
   game's name entry). Its follow-up covers any other place the game asks for text.
 
@@ -124,7 +193,9 @@ entry, move it into that lane's brief and delete it here.
   FFXU draws the stored text unconverted. Do the same per-letter conversion where the game does (which windows
   and speakers are Al Bhed: find the flag the game checks), from the snapshot's known-letter bits (add them), in
   messages, subtitles and battle lines; Japanese kana by the documented shift. A test with no letters known, some
-  known, and all known. **Group with:** the message-text lane (key prompts, choice fade).
+  known, and all known. **Group with:** the message-text lane (key prompts, choice fade). Done on lane
+  `message-text` (B29): the game's own `TOConvAlbhedWord` per window (flag `0x4000`), native tests; the live check
+  after Klikk is an owner check.
 - **The Al Bhed compilation sphere's "select save data" menu never closes, and the mouse walks the character**
   (owner, 2026-12-04). Two bugs:
   1. After the sphere's save menu (the game's own save/load flow: `SaveLoadView` or FFXU's `AnywhereLoadView`,
@@ -134,7 +205,8 @@ entry, move it into that lane's brief and delete it here.
      though the game's menu is gone, so the taps walk Tidus. A list must stop sending taps the moment the game's
      own menu is closed (check the game's menu state, not just the view being shown).
   Reproduce with a save at an Al Bhed compilation sphere (the owner may hand one over). **Group with:** the
-  message-text lane, or a saves follow-up.
+  message-text lane, or a saves follow-up. Done on lane `message-text` (B29): the save screen closes in
+  the game's state 0x14, and a list sends no tap once the game's menu has closed (`MenuList.GameMenuOpen`).
 - **Quicksave thumbnails had see-through holes** (owner, 2026-12-04; the six newest copied read-only to the main
   tree's `.scratch/owner-2026-12-04/quicksave-thumbs/`, up to 84% transparent). The thumbnail kept the camera
   picture's alpha. Fixed in the lead's lane `cursor-menus` (`SaveThumbnail.Opaque`, with a test).
@@ -297,6 +369,20 @@ entry, move it into that lane's brief and delete it here.
 
 ## Effects
 
+- **Strip the underwater screen texture; FFXU's own underwater effect instead** (owner, 2026-12-05). The texture the
+  game lays over the whole screen underwater (in battles and some cutscenes, Baaj with the Sahagin) goes, replaced by
+  a modern underwater look of our own: caustics on the world, depth fog and colour falling off with distance, light
+  shafts, particles drifting, a gentle refraction wobble. Both looks keep the game's (Classic keeps the overlay).
+  Supersedes "The underwater battle overlay stutters at high fps" below. Test with the owner's save 30
+  (`.scratch/owner-2026-12-05/baaj-underwater/`).
+- **Every 3D animation smooth, never stepping at the game's 30 Hz** (owner, 2026-12-05: "ALL 3d animations like
+  that should be converted / handled in a proper modern way"). Example: the rocks that fall in Baaj before the
+  Sahagin (save 30) move in 30 fps steps. Characters are already interpolated between updates; map objects, falling
+  props, effects and any other animated mesh must be too (at every speed, ×1 included), with real cuts and warps
+  still cutting. Find every path that draws a game-animated mesh at its newest pose only, and blend it like the
+  characters'. Group with "3D objects animate in steps too" (World and movies) and the game-frames work (53bca66).
+- **Baaj's fish-men are the Sahagin** (owner, 2026-12-05): name them so in notes and checks.
+
 - **Baaj's underwater scene at speed** (owner check 13's question, answered 2026-12-05). The owner's save 30 reaches
   the fish-men scene underwater in Baaj Temple after a short walk forward. A read-only copy is in
   `.scratch/owner-2026-12-05/baaj-underwater/ffx_030-baaj-underwater` (hand it to a run with `--loadpack`, never edit
@@ -353,7 +439,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   takes the same voice read as Luca's, so the N2 fix covers it, but no developer save reaches the prologue: save 22
   stands in. Check it on the first real run through the prologue (a New Game test, or a save made there).
 - **The underwater battle overlay stutters at high fps** (owner, 2026-12-03): given to lane R1 (fx-remaster), as a
-  cheap correct fix now. Recreating it waits for the underwater remaster.
+  cheap correct fix now. Recreating it waits for the underwater remaster. Superseded 2026-12-05: the owner wants
+  the overlay stripped and replaced (Effects, "Strip the underwater screen texture").
 - **Close the sweep to at least 100/110** (owner, 2026-12-03): lane B15 (classic-fidelity), 2026-12-04.
 
 ## Found while landing B7 (2026-12-04)
@@ -387,6 +474,16 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Remaster look
 
+- **Shadows** (owner, 2026-12-05: "add support for shadows"). Real-time shadows in the Remastered look: the sun or the
+  room's key light casting from characters, fiends and props onto the room and each other, soft and stable (no
+  shimmer when the camera moves), with a Settings › Graphics quality row (Off / Low / High). The classic maps carry
+  no light rig of their own, so the light's direction comes from the room (its lighting or a per-map choice). Classic
+  keeps the game's blob shadows. Budget the cost against >100 fps on x-left.
+- **Rikku's goggles still look wrong** (owner, 2026-12-05, build 034: "rikku's goggles are still broken I think, at
+  least visually"). B22 (e03b7dd) hides the goggles part where the game hides it, proven on developer save 3 only.
+  Check her model in the owner's save 32 (just before Klikk, when the Al Bhed arrive:
+  `.scratch/owner-2026-12-05/klikk/ffx_032-before-klikk`), and on the Al Bhed boat later: the goggles on her head
+  or in her hand, their texture, and any part drawn when it shouldn't be.
 - **Switch between the original and new graphics while playing** (owner, 2026-12-04: "some remakes have a toggle
   where you can switch between old and new graphics. That would be cool for us to do, too, and it would allow you
   to preserve a vanilla look for comparison to the baselines").

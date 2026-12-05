@@ -81,6 +81,49 @@ pub unsafe extern "C" fn ffxu_message_text(
     }
 }
 
+/// Bytes of [`ffxu_message_windows`]' answer: a 12-byte head and 8 windows.
+pub(crate) const WINDOWS_LEN: usize = 12 + 8 * WINDOW_LEN;
+const WINDOW_LEN: usize = 12;
+
+/// [`ffxu_message_windows`]' encoding of a frame's windows (see the header).
+pub(crate) fn encode_windows(update: u32, text: &crate::message_text::FrameText) -> [u8; WINDOWS_LEN] {
+    let mut out = [0u8; WINDOWS_LEN];
+    out[0..4].copy_from_slice(&update.to_le_bytes());
+    out[4..8].copy_from_slice(&text.albhed_letters.to_le_bytes());
+    out[8] = u8::from(text.albhed_forced);
+    for (i, f) in text.frames.iter().enumerate() {
+        let at = 12 + i * WINDOW_LEN;
+        out[at] = u8::from(f.known);
+        out[at + 1] = u8::from(f.albhed);
+        out[at + 2..at + 4].copy_from_slice(&f.kind.to_le_bytes());
+        out[at + 4..at + 6].copy_from_slice(&f.state.to_le_bytes());
+        out[at + 8..at + 12].copy_from_slice(&f.openness.to_le_bytes());
+    }
+    out
+}
+
+/// Lane B29: the message windows' frames and the Al Bhed letters of the held
+/// snapshot `update` (native/include/ffx_unity_classic.h).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_message_windows(game: *mut Game, update: u32, out: *mut u8, cap: u32) -> i32 {
+    unsafe {
+        with_game(game, |g| {
+            let Some(frame) = g.snapshots.as_ref() else {
+                return -1;
+            };
+            if frame.current_state.as_deref().is_none_or(|s| s.update != update) {
+                return -1;
+            }
+            let bytes = encode_windows(update, &frame.text);
+            if !out.is_null() && cap as usize >= bytes.len() {
+                // SAFETY: the caller supplies a writable buffer of cap bytes.
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len());
+            }
+            WINDOWS_LEN as i32
+        })
+    }
+}
+
 #[cfg(test)]
 #[test]
 fn config_kit_lines_use_tk_encoding_in_english_and_japanese() {

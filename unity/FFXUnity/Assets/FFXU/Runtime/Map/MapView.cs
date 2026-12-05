@@ -513,7 +513,8 @@ namespace FFXU.Runtime.RoomMap
             bool focused = host.Focused; // a key pressed in the window counts as focus (GameHost)
             bool toggle = focused && (k != null && k[OpenKey].wasPressedThisFrame || pad != null && pad.rightStickButton.wasPressedThisFrame);
             bool back = focused && (k != null && (k.escapeKey.wasPressedThisFrame || k.backspaceKey.wasPressedThisFrame || k.xKey.wasPressedThisFrame)
-                || pad != null && (pad.buttonEast.wasPressedThisFrame || pad.startButton.wasPressedThisFrame));
+                || pad != null && (pad.buttonEast.wasPressedThisFrame || pad.startButton.wasPressedThisFrame)
+                || UI.PcMenuRouting.MouseBack);
             if (menu || !available) { if (_state.Active) _state.Reset(); }
             else if (_state.HoldsGame && (toggle || back)) _state.Close();
             else if (!_state.HoldsGame && toggle) _state.Open();
