@@ -16,24 +16,29 @@ namespace FFXU.Runtime.Looks
     {
         /// <summary>Runs <see cref="Tick"/> after the world view each frame (a component of its own: StateView3D is
         /// another lane's file).</summary>
+        private static readonly int LateUpdateSlot = LiveLookProfile.Register("FFXU.LiveLook.ShadowView");
+
         [DefaultExecutionOrder(150)]
         private sealed class Driver : MonoBehaviour
         {
             private void LateUpdate()
             {
-                if (!ShadowSettings.On) { DisableShadows(WorldCamera()); return; }
-                var host = GameHost.Instance;
-                var world = StateView3D.Instance;
-                if (host == null || world == null || !host.Started || host.View.Current is not { } s) return;
-                Vector3 toward = Vector3.zero, key = Vector3.zero;
-                if (s.Look is { Valid: true } look && look.Lights.Count > 0)
+                using (LiveLookProfile.Enter(LateUpdateSlot))
                 {
-                    var l = look.Lights[0];
-                    toward = KeyLightDirection(l);
-                    key = l.Colour * Mathf.Max(l.Level, 0);
+                    if (!ShadowSettings.On) { DisableShadows(WorldCamera()); return; }
+                    var host = GameHost.Instance;
+                    var world = StateView3D.Instance;
+                    if (host == null || world == null || !host.Started || host.View.Current is not { } s) return;
+                    Vector3 toward = Vector3.zero, key = Vector3.zero;
+                    if (s.Look is { Valid: true } look && look.Lights.Count > 0)
+                    {
+                        var l = look.Lights[0];
+                        toward = KeyLightDirection(l);
+                        key = l.Colour * Mathf.Max(l.Level, 0);
+                    }
+                    var ambient = s.Look is { Valid: true } a ? a.Ambient + a.CharacterAmbient : Vector3.one * .42f;
+                    Tick(world.MapLevel, toward, key, ambient, WorldCamera(), Time.unscaledDeltaTime);
                 }
-                var ambient = s.Look is { Valid: true } a ? a.Ambient + a.CharacterAmbient : Vector3.one * .42f;
-                Tick(world.MapLevel, toward, key, ambient, WorldCamera(), Time.unscaledDeltaTime);
             }
         }
 

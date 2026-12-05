@@ -3,6 +3,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using FFXU.Runtime.Effects;
 using FFXU.Runtime.Looks.Fire;
@@ -11,6 +12,8 @@ using Unity.Profiling.LowLevel.Unsafe;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.LowLevel;
+using Debug = UnityEngine.Debug;
 
 namespace FFXU.Runtime.Looks
 {
@@ -207,10 +210,25 @@ namespace FFXU.Runtime.Looks
             var samples = new List<Sample>(presses * 120);
             var pressFrames = new List<(int Frame, bool ToClassic)>();
             var timings = new FrameTiming[1];
-            // --live-look-markers (diagnosis): every main-thread time marker, read on the frames near a press
-            var markers = GameSettings.Flag("live-look-markers") ? Markers() : new List<(string Name, ProfilerRecorder R)>();
+            // --live-look-markers (diagnosis): every main-thread time marker, PlayerLoop phase, and LiveLook subscriber
+            bool wantMarkers = GameSettings.Flag("live-look-markers");
+            var markers = wantMarkers ? Markers() : new List<(string Name, ProfilerRecorder R)>();
+            var loopTimings = new List<LoopPhaseTiming>();
+            PlayerLoopSystem originalLoop = default;
+            bool loopInstalled = false;
+            if (wantMarkers)
+            {
+                LiveLookProfile.Enabled = true;
+                originalLoop = PlayerLoop.GetCurrentPlayerLoop();
+                PlayerLoop.SetPlayerLoop(InstrumentLoop(originalLoop, loopTimings));
+                loopInstalled = true;
+                Say($"loop phases: {loopTimings.Count} PlayerLoop subsystems instrumented");
+            }
             var markerLines = new List<string>();
+            var capturedSubs = new List<(int Frame, int PressIndex, bool ToClassic, double LoopMs, int G0, int G1, int G2, double[] Ms, long[] Bytes, int[] Calls)>();
+            var capturedLoops = new List<(int Frame, int PressIndex, bool ToClassic, int After, double LoopMs, int G0, int G1, int G2, double[] PhaseMs, double[] MarkerMs)>();
             string beforeMem = Memory(), beforeObjs = Objects();
+            int prevGc0 = GC.CollectionCount(0), prevGc1 = GC.CollectionCount(1), prevGc2 = GC.CollectionCount(2);
             try
             {
                 for (int i = 0; i <= presses && !Late(); i++)
@@ -220,8 +238,13 @@ namespace FFXU.Runtime.Looks
                     {
                         yield return null;
                         // the recorders hold the frame before this one
+                        int sampleFrame = Time.frameCount - 1;
                         double m = Last(main), w = Math.Max(Last(present), Last(gfxWait)) + Last(fpsWait);
+                        double loopMs = Last(loop);
                         double g = Last(gpu);
+                        int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2);
+                        int dg0 = g0 - prevGc0, dg1 = g1 - prevGc1, dg2 = g2 - prevGc2;
+                        prevGc0 = g0; prevGc1 = g1; prevGc2 = g2;
                         if (g <= 0)
                         {
                             FrameTimingManager.CaptureFrameTimings();
@@ -229,11 +252,30 @@ namespace FFXU.Runtime.Looks
                         }
                         samples.Add(new Sample
                         {
-                            Frame = Time.frameCount - 1, Classic = LiveLook.Classic, Main = m, Wait = w, Loop = Last(loop),
+                            Frame = sampleFrame, Classic = LiveLook.Classic, Main = m, Wait = w, Loop = loopMs,
                             Render = Last(render), Gpu = g, Gap = Time.unscaledDeltaTime * 1000.0,
                         });
-                        if (markers.Count > 0 && m - w > 12 && pressFrames.Count > 0 && Time.frameCount - 1 - pressFrames[pressFrames.Count - 1].Frame <= 6)
-                            markerLines.Add(TopMarkers(markers, Time.frameCount - 1 - pressFrames[pressFrames.Count - 1].Frame, m - w));
+                        if (wantMarkers && pressFrames.Count > 0)
+                        {
+                            int pressIndex = pressFrames.Count;
+                            var lastPress = pressFrames[pressIndex - 1];
+                            int after = sampleFrame - lastPress.Frame;
+                            if (after == 0)
+                            {
+                                int sn = LiveLookProfile.SlotCount;
+                                var msArr = new double[sn]; var bArr = new long[sn]; var cArr = new int[sn];
+                                for (int k = 0; k < sn; k++) LiveLookProfile.ReadFrame(k, sampleFrame, out msArr[k], out bArr[k], out cArr[k]);
+                                capturedSubs.Add((sampleFrame, pressIndex, lastPress.ToClassic, loopMs, dg0, dg1, dg2, msArr, bArr, cArr));
+                            }
+                            if (after >= 0 && after <= 6 && (loopMs > 12 || (after == 0 && pressIndex <= 4)))
+                            {
+                                var pMs = new double[loopTimings.Count];
+                                for (int k = 0; k < loopTimings.Count; k++) pMs[k] = loopTimings[k].MsAt(sampleFrame);
+                                var mMs = new double[markers.Count];
+                                for (int k = 0; k < markers.Count; k++) mMs[k] = markers[k].R.LastValue * 1e-6;
+                                capturedLoops.Add((sampleFrame, pressIndex, lastPress.ToClassic, after, loopMs, dg0, dg1, dg2, pMs, mMs));
+                            }
+                        }
                     }
                     if (i == presses) break;
                     Press(Key.F7);
@@ -244,9 +286,18 @@ namespace FFXU.Runtime.Looks
             }
             finally
             {
+                LiveLookProfile.Enabled = false;
+                if (loopInstalled) PlayerLoop.SetPlayerLoop(originalLoop);
                 foreach (var r in new[] { main, present, gfxWait, fpsWait, loop, render, gpu }) if (r.Valid) r.Dispose();
                 foreach (var (_, r) in markers) if (r.Valid) r.Dispose();
                 Application.targetFrameRate = 60;
+            }
+            foreach (var c in capturedSubs)
+                markerLines.Add(FormatSubscribers(c.Frame, c.PressIndex, c.ToClassic, c.LoopMs, c.G0, c.G1, c.G2, c.Ms, c.Bytes, c.Calls));
+            foreach (var c in capturedLoops)
+            {
+                markerLines.Add(FormatLoopPhases(loopTimings, c.Frame, c.PressIndex, c.ToClassic, c.After, c.LoopMs, c.G0, c.G1, c.G2, c.PhaseMs));
+                markerLines.Add(FormatTopMarkers(markers, c.PressIndex, c.ToClassic, c.After, c.LoopMs, c.MarkerMs));
             }
             var lines = new List<string>
             {
@@ -265,18 +316,40 @@ namespace FFXU.Runtime.Looks
             }
             foreach (bool toClassic in new[] { true, false })
             {
-                // the press frame's own work (main, render), and the GPU's over the press frame and the three after it
-                // (its timings arrive a few frames late)
+                // the press frame's own work (main, render), and the worst over the press frame and the four after it
+                // (+0..+4: GPU timings arrive a few frames late, and B75 checks press frame + 4 frames after)
                 var press = new List<Sample>();
                 var window = new List<Sample>();
+                int dirIndex = 0;
                 foreach (var (frame, to) in pressFrames)
                 {
                     if (to != toClassic) continue;
-                    press.AddRange(samples.FindAll(x => x.Frame == frame));
-                    var w = samples.FindAll(x => x.Frame >= frame && x.Frame <= frame + 3);
+                    dirIndex++;
+                    var p = samples.FindAll(x => x.Frame == frame);
+                    press.AddRange(p);
+                    var w = samples.FindAll(x => x.Frame >= frame && x.Frame <= frame + 4);
                     if (w.Count > 0) window.Add(MaxOf(w));
+                    if (p.Count > 0 && w.Count > 0)
+                    {
+                        var mw = MaxOf(w);
+                        lines.Add(FormattableString.Invariant(
+                            $"press #{dirIndex} to {(toClassic ? "Classic" : "Remastered")} (frame {frame}): +0 loop {p[0].Loop:F3} render {p[0].Render:F3} GPU {p[0].Gpu:F3} ms; worst(+0..+4) loop {mw.Loop:F3} render {mw.Render:F3} GPU {mw.Gpu:F3} ms"));
+                    }
                 }
-                lines.Add($"press to {(toClassic ? "Classic" : "Remastered")}: frame {Row(press)}; worst of 4 frames {Row(window)}");
+                string dir = toClassic ? "Classic" : "Remastered";
+                if (press.Count > 0)
+                {
+                    var p1 = new List<Sample> { press[0] };
+                    var w1 = window.Count > 0 ? new List<Sample> { window[0] } : new List<Sample>();
+                    lines.Add($"press 1 to {dir}: frame {Row(p1)}; worst(+0..+4) {Row(w1)}");
+                }
+                if (press.Count > 1)
+                {
+                    var pRest = press.GetRange(1, press.Count - 1);
+                    var wRest = window.Count > 1 ? window.GetRange(1, window.Count - 1) : new List<Sample>();
+                    lines.Add($"presses 2..{press.Count} to {dir}: frame {Row(pRest)}; worst(+0..+4) {Row(wRest)}");
+                }
+                lines.Add($"press to {dir}: frame {Row(press)}; worst of 5 frames {Row(window)}");
                 foreach (var s in window) over |= s.Loop > 16 || s.Render > 16 || s.Gpu > 16;
             }
             // every frame over 16 ms, with its distance from the nearest press: a press's own cost or the scene's
@@ -303,34 +376,117 @@ namespace FFXU.Runtime.Looks
             Finish(true, over ? "measured; a press window went over 16 ms (see cost.txt)" : "measured; every press window under 16 ms");
         }
 
+        private sealed class LoopPhaseTiming
+        {
+            public string Name = "";
+            public long Start;
+            public readonly int[] Frames = { -1, -1, -1, -1 };
+            public readonly long[] Ticks = new long[4];
+
+            public void End()
+            {
+                long dt = Stopwatch.GetTimestamp() - Start;
+                int f = Time.frameCount;
+                int idx = f & 3;
+                if (Frames[idx] != f) { Frames[idx] = f; Ticks[idx] = dt; }
+                else Ticks[idx] += dt;
+            }
+
+            public double MsAt(int frame)
+            {
+                int idx = frame & 3;
+                return Frames[idx] == frame ? Ticks[idx] * 1000.0 / Stopwatch.Frequency : 0;
+            }
+        }
+
+        private static PlayerLoopSystem InstrumentLoop(PlayerLoopSystem root, List<LoopPhaseTiming> phases)
+        {
+            if (root.subSystemList == null) return root;
+            var top = new PlayerLoopSystem[root.subSystemList.Length];
+            for (int i = 0; i < root.subSystemList.Length; i++)
+            {
+                var group = root.subSystemList[i];
+                if (group.subSystemList == null) { top[i] = group; continue; }
+                string groupName = group.type?.Name ?? "?";
+                var children = new List<PlayerLoopSystem>(group.subSystemList.Length * 3);
+                foreach (var sub in group.subSystemList)
+                {
+                    string subName = sub.type?.Name ?? "?";
+                    var timing = new LoopPhaseTiming { Name = $"{groupName}/{subName}" };
+                    phases.Add(timing);
+                    children.Add(new PlayerLoopSystem { type = typeof(LiveLookSelfTest), updateDelegate = () => timing.Start = Stopwatch.GetTimestamp() });
+                    children.Add(sub);
+                    children.Add(new PlayerLoopSystem { type = typeof(LiveLookSelfTest), updateDelegate = timing.End });
+                }
+                group.subSystemList = children.ToArray();
+                top[i] = group;
+            }
+            root.subSystemList = top;
+            return root;
+        }
+
         private static List<(string Name, ProfilerRecorder R)> Markers()
         {
             var list = new List<(string, ProfilerRecorder)>();
+            var opts = ProfilerRecorderOptions.Default | ProfilerRecorderOptions.CollectOnlyOnCurrentThread;
             var handles = new List<ProfilerRecorderHandle>();
             ProfilerRecorderHandle.GetAvailable(handles);
             foreach (var h in handles)
             {
                 var d = ProfilerRecorderHandle.GetDescription(h);
                 if (d.UnitType != ProfilerMarkerDataUnit.TimeNanoseconds) continue;
-                var r = ProfilerRecorder.StartNew(d.Category, d.Name, 1,
-                    ProfilerRecorderOptions.Default | ProfilerRecorderOptions.CollectOnlyOnCurrentThread);
+                var r = ProfilerRecorder.StartNew(d.Category, d.Name, 1, opts);
                 if (r.Valid) list.Add((d.Name, r));
             }
             Say($"markers: {list.Count} main-thread time markers recorded");
             return list;
         }
 
-        private static string TopMarkers(List<(string Name, ProfilerRecorder R)> markers, int after, double work)
+        private static string FormatSubscribers(int frame, int pressIndex, bool toClassic, double loopMs, int dg0, int dg1, int dg2, double[] msArr, long[] bArr, int[] cArr)
+        {
+            string dir = toClassic ? "Classic" : "Remastered";
+            var sb = new System.Text.StringBuilder(FormattableString.Invariant(
+                $"subscribers press #{pressIndex} to {dir} +0 (frame {frame}, loop {loopMs:F3} ms, GC +{dg0}/+{dg1}/+{dg2}):"));
+            for (int i = 0; i < msArr.Length; i++)
+            {
+                string name = LiveLookProfile.SlotName(i);
+                string shortName = name.StartsWith("FFXU.LiveLook.", StringComparison.Ordinal) ? name.Substring("FFXU.LiveLook.".Length) : name;
+                sb.Append(FormattableString.Invariant($" {shortName}={msArr[i]:F3}ms({bArr[i]}B,{cArr[i]}x);"));
+            }
+            return sb.ToString();
+        }
+
+        private static string FormatLoopPhases(List<LoopPhaseTiming> phases, int frame, int pressIndex, bool toClassic, int after, double loopMs, int dg0, int dg1, int dg2, double[] phaseMs)
         {
             var top = new List<(double Ms, string Name)>();
-            foreach (var (name, r) in markers)
+            double total = 0;
+            for (int i = 0; i < phases.Count && i < phaseMs.Length; i++)
             {
-                double ms = r.LastValue * 1e-6;
-                if (ms >= 0.5) top.Add((ms, name));
+                double ms = phaseMs[i];
+                total += ms;
+                if (ms >= 0.05) top.Add((ms, phases[i].Name));
             }
             top.Sort((a, b) => b.Ms.CompareTo(a.Ms));
-            var sb = new System.Text.StringBuilder(FormattableString.Invariant($"markers press +{after} (work {work:F1} ms):"));
-            for (int i = 0; i < top.Count && i < 14; i++) sb.Append(FormattableString.Invariant($" {top[i].Name} {top[i].Ms:F2};"));
+            string dir = toClassic ? "Classic" : "Remastered";
+            var sb = new System.Text.StringBuilder(FormattableString.Invariant(
+                $"loop press #{pressIndex} to {dir} +{after} (frame {frame}, loop {loopMs:F3} ms, sum {total:F3} ms, GC +{dg0}/+{dg1}/+{dg2}):"));
+            for (int i = 0; i < top.Count && i < 16; i++) sb.Append(FormattableString.Invariant($" {top[i].Name} {top[i].Ms:F3};"));
+            return sb.ToString();
+        }
+
+        private static string FormatTopMarkers(List<(string Name, ProfilerRecorder R)> markers, int pressIndex, bool toClassic, int after, double loopMs, double[] markerMs)
+        {
+            var top = new List<(double Ms, string Name)>();
+            for (int i = 0; i < markers.Count && i < markerMs.Length; i++)
+            {
+                double ms = markerMs[i];
+                if (ms >= 0.25) top.Add((ms, markers[i].Name));
+            }
+            top.Sort((a, b) => b.Ms.CompareTo(a.Ms));
+            string dir = toClassic ? "Classic" : "Remastered";
+            var sb = new System.Text.StringBuilder(FormattableString.Invariant(
+                $"markers press #{pressIndex} to {dir} +{after} (loop {loopMs:F3} ms):"));
+            for (int i = 0; i < top.Count && i < 18; i++) sb.Append(FormattableString.Invariant($" {top[i].Name} {top[i].Ms:F2};"));
             return sb.ToString();
         }
 
