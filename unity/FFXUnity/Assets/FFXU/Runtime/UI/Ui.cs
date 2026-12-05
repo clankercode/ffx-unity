@@ -187,7 +187,7 @@ namespace FFXU.Runtime.UI
             Instance = this;
             _settings = ScriptableObject.CreateInstance<PanelSettings>();
             _settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
-            _settings.referenceResolution = new Vector2Int(1280, 720);
+            _settings.referenceResolution = FFXU.Runtime.UI.SafeArea.Reference(Screen.width, Screen.height);
             _settings.screenMatchMode = PanelScreenMatchMode.Expand;
             if (GameSettings.Flag("selftest-save-input") && float.TryParse(GameSettings.Arg("selftest-save-scale"),
                 System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float scale)
@@ -356,6 +356,11 @@ namespace FFXU.Runtime.UI
         private void LateUpdate()
         {
             TickCursor();
+            if (_settings.scaleMode == PanelScaleMode.ScaleWithScreenSize)
+            {
+                var reference = FFXU.Runtime.UI.SafeArea.Reference(Screen.width, Screen.height);
+                if (_settings.referenceResolution != reference) _settings.referenceResolution = reference;
+            }
             // the Saves page shows the toast of its own Quick save; any other notice (one from before the menu opened)
             // gives way to the page, as it does to the save screen, and the page's toast (placed on its panel) closes
             // with the page
