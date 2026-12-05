@@ -802,6 +802,28 @@ fn an_albhed_line_in_english_translates_the_letters_not_known() {
     assert_eq!(forced, vec![0x58, 0x79, 0x02, 0x0a, 0x97, 0x12, 0x30]);
 }
 
+/// Review (lane B47): the game sets the pen at every letter of an Al Bhed window (0x60 or 0x56), so a colour code in
+/// the text itself never colours the letters after it; the next letter states its own colour, and a line break or
+/// a macro inside a known run neither leaves a run open nor drops one.
+#[test]
+fn albhed_letters_after_a_colour_code_of_the_text_state_their_own_colour() {
+    let table = 0x0187_62a8;
+    // "{0a:43}A{0a:41}b": the text's own colour codes around two letters
+    let text = [0x0a, 0x43, 0x50, 0x0a, 0x41, 0x71, 0];
+    let none = albhed_resolve(&albhed_memory(table, &western_albhed(), 0, 0, &text), 1);
+    assert_eq!(none, vec![0x0a, 0x43, 0x0a, 0xa1, 0x51, 0x0a, 0x41, 0x0a, 0xa1, 0x72]);
+    let all = albhed_resolve(&albhed_memory(table, &western_albhed(), 0x03ff_ffff, 0, &text), 1);
+    assert_eq!(all, vec![0x0a, 0x43, 0x0a, 0x97, 0x50, 0x0a, 0x41, 0x0a, 0x97, 0x71]);
+    // "A\nb {VAR} c" with A, b and c known: one run across the line break and the macro
+    let text = [0x50, 0x03, 0x71, 0x3a, 0x12, 0x30, 0x3a, 0x72, 0];
+    let known = (1 << 0) | (1 << 1) | (1 << 2);
+    let some = albhed_resolve(&albhed_memory(table, &western_albhed(), known, 0, &text), 1);
+    assert_eq!(some, vec![0x0a, 0x97, 0x50, 0x03, 0x71, 0x3a, 0x12, 0x30, 0x3a, 0x72]);
+    // the same with c unknown: the run closes at c, after the macro
+    let some = albhed_resolve(&albhed_memory(table, &western_albhed(), known & !(1 << 2), 0, &text), 1);
+    assert_eq!(some, vec![0x0a, 0x97, 0x50, 0x03, 0x71, 0x3a, 0x12, 0x30, 0x3a, 0x0a, 0xa1, 0x73]);
+}
+
 #[test]
 fn albhed_colour_runs_cover_none_some_and_all_known_letters() {
     let table = 0x0187_62a8;
@@ -1029,6 +1051,13 @@ fn number_entry_marks_the_selected_digit_and_updates_when_the_cursor_moves() {
         &*cache.resolve(&mut mem, 0, 0, 0x7000, 64),
         b"0001\x10\x5e5\x10\x5f00"
     );
+    // A column out of the digits (negative i8, or past the last digit): no mark, nothing else marked
+    col.set(-1);
+    assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 64), b"0001500");
+    col.set(7);
+    assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 64), b"0001500");
+    col.set(0);
+    assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 64), b"\x10\x5e0\x10\x5f001500");
     // Confirmed (armed = 2): marker disappears
     armed.set(2);
     assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 64), b"0001500");
