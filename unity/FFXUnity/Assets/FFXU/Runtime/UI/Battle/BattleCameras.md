@@ -159,6 +159,10 @@ scene's cameras are judged, and each picture taken, after each shot has shown fo
 screenshot of that frame was black once, with the scene not drawn yet; the recorded frames around it never were).
 `--battle-camera-trace` logs the list and every change of the shot showing.
 
+The check keeps the Input System listening while it runs (its `backgroundBehavior` set to IgnoreFocus, put back at the
+end). On a shared desktop another player's window can take the focus from the check's, and the Input System switches its
+devices off in the background, so the key and the L3 the check presses would never arrive (it did fail that way once).
+
 **The cost** (`--camera-cost=SECONDS` instead of the flag, and without `--battle-cameras`: it switches the setting
 itself). In one battle that waits for a command, four phases (the setting off, on, on with the bar open, off again),
 each measured SECONDS with the frames uncapped, since a capped frame's sleep hides a cost. Each phase logs the main
@@ -166,6 +170,9 @@ thread's work (its time less its waits: the limiter's sleep and the present wait
 each as mean, p95 and p99, with the time between frames beside them (`ffx camera-cost: ...`), then the toolbar's own
 code is timed on its own, per update and per frame, off and on. Run it on x-left with `--exclusive` and cite the run's
 `GPU during the run` line. With the setting off nothing is read: the HUD asks the game only for what it asked before.
+
+The check is never paced by the background rules (lane B61), since it sets its own frame rate; without `--assume-focus`
+another window's taking the focus would otherwise cap its frames at 30 a second.
 
 Nothing is made per update or per boundary while the setting is on (the rule is no allocation in a steady state): the
 shots keep their objects and are read again in place, the battle's name is decoded only when its bytes change, and the
