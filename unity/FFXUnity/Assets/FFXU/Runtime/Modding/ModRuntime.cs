@@ -36,7 +36,8 @@ namespace FFXU.Modding
         private readonly Dictionary<string, long> _stamps = new Dictionary<string, long>(StringComparer.Ordinal);
         private readonly List<string> _due = new List<string>();
         private readonly List<string> _order = new List<string>();
-        private double _changedAt, _nextPoll;
+        private long _changedAt;
+        private double _nextPoll;
         private bool _rescan, _loaded, _on;
         private long _lastUpdate = -1;
         private int _lastMap = -1, _pageVersion = -1;
@@ -360,20 +361,29 @@ namespace FFXU.Modding
                 if (!seen.Contains(m.Id)) lock (_changedLock) { _changed.Add(m.Id); _changedAt = Stopwatch.GetTimestamp(); }
         }
 
-        private static long FolderStamp(string dir)
+        /// <summary>Order-independent hash of every file's relative path, size and write time under <paramref name="dir"/>,
+        /// so the 2 s poll catches renames (e.g. mod.toml) and same-tick writes as well as newer timestamps.</summary>
+        public static long FolderStamp(string dir)
         {
-            long newest = 0, count = 0;
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return 0;
+            ulong mix = 0;
+            long count = 0;
             try
             {
                 foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
                 {
                     count++;
-                    long t = File.GetLastWriteTimeUtc(f).Ticks;
-                    if (t > newest) newest = t;
+                    var info = new FileInfo(f);
+                    ulong h = 14695981039346656037UL;
+                    int start = Math.Min(f.Length, dir.Length);
+                    for (int i = start; i < f.Length; i++) h = (h ^ f[i]) * 1099511628211UL;
+                    h = (h ^ (ulong)info.Length) * 1099511628211UL;
+                    h = (h ^ (ulong)info.LastWriteTimeUtc.Ticks) * 1099511628211UL;
+                    mix ^= h;
                 }
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
-            return newest ^ count * 7919;
+            return (long)(mix ^ (ulong)count * 7919UL);
         }
 
         private void Reload(double now)
@@ -395,8 +405,10 @@ namespace FFXU.Modding
             _due.Sort(StringComparer.Ordinal);
             foreach (var id in _due)
             {
-                if (!ModManifest.ValidId(id) && _host.Find(id) == null && !File.Exists(Path.Combine(_host.Folder, id, ModManifest.FileName))) continue;
-                _stamps[id] = FolderStamp(Path.Combine(_host.Folder, id));
+                string dir = Path.Combine(_host.Folder, id);
+                if (_host.Find(id) == null && !Directory.Exists(dir)) continue;
+                if (!ModManifest.ValidId(id) && _host.Find(id) == null && !File.Exists(Path.Combine(dir, ModManifest.FileName))) continue;
+                _stamps[id] = FolderStamp(dir);
                 var m = _host.Reload(id);
                 Reloads++;
                 if (m == null) { _stamps.Remove(id); Debug.Log($"ffx mods: {id} removed"); }

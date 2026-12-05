@@ -177,7 +177,7 @@ end";
             if (!File.Exists(manifestPath)) { m.Enabled = _choice(id) ?? true; return Fail(m, "no mod.toml in the folder"); }
             string text;
             try { text = File.ReadAllText(manifestPath); }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return Fail(m, "mod.toml: " + e.Message); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { m.Enabled = _choice(id) ?? true; return Fail(m, "mod.toml: " + e.Message); }
             m.Manifest = ModManifest.Parse(text, id, out string error);
             if (m.Manifest == null) { m.Enabled = _choice(id) ?? true; return Fail(m, error); }
             m.Name = m.Manifest.Name;

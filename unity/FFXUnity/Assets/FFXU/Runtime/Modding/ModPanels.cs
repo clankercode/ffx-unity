@@ -28,6 +28,7 @@ namespace FFXU.Modding
         private readonly List<string> _order = new List<string>();
         private VisualElement _column;
         private GameObject _host;
+        private PanelSettings _settings;
         private bool _hidden;
 
         /// <summary>How many panels are up (for the self-test).</summary>
@@ -104,23 +105,24 @@ namespace FFXU.Modding
 
         internal void Hide(bool hidden)
         {
-            if (_column == null || hidden == _hidden) return;
             _hidden = hidden;
-            _column.style.display = hidden ? DisplayStyle.None : DisplayStyle.Flex;
+            if (_column == null) return;
+            var want = hidden ? DisplayStyle.None : DisplayStyle.Flex;
+            if (_column.style.display != want) _column.style.display = want;
         }
 
         private void Build()
         {
-            var settings = ScriptableObject.CreateInstance<PanelSettings>();
-            settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
-            settings.referenceResolution = new Vector2Int(1280, 720);
-            settings.screenMatchMode = PanelScreenMatchMode.Expand;
-            settings.sortingOrder = 5; // over the world, under FFXU's game UI and menus (10)
-            settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("StateOverlayTheme");
+            _settings = ScriptableObject.CreateInstance<PanelSettings>();
+            _settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
+            _settings.referenceResolution = new Vector2Int(1280, 720);
+            _settings.screenMatchMode = PanelScreenMatchMode.Expand;
+            _settings.sortingOrder = 5; // over the world, under FFXU's game UI and menus (10)
+            _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("StateOverlayTheme");
             _host = new GameObject("FFXU mod panels");
             Object.DontDestroyOnLoad(_host);
             var doc = _host.AddComponent<UIDocument>();
-            doc.panelSettings = settings;
+            doc.panelSettings = _settings;
             var root = doc.rootVisualElement;
             root.pickingMode = PickingMode.Ignore;
             _column = new VisualElement { pickingMode = PickingMode.Ignore };
@@ -128,6 +130,7 @@ namespace FFXU.Modding
             _column.style.left = Left;
             _column.style.top = Top;
             _column.style.flexDirection = FlexDirection.Column;
+            if (_hidden) _column.style.display = DisplayStyle.None;
             root.Add(_column);
         }
 
@@ -135,7 +138,9 @@ namespace FFXU.Modding
         {
             _panels.Clear();
             if (_host != null) Object.Destroy(_host);
+            if (_settings != null) Object.Destroy(_settings);
             _host = null;
+            _settings = null;
             _column = null;
         }
     }
