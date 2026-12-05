@@ -43,7 +43,7 @@ namespace FFXU.Runtime.Looks.AntiAliasing
         /// <summary>Adds or removes the pass from <see cref="LookPasses"/> based on <paramref name="mode"/>.</summary>
         public static void Sync(AntiAliasingMode mode)
         {
-            bool want = !GameSettings.ForceClassic && AntiAliasingSettings.UsesPostPass(mode);
+            bool want = !LiveLook.Classic && AntiAliasingSettings.UsesPostPass(mode);
             if (want)
             {
                 _instance ??= new AntiAliasingPass();

@@ -32,7 +32,7 @@ namespace FFXU.Runtime.UI.Battle
         private readonly Label _scanImmunities;
         private readonly Label _scanHelp;
 
-        private readonly bool _classic;
+        private bool _classic;
         private int _metaKey = -1;
         private bool _aiming;
         private string _statusCache = "";
@@ -62,6 +62,14 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>For checks: whether the Scan (Libra) popup is currently shown.</summary>
         internal bool ScanShown => _scanShown;
         internal VisualElement ScanPanel => _scanPanel;
+
+        /// <summary>Lane B67: the look's colours (the game's plainer ones in Classic), switched live.</summary>
+        internal void SetClassic(bool classic)
+        {
+            _classic = classic;
+            _helpBox.EnableInClassList("sensor-classic", classic);
+            _scanPanel.EnableInClassList("scan-classic", classic);
+        }
 
         internal SensorView(VisualElement safe, VisualElement helpBox, Label helpLabel, bool classic)
         {

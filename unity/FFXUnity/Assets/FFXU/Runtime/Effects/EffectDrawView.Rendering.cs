@@ -81,6 +81,7 @@ namespace FFXU.Runtime.Effects
         private long _seen = -1;
         private string _level;
         private bool _pending;
+        private int _lookRevision = Looks.LiveLook.Revision;
         internal int Revision { get; private set; }
         internal (int Draws, int Textured, uint Update) Shown { get; private set; }
         internal HashSet<string> Ids => _shownIds;
@@ -174,6 +175,9 @@ namespace FFXU.Runtime.Effects
             if (!blend && _blend.Stop()) _pending = true;
             // lane R8: rebuild the shown capture when Underwater flips (Settings live preview while paused, or frame 0)
             if (UnderwaterDraws > 0 && _underwaterReplaces != Looks.Underwater.UnderwaterRuntime.Replaces) _pending = true;
+            // lane B67: a look switch decides again which draws a recreated effect stands in for (a paused game too)
+            bool lookChanged = _lookRevision != Looks.LiveLook.Revision;
+            if (lookChanged) { _lookRevision = Looks.LiveLook.Revision; _pending = true; }
             _newest = state.Update;
             long wanted = NoCursor ? state.Update : _cursor.Next(state.Update, speed);
             bool fresh = decoded != _seen || _level != state.World.Level || wanted != _wanted;
@@ -218,6 +222,10 @@ namespace FFXU.Runtime.Effects
                 // the same capture, a frame later: only its blended geometry moves
                 if (_blend.Blending && _usedIndices > 0 && Mathf.Clamp01(alpha) != _uploadedAlpha) { _uploadedAlpha = Mathf.Clamp01(alpha); LastPath = 1; }
                 return;
+            }
+            else if (lookChanged)
+            {
+                Remaster.EffectReplacements.BeginCapture();
             }
             Build((uint)wanted, fetch, alpha);
         }
