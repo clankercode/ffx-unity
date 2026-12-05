@@ -17,7 +17,7 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         private short _shownState = -1;
         private int _earlier, _later;
         private uint _laterUpdate;
-        private string _timeText = "";
+        private int _timeShown = -1;
         /// <summary>For the checks: the marker as last drawn (a share of the bar), the zone's ends, and the state shown.</summary>
         internal float MarkerShown { get; private set; }
         internal float ZoneFrom { get; private set; }
@@ -76,14 +76,14 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             {
                 _shownState = w.State;
                 bool hit = w.State == OverdriveWindow.Hit || w.State == OverdriveWindow.HitScene || w.Result == 1 && w.State > OverdriveWindow.Running;
-                bool up = w.State == OverdriveWindow.TimeUp || w.State == OverdriveWindow.Closing && w.Result == 0;
+                bool up = w.State == OverdriveWindow.TimeUp || w.State >= OverdriveWindow.Closing && w.Result == 0;
                 _root.EnableInClassList("od-hit", hit);
                 _root.EnableInClassList("od-missed", up);
                 Ui.Text(_hint, hit ? "Hit!" : up ? "Time's up" : "Confirm in the bright part");
             }
-            // the game's own shown time (its hundredths flicker by design)
-            string time = w.Shown.ToString("0.00");
-            if (time != _timeText) { _timeText = time; Ui.Text(_time, time); }
+            // the game's own shown time (its hundredths flicker by design), formatted only when it changes
+            int time = w.ShownHundredths;
+            if (time != _timeShown) { _timeShown = time; Ui.Text(_time, OverdriveWindow.TimeText(time)); }
             _w = w;
         }
 

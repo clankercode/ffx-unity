@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Globalization;
 
 namespace FFXU.Runtime.UI.Battle.Overdrive
 {
@@ -69,12 +70,20 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
 
         internal void Close() => Kind = None;
 
-        /// <summary>A Bushido button's name as the player knows it (the game's pad bits).</summary>
+        /// <summary>The game's shown time in hundredths (its flicker included; 0 for anything not a time), so a view
+        /// formats it only when it changes.</summary>
+        internal int ShownHundredths => Shown > 0 && Shown < 1000 ? (int)Math.Round(Shown * 100) : 0;
+
+        /// <summary>A time in hundredths as the screens show it ("2.53", whatever the system's culture).</summary>
+        internal static string TimeText(int hundredths) => (hundredths / 100.0).ToString("0.00", CultureInfo.InvariantCulture);
+
+        /// <summary>A Bushido button's name as the player knows it (the game's pad bits). Only glyphs the UI font (Lato)
+        /// has: × for cross and Δ for triangle (it has no ✕ or △).</summary>
         internal static string ButtonName(ushort bits) => bits switch
         {
             0x1000 => "↑", 0x2000 => "→", 0x4000 => "↓", 0x8000 => "←",
             0x0004 => "L1", 0x0008 => "R1", 0x0001 => "L2", 0x0002 => "R2",
-            0x0010 => "△", 0x0020 => "○", 0x0040 => "✕", 0x0080 => "□",
+            0x0010 => "Δ", 0x0020 => "○", 0x0040 => "×", 0x0080 => "□",
             _ => "?",
         };
 

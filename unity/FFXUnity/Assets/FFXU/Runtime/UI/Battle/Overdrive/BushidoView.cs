@@ -16,7 +16,7 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         private readonly Label[] _keys = new Label[OverdriveWindow.Sequence];
         private int _count = -1, _done = -1;
         private short _state = -1;
-        private string _timeText = "";
+        private int _timeShown = -1;
         internal bool Visible { get; private set; }
         /// <summary>For the checks: the buttons drawn lit.</summary>
         internal int DoneShown => _done;
@@ -81,8 +81,9 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                 _root.EnableInClassList("od-missed", up);
                 Ui.Text(_hint, hit ? "Complete!" : up ? "Time's up" : "Press the buttons in order");
             }
-            string time = w.Shown.ToString("0.00");
-            if (time != _timeText) { _timeText = time; Ui.Text(_time, time); }
+            // the game's own shown time (its hundredths flicker by design), formatted only when it changes
+            int time = w.ShownHundredths;
+            if (time != _timeShown) { _timeShown = time; Ui.Text(_time, OverdriveWindow.TimeText(time)); }
         }
     }
 }

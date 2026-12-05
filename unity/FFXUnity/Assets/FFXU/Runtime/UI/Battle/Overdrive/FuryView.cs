@@ -19,7 +19,7 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         private bool _stick, _known;
         private float _fillShown = -1;
         private short _state = -1;
-        private string _timeText = "";
+        private int _timeShown = -1;
         internal bool Visible { get; private set; }
         /// <summary>For the checks: the casts shown and the gauge drawn (0..1).</summary>
         internal int LevelShown => _levelShown;
@@ -96,8 +96,9 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                 _root.EnableInClassList("od-hit", over);
                 Ui.Text(_hint, over ? $"{w.Level} hit{(w.Level == 1 ? "" : "s")}!" : w.Stick ? "Turn the stick round and round" : "Press ← and → in turn");
             }
-            string time = w.Shown.ToString("0.00");
-            if (time != _timeText) { _timeText = time; Ui.Text(_time, time); }
+            // the game's own shown time (its hundredths flicker by design), formatted only when it changes
+            int time = w.ShownHundredths;
+            if (time != _timeShown) { _timeShown = time; Ui.Text(_time, OverdriveWindow.TimeText(time)); }
         }
     }
 }

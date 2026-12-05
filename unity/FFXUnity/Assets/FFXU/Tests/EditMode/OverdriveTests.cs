@@ -157,6 +157,52 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void EveryBushidoButtonHasAGlyphTheUiFontHas()
+        {
+            // Lato (the UI font) has ×, Δ, ○ and □ but no ✕ or △: a missing glyph would draw as a box
+            Assert.AreEqual("×", OverdriveWindow.ButtonName(0x0040));
+            Assert.AreEqual("Δ", OverdriveWindow.ButtonName(0x0010));
+            foreach (ushort bit in new ushort[] { 0x1000, 0x2000, 0x4000, 0x8000, 0x4, 0x8, 0x1, 0x2, 0x10, 0x20, 0x40, 0x80 })
+                Assert.AreNotEqual("?", OverdriveWindow.ButtonName(bit), $"0x{bit:x4}");
+        }
+
+        [Test]
+        public void TheShownTimeIsTheGamesInAnyCulture()
+        {
+            var w = new OverdriveWindow();
+            w.Parse(Record(), 128);
+            Assert.AreEqual(253, w.ShownHundredths);
+            var culture = System.Threading.Thread.CurrentThread.CurrentCulture;
+            try
+            {
+                System.Threading.Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("de-DE");
+                Assert.AreEqual("2.53", OverdriveWindow.TimeText(w.ShownHundredths));
+            }
+            finally { System.Threading.Thread.CurrentThread.CurrentCulture = culture; }
+            var bad = Record();
+            BitConverter.GetBytes(float.NaN).CopyTo(bad, 24);
+            w.Parse(bad, 128);
+            Assert.AreEqual(0, w.ShownHundredths, "a broken time shows 0.00");
+        }
+
+        [Test]
+        public void AStaleResultIsNotAHitBeforeTheWindowScores()
+        {
+            // a result byte of 1 before the window has scored (state 5) is not a hit: only state 5 and on say so
+            var view = new SwordplayView(new VisualElement(), classic: false);
+            var w = new OverdriveWindow();
+            w.Parse(Record(state: 4, result: 1), 128);
+            view.Render(w);
+            Assert.IsFalse(view.Root.ClassListContains("od-hit"));
+            w.Parse(Record(state: 7), 128);
+            view.Render(w);
+            Assert.IsTrue(view.Root.ClassListContains("od-missed"));
+            w.Parse(Record(state: 9), 128);
+            view.Render(w);
+            Assert.IsTrue(view.Root.ClassListContains("od-missed"), "time up stays shown to the window's last frame");
+        }
+
+        [Test]
         public void TheBarIsShownWhileTheGameRunsItAndSaysHit()
         {
             var root = new VisualElement();
