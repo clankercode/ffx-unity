@@ -1,6 +1,7 @@
 // FFXU (lane B27, game-frames): an effect's geometry moved between the game's updates instead of in steps.
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using UnityEngine;
 
 namespace FFXU.Runtime.Effects
@@ -70,9 +71,10 @@ namespace FFXU.Runtime.Effects
         internal void Reset() { _hasKept = false; Blending = false; Matched = 0; }
 
         /// <summary>
-        /// A new capture is shown: its draws are matched to the one shown before, which it then replaces. A matched draw
-        /// whose middle moved more than <paramref name="warp"/> since (a draw the game reused for another particle, a
-        /// teleport) is drawn as the game has it: lane B36, no smear across a jump.
+        /// A new capture is shown: its draws are matched to the one shown before, which it then replaces. A particle of
+        /// a matched draw (its four vertices, or the whole draw where it is not made of quads) any of whose vertices
+        /// moved more than <paramref name="warp"/> since (a particle the game respawned in the same draw, a teleport) is
+        /// drawn as the game has it: lane B36, no smear across a jump (see <see cref="Group"/>).
         /// </summary>
         internal void Begin(EffectDrawView.Frame now, bool blend, float warp = float.PositiveInfinity)
         {
@@ -80,12 +82,12 @@ namespace FFXU.Runtime.Effects
             // so the first blended capture starts afresh
             if (!blend) { Reset(); return; }
             Blending = false; Matched = 0;
+            _warp2 = float.IsPositiveInfinity(warp) ? float.PositiveInfinity : warp * warp;
             _draws = now.Draws.Count; _vertices = now.VertexCount;
             EffectDrawView.Grow(ref _match, _draws);
             if (_hasKept && now.Update > _keptUpdate && now.Update - _keptUpdate <= MostApart)
             {
                 Matched = Match(_keptDraws, now.Draws, _match, _at, _nth);
-                if (Matched > 0 && !float.IsPositiveInfinity(warp)) Matched -= Unwarp(_keptPositions, now, _match, warp);
                 Blending = Matched > 0;
             }
             if (Blending)
@@ -132,32 +134,31 @@ namespace FFXU.Runtime.Effects
             return matched;
         }
 
+        // lane B36: the warp limit squared, set by Begin (infinite: no limit)
+        private float _warp2 = float.PositiveInfinity;
+
         /// <summary>
-        /// Lane B36: un-matches each matched draw whose valid vertices' middle moved more than <paramref name="warp"/>
-        /// between <paramref name="before"/> and <paramref name="now"/>; returns how many it un-matched.
+        /// Lane B36: the vertices that blend or not together under the warp limit. A draw made of quads (a vertex count
+        /// that is a multiple of four: the game's particle batches) is checked a quad at a time, so one particle respawned
+        /// in a batch is drawn where the game has it while the others still move, and a quad never tears. Any other draw
+        /// (a mesh: Baaj's rocks have 63 vertices) is one group, so its triangles never tear apart either.
         /// </summary>
-        internal static int Unwarp(Vector3[] before, EffectDrawView.Frame now, int[] match, float warp)
+        internal static int Group(int vertices) => vertices % 4 == 0 ? 4 : Math.Max(vertices, 1);
+
+        /// <summary>
+        /// Lane B36: whether any vertex of the group at <paramref name="at"/> (in the shown capture; <paramref name="from"/>
+        /// in the one before) moved further than the warp limit. A vertex not blended from (<see cref="EffectDrawView.Blendable"/>)
+        /// does not count.
+        /// </summary>
+        private bool Jumped(EffectDrawView.Frame now, int from, int at, int count)
         {
-            int dropped = 0;
-            float most = warp * warp;
-            for (int i = 0; i < now.Draws.Count; i++)
+            if (float.IsPositiveInfinity(_warp2)) return false;
+            for (int k = 0; k < count; k++)
             {
-                int from = match[i];
-                if (from < 0) continue;
-                var d = now.Draws[i];
-                Vector3 a = Vector3.zero, b = Vector3.zero;
-                int n = 0;
-                for (int k = 0; k < d.Vertices; k++)
-                {
-                    Vector3 p = before[from + k], q = now.Positions[d.First + k];
-                    if (!EffectDrawView.ValidPoint(p) || !EffectDrawView.ValidPoint(q)) continue;
-                    a += p; b += q; n++;
-                }
-                if (n == 0 || ((b - a) / n).sqrMagnitude <= most) continue;
-                match[i] = -1;
-                dropped++;
+                var p = _fromPositions[from + k];
+                if (EffectDrawView.Blendable(p, _fromColours[from + k]) && (now.Positions[at + k] - p).sqrMagnitude > _warp2) return true;
             }
-            return dropped;
+            return false;
         }
 
         /// <summary>The blend's start per vertex for the GPU (<see cref="Starts"/>): positions and colours.</summary>
@@ -174,20 +175,26 @@ namespace FFXU.Runtime.Effects
         {
             EffectDrawView.Grow(ref StartPositions, _vertices); EffectDrawView.Grow(ref StartColours, _vertices);
             Array.Copy(now.Positions, StartPositions, _vertices);
-            for (int v = 0; v < _vertices; v++) StartColours[v] = now.Colours[v];
+            // Color and Vector4 are the same four floats: one block copy, not a conversion per vertex
+            MemoryMarshal.Cast<Color, Vector4>(now.Colours.AsSpan(0, _vertices)).CopyTo(StartColours);
             if (!Blending) return;
             for (int i = 0; i < _draws && i < now.Draws.Count; i++)
             {
                 int from = _match[i];
                 if (from < 0) continue;
                 var d = now.Draws[i];
-                for (int k = 0; k < d.Vertices; k++)
+                int group = Group(d.Vertices);
+                for (int g = 0; g + group <= d.Vertices; g += group)
                 {
-                    var p = _fromPositions[from + k];
-                    var c = _fromColours[from + k];
-                    if (!EffectDrawView.Blendable(p, c)) continue;
-                    StartPositions[d.First + k] = p;
-                    StartColours[d.First + k] = c;
+                    if (Jumped(now, from + g, d.First + g, group)) continue;
+                    for (int k = g; k < g + group; k++)
+                    {
+                        var p = _fromPositions[from + k];
+                        var c = _fromColours[from + k];
+                        if (!EffectDrawView.Blendable(p, c)) continue;
+                        StartPositions[d.First + k] = p;
+                        StartColours[d.First + k] = c;
+                    }
                 }
             }
         }
@@ -207,15 +214,21 @@ namespace FFXU.Runtime.Effects
                 int from = _match[i];
                 if (from < 0) continue;
                 var d = now.Draws[i];
-                for (int k = 0; k < d.Vertices; k++)
+                int group = Group(d.Vertices);
+                for (int g = 0; g + group <= d.Vertices; g += group)
                 {
-                    // a vertex the capture before had unset (out of range, never drawn there) is not blended from:
-                    // a mix with it would land far off, or be zeroed to the origin and stretch its triangles there
-                    var p = _fromPositions[from + k];
-                    var c = _fromColours[from + k];
-                    if (!EffectDrawView.Blendable(p, c)) continue;
-                    Positions[d.First + k] = Vector3.LerpUnclamped(p, now.Positions[d.First + k], t);
-                    Colours[d.First + k] = Color.LerpUnclamped(c, now.Colours[d.First + k], t);
+                    // lane B36: a particle that jumped is drawn as the game has it (the same rule as Starts)
+                    if (Jumped(now, from + g, d.First + g, group)) continue;
+                    for (int k = g; k < g + group; k++)
+                    {
+                        // a vertex the capture before had unset (out of range, never drawn there) is not blended from:
+                        // a mix with it would land far off, or be zeroed to the origin and stretch its triangles there
+                        var p = _fromPositions[from + k];
+                        var c = _fromColours[from + k];
+                        if (!EffectDrawView.Blendable(p, c)) continue;
+                        Positions[d.First + k] = Vector3.LerpUnclamped(p, now.Positions[d.First + k], t);
+                        Colours[d.First + k] = Color.LerpUnclamped(c, now.Colours[d.First + k], t);
+                    }
                 }
             }
         }

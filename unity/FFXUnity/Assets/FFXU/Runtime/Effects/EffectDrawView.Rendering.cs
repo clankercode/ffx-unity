@@ -123,8 +123,8 @@ namespace FFXU.Runtime.Effects
         /// switched off (<see cref="NoBlend"/>), or 1× and below with <see cref="NoSmooth"/>.</summary>
         internal static bool Blends(double speed) => !NoBlend && (!NoSmooth || UpdateCursor.Steps(speed));
         /// <summary>
-        /// Lane B36: a matched draw whose middle moves further than this in one update (times the ticks it folds) is a jump,
-        /// not motion: the characters' warp limit. Baaj's underwater motes move 3-6 units an update and jump about 170 when
+        /// Lane B36: a particle of a matched draw any of whose vertices moves further than this in one update (times the
+        /// ticks it folds, <see cref="GameStateView.Span"/>: 1 at 1×) is a jump, not motion: the characters' warp limit. Baaj's underwater motes move 3-6 units an update and jump about 170 when
         /// the game respawns one into the same draw; the map objects' looser 200 drew those jumps as a slide over 4 frames.
         /// </summary>
         internal const float WarpDistance = GameStateView.WarpDistance;
@@ -153,8 +153,8 @@ namespace FFXU.Runtime.Effects
         /// <summary>
         /// One drawn frame. <paramref name="alpha"/> is where between the last two game updates this frame is (the
         /// characters' blend) and <paramref name="speed"/> the speed the game runs at: the capture's geometry is blended
-        /// from the capture shown before it by <paramref name="alpha"/> (<see cref="Blends"/>), a draw that moved more than
-        /// <see cref="WarpDistance"/> times <paramref name="span"/> excepted.
+        /// from the capture shown before it by <paramref name="alpha"/> (<see cref="Blends"/>), a particle that moved more
+        /// than <see cref="WarpDistance"/> times <paramref name="span"/> excepted.
         /// </summary>
         internal void Tick(FfxGame game, Snapshot state, long decoded, TextureFetcher fetch, float alpha = 1, double speed = 1, float span = 1)
         {
@@ -220,8 +220,8 @@ namespace FFXU.Runtime.Effects
         {
             _uploadedAlpha = Mathf.Clamp01(alpha);
             _startsUploaded = true;
+            // the capture was sanitised by Build and a blended start is a valid point (Blendable): no second pass
             _blend.Starts(Capture);
-            Sanitise(_blend.StartPositions, Capture.VertexCount);
             Upload(_mesh, Capture.Positions, Capture.Colours, Capture.Uvs, Capture.VertexCount, _indices, _parts,
                 _blend.StartPositions, _blend.StartColours);
         }
