@@ -50,7 +50,7 @@ namespace FFXU.Runtime.UI
         private readonly Ui _ui;
         private FfxGame _game;
         private int _page, _row;
-        private bool _inRows, _dirtySave;
+        private bool _inRows, _dirtySave, _open;
         private double _saveAt;
         private Row _binding;
         private Action _closeMenu;
@@ -530,6 +530,7 @@ namespace FFXU.Runtime.UI
         }
         internal void Show(FfxGame game, Action closeMenu)
         {
+            _open = true;
             _game = game; _closeMenu = closeMenu;
             _run = UserSettings.Effective();
             if (DeveloperPageIndex >= 0 && _developerVersion != DeveloperPage.Version) { BuildDeveloperPage(); Refresh(DeveloperPageIndex, true); }
@@ -539,7 +540,7 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _audio.Count; i++) _audio[i].Refresh();
             SetCategory(0);
         }
-        internal void Hide() { Move(_stack, false); _binding = null; FlushSave(); }
+        internal void Hide() { _open = false; Move(_stack, false); _binding = null; FlushSave(); }
         internal void SetCategory(int page)
         {
             Move(_stack, true);
@@ -958,11 +959,14 @@ namespace FFXU.Runtime.UI
             }
         }
 
-        /// <summary>The setting follows the switch (saved when it settles, as a speed step is); the row shows it.</summary>
+        /// <summary>The setting follows the switch (saved when it settles, as a speed step is); open rows refresh live.</summary>
         internal void LookChanged(bool classic)
         {
             if (_prefs.ClassicLook != classic) { _prefs.ClassicLook = classic; Persist(false); }
+            // lane B75: skip off-screen UI Toolkit text mutations while Settings is closed (Show refreshes all pages on open)
+            if (!_open) return;
             Refresh(GraphicsPage, false);
+            Refresh(GamePage, false);
         }
 
         private static void ApplyGraphics(UserSettings s)

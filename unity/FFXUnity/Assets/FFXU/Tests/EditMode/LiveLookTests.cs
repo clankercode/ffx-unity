@@ -431,12 +431,14 @@ namespace FFXU.Tests
             var overdrive = new OverdriveScreens(safe);
             var camBar = new BattleCameraBar(safe, new BattleCameras());
 
+            var battleSnap = new Api.Snapshot();
+            battleSnap.World.Battle = true;
             for (int i = 0; i < 5; i++)
             {
                 LiveLook.Toggle("test"); // -> Classic
                 sensor.SetClassic(true);
-                overdrive.Render(null, new Api.Snapshot());
-                camBar.Render(new Api.Snapshot(), null, false);
+                overdrive.Render(null, battleSnap);
+                camBar.Render(battleSnap, null, false);
                 Assert.That(helpBox.ClassListContains("sensor-classic"), Is.True);
                 Assert.That(sensor.ScanPanel.ClassListContains("scan-classic"), Is.True);
                 Assert.That(overdrive.Swordplay.Root.ClassListContains("od-classic"), Is.True);
@@ -446,8 +448,8 @@ namespace FFXU.Tests
 
                 LiveLook.Toggle("test"); // -> Remastered
                 sensor.SetClassic(false);
-                overdrive.Render(null, new Api.Snapshot());
-                camBar.Render(new Api.Snapshot(), null, false);
+                overdrive.Render(null, battleSnap);
+                camBar.Render(battleSnap, null, false);
                 Assert.That(helpBox.ClassListContains("sensor-classic"), Is.False);
                 Assert.That(sensor.ScanPanel.ClassListContains("scan-classic"), Is.False);
                 Assert.That(overdrive.Swordplay.Root.ClassListContains("od-classic"), Is.False);

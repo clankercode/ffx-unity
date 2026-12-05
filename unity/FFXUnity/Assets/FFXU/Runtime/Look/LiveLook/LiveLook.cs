@@ -222,6 +222,7 @@ namespace FFXU.Runtime.Looks
             var go = new GameObject("FFXU live look") { hideFlags = HideFlags.HideAndDontSave };
             DontDestroyOnLoad(go);
             go.AddComponent<LiveLookDriver>();
+            if (LiveLook.Switchable) go.AddComponent<LiveLookWarmup>();
             if (LiveLookSelfTest.Wanted) go.AddComponent<LiveLookSelfTest>();
             Debug.Log($"ffxu look: {LiveLook.Label}{(LiveLook.Pinned ? " (command line: pinned)" : " (F7 switches)")}");
         }
