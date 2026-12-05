@@ -26,6 +26,26 @@ namespace FFXU.Runtime.Looks.Upscale
         public static Vector2Int LastDestinationSize { get; private set; }
         /// <summary>Last upscaler kind executed by the game pass.</summary>
         public static UpscalerKind LastAppliedKind { get; private set; } = UpscalerKind.Off;
+        /// <summary>One-shot capture flag (set by UpscalerSelfTest to save the pre-upscale source texture).</summary>
+        internal static bool CaptureNextSource;
+        /// <summary>Captured pre-upscale cameraColor texture from the last CaptureNextSource request.</summary>
+        internal static RenderTexture CapturedSource { get; private set; }
+        private static RTHandle _capturedSourceHandle;
+
+        internal static void ReleaseCapturedSource()
+        {
+            if (_capturedSourceHandle != null)
+            {
+                _capturedSourceHandle.Release();
+                _capturedSourceHandle = null;
+            }
+            if (CapturedSource != null)
+            {
+                CapturedSource.Release();
+                Object.Destroy(CapturedSource);
+                CapturedSource = null;
+            }
+        }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void Initialize()
@@ -90,6 +110,12 @@ namespace FFXU.Runtime.Looks.Upscale
             GraphicsFormat outFmt = UpscalerResources.OutputFormatFor(srcFmt, needsUav);
             bool inputLinear = UpscalerResources.IsLinearSampled(srcFmt);
             bool outputLinear = UpscalerResources.IsLinearSampled(outFmt);
+
+            if (CaptureNextSource)
+            {
+                CaptureNextSource = false;
+                RecordSourceCapture(graph, source, srcW, srcH, srcFmt);
+            }
 
             var dst = graph.CreateTexture(new TextureDesc(dstW, dstH)
             {
@@ -352,8 +378,8 @@ namespace FFXU.Runtime.Looks.Upscale
                 convLast = fLast;
             }
 
-            bool exact2x = dstW == srcW * 2 && dstH == srcH * 2;
-            TextureHandle d2sTarget = exact2x ? dst : graph.CreateTexture(new TextureDesc(srcW * 2, srcH * 2)
+            bool needsResample = UpscaleSettings.Anime4kNeedsResample(srcW, srcH, dstW, dstH);
+            TextureHandle d2sTarget = !needsResample ? dst : graph.CreateTexture(new TextureDesc(srcW * 2, srcH * 2)
             {
                 colorFormat = outFmt,
                 filterMode = FilterMode.Bilinear,
@@ -386,20 +412,28 @@ namespace FFXU.Runtime.Looks.Upscale
                 });
             }
 
-            if (!exact2x)
+            if (needsResample)
             {
-                using var resample = graph.AddRasterRenderPass<ResampleData>("FFXU A4K Resample", out var d);
-                d.Material = mat;
-                d.Block ??= new MaterialPropertyBlock();
-                d.Source = d2sTarget;
-                resample.UseTexture(d2sTarget, AccessFlags.Read);
-                resample.SetRenderAttachment(dst, 0, AccessFlags.WriteAll);
-                resample.SetRenderFunc(static (ResampleData p, RasterGraphContext ctx) =>
+                // Resample 2x -> dst with Lanczos-2 + anti-ringing so CNN edge detail is preserved (plain bilinear blurs ~half of it away).
+                if (UpscalerResources.Lanczos != null)
                 {
-                    p.Block.Clear();
-                    p.Block.SetTexture(UpscalerResources.IdSource, p.Source);
-                    ctx.cmd.DrawProcedural(Matrix4x4.identity, p.Material, 13, MeshTopology.Triangles, 3, 1, p.Block);
-                });
+                    RecordLanczos(graph, d2sTarget, dst, srcW * 2, srcH * 2, outputLinear, outputLinear);
+                }
+                else
+                {
+                    using var resample = graph.AddRasterRenderPass<ResampleData>("FFXU A4K Resample", out var d);
+                    d.Material = mat;
+                    d.Block ??= new MaterialPropertyBlock();
+                    d.Source = d2sTarget;
+                    resample.UseTexture(d2sTarget, AccessFlags.Read);
+                    resample.SetRenderAttachment(dst, 0, AccessFlags.WriteAll);
+                    resample.SetRenderFunc(static (ResampleData p, RasterGraphContext ctx) =>
+                    {
+                        p.Block.Clear();
+                        p.Block.SetTexture(UpscalerResources.IdSource, p.Source);
+                        ctx.cmd.DrawProcedural(Matrix4x4.identity, p.Material, 13, MeshTopology.Triangles, 3, 1, p.Block);
+                    });
+                }
             }
         }
 
@@ -430,6 +464,44 @@ namespace FFXU.Runtime.Looks.Upscale
                 p.Block.SetVector(UpscalerResources.IdSourceSize, p.SourceSize);
                 ctx.cmd.DrawProcedural(Matrix4x4.identity, p.Material, p.Pass, MeshTopology.Triangles, 3, 1, p.Block);
             });
+        }
+
+        private static void RecordSourceCapture(RenderGraph graph, TextureHandle source, int srcW, int srcH, GraphicsFormat srcFmt)
+        {
+            if (CapturedSource == null || CapturedSource.width != srcW || CapturedSource.height != srcH || CapturedSource.graphicsFormat != srcFmt)
+            {
+                ReleaseCapturedSource();
+                var desc = new RenderTextureDescriptor(srcW, srcH, srcFmt, 0)
+                {
+                    msaaSamples = 1,
+                    useMipMap = false,
+                    autoGenerateMips = false,
+                };
+                CapturedSource = new RenderTexture(desc)
+                {
+                    name = "FFXU Game Upscale Source Capture",
+                    filterMode = FilterMode.Point,
+                    wrapMode = TextureWrapMode.Clamp,
+                    hideFlags = HideFlags.HideAndDontSave,
+                };
+                CapturedSource.Create();
+                _capturedSourceHandle = RTHandles.Alloc(CapturedSource);
+            }
+
+            var target = graph.ImportTexture(_capturedSourceHandle);
+            using var pass = graph.AddRasterRenderPass<SourceCaptureData>("FFXU Upscale Source Capture", out var d);
+            d.Source = source;
+            pass.UseTexture(source, AccessFlags.Read);
+            pass.SetRenderAttachment(target, 0, AccessFlags.WriteAll);
+            pass.SetRenderFunc(static (SourceCaptureData p, RasterGraphContext ctx) =>
+            {
+                Blitter.BlitTexture(ctx.cmd, p.Source, new Vector4(1f, 1f, 0f, 0f), 0, false);
+            });
+        }
+
+        private sealed class SourceCaptureData
+        {
+            public TextureHandle Source;
         }
 
         private sealed class LanczosData
