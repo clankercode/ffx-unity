@@ -26,6 +26,11 @@ namespace FFXU.Runtime.UI
     internal sealed class PcMenuBackdrop
     {
         internal static PcMenuBackdrop Current { get; private set; }
+        /// <summary>
+        /// Every backdrop (the Esc menu's and the field menu's, lane B30): the one that starts cuts the others' glass,
+        /// which may still be easing out from a menu that closed a moment ago.
+        /// </summary>
+        private static readonly System.Collections.Generic.List<PcMenuBackdrop> All = new();
         private readonly VisualElement _image;
         private RTHandle _texture;
         private Camera _camera;
@@ -195,6 +200,7 @@ namespace FFXU.Runtime.UI
             _parent = parent;
             _beforeRender = BeforeRender;
             Application.onBeforeRender += _beforeRender;
+            All.Add(this);
             _image = new VisualElement { pickingMode = PickingMode.Ignore };
             _image.style.position = Position.Absolute;
             _image.style.left = _image.style.right = _image.style.top = _image.style.bottom = 0;
@@ -262,15 +268,24 @@ namespace FFXU.Runtime.UI
 
         internal void Start()
         {
+            var previous = Current;
             Current = this;
+            // lane B30: one glass at a time. Another backdrop's glass still easing out (the Esc menu closed back onto
+            // the field menu, or one menu opened just after the other closed) comes off now: else the world is blurred
+            // twice for the fade, and this menu's still is captured with that glass in it.
+            for (int i = 0; i < All.Count; i++)
+                if (All[i] != this) All[i].CutGlass();
             _warming = false;
             _camera = Ui.Camera;
-            _cameraEnabled = _camera != null && _camera.enabled;
+            // A camera a previous backdrop rested (the field menu's, when the Esc menu opens over it) is handed back
+            // with the screen: this menu captures the world. Any other disabled camera stays as it was.
+            _cameraEnabled = _camera != null && (_camera.enabled || previous != null && previous != this && previous.Rested(_camera));
             _capturedAt = -1;
             _wantedAt = Time.frameCount;
             _mode = Resolve(Settings.Mode, CausticGlass.Supported);
             // Glass opens on the still too: the open frame and the next are Blur's, whatever the background.
             WantsCapture = _mode != MenuBackground.Dim;
+            if (WantsCapture && _cameraEnabled && !_camera.enabled) _camera.enabled = true;
             _live = false;
             _stillAt = -1;
             EndCrossfade();
@@ -355,10 +370,35 @@ namespace FFXU.Runtime.UI
             SetDim(-1);
         }
 
+        /// <summary>
+        /// Stops at once: the glass comes off this frame instead of easing out. For a backdrop that hands the screen
+        /// to another menu's backdrop (the Esc menu over the field menu), where two glasses must never be on at once.
+        /// </summary>
+        internal void StopImmediate()
+        {
+            Stop();
+            CutGlass();
+        }
+
+        // This backdrop has the camera off: it was on when the backdrop started, and it rests it behind the still.
+        private bool Rested(Camera camera) => _camera == camera && _cameraEnabled && !camera.enabled;
+
+        // The glass off at once, whatever its fade (the warm-up's glass frames are its own and stay).
+        private void CutGlass()
+        {
+            if (_fade <= 0 && _fadeTarget <= 0) return;
+            _fade = _fadeTarget = 0;
+            GlassOff();
+        }
+
+        /// <summary>Tests: a glass easing out from <paramref name="fade"/>, as after a menu closed.</summary>
+        internal void EaseOutForTest(float fade) { _fade = fade; _fadeTarget = 0; }
+
         internal void Dispose()
         {
             _warming = false; Stop(); _texture?.Release(); _texture = null;
             Application.onBeforeRender -= _beforeRender;
+            All.Remove(this);
             _fade = 0; GlassOff();
             _glass?.Dispose(); _glass = null;
             _image.RemoveFromHierarchy();
