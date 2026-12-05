@@ -233,6 +233,8 @@ namespace FFXU.Runtime.Effects
             string name = _label + FormattableString.Invariant($"x{speed:0.##}-fps{cap}");
             int clip = Mathf.Clamp(GameSettings.Int("frames-clip", 0), 0, 1200);
             int scale = Mathf.Clamp(GameSettings.Int("frames-clip-scale", 2), 1, 8);
+            // lane B36: --frames-clip-from=N keeps the pictures from drawn frame N on (save 30's rocks fall ~25 s in)
+            int clipFrom = Mathf.Max(0, GameSettings.Int("frames-clip-from", 0));
             string clipDir = Path.Combine(_dir, name);
             if (clip > 0) Directory.CreateDirectory(clipDir);
             var csv = new StringBuilder("frame,time,dt,update,previous,decoded,alpha,ticks,capture_update,capture_draws,capture_vertices,capture_centroid_x,capture_centroid_y,capture_centroid_z,capture_uv_sum,capture_texture_hash,ffx_time,tex_frames,camera_x,camera_y,camera_z,actor_x,actor_y,actor_z,bone_x,bone_y,bone_z,objects_moved,objects_shift,cut,actors,blended,ab_off,ab_first,fx_blended,fx_ms,fx_path\n");
@@ -272,10 +274,18 @@ namespace FFXU.Runtime.Effects
             long cutUpdate = -1;
             double start = Time.realtimeSinceStartupAsDouble;
             RenderTexture? rt = null, small = null;
+            // lane B36: --frames-movers records every drawn thing's place (GameFramesMovers); --frames-forward=MS holds
+            // the up arrow for that long while the player has the control (save 30's short walk to the falling rocks)
+            var movers = GameSettings.Flag("frames-movers") ? new GameFramesMovers() : null;
+            double forward = GameSettings.Int("frames-forward", 0) / 1000.0;
+            bool held = false;
             while (Time.realtimeSinceStartupAsDouble - start < seconds)
             {
                 Fight(host);
+                bool hold = forward > 0 && Time.realtimeSinceStartupAsDouble - start < forward && host.View.Current is { } walking && walking.World.PlayerControl;
+                if (hold != held) { held = hold; host.Game?.ScanInput(0xc8, hold); }
                 yield return new WaitForEndOfFrame();
+                movers?.Frame(host.View, StateView3D.Instance, EffectsRuntime.Instance?.Draw);
                 if (host.Game?.Timing() is { } window && Field(window, "updates") is double n && n > 0)
                 {
                     if (Field(window, "update_ms") is double cost) updateMs.Add(cost);
@@ -368,7 +378,7 @@ namespace FFXU.Runtime.Effects
                     .Append(',').Append(moved).Append(',').Append(F(shift))
                     .Append(',').Append(view.Cut ? 1 : 0).Append(',').Append(actors).Append(',').Append(blended)
                     .Append(',').Append(frameOff ? 1 : 0).Append(',').Append(frameFirst ? 1 : 0).Append(',').Append(frameFxBlended).Append(',').Append(F(frameFxMs)).Append(',').Append(frameFxPath).Append('\n');
-                if (kept < clip)
+                if (kept < clip && frames >= clipFrom)
                 {
                     int w = Screen.width, h = Screen.height;
                     if (rt == null || rt.width != w || rt.height != h)
@@ -393,6 +403,7 @@ namespace FFXU.Runtime.Effects
                 }
                 frames++;
             }
+            if (held) host.Game?.ScanInput(0xc8, false);
             if (rt != null) { rt.Release(); Destroy(rt); }
             if (small != null) { small.Release(); Destroy(small); }
             double elapsed = Time.realtimeSinceStartupAsDouble - start;
@@ -409,6 +420,7 @@ namespace FFXU.Runtime.Effects
             line.Append(FormattableString.Invariant($" effect texture frames skipped {skippedCaptures} of {madeCaptures} ({(madeCaptures > 0 ? 100.0 * skippedCaptures / madeCaptures : 0):F0}%), {blendedDraws} draw(s) blended;"));
             foreach (var t in tracks) line.Append(' ').Append(Still(t.Name, t.Values));
             line.Append(' ').Append(StillCount("map objects", objectsMoved)).Append(' ').Append(Changes("texture animation frames", shownTex));
+            if (movers != null) line.Append(movers.Write(_dir, name));
             // the host's own view of the same seconds: logic ticks (Sg_MainLoop calls) per update, the update's cost
             double logicTicks = LastTicks(host) - ticksFrom;
             updateMs.Sort();
