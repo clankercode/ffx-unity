@@ -176,6 +176,8 @@ namespace FFXU.Runtime.Effects
             if (fresh) { Updates++; if (cur == null) Late++; }
             if (cur == null) { cur = prev; prev = null; }
             _last = cur;
+            _lastPrev = prev;
+            _lastLate = _retry;
             int next = 0, characters = 0, segments = 0, vertices = 0, weighted = 0, moving = 0, unmatched = 0;
             float most = 0;
             bool tidus = false;
@@ -309,7 +311,54 @@ namespace FFXU.Runtime.Effects
             sb.Append($"; frame {frame.Update}: {segments} segment(s), {empty} with no vertices, {weighted} simulated vertices");
             if (full && segments != 0) sb.Append(" (instance:model/piece x cloth vertices of mesh vertices:").Append(seen).Append(')');
         }
-        private Frame _last;
+        private Frame _last, _lastPrev;
+        private bool _lastLate;
+
+        /// <summary>Per-update cloth summary for one actor (diagnostic trace).</summary>
+        internal void TraceActor(int slot, ClassicLibrary.Instance model, Vector3 actorPos, System.Text.StringBuilder sb)
+        {
+            var cur = _last;
+            var prev = _lastPrev;
+            sb.Append($"late={(_lastLate ? 1 : 0)} cur={(cur != null ? cur.Update.ToString() : "none")} prev={(prev != null ? prev.Update.ToString() : "none")}");
+            if (cur == null) return;
+            foreach (var item in model.Cloth)
+            {
+                var s = item.Surface;
+                int ci = cur.Find(slot, item.Instance, s);
+                int pi = prev?.Find(slot, item.Instance, s) ?? -1;
+                sb.Append($" | surf({item.Instance}:{s.Model}/{s.Piece}x{s.Count} base={item.Base})=");
+                if (ci < 0) { sb.Append("UNMATCHED"); continue; }
+                var c = cur.Segments[ci];
+                int wPos = 0, wZero = 0, nonFin = 0;
+                float maxDist = 0, maxJump = 0;
+                Vector3 cmin = new(float.MaxValue, float.MaxValue, float.MaxValue), cmax = new(float.MinValue, float.MinValue, float.MinValue);
+                var p = pi >= 0 ? prev.Segments[pi] : default;
+                for (int i = 0; i < c.Count; i++)
+                {
+                    var q = cur.Position(c, i);
+                    float w = cur.Weight(c, i);
+                    if (!Finite(q) || float.IsNaN(w) || float.IsInfinity(w)) { nonFin++; continue; }
+                    if (w > 0)
+                    {
+                        wPos++;
+                        cmin = Vector3.Min(cmin, q);
+                        cmax = Vector3.Max(cmax, q);
+                        float d = Vector3.Distance(q, actorPos);
+                        if (d > maxDist) maxDist = d;
+                        if (pi >= 0)
+                        {
+                            var o = prev.Position(p, i);
+                            float ow = prev.Weight(p, i);
+                            if (Finite(o) && ow > 0) maxJump = Mathf.Max(maxJump, Vector3.Distance(q, o));
+                        }
+                    }
+                    else wZero++;
+                }
+                var tPos = item.Renderer.transform.position;
+                var b = item.Renderer.bounds;
+                sb.Append($"ok(w>0:{wPos},w0:{wZero},nan:{nonFin},prev:{(pi >= 0 ? 1 : 0)},dRoot:{maxDist:F2},jump:{maxJump:F2},t:{tPos:F2},bSize:{b.size.magnitude:F2},cMin:{cmin:F2},cMax:{cmax:F2})");
+            }
+        }
 
         private static Vector4 Texel(Vector3 p, float w) => Finite(p) && !float.IsNaN(w) && !float.IsInfinity(w) ? new Vector4(p.x, p.y, p.z, w) : Vector4.zero;
         private static bool Finite(Vector3 p) => !float.IsNaN(p.x + p.y + p.z) && !float.IsInfinity(p.x + p.y + p.z);
