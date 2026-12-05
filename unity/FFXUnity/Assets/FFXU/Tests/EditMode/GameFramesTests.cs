@@ -309,6 +309,70 @@ public sealed class GameFramesTests
     }
 
     [Test]
+    public void ABlendedCaptureThatDrawsNothingDrawsAtWeightOne()
+    {
+        // review: a blended capture whose draws are all dropped (each waiting on its texture, say) returns from Build
+        // before its starts are uploaded; _ffx_fx_t must not keep the weight of a capture before (or -1, never set)
+        var view = new EffectDrawView();
+        try
+        {
+            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            var blend = (EffectBlend)typeof(EffectDrawView).GetField("_blend", flags)!.GetValue(view);
+            var build = typeof(EffectDrawView).GetMethod("Build", flags)!;
+            var before = Capture(10, (7, 0f, "t"));
+            blend.Begin(before, true);
+            var now = Capture(11, (7, 10f, "t"), (8, 20f, "t"));
+            CopyInto(now, view.Capture);
+            blend.Begin(view.Capture, true);
+            Assert.IsTrue(blend.Blending, "the capture is blended");
+            // no draw passes Build's first check (a pass past the last): nothing is uploaded
+            for (int i = 0; i < view.Capture.Draws.Count; i++) { var d = view.Capture.Draws[i]; d.Pass = 9; view.Capture.Draws[i] = d; }
+            build.Invoke(view, new object[] { 11u, null, .4f });
+            Assert.AreEqual(1f, view.BlendWeight, "nothing blended was uploaded: the weight is 1");
+            Vector3[] drawn = null;
+            Assert.DoesNotThrow(() => drawn = view.DrawnPositions);
+            for (int i = 0; i < view.Capture.VertexCount; i++) Assert.AreEqual(view.Capture.Positions[i], drawn[i]);
+        }
+        finally
+        {
+            // Dispose uses Destroy, which edit mode refuses: the view's only object here is its mesh
+            var mesh = (Mesh)typeof(EffectDrawView).GetField("_mesh", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(view);
+            Object.DestroyImmediate(mesh);
+        }
+    }
+
+    private static void CopyInto(EffectDrawView.Frame from, EffectDrawView.Frame to)
+    {
+        SetUpdate(to, from.Update);
+        to.Draws.Clear(); to.Draws.AddRange(from.Draws);
+        EffectDrawView.Grow(ref to.Positions, from.VertexCount); EffectDrawView.Grow(ref to.Colours, from.VertexCount); EffectDrawView.Grow(ref to.Uvs, from.VertexCount);
+        System.Array.Copy(from.Positions, to.Positions, from.VertexCount);
+        System.Array.Copy(from.Colours, to.Colours, from.VertexCount);
+        System.Array.Copy(from.Uvs, to.Uvs, from.VertexCount);
+        to.VertexCount = from.VertexCount;
+    }
+
+    [Test]
+    public void TheEffectsRuntimeStoppingLeavesTheWeightAtOne()
+    {
+        // review: _ffx_fx_t is a global only EffectsRuntime.LateUpdate sets; disabled or destroyed mid-blend, it must
+        // not leave a later frame drawing a blend's start
+        var go = new GameObject("fx weight test");
+        try
+        {
+            var runtime = go.AddComponent<EffectsRuntime>();
+            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            EffectDrawView.SetBlendWeight(.3f);
+            typeof(EffectsRuntime).GetMethod("OnDisable", flags)!.Invoke(runtime, null);
+            Assert.AreEqual(1f, Shader.GetGlobalFloat("_ffx_fx_t"), "disabled: the weight is 1");
+            EffectDrawView.SetBlendWeight(.3f);
+            typeof(EffectsRuntime).GetMethod("OnEnable", flags)!.Invoke(runtime, null);
+            Assert.AreEqual(1f, Shader.GetGlobalFloat("_ffx_fx_t"), "enabled again: 1 until the first tick");
+        }
+        finally { EffectDrawView.SetBlendWeight(1); Object.DestroyImmediate(go); }
+    }
+
+    [Test]
     public void EveryEffectUploadCarriesTheBlendStartsSoAnyWeightLeavesItInPlace()
     {
         // ClassicEffect lerps from TEXCOORD1/2 by the global _ffx_fx_t. EffectDrawView is the shader's only user, and an
