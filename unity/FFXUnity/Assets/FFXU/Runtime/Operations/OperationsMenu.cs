@@ -13,7 +13,7 @@ namespace FFXU.Runtime.Operations
     /// The operations menu (the owner, 2026-12-05: "debug menu for operations: toggle with double <c>\</c> tap"): in every
     /// build, the home of operations (the camera mode, the game speed, pause and step, saves, overlays), apart from F12's
     /// view of the game's state. Two taps of <c>\</c> within <see cref="DoubleTap.DefaultWindow"/> open it and two more
-    /// close it; Escape (or pad B) closes it too.
+    /// close it; Escape (or pad B), the mouse's back button and the X at the panel's top right close it too.
     /// <list type="bullet">
     /// <item>One tap still reaches the game. Only the press that completes a double tap is kept from it, until released.
     /// The game's default key table binds nothing to <c>\</c> (DIK 0x2b; <c>ffxKeyBinding</c> at 0x00c8a538 binds DIK 1,
@@ -42,6 +42,7 @@ namespace FFXU.Runtime.Operations
         private VisualElement? _layer;
         private MenuList? _list;
         private Label? _status, _help;
+        private Button? _close;
         private int _cursor, _version = -1, _saidSeq = -1;
         private double _nextRefresh, _repeatAt;
         private int _repeatDir;
@@ -114,8 +115,11 @@ namespace FFXU.Runtime.Operations
             else if (_captured)
             {
                 // the closing keys are still held: keep them (and Escape's PC menu) from the game until they are let go
+                // (the X's click included: its button stays the menu's until it is let go)
+                var mouse = Mouse.current;
                 bool held = keys != null && (keys.escapeKey.isPressed || keys.backslashKey.isPressed || keys.enterKey.isPressed || keys.backspaceKey.isPressed)
-                    || pad != null && (pad.buttonEast.isPressed || pad.buttonSouth.isPressed);
+                    || pad != null && (pad.buttonEast.isPressed || pad.buttonSouth.isPressed)
+                    || mouse != null && mouse.leftButton.isPressed;
                 if (!held) { _captured = false; host.Capture(this, false); GameInput.BlockHeldInput(); }
             }
         }
@@ -124,7 +128,7 @@ namespace FFXU.Runtime.Operations
         internal void Show(GameHost host)
         {
             if (_open || Ui.Instance is not { } ui || ui.Pause.Blocking) return;
-            if (!_built && !Build(ui)) return;
+            if (!_built && !Build(ui.GetComponent<UIDocument>()?.rootVisualElement, ui)) return;
             _open = true;
             if (!_captured) { _captured = true; host.Capture(this, true); }
             _layer!.BringToFront();
@@ -134,8 +138,8 @@ namespace FFXU.Runtime.Operations
             Debug.Log("ffx operations: menu opened");
         }
 
-        /// <summary>Closes it; the input stays the menu's until the closing keys are let go.</summary>
-        internal void Close(GameHost host)
+        /// <summary>Closes it; the input stays the menu's until the closing keys (or the X's mouse button) are let go.</summary>
+        internal void Close(GameHost? host)
         {
             if (!_open) return;
             _open = false;
@@ -143,9 +147,20 @@ namespace FFXU.Runtime.Operations
             Debug.Log("ffx operations: menu closed");
         }
 
-        private bool Build(Ui ui)
+        /// <summary>The menu is open (this instance; the tests have no <see cref="Instance"/>).</summary>
+        internal bool IsOpen => _open;
+        /// <summary>The X at the panel's top right (the tests).</summary>
+        internal Button? CloseButton => _close;
+
+        /// <summary>Opens a built menu without a game (the tests): no capture, no rows read.</summary>
+        internal void OpenForTest() { _open = true; if (_layer != null) Ui.Show(_layer, true); }
+
+        /// <summary>
+        /// Builds the menu's tree under <paramref name="root"/> (the UI document's root; a bare element in the tests, with no
+        /// <paramref name="ui"/>: its rows' list is then not pumped by the UI).
+        /// </summary>
+        internal bool Build(VisualElement? root, Ui? ui)
         {
-            var root = ui.GetComponent<UIDocument>()?.rootVisualElement;
             if (root == null) return false;
             _layer = new VisualElement { name = "operations-layer", pickingMode = PickingMode.Ignore };
             _layer.style.position = Position.Absolute;
@@ -167,7 +182,13 @@ namespace FFXU.Runtime.Operations
             content.style.flexShrink = 1;
             box.Add(content);
             Ui.Label(content, "pc-heading", "Operations");
-            _list = ui.Menu(content, "operations-rows");
+            // the X, top right in line with the heading (the owner, 2026-12-05): a left click closes the menu as Esc does,
+            // and the click's button stays the menu's until it is let go (Update's held check), so none reaches the game
+            _close = new Button(() => Close(GameHost.Instance)) { name = "operations-close", text = "×", focusable = false };
+            _close.AddToClassList("ops-close");
+            _close.tooltip = "Close (Esc)";
+            box.Add(_close);
+            _list = ui != null ? ui.Menu(content, "operations-rows") : new MenuList(content, "operations-rows", false);
             _status = Ui.Label(content, "ui-copy");
             _status.style.color = (Color)new Color32(0xac, 0xe0, 0xd4, 255);
             // two lines: the panel is narrow, and one line clipped its last hint
