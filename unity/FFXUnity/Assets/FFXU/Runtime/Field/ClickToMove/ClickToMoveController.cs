@@ -403,7 +403,7 @@ namespace FFXU.Runtime.Field.ClickToMove
             var host = GameHost.Instance;
             var s = host?.View.Current;
             var camMode = CameraModes.Instance != null ? CameraModes.Instance.Drawn : CameraMode.Game;
-            return $"enabled={Enabled}, focused={host?.Focused}, captured={host?.Captured}, ctrl={s?.World.PlayerControl}, "
+            return $"enabled={Enabled}, focused={host?.Focused}, captured={host?.Captured}, textFocus={FfxuKeys.TextFieldFocused()}, ctrl={s?.World.PlayerControl}, "
                 + $"msgs={s?.Messages.Count}, menu={(s != null && IsMenuOrOverlayOpen(s))}, cam={camMode}, "
                 + $"lock={UnityEngine.Cursor.lockState}, inside={InsideScreen(screenPos)}, overUi={IsPointerOverUi(screenPos)}, "
                 + $"mouse={Mouse.current?.name ?? "null"}, pos={Mouse.current?.position.ReadValue()}";
@@ -755,7 +755,9 @@ namespace FFXU.Runtime.Field.ClickToMove
             if (!Enabled) return false;
             var host = GameHost.Instance;
             if (host == null || !host.Started || host.Game == null || host.Error.Length != 0) return false;
-            if (!host.Focused || host.Captured || host.StartupPackPending || GameInput.HoldAll) return false;
+            // lane B74's rule: window focused, no view capturing input (PC menu, name entry included) and no text
+            // field with keyboard focus
+            if (!FfxuKeys.HotkeysFree(host) || host.StartupPackPending || GameInput.HoldAll) return false;
             var s = host.View.Current;
             if (s == null) return false;
             if (!s.World.PlayerControl || s.World.Battle || s.World.Paused || s.World.MapChange || s.World.SceneLoading || s.World.MapLoading)
