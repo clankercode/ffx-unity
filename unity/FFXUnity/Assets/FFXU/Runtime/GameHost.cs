@@ -417,6 +417,14 @@ namespace FFXU.Runtime
         }
         /// <summary>A view other than the PC menu holds the player's input (the setup flow, a dialog).</summary>
         internal bool Captured => _captors.Count != 0;
+        /// <summary>The input's state for a log line (lane B42): focus, captors, pause holds and <see cref="GameInput"/>'s holds.</summary>
+        internal string InputState()
+        {
+            var captors = new System.Text.StringBuilder();
+            foreach (var c in _captors) { if (captors.Length > 0) captors.Append(", "); captors.Append(c.GetType().Name); }
+            return $"focused {_focused}, captors [{captors}], pause held {_pausers.Held} ({_pausers.Others(null)}), native paused {Game?.IsPaused}, " +
+                $"startup pack pending {StartupPackPending}, {_input.Describe()}";
+        }
 
         private readonly PauseHolds _pausers = new();
         /// <summary>Who holds the game (F12's status line: "still held by ...").</summary>
