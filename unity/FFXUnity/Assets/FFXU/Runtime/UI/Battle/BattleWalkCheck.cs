@@ -71,6 +71,16 @@ namespace FFXU.Runtime.UI.Battle
             InputSystem.QueueStateEvent(_mouse, new MouseState { position = screen }, InputState.currentTime + .16);
         }
 
+        /// <summary>Lane B28: the check's mouse moved to <paramref name="at"/> (panel points) in two steps, no button.</summary>
+        internal void Move(BattleMenuView view, Vector2 at)
+        {
+            if (_mouse == null || view.Panel.panel == null) return;
+            var root = view.Panel.panel.visualTree.worldBound;
+            var screen = new Vector2(at.x * Screen.width / root.width, Screen.height - at.y * Screen.height / root.height);
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = screen - new Vector2(6, 0) });
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = screen }, InputState.currentTime + .05);
+        }
+
         /// <summary>One frame: 0 still walking, 1 done, -1 failed (<see cref="Why"/>).</summary>
         internal int Tick(Api.Snapshot s, Ui ui, GameHost host, double now)
         {
