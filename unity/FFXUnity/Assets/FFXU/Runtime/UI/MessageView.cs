@@ -335,6 +335,14 @@ namespace FFXU.Runtime.UI
         /// For the checks: a line drawn in a window of FFXU's own (id 15, which the game never uses) as the game's would
         /// be, through the same layout and markup, at a place on the PS2 screen; null hides it.
         /// </summary>
+        /// <summary>What FFXU draws for window <paramref name="id"/> (checks): "no" or the opacity and the first words.</summary>
+        internal string DrawnForTest(int id)
+        {
+            if (!_windows.TryGetValue(id, out var w) || !w.Shown) return "no";
+            string body = (w.Body.text ?? "").Replace('\n', ' ');
+            return $"{w.Fade.Opacity:F2} \"{(body.Length > 40 ? body.Substring(0, 40) : body)}\"";
+        }
+
         internal void ShowForTest(string text, int x, int y)
         {
             _testLine = text; _testX = x; _testY = y;
