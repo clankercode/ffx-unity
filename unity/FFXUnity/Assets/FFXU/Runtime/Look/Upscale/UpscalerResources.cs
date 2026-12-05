@@ -1,6 +1,7 @@
 using System;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
+using UnityEngine.Rendering;
 
 namespace FFXU.Runtime.Looks.Upscale
 {
@@ -16,6 +17,8 @@ namespace FFXU.Runtime.Looks.Upscale
         private static ComputeShader _nis;
         private static Texture2D _nisCoefScale;
         private static Texture2D _nisCoefUsm;
+        private static RTHandle _nisCoefScaleHandle;
+        private static RTHandle _nisCoefUsmHandle;
         private static int _nisKernel = -1;
 
         public static readonly int IdSource = Shader.PropertyToID("_UpscaleSource");
@@ -73,6 +76,8 @@ namespace FFXU.Runtime.Looks.Upscale
         public static ComputeShader Nis { get { EnsureLoaded(); return _nis; } }
         public static Texture2D NisCoefScale { get { EnsureLoaded(); return _nisCoefScale; } }
         public static Texture2D NisCoefUsm { get { EnsureLoaded(); return _nisCoefUsm; } }
+        public static RTHandle NisCoefScaleHandle { get { EnsureLoaded(); return _nisCoefScaleHandle; } }
+        public static RTHandle NisCoefUsmHandle { get { EnsureLoaded(); return _nisCoefUsmHandle; } }
         public static int NisKernel { get { EnsureLoaded(); return _nisKernel; } }
 
         public static bool IsSupported(UpscalerKind kind)
@@ -135,6 +140,8 @@ namespace FFXU.Runtime.Looks.Upscale
                     _nisKernel = _nis.FindKernel("NVScaler");
                     _nisCoefScale = NisConstants.CreateCoefTexture(NisConstants.CoefScale, "FFXU NIS CoefScale");
                     _nisCoefUsm = NisConstants.CreateCoefTexture(NisConstants.CoefUsm, "FFXU NIS CoefUsm");
+                    _nisCoefScaleHandle = RTHandles.Alloc(_nisCoefScale);
+                    _nisCoefUsmHandle = RTHandles.Alloc(_nisCoefUsm);
                 }
                 catch (Exception e)
                 {
