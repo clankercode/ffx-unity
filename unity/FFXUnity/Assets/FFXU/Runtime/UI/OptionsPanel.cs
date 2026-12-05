@@ -155,6 +155,16 @@ namespace FFXU.Runtime.UI
             Choice(1, "Underwater", () => Looks.Underwater.UnderwaterRuntime.Label(_prefs), _ => { if (GameSettings.ForceClassic) return; _prefs.Underwater = _prefs.Underwater == Looks.Underwater.UnderwaterLook.On ? Looks.Underwater.UnderwaterLook.Off : Looks.Underwater.UnderwaterLook.On; }, "underwater");
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
             { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });
+            // lane B63 (anti-aliasing): Remastered only; greyed out in Classic with reason
+            bool aaCommandLine = Looks.AntiAliasing.AntiAliasingSettings.TryParse(GameSettings.Arg("aa"), out _);
+            Choice(GraphicsPage, "Anti-aliasing",
+                () => Looks.AntiAliasing.AntiAliasingSettings.Label((_run ?? Run()).AntiAliasing, GameSettings.ForceClassic, false, Looks.AntiAliasing.AntiAliasingSettings.MsaaSupported),
+                d =>
+                {
+                    if (GameSettings.ForceClassic || aaCommandLine) return;
+                    _prefs.AntiAliasing = Looks.AntiAliasing.AntiAliasingSettings.Step(_prefs.AntiAliasing, d, Looks.AntiAliasing.AntiAliasingSettings.MsaaSupported);
+                    ApplyGraphics(Run());
+                }, commandLine: aaCommandLine, enabled: !GameSettings.ForceClassic);
             // lane B45 (upscalers): Settings > Graphics > Upscalers section
             SectionHeader(GraphicsPage, "Upscalers");
             Choice(GraphicsPage, "Upscaler", () => Run().Upscale.ShortName, d =>
@@ -180,6 +190,11 @@ namespace FFXU.Runtime.UI
                 _prefs.Upscale.Scope = (Looks.Upscale.UpscaleScope)Cycle((int)_prefs.Upscale.Scope, d, n);
                 ApplyGraphics(Run());
             }, commandLine: GameSettings.Flag("upscale-game") || GameSettings.Arg("upscale-game") != null);
+            // lane B60 (skip-fmv): "Skip FMV" button in the lower left while a movie plays (after the mouse moves)
+            SectionHeader(GraphicsPage, "Movies");
+            Choice(GraphicsPage, "Skip FMV button", () => OnOff(SkipFmvEffective()),
+                _ => { if (SkipFmvOverridden) return; _prefs.SkipFmvButton = !_prefs.SkipFmvButton; },
+                commandLine: SkipFmvOverridden);
             Audio("Master", () => _prefs.Master, () => _prefs.MuteMaster, (v, m) => { _prefs.Master = v; _prefs.MuteMaster = m; }, "master-volume");
             Audio("Music", () => _prefs.Music, () => _prefs.MuteMusic, (v, m) => { _prefs.Music = v; _prefs.MuteMusic = m; });
             Audio("Sound effects", () => _prefs.Effects, () => _prefs.MuteEffects, (v, m) => { _prefs.Effects = v; _prefs.MuteEffects = m; });
@@ -272,6 +287,12 @@ namespace FFXU.Runtime.UI
         private UserSettings _run;
         private UserSettings Run() => _run = UserSettings.Effective();
 
+        internal static string SkipFmvArgForTest;
+        private static bool SkipFmvOverridden => (SkipFmvArgForTest ?? GameSettings.Arg("skip-fmv")) != null;
+        private bool SkipFmvEffective() => SkipFmvArgForTest != null
+            ? SkipFmvButton.SettingEnabled(_prefs.SkipFmvButton, SkipFmvArgForTest)
+            : Run().SkipFmvButton;
+
         private string RenderScaleText()
         {
             var run = Run();
@@ -288,13 +309,14 @@ namespace FFXU.Runtime.UI
             _pages[page].Add(header);
         }
 
-        private void Choice(int page, string name, Func<string> read, Action<int> change, string overrideArg = null, bool commandLine = false, Func<bool> visible = null)
+        private void Choice(int page, string name, Func<string> read, Action<int> change, string overrideArg = null, bool commandLine = false, Func<bool> visible = null, bool enabled = true)
         {
-            var row = new Row { Name = name, Read = read, Change = change, Visible = visible };
-            if (commandLine || overrideArg != null && GameSettings.Arg(overrideArg) != null) row.Override = FromCommandLine;
+            var row = new Row { Name = name, Read = read, Change = change, Visible = visible, Enabled = enabled };
+            if (enabled && (commandLine || overrideArg != null && GameSettings.Arg(overrideArg) != null)) row.Override = FromCommandLine;
             var button = new Button { focusable = false, usageHints = UsageHints.DynamicColor };
             row.Element = row.Button = button;
             button.AddToClassList("pc-setting");
+            if (!enabled) button.AddToClassList("pc-binding-fixed");
             // A click on the left third steps back; anywhere else steps forward (‹ and › at the row's ends).
             button.RegisterCallback<ClickEvent>(e =>
             {
@@ -550,6 +572,24 @@ namespace FFXU.Runtime.UI
             _inRows = false; Highlight(); return true;
         }
         internal void ToggleCursorForTest() => Change(_rows[InterfacePage][1], 1);
+        internal bool TryRowTextForTest(int page, string name, out string text)
+        {
+            foreach (var r in _rows[page])
+                if (r.Name == name) { text = r.Button?.text ?? r.Text ?? ""; return true; }
+            text = null; return false;
+        }
+        internal bool FocusAndStepRowForTest(int page, string name, int step)
+        {
+            foreach (var r in _rows[page])
+            {
+                if (r.Name != name) continue;
+                FocusRow(page, r);
+                if (_pages[page].panel != null) _pages[page].ScrollTo(r.Element);
+                if (step != 0) Change(r, step);
+                return true;
+            }
+            return false;
+        }
 
         private int FirstEnabled(int page)
         {
@@ -878,13 +918,24 @@ namespace FFXU.Runtime.UI
             ApplyGraphics(s);
         }
 
+        internal static void ApplyAntiAliasingForTest(Looks.AntiAliasing.AntiAliasingMode? mode)
+        {
+            Looks.AntiAliasing.AntiAliasingRuntime.SetOverride(mode, ApplyGraphics);
+        }
+
         private static void ApplyGraphics(UserSettings s)
         {
             _brightness = s.Brightness;
             Looks.Upscale.UpscalerRuntime.Apply(s.Upscale);
-            // Render scale applies to a runtime copy of the pipeline asset; game upscaling runs in GameUpscalePass.
-            if (Mathf.Approximately(s.RenderScale, 1) && !_pipelineCopied && !Looks.ShadowSettings.ChangesPipeline(s))
-            { Looks.ShadowSettings.Apply(s, null); return; }
+            // Render scale, Shadows, and MSAA apply to a runtime copy of the pipeline asset; post AA and game upscaling run in LookPasses.
+            if (Mathf.Approximately(s.RenderScale, 1) && !_pipelineCopied
+                && !Looks.ShadowSettings.ChangesPipeline(s)
+                && !Looks.AntiAliasing.AntiAliasingRuntime.ChangesPipeline(s))
+            {
+                Looks.ShadowSettings.Apply(s, null);
+                Looks.AntiAliasing.AntiAliasingRuntime.Apply(s, null);
+                return;
+            }
             // A runtime copy of the pipeline asset: the tracked asset is never changed (the editor would save it).
             if (!_pipelineCopied && GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset shipped)
             {
@@ -898,8 +949,13 @@ namespace FFXU.Runtime.UI
             {
                 urp.renderScale = s.RenderScale;
                 Looks.ShadowSettings.Apply(s, urp); // lane R7
+                Looks.AntiAliasing.AntiAliasingRuntime.Apply(s, urp); // lane B63
             }
-            else Looks.ShadowSettings.Apply(s, null);
+            else
+            {
+                Looks.ShadowSettings.Apply(s, null);
+                Looks.AntiAliasing.AntiAliasingRuntime.Apply(s, null);
+            }
         }
         private static bool _focused = true;
         private static void OnFocus(bool focused) { _focused = focused; ApplyAudio(UserSettings.Effective()); }

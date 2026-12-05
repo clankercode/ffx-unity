@@ -40,7 +40,14 @@ namespace FFXU.Runtime
         private string _shown = "";
         private IntegerField? _pickField;
 
-        private void Awake() => _automation = GameSettings.Arg("bench") != null || GameSettings.Arg("shot") != null;
+        private void Awake()
+        {
+            _automation = GameSettings.Arg("bench") != null || GameSettings.Arg("shot") != null;
+            // lane B44: F12's panel in the debug launcher (~)
+            DebugTools.LauncherEntries.Add("developer", "Developer panel (F12)", "Actors, the snapshot, developer saves, battles and native speed.",
+                () => { if (GameHost.Instance is { } host && !_full) SetMode(host, false, true); },
+                () => _automation ? "not in a --bench or --shot run" : null);
+        }
 
         private void Update()
         {

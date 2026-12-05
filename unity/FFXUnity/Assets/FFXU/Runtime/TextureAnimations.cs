@@ -40,18 +40,36 @@ namespace FFXU.Runtime
             public Texture2D?[] Textures = Array.Empty<Texture2D?>();
             /// <summary>The frame the game shows, and the frame whose texture the materials have (-1: their own).</summary>
             public int Wanted = -1, Shown = -1;
+            /// <summary>Lane B59: whether the game's texture animation timer is running for this animation.</summary>
+            public bool Playing;
+            /// <summary>Lane B59: smoothed unwrapped playhead above 1x so skipped frames blend instead of popping.</summary>
+            internal bool HasPosition;
+            internal double Position, Target;
+            internal int DisplayFrame = -1, BlendNext = -1;
+            internal float BlendWeight;
+            internal double Rate = 6.0, Clock, LastTargetAt = -1.0;
+            internal bool BlendedShown;
+            internal RenderTexture? BlendTarget;
+            internal int LastBlendA = -1, LastBlendB = -1;
+            internal float LastBlendWeight = -1f;
             internal int Pass;
         }
 
         private static readonly int TexId = Shader.PropertyToID("_Tex");
+        private static readonly int TexBId = Shader.PropertyToID("_TexB");
+        private static readonly int BlendId = Shader.PropertyToID("_Blend");
         // at most this many textures asked for at once, and this many bytes of pixels made into textures a frame
         private const int Asked = 8, BytesAFrame = 3 << 20;
+        /// <summary>Lane B59: cap per-draw catch-up strictly below one whole frame above 1x so no frame jump pops in a single draw.</summary>
+        internal const double MaxStepPerDraw = 0.75;
         private readonly List<Animation> _animations;
         private readonly List<(Task<TextureResult?> Work, Animation Animation, int Frame)> _loads = new();
         private readonly string _level;
         private int _nextAnimation, _nextFrame, _pass, _failed;
         private long _decoded = -1;
         private bool _loading = true;
+        private bool _smoothActive;
+        private Material? _blendMaterial;
         private static byte[] _row = Array.Empty<byte>();
 
         // the game's state, read once per game update for every instance
@@ -146,6 +164,7 @@ namespace FFXU.Runtime
                 }
                 Apply(_state, _stateLength);
             }
+            Step(Time.unscaledDeltaTime, Effects.RunningSpeedNow.Of(game), held);
             Show();
         }
 
@@ -160,6 +179,7 @@ namespace FFXU.Runtime
             {
                 if (at + 10 > length) return;
                 long frame = U32(state, at);
+                bool playing = state[at + 8] != 0;
                 int n = state[at + 9], name = at + 10;
                 if (name + n > length) return;
                 at = name + n;
@@ -170,28 +190,203 @@ namespace FFXU.Runtime
                 {
                     if (a.Pass == _pass || a.Key.Length != n || !Same(a.Key, state, name)) continue;
                     a.Pass = _pass;
-                    a.Wanted = frame < a.Frames.Length ? (int)frame : -1;
+                    a.Playing = playing;
+                    int next = frame < a.Frames.Length ? (int)frame : -1;
+                    int prev = a.Wanted;
+                    a.Wanted = next;
+                    if (next < 0) continue;
+                    int frames = a.Frames.Length;
+                    if (!a.HasPosition || prev < 0)
+                    {
+                        a.HasPosition = true;
+                        a.Position = a.Target = next;
+                        a.DisplayFrame = next;
+                        a.BlendNext = (next + 1) % frames;
+                        a.BlendWeight = 0f;
+                    }
+                    else if (next != prev)
+                    {
+                        int forward = (next - prev + frames) % frames;
+                        // Playing animations (and small forward bursts above 1x) unwrap continuously;
+                        // a large backward script jump on a stopped animation snaps cleanly.
+                        if (playing || forward <= Math.Min(4, frames - 1))
+                        {
+                            a.Target += forward;
+                            if (a.LastTargetAt >= 0.0)
+                            {
+                                double elapsed = a.Clock - a.LastTargetAt;
+                                if (elapsed > 1e-4 && elapsed < 2.0)
+                                {
+                                    double measured = Math.Clamp(forward / elapsed, 1.0, 60.0);
+                                    a.Rate = a.Rate * 0.7 + measured * 0.3;
+                                }
+                            }
+                            a.LastTargetAt = a.Clock;
+                        }
+                        else
+                        {
+                            a.Position = a.Target = next;
+                            a.DisplayFrame = next;
+                            a.BlendNext = (next + 1) % frames;
+                            a.BlendWeight = 0f;
+                        }
+                    }
                 }
             }
         }
 
-        /// <summary>Gives every material the texture of its animation's frame, once that texture is there.</summary>
+        /// <summary>
+        /// Lane B59: advances the smoothed animation playhead once per drawn frame. At 1x (and below), every
+        /// animation snaps strictly to the game's exact frame so Classic sweeps remain bit-exact; above 1x, frame
+        /// jumps from burst updates glide smoothly across intermediate frames (capped below one whole frame per draw)
+        /// and cross-fade between consecutive textures.
+        /// </summary>
+        internal void Step(float dt, double speed, bool held)
+        {
+            bool smooth = Effects.UpdateCursor.Steps(speed);
+            _smoothActive = smooth;
+            float clampedDt = dt > 0f ? Math.Min(dt, 0.1f) : 0f;
+            for (int i = 0; i < _animations.Count; i++)
+            {
+                var a = _animations[i];
+                if (a.Wanted < 0 || a.Frames.Length < 2) continue;
+                int frames = a.Frames.Length;
+                if (!smooth)
+                {
+                    a.HasPosition = true;
+                    a.Position = a.Target = a.Wanted;
+                    a.DisplayFrame = a.Wanted;
+                    a.BlendNext = -1;
+                    a.BlendWeight = 0f;
+                    continue;
+                }
+                if (!held) a.Clock += clampedDt;
+                if (!a.HasPosition)
+                {
+                    a.HasPosition = true;
+                    a.Position = a.Target = a.Wanted;
+                }
+                if (!held)
+                {
+                    double behind = a.Target - a.Position;
+                    if (behind > Math.Max(frames, 8))
+                    {
+                        // Drop redundant full cycles after a long stall, keeping the remaining fractional loop smooth.
+                        double loops = Math.Floor((behind - frames) / frames) * frames;
+                        a.Position += loops;
+                        behind = a.Target - a.Position;
+                    }
+                    if (behind > 1e-4)
+                    {
+                        double catchup = behind * Math.Clamp(clampedDt * 18.0, 0.25, 0.65);
+                        double step = Math.Max(catchup, a.Rate * clampedDt);
+                        double limit = Math.Min(behind, MaxStepPerDraw);
+                        a.Position += Math.Min(step, limit);
+                    }
+                }
+                double floor = Math.Floor(a.Position);
+                int idx = ((int)floor % frames + frames) % frames;
+                a.DisplayFrame = idx;
+                a.BlendNext = (idx + 1) % frames;
+                a.BlendWeight = (float)(a.Position - floor);
+            }
+        }
+
+        /// <summary>Gives every material the texture of its animation's frame (or blended frame above 1x), once loaded.</summary>
         internal void Show()
         {
-            foreach (var a in _animations)
+            for (int idx = 0; idx < _animations.Count; idx++)
             {
-                if (a.Wanted == a.Shown || a.Wanted < 0 || a.Textures[a.Wanted] is not { } texture) continue;
-                for (int i = 0; i < a.Materials.Count; i++)
+                var a = _animations[idx];
+                int frameA = _smoothActive && a.HasPosition && a.DisplayFrame >= 0 ? a.DisplayFrame : a.Wanted;
+                if (frameA < 0 || frameA >= a.Textures.Length || a.Textures[frameA] is not { } texA) continue;
+
+                int frameB = _smoothActive && a.BlendNext >= 0 && a.BlendNext < a.Textures.Length ? a.BlendNext : -1;
+                float weight = _smoothActive ? a.BlendWeight : 0f;
+                Texture2D? texB = frameB >= 0 && frameB != frameA ? a.Textures[frameB] : null;
+                bool useBlend = texB != null && weight > 0.01f && weight < 0.99f
+                    && SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null
+                    && EnsureBlendMaterial();
+
+                if (useBlend && texB != null)
                 {
-                    var (material, own) = a.Materials[i];
-                    if (!material) continue;
-                    // its own texture as it is now, to give back: one bound after the model was made (a water
-                    // material's, TextureFetcher.BindWater) came later than Load
-                    if (a.Shown < 0 && material.GetTexture(TexId) is { } now && now != own) a.Materials[i] = (material, now);
-                    material.SetTexture(TexId, texture);
+                    var rt = EnsureBlendTarget(a, texA);
+                    if (rt != null)
+                    {
+                        bool dirty = !a.BlendedShown || a.LastBlendA != frameA || a.LastBlendB != frameB
+                            || Math.Abs(a.LastBlendWeight - weight) >= 0.005f;
+                        if (dirty)
+                        {
+                            _blendMaterial!.SetTexture(TexBId, texB);
+                            _blendMaterial.SetFloat(BlendId, weight);
+                            Graphics.Blit(texA, rt, _blendMaterial);
+                            a.LastBlendA = frameA;
+                            a.LastBlendB = frameB;
+                            a.LastBlendWeight = weight;
+                        }
+                        if (!a.BlendedShown || a.Shown != frameA)
+                        {
+                            Bind(a, rt);
+                            a.Shown = frameA;
+                            a.BlendedShown = true;
+                        }
+                        continue;
+                    }
                 }
-                a.Shown = a.Wanted;
+
+                // Exact frame texture (always used at 1x, at integer frames, or when GraphicsDeviceType is Null in EditMode).
+                if (frameA == a.Shown && !a.BlendedShown) continue;
+                Bind(a, texA);
+                a.Shown = frameA;
+                a.BlendedShown = false;
             }
+        }
+
+        private static void Bind(Animation a, Texture texture)
+        {
+            for (int i = 0; i < a.Materials.Count; i++)
+            {
+                var (material, own) = a.Materials[i];
+                if (!material) continue;
+                // its own texture as it is now, to give back: one bound after the model was made (a water
+                // material's, TextureFetcher.BindWater) came later than Load
+                if (a.Shown < 0 && material.GetTexture(TexId) is { } now && now != own) a.Materials[i] = (material, now);
+                material.SetTexture(TexId, texture);
+            }
+        }
+
+        private bool EnsureBlendMaterial()
+        {
+            if (_blendMaterial != null) return true;
+            var shader = Resources.Load<Shader>("FfxuTexAnimBlend");
+            if (shader == null) return false;
+            _blendMaterial = new Material(shader) { name = "FFXU texanim blend", hideFlags = HideFlags.HideAndDontSave };
+            return true;
+        }
+
+        private static RenderTexture? EnsureBlendTarget(Animation a, Texture2D sample)
+        {
+            if (a.BlendTarget != null && (a.BlendTarget.width != sample.width || a.BlendTarget.height != sample.height))
+            {
+                UnityEngine.Rendering.CoreUtils.Destroy(a.BlendTarget);
+                a.BlendTarget = null;
+            }
+            if (a.BlendTarget == null)
+            {
+                a.BlendTarget = new RenderTexture(sample.width, sample.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear)
+                {
+                    name = a.Name + " blend",
+                    wrapModeU = sample.wrapModeU,
+                    wrapModeV = sample.wrapModeV,
+                    filterMode = sample.filterMode,
+                    anisoLevel = sample.anisoLevel,
+                    useMipMap = true,
+                    autoGenerateMips = true,
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                a.BlendTarget.Create();
+            }
+            return a.BlendTarget;
         }
 
         /// <summary>A frame's texture, made by the caller (the loads' end; the tests).</summary>
@@ -267,7 +462,10 @@ namespace FFXU.Runtime
             {
                 foreach (var (material, own) in a.Materials)
                     if (material && a.Shown >= 0) material.SetTexture(TexId, own);
-                a.Shown = a.Wanted = -1;
+                a.Shown = a.Wanted = a.DisplayFrame = a.BlendNext = -1;
+                a.HasPosition = a.BlendedShown = false;
+                a.BlendWeight = 0f;
+                if (a.BlendTarget != null) { UnityEngine.Rendering.CoreUtils.Destroy(a.BlendTarget); a.BlendTarget = null; }
                 for (int i = 0; i < a.Textures.Length; i++)
                 {
                     // CoreUtils: Destroy in a player, DestroyImmediate in the editor's tests
@@ -275,6 +473,7 @@ namespace FFXU.Runtime
                     a.Textures[i] = null;
                 }
             }
+            if (_blendMaterial != null) { UnityEngine.Rendering.CoreUtils.Destroy(_blendMaterial); _blendMaterial = null; }
             _loads.Clear();
             _loading = false; Loaded = 0;
         }
