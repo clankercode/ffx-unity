@@ -152,6 +152,13 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
     `--exclusive` holds off other GPU runs but not browsers or builds, so check the CPU figure on exclusive runs as
     well. Under light load the Radeon drops its shader clock (2100 to 800 MHz) and its memory clock (500 to 100 MHz,
     which slowed a cost run's frames by about 1 ms), so compare only segments taken at the same clocks.
+  - **Frame time means the work, not the gap** (the owner, 2026-12-06: "measure the time to render each frame minus
+    any sleeps, rather than just the time between frames... only the latter will hide details and issues"). The time
+    between frames (`Time.unscaledDeltaTime`, frames per second) is padded by the frame limit's sleep, VSync and the
+    wait for present, so a capped run hides a cost that grew. Cite the work: the main thread's time minus its waits
+    (the frame limiter's sleep, `Gfx.WaitForPresentOnGfxThread`, present wait), the render thread's, and the GPU's
+    (`GPU Frame Time`), each as mean and p95/p99. The time between frames may go beside them, labelled as such,
+    never alone. A cost is the change in the work, measured both ways (before and after) the same way.
   - **Self-checks that walk or press must stop when they're stuck** (the owner, 2026-12-04, after a walk pressed at
     Besaid's temple guard for minutes). If the position or the step hasn't changed for about 5 s, fail at once and say
     where; give each run a timeout that fits it (minutes, not a quarter of an hour).
