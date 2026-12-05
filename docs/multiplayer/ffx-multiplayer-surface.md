@@ -825,6 +825,9 @@ multiplayer client. The wire facts for that client:
 - **New decline reasons:** 5 `Withdrawn`, 6 `BadRecords`, 7 `SharedSave`. Show any reason the client doesn't know as
   "declined".
 - **Test vectors:** the mod's `docs/pvp-vectors.json` (sha256 starts `20c82c71`).
+- **A client without duels** (from the wasm session, browser `merge-perf1` 8c49b8e): keep capability `0x40` off;
+  refuse a BattleStart with bit 5 with `Dropped A=10` before any write; treat bit 5 together with bits 2-4 as a
+  protocol error; treat unknown `Dropped` reasons as final; drop channel 9.
 
 Coming next, with details once it's fixed: opponent record v2 (synced sphere-grid totals, plus owned gear capped at
 16 weapons and 16 armour per character).

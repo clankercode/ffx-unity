@@ -289,7 +289,9 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     the game" also scales the game picture whenever Render scale is under 100%; the menus stay sharp at full size.
     Watch a CG movie (the Luca one on save 22, or any) with FSR 1 and then Off, and look at faces and edges. The
     side-by-side gallery at http://x-boss:10435/ffxu/upscalers/index.html is waiting for your picks.
-    Result:
+    Result: 2026-12-06, gallery: none picked ("I mostly cant see a difference"). The game below 100% measures clearly
+    sharper with FSR 1; movies (1280×720, ×1.5) barely change, NIS looks broken and the gallery shrank its pictures.
+    Lane B55 `upscale-check` verifies each upscaler, fixes NIS, and rebuilds the gallery with pixel-exact crops.
 45. **Mouse aim follows each battle's target keys** (lane B49; landed b6ae6dc; in the first build after 044). Each
     battle's camera sets which arrow keys walk the target cursor along a side and which swap sides. The mouse now
     matches it: hovering walks the cursor along the side you point at and never swaps sides, and clicking a body on
