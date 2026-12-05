@@ -93,7 +93,14 @@ public sealed class Charset {
     /// </summary>
     public string Display(ReadOnlySpan<byte> bytes) => Decode(bytes, display: true);
 
-    private string Decode(ReadOnlySpan<byte> bytes, bool display) {
+    /// <summary>
+    ///     Decodes one string as FFXU draws it (<c>ffxu_message_text</c>): every glyph as its table character, also a
+    ///     duplicate (no <c>{c:…}</c> escape when the table has it), braces doubled, control codes as in
+    ///     <see cref="Decode"/> (<c>{0a:41}</c>, <c>{01}</c>). Not meant to be encoded back.
+    /// </summary>
+    public string Glyphs(ReadOnlySpan<byte> bytes) => Decode(bytes, display: false, glyphs: true);
+
+    private string Decode(ReadOnlySpan<byte> bytes, bool display, bool glyphs = false) {
         int end = bytes.IndexOf((byte)0);
         if (end >= 0) bytes = bytes[..end];
         StringBuilder sb = new();
@@ -111,7 +118,7 @@ public sealed class Charset {
                     break;
                 case 0x04:
                     if (ReadChar(bytes[(i + 1)..]) is (int index, int len)) {
-                        PushChar(sb, index + Bank, banked: true, display);
+                        PushChar(sb, index + Bank, banked: true, display, glyphs);
                         i += 1 + len;
                     }
                     else {
@@ -132,7 +139,7 @@ public sealed class Charset {
                     break;
                 default:
                     if (ReadChar(bytes[i..]) is (int c, int n)) {
-                        PushChar(sb, c, banked: false, display);
+                        PushChar(sb, c, banked: false, display, glyphs);
                         i += n;
                     }
                     else {
@@ -147,10 +154,14 @@ public sealed class Charset {
 
     private static string Hex(byte b) => FormattableString.Invariant($"{{{b:x2}}}");
 
-    private void PushChar(StringBuilder sb, int index, bool banked, bool display) {
+    private void PushChar(StringBuilder sb, int index, bool banked, bool display, bool glyphs = false) {
         string? c = CharAt(index);
         if (display && c is not null && c != "\n") {
             sb.Append(c);
+            return;
+        }
+        if (glyphs && c is not null && c != "\n") {
+            sb.Append(c switch { "{" => "{{", "}" => "}}", _ => c });
             return;
         }
         // `\n` stands for code 03, so a table newline needs the escape; so does a duplicate.

@@ -195,6 +195,60 @@ public sealed class SyntheticTests
     }
 
     [Fact]
+    public void GlyphsDecodeDuplicatesAsCharactersAndKeepControlCodes()
+    {
+        // a table with a duplicate glyph: index 3 is "x" again, which Decode escapes as {c:3}
+        var charset = new Charset(Encoding.UTF8.GetBytes("xy{x"), GameLanguage.English);
+        byte[] bytes = { 0x30, 0x33, 0x03, 0x0a, 0x41, 0x32, 0x31 };
+        Assert.Equal("x{c:3}\n{0a:41}{{y", charset.Decode(bytes));
+        Assert.Equal("xx\n{0a:41}{{y", charset.Glyphs(bytes));
+    }
+
+    [Fact]
+    public void FormationFileNamesTheBlocksFirstField()
+    {
+        // block 0: one group of two formations (ids 5 and 9); block 1: one group of one (id 3).
+        // A block is u8 formation count, u8 group count, then per group u8 n, u16 battle map, u8 rate, u8 weight
+        // total, n x (u8 id, u8 weights).
+        byte[] block0 = { 2, 1, 2, 7, 0, 30, 2, 5, 0x11, 9, 0x11 };
+        byte[] block1 = { 1, 1, 1, 7, 0, 30, 1, 3, 0x11 };
+        int blocks = 16 + 3 * 14;
+        var bytes = new byte[blocks + block0.Length + block1.Length];
+        U32(bytes, 4, 16); U32(bytes, 8, (uint)blocks); U32(bytes, 12, (uint)bytes.Length);
+        void Field(int i, short map, int offset, ushort first, string name)
+        {
+            int at = 16 + 14 * i;
+            U16(bytes, at, (ushort)map); U16(bytes, at + 2, (ushort)offset); U16(bytes, at + 4, first);
+            Encoding.ASCII.GetBytes(name).CopyTo(bytes, at + 6);
+        }
+        // two fields share block 0 (the second is named after the first), a third has block 1
+        Field(0, 10, 0, 0, "aaaa00"); Field(1, 11, 0, 0, "aaaa01"); Field(2, 12, block0.Length, 2, "bbbb00");
+        block0.CopyTo(bytes, blocks);
+        block1.CopyTo(bytes, blocks + block0.Length);
+        var table = EncounterTable.Parse(bytes);
+        Assert.Equal("aaaa00_05", table.FormationFile(0, 0, 0));
+        Assert.Equal("aaaa00_09", table.FormationFile(1, 0, 1));
+        Assert.Equal("bbbb00_03", table.FormationFile(2, 0, 0));
+        Assert.Null(table.FormationFile(3, 0, 0));
+        Assert.Null(table.FormationFile(0, 1, 0));
+        Assert.Null(table.FormationFile(0, 0, 2));
+        Assert.Equal("ffx_ps2/ffx/master/jppc/battle/btl/bbbb00_03/bbbb00_03.bin", EncounterTable.FormationPath("bbbb00_03"));
+    }
+
+    [Fact]
+    public void SaveFieldsIndexTheScriptStorageOfTheStateBlock()
+    {
+        // storage-0 offset x is block offset x + 0x1ec (docs/formats/save.md): gil and the party at both offsets
+        Assert.Equal(SaveState.GilOffset, SaveFile.ScriptStorageOffset + SaveFields.Gil);
+        Assert.Equal(SaveState.FrontlineOffset, SaveFile.ScriptStorageOffset + SaveFields.PartyFrontline);
+        Assert.Equal(SaveState.BacklineOffset, SaveFile.ScriptStorageOffset + SaveFields.PartyBackline);
+        Assert.Equal(SaveState.KeyItemsOffset, SaveFile.ScriptStorageOffset + SaveFields.KeyItems);
+        Assert.Equal(SaveState.ScenarioOffset, SaveFile.ScriptStorageOffset + SaveFields.StoryProgress);
+        Assert.Equal(SaveState.PlyOffset, SaveFile.ScriptStorageOffset + 0x53e0);
+        Assert.Equal(SaveState.NamesOffset, SaveFile.ScriptStorageOffset + SaveFields.CharacterNames);
+    }
+
+    [Fact]
     public void ViewerSaveReadsTheStateBlockWithoutTheTail()
     {
         byte[] bytes = new byte[ViewerSave.FileSize];
