@@ -1,0 +1,349 @@
+#nullable enable
+// FFXU (lane R9, flora): generated ground cover — small woodland ferns and low clover/leafy rosettes scattered into
+// the room's grassy ground, denser along path edges and beside walls/rocks. Original procedural meshes and shader.
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using FFXU.Runtime.Looks.Foliage;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace FFXU.Runtime.Looks.Flora
+{
+    internal sealed class FloraGroundCover : IDisposable
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct Item
+        {
+            public Vector3 Position;
+            public float Seed;
+            public Vector2 Uv;
+            public float Scale;
+            public float Kind; // 0 = small fern rosette, 1 = clover/leafy ground cover
+            public Vector4 Colour;
+        }
+
+        internal const int Stride = 48;
+        private static readonly int ItemsId = Shader.PropertyToID("_FloraItems");
+        private static readonly int BaseId = Shader.PropertyToID("_InstanceBase");
+        private static readonly int MaxDistId = Shader.PropertyToID("_MaxDistance");
+        private static readonly int TexId = Shader.PropertyToID("_Tex");
+        private static readonly int MaterialColourId = Shader.PropertyToID("_MaterialColour");
+        private static readonly int FogEffectId = Shader.PropertyToID("_FogEffect");
+        private static readonly int UvOffsetId = Shader.PropertyToID("_UvOffset");
+        private static readonly int EmissivenessId = Shader.PropertyToID("_Emissiveness");
+        private static readonly int AtlasId = Shader.PropertyToID("_FloraAtlas");
+
+        private sealed class Group
+        {
+            public Material Source = null!;
+            public int FernStart, FernCount, CloverStart, CloverCount;
+            public readonly MaterialPropertyBlock FernBlock = new MaterialPropertyBlock();
+            public readonly MaterialPropertyBlock CloverBlock = new MaterialPropertyBlock();
+        }
+
+        private readonly Material? _material;
+        private readonly Mesh _fernMesh, _cloverMesh;
+        private readonly List<Group> _groups = new List<Group>();
+        private GraphicsBuffer? _buffer;
+
+        public int Ferns { get; private set; }
+        public int Clovers { get; private set; }
+        public int Total => Ferns + Clovers;
+        public float MaxDistance { get; set; } = 300f;
+        public int MaxItems { get; set; } = 14000;
+
+        public FloraGroundCover()
+        {
+            var shader = Resources.Load<Shader>("FloraCover");
+            if (shader != null && shader.isSupported && SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null
+                && SystemInfo.maxComputeBufferInputsVertex > 0)
+            {
+                _material = new Material(shader) { name = "FloraCover", enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
+                _material.SetTexture(AtlasId, FloraTextures.Atlas);
+            }
+            _fernMesh = SmallFernMesh();
+            _cloverMesh = CloverMesh();
+        }
+
+        public void Build(IReadOnlyList<FoliageGrass.Ground> ground, float density, Func<Vector3, bool>? onGround, FloraEdgeMap? edges)
+        {
+            Clear();
+            if (ground == null || ground.Count == 0 || density <= 0f) return;
+
+            var meshes = new Dictionary<Mesh, (Vector3[] V, Vector3[] N, Vector2[] Uv0, Vector2[] Uv1, Color[] C)>();
+            var byMat = new Dictionary<Material, (List<Item> Ferns, List<Item> Clovers)>();
+            var matOrder = new List<Material>();
+
+            float totalArea = 0f;
+            var sources = new List<(FoliageGrass.Ground G, Vector3[] V, Vector3[] N, Vector2[] Uv, Color[] C, int[] Tris, Matrix4x4 M)>();
+            for (int i = 0; i < ground.Count; i++)
+            {
+                var g = ground[i];
+                if (g.Renderer == null || g.Mesh == null || g.Material == null || g.GreenShare < 0) continue;
+                if (!g.Mesh.isReadable || g.Submesh < 0 || g.Submesh >= g.Mesh.subMeshCount) continue;
+                if (!meshes.TryGetValue(g.Mesh, out var d))
+                    meshes[g.Mesh] = d = (g.Mesh.vertices, g.Mesh.normals, g.Mesh.uv, g.Mesh.uv2, g.Mesh.colors);
+                bool uv1 = g.Material.IsKeywordEnabled("FFX_UV1");
+                var uvs = uv1 && d.Uv1.Length == d.V.Length ? d.Uv1 : d.Uv0;
+                var tris = g.Mesh.GetTriangles(g.Submesh);
+                var m = g.Renderer.localToWorldMatrix;
+                totalArea += FoliageGrass.UpArea(d.V, tris, d.N, m);
+                sources.Add((g, d.V, d.N, uvs, d.C, tris, m));
+            }
+            if (totalArea > 0f && MaxItems > 0) density = Mathf.Min(density, MaxItems / totalArea);
+
+            foreach (var s in sources)
+            {
+                if (!byMat.TryGetValue(s.G.Material, out var lists))
+                {
+                    lists = (new List<Item>(), new List<Item>());
+                    byMat[s.G.Material] = lists;
+                    matOrder.Add(s.G.Material);
+                }
+                int fBefore = lists.Ferns.Count, cBefore = lists.Clovers.Count;
+                Scatter(s.V, s.Uv, s.C, s.N, s.Tris, s.M, density, edges, lists.Ferns, lists.Clovers);
+                if (onGround != null)
+                {
+                    int fTotal = lists.Ferns.Count - fBefore, cTotal = lists.Clovers.Count - cBefore;
+                    int fKept = FilterGround(lists.Ferns, fBefore, onGround);
+                    int cKept = FilterGround(lists.Clovers, cBefore, onGround);
+                    int total = fTotal + cTotal, kept = fKept + cKept;
+                    if (total > 0 && kept < total * .4f)
+                    {
+                        lists.Ferns.RemoveRange(fBefore, lists.Ferns.Count - fBefore);
+                        lists.Clovers.RemoveRange(cBefore, lists.Clovers.Count - cBefore);
+                    }
+                }
+            }
+
+            var all = new List<Item>();
+            foreach (var mat in matOrder)
+            {
+                var (ferns, clovers) = byMat[mat];
+                if (ferns.Count == 0 && clovers.Count == 0) continue;
+                var g = new Group { Source = mat };
+                g.FernStart = all.Count; g.FernCount = ferns.Count;
+                all.AddRange(ferns);
+                g.CloverStart = all.Count; g.CloverCount = clovers.Count;
+                all.AddRange(clovers);
+                Ferns += ferns.Count;
+                Clovers += clovers.Count;
+                _groups.Add(g);
+            }
+            if (all.Count > 0 && _material != null)
+            {
+                _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, all.Count, Stride) { name = "FloraGroundCover" };
+                _buffer.SetData(all);
+            }
+        }
+
+        private static int FilterGround(List<Item> list, int before, Func<Vector3, bool> onGround)
+        {
+            int kept = before;
+            for (int i = before; i < list.Count; i++)
+                if (onGround(list[i].Position)) list[kept++] = list[i];
+            list.RemoveRange(kept, list.Count - kept);
+            return kept - before;
+        }
+
+        internal static void Scatter(Vector3[] vertices, Vector2[] uvs, Color[] colours, Vector3[] normals, int[] triangles,
+            Matrix4x4 localToWorld, float density, FloraEdgeMap? edges, List<Item> ferns, List<Item> clovers)
+        {
+            bool hasUv = uvs != null && uvs.Length == vertices.Length;
+            bool hasCol = colours != null && colours.Length == vertices.Length;
+            bool hasNorm = normals != null && normals.Length == vertices.Length;
+            var normalMatrix = localToWorld.inverse.transpose;
+            const float invUnit2 = 1f / (FoliageGrass.UnitsPerMetre * FoliageGrass.UnitsPerMetre);
+            for (int t = 0; t + 2 < triangles.Length; t += 3)
+            {
+                int i0 = triangles[t], i1 = triangles[t + 1], i2 = triangles[t + 2];
+                var a = localToWorld.MultiplyPoint3x4(vertices[i0]);
+                var b = localToWorld.MultiplyPoint3x4(vertices[i1]);
+                var c = localToWorld.MultiplyPoint3x4(vertices[i2]);
+                var cross = Vector3.Cross(b - a, c - a);
+                float len = cross.magnitude;
+                if (len < 1e-8f) continue;
+                var n = cross / len;
+                if (hasNorm)
+                {
+                    var vn = normalMatrix.MultiplyVector(normals[i0] + normals[i1] + normals[i2]);
+                    if (Vector3.Dot(vn, n) < 0) n = -n;
+                }
+                else if (localToWorld.determinant < 0) n = -n;
+                if (n.y <= FoliageGrass.UpFacing) continue;
+                float area = len * .5f * invUnit2;
+                var centre = (a + b + c) * (1f / 3f);
+                uint state = FloraRng.SeedAt(centre, t + 137);
+                float edge = edges != null ? edges.EdgeBoost(centre) : 0f;
+                float expected = area * density * (1f + edge * .85f);
+                int count = (int)expected;
+                if (FloraRng.Next(ref state) < expected - count) count++;
+                for (int k = 0; k < count; k++)
+                {
+                    float r1 = Mathf.Sqrt(FloraRng.Next(ref state)), r2 = FloraRng.Next(ref state);
+                    float wa = 1f - r1, wb = r1 * (1f - r2), wc = r1 * r2;
+                    var pos = a * wa + b * wb + c * wc;
+                    float seed = FloraRng.Next(ref state);
+                    float patch = FloraRng.PatchNoise(pos.x, pos.z, .022f, 41);
+                    float pe = edges != null ? edges.EdgeBoost(pos) : edge;
+                    // ferns cluster along path edges, rocks and damp patches; clover spreads as lush low ground cover
+                    bool isFern = pe > .35f ? (FloraRng.Next(ref state) < .46f) : (patch > .58f && FloraRng.Next(ref state) < .32f);
+                    var item = new Item
+                    {
+                        Position = pos,
+                        Seed = seed,
+                        Uv = hasUv ? uvs[i0] * wa + uvs[i1] * wb + uvs[i2] * wc : Vector2.zero,
+                        Scale = isFern ? Mathf.Lerp(.68f, 1.25f, FloraRng.Next(ref state)) * (1f + pe * .28f)
+                                       : Mathf.Lerp(.70f, 1.35f, FloraRng.Next(ref state)),
+                        Kind = isFern ? 0f : 1f,
+                        Colour = hasCol ? (Vector4)(colours[i0] * wa + colours[i1] * wb + colours[i2] * wc) : Vector4.one,
+                    };
+                    if (isFern) ferns.Add(item); else clovers.Add(item);
+                }
+            }
+        }
+
+        public void QueueDraws(FloraDrawPass pass)
+        {
+            if (_buffer == null || _material == null || Total == 0) return;
+            foreach (var g in _groups)
+            {
+                if (g.Source == null) continue;
+                if (g.FernCount > 0)
+                {
+                    SetupBlock(g.FernBlock, g.Source, g.FernStart);
+                    pass.Add(_fernMesh, _material, g.FernCount, g.FernBlock);
+                }
+                if (g.CloverCount > 0)
+                {
+                    SetupBlock(g.CloverBlock, g.Source, g.CloverStart);
+                    pass.Add(_cloverMesh, _material, g.CloverCount, g.CloverBlock);
+                }
+            }
+        }
+
+        private void SetupBlock(MaterialPropertyBlock block, Material source, int start)
+        {
+            block.SetBuffer(ItemsId, _buffer);
+            block.SetInteger(BaseId, start);
+            block.SetFloat(MaxDistId, Mathf.Max(MaxDistance, 1f));
+            var tex = source.HasProperty(TexId) ? source.GetTexture(TexId) : null;
+            block.SetTexture(TexId, tex != null ? tex : Texture2D.whiteTexture);
+            block.SetVector(MaterialColourId, source.HasProperty(MaterialColourId) ? source.GetVector(MaterialColourId) : Vector4.one);
+            float fog = source.HasProperty(FogEffectId) ? source.GetFloat(FogEffectId) : 1f;
+            block.SetFloat(FogEffectId, source.IsKeywordEnabled("FFX_FOG") ? fog : 0f);
+            block.SetVector(UvOffsetId, source.IsKeywordEnabled("FFX_UV_SCROLL") && source.HasProperty(UvOffsetId) ? source.GetVector(UvOffsetId) : Vector4.zero);
+            block.SetVector(EmissivenessId, source.HasProperty(EmissivenessId) ? source.GetVector(EmissivenessId) : Vector4.zero);
+        }
+
+        public void Clear()
+        {
+            _buffer?.Release();
+            _buffer = null;
+            _groups.Clear();
+            Ferns = Clovers = 0;
+        }
+
+        public void Dispose()
+        {
+            Clear();
+            if (_material != null) CoreUtils.Destroy(_material);
+            if (_fernMesh != null) CoreUtils.Destroy(_fernMesh);
+            if (_cloverMesh != null) CoreUtils.Destroy(_cloverMesh);
+        }
+
+        /// <summary>
+        /// Original procedural small woodland fern rosette: 6 arching curved fronds mapped to Quadrant 1 of
+        /// <see cref="FloraTextures.Atlas"/> (pinnate fern frond, UV 0.5..1.0, 0..0.5).
+        /// </summary>
+        internal static Mesh SmallFernMesh()
+        {
+            const int fronds = 6;
+            float[] tPos = { 0f, .30f, .62f, .86f, 1f };
+            float[] archY = { 0f, .44f, .74f, .82f, .68f };
+            var verts = new List<Vector3>();
+            var norms = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var cols = new List<Color>();
+            var idx = new List<int>();
+            for (int f = 0; f < fronds; f++)
+            {
+                float ang = f * (Mathf.PI * 2f / fronds) + (f % 2) * .24f;
+                float length = (f % 2 == 0) ? 2.5f : 1.95f;
+                float lift = (f % 2 == 0) ? 2.0f : 1.55f;
+                float hw = length * .44f;
+                Vector3 fwd = new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
+                Vector3 right = new Vector3(-fwd.z, 0f, fwd.x);
+                int bv = verts.Count;
+                for (int s = 0; s < tPos.Length; s++)
+                {
+                    float t = tPos[s];
+                    Vector3 mid = fwd * (t * length) + Vector3.up * (archY[s] * lift);
+                    verts.Add(mid - right * hw + Vector3.up * .05f);
+                    verts.Add(mid + right * hw + Vector3.up * .05f);
+                    norms.Add((Vector3.up - right * .25f).normalized);
+                    norms.Add((Vector3.up + right * .25f).normalized);
+                    uvs.Add(new Vector2(.51f, Mathf.Lerp(.01f, .49f, t)));
+                    uvs.Add(new Vector2(.99f, Mathf.Lerp(.01f, .49f, t)));
+                    cols.Add(new Color(t, Mathf.Lerp(.68f, 1.02f, t), 0f, 1f));
+                    cols.Add(new Color(t, Mathf.Lerp(.68f, 1.02f, t), 0f, 1f));
+                }
+                for (int s = 0; s < tPos.Length - 1; s++)
+                {
+                    int a = bv + s * 2, c = a + 2;
+                    idx.Add(a); idx.Add(c); idx.Add(a + 1);
+                    idx.Add(a + 1); idx.Add(c); idx.Add(c + 1);
+                }
+            }
+            var mesh = new Mesh { name = "FloraSmallFern", hideFlags = HideFlags.HideAndDontSave };
+            mesh.SetVertices(verts); mesh.SetNormals(norms); mesh.SetUVs(0, uvs); mesh.SetColors(cols);
+            mesh.SetIndices(idx, MeshTopology.Triangles, 0, calculateBounds: false);
+            mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e4f);
+            mesh.UploadMeshData(true);
+            return mesh;
+        }
+
+        /// <summary>
+        /// Original procedural clover / low broad-leaf rosette: 3 slightly tilted layered quads mapped to Quadrant 2
+        /// of <see cref="FloraTextures.Atlas"/> (3-lobed clover cluster, UV 0..0.5, 0.5..1.0).
+        /// </summary>
+        internal static Mesh CloverMesh()
+        {
+            const int layers = 3;
+            var verts = new List<Vector3>();
+            var norms = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var cols = new List<Color>();
+            var idx = new List<int>();
+            for (int l = 0; l < layers; l++)
+            {
+                float ang = l * 2.0944f;
+                float r = l == 0 ? 1.25f : .95f;
+                float h = .32f + l * .22f;
+                Vector3 fwd = new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
+                Vector3 right = new Vector3(-fwd.z, 0f, fwd.x);
+                Vector3 center = fwd * (l * .25f) + Vector3.up * h;
+                int b = verts.Count;
+                verts.Add(center - fwd * r - right * r);
+                verts.Add(center - fwd * r + right * r);
+                verts.Add(center + fwd * r - right * r + Vector3.up * .18f);
+                verts.Add(center + fwd * r + right * r + Vector3.up * .18f);
+                Vector3 n = (Vector3.up - fwd * .15f).normalized;
+                for (int k = 0; k < 4; k++) norms.Add(n);
+                uvs.Add(new Vector2(.01f, .51f)); uvs.Add(new Vector2(.49f, .51f));
+                uvs.Add(new Vector2(.01f, .99f)); uvs.Add(new Vector2(.49f, .99f));
+                float ao = Mathf.Lerp(.74f, 1.0f, l / 2f);
+                for (int k = 0; k < 4; k++) cols.Add(new Color(.5f + l * .2f, ao, 1f, 1f));
+                idx.Add(b); idx.Add(b + 2); idx.Add(b + 1);
+                idx.Add(b + 1); idx.Add(b + 2); idx.Add(b + 3);
+            }
+            var mesh = new Mesh { name = "FloraClover", hideFlags = HideFlags.HideAndDontSave };
+            mesh.SetVertices(verts); mesh.SetNormals(norms); mesh.SetUVs(0, uvs); mesh.SetColors(cols);
+            mesh.SetIndices(idx, MeshTopology.Triangles, 0, calculateBounds: false);
+            mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e4f);
+            mesh.UploadMeshData(true);
+            return mesh;
+        }
+    }
+}
