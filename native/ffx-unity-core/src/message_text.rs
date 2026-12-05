@@ -18,6 +18,14 @@ const MSG_BANK: u32 = 0x0132_6b82;
 const MSG_WINDOWS: u32 = 0x0132_6d70;
 const MSG_NONE: u32 = 0x0132_5b74;
 const MSG_VARS: u32 = 0x0186_9ab0;
+/// `g_MsgTable` (`0x0186_8a90`): per-window selection / number-entry records
+/// (`+1` armed state 1, `+2` i8 cursor column, `+5` i8 digit count, `+0xc` value;
+/// `TODrawSelectCursor` / `TOFuncPadMessageInputValue`).
+const MSG_TABLE: u32 = 0x0186_8a90;
+/// Synthetic 2-byte `0x10` markers emitted around the selected digit of an
+/// active number-entry window (`{10:5e}D{10:5f}`), rendered by `MessageView`.
+const DIGIT_CURSOR_BEGIN: [u8; 2] = [0x10, 0x5e];
+const DIGIT_CURSOR_END: [u8; 2] = [0x10, 0x5f];
 // These two words are never read through the actual guest arena.
 const SCRATCH: u32 = 0xffff_ff00;
 const MAX_SOURCE: u32 = 2048;
@@ -275,6 +283,24 @@ fn albhed_text(mem: &mut Overlay<'_>, bytes: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Selected digit column (0-based from the left) of an active number-entry
+/// message window (`TODrawSelectCursor`, `ffx-glue-other/src/h4b_c.rs`):
+/// `g_MsgWindows[window] +0x1c == 2` and `g_MsgTable[window] +1 == 1`.
+/// Reading through `Overlay` records cache dependencies so moving the cursor
+/// with Left/Right or confirming invalidates `TextCache`.
+fn number_entry_cursor(mem: &Overlay<'_>, window: u32) -> Option<usize> {
+    let msg_win: u32 = mem.read(TO_MSG_WINDOWS + window * 4);
+    if msg_win == 0 || mem.read::<u16>(msg_win + 0x1c) != 2 {
+        return None;
+    }
+    let sel: u32 = mem.read(MSG_TABLE + window * 4);
+    if sel == 0 || mem.read::<u8>(sel + 1) != 1 {
+        return None;
+    }
+    let col: i8 = mem.read(sel + 2);
+    usize::try_from(col).ok()
+}
+
 fn expand(
     mem: &mut Overlay<'_>,
     window: u32,
@@ -314,6 +340,20 @@ fn expand(
                 && let Some(replacement) = read_game_text(mem, at, MAX_SOURCE)
                 && replacement != code
             {
+                if c == 0x10
+                    && (0x50..=0x57).contains(&arg)
+                    && depth == 0
+                    && let Some(col) = number_entry_cursor(mem, window)
+                    && col < replacement.len()
+                    && out.len() + replacement.len() + 4 <= MAX_OUTPUT
+                {
+                    out.extend_from_slice(&replacement[..col]);
+                    out.extend_from_slice(&DIGIT_CURSOR_BEGIN);
+                    out.push(replacement[col]);
+                    out.extend_from_slice(&DIGIT_CURSOR_END);
+                    out.extend_from_slice(&replacement[col + 1..]);
+                    continue;
+                }
                 expand(mem, window, &replacement, depth + 1, budget, out);
                 continue;
             }

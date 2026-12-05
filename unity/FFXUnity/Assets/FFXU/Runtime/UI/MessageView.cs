@@ -161,16 +161,32 @@ namespace FFXU.Runtime.UI
                 var output = new StringBuilder();
                 string color = null;
                 bool align = false;
+                bool digitCursor = false;
                 text = text.Trim('\r', '\n', ' ');
                 void Span()
                 {
-                    if (!_rich || color == Palette[_color]) return;
+                    if (!_rich || digitCursor || color == Palette[_color]) return;
                     if (color != null) output.Append("</color>");
                     color = Palette[_color];
                     if (color != null) output.Append("<color=").Append(color).Append('>');
                 }
+                void BeginDigitCursor()
+                {
+                    if (!_rich || digitCursor) return;
+                    if (color != null) { output.Append("</color>"); color = null; }
+                    // Lane B47 (step 6): match the game's teal digit highlight box (0x80008080) in FFXU's palette
+                    output.Append("<mark=#2bb6c966 padding=\"4,4,1,1\"><color=#ffe085><b><u>");
+                    digitCursor = true;
+                }
+                void EndDigitCursor()
+                {
+                    if (!digitCursor) return;
+                    output.Append("</u></b></color></mark>");
+                    digitCursor = false;
+                }
                 void EndLine()
                 {
+                    EndDigitCursor();
                     if (color != null) { output.Append("</color>"); color = null; }
                     if (align) { output.Append("</align>"); align = false; }
                 }
@@ -241,10 +257,15 @@ namespace FFXU.Runtime.UI
                             if (FFXU.Runtime.UI.Text.ButtonCodes.Label(arg) is { } label) Button(label);
                             else Unknown(token);
                             break;
+                        case 0x10:
+                            // Lane B47 (step 6): selected digit in a number-entry window ({10:5e}D{10:5f})
+                            if (arg == 0x5e) BeginDigitCursor();
+                            else if (arg == 0x5f) EndDigitCursor();
+                            break;
                         // Breaks/timers and choice markers are handled by the window; icon packets
                         // are not text. 08/0d are no-ops and the other group-4 bytes do not draw.
                         case 0x01: case 0x02: case 0x05: case 0x06: case 0x08: case 0x09:
-                        case 0x0c: case 0x0d: case 0x0e: case 0x0f: case 0x10: case 0x11:
+                        case 0x0c: case 0x0d: case 0x0e: case 0x0f: case 0x11:
                         case 0x14: case 0x15: case 0x18:
                         case 0x24: case 0x25: case 0x26: case 0x27: case 0x28: case 0x29: case 0x2a: case 0x2b:
                             break;

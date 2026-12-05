@@ -24,7 +24,7 @@ namespace FFXU.Runtime.SelfTests
     /// </summary>
     internal sealed class TutorialTextTest : MonoBehaviour
     {
-        private const int Confirm = 0x1c, Up = 0xc8, Down = 0xd0, SwitchKey = 0x10; // Enter, Up, Down, Q (L1)
+        private const int Confirm = 0x1c, Up = 0xc8, Down = 0xd0, Left = 0xcb, Right = 0xcd, SwitchKey = 0x10; // Enter, Up, Down, Left, Right, Q (L1)
         private static readonly Key[] Arrows = { Key.UpArrow, Key.DownArrow, Key.LeftArrow, Key.RightArrow };
         private const double StallSeconds = 5;
 
@@ -38,8 +38,9 @@ namespace FFXU.Runtime.SelfTests
         private int _shots, _wantBattles, _battlesStarted, _battlesEnded, _wantShots;
         private double _seconds, _deadline, _progress, _nextTap, _fightSince;
         private uint _lastUpdate, _tapAt;
-        private bool _done, _watch, _inBattle, _walking, _walkStarted;
-        private string _menuSeen = "", _lastHelp = "", _lastStatus = "";
+        private bool _done, _watch, _oaka, _inBattle, _walking, _walkStarted;
+        private string _menuSeen = "", _lastHelp = "", _lastStatus = "", _oakaFirstRaw = "";
+        private int _oakaStage;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -50,8 +51,9 @@ namespace FFXU.Runtime.SelfTests
 
         private void Start()
         {
+            _oaka = GameSettings.Flag("oaka-check");
             _watch = GameSettings.Arg("tutorial-watch") != null;
-            _seconds = GameSettings.Int("tutorial-watch", GameSettings.Int("tutorial-seconds", 180));
+            _seconds = GameSettings.Int("tutorial-watch", GameSettings.Int("tutorial-seconds", _oaka ? 90 : 180));
             _wantBattles = GameSettings.Int("tutorial-battles", 2);
             _wantShots = GameSettings.Int("tutorial-max-shots", 30);
             string arg = GameSettings.Arg("tutorial-shots") ?? "tutorial-text";
@@ -104,6 +106,12 @@ namespace FFXU.Runtime.SelfTests
                 return;
             }
 
+            if (_oaka)
+            {
+                DriveOaka(host, ui, s, now);
+                return;
+            }
+
             if (_watch)
             {
                 // Watch mode: confirm through dialogue once captured so multiple subtitles can be inspected.
@@ -131,6 +139,101 @@ namespace FFXU.Runtime.SelfTests
             {
                 host.TapUpdates(Confirm, 2);
                 _nextTap = now + 0.8;
+            }
+        }
+
+        private void DriveOaka(GameHost host, Ui ui, Snapshot s, double now)
+        {
+            // Check if any open message window shows the number-entry cursor ({10:5e})
+            foreach (var m in s.Messages)
+            {
+                if (m.State != 2) continue;
+                string raw = ui.GameText.Message(s, m);
+                if (!raw.Contains("{10:5e}")) continue;
+                Steer(host, Vector3.zero, 1);
+                if (_oakaStage == 0 && HasSettled(m.Window, now, 0.35))
+                {
+                    _oakaFirstRaw = raw;
+                    _oakaStage = 1;
+                    string f1 = Path.Combine(_dir, $"oaka-digit-1-u{s.Update}.png");
+                    ScreenCapture.CaptureScreenshot(f1);
+                    Debug.Log($"ffx tutorial-text: oaka digit 1 shot {Path.GetFileName(f1)} win={m.Window} choice={m.Choice} raw=\"{raw.Replace('\n', ' ')}\"");
+                    host.TapUpdates(Left, 2);
+                    _nextTap = now + 0.8;
+                    return;
+                }
+                if (_oakaStage == 1)
+                {
+                    if (raw != _oakaFirstRaw)
+                    {
+                        _oakaStage = 2;
+                        string f2 = Path.Combine(_dir, $"oaka-digit-2-u{s.Update}.png");
+                        ScreenCapture.CaptureScreenshot(f2);
+                        Debug.Log($"ffx tutorial-text: oaka digit 2 shot {Path.GetFileName(f2)} win={m.Window} choice={m.Choice} raw=\"{raw.Replace('\n', ' ')}\"");
+                        Finish(true, "captured O'aka number entry cursor on two different digits");
+                        return;
+                    }
+                    if (now >= _nextTap)
+                    {
+                        host.TapUpdates(Right, 2);
+                        _nextTap = now + 0.8;
+                    }
+                    return;
+                }
+                return;
+            }
+
+            if (s.World.MapLoading || s.World.MapChange) return;
+
+            // If a choice window is open (e.g. O'aka's menu), pick the row mentioning "Lend" or confirm.
+            if (ui.Messages.Choices is { ShownRows: > 0 } choices && now >= _nextTap)
+            {
+                Steer(host, Vector3.zero, 1);
+                int want = 0;
+                for (int i = 0; i < choices.ShownRows; i++)
+                {
+                    string rowText = choices.RowText(i);
+                    if (rowText.IndexOf("lend", StringComparison.OrdinalIgnoreCase) >= 0) { want = i; break; }
+                }
+                if (choices.Cursor >= 0 && choices.Cursor != want)
+                    host.TapUpdates(choices.Cursor < want ? Down : Up, 1);
+                else
+                    host.TapUpdates(Confirm, 2);
+                _nextTap = now + 0.7;
+                return;
+            }
+
+            // Dialogue without player control: confirm through it.
+            if (!s.World.PlayerControl)
+            {
+                Steer(host, Vector3.zero, 1);
+                if (now >= _nextTap) { host.TapUpdates(Confirm, 2); _nextTap = now + 0.7; }
+                return;
+            }
+
+            // Walk toward the nearest non-player actor (O'aka in slik02) and talk to him.
+            if (!PlayerAt(s, out var me)) return;
+            Vector3 target = default;
+            float best = float.MaxValue;
+            foreach (var a in s.Actors)
+            {
+                if (a.Player || !a.Drawn) continue;
+                var pos = GameStateView.FieldPoint(new Vector3(a.Position[0], a.Position[1], a.Position[2]));
+                float d = Flat(pos - me).magnitude;
+                if (d < best) { best = d; target = pos; }
+            }
+            if (best < float.MaxValue)
+            {
+                if (best > 18f)
+                {
+                    host.Capture(this, true);
+                    Steer(host, Flat(target - me), 1);
+                }
+                else
+                {
+                    Steer(host, Vector3.zero, 1);
+                    if (now >= _nextTap) { host.TapUpdates(Confirm, 2); _nextTap = now + 0.7; }
+                }
             }
         }
 
