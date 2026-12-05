@@ -262,12 +262,13 @@ namespace FFXU.Runtime.UI
 
         internal void Start()
         {
+            var previous = Current;
             Current = this;
             _warming = false;
             _camera = Ui.Camera;
-            // Only a backdrop rests the world camera, so a camera that is off here is one the backdrop under this
-            // menu (the field menu's, when the Esc menu opens over it) is handing back: this menu captures the world.
-            _cameraEnabled = _camera != null;
+            // A camera a previous backdrop rested (the field menu's, when the Esc menu opens over it) is handed back
+            // with the screen: this menu captures the world. Any other disabled camera stays as it was.
+            _cameraEnabled = _camera != null && (_camera.enabled || previous != null && previous != this);
             _capturedAt = -1;
             _wantedAt = Time.frameCount;
             _mode = Resolve(Settings.Mode, CausticGlass.Supported);

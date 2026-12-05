@@ -53,8 +53,8 @@ namespace FFXU.Runtime.UI
         internal static bool MenuOpen(Snapshot s)
         {
             if (s == null || !s.Save.Valid || s.World.Battle || s.Menus.EscMenu || s.SphereGrid.Open) return false;
-            // 0xa is the save machine's idle value after a save or load (PcMenuRouting), not a save screen.
-            if (s.Menus.SaveState != 0 && s.Menus.SaveState != 0xa) return false;
+            // the save machine's states with a screen (1..6, 0xb..0x11, 0x15..0x1b); idle and 0x14 are play
+            if (SaveLoadView.MachineShowsScreen(s.Menus.SaveState)) return false;
             return (s.Menus.MainMask & ~OtherSlots) != 0;
         }
 
@@ -86,6 +86,7 @@ namespace FFXU.Runtime.UI
         public void Dispose()
         {
             _backdrop.Dispose();
+            _backdrop.Still?.RemoveFromHierarchy();
             _layer.RemoveFromHierarchy();
         }
     }
