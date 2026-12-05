@@ -37,6 +37,37 @@ A chosen resolution, window mode and monitor are kept in `settings.json` (`Width
 
 **Hidden parts.** The game hides a character's model parts with each model's hide flag (`Ch_ModelSetHide`: Rikku's face with goggles after Klikk, `Native_7080_ChrSetAltParts`, and any part with `Native_5054_ChrSetPartHide`). The state API's snapshot has no such flag, so the native core reads it for the drawn update (`ffxu_hidden_parts`, `native/include/ffx_unity_parts.h`). `HiddenParts` then cuts away the submeshes of those model ids (the importer's `ffx_model_id`) with a per-submesh `_AlphaThreshold` above any alpha. The pose reports log `hidden models ... (applied ...)` and each part's state (`parts [model on|off bounds]`).
 
+## Turn-bar avatars
+
+Each battler in the turn-order bar is its own model drawn live into a disc (`BattlePortraits`). The party are framed on
+their head bones. Every fiend and aeon gets one of four framing modes (lane B37, `PortraitFraming`), decided once per
+model and logged as `ffx portraits: chr mNNN framed MODE (by shape|by model; ...)`:
+
+- **humanoid**: head and shoulders, for a body taller than it is long with its head on top (Qactuar, Sinspawn Echuilles).
+- **quadruped**: the head and the front of the body, seen from the side and a little in front, for a long body with its
+  head towards one end (Dingo, Melusine, Kusariqqu, Condor).
+- **midpoint**: the middle 80% of the body each way, for round or odd bodies (Larva, flans, Aerouge, Buer, Lord Ochu,
+  Geosgaeno, Sinspawn Geneaux); a head point on the body (a flan's face) stays in the picture.
+- **frame-all**: all of it, for bodies whose drawn parts fill little of their box (the elementals' orbs), and for a tall
+  curve whose head point is its tip (Geneaux's tentacles).
+
+Shape decides from about 190 of the model's own vertices, posed each frame: height against length, where the game's head
+point lies along the body and up it, and how much of the body's box its parts fill. A short table by model id
+(`PortraitFraming.ByModel`) names the owner's two: the Larva (m209, midpoint) and the Gold Element (m080, frame-all). The
+picture is then fit to the mode's part of the posed body as the portrait camera sees it, so it is centred on it. Every
+avatar, the party's and the aeons' included, has a light outline against its flat backdrop.
+
+`--selftest-portraits --devsave=N --battle=F,G,N [--portrait-large] [--portrait-shots=DIR]` starts that battle, waits for
+every avatar, and saves each one as the bar shows it (`DIR/F-G-N-INDEX-NAME.png`), the avatar texture and the screen.
+It logs each slot's framing (`framed MODE`, the body's box and where the head point is in it) and how the model fills
+its disc: the share, by quarter, where the filled pixels' middle is (in radii from the centre) and how far they span.
+Developer save 51 with `--battle=34,0,0` is the owner's Thunder Plains picture (the Larva and the Gold Element); `34,0,1`
+to `34,0,7` hold Melusine, Kusariqqu, Aerouge, Buer and Qactuars. For comparing:
+
+- `--portrait-mode=humanoid|quadruped|midpoint|frame-all` frames every fiend and aeon in one mode;
+- `--portrait-mode=legacy` keeps lane B28's framing (face part, else head point);
+- `--no-party-outline` outlines the fiends only, and `--no-portrait-outline` nobody.
+
 ## Ragdoll check
 
 KO'd fighters fall as ragdolls in the Remastered look (lane R5, `Runtime/Battle/Ragdolls/README.md`). The setting is "KO'd fighters: Ragdoll / Classic" on the Game page; `--ragdolls=on|off` overrides it for a run, and `--look=classic` always keeps the game's own behaviour.

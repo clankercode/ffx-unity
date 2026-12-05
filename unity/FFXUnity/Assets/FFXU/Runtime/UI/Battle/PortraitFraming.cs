@@ -135,10 +135,13 @@ namespace FFXU.Runtime.UI.Battle
             if (s.Points < 8 || !(s.Height > 1e-3f)) return PortraitMode.FrameAll;
             if (s.Solid < Sparse) return PortraitMode.FrameAll;
             float flat = Mathf.Max(s.Length, s.Width);
-            // stands tall with its head on top
-            if (s.Height >= 1.25f * flat && s.HeadUp >= .70f) return PortraitMode.Humanoid;
-            // long, with its head at one end
-            if (s.Length >= 1.3f * s.Height && s.HeadAtEnd >= .40f) return PortraitMode.Quadruped;
+            // stands tall with its head on top; a curve whose tip is the head point (Geneaux's tentacles: the point off at one
+            // end of a long reach) is not a figure with shoulders, and is shown whole
+            if (s.Height >= 1.25f * flat && s.HeadUp >= .70f)
+                return s.HeadAtEnd >= .60f && s.Length >= .60f * s.Height ? PortraitMode.FrameAll : PortraitMode.Humanoid;
+            // long, with its head towards one end. As measured: a Condor's head is .42 of the way to an end, a Dingo's .64,
+            // Melusine's .82; a broad shell with its face on one side (Sinspawn Geneaux) .32, Buer and Geosgaeno 0
+            if (s.Length >= 1.15f * s.Height && s.HeadAtEnd >= .40f) return PortraitMode.Quadruped;
             return PortraitMode.Midpoint;
         }
 
@@ -202,9 +205,14 @@ namespace FFXU.Runtime.UI.Battle
             depth /= n;
             // the middle 80% for midpoint; for the rest all but stray tips (a claw, a tail's end)
             float cut = mode == PortraitMode.Midpoint ? .10f : mode == PortraitMode.FrameAll ? .01f : .03f;
-            bool withHead = mode == PortraitMode.Humanoid || mode == PortraitMode.Quadruped;
-            Range(_u, n, cut, withHead ? 0 : float.NaN, out float u0, out float u1);
-            Range(_v, n, cut, withHead ? 0 : float.NaN, out float v0, out float v1);
+            // the head stays in the picture: always for a head mode, and for the others when the point is on the body (a
+            // flan's face at its top; the Larva's point floats above it); a quadruped's with room for the snout ahead of it
+            var inside = new Bounds(.5f * (lo + hi), hi - lo);
+            inside.Expand(.04f * extent);
+            bool withHead = mode == PortraitMode.Humanoid || mode == PortraitMode.Quadruped || inside.Contains(head);
+            float room = mode == PortraitMode.Quadruped ? HeadRoom * extent : 0;
+            Range(_u, n, cut, withHead ? 0 : float.NaN, room, out float u0, out float u1);
+            Range(_v, n, cut, withHead ? 0 : float.NaN, room, out float v0, out float v1);
             float pad = mode == PortraitMode.Midpoint ? 1.02f : 1.06f;
             radius = .5f * Mathf.Max(u1 - u0, v1 - v0) * pad;
             // never a speck: at least a tenth of the body
@@ -226,15 +234,15 @@ namespace FFXU.Runtime.UI.Battle
                 _su[m] = Vector3.Dot(q, right) / (z * tan); _sv[m] = Vector3.Dot(q, up) / (z * tan); m++;
             }
             if (m < 6) return true;
-            float hx = float.NaN, hy = float.NaN;
+            float hx = float.NaN, hy = float.NaN, hroom = 0;
             if (withHead)
             {
                 var q = head - eye;
                 float z = Vector3.Dot(eye - head, d);
-                if (z > 1e-3f) { hx = Vector3.Dot(q, right) / (z * tan); hy = Vector3.Dot(q, up) / (z * tan); }
+                if (z > 1e-3f) { hx = Vector3.Dot(q, right) / (z * tan); hy = Vector3.Dot(q, up) / (z * tan); hroom = room / (z * tan); }
             }
-            Range(_su, m, cut, hx, out float x0, out float x1);
-            Range(_sv, m, cut, hy, out float y0, out float y1);
+            Range(_su, m, cut, hx, hroom, out float x0, out float x1);
+            Range(_sv, m, cut, hy, hroom, out float y0, out float y1);
             float scale = .5f * Mathf.Max(x1 - x0, y1 - y0) * pad;
             if (!(scale > 1e-4f)) return true;
             // shift by the picture's own offset (at the centre's depth one unit across is the radius), then scale
@@ -242,6 +250,9 @@ namespace FFXU.Runtime.UI.Battle
             radius = Mathf.Max(radius * scale, .10f * extent, 1e-3f);
             return !float.IsNaN(centre.x + centre.y + centre.z + radius);
         }
+
+        /// <summary>The room kept round a quadruped's head point (its skull's back on a wolf), as a share of the body: the snout.</summary>
+        internal const float HeadRoom = .12f;
 
         private static float Flat(Vector3 v) => Mathf.Sqrt(v.x * v.x + v.z * v.z);
 
@@ -256,16 +267,19 @@ namespace FFXU.Runtime.UI.Battle
 
         /// <summary>
         /// The range of the first <paramref name="n"/> values between the <paramref name="cut"/> and 1 − cut
-        /// percentiles, widened to hold <paramref name="keep"/> (NaN: nothing to keep).
+        /// percentiles, widened to hold <paramref name="keep"/> (NaN: nothing to keep) and <paramref name="room"/> round it.
         /// </summary>
-        internal static void Range(float[] values, int n, float cut, float keep, out float lo, out float hi)
+        internal static void Range(float[] values, int n, float cut, float keep, out float lo, out float hi) =>
+            Range(values, n, cut, keep, 0, out lo, out hi);
+
+        internal static void Range(float[] values, int n, float cut, float keep, float room, out float lo, out float hi)
         {
             if (_sorted.Length < n) _sorted = new float[Mathf.NextPowerOfTwo(n)];
             Array.Copy(values, _sorted, n);
             Array.Sort(_sorted, 0, n);
             int a = Mathf.Clamp(Mathf.FloorToInt(cut * (n - 1)), 0, n - 1), b = Mathf.Clamp(Mathf.CeilToInt((1 - cut) * (n - 1)), 0, n - 1);
             lo = _sorted[a]; hi = _sorted[b];
-            if (!float.IsNaN(keep)) { lo = Mathf.Min(lo, keep); hi = Mathf.Max(hi, keep); }
+            if (!float.IsNaN(keep)) { lo = Mathf.Min(lo, keep - room); hi = Mathf.Max(hi, keep + room); }
         }
     }
 }

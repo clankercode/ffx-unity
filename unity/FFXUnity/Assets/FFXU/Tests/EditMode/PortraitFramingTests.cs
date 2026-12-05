@@ -143,6 +143,52 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void MidpointKeepsAHeadPointOnTheBody()
+        {
+            // a flan: its face at the top of a round body; the 80% picture must not cut it off
+            var body = Box(new Vector3(10, 10, 10), Vector3.zero);
+            var face = new Vector3(0, 9.8f, 4f);
+            var direction = new Vector3(0, .14f, 1);
+            Assert.That(PortraitFraming.Fit(PortraitMode.Midpoint, body, body.Length, face, direction, out var centre, out float radius), Is.True);
+            var seen = Seen(face, centre, radius, direction);
+            Assert.That(Mathf.Abs(seen.x), Is.LessThan(1f)); Assert.That(Mathf.Abs(seen.y), Is.LessThan(1f));
+        }
+
+        [Test]
+        public void ATallCurveWithItsTipAsTheHeadIsFramedWhole()
+        {
+            // Geneaux's tentacle as measured: 98.6 high, 68 long, the head point at its tip; a Qactuar (head centred) is not
+            var tentacle = new PortraitShape { Height = 98.6f, Length = 68f, Width = 54.2f, HeadAlong = .88f, HeadUp = 1, Solid = 1, Points = 192 };
+            Assert.That(PortraitFraming.Classify(tentacle), Is.EqualTo(PortraitMode.FrameAll));
+            var qactuar = new PortraitShape { Height = 7.2f, Length = 3.4f, Width = 4.9f, HeadAlong = .46f, HeadUp = .93f, Solid = 1, Points = 192 };
+            Assert.That(PortraitFraming.Classify(qactuar), Is.EqualTo(PortraitMode.Humanoid));
+            var echuilles = new PortraitShape { Height = 133.3f, Length = 71.8f, Width = 62.3f, HeadAlong = .39f, HeadUp = .99f, Solid = 1, Points = 192 };
+            Assert.That(PortraitFraming.Classify(echuilles), Is.EqualTo(PortraitMode.Humanoid));
+        }
+
+        [Test]
+        public void BroadOrCentredBodiesAreMidpointAsMeasured()
+        {
+            // Sinspawn Geneaux, a broad shell with its face on one side; Buer and Lord Ochu (the head in the middle);
+            // a flan (round); Geosgaeno; all as their battles measured them
+            var shapes = new[]
+            {
+                new PortraitShape { Height = 54.3f, Length = 64.7f, Width = 64.5f, HeadAlong = .66f, HeadUp = .77f, Solid = 1, Points = 192 },
+                new PortraitShape { Height = 24.7f, Length = 39.3f, Width = 9.2f, HeadAlong = .51f, HeadUp = .60f, Solid = 1, Points = 192 },
+                new PortraitShape { Height = 9.6f, Length = 10.2f, Width = 10.9f, HeadAlong = .57f, HeadUp = 1, Solid = 1, Points = 192 },
+                new PortraitShape { Height = 68.6f, Length = 91.4f, Width = 62.9f, HeadAlong = .50f, HeadUp = .93f, Solid = 1, Points = 192 },
+            };
+            foreach (var shape in shapes) Assert.That(PortraitFraming.Classify(shape), Is.EqualTo(PortraitMode.Midpoint), shape.ToString());
+            // a Dingo and Melusine as measured are quadrupeds
+            var dingo = new PortraitShape { Height = 12.8f, Length = 16.5f, Width = 11.5f, HeadAlong = .82f, HeadUp = .79f, Solid = 1, Points = 192 };
+            Assert.That(PortraitFraming.Classify(dingo), Is.EqualTo(PortraitMode.Quadruped));
+            var condor = new PortraitShape { Height = 15.6f, Length = 30.3f, Width = 28.0f, HeadAlong = .71f, HeadUp = .96f, Solid = 1, Points = 192 };
+            Assert.That(PortraitFraming.Classify(condor), Is.EqualTo(PortraitMode.Quadruped));
+            var melusine = new PortraitShape { Height = 10.5f, Length = 39.6f, Width = 13.9f, HeadAlong = .09f, HeadUp = .55f, Solid = 1, Points = 192 };
+            Assert.That(PortraitFraming.Classify(melusine), Is.EqualTo(PortraitMode.Quadruped));
+        }
+
+        [Test]
         public void FrameAllHoldsEveryPartInThePicture()
         {
             var parts = new List<Vector3[]>();
@@ -170,7 +216,8 @@ namespace FFXU.Tests
             var direction = new Vector3(.82f, .14f, .57f);
             Assert.That(PortraitFraming.Fit(PortraitMode.Quadruped, body, body.Length, head, direction, out var centre, out float radius), Is.True);
             var h = Seen(head, centre, radius, direction);
-            Assert.That(Mathf.Abs(h.x), Is.LessThan(1f)); Assert.That(Mathf.Abs(h.y), Is.LessThan(1f));
+            // the head with room round it for the snout
+            Assert.That(Mathf.Abs(h.x), Is.LessThan(.8f)); Assert.That(Mathf.Abs(h.y), Is.LessThan(.8f));
             // the tail end is past the picture's edge or at it: it shows the front, not all of the body
             var tail = Seen(new Vector3(0, 4, -15), centre, radius, direction);
             Assert.That(Mathf.Max(Mathf.Abs(tail.x), Mathf.Abs(tail.y)), Is.GreaterThan(.95f));
