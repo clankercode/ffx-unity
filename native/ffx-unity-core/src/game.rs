@@ -182,6 +182,8 @@ pub(crate) struct Game {
     pub(crate) shatter: Vec<u8>,
     /// Lane B22: `ffxu_hidden_parts`' result (asked for every frame).
     pub(crate) parts: Vec<u8>,
+    /// Lane B68: `ffxu_atel_workers`' held binary buffer (only filled while Atel view is open).
+    pub(crate) atel_workers: Vec<u8>,
     pub(crate) fx: Vec<u8>,
     pub(crate) fx_topologies: Arc<[u8]>,
     pub(crate) cloth: Vec<u8>,
@@ -340,6 +342,7 @@ impl Game {
             dream: Vec::new(),
             shatter: Vec::new(),
             parts: Vec::new(),
+            atel_workers: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
@@ -757,9 +760,8 @@ fn run_game(
     crate::movie_eof::register(&mut table);
     crate::fmod_trace::register(&mut table);
     crate::cloth_note::register(&mut table);
-    if crate::abi::diagnostics::atel_stall_enabled() {
-        crate::atel_stall::register(&mut table);
-    }
+    let atel_stall = crate::abi::diagnostics::atel_stall_enabled();
+    crate::atel_stall::register(&mut table, atel_stall);
     crate::abi::saves::register(&mut table, &documents);
     crate::fxevents::register(&mut table);
     crate::fxglow::register(&mut table);
@@ -852,6 +854,7 @@ mod tests {
             dream: Vec::new(),
             shatter: Vec::new(),
             parts: Vec::new(),
+            atel_workers: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),

@@ -776,6 +776,78 @@ impl Classic {
             .clone()
             .map_or_else(Vec::new, |o| std::mem::take(&mut *lock(&o.done)))
     }
+
+    /// Lane B68 (atel-view): the opened game folder (for `FFX.exe`'s native table).
+    #[must_use]
+    pub(crate) fn game_dir(&self) -> Option<PathBuf> {
+        lock(&self.open).as_ref().map(|o| o.game_dir.clone())
+    }
+
+    /// Lane B68 (atel-view): reads a raw file from the open classic archive.
+    pub(crate) fn read_archive(&self, path: &str) -> Result<Vec<u8>, String> {
+        let open = lock(&self.open)
+            .clone()
+            .ok_or_else(|| "classic archive is not open".to_string())?;
+        open.importer.read(path).map_err(|e| e.to_string())
+    }
+
+    /// Lane B68 (atel-view): resolves a field map number or event name to `(script_path, event_name, level, map)`.
+    #[must_use]
+    pub(crate) fn resolve_event_script(
+        &self,
+        map: u16,
+        event_name: &str,
+    ) -> Option<(String, String, String, u16)> {
+        let open = lock(&self.open).clone()?;
+        let table = open.importer.map_table();
+        let needle = event_name.trim_end_matches(".ebp");
+        for level in &table.levels {
+            for ev in &level.events {
+                if (!needle.is_empty() && ev.name.eq_ignore_ascii_case(needle))
+                    || (needle.is_empty() && ev.map == map)
+                {
+                    return Some((
+                        ev.script.clone(),
+                        ev.name.clone(),
+                        level.level.clone(),
+                        ev.map,
+                    ));
+                }
+            }
+        }
+        if map != 0 {
+            for level in &table.levels {
+                for ev in &level.events {
+                    if ev.map == map {
+                        return Some((
+                            ev.script.clone(),
+                            ev.name.clone(),
+                            level.level.clone(),
+                            ev.map,
+                        ));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Lane B68 (atel-view): finds an archive script path by suffix (`.ebp` or `.bin`).
+    #[must_use]
+    pub(crate) fn find_script_path(&self, needle: &str) -> Option<String> {
+        let open = lock(&self.open).clone()?;
+        let lower = needle.to_ascii_lowercase();
+        let mut hits = open.importer.list(&lower);
+        hits.sort();
+        hits.into_iter()
+            .find(|p| {
+                let pl = p.to_ascii_lowercase();
+                pl == lower
+                    || pl.ends_with(&format!("/{lower}"))
+                    || pl.ends_with(&format!("/{lower}.ebp"))
+                    || pl.ends_with(&format!("/{lower}.bin"))
+            })
+    }
 }
 
 #[cfg(test)]
