@@ -18,23 +18,35 @@ shared=$(cd -- "$(git -C "$root" rev-parse --path-format=absolute --git-common-d
 # A progress build goes first (take_build_lock --priority, tools/release.sh): while it waits, its PID is in
 # build.lock.next, and other takers hold back until it has the lock, so it takes the lock next when the running job
 # ends. A running job is never interrupted. (Checkouts that haven't merged this queue in the kernel as before.)
+# The entry is "PID START" (START: the process's start time in /proc/PID/stat), so a PID that a dead release left
+# behind and the kernel gave to another process blocks nobody.
+build_lock_me() { printf '%s %s\n' "$$" "$(cut -d' ' -f22 "/proc/$$/stat" 2>/dev/null)"; }
+# 0 when build.lock.next names a live process other than this shell; its PID in $next_pid
+build_lock_next_alive() {
+    local pid start
+    { read -r pid start < "$shared/.scratch/build.lock.next"; } 2>/dev/null || return 1
+    next_pid=$pid
+    [[ $pid =~ ^[0-9]+$ && $pid != "$$" ]] || return 1
+    [[ $(cut -d' ' -f22 "/proc/$pid/stat" 2>/dev/null) == "${start:-?}" ]]
+}
+# drop this shell's place in line (a release that got the lock, or ends early: its EXIT trap)
+build_lock_next_clear() { [[ $(cat "$shared/.scratch/build.lock.next" 2>/dev/null) == "$(build_lock_me)" ]] && rm -f -- "$shared/.scratch/build.lock.next"; return 0; }
 take_build_lock() {
     [[ -n ${FFXU_BUILD_LOCKED:-} ]] && return 0
-    local next=$shared/.scratch/build.lock.next said=0 holder
+    local next=$shared/.scratch/build.lock.next said=0 next_pid=""
     mkdir -p "$shared/.scratch"
     exec 8>"$shared/.scratch/build.lock"
     if [[ ${1:-} == --priority ]]; then
-        printf '%s\n' "$$" > "$next"
+        build_lock_me > "$next"
         if ! flock --exclusive --nonblock 8; then
             printf 'Waiting for the running FFXU build to end; this release goes next (%s/.scratch/build.lock)...\n' "$shared" >&2
             flock --exclusive 8
         fi
-        [[ $(cat "$next" 2>/dev/null) == "$$" ]] && rm -f -- "$next"
+        build_lock_next_clear
     else
         while :; do
-            holder=$(cat "$next" 2>/dev/null || true)
-            if [[ $holder =~ ^[0-9]+$ && $holder != "$$" ]] && kill -0 "$holder" 2>/dev/null; then
-                (( said++ == 0 )) && printf 'Waiting: a progress build (PID %s) goes first (%s)...\n' "$holder" "$next" >&2
+            if build_lock_next_alive; then
+                (( said++ == 0 )) && printf 'Waiting: a progress build (PID %s) goes first (%s)...\n' "$next_pid" "$next" >&2
                 sleep 2; continue
             fi
             flock --exclusive --nonblock 8 && break
