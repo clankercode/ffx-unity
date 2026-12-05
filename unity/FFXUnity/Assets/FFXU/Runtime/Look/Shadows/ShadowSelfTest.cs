@@ -144,6 +144,18 @@ namespace FFXU.Runtime.Looks
             }
             Host.HoldPause(this, false);
             var light = ShadowView.Current;
+            int casters = 0, receivers = 0, renderers = 0;
+            foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+            {
+                if (!r.enabled || !r.gameObject.activeInHierarchy) continue;
+                renderers++;
+                if (r.shadowCastingMode != ShadowCastingMode.Off) casters++;
+                foreach (var m in r.sharedMaterials)
+                    if (m != null && m.HasProperty("_ShadowReceive") && m.GetFloat("_ShadowReceive") > .5f) { receivers++; break; }
+            }
+            var sun = RenderSettings.sun;
+            Log($"{key}: {renderers} renderers drawn, {casters} cast, {receivers} receive; sun {(sun != null ? sun.name + " " + sun.shadows + " " + sun.transform.forward.ToString("F2") : "none")}; "
+                + $"keyword {Shader.IsKeywordEnabled("FFXU_SHADOWS")}; shadow distance {QualitySettings.shadowDistance} / URP {(UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline as UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset)?.shadowDistance}");
             int lowDiff = Changed(shots[0], shots[1]), highDiff = Changed(shots[0], shots[2]);
             Log($"{key} (map {s.World.Map}): {light}; pixels changed by Low {lowDiff}, by High {highDiff} of {Screen.width * Screen.height}");
             foreach (var t in shots) if (t != null) Destroy(t);
