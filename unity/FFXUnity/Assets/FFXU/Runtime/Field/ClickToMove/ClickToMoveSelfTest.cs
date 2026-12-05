@@ -148,9 +148,9 @@ namespace FFXU.Runtime.Field.ClickToMove
 
             // ---- Stage 1: Far floor click + arrival (+ optional 60 fps --clip) -------------------------------------
             var cam = StateView3D.ClassicCamera!;
-            if (!FindVisibleFloorTarget(cam, ctrl, ctrl.Nav, PlayerPos(host), 35f, 180f, requireDetour: false, maxDeltaY: 12f, out Vector2 farScreen, out Vector3 farWorld, out int farWayCount))
+            if (!FindVisibleFloorTarget(host, cam, ctrl, ctrl.Nav, PlayerPos(host), 35f, 180f, requireDetour: false, maxDeltaY: 12f, out Vector2 farScreen, out Vector3 farWorld, out int farWayCount))
             {
-                if (!FindVisibleFloorTarget(cam, ctrl, ctrl.Nav, PlayerPos(host), 18f, 180f, requireDetour: false, maxDeltaY: 40f, out farScreen, out farWorld, out farWayCount))
+                if (!FindVisibleFloorTarget(host, cam, ctrl, ctrl.Nav, PlayerPos(host), 18f, 180f, requireDetour: false, maxDeltaY: 40f, out farScreen, out farWorld, out farWayCount))
                 {
                     Finish(false, $"could not find a visible far open-floor point in {snap.World.Level}");
                     yield break;
@@ -236,13 +236,13 @@ namespace FFXU.Runtime.Field.ClickToMove
 
             // ---- Stage 2: Point behind a wall / corner detour -------------------------------------------------------
             cam = StateView3D.ClassicCamera!;
-            bool foundTrueDetour = FindVisibleFloorTarget(cam, ctrl, ctrl.Nav, PlayerPos(host), 22f, 95f, requireDetour: true, maxDeltaY: 4f, out Vector2 detourScreen, out Vector3 detourWorld, out int detourWayCount);
+            bool foundTrueDetour = FindVisibleFloorTarget(host, cam, ctrl, ctrl.Nav, PlayerPos(host), 22f, 95f, requireDetour: true, maxDeltaY: 4f, out Vector2 detourScreen, out Vector3 detourWorld, out int detourWayCount);
             if (!foundTrueDetour)
-                foundTrueDetour = FindVisibleFloorTarget(cam, ctrl, ctrl.Nav, PlayerPos(host), 22f, 200f, requireDetour: true, maxDeltaY: 16f, out detourScreen, out detourWorld, out detourWayCount);
+                foundTrueDetour = FindVisibleFloorTarget(host, cam, ctrl, ctrl.Nav, PlayerPos(host), 22f, 200f, requireDetour: true, maxDeltaY: 16f, out detourScreen, out detourWorld, out detourWayCount);
             if (!foundTrueDetour)
             {
                 // Fallback for a fully convex room: pick a visible point at a clear angle from the player.
-                if (!FindVisibleFloorTarget(cam, ctrl, ctrl.Nav, PlayerPos(host), 20f, 180f, requireDetour: false, maxDeltaY: 12f, out detourScreen, out detourWorld, out detourWayCount))
+                if (!FindVisibleFloorTarget(host, cam, ctrl, ctrl.Nav, PlayerPos(host), 20f, 180f, requireDetour: false, maxDeltaY: 12f, out detourScreen, out detourWorld, out detourWayCount))
                 {
                     Finish(false, "stage 2: could not find a second visible floor point");
                     yield break;
@@ -271,8 +271,8 @@ namespace FFXU.Runtime.Field.ClickToMove
 
             // ---- Stage 3: Mid-walk key cancellation -----------------------------------------------------------------
             cam = StateView3D.ClassicCamera!;
-            if (!FindVisibleFloorTarget(cam, ctrl, ctrl.Nav, PlayerPos(host), 28f, 180f, requireDetour: false, maxDeltaY: 8f, out Vector2 cancelScreen, out Vector3 cancelWorld, out _))
-                FindVisibleFloorTarget(cam, ctrl, ctrl.Nav, PlayerPos(host), 14f, 180f, requireDetour: false, maxDeltaY: 20f, out cancelScreen, out cancelWorld, out _);
+            if (!FindVisibleFloorTarget(host, cam, ctrl, ctrl.Nav, PlayerPos(host), 28f, 180f, requireDetour: false, maxDeltaY: 8f, out Vector2 cancelScreen, out Vector3 cancelWorld, out _))
+                FindVisibleFloorTarget(host, cam, ctrl, ctrl.Nav, PlayerPos(host), 14f, 180f, requireDetour: false, maxDeltaY: 20f, out cancelScreen, out cancelWorld, out _);
             Vector3 cancelStartPos = PlayerPos(host);
             yield return ClickScreen(cancelScreen);
             if (!ctrl.IsWalking) { Finish(false, $"stage 3: cancel walk did not start ({ctrl.DescribePointerGate(cancelScreen)})"); yield break; }
@@ -604,7 +604,21 @@ namespace FFXU.Runtime.Field.ClickToMove
             return false;
         }
 
+        private static bool NearAnyActor(GameHost host, Vector3 p, float margin = 10f)
+        {
+            float mSq = margin * margin;
+            foreach (var f in host.View.Actors())
+            {
+                if (f.Actor.Player || !f.Shown) continue;
+                Vector3 ap = f.Root.Origin;
+                float dx = ap.x - p.x, dz = ap.z - p.z;
+                if (dx * dx + dz * dz < mSq && Mathf.Abs(ap.y - p.y) < 16f) return true;
+            }
+            return false;
+        }
+
         private bool FindVisibleFloorTarget(
+            GameHost host,
             Camera cam,
             ClickToMoveController ctrl,
             WalkMeshNav nav,
@@ -631,7 +645,7 @@ namespace FFXU.Runtime.Field.ClickToMove
                 if (Mathf.Abs(mid.y - playerPos.y) > maxDeltaY) continue;
                 float dist = HorizontalDist(playerPos, mid);
                 if (dist < minDist || dist > maxDist) continue;
-                if (NearAnyExit(mid)) continue;
+                if (NearAnyExit(mid) || NearAnyActor(host, mid, 11f)) continue;
 
                 Vector3 sp = cam.WorldToScreenPoint(mid);
                 if (sp.z <= 1f || sp.x < w * 0.12f || sp.x > w * 0.88f || sp.y < h * 0.14f || sp.y > h * 0.86f)
