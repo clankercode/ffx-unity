@@ -971,3 +971,69 @@ fn a_window_shows_the_line_the_game_lays_out_not_the_scripts_last_one() {
     let shown = super::capture(&reader, &snap, &mut cache);
     assert_eq!(shown.windows[0].as_deref(), Some(&[0x36, 0x37][..]), "the script's line");
 }
+
+#[test]
+fn number_entry_marks_the_selected_digit_and_updates_when_the_cursor_moves() {
+    use std::cell::Cell;
+    let mut bytes: BTreeMap<u32, u8> = BTreeMap::new();
+    let mut put = |addr: u32, data: &[u8]| {
+        for (i, b) in data.iter().enumerate() {
+            bytes.insert(addr + i as u32, *b);
+        }
+    };
+    // Message text: 7-digit number entry macro {10:56}
+    put(0x7000, &[0x10, 0x56, 0]);
+    // Power table at 0x00c5_a044 + 7*4 for TOIntToMes (10^7)
+    put(0x00c5_a044 + 7 * 4, &10_000_000i32.to_le_bytes());
+    // g_MsgWindows[0] = 0x7100 with cursor kind 2 (number entry) at +0x1c
+    put(super::TO_MSG_WINDOWS, &0x7100u32.to_le_bytes());
+    let kind = Cell::new(2u16);
+    // g_MsgTable[0] = 0x7200 with armed (+1), cursor column (+2), digits (+5 = 7), value (+0xc = 1500)
+    put(super::MSG_TABLE, &0x7200u32.to_le_bytes());
+    put(0x7205, &[7]);
+    put(0x720c, &1500u32.to_le_bytes());
+    let armed = Cell::new(1u8);
+    let col = Cell::new(3i8);
+
+    let reader = |at: u32, out: &mut [u8]| {
+        for (i, b) in out.iter_mut().enumerate() {
+            let a = at + i as u32;
+            *b = match a {
+                0x711c => kind.get().to_le_bytes()[0],
+                0x711d => kind.get().to_le_bytes()[1],
+                0x7201 => armed.get(),
+                0x7202 => col.get() as u8,
+                _ => *bytes.get(&a).unwrap_or(&0),
+            };
+        }
+        true
+    };
+    let mut mem = super::Overlay {
+        reader: &reader,
+        writes: Default::default(),
+        language: 1,
+        albhed: false,
+        reads: Default::default(),
+        tracking: false,
+    };
+    let mut cache = super::TextCache::default();
+
+    // Cursor on digit 3 ('1' in "0001500")
+    assert_eq!(
+        &*cache.resolve(&mut mem, 0, 0, 0x7000, 64),
+        b"000\x10\x5e1\x10\x5f500"
+    );
+    // Cursor moves right to digit 4 ('5'): cache invalidates and marks '5'
+    col.set(4);
+    assert_eq!(
+        &*cache.resolve(&mut mem, 0, 0, 0x7000, 64),
+        b"0001\x10\x5e5\x10\x5f00"
+    );
+    // Confirmed (armed = 2): marker disappears
+    armed.set(2);
+    assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 64), b"0001500");
+    // Normal choice window (kind = 1): never marked
+    armed.set(1);
+    kind.set(1);
+    assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 64), b"0001500");
+}

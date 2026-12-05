@@ -197,6 +197,21 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void NumberEntryMarksTheSelectedDigitWithoutAlteringPlainText()
+        {
+            const string atThree = "Lend 000{10:5e}1{10:5f}500 gil to O'aka.";
+            const string atFour = "Lend 0001{10:5e}5{10:5f}00 gil to O'aka.";
+            var richThree = FFXU.Runtime.UI.MessageView.Layout(atThree, 0, -1).Body;
+            var richFour = FFXU.Runtime.UI.MessageView.Layout(atFour, 0, -1).Body;
+            Assert.That(richThree, Does.Contain("000<mark=#2bb6c966"));
+            Assert.That(richThree, Does.Contain(">1</u></b></color></mark>500"));
+            Assert.That(richFour, Does.Contain("0001<mark=#2bb6c966"));
+            Assert.That(richFour, Does.Contain(">5</u></b></color></mark>00"));
+            Assert.That(FFXU.Runtime.UI.MessageView.Clean(atThree), Is.EqualTo("Lend 0001500 gil to O'aka."));
+            Assert.That(FFXU.Runtime.UI.MessageView.Clean(atFour), Is.EqualTo("Lend 0001500 gil to O'aka."));
+        }
+
+        [Test]
         public void OnlyTheSaveMachinesScreenStatesKeepTheSaveListUp()
         {
             // ffx-rust m5a_savedata.rs: handlers for 1..6 (save), 0xb..0x11 (load), 0x15..0x1b (the Al Bhed
