@@ -128,7 +128,9 @@ namespace FFXU.Runtime.Setup
             // the still over the live sea until the sea has drawn, then faded out (SeaFade)
             _horizonStill = new VisualElement { pickingMode = PickingMode.Ignore };
             _horizonStill.AddToClassList("setup-horizon-still"); _horizon.Add(_horizonStill);
-            _card = new VisualElement(); _card.AddToClassList("setup-frame"); _root.Add(_card);
+            // lane B11: the card lays out in the UI safe area (a 32:9 window keeps it near the middle); the sea fills the window
+            var safe = SafeArea.Create(_root); safe.AddToClassList("setup-safe");
+            _card = new VisualElement(); _card.AddToClassList("setup-frame"); safe.Add(_card);
             var brand = new Label("FFX Unity") { pickingMode = PickingMode.Ignore };
             brand.AddToClassList("setup-brand"); _card.Add(brand);
             _title = Label(_card, "setup-title");
