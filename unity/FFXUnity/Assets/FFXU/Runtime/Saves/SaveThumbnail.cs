@@ -15,14 +15,30 @@ namespace FFXU.Runtime.Saves
         private RenderTexture? _small;
         private RTHandle? _target;
         private readonly CapturePass _pass;
-        private int _frame = -2, _pending;
+        private int _frame = -2, _pending, _trackedFrom = int.MaxValue;
         private bool _disposed;
         private byte[] _pixels = Array.Empty<byte>();
         internal bool Tracking { get; private set; }
 
         internal SaveThumbnail() => _pass = new CapturePass(this);
 
-        internal void Track(bool tracking) => Tracking = tracking && SystemInfo.supportsAsyncGPUReadback;
+        internal void Track(bool tracking)
+        {
+            bool was = Tracking;
+            Tracking = tracking && SystemInfo.supportsAsyncGPUReadback;
+            // the frame this stretch of field play began: a picture held while minimized must be from it (lane B69)
+            if (Tracking && !was) _trackedFrom = Time.frameCount;
+        }
+
+        /// <summary>Whether the picture taken at <paramref name="captured"/> may be frozen at <paramref name="now"/>: the
+        /// frame just before (the field's last frame), or, while the window is minimized (Unity draws one frame in 10,
+        /// lane B61), the last one drawn in the same stretch of field play, at most a second old (lane B69).</summary>
+        internal static bool Freezable(int captured, int now, int trackedFrom, bool hidden) =>
+            captured == now - 1 || (hidden && captured >= 0 && captured >= trackedFrom && now - captured <= HiddenHold);
+
+        /// <summary>Frames a minimized window's last drawn picture stays good for a thumbnail: two of its pictures (one
+        /// frame in <see cref="BackgroundPolicy.HiddenLoopRate"/> is drawn), and two frames' slack.</summary>
+        internal const int HiddenHold = 2 * BackgroundPolicy.HiddenLoopRate + 2;
 
         internal void Enqueue(ScriptableRenderer renderer)
         {
@@ -60,7 +76,8 @@ namespace FFXU.Runtime.Saves
 
         internal Task<byte[]?>? Freeze()
         {
-            if (_small == null || _frame != Time.frameCount - 1 || _pending != 0) return null;
+            if (_small == null || _pending != 0) return null;
+            if (!Freezable(_frame, Time.frameCount, _trackedFrom, BackgroundPower.State == WindowState.Hidden)) return null;
             var completion = new TaskCompletionSource<byte[]?>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             ++_pending;

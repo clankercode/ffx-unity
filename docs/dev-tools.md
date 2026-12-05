@@ -299,6 +299,10 @@ time, music, ambience, a movie's sound and the autosave keep their pace.
 
 - **Minimized or hidden:** the player loop runs at 10 Hz and draws one picture a second (`OnDemandRendering`; 30 Hz,
   still one picture a second, while a movie is open, whose decoder Unity's frame paces).
+- **Minimized, the game's own draw (lane B69):** the native core stops its picture work too (`ffxu_set_hidden`: the
+  particle fills, mesh draws and shadow pass that feed the null device; docs/performance.md). Its update, clock, mix and
+  autosave run on. A save made while minimized keeps the last picture drawn in the same stretch of field play, up to
+  two pictures (about 2 s) old, as its thumbnail.
 - **Behind another window:** at most 30 fps, VSync off.
 - **Focused:** the player's frame limit and VSync, untouched. Coming back restores them in the same frame; no resolution
   is changed, so there is nothing to flash, and the last picture stays up until the next one.
@@ -321,10 +325,14 @@ batch mode never throttle unless the run passes `--background=` or
 window manager to iconify its own window, as `xdotool windowminimize` does, and the watch must see it; simulated when it
 can't, or with `--background-sim`; the PASS line says which), then restores it. Each phase (`ffx background: phase`)
 logs the process's CPU from `/proc/self/stat` (% of a core) and its busiest threads, frames and pictures a second, the
-main thread's work (less the limiter's sleep and the present wait), the render thread's and the GPU's time, the game's
-update rate and clock, and the mix pulled a second, with wall-clock stamps to match the GPU log. With Save power it
-fails when unfocused runs above 30 fps, minimized above 10 frames or 1.5 pictures a second, the game's update rate,
-clock or mix moves more than 2% from focused, underruns appear, the first picture after the restore isn't the next
+main thread's work (less the limiter's sleep and the present wait), the render thread's and the GPU's time per drawn
+picture (the frame-timing counters or `FrameTimingManager`; "n/a" where the player has none, as OpenGL gives no GPU
+time), the game's update rate, update count and clock, the mix pulled a second, and the game's picture work (frames run
+hidden; fills, mesh draws and shadow passes skipped), with wall-clock stamps to match the GPU log. With Save power it
+fails when unfocused runs above 30 fps, minimized above 10 frames or 1.5 pictures a second, the game's update rate or
+clock moves more than 1% from focused while minimized (2% unfocused) or the mix more than 2%, underruns appear, the
+game doesn't skip its picture work on nearly every minimized update or skips any while shown, the first picture after
+the restore isn't the next
 frame, at the player's pace, within a frame time plus the focused phase's p99 frame work (at least 5 ms) of the change,
 or a real restore is seen later than 400 ms after asking. The PASS line names the minimize (real or simulated), the
 restore's delays, and whether the mix was checked (not under `--mute`, where the mix isn't pulled). With

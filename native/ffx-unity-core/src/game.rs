@@ -768,6 +768,7 @@ fn run_game(
     crate::abi::pickups::register(&mut table);
     crate::host_cost::register(&mut table); // lane N3: only with FFXU_HOST_COST=1
     crate::world_skip::register(&mut table); // lane N3: the game's world draw, which FFXU never shows
+    crate::hidden::register(&mut table); // lane B69: the draw's leaves skipped while minimized
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,
         Err(e) => return format!("boot: {e}"),
