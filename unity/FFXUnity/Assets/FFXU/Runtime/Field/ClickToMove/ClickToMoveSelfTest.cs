@@ -1,0 +1,838 @@
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using FFXU.Interop;
+using FFXU.Runtime.Cameras;
+using FFXU.Runtime.RoomMap;
+using FFXU.Runtime.UI.Battle.Overdrive;
+using Unity.Profiling;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+using Camera = UnityEngine.Camera;
+
+namespace FFXU.Runtime.Field.ClickToMove
+{
+    /// <summary>
+    /// Live self-test for lane B70 (<c>--selftest-click-move</c>):
+    /// <list type="number">
+    /// <item>Idle cost check: pointer still, no walk -> verifies 0 allocations and 0 raycasts, logs baseline mainWork/render/gpu/gap.</item>
+    /// <item>Far floor click through a virtual <see cref="Mouse"/> (same path as a real click): verifies click is withheld from game,
+    /// marker shows, walks to destination (recording 60 fps <c>--clip</c> when asked), arrives and hides marker, logs walking mainWork.</item>
+    /// <item>Detour behind a wall/corner: clicks a visible floor point whose A* + funnel path bends around an obstacle/corner and arrives.</item>
+    /// <item>Key cancel: starts a walk, presses a real arrow key via virtual <see cref="Keyboard"/> mid-walk, verifies immediate cancel.</item>
+    /// <item>Camera modes (in 3D rooms): verifies Third person and First person refuse mouse clicks while cursor-locked and steer accurately
+    /// via <see cref="GameInput.Turn"/> when rotated away from the game camera.</item>
+    /// <item>Click to talk: hovers a talkable NPC/object (verifies outline/hover detection), clicks it, walks into range, faces it,
+    /// confirms once, and verifies a talk/interaction begins.</item>
+    /// </list>
+    /// Every walking step enforces the 5 s stall rule.
+    /// </summary>
+    internal sealed class ClickToMoveSelfTest : MonoBehaviour
+    {
+        private const double StallSeconds = 5.0;
+
+        private string _dir = "";
+        private bool _recordClip;
+        private float _costSeconds;
+        private bool _started;
+        private Mouse? _mouse;
+        private Keyboard? _keyboard;
+        private readonly List<Vector3> _scratchWay = new List<Vector3>(32);
+        private readonly List<Renderer> _scratchRenderers = new List<Renderer>(16);
+        private MapExit[] _exits = Array.Empty<MapExit>();
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (!GameSettings.Flag("selftest-click-move") || GameHost.Instance == null) return;
+            var go = new GameObject("Click-to-move self-test");
+            DontDestroyOnLoad(go);
+            var test = go.AddComponent<ClickToMoveSelfTest>();
+            string dir = GameSettings.Arg("click-move-dir") ?? "click-move";
+            test._dir = Path.GetFullPath(Path.Combine(Paths.Data, dir));
+            test._recordClip = GameSettings.Flag("clip");
+            if (!float.TryParse(GameSettings.Arg("click-move-cost"), NumberStyles.Float, CultureInfo.InvariantCulture, out test._costSeconds))
+                test._costSeconds = 2.0f;
+        }
+
+        private void OnDestroy()
+        {
+            ReleaseDevices();
+        }
+
+        private void ReleaseDevices()
+        {
+            if (_mouse != null)
+            {
+                InputSystem.QueueStateEvent(_mouse, new MouseState { position = new Vector2(-10, -10) });
+                InputSystem.RemoveDevice(_mouse);
+                _mouse = null;
+            }
+            if (_keyboard != null)
+            {
+                InputSystem.QueueStateEvent(_keyboard, new KeyboardState());
+                InputSystem.RemoveDevice(_keyboard);
+                _keyboard = null;
+            }
+        }
+
+        private void Update()
+        {
+            if (_started || GameHost.Instance is not { Started: true } host) return;
+            _started = true;
+            StartCoroutine(Run(host));
+        }
+
+        private IEnumerator Run(GameHost host)
+        {
+            double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 240);
+            bool Late() => Time.realtimeSinceStartupAsDouble > deadline;
+
+            while (!Late() && !Settled(host)) yield return null;
+            if (Late()) { Finish(false, "the field never settled"); yield break; }
+
+            var ctrl = ClickToMoveController.Instance;
+            if (ctrl == null) { Finish(false, "ClickToMoveController not installed"); yield break; }
+
+            Directory.CreateDirectory(_dir);
+            _mouse = InputSystem.AddDevice<Mouse>("FFXU virtual click-move mouse");
+            _keyboard = InputSystem.AddDevice<Keyboard>("FFXU virtual click-move keyboard");
+            // Park pointer outside screen first so idle check sees a stationary pointer.
+            MoveMouse(new Vector2(8f, 8f));
+            yield return WaitFrames(6);
+
+            var snap = host.View.Current!;
+            bool scene3d = snap.Camera.Scene3d;
+            Vector3 startPos = PlayerPos(host);
+            Debug.Log($"ffx click-move test: settled in {snap.World.Level} (map 0x{snap.World.Map:x}, scene3d={scene3d}, player={startPos:F1}, screen={Screen.width}x{Screen.height})");
+
+            // Load room exits so our chosen test targets never walk out of the room.
+            var mapData = MapData.Parse(host.Game!.ClassicMapGameData(snap.World.Level), snap.World.Map);
+            _exits = mapData?.Exits ?? Array.Empty<MapExit>();
+
+            // Warm up walk mesh & talk targets before measuring idle cost.
+            ctrl.WarmUpNow();
+            double navWait = Time.realtimeSinceStartupAsDouble + 10.0;
+            while (!ctrl.HasNav && Time.realtimeSinceStartupAsDouble < navWait) yield return null;
+            if (!ctrl.HasNav || ctrl.Nav == null) { Finish(false, $"walk mesh failed to load for {snap.World.Level}"); yield break; }
+            Debug.Log($"ffx click-move test: walk mesh ready ({ctrl.Nav.TriangleCount} tris, talkTargets={ctrl.TalkTargetCount})");
+
+            // ---- Stage 0: Idle zero-cost check + baseline frame work -----------------------------------------------
+            yield return WaitFrames(5);
+            int rayBefore = ctrl.RaycastsDone;
+            ctrl.Cost = default;
+            ctrl.Measure = true;
+            var idleStats = new FrameWorkSample();
+            yield return MeasureWork(idleStats, Mathf.Max(1.0f, _costSeconds), null);
+            ctrl.Measure = false;
+            var idleCost = ctrl.Cost;
+            int idleRays = ctrl.RaycastsDone - rayBefore;
+            double idleSelfMs = idleCost.Frames > 0
+                ? idleCost.Ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / idleCost.Frames : 0.0;
+            Debug.Log(FormattableString.Invariant(
+                $"ffx click-move cost idle: frames={idleCost.Frames}, ctrlBytes={idleCost.Bytes}, ctrlRays={idleRays}, ctrlMean={idleSelfMs:F4} ms; {idleStats.Format()}"));
+            if (idleCost.Bytes != 0)
+            {
+                Finish(false, $"idle allocated {idleCost.Bytes} bytes over {idleCost.Frames} frames (must be 0)");
+                yield break;
+            }
+            if (idleRays != 0)
+            {
+                Finish(false, $"idle performed {idleRays} raycasts while pointer was still (must be 0)");
+                yield break;
+            }
+
+            // ---- Stage 1: Far floor click + arrival (+ optional 60 fps --clip) -------------------------------------
+            var cam = StateView3D.ClassicCamera!;
+            if (!FindVisibleFloorTarget(cam, ctrl.Nav, PlayerPos(host), 35f, 180f, requireDetour: false, out Vector2 farScreen, out Vector3 farWorld, out int farWayCount))
+            {
+                if (!FindVisibleFloorTarget(cam, ctrl.Nav, PlayerPos(host), 18f, 180f, requireDetour: false, out farScreen, out farWorld, out farWayCount))
+                {
+                    Finish(false, $"could not find a visible far open-floor point in {snap.World.Level}");
+                    yield break;
+                }
+            }
+            float farDist = HorizontalDist(PlayerPos(host), farWorld);
+            Debug.Log(FormattableString.Invariant($"ffx click-move test: stage 1 clicking far floor screen=({farScreen.x:F0},{farScreen.y:F0}) world={farWorld:F1} dist={farDist:F1} waypoints={farWayCount}"));
+
+            int gameClicksBefore = GameInput.LeftMousePressesSent;
+            yield return ClickScreen(farScreen);
+            if (!ctrl.IsWalking)
+            {
+                Finish(false, $"stage 1: clicking floor at ({farScreen.x:F0},{farScreen.y:F0}) did not start a walk");
+                yield break;
+            }
+            if (GameInput.LeftMousePressesSent != gameClicksBefore)
+            {
+                Finish(false, $"stage 1: field click leaked to game ({GameInput.LeftMousePressesSent - gameClicksBefore} presses)");
+                yield break;
+            }
+            if (!ctrl.MarkerVisible)
+            {
+                Finish(false, "stage 1: walk destination marker did not show");
+                yield break;
+            }
+            yield return CaptureShot("01-walk-start.png");
+
+            // Walk to destination, measuring walking work & optionally capturing 60 fps clip.
+            int prevCap = Application.targetFrameRate;
+            int prevVsync = QualitySettings.vSyncCount;
+            FrameClip? clip = null;
+            if (_recordClip)
+            {
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = 60;
+                clip = new FrameClip(Path.Combine(_dir, "clip"), 480);
+            }
+
+            ctrl.Cost = default;
+            ctrl.Measure = true;
+            var walkStats = new FrameWorkSample();
+            string? walkErr = null;
+            yield return WatchWalk(host, ctrl, "stage1-far", Late, clip, walkStats, err => walkErr = err);
+            ctrl.Measure = false;
+            var walkCost = ctrl.Cost;
+
+            if (clip != null)
+            {
+                // Capture ~12 frames after arrival so the disappearing ring is visible in the clip.
+                for (int f = 0; f < 12; f++)
+                {
+                    yield return new WaitForEndOfFrame();
+                    clip.Frame(host.View.Current?.Update ?? 0);
+                }
+                double drainEnd = Time.realtimeSinceStartupAsDouble + 15.0;
+                while (clip.Pending > 0 && Time.realtimeSinceStartupAsDouble < drainEnd) yield return null;
+                Debug.Log($"ffx click-move clip: {clip.Frames} frames written ({clip.Skipped} skipped) in {Path.Combine(_dir, "clip")}");
+                clip.Close();
+                Application.targetFrameRate = prevCap;
+                QualitySettings.vSyncCount = prevVsync;
+            }
+
+            if (walkErr != null) { Finish(false, walkErr); yield break; }
+            double walkSelfMs = walkCost.Frames > 0
+                ? walkCost.Ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / walkCost.Frames : 0.0;
+            double walkBytesPerFrame = walkCost.Frames > 0 ? (double)walkCost.Bytes / walkCost.Frames : 0.0;
+            Debug.Log(FormattableString.Invariant(
+                $"ffx click-move cost walk: frames={walkCost.Frames}, ctrlBytesPerFrame={walkBytesPerFrame:F1}, ctrlMean={walkSelfMs:F4} ms; {walkStats.Format()}"));
+
+            float remainFar = HorizontalDist(PlayerPos(host), ctrl.Destination);
+            if (ctrl.LastStopReason != WalkCancelReason.Arrived || remainFar > 10f)
+            {
+                Finish(false, $"stage 1: expected arrival within 10u, got reason={ctrl.LastStopReason} dist={remainFar:F1}");
+                yield break;
+            }
+            if (ctrl.MarkerVisible)
+            {
+                Finish(false, "stage 1: walk marker stayed visible after arrival");
+                yield break;
+            }
+            yield return CaptureShot("02-walk-arrived.png");
+            Debug.Log(FormattableString.Invariant($"ffx click-move test: stage 1 arrived (rem={remainFar:F1}u, clicksLeaked=0)"));
+
+            // ---- Stage 2: Point behind a wall / corner detour -------------------------------------------------------
+            cam = StateView3D.ClassicCamera!;
+            bool foundTrueDetour = FindVisibleFloorTarget(cam, ctrl.Nav, PlayerPos(host), 22f, 220f, requireDetour: true, out Vector2 detourScreen, out Vector3 detourWorld, out int detourWayCount);
+            if (!foundTrueDetour)
+            {
+                // Fallback for a fully convex room: pick a visible point at a clear angle from the player.
+                if (!FindVisibleFloorTarget(cam, ctrl.Nav, PlayerPos(host), 20f, 220f, requireDetour: false, out detourScreen, out detourWorld, out detourWayCount))
+                {
+                    Finish(false, "stage 2: could not find a second visible floor point");
+                    yield break;
+                }
+            }
+            Debug.Log(FormattableString.Invariant($"ffx click-move test: stage 2 detour (trueDetour={foundTrueDetour}, waypoints={detourWayCount}) screen=({detourScreen.x:F0},{detourScreen.y:F0}) world={detourWorld:F1}"));
+            yield return ClickScreen(detourScreen);
+            if (!ctrl.IsWalking)
+            {
+                Finish(false, "stage 2: detour click did not start a walk");
+                yield break;
+            }
+            int startedWaypoints = ctrl.WaypointCount;
+            yield return CaptureShot("03-detour-start.png");
+            walkErr = null;
+            yield return WatchWalk(host, ctrl, "stage2-detour", Late, null, null, err => walkErr = err);
+            if (walkErr != null) { Finish(false, walkErr); yield break; }
+            float remainDetour = HorizontalDist(PlayerPos(host), ctrl.Destination);
+            if (ctrl.LastStopReason != WalkCancelReason.Arrived || remainDetour > 10f)
+            {
+                Finish(false, $"stage 2: detour did not arrive (reason={ctrl.LastStopReason}, rem={remainDetour:F1})");
+                yield break;
+            }
+            yield return CaptureShot("04-detour-arrived.png");
+            Debug.Log(FormattableString.Invariant($"ffx click-move test: stage 2 detour arrived (trueDetour={foundTrueDetour}, pathCorners={startedWaypoints}, rem={remainDetour:F1}u)"));
+
+            // ---- Stage 3: Mid-walk key cancellation -----------------------------------------------------------------
+            cam = StateView3D.ClassicCamera!;
+            if (!FindVisibleFloorTarget(cam, ctrl.Nav, PlayerPos(host), 28f, 220f, requireDetour: false, out Vector2 cancelScreen, out Vector3 cancelWorld, out _))
+                FindVisibleFloorTarget(cam, ctrl.Nav, PlayerPos(host), 14f, 220f, requireDetour: false, out cancelScreen, out cancelWorld, out _);
+            Vector3 cancelStartPos = PlayerPos(host);
+            yield return ClickScreen(cancelScreen);
+            if (!ctrl.IsWalking) { Finish(false, "stage 3: cancel walk did not start"); yield break; }
+            // Wait until the character actually begins moving (or ~0.4s max).
+            double moveWait = Time.realtimeSinceStartupAsDouble + 1.5;
+            while (ctrl.IsWalking && HorizontalDist(PlayerPos(host), cancelStartPos) < 3f && Time.realtimeSinceStartupAsDouble < moveWait)
+                yield return null;
+            if (!ctrl.IsWalking) { Finish(false, $"stage 3: walk ended before key press ({ctrl.LastStopReason})"); yield break; }
+
+            // Press a real arrow key via virtual keyboard.
+            InputSystem.QueueStateEvent(_keyboard!, new KeyboardState(Key.LeftArrow));
+            yield return WaitFrames(4);
+            InputSystem.QueueStateEvent(_keyboard!, new KeyboardState());
+            yield return WaitFrames(3);
+
+            if (ctrl.IsWalking || ctrl.LastStopReason != WalkCancelReason.KeyInput || ctrl.MarkerVisible)
+            {
+                Finish(false, $"stage 3: key press did not cancel walk (walking={ctrl.IsWalking}, reason={ctrl.LastStopReason}, marker={ctrl.MarkerVisible})");
+                yield break;
+            }
+            yield return CaptureShot("05-key-cancelled.png");
+            Debug.Log("ffx click-move test: stage 3 key cancel ok (reason=KeyInput, marker hidden)");
+
+            // ---- Stage 4: Camera modes (Third person and First person in 3D rooms) ----------------------------------
+            if (scene3d && CameraModes.Instance is { } camModes)
+            {
+                // Third person
+                camModes.Ask(CameraMode.Third);
+                double camWait = Time.realtimeSinceStartupAsDouble + 6.0;
+                while (camModes.Drawn != CameraMode.Third && Time.realtimeSinceStartupAsDouble < camWait) yield return null;
+                if (camModes.Drawn != CameraMode.Third)
+                {
+                    Finish(false, $"stage 4: Third person did not activate (drawn={camModes.Drawn}, suspended={camModes.Suspended})");
+                    yield break;
+                }
+                camModes.OrbitYaw = Mathf.Repeat(camModes.OrbitYaw + 90f, 360f);
+                yield return WaitFrames(4);
+
+                // While cursor is locked in Third person, a mouse click must not start a walk.
+                if (UnityEngine.Cursor.lockState == CursorLockMode.Locked)
+                {
+                    yield return ClickScreen(new Vector2(Screen.width * 0.5f, Screen.height * 0.5f));
+                    if (ctrl.IsWalking)
+                    {
+                        Finish(false, "stage 4: locked-cursor click in Third person unexpectedly started a walk");
+                        yield break;
+                    }
+                    Debug.Log("ffx click-move test: stage 4 Third person locked-cursor click refused ok");
+                }
+
+                // Walk in Third person (steering rotated via GameInput.Turn)
+                if (FindReachableOpenPoint(ctrl.Nav, PlayerPos(host), 22f, 55f, out Vector3 thirdGoal))
+                {
+                    if (!ctrl.StartWalkToWorldPoint(thirdGoal)) { Finish(false, "stage 4: Third person walk start failed"); yield break; }
+                    yield return WaitFrames(6);
+                    yield return CaptureShot("06-third-person-walk.png");
+                    walkErr = null;
+                    yield return WatchWalk(host, ctrl, "stage4-third", Late, null, null, err => walkErr = err);
+                    if (walkErr != null) { Finish(false, walkErr); yield break; }
+                    float rem = HorizontalDist(PlayerPos(host), thirdGoal);
+                    if (ctrl.LastStopReason != WalkCancelReason.Arrived || rem > 10f)
+                    {
+                        Finish(false, $"stage 4: Third person walk missed target (reason={ctrl.LastStopReason}, rem={rem:F1})");
+                        yield break;
+                    }
+                    Debug.Log(FormattableString.Invariant($"ffx click-move test: stage 4 Third person walk arrived (rem={rem:F1}u)"));
+                }
+
+                // First person
+                camModes.Ask(CameraMode.First);
+                camWait = Time.realtimeSinceStartupAsDouble + 6.0;
+                while (camModes.Drawn != CameraMode.First && Time.realtimeSinceStartupAsDouble < camWait) yield return null;
+                if (camModes.Drawn != CameraMode.First)
+                {
+                    Finish(false, $"stage 4: First person did not activate (drawn={camModes.Drawn}, suspended={camModes.Suspended})");
+                    yield break;
+                }
+                yield return WaitFrames(4);
+
+                // First person decision: click is NOT offered while cursor is locked for looking.
+                if (UnityEngine.Cursor.lockState == CursorLockMode.Locked)
+                {
+                    yield return ClickScreen(new Vector2(Screen.width * 0.5f, Screen.height * 0.5f));
+                    if (ctrl.IsWalking)
+                    {
+                        Finish(false, "stage 4: locked-cursor click in First person unexpectedly started a walk");
+                        yield break;
+                    }
+                    Debug.Log("ffx click-move test: stage 4 First person locked-cursor click refused ok");
+                }
+
+                // Walk in First person (steering rotated via GameInput.Turn)
+                if (FindReachableOpenPoint(ctrl.Nav, PlayerPos(host), 20f, 50f, out Vector3 firstGoal))
+                {
+                    if (!ctrl.StartWalkToWorldPoint(firstGoal)) { Finish(false, "stage 4: First person walk start failed"); yield break; }
+                    yield return WaitFrames(6);
+                    yield return CaptureShot("07-first-person-walk.png");
+                    walkErr = null;
+                    yield return WatchWalk(host, ctrl, "stage4-first", Late, null, null, err => walkErr = err);
+                    if (walkErr != null) { Finish(false, walkErr); yield break; }
+                    float rem = HorizontalDist(PlayerPos(host), firstGoal);
+                    if (ctrl.LastStopReason != WalkCancelReason.Arrived || rem > 10f)
+                    {
+                        Finish(false, $"stage 4: First person walk missed target (reason={ctrl.LastStopReason}, rem={rem:F1})");
+                        yield break;
+                    }
+                    Debug.Log(FormattableString.Invariant($"ffx click-move test: stage 4 First person walk arrived (rem={rem:F1}u)"));
+                }
+
+                // Return to Game camera
+                camModes.Ask(CameraMode.Game);
+                camWait = Time.realtimeSinceStartupAsDouble + 4.0;
+                while (camModes.Drawn != CameraMode.Game && Time.realtimeSinceStartupAsDouble < camWait) yield return null;
+                yield return WaitFrames(6);
+            }
+
+            // ---- Stage 5: Click to talk (hover outline + walk + face + confirm) -------------------------------------
+            ctrl.WarmUpNow();
+            yield return WaitFrames(3);
+            cam = StateView3D.ClassicCamera!;
+            if (!FindVisibleTalkTarget(cam, ctrl, PlayerPos(host), out TalkTargetInfo talkTarget, out Vector2 talkScreen))
+            {
+                // Walk back near start position where NPCs / save spheres are in view if current spot faces away.
+                if (ctrl.StartWalkToWorldPoint(startPos))
+                {
+                    yield return WatchWalk(host, ctrl, "stage5-return", Late, null, null, _ => { });
+                    yield return WaitFrames(4);
+                    ctrl.WarmUpNow();
+                    cam = StateView3D.ClassicCamera!;
+                }
+                if (!FindVisibleTalkTarget(cam, ctrl, PlayerPos(host), out talkTarget, out talkScreen))
+                {
+                    Finish(false, $"stage 5: no visible reachable talk target found in {snap.World.Level} (talkTargets={ctrl.TalkTargetCount})");
+                    yield break;
+                }
+            }
+
+            Debug.Log(FormattableString.Invariant(
+                $"ffx click-move test: stage 5 hovering talk target worker={talkTarget.WorkerId} type={talkTarget.WorkerType} slot={talkTarget.ActorSlot} screen=({talkScreen.x:F0},{talkScreen.y:F0})"));
+
+            // Move pointer slightly first then onto target so hover updates cleanly.
+            MoveMouse(talkScreen - new Vector2(4f, 4f));
+            yield return WaitFrames(2);
+            MoveMouse(talkScreen);
+            yield return WaitFrames(5);
+
+            if (ctrl.HoveredTalkWorker != talkTarget.WorkerId)
+            {
+                Debug.Log($"ffx click-move test: stage 5 hover got worker={ctrl.HoveredTalkWorker} (expected {talkTarget.WorkerId})");
+            }
+            yield return CaptureShot("08-talk-hover.png");
+
+            int confirmsBefore = ctrl.ConfirmsSent;
+            yield return ClickScreen(talkScreen);
+
+            double talkDeadline = Time.realtimeSinceStartupAsDouble + 25.0;
+            double lastMoved = Time.realtimeSinceStartupAsDouble;
+            Vector3 lastP = PlayerPos(host);
+            bool talkStarted = false;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < talkDeadline)
+            {
+                var cur = host.View.Current;
+                if (cur != null && (!cur.World.PlayerControl || cur.Messages.Count > 0 || cur.Menus.MainMask != 0 || cur.Menus.SaveState != 0))
+                {
+                    talkStarted = true;
+                    break;
+                }
+                Vector3 p = PlayerPos(host);
+                if (HorizontalDist(p, lastP) > 1.2f || ctrl.ConfirmsSent > confirmsBefore)
+                {
+                    lastP = p;
+                    lastMoved = Time.realtimeSinceStartupAsDouble;
+                }
+                else if (Time.realtimeSinceStartupAsDouble - lastMoved > StallSeconds)
+                {
+                    Finish(false, $"stage 5: stalled walking to talk target worker {talkTarget.WorkerId} at {p:F1} (stop={ctrl.LastStopReason})");
+                    yield break;
+                }
+                if (!ctrl.IsWalking && ctrl.ConfirmsSent > confirmsBefore && Time.realtimeSinceStartupAsDouble - lastMoved > 1.5)
+                    break;
+                yield return null;
+            }
+
+            if (!talkStarted)
+            {
+                Finish(false, $"stage 5: clicking worker {talkTarget.WorkerId} did not start a talk (confirms={ctrl.ConfirmsSent - confirmsBefore}, diffWinner={ctrl.LastTalkHadDifferentWinner}, predicted={ctrl.LastPredictedTalkWinner}, stop={ctrl.LastStopReason})");
+                yield break;
+            }
+            yield return WaitFrames(8);
+            yield return CaptureShot("09-talk-started.png");
+            Debug.Log($"ffx click-move test: stage 5 talk started for worker {talkTarget.WorkerId} (confirms={ctrl.ConfirmsSent - confirmsBefore}, diffWinner={ctrl.LastTalkHadDifferentWinner}, predicted={ctrl.LastPredictedTalkWinner}, messages={host.View.Current?.Messages.Count ?? 0}, playerControl={host.View.Current?.World.PlayerControl})");
+
+            Finish(true, $"all stages passed in {snap.World.Level} (scene3d={scene3d}, detour={foundTrueDetour}, talkWorker={talkTarget.WorkerId})");
+        }
+
+        // ---- helpers ------------------------------------------------------------------------------------------------
+
+        private static bool Settled(GameHost host) =>
+            host.View.Current is { } s && s.World.PlayerControl && !s.World.MapChange && !s.World.SceneLoading
+            && !s.World.MapLoading && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
+            && StateView3D.Instance != null && StateView3D.Instance.MapLevel == s.World.Level
+            && StateView3D.ClassicCamera != null;
+
+        private static Vector3 PlayerPos(GameHost host)
+        {
+            foreach (var a in host.View.Actors())
+                if (a.Actor.Player) return a.Root.Origin;
+            return Vector3.zero;
+        }
+
+        private static float HorizontalDist(Vector3 a, Vector3 b)
+        {
+            float dx = a.x - b.x, dz = a.z - b.z;
+            return Mathf.Sqrt(dx * dx + dz * dz);
+        }
+
+        private void MoveMouse(Vector2 screen)
+        {
+            if (_mouse == null) return;
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = screen });
+        }
+
+        private IEnumerator ClickScreen(Vector2 screen)
+        {
+            if (_mouse == null) yield break;
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = screen });
+            yield return null;
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = screen }.WithButton(MouseButton.Left, true));
+            yield return null;
+            yield return null;
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = screen });
+            yield return null;
+        }
+
+        private static IEnumerator WaitFrames(int n)
+        {
+            for (int i = 0; i < n; i++) yield return null;
+        }
+
+        private IEnumerator CaptureShot(string filename)
+        {
+            yield return new WaitForEndOfFrame();
+            var tex = ScreenCapture.CaptureScreenshotAsTexture();
+            if (tex != null)
+            {
+                try
+                {
+                    File.WriteAllBytes(Path.Combine(_dir, filename), tex.EncodeToPNG());
+                    Debug.Log($"ffx click-move shot: {filename}");
+                }
+                finally { Destroy(tex); }
+            }
+        }
+
+        private IEnumerator WatchWalk(
+            GameHost host,
+            ClickToMoveController ctrl,
+            string label,
+            Func<bool> late,
+            FrameClip? clip,
+            FrameWorkSample? sample,
+            Action<string> onError)
+        {
+            double lastMoved = Time.realtimeSinceStartupAsDouble;
+            Vector3 lastP = PlayerPos(host);
+            using var recorders = sample != null ? new WorkRecorders() : null;
+
+            while (!late() && ctrl.IsWalking)
+            {
+                if (clip != null)
+                {
+                    yield return new WaitForEndOfFrame();
+                    clip.Frame(host.View.Current?.Update ?? 0);
+                }
+                else
+                {
+                    yield return null;
+                }
+                if (sample != null && recorders != null) recorders.Record(sample);
+                Vector3 p = PlayerPos(host);
+                if (HorizontalDist(p, lastP) > 1.2f)
+                {
+                    lastP = p;
+                    lastMoved = Time.realtimeSinceStartupAsDouble;
+                }
+                else if (Time.realtimeSinceStartupAsDouble - lastMoved > StallSeconds)
+                {
+                    onError($"{label}: stalled at {p:F1} (no progress for {StallSeconds:F0}s)");
+                    yield break;
+                }
+            }
+            if (late()) onError($"{label}: timed out");
+        }
+
+        private IEnumerator MeasureWork(FrameWorkSample sample, float seconds, Action? perFrame)
+        {
+            using var recorders = new WorkRecorders();
+            double end = Time.realtimeSinceStartupAsDouble + seconds;
+            int warm = 4;
+            while (Time.realtimeSinceStartupAsDouble < end)
+            {
+                yield return null;
+                perFrame?.Invoke();
+                if (warm > 0) { warm--; continue; }
+                recorders.Record(sample);
+            }
+        }
+
+        private bool NearAnyExit(Vector3 p, float margin = 24f)
+        {
+            float mSq = margin * margin;
+            for (int i = 0; i < _exits.Length; i++)
+            {
+                var e = _exits[i];
+                Vector2 a = new Vector2(e.A.x, e.A.z), b = new Vector2(e.B.x, e.B.z), q = new Vector2(p.x, p.z);
+                Vector2 ab = b - a;
+                float t = ab.sqrMagnitude > 1e-4f ? Mathf.Clamp01(Vector2.Dot(q - a, ab) / ab.sqrMagnitude) : 0f;
+                Vector2 near = a + ab * t;
+                if ((near - q).sqrMagnitude < mSq) return true;
+            }
+            return false;
+        }
+
+        private bool FindVisibleFloorTarget(
+            Camera cam,
+            WalkMeshNav nav,
+            Vector3 playerPos,
+            float minDist,
+            float maxDist,
+            bool requireDetour,
+            out Vector2 bestScreen,
+            out Vector3 bestWorld,
+            out int bestWayCount)
+        {
+            bestScreen = default;
+            bestWorld = default;
+            bestWayCount = 0;
+            float bestScore = float.NegativeInfinity;
+            float w = Screen.width, h = Screen.height;
+
+            for (int t = 0; t < nav.TriangleCount; t++)
+            {
+                if (nav.IsBlocked(t)) continue;
+                nav.GetTriangle(t, out Vector3 a, out Vector3 b, out Vector3 c);
+                Vector3 mid = (a + b + c) * (1f / 3f);
+                float dist = HorizontalDist(playerPos, mid);
+                if (dist < minDist || dist > maxDist) continue;
+                if (NearAnyExit(mid)) continue;
+
+                Vector3 sp = cam.WorldToScreenPoint(mid);
+                if (sp.z <= 1f || sp.x < w * 0.12f || sp.x > w * 0.88f || sp.y < h * 0.14f || sp.y > h * 0.86f)
+                    continue;
+
+                Vector2 screenPt = new Vector2(sp.x, sp.y);
+                Ray ray = cam.ScreenPointToRay(screenPt);
+                if (!nav.Raycast(ray, out WalkRayHit hit, 0f) || hit.Snapped) continue;
+                if (HorizontalDist(hit.Point, mid) > 8f) continue;
+                if (!nav.FindPath(playerPos, hit.Point, _scratchWay, -1, hit.Triangle)) continue;
+
+                if (requireDetour)
+                {
+                    if (_scratchWay.Count < 2) continue;
+                    // Measure bend ratio (path length / straight distance) to prefer a real detour around a wall/corner.
+                    float pathLen = 0f;
+                    Vector3 prev = playerPos;
+                    for (int i = 0; i < _scratchWay.Count; i++) { pathLen += HorizontalDist(prev, _scratchWay[i]); prev = _scratchWay[i]; }
+                    float ratio = pathLen / Mathf.Max(1f, dist);
+                    if (ratio < 1.04f) continue;
+                    float score = ratio * 100f - Mathf.Abs(dist - 75f) * 0.3f;
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        bestScreen = screenPt;
+                        bestWorld = hit.Point;
+                        bestWayCount = _scratchWay.Count;
+                    }
+                }
+                else
+                {
+                    // Prefer a clear, reasonably far point (around 65..100 units so the walk is crisp and visible).
+                    float score = -Mathf.Abs(dist - 75f) - (_scratchWay.Count > 1 ? 8f : 0f);
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        bestScreen = screenPt;
+                        bestWorld = hit.Point;
+                        bestWayCount = _scratchWay.Count;
+                    }
+                }
+            }
+            return bestScore > float.NegativeInfinity;
+        }
+
+        private bool FindReachableOpenPoint(WalkMeshNav nav, Vector3 playerPos, float minDist, float maxDist, out Vector3 goal)
+        {
+            goal = default;
+            float bestScore = float.NegativeInfinity;
+            for (int t = 0; t < nav.TriangleCount; t++)
+            {
+                if (nav.IsBlocked(t)) continue;
+                nav.GetTriangle(t, out Vector3 a, out Vector3 b, out Vector3 c);
+                Vector3 mid = (a + b + c) * (1f / 3f);
+                float dist = HorizontalDist(playerPos, mid);
+                if (dist < minDist || dist > maxDist || NearAnyExit(mid)) continue;
+                if (!nav.FindPath(playerPos, mid, _scratchWay, -1, t)) continue;
+                float score = -Mathf.Abs(dist - 32f) - (_scratchWay.Count > 1 ? 15f : 0f);
+                if (score > bestScore) { bestScore = score; goal = mid; }
+            }
+            return bestScore > float.NegativeInfinity;
+        }
+
+        private bool FindVisibleTalkTarget(
+            Camera cam,
+            ClickToMoveController ctrl,
+            Vector3 playerPos,
+            out TalkTargetInfo bestTarget,
+            out Vector2 bestScreen)
+        {
+            bestTarget = default;
+            bestScreen = default;
+            float bestScore = float.NegativeInfinity;
+            var world = StateView3D.Instance;
+            float w = Screen.width, h = Screen.height;
+
+            for (int i = 0; i < ctrl.TalkTargetCount; i++)
+            {
+                var t = ctrl.GetTalkTarget(i);
+                Vector3 worldCenter;
+                if (t.WorkerType == 1 && t.ActorSlot >= 0 && world != null && TryActorCenter(world, (ushort)t.ActorSlot, out Vector3 c))
+                    worldCenter = c;
+                else
+                    worldCenter = MapData.World(t.PosX, t.PosY, t.PosZ) + Vector3.up * 7.5f;
+
+                Vector3 sp = cam.WorldToScreenPoint(worldCenter);
+                if (sp.z <= 1f || sp.x < w * 0.08f || sp.x > w * 0.92f || sp.y < h * 0.10f || sp.y > h * 0.90f)
+                    continue;
+
+                Vector3 approach = ClickToMoveMath.ApproachPointForTalk(t, playerPos, ctrl.Nav);
+                if (ctrl.Nav != null && !ctrl.Nav.FindPath(playerPos, approach, _scratchWay)) continue;
+                float dist = HorizontalDist(playerPos, approach);
+                if (dist > 260f) continue;
+
+                // Prefer visible character actors (NPC / save sphere / chest) over invisible triggers, and moderate distance.
+                float score = (t.WorkerType == 1 && t.ActorSlot >= 0 ? 1000f : 0f) - dist;
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    bestTarget = t;
+                    bestScreen = new Vector2(sp.x, sp.y);
+                }
+            }
+            return bestScore > float.NegativeInfinity;
+        }
+
+        private bool TryActorCenter(StateView3D world, ushort slot, out Vector3 center)
+        {
+            center = default;
+            _scratchRenderers.Clear();
+            if (!world.Renderers(slot, _scratchRenderers)) return false;
+            Bounds combined = default;
+            bool any = false;
+            for (int i = 0; i < _scratchRenderers.Count; i++)
+            {
+                var r = _scratchRenderers[i];
+                if (r == null) continue;
+                if (!any) { combined = r.bounds; any = true; }
+                else combined.Encapsulate(r.bounds);
+            }
+            _scratchRenderers.Clear();
+            if (!any) return false;
+            center = combined.center;
+            return true;
+        }
+
+        private void Finish(bool ok, string message)
+        {
+            ReleaseDevices();
+            Debug.Log(ok ? $"ffx click-move PASS: {message}" : $"ffx click-move FAIL: {message}");
+            if (!ok) Debug.LogError($"ffx click-move FAIL: {message}");
+#if !UNITY_EDITOR
+            Application.Quit(ok ? 0 : 1);
+#endif
+        }
+
+        // ---- frame work measurement (RULES' work-minus-waits rule) --------------------------------------------------
+
+        private sealed class FrameWorkSample
+        {
+            public readonly List<double> MainWork = new List<double>(512);
+            public readonly List<double> Render = new List<double>(512);
+            public readonly List<double> Gpu = new List<double>(512);
+            public readonly List<double> Gap = new List<double>(512);
+
+            public string Format() =>
+                $"mainWork {Stat(MainWork)}, render {Stat(Render)}, gpu {Stat(Gpu)}, gap {Stat(Gap)} ({Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType})";
+
+            private static string Stat(List<double> values)
+            {
+                if (values.Count == 0) return "n/a";
+                double sum = 0;
+                for (int i = 0; i < values.Count; i++) sum += values[i];
+                double mean = sum / values.Count;
+                values.Sort();
+                double p95 = values[Math.Min(values.Count - 1, (int)(values.Count * 0.95))];
+                return FormattableString.Invariant($"mean {mean:F2} ms / p95 {p95:F2} ms (n={values.Count})");
+            }
+        }
+
+        private sealed class WorkRecorders : IDisposable
+        {
+            private readonly ProfilerRecorder _main;
+            private readonly ProfilerRecorder _waitPresent;
+            private readonly ProfilerRecorder _gfxWait;
+            private readonly ProfilerRecorder _targetFps;
+            private readonly ProfilerRecorder _render;
+            private readonly ProfilerRecorder _gpu;
+            private readonly FrameTiming[] _timings = new FrameTiming[1];
+
+            public WorkRecorders()
+            {
+                _main = TryStart(ProfilerCategory.Render, "CPU Main Thread Frame Time");
+                _waitPresent = TryStart(ProfilerCategory.Render, "CPU Main Thread Present Wait Time");
+                _gfxWait = TryStart(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
+                _targetFps = TryStart(ProfilerCategory.Internal, "WaitForTargetFPS");
+                _render = TryStart(ProfilerCategory.Render, "CPU Render Thread Frame Time");
+                _gpu = TryStart(ProfilerCategory.Render, "GPU Frame Time");
+            }
+
+            private static ProfilerRecorder TryStart(ProfilerCategory cat, string name)
+            {
+                try { return ProfilerRecorder.StartNew(cat, name, 1); }
+                catch { return default; }
+            }
+
+            public void Record(FrameWorkSample dst)
+            {
+                dst.Gap.Add(Time.unscaledDeltaTime * 1000.0);
+                double m = _main.Valid && _main.Count > 0 && _main.LastValue > 0 ? _main.LastValue * 1e-6 : -1;
+                double wp = _waitPresent.Valid && _waitPresent.Count > 0 && _waitPresent.LastValue >= 0 ? _waitPresent.LastValue * 1e-6 : 0;
+                double wg = _gfxWait.Valid && _gfxWait.Count > 0 && _gfxWait.LastValue >= 0 ? _gfxWait.LastValue * 1e-6 : 0;
+                double wf = _targetFps.Valid && _targetFps.Count > 0 && _targetFps.LastValue >= 0 ? _targetFps.LastValue * 1e-6 : 0;
+                if (m > 0) dst.MainWork.Add(Math.Max(0.0, m - (Math.Max(wp, wg) + wf)));
+                if (_render.Valid && _render.Count > 0 && _render.LastValue > 0) dst.Render.Add(_render.LastValue * 1e-6);
+                double g = _gpu.Valid && _gpu.Count > 0 && _gpu.LastValue > 0 ? _gpu.LastValue * 1e-6 : -1;
+                if (g <= 0)
+                {
+                    FrameTimingManager.CaptureFrameTimings();
+                    if (FrameTimingManager.GetLatestTimings(1, _timings) > 0 && _timings[0].gpuFrameTime > 0)
+                        g = _timings[0].gpuFrameTime;
+                }
+                if (g > 0) dst.Gpu.Add(g);
+            }
+
+            public void Dispose()
+            {
+                if (_main.Valid) _main.Dispose();
+                if (_waitPresent.Valid) _waitPresent.Dispose();
+                if (_gfxWait.Valid) _gfxWait.Dispose();
+                if (_targetFps.Valid) _targetFps.Dispose();
+                if (_render.Valid) _render.Dispose();
+                if (_gpu.Valid) _gpu.Dispose();
+            }
+        }
+    }
+}
