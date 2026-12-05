@@ -234,6 +234,10 @@ namespace FFXU.Interop
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_classic_character_skeleton(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [Out] byte[] buf, uint cap);
 
+        /// <summary>Lane B28: a model's attachment points as JSON (point 1: the head, on its bone).</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_classic_character_points(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [Out] byte[] buf, uint cap);
+
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_classic_dev_saves(IntPtr g, out Buffer result);
 

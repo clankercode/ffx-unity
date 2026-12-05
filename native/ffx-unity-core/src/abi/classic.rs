@@ -247,6 +247,8 @@ text_call!(ffxu_weapon_name(record: i64); language; {
 });
 text_call!(ffxu_classic_open_error(); ; OPEN_ERROR.with_borrow(Clone::clone));
 text_call!(ffxu_classic_character_skeleton(); name; classic().character_skeleton(name).unwrap_or_default());
+// lane B28: a model's attachment points (point 1: the head the game aims at, on its bone)
+text_call!(ffxu_classic_character_points(); name; classic().character_points(name).unwrap_or_default());
 text_call!(ffxu_classic_texture_uses(); level; classic().texture_uses(level).unwrap_or_default());
 text_call!(ffxu_classic_map_game_data(); level; classic().map_game_data(level).unwrap_or_default());
 text_call!(ffxu_classic_list(); needle; json!(classic().list(needle)).to_string());
@@ -672,6 +674,28 @@ mod tests {
             ffxu_classic_map_catalogue(null_mut(), std::ptr::null(), 0, b, cap)
         });
         assert!(catalogue.to_string().contains("bsil00"));
+        // lane B28: a fiend's head point (Dingo's point 1 hangs on its element 76, the head)
+        let points = read_json(|b, cap| unsafe {
+            ffxu_classic_character_points(null_mut(), c"m009".as_ptr(), b, cap)
+        });
+        let head = points
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == 1)
+            .expect("point 1");
+        assert_eq!(head["element"], 76);
         std::fs::remove_dir_all(cache).unwrap();
+    }
+
+    #[test]
+    fn character_points_are_a_json_list_or_nothing() {
+        // without the archive an empty text; with it (another test may have opened it) a list; never an error
+        let mut buf = [1 as c_char; 8];
+        let n = unsafe {
+            ffxu_classic_character_points(null_mut(), c"no-such-model".as_ptr(), buf.as_mut_ptr(), 8)
+        };
+        let text = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }.to_str().unwrap();
+        assert!(n == 0 && text.is_empty() || n == 2 && text == "[]", "{n} {text}");
     }
 }
