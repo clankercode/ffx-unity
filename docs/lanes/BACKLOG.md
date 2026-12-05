@@ -25,7 +25,10 @@ entry, move it into that lane's brief and delete it here.
   `crates/ffx-battle/src/gear.rs`; Valefor has it) sees a targeted fiend's HP and its help text when aiming, as in the
   game. FFXU's own battle HUD shows no fiend HP today (B10 keeps hidden values hidden "unless the game shows them
   (Scan or Sensor)"). Show what the game shows, where the game decides it, in FFXU's style; Scan the same way. Lane
-  B48 `sensor` (brief).
+  B48 `sensor` (brief). **Landed ad86671** (owner check 48). Left from its review: cache the native Sensor state and
+  its encoding on an unchanged update (as `ffxu_battle_view` could too); `BattleMenuView.Place` sets the help's
+  styles every frame while the panel is open; not run: 4:3 pictures, a fiend dying while aimed at, a live fiend
+  hidden from Sensor (`STAT_SP_SEE_THROUGH`; native tests cover the rule).
 
 Owner batch 2026-12-05 (afternoon, after build 034). The first four go to lane `battle-polish` (B28) after its
 Kimahri/Yuna/Rikku checks; the rest need a lane.
