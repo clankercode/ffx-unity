@@ -27,7 +27,7 @@ entry, move it into that lane's brief and delete it here.
 
 - **Lua mods with live reload** (REQUIREMENTS: "pluggable architecture"; the owner: "support lua mods or something
   like that which allows live reloading"; design section 11.0). Lane B62 `lua-mods` (Opus high, brief
-  `docs/lanes/briefs/B62-lua-mods.md`, 2026-12-06 02:45): MoonSharp, `<data>/mods/<id>/mod.toml`, a sandboxed API v1
+  `docs/lanes/briefs/B62-lua-mods.md`, 2026-12-06 02:33): MoonSharp, `<data>/mods/<id>/mod.toml`, a sandboxed API v1
   (state, events, overlay panel, toasts, speed/pause/quick save), reload on save, a Mods page, two sample mods.
 
 ## Battle UI
