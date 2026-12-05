@@ -356,6 +356,7 @@ namespace FFXU.Runtime.Effects
                 }
                 var tPos = item.Renderer.transform.position;
                 var b = item.Renderer.bounds;
+                if (wPos == 0) { cmin = Vector3.zero; cmax = Vector3.zero; }
                 sb.Append($"ok(w>0:{wPos},w0:{wZero},nan:{nonFin},prev:{(pi >= 0 ? 1 : 0)},dRoot:{maxDist:F2},jump:{maxJump:F2},t:{tPos:F2},bSize:{b.size.magnitude:F2},cMin:{cmin:F2},cMax:{cmax:F2})");
             }
         }

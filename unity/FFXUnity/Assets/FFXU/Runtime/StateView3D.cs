@@ -1188,8 +1188,14 @@ namespace FFXU.Runtime
                 {
                     if (p.Renderer == null) continue;
                     var t = p.Renderer.transform;
-                    if (p.Number > 0 && t.parent != null && driven.Contains(t.parent)) continue;
-                    int id = p.Meta.ModelId is long x && x < int.MaxValue ? (int)x : rigid.Count;
+                    if (p.Number > 0)
+                    {
+                        bool hasDrivenParent = false;
+                        for (var a = t.parent; a != null && a != root; a = a.parent)
+                            if (driven.Contains(a)) { hasDrivenParent = true; break; }
+                        if (hasDrivenParent) continue;
+                    }
+                    int id = p.Meta.ModelId is long x && x >= 0 && x < int.MaxValue ? (int)x : rigid.Count;
                     rigid.Add((t, id, t.parent != null ? t.parent.worldToLocalMatrix * root.localToWorldMatrix : Matrix4x4.identity));
                 }
                 return rigid.ToArray();
