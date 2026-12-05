@@ -11,7 +11,8 @@
 //!   beside it (`<file>.documents`);
 //! - `FFXU_AUDIT_SCENE` (`save:N`, `walk:N`, `battle:N`), `FFXU_AUDIT_AT`,
 //!   `FFXU_AUDIT_FROM`, `FFXU_AUDIT_UPDATES`, and for the A/B
-//!   `FFXU_GAME_WORLD_RENDER=1` (the draw kept) or `FFXU_AUDIT_SKIP_FROM`.
+//!   `FFXU_GAME_WORLD_RENDER=1` (the draw kept) or `FFXU_AUDIT_SKIP_FROM`;
+//!   for the effects' A/B, `FFXU_SKIP_VFX_DRAW=1` with `FFXU_AUDIT_VFX_FROM`.
 //!
 //! No window and no audio device: the core's platform makes neither unless
 //! a frontend asks.

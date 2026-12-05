@@ -41,10 +41,14 @@ use std::sync::{Arc, Mutex, Weak};
 use ffx_host::exec::Shared;
 use ffx_host::requests::Request;
 
-/// Whether the audit runs (the environment's `FFXU_AUDIT`).
+/// Whether the audit runs: the environment's `FFXU_AUDIT`, not empty.
 #[must_use]
 pub fn enabled() -> bool {
-    std::env::var_os("FFXU_AUDIT").is_some()
+    path().is_some()
+}
+
+fn path() -> Option<std::ffi::OsString> {
+    std::env::var_os("FFXU_AUDIT").filter(|p| !p.is_empty())
 }
 
 /// What happens at an update: the scene's script.
@@ -260,7 +264,7 @@ fn dump(shared: &Shared, dir: &std::path::Path) {
 /// `FFXU_AUDIT_FROM`. Runs on the main thread at each update's boundary,
 /// after FFXU's other observers (registered last).
 pub fn observe(shared: &Arc<Shared>, bridge: Arc<crate::platform::Bridge>) {
-    let Some(path) = std::env::var_os("FFXU_AUDIT") else {
+    let Some(path) = path() else {
         return;
     };
     let num = |key: &str, default: u32| -> u32 {
