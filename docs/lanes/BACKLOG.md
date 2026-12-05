@@ -28,6 +28,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   support (cool, green or teal). Hovering over a fiend's or ally's body (not only the diamond marker) moves the
   selection to it, and a click confirms it. Both looks. Needs the models' screen bounds or a picking pass; check the
   cost against 0.3 ms.
+  **Done** (B28 battle-polish item 4, landed 5c23cd7 after an Opus review; owner check 31): a soft ring on the battlers
+  the game aims at (warm on fiends, cool on the party), only during a pick (+0.37 ms GPU then); hovering a body walks
+  the game's own cursor to it (`AimWalk`: each tap settles, a key press cancels, a still mouse never aims) and a
+  click confirms. Left: the 60 fps clip predates the review's fixes; the Mega-Potion whole-side click wasn't re-run
+  (unchanged path).
 - **The mouse's back button (button 4) goes back a menu** (owner). In FFXU's menus and in the game's menus, as Esc or X
   do. Lead fix (small), 2026-12-05.
 - **Equipment names show as `0x5000` when changing weapons or armour in battle** (owner, 2026-12-05 late: "i see
@@ -521,11 +526,29 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   shimmer when the camera moves), with a Settings › Graphics quality row (Off / Low / High). The classic maps carry
   no light rig of their own, so the light's direction comes from the room (its lighting or a per-map choice). Classic
   keeps the game's blob shadows. Budget the cost against >100 fps on x-left.
+  **Lane R7 `shadows` found** (2026-12-05): FFXU draws no blob shadows at all, in either look. The game's shadow
+  quads go to `SceneInputs.chars.dyn_geo`, which nothing in FFXU reads. So Classic is missing the game's blobs today.
+- **Classic: draw the game's blob shadows** (from R7's finding above). Read `SceneInputs.chars.dyn_geo` and draw
+  its quads as the game does (texture, blend, depth bias), in Classic, and in Remastered while real-time shadows are
+  Off. A fidelity task: check against the reference pictures (a character standing on Besaid beach, save 7).
 - **Rikku's goggles still look wrong** (owner, 2026-12-05, build 034: "rikku's goggles are still broken I think, at
   least visually"). B22 (e03b7dd) hides the goggles part where the game hides it, proven on developer save 3 only.
   Check her model in the owner's save 32 (just before Klikk, when the Al Bhed arrive:
   `.scratch/owner-2026-12-05/klikk/ffx_032-before-klikk`), and on the Al Bhed boat later: the goggles on her head
   or in her hand, their texture, and any part drawn when it shouldn't be.
+  **Cause found** (lane B40 `rikku-goggles`, 2026-12-05): not hidden parts (B22's read is right; parts 2 and 3 are
+  two hood pieces sharing one geometry). The goggle lens (c041 material 1, `ALPHA_ENABLED` + `SPECULAR_SUGIMOTO`)
+  is blended in the game (SRC_ALPHA / INV_SRC_ALPHA, depth write on, alpha test 0.521; texture alpha 0.51-1), so
+  her eyes show through a tinted lens. FFXU forces every character material to opaque plus alpha test
+  (`ClassicMaterials.Apply`, from the gd-ffx port), so the lens is a solid block. B40 fixes the 12 lens materials
+  only.
+- **Character `ALPHA_ENABLED` materials blend as the game does** (from B40). 98 of 276 character materials across
+  60 models carry `ALPHA_ENABLED`: hair cards for the whole party, some fiends and weapons. The game draws them in
+  its blended Transparent pass (blend, depth write, alpha test); FFXU draws them opaque with an alpha test. Fixing
+  it changes every character's hair edges, so it needs: the draw order within each model (hair cards over hair
+  cards), before/after close-ups of the party and a few fiends in both looks, and the sweep's picture check
+  re-judged (its references are gd-ffx's, which draw them opaque too). B40's UV overlay and material list are the
+  starting point (`.scratch/landed/rikku-goggles/` once it lands).
 - **Switch between the original and new graphics while playing** (owner, 2026-12-04: "some remakes have a toggle
   where you can switch between old and new graphics. That would be cool for us to do, too, and it would allow you
   to preserve a vanilla look for comparison to the baselines").
