@@ -1,0 +1,1685 @@
+// FFXU (lane B64, room-graph): full-screen UI Toolkit room graph viewer, opened from the debug launcher.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
+using FFXU.Runtime.UI;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.UIElements;
+using Debug = UnityEngine.Debug;
+
+namespace FFXU.Runtime.DebugTools
+{
+    /// <summary>
+    /// Full-screen debug room graph (<c>~</c> › Room graph, dev builds only): displays all FFX field rooms grouped
+    /// into Spira world-map regions and linked by merged script-exit edges (line for two-way, arrow for one-way).
+    /// Closed: zero per-frame work. Open: draws via <c>generateVisualContent</c> / <c>Painter2D</c> with pooled
+    /// labels, holds game input via <see cref="GameHost.Capture"/> and claims Escape via <see cref="PcMenuRouting"/>.
+    /// </summary>
+    [DefaultExecutionOrder(-1085)] // before GameHost polls input
+    public sealed class RoomGraphView : MonoBehaviour
+    {
+        public static RoomGraphView? Instance { get; private set; }
+        /// <summary>The room graph is open (or its closing keys are still held).</summary>
+        public static bool Open => Instance != null && (Instance._open || Instance._captured);
+
+        public const float MinZoom = 0.22f;
+        public const float MaxZoom = 3.50f;
+        public const float DefaultRoomZoom = 1.15f;
+        private const float DragThresholdPx = 5f;
+        private const float RoomLabelZoomThreshold = 0.72f;
+        private const int MaxSearchResults = 10;
+        private const int MaxRoomLabelPool = 72;
+        private const int MaxHoverExits = 10;
+
+        // Palette (harmonized with FFXU's dark-teal / cream / gold pc-menu styling).
+        private static readonly Color BgColor = new Color32(0x0b, 0x1b, 0x24, 248);
+        private static readonly Color BarBgColor = new Color32(0x10, 0x2c, 0x38, 255);
+        private static readonly Color BarBorderColor = new Color32(0x3e, 0x6c, 0x73, 255);
+        private static readonly Color CardBgColor = new Color32(0x0f, 0x28, 0x34, 245);
+        private static readonly Color GridLineColor = new Color(0.14f, 0.28f, 0.34f, 0.32f);
+        private static readonly Color EdgeIntraTwoWay = new Color(0.56f, 0.83f, 0.82f, 0.62f);
+        private static readonly Color EdgeIntraOneWay = new Color(0.92f, 0.72f, 0.42f, 0.68f);
+        private static readonly Color EdgeCrossTwoWay = new Color(0.42f, 0.70f, 0.76f, 0.26f);
+        private static readonly Color EdgeCrossOneWay = new Color(0.76f, 0.60f, 0.42f, 0.28f);
+        private static readonly Color EdgeDimTwoWay = new Color(0.42f, 0.66f, 0.70f, 0.12f);
+        private static readonly Color EdgeDimOneWay = new Color(0.68f, 0.54f, 0.38f, 0.13f);
+        private static readonly Color EdgeHiTwoWay = new Color(0.44f, 0.96f, 0.84f, 0.96f);
+        private static readonly Color EdgeHiOutOneWay = new Color(1.00f, 0.82f, 0.38f, 0.96f);
+        private static readonly Color EdgeHiInOneWay = new Color(0.62f, 0.78f, 1.00f, 0.96f);
+        private static readonly Color CurrentGold = new Color32(0xff, 0xd8, 0x6b, 255);
+        private static readonly Color CurrentGlow = new Color(1.0f, 0.84f, 0.38f, 0.34f);
+        private static readonly Color HoverRingColor = new Color(1f, 1f, 1f, 0.95f);
+        private static readonly Color SelectRingColor = new Color(1f, 0.86f, 0.52f, 0.95f);
+        private static readonly Color NodeOutlineDark = new Color(0.04f, 0.09f, 0.13f, 0.95f);
+        private static readonly Color TextCream = new Color32(0xf1, 0xe9, 0xcd, 255);
+        private static readonly Color TextSub = new Color32(0x9c, 0xcb, 0xc0, 255);
+        private static readonly Color TextGold = new Color32(0xff, 0xd8, 0x6b, 255);
+
+        private bool _open, _captured, _built;
+        private Func<bool>? _previousClaim, _claim;
+
+        // Data and layout (loaded once on first open, off the main thread).
+        private RoomGraphModel? _model;
+        private RoomGraphLayoutResult? _layout;
+        private Task<RoomGraphLoadResult>? _loadTask;
+        private CancellationTokenSource? _loadCts;
+        private string _loadedLanguage = "";
+        private string _loadError = "";
+        private bool _loadedFromCache;
+        private double _loadElapsedMs;
+
+        // Camera & interaction state.
+        private Vector2 _pan;
+        private float _zoom = 1f;
+        private bool _hasCamera;
+        private int _currentMap = -1;
+        private int _hoveredMap = -1;
+        private int _selectedMap = -1;
+        private Vector2 _hoverPointer;
+        private bool _dragging;
+        private bool _dragMoved;
+        private Vector2 _dragStartPointer;
+        private Vector2 _dragStartPan;
+        private int _dragPointerId = -1;
+        private bool _dirty;
+        private bool _labelsDirty;
+        private Vector2 _lastCanvasSize;
+
+        // UI Toolkit tree.
+        private VisualElement? _layer;
+        private VisualElement? _canvas;
+        private VisualElement? _labelLayer;
+        private VisualElement? _hoverCard;
+        private VisualElement? _hoverExitsBox;
+        private Label? _hoverTitle, _hoverSub, _hoverExitsHeader;
+        private VisualElement? _detailsCard;
+        private Label? _detailsTitle, _detailsMeta;
+        private ScrollView? _detailsScroll;
+        private VisualElement? _detailsLinksBox;
+        private VisualElement? _loadingBanner;
+        private Label? _loadingLabel;
+        private Label? _statsLabel;
+        private TextField? _searchField;
+        private VisualElement? _searchDropdown;
+        private Button? _closeButton;
+        private readonly List<RoomNode> _searchMatches = new List<RoomNode>();
+        private readonly List<Label> _regionLabels = new List<Label>();
+        private readonly List<Label> _roomLabels = new List<Label>();
+        private readonly List<Rect> _occupiedLabelRects = new List<Rect>(96);
+        private readonly List<int> _visibleRoomCandidates = new List<int>(256);
+        private readonly HashSet<int> _highlightNeighbors = new HashSet<int>();
+        private readonly List<RoomEdge> _hiTwoWay = new List<RoomEdge>();
+        private readonly List<RoomEdge> _hiOutOneWay = new List<RoomEdge>();
+        private readonly List<RoomEdge> _hiInOneWay = new List<RoomEdge>();
+
+        // Open-cost measurement (used by self-test & profiling).
+        private double _lastDrawMs;
+        private double _lastLabelSyncMs;
+
+        /// <summary>Public/internal inspection properties for tests and self-test.</summary>
+        internal bool IsOpen => _open;
+        internal bool IsLoading => _loadTask != null;
+        internal string LoadError => _loadError;
+        internal bool LoadedFromCache => _loadedFromCache;
+        internal double LoadElapsedMs => _loadElapsedMs;
+        internal RoomGraphModel? Model => _model;
+        internal RoomGraphLayoutResult? Layout => _layout;
+        internal int CurrentMap => _currentMap;
+        internal int HoveredMap => _hoveredMap;
+        internal int SelectedMap => _selectedMap;
+        internal Vector2 Pan => _pan;
+        internal float Zoom => _zoom;
+        internal Button? CloseButton => _closeButton;
+        internal TextField? SearchField => _searchField;
+        internal IReadOnlyList<RoomNode> SearchMatches => _searchMatches;
+        internal double LastDrawMs => _lastDrawMs;
+        internal double LastLabelSyncMs => _lastLabelSyncMs;
+        internal bool HoverCardVisible => _hoverCard != null && _hoverCard.style.display.value != DisplayStyle.None;
+        internal bool DetailsCardVisible => _detailsCard != null && _detailsCard.style.display.value != DisplayStyle.None;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (!BuildFlavor.IsDev || GameHost.Instance is not { } host || GameSettings.Flag("no-game")) return;
+            if (host.GetComponent<RoomGraphView>() == null) host.gameObject.AddComponent<RoomGraphView>();
+        }
+
+        private void Awake()
+        {
+            Instance = this;
+            LauncherEntries.Add(
+                "room-graph",
+                "Room graph",
+                "World map of all rooms by region and their doorway exits.",
+                () => { if (GameHost.Instance is { } host) Show(host); });
+            _previousClaim = PcMenuRouting.EscapeClaimed;
+            _claim = () => Open || _previousClaim?.Invoke() == true;
+            PcMenuRouting.EscapeClaimed = _claim;
+        }
+
+        private void OnDestroy()
+        {
+            if (Instance == this) Instance = null;
+            _loadCts?.Cancel();
+            _loadCts?.Dispose();
+            _loadCts = null;
+            if (GameHost.Instance is { } host) host.Capture(this, false);
+            _layer?.RemoveFromHierarchy();
+            if (PcMenuRouting.EscapeClaimed == _claim) PcMenuRouting.EscapeClaimed = _previousClaim;
+        }
+
+        // ---- Open / Close -----------------------------------------------------------------------------------------------
+
+        internal void Show(GameHost host)
+        {
+            if (_open || Ui.Instance is not { } ui) return;
+            if (!_built && !Build(ui.GetComponent<UIDocument>()?.rootVisualElement)) return;
+            _open = true;
+            if (!_captured) { _captured = true; host.Capture(this, true); }
+            _layer!.BringToFront();
+            Ui.Show(_layer, true);
+            _hoveredMap = -1;
+            UpdateHoverCard();
+            ClearSearch();
+
+            var snap = host.View.Current;
+            _currentMap = snap != null ? snap.World.Map : -1;
+            string language = snap != null ? MessageView.LanguageCode(snap.World.Language) : "us";
+
+            if (_model == null || !string.Equals(_loadedLanguage, language, StringComparison.Ordinal))
+            {
+                BeginLoad(host, language);
+            }
+            else
+            {
+                CenterOnCurrentOrFit();
+                MarkDirty(labels: true);
+            }
+            Debug.Log($"ffx room-graph: opened (current map {_currentMap})");
+        }
+
+        internal void Close()
+        {
+            if (!_open) return;
+            _open = false;
+            _dragging = false;
+            _dragPointerId = -1;
+            _hoveredMap = -1;
+            UpdateHoverCard();
+            ClearSearch();
+            if (_layer != null) Ui.Show(_layer, false);
+            Debug.Log("ffx room-graph: closed");
+        }
+
+        /// <summary>Opens a built graph in EditMode tests with a synthetic model (no game host).</summary>
+        internal void OpenForTest(RoomGraphModel model, int currentMap = -1)
+        {
+            _model = model;
+            _layout = RoomGraphLayout.Compute(model);
+            _loadedLanguage = model.Language;
+            _currentMap = currentMap;
+            _open = true;
+            if (_layer != null) Ui.Show(_layer, true);
+            UpdateStatsLabel();
+            CenterOnCurrentOrFit();
+            MarkDirty(labels: true);
+        }
+
+        private void BeginLoad(GameHost host, string language)
+        {
+            if (host.Game is not { } game) return;
+            _loadCts?.Cancel();
+            _loadCts?.Dispose();
+            _loadCts = new CancellationTokenSource();
+            _loadedLanguage = language;
+            _loadError = "";
+            ShowLoading("Loading room graph from game archive…");
+            _loadTask = RoomGraphData.LoadAsync(game, host.GameDirectory ?? Paths.Game, Paths.Data, language, _loadCts.Token);
+        }
+
+        private void ShowLoading(string message)
+        {
+            if (_loadingBanner == null || _loadingLabel == null) return;
+            Ui.Text(_loadingLabel, message);
+            Ui.Show(_loadingBanner, true);
+        }
+
+        private void HideLoading()
+        {
+            if (_loadingBanner != null) Ui.Show(_loadingBanner, false);
+        }
+
+        // ---- Per-frame update (zero cost when closed) -------------------------------------------------------------------
+
+        private void Update()
+        {
+            // Fast path when closed and input released: nothing per frame.
+            if (!_open && !_captured) return;
+
+            var host = GameHost.Instance;
+            if (!_open)
+            {
+                var keys = Keyboard.current;
+                var pad = Gamepad.current;
+                var mouse = Mouse.current;
+                bool held = keys != null && (keys.escapeKey.isPressed || FfxuKeys.Held(keys, FfxuAction.DebugLauncher))
+                    || pad != null && pad.buttonEast.isPressed
+                    || mouse != null && (mouse.leftButton.isPressed || mouse.backButton.isPressed);
+                if (!held)
+                {
+                    _captured = false;
+                    host?.Capture(this, false);
+                    GameInput.BlockHeldInput();
+                }
+                return;
+            }
+
+            // Poll background load completion.
+            if (_loadTask is { IsCompleted: true } done)
+            {
+                _loadTask = null;
+                if (done.IsCompletedSuccessfully)
+                {
+                    var res = done.Result;
+                    _model = res.Model;
+                    _layout = RoomGraphLayout.Compute(_model);
+                    _loadedFromCache = res.FromCache;
+                    _loadElapsedMs = res.ElapsedMs;
+                    HideLoading();
+                    UpdateStatsLabel();
+                    CenterOnCurrentOrFit();
+                    MarkDirty(labels: true);
+                    Debug.Log($"ffx room-graph: ready ({_model.Rooms.Count} rooms, {_model.Edges.Count} edges, {_layout.Regions.Count} regions; cache={res.FromCache}, {res.ElapsedMs:F1} ms)");
+                }
+                else if (!done.IsCanceled)
+                {
+                    _loadError = done.Exception?.GetBaseException().Message ?? "load failed";
+                    ShowLoading("Could not load room graph: " + _loadError);
+                    Debug.LogWarning($"ffx room-graph: load failed ({_loadError})");
+                }
+            }
+
+            // Track live current map changes if the game updates underneath.
+            if (host?.View.Current is { } snap && snap.World.Map != _currentMap)
+            {
+                _currentMap = snap.World.Map;
+                MarkDirty(labels: true);
+            }
+
+            // Read hotkeys while open.
+            var kb = Keyboard.current;
+            var gp = Gamepad.current;
+            bool close = kb != null && kb.escapeKey.wasPressedThisFrame
+                || gp != null && (gp.buttonEast.wasPressedThisFrame || gp.selectButton.wasPressedThisFrame)
+                || PcMenuRouting.MouseBack;
+            if (close) { Close(); return; }
+
+            bool searchFocused = IsSearchFocused();
+            if (!searchFocused && kb != null)
+            {
+                if (kb.fKey.wasPressedThisFrame) FitAll();
+                else if (kb.cKey.wasPressedThisFrame) CenterOnCurrentOrFit();
+            }
+
+            // Detect canvas resize (including first layout pass after opening).
+            Vector2 size = CanvasSize();
+            if (size.x > 10f && size.y > 10f && (Mathf.Abs(size.x - _lastCanvasSize.x) > 0.5f || Mathf.Abs(size.y - _lastCanvasSize.y) > 0.5f))
+            {
+                _lastCanvasSize = size;
+                if (!_hasCamera && _layout != null) CenterOnCurrentOrFit();
+                MarkDirty(labels: true);
+            }
+
+            if (_dirty && _canvas != null)
+            {
+                _dirty = false;
+                _canvas.MarkDirtyRepaint();
+            }
+            if (_labelsDirty)
+            {
+                _labelsDirty = false;
+                SyncLabels();
+            }
+        }
+
+        private bool IsSearchFocused() =>
+            _searchField != null && _searchField.panel != null && _searchField.panel.focusController?.focusedElement != null
+            && (_searchField.panel.focusController.focusedElement == _searchField
+                || (_searchField.panel.focusController.focusedElement is VisualElement ve && _searchField.Contains(ve)));
+
+        private void MarkDirty(bool labels = false)
+        {
+            _dirty = true;
+            if (labels) _labelsDirty = true;
+        }
+
+        // ---- Camera helpers (pure math exposed for tests & self-test) ---------------------------------------------------
+
+        public static Vector2 WorldToScreen(Vector2 world, Vector2 pan, float zoom, Vector2 viewSize) =>
+            (world - pan) * zoom + viewSize * 0.5f;
+
+        public static Vector2 ScreenToWorld(Vector2 screen, Vector2 pan, float zoom, Vector2 viewSize) =>
+            (screen - viewSize * 0.5f) / zoom + pan;
+
+        private Vector2 CanvasSize()
+        {
+            if (_canvas == null) return new Vector2(1280f, 674f);
+            var r = _canvas.contentRect;
+            if (float.IsNaN(r.width) || float.IsNaN(r.height) || r.width < 10f || r.height < 10f)
+                return _lastCanvasSize.x > 10f ? _lastCanvasSize : new Vector2(1280f, 674f);
+            return new Vector2(r.width, r.height);
+        }
+
+        /// <summary>Fits the entire world map inside the viewport.</summary>
+        public void FitAll()
+        {
+            if (_layout == null) return;
+            Vector2 size = CanvasSize();
+            Rect b = _layout.Bounds;
+            float zx = (size.x - 36f) / Mathf.Max(b.width, 1f);
+            float zy = (size.y - 36f) / Mathf.Max(b.height, 1f);
+            _zoom = Mathf.Clamp(Mathf.Min(zx, zy), MinZoom, MaxZoom);
+            _pan = b.center;
+            _hasCamera = true;
+            MarkDirty(labels: true);
+        }
+
+        /// <summary>Centers on the current room if known, otherwise fits the entire world map.</summary>
+        public void CenterOnCurrentOrFit()
+        {
+            if (_layout != null && _currentMap >= 0 && _layout.Positions.ContainsKey(_currentMap))
+            {
+                CenterOnRoom(_currentMap, DefaultRoomZoom);
+            }
+            else
+            {
+                FitAll();
+            }
+        }
+
+        /// <summary>Centers the viewport on room <paramref name="map"/> at <paramref name="zoom"/>.</summary>
+        public bool CenterOnRoom(int map, float zoom = DefaultRoomZoom)
+        {
+            if (_layout == null || !_layout.Positions.TryGetValue(map, out Vector2 pos)) return false;
+            _pan = pos;
+            _zoom = Mathf.Clamp(zoom, MinZoom, MaxZoom);
+            _hasCamera = true;
+            MarkDirty(labels: true);
+            return true;
+        }
+
+        /// <summary>Frames one region box cleanly in the viewport (used by navigation and self-test).</summary>
+        public bool FocusRegion(string regionId)
+        {
+            if (_layout == null || !_layout.RegionsById.TryGetValue(regionId, out var box)) return false;
+            Vector2 size = CanvasSize();
+            float zx = (size.x * 0.78f) / Mathf.Max(box.Rect.width, 1f);
+            float zy = (size.y * 0.78f) / Mathf.Max(box.Rect.height, 1f);
+            _zoom = Mathf.Clamp(Mathf.Min(zx, zy), MinZoom, 2.2f);
+            _pan = box.Rect.center;
+            _hasCamera = true;
+            MarkDirty(labels: true);
+            return true;
+        }
+
+        /// <summary>Zooms around a canvas-local screen point, keeping that world point pinned under the pointer.</summary>
+        internal void ZoomAt(Vector2 screenPos, float factor)
+        {
+            Vector2 size = CanvasSize();
+            Vector2 worldBefore = ScreenToWorld(screenPos, _pan, _zoom, size);
+            float nextZoom = Mathf.Clamp(_zoom * factor, MinZoom, MaxZoom);
+            if (Mathf.Approximately(nextZoom, _zoom)) return;
+            _zoom = nextZoom;
+            _pan = worldBefore - (screenPos - size * 0.5f) / _zoom;
+            _hasCamera = true;
+            MarkDirty(labels: true);
+        }
+
+        /// <summary>Sets pan directly (used by dragging and pan-cost self-test).</summary>
+        internal void PanByScreenDelta(Vector2 screenDelta)
+        {
+            _pan -= screenDelta / Mathf.Max(_zoom, 0.01f);
+            _hasCamera = true;
+            MarkDirty(labels: true);
+        }
+
+        /// <summary>Selects a room and opens its details card (-1 clears selection).</summary>
+        internal void SelectRoom(int map)
+        {
+            if (_model == null || !_model.RoomsByMap.ContainsKey(map)) map = -1;
+            if (_selectedMap == map && (map < 0 || DetailsCardVisible)) return;
+            _selectedMap = map;
+            UpdateDetailsCard();
+            MarkDirty(labels: true);
+        }
+
+        /// <summary>Programmatically hovers a room at its screen position (for self-test hover picture).</summary>
+        internal void HoverRoomForTest(int map)
+        {
+            if (_model == null || _layout == null || !_layout.Positions.TryGetValue(map, out Vector2 pos))
+            {
+                _hoveredMap = -1;
+                UpdateHoverCard();
+                MarkDirty(labels: true);
+                return;
+            }
+            _hoveredMap = map;
+            _hoverPointer = WorldToScreen(pos, _pan, _zoom, CanvasSize());
+            UpdateHoverCard();
+            MarkDirty(labels: true);
+        }
+
+        /// <summary>Filters rooms matching <paramref name="query"/> (place name, map number, event name, level, or region).</summary>
+        public static List<RoomNode> SearchRooms(RoomGraphModel? model, string? query, int limit = MaxSearchResults)
+        {
+            var results = new List<RoomNode>();
+            if (model == null || string.IsNullOrWhiteSpace(query)) return results;
+            string q = query!.Trim();
+            bool hasExactMap = int.TryParse(q, out int exactMap);
+
+            // Priority 1: exact map number match.
+            if (hasExactMap && model.RoomsByMap.TryGetValue(exactMap, out var exact))
+                results.Add(exact);
+
+            // Priority 2: place name / display name starts with query.
+            foreach (var r in model.Rooms)
+            {
+                if (results.Count >= limit) return results;
+                if (hasExactMap && r.Map == exactMap) continue;
+                if (r.DisplayName.StartsWith(q, StringComparison.OrdinalIgnoreCase))
+                    results.Add(r);
+            }
+
+            // Priority 3: substring match on place name, region name, level, event name, or map number.
+            foreach (var r in model.Rooms)
+            {
+                if (results.Count >= limit) return results;
+                if (results.Contains(r)) continue;
+                string regionName = RoomGraphRegions.ByRegionId(r.RegionId).Name;
+                if (r.DisplayName.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0
+                    || regionName.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0
+                    || r.Level.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0
+                    || r.EventName.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0
+                    || r.Map.ToString().IndexOf(q, StringComparison.Ordinal) >= 0)
+                {
+                    results.Add(r);
+                }
+            }
+            return results;
+        }
+
+        // ---- UI Construction --------------------------------------------------------------------------------------------
+
+        internal bool Build(VisualElement? root)
+        {
+            if (root == null) return false;
+            _layer = new VisualElement { name = "room-graph-layer", pickingMode = PickingMode.Position };
+            _layer.style.position = Position.Absolute;
+            _layer.style.left = 0; _layer.style.right = 0; _layer.style.top = 0; _layer.style.bottom = 0;
+            _layer.style.backgroundColor = BgColor;
+            _layer.style.flexDirection = FlexDirection.Column;
+            if (Resources.Load<StyleSheet>("pc-menu") is { } style) _layer.styleSheets.Add(style);
+            root.Add(_layer);
+
+            BuildTopBar(_layer);
+            BuildCanvasArea(_layer);
+            BuildSearchDropdown(_layer);
+
+            Ui.Show(_layer, false);
+            _built = true;
+            return true;
+        }
+
+        private void BuildTopBar(VisualElement parent)
+        {
+            var bar = new VisualElement { name = "room-graph-topbar", pickingMode = PickingMode.Position };
+            bar.style.flexDirection = FlexDirection.Row;
+            bar.style.alignItems = Align.Center;
+            bar.style.height = 46;
+            bar.style.flexShrink = 0;
+            bar.style.paddingLeft = 14;
+            bar.style.paddingRight = 10;
+            bar.style.backgroundColor = BarBgColor;
+            bar.style.borderBottomWidth = 1;
+            bar.style.borderBottomColor = BarBorderColor;
+            parent.Add(bar);
+
+            var title = new Label("Room graph") { pickingMode = PickingMode.Ignore };
+            title.style.fontSize = 18;
+            title.style.unityFontStyleAndWeight = FontStyle.Bold;
+            title.style.color = TextCream;
+            title.style.marginRight = 12;
+            bar.Add(title);
+
+            _statsLabel = new Label("") { pickingMode = PickingMode.Ignore };
+            _statsLabel.style.fontSize = 12;
+            _statsLabel.style.color = TextSub;
+            _statsLabel.style.marginRight = 14;
+            bar.Add(_statsLabel);
+
+            _searchField = new TextField { name = "room-graph-search" };
+            _searchField.style.width = 230;
+            _searchField.style.height = 28;
+            _searchField.style.marginRight = 12;
+            _searchField.style.fontSize = 13;
+            _searchField.textEdition.placeholder = "Search place, level, or map #…";
+            _searchField.RegisterValueChangedCallback(e => OnSearchChanged(e.newValue));
+            _searchField.RegisterCallback<KeyDownEvent>(e =>
+            {
+                if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter)
+                {
+                    if (_searchMatches.Count > 0) JumpToSearchMatch(_searchMatches[0]);
+                    e.StopPropagation();
+                }
+                else if (e.keyCode == KeyCode.Escape)
+                {
+                    Close();
+                    e.StopPropagation();
+                }
+            });
+            bar.Add(_searchField);
+
+            var spacer = new VisualElement { pickingMode = PickingMode.Ignore };
+            spacer.style.flexGrow = 1;
+            bar.Add(spacer);
+
+            // Legend strip.
+            AddLegendChip(bar, "━━", EdgeIntraTwoWay, "Two-way");
+            AddLegendChip(bar, "──▶", EdgeIntraOneWay, "One-way");
+            AddLegendChip(bar, "◉", CurrentGold, "Current");
+
+            var currentBtn = MakeBarButton("Current (C)", CenterOnCurrentOrFit);
+            currentBtn.style.marginLeft = 8;
+            bar.Add(currentBtn);
+
+            var fitBtn = MakeBarButton("Fit (F)", FitAll);
+            fitBtn.style.marginLeft = 6;
+            bar.Add(fitBtn);
+
+            _closeButton = new Button(Close) { name = "room-graph-close", text = "×", focusable = false };
+            _closeButton.tooltip = "Close (Esc)";
+            _closeButton.style.width = 30;
+            _closeButton.style.height = 28;
+            _closeButton.style.marginLeft = 8;
+            _closeButton.style.paddingLeft = _closeButton.style.paddingRight = 0;
+            _closeButton.style.paddingTop = 0; _closeButton.style.paddingBottom = 2;
+            _closeButton.style.fontSize = 20;
+            _closeButton.style.unityFontStyleAndWeight = FontStyle.Bold;
+            _closeButton.style.color = TextSub;
+            _closeButton.style.backgroundColor = (Color)new Color32(0x1c, 0x41, 0x4b, 255);
+            _closeButton.style.borderTopWidth = _closeButton.style.borderBottomWidth = _closeButton.style.borderLeftWidth = _closeButton.style.borderRightWidth = 1;
+            _closeButton.style.borderTopColor = _closeButton.style.borderBottomColor = _closeButton.style.borderLeftColor = _closeButton.style.borderRightColor = BarBorderColor;
+            _closeButton.style.borderTopLeftRadius = _closeButton.style.borderTopRightRadius = _closeButton.style.borderBottomLeftRadius = _closeButton.style.borderBottomRightRadius = 4;
+            bar.Add(_closeButton);
+        }
+
+        private static void AddLegendChip(VisualElement parent, string glyph, Color glyphColor, string caption)
+        {
+            var chip = new VisualElement { pickingMode = PickingMode.Ignore };
+            chip.style.flexDirection = FlexDirection.Row;
+            chip.style.alignItems = Align.Center;
+            chip.style.marginRight = 10;
+            var g = new Label(glyph) { pickingMode = PickingMode.Ignore };
+            g.style.fontSize = 12;
+            g.style.color = glyphColor;
+            g.style.marginRight = 4;
+            g.style.unityFontStyleAndWeight = FontStyle.Bold;
+            var t = new Label(caption) { pickingMode = PickingMode.Ignore };
+            t.style.fontSize = 11;
+            t.style.color = TextSub;
+            chip.Add(g);
+            chip.Add(t);
+            parent.Add(chip);
+        }
+
+        private static Button MakeBarButton(string text, Action onClick)
+        {
+            var b = new Button(onClick) { text = text, focusable = false };
+            b.style.height = 28;
+            b.style.paddingLeft = 10; b.style.paddingRight = 10;
+            b.style.paddingTop = 2; b.style.paddingBottom = 2;
+            b.style.fontSize = 12;
+            b.style.color = TextCream;
+            b.style.backgroundColor = (Color)new Color32(0x1c, 0x41, 0x4b, 255);
+            b.style.borderTopWidth = b.style.borderBottomWidth = b.style.borderLeftWidth = b.style.borderRightWidth = 1;
+            b.style.borderTopColor = b.style.borderBottomColor = b.style.borderLeftColor = b.style.borderRightColor = BarBorderColor;
+            b.style.borderTopLeftRadius = b.style.borderTopRightRadius = b.style.borderBottomLeftRadius = b.style.borderBottomRightRadius = 4;
+            return b;
+        }
+
+        private void BuildCanvasArea(VisualElement parent)
+        {
+            _canvas = new VisualElement { name = "room-graph-canvas", pickingMode = PickingMode.Position };
+            _canvas.style.flexGrow = 1;
+            _canvas.style.position = Position.Relative;
+            _canvas.style.overflow = Overflow.Hidden;
+            _canvas.generateVisualContent += DrawCanvas;
+            parent.Add(_canvas);
+
+            _canvas.RegisterCallback<WheelEvent>(OnCanvasWheel);
+            _canvas.RegisterCallback<PointerDownEvent>(OnCanvasPointerDown);
+            _canvas.RegisterCallback<PointerMoveEvent>(OnCanvasPointerMove);
+            _canvas.RegisterCallback<PointerUpEvent>(OnCanvasPointerUp);
+            _canvas.RegisterCallback<PointerLeaveEvent>(_ =>
+            {
+                if (_hoveredMap >= 0)
+                {
+                    _hoveredMap = -1;
+                    UpdateHoverCard();
+                    MarkDirty(labels: true);
+                }
+            });
+
+            // Pooled crisp text labels layer (region headers + zoomed room short names).
+            _labelLayer = new VisualElement { name = "room-graph-labels", pickingMode = PickingMode.Ignore };
+            _labelLayer.style.position = Position.Absolute;
+            _labelLayer.style.left = 0; _labelLayer.style.right = 0; _labelLayer.style.top = 0; _labelLayer.style.bottom = 0;
+            _canvas.Add(_labelLayer);
+
+            // Hint strip (bottom-left).
+            var hint = new Label("Drag: pan    Wheel: zoom    Click: details    F: fit all    C: current    Esc: close")
+            {
+                name = "room-graph-hint",
+                pickingMode = PickingMode.Ignore
+            };
+            hint.style.position = Position.Absolute;
+            hint.style.left = 12;
+            hint.style.bottom = 10;
+            hint.style.paddingLeft = 10; hint.style.paddingRight = 10;
+            hint.style.paddingTop = 4; hint.style.paddingBottom = 4;
+            hint.style.fontSize = 11;
+            hint.style.color = TextSub;
+            hint.style.backgroundColor = new Color(0.06f, 0.16f, 0.21f, 0.85f);
+            hint.style.borderTopWidth = hint.style.borderBottomWidth = hint.style.borderLeftWidth = hint.style.borderRightWidth = 1;
+            hint.style.borderTopColor = hint.style.borderBottomColor = hint.style.borderLeftColor = hint.style.borderRightColor = new Color(0.24f, 0.44f, 0.47f, 0.7f);
+            hint.style.borderTopLeftRadius = hint.style.borderTopRightRadius = hint.style.borderBottomLeftRadius = hint.style.borderBottomRightRadius = 4;
+            _canvas.Add(hint);
+
+            // Loading / error banner.
+            _loadingBanner = new VisualElement { name = "room-graph-loading", pickingMode = PickingMode.Ignore };
+            _loadingBanner.style.position = Position.Absolute;
+            _loadingBanner.style.left = Length.Percent(50);
+            _loadingBanner.style.top = Length.Percent(50);
+            _loadingBanner.style.translate = new Translate(Length.Percent(-50), Length.Percent(-50));
+            _loadingBanner.style.paddingLeft = 22; _loadingBanner.style.paddingRight = 22;
+            _loadingBanner.style.paddingTop = 14; _loadingBanner.style.paddingBottom = 14;
+            _loadingBanner.style.backgroundColor = CardBgColor;
+            _loadingBanner.style.borderTopWidth = _loadingBanner.style.borderBottomWidth = _loadingBanner.style.borderLeftWidth = _loadingBanner.style.borderRightWidth = 1;
+            _loadingBanner.style.borderTopColor = _loadingBanner.style.borderBottomColor = _loadingBanner.style.borderLeftColor = _loadingBanner.style.borderRightColor = BarBorderColor;
+            _loadingBanner.style.borderTopLeftRadius = _loadingBanner.style.borderTopRightRadius = _loadingBanner.style.borderBottomLeftRadius = _loadingBanner.style.borderBottomRightRadius = 6;
+            _loadingLabel = new Label("Loading room graph…") { pickingMode = PickingMode.Ignore };
+            _loadingLabel.style.fontSize = 15;
+            _loadingLabel.style.color = TextCream;
+            _loadingBanner.Add(_loadingLabel);
+            Ui.Show(_loadingBanner, false);
+            _canvas.Add(_loadingBanner);
+
+            BuildDetailsCard(_canvas);
+            BuildHoverCard(_canvas);
+        }
+
+        private void BuildHoverCard(VisualElement parent)
+        {
+            _hoverCard = new VisualElement { name = "room-graph-hover", pickingMode = PickingMode.Ignore };
+            _hoverCard.style.position = Position.Absolute;
+            _hoverCard.style.width = 300;
+            _hoverCard.style.paddingLeft = 11; _hoverCard.style.paddingRight = 11;
+            _hoverCard.style.paddingTop = 8; _hoverCard.style.paddingBottom = 8;
+            _hoverCard.style.backgroundColor = CardBgColor;
+            _hoverCard.style.borderTopWidth = _hoverCard.style.borderBottomWidth = _hoverCard.style.borderLeftWidth = _hoverCard.style.borderRightWidth = 1;
+            _hoverCard.style.borderTopColor = _hoverCard.style.borderBottomColor = _hoverCard.style.borderLeftColor = _hoverCard.style.borderRightColor = new Color32(0x6b, 0xc7, 0xb8, 255);
+            _hoverCard.style.borderTopLeftRadius = _hoverCard.style.borderTopRightRadius = _hoverCard.style.borderBottomLeftRadius = _hoverCard.style.borderBottomRightRadius = 5;
+
+            _hoverTitle = new Label("") { pickingMode = PickingMode.Ignore };
+            _hoverTitle.style.fontSize = 14;
+            _hoverTitle.style.unityFontStyleAndWeight = FontStyle.Bold;
+            _hoverTitle.style.color = TextCream;
+            _hoverTitle.style.whiteSpace = WhiteSpace.Normal;
+            _hoverCard.Add(_hoverTitle);
+
+            _hoverSub = new Label("") { pickingMode = PickingMode.Ignore };
+            _hoverSub.style.fontSize = 11;
+            _hoverSub.style.color = TextSub;
+            _hoverSub.style.marginTop = 2;
+            _hoverSub.style.whiteSpace = WhiteSpace.Normal;
+            _hoverCard.Add(_hoverSub);
+
+            _hoverExitsHeader = new Label("") { pickingMode = PickingMode.Ignore };
+            _hoverExitsHeader.style.fontSize = 11;
+            _hoverExitsHeader.style.unityFontStyleAndWeight = FontStyle.Bold;
+            _hoverExitsHeader.style.color = TextGold;
+            _hoverExitsHeader.style.marginTop = 6;
+            _hoverCard.Add(_hoverExitsHeader);
+
+            _hoverExitsBox = new VisualElement { pickingMode = PickingMode.Ignore };
+            _hoverExitsBox.style.marginTop = 2;
+            _hoverCard.Add(_hoverExitsBox);
+
+            Ui.Show(_hoverCard, false);
+            parent.Add(_hoverCard);
+        }
+
+        private void BuildDetailsCard(VisualElement parent)
+        {
+            _detailsCard = new VisualElement { name = "room-graph-details", pickingMode = PickingMode.Position };
+            _detailsCard.style.position = Position.Absolute;
+            _detailsCard.style.right = 12;
+            _detailsCard.style.bottom = 12;
+            _detailsCard.style.width = 320;
+            _detailsCard.style.maxHeight = 400;
+            _detailsCard.style.paddingLeft = 12; _detailsCard.style.paddingRight = 12;
+            _detailsCard.style.paddingTop = 10; _detailsCard.style.paddingBottom = 10;
+            _detailsCard.style.backgroundColor = CardBgColor;
+            _detailsCard.style.borderTopWidth = _detailsCard.style.borderBottomWidth = _detailsCard.style.borderLeftWidth = _detailsCard.style.borderRightWidth = 1;
+            _detailsCard.style.borderTopColor = _detailsCard.style.borderBottomColor = _detailsCard.style.borderLeftColor = _detailsCard.style.borderRightColor = new Color32(0xf3, 0xc7, 0x87, 220);
+            _detailsCard.style.borderTopLeftRadius = _detailsCard.style.borderTopRightRadius = _detailsCard.style.borderBottomLeftRadius = _detailsCard.style.borderBottomRightRadius = 5;
+
+            // Stop clicks/wheel inside details card from panning or zooming the canvas underneath.
+            _detailsCard.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
+            _detailsCard.RegisterCallback<WheelEvent>(e => e.StopPropagation());
+
+            var header = new VisualElement { pickingMode = PickingMode.Ignore };
+            header.style.flexDirection = FlexDirection.Row;
+            header.style.alignItems = Align.FlexStart;
+            _detailsCard.Add(header);
+
+            _detailsTitle = new Label("") { pickingMode = PickingMode.Ignore };
+            _detailsTitle.style.flexGrow = 1;
+            _detailsTitle.style.fontSize = 15;
+            _detailsTitle.style.unityFontStyleAndWeight = FontStyle.Bold;
+            _detailsTitle.style.color = TextCream;
+            _detailsTitle.style.whiteSpace = WhiteSpace.Normal;
+            header.Add(_detailsTitle);
+
+            var dismiss = new Button(() => SelectRoom(-1)) { text = "×", focusable = false };
+            dismiss.style.width = 22; dismiss.style.height = 22;
+            dismiss.style.paddingLeft = dismiss.style.paddingRight = dismiss.style.paddingTop = dismiss.style.paddingBottom = 0;
+            dismiss.style.fontSize = 15;
+            dismiss.style.color = TextSub;
+            dismiss.style.backgroundColor = Color.clear;
+            dismiss.style.borderTopWidth = dismiss.style.borderBottomWidth = dismiss.style.borderLeftWidth = dismiss.style.borderRightWidth = 0;
+            header.Add(dismiss);
+
+            _detailsMeta = new Label("") { pickingMode = PickingMode.Ignore };
+            _detailsMeta.style.fontSize = 12;
+            _detailsMeta.style.color = TextSub;
+            _detailsMeta.style.marginTop = 3;
+            _detailsMeta.style.marginBottom = 6;
+            _detailsMeta.style.whiteSpace = WhiteSpace.Normal;
+            _detailsCard.Add(_detailsMeta);
+
+            _detailsScroll = new ScrollView(ScrollViewMode.Vertical);
+            _detailsScroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            _detailsScroll.style.flexShrink = 1;
+            _detailsScroll.style.minHeight = 0;
+            _detailsCard.Add(_detailsScroll);
+
+            _detailsLinksBox = new VisualElement { pickingMode = PickingMode.Ignore };
+            _detailsScroll.Add(_detailsLinksBox);
+
+            Ui.Show(_detailsCard, false);
+            parent.Add(_detailsCard);
+        }
+
+        private void BuildSearchDropdown(VisualElement parent)
+        {
+            _searchDropdown = new VisualElement { name = "room-graph-search-results", pickingMode = PickingMode.Position };
+            _searchDropdown.style.position = Position.Absolute;
+            _searchDropdown.style.left = 290;
+            _searchDropdown.style.top = 46;
+            _searchDropdown.style.width = 330;
+            _searchDropdown.style.maxHeight = 290;
+            _searchDropdown.style.paddingTop = 4; _searchDropdown.style.paddingBottom = 4;
+            _searchDropdown.style.backgroundColor = CardBgColor;
+            _searchDropdown.style.borderTopWidth = _searchDropdown.style.borderBottomWidth = _searchDropdown.style.borderLeftWidth = _searchDropdown.style.borderRightWidth = 1;
+            _searchDropdown.style.borderTopColor = _searchDropdown.style.borderBottomColor = _searchDropdown.style.borderLeftColor = _searchDropdown.style.borderRightColor = BarBorderColor;
+            _searchDropdown.style.borderBottomLeftRadius = _searchDropdown.style.borderBottomRightRadius = 5;
+            _searchDropdown.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
+            Ui.Show(_searchDropdown, false);
+            parent.Add(_searchDropdown);
+        }
+
+        // ---- Search -----------------------------------------------------------------------------------------------------
+
+        private void OnSearchChanged(string? query)
+        {
+            _searchMatches.Clear();
+            if (_searchDropdown == null) return;
+            _searchDropdown.Clear();
+            if (string.IsNullOrWhiteSpace(query) || _model == null)
+            {
+                Ui.Show(_searchDropdown, false);
+                return;
+            }
+            var found = SearchRooms(_model, query, MaxSearchResults);
+            _searchMatches.AddRange(found);
+            if (_searchMatches.Count == 0)
+            {
+                var none = new Label("No matching rooms") { pickingMode = PickingMode.Ignore };
+                none.style.fontSize = 12;
+                none.style.color = TextSub;
+                none.style.paddingLeft = 10; none.style.paddingTop = 5; none.style.paddingBottom = 5;
+                _searchDropdown.Add(none);
+            }
+            else
+            {
+                for (int i = 0; i < _searchMatches.Count; i++)
+                {
+                    var room = _searchMatches[i];
+                    var row = new Button(() => JumpToSearchMatch(room)) { focusable = false };
+                    string region = RoomGraphRegions.ByRegionId(room.RegionId).Name;
+                    row.text = $"#{room.Map}  {room.DisplayName}  ({region})";
+                    row.style.unityTextAlign = TextAnchor.MiddleLeft;
+                    row.style.fontSize = 12;
+                    row.style.color = TextCream;
+                    row.style.backgroundColor = Color.clear;
+                    row.style.borderTopWidth = row.style.borderBottomWidth = row.style.borderLeftWidth = row.style.borderRightWidth = 0;
+                    row.style.paddingLeft = 10; row.style.paddingRight = 10;
+                    row.style.paddingTop = 4; row.style.paddingBottom = 4;
+                    row.style.marginTop = row.style.marginBottom = row.style.marginLeft = row.style.marginRight = 0;
+                    _searchDropdown.Add(row);
+                }
+            }
+            // Align dropdown horizontally under the search field once laid out.
+            if (_searchField != null && !float.IsNaN(_searchField.layout.x) && _searchField.layout.x > 0)
+                _searchDropdown.style.left = _searchField.layout.x;
+            Ui.Show(_searchDropdown, true);
+        }
+
+        private void JumpToSearchMatch(RoomNode room)
+        {
+            ClearSearch();
+            CenterOnRoom(room.Map, Mathf.Max(_zoom, 1.35f));
+            SelectRoom(room.Map);
+        }
+
+        private void ClearSearch()
+        {
+            _searchMatches.Clear();
+            if (_searchField != null)
+            {
+                _searchField.SetValueWithoutNotify("");
+                _searchField.Blur();
+            }
+            if (_searchDropdown != null)
+            {
+                _searchDropdown.Clear();
+                Ui.Show(_searchDropdown, false);
+            }
+        }
+
+        // ---- Pointer & Wheel Input on Canvas ----------------------------------------------------------------------------
+
+        private void OnCanvasWheel(WheelEvent e)
+        {
+            if (_layout == null) return;
+            float factor = e.delta.y < 0 ? 1.15f : (1f / 1.15f);
+            ZoomAt(e.localMousePosition, factor);
+            e.StopPropagation();
+        }
+
+        private void OnCanvasPointerDown(PointerDownEvent e)
+        {
+            if (e.button != 0 && e.button != 2) return;
+            _searchField?.Blur();
+            if (_searchDropdown != null) Ui.Show(_searchDropdown, false);
+            _dragging = true;
+            _dragMoved = false;
+            _dragStartPointer = e.localPosition;
+            _dragStartPan = _pan;
+            _dragPointerId = e.pointerId;
+            _canvas?.CapturePointer(e.pointerId);
+            e.StopPropagation();
+        }
+
+        private void OnCanvasPointerMove(PointerMoveEvent e)
+        {
+            if (_layout == null) return;
+            Vector2 local = e.localPosition;
+            if (_dragging && e.pointerId == _dragPointerId)
+            {
+                Vector2 delta = local - _dragStartPointer;
+                if (!_dragMoved && delta.sqrMagnitude >= DragThresholdPx * DragThresholdPx) _dragMoved = true;
+                if (_dragMoved)
+                {
+                    _pan = _dragStartPan - delta / Mathf.Max(_zoom, 0.01f);
+                    _hasCamera = true;
+                    if (_hoveredMap >= 0) { _hoveredMap = -1; UpdateHoverCard(); }
+                    MarkDirty(labels: true);
+                }
+                e.StopPropagation();
+                return;
+            }
+
+            Vector2 size = CanvasSize();
+            Vector2 world = ScreenToWorld(local, _pan, _zoom, size);
+            float hitRadiusWorld = Mathf.Max(14f / Mathf.Max(_zoom, 0.1f), 10f);
+            int hit = _layout.FindRoomAt(world, hitRadiusWorld);
+            _hoverPointer = local;
+            if (hit != _hoveredMap)
+            {
+                _hoveredMap = hit;
+                UpdateHoverCard();
+                MarkDirty(labels: true);
+            }
+            else if (_hoveredMap >= 0)
+            {
+                PositionHoverCard();
+            }
+        }
+
+        private void OnCanvasPointerUp(PointerUpEvent e)
+        {
+            if (!_dragging || e.pointerId != _dragPointerId) return;
+            _dragging = false;
+            _canvas?.ReleasePointer(e.pointerId);
+            _dragPointerId = -1;
+            if (!_dragMoved && e.button == 0 && _layout != null)
+            {
+                Vector2 world = ScreenToWorld(e.localPosition, _pan, _zoom, CanvasSize());
+                float hitRadiusWorld = Mathf.Max(15f / Mathf.Max(_zoom, 0.1f), 11f);
+                int hit = _layout.FindRoomAt(world, hitRadiusWorld);
+                SelectRoom(hit);
+            }
+            e.StopPropagation();
+        }
+
+        // ---- Hover & Details Cards --------------------------------------------------------------------------------------
+
+        private void UpdateStatsLabel()
+        {
+            if (_statsLabel == null || _model == null || _layout == null) return;
+            Ui.Text(_statsLabel, $"{_model.Rooms.Count} rooms · {_model.Edges.Count} edges · {_layout.Regions.Count} regions");
+        }
+
+        private void UpdateHoverCard()
+        {
+            if (_hoverCard == null || _hoverTitle == null || _hoverSub == null || _hoverExitsHeader == null || _hoverExitsBox == null)
+                return;
+            if (_hoveredMap < 0 || _model == null || !_model.RoomsByMap.TryGetValue(_hoveredMap, out var room))
+            {
+                Ui.Show(_hoverCard, false);
+                return;
+            }
+            string regionName = RoomGraphRegions.ByRegionId(room.RegionId).Name;
+            string currentSuffix = room.Map == _currentMap ? "  [Current]" : "";
+            Ui.Text(_hoverTitle, room.DisplayName + currentSuffix);
+            _hoverTitle.style.color = room.Map == _currentMap ? TextGold : TextCream;
+            Ui.Text(_hoverSub, $"Map {room.Map}  ·  {room.Level}  ·  {regionName}");
+
+            _hoverExitsBox.Clear();
+            int totalExits = room.Exits.Length + room.ExternalExits.Length;
+            Ui.Text(_hoverExitsHeader, totalExits > 0 ? $"Exits ({totalExits}):" : "No script exits");
+            int shown = 0;
+            for (int i = 0; i < room.Exits.Length && shown < MaxHoverExits; i++)
+            {
+                int target = room.Exits[i];
+                if (!_model.RoomsByMap.TryGetValue(target, out var dest)) continue;
+                bool twoWay = Array.BinarySearch(dest.Exits, room.Map) >= 0;
+                string arrow = twoWay ? "↔" : "→";
+                string cross = !string.Equals(dest.RegionId, room.RegionId, StringComparison.Ordinal)
+                    ? $" [{RoomGraphRegions.ByRegionId(dest.RegionId).Name}]"
+                    : "";
+                var line = new Label($"{arrow} #{target} {dest.DisplayName}{cross}") { pickingMode = PickingMode.Ignore };
+                line.style.fontSize = 11;
+                line.style.color = twoWay ? EdgeHiTwoWay : EdgeHiOutOneWay;
+                line.style.whiteSpace = WhiteSpace.Normal;
+                line.style.marginTop = 1;
+                _hoverExitsBox.Add(line);
+                shown++;
+            }
+            for (int i = 0; i < room.ExternalExits.Length && shown < MaxHoverExits; i++)
+            {
+                int target = room.ExternalExits[i];
+                var line = new Label($"→ #{target} (non-field event)") { pickingMode = PickingMode.Ignore };
+                line.style.fontSize = 11;
+                line.style.color = TextSub;
+                line.style.marginTop = 1;
+                _hoverExitsBox.Add(line);
+                shown++;
+            }
+            if (totalExits > shown)
+            {
+                var more = new Label($"… +{totalExits - shown} more (click room for full list)") { pickingMode = PickingMode.Ignore };
+                more.style.fontSize = 11;
+                more.style.color = TextSub;
+                more.style.marginTop = 2;
+                _hoverExitsBox.Add(more);
+            }
+
+            Ui.Show(_hoverCard, true);
+            PositionHoverCard();
+        }
+
+        private void PositionHoverCard()
+        {
+            if (_hoverCard == null) return;
+            Vector2 size = CanvasSize();
+            float cardW = 300f;
+            float estH = 95f + (_hoverExitsBox != null ? _hoverExitsBox.childCount * 17f : 0f);
+            float x = _hoverPointer.x + 18f;
+            float y = _hoverPointer.y + 18f;
+            if (x + cardW > size.x - 10f) x = _hoverPointer.x - cardW - 18f;
+            if (y + estH > size.y - 10f) y = _hoverPointer.y - estH - 14f;
+            x = Mathf.Clamp(x, 10f, Mathf.Max(10f, size.x - cardW - 10f));
+            y = Mathf.Clamp(y, 10f, Mathf.Max(10f, size.y - estH - 10f));
+            _hoverCard.style.left = x;
+            _hoverCard.style.top = y;
+        }
+
+        private void UpdateDetailsCard()
+        {
+            if (_detailsCard == null || _detailsTitle == null || _detailsMeta == null || _detailsLinksBox == null)
+                return;
+            if (_selectedMap < 0 || _model == null || !_model.RoomsByMap.TryGetValue(_selectedMap, out var room))
+            {
+                Ui.Show(_detailsCard, false);
+                return;
+            }
+            string regionName = RoomGraphRegions.ByRegionId(room.RegionId).Name;
+            string badge = room.Map == _currentMap ? "  [Current room]" : "";
+            Ui.Text(_detailsTitle, room.DisplayName + badge);
+            _detailsTitle.style.color = room.Map == _currentMap ? TextGold : TextCream;
+            Ui.Text(_detailsMeta, $"Map {room.Map} ({room.EventName})\nLevel: {room.Level}\nRegion: {regionName}");
+
+            _detailsLinksBox.Clear();
+            AddDetailsSection("Exits", room.Exits, room, outgoing: true);
+            if (room.ExternalExits.Length > 0)
+            {
+                AddDetailsHeader($"Other script jumps ({room.ExternalExits.Length})");
+                foreach (int ext in room.ExternalExits)
+                {
+                    var lbl = new Label($"→ #{ext} (non-field / cutscene event)") { pickingMode = PickingMode.Ignore };
+                    lbl.style.fontSize = 11;
+                    lbl.style.color = TextSub;
+                    lbl.style.marginTop = 2;
+                    _detailsLinksBox.Add(lbl);
+                }
+            }
+
+            // One-way incoming rooms (two-way neighbours already listed under Exits with ↔).
+            var oneWayIn = new List<int>();
+            foreach (int src in room.Incoming)
+                if (Array.BinarySearch(room.Exits, src) < 0) oneWayIn.Add(src);
+            if (oneWayIn.Count > 0) AddDetailsSection("One-way incoming", oneWayIn, room, outgoing: false);
+
+            Ui.Show(_detailsCard, true);
+        }
+
+        private void AddDetailsHeader(string text)
+        {
+            if (_detailsLinksBox == null) return;
+            var h = new Label(text) { pickingMode = PickingMode.Ignore };
+            h.style.fontSize = 12;
+            h.style.unityFontStyleAndWeight = FontStyle.Bold;
+            h.style.color = TextGold;
+            h.style.marginTop = 8;
+            h.style.marginBottom = 3;
+            _detailsLinksBox.Add(h);
+        }
+
+        private void AddDetailsSection(string title, IReadOnlyList<int> targets, RoomNode room, bool outgoing)
+        {
+            if (_detailsLinksBox == null || _model == null) return;
+            AddDetailsHeader($"{title} ({targets.Count})");
+            if (targets.Count == 0)
+            {
+                var none = new Label("None") { pickingMode = PickingMode.Ignore };
+                none.style.fontSize = 11;
+                none.style.color = TextSub;
+                _detailsLinksBox.Add(none);
+                return;
+            }
+            for (int i = 0; i < targets.Count; i++)
+            {
+                int targetMap = targets[i];
+                if (!_model.RoomsByMap.TryGetValue(targetMap, out var other)) continue;
+                bool twoWay = outgoing && Array.BinarySearch(other.Exits, room.Map) >= 0;
+                string glyph = twoWay ? "↔" : (outgoing ? "→" : "←");
+                string cross = !string.Equals(other.RegionId, room.RegionId, StringComparison.Ordinal)
+                    ? $" [{RoomGraphRegions.ByRegionId(other.RegionId).Name}]"
+                    : "";
+                int jumpMap = targetMap;
+                var btn = new Button(() => { CenterOnRoom(jumpMap, Mathf.Max(_zoom, 1.25f)); SelectRoom(jumpMap); })
+                {
+                    text = $"{glyph} #{targetMap}  {other.DisplayName}{cross}",
+                    focusable = false
+                };
+                btn.style.unityTextAlign = TextAnchor.MiddleLeft;
+                btn.style.fontSize = 12;
+                btn.style.color = twoWay ? EdgeHiTwoWay : (outgoing ? EdgeHiOutOneWay : EdgeHiInOneWay);
+                btn.style.backgroundColor = new Color(0.11f, 0.25f, 0.30f, 0.65f);
+                btn.style.borderTopWidth = btn.style.borderBottomWidth = btn.style.borderLeftWidth = btn.style.borderRightWidth = 1;
+                btn.style.borderTopColor = btn.style.borderBottomColor = btn.style.borderLeftColor = btn.style.borderRightColor = new Color(0.24f, 0.44f, 0.48f, 0.6f);
+                btn.style.borderTopLeftRadius = btn.style.borderTopRightRadius = btn.style.borderBottomLeftRadius = btn.style.borderBottomRightRadius = 3;
+                btn.style.paddingLeft = 7; btn.style.paddingRight = 7;
+                btn.style.paddingTop = 3; btn.style.paddingBottom = 3;
+                btn.style.marginTop = 2; btn.style.marginBottom = 1;
+                btn.style.marginLeft = btn.style.marginRight = 0;
+                btn.style.whiteSpace = WhiteSpace.Normal;
+                _detailsLinksBox.Add(btn);
+            }
+        }
+
+        // ---- Vector Rendering via Painter2D -----------------------------------------------------------------------------
+
+        private void DrawCanvas(MeshGenerationContext context)
+        {
+            if (_model == null || _layout == null || _canvas == null) return;
+            Rect area = _canvas.contentRect;
+            if (area.width <= 1f || area.height <= 1f) return;
+
+            long t0 = Stopwatch.GetTimestamp();
+            Vector2 viewSize = new Vector2(area.width, area.height);
+            var painter = context.painter2D;
+
+            // 1. Subtle world-space reference grid.
+            DrawGrid(painter, viewSize);
+
+            // 2. Region boxes (fills, header strips, borders).
+            int focusMap = _hoveredMap >= 0 ? _hoveredMap : _selectedMap;
+            string focusRegion = focusMap >= 0 && _model.RoomsByMap.TryGetValue(focusMap, out var fr) ? fr.RegionId : "";
+            string currentRegion = _currentMap >= 0 && _model.RoomsByMap.TryGetValue(_currentMap, out var cr) ? cr.RegionId : "";
+            DrawRegions(painter, viewSize, focusRegion, currentRegion);
+
+            // 3. Edges (batched by style: cross-region curves, intra-region lines, arrowheads, highlighted incident edges).
+            float nodeRadius = NodeScreenRadius(_zoom);
+            DrawEdges(painter, viewSize, focusMap, nodeRadius);
+
+            // 4. Room nodes (normal, neighbors, selected, hovered, current-room golden halo).
+            DrawRooms(painter, viewSize, focusMap, nodeRadius);
+
+            _lastDrawMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+        }
+
+        private static float NodeScreenRadius(float zoom) => Mathf.Clamp(5.2f * Mathf.Sqrt(zoom), 3.0f, 9.5f);
+
+        private void DrawGrid(Painter2D painter, Vector2 viewSize)
+        {
+            float step = 200f;
+            Vector2 topLeft = ScreenToWorld(Vector2.zero, _pan, _zoom, viewSize);
+            Vector2 botRight = ScreenToWorld(viewSize, _pan, _zoom, viewSize);
+            float startX = Mathf.Floor(topLeft.x / step) * step;
+            float startY = Mathf.Floor(topLeft.y / step) * step;
+
+            painter.lineWidth = 1f;
+            painter.strokeColor = GridLineColor;
+            painter.BeginPath();
+            for (float x = startX; x <= botRight.x; x += step)
+            {
+                float sx = (x - _pan.x) * _zoom + viewSize.x * 0.5f;
+                painter.MoveTo(new Vector2(sx, 0f));
+                painter.LineTo(new Vector2(sx, viewSize.y));
+            }
+            for (float y = startY; y <= botRight.y; y += step)
+            {
+                float sy = (y - _pan.y) * _zoom + viewSize.y * 0.5f;
+                painter.MoveTo(new Vector2(0f, sy));
+                painter.LineTo(new Vector2(viewSize.x, sy));
+            }
+            painter.Stroke();
+        }
+
+        private void DrawRegions(Painter2D painter, Vector2 viewSize, string focusRegion, string currentRegion)
+        {
+            var regions = _layout!.Regions;
+            float headerScreenH = Mathf.Clamp(RoomGraphLayout.HeaderHeight * _zoom, 15f, 34f);
+
+            for (int i = 0; i < regions.Count; i++)
+            {
+                var box = regions[i];
+                Vector2 tl = WorldToScreen(new Vector2(box.Rect.xMin, box.Rect.yMin), _pan, _zoom, viewSize);
+                Vector2 br = WorldToScreen(new Vector2(box.Rect.xMax, box.Rect.yMax), _pan, _zoom, viewSize);
+                if (br.x < -8f || tl.x > viewSize.x + 8f || br.y < -8f || tl.y > viewSize.y + 8f) continue;
+
+                float w = br.x - tl.x;
+                float h = br.y - tl.y;
+                Color accent = box.Info.Color;
+                bool isFocus = box.Info.Id == focusRegion;
+                bool isCurrent = box.Info.Id == currentRegion;
+
+                // Region body fill.
+                Color fill = new Color(
+                    Mathf.Lerp(0.07f, accent.r, 0.14f),
+                    Mathf.Lerp(0.15f, accent.g, 0.14f),
+                    Mathf.Lerp(0.20f, accent.b, 0.14f),
+                    0.82f);
+                painter.fillColor = fill;
+                painter.BeginPath();
+                painter.MoveTo(new Vector2(tl.x, tl.y));
+                painter.LineTo(new Vector2(br.x, tl.y));
+                painter.LineTo(new Vector2(br.x, br.y));
+                painter.LineTo(new Vector2(tl.x, br.y));
+                painter.ClosePath();
+                painter.Fill();
+
+                // Region header strip.
+                float hh = Mathf.Min(headerScreenH, h * 0.45f);
+                painter.fillColor = new Color(accent.r, accent.g, accent.b, isFocus || isCurrent ? 0.28f : 0.17f);
+                painter.BeginPath();
+                painter.MoveTo(new Vector2(tl.x, tl.y));
+                painter.LineTo(new Vector2(br.x, tl.y));
+                painter.LineTo(new Vector2(br.x, tl.y + hh));
+                painter.LineTo(new Vector2(tl.x, tl.y + hh));
+                painter.ClosePath();
+                painter.Fill();
+
+                // Border.
+                painter.lineWidth = isFocus || isCurrent ? 1.8f : 1.15f;
+                painter.strokeColor = isCurrent
+                    ? new Color(CurrentGold.r, CurrentGold.g, CurrentGold.b, 0.85f)
+                    : new Color(accent.r, accent.g, accent.b, isFocus ? 0.88f : 0.52f);
+                painter.BeginPath();
+                painter.MoveTo(new Vector2(tl.x, tl.y));
+                painter.LineTo(new Vector2(br.x, tl.y));
+                painter.LineTo(new Vector2(br.x, br.y));
+                painter.LineTo(new Vector2(tl.x, br.y));
+                painter.ClosePath();
+                painter.Stroke();
+            }
+        }
+
+        private void DrawEdges(Painter2D painter, Vector2 viewSize, int focusMap, float nodeRadius)
+        {
+            var edges = _model!.Edges;
+            var pos = _layout!.Positions;
+            bool dimmed = focusMap >= 0;
+
+            _hiTwoWay.Clear();
+            _hiOutOneWay.Clear();
+            _hiInOneWay.Clear();
+            _highlightNeighbors.Clear();
+
+            // Batch 1: cross-region two-way curves.
+            painter.lineWidth = 1.1f;
+            painter.strokeColor = dimmed ? EdgeDimTwoWay : EdgeCrossTwoWay;
+            painter.BeginPath();
+            for (int i = 0; i < edges.Count; i++)
+            {
+                var e = edges[i];
+                if (!e.CrossRegion || !e.TwoWay) continue;
+                if (IsIncident(e, focusMap)) { _hiTwoWay.Add(e); RecordNeighbor(e, focusMap); continue; }
+                AddEdgePath(painter, pos[e.From], pos[e.To], viewSize, curved: true);
+            }
+            painter.Stroke();
+
+            // Batch 2: cross-region one-way curves + arrowheads.
+            painter.lineWidth = 1.1f;
+            painter.strokeColor = dimmed ? EdgeDimOneWay : EdgeCrossOneWay;
+            painter.BeginPath();
+            for (int i = 0; i < edges.Count; i++)
+            {
+                var e = edges[i];
+                if (!e.CrossRegion || e.TwoWay) continue;
+                if (IsIncident(e, focusMap))
+                {
+                    if (e.From == focusMap) _hiOutOneWay.Add(e); else _hiInOneWay.Add(e);
+                    RecordNeighbor(e, focusMap);
+                    continue;
+                }
+                AddEdgePath(painter, pos[e.From], pos[e.To], viewSize, curved: true, arrow: true, nodeRadius: nodeRadius);
+            }
+            painter.Stroke();
+
+            // Batch 3: intra-region two-way lines.
+            painter.lineWidth = Mathf.Clamp(1.35f * Mathf.Sqrt(_zoom), 1.0f, 2.2f);
+            painter.strokeColor = dimmed ? EdgeDimTwoWay : EdgeIntraTwoWay;
+            painter.BeginPath();
+            for (int i = 0; i < edges.Count; i++)
+            {
+                var e = edges[i];
+                if (e.CrossRegion || !e.TwoWay) continue;
+                if (IsIncident(e, focusMap)) { _hiTwoWay.Add(e); RecordNeighbor(e, focusMap); continue; }
+                AddEdgePath(painter, pos[e.From], pos[e.To], viewSize, curved: false);
+            }
+            painter.Stroke();
+
+            // Batch 4: intra-region one-way lines + arrowheads.
+            painter.lineWidth = Mathf.Clamp(1.35f * Mathf.Sqrt(_zoom), 1.0f, 2.2f);
+            painter.strokeColor = dimmed ? EdgeDimOneWay : EdgeIntraOneWay;
+            painter.BeginPath();
+            for (int i = 0; i < edges.Count; i++)
+            {
+                var e = edges[i];
+                if (e.CrossRegion || e.TwoWay) continue;
+                if (IsIncident(e, focusMap))
+                {
+                    if (e.From == focusMap) _hiOutOneWay.Add(e); else _hiInOneWay.Add(e);
+                    RecordNeighbor(e, focusMap);
+                    continue;
+                }
+                AddEdgePath(painter, pos[e.From], pos[e.To], viewSize, curved: false, arrow: true, nodeRadius: nodeRadius);
+            }
+            painter.Stroke();
+
+            // Batch 5: highlighted edges incident to hovered/selected room.
+            float hiWidth = Mathf.Clamp(2.3f * Mathf.Sqrt(_zoom), 1.8f, 3.2f);
+            if (_hiTwoWay.Count > 0)
+            {
+                painter.lineWidth = hiWidth;
+                painter.strokeColor = EdgeHiTwoWay;
+                painter.BeginPath();
+                for (int i = 0; i < _hiTwoWay.Count; i++)
+                {
+                    var e = _hiTwoWay[i];
+                    AddEdgePath(painter, pos[e.From], pos[e.To], viewSize, curved: e.CrossRegion);
+                }
+                painter.Stroke();
+            }
+            if (_hiOutOneWay.Count > 0)
+            {
+                painter.lineWidth = hiWidth;
+                painter.strokeColor = EdgeHiOutOneWay;
+                painter.BeginPath();
+                for (int i = 0; i < _hiOutOneWay.Count; i++)
+                {
+                    var e = _hiOutOneWay[i];
+                    AddEdgePath(painter, pos[e.From], pos[e.To], viewSize, curved: e.CrossRegion, arrow: true, nodeRadius: nodeRadius, arrowScale: 1.25f);
+                }
+                painter.Stroke();
+            }
+            if (_hiInOneWay.Count > 0)
+            {
+                painter.lineWidth = hiWidth;
+                painter.strokeColor = EdgeHiInOneWay;
+                painter.BeginPath();
+                for (int i = 0; i < _hiInOneWay.Count; i++)
+                {
+                    var e = _hiInOneWay[i];
+                    AddEdgePath(painter, pos[e.From], pos[e.To], viewSize, curved: e.CrossRegion, arrow: true, nodeRadius: nodeRadius, arrowScale: 1.25f);
+                }
+                painter.Stroke();
+            }
+        }
+
+        private static bool IsIncident(RoomEdge e, int map) => map >= 0 && (e.From == map || e.To == map);
+
+        private void RecordNeighbor(RoomEdge e, int focusMap)
+        {
+            _highlightNeighbors.Add(e.From == focusMap ? e.To : e.From);
+        }
+
+        private void AddEdgePath(
+            Painter2D painter,
+            Vector2 worldA,
+            Vector2 worldB,
+            Vector2 viewSize,
+            bool curved,
+            bool arrow = false,
+            float nodeRadius = 5f,
+            float arrowScale = 1f)
+        {
+            Vector2 a = WorldToScreen(worldA, _pan, _zoom, viewSize);
+            Vector2 b = WorldToScreen(worldB, _pan, _zoom, viewSize);
+            const float pad = 60f;
+            if (Mathf.Max(a.x, b.x) < -pad || Mathf.Min(a.x, b.x) > viewSize.x + pad
+                || Mathf.Max(a.y, b.y) < -pad || Mathf.Min(a.y, b.y) > viewSize.y + pad)
+                return;
+
+            Vector2 dirAtEnd;
+            if (curved)
+            {
+                Vector2 delta = b - a;
+                float dist = delta.magnitude;
+                if (dist < 1f) return;
+                Vector2 perp = new Vector2(-delta.y, delta.x) / dist;
+                float curveAmt = Mathf.Min(dist * 0.14f, 44f * _zoom);
+                Vector2 ctrl = (a + b) * 0.5f + perp * curveAmt;
+                painter.MoveTo(a);
+                painter.QuadraticCurveTo(ctrl, b);
+                dirAtEnd = (b - ctrl).normalized;
+            }
+            else
+            {
+                Vector2 delta = b - a;
+                float dist = delta.magnitude;
+                if (dist < 1f) return;
+                painter.MoveTo(a);
+                painter.LineTo(b);
+                dirAtEnd = delta / dist;
+            }
+
+            if (arrow)
+            {
+                float headLen = Mathf.Clamp(6.5f * Mathf.Sqrt(_zoom) * arrowScale, 4.5f, 11f);
+                float headHalfW = headLen * 0.52f;
+                Vector2 tip = b - dirAtEnd * (nodeRadius + 2.5f);
+                Vector2 basePt = tip - dirAtEnd * headLen;
+                Vector2 perp = new Vector2(-dirAtEnd.y, dirAtEnd.x);
+                painter.MoveTo(basePt + perp * headHalfW);
+                painter.LineTo(tip);
+                painter.LineTo(basePt - perp * headHalfW);
+            }
+        }
+
+        private void DrawRooms(Painter2D painter, Vector2 viewSize, int focusMap, float radius)
+        {
+            var rooms = _model!.Rooms;
+            var pos = _layout!.Positions;
+            bool dimmed = focusMap >= 0;
+
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                var room = rooms[i];
+                Vector2 p = WorldToScreen(pos[room.Map], _pan, _zoom, viewSize);
+                if (p.x < -20f || p.x > viewSize.x + 20f || p.y < -20f || p.y > viewSize.y + 20f) continue;
+
+                bool isCurrent = room.Map == _currentMap;
+                bool isHovered = room.Map == _hoveredMap;
+                bool isSelected = room.Map == _selectedMap;
+                bool isNeighbor = dimmed && _highlightNeighbors.Contains(room.Map);
+
+                Color c = RoomGraphRegions.ByRegionId(room.RegionId).Color;
+                if (isCurrent) c = CurrentGold;
+                else if (dimmed && !isHovered && !isSelected && !isNeighbor) c = new Color(c.r * 0.45f, c.g * 0.45f, c.b * 0.45f, 0.72f);
+                else if (isNeighbor || isHovered || isSelected) c = Color.Lerp(c, Color.white, 0.25f);
+
+                float r = isCurrent ? radius + 1.8f : (isHovered || isSelected ? radius + 1.5f : (isNeighbor ? radius + 0.8f : radius));
+
+                if (isCurrent)
+                {
+                    // Distinct golden glow + outer beacon ring so current room stands out at any zoom.
+                    painter.fillColor = CurrentGlow;
+                    painter.BeginPath();
+                    painter.Arc(p, r + 6.5f, 0f, 360f);
+                    painter.Fill();
+
+                    painter.lineWidth = 2.0f;
+                    painter.strokeColor = CurrentGold;
+                    painter.BeginPath();
+                    painter.Arc(p, r + 4.5f, 0f, 360f);
+                    painter.Stroke();
+                }
+
+                // Node fill + crisp dark rim.
+                painter.fillColor = c;
+                painter.BeginPath();
+                painter.Arc(p, r, 0f, 360f);
+                painter.Fill();
+
+                painter.lineWidth = isNeighbor ? 1.5f : 1.0f;
+                painter.strokeColor = isNeighbor ? HoverRingColor : NodeOutlineDark;
+                painter.BeginPath();
+                painter.Arc(p, r, 0f, 360f);
+                painter.Stroke();
+
+                if (isSelected)
+                {
+                    painter.lineWidth = 2.0f;
+                    painter.strokeColor = SelectRingColor;
+                    painter.BeginPath();
+                    painter.Arc(p, r + 3.5f, 0f, 360f);
+                    painter.Stroke();
+                }
+                if (isHovered)
+                {
+                    painter.lineWidth = 2.0f;
+                    painter.strokeColor = HoverRingColor;
+                    painter.BeginPath();
+                    painter.Arc(p, r + 4.2f, 0f, 360f);
+                    painter.Stroke();
+                }
+            }
+        }
+
+        // ---- Pooled Region & Zoomed Room Labels (zero overlap) ----------------------------------------------------------
+
+        private void SyncLabels()
+        {
+            if (_labelLayer == null || _model == null || _layout == null) return;
+            long t0 = Stopwatch.GetTimestamp();
+            Vector2 viewSize = CanvasSize();
+            _occupiedLabelRects.Clear();
+
+            // 1. Region header labels.
+            var regions = _layout.Regions;
+            while (_regionLabels.Count < regions.Count)
+            {
+                var lbl = new Label("") { pickingMode = PickingMode.Ignore };
+                lbl.style.position = Position.Absolute;
+                lbl.style.unityFontStyleAndWeight = FontStyle.Bold;
+                lbl.style.marginTop = lbl.style.marginBottom = lbl.style.marginLeft = lbl.style.marginRight = 0;
+                lbl.style.paddingTop = lbl.style.paddingBottom = lbl.style.paddingLeft = lbl.style.paddingRight = 0;
+                lbl.style.overflow = Overflow.Hidden;
+                lbl.style.textOverflow = TextOverflow.Ellipsis;
+                lbl.style.whiteSpace = WhiteSpace.NoWrap;
+                _labelLayer.Add(lbl);
+                _regionLabels.Add(lbl);
+            }
+
+            float headerFontSize = Mathf.Clamp(8.5f + _zoom * 4.5f, 9.5f, 14.5f);
+            float headerH = Mathf.Clamp(RoomGraphLayout.HeaderHeight * _zoom, 15f, 34f);
+
+            for (int i = 0; i < _regionLabels.Count; i++)
+            {
+                var lbl = _regionLabels[i];
+                if (i >= regions.Count) { Ui.Show(lbl, false); continue; }
+                var box = regions[i];
+                Vector2 tl = WorldToScreen(new Vector2(box.Rect.xMin, box.Rect.yMin), _pan, _zoom, viewSize);
+                Vector2 br = WorldToScreen(new Vector2(box.Rect.xMax, box.Rect.yMax), _pan, _zoom, viewSize);
+                float w = br.x - tl.x;
+                bool visible = br.x > 4f && tl.x < viewSize.x - 4f && br.y > 4f && tl.y < viewSize.y - 4f && w >= 28f;
+                Ui.Show(lbl, visible);
+                if (!visible) continue;
+
+                string text = _zoom >= 0.55f ? $"{box.Info.Name} ({box.RoomMaps.Count})" : box.Info.Name;
+                Ui.Text(lbl, text);
+                lbl.style.fontSize = headerFontSize;
+                Color accent = box.Info.Color;
+                lbl.style.color = Color.Lerp(accent, TextCream, 0.55f);
+                float lx = tl.x + 5f;
+                float ly = tl.y + Mathf.Max(1f, (headerH - headerFontSize - 3f) * 0.5f);
+                float maxW = Mathf.Max(20f, w - 10f);
+                lbl.style.left = lx;
+                lbl.style.top = ly;
+                lbl.style.maxWidth = maxW;
+                _occupiedLabelRects.Add(new Rect(tl.x, tl.y, w, headerH + 2f));
+            }
+
+            // 2. Room short-name labels (always consider current/selected/hovered; show all visible when zoomed in).
+            _visibleRoomCandidates.Clear();
+            int focusMap = _hoveredMap >= 0 ? _hoveredMap : _selectedMap;
+            if (_currentMap >= 0 && _layout.Positions.ContainsKey(_currentMap)) _visibleRoomCandidates.Add(_currentMap);
+            if (_selectedMap >= 0 && _selectedMap != _currentMap && _layout.Positions.ContainsKey(_selectedMap)) _visibleRoomCandidates.Add(_selectedMap);
+            if (_hoveredMap >= 0 && _hoveredMap != _currentMap && _hoveredMap != _selectedMap && _layout.Positions.ContainsKey(_hoveredMap)) _visibleRoomCandidates.Add(_hoveredMap);
+
+            if (_zoom >= RoomLabelZoomThreshold)
+            {
+                // Neighbors of focused room first, then all other visible rooms.
+                if (focusMap >= 0 && _model.RoomsByMap.TryGetValue(focusMap, out var froom))
+                {
+                    foreach (int nb in froom.Exits)
+                        if (!_visibleRoomCandidates.Contains(nb)) _visibleRoomCandidates.Add(nb);
+                    foreach (int nb in froom.Incoming)
+                        if (!_visibleRoomCandidates.Contains(nb)) _visibleRoomCandidates.Add(nb);
+                }
+                for (int i = 0; i < _model.Rooms.Count; i++)
+                {
+                    int m = _model.Rooms[i].Map;
+                    if (_visibleRoomCandidates.Contains(m)) continue;
+                    Vector2 sp = WorldToScreen(_layout.Positions[m], _pan, _zoom, viewSize);
+                    if (sp.x >= -10f && sp.x <= viewSize.x + 10f && sp.y >= -10f && sp.y <= viewSize.y + 10f)
+                        _visibleRoomCandidates.Add(m);
+                }
+            }
+
+            float nodeR = NodeScreenRadius(_zoom);
+            float roomFontSize = Mathf.Clamp(9.5f + (_zoom - 0.7f) * 2.5f, 9.5f, 12.5f);
+            int used = 0;
+
+            for (int c = 0; c < _visibleRoomCandidates.Count && used < MaxRoomLabelPool; c++)
+            {
+                int map = _visibleRoomCandidates[c];
+                if (!_model.RoomsByMap.TryGetValue(map, out var room)) continue;
+                Vector2 sp = WorldToScreen(_layout.Positions[map], _pan, _zoom, viewSize);
+                if (sp.x < 8f || sp.x > viewSize.x - 8f || sp.y < 8f || sp.y > viewSize.y - 22f) continue;
+
+                bool priority = map == _currentMap || map == _selectedMap || map == _hoveredMap;
+                string shortText = map == _currentMap
+                    ? $"★ {room.ShortName} (#{map})"
+                    : (room.ShortName.Length > 22 ? room.ShortName.Substring(0, 21) + "…" : room.ShortName);
+                float estW = Mathf.Clamp(shortText.Length * (roomFontSize * 0.56f) + 10f, 38f, 175f);
+                float estH = roomFontSize + 5f;
+                float lx = Mathf.Clamp(sp.x - estW * 0.5f, 4f, Mathf.Max(4f, viewSize.x - estW - 4f));
+                float ly = sp.y + nodeR + 3f;
+                var rect = new Rect(lx - 2f, ly - 1f, estW + 4f, estH + 2f);
+
+                if (!priority && OverlapsAny(rect)) continue;
+                if (priority && OverlapsAny(rect))
+                {
+                    // Try above the node for priority labels (e.g. current room near bottom of region box).
+                    float altY = sp.y - nodeR - estH - 3f;
+                    var altRect = new Rect(lx - 2f, altY - 1f, estW + 4f, estH + 2f);
+                    if (!OverlapsAny(altRect)) { ly = altY; rect = altRect; }
+                }
+
+                _occupiedLabelRects.Add(rect);
+                var lbl = GetOrCreateRoomLabel(used++);
+                Ui.Show(lbl, true);
+                Ui.Text(lbl, shortText);
+                lbl.style.fontSize = roomFontSize;
+                lbl.style.color = map == _currentMap ? TextGold : TextCream;
+                lbl.style.backgroundColor = map == _currentMap
+                    ? new Color(0.14f, 0.24f, 0.28f, 0.90f)
+                    : new Color(0.05f, 0.13f, 0.18f, 0.74f);
+                lbl.style.left = lx;
+                lbl.style.top = ly;
+                lbl.style.maxWidth = estW;
+            }
+
+            for (int i = used; i < _roomLabels.Count; i++) Ui.Show(_roomLabels[i], false);
+            _lastLabelSyncMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+        }
+
+        private bool OverlapsAny(Rect r)
+        {
+            for (int i = 0; i < _occupiedLabelRects.Count; i++)
+                if (_occupiedLabelRects[i].Overlaps(r)) return true;
+            return false;
+        }
+
+        private Label GetOrCreateRoomLabel(int index)
+        {
+            while (_roomLabels.Count <= index)
+            {
+                var lbl = new Label("") { pickingMode = PickingMode.Ignore };
+                lbl.style.position = Position.Absolute;
+                lbl.style.marginTop = lbl.style.marginBottom = lbl.style.marginLeft = lbl.style.marginRight = 0;
+                lbl.style.paddingLeft = 4; lbl.style.paddingRight = 4;
+                lbl.style.paddingTop = 1; lbl.style.paddingBottom = 1;
+                lbl.style.borderTopLeftRadius = lbl.style.borderTopRightRadius = lbl.style.borderBottomLeftRadius = lbl.style.borderBottomRightRadius = 3;
+                lbl.style.overflow = Overflow.Hidden;
+                lbl.style.textOverflow = TextOverflow.Ellipsis;
+                lbl.style.whiteSpace = WhiteSpace.NoWrap;
+                lbl.style.unityTextAlign = TextAnchor.MiddleCenter;
+                _labelLayer!.Add(lbl);
+                _roomLabels.Add(lbl);
+            }
+            return _roomLabels[index];
+        }
+    }
+}
