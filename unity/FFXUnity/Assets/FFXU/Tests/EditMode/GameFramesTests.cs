@@ -274,6 +274,72 @@ public sealed class GameFramesTests
         Assert.AreEqual(5f, blend.Positions[2].x, 1e-4f, "the other vertices still blend");
     }
 
+    [Test]
+    public void TheShadersLerpFromTheStartsIsTheBlend()
+    {
+        // ClassicEffect draws lerp(start, capture, t): the starts must give what the CPU blend gives, matched draws
+        // from the capture before, the rest where they are
+        var blend = new EffectBlend();
+        blend.Begin(Capture(10, (7, 0f, "t"), (8, 100f, "t")), true);
+        var now = Capture(11, (7, 10f, "t"), (9, 300f, "t"));
+        blend.Begin(now, true);
+        blend.Starts(now);
+        foreach (float t in new[] { 0f, .3f, .5f, 1f })
+        {
+            blend.Blend(now, t);
+            for (int i = 0; i < now.VertexCount; i++)
+            {
+                var gpu = Vector3.LerpUnclamped(blend.StartPositions[i], now.Positions[i], t);
+                Assert.AreEqual(blend.Positions[i].x, gpu.x, 1e-4f, $"vertex {i} at {t}");
+                Vector4 c = Vector4.LerpUnclamped(blend.StartColours[i], (Vector4)now.Colours[i], t);
+                Assert.AreEqual(blend.Colours[i].r, c.x, 1e-4f, $"colour {i} at {t}");
+            }
+        }
+        Assert.AreEqual(300f, blend.StartPositions[4].x, 1e-4f, "an unmatched draw starts where it is: it does not move");
+    }
+
+    [Test]
+    public void WithoutABlendTheStartsAreTheCaptureItself()
+    {
+        var blend = new EffectBlend();
+        var first = Capture(10, (7, 5f, "t"));
+        blend.Begin(first, true);
+        blend.Starts(first);
+        for (int i = 0; i < first.VertexCount; i++) Assert.AreEqual(first.Positions[i], blend.StartPositions[i]);
+    }
+
+    [Test]
+    public void EveryEffectUploadCarriesTheBlendStartsSoAnyWeightLeavesItInPlace()
+    {
+        // ClassicEffect lerps from TEXCOORD1/2 by the global _ffx_fx_t. EffectDrawView is the shader's only user, and an
+        // upload without starts writes the vertices themselves there: whatever the weight, nothing moves
+        var f = Capture(10, (7, 5f, "t"), (8, 50f, "t"));
+        var parts = new List<(Material Material, int Pass, int First, int Count, MeshTopology Topology)>
+            { (null, 0, 0, 6, MeshTopology.Triangles) };
+        var indices = new[] { 0, 1, 2, 4, 5, 6 };
+        var mesh = new Mesh();
+        try
+        {
+            EffectDrawView.Upload(mesh, f.Positions, f.Colours, f.Uvs, f.VertexCount, indices, parts);
+            var starts = new List<Vector3>(); mesh.GetUVs(1, starts);
+            var colours = new List<Vector4>(); mesh.GetUVs(2, colours);
+            Assert.AreEqual(f.VertexCount, starts.Count);
+            Assert.AreEqual(f.VertexCount, colours.Count);
+            for (int i = 0; i < f.VertexCount; i++)
+            {
+                Assert.AreEqual(f.Positions[i], starts[i]);
+                Assert.AreEqual((Vector4)f.Colours[i], colours[i]);
+            }
+        }
+        finally { Object.DestroyImmediate(mesh); }
+        // the shader's only user is the effect view (lane B27 relies on it for the starts)
+        string root = System.IO.Path.Combine(Application.dataPath, "FFXU");
+        int users = 0;
+        foreach (var file in System.IO.Directory.GetFiles(root, "*.cs", System.IO.SearchOption.AllDirectories))
+            if (!file.Contains("Tests") && System.IO.File.ReadAllText(file).Contains("Resources.Load<Shader>(\"ClassicEffect\")")) users++;
+        Assert.AreEqual(1, users, "another user of ClassicEffect must fill TEXCOORD1/2 (lane B27)");
+    }
+
     // ---- the recorder's step measure ----------------------------------------------------------------------------------
 
     [Test]

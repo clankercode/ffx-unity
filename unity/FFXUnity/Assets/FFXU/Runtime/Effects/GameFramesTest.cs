@@ -235,7 +235,7 @@ namespace FFXU.Runtime.Effects
             int scale = Mathf.Clamp(GameSettings.Int("frames-clip-scale", 2), 1, 8);
             string clipDir = Path.Combine(_dir, name);
             if (clip > 0) Directory.CreateDirectory(clipDir);
-            var csv = new StringBuilder("frame,time,dt,update,previous,decoded,alpha,ticks,capture_update,capture_draws,capture_vertices,capture_centroid_x,capture_centroid_y,capture_centroid_z,capture_uv_sum,capture_texture_hash,ffx_time,tex_frames,camera_x,camera_y,camera_z,actor_x,actor_y,actor_z,bone_x,bone_y,bone_z,objects_moved,objects_shift,cut,actors,blended,ab_off,ab_first,fx_blended,fx_ms\n");
+            var csv = new StringBuilder("frame,time,dt,update,previous,decoded,alpha,ticks,capture_update,capture_draws,capture_vertices,capture_centroid_x,capture_centroid_y,capture_centroid_z,capture_uv_sum,capture_texture_hash,ffx_time,tex_frames,camera_x,camera_y,camera_z,actor_x,actor_y,actor_z,bone_x,bone_y,bone_z,objects_moved,objects_shift,cut,actors,blended,ab_off,ab_first,fx_blended,fx_ms,fx_path\n");
             var draw = EffectsRuntime.Instance?.Draw;
             var world = StateView3D.Instance;
             var anims = new List<TextureAnimations.Animation>();
@@ -288,6 +288,7 @@ namespace FFXU.Runtime.Effects
                 bool frameOff = abOff, frameFirst = sinceSwitch == 0;
                 float frameFxMs = EffectsRuntime.Instance is { } fxNow && fxNow.EffectCpu.Count > 0 ? fxNow.EffectCpu.Last : 0;
                 int frameFxBlended = EffectsRuntime.Instance?.Draw is { } fxDraw ? fxDraw.Blended : 0;
+                int frameFxPath = EffectsRuntime.Instance?.Draw is { } fxPathDraw ? fxPathDraw.LastPath : -1;
                 if (EffectsRuntime.Instance is { } fx && fx.EffectCpu.Count > 0 && sinceSwitch > 0) (abOff ? effectOffMs : effectMs).Add(fx.EffectCpu.Last);
                 if (abEvery > 0 && ++sinceSwitch > abEvery)
                 {
@@ -366,7 +367,7 @@ namespace FFXU.Runtime.Effects
                     .Append(',').Append(F(bone.x)).Append(',').Append(F(bone.y)).Append(',').Append(F(bone.z))
                     .Append(',').Append(moved).Append(',').Append(F(shift))
                     .Append(',').Append(view.Cut ? 1 : 0).Append(',').Append(actors).Append(',').Append(blended)
-                    .Append(',').Append(frameOff ? 1 : 0).Append(',').Append(frameFirst ? 1 : 0).Append(',').Append(frameFxBlended).Append(',').Append(F(frameFxMs)).Append('\n');
+                    .Append(',').Append(frameOff ? 1 : 0).Append(',').Append(frameFirst ? 1 : 0).Append(',').Append(frameFxBlended).Append(',').Append(F(frameFxMs)).Append(',').Append(frameFxPath).Append('\n');
                 if (kept < clip)
                 {
                     int w = Screen.width, h = Screen.height;
