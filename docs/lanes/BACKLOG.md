@@ -151,6 +151,24 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   as the walk turn does) or draw him turned and hand the game a matching heading. Hidden in First person anyway, so
   what matters is where he walks and what he faces when the view goes back to Game. Ops-cameras code
   (`Runtime/Cameras/`).
+- **Third and First person: a nearer camera, see-through scenery, keys for choices** (owner, 2026-12-05 evening).
+  Lane B41 `third-person-view` (`docs/lanes/briefs/B41-third-person-view.md`).
+  - Third person's distance: back to a third of now (`ThirdBoomHeights` 9.6 → 3.2: "it's very far away a lot of the
+    time"), and the "Third-person distance" option goes up to about 10×.
+  - Scenery between the camera and the leader goes mostly see-through instead of pulling the camera in ("quite
+    distracting"), as the minimap does with what's above the floor.
+  - Tab locks you into your camera (owner, later the same evening, replacing "Tab frees the mouse"): lock off (the
+    default) lets cutscenes take the camera and frees the cursor at a choice or input dialog; lock on keeps Third or
+    First through scenes with the cursor locked.
+  - E confirms (as C), Q cancels (as X) and R is triangle (as V), in Third and First person only. Free keeps Q/E for
+    down and up.
+  - In Free, the wheel changes the field of view (owner, 2026-12-05 evening: "otherwise it's just stuck on whatever it
+    already was"). Added to B41 as step 5.
+- **No control after loading save 41 until the camera mode changes** (owner, 2026-12-05 evening: "when i resume
+  save 41 (mine), i can't control the character. if i change to 3rd person i can"). Cycling the modes in the
+  operations menu back to the game's camera fixes it. The owner's save, read-only:
+  `.scratch/owner-2026-12-05/control-41/ffx_041-no-control`. Compare owner bug 74 (cb3f812, the focus flag on
+  save 33). Lane B42 `resume-control`.
 - **A stale subtitle when Rikku arrives in the Klikk fight** (owner, 2026-12-05: a line like "Hang on, I'll get more
   wood" shows, likely a cached earlier line not cleared). Find which line it is and why it outlives its window (the
   message view's cache, or the subtitle path). The owner's save 32 is just before Klikk:
@@ -275,6 +293,38 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   pass can serve the game's render scale below 100% (the "Upscaling and anti-aliasing" item). Measure the cost
   per frame at 1080p and 4K on x-left; check licences before copying any shader code (MIT is fine, no GPL).
   **Group with:** the AV1 movie swap below, then the upscaling item.
+  **Next lane when a slot frees** (owner asked again, 2026-12-05 evening: "FSR upscaling for FMVs"). First check
+  which movie files the player plays now and at what size, so the pass works on them as they are, whatever the AV1
+  swap decides.
+  **An Upscalers section in Settings › Graphics** (owner, 2026-12-05 evening: "We could add other upscalers too.
+  Under settings > graphics, let's add an upscalers section with upscaler choice, options, and a toggle to apply just
+  to FMVs or to everything if render scale < 100%"). So the lane builds:
+  - **Upscaler:** a choice of several, not only FSR. Candidates (licences checked first, no GPL/LGPL): Bilinear,
+    Lanczos, AMD FSR 1 (EASU + RCAS, MIT), NVIDIA Image Scaling (NIS, MIT), Anime4K (MIT; suits the CG movies' clean
+    edges), and for the game itself Unity 6 URP's own filters (FSR 1, STP the temporal upscaler) where they beat a
+    pass of our own. Pick a sensible default after comparing them.
+  - **Options** for the chosen upscaler, shown only when they apply: sharpness for FSR's RCAS and NIS, strength or
+    variant for Anime4K, and so on.
+  - **Apply to:** "Movies only" or "Movies and the game" (the game only when Render scale is under 100%; today a
+    lower render scale is just stretched).
+  - Configurable (`GLOSSARY.md`): every choice is kept between runs.
+  - Checks: a still and a 60 fps clip of the same movie frames with each upscaler (a choice gallery for the owner,
+    like the foliage one), the cost per frame at 1080p and 4K on x-left, and render scale 50/75% in Besaid with each
+    one that applies to the game.
+- **Name entry: type past the limit, shown in red, Confirm disabled** (owner, 2026-12-05 evening: "text input should
+  let you type more than 8 chars but after 8 they go red and confirm button disabled"). FFXU's name entry
+  (`Runtime/UI/NameEntryView.cs` `TypeGlyph`, `NameEntryRules.cs` around line 130) stops at the game's
+  `max_chars` with "Maximum 8 characters." Instead: keep typing, draw the characters past the limit in red (the
+  counter too), and disable Confirm (and Enter) until it fits. Small; group with the Skip FMV button below as a
+  small-UI job (Kiro, after sphere-grid).
+- **A "Skip FMV" button in the lower left while a movie plays** (owner, 2026-12-05 evening). Configurable (see
+  `GLOSSARY.md`): Settings can turn it off. A click skips the movie the way Ctrl+Shift+Right does (lane
+  `cutscene-skip`), only where the game lets it be skipped. Hidden until the mouse moves, both looks. Small.
+- **Always 1×: flickering lights and other animations that look wrong sped up** (owner, 2026-12-05 evening: "light
+  flickering (eg in besaid temple) is distracting at higher speeds and doesn't look great, so we should just keep it
+  at 1x. We'll group some animations into this 'always 1x' bucket, too, as we find them"). One list in the code of
+  what runs on the wall clock whatever the game speed (see `GLOSSARY.md`), first entry the Besaid temple's flicker.
+  Lane B43 `always-1x`.
 - **Movies in a codec every player decodes** (owner, 2026-12-04: AV1 copies exist). ffx-wasm-lead's notes: their
   AV1 copies (x-alpha, 1280×720, 29.97 fps, picture only, made with `ffmpeg libsvtav1 -preset 6 -crf 30 -g 300`)
   have no sound; their online copy is encrypted packs only their runtime can read, so it's not usable here. The
