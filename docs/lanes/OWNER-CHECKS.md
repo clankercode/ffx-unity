@@ -336,9 +336,10 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
 
 51. **Battle tutorials sit where the game puts them** (lane B47; landed c68347f; in the first build after 046).
     A battle tutorial window now sits bottom-centre, as the game places it, not in the top left. A known Al Bhed
-    Primer letter shows in pink. On a number entry the digit you're on is marked. Fight a tutorial (the one on
-    Besaid) and check the window sits at the bottom and stays readable. At 1280×720 its right edge overlaps the
-    party panel by about 25 px; say if that gets in the way.
+    Primer letter shows in pink: on a Primer pickup line, say if that pink matches the game's. On a number entry
+    the digit you're on is marked. Fight a tutorial (the one on Besaid) and check the window sits at the bottom
+    and stays readable. At 1280×720 its right edge overlaps the party panel by about 25 px; say if that gets in
+    the way.
     Result:
 
 ## Done
