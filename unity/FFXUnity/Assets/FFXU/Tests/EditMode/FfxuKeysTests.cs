@@ -221,5 +221,125 @@ namespace FFXU.Tests
             options.Navigate(false, false, true, false, false);          // left
             Assert.That(options.SelectedColumnForTest, Is.EqualTo(0));
         }
+
+        // ---- hotkey capture, text focus, and held-key release guard (lane B74) ----
+
+        [Test]
+        public void HotkeysFreeRequiresFocusUncapturedAndNoTextFocus()
+        {
+            Assert.That(FfxuKeys.HotkeysFree(true, false, false), Is.True);
+            Assert.That(FfxuKeys.HotkeysFree(false, false, false), Is.False, "unfocused");
+            Assert.That(FfxuKeys.HotkeysFree(true, true, false), Is.False, "captured");
+            Assert.That(FfxuKeys.HotkeysFree(true, false, true), Is.False, "text field focused");
+            Assert.That(FfxuKeys.HotkeysFree(false, true, true), Is.False);
+
+            var go = new GameObject("HotkeysFree host test");
+            try
+            {
+                var host = go.AddComponent<GameHost>();
+                var owner = new object();
+                host.ForceFocusForTest(true);
+                Assert.That(host.HotkeysFree, Is.True);
+
+                host.Capture(owner, true);
+                Assert.That(host.HotkeysFree, Is.False, "host captured");
+                host.Capture(owner, false);
+                Assert.That(host.HotkeysFree, Is.True, "capture released");
+
+                host.CapturePcMenu(true);
+                Assert.That(host.HotkeysFree, Is.False, "PC menu captured");
+                Assert.That(FfxuKeys.HotkeysFree(host, allowPcMenu: true), Is.True, "F7 allowed in PC menu when not binding");
+                FfxuKeys.BindingOverrideForTest = () => true;
+                Assert.That(FfxuKeys.HotkeysFree(host, allowPcMenu: true), Is.False, "F7 blocked while Settings > Controls waits for a key bind");
+                FfxuKeys.BindingOverrideForTest = null;
+                host.CapturePcMenu(false);
+                Assert.That(host.HotkeysFree, Is.True, "PC menu released");
+
+                host.ForceFocusForTest(false);
+                Assert.That(host.HotkeysFree, Is.False, "window unfocused");
+                Assert.That(FfxuKeys.HotkeysFree(host, allowPcMenu: true), Is.False, "F7 blocked while unfocused");
+                host.ForceFocusForTest(true);
+
+                FfxuKeys.TextFocusOverrideForTest = () => true;
+                Assert.That(host.HotkeysFree, Is.False, "text field focused");
+                Assert.That(FfxuKeys.HotkeysFree(host, allowPcMenu: true), Is.False, "F7 blocked while text field focused");
+                FfxuKeys.TextFocusOverrideForTest = null;
+                Assert.That(host.HotkeysFree, Is.True);
+            }
+            finally
+            {
+                FfxuKeys.TextFocusOverrideForTest = null;
+                FfxuKeys.BindingOverrideForTest = null;
+                FfxuKeys.ClearBlocked();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void IsTextInputRecognizesEditableTextFieldsOnly()
+        {
+            var text = new TextField();
+            var readOnlyText = new TextField { isReadOnly = true };
+            var intField = new IntegerField();
+            var readOnlyInt = new IntegerField { isReadOnly = true };
+            var floatField = new FloatField();
+            var readOnlyFloat = new FloatField { isReadOnly = true };
+            var button = new Button();
+            var label = new Label("plain");
+
+            Assert.That(FfxuKeys.IsTextInput(text), Is.True);
+            Assert.That(FfxuKeys.IsTextInput(text.Q(className: TextField.inputUssClassName)), Is.True, "inner text input child");
+            Assert.That(FfxuKeys.IsTextInput(readOnlyText), Is.False, "read-only TextField");
+            Assert.That(FfxuKeys.IsTextInput(intField), Is.True);
+            Assert.That(FfxuKeys.IsTextInput(readOnlyInt), Is.False);
+            Assert.That(FfxuKeys.IsTextInput(floatField), Is.True);
+            Assert.That(FfxuKeys.IsTextInput(readOnlyFloat), Is.False);
+            Assert.That(FfxuKeys.IsTextInput(button), Is.False);
+            Assert.That(FfxuKeys.IsTextInput(label), Is.False);
+            Assert.That(FfxuKeys.IsTextInput(null), Is.False);
+        }
+
+        [Test]
+        public void HeldKeysAndPadButtonsAtCaptureReleaseStayBlockedUntilReleased()
+        {
+            try
+            {
+                FfxuKeys.ClearBlocked();
+
+                // At frame 10, view releases capture while M, W and R3 are held (and M was pressed on frame 10).
+                FfxuKeys.BlockKey(Key.M, 10);
+                FfxuKeys.BlockKey(Key.W, 10);
+                FfxuKeys.BlockPad(FfxuKeys.PadRightStick, 10);
+
+                // Same frame (10): blocked even if wasPressedThisFrame is true.
+                Assert.That(FfxuKeys.IsKeyBlocked(Key.M, isPressed: true, wasPressedThisFrame: true, frame: 10), Is.True, "M blocked on release frame");
+                Assert.That(FfxuKeys.IsKeyBlocked(Key.W, isPressed: true, wasPressedThisFrame: false, frame: 10), Is.True, "W blocked on release frame");
+                Assert.That(FfxuKeys.IsPadBlocked(FfxuKeys.PadRightStick, isPressed: true, wasPressedThisFrame: true, frame: 10), Is.True, "R3 blocked on release frame");
+                // Unrelated key is not blocked.
+                Assert.That(FfxuKeys.IsKeyBlocked(Key.Minus, isPressed: true, wasPressedThisFrame: true, frame: 10), Is.False, "unrelated key stays free");
+
+                // Next frame (11): still held -> still blocked.
+                Assert.That(FfxuKeys.IsKeyBlocked(Key.M, isPressed: true, wasPressedThisFrame: false, frame: 11), Is.True, "M still held");
+                Assert.That(FfxuKeys.IsKeyBlocked(Key.W, isPressed: true, wasPressedThisFrame: false, frame: 11), Is.True, "W still held");
+                Assert.That(FfxuKeys.IsPadBlocked(FfxuKeys.PadRightStick, isPressed: true, wasPressedThisFrame: false, frame: 11), Is.True, "R3 still held");
+
+                // Frame 12: released -> unblocked.
+                Assert.That(FfxuKeys.IsKeyBlocked(Key.M, isPressed: false, wasPressedThisFrame: false, frame: 12), Is.False, "M released");
+                Assert.That(FfxuKeys.IsKeyBlocked(Key.W, isPressed: false, wasPressedThisFrame: false, frame: 12), Is.False, "W released");
+                Assert.That(FfxuKeys.IsPadBlocked(FfxuKeys.PadRightStick, isPressed: false, wasPressedThisFrame: false, frame: 12), Is.False, "R3 released");
+
+                // Frame 13: fresh press -> free.
+                Assert.That(FfxuKeys.IsKeyBlocked(Key.M, isPressed: true, wasPressedThisFrame: true, frame: 13), Is.False, "fresh M after release");
+                Assert.That(FfxuKeys.IsPadBlocked(FfxuKeys.PadRightStick, isPressed: true, wasPressedThisFrame: true, frame: 13), Is.False, "fresh R3 after release");
+
+                // Release + re-press on a later frame without intermediate poll also unblocks.
+                FfxuKeys.BlockKey(Key.M, 20);
+                Assert.That(FfxuKeys.IsKeyBlocked(Key.M, isPressed: true, wasPressedThisFrame: true, frame: 21), Is.False, "fresh press on later frame unblocks");
+            }
+            finally
+            {
+                FfxuKeys.ClearBlocked();
+            }
+        }
     }
 }
