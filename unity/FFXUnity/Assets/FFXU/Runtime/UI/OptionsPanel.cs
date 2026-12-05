@@ -140,6 +140,9 @@ namespace FFXU.Runtime.UI
             Choice(1, "Glow", () => OnOff(_prefs.Glow), _ => { _prefs.Glow = !_prefs.Glow; RestoreGlow(); });
             // lane R1b: read every frame by the effects, so a change shows at the next death
             Choice(1, "Pyreflies", () => Effects.Remaster.PyreflyLook.Label(_prefs), _ => _prefs.ClassicPyreflies = !_prefs.ClassicPyreflies, "pyreflies");
+            // lane R7: real-time shadows (Remastered); applied at once
+            Choice(1, "Shadows", () => Looks.ShadowSettings.Label(_prefs.Shadows, GameSettings.ForceClassic, GameSettings.Arg("shadows") != null), d =>
+            { if (GameSettings.ForceClassic) return; _prefs.Shadows = Cycle(_prefs.Shadows, d, 3); ApplyGraphics(Run()); }, "shadows");
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
             { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });
             Audio("Master", () => _prefs.Master, () => _prefs.MuteMaster, (v, m) => { _prefs.Master = v; _prefs.MuteMaster = m; }, "master-volume");
@@ -687,11 +690,19 @@ namespace FFXU.Runtime.UI
             var displays = new List<DisplayInfo>(); Screen.GetDisplayLayout(displays);
             if (index < displays.Count) Screen.MoveMainWindowTo(displays[index], new Vector2Int(0, 0));
         }
+        /// <summary>Lane R7: the Shadows level for this run only (checks; the saved setting is unchanged).</summary>
+        internal static void ApplyShadowsForRun(int level)
+        {
+            var s = UserSettings.Effective();
+            s.Shadows = level;
+            ApplyGraphics(s);
+        }
         private static void ApplyGraphics(UserSettings s)
         {
             _brightness = s.Brightness;
             // No upscaler and no AA (they need the classic camera's post path; see the UI README). Render scale only.
-            if (Mathf.Approximately(s.RenderScale, 1) && !_pipelineCopied) return;
+            if (Mathf.Approximately(s.RenderScale, 1) && !_pipelineCopied && !Looks.ShadowSettings.ChangesPipeline(s))
+            { Looks.ShadowSettings.Apply(s, null); return; }
             // A runtime copy of the pipeline asset: the tracked asset is never changed (the editor would save it).
             if (!_pipelineCopied && GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset shipped)
             {
@@ -702,7 +713,11 @@ namespace FFXU.Runtime.UI
                 _pipelineCopied = true;
             }
             if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp && _pipelineCopied)
+            {
                 urp.renderScale = s.RenderScale;
+                Looks.ShadowSettings.Apply(s, urp); // lane R7
+            }
+            else Looks.ShadowSettings.Apply(s, null);
         }
         private static bool _focused = true;
         private static void OnFocus(bool focused) { _focused = focused; ApplyAudio(UserSettings.Effective()); }

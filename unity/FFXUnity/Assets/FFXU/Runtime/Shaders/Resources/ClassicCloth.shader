@@ -58,6 +58,7 @@ Shader "FFXU/Classic/Cloth"
             #pragma vertex Vert
             #pragma fragment Frag
             #pragma target 3.5
+            #pragma multi_compile _ FFXU_SHADOWS // lane R7: real-time shadows (Remastered)
 
             #define FFX_CHARACTER 1
             #define FFX_CLOTH 1
@@ -76,6 +77,24 @@ Shader "FFXU/Classic/Cloth"
             #pragma vertex Vert
             #pragma fragment Frag
             #pragma target 3.5
+
+            #define FFX_CHARACTER 1
+            #define FFX_CLOTH 1
+            #include "../ClassicSurface.hlsl"
+            ENDHLSL
+        }
+        Pass
+        {
+            Tags { "LightMode"="ShadowCaster" }
+            Cull [_Cull]
+            ZTest LEqual
+            ZWrite On
+            ColorMask 0
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma target 3.5
+            #define FFXU_SHADOW_CASTER 1 // lane R7: casts the main light's real-time shadow (Remastered)
 
             #define FFX_CHARACTER 1
             #define FFX_CLOTH 1

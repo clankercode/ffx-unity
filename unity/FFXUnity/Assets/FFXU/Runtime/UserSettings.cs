@@ -75,6 +75,10 @@ namespace FFXU.Runtime
         // the game's own behaviour whatever this says). Command line: --ragdolls=on|off.
         public bool Ragdolls = true;
 
+        // Lane R7 (shadows): "Shadows: Off / Low / High" on the Graphics page (0, 1, 2). Remastered only (--look=classic
+        // draws none whatever this says). Command line: --shadows=off|low|high.
+        public int Shadows = 2;
+
         // lane B14 (save-anywhere): Anywhere saves on or off (off: a pure run; hides Quick save, Keep as a save and the
         // quick save key, never the save list or Load), and how many quick saves rotate
         public bool AnywhereSaves = true;
@@ -146,6 +150,7 @@ namespace FFXU.Runtime
             run.Master = flag("mute") ? 0 : (float)Number(arg("master-volume"), Master);
             run.VSync = Switch(arg("vsync"), VSync);
             run.Ragdolls = Switch(arg("ragdolls"), Ragdolls);
+            run.Shadows = (int)Looks.ShadowRule.Parse(arg("shadows"), (Looks.ShadowLevel)Shadows);
             run.CloisterSkipAsk = UI.Cloister.CloisterRules.ParseSetting(arg("cloister-skip")) ?? CloisterSkipAsk;
             run.MusicAtGameSpeed = BusSpeed(arg("music-speed"), MusicAtGameSpeed);
             run.AmbienceAtGameSpeed = BusSpeed(arg("ambience-speed"), AmbienceAtGameSpeed);
@@ -191,6 +196,7 @@ namespace FFXU.Runtime
             Background = Bounded(Background, 0, 1);
             UiScale = Bounded(UiScale, 0.8f, 1.3f);
             QuickSlots = Mathf.Clamp(QuickSlots, 1, 99);
+            Shadows = Mathf.Clamp(Shadows, 0, 2);
             TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);
             VoiceLanguage = LanguageOverride(VoiceLanguage, "", VoiceLanguages);
             Keys ??= Array.Empty<int>();
