@@ -1,0 +1,290 @@
+#!/usr/bin/env -S python3 -I
+"""Foliage census: which of a room's materials look like plants (lane R6).
+
+Reads rooms exported by `ffx-import map` (glTF binary, with the importer's `ffx_*` extras) and scores every material
+by what it does and what its texture looks like, never by a hand-made list:
+
+- the cut: alpha-tested (MASK), blended, or opaque; the share of the texture the cut removes and how ragged the cut's
+  edge is (leaves and fronds have long, broken edges; a fence or a window has straight ones);
+- the colour: the share of the kept texels that are green or yellow-green, and their mean;
+- the shape of the meshes that use it: two-sided, how upright the faces are, how many separate cards.
+
+It writes, per room, a JSON list of every material with its measures and a class (`leaf-card`, `grass-card`,
+`ground-grass`, `frond`, `other`), and a contact sheet of the candidates' textures. Everything it writes
+is derived from the game's files: keep it in an ignored folder (`.scratch/`), never in a tracked path.
+
+    tools/foliage-census.py --out .scratch/foliage/census ROOM.glb...
+    tools/foliage-census.py --out .scratch/foliage/census --import-dir .scratch/foliage/import/map
+"""
+
+import argparse
+import colorsys
+import io
+import json
+import math
+import struct
+import sys
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+
+# The classes, in the order the contact sheet shows them.
+CLASSES = ("leaf-card", "frond", "grass-card", "ground-grass", "other")
+FOLIAGE = {"leaf-card", "frond", "grass-card", "ground-grass"}
+
+
+def read_glb(path):
+    data = path.read_bytes()
+    if data[:4] != b"glTF":
+        raise ValueError(f"{path}: not a glTF binary")
+    length = struct.unpack_from("<I", data, 12)[0]
+    doc = json.loads(data[20:20 + length])
+    offset = 20 + length
+    blob = b""
+    if offset < len(data):
+        blob_len = struct.unpack_from("<I", data, offset)[0]
+        blob = data[offset + 8:offset + 8 + blob_len]
+    return doc, blob
+
+
+def view_bytes(doc, blob, index):
+    view = doc["bufferViews"][index]
+    start = view.get("byteOffset", 0)
+    return blob[start:start + view["byteLength"]], view.get("byteStride")
+
+
+COMPONENTS = {5120: ("b", 1), 5121: ("B", 1), 5122: ("h", 2), 5123: ("H", 2), 5125: ("I", 4), 5126: ("f", 4)}
+WIDTHS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
+
+
+def accessor(doc, blob, index):
+    acc = doc["accessors"][index]
+    raw, stride = view_bytes(doc, blob, acc["bufferView"])
+    fmt, size = COMPONENTS[acc["componentType"]]
+    width = WIDTHS[acc["type"]]
+    stride = stride or size * width
+    base = acc.get("byteOffset", 0)
+    out = []
+    for i in range(acc["count"]):
+        values = struct.unpack_from("<" + fmt * width, raw, base + i * stride)
+        out.append(values if width > 1 else values[0])
+    return out
+
+
+def texture_image(doc, blob, texture_index):
+    if texture_index is None:
+        return None
+    source = doc["textures"][texture_index].get("source")
+    if source is None:
+        return None
+    image = doc["images"][source]
+    if "bufferView" not in image:
+        return None
+    raw, _ = view_bytes(doc, blob, image["bufferView"])
+    return Image.open(io.BytesIO(raw)).convert("RGBA")
+
+
+def texture_measures(image, cutoff):
+    """Colour and cut measures of a texture, on a 64x64 copy (cheap and enough for shares)."""
+    small = image.resize((64, 64), Image.Resampling.BOX)
+    pixels = list(small.get_flattened_data()) if hasattr(small, "get_flattened_data") else list(small.getdata())
+    kept = [p for p in pixels if p[3] >= cutoff * 255]
+    cut_share = 1 - len(kept) / len(pixels)
+    # ragged edge: kept texels with a cut 4-neighbour, over the square root of the kept area
+    alpha = [p[3] >= cutoff * 255 for p in pixels]
+    edge = 0
+    for y in range(64):
+        for x in range(64):
+            if not alpha[y * 64 + x]:
+                continue
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < 64 and 0 <= ny < 64 and not alpha[ny * 64 + nx]:
+                    edge += 1
+                    break
+    ragged = edge / math.sqrt(max(1, len(kept)))
+    green = yellow = 0
+    mean = [0.0, 0.0, 0.0]
+    for r, g, b, _ in kept:
+        h, s, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
+        hue = h * 360
+        if s > .18 and v > .08:
+            if 70 <= hue < 170:
+                green += 1
+            elif 45 <= hue < 70:
+                yellow += 1
+        mean[0] += r
+        mean[1] += g
+        mean[2] += b
+    n = max(1, len(kept))
+    return {
+        "cut_share": round(cut_share, 3),
+        "ragged": round(ragged, 2),
+        "green_share": round(green / n, 3),
+        "yellow_green_share": round((green + yellow) / n, 3),
+        "mean_rgb": [round(c / n) for c in mean],
+    }
+
+
+def mesh_measures(doc, blob, uses):
+    """Shape of the primitives that use a material: triangles, how upright, bounds."""
+    tris = 0
+    upright = 0.0
+    area_sum = 0.0
+    lo = [math.inf] * 3
+    hi = [-math.inf] * 3
+    for mesh_index, prim in uses:
+        positions = accessor(doc, blob, prim["attributes"]["POSITION"])
+        indices = accessor(doc, blob, prim["indices"]) if "indices" in prim else list(range(len(positions)))
+        for p in positions:
+            for k in range(3):
+                lo[k] = min(lo[k], p[k])
+                hi[k] = max(hi[k], p[k])
+        for t in range(0, len(indices) - 2, 3):
+            a, b, c = (positions[indices[t + k]] for k in range(3))
+            u = [b[k] - a[k] for k in range(3)]
+            v = [c[k] - a[k] for k in range(3)]
+            n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+            area = math.sqrt(sum(x * x for x in n))
+            if area <= 0:
+                continue
+            tris += 1
+            area_sum += area
+            upright += area * (1 - abs(n[1]) / area)  # glTF is y-up: an upright face has a level normal
+    return {
+        "triangles": tris,
+        "upright_share": round(upright / area_sum, 3) if area_sum else 0,
+        "bounds": [[round(x, 1) for x in lo], [round(x, 1) for x in hi]] if tris else None,
+    }
+
+
+def classify(m):
+    """A class from the measures alone: the rules the runtime will apply (Runtime/Look/Foliage)."""
+    cut = m["alpha_mode"] == "MASK" or (m["blend"] and m["depth_write"])
+    greenish = m["texture"]["yellow_green_share"] if m["texture"] else 0
+    ragged = m["texture"]["ragged"] if m["texture"] else 0
+    cut_share = m["texture"]["cut_share"] if m["texture"] else 0
+    upright = m["mesh"]["upright_share"]
+    if cut and cut_share > .15 and ragged > 3 and greenish > .35:
+        return "grass-card" if upright > .6 and m["mesh"]["bounds"] and m["mesh"]["bounds"][1][1] - m["mesh"]["bounds"][0][1] < 25 and greenish > .6 else "leaf-card"
+    saturation = _saturation(m["texture"]["mean_rgb"]) if m["texture"] else 0
+    # a frond: a dry or brown palm leaf, cut, ragged and two-sided (not a white bird or a grey cloth: coloured)
+    if cut and cut_share > .15 and ragged > 3 and m["two_sided"] and saturation > .25:
+        return "frond"
+    # ground grass: a level, uncut surface whose texture is mostly green and saturated (not a green cloth or sand)
+    green = m["texture"]["green_share"] if m["texture"] else 0
+    if not cut and greenish > .45 and green > .15 and saturation > .35 and upright < .35:
+        return "ground-grass"
+    return "other"
+
+
+def _saturation(rgb):
+    _, s, _ = colorsys.rgb_to_hsv(*(c / 255 for c in rgb))
+    return s
+
+
+def census_room(path):
+    doc, blob = read_glb(path)
+    uses = {}
+    for mesh_index, mesh in enumerate(doc.get("meshes", [])):
+        for prim in mesh["primitives"]:
+            if "material" in prim:
+                uses.setdefault(prim["material"], []).append((mesh_index, prim))
+    rows = []
+    images = {}
+    for index, material in enumerate(doc.get("materials", [])):
+        extras = material.get("extras", {})
+        passes = extras.get("ffx_passes") or []
+        first = passes[0] if passes else {}
+        switches = set(extras.get("ffx_switches") or [])
+        effect = extras.get("ffx_effect", "") or ""
+        texture_index = (material.get("pbrMetallicRoughness") or {}).get("baseColorTexture", {}).get("index")
+        image = texture_image(doc, blob, texture_index)
+        cutoff = (extras.get("ffx_parameters", {}).get("AlphaThreshold") or [material.get("alphaCutoff", .5)])[0] or .5
+        row = {
+            "material": index,
+            "texture": None,
+            "texture_path": next(iter((extras.get("ffx_textures") or {}).values()), None),
+            "effect": effect.split("/")[-1].split("#")[0],
+            "alpha_mode": material.get("alphaMode", "OPAQUE"),
+            "blend": first.get("blend") is not None,
+            "depth_write": bool(first.get("depth_write", True)),
+            "two_sided": "DOUBLE_SIDED" in switches or first.get("cull") == "NONE",
+            "water": "water" in effect.lower() or "wave" in effect.lower(),
+            "uv_morph": "UV_MORPH" in switches,
+            "vertex_colour": "VERTEX_COLOR_ENABLED" in switches,
+            "mesh": mesh_measures(doc, blob, uses.get(index, [])),
+            "texture_size": list(image.size) if image else None,
+        }
+        if image is not None:
+            row["texture"] = texture_measures(image, cutoff)
+            images[index] = image
+        row["class"] = "other" if row["water"] else classify(row)
+        rows.append(row)
+    return rows, images
+
+
+def contact_sheet(room, rows, images, out):
+    shown = [r for r in rows if r["class"] in FOLIAGE]
+    shown.sort(key=lambda r: (CLASSES.index(r["class"]), r["material"]))
+    if not shown:
+        return None
+    cell, cols = 136, 8
+    rows_n = (len(shown) + cols - 1) // cols
+    sheet = Image.new("RGB", (cols * cell, rows_n * (cell + 26) + 24), (40, 40, 44))
+    draw = ImageDraw.Draw(sheet)
+    font = ImageFont.load_default()
+    draw.text((6, 5), f"{room}: {len(shown)} candidates (classes {', '.join(CLASSES[:-1])})", fill=(230, 230, 230), font=font)
+    for i, r in enumerate(shown):
+        x, y = (i % cols) * cell, 24 + (i // cols) * (cell + 26)
+        image = images.get(r["material"])
+        if image:
+            thumb = image.copy()
+            thumb.thumbnail((cell - 8, cell - 8))
+            # checkerboard behind the alpha, so the cut shows
+            back = Image.new("RGB", thumb.size, (90, 90, 96))
+            bd = ImageDraw.Draw(back)
+            for cy in range(0, thumb.size[1], 8):
+                for cx in range(0, thumb.size[0], 8):
+                    if (cx // 8 + cy // 8) % 2:
+                        bd.rectangle((cx, cy, cx + 7, cy + 7), fill=(130, 130, 136))
+            back.paste(thumb, (0, 0), thumb)
+            sheet.paste(back, (x + 4, y + 4))
+        t = r["texture"] or {}
+        draw.text((x + 4, y + cell - 2), f"#{r['material']} {r['class']}", fill=(255, 230, 120), font=font)
+        draw.text((x + 4, y + cell + 10), f"g{t.get('yellow_green_share', 0):.2f} cut{t.get('cut_share', 0):.2f} r{t.get('ragged', 0):.0f}",
+                  fill=(200, 200, 200), font=font)
+    path = out / f"{room}.png"
+    sheet.save(path)
+    return path
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("rooms", nargs="*", type=Path, help="room .glb files written by ffx-import map")
+    parser.add_argument("--import-dir", type=Path, help="every .glb in this folder")
+    parser.add_argument("--out", type=Path, required=True, help="output folder (keep it ignored: .scratch/...)")
+    args = parser.parse_args()
+    rooms = list(args.rooms)
+    if args.import_dir:
+        rooms += sorted(args.import_dir.glob("*.glb"))
+    if not rooms:
+        parser.error("no rooms")
+    args.out.mkdir(parents=True, exist_ok=True)
+    summary = {}
+    for path in rooms:
+        room = path.stem
+        rows, images = census_room(path)
+        (args.out / f"{room}.json").write_text(json.dumps(rows, indent=1))
+        sheet = contact_sheet(room, rows, images, args.out)
+        counts = {c: sum(1 for r in rows if r["class"] == c) for c in CLASSES}
+        tris = {c: sum(r["mesh"]["triangles"] for r in rows if r["class"] == c) for c in CLASSES}
+        summary[room] = {"materials": len(rows), "classes": counts, "triangles": tris}
+        print(f"{room}: {len(rows)} materials; " + ", ".join(f"{c} {counts[c]} ({tris[c]} tris)" for c in CLASSES if counts[c])
+              + (f"; sheet {sheet.name}" if sheet else ""))
+    (args.out / "summary.json").write_text(json.dumps(summary, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
