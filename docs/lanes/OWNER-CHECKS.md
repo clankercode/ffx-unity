@@ -379,6 +379,17 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     and 34 (the ship), and the grid on any save. Say if a panel shows a raw `#id` instead of a name.
     Result:
 
+57. **More plant life in Remastered: ground cover, moss, bushes, sea grass, detail** (lane R9 `flora`; landed
+    559f8bf; in the first build after 050). The checks after your foliage feedback (item 42): the wind now scales
+    with a plant's size (tall trees sway less than grass), light comes through leaves from any side, and five new
+    layers grow by rules: ferns and clover on grassy ground and path edges; moss and lichen on damp stone and cliffs
+    (never on paths, sand, towns or indoors); fuller bushes and fern crowns; sea grass, kelp and coral under water;
+    wildflowers and fallen leaves near the camera. Walk Besaid's beach, the crossroads, the valley (under water) and
+    the village, then Kilika's woods (developer save 15). Settings › Graphics, "Foliage": Low halves the density and
+    drops the near detail. Your gallery picks (keep / change / drop per layer) are still open at
+    `http://x-boss:10435/ffxu/flora/index.html`. GPU +0.34 ms at the crossroads with everything on.
+    Result:
+
 ## Done
 
 (None yet.)

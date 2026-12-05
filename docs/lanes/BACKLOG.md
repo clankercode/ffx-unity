@@ -657,6 +657,18 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Lane R10 `falling-water` (Opus high, brief `docs/lanes/briefs/R10-falling-water.md`, 2026-12-06 03:50): survey
   every fall, three styles in a gallery for the owner's pick, then build it with a Settings row.
 
+- **More plant life (lane R9 `flora`): landed 559f8bf** (owner check 57; agy review fixed 5: a NullReferenceException
+  without a GPU, foliage running before ShadowView (prop casters 21 → 6), moss on Luca's docks and stadium, a
+  145 ms atlas hitch on the first room, a stray duplicate block). GPU +0.34 ms at the crossroads with all on. Left:
+  - `ShadowSettings.HasMapShadowMaterial` (`Runtime/Look/Shadows/ShadowSettings.cs:162-168`) matches only
+    `FFXU/Classic/Map`, so switching Shadows Off → Low/High inside a room drops the swapped `FFXU/Foliage/Map` and
+    `FFXU/Flora/MossMap` prop casters (21 → 6 in `bsvr00`). Accept those two shaders there.
+  - Kilika woods (`klyt00`): the game's upside-down river reflection sits below the water plane, and
+    `FloraUnderwater` grew 249 plants on it. Skip mirrored meshes or require real seabed depth.
+  - Big rooms set up slowly: `SetRoom`'s synchronous `ReadPixels` probes (93-234 reads, 53-158 ms) and `bsil00`'s
+    `BuildGrass` (164 ms on x-left, mostly cliff blades it then discards).
+  - `bsil07`'s sapling bushes on sloped ground.
+  - The owner's gallery picks (keep / change / drop per layer) are still to come.
 - **Recreated trees and bushes on Besaid (foliage approach C)** (owner's pick in the foliage gallery, 2026-12-05
   evening: approach A+B for now, and "Yes, as a later lane" for C). New tree and bush models placed where the game's
   plants stand, in Remastered only. Lane R6 `foliage` writes the scope and risks in its report; brief after R6 lands.
