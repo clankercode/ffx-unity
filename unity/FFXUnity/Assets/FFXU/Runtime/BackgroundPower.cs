@@ -268,8 +268,12 @@ namespace FFXU.Runtime
             var game = GameHost.Instance?.Game;
             if (game == null || !game.IsRunning) { _hiddenGame = null; return; }
             if (ReferenceEquals(game, _hiddenGame) && hidden == _hiddenSent) return;
+            double t0 = Time.realtimeSinceStartupAsDouble;
             if (!game.SetHidden(hidden)) return;
-            Debug.Log($"ffx: background: the game's picture work {(hidden ? "stops" : "runs")} (frame {Time.frameCount})");
+            double waitMs = (Time.realtimeSinceStartupAsDouble - t0) * 1000.0;
+            Debug.Log(hidden
+                ? $"ffx: background: the game's picture work stops (frame {Time.frameCount})"
+                : $"ffx: background: the game's picture work runs (frame {Time.frameCount}, waited {waitMs:F1} ms)");
             _hiddenGame = game;
             _hiddenSent = hidden;
             GameHiddenSent = hidden;

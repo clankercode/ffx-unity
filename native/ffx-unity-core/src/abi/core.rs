@@ -441,7 +441,7 @@ pub unsafe extern "C" fn ffxu_set_focus(g: *mut Game, focused: i32) {
 pub unsafe extern "C" fn ffxu_set_hidden(g: *mut Game, on: i32) -> i32 {
     unsafe {
         with_game(g, |g| {
-            let can_wait = g.running() && !g.is_paused();
+            let can_wait = g.running() && !g.is_pause_held();
             crate::hidden::set_hidden_wait(on != 0, can_wait);
             1
         })
