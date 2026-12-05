@@ -24,7 +24,7 @@ namespace FFXU.Runtime.SelfTests
     /// </summary>
     internal sealed class TutorialTextTest : MonoBehaviour
     {
-        private const int Confirm = 0x1c, Up = 0xc8, Down = 0xd0, Left = 0xcb, Right = 0xcd, SwitchKey = 0x10; // Enter, Up, Down, Left, Right, Q (L1)
+        private const int Confirm = 0x1c, Cancel = 0x2d, Up = 0xc8, Down = 0xd0, Left = 0xcb, Right = 0xcd, SwitchKey = 0x10; // Enter, X, Up, Down, Left, Right, Q (L1)
         private static readonly Key[] Arrows = { Key.UpArrow, Key.DownArrow, Key.LeftArrow, Key.RightArrow };
         private const double StallSeconds = 5;
 
@@ -38,7 +38,7 @@ namespace FFXU.Runtime.SelfTests
         private int _shots, _wantBattles, _battlesStarted, _battlesEnded, _wantShots;
         private double _seconds, _deadline, _progress, _nextTap, _fightSince;
         private uint _lastUpdate, _tapAt;
-        private bool _done, _watch, _oaka, _inBattle, _walking, _walkStarted;
+        private bool _done, _watch, _oaka, _inBattle, _walking, _walkStarted, _rikkuNoGrenades;
         private string _menuSeen = "", _lastHelp = "", _lastStatus = "", _oakaFirstRaw = "";
         private int _oakaStage;
 
@@ -373,6 +373,32 @@ namespace FFXU.Runtime.SelfTests
                     if (row >= 0 && menu.BattleCursor != row)
                         press = menu.BattleCursor < row ? Down : Up;
                 }
+                // For Rikku (character 6), prefer Special -> Use -> Grenade while she has grenades; once empty, back out and Attack.
+                else if (menu.BattleCharacter == 6 && !_rikkuNoGrenades && menu.BattleDepth == 0)
+                {
+                    int row = FindRow(menu, "Special");
+                    if (row < 0) row = FindRow(menu, "Use");
+                    if (row >= 0 && menu.BattleCursor != row)
+                        press = menu.BattleCursor < row ? Down : Up;
+                }
+                else if (menu.BattleCharacter == 6 && !_rikkuNoGrenades && menu.BattleDepth == 1)
+                {
+                    int row = FindRow(menu, "Use");
+                    if (row < 0) row = FindRow(menu, "Grenade");
+                    if (row >= 0 && menu.BattleCursor != row)
+                        press = StepTwoColumn(menu.BattleCursor, row);
+                }
+                else if (menu.BattleCharacter == 6 && menu.BattleDepth == 2)
+                {
+                    int row = FindRow(menu, "Grenade");
+                    if (row < 0) { _rikkuNoGrenades = true; press = Cancel; }
+                    else if (menu.BattleCursor != row)
+                        press = StepTwoColumn(menu.BattleCursor, row);
+                }
+                else if (menu.BattleCharacter == 6 && _rikkuNoGrenades && menu.BattleDepth > 0)
+                {
+                    press = Cancel;
+                }
                 else if (menu.BattleDepth == 0 && menu.BattleCursor != 0)
                 {
                     press = Up;
@@ -387,7 +413,11 @@ namespace FFXU.Runtime.SelfTests
             else if (now - _fightSince > StallSeconds)
             {
                 // Tutorial might be waiting for L1 (Switch) or Confirm
-                Debug.Log($"ffx tutorial-text: battle menu idle at {seen}, trying Switch (L1)");
+                var rows = new List<string>();
+                if (BattleData.Shared.Text is { } txt)
+                    for (int i = 0; 2 * i + 1 < menu.BattleIds.Length; i++)
+                        rows.Add(txt.Kernel(menu.BattleIds[2 * i] | (menu.BattleIds[2 * i + 1] << 8)));
+                Debug.Log($"ffx tutorial-text: battle menu idle at {seen} rows=[{string.Join(", ", rows)}], trying Switch (L1)");
                 host.TapUpdates(SwitchKey, 2);
                 _tapAt = s.Update;
                 _nextTap = now + 0.8;
@@ -398,6 +428,12 @@ namespace FFXU.Runtime.SelfTests
             host.TapUpdates(press, 1);
             _tapAt = s.Update;
             _nextTap = now + 0.7;
+        }
+
+        private static int StepTwoColumn(int cursor, int target)
+        {
+            if ((cursor & 1) != (target & 1)) return (target & 1) > (cursor & 1) ? Right : Left;
+            return (target >> 1) > (cursor >> 1) ? Down : Up;
         }
 
         private static int FindRow(Menus m, string name)
