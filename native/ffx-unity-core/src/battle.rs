@@ -79,6 +79,19 @@ const END_GEAR_LIST: u32 = 0x025c_c580;
 pub const GEAR_ROWS: u32 = 200;
 /// The save's menu flags: bit 3 names in kana (`MsGetSaveConfigHiragana`).
 const SAVE_MENU: u32 = 0x0113_079c;
+/// Under water (lane R8): the battle's flag (`MsBattleWater`, `g_BtlUnderwater`
+/// `i8`, the formation's byte 3), the field's (`g_AtelInWater` `i8`, kept by
+/// `AtelUpdateWaterStatus`: the map's flag outside battles, or the camera below
+/// ctrl work 0's water level) and the save event's two water bytes (`g_SaveData`
+/// `+0x28` in water, set by `Atel_SetEventWaterFlag`; `+0x29` the map's flag).
+const BTL_UNDERWATER: u32 = 0x0112_c9ce;
+const ATEL_IN_WATER: u32 = 0x0132_6b83;
+const SAVE_EVENT: u32 = 0x0112_ca90;
+/// [`View::water`]'s bits.
+pub const WATER_BATTLE: u8 = 1;
+pub const WATER_FIELD: u8 = 2;
+pub const WATER_EVENT: u8 = 4;
+pub const WATER_MAP: u8 = 8;
 /// The command window's level (`g_BtlActionDepth`, `i8`: -1 none) and its
 /// records (`0x0133c950`, 0xf0 bytes each; ffx-rust's `tolib`
 /// `to_btl_set_window_layout`, `dpad_move`, `cmdwin`): `+2` the kind byte
@@ -406,6 +419,9 @@ pub struct View {
     pub kana: bool,
     /// The open command list, `None` without one.
     pub list: Option<List>,
+    /// Under water now ([`WATER_BATTLE`], [`WATER_FIELD`], [`WATER_EVENT`],
+    /// [`WATER_MAP`]; lane R8), read in and out of battles.
+    pub water: u8,
     /// Lane B49: the target window's key layout, `g_BtlPadOrientation`
     /// (`0x0112c9cd`, `MsBattleCursorType`, 0..=3; the battle script sets it
     /// with native `0x7099` as it moves the camera). `TOBtlGetTargetPad`
@@ -434,6 +450,7 @@ impl Default for View {
             gear: Vec::new(),
             kana: false,
             list: None,
+            water: 0,
             cursor_type: 0,
         }
     }
@@ -742,6 +759,7 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
             growth: growth(&mut mem),
             gear: gear(&mut mem),
             kana: mem.read::<u32>(SAVE_MENU) & 8 != 0,
+            water: water(&mem, false),
             ..View::default()
         };
     }
@@ -827,8 +845,28 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
         gear,
         kana,
         list: command_list,
+        water: water(&mem, true),
         cursor_type,
     }
+}
+
+/// [`View::water`]: the battle's flag counts only while a battle runs (it stays
+/// set after one).
+fn water<M: Mem>(mem: &M, battle: bool) -> u8 {
+    let mut bits = 0;
+    if battle && mem.read::<i8>(BTL_UNDERWATER) != 0 {
+        bits |= WATER_BATTLE;
+    }
+    if mem.read::<i8>(ATEL_IN_WATER) != 0 {
+        bits |= WATER_FIELD;
+    }
+    if mem.read::<u8>(SAVE_EVENT + 0x28) != 0 {
+        bits |= WATER_EVENT;
+    }
+    if mem.read::<u8>(SAVE_EVENT + 0x29) != 0 {
+        bits |= WATER_MAP;
+    }
+    bits
 }
 
 pub const MAGIC: u32 = u32::from_le_bytes(*b"FXBV");
@@ -875,8 +913,9 @@ pub fn encode(v: &View) -> Vec<u8> {
     b.push(u8::from(v.kana));
     b.push(GEAR as u8);
     b.extend(v.window_targets.to_le_bytes());
-    // byte 49 (lane B49): 0x80 | the target window's key layout (0 from an older library: not known)
-    b.extend([WINDOW_ROWS as u8, 0x80 | (v.cursor_type & 3), 0, 0]);
+    // byte 49 (lane B49): 0x80 | the target window's key layout; byte 50 (lane R8): 0x80 | the water bits
+    // (0 from an older library: not known)
+    b.extend([WINDOW_ROWS as u8, 0x80 | (v.cursor_type & 3), 0x80 | v.water, 0]);
     let empty = List::default();
     let list = v.list.as_ref().unwrap_or(&empty);
     b.extend([
@@ -1268,6 +1307,25 @@ mod tests {
         assert_eq!((b[4], b[34], b[42], b[43], b[48]), (3, 0, 0, 8, 16));
         // no command list open
         assert_eq!((b[52], b[64], b[66]), (0, 0, CELL as u8));
+    }
+
+    #[test]
+    fn the_water_bits_come_from_the_games_flags_in_and_out_of_battles() {
+        let m = battle();
+        assert_eq!(encode(&read(&m, 0, &mut Overkills::default()))[50], 0x80);
+        m.put(BTL_UNDERWATER, &[1]);
+        assert_eq!(read(&m, 1, &mut Overkills::default()).water, WATER_BATTLE);
+        m.put(ATEL_IN_WATER, &[1]);
+        m.put(SAVE_EVENT + 0x28, &[1, 1]);
+        let v = read(&m, 2, &mut Overkills::default());
+        assert_eq!(v.water, WATER_BATTLE | WATER_FIELD | WATER_EVENT | WATER_MAP);
+        assert_eq!(encode(&v)[50], 0x8f);
+        // after the battle the battle's flag stays set in memory but no longer counts
+        m.put(0x0112_a8e0, &[0]);
+        let v = read(&m, 3, &mut Overkills::default());
+        assert!(!v.in_battle);
+        assert_eq!(v.water, WATER_FIELD | WATER_EVENT | WATER_MAP);
+        assert_eq!(encode(&v)[50], 0x8e);
     }
 
     #[test]
