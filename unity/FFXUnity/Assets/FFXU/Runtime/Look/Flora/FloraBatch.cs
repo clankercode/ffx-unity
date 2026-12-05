@@ -1,0 +1,231 @@
+#nullable enable
+// FFXU (lane R9, flora): shared helpers for rule-generated procedural flora — deterministic hashing, a lightweight 2D
+// wall/rock proximity grid, and one pooled RenderGraph pass that draws every GPU-instanced flora layer together.
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.RenderGraphModule;
+using UnityEngine.Rendering.Universal;
+
+namespace FFXU.Runtime.Looks.Flora
+{
+    /// <summary>Deterministic spatial hash &amp; xorshift PRNG shared by every flora generator.</summary>
+    internal static class FloraRng
+    {
+        internal static uint Hash(uint x)
+        {
+            unchecked
+            {
+                x ^= x >> 16; x *= 0x7feb352du;
+                x ^= x >> 15; x *= 0x846ca68bu;
+                x ^= x >> 16;
+                return x;
+            }
+        }
+
+        internal static uint SeedAt(Vector3 p, int salt)
+        {
+            uint s = Hash(Hash(Hash((uint)Mathf.FloorToInt(p.x * 8)) + (uint)Mathf.FloorToInt(p.y * 8))
+                + (uint)Mathf.FloorToInt(p.z * 8) + (uint)salt * 0x9E3779B9u);
+            return s == 0 ? 0x9E3779B9u : s;
+        }
+
+        internal static float Next(ref uint state)
+        {
+            state ^= state << 13; state ^= state >> 17; state ^= state << 5;
+            return (state >> 8) * (1f / 16777216f);
+        }
+
+        /// <summary>Smooth 2D value noise (0..1) for organic patch clustering (sea-grass beds, clover, moss).</summary>
+        internal static float PatchNoise(float x, float z, float scale, int salt)
+        {
+            float sx = x * scale, sz = z * scale;
+            int ix = Mathf.FloorToInt(sx), iz = Mathf.FloorToInt(sz);
+            float fx = sx - ix, fz = sz - iz;
+            float u = fx * fx * (3f - 2f * fx), v = fz * fz * (3f - 2f * fz);
+            float a = Cell(ix, iz, salt), b = Cell(ix + 1, iz, salt);
+            float c = Cell(ix, iz + 1, salt), d = Cell(ix + 1, iz + 1, salt);
+            return Mathf.Lerp(Mathf.Lerp(a, b, u), Mathf.Lerp(c, d, u), v);
+        }
+
+        private static float Cell(int x, int z, int salt)
+        {
+            uint h = Hash((uint)(x * 73856093) ^ (uint)(z * 19349663) ^ (uint)(salt * 83492791));
+            return (h >> 8) * (1f / 16777216f);
+        }
+    }
+
+    /// <summary>
+    /// Coarse 2D grid of steep/upright opaque triangles (cliffs, rocks, walls) in world XZ, plus walkable-edge lookup.
+    /// Built once per room in a few milliseconds so grass, ferns and bushes grow denser and taller against walls and
+    /// path edges.
+    /// </summary>
+    internal sealed class FloraEdgeMap
+    {
+        private const float CellSize = 14f;
+        private readonly HashSet<(int, int)> _wallCells = new HashSet<(int, int)>();
+        private readonly RoomMap.WalkGeometry? _floor;
+
+        public FloraEdgeMap(RoomMap.WalkGeometry? floor) => _floor = floor;
+
+        public void AddWallPoint(Vector3 world)
+        {
+            _wallCells.Add((Mathf.FloorToInt(world.x / CellSize), Mathf.FloorToInt(world.z / CellSize)));
+        }
+
+        public void AddWalls(IReadOnlyList<Vector3> vertices, IReadOnlyList<int> triangles, Matrix4x4 localToWorld)
+        {
+            for (int t = 0; t + 2 < triangles.Count; t += 3)
+            {
+                var a = localToWorld.MultiplyPoint3x4(vertices[triangles[t]]);
+                var b = localToWorld.MultiplyPoint3x4(vertices[triangles[t + 1]]);
+                var c = localToWorld.MultiplyPoint3x4(vertices[triangles[t + 2]]);
+                var cross = Vector3.Cross(b - a, c - a);
+                float mag = cross.magnitude;
+                if (mag < 1e-4f) continue;
+                // steep rock or wall face (normal.y < 0.45)
+                if (Mathf.Abs(cross.y) / mag < .45f)
+                {
+                    AddWallPoint(a);
+                    AddWallPoint(b);
+                    AddWallPoint(c);
+                    AddWallPoint((a + b + c) * (1f / 3f));
+                }
+            }
+        }
+
+        /// <summary>
+        /// How strongly a ground point sits at a path border or against a rock/wall (0 open lawn .. 1 lush border).
+        /// </summary>
+        public float EdgeBoost(Vector3 world)
+        {
+            float boost = 0f;
+            int cx = Mathf.FloorToInt(world.x / CellSize), cz = Mathf.FloorToInt(world.z / CellSize);
+            if (_wallCells.Contains((cx, cz))) boost = 1f;
+            else
+            {
+                for (int dx = -1; dx <= 1 && boost < .7f; dx++)
+                    for (int dz = -1; dz <= 1; dz++)
+                        if (_wallCells.Contains((cx + dx, cz + dz))) { boost = .7f; break; }
+            }
+            if (_floor != null)
+            {
+                var f = _floor.SampleField(world.x, world.z);
+                float away = f.x;
+                // right alongside the walkable path border (2..28 world units = 0.2..2.8 m outside the path edge)
+                if (away > 1.5f && away < 30f)
+                {
+                    float pathEdge = 1f - Mathf.Abs(away - 10f) / 20f;
+                    boost = Mathf.Max(boost, Mathf.Clamp01(pathEdge));
+                }
+                else if (away <= 1.5f)
+                {
+                    // on the walk mesh very close to its border: check 14 units in 4 directions
+                    if (_floor.SampleField(world.x + 14f, world.z).x > 4f
+                        || _floor.SampleField(world.x - 14f, world.z).x > 4f
+                        || _floor.SampleField(world.x, world.z + 14f).x > 4f
+                        || _floor.SampleField(world.x, world.z - 14f).x > 4f)
+                        boost = Mathf.Max(boost, .75f);
+                }
+            }
+            return Mathf.Clamp01(boost);
+        }
+    }
+
+    /// <summary>One procedural GPU-instanced draw command queued into <see cref="FloraDrawPass"/>.</summary>
+    internal struct FloraDrawCall
+    {
+        public Mesh Mesh;
+        public Material Material;
+        public int Count;
+        public MaterialPropertyBlock Block;
+    }
+
+    /// <summary>
+    /// Single RenderGraph pass (AfterRenderingOpaques) that executes every generated flora instanced draw in one pass
+    /// on the classic camera, avoiding per-layer RenderGraph overhead.
+    /// </summary>
+    internal sealed class FloraDrawPass : IDisposable
+    {
+        private readonly List<FloraDrawCall> _calls = new List<FloraDrawCall>();
+        private Camera? _camera;
+        private Camera? _cameraDataOf;
+        private UniversalAdditionalCameraData? _cameraData;
+        private bool _hooked;
+        private int _drawFrame = -1;
+        private Pass? _pass;
+        private readonly Action<ScriptableRenderContext, Camera> _enqueue;
+
+        public int PassFrames { get; private set; }
+        public int QueuedDraws => _calls.Count;
+
+        public FloraDrawPass() => _enqueue = Enqueue;
+
+        public void BeginFrame(Camera camera)
+        {
+            _camera = camera;
+            _calls.Clear();
+        }
+
+        public void Add(Mesh mesh, Material material, int count, MaterialPropertyBlock block)
+        {
+            if (mesh == null || material == null || count <= 0) return;
+            _calls.Add(new FloraDrawCall { Mesh = mesh, Material = material, Count = count, Block = block });
+        }
+
+        public void Submit()
+        {
+            if (_camera == null || _calls.Count == 0) return;
+            if (!_hooked) { _hooked = true; RenderPipelineManager.beginCameraRendering += _enqueue; }
+            _drawFrame = Time.frameCount;
+        }
+
+        private void Enqueue(ScriptableRenderContext context, Camera camera)
+        {
+            if (camera == null || camera != _camera || _drawFrame != Time.frameCount || _calls.Count == 0) return;
+            if (camera != _cameraDataOf) { _cameraDataOf = camera; _cameraData = camera.GetUniversalAdditionalCameraData(); }
+            _pass ??= new Pass(this);
+            _cameraData?.scriptableRenderer?.EnqueuePass(_pass);
+        }
+
+        private void Record(RasterCommandBuffer cmd)
+        {
+            PassFrames++;
+            for (int i = 0; i < _calls.Count; i++)
+            {
+                var c = _calls[i];
+                if (c.Mesh != null && c.Material != null && c.Count > 0)
+                    cmd.DrawMeshInstancedProcedural(c.Mesh, 0, c.Material, 0, c.Count, c.Block);
+            }
+        }
+
+        private sealed class Pass : ScriptableRenderPass
+        {
+            private readonly FloraDrawPass _owner;
+            internal Pass(FloraDrawPass owner)
+            {
+                _owner = owner;
+                renderPassEvent = RenderPassEvent.AfterRenderingOpaques;
+                requiresIntermediateTexture = true;
+            }
+            private sealed class Data { public FloraDrawPass Owner = null!; }
+            public override void RecordRenderGraph(RenderGraph graph, ContextContainer data)
+            {
+                var resources = data.Get<UniversalResourceData>();
+                using var builder = graph.AddRasterRenderPass<Data>("FFXU flora instanced", out var pass);
+                pass.Owner = _owner;
+                builder.SetRenderAttachment(resources.activeColorTexture, 0, AccessFlags.ReadWrite);
+                if (resources.activeDepthTexture.IsValid()) builder.SetRenderAttachmentDepth(resources.activeDepthTexture, AccessFlags.ReadWrite);
+                builder.AllowPassCulling(false);
+                builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) => p.Owner.Record(ctx.cmd));
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_hooked) { _hooked = false; RenderPipelineManager.beginCameraRendering -= _enqueue; }
+            _calls.Clear();
+        }
+    }
+}
