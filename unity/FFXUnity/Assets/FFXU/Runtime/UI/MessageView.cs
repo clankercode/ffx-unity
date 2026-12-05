@@ -19,6 +19,8 @@ namespace FFXU.Runtime.UI
         private readonly Ui _ui;
         private readonly VisualElement _title;
         private readonly MenuList _titleRows, _titleSettings;
+        private VisualElement _party;
+        private readonly Func<Rect> _partyRect;
         private static readonly string[] TitleSettings = { "Settings" };
         internal MenuList Choices { get; private set; }
         internal MenuList TitleChoices => _titleRows;
@@ -56,6 +58,30 @@ namespace FFXU.Runtime.UI
             _titleSettings = ui.Menu(_title, "title-settings");
             _titleSettings.Present(TitleSettings, -1, local: (_, click) => { if (click) Ui.Instance?.Pause.OpenSettings(); });
             Ui.Show(_title, false);
+            _partyRect = PartyRect;
+            _party = root.Q("battle-party");
+            if (_party != null)
+                _party.RegisterCallback<GeometryChangedEvent>(_ => PlaceShown());
+        }
+
+        private Rect PartyRect()
+        {
+            if (_party == null) _party = _root.Q("battle-party");
+            if (_party == null || _party.style.display.value == DisplayStyle.None) return default;
+            var r = _party.layout;
+            if (!float.IsFinite(r.x + r.y + r.width + r.height) || r.width <= 0 || r.height <= 0) return default;
+            if (_party.parent != null && _party.parent != _root)
+            {
+                var p = _party.parent.layout;
+                if (float.IsFinite(p.x + p.y)) { r.x += p.x; r.y += p.y; }
+            }
+            return r;
+        }
+
+        private void PlaceShown()
+        {
+            foreach (var w in _windows.Values)
+                if (w.Shown && w.UseFrameRect) w.Place();
         }
 
         public static string LanguageCode(byte language) => language switch
@@ -317,6 +343,35 @@ namespace FFXU.Runtime.UI
                 Mathf.Clamp(top, 8, Mathf.Max(8, view.y - size.y - 8)));
         }
 
+        internal const float EdgeMargin = 8f;
+        internal const float PartyClearanceGap = 12f;
+        private const float DefaultMinWidth = 280f;
+
+        /// <summary>
+        /// Keeps a battle message window placed by <see cref="AnchorFrame"/> clear of a bottom-right obstacle (FFXU's
+        /// battle party panel, <c>#battle-party</c>). Leaves the window at its game-placed position when it does not
+        /// overlap the obstacle vertically or already fits to its left (e.g. wide aspects); otherwise insets its right
+        /// edge to <c>obstacle.xMin - gap</c> and reports <paramref name="maxWidth"/> so wider text wraps inside
+        /// <c>[EdgeMargin, obstacle.xMin - gap]</c> without spilling onto the obstacle.
+        /// </summary>
+        internal static Vector2 ClearObstacle(
+            Vector2 view, Vector2 size, Vector2 at, Rect obstacle, out float maxWidth, float gap = PartyClearanceGap)
+        {
+            maxWidth = float.PositiveInfinity;
+            if (obstacle.width <= 0 || obstacle.height <= 0) return at;
+            if (at.y + size.y <= obstacle.yMin || at.y >= obstacle.yMax) return at;
+            float rightLimit = obstacle.xMin - gap;
+            float room = rightLimit - EdgeMargin;
+            if (room < 120f) return at;
+            maxWidth = room;
+            if (at.x + size.x > rightLimit)
+            {
+                float width = Mathf.Min(size.x, room);
+                at.x = Mathf.Clamp(rightLimit - width, EdgeMargin, Mathf.Max(EdgeMargin, view.x - width - EdgeMargin));
+            }
+            return at;
+        }
+
         internal enum FramePlace { Point, Rect, Keep }
 
         /// <summary>
@@ -373,7 +428,7 @@ namespace FFXU.Runtime.UI
                 }
                 var decoded = text.Message(snap, m);
                 if (decoded.Length == 0) continue;
-                if (!_windows.TryGetValue(m.Window, out var w)) _windows[m.Window] = w = new Window(_root, _ui, m.Window);
+                if (!_windows.TryGetValue(m.Window, out var w)) _windows[m.Window] = w = new Window(_root, _ui, m.Window, _partyRect);
                 w.Seen = true;
                 var layout = Layout(decoded, m.Flags >> 8, m.Choice);
                 Ui.Text(w.Body, layout.Body);
@@ -446,7 +501,7 @@ namespace FFXU.Runtime.UI
         private void DrawTestLine()
         {
             if (_testLine == null && !_windows.ContainsKey(15)) return;
-            if (!_windows.TryGetValue(15, out var w)) _windows[15] = w = new Window(_root, _ui, 15);
+            if (!_windows.TryGetValue(15, out var w)) _windows[15] = w = new Window(_root, _ui, 15, _partyRect);
             if (_testLine == null) { w.HideNow(); w.Seen = false; return; }
             var layout = Layout(_testLine, 0, -1);
             Ui.Text(w.Body, layout.Body);
@@ -481,6 +536,7 @@ namespace FFXU.Runtime.UI
             internal readonly MenuList Rows;
             internal readonly WindowFade Fade = new();
             internal readonly int Id;
+            private readonly Func<Rect> _partyRect;
             internal string[] Options = Array.Empty<string>();
             internal int X, Y;
             internal bool UseFrameRect;
@@ -491,12 +547,14 @@ namespace FFXU.Runtime.UI
             internal float Openness = -1;
             internal int State;
             private float _drawn = -1;
-            internal Window(VisualElement root, Ui ui, int id)
+            private float _maxWidth = -1;
+            internal Window(VisualElement root, Ui ui, int id, Func<Rect> partyRect)
             {
                 Root = root;
                 Id = id;
+                _partyRect = partyRect;
                 Panel = Ui.Panel(root, "message-" + id);
-                Panel.style.minWidth = 280;
+                Panel.style.minWidth = DefaultMinWidth;
                 Panel.style.maxWidth = Length.Percent(68);
                 // lane B29: its opacity changes every frame of a fade: a colour update, not a re-tessellation
                 Panel.usageHints = UsageHints.DynamicColor;
@@ -528,6 +586,30 @@ namespace FFXU.Runtime.UI
                 UseFrameRect = false;
                 Openness = -1;
                 _drawn = -1;
+                ResetWidthLimit();
+            }
+
+            private void ResetWidthLimit()
+            {
+                if (_maxWidth < 0) return;
+                _maxWidth = -1;
+                Panel.style.maxWidth = Length.Percent(68);
+                Panel.style.minWidth = DefaultMinWidth;
+            }
+
+            private void ApplyWidthLimit(Vector2 view, float maxWidth)
+            {
+                float defaultMax = view.x * 0.68f;
+                if (float.IsFinite(maxWidth) && maxWidth < defaultMax)
+                {
+                    if (_maxWidth < 0 || Mathf.Abs(maxWidth - _maxWidth) > 0.5f)
+                    {
+                        _maxWidth = maxWidth;
+                        Panel.style.maxWidth = maxWidth;
+                        Panel.style.minWidth = Mathf.Min(DefaultMinWidth, maxWidth);
+                    }
+                }
+                else ResetWidthLimit();
             }
 
             internal void Place()
@@ -538,6 +620,10 @@ namespace FFXU.Runtime.UI
                 var at = UseFrameRect
                     ? AnchorFrame(view, size, FrameX0, FrameY0, FrameX1, FrameY1, FrameAnchor)
                     : Anchor(view, size, X, Y);
+                float maxWidth = float.PositiveInfinity;
+                if (UseFrameRect && _partyRect != null)
+                    at = ClearObstacle(view, size, at, _partyRect(), out maxWidth);
+                ApplyWidthLimit(view, maxWidth);
                 Panel.style.left = at.x;
                 Panel.style.top = at.y;
             }
