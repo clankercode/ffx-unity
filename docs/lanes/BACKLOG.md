@@ -44,6 +44,14 @@ entry, move it into that lane's brief and delete it here.
   (cache the string in `Classic` or pass a size hint); place names sit in the data-folder cache (keep or drop?); the
   region test lists codes by hand (read the live catalogue); a Warp button on the details card; dynamic map jumps
   (airship destinations) aren't edges.
+- **Room graph › Warp, locked and unlocked** (REQUIREMENTS: "warping to any of the rooms, seeing what is locked and
+  unlocked"). Lane B66 `room-warp` (agy, brief `docs/lanes/briefs/B66-room-warp.md`). **Landed be47e9f** (owner
+  check 66; Opus-high review fixed 4: the card no longer says story flags are untouched (a room's own event runs and
+  can move story progress; loading an earlier save is the only undo), the gate read runs only for about 90 updates
+  after a request (was 1.7 µs every update), a redirect (258 → 271) is reported as one, and a live refusal
+  self-test; the `0x80` bit is the game's own and the game clears it). Left: Warp is mouse-only (no keyboard or pad
+  room pick in the graph); a live refusal with a talk box waiting for a press; the self-test's blank room-graph
+  picture flake; the live 70→17 native test runs only with `FFX_GAME_DIR` set.
 
 - **Lua mods with live reload** (REQUIREMENTS: "pluggable architecture"; the owner: "support lua mods or something
   like that which allows live reloading"; design section 11.0). Lane B62 `lua-mods` (Opus high, brief
