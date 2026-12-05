@@ -352,8 +352,8 @@ namespace FFXU.Runtime.Looks.Upscale
                 convLast = fLast;
             }
 
-            bool exact2x = dstW == srcW * 2 && dstH == srcH * 2;
-            TextureHandle d2sTarget = exact2x ? dst : graph.CreateTexture(new TextureDesc(srcW * 2, srcH * 2)
+            bool needsResample = UpscaleSettings.Anime4kNeedsResample(srcW, srcH, dstW, dstH);
+            TextureHandle d2sTarget = !needsResample ? dst : graph.CreateTexture(new TextureDesc(srcW * 2, srcH * 2)
             {
                 colorFormat = outFmt,
                 filterMode = FilterMode.Bilinear,
@@ -386,20 +386,28 @@ namespace FFXU.Runtime.Looks.Upscale
                 });
             }
 
-            if (!exact2x)
+            if (needsResample)
             {
-                using var resample = graph.AddRasterRenderPass<ResampleData>("FFXU A4K Resample", out var d);
-                d.Material = mat;
-                d.Block ??= new MaterialPropertyBlock();
-                d.Source = d2sTarget;
-                resample.UseTexture(d2sTarget, AccessFlags.Read);
-                resample.SetRenderAttachment(dst, 0, AccessFlags.WriteAll);
-                resample.SetRenderFunc(static (ResampleData p, RasterGraphContext ctx) =>
+                // Resample 2x -> dst with Lanczos-2 + anti-ringing so CNN edge detail is preserved (plain bilinear blurs ~half of it away).
+                if (UpscalerResources.Lanczos != null)
                 {
-                    p.Block.Clear();
-                    p.Block.SetTexture(UpscalerResources.IdSource, p.Source);
-                    ctx.cmd.DrawProcedural(Matrix4x4.identity, p.Material, 13, MeshTopology.Triangles, 3, 1, p.Block);
-                });
+                    RecordLanczos(graph, d2sTarget, dst, srcW * 2, srcH * 2, outputLinear, outputLinear);
+                }
+                else
+                {
+                    using var resample = graph.AddRasterRenderPass<ResampleData>("FFXU A4K Resample", out var d);
+                    d.Material = mat;
+                    d.Block ??= new MaterialPropertyBlock();
+                    d.Source = d2sTarget;
+                    resample.UseTexture(d2sTarget, AccessFlags.Read);
+                    resample.SetRenderAttachment(dst, 0, AccessFlags.WriteAll);
+                    resample.SetRenderFunc(static (ResampleData p, RasterGraphContext ctx) =>
+                    {
+                        p.Block.Clear();
+                        p.Block.SetTexture(UpscalerResources.IdSource, p.Source);
+                        ctx.cmd.DrawProcedural(Matrix4x4.identity, p.Material, 13, MeshTopology.Triangles, 3, 1, p.Block);
+                    });
+                }
             }
         }
 

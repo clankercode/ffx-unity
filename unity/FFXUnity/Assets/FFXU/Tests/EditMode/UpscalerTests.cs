@@ -140,6 +140,13 @@ namespace FFXU.Tests
             Assert.That(UpscaleSettings.ShouldUpscale(1280, 720, 1920, 1080), Is.True);
             Assert.That(UpscaleSettings.ShouldUpscale(1280, 720, 1280, 720), Is.False);
             Assert.That(UpscaleSettings.ShouldUpscale(1280, 720, 640, 360), Is.False);
+
+            // Anime4K stops at 2x when target matches 2*src exactly, and resamples otherwise.
+            Assert.That(UpscaleSettings.Anime4kNeedsResample(1280, 720, 2560, 1440), Is.False);
+            Assert.That(UpscaleSettings.Anime4kNeedsResample(960, 540, 1920, 1080), Is.False);
+            Assert.That(UpscaleSettings.Anime4kNeedsResample(1280, 720, 1920, 1080), Is.True);
+            Assert.That(UpscaleSettings.Anime4kNeedsResample(1440, 810, 1920, 1080), Is.True);
+            Assert.That(UpscaleSettings.Anime4kNeedsResample(1280, 720, 3840, 2160), Is.True);
         }
 
         [Test]
