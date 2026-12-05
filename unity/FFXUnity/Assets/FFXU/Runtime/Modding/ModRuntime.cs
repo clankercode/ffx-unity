@@ -362,7 +362,7 @@ namespace FFXU.Modding
         }
 
         /// <summary>Order-independent hash of every file's relative path, size and write time under <paramref name="dir"/>,
-        /// so the 2 s poll catches renames (e.g. mod.toml) and same-tick writes as well as newer timestamps.</summary>
+        /// so the 2 s poll catches renames (e.g. mod.toml) and same-tick writes without following symlinked directories.</summary>
         public static long FolderStamp(string dir)
         {
             if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return 0;
@@ -370,16 +370,27 @@ namespace FFXU.Modding
             long count = 0;
             try
             {
-                foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+                var stack = new Stack<string>();
+                stack.Push(dir);
+                while (stack.Count > 0)
                 {
-                    count++;
-                    var info = new FileInfo(f);
-                    ulong h = 14695981039346656037UL;
-                    int start = Math.Min(f.Length, dir.Length);
-                    for (int i = start; i < f.Length; i++) h = (h ^ f[i]) * 1099511628211UL;
-                    h = (h ^ (ulong)info.Length) * 1099511628211UL;
-                    h = (h ^ (ulong)info.LastWriteTimeUtc.Ticks) * 1099511628211UL;
-                    mix ^= h;
+                    string current = stack.Pop();
+                    foreach (var f in Directory.EnumerateFiles(current))
+                    {
+                        count++;
+                        var info = new FileInfo(f);
+                        ulong h = 14695981039346656037UL;
+                        int start = Math.Min(f.Length, dir.Length);
+                        for (int i = start; i < f.Length; i++) h = (h ^ f[i]) * 1099511628211UL;
+                        h = (h ^ (ulong)info.Length) * 1099511628211UL;
+                        h = (h ^ (ulong)info.LastWriteTimeUtc.Ticks) * 1099511628211UL;
+                        mix ^= h;
+                    }
+                    foreach (var sub in Directory.EnumerateDirectories(current))
+                    {
+                        if ((File.GetAttributes(sub) & FileAttributes.ReparsePoint) != 0) continue;
+                        stack.Push(sub);
+                    }
                 }
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }

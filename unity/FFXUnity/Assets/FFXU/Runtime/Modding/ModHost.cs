@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using MoonSharp.Interpreter;
@@ -175,6 +176,7 @@ end";
             Version++;
             string manifestPath = Path.Combine(m.Folder, ModManifest.FileName);
             if (!File.Exists(manifestPath)) { m.Enabled = _choice(id) ?? true; return Fail(m, "no mod.toml in the folder"); }
+            if (!IsInsideFolder(m.Folder, manifestPath)) { m.Enabled = _choice(id) ?? true; return Fail(m, "mod.toml points outside the mod's folder"); }
             string text;
             try { text = File.ReadAllText(manifestPath); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { m.Enabled = _choice(id) ?? true; return Fail(m, "mod.toml: " + e.Message); }
@@ -206,7 +208,10 @@ end";
             var merged = new Dictionary<string, object>(m.Manifest.Settings, StringComparer.Ordinal);
             string path = Path.Combine(m.Folder, SettingsFile);
             if (File.Exists(path))
+            {
+                if (!IsInsideFolder(m.Folder, path)) throw new IOException("points outside the mod's folder");
                 foreach (var kv in MiniToml.Parse(File.ReadAllText(path))) merged[kv.Key] = kv.Value;
+            }
             return merged;
         }
 
@@ -216,6 +221,7 @@ end";
             if (!ModManifest.SafeScriptPath(relative)) { error = $"'{relative}' is not a .lua file inside the mod's folder"; return false; }
             string path = Path.Combine(m.Folder, relative.Replace('/', Path.DirectorySeparatorChar));
             if (!File.Exists(path)) { error = $"{relative} is missing"; return false; }
+            if (!IsInsideFolder(m.Folder, path)) { error = $"{relative}: points outside the mod's folder"; return false; }
             try { source = File.ReadAllText(path); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { error = relative + ": " + e.Message; return false; }
             // text only: never a precompiled chunk (Lua's own or MoonSharp's dump)
@@ -224,6 +230,71 @@ end";
             error = null;
             return true;
         }
+
+        /// <summary>True only when <paramref name="filePath"/> resolves to a real path strictly inside <paramref name="folder"/>,
+        /// refusing file or directory symlinks that escape the mod's folder.</summary>
+        public static bool IsInsideFolder(string folder, string filePath)
+        {
+            if (string.IsNullOrEmpty(folder) || string.IsNullOrEmpty(filePath)) return false;
+            if (Path.DirectorySeparatorChar == '/')
+            {
+                try
+                {
+                    string realFolder = RealPathUnix(folder);
+                    string realFile = RealPathUnix(filePath);
+                    if (realFolder == null || realFile == null) return false;
+                    if (realFolder.Length > 1 && realFolder[realFolder.Length - 1] == '/')
+                        realFolder = realFolder.TrimEnd('/');
+                    if (realFolder == "/") return realFile.Length > 1 && realFile[0] == '/';
+                    return realFile.Length > realFolder.Length
+                        && realFile.StartsWith(realFolder, StringComparison.Ordinal)
+                        && realFile[realFolder.Length] == '/';
+                }
+                catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException)
+                {
+                    return NoReparseEscape(folder, filePath);
+                }
+            }
+            return NoReparseEscape(folder, filePath);
+        }
+
+        private static bool NoReparseEscape(string folder, string filePath)
+        {
+            try
+            {
+                string root = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string full = Path.GetFullPath(filePath);
+                var cmp = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                if (full.Length <= root.Length || !full.StartsWith(root, cmp) || full[root.Length] != Path.DirectorySeparatorChar)
+                    return false;
+                string cur = full;
+                while (cur.Length > root.Length)
+                {
+                    if ((File.GetAttributes(cur) & FileAttributes.ReparsePoint) != 0) return false;
+                    string parent = Path.GetDirectoryName(cur);
+                    if (string.IsNullOrEmpty(parent) || parent.Length >= cur.Length) break;
+                    cur = parent;
+                }
+                return true;
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException)
+            {
+                return false;
+            }
+        }
+
+        private static string RealPathUnix(string path)
+        {
+            IntPtr real = realpath(path, IntPtr.Zero);
+            if (real == IntPtr.Zero) return null;
+            try { return Marshal.PtrToStringUTF8(real); }
+            finally { free(real); }
+        }
+
+        [DllImport("libc", EntryPoint = "realpath", CharSet = CharSet.Ansi, ExactSpelling = true)]
+        private static extern IntPtr realpath([MarshalAs(UnmanagedType.LPUTF8Str)] string path, IntPtr resolved);
+        [DllImport("libc", EntryPoint = "free", ExactSpelling = true)]
+        private static extern void free(IntPtr pointer);
 
         // ---- the sandbox and API version 1 -------------------------------------------------------------------------
 

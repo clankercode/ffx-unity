@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using FFXU.Modding;
 using FFXU.Runtime;
 using NUnit.Framework;
@@ -209,6 +210,73 @@ ffxu.log('clock=' .. type(os.clock()))");
             Assert.That(logs, Does.Contain("util 5"));
             Assert.That(logs, Does.Contain("false"));
             Assert.That(logs.FindAll(l => l == "false").Count, Is.EqualTo(2));
+        }
+
+        [DllImport("libc", EntryPoint = "symlink", CharSet = CharSet.Ansi, ExactSpelling = true)]
+        private static extern int UnixSymlink([MarshalAs(UnmanagedType.LPUTF8Str)] string target, [MarshalAs(UnmanagedType.LPUTF8Str)] string linkpath);
+
+        [Test]
+        public void SymlinksOutsideTheModFolderAreRefused()
+        {
+            if (Path.DirectorySeparatorChar != '/') Assert.Ignore("Unix symlink test");
+            string outside = Path.Combine(Path.GetTempPath(), "ffxu-mod-outside-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(outside);
+            try
+            {
+                string outsideLua = Path.Combine(outside, "secret.lua");
+                string outsideToml = Path.Combine(outside, "ext.toml");
+                string outsideSettings = Path.Combine(outside, "settings.toml");
+                File.WriteAllText(outsideLua, "return { secret = 'leaked' }");
+                File.WriteAllText(outsideToml, Toml("sym-toml"));
+                File.WriteAllText(outsideSettings, "leaked = true\n");
+
+                // 1. Entry script symlink pointing outside
+                Write("sym-entry", null);
+                Assert.That(UnixSymlink(outsideLua, Path.Combine(_dir, "sym-entry", "main.lua")), Is.EqualTo(0));
+
+                // 2. mod.toml symlink pointing outside
+                Directory.CreateDirectory(Path.Combine(_dir, "sym-toml"));
+                Assert.That(UnixSymlink(outsideToml, Path.Combine(_dir, "sym-toml", "mod.toml")), Is.EqualTo(0));
+                File.WriteAllText(Path.Combine(_dir, "sym-toml", "main.lua"), "ffxu.log('should not run')");
+
+                // 3. settings.toml symlink pointing outside
+                Write("sym-settings", "ffxu.log('should not run')");
+                Assert.That(UnixSymlink(outsideSettings, Path.Combine(_dir, "sym-settings", ModHost.SettingsFile)), Is.EqualTo(0));
+
+                // 4. require() of a file symlink pointing outside
+                Write("sym-req-file", "local s = require('lib.secret') ffxu.log('LEAK ' .. s.secret)");
+                Directory.CreateDirectory(Path.Combine(_dir, "sym-req-file", "lib"));
+                Assert.That(UnixSymlink(outsideLua, Path.Combine(_dir, "sym-req-file", "lib", "secret.lua")), Is.EqualTo(0));
+
+                // 5. require() through a directory symlink pointing outside
+                Write("sym-req-dir", "local s = require('ext.secret') ffxu.log('LEAK ' .. s.secret)");
+                Assert.That(UnixSymlink(outside, Path.Combine(_dir, "sym-req-dir", "ext")), Is.EqualTo(0));
+
+                // 6. Symlink to another file INSIDE the same mod folder stays allowed
+                Write("sym-inside", "local u = require('alias') ffxu.log('inside ' .. u.n)");
+                string innerLua = Path.Combine(_dir, "sym-inside", "inner.lua");
+                File.WriteAllText(innerLua, "return { n = 7 }");
+                Assert.That(UnixSymlink(innerLua, Path.Combine(_dir, "sym-inside", "alias.lua")), Is.EqualTo(0));
+
+                var host = Load();
+                foreach (var bad in new[] { "sym-entry", "sym-toml", "sym-settings", "sym-req-file", "sym-req-dir" })
+                {
+                    Assert.That(host.Find(bad).Running, Is.False, bad + " must be disabled");
+                    Assert.That(host.Find(bad).Error, Does.Contain("outside"), bad + " error: " + host.Find(bad).Error);
+                }
+                Assert.That(host.Find("sym-inside").Running, Is.True, host.Find("sym-inside").Error);
+                Assert.That(_services.Logs("sym-inside"), Does.Contain("inside 7"));
+
+                // FolderStamp does not follow a symlinked directory outside the mod folder
+                long stampBefore = ModRuntime.FolderStamp(Path.Combine(_dir, "sym-req-dir"));
+                File.WriteAllText(Path.Combine(outside, "extra.txt"), "new outside file");
+                long stampAfter = ModRuntime.FolderStamp(Path.Combine(_dir, "sym-req-dir"));
+                Assert.That(stampAfter, Is.EqualTo(stampBefore), "FolderStamp must ignore symlinked subdirs");
+            }
+            finally
+            {
+                if (Directory.Exists(outside)) Directory.Delete(outside, true);
+            }
         }
 
         [Test]
