@@ -143,6 +143,10 @@ opening's campfire from a New Game), runs uncapped and presses F7 N times a seco
 `ffxu look cost:` lines give, per look and for the press frames, the main thread's work minus its waits, the render
 thread and the GPU (mean, p95, p99, max; the GPU's worst of the press frame and the three after it, its timings
 arriving late). Use an `--exclusive` GPU run.
+`--live-look-steady=S` instead holds the start look S seconds with no press and adds the memory in use at the end
+(process resident, Unity's own, the graphics driver's, managed); with `--look=classic` (nothing Remastered built) and
+unpinned with `--live-look-start=classic` (everything resident, switched off) it gives what keeping the Remastered
+parts loaded costs in Classic.
 
 ### The wipe view (designed, not built)
 
