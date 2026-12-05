@@ -12,7 +12,7 @@
  *     20 u16 preview command    22 u8 acting actor      23 u8 game's CTB window hidden
  *     24 u32 acting targets     28 u16 acting command   30 u8 battlers B
  *     31 u8 turns per list T    32 u16 overkills        34 u16 gear rows G
- *     36 u32 overkill AP bonus  40 u8 battler bytes (56) 41 u8 characters C
+ *     36 u32 overkill AP bonus  40 u8 battler bytes (72) 41 u8 characters C
  *     42 u8 gear names in kana  43 u8 gear row bytes (8) 44 u32 CTB window's marked actors
  *     48 u8 window rows W
  *   version 3 on (lane B21), the open command list (g_BtlActionDepth's record):
@@ -20,7 +20,7 @@
  *     56 u8 actor               57 u8 columns (Down moves this many entries, Right one)
  *     58 u8 rows shown          59 u8 number part (2 item count, 4 MP, 5 HP, 6 MP; 0 none)
  *     60 i16 first entry shown  62 i16 cursor           64 u16 cells L         66 u8 cell bytes (8)
- *   B battlers (56 bytes)
+ *   B battlers (72 bytes; a reader takes byte 40's size, so the fields after 54 are optional)
  *      0 u8 index (0..0x13 party and aeons, 0x14.. monsters)
  *      1 u8 flags: 1 in the order, 2 KO, 4 haste, 8 slow, 0x10 shown, 0x20 stone
  *      2 u8 CTB icon kind        3 u8 CTB icon number (the game's A, B, C)
@@ -29,6 +29,10 @@
  *     12 u8[40] name, the game's encoding (ffxu_decode_text)
  *     52 u8 Overdrive gauge      53 u8 the gauge's full mark
  *     54 u8 MsCheckLeftWindow (party): 1 a Trigger Command on offer, 2 an Overdrive it can pay
+ *     55 u8 1: the head point below is set (lane B28)
+ *     56 f32[3] its model's head: optional position 1 (Ch_OptposGet(chr, 1), as
+ *        MsGetChrHeadPos reads it), field space (y down)
+ *     68 f32 the height of its feet (y of the bottom position, chr +0x694)
  *   T turns as they stand, then T with the menu command applied (4 bytes):
  *      0 u8 actor (0xff none)    2 u16 CTB then (ticks to the turn)
  *   C characters (12 bytes)
@@ -50,5 +54,24 @@ int32_t ffxu_battle_view(ffxu_game *g, ffxu_buf *out);
 /* A battler's name in the game's encoding, NUL-terminated (not UTF-8: decode
  * with ffxu_decode_text). Returns its byte length, 0 for none. */
 int32_t ffxu_battler_name(ffxu_game *g, int32_t index, char *buf, uint32_t cap);
+/* ffxu_battle_overdrive (lane B28): the Overdrive mini-game's window of the
+ * newest update, read from the game's own records (docs/formats/overdrive.md);
+ * the game reads the presses and applies the result itself. 128 bytes, little-endian:
+ *    0 u32 magic "FXOD"        4 u16 version (2)        6 u16 bytes (128)
+ *    8 u32 update             12 u8 kind (0 none, 1 Tidus's Swordplay, 2 Auron's Bushido, 3 Lulu's Fury)
+ *   13 u8 the shared timer (1 opened, 2 running)       14 i16 the window's state (1..10)
+ *   16 f32 the time limit, s  20 f32 the time left, s   24 f32 the time the game shows
+ *   28 i16[8] Swordplay's bar, the game's units: start, y, length, the zone's
+ *      first and last point (inclusive), its width, the marker, its step a frame
+ *   44 u8 the result (1 hit / the whole sequence)
+ *   45 u8 Bushido: the sequence's length (at most 16)   46 i16 the buttons pressed so far
+ *   48 u16[16] Bushido's buttons (pad bits: 0x1000 up, 0x2000 right, 0x4000 down,
+ *      0x8000 left, 0x4 L1, 0x8 R1, 0x1 L2, 0x2 R2, 0x10 triangle, 0x20 circle,
+ *      0x40 cross, 0x80 square)
+ *   80 i16 Fury: the gauge    82 i16 its full width     84 u8 presses   85 u8 the level (hits)
+ *   86 u8 directions so far   87 u8 control (0 keyboard: Left and Right in turn; 1 the stick)
+ *   88 u8[16] the directions (4 right, 5 down, 6 left, 7 up)   104.. 0
+ * Writes 128 bytes to out (cap at least 128); returns 128, 0 without a game. */
+int32_t ffxu_battle_overdrive(ffxu_game *g, uint8_t *out, uint32_t cap);
 
 #endif

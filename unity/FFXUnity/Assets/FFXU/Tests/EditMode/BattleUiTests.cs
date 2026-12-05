@@ -22,6 +22,8 @@ namespace FFXU.Tests
             public readonly List<(int Id, int Usable, int Value)> Cells = new();
             public readonly HashSet<int> OverdriveCells = new();
             public readonly Dictionary<int, (int Limit, int Max, int Left)> Limits = new();
+            /// <summary>Lane B28: heads by battler index; with any, the records are 72 bytes (with the head fields).</summary>
+            public readonly Dictionary<int, (float X, float Y, float Z, float Feet)> Heads = new();
             public bool ListOpen;
             public int Columns = 2, ListCursor, ListDepth = 1;
             public int Version = 3;
@@ -36,7 +38,7 @@ namespace FFXU.Tests
                 U32(Targets); U16(0x3000); b.Add((byte)Acting); b.Add(0);
                 U32(0); U16(0xffff); b.Add((byte)Battlers.Count); b.Add(32);
                 bool gear = Version >= 2;
-                U16(Overkills); U16(gear ? Gear.Count : 0); U32(OverkillAp); b.Add(56); b.Add((byte)Growth.Count);
+                U16(Overkills); U16(gear ? Gear.Count : 0); U32(OverkillAp); b.Add((byte)(Heads.Count > 0 ? 72 : 56)); b.Add((byte)Growth.Count);
                 b.Add(0); b.Add((byte)(gear ? 8 : 0)); U32(0);
                 if (gear) { b.Add((byte)Window.Count); b.Add(0); U16(0); }
                 bool hasList = Version >= 3;
@@ -54,7 +56,13 @@ namespace FFXU.Tests
                     while (b.Count < start + 52) b.Add(0);
                     var lim = Limits.TryGetValue(x.Index, out var l) ? l : (0, 0, 0);
                     b.Add((byte)lim.Item1); b.Add((byte)lim.Item2); b.Add((byte)lim.Item3);
-                    while (b.Count < start + 56) b.Add(0);
+                    if (Heads.Count > 0)
+                    {
+                        bool has = Heads.TryGetValue(x.Index, out var h);
+                        b.Add((byte)(has ? 1 : 0));
+                        foreach (float f in new[] { h.X, h.Y, h.Z, h.Feet }) b.AddRange(BitConverter.GetBytes(f));
+                    }
+                    while (b.Count < start + (Heads.Count > 0 ? 72 : 56)) b.Add(0);
                 }
                 foreach (var list in new[] { Order, HasPreview ? Preview : Order })
                     for (int k = 0; k < 32; k++)
@@ -99,6 +107,101 @@ namespace FFXU.Tests
             var view = new BattleView();
             Assert.That(view.Parse(bytes, bytes.Length), Is.True);
             return view;
+        }
+
+        [Test]
+        public void AFiendsHeadPointIsReadAndAnOlderRecordHasNone()
+        {
+            var old = Parse(Battle());
+            for (int i = 0; i < old.BattlerCount; i++) Assert.That(old.Battlers[i].HasHead, Is.False, "a 56-byte record has no head");
+            var r = Battle();
+            r.Heads[20] = (1.5f, -80f, 40f, -30f);
+            var v = Parse(r);
+            var fish = v.Find(20)!;
+            Assert.That(fish.HasHead, Is.True);
+            Assert.That((fish.HeadX, fish.HeadY, fish.HeadZ), Is.EqualTo((1.5f, -80f, 40f)));
+            Assert.That(fish.Feet, Is.EqualTo(-30f));
+            Assert.That(v.Find(21)!.HasHead, Is.False, "the other fish's model gave none");
+            // the fields after it are where they were
+            Assert.That(v.TurnCount, Is.EqualTo(32));
+            Assert.That(v.Order[2].Actor, Is.EqualTo(21));
+            Assert.That(v.Growth[0].NextAp, Is.EqualTo(340));
+        }
+
+        [Test]
+        public void AFiendIsFramedOnItsHeadNotAllOfIt()
+        {
+            // a long fiend: 14 high, 30 long, its head at one end, 13 up
+            var box = new UnityEngine.Bounds(new UnityEngine.Vector3(0, 7, 0), new UnityEngine.Vector3(30, 14, 12));
+            var head = new UnityEngine.Vector3(13, 13, 0);
+            var feet = new UnityEngine.Vector3(13, 0, 0);
+            Assert.That(BattlePortraits.HeadFrame(head, feet, box, out var centre, out float radius), Is.True);
+            float whole = .30f * box.size.magnitude;
+            Assert.That(radius, Is.LessThan(.6f * whole), "much closer than all of it");
+            Assert.That(radius, Is.GreaterThan(BattlePortraits.HeadMinShare * whole), "the height decides, not the floor");
+            Assert.That(radius, Is.EqualTo(BattlePortraits.HeadRadius * 13).Within(1e-4f));
+            Assert.That(UnityEngine.Vector3.Distance(centre, head), Is.LessThan(radius), "the head is in the picture");
+            Assert.That(centre.y, Is.LessThan(head.y), "centred a little below the head");
+            // a tall thin one: never wider than all of it
+            var tall = new UnityEngine.Bounds(new UnityEngine.Vector3(0, 20, 0), new UnityEngine.Vector3(2, 40, 2));
+            Assert.That(BattlePortraits.HeadFrame(new UnityEngine.Vector3(0, 40, 0), UnityEngine.Vector3.zero, tall, out _, out radius), Is.True);
+            Assert.That(radius, Is.LessThanOrEqualTo(.30f * tall.size.magnitude + 1e-4f));
+            // a tall one was framed on its head and shoulders (radius .30 of its height): never wider than that
+            var standing = new UnityEngine.Bounds(new UnityEngine.Vector3(0, 10, 0), new UnityEngine.Vector3(12, 20, 12));
+            Assert.That(BattlePortraits.HeadFrame(new UnityEngine.Vector3(0, 19, 0), UnityEngine.Vector3.zero, standing, out centre, out radius), Is.True);
+            Assert.That(radius, Is.EqualTo(UnityEngine.Mathf.Max(.30f * 20, .50f * 12)).Within(1e-4f), "no wider than its head and shoulders");
+            Assert.That(UnityEngine.Vector3.Distance(centre, new UnityEngine.Vector3(0, 19, 0)), Is.LessThan(radius), "the head is in the picture");
+            // a flat one whose head is near its feet (a shell): never tighter than its share of all of it
+            Assert.That(BattlePortraits.HeadFrame(new UnityEngine.Vector3(13, .5f, 0), feet, box, out _, out radius), Is.True);
+            Assert.That(radius, Is.EqualTo(BattlePortraits.HeadMinShare * whole).Within(1e-4f));
+            // a point far from the meshes, or no height: framed as before
+            Assert.That(BattlePortraits.HeadFrame(new UnityEngine.Vector3(200, 9, 0), feet, box, out _, out _), Is.False);
+            Assert.That(BattlePortraits.HeadFrame(head, head, box, out _, out _), Is.False);
+            Assert.That(BattlePortraits.HeadFrame(new UnityEngine.Vector3(float.NaN, 0, 0), feet, box, out _, out _), Is.False);
+        }
+
+        private static UnityEngine.Vector3[] Corners(UnityEngine.Vector3 min, UnityEngine.Vector3 max)
+        {
+            var c = new UnityEngine.Vector3[8];
+            for (int k = 0; k < 8; k++) c[k] = new UnityEngine.Vector3((k & 1) == 0 ? min.x : max.x, (k & 2) == 0 ? min.y : max.y, (k & 4) == 0 ? min.z : max.z);
+            return c;
+        }
+
+        [Test]
+        public void AFiendIsFramedOnThePartItsHeadPointsBoneMoves()
+        {
+            // a wolf (Dingo's sizes, its bind pose): 7.5 wide, 11.4 high, 20.8 long; its head 3.1 by 4.3 by 3.0 at the front
+            var body = new UnityEngine.Bounds(new UnityEngine.Vector3(0, 1.3f, -1.1f), new UnityEngine.Vector3(7.5f, 11.4f, 20.8f));
+            var head = Corners(new UnityEngine.Vector3(-1.57f, -3.52f, -11.49f), new UnityEngine.Vector3(1.57f, .81f, -8.52f));
+            Assert.That(BattlePortraits.FaceFrame(head, head[7], body, out var centre, out float radius), Is.True);
+            foreach (var corner in head)
+                Assert.That(UnityEngine.Vector3.Distance(corner, centre), Is.LessThanOrEqualTo(radius + 1e-4f), "all of the head is in the picture");
+            Assert.That(centre.z, Is.LessThan(-9.5f), "centred on the head, not on the back of the skull");
+            float whole = .30f * body.size.magnitude;
+            Assert.That(radius, Is.LessThan(.6f * whole), "closer than all of it");
+            // a small head on a big body (a bird's, an aeon's): seen with its neck, at least its share of all of it
+            var aeon = new UnityEngine.Bounds(UnityEngine.Vector3.zero, new UnityEngine.Vector3(15, 12.8f, 7.3f));
+            var small = Corners(new UnityEngine.Vector3(-.5f, -3.7f, -.7f), new UnityEngine.Vector3(.5f, -2.6f, .3f));
+            Assert.That(BattlePortraits.FaceFrame(small, small[0], aeon, out centre, out radius), Is.True);
+            Assert.That(radius, Is.EqualTo(BattlePortraits.FaceMinShare * .30f * aeon.size.magnitude).Within(1e-4f));
+            Assert.That(centre, Is.EqualTo(new UnityEngine.Vector3(0, -3.15f, -.2f)).Using(UnityEngine.TestTools.Utils.Vector3EqualityComparer.Instance));
+            // a part as big as all of it (a plant whose bulb is most of it): never wider than all of it
+            var plant = new UnityEngine.Bounds(new UnityEngine.Vector3(0, -37, -2), new UnityEngine.Vector3(220, 112, 59));
+            var bulb = Corners(new UnityEngine.Vector3(-110, -93, -31), new UnityEngine.Vector3(110, 13, 21));
+            Assert.That(BattlePortraits.FaceFrame(bulb, bulb[0], plant, out _, out radius), Is.True);
+            Assert.That(radius, Is.LessThanOrEqualTo(.30f * plant.size.magnitude + 1e-4f));
+            // a head point off its part (Ixion's, at the tip of its mane): the picture holds both
+            var mane = Corners(new UnityEngine.Vector3(-2, 0, 0), new UnityEngine.Vector3(2, 2, 2));
+            var tip = new UnityEngine.Vector3(0, 1, 9);
+            Assert.That(BattlePortraits.FaceFrame(mane, tip, body, out centre, out radius), Is.True);
+            Assert.That(UnityEngine.Vector3.Distance(tip, centre), Is.LessThanOrEqualTo(radius + 1e-4f), "the head point is in the picture");
+            foreach (var corner in mane)
+                Assert.That(UnityEngine.Vector3.Distance(corner, centre), Is.LessThanOrEqualTo(radius + 1e-4f), "and all of the part");
+            // a part away from the body (a bad read) or of no size: not used
+            var far = Corners(new UnityEngine.Vector3(200, 0, 0), new UnityEngine.Vector3(201, 1, 1));
+            Assert.That(BattlePortraits.FaceFrame(far, far[0], body, out _, out _), Is.False);
+            var dot = Corners(UnityEngine.Vector3.one, UnityEngine.Vector3.one);
+            Assert.That(BattlePortraits.FaceFrame(dot, dot[0], body, out _, out _), Is.False);
         }
 
         [Test]

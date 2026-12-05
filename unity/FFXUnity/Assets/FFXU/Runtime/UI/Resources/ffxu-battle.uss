@@ -142,3 +142,66 @@
     border-top-width: 3px; border-top-color: #84c8ba; border-radius: 4px;
 }
 .battle-status-text { margin: 0; padding: 0; font-size: 22px; color: #f4f5ec; -unity-text-align: middle-center; white-space: normal; }
+
+/* ---- lane B28: the Overdrive screens (Battle/Overdrive) ---- */
+.od-panel {
+    position: absolute; left: 50%; top: 22%; width: 560px; translate: -50% 0;
+    padding: 12px 22px 14px 22px; background-color: rgba(13, 36, 45, 0.92);
+    border-width: 1px; border-color: #426a70; border-top-width: 3px; border-top-color: #f3c787;
+    border-radius: 4px 4px 12px 4px;
+}
+.od-head { flex-direction: row; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.od-title { margin: 0; padding: 0; font-size: 22px; color: #ffe1aa; -unity-font-style: bold; }
+.od-time { margin: 0; padding: 0; font-size: 22px; color: #f4f5ec; -unity-font-style: bold; }
+.od-track {
+    height: 26px; border-radius: 13px; overflow: hidden;
+    background-color: rgba(9, 26, 33, 0.95); border-width: 2px; border-color: #5fa39a;
+}
+.od-zone { position: absolute; top: 0; bottom: 0; background-color: #e0a64a; }
+.od-marker {
+    position: absolute; top: -2px; bottom: -2px; width: 6px; margin-left: -3px;
+    background-color: #ffffff; border-radius: 3px;
+}
+.od-flash { position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0; background-color: #fff3c8; }
+.od-hint { margin: 8px 0 0 0; padding: 0; font-size: 16px; color: #b1dccc; -unity-text-align: middle-center; }
+.od-hit .od-flash { opacity: 0.55; transition-property: opacity; transition-duration: 0.25s; }
+.od-hit .od-zone { background-color: #ffd27a; }
+.od-hit .od-hint { color: #ffd27a; -unity-font-style: bold; }
+.od-missed .od-hint { color: #ffa08c; }
+.od-missed .od-track { border-color: #b0698f; }
+/* the classic look: the game's plainer window, a square bar and a red zone */
+.od-classic { background-color: rgba(10, 14, 40, 0.9); border-color: #8a8fb8; border-top-color: #c9cde8; border-radius: 2px; }
+.od-classic .od-title { color: #ffffff; }
+.od-classic .od-track { border-radius: 0; border-color: #c9cde8; background-color: rgba(0, 0, 0, 0.85); }
+.od-classic .od-zone { background-color: #d23c2a; }
+.od-classic .od-marker { border-radius: 0; background-color: #fff27a; }
+.od-classic .od-hint { color: #c9cde8; }
+/* Bushido: the sequence, the pressed ones lit, the next one ringed */
+.od-keys { flex-direction: row; flex-wrap: wrap; justify-content: center; }
+.od-key {
+    width: 44px; height: 44px; margin: 3px; padding: 0; border-radius: 22px;
+    -unity-text-align: middle-center; font-size: 22px; -unity-font-style: bold; color: #84c8ba;
+    background-color: rgba(9, 26, 33, 0.95); border-width: 2px; border-color: #426a70;
+}
+.od-key-next { border-color: #ffe1aa; color: #ffe1aa; }
+.od-key-done { background-color: #e0a64a; border-color: #ffd27a; color: #14272a; }
+.od-classic .od-key { border-radius: 0; background-color: rgba(0, 0, 0, 0.85); border-color: #8a8fb8; color: #c9cde8; }
+.od-classic .od-key-next { border-color: #fff27a; color: #fff27a; }
+.od-classic .od-key-done { background-color: #d23c2a; border-color: #ffffff; color: #ffffff; }
+/* Fury: the direction ring, the gauge and the casts */
+.od-fury-body { flex-direction: row; align-items: center; }
+.od-ring { width: 84px; height: 84px; margin-right: 18px; border-radius: 42px; border-width: 2px; border-color: #426a70; }
+.od-arrow { position: absolute; width: 18px; height: 18px; border-radius: 9px; background-color: #26444b; }
+.od-arrow-right { left: 62px; top: 31px; }
+.od-arrow-down { left: 31px; top: 62px; }
+.od-arrow-left { left: 0; top: 31px; }
+.od-arrow-up { left: 31px; top: 0; }
+.od-arrow-on { background-color: #ffe1aa; }
+.od-fury-side { flex-grow: 1; }
+.od-fill { position: absolute; left: 0; top: 0; bottom: 0; background-color: #b77ad8; }
+.od-level { margin: 8px 0 0 0; padding: 0; font-size: 20px; color: #ffe1aa; -unity-font-style: bold; }
+.od-classic .od-ring { border-radius: 0; border-color: #8a8fb8; }
+.od-classic .od-arrow { border-radius: 0; background-color: #333852; }
+.od-classic .od-arrow-on { background-color: #fff27a; }
+.od-classic .od-fill { background-color: #6f4fd8; }
+.od-classic .od-level { color: #ffffff; }

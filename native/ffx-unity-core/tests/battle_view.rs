@@ -79,6 +79,8 @@ struct Battler {
     slot: i16,
     tick: u8,
     name: Vec<u8>,
+    /// Lane B28: the model's head point and the feet's height (y down), when set.
+    head: Option<([f32; 3], f32)>,
 }
 
 #[derive(Debug, Clone)]
@@ -125,6 +127,10 @@ fn view(g: *mut Game) -> View {
                 slot: i16::from_le_bytes([r[6], r[7]]),
                 tick: r[10],
                 name: r[12..12 + usize::from(r[9])].to_vec(),
+                head: (size >= 72 && r[55] == 1).then(|| {
+                    let f = |o: usize| f32::from_le_bytes(r[o..o + 4].try_into().unwrap());
+                    ([f(56), f(60), f(64)], f(68))
+                }),
             }
         })
         .collect();
@@ -262,6 +268,13 @@ fn a_battles_names_order_and_preview() {
         }
     }
     assert_eq!(unsafe { ffxu_battler_name(g, 30, std::ptr::null_mut(), 0) }, 0);
+    // lane B28: every shown fiend standing on the field (a slot: its field character, so a model) has its
+    // model's head point, above its feet (y down); one still coming on (slot -1) has no model yet
+    for b in v.battlers.iter().filter(|b| b.index >= 20 && b.flags & 0x10 != 0 && b.slot >= 0) {
+        let (head, feet) = b.head.unwrap_or_else(|| panic!("fiend {} has no head point", b.index));
+        eprintln!("battler {:2}: head {head:?} feet {feet}", b.index);
+        assert!(feet > head[1], "the head is above the feet: {head:?} {feet}");
+    }
     // the order: only battlers in it, ticks never falling
     let order: Vec<_> = v.turns.iter().take_while(|t| t.0 != 0xff).collect();
     eprintln!("turns: {:?}", &v.turns[..12]);
