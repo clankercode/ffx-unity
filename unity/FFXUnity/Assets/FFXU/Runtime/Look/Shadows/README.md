@@ -42,8 +42,9 @@ so Classic draws exactly what it drew before.
 - **Yes:** characters, fiends and aeons (with their cloth and weapons: the same `chr` models), and the map's
   prop-sized parts. Every map part carries an object id (cliffs and walls too), so a map part casts only when its
   placed bounds are under 45 game units across (`ShadowSettings.PropSize`, about 2.5 body heights): palms, fronds,
-  crates, pots, the save sphere. The trim runs about 30 frames after a room's parts are placed
-  (`ShadowSettings.TrimMapCasters`). On the beach that keeps 22 parts and drops 27.
+  crates, pots, the save sphere. Map parts start with casting off and are classified on the room's first frame from
+  their placed mesh bounds (`ShadowSettings.ApplyMapCasters`, valid even for parts initially culled off-camera). On the
+  beach that keeps prop-sized parts and drops the larger cliffs, walls and ground.
 - **No:** effects and UI (they are not `ClassicLibrary` renderers); water and 2D layers (no `ShadowCaster`
   pass); blended or additive map materials (glows, shafts, the baked shadow films).
 - **Not the map's own fixed geometry, at first** (trees, walls, roofs). Its shading is already baked into the

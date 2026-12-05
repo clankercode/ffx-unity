@@ -1,5 +1,6 @@
 // FFXU (lane R7, shadows): each frame, the light that casts follows the room's key light, and the shaders' globals.
 #nullable enable
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -49,6 +50,7 @@ namespace FFXU.Runtime.Looks
             var light = ExistingLight();
             if (light != null) light.shadows = LightShadows.None;
             _level = "";
+            _trimmedParts = null;
         }
 
         /// <summary>The key light's vector as the characters' shader takes it (ClassicMaterials.SetLook's formula: the
@@ -72,8 +74,7 @@ namespace FFXU.Runtime.Looks
         private static Vector3 _travel = Vector3.down;
         private static float _strength;
         private static bool _keyword, _logged;
-        private static int _candidates = -1, _trimIn;
-        private static string _trimLevel = "";
+        private static IReadOnlyList<ClassicLibrary.Part>? _trimmedParts;
 
         /// <summary>The light now (after easing): for the self-check and the log.</summary>
         public static ShadowLight Current => new ShadowLight(_travel, _strength);
@@ -89,12 +90,12 @@ namespace FFXU.Runtime.Looks
             var light = Light();
             if (light == null) return;
             var want = ShadowRule.For(level, towardLight, keyColour, ambient);
-            // map parts placed since the last look: trimmed once they have stood placed for a few frames
-            if (ShadowSettings.MapCandidates != _candidates || level != _trimLevel)
-            { _candidates = ShadowSettings.MapCandidates; _trimLevel = level; _trimIn = 30; }
-            if (_trimIn > 0 && --_trimIn == 0)
+            // classify the shown room's map parts immediately (after StateView3D has scaled and placed them)
+            var parts = StateView3D.Instance?.MapParts;
+            if (parts != null && parts.Count > 0 && !ReferenceEquals(parts, _trimmedParts))
             {
-                int kept = ShadowSettings.TrimMapCasters(out int dropped);
+                _trimmedParts = parts;
+                int kept = ShadowSettings.ApplyMapCasters(parts, out int dropped);
                 Debug.Log($"ffx shadows: {ShadowRule.Key(level)}: {kept} map props cast, {dropped} map parts too big to cast");
             }
             if (level != _level)
