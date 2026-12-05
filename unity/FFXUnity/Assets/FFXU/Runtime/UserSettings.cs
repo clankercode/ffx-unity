@@ -113,6 +113,10 @@ namespace FFXU.Runtime
         // Interface page and the Developer page. Command line: --menu-background=, --menu-glass-polarity=, --menu-glass=.
         public Looks.MenuBackgroundSettings MenuBackground = new();
 
+        // lane B45 (upscalers): GPU upscaler for movies and optionally the game when Render scale < 100%.
+        // Command line: --upscaler=, --upscaler-sharpness=, --upscaler-variant=, --upscale-game.
+        public Looks.Upscale.UpscaleSettings Upscale = new();
+
         /// <remarks>The opening plays by default in every build (the owner, 2026-12-04); a saved value still wins.</remarks>
         public static UserSettings Load(string directory)
         {
@@ -168,6 +172,7 @@ namespace FFXU.Runtime
             run.AmbienceAtGameSpeed = BusSpeed(arg("ambience-speed"), AmbienceAtGameSpeed);
             run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), automated || SkipIntro);
             run.MenuBackground = MenuBackground.WithOverrides(arg);
+            run.Upscale = (Upscale ?? new Looks.Upscale.UpscaleSettings()).WithOverrides(arg, flag);
             run.Clamp();
             return run;
         }
@@ -216,6 +221,8 @@ namespace FFXU.Runtime
             Minimap.Clamp();
             MenuBackground ??= new Looks.MenuBackgroundSettings();
             MenuBackground.Clamp();
+            Upscale ??= new Looks.Upscale.UpscaleSettings();
+            Upscale.Clamp();
         }
 
         [Serializable]

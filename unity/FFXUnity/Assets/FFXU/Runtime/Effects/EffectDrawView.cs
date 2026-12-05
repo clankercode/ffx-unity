@@ -35,11 +35,11 @@ namespace FFXU.Runtime.Effects
         {
             public readonly List<Draw> Draws = new List<Draw>(256);
             public readonly List<Event> Events = new List<Event>(64);
-            public Vector3[] Positions = new Vector3[8192];
-            public Color[] Colours = new Color[8192];
-            public Vector2[] Uvs = new Vector2[8192];
-            public int[] Indices = new int[16384];
-            public byte[] Blends = new byte[2048];
+            public Vector3[] Positions;
+            public Color[] Colours;
+            public Vector2[] Uvs;
+            public int[] Indices;
+            public byte[] Blends;
             public uint Update { get; private set; }
             public bool GlowAfterMain { get; private set; }
             public int VertexCount, IndexCount, BlendCount, DistortionVertices, DistortionIndices;
@@ -49,6 +49,18 @@ namespace FFXU.Runtime.Effects
             public uint DistortionFlags;
             public float Blur;
             private readonly Dictionary<uint, List<string>> _names = new();
+
+            public Frame() : this(8192, 16384) { }
+
+            /// <summary>Lane B43: a frame sized for <paramref name="vertices"/> and <paramref name="indices"/> (it grows as needed).</summary>
+            internal Frame(int vertices, int indices)
+            {
+                Positions = new Vector3[Math.Max(vertices, 16)];
+                Colours = new Color[Positions.Length];
+                Uvs = new Vector2[Positions.Length];
+                Indices = new int[Math.Max(indices, 16)];
+                Blends = new byte[vertices >= 8192 ? 2048 : 64];
+            }
 
             private string Name(ReadOnlySpan<byte> bytes)
             {

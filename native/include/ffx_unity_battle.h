@@ -14,7 +14,9 @@
  *     31 u8 turns per list T    32 u16 overkills        34 u16 gear rows G
  *     36 u32 overkill AP bonus  40 u8 battler bytes (72) 41 u8 characters C
  *     42 u8 gear names in kana  43 u8 gear row bytes (8) 44 u32 CTB window's marked actors
- *     48 u8 window rows W
+ *     48 u8 window rows W     49 u8 (lane B49) 0x80 | the target window's keys, g_BtlPadOrientation
+ *        (MsBattleCursorType): 0 Up/Down walk the side (Up back), 1 Down back, 2 Left/Right walk it
+ *        (Right back), 3 Left back; the other pair swaps the side. 0 from an older library: not known
  *     50 u8 under water (lane R8; 0 from an older library): 0x80 | bits, read in and out of
  *        battles: 1 the battle is under water (MsBattleWater), 2 the field's flag
  *        (g_AtelInWater: the map's, or the camera below the water level), 4 the save event's

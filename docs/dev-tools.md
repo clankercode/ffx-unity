@@ -14,6 +14,7 @@
   - The game's camera wins in battles, scenes without the player's control, movies, menus, rooms drawn in 2D and room changes: Third and First person show the game's camera there ("game camera: battle" in the row) and come back half a second after the game hands the control back. The mouse is locked while a mode other than Game looks with it.
   - **What the own cameras show** (lane B35): the game hides characters for its own camera (`Ch_CullByDistance` sets hide bits 0x08, outside its view, and 0x20, beyond the character's clip distance `+0x174`, only when nothing else hides them). In Free, Third and First person a character hidden only that way is drawn (`GameStateView.CulledByGameCamera`); every other reason the game has still holds (the script's hide byte, `flags2` 0x20, alpha, a parked matrix, magic 0x13c/0x280/0x245/0xa8 and character 0x5075), and Unity's frustum culling decides the view. Distance: everything the game keeps loaded is drawn; the game's clip distance is not applied from our camera. Scene meshes need nothing: their `drawn` (the draw link) is set by the group mask, `setMeshVisible` and the 2D layers, never by the camera, whose frustum test runs later in the renderer. With the game's camera nothing changes. `--game-camera-cull` keeps the old rule in every mode. `--selftest-camera-cull --devsave=8 --assume-focus [--cull-clip=DIR] [--cull-cost=S]` (Besaid village) turns Third person to the side where most game-culled characters are in view and takes pictures with the old rule and the new at the same update (they must differ by at least 200 pixels), then in Free (turned to its best view the same way), and keeps every frame of a walk with the view turned; it also checks, every frame of the run, that no game-culled character is drawn against the mode drawn (the mode is decided in `CameraModes.Update`, before the characters are shown). Bones and motion stay live for a culled character (`Ch_CalcMain` clears 0x08/0x20 before its motion step), but the game runs no cloth for it (`Ch_DrawMain`'s last walk skips a nonzero hide byte), so its hair and cloth hang skinned until the game's own camera sees it.
   - `--selftest-ops-cameras --devsave=7 --assume-focus [--ops-clip=DIR] [--ops-cost=S] [--battle=F,G,N]` checks the lot on the game: one tap reaches the game, a double tap opens and closes the menu and keeps the arrows and Enter from the game, Free moves the camera with the update fixed, Third looks all around the leader (8 directions) and the room never stands between the camera and the leader, Third and First follow the leader and walk forward away from the view turned a quarter from the game's, and a battle suspends Third person and its end brings it back. Every step fails after 5 s without progress. It also checks First person turning the leader (lane B39; `--ops-no-turn` leaves this part out). Standing, a view turned 90° and then 180° must turn him to within 6° without a step. Confirm with the view turned away from the nearest person must start nothing, and turned to them it must start a talk. After a walk, Game and Third person must show him facing where the view looked. With the setting off he must not turn. `--ops-clip` adds `turn-third/` (the turn seen from Third person) and `turn-*.png`. `--ops-clip` keeps every frame at 60 fps of each part, `--ops-cost` the modes' cost per frame.
+  - `--selftest-ops-cameras=quick --devsave=7 --assume-focus` (lane T1, `OpsCamerasQuickTest`) is the progress build's short version: the operations menu opens and closes, Free moves with the game held and the game runs on after, and Third and First person are drawn, the leader walks and they leave for Game (First hides the model). Each mode once, no battle and no look-around, in well under 90 s; the same 5 s stall rule. Lanes changing the cameras run the full check.
 - `--selftest-resume-control` (with `--loadpack=SAVE` or `--devsave=N`, and `--assume-focus` on a hidden run) waits for the field with the player's control and the game's camera, holds the up arrow for 1 s through a virtual keyboard and fails if the leader walked under 2 units. Each step logs what holds the input (`GameHost.InputState`: focus, captors, pause holds, `GameInput`'s captured, HoldAll, Turn, blocked keys). `--resume-cycle` retries a stuck walk after the camera modes are cycled (Free, Third, Game). Lane B42: `GameInput.Turn` started every session as the zero vector (it was set from `TurnIdentity` before that was initialised), which turned every arrow into nothing in the game's camera until a camera mode's change.
 - `--selftest-movie-close` (with a save that reaches a movie: `--loadpack=SAVE --pose-watch=S --pose-tap`, e.g. the Wakka and Lulu movie `ILL_us` from just before it, at `--speed=4`) watches FFXU's movie view against the game's own movie and fails when the view stands more than 3 s after the game's movie went; it passes once the view closed and the game ran 10 updates on. `--movie-unfocus=S` takes the window's focus for S seconds a few seconds in (`GameHost.ForceFocusForTest`, which works under `--assume-focus`). `--movie-trace` logs the view's and the game's movie state every 2 s. Lane B42: the view now also lets its movie go when the game names another movie or none for 1 s, or stops it before its picture came up (`MovieView.GoneFromGame`): before, either left the black backdrop over the game for good.
 - **Host memory.** The F12 panel shows what the host has used of the game's memory (`ffxu_host_memory`): how far its 512 MB heap reaches (`heap_used`: the high-water mark, since the pinned host never gives heap space back; with the host patch of the write-up below it is the heap's own figure and can fall, and `heap_from` says which), the address space, and how many cloth set-ups the game built without vertices. The log warns once when the heap passes 85% (`ffx: host memory is filling up`) and once when it is full; past that point loads fail and the game thread ends ([docs/upstream/ffx-host-resource-leak.md](upstream/ffx-host-resource-leak.md)). A cloth set-up the game builds with a piece without vertices is noted with the vertex buffer's create and map answers (`ffxu cloth:`).
@@ -197,7 +198,9 @@ tools/xleft.sh --host x-boss run --headless --timeout 300 -- --loadpack=PACK --l
 
 - `--room-anim-speeds=1,4` measures each cap at each game speed. Each measurement reports the game's clock, the logic ticks an update, the light values' changes, and the listed effects' source: how many game ticks a wall second it advanced and how often it jumped to the newest state. The check fails when a speed's listed rate differs from ×1's by more than 10%, when the game's clock did not take the speed, or when nothing on the list was drawn.
 - `--battle=F,G,N` asks for that battle (the encounter table's field record, group and formation) once the walk is done, and measures in it. The Valefor and Garuda battle (`bsil05_50`) is `8,0,4`: field 8 is bsil05, whose one group lists formations 0, 1, 2, 3, 50, 51, 52. `--room-anim-battle-wait=S` waits S seconds after it starts (default 6; 0 records the opening camera sweep). `--room-anim-battle` measures a battle the run starts in.
-- The walk from developer save 8 to room 146 stops at bsvr02 (Tidus against a bed in a hut, step 10) since early December. The owner's save 7 (the great hall) with `--room-anim-walk=146` gets there.
+- The walk from developer save 8 to room 146 stops at bsvr02 (Tidus against a bed in a hut, step 10) since early December. The owner's save 7 (the great hall) with `--room-anim-walk=146` gets there, but lanes never
+  take an owner save themselves: only the lead hands one over (RULES). Without it, measure the Besaid falls from
+  developer save 7 with `--battle=8,0,4`.
 
 ## Game frames at speed
 
@@ -339,3 +342,68 @@ the third-person camera for the pictures; `--foliage-clip=S` keeps every frame a
 the leader walks (`clip/0000.jpg`..., `ffmpeg -framerate 60`); `--foliage-cost=S` measures the look on against off,
 S seconds a phase, uncapped (use `--exclusive`). Fails when a Besaid room has no plant. See
 `Runtime/Look/Foliage/README.md`.
+
+## Progress builds (`tools/release.sh`)
+
+`tools/release.sh NNN SLUG` builds and checks a progress build from the checkout's HEAD; `tools/release.sh --publish
+NNN SLUG` then writes `/data/progress/ffxu/NNN-SLUG/` (`FFXU_PROGRESS_ROOT` moves it). `--dry-run` prints the plan,
+with what will be skipped and why, without building; `--full` runs every step. The lead writes the README text
+(`.scratch/release-NNN-README.md`, with `COMMIT`, `CHECKED_BLOCK` and `CHECKS_OPEN` to fill), the checked block
+(`.scratch/release-NNN-checked.md`) and the new entry of `.scratch/progress-CHANGES.md` (with `commit \`COMMIT\``).
+
+- **Steps.** The build lock, then native (Linux build and install, clippy, tests), EditMode, the Linux player from
+  HEAD (`FFXU_UNITY_SOURCE=head`, into `.build/release-NNN/linux64`, retried once), then the smoke checks. Each step is
+  logged in `.scratch/release-NNN.log` (`== HH:MM:SS step`), and a table of step times ends it.
+- **Reused when proven** (stamps in the main tree's `.scratch/proven/`, keyed by content, so a later commit that
+  changed none of a step's inputs reuses them):
+  - native is skipped when a passing native build of the same `native/`, carried patches (`docs/upstream/`), ffx-rust
+    pin and native tools is stamped and the installed plug-in is that build ("native unchanged since COMMIT"). With
+    the same sources but another plug-in installed it builds and installs again, without clippy or tests.
+  - EditMode is skipped when `tools/unity.sh test` passed on the same Unity project tree with the same plug-in. The
+    stamp is written by any passing `tools/unity.sh test` on HEAD's sources (`FFXU_UNITY_SOURCE=head`, or no changes
+    under `unity/FFXUnity`), in any checkout: a lane's post-land check at the landed commit counts.
+  - No separate compile check: EditMode, or the player build when EditMode is reused, compiles every assembly.
+  - The player build and the smoke checks always run.
+- **The build lock.** The release takes it once for all its build steps (the tools it runs inherit it) and gives it
+  back before the smoke checks. Waiting, it goes first: its PID and start time are in `.scratch/build.lock.next`, and
+  other takers (`tools/shared.sh`) hold back while that process lives (a dead release's entry, or its PID reused, blocks
+  nobody). A running job is never interrupted.
+- **Smoke checks, all at once**, each its own hidden run (`tools/xleft.sh run --headless --fresh --timeout 300`),
+  waited on by exact PID: the quick camera check (`--selftest-ops-cameras=quick`), Besaid's developer save 7 and
+  Swordplay in battle 6 on x-left (its three slots), and the walk after a load (`--selftest-resume-control`) on
+  x-boss. The release fails if any fails; each one's result line ends the log, and its output and player log are kept
+  in `.scratch/release-NNN/`. The boxes' run folder is `/data/shared/ffxu-runs/release-NNN`
+  (`FFXU_RELEASE_BOX_DIR`), removed after a pass.
+- **Publish** needs `.scratch/release-NNN.ok` for the built commit (a passing build), refuses an existing folder,
+  copies `linux64/` without `*_BurstDebugInformation_DoNotShip` or `.scratch`, the newest earlier build's `ffx.sh`
+  (or `FFXU_RELEASE_FFX_SH`), fills the README and CHANGES.md (in place too), and checks the result.
+
+## GPU upscalers
+
+Settings › Graphics › Upscalers chooses a live GPU upscaler for full-screen movies and, when "Apply to" is set to "Movies and the game", for the game picture whenever Render scale is under 100% (UI always stays at full resolution). Kept upscalers: Off (bilinear), Lanczos, AMD FSR 1 (EASU + RCAS, default for movies at 80% sharpness), NVIDIA NIS, and Anime4K (Fast S / Quality M). Command-line overrides for one run: `--upscaler=off|bilinear|lanczos|fsr1|nis|anime4k|anime4k-s|anime4k-m`, `--upscaler-sharpness=0..1`, `--upscaler-variant=fast|quality`, and `--upscale-game` (or `--upscale-game=on|off`).
+
+- `--selftest-upscalers --devsave=22 --language=en --assume-focus` plays the Luca CG movie (`LCI_us.webm`) through every upscaler, checks that each output texture is present, matches the expected display dimensions, is non-black/non-flat, preserves brightness within ±0.08 of bilinear, and runs only once per new decoded movie frame; fails within 5 s if stuck.
+- `--upscaler-shots=DIR [--upscaler-frames=F1,F2] [--upscaler-target=WxH]` saves identical paused movie frames through every upscaler; `--upscaler-clip=DIR [--upscaler-clip-frames=N]` captures consecutive decoded frames for each upscaler; `--upscaler-import-movie=NAME` imports a stock movie by basename for capture.
+- `--upscaler-game-shots=DIR --devsave=7` captures Besaid beach at Render scale 100%, 75% and 50% through every upscaler (verifying `GameUpscalePass` ran and none are black).
+- `--upscaler-cost=S` benchmarks uncapped wall/GPU cost of every upscaler at 1920×1080 and 2560×1440 (run on x-left with `--exclusive`, `--timeout <= 300`).
+
+## Mouse aim and the target window's keys
+
+The game's target window takes its keys from `g_BtlPadOrientation` (`0x0112c9cd`, `MsBattleCursorType`), which a
+battle's script sets with native `0x7099` as it moves the camera: 0 and 1 walk the side with Up/Down and swap it with
+Left/Right, 2 and 3 the other way (lane B49). FFXU's battle view carries it (header byte 49), and the mouse aim
+(`AimWalk`) walks with the battle's keys: a hover walks the side aimed at and never swaps it; a click on the other side
+swaps and confirms the one clicked. Battles seen, `--devsave=7 --battle=F,0,0`: 3 (`cdsp00_00`) layout 3, 4 and 6
+(`cdsp07_00`, `bsil07_00`) layout 2, 7 (`bsil04_00`, Kimahri) layout 0, 8 (`bsil05_00`, Garuda's map) layout 1,
+9 (`slik02_00`, Sin's fin) layout 2.
+
+`--selftest-battle-ui --battle-ui-aim-axes` checks it live: it logs the layout, hovers every body of the side aimed at
+(the game's cursor must land on each and the side must hold), points at the other side (no swap), then clicks a fiend
+and, on the next turn, a party member; the game's target bits at the walk's Confirm must hold the one clicked.
+`--battle-ui-stop-after-aim` ends the check there. `--aim-trace` logs the layout as it changes and every aim, tap and
+arrival of the walk.
+
+```
+tools/xleft.sh --host x-boss run --headless --timeout 240 -- --devsave=7 --language=en --assume-focus \
+  --selftest-battle-ui --battle=8,0,0 --battle-ui-aim-axes --battle-ui-stop-after-aim --aim-trace
+```
