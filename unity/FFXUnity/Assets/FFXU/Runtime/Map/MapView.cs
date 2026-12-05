@@ -510,7 +510,7 @@ namespace FFXU.Runtime.RoomMap
         {
             var k = Keyboard.current;
             var pad = Gamepad.current;
-            bool focused = Application.isFocused || GameSettings.Flag("assume-focus");
+            bool focused = host.Focused; // a key pressed in the window counts as focus (GameHost)
             bool toggle = focused && (k != null && k[OpenKey].wasPressedThisFrame || pad != null && pad.rightStickButton.wasPressedThisFrame);
             bool back = focused && (k != null && (k.escapeKey.wasPressedThisFrame || k.backspaceKey.wasPressedThisFrame || k.xKey.wasPressedThisFrame)
                 || pad != null && (pad.buttonEast.wasPressedThisFrame || pad.startButton.wasPressedThisFrame));
