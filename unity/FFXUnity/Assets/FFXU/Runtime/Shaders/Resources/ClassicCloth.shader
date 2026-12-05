@@ -59,7 +59,7 @@ Shader "FFXU/Classic/Cloth"
             #pragma vertex Vert
             #pragma fragment Frag
             #pragma target 3.5
-            #pragma multi_compile _ FFXU_SHADOWS // lane R7: real-time shadows (Remastered)
+            #pragma multi_compile_fragment _ FFXU_SHADOWS // lane R7: real-time shadows (Remastered)
 
             #define FFX_CHARACTER 1
             #define FFX_CLOTH 1

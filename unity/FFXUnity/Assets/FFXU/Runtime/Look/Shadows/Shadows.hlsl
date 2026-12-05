@@ -10,8 +10,8 @@
     float3 _LightDirection;
     float4 FfxuShadowCasterClip(float3 world, float3 normal)
     {
-        float3 n = normalize(normal);
-        if (!all(isfinite(n))) n = _LightDirection;
+        float lenSq = dot(normal, normal);
+        float3 n = lenSq > 1e-8 ? normal * rsqrt(lenSq) : _LightDirection;
         return ApplyShadowClamping(TransformWorldToHClip(ApplyShadowBias(world, n, _LightDirection)));
     }
     float3 FfxuMapShadow(float3 baked, float3 world, float3 normal) { return 1; }

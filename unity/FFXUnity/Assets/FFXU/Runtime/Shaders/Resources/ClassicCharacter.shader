@@ -58,7 +58,7 @@ Shader "FFXU/Classic/Character"
             #pragma vertex Vert
             #pragma fragment Frag
             #pragma target 3.5
-            #pragma multi_compile _ FFXU_SHADOWS // lane R7: real-time shadows (Remastered)
+            #pragma multi_compile_fragment _ FFXU_SHADOWS // lane R7: real-time shadows (Remastered)
 
             // lane B40: the game's blended glass variant (ALPHA_ENABLED with SPECULAR_SUGIMOTO, a goggle lens)
             #pragma multi_compile_local _ FFX_CHAR_GLASS
