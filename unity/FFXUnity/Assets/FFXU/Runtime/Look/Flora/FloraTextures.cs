@@ -2,6 +2,9 @@
 // FFXU (lane R9, flora): original procedural botanical RGBA atlas synthesized once in code (512x512, 4 quadrants).
 // Zero external or game files. Provides crisp alpha-cut leaf silhouettes and vein shading for bushes, ferns, clover,
 // and branching sea coral so generated flora integrates organically with painted textures.
+using System;
+using System.Diagnostics;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace FFXU.Runtime.Looks.Flora
@@ -9,6 +12,21 @@ namespace FFXU.Runtime.Looks.Flora
     internal static class FloraTextures
     {
         private static Texture2D? _atlas;
+        private static Task<Color32[]>? _prebuild;
+        private static readonly object PrebuildLock = new object();
+
+        public static double PixelBuildMs { get; private set; }
+        public static double UploadMs { get; private set; }
+
+        /// <summary>Starts synthesizing the 512x512 RGBA pixel buffer on a worker thread so the first room load does not hitch.</summary>
+        public static void StartPrebuild()
+        {
+            if (_atlas != null) return;
+            lock (PrebuildLock)
+            {
+                if (_prebuild == null) _prebuild = Task.Run(BuildPixels);
+            }
+        }
 
         /// <summary>
         /// 512x512 RGBA botanical atlas with mipmaps:
@@ -29,10 +47,12 @@ namespace FFXU.Runtime.Looks.Flora
         public static void Dispose()
         {
             if (_atlas != null) { UnityEngine.Rendering.CoreUtils.Destroy(_atlas); _atlas = null; }
+            lock (PrebuildLock) { _prebuild = null; }
         }
 
-        private static Texture2D BuildAtlas()
+        internal static Color32[] BuildPixels()
         {
+            var sw = Stopwatch.StartNew();
             const int N = 512, Q = 256;
             var px = new Color32[N * N];
             // clear with mid-green RGB and alpha 0 so bilinear filtering at alpha edges never bleeds black halos
@@ -46,7 +66,18 @@ namespace FFXU.Runtime.Looks.Flora
             PaintFernFrond(px, N, Q, 0, Q);
             PaintClover(px, N, 0, Q, Q);
             PaintCoralFan(px, N, Q, Q, Q);
+            PixelBuildMs = sw.Elapsed.TotalMilliseconds;
+            return px;
+        }
 
+        private static Texture2D BuildAtlas()
+        {
+            Task<Color32[]>? task;
+            lock (PrebuildLock) { task = _prebuild; _prebuild = null; }
+            var px = task != null ? task.GetAwaiter().GetResult() : BuildPixels();
+
+            var sw = Stopwatch.StartNew();
+            const int N = 512;
             var tex = new Texture2D(N, N, TextureFormat.RGBA32, true, true)
             {
                 name = "FloraProceduralAtlas",
@@ -57,6 +88,7 @@ namespace FFXU.Runtime.Looks.Flora
             };
             tex.SetPixels32(px);
             tex.Apply(true, true);
+            UploadMs = sw.Elapsed.TotalMilliseconds;
             return tex;
         }
 
@@ -101,17 +133,21 @@ namespace FFXU.Runtime.Looks.Flora
                     if (u < -.04f || u > 1.04f) continue;
                     float v = (-dx * sa + dy * ca) / wid;
                     // ovate-pointed botanical leaf envelope with subtle serration
-                    float uClamped = Mathf.Clamp01(u);
-                    float profile = Mathf.Sin(Mathf.Pow(uClamped, .72f) * Mathf.PI);
-                    float serrate = 1f + .06f * Mathf.Sin(uClamped * 34f);
+                    float uClamped = u < 0f ? 0f : (u > 1f ? 1f : u);
+                    float uPow = uClamped * 0.44f + MathF.Sqrt(uClamped) * 0.56f;
+                    float profile = MathF.Sin(uPow * MathF.PI);
+                    float serrate = 1f + .06f * MathF.Sin(uClamped * 34f);
                     float edge = profile * serrate;
-                    float av = Mathf.Abs(v);
+                    float av = MathF.Abs(v);
                     if (av > edge + .08f) continue;
-                    float alpha = Mathf.Clamp01((edge - av) / .11f);
+                    float alpha = (edge - av) * (1f / .11f);
+                    if (alpha < 0f) alpha = 0f; else if (alpha > 1f) alpha = 1f;
                     // midrib + angled lateral veins
-                    float midrib = Mathf.Exp(-av * av * 90f) * (1f - uClamped * .6f);
-                    float veins = Mathf.Pow(Mathf.Abs(Mathf.Sin((uClamped * 9f - av * 2.4f) * Mathf.PI)), 10f) * .12f;
-                    float cup = .86f + .16f * (1f - av / Mathf.Max(edge, .1f)) + .12f * uClamped;
+                    float midrib = MathF.Exp(-av * av * 90f) * (1f - uClamped * .6f);
+                    float sv = MathF.Sin((uClamped * 9f - av * 2.4f) * MathF.PI);
+                    float sv2 = sv * sv; float sv4 = sv2 * sv2;
+                    float veins = (sv4 * sv4 * sv2) * .12f;
+                    float cup = .86f + .16f * (1f - av / (edge > .1f ? edge : .1f)) + .12f * uClamped;
                     float lum = shade * (cup - veins * .5f + midrib * .14f);
                     float r = lum * (.86f + warmth * .16f);
                     float g = lum * (1.04f + warmth * .04f);
@@ -137,9 +173,12 @@ namespace FFXU.Runtime.Looks.Flora
                 {
                     float pxn = (x + .5f) / q;
                     float t = Mathf.Clamp01(((pxn - x0) * dx + (py - y0) * dy) / l2);
-                    float dist = Mathf.Sqrt((pxn - (x0 + dx * t)) * (pxn - (x0 + dx * t)) + (py - (y0 + dy * t)) * (py - (y0 + dy * t)));
                     float w = thick * Mathf.Lerp(1.25f, .45f, t);
-                    if (dist > w + .01f) continue;
+                    float rx = pxn - (x0 + dx * t), ry = py - (y0 + dy * t);
+                    float d2 = rx * rx + ry * ry;
+                    float maxD = w + .01f;
+                    if (d2 > maxD * maxD) continue;
+                    float dist = MathF.Sqrt(d2);
                     float a = Mathf.Clamp01((w - dist) / .012f);
                     BlendPixel(px, stride, ox + x, oy + y, r, g, b, a);
                 }

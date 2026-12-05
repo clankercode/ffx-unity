@@ -27,10 +27,13 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void ProceduralBotanicalAtlasHasNonEmptyQuadrants()
         {
+            FloraTextures.Dispose();
+            FloraTextures.StartPrebuild();
             var tex = FloraTextures.Atlas;
             Assert.That(tex, Is.Not.Null);
             Assert.That(tex.width, Is.EqualTo(512));
             Assert.That(tex.height, Is.EqualTo(512));
+            Assert.That(FloraTextures.PixelBuildMs, Is.GreaterThan(0));
             FloraTextures.Dispose();
         }
 

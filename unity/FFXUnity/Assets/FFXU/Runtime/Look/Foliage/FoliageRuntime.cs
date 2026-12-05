@@ -125,6 +125,7 @@ namespace FFXU.Runtime.Looks.Foliage
         {
             Instance = this;
             _shader = Resources.Load<Shader>("FoliageMap");
+            if (!GameSettings.ForceClassic) FloraTextures.StartPrebuild();
             if (FoliageSelfTest.Wanted) gameObject.AddComponent<FoliageSelfTest>();
         }
 
@@ -210,6 +211,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 return;
             }
             if (!_floor.IsCompleted) return;
+            var buildSw = System.Diagnostics.Stopwatch.StartNew();
             _grassPending = false;
             var floor = _floor is { IsCompletedSuccessfully: true } done ? done.Result : null;
             if (_floor is { IsFaulted: true } failed)
@@ -217,10 +219,10 @@ namespace FFXU.Runtime.Looks.Foliage
             _floor = null;
             Floor = floor;
             bool high = _applied == FoliageQuality.High;
-            _moss?.SetWalkField(floor);
-            var edges = new FloraEdgeMap(floor);
+            if (_moss != null && _moss.MaterialCount > 0) _moss.SetWalkField(floor);
+            var edges = _ground.Count > 0 ? new FloraEdgeMap(floor) : null;
             var world = StateView3D.Instance;
-            if (world != null)
+            if (edges != null && world != null)
             {
                 var posBuf = new List<Vector3>();
                 var idxBuf = new List<int>();
@@ -241,14 +243,6 @@ namespace FFXU.Runtime.Looks.Foliage
                     }
                 }
             }
-            _grass ??= new FoliageGrass();
-            _grass.MaxDistance = high ? 400 : 220;
-            _grass.MaxBlades = high ? 60000 : 25000;
-            _cover ??= new FloraGroundCover();
-            _cover.MaxDistance = high ? 300 : 180;
-            _cover.MaxItems = high ? 14000 : 5000;
-            _detail ??= new FloraDetail();
-            _detail.MaxDistance = 175;
             Func<Vector3, bool>? groundFilter = floor != null ? (Func<Vector3, bool>)(at => OnGround(floor, at)) : null;
             Func<Vector3, bool>? bushGroundFilter = floor != null ? (Func<Vector3, bool>)(at =>
             {
@@ -260,27 +254,42 @@ namespace FFXU.Runtime.Looks.Foliage
                 return away <= 60f && at.y <= f.y + 8f + away * .45f && at.y >= f.y - 25f - away * .8f;
             }) : null;
             // build ground-level bushes & ferns now that walk mesh is known (never floating in mid-air palm/tree crowns)
-            _bushes ??= new FloraBushes();
-            _bushes.MaxDistance = high ? 420 : 240;
-            _bushes.Build(_plantIslands, high, bushGroundFilter);
+            if (_plantIslands.Count > 0)
+            {
+                _bushes ??= new FloraBushes();
+                _bushes.MaxDistance = high ? 420 : 240;
+                _bushes.Build(_plantIslands, high, bushGroundFilter);
+            }
+            else _bushes?.Clear();
             if (_ground.Count == 0)
             {
-                _grass.Clear();
-                _cover.Clear();
+                _grass?.Clear();
+                _cover?.Clear();
             }
             else
             {
-                _grass.Build(_ground, _density, groundFilter, edges.EdgeBoost);
+                _grass ??= new FoliageGrass();
+                _grass.MaxDistance = high ? 400 : 220;
+                _grass.MaxBlades = high ? 60000 : 25000;
+                _cover ??= new FloraGroundCover();
+                _cover.MaxDistance = high ? 300 : 180;
+                _cover.MaxItems = high ? 14000 : 5000;
+                _grass.Build(_ground, _density, groundFilter, edges!.EdgeBoost);
                 _cover.Build(_ground, high ? 18f : 7f, groundFilter, edges);
             }
-            if (high && world != null)
+            if (high && world != null && (_ground.Count > 0 || _treeCanopies.Count > 0))
+            {
+                _detail ??= new FloraDetail();
+                _detail.MaxDistance = 175;
                 _detail.Build(_ground, world.MapParts, _treeCanopies, groundFilter, WaterLevel);
+            }
             else
-                _detail.Clear();
-            Debug.Log($"ffx foliage: {_room}: {Blades} blade(s) in {_grass.BuildMilliseconds:F1} ms, "
-                + $"{_cover.Ferns} fern(s) + {_cover.Clovers} clover(s), "
-                + $"{_detail.Flowers} flower(s) + {_detail.SeedHeads} seed(s) + {_detail.FallenLeaves} fallen leaf(s); "
-                + (floor != null ? $"{_grass.Lifted} off-ground left out [{string.Join(", ", _grass.Parts)}]" : "no walk mesh"));
+                _detail?.Clear();
+            double walkMs = _moss?.WalkFieldUploadMs ?? 0;
+            Debug.Log($"ffx foliage: {_room}: {Blades} blade(s) in {(_grass?.BuildMilliseconds ?? 0f):F1} ms (total {buildSw.Elapsed.TotalMilliseconds:F1} ms, walkField {walkMs:F1} ms, atlas px {FloraTextures.PixelBuildMs:F1} ms / up {FloraTextures.UploadMs:F1} ms), "
+                + $"{(_cover?.Ferns ?? 0)} fern(s) + {(_cover?.Clovers ?? 0)} clover(s), {(_bushes?.BushCount ?? 0)} bush(es) + {(_bushes?.FernCount ?? 0)} bush-fern(s), "
+                + $"{(_detail?.Flowers ?? 0)} flower(s) + {(_detail?.SeedHeads ?? 0)} seed(s) + {(_detail?.FallenLeaves ?? 0)} fallen leaf(s); "
+                + (floor != null && _grass != null ? $"{_grass.Lifted} off-ground left out [{string.Join(", ", _grass.Parts)}]" : "no walk mesh"));
         }
 
         private readonly List<Vector4> _lightDirs = new List<Vector4>(), _lightColours = new List<Vector4>();
@@ -459,8 +468,6 @@ namespace FFXU.Runtime.Looks.Foliage
             float density = high ? 120 : 50;
             _floraPass ??= new FloraDrawPass();
             _moss ??= new FloraMoss();
-            _bushes ??= new FloraBushes();
-            _underwater ??= new FloraUnderwater();
             _plantIslands.Clear();
             _treeCanopies.Clear();
             int totalPlantTris = 0, plantMatCount = 0, groundMatCount = 0;
@@ -550,9 +557,13 @@ namespace FFXU.Runtime.Looks.Foliage
                 if (!isl.UnderWater && (isl.Kind == FoliageKind.Leaf || isl.Kind == FoliageKind.Frond) && isl.HeightWorld >= 38f)
                     _treeCanopies.Add(isl.Middle);
             // build underwater sea grass, kelp ribbons, corals & drifting plant matter whenever the room has water
-            _underwater.MaxDistance = high ? 460 : 280;
-            if (WaterLevel is { } wl) _underwater.Build(parts, wl, WaterArea, high);
-            else _underwater.Clear();
+            if (WaterLevel is { } wl)
+            {
+                _underwater ??= new FloraUnderwater();
+                _underwater.MaxDistance = high ? 460 : 280;
+                _underwater.Build(parts, wl, WaterArea, high);
+            }
+            else _underwater?.Clear();
             Apply(true);
             _density = density;
             _grassPending = true;
@@ -562,8 +573,8 @@ namespace FFXU.Runtime.Looks.Foliage
             foreach (var kv in counts) text.Append(text.Length > 0 ? ", " : "").Append(kv.Key).Append(' ').Append(kv.Value);
             Census = text.ToString();
             Debug.Log($"ffx foliage: {_room} ({_applied}): {plants} plant part(s), {triangles} triangles [{Census}]; "
-                + $"{_ground.Count} grassy ground part(s); moss {_moss.MaterialCount} mat(s), bushes {_bushes.BushCount} + ferns {_bushes.FernCount}, "
-                + $"underwater {_underwater.SeaGrassCount} seagrass + {_underwater.KelpCount} kelp + {_underwater.CoralCount} coral + {_underwater.MoteCount} motes; "
+                + $"{_ground.Count} grassy ground part(s); moss {_moss.MaterialCount} mat(s), "
+                + $"underwater {(_underwater?.SeaGrassCount ?? 0)} seagrass + {(_underwater?.KelpCount ?? 0)} kelp + {(_underwater?.CoralCount ?? 0)} coral + {(_underwater?.MoteCount ?? 0)} motes; "
                 + $"water {(WaterLevel is { } w ? w.ToString("F1") : "none")}; set up in {SetupMs:F1} ms (texture reads {_reads})");
         }
 
