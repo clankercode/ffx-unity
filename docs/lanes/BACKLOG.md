@@ -120,6 +120,9 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
      back to the id in hex for any id with no name. Treat the game's empty ids as blank rows (not selectable),
      and keep the hex fallback for development builds only.
   **Group with:** the CTB framing and Overdrive items above (one battle-UI lane after agy1's `battle-ui-3`).
+- **Battle subtitle overlaps the party panel** (review of B47, 2026-12-06). At 1280×720 the bottom-centre
+  battle subtitle's right edge overlaps FFXU's party panel by about 25 px. It is drawn on top and stays readable.
+  Not a placement bug. A battle-HUD follow-up: shorten or inset the subtitle so it clears the panel at 16:9.
 - **Battle status lines are not shown** (owner, 2026-12-04: "Stole Grenade" never appears). The game shows a
   one-line status window at the top during a battle (steals, item use, "Ability learned", escapes, analyses).
   Find the window in the snapshot (a battle message slot or `Menus`), draw it at the top centre for the game's
@@ -177,10 +180,8 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   what matters is where he walks and what he faces when the view goes back to Game. Ops-cameras code
   (`Runtime/Cameras/`).
 - **The field menu's backdrop may flash for one frame when it closes** (review of B50 results-glass, 2026-12-05).
-  `FieldMenuBackdrop.cs:47` gives its layer the `.ui-dimmer` class; when the fade ends, `PcMenuBackdrop.SetDim(-1)`
-  clears the inline colour and the stylesheet's 0.68 dim shows for a frame before the layer goes. B50 fixed the same
-  flash on the results (3d27499: the layer positioned inline, no class dim). Check with a 60 fps clip of the game's
-  menu (V) closing; fix the same way if it flashes. Small.
+  Checked by B56 `menu-flash` (2026-12-06): it does not. The layer goes off screen in the same update the menu
+  closes, before the fade ends, so the class dim never shows. Glass, Blur and Dim, 60 fps, no flash. No code change.
 - **Third and First person: a nearer camera, see-through scenery, keys for choices** (owner, 2026-12-05 evening).
   Lane B41 `third-person-view` (`docs/lanes/briefs/B41-third-person-view.md`).
   - Third person's distance: back to a third of now (`ThirdBoomHeights` 9.6 → 3.2: "it's very far away a lot of the
@@ -354,7 +355,7 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   (`Runtime/UI/NameEntryView.cs` `TypeGlyph`, `NameEntryRules.cs` around line 130) stops at the game's
   `max_chars` with "Maximum 8 characters." Instead: keep typing, draw the characters past the limit in red (the
   counter too), and disable Confirm (and Enter) until it fits. Lane B53 `name-limit` (agy, 2026-12-05 23:49); the
-  Skip FMV button below waits for sphere-grid, which edits `CutsceneSkip.cs`.
+  Skip FMV button is lane B60 (a new file; it does not edit `CutsceneSkip.cs`).
 - **A "Skip FMV" button in the lower left while a movie plays** (owner, 2026-12-05 evening). Configurable (see
   `GLOSSARY.md`): Settings can turn it off. A click skips the movie the way Ctrl+Shift+Right does (lane
   `cutscene-skip`), only where the game lets it be skipped. Hidden until the mouse moves, both looks. Small.
