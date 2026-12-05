@@ -1,6 +1,7 @@
 // Ported from gd-ffx (https://github.com/yutamago/gd-ffx, commit dc64581), godot/src/EffectDrawView.cs.
 // Copyright (c) the gd-ffx contributors. Licensed under MIT OR Apache-2.0
-// (see THIRD-PARTY-NOTICES.md). Changes for Unity: HLSL and captured hardware blend states.
+// (see THIRD-PARTY-NOTICES.md). Changes for Unity: HLSL and captured hardware blend states; the blend between
+// updates above 1x (lane B27).
 Shader "FFXU/Classic/Effect"
 {
     Properties {
@@ -41,10 +42,17 @@ Shader "FFXU/Classic/Effect"
             CBUFFER_START(UnityPerMaterial)
             float _Form,_AddressU,_AddressV;
             CBUFFER_END
-            struct Attributes { float3 p:POSITION; float4 c:COLOR; float2 uv:TEXCOORD0; };
+            // Lane B27: above 1x the effects move between the game's updates on the GPU. Each vertex carries where its
+            // blend starts (TEXCOORD1, TEXCOORD2: the capture before's position and colour, or its own when it has no
+            // match) and _ffx_fx_t is how far along this drawn frame is. At 1 (1x, or no blend) the capture is drawn as
+            // it is, exactly: the branch takes it whole rather than a lerp's rounding.
+            float _ffx_fx_t;
+            struct Attributes { float3 p:POSITION; float4 c:COLOR; float2 uv:TEXCOORD0; float3 p0:TEXCOORD1; float4 c0:TEXCOORD2; };
             struct Varyings { float4 p:SV_POSITION; float4 c:COLOR; float2 uv:TEXCOORD0; };
             Varyings Vert(Attributes i) {
-                Varyings o; o.p=TransformObjectToHClip(i.p); o.c=i.c; o.uv=i.uv; return o;
+                float3 p=i.p; float4 c=i.c;
+                if (_ffx_fx_t<1) { p=lerp(i.p0,i.p,_ffx_fx_t); c=lerp(i.c0,i.c,_ffx_fx_t); }
+                Varyings o; o.p=TransformObjectToHClip(p); o.c=c; o.uv=i.uv; return o;
             }
             float Address(float v,float mode) {
                 if (mode<1.5) return frac(v);

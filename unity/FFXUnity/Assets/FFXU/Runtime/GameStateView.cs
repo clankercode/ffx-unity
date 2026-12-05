@@ -111,7 +111,9 @@ public sealed class GameStateView
                 _update = next.Update;
                 Decoded++;
                 Error = "";
-                Cut = IsCut(Previous, Current);
+                // 1 at 1× and below even where the host folds ticks (Baaj: 2 an update at 1×): 1× as before B27
+                Span = FixedLimits || !Effects.UpdateCursor.Steps(Effects.RunningSpeedNow.Of(game)) ? 1 : TicksBetween(Previous, Current);
+                Cut = IsCut(Previous, Current, Span);
                 if (Cut) Cuts++;
             }
             catch (FormatException e)
@@ -156,7 +158,32 @@ public sealed class GameStateView
             _spares.Add(s);
     }
 
-    private static bool IsCut(Snapshot? p, Snapshot? c)
+    /// <summary>
+    /// Lane B27: the game ticks (30 a game second) between Previous and Current, 1 to <see cref="MostTicks"/>. Above
+    /// 1× one update runs several of the game's ticks (<c>Sg_FrameSync</c> turns up to 0.3 s into ticks), and
+    /// everything moves that much further in it: the camera's turn and field-of-view limits and the characters' and
+    /// objects' warp limits, made for one tick, are this many times larger. The camera's distance limit is not: a
+    /// camera cut is a jump of 146-160 units (save 7's battle) and the camera moves a few units an update even at ×4,
+    /// so 100 still tells them apart. Always 1 at 1× and below, so nothing changes there.
+    /// </summary>
+    public float Span { get; private set; } = 1;
+
+    /// <summary>Lane B27: <c>--fixed-cut-limits</c> keeps the one-tick limits at every speed (the old way, for the before clip).</summary>
+    internal static bool FixedLimits = GameSettings.Flag("fixed-cut-limits");
+
+    /// <summary><c>Sg_FrameSync</c>'s cap: 0.3 s of game time, 9 ticks.</summary>
+    public const float MostTicks = 9;
+
+    /// <summary>The game ticks between two snapshots, from their game clocks (1 when unknown).</summary>
+    internal static float TicksBetween(Snapshot? p, Snapshot? c)
+    {
+        if (p == null || c == null || ReferenceEquals(p, c)) return 1;
+        double ticks = (c.GameTime - p.GameTime) * 30.0;
+        // the clock between two updates is about a whole number of ticks; a little over one is still one
+        return ticks > 1.5 ? (float)Math.Min(Math.Round(ticks), MostTicks) : 1;
+    }
+
+    internal static bool IsCut(Snapshot? p, Snapshot? c, float span = 1)
     {
         if (p == null || c == null || ReferenceEquals(p, c))
             return false;
@@ -166,12 +193,13 @@ public sealed class GameStateView
             return false;
         var a = CameraTransform(p.Camera.World);
         var b = CameraTransform(c.Camera.World);
+        // not scaled by span: a real cut moves the camera further than it ever moves in 9 ticks (see Span)
         if (Vector3.Distance(a.Origin, b.Origin) > CutDistance * Scale)
             return true;
-        if (Quaternion.Angle(a.Rotation, b.Rotation) > CutDegrees)
+        if (Quaternion.Angle(a.Rotation, b.Rotation) > Mathf.Min(CutDegrees * span, 170f))
             return true;
         var fov = Mathf.Max(Mathf.Abs(p.Camera.FovY), 1e-3f);
-        return Mathf.Abs(c.Camera.FovY - p.Camera.FovY) / fov > CutFov;
+        return Mathf.Abs(c.Camera.FovY - p.Camera.FovY) / fov > CutFov * span;
     }
 
     /// <summary>Whether a character is interpolated between its two updates (no cut, no warp).</summary>
@@ -181,8 +209,8 @@ public sealed class GameStateView
             return false;
         var a = FieldTransform(previous.World);
         var b = FieldTransform(current.World);
-        return Vector3.Distance(a.Origin, b.Origin) <= WarpDistance * Scale
-            && Quaternion.Angle(a.Rotation, b.Rotation) <= WarpDegrees;
+        return Vector3.Distance(a.Origin, b.Origin) <= WarpDistance * Scale * Span
+            && Quaternion.Angle(a.Rotation, b.Rotation) <= Mathf.Min(WarpDegrees * Span, 179f);
     }
 
     // ---- spaces ----------------------------------------------------------------

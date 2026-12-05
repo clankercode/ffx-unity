@@ -90,8 +90,10 @@ namespace FFXU.Runtime.Effects.Remaster
         private static readonly Dictionary<string, string> FootstepKeys = new();
         // the events whose classic draws are skipped: owner keys, the newest RememberedEvents of them
         private const int RememberedEvents = 256;
-        private static readonly HashSet<uint> Taken = new();
-        private static readonly Queue<uint> TakenOrder = new(RememberedEvents);
+        // both hold one more than is remembered for a moment (the new event goes in before the oldest goes out),
+        // and are sized for that from the start: taking an event never grows them
+        private static readonly HashSet<uint> Taken = new(RememberedEvents + 1);
+        private static readonly Queue<uint> TakenOrder = new(RememberedEvents + 1);
 
         private static uint _lastTaken;
         /// <summary>
@@ -142,6 +144,16 @@ namespace FFXU.Runtime.Effects.Remaster
         /// <summary>The replacement registered under <paramref name="key"/>, or null.</summary>
         public static EffectReplacement Find(string key) => key != null && Entries.TryGetValue(key, out var entry) ? entry.Handler : null;
         private static bool On(Entry entry) => Master && IsEnabled(entry.Setting);
+        /// <summary>
+        /// Why nothing stands in for <paramref name="key"/>'s effect, for the checks: null when a replacement is
+        /// registered and switched on (it may still refuse an event: <see cref="EffectReplacement.Accepts"/>).
+        /// </summary>
+        public static string WhyOff(string key)
+        {
+            if (key == null || !Entries.TryGetValue(key, out var entry)) return $"no replacement is registered under {key ?? "(no key)"}";
+            if (!Master) return "the effects are switched to Classic";
+            return IsEnabled(entry.Setting) ? null : $"the '{entry.Setting}' switch is off";
+        }
         /// <summary>
         /// Some replacement is registered and switched on: it stands in for its classic effect whenever the game
         /// plays it. False is "Effects: Classic" in effect, whatever was asked for.

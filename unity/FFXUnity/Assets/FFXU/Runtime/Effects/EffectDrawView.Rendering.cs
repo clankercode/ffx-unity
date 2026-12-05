@@ -92,17 +92,77 @@ namespace FFXU.Runtime.Effects
 
         internal EffectDrawView() => _mesh.MarkDynamic();
 
-        internal void Tick(FfxGame game, Snapshot state, long decoded, TextureFetcher fetch)
+        /// <summary>
+        /// Lane B27: the update whose capture is drawn. Updates come in bursts above 1× (two between drawn frames, then
+        /// none), so the capture steps one update a drawn frame, at most one behind the newest, instead of jumping to
+        /// the newest: every effect texture frame is shown where the display keeps up with the game. At 1× it is the
+        /// newest, as before.
+        /// </summary>
+        private UpdateCursor _cursor = UpdateCursor.Start;
+        private long _wanted = -1;
+        /// <summary>Lane B27, for the checks: the update drawn and the newest when it was chosen.</summary>
+        internal (long Drawn, long Newest) Cursor => (_cursor.Shown, _newest);
+        private long _newest = -1;
+        /// <summary>Lane B27: <c>--no-frame-cursor</c> draws the newest capture each frame (the old way, for the before clip).</summary>
+        internal static bool NoCursor = GameSettings.Flag("no-frame-cursor");
+
+        /// <summary>Lane B27: the effects' geometry moved between captures above 1× (positions and colours, not UVs).</summary>
+        private readonly EffectBlend _blend = new();
+        private int _usedIndices;
+        // the blend last uploaded: a frame at the same moment (alpha held at 1 until the next update) uploads nothing
+        private float _uploadedAlpha = -1;
+        /// <summary>Lane B27: <c>--no-fx-blend</c> draws each capture's geometry as it is (the old way).</summary>
+        internal static bool NoBlend = GameSettings.Flag("no-fx-blend");
+        /// <summary>Lane B27, for the checks: draws of the shown capture blended from the one before.</summary>
+        internal int Blended => _blend.Blending ? _blend.Matched : 0;
+        /// <summary>Lane B27, for the checks: the positions drawn this frame (the blend's while blending, else the capture's).</summary>
+        internal Vector3[] DrawnPositions
+        {
+            get
+            {
+                // as ClassicEffect draws them: lerp(start, capture, weight) while blending (a check's copy; not drawn)
+                if (!_blend.Blending || !_startsUploaded) return Capture.Positions;
+                float t = BlendWeight;
+                Grow(ref _drawnForChecks, Capture.VertexCount);
+                for (int i = 0; i < Capture.VertexCount; i++)
+                    _drawnForChecks[i] = t >= 1 ? Capture.Positions[i] : Vector3.LerpUnclamped(_blend.StartPositions[i], Capture.Positions[i], t);
+                return _drawnForChecks;
+            }
+        }
+        private Vector3[] _drawnForChecks = new Vector3[1024];
+        /// <summary>Lane B27, for the checks: what the last Tick did (0 nothing, 1 the blend moved, 2 a capture read and built,
+        /// 3 the same capture read again), and how many times it read a capture that was already shown.</summary>
+        internal int LastPath { get; private set; }
+        internal int Rereads { get; private set; }
+
+        /// <summary>
+        /// One drawn frame. <paramref name="alpha"/> is where between the last two game updates this frame is (the
+        /// characters' blend) and <paramref name="speed"/> the speed the game runs at: above 1× the capture's geometry
+        /// is blended from the capture shown before it by <paramref name="alpha"/>; at 1× it is drawn as it is.
+        /// </summary>
+        internal void Tick(FfxGame game, Snapshot state, long decoded, TextureFetcher fetch, float alpha = 1, double speed = 1)
         {
             if (Disabled || !_shader) return;
-            bool fresh = decoded != _seen || _level != state.World.Level;
+            if (_level != state.World.Level) { _cursor.Reset(); _blend.Reset(); }
+            bool blend = !NoBlend && UpdateCursor.Steps(speed);
+            // back at 1× (or the blend switched off): the mesh may hold a blended moment of the shown capture, so it
+            // is drawn again as the game has it, whether or not a new capture comes this frame
+            if (!blend && _blend.Stop()) _pending = true;
+            _newest = state.Update;
+            long wanted = NoCursor ? state.Update : _cursor.Next(state.Update, speed);
+            bool fresh = decoded != _seen || _level != state.World.Level || wanted != _wanted;
+            LastPath = 0;
             if (fresh)
             {
-                _seen = decoded; _level = state.World.Level;
-                bool valid = ReadCapture(game, state.Update);
+                LastPath = wanted == Capture.Update && _level == state.World.Level ? 3 : 2;
+                if (LastPath == 3) Rereads++;
+                _seen = decoded; _level = state.World.Level; _wanted = wanted;
+                bool valid = ReadCapture(game, (uint)wanted);
                 // The ABI can fall back to the latest capture if this update is not ready.
                 // Owners must always be fetched for the update actually decoded.
-                if (!valid || Capture.Update < state.Update) _seen = -1;
+                if (!valid || Capture.Update < wanted) _seen = -1;
+                // the update asked for was no longer kept: the cursor goes on from what was drawn
+                if (valid && Capture.Update != wanted && !NoCursor) _cursor.Showed(Capture.Update);
                 _owners.Index(valid ? game.EffectDrawOwnersInto(Capture.Update, ref _owners.Bytes) : 0, Capture.Draws.Count);
                 _fxOwnersLength = valid && Remaster.EffectReplacements.AnyOn ? game.FxDrawOwnersInto(Capture.Update, ref _fxOwners) : 0;
                 // Lane R1: when the update asked for is no longer kept, the game hands out its newest capture,
@@ -114,7 +174,7 @@ namespace FFXU.Runtime.Effects
                     if (owned >= 0 && owned != Capture.Update)
                     {
                         valid = ReadCapture(game, (uint)owned);
-                        if (!valid || Capture.Update < state.Update) _seen = -1;
+                        if (!valid || Capture.Update < wanted) _seen = -1;
                         _owners.Index(valid ? game.EffectDrawOwnersInto(Capture.Update, ref _owners.Bytes) : 0, Capture.Draws.Count);
                         _fxOwnersLength = valid ? game.FxDrawOwnersInto(Capture.Update, ref _fxOwners) : 0;
                         FxOwnerRetakes++;
@@ -124,9 +184,49 @@ namespace FFXU.Runtime.Effects
                 CaptureChosen?.Invoke(game, state);
                 Remaster.EffectReplacements.BeginCapture();
                 Revision++;
+                if (valid) _blend.Begin(Capture, blend); else _blend.Reset();
             }
-            else if (!_pending) return;
-            Build(state.Update, fetch);
+            else if (!_pending)
+            {
+                // the same capture, a frame later: only its blended geometry moves
+                if (_blend.Blending && _usedIndices > 0 && Mathf.Clamp01(alpha) != _uploadedAlpha) { _uploadedAlpha = Mathf.Clamp01(alpha); LastPath = 1; }
+                return;
+            }
+            Build((uint)wanted, fetch, alpha);
+        }
+
+        /// <summary>
+        /// A new capture, blended above 1×: uploaded whole with each vertex's blend start (the capture before's place
+        /// for a matched draw, its own otherwise), so the shader moves it between the two updates. The frames after,
+        /// until the next capture, upload nothing: only <see cref="BlendWeight"/> moves.
+        /// </summary>
+        private void UploadBlended(float alpha)
+        {
+            _uploadedAlpha = Mathf.Clamp01(alpha);
+            _startsUploaded = true;
+            _blend.Starts(Capture);
+            Sanitise(_blend.StartPositions, Capture.VertexCount);
+            Upload(_mesh, Capture.Positions, Capture.Colours, Capture.Uvs, Capture.VertexCount, _indices, _parts,
+                _blend.StartPositions, _blend.StartColours);
+        }
+
+        /// <summary>
+        /// Lane B27: how far this drawn frame is between the capture before and the one shown (ClassicEffect's
+        /// <c>_ffx_fx_t</c>, set before the effects are drawn): 1, the capture as it is, unless a capture is blended.
+        /// </summary>
+        internal float BlendWeight => _blend.Blending && _startsUploaded ? _uploadedAlpha : 1f;
+        // whether the mesh holds the shown capture's blend starts: a blended capture that draws nothing (every draw
+        // waiting on its texture, say) returns from Build before UploadBlended, and its weight is not the last one's
+        private bool _startsUploaded;
+        private static readonly int FxWeightId = Shader.PropertyToID("_ffx_fx_t");
+        /// <summary>Sets <c>_ffx_fx_t</c> for this frame's draws (the main thread, once a drawn frame, whatever Tick did).</summary>
+        internal void SetBlendWeight() => Shader.SetGlobalFloat(FxWeightId, BlendWeight);
+        internal static void SetBlendWeight(float weight) => Shader.SetGlobalFloat(FxWeightId, weight);
+
+        private static void Sanitise(Vector3[] positions, int count)
+        {
+            for (int i = 0; i < count; i++)
+                if (!ValidPoint(positions[i])) positions[i] = Vector3.zero;
         }
 
         private bool ReadCapture(FfxGame game, uint update)
@@ -138,9 +238,10 @@ namespace FFXU.Runtime.Effects
             return false;
         }
 
-        private void Build(uint update, TextureFetcher fetch)
+        private void Build(uint update, TextureFetcher fetch, float alpha = 1)
         {
             _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); Array.Clear(NeedsCopy, 0, NeedsCopy.Length); _pending = false;
+            _startsUploaded = false;
             int used = 0, drawn = 0, textured = 0;
             Grow(ref _indices, Capture.IndexCount);
             for (int i = 0; i < Capture.Draws.Count; i++)
@@ -180,9 +281,10 @@ namespace FFXU.Runtime.Effects
                 else _parts.Add((material, d.Pass, first, used - first, topology));
             }
             Shown = (drawn, textured, update);
+            _usedIndices = used;
             if (used == 0) return;
-            for (int i = 0; i < Capture.VertexCount; i++)
-                if (!ValidPoint(Capture.Positions[i])) Capture.Positions[i] = Vector3.zero;
+            Sanitise(Capture.Positions, Capture.VertexCount);
+            if (_blend.Blending) { UploadBlended(alpha); return; }
             Upload(_mesh, Capture.Positions, Capture.Colours, Capture.Uvs, Capture.VertexCount, _indices, _parts);
         }
 
@@ -190,8 +292,21 @@ namespace FFXU.Runtime.Effects
         /// Puts one capture's vertices and its parts' primitives in <paramref name="mesh"/>, replacing the last
         /// capture's whole. The arrays may be longer than what is used.
         /// </summary>
+        // the colours as the starts' channel takes them (Vector4), for an upload without starts (main thread only)
+        private static Vector4[] _colourStarts = new Vector4[1024];
+
         public static void Upload(Mesh mesh, Vector3[] positions, Color[] colours, Vector2[] uvs, int vertices, int[] indices,
             List<(Material Material, int Pass, int First, int Count, MeshTopology Topology)> parts)
+            => Upload(mesh, positions, colours, uvs, vertices, indices, parts, null, null);
+
+        /// <summary>
+        /// As above, with each vertex's blend start (lane B27, ClassicEffect's TEXCOORD1 and TEXCOORD2): the shader
+        /// draws lerp(start, vertex, <c>_ffx_fx_t</c>). Without starts, each vertex starts where it is, so it does not
+        /// move whatever the weight.
+        /// </summary>
+        public static void Upload(Mesh mesh, Vector3[] positions, Color[] colours, Vector2[] uvs, int vertices, int[] indices,
+            List<(Material Material, int Pass, int First, int Count, MeshTopology Topology)> parts,
+            Vector3[] startPositions, Vector4[] startColours)
         {
             // The last capture goes first, triangles and all: Unity refuses a vertex upload that is smaller than
             // what the mesh's triangles still name, and the mesh then keeps the old vertices under the new parts
@@ -201,6 +316,14 @@ namespace FFXU.Runtime.Effects
             mesh.SetVertices(positions, 0, vertices, UploadFlags);
             mesh.SetColors(colours, 0, vertices, UploadFlags);
             mesh.SetUVs(0, uvs, 0, vertices, UploadFlags);
+            mesh.SetUVs(1, startPositions ?? positions, 0, vertices, UploadFlags);
+            if (startColours != null) mesh.SetUVs(2, startColours, 0, vertices, UploadFlags);
+            else
+            {
+                Grow(ref _colourStarts, vertices);
+                for (int i = 0; i < vertices; i++) _colourStarts[i] = colours[i];
+                mesh.SetUVs(2, _colourStarts, 0, vertices, UploadFlags);
+            }
             mesh.indexFormat = IndexFormat.UInt32;
             mesh.subMeshCount = parts.Count;
             for (int i = 0; i < parts.Count; i++)
@@ -242,9 +365,12 @@ namespace FFXU.Runtime.Effects
         private static bool ValidVertex(Frame capture, int i) =>
             ValidPoint(capture.Positions[i]) && (KeepUnset || !Unset(capture.Colours[i]));
 
-        private static bool ValidPoint(Vector3 p) => Mathf.Abs(p.x) < 1e7f && Mathf.Abs(p.y) < 1e7f && Mathf.Abs(p.z) < 1e7f;
+        /// <summary>Lane B27: a kept vertex the effects' blend may start from (what <see cref="ValidVertex"/> draws).</summary>
+        internal static bool Blendable(Vector3 p, Color c) => ValidPoint(p) && (KeepUnset || !Unset(c));
 
-        private static bool Unset(Color c) => !(c.r >= -.001f && c.r <= 8 && c.g >= -.001f && c.g <= 8 && c.b >= -.001f && c.b <= 8 && c.a >= -.001f && c.a <= 8);
+        internal static bool ValidPoint(Vector3 p) => Mathf.Abs(p.x) < 1e7f && Mathf.Abs(p.y) < 1e7f && Mathf.Abs(p.z) < 1e7f;
+
+        internal static bool Unset(Color c) => !(c.r >= -.001f && c.r <= 8 && c.g >= -.001f && c.g <= 8 && c.b >= -.001f && c.b <= 8 && c.a >= -.001f && c.a <= 8);
 
         private Material MaterialFor(string name, Look l, bool linear, uint update, TextureFetcher fetch)
         {
