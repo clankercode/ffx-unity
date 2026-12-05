@@ -76,6 +76,16 @@ so Classic draws exactly what it drew before.
 - **Strength table** (`ShadowRule.Table`): Besaid's huts and lodge (`bsvr01`..`bsvr06`) at 0.3. Their key light is
   as bright as the beach's, so the rule alone gave them full outdoor shade.
 
+- **What the rule gave in practice** (`--selftest-shadows` over developer saves 3, 7, 8, 13, 15, 22, 30, 33, 39,
+  46, 53, 62, 84, 95, 2026-12-05). The game's key light is bright against its ambient in every room logged, so the
+  strength formula gave the full 0.55 everywhere: it doesn't tell rooms apart. What keeps dark rooms dark is the
+  receive term. The baked colour's brightness gates the shade, so in the temple's great hall (`bsyt00`), Zanarkand at
+  night (`zkrn00`), the ship (`cdsp00`) and the Calm Lands' gorge (`kami03`) fewer than 1,300 pixels change. Rooms
+  that read too dark go in the table.
+- **Clamped light** (the lead's check): Zanarkand's key light sits at −5° (from below) and is clamped to 40°; Luca's
+  `luca06` key light is 9° from the camera's view (behind the camera); Kilika's woods (`klyt00`) is the steepest
+  seen, at 64°. None of the pictures taken shows a shadow that reads wrong.
+
 ### Blob shadows
 
 FFXU draws none (above), so nothing is hidden. If a later lane draws the game's blobs, they belong to Classic. In
