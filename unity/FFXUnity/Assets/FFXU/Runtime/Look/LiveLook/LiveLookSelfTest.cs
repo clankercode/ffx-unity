@@ -372,8 +372,15 @@ namespace FFXU.Runtime.Looks
             var shots = new Dictionary<string, Texture2D>();
             try
             {
-                if (GameSettings.Arg("battle") != null)
+                if (GameSettings.Arg("battle") is { } battleArg)
                 {
+                    while (!Late() && !(FieldReady() && GameHost.Instance?.View.Current is { World: { PlayerControl: true } })) yield return null;
+                    if (Late()) { Finish(false, "field never gave control for battle"); yield break; }
+                    var bp = battleArg.Split(',');
+                    int f = int.Parse(bp[0], System.Globalization.CultureInfo.InvariantCulture);
+                    int g = bp.Length > 1 ? int.Parse(bp[1], System.Globalization.CultureInfo.InvariantCulture) : 0;
+                    int fm = bp.Length > 2 ? int.Parse(bp[2], System.Globalization.CultureInfo.InvariantCulture) : 0;
+                    if (GameHost.Instance?.Game?.RequestBattle(f, g, fm) != true) { Finish(false, $"battle {battleArg} refused"); yield break; }
                     while (!Late() && !(GameHost.Instance is { Started: true } h && h.View.Current is { World: { Battle: true } }
                         && UI.Ui.Instance is { BattleHudShown: true })) yield return null;
                     if (Late()) { Finish(false, "battle never started"); yield break; }
@@ -392,7 +399,8 @@ namespace FFXU.Runtime.Looks
                 }
                 else
                 {
-                    while (!Late() && !(FieldReady() && UI.Ui.Instance?.Pause is { Warm: true })) yield return null;
+                    while (!Late() && !(FieldReady() && UI.Ui.Instance?.Pause is { Warm: true }
+                        && GameHost.Instance?.View.Current is { World: { PlayerControl: true } })) yield return null;
                     if (Late()) { Finish(false, "field never became ready"); yield break; }
                     double settle = Time.realtimeSinceStartupAsDouble + 1.0;
                     while (Time.realtimeSinceStartupAsDouble < settle) yield return null;
@@ -427,17 +435,20 @@ namespace FFXU.Runtime.Looks
                         if (ui.Pause.Blocking) problems.Add("Esc did not close Settings");
                     }
 
-                    // 2) Field menu (Triangle = V)
-                    for (int k = 0; k < 15; k++) yield return null;
+                    // 2) Field menu (Triangle = V; hold long enough for the 30 Hz game to sample)
+                    double pauseAfterEsc = Time.realtimeSinceStartupAsDouble + 0.3;
+                    while (Time.realtimeSinceStartupAsDouble < pauseAfterEsc) yield return null;
                     Press(Key.V);
-                    for (int k = 0; k < 4; k++) yield return null;
+                    double holdV = Time.realtimeSinceStartupAsDouble + 0.25;
+                    while (Time.realtimeSinceStartupAsDouble < holdV) yield return null;
                     Press();
                     wait = Time.realtimeSinceStartupAsDouble + 5.0;
                     while (!ui.FieldBackdropOpen && Time.realtimeSinceStartupAsDouble < wait) yield return null;
                     if (!ui.FieldBackdropOpen) problems.Add("V did not open field menu backdrop");
                     else
                     {
-                        for (int k = 0; k < 15; k++) yield return null;
+                        double glassSettle = Time.realtimeSinceStartupAsDouble + 0.35;
+                        while (Time.realtimeSinceStartupAsDouble < glassSettle) yield return null;
                         Press(Key.F7); yield return null; Press();
                         if (!LiveLook.Classic) problems.Add("field menu: F7 did not switch to Classic");
                         if (ui.FieldBackdropOpen) problems.Add("field menu: backdrop stayed open in Classic");
@@ -447,7 +458,8 @@ namespace FFXU.Runtime.Looks
                         Press(Key.F7); yield return null; Press();
                         if (LiveLook.Classic) problems.Add("field menu: second F7 did not switch back to Remastered");
                         if (!ui.FieldBackdropOpen) problems.Add("field menu: backdrop did not return in Remastered");
-                        for (int k = 0; k < 15; k++) yield return null;
+                        double backSettle = Time.realtimeSinceStartupAsDouble + 0.35;
+                        while (Time.realtimeSinceStartupAsDouble < backSettle) yield return null;
                         yield return Shot("awkward-fieldmenu-remastered", shots);
                     }
                 }
