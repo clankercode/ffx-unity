@@ -1162,6 +1162,10 @@ namespace MoonSharp.Interpreter.Execution.VM
 
 			if (rs != null && ls != null)
 			{
+				// FFXU patch (lane B62): enforce optional string length cap on `..` concatenation.
+				int maxLen = m_Script.Options.MaxStringLength;
+				if (maxLen > 0 && (long)ls.Length + rs.Length > maxLen)
+					throw new ScriptRuntimeException("string concatenation: the result would be over 1 MiB");
 				m_ValueStack.Push(DynValue.NewString(ls + rs));
 				return instructionPtr;
 			}

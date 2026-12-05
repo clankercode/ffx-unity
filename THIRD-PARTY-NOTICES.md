@@ -165,7 +165,7 @@ FXAA 3.11's licence (compiled into the shipped FXAA shader):
 mods (lane B62, `docs/modding.md`). Copyright (c) 2014-2016 Marco Mastropaolo;
 parts of its string library come from KopiLua, copyright (c) 2012 LoDC. BSD
 3-Clause License (full text below, also in `Plugins/MoonSharp/LICENSE.txt`).
-Only the interpreter is vendored (no debugger, REPL or icon). FFXU's two small
+Only the interpreter is vendored (no debugger, REPL or icon). FFXU's three small
 changes, each marked `FFXU patch (lane B62)` in the source:
 
 1. `Platforms/PlatformAutoDetector.cs`: Unity 6 is detected as Unity
@@ -173,6 +173,11 @@ changes, each marked `FFXU patch (lane B62)` in the source:
    scripts only through FFXU's sandboxed `require`).
 2. `Script.cs`: a debugger without the byte-code capability is not sent the byte
    code as text on each load (FFXU's per-call time budget is a debugger hook).
+3. `ScriptOptions.cs`, `Execution/VM/Processor/Processor_InstructionLoop.cs`,
+   `Interop/LuaStateInterop/LuaBase.cs`, `CoreLib/StringLib/KopiLua_StrLib.cs`:
+   optional `MaxStringLength` cap (for `..`, `string.gsub` and `string.format`)
+   and `NativeStepCheck` hook inside pattern-matching loops so a mod cannot
+   bypass its memory or time budget in native string operations.
 
 MoonSharp's licence (compiled into the shipped player):
 

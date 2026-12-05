@@ -15,3 +15,6 @@ FFXU's changes, each marked `FFXU patch (lane B62)` in the source:
    their scripts through FFXU's own sandboxed `require`).
 2. `Script.cs`: a debugger without the byte-code capability is not sent the whole byte code as text on each load
    (FFXU's per-call time budget is a debugger hook).
+3. `ScriptOptions.cs`, `Execution/VM/Processor/Processor_InstructionLoop.cs`, `Interop/LuaStateInterop/LuaBase.cs`,
+   `CoreLib/StringLib/KopiLua_StrLib.cs`: optional `MaxStringLength` cap and `NativeStepCheck` budget hook so native
+   string concatenation, `gsub`/`format` buffers and pattern-matching loops respect the sandbox limits.

@@ -104,19 +104,32 @@ namespace MoonSharp.Interpreter.Interop.LuaStateInterop
 			return LuaLCheckLString(luaState, p, out l);
 		}
 
+		// FFXU patch (lane B62): enforce optional ScriptOptions.MaxStringLength on LuaLBuffer writes (gsub/format).
+		private static void CheckBuffer(LuaLBuffer b, long add)
+		{
+			int max = b.LuaState.ExecutionContext.GetScript().Options.MaxStringLength;
+			if (max > 0 && (long)b.StringBuilder.Length + add > max)
+				throw new ScriptRuntimeException("{0}: the result would be over 1 MiB", b.LuaState.FunctionName ?? "string");
+		}
+
 		protected static void LuaLAddValue(LuaLBuffer b)
 		{
-			b.StringBuilder.Append(b.LuaState.Pop().ToPrintString());
+			string s = b.LuaState.Pop().ToPrintString();
+			CheckBuffer(b, s.Length);
+			b.StringBuilder.Append(s);
 		}
 
 		protected static void LuaLAddLString(LuaLBuffer b, CharPtr s, uint p)
 		{
+			CheckBuffer(b, p);
 			b.StringBuilder.Append(s.ToString((int)p));
 		}
 
 		protected static void LuaLAddString(LuaLBuffer b, string s)
 		{
-			b.StringBuilder.Append(s.ToString());
+			string str = s.ToString();
+			CheckBuffer(b, str.Length);
+			b.StringBuilder.Append(str);
 		}
 
 
@@ -159,6 +172,7 @@ namespace MoonSharp.Interpreter.Interop.LuaStateInterop
 
 		protected static void LuaLAddChar(LuaLBuffer b, char p)
 		{
+			CheckBuffer(b, 1);
 			b.StringBuilder.Append(p);
 		}
 

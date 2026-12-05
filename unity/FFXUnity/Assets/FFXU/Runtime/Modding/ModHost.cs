@@ -42,6 +42,7 @@ namespace FFXU.Modding
         /// <summary>Log lines a mod may write per second (the rest are dropped, with one line saying so).</summary>
         public const int LogLinesPerSecond = 50;
         public const int PanelLines = 16, PanelLineLength = 120, TitleLength = 64, ToastLength = 120;
+        public const int MaxStringLength = 1 << 20, MaxUnpack = 8192;
         public const string SettingsFile = "settings.toml";
 
         internal static readonly string[] EventNames = { "update", "frame", "map_loaded", "battle_start", "battle_end", "menu_opened" };
@@ -230,6 +231,8 @@ end";
         {
             var script = new Script(Modules);
             script.Options.DebugPrint = s => ModLog(m, s);
+            script.Options.MaxStringLength = MaxStringLength;
+            script.Options.NativeStepCheck = m.Budget.Check;
             script.AttachDebugger(m.Budget);
             m.Script = script;
             var g = script.Globals;
@@ -252,6 +255,14 @@ end";
                 GuardTableMutator(tbl, "insert");
                 GuardTableMutator(tbl, "remove");
                 GuardTableMutator(tbl, "sort");
+                tbl.Set("concat", DynValue.NewCallback((c, a) => TableConcat(m, c, a), "concat"));
+                var origUnpack = tbl.Get("unpack");
+                if (!origUnpack.IsNil())
+                {
+                    var safeUnpack = DynValue.NewCallback((c, a) => TableUnpack(origUnpack, c, a), "unpack");
+                    tbl.Set("unpack", safeUnpack);
+                    if (!g.Get("unpack").IsNil()) g.Set("unpack", safeUnpack);
+                }
             }
             g.Set("print", DynValue.NewCallback((c, a) => { ModLog(m, Join(a)); return DynValue.Nil; }, "print"));
             g.Set("require", DynValue.NewCallback((c, a) => Require(m, a), "require"));
@@ -349,11 +360,64 @@ end";
             if (s.Length == 0 && sep.Length == 0 || n < 1) return DynValue.NewString("");
             if (double.IsPositiveInfinity(n)) throw new ScriptRuntimeException("string.rep: the result would be over 1 MiB");
             double size = n * s.Length + (n - 1) * sep.Length;
-            if (!(size <= (1 << 20))) throw new ScriptRuntimeException("string.rep: the result would be over 1 MiB");
+            if (!(size <= MaxStringLength)) throw new ScriptRuntimeException("string.rep: the result would be over 1 MiB");
             int count = (int)n;
             var b = new StringBuilder((int)size);
             for (int i = 0; i < count; i++) { if (i != 0) b.Append(sep); b.Append(s); }
             return DynValue.NewString(b.ToString());
+        }
+
+        private static int TableLength(ScriptExecutionContext c, DynValue vlist)
+        {
+            DynValue meta = c.GetMetamethod(vlist, "__len");
+            if (meta == null) return vlist.Table.Length;
+            double? len = c.GetScript().Call(meta, vlist).CastToNumber();
+            if (len == null) throw new ScriptRuntimeException("object length is not a number");
+            return (int)len.Value;
+        }
+
+        private static DynValue TableConcat(Mod m, ScriptExecutionContext c, CallbackArguments a)
+        {
+            DynValue vlist = a.AsType(0, "concat", DataType.Table, false);
+            DynValue vsep = a.AsType(1, "concat", DataType.String, true);
+            DynValue vstart = a.AsType(2, "concat", DataType.Number, true);
+            DynValue vend = a.AsType(3, "concat", DataType.Number, true);
+            Table list = vlist.Table;
+            string sep = vsep.IsNil() ? "" : vsep.String;
+            int start = vstart.IsNilOrNan() ? 1 : (int)vstart.Number;
+            int end = vend.IsNilOrNan() ? TableLength(c, vlist) : (int)vend.Number;
+            if (end < start) return DynValue.NewString("");
+            var sb = new StringBuilder();
+            int steps = 0;
+            for (int i = start; i <= end; i++)
+            {
+                if ((++steps & 255) == 0) m.Budget.Check();
+                DynValue v = list.Get(i);
+                if (v.Type != DataType.Number && v.Type != DataType.String)
+                    throw new ScriptRuntimeException("invalid value ({1}) at index {0} in table for 'concat'", i, v.Type.ToLuaTypeString());
+                string s = v.ToPrintString();
+                long add = (i != start ? (long)sep.Length : 0) + s.Length;
+                if ((long)sb.Length + add > MaxStringLength)
+                    throw new ScriptRuntimeException("table.concat: the result would be over 1 MiB");
+                if (i != start) sb.Append(sep);
+                sb.Append(s);
+            }
+            return DynValue.NewString(sb.ToString());
+        }
+
+        private static DynValue TableUnpack(DynValue original, ScriptExecutionContext c, CallbackArguments a)
+        {
+            DynValue vlist = a.AsType(0, "unpack", DataType.Table, false);
+            DynValue vi = a.AsType(1, "unpack", DataType.Number, true);
+            DynValue vj = a.AsType(2, "unpack", DataType.Number, true);
+            if (!vi.IsNil() && (double.IsNaN(vi.Number) || double.IsInfinity(vi.Number))
+                || !vj.IsNil() && (double.IsNaN(vj.Number) || double.IsInfinity(vj.Number)))
+                throw new ScriptRuntimeException("table.unpack: index out of range");
+            long ii = vi.IsNil() ? 1 : (long)vi.Number;
+            long ij = vj.IsNil() ? TableLength(c, vlist) : (long)vj.Number;
+            if (ij >= ii && ij - ii + 1 > MaxUnpack)
+                throw new ScriptRuntimeException($"table.unpack: too many results to unpack (max {MaxUnpack})");
+            return c.GetScript().Call(original, a.GetArray());
         }
 
         private DynValue Require(Mod m, CallbackArguments a)
@@ -492,7 +556,11 @@ end";
         private void Invoke(Mod m, DynValue fn, DynValue[] args, double budgetMs, string what)
         {
             m.Budget.Begin(budgetMs);
-            try { m.Script.Call(fn, args); }
+            try
+            {
+                m.Script.Call(fn, args);
+                if (m.Budget.Tripped) Fail(m, Describe(m, null, what));
+            }
             catch (InterpreterException e) { Fail(m, Describe(m, e, what)); }
             catch (Exception e) { Fail(m, $"{what}: {e.GetType().Name}: {e.Message}"); }
             finally { m.Budget.End(); }

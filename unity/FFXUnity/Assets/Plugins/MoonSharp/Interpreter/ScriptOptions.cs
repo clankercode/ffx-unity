@@ -27,6 +27,9 @@ namespace MoonSharp.Interpreter
 			this.ScriptLoader = defaults.ScriptLoader;
 
 			this.CheckThreadAccess = defaults.CheckThreadAccess;
+			// FFXU patch (lane B62): sandbox limits for native string growth and long native loops.
+			this.MaxStringLength = defaults.MaxStringLength;
+			this.NativeStepCheck = defaults.NativeStepCheck;
 		}
 
 		/// <summary>
@@ -95,6 +98,11 @@ namespace MoonSharp.Interpreter
 		/// you are not calling MoonSharp execution concurrently as it is not supported.
 		/// </summary>
 		public bool CheckThreadAccess { get; set; }
+
+		// FFXU patch (lane B62): optional result-length cap (0 = unlimited) for string concat and LuaLBuffer,
+		// and optional step hook invoked periodically by long-running native string-matching loops.
+		public int MaxStringLength { get; set; }
+		public Action NativeStepCheck { get; set; }
 
 	}
 }
