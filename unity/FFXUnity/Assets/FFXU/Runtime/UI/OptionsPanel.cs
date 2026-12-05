@@ -249,6 +249,10 @@ namespace FFXU.Runtime.UI
             // lane B39 (first-person-turn): the leader faces where the First person view looks
             Choice(4, "First person turns the leader", () => OnOff(_prefs.FirstPersonTurnsLeader),
                 _ => _prefs.FirstPersonTurnsLeader = !_prefs.FirstPersonTurnsLeader);
+            // lane B70 (click-to-move): click/tap floor to walk, click NPC/object to talk
+            Choice(4, "Click to move", () => Field.ClickToMove.ClickToMoveController.Forced is { } clickForced
+                ? OnOff(clickForced) + " (this run)" : OnOff(_prefs.ClickToMove),
+                _ => _prefs.ClickToMove = !_prefs.ClickToMove, "click-to-move");
             BuildControlColumns();
             Choice(5, "Interface scale", () => Mathf.RoundToInt(_prefs.UiScale * 100) + "%", d =>
             { _prefs.UiScale = Mathf.Clamp(Mathf.Round((_prefs.UiScale + d * 0.05f) * 20) / 20, 0.8f, 1.3f); _ui.SetScale(_prefs.UiScale); });

@@ -214,6 +214,8 @@ namespace FFXU.Tests
             options.Navigate(false, false, false, true, false);          // into the rows
             int first = options.SelectedColumnForTest;
             Assert.That(first, Is.EqualTo(-1), "the first row is First person turns the leader, over both columns");
+            options.Navigate(false, true, false, false, false);          // down to Click to move (also over both columns)
+            Assert.That(options.SelectedColumnForTest, Is.EqualTo(-1));
             options.Navigate(false, true, false, false, false);          // down to Gameplay's first row
             Assert.That(options.SelectedColumnForTest, Is.EqualTo(0));
             options.Navigate(false, false, false, true, false);          // right
