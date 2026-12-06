@@ -30,7 +30,7 @@ namespace FFXU.Runtime
         internal TextureAnimations? MapAnimations => _mapAnimations;
         internal TextureAnimations? LayerAnimations => _layers.Animations;
         private readonly MapPrefetch _prefetch = new();
-        private readonly Dictionary<(uint, int), List<ClassicLibrary.Part>> _objectNodes = new();
+        private readonly Dictionary<(uint, int), MapObjectEntry> _objectNodes = new();
         private readonly Dictionary<uint, SceneObject> _previousObjects = new();
         private static readonly int MorphId = Shader.PropertyToID("_Morph"), UvOffsetId = Shader.PropertyToID("_UvOffset");
         private readonly MaterialPropertyBlock _morphBlock = new();
@@ -41,6 +41,7 @@ namespace FFXU.Runtime
         private readonly List<ushort> _missing = new();
         private readonly HashSet<ushort> _liveSlots = new();
         private readonly List<(string Name, ActorNode Node)> _actorPool = new();
+        private readonly PoseBatch _poseBatch = new(); // lane B77: Burst character posing batch
         private readonly HiddenParts _hidden = new(); // lane B22
         /// <summary>Lane B22, for before/after pictures: <c>--no-hidden-parts</c> draws every part, as before.</summary>
         private readonly bool _noHiddenParts = GameSettings.Flag("no-hidden-parts");
@@ -202,10 +203,14 @@ namespace FFXU.Runtime
                 : _animationCursor.Next(s.Update, Effects.RunningSpeedNow.Of(host.Game));
             _layers.Animate(host.Game, view.Decoded, animationUpdate, animationsHeld);
             _mapAnimations?.Tick(host.Game, view.Decoded, animationUpdate, animationsHeld, _library.TextureRequests);
+            long objectsProbe = BenchProbe.Begin();
             UpdateObjects(view, s);
+            BenchProbe.End("objects/total", objectsProbe);
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             BeforeActors?.Invoke(this, view);
+            long actorsProbe = BenchProbe.Begin();
             UpdateActors(view);
+            BenchProbe.End("pose/actors_total", actorsProbe);
             AfterActors?.Invoke(this, view);
             NoteReveal(view, s);
             // what placing and posing the characters costs, for the checks (--selftest-pose): an average over a second or so
@@ -631,18 +636,71 @@ namespace FFXU.Runtime
             Debug.Log($"ffx: room {MapLevel} first frame: {drawing}/{placed} placed character(s) drawing, hold {RevealHoldMs:F0} ms, "
                 + $"characters loading {s.World.CharactersLoading}, scene {(s.World.SceneLoading ? 1 : 0)}");
         }
+        internal sealed class MapObjectEntry
+        {
+            public readonly ClassicLibrary.Part[] Parts;
+            public readonly bool[] HasMorph;
+            public readonly bool AnyMorph;
+            public readonly bool[] ParentDriven;
+            public readonly bool AnyParentDriven;
+            public readonly Matrix4x4[] StaticParentWorldToLocal;
+            public bool HasApplied;
+            public bool AppliedDrawn;
+            public readonly float[] AppliedWorld = new float[12];
+            public long CachedDecoded = -1;
+            public bool Interpolates;
+            public bool NeedsApply;
+            public Pose CurPose, PrevPose;
+            /// <summary>For EditMode tests: true when the last <c>ApplyObjectMesh</c> skipped transform and enabled writes.</summary>
+            public bool LastSkipped;
+
+            public MapObjectEntry(List<ClassicLibrary.Part> parts, Dictionary<Renderer, (int Kind, Vector2 Last)> morphs,
+                Transform mapRoot, HashSet<Transform> drivenTransforms)
+            {
+                int n = parts.Count;
+                Parts = parts.ToArray();
+                HasMorph = new bool[n];
+                ParentDriven = new bool[n];
+                StaticParentWorldToLocal = new Matrix4x4[n];
+                bool anyMorph = false, anyParentDriven = false;
+                for (int i = 0; i < n; i++)
+                {
+                    var r = Parts[i].Renderer;
+                    if (morphs.ContainsKey(r)) { HasMorph[i] = true; anyMorph = true; }
+                    bool driven = false;
+                    var t = r.transform;
+                    for (var a = t.parent; a != null && a != mapRoot; a = a.parent)
+                        if (drivenTransforms.Contains(a)) { driven = true; break; }
+                    ParentDriven[i] = driven;
+                    if (driven) anyParentDriven = true;
+                    else StaticParentWorldToLocal[i] = t.parent != null ? t.parent.worldToLocalMatrix : Matrix4x4.identity;
+                }
+                AnyMorph = anyMorph;
+                AnyParentDriven = anyParentDriven;
+            }
+        }
+
+        internal static bool WorldEquals(float[] a, float[] b)
+        {
+            for (int i = 0; i < 12; i++)
+                if (a[i] != b[i]) return false;
+            return true;
+        }
+
         private void IndexObjects()
         {
             _objectNodes.Clear();
             _morphs.Clear();
             if (_map == null) return;
             var byId = new Dictionary<uint, SortedDictionary<long, List<ClassicLibrary.Part>>>();
+            var drivenTransforms = new HashSet<Transform>();
             foreach (var part in _map.Parts)
             {
                 if (part.Meta.ObjId is not long id || part.Meta.Instance is not long instance) continue;
                 if (!byId.TryGetValue((uint)id, out var group)) byId.Add((uint)id, group = new());
                 if (!group.TryGetValue(instance, out var list)) group.Add(instance, list = new());
                 list.Add(part);
+                drivenTransforms.Add(part.Renderer.transform);
                 if (part.Meta.AnimCt.GetValueOrDefault() <= 0) continue;
                 int kind = 0;
                 if (part.Meta.MimeCt == 1 && part.Mesh.blendShapeCount > 0) kind = 1;
@@ -653,81 +711,222 @@ namespace FFXU.Runtime
                 }
                 if (kind != 0) _morphs.Add(part.Renderer, (kind, new Vector2(float.NaN, float.NaN)));
             }
+            var mapRoot = _map.Root.transform;
             foreach (var pair in byId)
             {
                 int k = 0;
-                foreach (var meshes in pair.Value.Values) _objectNodes.Add((pair.Key, k++), meshes);
+                foreach (var meshes in pair.Value.Values)
+                    _objectNodes.Add((pair.Key, k++), new MapObjectEntry(meshes, _morphs, mapRoot, drivenTransforms));
             }
         }
+
+        internal static void ApplyObjectMesh(
+            MapObjectEntry entry,
+            SceneObject obj,
+            SceneObject? prev,
+            int meshIndex,
+            long decoded,
+            bool cut,
+            float alpha,
+            float span,
+            bool noMorph,
+            Dictionary<Renderer, (int Kind, Vector2 Last)> morphs,
+            MaterialPropertyBlock morphBlock,
+            ref int moved,
+            bool probe,
+            ref long tMatrix,
+            ref long tTransform,
+            ref long tMorph)
+        {
+            var m = obj.Meshes[meshIndex];
+            if (entry.CachedDecoded != decoded)
+            {
+                long tm0 = probe ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                entry.CachedDecoded = decoded;
+                bool hasPrev = !cut && prev != null && meshIndex < prev.Meshes.Count;
+                bool sameAsPrev = hasPrev && WorldEquals(m.World, prev!.Meshes[meshIndex].World);
+                if (!hasPrev || sameAsPrev)
+                {
+                    entry.Interpolates = false;
+                    if (!entry.HasApplied || entry.AnyParentDriven || !WorldEquals(m.World, entry.AppliedWorld))
+                    {
+                        entry.CurPose = ObjectMatrix(m.World);
+                        entry.NeedsApply = true;
+                    }
+                    else
+                    {
+                        entry.NeedsApply = false;
+                    }
+                }
+                else
+                {
+                    entry.CurPose = ObjectMatrix(m.World);
+                    entry.PrevPose = ObjectMatrix(prev!.Meshes[meshIndex].World);
+                    // lane B27: an update that folds several game ticks moves an object that much further
+                    if (Vector3.Distance(entry.PrevPose.Position, entry.CurPose.Position) < GameStateView.WarpDistance * 4 * span)
+                    {
+                        entry.Interpolates = true;
+                        entry.HasApplied = false;
+                        entry.NeedsApply = true;
+                    }
+                    else
+                    {
+                        entry.Interpolates = false;
+                        entry.NeedsApply = !entry.HasApplied || entry.AnyParentDriven || !WorldEquals(m.World, entry.AppliedWorld);
+                    }
+                }
+                if (probe) tMatrix += System.Diagnostics.Stopwatch.GetTimestamp() - tm0;
+            }
+
+            if (entry.Interpolates)
+            {
+                long tm0 = probe ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                var pose = Pose.Interpolate(entry.PrevPose, entry.CurPose, alpha);
+                if (probe) tMatrix += System.Diagnostics.Stopwatch.GetTimestamp() - tm0;
+
+                long tt0 = probe ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                Matrix4x4 worldMat = pose.Solid ? pose.Matrix : default;
+                var parts = entry.Parts;
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    var r = parts[i].Renderer;
+                    r.enabled = m.Drawn;
+                    if (pose.Solid)
+                    {
+                        var t = r.transform;
+                        var parentW2L = entry.ParentDriven[i]
+                            ? (t.parent != null ? t.parent.worldToLocalMatrix : Matrix4x4.identity)
+                            : entry.StaticParentWorldToLocal[i];
+                        // Snapshot matrices are world transforms, including map scale.
+                        SetLocal(t, new Pose(parentW2L * worldMat));
+                    }
+                }
+                entry.LastSkipped = false;
+                if (probe) tTransform += System.Diagnostics.Stopwatch.GetTimestamp() - tt0;
+            }
+            else if (entry.NeedsApply || entry.AnyParentDriven)
+            {
+                long tt0 = probe ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                var pose = entry.CurPose;
+                Matrix4x4 worldMat = pose.Solid ? pose.Matrix : default;
+                var parts = entry.Parts;
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    var r = parts[i].Renderer;
+                    r.enabled = m.Drawn;
+                    if (pose.Solid)
+                    {
+                        var t = r.transform;
+                        var parentW2L = entry.ParentDriven[i]
+                            ? (t.parent != null ? t.parent.worldToLocalMatrix : Matrix4x4.identity)
+                            : entry.StaticParentWorldToLocal[i];
+                        SetLocal(t, new Pose(parentW2L * worldMat));
+                    }
+                }
+                Array.Copy(m.World, entry.AppliedWorld, 12);
+                entry.AppliedDrawn = m.Drawn;
+                entry.HasApplied = true;
+                entry.NeedsApply = false;
+                entry.LastSkipped = false;
+                if (probe) tTransform += System.Diagnostics.Stopwatch.GetTimestamp() - tt0;
+            }
+            else if (entry.AppliedDrawn != m.Drawn)
+            {
+                long tt0 = probe ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                var parts = entry.Parts;
+                for (int i = 0; i < parts.Length; i++) parts[i].Renderer.enabled = m.Drawn;
+                entry.AppliedDrawn = m.Drawn;
+                entry.LastSkipped = false;
+                if (probe) tTransform += System.Diagnostics.Stopwatch.GetTimestamp() - tt0;
+            }
+            else
+            {
+                entry.LastSkipped = true;
+            }
+
+            if (entry.AnyMorph)
+            {
+                long tmo0 = probe ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                var v = noMorph || !obj.Dobj ? Vector2.zero : new Vector2(obj.Morph, obj.MorphV);
+                if (!noMorph && !cut && obj.Dobj && prev?.Dobj == true
+                    && Mathf.Abs(prev.Morph - v.x) < .5f && Mathf.Abs(prev.MorphV - v.y) < .5f)
+                    v = Vector2.Lerp(new Vector2(prev.Morph, prev.MorphV), v, alpha);
+                var parts = entry.Parts;
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    if (!entry.HasMorph[i]) continue;
+                    var part = parts[i];
+                    var r = part.Renderer;
+                    if (!morphs.TryGetValue(r, out var morph)) continue;
+                    if (v != Vector2.zero) moved++;
+                    if (morph.Last == v) continue;
+                    morphs[r] = (morph.Kind, v);
+                    if (morph.Kind == 1 && r is SkinnedMeshRenderer skin)
+                    {
+                        int count = part.Mesh.blendShapeCount;
+                        // glTFast creates blend-shape frames at weight 1, not Unity's usual 100.
+                        skin.SetBlendShapeWeight(0, (count == 1 ? v.x : 1 - v.x) * part.Mesh.GetBlendShapeFrameWeight(0, 0));
+                        if (count > 1) skin.SetBlendShapeWeight(1, v.x * part.Mesh.GetBlendShapeFrameWeight(1, 0));
+                    }
+                    else
+                    {
+                        r.GetPropertyBlock(morphBlock);
+                        if (morph.Kind == 2) morphBlock.SetFloat(MorphId, v.x);
+                        else morphBlock.SetVector(UvOffsetId, new Vector4(v.x, v.y, 0, 0));
+                        r.SetPropertyBlock(morphBlock);
+                    }
+                }
+                if (probe) tMorph += System.Diagnostics.Stopwatch.GetTimestamp() - tmo0;
+            }
+        }
+
         private void UpdateObjects(GameStateView view, Snapshot s)
         {
             int placed = 0, unmatched = 0, moved = 0;
+            bool probe = BenchProbe.On;
+            long tMatrix = 0, tTransform = 0, tMorph = 0;
             if (_map != null)
+            {
+                long decoded = view.Decoded;
+                bool cut = view.Cut;
+                float alpha = view.Alpha;
+                float span = view.Span;
                 foreach (var obj in s.Objects)
                 {
                     _previousObjects.TryGetValue(obj.Id, out var prev);
                     for (int k = 0; k < obj.Meshes.Count; k++)
                     {
-                        if (!_objectNodes.TryGetValue((obj.Id, k), out var parts)) { unmatched++; continue; }
-                        var m = obj.Meshes[k];
-                        var pose = ObjectMatrix(m.World);
-                        if (!view.Cut && prev != null && k < prev.Meshes.Count)
-                        {
-                            var old = ObjectMatrix(prev.Meshes[k].World);
-                            // lane B27: an update that folds several game ticks moves an object that much further
-                            if (Vector3.Distance(old.Position, pose.Position) < GameStateView.WarpDistance * 4 * view.Span)
-                                pose = Pose.Interpolate(old, pose, view.Alpha);
-                        }
-                        foreach (var part in parts)
-                        {
-                            var r = part.Renderer;
-                            r.enabled = m.Drawn;
-                            if (pose.Solid)
-                            {
-                                var t = r.transform;
-                                // Snapshot matrices are world transforms, including map scale.
-                                SetLocal(t, new Pose(t.parent.worldToLocalMatrix * pose.Matrix));
-                            }
-                            if (_morphs.TryGetValue(r, out var morph))
-                            {
-                                var v = _noMorph || !obj.Dobj ? Vector2.zero : new Vector2(obj.Morph, obj.MorphV);
-                                if (!_noMorph && !view.Cut && obj.Dobj && prev?.Dobj == true
-                                    && Mathf.Abs(prev.Morph - v.x) < .5f && Mathf.Abs(prev.MorphV - v.y) < .5f)
-                                    v = Vector2.Lerp(new Vector2(prev.Morph, prev.MorphV), v, view.Alpha);
-                                if (v != Vector2.zero) moved++;
-                                if (morph.Last == v) continue;
-                                _morphs[r] = (morph.Kind, v);
-                                if (morph.Kind == 1 && r is SkinnedMeshRenderer skin)
-                                {
-                                    int count = part.Mesh.blendShapeCount;
-                                    // glTFast creates blend-shape frames at weight 1, not Unity's usual 100.
-                                    skin.SetBlendShapeWeight(0, (count == 1 ? v.x : 1 - v.x) * part.Mesh.GetBlendShapeFrameWeight(0, 0));
-                                    if (count > 1) skin.SetBlendShapeWeight(1, v.x * part.Mesh.GetBlendShapeFrameWeight(1, 0));
-                                }
-                                else
-                                {
-                                    r.GetPropertyBlock(_morphBlock);
-                                    if (morph.Kind == 2) _morphBlock.SetFloat(MorphId, v.x);
-                                    else _morphBlock.SetVector(UvOffsetId, new Vector4(v.x, v.y, 0, 0));
-                                    r.SetPropertyBlock(_morphBlock);
-                                }
-                            }
-                        }
+                        if (!_objectNodes.TryGetValue((obj.Id, k), out var entry)) { unmatched++; continue; }
+                        ApplyObjectMesh(entry, obj, prev, k, decoded, cut, alpha, span, _noMorph, _morphs, _morphBlock,
+                            ref moved, probe, ref tMatrix, ref tTransform, ref tMorph);
                         placed++;
                     }
                 }
+            }
+            if (probe)
+            {
+                BenchProbe.AddTicks("objects/matrix", tMatrix);
+                BenchProbe.AddTicks("objects/transform", tTransform);
+                BenchProbe.AddTicks("objects/morph", tMorph);
+            }
             ObjectsPlaced = placed; ObjectsUnmatched = unmatched; Morphed = (_morphs.Count, moved);
         }
 
         // This layout is shared by the camera and map objects, but an object has no -Z camera convention.
-        private static Pose ObjectMatrix(float[] m) => new(Gd.Space.Matrix(new Basis(new Vector3(m[3], m[7], m[11]),
-            new Vector3(m[0], m[1], m[2]), new Vector3(m[4], m[5], m[6]))
-            .ToMatrix(new Vector3(m[8], m[9], m[10]) * GameStateView.Scale)));
-        private static Matrix4x4 RowMajor(float[] m) => Gd.Space.Matrix(new Matrix4x4(new Vector4(m[0],m[1],m[2],0),
-            new Vector4(m[4],m[5],m[6],0), new Vector4(m[8],m[9],m[10],0), new Vector4(m[12],m[13],m[14],1)));
+        // Direct sign flips match Gd.Space.Matrix (Mirror * M * Mirror) without two 4x4 matrix multiplies.
+        internal static Pose ObjectMatrix(float[] m) => new(new Matrix4x4(
+            new Vector4( m[3], -m[7], -m[11], 0),
+            new Vector4(-m[0],  m[1],  m[2], 0),
+            new Vector4(-m[4],  m[5],  m[6], 0),
+            new Vector4(-m[8] * GameStateView.Scale, m[9] * GameStateView.Scale, m[10] * GameStateView.Scale, 1)));
+        private static Matrix4x4 RowMajor(float[] m) => new Matrix4x4(
+            new Vector4( m[0], -m[1], -m[2], 0),
+            new Vector4(-m[4],  m[5],  m[6], 0),
+            new Vector4(-m[8],  m[9],  m[10], 0),
+            new Vector4(-m[12], m[13], m[14], 1));
         public static Matrix4x4 SplitPose(Matrix4x4 parent, Matrix4x4 global) => parent.inverse * global;
         private static void SetLocal(Transform t, Pose p) { t.SetLocalPositionAndRotation(p.Position, p.Rotation); t.localScale = p.Scale; }
-        private readonly struct Pose
+        internal readonly struct Pose
         {
             public readonly Vector3 Position, Scale;
             public readonly Quaternion Rotation;
@@ -780,13 +979,16 @@ namespace FFXU.Runtime
             int models = 0, posed = 0, pending = 0, attaches = 0;
             // The hold parked these off the live slots. Put them on now, and pool the picture that just ended.
             InstallClaims();
+            var actors = view.Actors();
             // Hand models the new room does not use back first, so its party takes them instead of loading copies.
-            RetireUnseen(view);
+            RetireUnseen(actors);
             DrainSpareLoads();
             foreach (var n in _actors.Values) n.Seen = false;
             // lane B22: the parts the game hides, for the update drawn
             if (GameHost.Instance?.Game is { } game && view.Current is { } drawnState) _hidden.Read(game, view.Decoded, drawnState.Update);
-            foreach (var f in view.Actors())
+            _poseBatch.BeginFrame();
+            float actorAlpha = view.Cut ? 1 : view.Alpha;
+            foreach (var f in actors)
             {
                 var a = f.Actor;
                 if (_actors.TryGetValue(a.Slot, out var n) && n.Model == a.Model && n.Instance != null && n.Id != a.Id)
@@ -844,8 +1046,22 @@ namespace FFXU.Runtime
                 n.Root.transform.localScale = size;
                 models++;
                 if (!_noHiddenParts) n.HiddenApplied = _hidden.Apply(n.Instance, _hidden.Mask(a.Slot), n.HiddenApplied);
-                posed += n.Bones!.Tick(a, f.Previous, view.Decoded, view.Cut ? 1 : view.Alpha, over);
+                var bones = n.Bones!;
+                if (bones.BoneCount > 0)
+                    _poseBatch.Enqueue(bones, a, f.Previous, view.Decoded, actorAlpha, over);
+                if (bones.RigidCount > 0)
+                {
+                    long tRigid = BenchProbe.Begin();
+                    posed += bones.TickRigid(a, f.Previous, actorAlpha, over);
+                    if (tRigid != 0)
+                    {
+                        long ticks = System.Diagnostics.Stopwatch.GetTimestamp() - tRigid;
+                        BenchProbe.AddTicks("pose/rigid", ticks);
+                        BenchProbe.AddTicks("pose/bones_total", ticks);
+                    }
+                }
             }
+            posed += _poseBatch.Execute();
             // lane B19: a room whose 2D layers are not shown yet, or whose animations' frame textures are still
             // read, is not complete either (a held picture taken before shows the room without its layers, or the
             // materials' own textures, by load timing). Unseen actors were already pooled at the start of this
@@ -881,10 +1097,10 @@ namespace FFXU.Runtime
         }
 
         /// <summary>Actors the snapshot no longer has go back to the pool before the new room rents.</summary>
-        private void RetireUnseen(GameStateView view)
+        private void RetireUnseen(List<GameStateView.ActorFrame> actors)
         {
             _liveSlots.Clear();
-            foreach (var f in view.Actors()) _liveSlots.Add(f.Actor.Slot);
+            foreach (var f in actors) _liveSlots.Add(f.Actor.Slot);
             _missing.Clear();
             foreach (var pair in _actors)
                 if (!_liveSlots.Contains(pair.Key)) _missing.Add(pair.Key);
@@ -1153,8 +1369,34 @@ namespace FFXU.Runtime
             private long _decoded = -1;
             // the character _present was worked out from (lane B71): the next update's past when it is the same one
             private Actor? _presentOf;
+            // lane B77: batch-facing descriptors and saved poses (no unmanaged resources live on BoneDriver)
+            private readonly NativeBoneDesc[] _descs;
+            private readonly NativePose[] _savedPresent, _savedPast;
+            private PoseBatch? _batch;
+            internal int BoneCount => _bones.Length;
+            internal int RigidCount => _rigid.Length;
+            internal bool IsAlive => _bones.Length > 0 && _bones[0].Target != null;
+            internal bool AllBonesAlive()
+            {
+                if (_bones.Length == 0) return false;
+                for (int i = 0; i < _bones.Length; i++)
+                    if (_bones[i].Target == null) return false;
+                return true;
+            }
+            internal Transform BoneTransform(int i) => _bones[i].Target;
+            internal NativeBoneDesc[] Descs => _descs;
+            internal NativePose[] SavedPresent => _savedPresent;
+            internal NativePose[] SavedPast => _savedPast;
+            internal bool PresentInBuf1;
+            internal bool HasBatchPose;
+            internal int PresentSolidCount, PastSolidCount;
+            internal long Decoded { get => _decoded; set => _decoded = value; }
+            internal Actor? PresentOf { get => _presentOf; set => _presentOf = value; }
+            internal int BatchOffset { get; private set; }
+            internal void AttachBatch(PoseBatch batch, int offset) { _batch = batch; BatchOffset = offset; HasBatchPose = true; }
+            internal void DetachBatch() { _batch = null; BatchOffset = 0; }
             /// <summary>For the tests: whether the last decode swapped <c>_present</c> into <c>_past</c> instead of recomputing.</summary>
-            internal bool LastReusedPast { get; private set; }
+            internal bool LastReusedPast { get; set; }
             public BoneDriver(ClassicLibrary.Instance instance)
             {
                 var root = instance.Root.transform;
@@ -1177,7 +1419,21 @@ namespace FFXU.Runtime
                 _bones = bones.ToArray();
                 _globals = new Matrix4x4[_bones.Length]; _present = new Pose[_bones.Length]; _past = new Pose[_bones.Length];
                 _rest = new Pose[_bones.Length];
-                for (int i = 0; i < _bones.Length; i++) _rest[i] = new Pose(_bones[i].RestMatrix);
+                _descs = new NativeBoneDesc[_bones.Length];
+                _savedPresent = new NativePose[_bones.Length];
+                _savedPast = new NativePose[_bones.Length];
+                for (int i = 0; i < _bones.Length; i++)
+                {
+                    var rm = _bones[i].RestMatrix;
+                    _rest[i] = new Pose(rm);
+                    _descs[i] = new NativeBoneDesc
+                    {
+                        Parent = _bones[i].Parent,
+                        Element = _bones[i].Element,
+                        RestMatrix = rm,
+                        RestPose = NativePose.FromMatrix(rm),
+                    };
+                }
                 _rigid = _bones.Length == 0 ? BuildRigid(root, instance.Parts) : Array.Empty<(Transform, int, Matrix4x4)>();
             }
             /// <summary>
@@ -1211,7 +1467,21 @@ namespace FFXU.Runtime
                 }
                 return rigid.ToArray();
             }
-            public void Invalidate() => _decoded = -1;
+            public void Invalidate() { _decoded = -1; _presentOf = null; }
+            private Pose CurrentPose(int i)
+            {
+                if (_batch != null)
+                {
+                    var p = _batch.ReadPresent(BatchOffset + i, PresentInBuf1);
+                    return p.Solid != 0 ? new Pose(p.Position, p.Scale, p.Rotation) : default;
+                }
+                if (HasBatchPose)
+                {
+                    var p = _savedPresent[i];
+                    return p.Solid != 0 ? new Pose(p.Position, p.Scale, p.Rotation) : default;
+                }
+                return _present[i];
+            }
             /// <summary>The game's spread of the driven bones against the drawn one (<see cref="StateView3D.MeasureSize"/>).</summary>
             public Size? MeasureSize(Actor a, Actor? prev = null, float alpha = 1)
             {
@@ -1267,7 +1537,7 @@ namespace FFXU.Runtime
                     if (_decoded < 0) return null;
                     for (int i = 0; i < _bones.Length; i++)
                     {
-                        if (!_present[i].Solid) continue;
+                        if (!CurrentPose(i).Solid) continue;
                         // lane B22: a bone the game hides (a zero matrix) is posed too, shrunk to a point: not a reference
                         int e = _bones[i].Element;
                         if (e < 0 || e >= a.Bones.Count || !new Pose(RowMajor(a.Bones[e].Matrix)).Solid) continue;
@@ -1292,14 +1562,15 @@ namespace FFXU.Runtime
             public void Rest()
             {
                 for (int i = 0; i < _bones.Length; i++)
-                    if (!_present[i].Solid || _decoded < 0) SetLocal(_bones[i].Target, new Pose(_bones[i].RestMatrix));
+                    if (!CurrentPose(i).Solid || _decoded < 0) SetLocal(_bones[i].Target, _rest[i]);
             }
             /// <summary>The game's pose of the newest update, bone by bone in its parent's space (rest where the game has none).</summary>
             public void Present(Vector3[] position, Quaternion[] rotation, Vector3[] scale)
             {
                 for (int i = 0; i < _bones.Length && i < position.Length; i++)
                 {
-                    var p = _present[i].Solid ? _present[i] : new Pose(_bones[i].RestMatrix);
+                    var cur = CurrentPose(i);
+                    var p = cur.Solid ? cur : _rest[i];
                     position[i] = p.Position; rotation[i] = p.Rotation; scale[i] = p.Scale;
                 }
             }
@@ -1334,6 +1605,8 @@ namespace FFXU.Runtime
             }
             private void Locals(Actor a, Pose[] into)
             {
+                bool probe = BenchProbe.On;
+                long tRow = 0, tGlobal = 0, tSplit = 0;
                 for (int i = 0; i < _bones.Length; i++)
                 {
                     var (_, parent, element, rest) = _bones[i];
@@ -1341,14 +1614,45 @@ namespace FFXU.Runtime
                     into[i] = default;
                     if (element >= 0 && element < a.Bones.Count)
                     {
-                        if (GameGlobal(RowMajor(a.Bones[element].Matrix)) is { } global)
+                        if (!probe)
                         {
-                            var local = new Pose(SplitPose(p,global));
-                            if (local.Solid) { into[i] = local; _globals[i] = p * local.Matrix; continue; }
+                            if (GameGlobal(RowMajor(a.Bones[element].Matrix)) is { } global)
+                            {
+                                var local = new Pose(SplitPose(p, global));
+                                if (local.Solid) { into[i] = local; _globals[i] = p * local.Matrix; continue; }
+                            }
+                        }
+                        else
+                        {
+                            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                            var rm = RowMajor(a.Bones[element].Matrix);
+                            long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
+                            tRow += t1 - t0;
+                            var global = GameGlobal(rm);
+                            long t2 = System.Diagnostics.Stopwatch.GetTimestamp();
+                            tGlobal += t2 - t1;
+                            if (global is { } g)
+                            {
+                                var local = new Pose(SplitPose(p, g));
+                                if (local.Solid)
+                                {
+                                    into[i] = local;
+                                    _globals[i] = p * local.Matrix;
+                                    tSplit += System.Diagnostics.Stopwatch.GetTimestamp() - t2;
+                                    continue;
+                                }
+                            }
+                            tSplit += System.Diagnostics.Stopwatch.GetTimestamp() - t2;
                         }
                     }
                     // not posed by the game this update: the model's own (rest) pose, which Tick gives the bone too
                     _globals[i] = p * rest;
+                }
+                if (probe)
+                {
+                    BenchProbe.AddTicks("pose/locals.row_major", tRow);
+                    BenchProbe.AddTicks("pose/locals.game_global", tGlobal);
+                    BenchProbe.AddTicks("pose/locals.split_pose", tSplit);
                 }
             }
             /// <summary>The size a hidden (zero-matrix) bone is drawn at: its part shrinks to a point at its place.</summary>
@@ -1368,6 +1672,7 @@ namespace FFXU.Runtime
                 bool blend = prev != null && prev.Bones.Count == a.Bones.Count;
                 if (_decoded != decoded)
                 {
+                    long tLocals = BenchProbe.Begin();
                     // lane B71: the update before is, nearly always, the one this driver posed at the last decode (the
                     // view keeps that snapshot as Previous, untouched): its locals are _present already, so they become
                     // _past instead of being worked out again (half of the bone work of an update frame)
@@ -1378,11 +1683,13 @@ namespace FFXU.Runtime
                     Locals(a,_present);
                     if (blend && !reuse) Locals(prev!,_past);
                     _presentOf = a;
+                    BenchProbe.End("pose/locals", tLocals);
                 }
                 int posed = 0;
                 // lane R5: a direct override keeps the bones (its owner sets them); another is mixed in by its weight
                 if (over is { Direct: true }) return 0;
                 bool mix = over != null && over.Weight > 0f && over.Position.Length == _bones.Length;
+                long tApply = BenchProbe.Begin();
                 for (int i = 0; i < _bones.Length; i++)
                 {
                     // lane B22: a bone the game leaves unposed (the identity, or no element) goes back to its rest pose,
@@ -1399,14 +1706,28 @@ namespace FFXU.Runtime
                     SetLocal(_bones[i].Target,pose);
                     posed++;
                 }
-                foreach (var (t,id,inv) in _rigid)
+                BenchProbe.End("pose/apply_bones", tApply);
+                if (_rigid.Length != 0)
+                {
+                    long tRigid = BenchProbe.Begin();
+                    posed += TickRigid(a, prev, alpha, over);
+                    BenchProbe.End("pose/rigid", tRigid);
+                }
+                return posed;
+            }
+            internal int TickRigid(Actor a, Actor? prev, float alpha, BodyOverride? over = null)
+            {
+                if (_rigid.Length == 0 || over is { Direct: true }) return 0;
+                bool blend = prev != null && prev.Bones.Count == a.Bones.Count;
+                int posed = 0;
+                foreach (var (t, id, inv) in _rigid)
                 {
                     if (id >= a.Models.Count || a.Models[id].Skinned) continue;
                     int i = a.Models[id].Base;
                     if (i >= a.Bones.Count) continue;
                     var m = new Pose(inv * RowMajor(a.Bones[i].Matrix));
-                    if (blend) m = Pose.Interpolate(new Pose(inv * RowMajor(prev!.Bones[i].Matrix)),m,alpha);
-                    if (m.Solid) SetLocal(t,m);
+                    if (blend) m = Pose.Interpolate(new Pose(inv * RowMajor(prev!.Bones[i].Matrix)), m, alpha);
+                    if (m.Solid) SetLocal(t, m);
                     // the game hides a part with a zero matrix: gd-ffx's Solid, a tiny scale at its place
                     else { t.localPosition = m.Position; t.localScale = Vector3.one * 1e-4f; }
                     posed++;
@@ -1416,6 +1737,7 @@ namespace FFXU.Runtime
         }
         private void OnDestroy()
         {
+            _poseBatch.Dispose();
             foreach (var actor in _actors.Values) actor.Instance?.DisposeCloth();
             foreach (var actor in _actorPool) actor.Node.Instance?.DisposeCloth();
             _mapAnimations?.Dispose(); _layers.Dispose(); // lane B19: the frames' textures
