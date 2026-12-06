@@ -415,6 +415,7 @@ impl Game {
         crate::abi::name_entry::reset();
         crate::cloister::reset();
         crate::map_jump::reset();
+        crate::msg_skip::reset();
         crate::hidden::reset();
         true
     }

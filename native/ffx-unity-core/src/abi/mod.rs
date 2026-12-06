@@ -25,6 +25,7 @@ mod overdrive; // lane B28 (battle-polish)
 mod parts; // lane B22 (baaj-models)
 mod sensor; // lane B48 (sensor)
 pub(crate) mod message_text;
+mod msg_skip; // lane B98 (msg-skip)
 pub(crate) mod name_entry;
 pub(crate) mod pickups; // lane B16 (pickup-toasts)
 pub(crate) mod saves;
