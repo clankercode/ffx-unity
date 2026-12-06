@@ -194,7 +194,7 @@ namespace FFXU.Runtime
                     // flow's choice (prepared, already written) stays.
                     var preferences = UserSettings.Effective();
                     UI.OptionsPanel.ApplyBeforeGame(preferences);
-                    if (GameSettings.PrepareGameSettings(Paths.Documents, preferences.TextLanguage) is { } settingsError)
+                    if (GameSettings.PrepareGameSettings(Paths.Documents, preferences.TextLanguage, gameDir) is { } settingsError)
                         Debug.LogError($"ffx: GameSetting.ini: {settingsError}");
                     Game = new FfxGame();
                     // The game's start-up opening drawn by FFXU's UI (gd-ffx's GameHost): on when the UI asks for it
