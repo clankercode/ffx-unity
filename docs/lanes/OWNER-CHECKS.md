@@ -836,6 +836,20 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     last two are brighter than the game's faint smoke; a softer look is a follow-up). Too big, too small, or right?
     Result:
 
+120. **3D spoils in Classic, and the game's item icons** (lane B121 `spoils-classic`; landed e072f91c; next build).
+    Win a battle in Classic: the turning 3D spoils now show there too (Settings › Interface › "3D spoils" works in
+    both looks). Item rows now carry the game's own small 2D item icons: battle results, the battle Item/Use/Mix lists,
+    Field Menu › Items, the item shop's Buy and Sell tabs, and the sphere grid's Use Sphere panel. Are the icons the
+    right ones, crisp, and lined up with their rows?
+    Result:
+
+121. **The Esc menu opens without a stutter** (lane B123 `menu-open`; landed 3c165417; next build). Since build 025,
+    anything added after the Esc menu moved the whole menu layer to the front, so every page was rebuilt in the frame
+    it opened (14-33 ms of the menu's own work). Now the menu's first open costs about 2-4 ms, and the release checks
+    it every build. Open Esc several times in a 3D room, in battle and on the title, with toasts, Insert's bug report
+    and the Saves page over it: does it open smoothly, and does everything that should be on top stay on top?
+    Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

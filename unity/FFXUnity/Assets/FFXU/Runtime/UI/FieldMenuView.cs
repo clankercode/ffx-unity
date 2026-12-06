@@ -19,6 +19,7 @@ namespace FFXU.Runtime.UI
         private readonly MenuList _choices, _rows;
         private readonly List<string> _names = new(), _values = new(), _members = new();
         private readonly List<bool> _enabled = new();
+        private readonly List<int> _rowIcons = new();
         private readonly SphereGridView _grid;
         private readonly FormationView _formation;
         private uint _mask;
@@ -88,7 +89,7 @@ namespace FFXU.Runtime.UI
                 Ui.Text(_footer, $"Gil {s.Save.Gil:N0}    Time {s.Save.PlayTime / 3600}:{s.Save.PlayTime / 60 % 60:00}");
                 return;
             }
-            _values.Clear(); _enabled.Clear();
+            _values.Clear(); _enabled.Clear(); _rowIcons.Clear();
             int active = -1, first = 0;
             Ui.Text(_detailTitle, title); Ui.Text(_detailText, "");
             if (bit == 3)
@@ -101,6 +102,7 @@ namespace FFXU.Runtime.UI
                     if (item.Slot < (window?.First ?? 0)) continue;
                     if (item.Slot == window?.Cursor) active = _values.Count;
                     _values.Add($"{text.Kernel(item.Id)}    ×{item.Count}");
+                    _rowIcons.Add(ItemIcons.IconOf(item.Id));
                     if (_values.Count >= 11) break;
                 }
                 if (_values.Count == 0) Ui.Text(_detailText, "No items");
@@ -146,7 +148,8 @@ namespace FFXU.Runtime.UI
                     }
                 }
             }
-            _rows.Present(_values, active, bit * 512 + first, _enabled.Count == _values.Count ? _enabled : null);
+            _rows.Present(_values, active, bit * 512 + first, _enabled.Count == _values.Count ? _enabled : null, null, null, null,
+                bit == 3 && _rowIcons.Count == _values.Count ? _rowIcons : null);
         }
 
         private void AddMember(Snapshot s, UiText t, Span<bool> seen, byte id)

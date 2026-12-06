@@ -13,6 +13,9 @@ entry, move it into that lane's brief and delete it here.
   another static loaded from the real settings without pinning it, and pin it (a `[SetUp]`/`[TearDown]` like
   `LiveLookTests`); (2) find which test writes the editor's real `settings.json` during a run (it changed at 02:57
   during a filtered run) and point it at a temp folder.
+  **Done by B125 `test-isolation`, landed 0b1f84ff**: every EditMode test runs on a temporary data folder with the
+  live look, settings, keys and overrides reset; a run fails if the real data folder changed. B121's review found
+  the test that wrote `settings.json` (`Spoils3DTests`, fixed 4adcf562).
 - **Far less CPU and GPU while minimized or in the background** (owner, 2026-12-06 02:20: "i have a minimized
   version of FFXU atm and it is using 75% of a core and i think still rendering at 90fps. When minimized, the game
   client should use significantly fewer resources. It can lower fps, render at lower resolution, etc."). Cause:
@@ -278,6 +281,13 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   Bisect with the bench on x-left (`--exclusive`, short), fix the cause for every FFXU panel that opens the same
   way (RULES: the class, not the instance), and add the bench to the release checks so it can't drift again.
   Lane B123 `menu-open` (brief `docs/lanes/briefs/B123-menu-open.md`), now that B111 has landed.
+  **Done by B123 `menu-open`, landed 3c165417** (owner check 121; agy Gemini 4 Neon review: land with follow-ups, 4
+  fixes: name entry and battle pops no longer jump over the bug report and toasts, the bench's pause edge is a
+  5-sample median, the precompile is skipped under IL2CPP, the release check retries once and warns on a busy x-boss).
+  Cause: `KeepMenuAbove` (build 025) rebuilt every page; `UiOrder` keeps one list of front layers and a rule test.
+  Cold open 3.0 ms, warm 2.3 ms on x-left (the 1 ms gate was dropped as a cost guide). Left, from
+  `.scratch/landed/menu-open/REVIEW.md`: (1) the map still's first draw on a cold open (5.6 ms on x-left); (2) the
+  first open after a UI-scale or window-size change reallocates the still and backdrop (about 17 ms).
 - **B111 `pause-info` follow-ups** (landed 6c3f6456, owner check 115; review `.scratch/landed/pause-info/REVIEW.md`):
   (1) filing a report's longest frame is 16.3 ms on Vulkan (31.7 ms on OpenGL) because the map's GPU read-back is
   asked for in the frame that draws it: ask on the next frame, as `ReadShots` does; (2) not run on IL2CPP yet
@@ -859,6 +869,16 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
      self-test.
   4. The layout test is a hand model of the panel (`Spoils3DTests.cs:116-191`) and missed the tray-over-rows bug:
      test the real panel.
+  **Done by B121 `spoils-classic`, landed e072f91c** (owner check 120; agy Gemini 4 Neon review: land with
+  follow-ups, 7 fixes). Items 1-3 done (results screen ~1.37 KB → 161 B per frame; captions dropped under 64 px;
+  the fallback ran live). Left, from `.scratch/landed/spoils-classic/REVIEW.md`:
+  1. The results screen still allocates about 161 B per frame (about 96 B `SaveController.Tick`, about 64 B from
+     `pause-info`, `char-shadows` and `weapon-group`), plus about 48 B in Classic with spoils on.
+  2. `FfxGame._snapshotResult` and `ReadSnapshots` are dead since `SnapshotsHeld` moved to `ReadSnapshotTiming`.
+- **B125 test-isolation, landed 0b1f84ff** (agy Gemini 4 Neon review: land, 5 fixes). EditMode runs use a temporary
+  data folder per test, and a check fails the run if the real data folder changed. Until every open lane merges
+  `ffxu-dev`, a pre-B125 EditMode run (or a live player on the default data folder) that writes `settings.json` can
+  still trip the check on a shared machine.
 - **B117 formation** (ed6bf998), from its agy review (`.scratch/landed/formation/REVIEW.md`, 4 fixes):
   1. A read-only `ffxu.state.formation` table for Lua mods (open, active and reserve rows, cursor, pending pick) in
      the next mod API version.

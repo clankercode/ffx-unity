@@ -207,6 +207,8 @@ namespace FFXU.Runtime.UI.Shop
         public readonly List<string> RowCounts = new List<string>(20);
         public readonly List<bool> RowEnabled = new List<bool>(20);
         public readonly List<bool> RowGreyed = new List<bool>(20);
+        /// <summary>Lane B121: game item id (0x2000..0x2fff) per visible row in item shops; 0 for weapon shops or empty slots.</summary>
+        public readonly List<int> RowItemIds = new List<int>(20);
         public string EmptyListText = "";
 
         // Selected item/gear detail pane.
@@ -260,6 +262,7 @@ namespace FFXU.Runtime.UI.Shop
             RowCounts.Clear();
             RowEnabled.Clear();
             RowGreyed.Clear();
+            RowItemIds.Clear();
             Compare.Valid = false;
             HasSelection = false;
             CanConfirmSelected = false;
@@ -372,6 +375,7 @@ namespace FFXU.Runtime.UI.Shop
                     RowCounts.Add("");
                     RowEnabled.Add(true);
                     RowGreyed.Add(true);
+                    RowItemIds.Add(0);
                     continue;
                 }
 
@@ -390,6 +394,7 @@ namespace FFXU.Runtime.UI.Shop
                     Rows.Add(new ShopRowItem(i, display, meta, greyed, empty: false, selected: isCursor));
                     RowLabels.Add(display);
                     RowCounts.Add(meta);
+                    RowItemIds.Add(0);
                 }
                 else
                 {
@@ -399,6 +404,7 @@ namespace FFXU.Runtime.UI.Shop
                     Rows.Add(new ShopRowItem(i, name, meta, greyed, empty: false, selected: isCursor));
                     RowLabels.Add(name);
                     RowCounts.Add(meta);
+                    RowItemIds.Add(entry.Id);
                 }
                 RowEnabled.Add(true);
                 RowGreyed.Add(greyed);

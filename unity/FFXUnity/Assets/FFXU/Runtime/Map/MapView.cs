@@ -637,7 +637,11 @@ namespace FFXU.Runtime.RoomMap
             if (Time.frameCount < _roomReadyAt + 2) return;
             var size = StillSize();
             if (size.Width < 8 || size.Height < 8) return; // the rail is not laid out yet: asked again next frame
-            if (size != _stillSize && DrawStill(size.Width, size.Height, 1f) == null) return; // the room's map is not in yet
+            if (size != _stillSize)
+            {
+                if (DrawStill(size.Width, size.Height, 1f) == null) return; // the room's map is not in yet
+                Debug.Log($"ffx map: the Esc menu's still kept at {size.Width}x{size.Height}"); // lane B123: once per size
+            }
             if (--_stillChecks != 0) return;
             _stillFits = true;
             _stillWindowWidth = width; _stillWindowHeight = height; _stillScale = scale;

@@ -18,7 +18,7 @@ namespace FFXU.Runtime.UI
             _curtain = new VisualElement { name = "opening", pickingMode = PickingMode.Ignore };
             _curtain.AddToClassList("ui-dimmer");
             _curtain.style.backgroundColor = Color.black;
-            root.Add(_curtain);
+            root.Add(UiOrder.MarkFront(_curtain));
             _notice = Ui.Panel(_curtain, "opening-notice", 560); Ui.Center(_notice); _notice.style.top = Length.Percent(42);
             _noticeText = Ui.Label(_notice, "ui-copy");
             _autosave = Ui.Panel(Ui.Safe(root), "autosave"); // lane B11
@@ -51,7 +51,7 @@ namespace FFXU.Runtime.UI
                 Ui.Show(_curtain, false);
                 return;
             }
-            _curtain.BringToFront();
+            UiOrder.Forward(_curtain); // (lane B123: only when something came after it; never every frame)
             Ui.Show(_curtain, true);
             if (!host.NativeOpening || _finished) return;
             var state = game.OpeningState();

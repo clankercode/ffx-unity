@@ -248,6 +248,14 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   seams, the look passes, saves) or the brief asks for it; the lead runs it once after each landing anyway. A
   **small task** (a colour, a label, a position, one setting row) gets: compile, its own test class if it has one, and
   one live picture. No sweep, no clip, no review round, no full suite.
+- **Test isolation (lane B125).** EditMode tests never read or write the machine's real data folder. The assembly
+  `RealDataIsolation` SetUpFixture points `Paths.Data` at a fresh temp folder for every test (deleted after each test)
+  and resets `UserSettings`, `LiveLook`, `FfxuKeys` and other cached settings/override statics before and after it; a
+  test that needs a look or a setting pins it explicitly. Under that fixture `UserSettings.Save` throws for the real
+  data folder or any non-temp folder, and the real data folder is checked before and after the run (Unity's own
+  `TestResults*.xml`, `PerformanceTestResults.json`, `Player*.log`, `prefs` and `Unity/` excluded; note a concurrent
+  live player or pre-B125 test run writing to the default folder can still trip it). New statics loaded from real files
+  must join that reset; never write a test that saves to the real settings.
 - **Never sit waiting (the owner, 2026-12-06).** "We should really try to avoid them ever waiting for this kind of
   thing. If an agent is ever waiting, they can spend time on optimizing the build process etc so that there will be
   less waiting in future." Start every long job (a Unity check, tests, a player build, an x-left run, a box sync) in
