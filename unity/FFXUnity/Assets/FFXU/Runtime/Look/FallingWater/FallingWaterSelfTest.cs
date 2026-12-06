@@ -103,7 +103,12 @@ namespace FFXU.Runtime.Looks.FallingWater
                 System.Globalization.CultureInfo.InvariantCulture, out float zz) ? zz : 1;
             if (_dir != null)
             {
-                FallingWaterPlace.Frame(world, box.Value, zoom);
+                if (ParseCam(GameSettings.Arg("falling-water-cam")) is { } customCam)
+                    world.CloseUp = customCam;
+                else
+                    FallingWaterPlace.Frame(world, box.Value, zoom);
+                if (world.CloseUp is { } cu)
+                    Log(FormattableString.Invariant($"camera: from ({cu.From.x:F1}, {cu.From.y:F1}, {cu.From.z:F1}) at ({cu.At.x:F1}, {cu.At.y:F1}, {cu.At.z:F1})"));
                 HideUi();
             }
             Log(FormattableString.Invariant($"{room}: falls box {box.Value.size:F0} at {box.Value.center:F0}"));
@@ -213,13 +218,25 @@ namespace FFXU.Runtime.Looks.FallingWater
             return null;
         }
 
+        private static (Vector3 From, Vector3 At)? ParseCam(string? arg)
+        {
+            if (string.IsNullOrEmpty(arg)) return null;
+            var p = arg.Split(',');
+            if (p.Length != 6) return null;
+            var v = new float[6];
+            for (int i = 0; i < 6; i++)
+                if (!float.TryParse(p[i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v[i]))
+                    return null;
+            return (new Vector3(v[0], v[1], v[2]), new Vector3(v[3], v[4], v[5]));
+        }
+
         /// <summary>
         /// Two seconds of the water's clock at <paramref name="speed"/>: its rate against the wall clock (always-1x on:
-        /// about 1; off: about the speed) and the largest step a frame. Fails on a step back or a jump over 0.25 s.
+        /// about 1; off: matches the game's actual update rate) and the largest step a frame. Fails on a step back or a jump over 0.25 s.
         /// </summary>
         private IEnumerator Rate(FallingWaterRuntime runtime, double speed, Action<string> fail)
         {
-            double expected = AlwaysAtOne.On || speed <= 1.001 ? 1 : speed;
+            long u0 = _host?.View.Current?.Update ?? 0;
             double start = runtime.Clock, wall = Time.realtimeSinceStartupAsDouble, last = start, most = 0;
             int frames = 0;
             while (Time.realtimeSinceStartupAsDouble - wall < 2)
@@ -232,11 +249,16 @@ namespace FFXU.Runtime.Looks.FallingWater
                 last = now; frames++;
                 Progress($"x{speed}-rate");
             }
+            double elapsed = Time.realtimeSinceStartupAsDouble - wall;
             double moved = last - start;
             if (moved < 0) moved += FallingWaterRuntime.ClockWrap;
-            double rate = moved / (Time.realtimeSinceStartupAsDouble - wall);
-            Log(FormattableString.Invariant($"x{speed}: water {rate:F3} s a second (expected {expected:F0}), largest frame step {most * 1000:F1} ms over {frames} frames"));
-            if (rate < expected * .7 || rate > expected * 1.3) fail(FormattableString.Invariant($"x{speed}: the water ran at {rate:F2}x, not about {expected:F0}x"));
+            double rate = moved / elapsed;
+            long u1 = _host?.View.Current?.Update ?? u0;
+            double gameRate = u1 > u0 ? (u1 - u0) / (Effects.Remaster.EffectClock.UpdatesPerSecond * elapsed) : speed;
+            double expected = AlwaysAtOne.On || speed <= 1.001 ? 1 : Math.Min(speed, Math.Max(gameRate, 1));
+            Log(FormattableString.Invariant($"x{speed}: water {rate:F3} s a second (expected {expected:F2}, game {gameRate:F2}x), largest frame step {most * 1000:F1} ms over {frames} frames"));
+            if (!AlwaysAtOne.On && speed > 1.5 && gameRate < 1.1) fail(FormattableString.Invariant($"x{speed}: the game itself only ran at {gameRate:F2}x"));
+            else if (rate < expected * .7 || rate > expected * 1.3) fail(FormattableString.Invariant($"x{speed}: the water ran at {rate:F2}x, not about {expected:F2}x"));
             else if (most > .25) fail(FormattableString.Invariant($"x{speed}: the water jumped {most * 1000:F0} ms in a frame"));
         }
 
