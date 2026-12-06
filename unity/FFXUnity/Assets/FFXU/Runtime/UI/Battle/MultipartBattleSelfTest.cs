@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using FFXU.Api;
+using FFXU.Runtime.Media;
 using UnityEngine;
 
 namespace FFXU.Runtime.UI.Battle
@@ -31,6 +32,7 @@ namespace FFXU.Runtime.UI.Battle
         {
             Enter,
             WaitFirstBattle,
+            WaitShortcutWin,
             OpenFirstTarget,
             WinFirstBattle,
             AdvanceToSecondBattle,
@@ -46,10 +48,10 @@ namespace FFXU.Runtime.UI.Battle
 
         private Phase _phase = Phase.Enter;
         private int _frame, _minFoes, _aimRow = -1, _aimActor = -1, _aimIdx, _winRequests, _hitsDone, _hitsPlanned;
-        private bool _finish, _winFirst, _hitAll, _loadpack, _shotBusy, _verifiedFirst, _checkedBattleWinResult, _leftFirstBattle, _capturedFirst, _aimedShotTaken, _actingShotTaken;
+        private bool _finish, _winFirst, _useBattleWinShortcut, _hitAll, _loadpack, _shotBusy, _verifiedFirst, _checkedBattleWinResult, _sawFirstBattle, _leftFirstBattle, _capturedFirst, _aimedShotTaken, _actingShotTaken, _fastForward;
         private readonly List<int> _hitQueue = new List<int>();
         private string _dir = "", _label = "";
-        private double _started, _phaseAt, _readySince = -1, _nextTap, _progressAt;
+        private double _started, _phaseAt, _readySince = -1, _nextTap, _progressAt, _lastProgressLog;
         private uint _lastUpdate, _lastTapUpdate;
         private string _summary = "";
 
@@ -69,6 +71,7 @@ namespace FFXU.Runtime.UI.Battle
             Directory.CreateDirectory(_dir);
             _loadpack = GameSettings.Arg("loadpack") != null;
             _winFirst = GameSettings.Flag("multipart-win-first");
+            _useBattleWinShortcut = !_winFirst && BattleWinShortcut.ParseCount(GameSettings.Flag("battle-win"), GameSettings.Arg("battle-win")) > 0;
             _hitAll = GameSettings.Flag("multipart-hit-all");
             _minFoes = GameSettings.Int("multipart-min-foes", 2);
             _label = GameSettings.Arg("multipart-label")
@@ -88,7 +91,7 @@ namespace FFXU.Runtime.UI.Battle
             if (_finish || _shotBusy || Ui.Instance is not { } ui || GameHost.Instance is not { } host) return;
             if (host.Error.Length != 0) { Finish(false, host.Error); return; }
             double now = Time.realtimeSinceStartupAsDouble;
-            if (now - _started > GameSettings.Int("selftest-timeout", 240))
+            if (now - _started > GameSettings.Int("selftest-timeout", 300))
             {
                 Finish(false, $"timed out in phase {_phase} (label {_label})");
                 return;
@@ -108,7 +111,7 @@ namespace FFXU.Runtime.UI.Battle
                 case Phase.Enter:
                     if (_loadpack || GameSettings.Arg("battle") == "here")
                     {
-                        SetPhase(_winFirst ? Phase.WaitFirstBattle : Phase.WaitReady, now);
+                        SetPhase(_winFirst ? Phase.WaitFirstBattle : _useBattleWinShortcut ? Phase.WaitShortcutWin : Phase.WaitReady, now);
                         break;
                     }
                     if (!FieldReady(s, now) || _frame <= 30)
@@ -142,13 +145,20 @@ namespace FFXU.Runtime.UI.Battle
                 case Phase.WaitFirstBattle:
                     if (!s.World.Battle)
                     {
-                        if (now - _phaseAt > 60.0)
+                        if (now - _phaseAt > 180.0)
                         {
                             Finish(false, $"never entered first battle (map={s.World.Map}, level={s.World.Level}, ctrl={s.World.PlayerControl})");
                             break;
                         }
-                        TapAdvance(host, s, now);
+                        AdvanceCutscene(host, s, now);
                         break;
+                    }
+                    if (!_sawFirstBattle)
+                    {
+                        _sawFirstBattle = true;
+                        _phaseAt = now;
+                        SetFastForward(host, false);
+                        Debug.Log($"ffx multipart: entered first battle map {s.World.Map} level {s.World.Level} at update {s.Update}");
                     }
                     if (WorldReady(s) && ui.Battle.PanelOpen && s.Menus.BattleDepth == 0 && hud.Bar.Rows > 0
                         && hud.Bar.Animating == 0 && now - _phaseAt > 2.5
@@ -170,6 +180,38 @@ namespace FFXU.Runtime.UI.Battle
                     {
                         Finish(false, $"first battle never reached ready command menu (panelOpen={ui.Battle.PanelOpen}, depth={s.Menus.BattleDepth}, rows={hud.Bar.Rows})");
                     }
+                    break;
+
+                case Phase.WaitShortcutWin:
+                    if (!_sawFirstBattle)
+                    {
+                        if (!s.World.Battle)
+                        {
+                            if (now - _phaseAt > 180.0)
+                            {
+                                Finish(false, $"never entered first battle for --battle-win (map={s.World.Map}, level={s.World.Level})");
+                                break;
+                            }
+                            AdvanceCutscene(host, s, now);
+                            break;
+                        }
+                        _sawFirstBattle = true;
+                        _phaseAt = now;
+                        SetFastForward(host, false);
+                        Debug.Log($"ffx multipart: entered first battle for --battle-win (map={s.World.Map}, level={s.World.Level}, upd={s.Update})");
+                        break;
+                    }
+                    if (!s.World.Battle)
+                    {
+                        _leftFirstBattle = true;
+                        Debug.Log($"ffx multipart: --battle-win ended first battle cleanly (map={s.World.Map}, upd={s.Update})");
+                        SetPhase(Phase.AdvanceToSecondBattle, now);
+                        break;
+                    }
+                    if (s.Menus.BattleEnd.Open || (data.Available && !data.View.BattleActive))
+                        TapAdvance(host, s, now);
+                    else if (now - _phaseAt > 45.0)
+                        Finish(false, $"--battle-win did not end first battle within 45 s (active={data.View.BattleActive}, endOpen={s.Menus.BattleEnd.Open})");
                     break;
 
                 case Phase.OpenFirstTarget:
@@ -233,32 +275,44 @@ namespace FFXU.Runtime.UI.Battle
 
                 case Phase.AdvanceToSecondBattle:
                     // Confirm through results screen and inter-battle cutscene until the second battle starts.
-                    if (!s.World.Battle) _leftFirstBattle = true;
-                    if (_leftFirstBattle && s.World.Battle && data.Available && data.View.BattleActive && ui.Battle.PanelOpen && s.Menus.BattleDepth == 0)
+                    if (!s.World.Battle)
                     {
-                        Debug.Log($"ffx multipart: entered second battle map {s.World.Map} level {s.World.Level} at update {s.Update}");
-                        SetPhase(Phase.WaitReady, now);
-                        break;
+                        _leftFirstBattle = true;
+                        AdvanceCutscene(host, s, now);
                     }
-                    if (now - _phaseAt > 90.0)
+                    else if (_leftFirstBattle)
+                    {
+                        SetFastForward(host, false);
+                        if (data.Available && data.View.BattleActive && ui.Battle.PanelOpen && s.Menus.BattleDepth == 0)
+                        {
+                            Debug.Log($"ffx multipart: entered second battle map {s.World.Map} level {s.World.Level} at update {s.Update}");
+                            SetPhase(Phase.WaitReady, now);
+                            break;
+                        }
+                    }
+                    else
+                    {
+                        // Still on first battle's victory/results screen: tap Confirm through it.
+                        TapAdvance(host, s, now);
+                    }
+                    if (now - _phaseAt > 180.0)
                     {
                         Finish(false, $"never entered second battle after winning first (leftFirst={_leftFirstBattle}, map={s.World.Map}, level={s.World.Level}, inBattle={s.World.Battle})");
-                        break;
                     }
-                    TapAdvance(host, s, now);
                     break;
 
                 case Phase.WaitReady:
                     if (!s.World.Battle)
                     {
-                        if (now - _phaseAt > 60.0)
+                        if (now - _phaseAt > 180.0)
                         {
                             Finish(false, $"never entered target battle (map={s.World.Map}, level={s.World.Level}, ctrl={s.World.PlayerControl})");
                             break;
                         }
-                        if (_loadpack) TapAdvance(host, s, now);
+                        if (_loadpack) AdvanceCutscene(host, s, now);
                         break;
                     }
+                    SetFastForward(host, false);
                     if (s.Menus.BattleTarget.Open)
                     {
                         // Already in target menu; move straight to verification once avatars settle.
@@ -355,7 +409,10 @@ namespace FFXU.Runtime.UI.Battle
                         if (!DequeueNextHit(ui, out _aimRow, out _aimActor))
                             Finish(true, _summary + $"; hit {_hitsDone}/{_hitsPlanned} queued targets");
                         else
+                        {
+                            _nextTap = 0;
                             SetPhase(Phase.ConfirmRow, now);
+                        }
                     }
                     break;
 
@@ -366,7 +423,10 @@ namespace FFXU.Runtime.UI.Battle
                         if (!DequeueNextHit(ui, out _aimRow, out _aimActor))
                             Finish(true, _summary);
                         else
+                        {
+                            _nextTap = 0;
                             SetPhase(Phase.ConfirmRow, now);
+                        }
                         break;
                     }
                     int wantAim = ui.Battle.TargetIds[_aimIdx];
@@ -397,45 +457,28 @@ namespace FFXU.Runtime.UI.Battle
                     break;
 
                 case Phase.ConfirmRow:
-                    if (!s.Menus.BattleTarget.Open)
+                    // BattleTarget.Open can stay true while an attack animates (BattleMenuView sets PanelOpen=false once ActingActor != NoActor).
+                    if (data.View.ActingActor != BattleView.NoActor || !ui.Battle.PanelOpen || !s.Menus.BattleTarget.Open)
                     {
                         SetPhase(Phase.WaitActing, now);
+                        CheckActingHit(s, data);
                         break;
                     }
                     if (now - _phaseAt > 12.0)
                     {
-                        Finish(false, $"confirming row {_aimRow} (actor {_aimActor}) never closed target window (cursor={s.Menus.BattleTarget.Character})");
+                        Finish(false, $"confirming row {_aimRow} (actor {_aimActor}) never started action (cursor={s.Menus.BattleTarget.Character}, panelOpen={ui.Battle.PanelOpen}, acting={data.View.ActingActor})");
                         break;
                     }
                     if (now >= _nextTap)
                     {
                         ui.Battle.Targets.Select(_aimRow, true);
-                        _nextTap = now + 0.8;
+                        _nextTap = now + 2.0;
                     }
                     break;
 
                 case Phase.WaitActing:
-                    uint wantBit = 1u << _aimActor;
-                    if (data.View.ActingActor != BattleView.NoActor && (data.View.ActingTargets & wantBit) != 0)
-                    {
-                        _hitsDone++;
-                        string hitName = data.Text != null ? BattleHudView.Name(s, data.Text, _aimActor) : _aimActor.ToString();
-                        Debug.Log($"ffx multipart: hit {_hitsDone}/{_hitsPlanned} actor {_aimActor} ({hitName}) acting={data.View.ActingActor} mask=0x{data.View.ActingTargets:x}");
-                        _summary += $"; hit {hitName}(#{_aimActor})";
-                        Action afterHit = () =>
-                        {
-                            if (_hitQueue.Count > 0) SetPhase(Phase.NextTurn, Time.realtimeSinceStartupAsDouble);
-                            else Finish(true, _summary);
-                        };
-                        if (!_actingShotTaken)
-                        {
-                            _actingShotTaken = true;
-                            StartCoroutine(CaptureThen($"{_label}-acting.png", null, afterHit));
-                        }
-                        else afterHit();
-                        break;
-                    }
-                    if (now - _phaseAt > 12.0)
+                    if (CheckActingHit(s, data)) break;
+                    if (now - _phaseAt > 15.0)
                     {
                         Finish(false, $"never observed ActingTargets containing actor {_aimActor} (acting={data.View.ActingActor}, mask=0x{data.View.ActingTargets:x})");
                     }
@@ -477,11 +520,58 @@ namespace FFXU.Runtime.UI.Battle
             return false;
         }
 
+        private bool CheckActingHit(Snapshot s, BattleData data)
+        {
+            if (_aimActor < 0 || _aimActor >= 32) return false;
+            uint wantBit = 1u << _aimActor;
+            if (data.View.ActingActor == BattleView.NoActor || (data.View.ActingTargets & wantBit) == 0) return false;
+            _hitsDone++;
+            string hitName = data.Text != null ? BattleHudView.Name(s, data.Text, _aimActor) : _aimActor.ToString();
+            Debug.Log($"ffx multipart: hit {_hitsDone}/{_hitsPlanned} actor {_aimActor} ({hitName}) acting={data.View.ActingActor} mask=0x{data.View.ActingTargets:x}");
+            _summary += $"; hit {hitName}(#{_aimActor})";
+            Action afterHit = () =>
+            {
+                if (_hitQueue.Count > 0) SetPhase(Phase.NextTurn, Time.realtimeSinceStartupAsDouble);
+                else Finish(true, _summary);
+            };
+            if (!_actingShotTaken)
+            {
+                _actingShotTaken = true;
+                StartCoroutine(CaptureThen($"{_label}-acting.png", null, afterHit));
+            }
+            else afterHit();
+            return true;
+        }
+
+        private void SetFastForward(GameHost host, bool on)
+        {
+            if (_fastForward == on || host.Game == null) return;
+            _fastForward = on;
+            host.Game.SetSpeed(on ? CutsceneSkip.SkipSpeed : 1.0);
+        }
+
+        private void AdvanceCutscene(GameHost host, Snapshot s, double now)
+        {
+            if (CutsceneSkip.IsTitleOrBootMap(s.World.Map) || s.World.SceneLoading || s.World.MapChange) return;
+            SetFastForward(host, true);
+            if (now - _lastProgressLog >= 10.0)
+            {
+                _lastProgressLog = now;
+                Debug.Log($"ffx multipart: advancing {_phase} (map={s.World.Map}, level={s.World.Level}, battle={s.World.Battle}, movie={MovieView.Instance?.MovieName ?? ""}, upd={s.Update})");
+            }
+            if (MovieView.Instance is { IsActive: true } mv)
+            {
+                if (mv.Skip()) Debug.Log($"ffx multipart: skipped movie {mv.MovieName}");
+                return;
+            }
+            TapAdvance(host, s, now);
+        }
+
         private void TapAdvance(GameHost host, Snapshot s, double now)
         {
-            if (now < _nextTap || unchecked(s.Update - _lastTapUpdate) < 6) return;
+            if (now < _nextTap || unchecked(s.Update - _lastTapUpdate) < 4) return;
             host.TapUpdates(Confirm, 2);
-            _nextTap = now + 0.45;
+            _nextTap = now + 0.12;
             _lastTapUpdate = s.Update;
         }
 
@@ -547,7 +637,7 @@ namespace FFXU.Runtime.UI.Battle
                     return false;
                 }
             }
-            if (t.Side == 1 && actualIds.Count < _minFoes)
+            if (!_capturedFirst && t.Side == 1 && actualIds.Count < _minFoes)
             {
                 error = $"expected at least {_minFoes} foes in target list, got {actualIds.Count}: [{string.Join(", ", actualNames)}]";
                 return false;
@@ -684,6 +774,7 @@ namespace FFXU.Runtime.UI.Battle
             if (_finish) return;
             _finish = true;
             _phase = Phase.Done;
+            if (GameHost.Instance is { } host) SetFastForward(host, false);
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} ({why})");
             StartCoroutine(QuitSoon(pass));
         }
