@@ -63,7 +63,7 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void NewR12ShadersCompileWithoutErrors()
         {
-            string[] names = { "PathReliefBake", "FloraPathMap", "FloraVine" };
+            string[] names = { "PathReliefBake", "FloraPathMap", "FloraVine", "FloraJointPlant" };
             foreach (var name in names)
             {
                 var shader = Resources.Load<Shader>(name);
@@ -115,6 +115,63 @@ namespace FFXU.Tests.EditMode
             Vector2 rightBevel = relief.SampleNormalXY(new Vector2(13.5f / 64f, 8.5f / 64f));
             Assert.That(leftBevel.x, Is.LessThan(-.15f), "left stone edge normal faces -u");
             Assert.That(rightBevel.x, Is.GreaterThan(.15f), "right stone edge normal faces +u");
+        }
+
+        [Test]
+        public void JointFinderPlacesTuftsOnlyInJointsNeverOnStoneTops()
+        {
+            var px = MakeSyntheticPavingTexture(64, withMossyEdges: false);
+            var relief = PathRelief.Analyze(px, 64);
+
+            // Flat 10x10 m paving quad (100x100 world units) with UV 0..2 so blocks & joints tile cleanly
+            var verts = new[]
+            {
+                new Vector3(0, 0, 0), new Vector3(0, 0, 10),
+                new Vector3(10, 0, 0), new Vector3(10, 0, 10),
+            };
+            var norms = new[] { Vector3.up, Vector3.up, Vector3.up, Vector3.up };
+            var uvs = new[] { new Vector2(0, 0), new Vector2(0, 2), new Vector2(2, 0), new Vector2(2, 2) };
+            var tris = new[] { 0, 1, 2, 2, 1, 3 };
+            var root = Matrix4x4.Scale(Vector3.one * 10f);
+
+            var tufts = new List<FloraJointPlants.JointItem>();
+            var moss = new List<FloraJointPlants.JointItem>();
+            var ferns = new List<FloraJointPlants.JointItem>();
+            FloraJointPlants.Scatter(verts, uvs, null, norms, tris, root, relief, PathKind.PavedStone,
+                density: 80f, floor: null, waterLevel: null, groundFilter: null, budget: 2000, tufts, moss, ferns);
+
+            int total = tufts.Count + moss.Count + ferns.Count;
+            Assert.That(total, Is.GreaterThan(40), "should place tufts/moss/ferns in the synthetic joints");
+
+            void CheckAll(List<FloraJointPlants.JointItem> list, string kindName)
+            {
+                foreach (var it in list)
+                {
+                    float h = relief.SampleHeight(it.Uv);
+                    float j = relief.SampleJoint(it.Uv);
+                    Assert.That(h, Is.LessThanOrEqualTo(FloraJointPlants.MaxStoneTopHeight), $"{kindName} landed on raised stone top");
+                    Assert.That(j, Is.GreaterThanOrEqualTo(FloraJointPlants.MinJointMask), $"{kindName} outside joint mask");
+                }
+            }
+            CheckAll(tufts, "tuft");
+            CheckAll(moss, "moss");
+            CheckAll(ferns, "fern");
+
+            // Walking-line center (edgeFactor=0) produces strictly fewer plants than path edges (edgeFactor=0.9) and no ferns
+            uint rngA = 12345u, rngB = 12345u;
+            int centerHits = 0, edgeHits = 0;
+            Vector2 jointUv = new Vector2(0.5f / 64f, 8.5f / 64f);
+            for (int i = 0; i < 400; i++)
+            {
+                if (FloraJointPlants.EvaluateJointSample(relief, jointUv, edgeFactor: 0f, PathKind.PavedStone, ref rngA, out int k, out _))
+                {
+                    Assert.That(k, Is.Not.EqualTo(2), "no ferns in the middle of the walking line");
+                    centerHits++;
+                }
+                if (FloraJointPlants.EvaluateJointSample(relief, jointUv, edgeFactor: .9f, PathKind.PavedStone, ref rngB, out _, out _))
+                    edgeHits++;
+            }
+            Assert.That(edgeHits, Is.GreaterThan(centerHits * 2), "path edges should be much denser than walking center");
         }
 
         [Test]

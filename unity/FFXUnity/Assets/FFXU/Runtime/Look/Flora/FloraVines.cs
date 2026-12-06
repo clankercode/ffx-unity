@@ -47,6 +47,7 @@ namespace FFXU.Runtime.Looks.Flora
             public List<Vector4> WindUvs = new List<Vector4>();
             public List<Color> Cols = new List<Color>();
             public List<int> Indices = new List<int>();
+            public List<Vector3> Samples = new List<Vector3>();
             public int HangingCount, CatenaryCount, ClimbingCount;
             public double ComputeMs;
         }
@@ -96,6 +97,7 @@ namespace FFXU.Runtime.Looks.Flora
 
         private readonly Material? _material;
         private readonly MaterialPropertyBlock _block = new MaterialPropertyBlock();
+        private readonly List<Vector3> _samples = new List<Vector3>();
         private bool _atlasBound;
         private Mesh? _mesh;
 
@@ -103,6 +105,7 @@ namespace FFXU.Runtime.Looks.Flora
         public int CatenaryCount { get; private set; }
         public int ClimbingCount { get; private set; }
         public int Total => HangingCount + CatenaryCount + ClimbingCount;
+        public IReadOnlyList<Vector3> Samples => _samples;
         public int Triangles { get; private set; }
         public float MaxDistance { get; set; } = 380f;
         public double BuildMs { get; private set; }
@@ -288,6 +291,7 @@ namespace FFXU.Runtime.Looks.Flora
             mesh.SetIndices(data.Indices, MeshTopology.Triangles, 0, calculateBounds: true);
             mesh.UploadMeshData(true);
             _mesh = mesh;
+            _samples.AddRange(data.Samples);
             HangingCount = data.HangingCount;
             CatenaryCount = data.CatenaryCount;
             ClimbingCount = data.ClimbingCount;
@@ -564,6 +568,7 @@ namespace FFXU.Runtime.Looks.Flora
                 float amp = Mathf.Clamp(h.Length * .045f, .35f, 1.35f);
                 AppendVineRibbonAndLeaves(pts, nrms, weights, h.Seed, amp, h.Colour, .34f, false, highQuality,
                     data.Verts, data.Norms, data.Uvs, data.WindUvs, data.Cols, data.Indices);
+                data.Samples.Add(h.Top - Vector3.up * (h.Length * .45f));
             }
 
             for (int i = 0; i < catenaries.Count; i++)
@@ -582,6 +587,7 @@ namespace FFXU.Runtime.Looks.Flora
                 float amp = Mathf.Clamp(c.Sag * .06f, .35f, 1.15f);
                 AppendVineRibbonAndLeaves(pts, nrms, weights, c.Seed, amp, c.Colour, .38f, false, highQuality,
                     data.Verts, data.Norms, data.Uvs, data.WindUvs, data.Cols, data.Indices);
+                data.Samples.Add((c.Start + c.End) * .5f - Vector3.up * c.Sag);
             }
 
             for (int i = 0; i < climbing.Count; i++)
@@ -591,6 +597,7 @@ namespace FFXU.Runtime.Looks.Flora
                 for (int s = 0; s < cl.Points.Count; s++) weights.Add(0f);
                 AppendVineRibbonAndLeaves(cl.Points, cl.Normals, weights, cl.Seed, .30f, cl.Colour, .32f, true, highQuality,
                     data.Verts, data.Norms, data.Uvs, data.WindUvs, data.Cols, data.Indices);
+                if (cl.Points.Count > 0) data.Samples.Add(cl.Points[cl.Points.Count / 2]);
             }
 
             return data;
@@ -716,6 +723,7 @@ namespace FFXU.Runtime.Looks.Flora
         public void Clear()
         {
             if (_mesh != null) { CoreUtils.Destroy(_mesh); _mesh = null; }
+            _samples.Clear();
             HangingCount = CatenaryCount = ClimbingCount = Triangles = 0;
         }
 
