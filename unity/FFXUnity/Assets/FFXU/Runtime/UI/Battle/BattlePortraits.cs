@@ -33,8 +33,8 @@ namespace FFXU.Runtime.UI.Battle
         {
             /// <summary>The slot's corner in the texture. The picture fills <see cref="Size"/> pixels from it.</summary>
             public Vector2Int At;
-            /// <summary>The battler shown (-1: free), the size asked for, and the size last drawn at.</summary>
-            public int Battler, Size, Shown;
+            /// <summary>The battler shown (-1: free), the size asked for, the size last drawn at, and its canvas render size.</summary>
+            public int Battler, Size, Shown, CanvasSize;
             public bool Ready, Framed;
             public string Why;
             /// <summary>For the checks: how the picture was framed last (<see cref="Aim"/>'s path).</summary>
@@ -140,6 +140,22 @@ namespace FFXU.Runtime.UI.Battle
         private bool InUse(in Cell c) => c.Battler >= 0 && _pass - c.Used < InUsePasses;
 
         internal RenderTexture? Texture { get; private set; }
+        /// <summary>For the checks: resolved 1x pre-outline colour and coverage alpha copy when <see cref="KeepDiagnostics"/> is set.</summary>
+        internal RenderTexture? PreOutlineTexture => _preCopy;
+        /// <summary>For the checks: keeps a 1x pre-outline copy of the resolved canvas each frame.</summary>
+        internal static bool KeepDiagnostics;
+        /// <summary>For the cost check: skips the avatars' render while keeping their texture displayed in the bar.</summary>
+        internal static bool SkipRender;
+        internal int ActiveMsaa => _canvasMsaa;
+        internal int CanvasWidth => _canvas != null ? _canvas.width : 0;
+        internal int CanvasHeight => _canvas != null ? _canvas.height : 0;
+
+        private int CanvasSlot => PortraitOutlineMask.CanvasSlotSize(_big);
+        private Vector2Int CanvasAt(int cell)
+        {
+            int stride = CanvasSlot + Gutter;
+            return new Vector2Int(cell % Columns * stride, cell / Columns * stride);
+        }
         internal int Width => Columns * (_big + Gutter);
         internal int Height => (Cells + Columns - 1) / Columns * (_big + Gutter);
         /// <summary>Counts up when a cell's picture becomes available or is dropped.</summary>
@@ -184,6 +200,7 @@ namespace FFXU.Runtime.UI.Battle
             // another view's own render (a map, a preview) may come first: wait for the frame's
             if (StateView3D.ClassicCamera is { } main && !cameras.Contains(main)) return;
             _request = null;
+            if (SkipRender) return;
             long ticks = 0, bytes = 0;
             if (Measure) { ticks = System.Diagnostics.Stopwatch.GetTimestamp(); bytes = System.GC.GetAllocatedBytesForCurrentThread(); }
             Render(context, s, v, _requestAt);
@@ -201,11 +218,18 @@ namespace FFXU.Runtime.UI.Battle
                 _cells[i].At = new Vector2Int(i % Columns * (big + Gutter), i / Columns * (big + Gutter));
         }
 
+        private void ReleaseCanvas()
+        {
+            if (_canvas != null) { _canvas.Release(); Object.Destroy(_canvas); _canvas = null; }
+            if (_preCopy != null) { _preCopy.Release(); Object.Destroy(_preCopy); _preCopy = null; }
+            _canvasMsaa = 0;
+        }
+
         private void Release()
         {
             if (Texture != null) { Texture.Release(); Object.Destroy(Texture); Texture = null; }
+            ReleaseCanvas();
             if (_probe != null) { _probe.Release(); Object.Destroy(_probe); _probe = null; }
-            if (_copy != null) { _copy.Release(); Object.Destroy(_copy); _copy = null; }
             _probeCell = -1;
             for (int i = 0; i < Cells; i++) if (_cells[i].Tone == 1) _cells[i].Tone = 0;
             _commands?.Release(); _commands = null;
@@ -413,21 +437,23 @@ namespace FFXU.Runtime.UI.Battle
             if (InUseCount == 0) return;
             if (Texture == null)
             {
-                // no alpha: a picture is a filled square (the element cuts the disc), whatever the materials blend
-                Texture = new RenderTexture(Width, Height, 24, GraphicsFormat.B10G11R11_UFloatPack32)
-                { name = "FFXU battle portraits", antiAliasing = 4, useMipMap = false, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
+                // single-sampled opaque atlas for UI Toolkit; models draw into the supersampled MSAA _canvas and resolve here
+                Texture = new RenderTexture(Width, Height, 0, PortraitOutlineMask.AtlasFormat)
+                { name = "FFXU battle portraits", antiAliasing = 1, useMipMap = false, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
                 Texture.Create();
                 _commands ??= new CommandBuffer { name = "FFXU battle portraits" };
                 var all = RenderTexture.active;
                 RenderTexture.active = Texture;
-                GL.Clear(true, true, Color.black);
+                GL.Clear(false, true, Color.black);
                 RenderTexture.active = all;
             }
+            EnsureCanvas();
             Sides(s, v);
             var cmd = _commands!;
             cmd.Clear();
-            // a slot that is not drawn this frame keeps its picture (a row may still be fading out with it)
-            cmd.SetRenderTarget(Texture, RenderBufferLoadAction.Load, RenderBufferStoreAction.StoreAndResolve,
+            // Pass 1: draw every active slot into the supersampled MSAA offscreen canvas (alpha cleared to 0 = uncovered)
+            var colorStore = _canvasMsaa > 1 ? RenderBufferStoreAction.StoreAndResolve : RenderBufferStoreAction.Store;
+            cmd.SetRenderTarget(_canvas!, RenderBufferLoadAction.DontCare, colorStore,
                 RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
             // the classic shaders write display values for the game's gamma target; here they write linear ones,
             // which the UI reads back as any picture. The room's fog is for the room's camera, not this one.
@@ -439,7 +465,7 @@ namespace FFXU.Runtime.UI.Battle
             cmd.SetGlobalVector(FogId, NoFog);
             cmd.SetGlobalVector(AmbientId, StudioAmbient);
             cmd.SetGlobalVectorArray(LightColours, StudioColours);
-            _outlined = 0;
+            _drawnMask = _outlined = 0;
             for (int i = 0; i < Cells; i++)
                 if (InUse(_cells[i]) && DrawCell(cmd, world, i, s, v, now)) DrawnLast++;
             cmd.DisableScissorRect();
@@ -455,6 +481,27 @@ namespace FFXU.Runtime.UI.Battle
             // the context copies the buffer and runs it ahead of the cameras' own commands
             context.ExecuteCommandBuffer(cmd);
             if (Measure) ExecuteTicks += System.Diagnostics.Stopwatch.GetTimestamp() - at;
+        }
+
+        private void EnsureCanvas()
+        {
+            int stride = CanvasSlot + Gutter;
+            int cw = Columns * stride;
+            int ch = (Cells + Columns - 1) / Columns * stride;
+            if (_canvas != null && _canvas.width == cw && _canvas.height == ch) return;
+            ReleaseCanvas();
+            var desc = new RenderTextureDescriptor(cw, ch, PortraitOutlineMask.CanvasFormat, GraphicsFormat.D24_UNorm_S8_UInt)
+            {
+                msaaSamples = PortraitOutlineMask.TargetMsaa,
+                bindMS = false,
+                useMipMap = false,
+                autoGenerateMips = false,
+            };
+            _canvasMsaa = Mathf.Clamp(SystemInfo.GetRenderTextureSupportedMSAASampleCount(desc), 1, PortraitOutlineMask.TargetMsaa);
+            desc.msaaSamples = _canvasMsaa;
+            _canvas = new RenderTexture(desc)
+            { name = "FFXU battle portraits (canvas)", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
+            _canvas.Create();
         }
 
         /// <summary>Where the party and the fiends stand (the middle of each side's standing battlers).</summary>
@@ -523,14 +570,14 @@ namespace FFXU.Runtime.UI.Battle
             // drawn (closer, at the part's own reach, cuts into the head: a part's box is wider than the face)
             float near = c.Close > 0 ? Mathf.Max(distance * .2f, distance - c.Radius) : distance * .2f;
             var projection = Matrix4x4.Perspective(Fov, 1, near, distance * 2.5f);
-            // all of the slot is cleared (a larger picture may have been there), then the picture's own pixels
-            // are drawn. The clear may change the matrices: set them after it.
-            var slot = new Rect(c.At.x, c.At.y, _big, _big);
+            int csize = PortraitOutlineMask.RenderSize(c.Size, CanvasSlot, b.Monster);
+            c.CanvasSize = csize;
+            var at = CanvasAt(cell);
+            var slot = new Rect(at.x, at.y, csize, csize);
             cmd.SetViewport(slot);
             cmd.EnableScissorRect(slot);
             if (b.Monster) Tone(cmd, ref c, cell, now);
-            cmd.ClearRenderTarget(true, true, b.Monster ? c.Back : PartyBack);
-            cmd.SetViewport(new Rect(c.At.x, c.At.y, c.Size, c.Size));
+            cmd.ClearRenderTarget(true, true, PortraitOutlineMask.BackdropClearColor(b.Monster ? c.Back : PartyBack));
             cmd.SetViewProjectionMatrices(view, projection);
             // the lights go with the camera (a direction points from the surface to its light)
             Vector3 right = Vector3.Cross(Vector3.up, c.Direction).normalized;
@@ -547,6 +594,7 @@ namespace FFXU.Runtime.UI.Battle
             }
             c.Drawn = now; c.Shown = c.Size;
             Drawn++;
+            _drawnMask |= 1 << cell;
             // lane B37: the party and the aeons too (the owner: "add outlines for the characters in CTB too")
             if (b.Monster || !NoPartyOutline) _outlined |= 1 << cell;
             if (!c.Ready) { c.Ready = true; Version++; c.ToneAt = now; }
@@ -563,7 +611,7 @@ namespace FFXU.Runtime.UI.Battle
         {
             int cell = _probeCell;
             _probeCell = -1;
-            if (cell < 0 || Texture == null) return;
+            if (cell < 0 || _canvas == null) return;
             ref var c = ref _cells[cell];
             if (_probe == null)
             {
@@ -573,20 +621,23 @@ namespace FFXU.Runtime.UI.Battle
             }
             c.Tone = 1;
             int battler = c.Battler;
-            var back = c.Back;
-            var uv = Uv(cell);
-            cmd.Blit(Texture, _probe, new Vector2(uv.width, uv.height), new Vector2(uv.x, uv.y));
-            cmd.RequestAsyncReadback(_probe, 0, GraphicsFormat.R32G32B32A32_SFloat, r => Read(r, cell, battler, back));
+            var at = CanvasAt(cell);
+            int csize = Mathf.Max(c.Size, c.CanvasSize);
+            float cw = _canvas.width, ch = _canvas.height;
+            cmd.Blit(_canvas, _probe, new Vector2(csize / cw, csize / ch), new Vector2(at.x / cw, at.y / ch));
+            cmd.RequestAsyncReadback(_probe, 0, GraphicsFormat.R32G32B32A32_SFloat, r => Read(r, cell, battler));
         }
         private const int ProbeSize = 32;
 
-        /// <summary>The slots drawn this frame (a bit each), to be outlined.</summary>
-        private int _outlined;
-        private RenderTexture? _copy;
+        /// <summary>The slots drawn this frame and the subset to outline (a bit each).</summary>
+        private int _drawnMask, _outlined;
+        private RenderTexture? _canvas, _preCopy;
+        private int _canvasMsaa;
         private Material? _outline;
         private MaterialPropertyBlock? _outlineProps;
         private static readonly int PoSource = Shader.PropertyToID("_PoSource"), PoRect = Shader.PropertyToID("_PoRect"),
-            PoTexel = Shader.PropertyToID("_PoTexel"), PoBack = Shader.PropertyToID("_PoBack"), PoColour = Shader.PropertyToID("_PoColour");
+            PoTexel = Shader.PropertyToID("_PoTexel"), PoBack = Shader.PropertyToID("_PoBack"),
+            PoColour = Shader.PropertyToID("_PoColour"), PoParams = Shader.PropertyToID("_PoParams");
         /// <summary>The avatars' outline (display values) and its width, in pixels of a slot 52 px across.</summary>
         internal static readonly Color OutlineColour = new(.96f, .90f, .78f, .9f);
         internal const float OutlineWidth = 1.6f;
@@ -596,14 +647,13 @@ namespace FFXU.Runtime.UI.Battle
         internal static bool NoPartyOutline = GameSettings.Flag("no-party-outline");
 
         /// <summary>
-        /// Lane B28 (the owner): a fiend reads against any ground with a light outline round it; lane B37 gives the party
-        /// and the aeons the same. Once a frame, the avatars' texture is copied (resolved) and each slot drawn gets the
-        /// outline: the ground's pixels within <see cref="OutlineWidth"/> of the model's, told apart by the slot's flat
-        /// backdrop colour (a fiend's own contrast, <see cref="PartyBack"/> for the party).
+        /// Lanes B28, B37, B87: resolves every slot drawn this frame from the supersampled 4x MSAA offscreen canvas
+        /// into the single-sampled portrait atlas and composites the outline from real draw-coverage alpha (no colour
+        /// key). Slots not drawn this frame keep their existing pixels in <see cref="Texture"/>.
         /// </summary>
         private void Outline(CommandBuffer cmd)
         {
-            if (_outlined == 0 || NoOutline || Texture == null) return;
+            if (_drawnMask == 0 || Texture == null || _canvas == null) return;
             if (_outline == null)
             {
                 var shader = Resources.Load<Shader>("PortraitOutline");
@@ -611,30 +661,61 @@ namespace FFXU.Runtime.UI.Battle
                 _outline = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
                 _outlineProps = new MaterialPropertyBlock();
             }
-            if (_copy == null || _copy.width != Texture.width || _copy.height != Texture.height)
+            float cw = _canvas.width, ch = _canvas.height;
+
+            if (KeepDiagnostics)
             {
-                if (_copy != null) { _copy.Release(); Object.Destroy(_copy); }
-                _copy = new RenderTexture(Texture.width, Texture.height, 0, GraphicsFormat.B10G11R11_UFloatPack32)
-                { name = "FFXU portraits (copy)", filterMode = FilterMode.Point, hideFlags = HideFlags.HideAndDontSave };
-                _copy.Create();
+                if (_preCopy == null || _preCopy.width != Width || _preCopy.height != Height)
+                {
+                    if (_preCopy != null) { _preCopy.Release(); Object.Destroy(_preCopy); }
+                    _preCopy = new RenderTexture(Width, Height, 0, GraphicsFormat.R16G16B16A16_SFloat)
+                    { name = "FFXU portraits (pre-outline diag)", antiAliasing = 1, filterMode = FilterMode.Point, hideFlags = HideFlags.HideAndDontSave };
+                    _preCopy.Create();
+                }
+                cmd.SetRenderTarget(_preCopy, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store,
+                    RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
+                cmd.SetViewProjectionMatrices(Matrix4x4.identity, Matrix4x4.identity);
+                for (int i = 0; i < Cells; i++)
+                {
+                    if ((_drawnMask & (1 << i)) == 0) continue;
+                    ref var c = ref _cells[i];
+                    var at = CanvasAt(i);
+                    int csize = Mathf.Max(c.Size, c.CanvasSize);
+                    float fourTap = PortraitOutlineMask.UsesFourTapDownsample(csize, c.Size) ? 1f : 0f;
+                    var props = _outlineProps!;
+                    props.Clear();
+                    props.SetTexture(PoSource, _canvas);
+                    props.SetVector(PoRect, new Vector4(at.x / cw, at.y / ch, csize / cw, csize / ch));
+                    props.SetVector(PoTexel, new Vector4(1f / c.Size, 1f / c.Size, 0, 0.5f / csize));
+                    props.SetVector(PoColour, new Vector4(0, 0, 0, -1));
+                    props.SetVector(PoParams, new Vector4(PortraitOutlineMask.CoverageBoost, PortraitOutlineMask.InsideDivisor, fourTap, 0));
+                    cmd.SetViewport(new Rect(c.At.x, c.At.y, c.Size, c.Size));
+                    cmd.DrawProcedural(Matrix4x4.identity, _outline, 0, MeshTopology.Triangles, 3, 1, props);
+                }
             }
-            cmd.Blit(Texture, _copy);
-            cmd.SetRenderTarget(Texture, RenderBufferLoadAction.Load, RenderBufferStoreAction.StoreAndResolve,
+
+            // Pass 2: resolve + outline into the single-sampled portrait atlas (keeping undrawn slots intact)
+            cmd.SetRenderTarget(Texture, RenderBufferLoadAction.Load, RenderBufferStoreAction.Store,
                 RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
             cmd.SetViewProjectionMatrices(Matrix4x4.identity, Matrix4x4.identity);
             var colour = OutlineColour.linear;
             colour.a = OutlineColour.a;
             for (int i = 0; i < Cells; i++)
             {
-                if ((_outlined & 1 << i) == 0) continue;
+                if ((_drawnMask & (1 << i)) == 0) continue;
                 ref var c = ref _cells[i];
+                var at = CanvasAt(i);
+                int csize = Mathf.Max(c.Size, c.CanvasSize);
+                bool wantOutline = !NoOutline && (_outlined & (1 << i)) != 0;
+                float fourTap = PortraitOutlineMask.UsesFourTapDownsample(csize, c.Size) ? 1f : 0f;
                 var props = _outlineProps!;
                 props.Clear();
-                props.SetTexture(PoSource, _copy);
-                props.SetVector(PoRect, new Vector4(c.At.x / (float)Width, c.At.y / (float)Height, c.Size / (float)Width, c.Size / (float)Height));
-                props.SetVector(PoTexel, new Vector4(1f / c.Size, 1f / c.Size, Mathf.Max(1, OutlineWidth * c.Size / 52f), 0));
+                props.SetTexture(PoSource, _canvas);
+                props.SetVector(PoRect, new Vector4(at.x / cw, at.y / ch, csize / cw, csize / ch));
+                props.SetVector(PoTexel, new Vector4(1f / c.Size, 1f / c.Size, Mathf.Max(1, OutlineWidth * c.Size / 52f), 0.5f / csize));
                 props.SetVector(PoBack, Backdrop(i));
-                props.SetVector(PoColour, colour);
+                props.SetVector(PoColour, wantOutline ? (Vector4)colour : Vector4.zero);
+                props.SetVector(PoParams, new Vector4(PortraitOutlineMask.CoverageBoost, PortraitOutlineMask.InsideDivisor, fourTap, 0));
                 cmd.SetViewport(new Rect(c.At.x, c.At.y, c.Size, c.Size));
                 cmd.DrawProcedural(Matrix4x4.identity, _outline, 0, MeshTopology.Triangles, 3, 1, props);
             }
@@ -656,8 +737,8 @@ namespace FFXU.Runtime.UI.Battle
             if (Mathf.Abs(c.Back.r - c.BackTo.r) + Mathf.Abs(c.Back.g - c.BackTo.g) + Mathf.Abs(c.Back.b - c.BackTo.b) < 1e-3f) c.Back = c.BackTo;
         }
 
-        /// <summary>A fiend's slot read back: the mean of its disc's pixels that are not the backdrop gives its contrast.</summary>
-        private void Read(AsyncGPUReadbackRequest r, int cell, int battler, Color back)
+        /// <summary>A fiend's slot read back: the mean of its disc's drawn pixels (coverage alpha) gives its contrast.</summary>
+        private void Read(AsyncGPUReadbackRequest r, int cell, int battler)
         {
             ref var c = ref _cells[cell];
             if (c.Battler != battler || c.Tone != 1) return;
@@ -673,7 +754,7 @@ namespace FFXU.Runtime.UI.Battle
                     float dx = x + .5f - half, dy = y + .5f - half;
                     if (dx * dx + dy * dy > half * half) continue;
                     var p = pixels[y * size + x];
-                    if (Mathf.Abs(p.r - back.r) + Mathf.Abs(p.g - back.g) + Mathf.Abs(p.b - back.b) < .02f) continue;
+                    if (p.a < .25f) continue;
                     sum += p; n++;
                 }
             c.Tone = 2;
