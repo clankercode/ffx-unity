@@ -2413,6 +2413,52 @@ public sealed class IntroFireTests
         Assert.That(mNoisy.Radius, Is.EqualTo(10f * FireDetector.MeasuredRadiusFactor).Within(0.15f), "sparks/smoke/halo rejected");
         Assert.That(mNoisy.Height, Is.EqualTo(18f * FireDetector.MeasuredHeightFactor).Within(0.15f));
 
+        // 2b. Single-quad camera-projected lens flare (klyt01 pattern) and single-quad ambient candle halo (bsyt04 pattern)
+        //     are excluded when multi-quad warm flame draws exist.
+        var candleFrame = new EffectDrawView.Frame();
+        int vStart = 0, iStart = 0;
+        // Multi-quad (3 quads = 12 verts) warm alpha-blended candle flame: 1.4u wide x 2.6u tall.
+        for (int q = 0; q < 3; q++)
+        {
+            float w = 0.7f, h = 2.6f, y0 = pos.y - 0.5f;
+            int v = vStart + q * 4;
+            int ix = iStart + q * 6;
+            candleFrame.Positions[v + 0] = new Vector3(pos.x - w, y0, pos.z);
+            candleFrame.Positions[v + 1] = new Vector3(pos.x + w, y0, pos.z);
+            candleFrame.Positions[v + 2] = new Vector3(pos.x + w, y0 + h, pos.z);
+            candleFrame.Positions[v + 3] = new Vector3(pos.x - w, y0 + h, pos.z);
+            for (int c = 0; c < 4; c++) candleFrame.Colours[v + c] = new Color(0.50f, 0.31f, 0.06f, 0.24f);
+            int b = q * 4;
+            candleFrame.Indices[ix + 0] = b; candleFrame.Indices[ix + 1] = b + 1; candleFrame.Indices[ix + 2] = b + 2;
+            candleFrame.Indices[ix + 3] = b; candleFrame.Indices[ix + 4] = b + 2; candleFrame.Indices[ix + 5] = b + 3;
+        }
+        candleFrame.VertexCount = 12;
+        candleFrame.IndexCount = 18;
+        candleFrame.Draws.Add(new EffectDrawView.Draw
+        {
+            Pass = EffectDrawView.PassMain, Flags = 0x8, First = vStart, Vertices = 12,
+            IndexFirst = iStart, IndexCount = 18, BlendAt = -1,
+        });
+        // Single-quad (4 verts) 9u wide additive ambient halo around the candle.
+        vStart = candleFrame.VertexCount; iStart = candleFrame.IndexCount;
+        candleFrame.Positions[vStart + 0] = new Vector3(pos.x - 4.5f, pos.y - 4.5f, pos.z);
+        candleFrame.Positions[vStart + 1] = new Vector3(pos.x + 4.5f, pos.y - 4.5f, pos.z);
+        candleFrame.Positions[vStart + 2] = new Vector3(pos.x + 4.5f, pos.y + 4.5f, pos.z);
+        candleFrame.Positions[vStart + 3] = new Vector3(pos.x - 4.5f, pos.y + 4.5f, pos.z);
+        for (int c = 0; c < 4; c++) candleFrame.Colours[vStart + c] = new Color(0.50f, 0.41f, 0.20f, 0.14f);
+        candleFrame.Indices[iStart + 0] = 0; candleFrame.Indices[iStart + 1] = 1; candleFrame.Indices[iStart + 2] = 2;
+        candleFrame.Indices[iStart + 3] = 0; candleFrame.Indices[iStart + 4] = 2; candleFrame.Indices[iStart + 5] = 3;
+        candleFrame.VertexCount += 4;
+        candleFrame.IndexCount += 6;
+        candleFrame.Draws.Add(new EffectDrawView.Draw
+        {
+            Pass = EffectDrawView.PassMain, Flags = 0xa, First = vStart, Vertices = 4,
+            IndexFirst = iStart, IndexCount = 6, BlendAt = -1,
+        });
+        Assert.That(FireDetector.MeasureCataloguedFire(candleFrame, _ => "bsyt04-fp0", "bsyt04-fp0", pos, out var mCandle), Is.True);
+        Assert.That(mCandle.Radius, Is.EqualTo(1.4f * FireDetector.MeasuredRadiusFactor).Within(0.05f), "candle ambient halo rejected");
+        Assert.That(mCandle.Height, Is.EqualTo(2.6f * FireDetector.MeasuredHeightFactor).Within(0.05f));
+
         // 3. FireRuntime settles once per visit, locks, propagates sibling ProgIndex measurement to culled fires,
         //    preserves locked size across F7 toggle, clears on room change, and allocates 0 bytes in steady state.
         var go = new GameObject("fire-size-visit-test");

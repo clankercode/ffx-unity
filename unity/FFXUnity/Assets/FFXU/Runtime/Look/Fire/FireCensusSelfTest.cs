@@ -329,7 +329,7 @@ namespace FFXU.Runtime.Looks.Fire
                         {
                             var prev = fpEntries[p];
                             if (prev.ProgIndex == fe.ProgIndex && prev.IsActive
-                                && (prev.Pos - fe.Pos).sqrMagnitude < 2.5f * 2.5f)
+                                && (prev.Pos - fe.Pos).sqrMagnitude < 3.0f * 3.0f)
                             {
                                 mirroredHalf = true;
                                 break;
