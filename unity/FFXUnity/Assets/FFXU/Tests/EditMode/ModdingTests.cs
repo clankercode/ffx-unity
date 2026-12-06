@@ -364,13 +364,20 @@ ffxu.on('update', function()
   while os.clock() - t < 0.02 or i < 30000 do i = i + 1 end
   ffxu.log('call ' .. n)
 end)");
-            var host = Load();
-            for (int i = 0; i < ModHost.WarmUpCalls; i++) host.Fire(ModEvent.Update);
-            Assert.That(host.Find("slowish").Running, Is.True, host.Find("slowish").Error);
-            Assert.That(_services.Logs("slowish"), Does.Contain("call " + ModHost.WarmUpCalls));
-            host.Fire(ModEvent.Update);
-            Assert.That(host.Find("slowish").Running, Is.False, "past the warm-up the event budget applies");
-            Assert.That(host.Find("slowish").Error, Does.Contain("budget"));
+            // a roomy load budget: a loaded test box can take over 100 ms for the 30,000 steps; the switch is the check
+            double loadBudget = ModHost.LoadBudgetMs;
+            ModHost.LoadBudgetMs = 2000;
+            try
+            {
+                var host = Load();
+                for (int i = 0; i < ModHost.WarmUpCalls; i++) host.Fire(ModEvent.Update);
+                Assert.That(host.Find("slowish").Running, Is.True, host.Find("slowish").Error);
+                Assert.That(_services.Logs("slowish"), Does.Contain("call " + ModHost.WarmUpCalls));
+                host.Fire(ModEvent.Update);
+                Assert.That(host.Find("slowish").Running, Is.False, "past the warm-up the event budget applies");
+                Assert.That(host.Find("slowish").Error, Does.Contain("budget"));
+            }
+            finally { ModHost.LoadBudgetMs = loadBudget; }
         }
 
         [Test]
