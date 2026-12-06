@@ -11,8 +11,12 @@
 //! an *external call*: it ends an epoch. Per epoch the log holds the memory lines (64 bytes) the
 //! interpreter touched, as they were before its first touch (`S`, the seed), the lines it wrote as
 //! they were at the epoch's end (`W`), and the call with its arguments and result. The opcodes run
-//! are logged as they run (`I`). The C# VM replays the calls with the same seeds and must make the
-//! same writes, the same calls and run the same instructions (docs/shadow.md, "C2").
+//! are logged as they run (`I`). After each external call the lines the interpreter wrote earlier in
+//! the run are read again and the ones the call changed are logged (`A`), so a native that writes
+//! over the interpreter's bytes shows even when nothing touches them again. The C# VM keeps its own
+//! memory across calls and updates; it takes from the log only the bytes the external calls and the
+//! engine between runs changed (and lines it has never seen), and must make the same writes, the
+//! same calls and run the same instructions (docs/shadow.md, "atelVm").
 //!
 //! Each update's log is filed at the frame boundary under the update count the snapshot of that
 //! boundary carries; `ffxu_atel_shadow_log` hands one out.
@@ -20,7 +24,7 @@
 //! The format (little-endian), a run of records, each a tag byte then:
 //! `R` w, mode, callbacks (u32 each): a `Script_Run` starts;
 //! `D` worker index, level (u32, i32): an `AtelDecodeSignal` starts;
-//! `S`/`W` line address (u32), 64 bytes;
+//! `S`/`W`/`A` line address (u32), 64 bytes;
 //! `I` opcode (u8), operand (u24): an instruction runs;
 //! `C` address (u32), word count (u8), the words, `EAX` (u32): a game function was called;
 //! `N` / `F` id, worker, args, stack (u32 each): a native started / pushed its result;
@@ -187,6 +191,8 @@ struct State {
     log: Vec<u8>,
     touched: Vec<u32>,
     dirty: Vec<u32>,
+    /// Lines the interpreter wrote this run, as they were last seen (`W` or `A`).
+    run: Vec<(u32, [u8; LINE as usize])>,
 }
 
 /// A host over `inner` that logs what the interpreter touches and calls (the module's format).
@@ -208,6 +214,7 @@ impl<H: run::NativeHost> Rec<H> {
 
     /// `Script_Run` recorded (`R` … `E`).
     pub fn script_run(&mut self, w: u32, mode: u32, callbacks: u32) -> u32 {
+        self.st.borrow_mut().run.clear();
         self.tag(b'R', &[w, mode, callbacks]);
         let st = std::rc::Rc::clone(&self.st);
         let r = run::script_run_traced(self, &mut RecNatives, w, mode, callbacks, |op, operand| {
@@ -222,6 +229,7 @@ impl<H: run::NativeHost> Rec<H> {
 
     /// `AtelDecodeSignal` recorded (`D` … `E`).
     pub fn decode_signal(&mut self, id: u32, lvl: i32) {
+        self.st.borrow_mut().run.clear();
         self.tag(b'D', &[id, lvl.cast_unsigned()]);
         signal::atel_decode_signal(self, id, lvl);
         self.end(0);
@@ -240,12 +248,13 @@ impl<H: run::NativeHost> Rec<H> {
         }
     }
 
-    fn line(&self, s: &mut State, t: u8, line: u32) {
+    fn line(&self, s: &mut State, t: u8, line: u32) -> [u8; LINE as usize] {
         let mut b = [0u8; LINE as usize];
         self.inner.read_bytes(line, &mut b);
         s.log.push(t);
         s.log.extend_from_slice(&line.to_le_bytes());
         s.log.extend_from_slice(&b);
+        b
     }
 
     /// Seeds the lines of `[addr, addr + len)` not touched yet this epoch (before the access);
@@ -261,7 +270,7 @@ impl<H: run::NativeHost> Rec<H> {
         loop {
             if !s.touched.contains(&l) {
                 s.touched.push(l);
-                self.line(&mut s, b'S', l);
+                let _ = self.line(&mut s, b'S', l);
             }
             if write && !s.dirty.contains(&l) {
                 s.dirty.push(l);
@@ -279,9 +288,34 @@ impl<H: run::NativeHost> Rec<H> {
         let mut s = self.st.borrow_mut();
         let dirty = std::mem::take(&mut s.dirty);
         for l in dirty {
-            self.line(&mut s, b'W', l);
+            let b = self.line(&mut s, b'W', l);
+            match s.run.iter_mut().find(|(a, _)| *a == l) {
+                Some(e) => e.1 = b,
+                None => s.run.push((l, b)),
+            }
         }
         s.touched.clear();
+    }
+
+    /// After an external call: the lines the interpreter wrote this run that the call changed (`A`).
+    fn after_external(&self) {
+        let mut s = self.st.borrow_mut();
+        let mut changed = Vec::new();
+        for (l, seen) in &s.run {
+            let mut b = [0u8; LINE as usize];
+            self.inner.read_bytes(*l, &mut b);
+            if b != *seen {
+                changed.push((*l, b));
+            }
+        }
+        for (l, b) in changed {
+            s.log.push(b'A');
+            s.log.extend_from_slice(&l.to_le_bytes());
+            s.log.extend_from_slice(&b);
+            if let Some(e) = s.run.iter_mut().find(|(a, _)| *a == l) {
+                e.1 = b;
+            }
+        }
     }
 
     fn flush_into_current(self) {
@@ -325,6 +359,8 @@ impl<H: run::NativeHost> Host for Rec<H> {
             s.log.extend_from_slice(&a.to_le_bytes());
         }
         s.log.extend_from_slice(&r.to_le_bytes());
+        drop(s);
+        self.after_external();
         r
     }
 }
@@ -337,18 +373,21 @@ impl<H: run::NativeHost> Natives<Rec<H>> for RecNatives {
         host.close_epoch();
         OriginalNatives.start(&mut host.inner, id, worker, args, stack);
         host.tag(b'N', &[id, worker, args, stack]);
+        host.after_external();
     }
     fn poll(&mut self, host: &mut Rec<H>, id: u32, worker: u32, args: u32) -> u8 {
         host.close_epoch();
         let p = OriginalNatives.poll(&mut host.inner, id, worker, args);
         host.tag(b'P', &[id, worker, args]);
         host.st.borrow_mut().log.push(p);
+        host.after_external();
         p
     }
     fn finish(&mut self, host: &mut Rec<H>, id: u32, worker: u32, args: u32, stack: u32) {
         host.close_epoch();
         OriginalNatives.finish(&mut host.inner, id, worker, args, stack);
         host.tag(b'F', &[id, worker, args, stack]);
+        host.after_external();
     }
 }
 
@@ -480,6 +519,9 @@ mod tests {
         let count = |t: u8| tags.iter().filter(|&&x| x == t).count();
         assert_eq!((count(b'R'), count(b'E'), count(b'N'), count(b'P'), count(b'F')), (2, 2, 1, 2, 1));
         assert!(count(b'S') > 0 && count(b'W') > 0);
+        // the native's poll and finish run before any opcode of the second run, so nothing the
+        // interpreter wrote in that run is changed by a native: no `A`
+        assert_eq!(count(b'A'), 0);
         assert!(first.len() < log.len());
         if let Some(path) = std::env::var_os("FFXU_WRITE_ATEL_FIXTURE") {
             std::fs::write(path, &log).expect("fixture written");
@@ -506,7 +548,7 @@ mod tests {
             i += 1 + match t {
                 b'R' | b'N' | b'F' => if t == b'R' { 12 } else { 16 },
                 b'D' => 8,
-                b'S' | b'W' => 4 + LINE as usize,
+                b'S' | b'W' | b'A' => 4 + LINE as usize,
                 b'I' | b'E' => 4,
                 b'P' => 13,
                 b'C' => 5 + 4 * usize::from(log[i + 5]) + 4,

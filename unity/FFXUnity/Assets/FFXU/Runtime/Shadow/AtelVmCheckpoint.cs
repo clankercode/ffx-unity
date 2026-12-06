@@ -19,9 +19,11 @@ namespace FFXU.Shadow
     /// <para>Under <c>--shadow-lockstep</c> the game is held at every boundary until the update is checked; then, for
     /// each worker that ran, its entry, level, wait state, PC offset and stack depth as the C# VM left them are
     /// compared with B68's live sample (<c>ATLW</c>) of the same boundary.</para>
-    /// <para>Each top-level call starts from the record's seeds, so a mismatch never carries into the next: a call
-    /// that mismatched is the re-seed (counted). <c>--shadow-plant=N</c> flips the first integer add from instruction N
-    /// on (the planted mismatch).</para>
+    /// <para>The C# VM keeps its own memory across calls and updates and takes from the record only what external
+    /// calls and the engine changed (<see cref="AtelLogReplay"/>); the run totals say how many bytes it computed itself
+    /// and how many it took, per update. <c>--shadow-reseed</c> (debug only) re-seeds at every call and external call
+    /// instead. <c>--shadow-plant=N</c> flips the first integer add from instruction N on (the planted mismatch, in a
+    /// value the interpreter computes).</para>
     /// </summary>
     public sealed class AtelVmCheckpoint : IShadowCheckpoint
     {
@@ -38,10 +40,14 @@ namespace FFXU.Shadow
         private long _mismatchNotes;
         private long _workerChecks;
 
-        public AtelVmCheckpoint(bool lockstep, long plantAt)
+        private long _updates;
+        private long _overlapNotes;
+
+        public AtelVmCheckpoint(bool lockstep, long plantAt, bool reseed = false)
         {
             _lockstep = lockstep;
             _replay.Vm.PlantAt = plantAt;
+            _replay.Reseed = reseed;
         }
 
         public string Name => Id;
@@ -83,6 +89,9 @@ namespace FFXU.Shadow
             }
             finally { _replay.CallEnded = null; }
             c.Report.Ran(Id);
+            _updates++;
+            foreach (var o in _replay.Overlaps)
+                if (_overlapNotes++ < 8) c.Report.Note($"atelVm: overlap at update {c.Update}: {o}");
             foreach (var m in _replay.LastMismatches)
             {
                 var where = new ShadowSample(c.Update, Id, m.Call);
@@ -189,7 +198,26 @@ namespace FFXU.Shadow
             r["atelVm.calls"] = _replay.Calls.ToString(CultureInfo.InvariantCulture);
             r["atelVm.callsMatched"] = _replay.Matched.ToString(CultureInfo.InvariantCulture);
             r["atelVm.callsMismatched"] = _replay.Mismatched.ToString(CultureInfo.InvariantCulture);
-            r["atelVm.reseeds"] = _replay.Mismatched.ToString(CultureInfo.InvariantCulture);
+            r["atelVm.reseed"] = _replay.Reseed ? "on (debug)" : "off";
+            r["atelVm.reseeds"] = _replay.Reseeds.ToString(CultureInfo.InvariantCulture);
+            var t = _replay.Total;
+            string I(long v) => v.ToString(CultureInfo.InvariantCulture);
+            string P(long v) => _updates == 0 ? "0" : ((double)v / _updates).ToString("0.#", CultureInfo.InvariantCulture);
+            r["atelVm.updates"] = I(_updates);
+            r["atelVm.computedBytes"] = I(t.ComputedBytes);
+            r["atelVm.takenBytes"] = I(t.TakenBytes);
+            r["atelVm.takenBytes.call"] = I(t.CallBytes);
+            r["atelVm.takenBytes.outside"] = I(t.OutsideBytes);
+            r["atelVm.takenBytes.new"] = I(t.NewBytes);
+            r["atelVm.takenBytes.resync"] = I(t.ResyncBytes);
+            r["atelVm.takenResults"] = I(t.ResultFields);
+            r["atelVm.overlapBytes"] = I(t.OverlapBytes);
+            r["atelVm.checkedInstructions"] = I(t.InstructionFields);
+            r["atelVm.checkedCalls"] = I(t.CallFields);
+            r["atelVm.perUpdate"] =
+                $"computed {P(t.ComputedBytes)} B + {P(t.InstructionFields)} instructions + {P(t.CallFields)} call args; " +
+                $"taken {P(t.CallBytes)} B from calls, {P(t.OutsideBytes)} B changed outside before first touch, {P(t.NewBytes)} B new lines, " +
+                $"{P(t.ResultFields)} results; overlaps {P(t.OverlapBytes)} B";
             r["atelVm.instructions"] = _replay.Instructions.ToString(CultureInfo.InvariantCulture);
             r["atelVm.externalCalls"] = _replay.ExternalCalls.ToString(CultureInfo.InvariantCulture);
             r["atelVm.nativesReplayed"] = _replay.NativesReplayed.ToString(CultureInfo.InvariantCulture);

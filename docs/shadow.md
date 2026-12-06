@@ -103,10 +103,13 @@ nothing is hooked. The record of an update is filed at the next frame boundary u
 kept for the last eight updates (`ffxu_atel_shadow_log`; the format is in `native/include/ffx_unity_atel.h`).
 
 The record splits each call into epochs at its external calls (game functions; natives' start, poll and finish). Per
-epoch it holds every 64-byte line the interpreter touched, as it was before the first touch (the seed), every line it
-wrote, as it was at the epoch's end, the opcodes run and the external call with its arguments and result.
-`AtelLogReplay` gives the C# VM exactly those seeds, answers each external call from the record after checking its
-address and arguments, and compares:
+epoch it holds every 64-byte line the interpreter touched, as it was before the first touch (`S`), every line it
+wrote, as it was at the epoch's end (`W`), the opcodes run and the external call with its arguments and result. After
+each external call it reads again every line the interpreter wrote earlier in the run and logs the ones the call
+changed (`A`).
+
+`AtelLogReplay` runs the C# VM on its own memory, kept across calls and updates, checks each external call's address
+and arguments, answers it from the record, and compares what the interpreter does:
 
 | Field | C# | native | rule |
 | --- | --- | --- | --- |
@@ -121,10 +124,31 @@ A line is the unit: a line written on one side and not the other is a mismatch o
 never seeded fail as `memory` (the VM read something the game's interpreter did not). An `idiv` fault the game would
 take fails as `fault`.
 
-Every top-level call starts from the record's seeds, so nothing carries over from one call to the next and a mismatch
-never spoils the rest of the update: the call that mismatched is the re-seed (`run.atelVm.reseeds`). The first mismatch
-is kept with the call it happened in, the worker's last 16 instructions (C#'s) and the record's arguments of the
-external call where it showed (`run.atelVm.firstMismatch` and the notes).
+### What the VM computes and what it takes
+
+The VM takes from the record only bytes the interpreter does not write itself. Each kind is counted in bytes:
+
+| Taken | from | run total |
+| --- | --- | --- |
+| bytes an external call changed | the `A` lines after it, and `S` bytes of a line the run had seen that differ from the C# memory | `takenBytes.call` |
+| bytes changed outside the interpreter before the run first touched the line (the engine between runs, or an external call of the run; the record cannot tell which) | `S` bytes of a line the run touches for the first time that differ from the C# memory | `takenBytes.outside` |
+| lines the VM never held (script code, blocks the engine loaded) | the `S` line, whole | `takenBytes.new` |
+| a call's or a poll's result | `C`'s `EAX`, `P`'s byte | `takenResults` |
+| after a mismatch, the rest of that call | each line's last state in the call | `takenBytes.resync` |
+
+Everything the interpreter writes (PC, stack, levels, wait state, registers, variables) is computed and compared with
+`W`, never taken (`computedBytes`; with `checkedInstructions` and `checkedCalls`, the opcodes and call arguments the
+VM decoded itself). If an external call writes a byte the interpreter wrote earlier in the same run, that is an
+overlap: `overlapBytes`, plus a note with the field and the call. The call's value is kept, since the game's next
+reads see it. `run.atelVm.perUpdate` gives the same figures per update.
+
+A mismatch stops its call. The rest of that call's lines put the memory right, counted as resync, so the next call
+starts from the game's state. The first mismatch is kept with the call it happened in, the worker's last 16
+instructions (C#'s) and the record's arguments of the external call where it showed (`run.atelVm.firstMismatch` and
+the notes).
+
+`--shadow-reseed` is a debug fallback only. It drops the memory at every call and after every external call and
+fills it from the record's seeds, as the first draft did (`reseeds` counts them; nothing is counted as taken).
 
 `--shadow-lockstep` holds the game at every boundary through the shared pause gate (`GameHost.HoldPause`), checks the
 update that just ended, then steps one (`ffxu_step(1)`), so no update is skipped. In lockstep the workers that ran are
@@ -135,9 +159,13 @@ update's end. Without lockstep updates the player drew no frame for are skipped 
 `--shadow-plant=N` flips bit 0 of the first integer add (`14`) the C# VM runs from instruction N on, once: the replay
 must report it (`atelVm.ctrl.worker.local` or the stack slot it lands in) and `--shadow-strict` exits 1.
 
-Run totals (`run.atelVm.*`): `calls`, `callsMatched`, `callsMismatched`, `reseeds`, `instructions`, `externalCalls`,
-`nativesReplayed`, `linesCompared`, `workerChecks`, `lockstep`.
+Run totals (`run.atelVm.*`):
+- Calls and checks: `calls`, `callsMatched`, `callsMismatched`, `instructions`, `externalCalls`, `nativesReplayed`,
+  `linesCompared`, `workerChecks`.
+- Modes: `lockstep`, `reseed`, `reseeds`.
+- What was computed vs. taken (above): `updates`, `computedBytes`, `takenBytes` (`.call`, `.outside`, `.new`,
+  `.resync`), `takenResults`, `overlapBytes`, `checkedInstructions`, `checkedCalls`, `perUpdate`.
 
-What slice 1 does not do: the natives themselves and the driver (`Atel_RunCtrlWorkers`) stay the game's; the C# VM
-runs from the record's seeds, not its own state across updates. Slice 2 moves the natives and the driver to C# and lets
-the VM keep its state.
+What slice 1 does not do: the natives themselves and the driver (`Atel_RunCtrlWorkers`) stay the game's. Their
+writes are taken, and counted as taken. Slice 2 moves the natives and the driver to C#, so `takenBytes.call` and
+`.outside` shrink to what the rest of the engine writes.

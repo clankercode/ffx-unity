@@ -123,8 +123,11 @@ records each top-level `Script_Run` and `AtelDecodeSignal` (its own run of
 ffx-rust's interpreter over a recording host): the memory lines each epoch
 touched as they were before (the seeds), the lines it wrote, the instructions
 and every external call (game functions, natives' start/poll/finish with their
-arguments and results). `AtelLogReplay` replays that record through the C# VM
-and checks it call by call. The `atelVm` checkpoint does that for every update
+arguments and results), plus, after each call, the interpreter's lines it
+changed. `AtelLogReplay` replays that record through the C# VM and checks it
+call by call. The VM keeps its own memory. It takes from the record only what
+the natives, game functions and engine changed, and counts those bytes apart
+from the ones it computed. The `atelVm` checkpoint does that for every update
 (`docs/shadow.md`, "atelVm"):
 
 ```sh

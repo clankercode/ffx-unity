@@ -54,6 +54,12 @@ public sealed class AtelVmShadowTests
         Assert.That(r.Run["atelVm.instructions"], Is.EqualTo("9"));
         Assert.That(r.Run["atelVm.nativesReplayed"], Is.EqualTo("1"));
         Assert.That(cp.Replay.Calls, Is.EqualTo(2));
+        Assert.That(r.Run["atelVm.reseed"], Is.EqualTo("off"));
+        Assert.That(r.Run["atelVm.reseeds"], Is.EqualTo("0"));
+        Assert.That(long.Parse(r.Run["atelVm.computedBytes"]), Is.GreaterThan(0));
+        Assert.That(long.Parse(r.Run["atelVm.takenBytes.call"]), Is.GreaterThan(0));
+        Assert.That(r.Run["atelVm.overlapBytes"], Is.EqualTo("0"));
+        Assert.That(r.Run["atelVm.perUpdate"], Does.StartWith("computed "));
     }
 
     [Test]
@@ -61,7 +67,8 @@ public sealed class AtelVmShadowTests
     {
         var (r, _) = Run(Fixture(), 0);
         Assert.That(r.Mismatches, Is.EqualTo(1));
-        Assert.That(r.Run["atelVm.reseeds"], Is.EqualTo("1"));
+        Assert.That(r.Run["atelVm.reseeds"], Is.EqualTo("0"));
+        Assert.That(long.Parse(r.Run["atelVm.takenBytes.resync"]), Is.GreaterThan(0));
         var f = r.Fields["atelVm.ctrl.worker.local"].FirstMismatch!;
         Assert.That(f.Field, Is.EqualTo("atelVm.ctrl[0].worker[0].local[0x0]"));
         Assert.That(r.Run["atelVm.firstMismatch"], Does.Contain("last instructions: 00341000"));
