@@ -68,3 +68,63 @@ namespace FFXU.Modding
         public int Turn = -1;
     }
 }
+
+namespace FFXU.Modding
+{
+    /// <summary>
+    /// How a battle ended, for <c>battle_end</c>: "won" when the results showed or every enemy seen fell, "lost" when
+    /// the whole party fell, else "fled". Fed each listed battler of each update. An enemy falls when it is listed dead
+    /// or at 0 HP, or when it leaves the list while the battle goes on (a monster that dies with a death pattern leaves
+    /// the battlers before any update shows it at 0 HP); one listed standing again was raised (Life, a second phase).
+    /// An update that lists nobody is the battle tearing down and changes nothing.
+    /// </summary>
+    public sealed class BattleOutcome
+    {
+        private bool _results, _partyDown, _partyUp;
+        private ulong _seen, _fell, _listed;
+        private int _count;
+
+        /// <summary>One listed battler of this update (index 20 and up an enemy).</summary>
+        public void Battler(int index, bool enemy, bool down)
+        {
+            _count++;
+            if (!enemy) { _partyUp |= !down; return; }
+            if ((uint)index >= 64) return;
+            ulong bit = 1UL << index;
+            _seen |= bit;
+            _listed |= bit;
+            if (down) _fell |= bit; else _fell &= ~bit;
+        }
+
+        /// <summary>The update is over (<paramref name="results"/>: the results screen is open).</summary>
+        public void EndUpdate(bool results)
+        {
+            if (results) _results = true;
+            if (_count > 0)
+            {
+                _partyDown = !_partyUp;
+                _fell |= _seen & ~_listed; // gone from the list mid-battle
+            }
+            _count = 0;
+            _partyUp = false;
+            _listed = 0;
+        }
+
+        /// <summary>Why the last <see cref="Take"/> said what it said (for the log).</summary>
+        public string Why { get; private set; } = "";
+
+        private static int Bits(ulong v) { int n = 0; for (; v != 0; v &= v - 1) n++; return n; }
+
+        /// <summary>The result, and a clean start for the next battle.</summary>
+        public string Take()
+        {
+            bool enemiesDown = _seen != 0 && (_fell & _seen) == _seen;
+            string result = _partyDown ? "lost" : _results || enemiesDown ? "won" : "fled";
+            Why = $"{result}: {Bits(_seen)} enemies seen, {Bits(_fell & _seen)} fell, results {(_results ? "shown" : "not shown")}, party {(_partyDown ? "down" : "up")}";
+            _results = _partyDown = _partyUp = false;
+            _seen = _fell = _listed = 0;
+            _count = 0;
+            return result;
+        }
+    }
+}

@@ -184,7 +184,12 @@ namespace FFXU.Modding
                 {
                     _wasBattle = _state.Battle;
                     if (_state.Battle) { _battleStarted = _state.GameTime; _host.Fire(ModEvent.BattleStart); }
-                    else _host.Fire(ModEvent.BattleEnd, Math.Max(0, _state.GameTime - _battleStarted), BattleResult());
+                    else
+                    {
+                        string result = _outcome.Take();
+                        Debug.Log("ffx mods: battle_end " + _outcome.Why);
+                        _host.Fire(ModEvent.BattleEnd, Math.Max(0, _state.GameTime - _battleStarted), result);
+                    }
                 }
                 if (_state.Menu != _wasMenu)
                 {
@@ -235,6 +240,7 @@ namespace FFXU.Modding
             _windows = null;
             _lastMap = -1;
             _wasBattle = _wasMenu = false;
+            _outcome.Take(); // a battle cut off by mods going off starts the next one clean
             Debug.Log("ffx mods: off");
         }
 
@@ -346,7 +352,7 @@ namespace FFXU.Modding
         private readonly List<(string Text, uint Count, byte Kind)> _pickups = new List<(string, uint, byte)>();
         private PickupFeed _feed;
         private bool? _wasClassic;
-        private bool _sawResults, _partyDown, _enemiesDown;
+        private readonly BattleOutcome _outcome = new BattleOutcome();
         private int _lastTurn = -1;
 
         /// <summary>The battlers taking part: the active party (aeons included) and the enemies, with their names,
@@ -366,7 +372,6 @@ namespace FFXU.Modding
             var sensor = data.Sensor;
             if (sensor.TargetScanned && (uint)sensor.TargetActor < (uint)_scanned.Length) _scanned[sensor.TargetActor] = true;
             int n = 0;
-            bool partyUp = false, enemiesUp = false, anyEnemy = false;
             foreach (var b in s.Battlers)
             {
                 if (!b.Exists) continue;
@@ -378,7 +383,7 @@ namespace FFXU.Modding
                 mb.Enemy = enemy;
                 mb.Revealed = !enemy || sensor.PartySensor || (uint)b.Index < (uint)_scanned.Length && _scanned[b.Index];
                 mb.Dead = b.Dead; mb.Haste = info?.Haste ?? false; mb.Slow = info?.Slow ?? false;
-                if (enemy) { anyEnemy = true; enemiesUp |= !b.Dead && b.Hp > 0; } else partyUp |= !b.Dead && b.Hp > 0;
+                _outcome.Battler(b.Index, enemy, b.Dead || b.Hp <= 0);
                 if (n < list.Count) list[n] = mb; else list.Add(mb);
                 n++;
             }
@@ -391,9 +396,7 @@ namespace FFXU.Modding
                 bool acting = mb.Index == _state.Turn;
                 if (mb.Acting != acting) { mb.Acting = acting; list[i] = mb; }
             }
-            if (s.Menus.BattleEnd.Open) _sawResults = true;
-            _partyDown = n > 0 && !partyUp;
-            _enemiesDown = anyEnemy && !enemiesUp;
+            _outcome.EndUpdate(s.Menus.BattleEnd.Open);
         }
 
         /// <summary>Each frame in battle: where each battler's head is on the screen (for windows that follow one).</summary>
@@ -454,14 +457,6 @@ namespace FFXU.Modding
             0x3a => "mp", 0x3b => "miss", 0x3c => "immune", 0x3d => "overkill",
             _ => colour == 1 ? "heal" : "hp",
         };
-
-        /// <summary>The battle's end: won (the results showed, or every enemy fell), lost (the party fell) or fled.</summary>
-        private string BattleResult()
-        {
-            string result = _partyDown ? "lost" : _sawResults || _enemiesDown ? "won" : "fled";
-            _sawResults = _partyDown = _enemiesDown = false;
-            return result;
-        }
 
         private void Look()
         {
