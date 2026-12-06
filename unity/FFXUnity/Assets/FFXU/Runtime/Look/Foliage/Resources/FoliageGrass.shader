@@ -82,7 +82,7 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
         float3 normal = normalize(float3(facing.x, .35, facing.y));
         float3 rgb = g.rgb * b.colour.rgb * _MaterialColour.rgb * (1 + _Emissiveness.rgb);
         rgb = FoliageShade(rgb, world, normal, y, seed, 2, .45, .6);
-        float gustSheen = FoliageGustValue(b.position) * _FoliageWind.z * y * .16;
+        float gustSheen = FoliageGustValue(b.position) * _FoliageWind.z * saturate(1 - _FoliageWindCalm.y) * y * .16;
         rgb *= lerp(1, 1.18, y) * (1 + gustSheen);
         if (_FoliageGrassDebug > .5) rgb = float3(1, 0, 1);
 
