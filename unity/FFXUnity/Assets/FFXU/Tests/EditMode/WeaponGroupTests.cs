@@ -459,5 +459,77 @@ namespace FFXU.Tests.EditMode
             Assert.That(BattlePortraits.PortraitVisible(hiddenAlpha, 0), Is.False, "Alpha=0 must stay hidden");
             Assert.That(BattlePortraits.PortraitVisible(purged, 0), Is.False, "Purged model must stay hidden");
         }
+
+        [Test]
+        public void MidpointFraming_GeneauxOpenAndClosedStayFramedWithoutJump()
+        {
+            var closed = new List<Vector3>();
+            var open = new List<Vector3>();
+            for (int iy = 0; iy < 8; iy++)
+            {
+                float t = iy / 7f;
+                float y = t * 54f;
+                float r = 32f * Mathf.Sqrt(Mathf.Max(0.04f, 1f - t * t * 0.92f));
+                for (int ia = 0; ia < 16; ia++)
+                {
+                    float a = ia * (2f * Mathf.PI / 16f);
+                    var p = new Vector3(Mathf.Cos(a) * r, y, Mathf.Sin(a) * r);
+                    closed.Add(p);
+                    // Open form: shell petals flare slightly upward & outward at the top (+6 height, +4 radius)
+                    float flare = t > 0.5f ? (t - 0.5f) * 2f : 0f;
+                    open.Add(new Vector3(Mathf.Cos(a) * (r + 4f * flare), y + 6f * flare, Mathf.Sin(a) * (r + 4f * flare)));
+                }
+            }
+            var dir = new Vector3(0.4f, 0.14f, 0.9f).normalized;
+            var head = new Vector3(0, 41f, 10f);
+
+            Assert.That(PortraitFraming.Fit(PortraitMode.Midpoint, closed.ToArray(), closed.Count, head, dir, out var cClosed, out float rClosed), Is.True);
+            Assert.That(PortraitFraming.Fit(PortraitMode.Midpoint, open.ToArray(), open.Count, head, dir, out var cOpen, out float rOpen), Is.True);
+
+            float maxYOpen = float.NegativeInfinity;
+            for (int i = 0; i < open.Count; i++)
+            {
+                var s = ProjectSeen(open[i], cOpen, rOpen, dir);
+                if (s.y > maxYOpen) maxYOpen = s.y;
+            }
+            Assert.That(maxYOpen, Is.LessThanOrEqualTo(0.88f), $"open Geneaux top {maxYOpen:F3} leaves no top margin");
+            // Framing must stay stable between closed and open (no dramatic zoom jump).
+            float radiusRatio = rOpen / rClosed;
+            Assert.That(radiusRatio, Is.InRange(0.90f, 1.25f), $"open/closed radius ratio {radiusRatio:F2} jumped too much");
+            Assert.That(Vector3.Distance(cOpen, cClosed), Is.LessThan(0.25f * rClosed), "open/closed centre jumped too far");
+        }
+
+        [Test]
+        public void CollectPortraitSlots_DoesNotUnhideHiddenWeaponWhenHolderIsDrawn()
+        {
+            var identityWorld = new float[16];
+            identityWorld[0] = identityWorld[5] = identityWorld[10] = identityWorld[15] = 1f;
+            var bones = new List<Bone> { new Bone() };
+
+            // Wakka (slot 4, Drawn=true) throwing his Blitzball (slot 14, Parent=4, Hidden=0x12, Drawn=false)
+            // plus Kimahri (slot 3, HiddenByBattleCamera=true) holding lance (slot 13, Parent=3, Hidden=0x12).
+            var snap = new Snapshot
+            {
+                Actors = new List<Actor>
+                {
+                    new Actor { Slot = 4, Id = 0x0005, Parent = -1, Drawn = true, Hidden = 0, Alpha = 1f, World = identityWorld, Bones = bones },
+                    new Actor { Slot = 14, Id = 0x4021, Parent = 4, Drawn = false, Hidden = GameStateView.BattleCameraHideBits, Alpha = 1f, World = identityWorld, Bones = bones },
+                    new Actor { Slot = 3, Id = 0x0004, Parent = -1, Drawn = false, Hidden = GameStateView.BattleCameraHideBits, Alpha = 1f, World = identityWorld, Bones = bones },
+                    new Actor { Slot = 13, Id = 0x4011, Parent = 3, Drawn = false, Hidden = GameStateView.BattleCameraHideBits, Alpha = 1f, World = identityWorld, Bones = bones },
+                }
+            };
+            var view = new BattleView();
+            view.Battlers[0] = new BattlerInfo { Index = 4, Slot = 4, Flags = 0x10 }; // bit 4 = Shown, bit 1 = Dead (0)
+            view.Battlers[1] = new BattlerInfo { Index = 3, Slot = 3, Flags = 0x10 };
+            view.BattlerCount = 2;
+
+            var slots = new List<ushort>();
+            BattlePortraits.CollectPortraitSlots(snap, view, new[] { 4, 3 }, slots);
+
+            Assert.That(slots.Contains(4), Is.True);
+            Assert.That(slots.Contains(14), Is.False, "hidden weapon on a drawn holder must NOT be unhidden onto HiddenLayer");
+            Assert.That(slots.Contains(3), Is.True);
+            Assert.That(slots.Contains(13), Is.True, "weapon held by a battle-camera-hidden holder must stay posed with its holder");
+        }
     }
 }

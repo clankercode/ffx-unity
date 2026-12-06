@@ -111,6 +111,9 @@ namespace FFXU.Runtime.UI.Battle
         private readonly List<Draw> _cellDraws = new(32);
         // skinned battlers the main camera does not see are still posed, so that their avatars are not stale
         private readonly List<SkinnedMeshRenderer> _offscreen = new();
+        // skins whose forceMatrixRecalculationPerRender was set to true in the current / previous render pass
+        private readonly List<SkinnedMeshRenderer> _forcedSkins = new(16);
+        private readonly List<SkinnedMeshRenderer> _forcedSkinsPrev = new(16);
         private CommandBuffer? _commands;
         private int _big, _small, _focus = -1, _target = -1;
         private double _now;
@@ -206,7 +209,52 @@ namespace FFXU.Runtime.UI.Battle
             _request = null; _requestView = null;
             StateView3D.Instance?.ClearPortraitSlots();
             Release();
+            _lists.Clear();
+            ResetOffscreenSkins();
         }
+
+        private void ResetOffscreenSkins()
+        {
+            for (int i = 0; i < _forcedSkins.Count; i++)
+                if (_forcedSkins[i] != null) _forcedSkins[i].forceMatrixRecalculationPerRender = false;
+            _forcedSkins.Clear();
+            for (int i = 0; i < _forcedSkinsPrev.Count; i++)
+                if (_forcedSkinsPrev[i] != null) _forcedSkinsPrev[i].forceMatrixRecalculationPerRender = false;
+            _forcedSkinsPrev.Clear();
+            for (int i = 0; i < _offscreen.Count; i++)
+                if (_offscreen[i] != null)
+                {
+                    _offscreen[i].updateWhenOffscreen = false;
+                    _offscreen[i].forceMatrixRecalculationPerRender = false;
+                }
+            _offscreen.Clear();
+        }
+
+        /// <summary>
+        /// Lane B108: collects the actor slots whose CTB avatars should stay posed on <see cref="StateView3D.HiddenLayer"/>
+        /// when hidden by the game's camera. Held weapons are added only when their holder is not drawn normally, so an
+        /// intentionally hidden weapon (e.g. Wakka's thrown Blitzball, <c>+0x1d == 0</c>) on a visible holder is never
+        /// unhidden.
+        /// </summary>
+        internal static void CollectPortraitSlots(Snapshot s, BattleView v, IReadOnlyList<int> activeBattlers, List<ushort> into)
+        {
+            into.Clear();
+            for (int i = 0; i < activeBattlers.Count; i++)
+            {
+                if (v.Find(activeBattlers[i]) is not { Slot: >= 0, Shown: true, Dead: false } b) continue;
+                ushort slot = (ushort)b.Slot;
+                into.Add(slot);
+                if (ActorGroup.Disabled) continue;
+                Actor? holder = null;
+                for (int a = 0; a < s.Actors.Count; a++)
+                    if (s.Actors[a].Slot == slot) { holder = s.Actors[a]; break; }
+                // Only unhide held weapons onto HiddenLayer when the holder itself is camera-hidden/culled.
+                if (holder != null && !GameStateView.Drawn(holder))
+                    ActorGroup.CollectHeldSlots(s.Actors, b.Slot, into);
+            }
+        }
+
+        private readonly List<int> _activeBattlers = new(Cells);
 
         /// <summary>Asks for this frame's avatars: they are drawn once the frame's models are posed and skinned.</summary>
         internal void Request(Snapshot s, BattleView v, double now)
@@ -220,14 +268,10 @@ namespace FFXU.Runtime.UI.Battle
                 }
                 else
                 {
-                    _portraitSlots.Clear();
+                    _activeBattlers.Clear();
                     for (int i = 0; i < Cells; i++)
-                    {
-                        if (!InUse(_cells[i])) continue;
-                        if (v.Find(_cells[i].Battler) is not { Slot: >= 0, Shown: true, Dead: false } b) continue;
-                        _portraitSlots.Add((ushort)b.Slot);
-                        if (!ActorGroup.Disabled) ActorGroup.CollectHeldSlots(s.Actors, b.Slot, _portraitSlots);
-                    }
+                        if (InUse(_cells[i])) _activeBattlers.Add(_cells[i].Battler);
+                    CollectPortraitSlots(s, v, _activeBattlers, _portraitSlots);
                     world.SetPortraitSlots(_portraitSlots);
                 }
             }
@@ -361,13 +405,7 @@ namespace FFXU.Runtime.UI.Battle
             StateView3D.Instance?.ClearPortraitSlots();
             Release();
             _lists.Clear();
-            for (int i = 0; i < _offscreen.Count; i++)
-                if (_offscreen[i] != null)
-                {
-                    _offscreen[i].updateWhenOffscreen = false;
-                    _offscreen[i].forceMatrixRecalculationPerRender = false;
-                }
-            _offscreen.Clear();
+            ResetOffscreenSkins();
             if (any) Version++;
         }
 
@@ -531,8 +569,20 @@ namespace FFXU.Runtime.UI.Battle
             cmd.SetGlobalVector(AmbientId, StudioAmbient);
             cmd.SetGlobalVectorArray(LightColours, StudioColours);
             _drawnMask = _outlined = _shrunkMask = 0;
+            _forcedSkinsPrev.Clear();
+            for (int i = 0; i < _forcedSkins.Count; i++) _forcedSkinsPrev.Add(_forcedSkins[i]);
+            _forcedSkins.Clear();
             for (int i = 0; i < Cells; i++)
                 if (InUse(_cells[i]) && DrawCell(cmd, world, i, s, v, now)) DrawnLast++;
+            // Clear forceMatrixRecalculationPerRender on any skin that was forced last frame but not this frame
+            // (e.g. a battler that died, swapped out, returned on-camera, or stopped drawing under OffscreenFreeze).
+            for (int i = 0; i < _forcedSkinsPrev.Count; i++)
+            {
+                var prev = _forcedSkinsPrev[i];
+                if (prev != null && !_forcedSkins.Contains(prev))
+                    prev.forceMatrixRecalculationPerRender = false;
+            }
+            _forcedSkinsPrev.Clear();
             cmd.DisableScissorRect();
             Probe(cmd);
             Outline(cmd);
@@ -690,6 +740,7 @@ namespace FFXU.Runtime.UI.Battle
                     {
                         if (world.ActorModel(_heldSlots[h]) is not { } heldModel || heldModel.Parts.Count == 0) continue;
                         if (!heldModel.Root.activeInHierarchy) continue;
+                        if (!culled && heldModel.Root.layer == StateView3D.HiddenLayer) continue;
                         var heldDraws = ListOf(heldModel, now).Draws;
                         if (heldDraws.Count == 0) continue;
                         if (heldDrawCount == 0)
@@ -698,7 +749,9 @@ namespace FFXU.Runtime.UI.Battle
                         }
                         for (int i = 0; i < heldDraws.Count; i++)
                         {
-                            _cellDraws.Add(heldDraws[i]);
+                            var hd = heldDraws[i];
+                            if (hd.Renderer == null || !hd.Renderer.enabled || !hd.Renderer.gameObject.activeInHierarchy) continue;
+                            _cellDraws.Add(hd);
                             heldDrawCount++;
                         }
                     }
@@ -716,9 +769,13 @@ namespace FFXU.Runtime.UI.Battle
                 if (d.Renderer == null || !d.Renderer.enabled || !d.Renderer.gameObject.activeInHierarchy) continue;
                 // lane B108: Unity skips updating bone skinning matrices for off-screen SkinnedMeshRenderers drawn via
                 // CommandBuffer.DrawRenderer unless forceMatrixRecalculationPerRender is set; enable it only when the
-                // renderer is off-camera so on-camera actors do no redundant matrix work.
+                // renderer is off-camera so on-camera actors do no redundant matrix work, and track it for cleanup.
                 if (d.Renderer is SkinnedMeshRenderer skin)
-                    skin.forceMatrixRecalculationPerRender = !OffscreenFreeze && (!skin.isVisible || culled);
+                {
+                    bool force = !OffscreenFreeze && (!skin.isVisible || culled);
+                    skin.forceMatrixRecalculationPerRender = force;
+                    if (force && !_forcedSkins.Contains(skin)) _forcedSkins.Add(skin);
+                }
                 cmd.DrawRenderer(d.Renderer, d.Material, d.Submesh, d.Pass);
             }
             if (c.Shown > c.Size) _shrunkMask |= 1 << cell;
@@ -957,7 +1014,13 @@ namespace FFXU.Runtime.UI.Battle
             for (int i = 0; i < _lists.Count; i++) if (ReferenceEquals(_lists[i].Model, model)) { list = _lists[i]; break; }
             if (list == null)
             {
-                if (_lists.Count >= 80) _lists.Clear();
+                if (_lists.Count >= 80)
+                {
+                    // Prune destroyed models first so live battlers do not lose their framing/First timestamps.
+                    for (int i = _lists.Count - 1; i >= 0; i--)
+                        if (_lists[i].Model == null || _lists[i].Model!.Root == null) _lists.RemoveAt(i);
+                    if (_lists.Count >= 80) _lists.Clear();
+                }
                 _lists.Add(list = new DrawList { Model = model, Built = -100, First = now });
             }
             // materials may be replaced under us (other looks): look again now and then
@@ -1181,12 +1244,6 @@ namespace FFXU.Runtime.UI.Battle
         private Vector3 _box, _headIn;
 
         /// <summary>
-        /// Where a battler's portrait camera looks: at a party member's head and shoulders, at a fiend's or an aeon's
-        /// head and upper body when the game gives its head point (<see cref="HeadFrame"/>), else at all of a fiend
-        /// (its head and shoulders too when it stands tall), from the side its opponents are on (so it is seen
-        /// from the front), a little to one side and above.
-        /// </summary>
-        /// <summary>
         /// Bounds of a single model's enabled parts (excluding any held weapons/props so framing never shrinks or
         /// shifts around long weapons).
         /// </summary>
@@ -1212,6 +1269,12 @@ namespace FFXU.Runtime.UI.Battle
             centre = .5f * (headBone + crownBone) - .22f * radius * Vector3.up;
         }
 
+        /// <summary>
+        /// Where a battler's portrait camera looks: at a party member's head and shoulders, at a fiend's or an aeon's
+        /// head and upper body when the game gives its head point (<see cref="HeadFrame"/>), else at all of a fiend
+        /// (its head and shoulders too when it stands tall), from the side its opponents are on (so it is seen
+        /// from the front), a little to one side and above.
+        /// </summary>
         private bool Aim(Actor a, BattlerInfo b, ClassicLibrary.Instance model, DrawList list, out Vector3 centre, out Vector3 direction, out float radius, out float close)
         {
             close = 0; _path = null;
