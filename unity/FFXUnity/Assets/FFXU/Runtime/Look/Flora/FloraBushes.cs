@@ -103,6 +103,66 @@ namespace FFXU.Runtime.Looks.Flora
             }
         }
 
+        internal sealed class BuiltData
+        {
+            public readonly List<Anchor> AllAnchors = new List<Anchor>();
+            public int BushStart, BushCount, FernStart, FernCount;
+        }
+
+        /// <summary>Lane B83: thread-safe worker computation of bush &amp; fern anchors.</summary>
+        internal static BuiltData ComputeData(
+            IReadOnlyList<FoliageRules.PlantIsland> islands, bool highQuality, int maxAnchors, Func<Vector3, bool>? onGround = null)
+        {
+            var result = new BuiltData();
+            if (islands == null || islands.Count == 0) return result;
+            var bushes = new List<Anchor>();
+            var ferns = new List<Anchor>();
+            int limit = highQuality ? maxAnchors : maxAnchors / 2;
+            var seen = new HashSet<(int, int, int)>();
+            for (int i = 0; i < islands.Count && bushes.Count + ferns.Count < limit; i++)
+            {
+                var isl = islands[i];
+                if (isl.UnderWater) continue;
+                float hM = isl.HeightWorld * .1f, wM = isl.WidthWorld * .1f;
+                if (hM < .40f || hM > 4.2f || wM < .28f || wM > 5.8f) continue;
+                if (onGround != null && !onGround(isl.Anchor)) continue;
+                var cell = (Mathf.RoundToInt(isl.Anchor.x * .08f), Mathf.RoundToInt(isl.Anchor.y * .08f), Mathf.RoundToInt(isl.Anchor.z * .08f));
+                if (!seen.Add(cell)) continue;
+                bool isFern = isl.Kind == FoliageKind.Grass || (hM < 1.8f && isl.Triangles <= 16);
+                float rad = Mathf.Clamp(isl.WidthWorld * .30f, 2.0f, 9.5f);
+                float h = Mathf.Clamp(isl.HeightWorld * .55f, 2.2f, 10.0f);
+                float stiff = Mathf.Clamp(hM * .14f, .12f, .46f);
+                var a = new Anchor
+                {
+                    Position = isl.Anchor,
+                    Seed = isl.Seed,
+                    Scale = new Vector3(rad, h, stiff),
+                    Kind = isFern ? 1f : 0f,
+                    Colour = isl.Colour,
+                };
+                if (isFern) ferns.Add(a); else bushes.Add(a);
+            }
+            result.BushStart = 0; result.BushCount = bushes.Count;
+            result.AllAnchors.AddRange(bushes);
+            result.FernStart = result.AllAnchors.Count; result.FernCount = ferns.Count;
+            result.AllAnchors.AddRange(ferns);
+            return result;
+        }
+
+        /// <summary>Lane B83: main-thread GPU buffer upload of precomputed bush anchors.</summary>
+        internal void ApplyData(BuiltData? data)
+        {
+            Clear();
+            if (data == null || data.AllAnchors.Count == 0) return;
+            _bushStart = data.BushStart; _bushCount = data.BushCount;
+            _fernStart = data.FernStart; _fernCount = data.FernCount;
+            if (_material != null)
+            {
+                _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, data.AllAnchors.Count, Stride) { name = "FloraBushes" };
+                _buffer.SetData(data.AllAnchors);
+            }
+        }
+
         public void QueueDraws(FloraDrawPass pass)
         {
             if (_buffer == null || _material == null || Total == 0) return;
