@@ -15,6 +15,7 @@ using FFXU.Runtime.UI;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
+using UnityEngine.UIElements;
 
 namespace FFXU.Runtime
 {
