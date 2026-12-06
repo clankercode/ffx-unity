@@ -64,34 +64,8 @@ namespace FFXU.Runtime.UI.Shop
 
         public static bool IsEmptyAbility(ushort id) => id == 0 || id == 0xff || id == 0xffff;
 
-        /// <summary>Damage formula in plain words (matches lane B80 / ffx-rust <c>formula_damage</c>); null for standard (1).</summary>
-        public static string? FormulaWords(int formula) => formula switch
-        {
-            0 or 1 => null,
-            2 => "Ignores defence",
-            3 => "Magic damage",
-            4 => "Magic, ignores magic defence",
-            5 => "Damage by target's HP",
-            6 => "Fixed damage",
-            7 => "Heals by magic",
-            8 => "Damage by target's max HP",
-            9 => "Fixed damage, varies",
-            10 => "Damage by target's max MP",
-            11 => "Damage by target's CTB",
-            12 => "Damage by target's MP",
-            13 => "Damage by target's turn wait",
-            0xe => "Strength only, ignores defence",
-            0xf => "Magic, ignores magic defence",
-            0x10 => "Damage by wearer's max HP",
-            0x11 => "Stronger at full HP",
-            0x12 => "Stronger at full MP",
-            0x13 => "Stronger at low HP",
-            0x14 => "Magic only, ignores magic defence",
-            0x15 => "Damage by gil",
-            0x16 => "Damage by kills",
-            0x17 => "Always 9999 damage",
-            _ => $"Damage formula {formula}",
-        };
+        /// <summary>Damage formula in plain words (reuses lane B80's <see cref="Battle.GearCompareModel.FormulaWords"/>); null for standard (1).</summary>
+        public static string? FormulaWords(int formula) => Battle.GearCompareModel.FormulaWords(formula);
 
         public void Populate(in ShopEntry selected, in ShopWornGear worn, IShopTextResolver text)
         {
