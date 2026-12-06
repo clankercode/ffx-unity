@@ -79,6 +79,22 @@ namespace FFXU.Runtime.Looks.Foliage
                 if (alternatives.Count > 0) rooms.Add(alternatives);
             }
             var walker = RoomAnimTest.Walker(gameObject);
+            // Lane B113: optional direct map jump (--foliage-jump=MAP[,ENTRANCE]) once the initial save settles,
+            // matching MapSelfTest's --map-jump so checks can reach any room (cloisters, temples, squares) cleanly.
+            if (GameSettings.Arg("foliage-jump") is { Length: > 0 } jumpSpec)
+            {
+                while (!Late() && !Settled(host)) yield return null;
+                if (Late()) { Finish(false, $"timed out before jump ({Where(host)})"); yield break; }
+                var jParts = jumpSpec.Split(',');
+                int targetMap = 0, entrance = 0;
+                bool okMap = ParseMapNum(jParts[0], out targetMap);
+                bool okEnt = jParts.Length < 2 || ParseMapNum(jParts[1], out entrance);
+                if (!okMap || !okEnt) { Finish(false, "--foliage-jump takes MAP[,ENTRANCE]"); yield break; }
+                if (!host.Game!.RequestMapJump(targetMap, entrance))
+                { Finish(false, $"jump to map 0x{targetMap:x} refused: {host.Game.LastError}"); yield break; }
+                while (!Late() && host.View.Current?.World.Map != targetMap) yield return null;
+                if (Late()) { Finish(false, $"timed out waiting for map 0x{targetMap:x} ({Where(host)})"); yield break; }
+            }
             int step = 0;
             while (true)
             {
@@ -201,6 +217,11 @@ namespace FFXU.Runtime.Looks.Foliage
                 Buffer.BlockCopy(row, 0, data, bottom * stride, stride);
             }
         }
+
+        private static bool ParseMapNum(string text, out int value) =>
+            text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                ? int.TryParse(text.Substring(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out value)
+                : int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
 
         private static string Where(GameHost host) => host.View.Current is { } s
             ? $"map 0x{s.World.Map:x} {s.World.Level} control {s.World.PlayerControl}" : "no snapshot";

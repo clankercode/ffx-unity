@@ -124,6 +124,139 @@ namespace FFXU.Tests.EditMode
             Assert.That(rightBevel.x, Is.GreaterThan(.15f), "right stone edge normal faces +u");
         }
 
+        // ---- Lane B113 (relief-strength): structure-aware relief & indoor/outdoor scaling ----
+
+        private static Color32[] MakeSmoothSpeckledTile(int size = 64)
+        {
+            var px = new Color32[size * size];
+            uint rng = 0x51a7b3u;
+            for (int i = 0; i < px.Length; i++)
+            {
+                // Deterministic pseudo-Gaussian speckle (sigma ~0.04 on mid-grey smooth stone tile)
+                float s = (FloraRng.Next(ref rng) + FloraRng.Next(ref rng) + FloraRng.Next(ref rng) - 1.5f) * 0.08f;
+                byte v = (byte)Mathf.Clamp(Mathf.RoundToInt((.50f + s) * 255f), 0, 255);
+                px[i] = new Color32(v, v, v, 255);
+            }
+            return px;
+        }
+
+        private static Color32[] MakeSmoothGradientTile(int size = 64)
+        {
+            var px = new Color32[size * size];
+            uint rng = 0x91c34du;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    // Seamless slow painted shading gradient + slight stone grain
+                    float grad = .50f + .16f * Mathf.Sin(x * (Mathf.PI * 2f / size))
+                               + .08f * Mathf.Cos(y * (Mathf.PI * 2f / size));
+                    float noise = (FloraRng.Next(ref rng) - .5f) * .04f;
+                    byte v = (byte)Mathf.Clamp(Mathf.RoundToInt((grad + noise) * 255f), 0, 255);
+                    px[y * size + x] = new Color32(v, v, v, 255);
+                }
+            }
+            return px;
+        }
+
+        private static Color32[] MakeEmbossedMotifTile(int size = 64)
+        {
+            var px = MakeSmoothSpeckledTile(size);
+            float half = size * .5f;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = x - half, dy = y - half;
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    bool raised = Mathf.Abs(r - 15f) < 2.2f
+                        || (Mathf.Abs(dx) < 1.8f && r < 15f)
+                        || (Mathf.Abs(dy) < 1.8f && r < 15f);
+                    bool groove = Mathf.Abs(r - 18f) < 1.3f || Mathf.Abs(r - 12f) < 1.3f;
+                    if (raised) px[y * size + x] = new Color32(198, 194, 184, 255);
+                    else if (groove) px[y * size + x] = new Color32(48, 46, 44, 255);
+                }
+            }
+            return px;
+        }
+
+        [Test]
+        public void ReliefStrengthFlattensSmoothSpeckleAndGradientsWhileKeepingJointsAndEmbossing()
+        {
+            var speckled = PathRelief.Analyze(MakeSmoothSpeckledTile(64), 64);
+            var gradient = PathRelief.Analyze(MakeSmoothGradientTile(64), 64);
+            var tiled = PathRelief.Analyze(MakeSyntheticPavingTexture(64, withMossyEdges: false), 64);
+            var embossed = PathRelief.Analyze(MakeEmbossedMotifTile(64), 64);
+
+            // 1. Smooth speckled tile & smooth gradient tile come out nearly flat
+            Assert.That(speckled.MeanNormalMag, Is.LessThan(.02f), "smooth speckled tile must be near-flat");
+            Assert.That(speckled.PeakNormalMag, Is.LessThan(.05f), "smooth speckled tile must have no strong noise spikes");
+            Assert.That(gradient.MeanNormalMag, Is.LessThan(.02f), "smooth gradient tile must be near-flat");
+            Assert.That(gradient.PeakNormalMag, Is.LessThan(.05f), "smooth gradient tile must have no strong gradient tilt");
+
+            // 2. Tiled grid keeps crisp joints while keeping flat stone interiors smooth
+            Assert.That(tiled.PeakNormalMag, Is.GreaterThan(.35f), "tiled grid must keep strong joint normals");
+            Vector2 stoneCenterN = tiled.SampleNormalXY(new Vector2(8.5f / 64f, 8.5f / 64f));
+            Assert.That(stoneCenterN.magnitude, Is.LessThan(.03f), "tiled grid stone interior stays smooth");
+
+            // 3. Embossed motif on a smooth speckled tile keeps crisp motif edges while background stays flat
+            Assert.That(embossed.PeakNormalMag, Is.GreaterThan(.30f), "embossed motif must keep strong relief at carved edges");
+            Vector2 bgCornerN = embossed.SampleNormalXY(new Vector2(4.5f / 64f, 4.5f / 64f));
+            Assert.That(bgCornerN.magnitude, Is.LessThan(.03f), "smooth tile background around embossed logo stays flat");
+
+            // 4. Per-material strength scales well below R12's 1.45, falls on uniform tiles, and attenuates indoors
+            Vector4 scaleSpeckOut = PathPavingRules.ComputeReliefScale(PathKind.PavedStone, speckled, indoorFactor: 0f);
+            Vector4 scaleSpeckIn = PathPavingRules.ComputeReliefScale(PathKind.PavedStone, speckled, indoorFactor: 1f);
+            Vector4 scaleEmbOut = PathPavingRules.ComputeReliefScale(PathKind.PavedStone, embossed, indoorFactor: 0f);
+            Vector4 scaleEmbIn = PathPavingRules.ComputeReliefScale(PathKind.PavedStone, embossed, indoorFactor: 1f);
+            Vector4 scaleTiledOut = PathPavingRules.ComputeReliefScale(PathKind.PavedStone, tiled, indoorFactor: 0f);
+            Vector4 scaleTiledIn = PathPavingRules.ComputeReliefScale(PathKind.PavedStone, tiled, indoorFactor: 1f);
+
+            Assert.That(scaleTiledOut.x, Is.LessThanOrEqualTo(PathPavingRules.MaxPavedNormalScale + 1e-4f));
+            Assert.That(scaleTiledOut.x, Is.LessThan(1.0f), "overall strength well below R12's 1.45");
+            Assert.That(scaleSpeckOut.x, Is.LessThan(scaleEmbOut.x * .5f), "uniform smooth tile gets much lower scale than embossed");
+            Assert.That(scaleSpeckIn.x, Is.LessThan(scaleSpeckOut.x * .7f), "indoor smooth tile gets less relief than outdoor");
+            Assert.That(scaleEmbIn.x, Is.LessThan(scaleEmbOut.x), "indoor smooth embossed tile gets gentler scale than outdoor");
+            // Rough stonework (high RoughStoneFactor) retains most of its relief even indoors
+            Assert.That(scaleTiledIn.x / scaleTiledOut.x, Is.GreaterThan(scaleSpeckIn.x / scaleSpeckOut.x),
+                "rough stone retains more relief indoors than smooth uniform tiles");
+        }
+
+        [Test]
+        public void GeometricIndoorRuleDetectsCeilingOverWalkMeshWithoutRoomLists()
+        {
+            // Flat 10x10 m walk mesh at y = 0 (world units 0..100)
+            var walkVerts = new[]
+            {
+                new Vector3(10, 0, 10), new Vector3(50, 0, 10), new Vector3(90, 0, 10),
+                new Vector3(10, 0, 50), new Vector3(50, 0, 50), new Vector3(90, 0, 50),
+                new Vector3(10, 0, 90), new Vector3(50, 0, 90), new Vector3(90, 0, 90),
+            };
+            var cells = PathPavingRules.BuildWalkCellMap(walkVerts);
+            Assert.That(cells.Count, Is.EqualTo(9));
+
+            // No ceiling -> 0 coverage -> outdoor
+            var coveredNone = new HashSet<(int, int)>();
+            Assert.That(PathPavingRules.ComputeIndoorFactor(hasSky: true, ceilingCoverage: 0f), Is.EqualTo(0f));
+            Assert.That(PathPavingRules.ComputeIndoorFactor(hasSky: false, ceilingCoverage: 0f), Is.EqualTo(0f));
+
+            // Solid ceiling slab at y = 60 (6 m above walk mesh) covering all walk cells
+            var ceilVerts = new[]
+            {
+                new Vector3(0, 60, 0), new Vector3(100, 60, 0),
+                new Vector3(100, 60, 100), new Vector3(0, 60, 100),
+            };
+            var ceilTris = new[] { 0, 1, 2, 0, 2, 3 };
+            PathPavingRules.MarkCeilingTriangles(ceilVerts, ceilTris, Matrix4x4.identity, cells, coveredNone);
+            float cov = coveredNone.Count / (float)cells.Count;
+            Assert.That(cov, Is.GreaterThan(.95f), "ceiling slab over walk mesh covers all walk cells");
+            Assert.That(PathPavingRules.ComputeIndoorFactor(hasSky: false, ceilingCoverage: cov), Is.GreaterThan(.95f),
+                "no sky + full ceiling reads as indoor");
+
+            // Outdoor room with sky and partial canopy/overhang (50% coverage) stays outdoor
+            Assert.That(PathPavingRules.ComputeIndoorFactor(hasSky: true, ceilingCoverage: .50f), Is.EqualTo(0f));
+        }
+
         [Test]
         public void JointFinderPlacesTuftsOnlyInJointsNeverOnStoneTops()
         {
