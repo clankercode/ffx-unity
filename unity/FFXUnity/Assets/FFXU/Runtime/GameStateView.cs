@@ -424,16 +424,28 @@ public sealed class GameStateView
     /// the checks).
     /// </summary>
     public SortedSet<string> Skipped { get; } = new();
+    private readonly HashSet<(string Model, ushort Slot, ushort Map)> _skippedKeys = new();
 
     private Actor?[] PreviousOf()
     {
         if (ReferenceEquals(_pairedFor, Current) && _pairedFor != null)
             return _previousOf;
         _pairedFor = Current;
-        foreach (var a in Current!.Actors)
-            if (!a.Drawn && a.Hidden == 0 && a.Alpha > 0 && !ZeroSize(a.World) && Skipped.Count < 64)
-                Skipped.Add($"{a.Model}#{a.Slot}@{Current.World.Map:x}");
-        var cur = Current!.Actors;
+        ushort map = Current!.World.Map;
+        var cur = Current.Actors;
+        if (Skipped.Count < 64)
+        {
+            for (int i = 0; i < cur.Count; i++)
+            {
+                var a = cur[i];
+                if (!a.Drawn && a.Hidden == 0 && a.Alpha > 0 && !ZeroSize(a.World)
+                    && _skippedKeys.Add((a.Model, a.Slot, map)))
+                {
+                    Skipped.Add($"{a.Model}#{a.Slot}@{map:x}");
+                    if (Skipped.Count >= 64) break;
+                }
+            }
+        }
         if (_previousOf.Length < cur.Count)
         {
             int nextLen = Math.Max(cur.Count, Math.Max(_previousOf.Length * 2, 16));
