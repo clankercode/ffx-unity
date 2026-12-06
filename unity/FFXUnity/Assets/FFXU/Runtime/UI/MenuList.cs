@@ -88,6 +88,40 @@ namespace FFXU.Runtime.UI
         /// <summary>For the checks: a shown row's box, text and whether it can be picked.</summary>
         internal int ShownRows => _shownRows;
         internal UnityEngine.Rect RowBound(int i) => (uint)i < (uint)_rows.Count ? _rows[i].Element.worldBound : default;
+        /// <summary>
+        /// The box the shown rows are drawn in (world). It reaches past <see cref="Root"/>'s own box when the rows do:
+        /// in a full column flex shrinks the list while its rows are still drawn below it, so anything laid out under
+        /// that box (lane B107's 3D spoils tray) must be placed and checked against this, not against the box.
+        /// </summary>
+        internal UnityEngine.Rect ShownBound
+        {
+            get
+            {
+                var box = Root.worldBound;
+                for (int i = 0; i < _shownRows && i < _rows.Count; i++)
+                {
+                    var r = _rows[i].Element.worldBound;
+                    if (r.width <= 0f || r.height <= 0f) continue;
+                    box = UnityEngine.Rect.MinMaxRect(
+                        UnityEngine.Mathf.Min(box.xMin, r.xMin), UnityEngine.Mathf.Min(box.yMin, r.yMin),
+                        UnityEngine.Mathf.Max(box.xMax, r.xMax), UnityEngine.Mathf.Max(box.yMax, r.yMax));
+                }
+                return box;
+            }
+        }
+        /// <summary>
+        /// Where the shown rows end, in the parent's coordinates (<see cref="ShownBound"/> before the world matrix).
+        /// </summary>
+        internal float ContentBottom
+        {
+            get
+            {
+                float bottom = Root.layout.yMax;
+                for (int i = 0; i < _shownRows && i < _rows.Count; i++)
+                    bottom = UnityEngine.Mathf.Max(bottom, Root.layout.y + _rows[i].Element.layout.yMax);
+                return bottom;
+            }
+        }
         internal string RowText(int i) => (uint)i < (uint)_rows.Count ? _rows[i].Text.text : "";
         internal string RowCount(int i) => (uint)i < (uint)_rows.Count && _rows[i].Count != null && i < _shownRows ? _rows[i].Count.text : "";
         internal bool RowActive(int i) => (uint)i < (uint)_rows.Count && i < _shownRows && _rows[i].Active;

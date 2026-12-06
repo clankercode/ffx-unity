@@ -260,6 +260,29 @@ fn write_atomic(
     result
 }
 
+/// [`Importer::weapon_model`] on a parsed `w_name` table: record `name & 0x0fff`
+/// (the first record for one outside the table, as `MsGetExcelData` gives
+/// it), the `u16` at `+0x38 + 2 * character`. `None` for `character >= 7`,
+/// without the record, or when the entry is zero. A free function of the
+/// table so that a test can give it one (lane B107's review).
+#[must_use]
+pub fn weapon_model_of(t: &ffx_kernel::Table, name: u16, character: u8) -> Option<u16> {
+    if character >= 7 {
+        return None;
+    }
+    let id = name & 0x0fff;
+    let id = if t.record(id).is_some() {
+        id
+    } else {
+        t.ids().next()?
+    };
+    let rec = t.record(id)?;
+    let off = 0x38 + 2 * usize::from(character);
+    let bytes = rec.get(off..off + 2)?;
+    let model = u16::from_le_bytes([bytes[0], bytes[1]]);
+    (model != 0).then_some(model)
+}
+
 /// The player's archive, open.
 pub struct Importer {
     archive: ffx_vbf::Archive,
@@ -483,6 +506,16 @@ impl Importer {
         };
         let field = usize::from(character) + if kana { 7 } else { 0 };
         t.string(id, field).map(<[u8]>::to_vec)
+    }
+
+    /// The 3D model id (`0x4000 | n`, e.g. `0x4001` = `w001`) of a piece of
+    /// gear (weapon or armour) from the US kernel's `w_name.bin`, as
+    /// [`weapon_model_of`] reads it (`+0x38 + 2 * character`, as
+    /// `MsWeaponName` writes into equipment `+0xc`; lane B107). `None`
+    /// without the table.
+    #[must_use]
+    pub fn weapon_model(&self, name: u16, character: u8) -> Option<u16> {
+        weapon_model_of(self.kernel_table("us", "w_name")?.as_ref(), name, character)
     }
 
     /// Line `index` of the remaster's localisation kit for `language`
