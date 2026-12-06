@@ -205,7 +205,7 @@ namespace FFXU.Runtime.Looks.Fire
                 if (_tracked[i].Active) _tracked[i].SeenThisCapture = false;
 
             int count = Math.Min(Math.Min(ids.Count, FireDetector.MaxDetected), Math.Min(observations.Count, templates.Count));
-            uint matchedMask = 0u;
+            ulong matchedMask = 0UL;
 
             // Pass 1: match already-tracked fires.
             for (int i = 0; i < count; i++)
@@ -219,7 +219,7 @@ namespace FFXU.Runtime.Looks.Fire
                         _tracked[s].Template = templates[i];
                         _tracked[s].SeenThisCapture = true;
                         _tracked[s].MissedCaptures = 0;
-                        matchedMask |= 1u << i;
+                        matchedMask |= 1UL << i;
                         break;
                     }
                 }
@@ -242,7 +242,7 @@ namespace FFXU.Runtime.Looks.Fire
             // Pass 3: insert unmatched newcomers into free slots (or evict the stalest unseen slot if full).
             for (int i = 0; i < count; i++)
             {
-                if ((matchedMask & (1u << i)) != 0u) continue;
+                if ((matchedMask & (1UL << i)) != 0UL) continue;
                 int slot = -1;
                 for (int s = 0; s < _tracked.Length; s++)
                 {
