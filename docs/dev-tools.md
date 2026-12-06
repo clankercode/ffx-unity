@@ -7,7 +7,7 @@
   - `--selftest-controls --devsave=7 --assume-focus [--controls-shot=DIR] [--bind=fps:KEY]` opens Settings › Controls with F10 (a picture of the page with `--controls-shot`), asks the FPS display's row for C (refused, naming Gameplay: Confirm), binds K and checks it was saved; with `--bind=fps:KEY` it leaves the page and uses the run's key. Back in play, through a virtual keyboard, `-` must no longer toggle the FPS display and the new key must, twice. Each step fails after 5 s without progress.
 - **Click to move** (lane B70, `Runtime/Field/ClickToMove/`): left click or single-finger short tap on the field floor casts a ray onto the open walk mesh, routes via A* + funnel, and feeds an analog left stick (`GameInput.SyntheticStick`, rotated by `GameInput.Turn` for Game, Third and First person). Holding left click drags/re-aims; hovering a talkable NPC, chest, save sphere or examine trigger (from read-only `ffxu_talk_targets`) outlines it and changes the cursor; clicking walks into talk range, faces it and confirms once, only if the game's own talk check would pick that worker from there (otherwise no Confirm: it would talk to whoever the game picks). Any key, stick, pad button, menu, loss of control, room change or ~1.1 s stall cancels the walk. Controlled by Settings › Controls › **Click to move** (default on; `--click-to-move=on|off`) and listed in the FFXU column as **Click to move / talk** (`Left click · Tap`, fixed). Free camera and mouse-locked Third/First person do not accept mouse clicks.
   - `--selftest-click-move --devsave=N --assume-focus [--click-move-dir=DIR] [--clip] [--click-move-cost=S]` tests floor click + arrival, obstacle detour, mid-walk key cancellation, click-to-talk on a talkable NPC/object, and Third/First person camera-mode steering & locked-cursor refusal, saving step pictures (and a 60 fps walk clip with `--clip`) under DIR and measuring idle + walking main-thread work minus waits. Review stages first: the hover cost (the pointer sweeping the screen: controller time, native talk queries, at most one per game update), no synthetic pad packet before the first click (so no device-arrival message for a player who never clicks), and floor clicks under the operations menu, the debug launcher, F12's panel, the game's field menu (no walk; the game's own menu still gets the press) and a focused text field (B74's hotkey gate). Stage targets keep their paths out of the room's water (the highest level surface drawn with the Classic water shader), since Tidus swimming hands control to the game. `--click-move-pad` adds a virtual pad in slot 0: the walk is merged into it and its stick cancels the walk. Each step fails after 5 s without progress.
-- **Shift+F12** toggles compact field/battle state. **F12** opens the developer panel (also from the debug launcher, `~`). It captures game input while open and provides actor and snapshot views, developer-save and battle requests, and native speed. Hold and Next lock or refresh the view only: they do not stop or single-step the native game.
+- **Shift+F12** toggles compact field/battle state. **F12** opens the developer panel (also from the debug launcher, `~`). It captures game input while open and provides actor and snapshot views, developer-save and battle requests, and native speed. Hold and Next lock or refresh the view only: they do not stop or single-step the native game. Both the developer panel (F12 / Shift+F12) and the F9 frame-time panel use `DevPanelScale` (`Runtime/Debug/DevPanelScale.cs`, lane B101): `ConstantPixelSize` at 1.0 up to 1080p height and `sqrt(height / 1080)` above 1080p (capped at 2.0; ~1.12 at 2580×1343, ~1.15 at 1440p, ~1.41 at 4K), kept inside the B11 safe area and multiplied by Settings › Developer › **Developer panel size** (75% / 100% / 125% / 150%, default 100%; `--dev-panel-scale=` for one run).
 - **Hide the sky** (lane B88): F12's panel has a toggle, **Hide the sky**, and `--no-sky` starts a run with it on.
   The room's sky stops drawing and the camera clears to flat neutral grey (sRGB 64/64/64) instead of the look's
   background, so water and falls in front of the sky can be seen. It switches live, in the field and in battle, in both
@@ -60,7 +60,7 @@ A live resize used to show black frames on Linux. Unity's X11 window keeps Forge
 
 Player check: `--selftest-resize --devsave=7 --assume-focus [--resize-count=100] [--resize-via=wm|unity] [--resize-drag] [--resize-guard=off] [--resize-strict] [--resize-shots=DIR]`. It waits for a lit scene, then resizes the window N times, either jumping through six sizes or dragging in 33 ms steps. It watches two things. Unity's own frame: each end-of-frame capture is read back at 64×36. The X window: the middle row is read every 1 ms through xcb. It fails on any black frame on either. A dark strip at a growing edge (the area the window gains, until Unity draws at the new size) is counted and logged; `--resize-strict` fails it too. Removing it would need `_NET_WM_SYNC_REQUEST`, which Unity's X11 window doesn't implement. It works only on an X11/XWayland window (local-box hidden runs, or `--api glcore`), not under `-force-wayland`.
 
-Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field|battle|esc|movie|cutscene [--devsave=N] [--battle=F,G,N] [--aspect-sizes=WxH,...] [--aspect-shots=DIR]`. It waits for the scene, then sets each size in turn and saves `SCENE-WxH.png` (in DIR, which is relative to the data folder unless absolute; `aspect-shots` by default). The default sizes are 4:3, 16:9, 21:9, 32:9, 1:2 and 9:16, at most 1920×1080. Each size logs an `ffx aspects:` line with the viewport frame, the safe area and the cutscene cap's strength. Field, battle and Esc pictures hold the game, so every shape shows the same moment. For the welcome screen, use `--selftest-firstrun=shots` with `--size`.
+Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field|battle|esc|movie|cutscene|overlays|devpanel|devpanel-compact [--devsave=N] [--battle=F,G,N] [--aspect-sizes=WxH,...] [--aspect-shots=DIR]`. It waits for the scene, then sets each size in turn and saves `SCENE-WxH.png` (in DIR, which is relative to the data folder unless absolute; `aspect-shots` by default). The default sizes are 4:3, 16:9, 21:9, 32:9, 1:2 and 9:16, at most 1920×1080. Each size logs an `ffx aspects:` line with the viewport frame, the safe area and the cutscene cap's strength (`devpanel` also logs the panel scale, checks B11 safe-area containment, and clicks the panel's Snapshot and Actors buttons through a virtual mouse at scaled screen coordinates). Field, battle and Esc pictures hold the game, so every shape shows the same moment. For the welcome screen, use `--selftest-firstrun=shots` with `--size`.
 
 ## Character pose check
 
@@ -98,7 +98,10 @@ Shape decides from about 190 of the model's own vertices, posed each frame: heig
 point lies along the body and up it, and how much of the body's box its parts fill. A short table by model id
 (`PortraitFraming.ByModel`) names the owner's two: the Larva (m209, midpoint) and the Gold Element (m080, frame-all). The
 picture is then fit to the mode's part of the posed body as the portrait camera sees it, so it is centred on it. Every
-avatar, the party's and the aeons' included, has a light outline against its flat backdrop.
+avatar, the party's and the aeons' included, has a light outline against its flat backdrop built from draw coverage in
+the canvas alpha channel (lane B87, `PortraitOutlineMask`, no colour key). Party slots render at 2× the large slot size
+with a 128 px floor into a 4× MSAA `R16G16B16A16_SFloat` canvas and box-downsample for small rows so thin sub-pixel parts
+(such as Lulu's hair pins) stay outlined on every frame; fiends render at 2× their slot size on the same mask.
 
 `--selftest-portraits --devsave=N --battle=F,G,N [--portrait-large] [--portrait-shots=DIR]` starts that battle, waits for
 every avatar, and saves each one as the bar shows it (`DIR/F-G-N-INDEX-NAME.png`), the avatar texture and the screen.
@@ -109,7 +112,10 @@ to `34,0,7` hold Melusine, Kusariqqu, Aerouge, Buer and Qactuars. For comparing:
 
 - `--portrait-mode=humanoid|quadruped|midpoint|frame-all` frames every fiend and aeon in one mode;
 - `--portrait-mode=legacy` keeps lane B28's framing (face part, else head point);
-- `--no-party-outline` outlines the fiends only, and `--no-portrait-outline` nobody.
+- `--no-party-outline` outlines the fiends only, and `--no-portrait-outline` nobody;
+- `--portrait-frames=N [--portrait-actor=NAME]` captures N consecutive idle frames of one avatar (post-outline PNG and
+  linear pre-outline canvas dump) to check temporal stability;
+- `--portrait-cost=SECONDS` measures per-frame work (main, render thread, GPU) with avatars off, no-outline, and on.
 
 ## Ragdoll check
 
@@ -639,6 +645,33 @@ with what will be skipped and why, without building; `--full` runs every step. T
   copies `linux64/` without `*_BurstDebugInformation_DoNotShip` or `.scratch`, the newest earlier build's `ffx.sh`
   (or `FFXU_RELEASE_FFX_SH`), fills the README and CHANGES.md (in place too), and checks the result.
 
+## An IL2CPP player (lane B78, a trial)
+
+`FFXU_BACKEND=il2cpp tools/unity.sh build linux64` builds that one Linux player with IL2CPP (Release C++, Minimal
+managed stripping). The project stays Mono: `BuildChecks` sets the backend for the build and puts it back after, so
+other builds and `tools/release.sh` are unchanged. Set `FFXU_PLAYER_DIR` to keep it apart from the Mono player.
+
+- **Needs** the Linux IL2CPP module (`unity --non-interactive install-modules --editor-version 6000.3.29f1 -m
+  linux-il2cpp`) and Unity's pinned LLVM 15 and glibc 2.35 sysroot in its sysroot cache
+  (`~/.local/share/unity3d/cache/sysroots/llvm-linux-x64/15.0.6_…` and `linux-x86_64/2.35-134_…`). Those come only
+  from Unity's packages `com.unity.toolchain.linux-x86_64-linux` and `com.unity.sdk.linux-x86_64` 1.1.1, which need a
+  Hub sign-in and which a signed-in editor unpacks there; the project doesn't list them (they rewrote every lane's
+  manifest). `Il2CppHostToolchain.cs` points the build at the cached payloads, with the packages' linker flags, and
+  `unity.sh` stops with a message when they're missing. On this machine they are there (since 2026-12-06); a new build
+  machine needs the packages once (add both to a scratch project's manifest while signed in, open it, remove them).
+  `unity.sh` adds a `libxml2.so.2` link for that LLVM's `ld.lld` when the distribution has only a newer libxml2.
+- **Settings.** The editor saves `ProjectSettings.asset` with IL2CPP while it builds; `unity.sh` puts the file back
+  when the build ends, also after a crash, so the project stays Mono.
+- **Time.** The first build compiles the C++ for about 13 minutes; a rebuild with few changes takes under a minute.
+- **Out:** `GameAssembly.so` beside the player (needs glibc 2.34 or newer), and the symbols folder Unity writes
+  (`*_BackUpThisFolder_ButDontShipItWithYourGame`, 1.8 GB) moved to `$FFXU_PLAYER_DIR/linux64-il2cpp-symbols` so a sync
+  doesn't copy it.
+- **Run it** like any player: `FFXU_PLAYER_DIR=... tools/test-box.sh (not published) sync`, with `FFXU_XLEFT_DIR` naming another box
+  folder when a Mono player of the same checkout is synced too.
+- **Code that must stay IL2CPP-safe:** a delegate passed to native code is a static method marked
+  `[AOT.MonoPInvokeCallback]` (see `FfxGame.WithProgress`); `Assets/link.xml` keeps the assemblies that use reflection
+  (MoonSharp, Newtonsoft.Json, the FFXU assemblies) whole.
+
 ## GPU upscalers
 
 Settings › Graphics › Upscalers chooses a live GPU upscaler for full-screen movies and, when "Apply to" is set to "Movies and the game", for the game picture whenever Render scale is under 100% (UI always stays at full resolution). Kept upscalers: Off (bilinear), Lanczos, AMD FSR 1 (EASU + RCAS, default for movies at 80% sharpness), NVIDIA NIS, and Anime4K (Fast S / Quality M). Command-line overrides for one run: `--upscaler=off|bilinear|lanczos|fsr1|nis|anime4k|anime4k-s|anime4k-m`, `--upscaler-sharpness=0..1`, `--upscaler-variant=fast|quality`, and `--upscale-game` (or `--upscale-game=on|off`).
@@ -667,6 +700,38 @@ arrival of the walk.
 ```
 tools/test-box.sh (not published) --host local-box run --headless --timeout 240 -- --devsave=7 --language=en --assume-focus \
   --selftest-battle-ui --battle=8,0,0 --battle-ui-aim-axes --battle-ui-stop-after-aim --aim-trace
+```
+
+## Gear comparison in battle (lane B80)
+
+While the battle's Weapon or Armor list is open (the command window's right page), a small pane beside the window
+compares the piece under the cursor with the one the choosing character wears of that kind: both names (the game's own
+gear names), their auto-abilities row by row (the game's `a_ability` names; `+` the selected piece adds it, `−` it drops
+it, plain both have it; empty slots read "empty slot"), and for weapons the power and crit bonus when they differ and a
+damage formula other than the usual one in plain words (FFXU's English labels, from ffx-rust's `formula_damage`). On the
+worn piece itself it says "Equipped". Its place (`GearPlacement.Fit`) is the first clear of the window, the help box,
+the party panel and the CTB bar: right of the window, bottoms level ("beside"); the same x just above the party panel
+("raised"); above the help box ("above"); then each again at 90%, 80% and 70% size ("beside 80%"); with none clear it
+hides rather than cover one. The pane keeps one size while the cursor moves and is redrawn only when the comparison
+changes.
+
+The data is the battle view's version 4 block (`native/include/ffx_unity_battle.h`): both pieces' `g_Equipment` records,
+read through ffx-rust's `MsGetSaveWeapon`, the worn one from `ply_save` `+0x2d`/`+0x2e`; `ffxu_kernel_name` names
+`0x8000 +` an `a_ability` id. `--selftest-overdrive=weapon|armor [--gear-actor=N]` (N a party member, Tidus by default)
+checks it live after the list check: it walks the game's cursor to the worn piece and to every other piece and compares
+the pane's columns with the game's text and with + and − marks worked out from the two raw records, the stats line with
+their power and crit, its size, its placement, and its overlap with the help line, the window, the CTB bar and the party
+panel; pictures `gear-<kind>-<worn|cellN>-<look>-<W>x<H>[-uiP].png` go to the data folder. It fails when no other piece
+has an auto-ability, so the selected column's rows were never checked (`--gear-allow-plain` accepts that).
+`--gear-ui-scale=P` (80 to 130) sets the Interface scale for the run, to check the placement at a large one.
+`--gear-cost` then holds the list open 4 s with the pane and 4 s with it switched off and logs `COST` lines: main-thread
+work less its waits, the render thread and the GPU (mean and p95) both ways, and the pane's own code per frame. It needs
+a character with two pieces of the kind: developer save 7 gives Tidus one weapon (the check says so), and 7's `8,0,4` is
+Yuna's summon tutorial, where no command turn comes; developer save 12 with `34,0,0` gives Tidus four weapons.
+
+```
+tools/test-box.sh (not published) run --timeout 240 -- --devsave=12 --language=en --assume-focus \
+    --selftest-overdrive=weapon --battle=34,0,0 --gear-cost
 ```
 
 ## Lua mods (lane B62)
