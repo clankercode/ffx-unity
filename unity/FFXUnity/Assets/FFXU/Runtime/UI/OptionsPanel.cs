@@ -158,10 +158,11 @@ namespace FFXU.Runtime.UI
             Choice(DisplayPage, "Frame limit when unfocused", () => BackgroundPolicy.UnfocusedLabel(BackgroundPower.UnfocusedFps),
                 d =>
                 {
-                    if (BackgroundPower.CommandLineUnfocusedFps != null) return;
+                    if (BackgroundPower.CommandLineUnfocusedFps != null || BackgroundPower.FullSpeed) return;
                     _prefs.UnfocusedFrameLimit = BackgroundPolicy.StepUnfocusedCap(_prefs.UnfocusedFrameLimit, d);
                 },
-                commandLine: unfocusedFpsPinned);
+                commandLine: unfocusedFpsPinned,
+                enabledWhen: unfocusedFpsPinned ? null : () => !BackgroundPower.FullSpeed);
             if (unfocusedFpsPinned) _rows[DisplayPage][_rows[DisplayPage].Count - 1].Button.AddToClassList("pc-binding-fixed");
             SettingNote(DisplayPage, "Caps the frame rate while behind another window under Save power; never above Frame limit.");
             // lane B67 (live-look): the whole game's look, as F7; the frame after a step is already the other look

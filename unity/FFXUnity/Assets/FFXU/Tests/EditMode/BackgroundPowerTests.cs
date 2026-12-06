@@ -400,14 +400,17 @@ namespace FFXU.Tests
         [Test]
         public void DisplayPageShowsNewRowsAndCommandLinePinsThem()
         {
+            bool savedFullSpeed = UserSettings.Current.BackgroundFullSpeed;
             bool savedPause = UserSettings.Current.PauseWhileMinimized;
             int savedUnfocused = UserSettings.Current.UnfocusedFrameLimit;
             GameObject host = null;
             PauseView view = null;
             try
             {
+                UserSettings.Current.BackgroundFullSpeed = false;
                 UserSettings.Current.PauseWhileMinimized = false;
                 UserSettings.Current.UnfocusedFrameLimit = 30;
+                BackgroundPower.TestCommandLineFullSpeed = null;
                 BackgroundPower.TestCommandLinePauseMinimized = null;
                 BackgroundPower.TestCommandLineUnfocusedFps = null;
 
@@ -423,6 +426,9 @@ namespace FFXU.Tests
                 Assert.That(pauseBefore, Does.Contain("Off"));
                 Assert.That(options.TryRowTextForTest(OptionsPanel.DisplayPage, "Frame limit when unfocused", out string fpsBefore), Is.True);
                 Assert.That(fpsBefore, Does.Contain("30 fps"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.DisplayPage, "Frame limit when unfocused", out bool fpsEnabled, out bool fpsGreyed), Is.True);
+                Assert.That(fpsEnabled, Is.True);
+                Assert.That(fpsGreyed, Is.False);
 
                 Assert.That(options.FocusAndStepRowForTest(OptionsPanel.DisplayPage, "Pause while minimized", 1), Is.True);
                 Assert.That(UserSettings.Current.PauseWhileMinimized, Is.True);
@@ -434,10 +440,21 @@ namespace FFXU.Tests
                 Assert.That(options.TryRowTextForTest(OptionsPanel.DisplayPage, "Frame limit when unfocused", out string fpsAfter), Is.True);
                 Assert.That(fpsAfter, Does.Contain("15 fps"));
 
+                // Switching "In the background" to Full speed greys out "Frame limit when unfocused" (Save power only).
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.DisplayPage, "In the background", 1), Is.True);
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.DisplayPage, "Frame limit when unfocused", out bool fpsEnFull, out bool fpsGreyFull), Is.True);
+                Assert.That(fpsEnFull, Is.False);
+                Assert.That(fpsGreyFull, Is.True);
+                // Switching back to Save power re-enables it.
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.DisplayPage, "In the background", 1), Is.True);
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.DisplayPage, "Frame limit when unfocused", out bool fpsEnBack, out bool fpsGreyBack), Is.True);
+                Assert.That(fpsEnBack, Is.True);
+                Assert.That(fpsGreyBack, Is.False);
+
                 view.Dispose();
                 view = null;
 
-                // Command-line pinning shows (command line) and does not overwrite saved prefs.
+                // Command-line pinning shows (command line), greys the row, and does not overwrite saved prefs.
                 UserSettings.Current.PauseWhileMinimized = false;
                 UserSettings.Current.UnfocusedFrameLimit = 30;
                 BackgroundPower.TestCommandLinePauseMinimized = true;
@@ -450,8 +467,12 @@ namespace FFXU.Tests
 
                 Assert.That(options.TryRowTextForTest(OptionsPanel.DisplayPage, "Pause while minimized", out string pinnedPause), Is.True);
                 Assert.That(pinnedPause, Does.Contain("(command line)").And.Contain("On"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.DisplayPage, "Pause while minimized", out _, out bool pausePinnedGrey), Is.True);
+                Assert.That(pausePinnedGrey, Is.True);
                 Assert.That(options.TryRowTextForTest(OptionsPanel.DisplayPage, "Frame limit when unfocused", out string pinnedFps), Is.True);
                 Assert.That(pinnedFps, Does.Contain("(command line)").And.Contain("15 fps"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.DisplayPage, "Frame limit when unfocused", out _, out bool fpsPinnedGrey), Is.True);
+                Assert.That(fpsPinnedGrey, Is.True);
 
                 options.FocusAndStepRowForTest(OptionsPanel.DisplayPage, "Pause while minimized", 1);
                 options.FocusAndStepRowForTest(OptionsPanel.DisplayPage, "Frame limit when unfocused", 1);
@@ -460,8 +481,10 @@ namespace FFXU.Tests
             }
             finally
             {
+                BackgroundPower.TestCommandLineFullSpeed = null;
                 BackgroundPower.TestCommandLinePauseMinimized = null;
                 BackgroundPower.TestCommandLineUnfocusedFps = null;
+                UserSettings.Current.BackgroundFullSpeed = savedFullSpeed;
                 UserSettings.Current.PauseWhileMinimized = savedPause;
                 UserSettings.Current.UnfocusedFrameLimit = savedUnfocused;
                 view?.Dispose();
