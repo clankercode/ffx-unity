@@ -1,0 +1,9 @@
+# A sample FFXU mod (docs/modding.md, API 2): one window with every kind of element, and an HP label over each party
+# member in battle. Made for the docs and the self-test; copy it into <data>/mods/ to try it.
+id = "widgets"
+name = "Widgets"
+version = "1.0.0"
+api = 2
+
+[settings]
+title = "Widgets"
