@@ -56,11 +56,11 @@ namespace FFXU.Runtime.UI.Battle
             public int Tone;
             public double ToneAt;
         }
-        private struct Draw
+        internal struct Draw
         {
             public Renderer Renderer;
             public Material Material;
-            public int Submesh, Pass;
+            public int Submesh, Pass, Queue;
         }
         private sealed class DrawList
         {
@@ -867,11 +867,32 @@ namespace FFXU.Runtime.UI.Battle
                     var material = _materials[i];
                     if (material == null) continue;
                     int pass = material.FindPass("UniversalForward");
-                    list.Draws.Add(new Draw { Renderer = part.Renderer, Material = material, Submesh = i, Pass = pass < 0 ? 0 : pass });
+                    list.Draws.Add(new Draw { Renderer = part.Renderer, Material = material, Submesh = i, Pass = pass < 0 ? 0 : pass, Queue = material.renderQueue });
                 }
             }
+            SortDrawsByQueue(list.Draws);
             _materials.Clear();
             return list;
+        }
+
+        /// <summary>
+        /// Stable insertion sort by <see cref="Draw.Queue"/> so opaque submeshes (2000) always draw into the canvas
+        /// before blended glass submeshes (3100+, e.g. Rikku's goggles c041[1] and fiends m069/m070/m073), keeping
+        /// depth testing and coverage-alpha blending consistent with the main camera.
+        /// </summary>
+        internal static void SortDrawsByQueue(List<Draw> draws)
+        {
+            for (int i = 1; i < draws.Count; i++)
+            {
+                var cur = draws[i];
+                int j = i - 1;
+                while (j >= 0 && draws[j].Queue > cur.Queue)
+                {
+                    draws[j + 1] = draws[j];
+                    j--;
+                }
+                draws[j + 1] = cur;
+            }
         }
 
         /// <summary>Of a fiend's or an aeon's height from its feet to its head, how much the picture's radius takes.</summary>

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using FFXU.Runtime.UI.Battle;
 using NUnit.Framework;
@@ -225,6 +226,27 @@ namespace FFXU.Tests
             Assert.That(PortraitOutlineMask.ResolveMsaa(3), Is.EqualTo(2));
             Assert.That(PortraitOutlineMask.ResolveMsaa(4), Is.EqualTo(4));
             Assert.That(PortraitOutlineMask.ResolveMsaa(8), Is.EqualTo(4));
+        }
+
+        [Test]
+        public void DrawListSortsOpaqueBeforeBlendedGlassPreservingSubmeshOrder()
+        {
+            // Mirrors Rikku (c041: p0 opaque, p1 FFX_CHAR_GLASS, p2..p4 opaque) and m070 (p0 glass, p1..p2 opaque):
+            // glass has ZWrite=On and must draw after opaque so it blends over opaque alpha (1.0), not empty backdrop (0.0).
+            var draws = new List<BattlePortraits.Draw>
+            {
+                new BattlePortraits.Draw { Submesh = 0, Queue = 2000 },
+                new BattlePortraits.Draw { Submesh = 1, Queue = 3100 },
+                new BattlePortraits.Draw { Submesh = 2, Queue = 2000 },
+                new BattlePortraits.Draw { Submesh = 3, Queue = 3100 },
+                new BattlePortraits.Draw { Submesh = 4, Queue = 2000 },
+            };
+            BattlePortraits.SortDrawsByQueue(draws);
+            Assert.That(draws[0].Submesh, Is.EqualTo(0));
+            Assert.That(draws[1].Submesh, Is.EqualTo(2));
+            Assert.That(draws[2].Submesh, Is.EqualTo(4));
+            Assert.That(draws[3].Submesh, Is.EqualTo(1));
+            Assert.That(draws[4].Submesh, Is.EqualTo(3));
         }
     }
 }
