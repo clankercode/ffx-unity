@@ -48,15 +48,19 @@ The snapshot's actor record (`unity/FFXUnity/Assets/FFXU/Api/GameStateApi.g.cs`,
 The motion id names the character whose motions play, not always the actor itself. In a Besaid field self-test
 (save 7), NPC `n172` plays `0x60041027`: character `0x6004` is `k004`, a shared skeleton family. A Tidus field motion
 is `0x00011040` (`c001`), and an Echuilles motion is `0x10721000` (`m114`). The layout fields named above are in
-`upstream/ffx-rust/crates/ffx-chara/src/layout.rs`. That file also names state the snapshot does not carry:
-- the blend frames into the next motion (`HOKAN` `+0x73a`, `NEXT_HOKAN` `+0x73c`);
+`upstream/ffx-rust/crates/ffx-chara/src/layout.rs` (and `motion.rs` for the sequence cursor). That record also holds
+state the snapshot does not carry:
+- the blend frames into the next motion (`HOKAN` `+0x73a`, `NEXT_HOKAN` `+0x73c`, remaining hokan countdown `+0x752`;
+  game memory does not keep a previous motion id or frame, it steps each bone toward the new clip);
+- the active clip's live start, end and length (`+0x718`, `+0x71c`, `+0x720`, 8.8 fixed, `Ch_SetMotionSeq`);
 - the loop counters (`MOTION_LOOP`, `MOTION_LOOPS_LEFT`);
 - the neck's speed and limits (`NECK_SPEED`, `NECK_LIMIT`) and the automatic mouth (`MOUTH_AUTO_TALK`).
 
 The game also keeps a table of *attachment points* per model in the `.chr` file (`+0x20` offset, `+0x24` count,
 16-byte entries: an id, a kind, the element it hangs on, an offset). FFXU already reads them:
 - `native/ffx-import/src/chars.rs` (`Point`, `points_in`);
-- `native/ffx-unity-core/src/classic.rs` (`character_points`, exported as `ffxu_classic_character_points`);
+- `native/ffx-unity-core/src/classic.rs` (`character_points`, exported as `ffxu_classic_character_points` in
+  `native/ffx-unity-core/src/abi/classic.rs`);
 - `BattlePortraits.cs`, which uses point 1 to frame a fiend's face.
 
 ### 2.2 Who writes bones
@@ -64,48 +68,69 @@ The game also keeps a table of *attachment points* per model in the `.chr` file 
 - **`Runtime/StateView3D.cs` `BoneDriver` (from line 1845), created in `CreateBoneDriver` (line 585)**:
   One per character. It maps each `SkeletonNode_<element>` transform of the classic model to its element. `Locals()`
   turns the game's globals into parent-relative poses on update frames. `Tick` blends the last two updates by
-  `GameStateView.Alpha`. It sends bones the game leaves unposed to their rest (lane B22), draws a zero matrix as a
-  hidden part (`HiddenParts.cs`) and poses rigid parts (B46). The B71 past-reuse is here too.
+  `GameStateView.Alpha`. It sends bones the game leaves unposed to their rest (lane B22), shrinks a zero-matrix bone
+  to `HiddenScale` (`1e-3f` in `GameGlobal`, `1e-4f` in `TickRigid`) and poses rigid parts (B46). The B71 past-reuse
+  is here too. Separately, **`Runtime/HiddenParts.cs`** reads `FfxGame.HiddenPartsInto` (`Ch_ModelSetHide` model-id
+  bitmask, not bone matrices) and cuts away submeshes via `_AlphaThreshold`, remapped for `c10x` by
+  `Runtime/Look/ModelDetail/ModelDetailSettings.cs` (`RemapHiddenPartsMask`).
 - **`Runtime/PoseJobs.cs` (lane B77)**: The Burst work: `ComputeLocalsJob` (globals to locals, with B90's
   `RetargetOffset`) and `ApplyBonesJob` (blend and write transforms, only what changed). `PoseBatch` keeps persistent
   `NativeArray`s and one `TransformAccessArray`.
-- **`Runtime/Look/ModelDetail/ModelRetarget.cs` (lanes B90, B116)**: `SkeletonRetargetMap` matches a
-  `c10x` cutscene model's bind pose to its `c00x` field model in 5 passes (exact, chain, close, jaw, fingers). It maps a
-  high element to a low element with an offset `R_low^-1 * R_high`. The map is pairwise, field only and experimental.
+- **`Runtime/Look/ModelDetail/ModelRetarget.cs` (lanes B90, B116)**: Builds `SkeletonRetargetMap` (consumed by
+  `BoneDriver` and `ComputeLocalsJob`), matching a `c10x` cutscene model's bind pose to its `c00x` field model in
+  5 passes (exact, chain, close, jaw, fingers). It maps a high element to a low element with an offset
+  `R_low^-1 * R_high`. The map is pairwise, field only and experimental.
 - **`Runtime/Battle/Ragdolls/` (lane R5)**: `RagdollDirector` sets a `StateView3D.BodyOverride` (Direct,
-  Weight, OwnsRoot, KeepShown) over a character's driven bones. `RagdollTiming` and `RagdollBody` hand the body back to
-  the game's pose. `RagdollBody.HandBack` judges the jump.
+  Weight, OwnsRoot, KeepShown) over a character's driven bones. `RagdollDirector.HandBack` and `RagdollReturn` (in
+  `RagdollTiming.cs`) hand the body back to the game's pose; `WeaponVerdict.HandBack` (in `RagdollBody.cs`) judges
+  held weapons' jump and `RagdollSelfTest.cs` judges the bones'.
 - **`Runtime/Look/ModelDetail/ProceduralBlink.cs`**: Turns eyelid bones, found by `SkeletonNode_` name, on
   `c10x` models.
+- **`Runtime/Look/ModelDetail/HighDetailClothDrape.cs`**: Reads `boneWeights` and `bindposes` to drape single-bone
+  protruding cloth strips downward on swapped `c00x -> c10x` field meshes.
 - **`Runtime/Effects/ClothView.cs` (ported from gd-ffx)**: Draws the game's simulated cloth: PS2 vertex
   positions and weights by segment, matched to the classic mesh's pieces.
 
 ### 2.3 Who reads bones
 
-- **`StateView3D.GameBone` (line 1614), `GameRoot`**: `a.Bones[element]` matrix; for: where a held weapon
-  goes (`Actor.ParentBone`).
+- **`StateView3D.GameBone` (line 1614), `GameBonePose` (line 1634), `GameRoot`**: `a.Bones[element]` matrix blended
+  between updates; called only by `RagdollDirector` (`GameGrip`, `GameNearestBone`) for ragdoll weapon grips and
+  nearest-bone fallback. Normal held weapons are placed by the game's own `Actor.World` in `UpdateActors`, not via
+  `GameBone`.
+- **`StateView3D.GamePose` (line 1599), `BoneDriver.Present` (line 2065)**: parent-relative poses of driven bones;
+  called by `RagdollDirector` (line 1388) to record a fighter's run cycle (`RagdollModel.Record`) for the get-up run.
 - **`StateView3D.PosedPart` (line 1622), `MeasureSize` (line 1771)**: driven bones, game elements; why:
   ragdoll root part; size of a fiend as posed (B22).
 - **`StateView3D.Skeleton` (line 1587), `TryResolveSnapshotElement` (line 2292)**: the classic transforms
   with parents, elements, rests; for: ragdolls, shadows, camera.
 - **`Battle/Ragdolls/RagdollModels.cs`, `RagdollPlan.cs`**: `world.Skeleton`, `skin.bones`; for: bodies
-  and joints from the classic skeleton.
-- **`Battle/Ragdolls/RagdollDirector.cs` (line 798)**: `Array.IndexOf(body.Elements, w.ParentBone)`; why:
-  which ragdoll bone holds a weapon.
+  and joints from the classic skeleton, and run-cycle storage.
+- **`Battle/Ragdolls/RagdollDirector.cs` (lines 798, 917, 930, 1388)**: `Array.IndexOf(body.Elements, w.ParentBone)`,
+  `GameBonePose`, `GamePose`; why: which ragdoll bone holds a weapon, its grip and the get-up run cycle.
+- **`Runtime/ActorGroup.cs` (lane B108, the weapon group)**: follows `Actor.Parent` chains (not bone matrices) to
+  group a character with its held weapons/props for battle target outlines, battle picking, click-to-move and CTB
+  portrait slots.
 - **`Cameras/CameraModes.cs` (lines 410-421, 668)**: `GameStateView.BonePoint` over `a.Bones`, skinned
   elements only; for: first-person eye (highest skinned bone), third-person body size.
-- **`UI/Battle/BattlePortraits.cs` (lines 459-513, 1242-1278)**: `SkeletonNode_` names, `BonePoint`,
-  attachment point 1; for: CTB portrait head framing; a fiend's face box.
-- **`UI/Battle/PortraitFraming.cs`, `Effects/Remaster/BodySampler.cs`, `Look/ModelDetail/LoopSubdivider.cs`**:
-  `skin.bones` and bind poses; for: framing; points on the posed body (pyreflies); smooth skinning.
+- **`UI/Battle/BattlePortraits.cs` (lines 459-513, 1279-1330, 1425-1474, 1529)**: `SkeletonNode_` names,
+  `BonePoint`, attachment point 1 (`HeadElement`/`FindFace`); for: CTB portrait head framing, fiend face box and
+  passing `"SkeletonNode_" + element` into `PortraitBody.Sample`.
+- **`UI/Battle/PortraitFraming.cs` (lines 91, 120-133)**: `skin.bones`, bind poses and a `"SkeletonNode_<element>"`
+  string match for the head bone; for: rest-pose framing classification.
+- **`Effects/Remaster/BodySampler.cs`, `Look/ModelDetail/LoopSubdivider.cs` (line 850)**: `skin.bones` and bind
+  poses; for: points on the posed body (pyreflies); detecting hand bones (classic FFX-unit `maxAbsX >= 2.0f`
+  heuristic) for smooth-hands subdivision.
 - **`Look/GroundShadows/GroundShadowView.cs` (lines 235, 418)**: `world.Skeleton`; for: blob and contact
   shadows under feet.
 - **`Effects/GameFramesMovers.cs` (line 122)**: `skin.bones`; for: which transforms move each update
   (B27/B36).
 - **`GameStateView.cs` `ActorFrame.Bones` (line 343)**: `BonePoint` of every element, blended; for: debug
-  markers.
-- **`Field/ClickToMove/ClickToMoveController.cs` (line 547)**: `Parent`, `ParentBone`; for: which prop is
-  held (logs and clicks).
+  markers and `Effects/GameFramesTest.cs`.
+- **`Field/ClickToMove/ClickToMoveController.cs` (line 547)**, **`Setup/LoadingModel.cs` (line 291)**,
+  **`Map/MapView.cs` (line 869) / `MapMarkers.cs`**, **`Debug/StateOverlay.cs` (line 105)**: non-pose readers of
+  `Parent`, `ParentBone` or `Motion`/`MotionFrame` (logs, weapon owner on loading screen, chest state, overlay).
+- **Self-tests**: `SelfTests/PoseSelfTest.cs`, `SelfTests/ModelDetailSelfTest.cs`, `Effects/Remaster/FxSelfTest.cs`
+  read `a.Bones`, `ParentBone`, `Motion`/`MotionFrame` and `MeasureSize` for diagnostics.
 
 Every reader names classic elements or classic transforms. None of them goes through a name or a socket. This is the
 coupling the owner wants gone.
