@@ -138,6 +138,95 @@ namespace FFXU.Runtime.Looks.Flora
             }
         }
 
+        internal sealed class BuiltData
+        {
+            public readonly List<Item> AllItems = new List<Item>();
+            public readonly List<(int MaterialIndex, int FernStart, int FernCount, int CloverStart, int CloverCount)> Groups = new();
+            public int Ferns, Clovers;
+        }
+
+        /// <summary>Lane B83: thread-safe worker computation of ground cover over pre-extracted ground submeshes.</summary>
+        internal static BuiltData ComputeData(
+            IReadOnlyList<FoliageGrass.ExtractedGround> sources, float density, int maxItems,
+            Func<Vector3, bool>? onGround, FloraEdgeMap? edges)
+        {
+            var result = new BuiltData();
+            if (sources == null || sources.Count == 0 || density <= 0f) return result;
+
+            float totalArea = 0f;
+            for (int i = 0; i < sources.Count; i++)
+                totalArea += FoliageGrass.UpArea(sources[i].Vertices, sources[i].Triangles, sources[i].Normals, sources[i].LocalToWorld);
+            if (totalArea > 0f && maxItems > 0) density = Mathf.Min(density, maxItems / totalArea);
+
+            var byMat = new Dictionary<int, (List<Item> Ferns, List<Item> Clovers)>();
+            var matOrder = new List<int>();
+            for (int i = 0; i < sources.Count; i++)
+            {
+                var s = sources[i];
+                if (!byMat.TryGetValue(s.MaterialIndex, out var lists))
+                {
+                    lists = (new List<Item>(), new List<Item>());
+                    byMat[s.MaterialIndex] = lists;
+                    matOrder.Add(s.MaterialIndex);
+                }
+                int fBefore = lists.Ferns.Count, cBefore = lists.Clovers.Count;
+                Scatter(s.Vertices, s.Uvs, s.Colours, s.Normals, s.Triangles, s.LocalToWorld, density, edges, lists.Ferns, lists.Clovers);
+                if (onGround != null)
+                {
+                    int fTotal = lists.Ferns.Count - fBefore, cTotal = lists.Clovers.Count - cBefore;
+                    int fKept = FilterGround(lists.Ferns, fBefore, onGround);
+                    int cKept = FilterGround(lists.Clovers, cBefore, onGround);
+                    int total = fTotal + cTotal, kept = fKept + cKept;
+                    if (total > 0 && kept < total * .4f)
+                    {
+                        lists.Ferns.RemoveRange(fBefore, lists.Ferns.Count - fBefore);
+                        lists.Clovers.RemoveRange(cBefore, lists.Clovers.Count - cBefore);
+                    }
+                }
+            }
+
+            foreach (int matIdx in matOrder)
+            {
+                var (ferns, clovers) = byMat[matIdx];
+                if (ferns.Count == 0 && clovers.Count == 0) continue;
+                int fStart = result.AllItems.Count;
+                result.AllItems.AddRange(ferns);
+                int cStart = result.AllItems.Count;
+                result.AllItems.AddRange(clovers);
+                result.Ferns += ferns.Count;
+                result.Clovers += clovers.Count;
+                result.Groups.Add((matIdx, fStart, ferns.Count, cStart, clovers.Count));
+            }
+            return result;
+        }
+
+        /// <summary>Lane B83: main-thread GPU buffer upload of precomputed ground cover.</summary>
+        internal void ApplyData(BuiltData? data, IReadOnlyList<Material> materials)
+        {
+            Clear();
+            if (data == null || data.AllItems.Count == 0) return;
+            for (int i = 0; i < data.Groups.Count; i++)
+            {
+                var g = data.Groups[i];
+                if (g.MaterialIndex < 0 || g.MaterialIndex >= materials.Count || materials[g.MaterialIndex] == null) continue;
+                _groups.Add(new Group
+                {
+                    Source = materials[g.MaterialIndex],
+                    FernStart = g.FernStart,
+                    FernCount = g.FernCount,
+                    CloverStart = g.CloverStart,
+                    CloverCount = g.CloverCount,
+                });
+            }
+            Ferns = data.Ferns;
+            Clovers = data.Clovers;
+            if (_material != null)
+            {
+                _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, data.AllItems.Count, Stride) { name = "FloraGroundCover" };
+                _buffer.SetData(data.AllItems);
+            }
+        }
+
         private static int FilterGround(List<Item> list, int before, Func<Vector3, bool> onGround)
         {
             int kept = before;

@@ -145,6 +145,107 @@ namespace FFXU.Runtime.Looks.Flora
             }
         }
 
+        internal struct ExtractedSeabedPart
+        {
+            public Vector3[] Verts;
+            public Vector3[] Norms;
+            public Color[] Cols;
+            public List<(int[] Tris, Vector4 MatCol)> OpaqueSubmeshes;
+            public Matrix4x4 ToWorld;
+            public float MinY;
+            public float MaxY;
+        }
+
+        internal sealed class BuiltData
+        {
+            public readonly List<SeaItem> AllItems = new List<SeaItem>();
+            public int GrassStart, GrassCount, KelpStart, KelpCount, CoralStart, CoralCount, MoteStart, MoteCount;
+        }
+
+        /// <summary>Lane B83: thread-safe worker computation of underwater flora over pre-extracted parts.</summary>
+        internal static BuiltData ComputeData(
+            IReadOnlyList<ExtractedSeabedPart> parts, float waterLevel, Rect waterArea, bool highQuality)
+        {
+            var result = new BuiltData();
+            if (parts == null || parts.Count == 0 || waterArea.width <= 1f || waterArea.height <= 1f) return result;
+
+            var grassList = new List<SeaItem>();
+            var kelpList = new List<SeaItem>();
+            var coralList = new List<SeaItem>();
+            var moteList = new List<SeaItem>();
+
+            int maxGrass = highQuality ? 24000 : 9000;
+            int maxKelp = highQuality ? 3200 : 1200;
+            int maxCoral = highQuality ? 1200 : 450;
+            int maxMotes = highQuality ? 1500 : 0;
+
+            var seabed = new List<(Vector3[] V, Vector3[] N, Color[] C, int[] Tris, Matrix4x4 M, Vector4 MatCol)>();
+            float totalArea = 0f;
+            HashSet<long>? above = null;
+
+            for (int pi = 0; pi < parts.Count; pi++)
+            {
+                var p = parts[pi];
+                if (p.MinY > waterLevel - 2.5f || p.OpaqueSubmeshes.Count == 0) continue;
+                for (int si = 0; si < p.OpaqueSubmeshes.Count; si++)
+                {
+                    var sub = p.OpaqueSubmeshes[si];
+                    float area = SeabedArea(p.Verts, sub.Tris, p.Norms, p.ToWorld, waterLevel, waterArea);
+                    if (area <= 0f) continue;
+                    if (above == null)
+                    {
+                        above = new HashSet<long>();
+                        for (int ai = 0; ai < parts.Count; ai++)
+                        {
+                            var ap = parts[ai];
+                            if (ap.MaxY <= waterLevel) continue;
+                            AddAbove(above, ap.Verts, ap.ToWorld, waterLevel);
+                        }
+                    }
+                    float mirrored = MirroredShare(p.Verts, p.Norms, sub.Tris, p.ToWorld, waterLevel, waterArea, above);
+                    if (mirrored >= ReflectionShare) continue;
+                    totalArea += area;
+                    seabed.Add((p.Verts, p.Norms, p.Cols, sub.Tris, p.ToWorld, sub.MatCol));
+                }
+            }
+            if (totalArea <= 0f) return result;
+
+            float baseDensity = highQuality ? 38f : 16f;
+            float grassDensity = Mathf.Min(baseDensity, maxGrass / totalArea);
+            float kelpDensity = Mathf.Min(highQuality ? 4.0f : 1.6f, maxKelp / totalArea);
+            float coralDensity = Mathf.Min(highQuality ? 1.4f : .6f, maxCoral / totalArea);
+            float moteDensity = maxMotes > 0 ? Mathf.Min(1.6f, maxMotes / totalArea) : 0f;
+
+            foreach (var src in seabed)
+            {
+                ScatterSeabed(src.V, src.C, src.N, src.Tris, src.M, src.MatCol, waterLevel, waterArea,
+                    grassDensity, kelpDensity, coralDensity, moteDensity, grassList, kelpList, coralList, moteList,
+                    maxGrass, maxKelp, maxCoral, maxMotes);
+            }
+
+            result.GrassStart = 0; result.GrassCount = grassList.Count; result.AllItems.AddRange(grassList);
+            result.KelpStart = result.AllItems.Count; result.KelpCount = kelpList.Count; result.AllItems.AddRange(kelpList);
+            result.CoralStart = result.AllItems.Count; result.CoralCount = coralList.Count; result.AllItems.AddRange(coralList);
+            result.MoteStart = result.AllItems.Count; result.MoteCount = moteList.Count; result.AllItems.AddRange(moteList);
+            return result;
+        }
+
+        /// <summary>Lane B83: main-thread GPU buffer upload of precomputed underwater flora.</summary>
+        internal void ApplyData(BuiltData? data)
+        {
+            Clear();
+            if (data == null || data.AllItems.Count == 0) return;
+            _grassStart = data.GrassStart; _grassCount = data.GrassCount;
+            _kelpStart = data.KelpStart; _kelpCount = data.KelpCount;
+            _coralStart = data.CoralStart; _coralCount = data.CoralCount;
+            _moteStart = data.MoteStart; _moteCount = data.MoteCount;
+            if (_material != null)
+            {
+                _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, data.AllItems.Count, Stride) { name = "FloraUnderwater" };
+                _buffer.SetData(data.AllItems);
+            }
+        }
+
         /// <summary>Lane B65, dev builds: <c>--flora-seabed-log</c> names each map part that gives seabed area.</summary>
         private static readonly bool SeabedLog = BuildFlavor.IsDev && GameSettings.Flag("flora-seabed-log");
 
