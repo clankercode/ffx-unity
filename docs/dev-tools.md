@@ -665,6 +665,38 @@ tools/test-box.sh (not published) --host local-box run --headless --timeout 240 
   --selftest-battle-ui --battle=8,0,0 --battle-ui-aim-axes --battle-ui-stop-after-aim --aim-trace
 ```
 
+## Gear comparison in battle (lane B80)
+
+While the battle's Weapon or Armor list is open (the command window's right page), a small pane beside the window
+compares the piece under the cursor with the one the choosing character wears of that kind: both names (the game's own
+gear names), their auto-abilities row by row (the game's `a_ability` names; `+` the selected piece adds it, `−` it drops
+it, plain both have it; empty slots read "empty slot"), and for weapons the power and crit bonus when they differ and a
+damage formula other than the usual one in plain words (FFXU's English labels, from ffx-rust's `formula_damage`). On the
+worn piece itself it says "Equipped". Its place (`GearPlacement.Fit`) is the first clear of the window, the help box,
+the party panel and the CTB bar: right of the window, bottoms level ("beside"); the same x just above the party panel
+("raised"); above the help box ("above"); then each again at 90%, 80% and 70% size ("beside 80%"); with none clear it
+hides rather than cover one. The pane keeps one size while the cursor moves and is redrawn only when the comparison
+changes.
+
+The data is the battle view's version 4 block (`native/include/ffx_unity_battle.h`): both pieces' `g_Equipment` records,
+read through ffx-rust's `MsGetSaveWeapon`, the worn one from `ply_save` `+0x2d`/`+0x2e`; `ffxu_kernel_name` names
+`0x8000 +` an `a_ability` id. `--selftest-overdrive=weapon|armor [--gear-actor=N]` (N a party member, Tidus by default)
+checks it live after the list check: it walks the game's cursor to the worn piece and to every other piece and compares
+the pane's columns with the game's text and with + and − marks worked out from the two raw records, the stats line with
+their power and crit, its size, its placement, and its overlap with the help line, the window, the CTB bar and the party
+panel; pictures `gear-<kind>-<worn|cellN>-<look>-<W>x<H>[-uiP].png` go to the data folder. It fails when no other piece
+has an auto-ability, so the selected column's rows were never checked (`--gear-allow-plain` accepts that).
+`--gear-ui-scale=P` (80 to 130) sets the Interface scale for the run, to check the placement at a large one.
+`--gear-cost` then holds the list open 4 s with the pane and 4 s with it switched off and logs `COST` lines: main-thread
+work less its waits, the render thread and the GPU (mean and p95) both ways, and the pane's own code per frame. It needs
+a character with two pieces of the kind: developer save 7 gives Tidus one weapon (the check says so), and 7's `8,0,4` is
+Yuna's summon tutorial, where no command turn comes; developer save 12 with `34,0,0` gives Tidus four weapons.
+
+```
+tools/test-box.sh (not published) run --timeout 240 -- --devsave=12 --language=en --assume-focus \
+    --selftest-overdrive=weapon --battle=34,0,0 --gear-cost
+```
+
 ## Lua mods (lane B62)
 
 Mods are documented in `docs/modding.md`. The run flags:
