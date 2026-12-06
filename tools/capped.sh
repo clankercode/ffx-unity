@@ -13,6 +13,7 @@
 # The slice unit is installed on first use from tools/ffxu.slice, and updated
 # when the tracked copy changes.
 set -euo pipefail
+FFXU_LOCK_COMMAND="$0 $*"
 unit="$HOME/.config/systemd/user/ffxu.slice"
 here="$(cd "$(dirname "$0")" && pwd)"
 if ! cmp -s "$here/ffxu.slice" "$unit" 2>/dev/null; then

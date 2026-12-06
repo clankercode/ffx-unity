@@ -51,6 +51,16 @@ namespace FFXU.Runtime
         private readonly bool _noMorph = GameSettings.Flag("no-morph");
         /// <summary><c>--no-hold</c>: show the map the moment it is ready, as before (the pop-in check's before clip).</summary>
         private readonly bool _noHold = GameSettings.Flag("no-hold");
+        /// <summary><c>--no-load-hold</c>: do not pause the game or sound while a room loads (diagnostic toggle).</summary>
+        private readonly bool _noLoadHold = GameSettings.Flag("no-load-hold");
+        private readonly RoomLoadHold _loadHold = new();
+        private readonly PauseHolds.Owner _loadHoldPauseOwner = new("room load");
+        private readonly PauseHolds.Owner _loadHoldAudioOwner = new("room load");
+        private GameHost? _loadHoldHost;
+        private bool _waitingForFfxuAssets;
+        private int _lastIncomingComing;
+        private string _incomingTrackLevel = "";
+        private long _incomingEnterUpdate = -1;
         // lane B88: the shown map's sky renderers, the look's own clear colour, and the SkyToggle state applied
         private readonly List<Renderer> _sky = new();
         private Color _lookBackground = Color.black;
@@ -173,9 +183,13 @@ namespace FFXU.Runtime
             // The new room's characters start loading with the map, hidden, so the reveal is not waiting on them.
             if (MapLevel != s.World.Level) PrepareIncoming(view);
             UpdateMap(s, view);
-            _prefetch.Tick(_library, host.Game, s, MapLevel);
+            _prefetch.Tick(_library, host.Game, s, MapLevel, _parkedLevel);
             // Keep the previous world and its camera until the incoming map is ready.
-            if (MapLevel != s.World.Level) return;
+            if (MapLevel != s.World.Level)
+            {
+                TickLoadHold(host, s, view);
+                if (MapLevel != s.World.Level) return;
+            }
             var cam = view.Camera();
             if (cam is { } c && _camera != null)
             {
@@ -245,10 +259,107 @@ namespace FFXU.Runtime
             // what placing and posing the characters costs, for the checks (--selftest-pose): an average over a second or so
             double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             PoseMs = PoseMs <= 0 ? ms : PoseMs + (ms - PoseMs) * .03;
+            if (_loadHold.Holding || _loadHold.HasTimedOut) TickLoadHold(host, s, view);
+        }
+
+        private void TickLoadHold(GameHost host, Snapshot s, GameStateView view)
+        {
+            var w = s.World;
+            bool isMap = MapPrefetch.IsMapLevel(w.Level);
+            bool gameLoading = w.MapChange || w.SceneLoading || w.MapLoading || w.CharactersLoading != 0;
+            bool roomInitialized = IsRoomInitialized(s, view);
+            bool suppressed = _noHold || _noLoadHold || host.StartupPackPending
+                || host.Game == null || !host.Game.IsRunning
+                || Setup.SetupFlow.Instance is { Covering: true }
+                || Media.MovieView.Instance is { IsActive: true };
+            double now = Time.realtimeSinceStartupAsDouble;
+            var decision = _loadHold.Step(
+                w.Level, MapLevel, isMap, gameLoading, roomInitialized, _waitingForFfxuAssets, suppressed, s.Update, now);
+            switch (decision)
+            {
+                case RoomLoadHold.Decision.Hold:
+                    host.HoldPause(_loadHoldPauseOwner, true, out bool refused);
+                    if (refused)
+                    {
+                        host.HoldPause(_loadHoldPauseOwner, false);
+                        _loadHold.ForceRelease(now);
+                        Debug.LogWarning($"ffx: room load hold for {w.Level} refused: {host.Game?.LastError}");
+                        return;
+                    }
+                    AudioPause.Hold(_loadHoldAudioOwner, true);
+                    _loadHoldHost = host;
+                    Debug.Log($"ffx: room load hold engaged for {w.Level}");
+                    ClassicLibrary.MapTrace?.Invoke("hold-start", w.Level, "");
+                    break;
+                case RoomLoadHold.Decision.Release:
+                    ReleaseLoadHoldHandles();
+                    Debug.Log($"ffx: room load hold released for {w.Level} after {_loadHold.LastHoldMs:F0} ms");
+                    ClassicLibrary.MapTrace?.Invoke("hold-end", w.Level, $"{_loadHold.LastHoldMs:F0} ms");
+                    break;
+                case RoomLoadHold.Decision.TimedOutRelease:
+                    ReleaseLoadHoldHandles();
+                    Debug.LogWarning($"ffx: room load hold for {w.Level} timed out after {_loadHold.LimitSeconds:F0}s; showing what is ready");
+                    ClassicLibrary.MapTrace?.Invoke("hold-timeout", w.Level, $"{_loadHold.LastHoldMs:F0} ms");
+                    if (MapLevel != w.Level && isMap)
+                    {
+                        if (_loadingMap?.IsCompleted == true && _loadingLevel == w.Level && Result(_loadingMap) is { } readyModel)
+                        {
+                            ShowMap(w.Level, readyModel);
+                            _loadingMap = null;
+                        }
+                        else if (w.Level == _parkedLevel)
+                        {
+                            var parked = _parked;
+                            _parked = null;
+                            ShowMap(w.Level, parked);
+                            DropStale(w.Level);
+                        }
+                        // Still importing or instantiating: let the game run and leave the reveal to UpdateMap, as before
+                        // the hold. Showing the room empty here would set MapLevel and the map would never be shown.
+                    }
+                    break;
+                default:
+                    if (_loadHold.Holding) AudioPause.SyncNative();
+                    break;
+            }
+        }
+
+        private void ReleaseLoadHoldHandles()
+        {
+            AudioPause.Hold(_loadHoldAudioOwner, false);
+            (_loadHoldHost ?? GameHost.Instance)?.HoldPause(_loadHoldPauseOwner, false);
+            _loadHoldHost = null;
+        }
+
+        private bool IsRoomInitialized(Snapshot s, GameStateView view)
+        {
+            if (s.World.PlayerControl) return true;
+            if (MapLevel == s.World.Level) return true;
+            if (view.Camera() is { } cam && cam.Transform.Origin.sqrMagnitude > 1e-4f) return true;
+            foreach (var f in view.Actors())
+                if (f.Shown && f.Actor.Model.Length > 0) return true;
+            return false;
+        }
+
+        private bool DeferRevealForSetupTick(Snapshot s, GameStateView view)
+        {
+            if (_noHold) return false;
+            var level = s.World.Level;
+            if (_incomingTrackLevel != level)
+            {
+                _incomingTrackLevel = level;
+                _incomingEnterUpdate = s.Update;
+            }
+            // Wait one game update before calling MayReveal when the room is still on its TkInitScene
+            // snapshot (eye=(0,0,0), 0 actors), so prefetched/parked maps do not latch _placedSeen=0 and
+            // incur MayReveal's 350 ms _placedGrew settling window once actors appear on the next tick.
+            return s.Update == _incomingEnterUpdate && !IsRoomInitialized(s, view);
         }
 
         private void UpdateMap(Snapshot s, GameStateView view)
         {
+            _waitingForFfxuAssets = false;
+            _lastIncomingComing = 0;
             var level = s.World.Level;
             if (!MapPrefetch.IsMapLevel(level)) return;
             _layers.Load(_library!, transform, level, _cancel.Token);
@@ -257,8 +368,11 @@ namespace FFXU.Runtime
                 var model = Result(_loadingMap);
                 if (level == _loadingLevel && model != null)
                 {
+                    ClassicLibrary.MapTrace?.Invoke("instantiate-ready", level, "");
+                    if (DeferRevealForSetupTick(s, view)) return;
                     // Keep the instance until the characters are ready: dropping it would load it again.
                     if (MayReveal(view, level)) { ShowMap(level, model); _loadingMap = null; }
+                    else { _waitingForFfxuAssets = _lastIncomingComing > 0; return; }
                 }
                 else
                 {
@@ -269,7 +383,8 @@ namespace FFXU.Runtime
             if (MapLevel == level) return;
             if (level == _parkedLevel)
             {
-                if (!MayReveal(view, level)) return;
+                if (DeferRevealForSetupTick(s, view)) return;
+                if (!MayReveal(view, level)) { _waitingForFfxuAssets = _lastIncomingComing > 0; return; }
                 var parked = _parked;
                 _parked = null;
                 ShowMap(level, parked);
@@ -280,13 +395,20 @@ namespace FFXU.Runtime
             if (_loadingMap == null && task?.IsCompleted == true && Result(task) is { } asset)
             {
                 _loadingLevel = level;
+                ClassicLibrary.MapTrace?.Invoke("instantiate-start", level, "");
                 _loadingMap = asset.Instantiate(transform, _cancel.Token);
+                _waitingForFfxuAssets = true;
             }
             else if ((_library.Failed("map", level) || task?.IsCompleted == true && Result(task) == null) && _layers.Ready(level))
             {
-                if (!MayReveal(view, level)) return;
+                if (DeferRevealForSetupTick(s, view)) return;
+                if (!MayReveal(view, level)) { _waitingForFfxuAssets = _lastIncomingComing > 0; return; }
                 ShowMap(level, null);
                 DropStale(level);
+            }
+            else
+            {
+                _waitingForFfxuAssets = true;
             }
         }
 
@@ -314,11 +436,9 @@ namespace FFXU.Runtime
         private void ShowMap(string level, ClassicLibrary.Instance? model)
         {
             // the map kept before is dropped with its import (meshes, textures, materials)
-            if (_parked != null)
-            {
-                Destroy(_parked.Root);
-                if (_parkedLevel != level && _parkedLevel != MapLevel) _library!.Unload("map", _parkedLevel);
-            }
+            if (_parked != null) Destroy(_parked.Root);
+            if (_parkedLevel.Length > 0 && _parkedLevel != level && _parkedLevel != MapLevel)
+                _library!.Unload("map", _parkedLevel);
             _parked = _map; _parkedLevel = MapLevel;
             _parked?.Root.SetActive(false);
             _map = model; MapLevel = level;
@@ -339,6 +459,7 @@ namespace FFXU.Runtime
             _layers.Show(level);
             IndexObjects();
             Debug.Log($"ffx: map {level} shown{(model == null ? " (2D layers only)" : "")} (characters held {RevealHoldMs:F0} ms)");
+            ClassicLibrary.MapTrace?.Invoke("shown", level, $"characters held {RevealHoldMs:F0} ms");
             if (_sky.Count > 0) Debug.Log($"ffx: sky: {level}: {_sky.Count} sky mesh(es) (hidden while F12's sky toggle or --no-sky is on)");
         }
 
@@ -422,6 +543,7 @@ namespace FFXU.Runtime
         private bool IncomingReady(GameStateView view)
         {
             var c = Incoming(view);
+            _lastIncomingComing = c.Coming;
             var w = view.Current?.World;
             bool loading = w != null && (w.SceneLoading || w.MapLoading || w.MapChange || w.CharactersLoading != 0);
             double now = Time.realtimeSinceStartupAsDouble;
@@ -1772,6 +1894,11 @@ namespace FFXU.Runtime
         }
         private void OnDestroy()
         {
+            if (_loadHold.Holding)
+            {
+                _loadHold.ForceRelease(Time.realtimeSinceStartupAsDouble);
+                ReleaseLoadHoldHandles();
+            }
             _poseBatch.Dispose();
             foreach (var actor in _actors.Values) actor.Instance?.DisposeCloth();
             foreach (var actor in _actorPool) actor.Node.Instance?.DisposeCloth();
