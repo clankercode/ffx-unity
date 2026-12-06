@@ -536,22 +536,30 @@ namespace FFXU.Runtime.Looks.FrameGen
                 double firstEnd = Time.realtimeSinceStartupAsDouble + 10.0;
                 while ((vp.texture == null || vp.frame < 5) && Time.realtimeSinceStartupAsDouble < firstEnd) yield return null;
 
-                // Grab two consecutive non-cut frames into resident RTs (skip first 2 frames so SCD history is warm)
+                // Grab a consecutive non-cut frame pair into resident RTs (wait until PreviousFrame is populated and SCD warm)
                 fg.ResetHistory();
                 long lastF = -1;
-                int ingested = 0;
-                while (ingested < 3 && Time.realtimeSinceStartupAsDouble < firstEnd + 5.0)
+                int consecCount = 0;
+                double grabEnd = Time.realtimeSinceStartupAsDouble + 10.0;
+                while ((fg.PreviousFrame == null || consecCount < 2) && Time.realtimeSinceStartupAsDouble < grabEnd)
                 {
                     if (vp.texture != null && vp.frame != lastF && vp.frame >= 0)
                     {
                         bool consec = lastF >= 0 && vp.frame == lastF + 1;
                         fg.IngestSourceFrame(vp.texture, consec);
                         lastF = vp.frame;
-                        ingested++;
+                        consecCount = consec ? consecCount + 1 : 0;
                     }
                     yield return null;
                 }
                 vp.Pause();
+                if (fg.PreviousFrame == null || fg.CurrentFrame == null)
+                {
+                    vp.Stop();
+                    Destroy(vp);
+                    Finish(false, "isolated benchmark failed to capture a consecutive frame pair");
+                    yield break;
+                }
 
                 QualitySettings.vSyncCount = 0;
                 Application.targetFrameRate = -1;
