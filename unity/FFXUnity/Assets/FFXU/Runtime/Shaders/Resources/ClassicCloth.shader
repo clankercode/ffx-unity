@@ -35,6 +35,7 @@ Shader "FFXU/Classic/Cloth"
         _LayerUV("Layer UV rectangle", Vector) = (0,0,1,1)
         _MapPanY("Layer camera pan", Float) = 0
         _ShadowReceive("Real-time shadows received (lane R7)", Float) = 0
+        _ActorAlpha("Actor opacity", Range(0, 1)) = 1
         [Enum(UnityEngine.Rendering.CullMode)] _Cull("Cull", Float) = 2
         [Enum(UnityEngine.Rendering.CompareFunction)] _ZTest("Depth test", Float) = 4
         [Toggle] _ZWrite("Depth write", Float) = 1
