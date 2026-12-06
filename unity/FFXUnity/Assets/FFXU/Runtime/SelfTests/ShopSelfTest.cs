@@ -136,9 +136,11 @@ namespace FFXU.Runtime.SelfTests
             var host = GameHost.Instance!;
             var ui = Ui.Instance!;
 
-            // Wait for game boot and initial field control.
+            // Wait for game boot, field control, and StateView3D map + camera settle so ClickToMove has the real camera basis.
             while (host.StartupPackPending || host.Game == null || host.View.Current == null
-                || !FieldReady(host.View.Current))
+                || !FieldReady(host.View.Current)
+                || StateView3D.Instance == null
+                || StateView3D.Instance.MapLevel != host.View.Current.World.Level)
             {
                 if (host.Error.Length != 0) { Finish(false, host.Error); yield break; }
                 if (Time.realtimeSinceStartupAsDouble - _started > timeout)
