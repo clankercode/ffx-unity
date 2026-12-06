@@ -255,6 +255,14 @@ namespace FFXU.Runtime
             keep.style.marginLeft = 12;
             saves.Add(keep);
             card.Add(saves);
+            // lane B88: hide the room's sky (domes and cloud layers), live, to see water and falls in front of it
+            var sky = new Toggle("Hide the sky (flat grey behind the room; --no-sky)") { value = SkyToggle.Hidden };
+            sky.RegisterValueChangedCallback(e =>
+            {
+                SkyToggle.Hidden = e.newValue;
+                SetStatus(e.newValue ? "The sky is hidden: the room clears to flat grey." : "The sky is drawn again.");
+            });
+            card.Add(sky);
             _status.text = _response;
             card.Add(_status);
             var pages = new VisualElement(); pages.style.flexDirection = FlexDirection.Row;
