@@ -1139,7 +1139,11 @@ namespace FFXU.Runtime
         private void UpdateActors(GameStateView view)
         {
             int models = 0, posed = 0, pending = 0, attaches = 0;
-            if (_deathFadeLevel != MapLevel) { _deathFades.Clear(); _deathFadeLevel = MapLevel; }
+            if (_deathFadeLevel != MapLevel || view.Current is { World: { Battle: false } } || Looks.LiveLook.Classic)
+            {
+                _deathFades.Clear();
+                _deathFadeLevel = MapLevel;
+            }
             // The hold parked these off the live slots. Put them on now, and pool the picture that just ended.
             InstallClaims();
             var actors = view.Actors();
@@ -1158,6 +1162,7 @@ namespace FFXU.Runtime
                     n.Id = a.Id; // the reveal counted this instance; a new id must not drop it
                 else if (n == null || n.Id != a.Id || n.Model != a.Model)
                 {
+                    _deathFades.Remove(a.Slot);
                     if (n != null) Pool(n);
                     n = Rent(a.Model, a.Id, f.Shown);
                     _actors[a.Slot] = n;
@@ -1197,18 +1202,26 @@ namespace FFXU.Runtime
                 if (n.Instance == null && a.Model.Length != 0 && !_library!.Failed("chr", a.Model) && f.Shown) pending++;
                 // lane R5: a body someone else poses (a ragdoll) may stay drawn while the game hides it, at its own place
                 var over = n.Override;
-                float forced = ForcedFade(a.Slot, view.Current?.Update ?? 0);
+                float forced = view.Current is { } current ? ForcedFade(a.Slot, current.Update, actorAlpha) : -1f;
                 bool shown = f.Shown || over is { KeepShown: true } || forced > 0f;
                 if (forced == 0f) shown = false;
                 n.Root.SetActive(shown && n.Instance != null && !HideCharacters);
                 if (n.Instance != null && shown && n.Root.layer != 0) SetLayer(n.Root, 0);
-                if (!shown || n.Instance == null) continue;
+                if (!shown || n.Instance == null)
+                {
+                    if (n.Fader != null) { n.Fader.Dispose(); n.Fader = null; }
+                    continue;
+                }
                 // The game's actor alpha is the body's own fade. Only interpolate it between two snapshots of
                 // the same actor; at a cut or a new actor the current update is the truth.
                 var previous = !view.Cut && f.Previous is { } p && view.Interpolates(p, a) ? p : null;
                 float opacity = ActorFader.Opacity(a, previous, f.Alpha, view.Cut);
                 if (forced >= 0f) opacity = Mathf.Min(opacity, forced);
-                if (n.Fader != null || opacity < .999f)
+                if (opacity >= .999f)
+                {
+                    if (n.Fader != null) { n.Fader.Dispose(); n.Fader = null; }
+                }
+                else
                 {
                     n.Fader ??= new ActorFader();
                     n.Fader.Apply(n.Instance, opacity);
@@ -1928,8 +1941,11 @@ namespace FFXU.Runtime
                 ReleaseLoadHoldHandles();
             }
             _poseBatch.Dispose();
+            _deathFades.Clear();
             foreach (var actor in _actors.Values) { actor.Fader?.Dispose(); actor.Fader = null; actor.Instance?.DisposeCloth(); }
             foreach (var actor in _actorPool) { actor.Node.Fader?.Dispose(); actor.Node.Fader = null; actor.Node.Instance?.DisposeCloth(); }
+            foreach (var actor in _ready) { actor.Node.Fader?.Dispose(); actor.Node.Fader = null; actor.Node.Instance?.DisposeCloth(); }
+            foreach (var actor in _spareLoads) { actor.Fader?.Dispose(); actor.Fader = null; actor.Instance?.DisposeCloth(); }
             _mapAnimations?.Dispose(); _layers.Dispose(); // lane B19: the frames' textures
             _cancel.Cancel(); _library?.Dispose(); _cancel.Dispose();
             if (Instance == this) Instance = null;
@@ -1937,21 +1953,27 @@ namespace FFXU.Runtime
         // Phase C: plug remastered materials, rebuilt rooms and overrides in at ShowMap / actor attachment.
         /// <summary>
         /// A death the game did not give an alpha curve (a boss removed by its battle script): fade the actor's
-        /// model over <paramref name="updates"/> game updates, then keep it hidden while the game still lists it.
-        /// The game's own alpha still wins where it is lower.
+        /// model over <paramref name="updates"/> game updates in Remastered only, then keep it hidden while the game
+        /// still lists it. Classic stays the game's own look; the game's own alpha still wins where it is lower.
         /// </summary>
         internal void FadeActor(ushort slot, uint update, int updates)
         {
+            if (Looks.LiveLook.Classic) return;
             updates = Math.Max(1, updates);
             _deathFades[slot] = (update, updates);
             Debug.Log($"ffx actor fade: slot {slot} starts at update {update} over {updates} updates (the game gave no alpha)");
         }
 
-        private float ForcedFade(ushort slot, uint update)
+        private float ForcedFade(ushort slot, uint update, float subUpdate)
         {
-            if (!_deathFades.TryGetValue(slot, out var fade)) return -1f;
-            uint elapsed = update - fade.start;
-            return elapsed >= (uint)fade.updates ? 0f : 1f - (float)elapsed / fade.updates;
+            if (Looks.LiveLook.Classic || !_deathFades.TryGetValue(slot, out var fade)) return -1f;
+            if (update < fade.start)
+            {
+                if (fade.start - update > 300u) { _deathFades.Remove(slot); return -1f; }
+                return 1f;
+            }
+            float elapsed = (update - fade.start) + Mathf.Clamp01(subUpdate);
+            return elapsed >= fade.updates ? 0f : 1f - elapsed / fade.updates;
         }
 
         internal ClassicLibrary.Instance? ActorModel(ushort slot) => _actors.TryGetValue(slot, out var node) ? node.Instance : null;
