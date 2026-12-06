@@ -48,8 +48,8 @@ so Classic draws exactly what it drew before.
   crates, pots, the save sphere. Map parts start with casting off and are classified on the room's first frame from
   their placed mesh bounds (`ShadowSettings.ApplyMapCasters`, valid even for parts initially culled off-camera). On the
   beach that keeps prop-sized parts and drops the larger cliffs, walls and ground. The classic map shader and the
-  copies Foliage and Flora swap in (`FFXU/Foliage/Map`, `FFXU/Flora/MossMap`) all count, so switching Shadows on inside
-  a planted room keeps those props (lane B65: `bsvr00` had dropped from 21 casters to 6).
+  copies Foliage and Flora swap in (`FFXU/Foliage/Map`, `FFXU/Flora/MossMap`, `FFXU/Flora/PathMap`) all count, so
+  switching Shadows on inside a planted room keeps those props (lane B65: `bsvr00` had dropped from 21 casters to 6).
 - **No:** effects and UI (they are not `ClassicLibrary` renderers); water and 2D layers (no `ShadowCaster`
   pass); blended or additive map materials (glows, shafts, the baked shadow films).
 - **Not the map's own fixed geometry, at first** (trees, walls, roofs). Its shading is already baked into the
@@ -71,8 +71,10 @@ so Classic draws exactly what it drew before.
   (`ShadowRule.HasClearKeyLight`: finite non-zero direction, key luminance ≥ 0.12, key share ≥ 0.25) scale smoothly
   between `MinStrength` (0.34) and `MaxStrength` (0.58). When a room has no clear key light or is 2D-layer-only
   (`ShadowRule.ShouldFallbackToGroundShadow`), real-time shadow mapping steps aside and B57's soft analytical ground
-  shadows (`GroundShadowView`) draw under characters instead of nothing. A small table keyed by the map's level name
-  still overrides direction and strength where needed.
+  shadows (`GroundShadowView`) draw under characters instead of nothing. Room changes, 2D-layer switches and look
+  changes snap immediately; within the same room, hysteresis (`MinKeyLuminanceExit` 0.08, `MinKeyShareExit` 0.18) plus
+  a 0.75 s dwell (`ShadowRule.UpdateFallback`) prevent popping while walking across lighting zones or flashes. A small
+  table keyed by the map's level name still overrides direction and strength where needed.
 - A change of look inside a room (cutscene lighting) eases over half a second. A room change snaps.
 
 ### Stability

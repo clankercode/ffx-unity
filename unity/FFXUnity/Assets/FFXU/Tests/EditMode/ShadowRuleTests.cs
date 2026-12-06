@@ -120,6 +120,56 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void FallbackHysteresisAndDwellPreventMidRoomPopping()
+        {
+            var dir = -ShadowRule.FromAngles(50, 30);
+            var amb = new Vector3(.3f, .3f, .3f);
+            var clearKey = new Vector3(.4f, .4f, .4f);       // lum 0.40, share 0.57 (clear)
+            var bandKey = new Vector3(.10f, .10f, .10f);     // lum 0.10, share 0.25 (inside hysteresis band [0.08..0.12))
+            var darkKey = new Vector3(.04f, .04f, .04f);     // lum 0.04, share 0.12 (below exit threshold)
+
+            float pending = 0f;
+            // Room entry snaps immediately to real-time when clear key is present.
+            bool fb = ShadowRule.UpdateFallback(true, ref pending, snap: true, ShadowLevel.High, false, false, dir, clearKey, amb, .5f, .016f);
+            Assert.IsFalse(fb);
+            Assert.That(pending, Is.EqualTo(0f));
+
+            // Minor dip into the hysteresis band never switches or accumulates dwell while walking in the same room.
+            for (int i = 0; i < 120; i++)
+                fb = ShadowRule.UpdateFallback(fb, ref pending, snap: false, ShadowLevel.High, false, false, dir, bandKey, amb, 0f, .016f);
+            Assert.IsFalse(fb, "hysteresis band keeps real-time active");
+            Assert.That(pending, Is.EqualTo(0f));
+
+            // Brief drop below the exit threshold (< FallbackDwell) does not pop into fallback, and clears when light returns.
+            fb = ShadowRule.UpdateFallback(fb, ref pending, snap: false, ShadowLevel.High, false, false, dir, darkKey, amb, 0f, .3f);
+            Assert.IsFalse(fb, "brief dip below dwell must not flip");
+            Assert.That(pending, Is.GreaterThan(0f));
+            fb = ShadowRule.UpdateFallback(fb, ref pending, snap: false, ShadowLevel.High, false, false, dir, clearKey, amb, .5f, .016f);
+            Assert.IsFalse(fb);
+            Assert.That(pending, Is.EqualTo(0f), "recovery resets pending dwell timer");
+
+            // Sustained darkness (>= FallbackDwell) transitions cleanly to fallback.
+            fb = ShadowRule.UpdateFallback(fb, ref pending, snap: false, ShadowLevel.High, false, false, dir, darkKey, amb, 0f, .4f);
+            Assert.IsFalse(fb);
+            fb = ShadowRule.UpdateFallback(fb, ref pending, snap: false, ShadowLevel.High, false, false, dir, darkKey, amb, 0f, .4f);
+            Assert.IsTrue(fb, "sustained loss of key light enters blob fallback");
+            Assert.That(pending, Is.EqualTo(0f));
+
+            // Mid-room recovery requires the full clear-key bar (bandKey alone stays in fallback) and dwell time.
+            fb = ShadowRule.UpdateFallback(fb, ref pending, snap: false, ShadowLevel.High, false, false, dir, bandKey, amb, 0f, 1.0f);
+            Assert.IsTrue(fb, "hysteresis band does not exit fallback");
+            fb = ShadowRule.UpdateFallback(fb, ref pending, snap: false, ShadowLevel.High, false, false, dir, clearKey, amb, .5f, .4f);
+            Assert.IsTrue(fb, "brief flash does not exit fallback");
+            fb = ShadowRule.UpdateFallback(fb, ref pending, snap: false, ShadowLevel.High, false, false, dir, clearKey, amb, .5f, .4f);
+            Assert.IsFalse(fb, "sustained clear key exits fallback");
+
+            // 2D-layer-only rooms always snap to fallback immediately; Classic and Off always return false.
+            Assert.IsTrue(ShadowRule.UpdateFallback(false, ref pending, snap: false, ShadowLevel.High, false, layersOnly: true, dir, clearKey, amb, .5f, .016f));
+            Assert.IsFalse(ShadowRule.UpdateFallback(true, ref pending, snap: false, ShadowLevel.High, classic: true, layersOnly: true, dir, darkKey, amb, 0f, .016f));
+            Assert.IsFalse(ShadowRule.UpdateFallback(true, ref pending, snap: false, ShadowLevel.Off, classic: false, layersOnly: true, dir, darkKey, amb, 0f, .016f));
+        }
+
+        [Test]
         public void TheTableOverridesStrengthAndDirectionAndUnknownRoomsUseTheRule()
         {
             ShadowRule.Table["test99"] = new ShadowRule.Entry(elevation: 50, strength: .2f);
