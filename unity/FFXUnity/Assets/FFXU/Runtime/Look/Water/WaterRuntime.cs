@@ -33,7 +33,7 @@ namespace FFXU.Runtime.Looks.Water
         public static readonly WaterLook? Forced = WaterRules.Parse(GameSettings.Arg("water"));
         /// <summary><c>--water-reflect=planar|ssr</c> for this run (the gallery's comparison), else planar.</summary>
         public static readonly WaterReflectionMethod? ForcedMethod = WaterRules.ParseMethod(GameSettings.Arg("water-reflect"));
-        /// <summary><c>--water-quality=low|high</c> for this run, else null.</summary>
+        /// <summary><c>--water-quality=low|high</c> for this run (the gallery's Low still), else null: High.</summary>
         public static readonly int? ForcedQuality = GameSettings.Arg("water-quality")?.ToLowerInvariant() switch
         {
             "low" or "0" => 0,
@@ -50,11 +50,6 @@ namespace FFXU.Runtime.Looks.Water
         public static string Label(UserSettings settings) =>
             LiveLook.Classic ? "Classic (classic look)"
             : Forced is { } f ? WaterRules.Label(f) + " (this run)" : WaterRules.Label(settings.Water);
-        /// <summary>The reflection quality row's value: High draws the mirror at half the view's size, Low a quarter.</summary>
-        public static string QualityLabel(UserSettings settings) =>
-            LiveLook.Classic ? "- (classic look)"
-            : (ForcedQuality ?? settings.WaterQuality) == 0 ? "Low (quarter size)" + (ForcedQuality != null ? " (this run)" : "")
-            : "High (half size)" + (ForcedQuality != null ? " (this run)" : "");
 
         /// <summary>A check may force the look (null: <see cref="Effective"/>).</summary>
         public WaterLook? Override;
@@ -90,7 +85,8 @@ namespace FFXU.Runtime.Looks.Water
         /// <summary>The look now.</summary>
         public WaterLook Look => Override ?? Effective(UserSettings.Current);
         public WaterReflectionMethod Method => MethodOverride ?? ForcedMethod ?? WaterReflectionMethod.Planar;
-        public int Quality => QualityOverride ?? ForcedQuality ?? Mathf.Clamp(UserSettings.Current.WaterQuality, 0, 1);
+        // lane B127: High (half size) unless a check or the run asks for Low; there is no Settings row for it
+        public int Quality => QualityOverride ?? ForcedQuality ?? 1;
         public WaterRules.Clarity Clarity => ClarityOverride ?? (ForcedClearer ? WaterRules.Clarity.Clearer : WaterRules.Clarity.Default);
 
         /// <summary>For the checks: the room's water materials, its plane, the game's mirrored parts hidden.</summary>

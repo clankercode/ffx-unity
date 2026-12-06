@@ -216,17 +216,15 @@ namespace FFXU.Tests
             System.IO.Directory.CreateDirectory(dir);
             try
             {
-                // pre-R11 settings.json without Water or WaterQuality fields keeps Remastered defaults
+                // pre-R11 settings.json without a Water field keeps the Remastered default
                 System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "settings.json"), "{\"FrameLimit\":60,\"Shadows\":2}");
                 var old = UserSettings.Load(dir);
                 Assert.That(old.Water, Is.EqualTo(WaterLook.ClearReflections));
-                Assert.That(old.WaterQuality, Is.EqualTo(1));
 
-                // out-of-range values clamp cleanly
-                System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "settings.json"), "{\"Water\":99,\"WaterQuality\":-5}");
+                // out-of-range values clamp cleanly; R11's old WaterQuality field (row removed by lane B127) is ignored
+                System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "settings.json"), "{\"Water\":99,\"WaterQuality\":0}");
                 var bad = UserSettings.Load(dir);
                 Assert.That(bad.Water, Is.EqualTo(WaterLook.ClearReflections));
-                Assert.That(bad.WaterQuality, Is.EqualTo(0));
 
                 Assert.That(WaterRules.Next((WaterLook)(-2), 1), Is.EqualTo(WaterLook.ClearReflections));
             }

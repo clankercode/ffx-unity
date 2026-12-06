@@ -228,11 +228,8 @@ namespace FFXU.Runtime.UI
                 if (Looks.LiveLook.Classic || Looks.Water.WaterRuntime.Forced.HasValue) return;
                 _prefs.Water = Looks.Water.WaterRules.Next(_prefs.Water, d);
             }, "water", enabledWhen: () => !Looks.LiveLook.Classic);
-            Choice(GraphicsPage, "Reflection quality", () => Looks.Water.WaterRuntime.QualityLabel(_prefs), _ =>
-            {
-                if (Looks.LiveLook.Classic || Looks.Water.WaterRuntime.ForcedQuality.HasValue) return;
-                _prefs.WaterQuality = _prefs.WaterQuality == 0 ? 1 : 0;
-            }, "water-quality", enabledWhen: () => !Looks.LiveLook.Classic);
+            // lane B127: no "Reflection quality" row; Low (a quarter-size mirror) cost no less than High on x-left (the
+            // second camera's own work dominates), so the one choice left is the Water row's reflections on or off
             // lane B116 (hands-smooth): load-time hand subdivision (Remastered default On, live-switchable)
             // and experimental cutscene models in field rooms only (default Off, battle always normal).
             bool smoothHandsPinned = Looks.ModelDetail.ModelDetailSettings.SmoothHandsCommandLine;
