@@ -82,6 +82,8 @@ them. Over the budget, the call is stopped with an error that `pcall` cannot cat
 after 4 ms (its budget): an endless loop?"). A `while true do end` costs the frame its budget and no more.
 A mod's first three calls after it loads or reloads get the loading budget, since they also pay one-time warm-up
 (the runtime compiling the paths they take, a first window build) that a busy machine can stretch past 4 ms.
+A call over its time that has done little work (under 20,000 steps) is not stopped: the time went to the host (a
+garbage collection, a loaded CPU), not the mod. A loop passes that much work in well under a millisecond.
 
 **Limits.** A panel shows 16 lines of up to 120 characters under a 64-character title, and a toast up to 120
 characters. The log takes 50 lines a second per mod; the rest are dropped, with one line saying so.

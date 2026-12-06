@@ -359,8 +359,9 @@ ffxu.log('map ' .. ffxu.state.map .. ' ' .. ffxu.state.map_name .. ' ' .. ffxu.s
 local n = 0
 ffxu.on('update', function()
   n = n + 1
-  local t = os.clock()
-  while os.clock() - t < 0.02 do end -- 20 ms: over an event's budget, under the load budget
+  local t, i = os.clock(), 0
+  -- 20 ms and real work (past ModBudget.FreeSteps): over an event's budget, under the load budget
+  while os.clock() - t < 0.02 or i < 30000 do i = i + 1 end
   ffxu.log('call ' .. n)
 end)");
             var host = Load();
@@ -370,6 +371,21 @@ end)");
             host.Fire(ModEvent.Update);
             Assert.That(host.Find("slowish").Running, Is.False, "past the warm-up the event budget applies");
             Assert.That(host.Find("slowish").Error, Does.Contain("budget"));
+        }
+
+        [Test]
+        public void AHostPauseAloneDoesNotStopACall()
+        {
+            // lane B91: a call whose time ran out while it had done little work was held up by the host (a GC pause, a
+            // loaded CPU), not by itself: it is not stopped; past FreeSteps of work the clock is the budget again
+            var budget = new ModBudget();
+            budget.Begin(0); // the deadline has already passed
+            long n = 0;
+            while (n < ModBudget.FreeSteps - ModBudget.ClockEvery) { Assert.That(budget.IsPauseRequested(), Is.False); n++; }
+            Assert.That(budget.Tripped, Is.False, "a little work over the clock is let through");
+            Assert.Throws<MoonSharp.Interpreter.ScriptRuntimeException>(() => { for (int i = 0; i < 2 * ModBudget.ClockEvery; i++) budget.IsPauseRequested(); });
+            Assert.That(budget.Tripped, Is.True, "past FreeSteps the budget's clock stops it");
+            budget.End();
         }
 
         [Test]
