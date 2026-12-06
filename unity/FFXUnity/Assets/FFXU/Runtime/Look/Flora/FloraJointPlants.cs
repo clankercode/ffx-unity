@@ -389,6 +389,7 @@ namespace FFXU.Runtime.Looks.Flora
             _groups.Clear();
             _samples.Clear();
             TuftCount = MossCount = FernCount = 0;
+            BuildMs = 0;
         }
 
         public void Dispose()
