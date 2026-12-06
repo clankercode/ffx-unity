@@ -206,6 +206,15 @@ write_csproj_state() {
         printf 'artifacts %s\n' "$(project_artifacts_hash)"
     } > "$tmp" && mv -f -- "$tmp" "$state"
 }
+# After an editor run, make the next quick check self-healing: if Unity regenerated a complete project set, stamp it
+# for the source that was synced into the project. Without this, a csproj rewrite by one editor would send every
+# later check back through the editor.
+stamp_project_files() {
+    local inputs=${1:-}
+    [[ -f $project/FFXU.Runtime.csproj && -f $project/FFXUnity.sln ]] || return 0
+    project_asmdefs_covered >/dev/null 2>&1 || return 0
+    write_csproj_state "$inputs"
+}
 project_files_current() {
     project_stale_reason=""
     local state recorded_project="" recorded_inputs="" recorded_projects="" recorded_artifacts="" key value current
@@ -456,7 +465,7 @@ try_scripts_only_build() {
 }
 
 main() {
-    local cmd=${1:-} mode filter_args results watchdog status stamp_key pre_csproj_inputs=""
+    local cmd=${1:-} mode filter_args results watchdog status stamp_key pre_csproj_inputs="" pre_editor_inputs=""
     local build_mode pre_player_full pre_player_scripts
     local check_mode=${FFXU_UNITY_CHECK_MODE:-auto}
     [[ $check_mode =~ ^(auto|quick|editor)$ ]] || { printf 'FFXU_UNITY_CHECK_MODE: auto, quick or editor\n' >&2; exit 2; }
@@ -489,8 +498,12 @@ main() {
             take_build_lock
             take_unity_lock
             take_light_lock
-            if use_mirror; then sync_mirror; fi
+            if use_mirror; then
+                sync_mirror
+                pre_editor_inputs=$(project_inputs_hash)
+            fi
             run_method CompileAll 'compile ok'
+            stamp_project_files "$pre_editor_inputs"
             ;;
         quickbuild)
             [[ $# == 1 ]] || usage
@@ -548,15 +561,22 @@ main() {
             take_build_lock
             take_unity_lock
             take_light_lock
-            if use_mirror; then sync_mirror; fi
+            if use_mirror; then
+                sync_mirror
+                pre_editor_inputs=$(project_inputs_hash)
+            fi
             if [[ $2 == linux64 ]]; then
                 pre_player_full=$(player_full_inputs_hash)
                 pre_player_scripts=$(source_cs_hash)
             fi
             case $2 in
-                win64) run_method BuildWindows64 'build win64: Succeeded' ;;
+                win64)
+                    run_method BuildWindows64 'build win64: Succeeded'
+                    stamp_project_files "$pre_editor_inputs"
+                    ;;
                 linux64)
                     run_method BuildLinux64 'build linux64: Succeeded'
+                    stamp_project_files "$pre_editor_inputs"
                     write_player_build_state "$pre_player_full" "$pre_player_scripts"
                     ;;
             esac
@@ -568,7 +588,10 @@ main() {
             if [[ -n $filter ]]; then take_build_lock --small; else take_build_lock; fi
             take_unity_lock
             take_light_lock
-            if use_mirror; then sync_mirror; fi
+            if use_mirror; then
+                sync_mirror
+                pre_editor_inputs=$(project_inputs_hash)
+            fi
             # A passing EditMode run at HEAD leaves a stamp that a progress build may reuse. Its key is taken before the
             # sources are copied, and only when they are HEAD's: the committed project or a working tree without changes.
             stamp_key=""
@@ -634,6 +657,7 @@ main() {
                     printf 'EditMode passed at HEAD: stamp %s\n' "$proven/editmode-$stamp_key"
                 fi
             fi
+            if (( status == 0 )); then stamp_project_files "$pre_editor_inputs"; fi
             exit "$status"
             ;;
         settings)
