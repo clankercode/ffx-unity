@@ -56,6 +56,12 @@
 /* The Saves page's own toast, in its title row: short enough to end above the page's action bar. */
 .save-notice-page { padding: 4px 12px; }
 .save-notice-page .save-notice-picture { width: 64px; height: 36px; margin-right: 10px; }
+/* Lane B86 (look-toast): F7 look status message, top centre, ~2 s. Below the battle camera indicator (top 2 px),
+   above the save notice (top 72 px, right) and the Esc menu (top 12%), clear of the FPS counter (top left). */
+.look-toast-host { position: absolute; top: 28px; left: 0; right: 0; flex-direction: row; justify-content: center; }
+.look-toast { flex-direction: row; align-items: center; max-width: 90%; padding: 6px 14px 6px 10px; background-color: rgba(13, 36, 45, 0.92); border-width: 1px; border-color: #4c777a; border-left-width: 3px; border-left-color: #84c8ba; border-radius: 4px; }
+.look-toast-key { margin: 0 10px 0 0; padding: 1px 6px; font-size: 12px; -unity-font-style: bold; color: #ace0d4; background-color: rgba(9, 26, 33, 0.85); border-width: 1px; border-color: #5a8a86; border-radius: 3px; white-space: nowrap; flex-shrink: 0; }
+.look-toast-text { margin: 0; padding: 0; font-size: 18px; color: #f1e9cd; white-space: nowrap; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; }
 /* The Esc menu's Saves page: the action bar, the keys' highlight (nothing there takes UI Toolkit's focus), the hint. */
 .save-menu-bar { align-items: center; margin-bottom: 6px; }
 .save-last { color: #c3ddd4; font-size: 16px; margin: 0 0 3px 8px; flex-shrink: 1; white-space: normal; }
