@@ -121,7 +121,7 @@ namespace FFXU.Runtime
         internal static int RenderQueue(long order, bool layer, bool post, bool blend)
         {
             if (layer) return 2510;
-            if (post) return 3800;
+            if (post) return order >= 100_000_000L && order / 100_000_000L == 1 ? 3790 : 3800;
             if (!blend) return 2000;
             long positive = order < 0 ? 0 : order;
             int bucket = positive / 100_000_000L == 1 ? 2600 : 3100;

@@ -67,6 +67,10 @@ namespace FFXU.Runtime
         private readonly List<Renderer> _sky = new();
         private Color _lookBackground = Color.black;
         private int _skyApplied = -1;
+        // lane B120 (clear-gaps): far-scenery skirts and below-horizon empty-depth fill for own cameras
+        private readonly bool _noClearGaps = GameSettings.Flag("no-clear-gaps");
+        private HorizonFillPass? _horizonFill;
+        private int _clearGapsApplied = -1;
         private readonly Dictionary<string, List<Task<ClassicLibrary.Instance?>>> _staging = new();
         private readonly List<(string Name, ActorNode Node)> _ready = new();
         private readonly List<ActorNode> _spareLoads = new();
@@ -210,7 +214,7 @@ namespace FFXU.Runtime
             if (MapLevel != s.World.Level)
             {
                 TickLoadHold(host, s, view);
-                if (MapLevel != s.World.Level) return;
+                if (MapLevel != s.World.Level) { SyncClearGaps(); return; }
             }
             var cam = view.Camera();
             if (cam is { } c && _camera != null)
@@ -256,7 +260,9 @@ namespace FFXU.Runtime
                 _skyApplied = SkyToggle.Version;
                 SkyToggle.Apply(_sky);
                 _camera.backgroundColor = SkyToggle.Background(_lookBackground);
+                _clearGapsApplied = -1;
             }
+            SyncClearGaps();
             if (!s.Menus.EscMenu || _globalTime < 0) _globalTime = ClassicMaterials.SetTime(view.Previous, s, view.Alpha);
             // lane B19: the layers' and the map's texture animations take the frames the game shows
             // (the update drawn; held under the menu exactly as the materials' time above is)
@@ -282,6 +288,18 @@ namespace FFXU.Runtime
             double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             PoseMs = PoseMs <= 0 ? ms : PoseMs + (ms - PoseMs) * .03;
             if (_loadHold.Holding || _loadHold.HasTimedOut) TickLoadHold(host, s, view);
+        }
+
+        private void SyncClearGaps()
+        {
+            var drawn = Cameras.CameraModes.Instance?.Drawn ?? Cameras.CameraMode.Game;
+            bool active = HorizonFillPass.ShouldBeActive(drawn, SkyToggle.Hidden, LayersOnly, _map != null, _noClearGaps);
+            int state = active ? 1 : 0;
+            if (state == _clearGapsApplied) return;
+            _clearGapsApplied = state;
+            if (_map != null) FarScenerySkirt.ApplyVisibility(_map.Skirts, active);
+            if (active && _horizonFill == null) _horizonFill = HorizonFillPass.Create();
+            _horizonFill?.Sync(active, _map != null ? _map.HorizonFallback : FarScenerySkirt.DefaultFallbackColour);
         }
 
         private void TickLoadHold(GameHost host, Snapshot s, GameStateView view)
@@ -398,7 +416,7 @@ namespace FFXU.Runtime
                 }
                 else
                 {
-                    if (model != null) { Destroy(model.Root); _library!.Unload("map", _loadingLevel); }
+                    if (model != null) { model.DisposeSkirts(); Destroy(model.Root); _library!.Unload("map", _loadingLevel); }
                     _loadingMap = null;
                 }
             }
@@ -441,14 +459,14 @@ namespace FFXU.Runtime
             if (_loadingMap.IsCompleted)
             {
                 var model = Result(_loadingMap);
-                if (model != null) { Destroy(model.Root); if (_loadingLevel != level) _library!.Unload("map", _loadingLevel); }
+                if (model != null) { model.DisposeSkirts(); Destroy(model.Root); if (_loadingLevel != level) _library!.Unload("map", _loadingLevel); }
             }
             else
             {
                 string loading = _loadingLevel;
                 _loadingMap.ContinueWith(t =>
                 {
-                    if (t.IsCompletedSuccessfully && t.Result is { } late) UnityEngine.Object.Destroy(late.Root);
+                    if (t.IsCompletedSuccessfully && t.Result is { } late) { late.DisposeSkirts(); UnityEngine.Object.Destroy(late.Root); }
                     if (loading.Length > 0 && loading != MapLevel) _library?.Unload("map", loading);
                 }, TaskScheduler.FromCurrentSynchronizationContext());
             }
@@ -458,17 +476,23 @@ namespace FFXU.Runtime
         private void ShowMap(string level, ClassicLibrary.Instance? model)
         {
             // the map kept before is dropped with its import (meshes, textures, materials)
-            if (_parked != null) Destroy(_parked.Root);
+            if (_parked != null) { _parked.DisposeSkirts(); Destroy(_parked.Root); }
             if (_parkedLevel.Length > 0 && _parkedLevel != level && _parkedLevel != MapLevel)
                 _library!.Unload("map", _parkedLevel);
+            if (_map != null) FarScenerySkirt.ApplyVisibility(_map.Skirts, false);
             _parked = _map; _parkedLevel = MapLevel;
             _parked?.Root.SetActive(false);
             _map = model; MapLevel = level;
             // lane B88: the map left draws its sky again (a parked map may come back); the new one's sky is found once
             foreach (var r in _sky) if (r != null) r.forceRenderingOff = false;
             _sky.Clear();
-            if (model != null) SkyToggle.FindSky(model.Parts, _sky);
+            if (model != null)
+            {
+                SkyToggle.FindSky(model.Parts, _sky);
+                if (!_noClearGaps) FarScenerySkirt.BuildForMap(model, level);
+            }
             _skyApplied = -1;
+            _clearGapsApplied = -1;
             if (model != null)
             {
                 model.Root.transform.localScale = Vector3.one * ClassicLibrary.MapScale;
@@ -1982,6 +2006,8 @@ namespace FFXU.Runtime
             foreach (var actor in _actorPool) { actor.Node.Fader?.Dispose(); actor.Node.Fader = null; actor.Node.Instance?.DisposeCloth(); }
             foreach (var actor in _ready) { actor.Node.Fader?.Dispose(); actor.Node.Fader = null; actor.Node.Instance?.DisposeCloth(); }
             foreach (var actor in _spareLoads) { actor.Fader?.Dispose(); actor.Fader = null; actor.Instance?.DisposeCloth(); }
+            _horizonFill?.Dispose(); _horizonFill = null;
+            _map?.DisposeSkirts(); _parked?.DisposeSkirts();
             _mapAnimations?.Dispose(); _layers.Dispose(); // lane B19: the frames' textures
             _cancel.Cancel(); _library?.Dispose(); _cancel.Dispose();
             if (Instance == this) Instance = null;

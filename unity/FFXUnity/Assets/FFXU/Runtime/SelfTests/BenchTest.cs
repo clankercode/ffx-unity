@@ -38,7 +38,9 @@ namespace FFXU.Runtime
         private string _scene = "", _level = "";
         private double _start, _ready = -1, _window = -1, _previous;
         private bool _battleRequested, _walking, _done;
-        private int _benchMap = -1;
+        private int _benchMap = -1, _warpMap = -1, _warpEntrance;
+        private bool _warpRequested, _wantThird, _thirdAsked;
+        private float _thirdYaw, _thirdZoom = 2.2f;
         private FfxGame? _game;
         private BenchSamples? _samples;
         private int _gc0, _gc1, _gc2, _mainCount, _drawCount, _gpuCount;
@@ -206,6 +208,23 @@ namespace FFXU.Runtime
             _start = Time.realtimeSinceStartupAsDouble;
             _samples = new BenchSamples();
             _benchMap = GameSettings.Int("bench-map", -1);
+            if (GameSettings.Arg("bench-warp") is { Length: > 0 } warpArg)
+            {
+                var wp = warpArg.Split(',');
+                if (wp.Length >= 1 && int.TryParse(wp[0], out int wm))
+                {
+                    _warpMap = wm;
+                    _warpEntrance = wp.Length >= 2 && int.TryParse(wp[1], out int we) ? we : 0;
+                    _benchMap = wm;
+                }
+            }
+            if (GameSettings.Arg("bench-third") is { Length: > 0 } thirdArg)
+            {
+                var tp = thirdArg.Split(',');
+                _wantThird = true;
+                if (tp.Length >= 1 && float.TryParse(tp[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float ty)) _thirdYaw = ty;
+                if (tp.Length >= 2 && float.TryParse(tp[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float tz) && tz > 0) _thirdZoom = tz;
+            }
             if (double.TryParse(GameSettings.Arg("bench-seconds"), NumberStyles.Float, CultureInfo.InvariantCulture, out double s) && s > 0)
                 _windowSeconds = Math.Min(s, 60);
             _main = Recorder(ProfilerCategory.Internal, "Main Thread");
@@ -249,7 +268,24 @@ namespace FFXU.Runtime
             bool battle = _scene is "battle" or "summon";
             if (battle && AutoBattle && state.World.Battle) Fight(host, state, now);
             int wantMap = _scene switch { "luca" => 267, "field" or "summon" => _benchMap, _ => 70 };
+            if (_warpMap >= 0 && !_warpRequested && !state.World.Battle && state.World.PlayerControl && !state.World.MapChange)
+            {
+                if (state.World.Map != _warpMap)
+                {
+                    if (!game.RequestMapJump(_warpMap, _warpEntrance)) { Fail($"bench warp to {_warpMap} refused: {game.LastError}"); return; }
+                    _warpRequested = true;
+                    return;
+                }
+                _warpRequested = true;
+            }
             bool fieldReady = !state.World.Battle && (wantMap < 0 || state.World.Map == wantMap) && state.World.Level.Length > 0;
+            if (fieldReady && _wantThird && state.World.PlayerControl && Cameras.CameraModes.Instance is { } camModes)
+            {
+                if (!_thirdAsked) { camModes.Ask(Cameras.CameraMode.Third); _thirdAsked = true; }
+                camModes.OrbitYaw = _thirdYaw;
+                camModes.Zoom = _thirdZoom;
+                if (camModes.Drawn != Cameras.CameraMode.Third) return;
+            }
             if (battle && !_battleRequested && fieldReady && state.World.PlayerControl)
             {
                 _battleRequested = RequestBattle(game);

@@ -418,8 +418,21 @@ namespace FFXU.Runtime
             public readonly GameObject Root;
             public readonly List<Part> Parts = new();
             internal readonly List<Effects.ClothView.Binding> Cloth = new();
+            // lane B120 (clear-gaps): far-scenery bottom-rim skirt renderers and owned meshes
+            internal readonly List<Renderer> Skirts = new();
+            internal readonly List<Mesh> SkirtMeshes = new();
+            internal bool SkirtsBuilt;
+            internal Color HorizonFallback = FarScenerySkirt.DefaultFallbackColour;
             public Instance(GameObject root) => Root = root;
             internal void DisposeCloth() => Effects.ClothView.Unbind(Cloth);
+            internal void DisposeSkirts()
+            {
+                for (int i = 0; i < SkirtMeshes.Count; i++)
+                    if (SkirtMeshes[i] != null) UnityEngine.Object.Destroy(SkirtMeshes[i]);
+                SkirtMeshes.Clear();
+                Skirts.Clear();
+                SkirtsBuilt = false;
+            }
         }
         internal readonly struct Part
         {
