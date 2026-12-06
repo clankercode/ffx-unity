@@ -39,7 +39,12 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
    `tools/shared.sh`, the owner, 2026-12-06; each job gets 3 cores (`FFXU_CPU_QUOTA`), cargo 4 jobs, a Unity
    editor 2 job workers, and the slice caps them all together at 8 cores and 18 GB). Cargo and Unity take a slot
    (`tools/native.sh`, `tools/unity.sh` and `tools/capped.sh cargo|unity`; "Waiting for another FFXU build"
-   means every slot is taken). Never bypass it. Never kill a process you did not start, and kill yours by
+   means every slot is taken). Never bypass it. Every wait and hold is logged to the main tree's
+   `.scratch/build-lock.log` (queued, acquired, released, worktree, command, wait and hold seconds), and a
+   waiting message names the current holders and how long they have held. A filtered test
+   (`tools/unity.sh test EditMode <filter>`) is a small job: it leaves a ticket in
+   `.scratch/build-small-next/` and ordinary waiters hold back for it, within the same slot count and memory
+   cap; a progress build's priority remains highest. Never kill a process you did not start, and kill yours by
    exact PID. Player runs are not this lock: they go through `tools/xleft.sh`, on x-left or hidden on this
    machine (`--host x-boss`), and a lane waiting on a slot should still use a free box.
 7. **The Unity editor only through the CLI.** Start it with `unity run`, `unity open`, `unity build`,
@@ -66,7 +71,10 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   edits your files, and your half-done files break nobody's build. `upstream/` in a worktree holds
   clones of the main tree's submodules at the pinned commits (still read-only; your first native
   build compiles ffx-rust's crates once for your worktree's path), and the native plug-ins are copied
-  in at creation. When you change `native/` (or merge a change to it), run `tools/native.sh build linux` and
+  in at creation. The new worktree's ignored `Library/` is copy-on-write seeded from the main tree's
+  mirror (when free), and generated project files plus their stamp are copied only if they validate
+  against the lane's own sources (`FFXU_WT_SEED_LIBRARY=0` turns both off), so the first check is not a
+  cold import and can often use the quick path. When you change `native/` (or merge a change to it), run `tools/native.sh build linux` and
   `tools/native.sh install-unity linux` before the player build: the Unity build copies whatever plug-in is
   installed and never rebuilds it, and `native.sh test` doesn't install one either (2026-12-04: a lane's player
   ran a plug-in hours older than its native tests). `install-unity` installs only the plug-in your own worktree's
@@ -231,12 +239,15 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   `Assets/link.xml`. A Mono run won't show a break here (`docs/dev-tools.md`, "An IL2CPP player").
 
 - **Test only what you touched (the owner, 2026-12-06).** The full EditMode suite (1400+ tests, behind the shared
-  Unity lock) is not a lane's routine check. Run `tools/unity.sh check` (compile) and only the test classes for the
-  code you changed or added: `tools/unity.sh test EditMode <filter>` (a name filter such as `BattleUiTests` or
-  `BattleUiTests|LiveLookTests`). Run the whole suite only when you change shared code many systems use (`GameHost`,
-  `Ui.cs`, `SafeArea`, `UserSettings`, the native seams, the look passes, saves) or the brief asks for it; the lead runs
-  it once after each landing anyway. A **small task** (a colour, a label, a position, one setting row) gets: compile,
-  its own test class if it has one, and one live picture. No sweep, no clip, no review round, no full suite.
+  Unity lock) is not a lane's routine check. Run `tools/unity.sh check` (the quick `dotnet` compile when the generated
+  projects are current, otherwise the editor fallback; `FFXU_UNITY_CHECK_MODE=quick|editor` forces a path) and only
+  the test classes for the code you changed or added: `tools/unity.sh test EditMode <filter>` (a name filter such as
+  `BattleUiTests` or `BattleUiTests|LiveLookTests`; filtered tests get the small-job queue). A test Linux build reuses
+  the last player for C#-only changes (`tools/unity.sh build linux64`; `--full` forces the editor). Run the whole suite
+  only when you change shared code many systems use (`GameHost`, `Ui.cs`, `SafeArea`, `UserSettings`, the native
+  seams, the look passes, saves) or the brief asks for it; the lead runs it once after each landing anyway. A
+  **small task** (a colour, a label, a position, one setting row) gets: compile, its own test class if it has one, and
+  one live picture. No sweep, no clip, no review round, no full suite.
 - **Never sit waiting (the owner, 2026-12-06).** "We should really try to avoid them ever waiting for this kind of
   thing. If an agent is ever waiting, they can spend time on optimizing the build process etc so that there will be
   less waiting in future." Start every long job (a Unity check, tests, a player build, an x-left run, a box sync) in
@@ -245,8 +256,10 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   the job ends, spend the wait making waits shorter: measure where your job's time went (lock wait, mirror sync, editor
   start, compile, domain reload, tests, player build, box sync; the logs have the times) and write one file,
   `/data/projects/ffx-unity/.scratch/build-waits/<lane>.md` (the one place in the main tree a lane may write), with
-  the numbers and your best idea to cut them. Lane B105 `build-speed` owns `tools/unity.sh`, `tools/shared.sh`,
-  `tools/xleft.sh` and `tools/release.sh` and reads those files; don't change those four scripts in your own lane.
+  the numbers and your best idea to cut them. The slot waits and holds are already in the main tree's
+  `.scratch/build-lock.log`; use them (and the holder lines in a wait message) rather than guessing. Lane B105
+  `build-speed` owns `tools/unity.sh`, `tools/shared.sh`, `tools/xleft.sh` and `tools/release.sh` and reads those
+  files; don't change those four scripts in your own lane.
 
 ## Definition of done (a lane's deliverable)
 
