@@ -368,9 +368,10 @@ namespace FFXU.Runtime.Media
             // lane B119 (movie-fsr3): Remastered-only, 1x speed only. Interpolation buffers 1 source frame (33.4 ms),
             // so advance the decoder target by +1 source frame to keep the shown picture locked to the heard sound clock.
             var fgMode = MovieFrameGenRuntime.Effective;
+            bool fgGpuSupported = fgMode != MovieFrameGenMode.Off && !LiveLook.Classic && MovieFrameGenResources.IsSupported;
             bool fgActive = MovieFrameGenSettings.ShouldGenerate(
                 LiveLook.Classic, fgMode, speed, paused, _seek.IsInFlight,
-                MovieFrameGenResources.IsSupported, _fgBudget.FallbackActive);
+                fgGpuSupported, _fgBudget.FallbackActive);
             if (!fgActive && _fgWasActive) ReleaseFrameGen();
             _fgWasActive = fgActive;
 
