@@ -122,6 +122,8 @@ namespace FFXU.Runtime.UI
         private int _saveScreen;
         private double _closeDeadline;
         private readonly Dictionary<int, string> _savePlaces = new();
+        // lane B111: each place's name with the task that reads it off the main thread (PlaceNow)
+        private readonly Dictionary<int, System.Threading.Tasks.Task<string>> _placeNames = new();
         private OpeningView _opening;
         private BoosterView _boosters;
         private PickupFeed _pickups;
@@ -471,6 +473,7 @@ namespace FFXU.Runtime.UI
                 // screen reservation. Freeze the last playable frame at that first edge.
                 bool field = s.World.PlayerControl && !s.World.Paused && !s.World.Battle &&
                     !s.World.MapLoading && s.Menus.MainMask == 0 && !s.Menus.EscMenu && !Pause.Blocking && game.SaveScreen == 0;
+                if (_thumbnailLevel != s.World.Level) PlaceNow(game, s); // lane B111: the new room's name, read on a worker
                 if (_thumbnailLevel != s.World.Level || field) _lastFieldThumbnail = null;
                 if (!field && _saveThumbnailTracking && _thumbnailLevel == s.World.Level)
                     _lastFieldThumbnail = SaveCapture.Freeze();
@@ -568,6 +571,7 @@ namespace FFXU.Runtime.UI
                 _saveScreen = kind;
                 host.Capture(_saves, true);
                 _savePlaces.Clear();
+                _placeNames.Clear();
                 _saves.Open(_saveController.Library, !game.AnywhereActive, kind == 2, PlaceName, MemberName, _text.Language == "jp");
                 return true;
             }
@@ -651,6 +655,7 @@ namespace FFXU.Runtime.UI
                 if (GameHost.Instance?.Game is not { } game) return false;
                 _menuSaves = true;
                 _savePlaces.Clear();
+                _placeNames.Clear();
                 _saves.OpenMenu(_saveController.Library, !game.AnywhereActive, PlaceName, MemberName, _text.Language == "jp");
                 UpdateSavesPage(game);
                 return true;
@@ -934,26 +939,44 @@ namespace FFXU.Runtime.UI
         /// <summary>The Saves page's "Last saved" line as it is now ("Last saved 3 min ago (quick save Q-12)").</summary>
         internal string LastSavedLine => SaveRules.LastSaved(_progress.Play, _progress.SavedAtPlay, _progress.Kind);
 
-        /// <summary>The place the game's save screen names this spot, as clean text ("" when the game has no name for it).</summary>
-        internal string PlaceNow(FfxGame game, Snapshot s)
+        /// <summary>
+        /// The place the game's save screen names this spot, as clean text ("" when the game has no name for it, and while
+        /// its name is still being read: <paramref name="pending"/> then says so). The name is read on a worker, once per
+        /// place: the game's first read opens its macro dictionary, which is not a frame's work. It is asked for when the room
+        /// changes, so the Esc menu's open finds it in; what came goes into the Saves page's cache too.
+        /// </summary>
+        internal string PlaceNow(FfxGame game, Snapshot s, out bool pending)
         {
+            pending = false;
             int index = game.SavePlace;
-            if (index <= 0) return "";
-            if (!_savePlaces.TryGetValue(index, out var name))
-                _savePlaces[index] = name = MessageView.Clean(game.PlaceName(index, MessageView.LanguageCode(s.World.Language)));
-            return (name ?? "").Trim();
+            if (index <= 0 || !_savePlaces.TryGetValue(index, out var name))
+            {
+                if (!_placeNames.TryGetValue(index, out var task))
+                {
+                    string language = MessageView.LanguageCode(s.World.Language);
+                    _placeNames[index] = task = System.Threading.Tasks.Task.Run(() => game.PlaceName(index, language));
+                }
+                if (!task.IsCompleted) { pending = true; return ""; }
+                _placeNames.Remove(index);
+                _savePlaces[index] = name = task.IsCompletedSuccessfully ? MessageView.Clean(task.Result).Trim() : "";
+            }
+            return name;
         }
+
+        /// <summary>The same without asking whether the name has come: what is known now.</summary>
+        internal string PlaceNow(FfxGame game, Snapshot s) => PlaceNow(game, s, out _);
 
         private PlaceText ReadPauseInfo()
         {
             var host = GameHost.Instance;
             var s = host?.View.Current;
-            string place = s != null && host!.Game is { } game ? PlaceNow(game, s) : "";
+            bool pending = false;
+            string place = s != null && host!.Game is { } game ? PlaceNow(game, s, out pending) : "";
             var map = RoomMap.MapView.Instance;
             map?.WantRoom(); // an automated run reads the room for the rail's still from the first open on
             if (place.Length == 0) place = map?.CatalogueName ?? "";
             return PauseInfo.Describe(place, s?.World.Map ?? -1, s?.World.Level, s != null && s.Camera.Scene3d,
-                s?.World.Battle == true, _progress.Play, LastSavedLine);
+                s?.World.Battle == true, _progress.Play, LastSavedLine, pending);
         }
 
         private Texture? DrawPauseStill(int width, int height) => RoomMap.MapView.Instance?.DrawStill(width, height, PanelScale);

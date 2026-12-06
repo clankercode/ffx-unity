@@ -22,7 +22,7 @@ namespace FFXU.Runtime.UI
         private readonly Label _wordmark, _place, _info;
         private readonly Image _picture;
         private readonly Func<int, int, Texture?>? _draw;
-        private bool _pending;
+        private bool _pending, _waiting;
         private int _retries, _drawnWidth, _drawnHeight;
         private string _level = "", _drawnIn = "\0";
         private double _nextTry;
@@ -70,10 +70,8 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal void Show(PlaceText info, bool options)
         {
-            Ui.Text(_place, Unbroken(info.Place)); Ui.Text(_info, Unbroken(info.Info));
+            Lines(info);
             Ui.Show(_frame, info.HasMap);
-            Ui.Show(_place, info.Place.Length != 0);
-            Ui.Show(_info, info.Info.Length != 0);
             Map = null;
             DrawMs = 0;
             _pending = info.HasMap;
@@ -84,6 +82,22 @@ namespace FFXU.Runtime.UI
             Place();
             OptionsPanel.Move(_block, !options);
         }
+
+        /// <summary>The two lines of an open; <see cref="Waiting"/> while the place's name is still being read.</summary>
+        private void Lines(PlaceText info)
+        {
+            Ui.Text(_place, Unbroken(info.Place)); Ui.Text(_info, Unbroken(info.Info));
+            Ui.Show(_place, info.Place.Length != 0);
+            Ui.Show(_info, info.Info.Length != 0);
+            _waiting = info.Pending;
+        }
+
+        /// <summary>The place's name is still being read (the first open in a room may come first).</summary>
+        internal bool Waiting => _waiting;
+
+        /// <summary>While <see cref="Waiting"/>: the lines as they are now, read again at each open frame until the name has
+        /// come. The map is not touched.</summary>
+        internal void Refresh(PlaceText info) => Lines(info);
 
         /// <summary>The block stands aside (off screen) while the Settings categories are in the rail.</summary>
         internal void OnPage(bool options) => OptionsPanel.Move(_block, !options);

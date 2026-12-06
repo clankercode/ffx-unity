@@ -62,7 +62,8 @@ namespace FFXU.Runtime.RoomMap
         private MapData? _data;
         private WalkGeometry? _walk;
         private Bounds _bounds;
-        private bool _roomReady, _roomWanted;
+        private bool _roomReady, _roomWanted, _stillWarm;
+        private int _roomReadyAt = -1;
         private readonly List<Renderer> _found = new();
         private readonly List<long?> _foundKinds = new();
 
@@ -198,6 +199,7 @@ namespace FFXU.Runtime.RoomMap
                 // lane B111 (pause-info): an automated run shows no minimap, but the Esc menu's still of the room needs the
                 // room read: from the menu's first open on it is, and nothing else of the map runs
                 if (_roomWanted) LoadRoom(game, s);
+                WarmStill();
                 return;
             }
             if (!BuildUi()) { _backdrop?.Off(); return; }
@@ -211,6 +213,7 @@ namespace FFXU.Runtime.RoomMap
             bool menu = ui != null && ui.Pause.Blocking || s.Menus.EscMenu;
 
             LoadRoom(game, s);
+            WarmStill(); // lane B111
             Place(game, s);
             UpdateRoomId();
             bool field = _roomReady && MapPrefetch.IsMapLevel(s.World.Level) && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
@@ -426,6 +429,7 @@ namespace FFXU.Runtime.RoomMap
                 ? WalkGeometry.Outline(hull, walls ? _renderer.RoomShell : null, walls ? WalkGeometry.Reach(_bounds) * .6f : 0, walls ? 50 : 0)
                 : Array.Empty<Vector3>();
             _roomReady = _walk != null || _renderer.RoomParts > 0;
+            _roomReadyAt = Time.frameCount;
             _snap = true;
             Name();
             Debug.Log($"ffx: map: {level}: {_renderer.RoomParts} room part(s) with {_renderer.RoomLayers} blended layer(s), {_renderer.FloorTriangles} floor triangle(s), {_data?.Exits.Length ?? 0} exit(s)");
@@ -584,6 +588,19 @@ namespace FFXU.Runtime.RoomMap
             Mark(actors is { Count: > 0 } seen ? seen : GameStateView.ActorFrameList.Empty, frame, Settings, scale, 1f, still: true);
             return _renderer.DrawStill(frame);
         }
+
+        /// <summary>
+        /// Lane B111 (pause-info): the first still a session draws costs its one-time set-up on the main thread (about 19 ms
+        /// on the test box: the still's targets, the shaders' first use). It is drawn once, small, two frames after the first
+        /// room with a map is in, where the room's own loading still settles, so the Esc menu's first open finds it warm.
+        /// </summary>
+        private void WarmStill()
+        {
+            if (_stillWarm || !_roomReady || Time.frameCount < _roomReadyAt + 2) return;
+            _stillWarm = true;
+            DrawStill(WarmWidth, WarmWidth * 3 / 5, 1f);
+        }
+        private const int WarmWidth = 160;
 
         // ---- the cameras ----------------------------------------------------------------------------------------------
 
