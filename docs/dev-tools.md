@@ -631,10 +631,14 @@ managed stripping). The project stays Mono: `BuildChecks` sets the backend for t
 other builds and `tools/release.sh` are unchanged. Set `FFXU_PLAYER_DIR` to keep it apart from the Mono player.
 
 - **Needs** the Linux IL2CPP module (`unity --non-interactive install-modules --editor-version 6000.3.29f1 -m
-  linux-il2cpp`). Unity's sysroot packages aren't needed (they want a Hub sign-in): `Il2CppHostToolchain.cs` answers
-  the editor's toolchain check, and IL2CPP's build downloads its pinned LLVM and glibc 2.35 sysroot from Unity's public
-  artifact server into `~/.local/share/unity3d/cache/sysroots` on the first build. `unity.sh` adds a `libxml2.so.2`
-  link for that LLVM's `ld.lld` when the distribution has only a newer libxml2.
+  linux-il2cpp`) and Unity's pinned LLVM 15 and glibc 2.35 sysroot in its sysroot cache
+  (`~/.local/share/unity3d/cache/sysroots/llvm-linux-x64/15.0.6_…` and `linux-x86_64/2.35-134_…`). Those come only
+  from Unity's packages `com.unity.toolchain.linux-x86_64-linux` and `com.unity.sdk.linux-x86_64` 1.1.1, which need a
+  Hub sign-in and which a signed-in editor unpacks there; the project doesn't list them (they rewrote every lane's
+  manifest). `Il2CppHostToolchain.cs` points the build at the cached payloads, with the packages' linker flags, and
+  `unity.sh` stops with a message when they're missing. On this machine they are there (since 2026-12-06); a new build
+  machine needs the packages once (add both to a scratch project's manifest while signed in, open it, remove them).
+  `unity.sh` adds a `libxml2.so.2` link for that LLVM's `ld.lld` when the distribution has only a newer libxml2.
 - **Time.** The first build compiles the C++ for about 13 minutes; a rebuild with few changes takes under a minute.
 - **Out:** `GameAssembly.so` beside the player (needs glibc 2.34 or newer), and the symbols folder Unity writes
   (`*_BackUpThisFolder_ButDontShipItWithYourGame`, 1.8 GB) moved to `$FFXU_PLAYER_DIR/linux64-il2cpp-symbols` so a sync
