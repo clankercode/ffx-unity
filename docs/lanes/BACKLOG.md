@@ -255,6 +255,16 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## UI polish
 
+- **The PC (Esc) menu's open is a visible stutter again** (found by B111 `pause-info`, 2026-12-07, on ffxu-dev
+  build 071, x-left): `--selftest-pc-menu-bench --devsave=7` fails its own gates (`PcMenuBench.OpenGateMs` = 1 ms):
+  cold open 18.8 ms, warm opens 5.2-8.0 ms. B7's review had both under the gate (2934d08f), so something since
+  added first-call or per-open work (Saves page, pause info, results/backdrop captures, Lua windows are suspects).
+  Bisect with the bench on x-left (`--exclusive`, short), fix the cause for every FFXU panel that opens the same
+  way (RULES: the class, not the instance), and add the bench to the release checks so it can't drift again.
+  Start after B111 lands (it changes the menu's open path).
+- **"Light.shadowResolution is compatible only with the Built-In Render Pipeline"** logged about 1,300 times per
+  20 s run (`ShadowView.Light()`, every call): B114 `char-shadows` (in review) removes the line; check the log is
+  quiet after it lands.
 - **Every autosave copied twice, and "ffx_091 already exists"** (owner, 2026-12-06: "autosaves being copied twice to
   a new save each time when enabled in f12 menu"). Cause (lead, from the owner's two logs): two FFXU games were
   running at once (build 062 from 14:57 and build 065 from 18:15, same save folder), both with F12 "Copy every new
@@ -279,7 +289,8 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   the held time across any pause (the Esc menu too), giving one update a 9-tick span in effect blending; (3) the
   loading screen's texture names assume in-order loads (at worst mislabelled); (4) cap the parallel PNG decode near
   the core count for small machines; (5) re-measure cold room-change worst frames with x-left alone.
-- **The Formation page of the Triangle (field) menu** (owner, 2026-12-06: "implement the formation menu (in triangle
+- **The Formation page of the Triangle (field) menu**: done by B117 `formation`, landed ed6bf998 (owner check 107).
+  Was (owner, 2026-12-06: "implement the formation menu (in triangle
   menu)"). FFXU draws the field menu (`Runtime/UI/FieldMenuView.cs`); its Formation section (bit 5) only lists the
   party members today, with no way to change the order. Build it as the game's own: the active three and the
   reserve, pick one then another to swap them, the game's inputs doing the change while its menu is up (B29's rule:
@@ -482,6 +493,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## World and movies
 
+- **Kilika's dark-blue band across the sea** (map 46 `ptkl13`; found by B115's review, 2026-12-07; also on 067 and
+  ffxu-dev, in both looks and with every Water setting). A solid RGB(26, 34, 114) band is the camera's clear colour
+  showing through a gap between the straight far edge of the harbour water sheet (mesh 42, flat at y = 0.4,
+  x -171..189, z -11..109) and the curved rim of the scenery behind it. Find what the game draws there (sky dome, a
+  far sea mesh, or its own clear colour per room) and fix it for every room with such a gap, then run a census of
+  rooms whose clear colour shows. Pictures: `.scratch/landed/see-through-circle/review/kilika-blue-band.png`.
 - **Click to move and click to talk** (lane B70 `click-to-move`, agy; brief `docs/lanes/briefs/B70-click-to-move.md`).
   **Landed 17e8a56f** (owner check 72; Opus-high review fixed 1: a click-talk now presses Confirm only when the
   game's own talk check picks the clicked worker, else it stops with TalkRefused; after merging B74, every click,
@@ -707,6 +724,14 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
     texture-filtered skipping in `EffectDrawView`, not whole-effect skips.
   - Other looks, not wisps: Macalania's diamond motes, the Farplane's ribbons, the aurora curtains, Guadosalam's orbs.
   - A Settings › Graphics row for the fire (only `--fire=off` today).
+- **B113 relief-strength follow-ups** (landed 60d67be7; review `.scratch/relief-strength/REVIEW.md`, owner check 112):
+  - `FloraJointPlants` still scatters grass and fern tufts indoors (56 in klyt10, 1209 in bsyt00). Gate them by
+    `RoomIndoorFactor` / `NaturalRoom` for every room, with a census.
+- **B109 pyrefly-count follow-ups** (landed 77d3168e; review on `lane/pyrefly-count`, owner check 111):
+  - Optional CPU polish: Burst-compile `PyreSmoke.Build`/`EmitRibbon`. At the 192-fly cap the main thread is
+    8.67 ms mean but 10.68 / 12.48 ms p95/p99 on Mono.
+  - `FxSelfTest._gpuMeasured` collects samples from every memory-clock segment, not only the clock-filtered ones
+    `Tally()` uses.
 
 - **Strip the underwater screen texture; FFXU's own underwater effect instead** (owner, 2026-12-05). **Landed
   2e032c8** (review: land with follow-ups, 7afd9e1). Remastered hides the overlay in the Besaid fight and at Baaj and
@@ -791,8 +816,8 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   1. genk00 #91 (axis share .637, band share .136) still counts as a made floor: one real ground part gets no grass.
   2. The town gate `IsNaturalRoom` now calls bika03, guad06, mcfr13, ptkl06, ptkl16, nagi00 (Calm Lands) and mcfr00
      towns; check them with owner saves or a walk before changing the rule (RULES: fix the rule for every room).
-  3. R12's path detail leaves a hard-edged stippled patch on mihn00's ground in Remastered (developer save 32;
-     `--path-detail=off` removes it).
+  3. Done by B113 `relief-strength` (landed 60d67be7): mihn00's stippled patch went from 26.8k to 2.1k pixels with
+     the band-pass relief bake (owner check 112).
   4. klyt00 room setup with the rules on: 51.5-62.1 ms main-thread work vs 38.6-41.3 ms off, in the room's first
      0.6 s (once per room; cause not isolated).
   5. `--shot` with `--loadpack` writes black pictures (release 067 player).
@@ -812,26 +837,23 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
      self-test.
   4. The layout test is a hand model of the panel (`Spoils3DTests.cs:116-191`) and missed the tray-over-rows bug:
      test the real panel.
-- **Formation page in the Triangle menu**: lane B117 `formation` (`docs/lanes/briefs/B117-formation.md`), from 23:25.
+- **B117 formation** (ed6bf998), from its agy review (`.scratch/landed/formation/REVIEW.md`, 4 fixes):
+  1. A read-only `ffxu.state.formation` table for Lua mods (open, active and reserve rows, cursor, pending pick) in
+     the next mod API version.
+  2. The game's own keyboard quirk: the mouse refuses a locked (`PlyFix`) member, but the keyboard and pad go straight
+     to the game, which swaps it anyway. Leave it unless a story save shows a visible mismatch.
 - **B91 lua-api-2** (1bf846c4), from its agy review (`.scratch/landed/lua-api-2/REVIEW.md`, 6 fixes):
   1. `ModWindows._images` keeps a mod's textures until the file changes or the host closes: evict them when a mod is
      unloaded or stops using an image.
   2. `ModHost.ReadWindow` changes an existing window in place while it parses, so a `pcall`-caught bad item leaves
      earlier fields changed: parse into a copy, then swap.
   3. `FfxuKeys.ModConflict` checks saved keys, not `--bind=` command-line overrides.
-- **tools/xleft.sh: windowed runs ignore `--size`** (found by B107's review, 2026-12-06 23:15; lane B118 `test-timing`):
-  only the tmc and headless branches pass `-screen-width/-screen-height`; a windowed x-left run always comes out at the
-  desktop's 1861×1024, so "4:3 / 21:9 / 720p" pictures taken that way are mislabelled. Pass the size only when `--size`
-  is given (keep 1861×1024 as the default so cost numbers stay comparable), check what KWin does to a window larger than
-  the work area, and test on a scratch lock. Until then, take sized pictures with `run --headless --size WxH`.
-- **Self-tests that tap keys count frames, not time** (release 070's first run, 2026-12-06 23:25; lane B118
-  `test-timing`, from 23:35).
-  `OpsCamerasQuickTest.Tap` holds a key 3 frames and releases it for 2, but the operations menu's double tap is
-  0.35 s of real time (`DoubleTap.DefaultWindow`). On a loaded x-left at about 17 fps, two taps took longer than
-  the window and the check failed ("a double tap of \ opened the operations menu"); the same player passed on
-  x-boss right after. Fix it for every self-test that taps keys, not just this one: time the taps in real seconds
-  (well inside any window they must hit), or wait for the input to be seen before the next tap. Then grep the
-  other self-tests for frame-counted taps against real-time windows.
+- **Self-test taps and windowed `--size`: done by B118 `test-timing`, landed 43de827d** (agy Gemini 4 Neon
+  review: land, 2 fixes: `--fps-cap` only in non-benchmark self-tests, LiveLook disposes its device on a timeout).
+  `SelfTestInput` taps in real seconds (16 self-tests moved), `--fps-cap=N` for slow-box checks (cameras PASS at
+  15 fps), and windowed x-left runs honour `--size` (KWin clamps a window larger than the work area to 1861×1024).
+  Left: `OpsCamerasQuickTest` waits `Seconds(1)` after leaving Free instead of polling the update, as
+  `OpsCamerasTest` does.
 
 ## Waiting for the owner to recheck
 

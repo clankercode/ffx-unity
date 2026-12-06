@@ -198,9 +198,9 @@ namespace FFXU.Runtime.Effects
             {
                 var a = f.Actor;
                 var model = world.ActorModel(a.Slot);
-                // lane R5: a body posed away from the game's place (a ragdoll) is drawn by its skin, not at the
-                // game's cloth points (those are where the game has the character)
-                if (model != null && model.Cloth.Count != 0 && world.OverrideOf(a.Slot) is { OwnsRoot: true })
+                // lane R5 / B85: a body posed away from the game's place (a ragdoll, or a reserve party member staged for
+                // its 0xa portrait) is drawn by its skin, not at the game's cloth points (which are in battle world space)
+                if (model != null && model.Cloth.Count != 0 && (world.OverrideOf(a.Slot) is { OwnsRoot: true } || (!f.Shown && world.IsPortraitReserveSlot(a.Slot))))
                 {
                     foreach (var item in model.Cloth)
                     {
