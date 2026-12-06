@@ -21,9 +21,25 @@ namespace FFXU.Runtime
         }
 
         private static readonly List<Entry> List = new List<Entry>();
+        private static readonly bool[] Held = new bool[512];
         public static IReadOnlyList<Entry> Entries => List;
         /// <summary>Goes up when a key is bound or released (the Controls page re-lists them).</summary>
         public static int Version { get; private set; }
+        /// <summary>True while the pointer is over a visible interactive mod window (clicks never reach the game).</summary>
+        public static bool PointerOverWindow;
+
+        /// <summary>O(1) allocation-free check whether any mod currently holds <paramref name="key"/>.</summary>
+        public static bool IsBound(Key key) => (uint)key < (uint)Held.Length && Held[(int)key];
+
+        private static void RebuildHeld()
+        {
+            Array.Clear(Held, 0, Held.Length);
+            for (int i = 0; i < List.Count; i++)
+            {
+                int k = (int)List[i].Key;
+                if ((uint)k < (uint)Held.Length) Held[k] = true;
+            }
+        }
 
         /// <summary>The Input System key named <paramref name="name"/> ("H", "F5", "Numpad7"), or Key.None.</summary>
         public static Key Parse(string? name)
@@ -31,7 +47,8 @@ namespace FFXU.Runtime
             if (string.IsNullOrWhiteSpace(name)) return Key.None;
             string s = name!.Trim();
             if (s.Length == 1 && char.IsDigit(s[0])) s = "Digit" + s;
-            return char.IsLetterOrDigit(s[0]) && Enum.TryParse(s, true, out Key key) && key != Key.None && Enum.IsDefined(typeof(Key), key)
+            return char.IsLetter(s[0]) && Enum.TryParse(s, true, out Key key) && key != Key.None
+                && Enum.IsDefined(typeof(Key), key) && ScanCode.Of(key) != null
                 ? key : Key.None;
         }
 
@@ -47,9 +64,10 @@ namespace FFXU.Runtime
             string? held = FfxuKeys.ModConflict(prefs, key);
             if (held != null) return $"{FfxuKeys.KeyName(key)} is held by {held}";
             foreach (var e in List)
-                if (e.ModId == modId && e.Name == name) { e.Key = key; e.Label = label; e.ModName = modName; Version++; return null; }
+                if (e.ModId == modId && e.Name == name) { e.Key = key; e.Label = label; e.ModName = modName; RebuildHeld(); Version++; return null; }
             List.Add(new Entry { ModId = modId, ModName = modName, Name = name, Label = label, Key = key });
             List.Sort((a, b) => string.CompareOrdinal(a.ModId, b.ModId) is int c && c != 0 ? c : string.CompareOrdinal(a.Name, b.Name));
+            RebuildHeld();
             Version++;
             return null;
         }
@@ -57,7 +75,21 @@ namespace FFXU.Runtime
         /// <summary>Every key of <paramref name="modId"/> goes (it stopped or reloads).</summary>
         public static void Release(string modId)
         {
-            if (List.RemoveAll(e => e.ModId == modId) > 0) Version++;
+            if (List.RemoveAll(e => e.ModId == modId) > 0) { RebuildHeld(); Version++; }
+        }
+
+        /// <summary>Drops any mod keys that now clash with FFXU or the game (e.g. after Controls Reset to defaults).</summary>
+        internal static void DropConflicts(UserSettings prefs)
+        {
+            int dropped = 0;
+            for (int i = List.Count - 1; i >= 0; i--)
+            {
+                if (FfxuKeys.ModConflict(prefs, List[i].Key) is not { } held) continue;
+                UnityEngine.Debug.LogWarning($"ffx mods: released {List[i].ModId} key {FfxuKeys.KeyName(List[i].Key)} (now held by {held})");
+                List.RemoveAt(i);
+                dropped++;
+            }
+            if (dropped > 0) { RebuildHeld(); Version++; }
         }
 
         /// <summary>The mod holding <paramref name="key"/> ("mod Name: Label"), or null: FFXU's and the game's rebinds
@@ -69,6 +101,6 @@ namespace FFXU.Runtime
         }
 
         /// <summary>For the tests: no keys.</summary>
-        internal static void ClearForTest() { List.Clear(); Version++; }
+        internal static void ClearForTest() { List.Clear(); RebuildHeld(); PointerOverWindow = false; Version++; }
     }
 }

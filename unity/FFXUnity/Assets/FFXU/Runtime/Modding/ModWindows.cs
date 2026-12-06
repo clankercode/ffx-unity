@@ -88,7 +88,7 @@ namespace FFXU.Modding
                 if (want && w.LayoutDirty) Layout(v);
                 if (want && w.Dirty) Content(v);
                 if (want && w.Follow >= 0) want = Follow(v, s);
-                if (want != v.Shown) { v.Shown = want; v.Root.style.display = want ? DisplayStyle.Flex : DisplayStyle.None; }
+                if (want != v.Shown) { v.Shown = want; v.Root.style.display = want ? DisplayStyle.Flex : DisplayStyle.None; SyncHover(); }
                 if (want) shown++;
             }
             Shown = shown;
@@ -105,7 +105,7 @@ namespace FFXU.Modding
             foreach (var w in _views.Keys) if (!Contains(_host.Windows, w)) _gone.Add(w);
             foreach (var w in _gone)
             {
-                if (_hover != null && _hover.Window == w) _hover = null;
+                if (_hover != null && _hover.Window == w) { _hover = null; SyncHover(); }
                 _views[w].Root.RemoveFromHierarchy();
                 _views.Remove(w);
             }
@@ -127,8 +127,8 @@ namespace FFXU.Modding
                     v.Body = new VisualElement { pickingMode = PickingMode.Ignore };
                     v.Root.Add(v.Body);
                     var root = v.Root;
-                    root.RegisterCallback<PointerEnterEvent>(_ => _hover = v);
-                    root.RegisterCallback<PointerLeaveEvent>(_ => { if (_hover == v) _hover = null; });
+                    root.RegisterCallback<PointerEnterEvent>(_ => { _hover = v; SyncHover(); });
+                    root.RegisterCallback<PointerLeaveEvent>(_ => { if (_hover == v) { _hover = null; SyncHover(); } });
                     _views[w] = v;
                     w.LayoutDirty = true;
                     w.Dirty = true;
@@ -177,6 +177,7 @@ namespace FFXU.Modding
             v.Title.text = w.Title;
             v.Title.style.display = w.Title.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
             v.Root.pickingMode = w.Interactive ? PickingMode.Position : PickingMode.Ignore;
+            if (_hover == v) SyncHover();
             // the elements: rebuilt where their kind changed, kept where it didn't
             for (int i = 0; i < w.Count; i++)
             {
@@ -507,6 +508,8 @@ namespace FFXU.Modding
         /// <summary>The pointer is over a window that takes it (click-to-move and the game leave the click alone).</summary>
         internal bool PointerOver => _hover != null && _hover.Shown && _hover.Window.Interactive;
 
+        private void SyncHover() => ModKeys.PointerOverWindow = PointerOver;
+
         internal void Dispose()
         {
             foreach (var v in _views.Values) v.Root.RemoveFromHierarchy();
@@ -517,6 +520,7 @@ namespace FFXU.Modding
             foreach (var t in _images.Values) if (t != null) UnityEngine.Object.Destroy(t);
             _images.Clear();
             _hover = null;
+            ModKeys.PointerOverWindow = false;
         }
     }
 }

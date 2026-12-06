@@ -251,14 +251,33 @@ end";
 
         private static Dictionary<string, object> Settings(Mod m)
         {
-            var merged = new Dictionary<string, object>(m.Manifest.Settings, StringComparer.Ordinal);
+            var merged = CloneTable(m.Manifest.Settings);
             string path = Path.Combine(m.Folder, SettingsFile);
             if (File.Exists(path))
             {
                 if (!IsInsideFolder(m.Folder, path)) throw new IOException("points outside the mod's folder");
-                foreach (var kv in MiniToml.Parse(File.ReadAllText(path))) merged[kv.Key] = kv.Value;
+                MergeTables(merged, MiniToml.Parse(File.ReadAllText(path)));
             }
             return merged;
+        }
+
+        private static Dictionary<string, object> CloneTable(Dictionary<string, object> src)
+        {
+            var copy = new Dictionary<string, object>(StringComparer.Ordinal);
+            foreach (var kv in src)
+                copy[kv.Key] = kv.Value is Dictionary<string, object> sub ? CloneTable(sub) : kv.Value;
+            return copy;
+        }
+
+        private static void MergeTables(Dictionary<string, object> into, Dictionary<string, object> over)
+        {
+            foreach (var kv in over)
+            {
+                if (kv.Value is Dictionary<string, object> subOver && into.TryGetValue(kv.Key, out var cur) && cur is Dictionary<string, object> subInto)
+                    MergeTables(subInto, subOver);
+                else
+                    into[kv.Key] = kv.Value;
+            }
         }
 
         private static bool ReadScript(Mod m, string relative, out string source, out string error)

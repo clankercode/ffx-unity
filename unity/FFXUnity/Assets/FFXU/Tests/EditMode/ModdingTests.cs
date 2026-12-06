@@ -1111,9 +1111,12 @@ ffxu.on('key', function(name) ffxu.log('key ' .. name) end)", Toml2("keys", "[se
         [Test]
         public void ThePlayersOwnKeyComesFromSettings()
         {
-            Write("mine", "ffxu.keys.bind('toggle', 'H')", Toml2("mine", "[settings.keys]\ntoggle = \"J\"\n"));
+            Write("mine", "ffxu.keys.bind('toggle', 'H') ffxu.keys.bind('other', 'K')",
+                Toml2("mine", "[settings.keys]\ntoggle = \"J\"\nother = \"L\"\n"));
+            File.WriteAllText(Path.Combine(_dir, "mine", ModHost.SettingsFile), "[keys]\ntoggle = \"O\"\n");
             Load();
-            Assert.That(_services.Keys["mine/toggle"], Is.EqualTo("J"));
+            Assert.That(_services.Keys["mine/toggle"], Is.EqualTo("O"), "settings.toml [keys] overrides mod.toml");
+            Assert.That(_services.Keys["mine/other"], Is.EqualTo("L"), "deep merge keeps sibling keys from mod.toml");
         }
 
         [Test]
@@ -1267,12 +1270,27 @@ ffxu.on('item_got', function(name, count, kind) ffxu.log('item ' .. name .. ' ' 
                 Assert.That(ModKeys.Bind(prefs, "b", "Mod B", "go", "W", "Go"), Does.Contain("FFXU"), "a camera key, in any mode");
                 Assert.That(ModKeys.Bind(prefs, "b", "Mod B", "go", "LeftShift", "Go"), Does.Contain("modifier"));
                 Assert.That(ModKeys.Bind(prefs, "b", "Mod B", "go", "Wibble", "Go"), Does.Contain("not a key name"));
+                Assert.That(ModKeys.Bind(prefs, "b", "Mod B", "go", "IMESelected", "Go"), Does.Contain("not a key name"));
+                Assert.That(ModKeys.Bind(prefs, "b", "Mod B", "go", "10", "Go"), Does.Contain("not a key name"));
+                Assert.That(ModKeys.Bind(prefs, "b", "Mod B", "go", "OEM1", "Go"), Does.Contain("not a key name"));
                 Assert.That(ModKeys.Bind(prefs, "b", "Mod B", "go", "J", "Go"), Is.Null);
+                // bound mod keys are withheld from the game (GameInput.OwnKey)
+                Assert.That(GameInput.OwnKey(UnityEngine.InputSystem.Key.H), Is.True, "mod key H must never reach the game");
+                Assert.That(GameInput.OwnKey(UnityEngine.InputSystem.Key.J), Is.True);
                 // and FFXU's own rebinds refuse a mod's key
                 Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.FpsHud, UnityEngine.InputSystem.Key.H), Does.Contain("mod Mod A"));
                 ModKeys.Release("a");
                 Assert.That(ModKeys.Entries.Count, Is.EqualTo(1));
+                Assert.That(GameInput.OwnKey(UnityEngine.InputSystem.Key.H), Is.False, "released mod key is free again");
                 Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.FpsHud, UnityEngine.InputSystem.Key.H), Is.Null.Or.Not.Contain("mod"));
+
+                // Clash after Controls Reset: rebind FPS off Minus -> mod claims Minus -> FfxuKeys.Reset drops Minus, keeps J
+                Assert.That(FfxuKeys.Bind(prefs, FfxuAction.FpsHud, UnityEngine.InputSystem.Key.K, out _), Is.True);
+                Assert.That(ModKeys.Bind(prefs, "c", "Mod C", "dash", "Minus", "Dash"), Is.Null);
+                Assert.That(ModKeys.IsBound(UnityEngine.InputSystem.Key.Minus), Is.True);
+                FfxuKeys.Reset(prefs);
+                Assert.That(ModKeys.IsBound(UnityEngine.InputSystem.Key.Minus), Is.False, "reset drops clashing mod key");
+                Assert.That(ModKeys.IsBound(UnityEngine.InputSystem.Key.J), Is.True, "reset keeps non-clashing mod key");
             }
             finally { ModKeys.ClearForTest(); }
         }
