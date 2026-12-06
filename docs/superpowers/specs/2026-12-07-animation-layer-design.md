@@ -325,8 +325,9 @@ over characters) does the following. It is gd-ffx R6's method (`upstream/gd-ffx/
    - **Its position** is its own rest offset under its parent (the model keeps its proportions). The `Hips` instead
      take the game's joint, scaled by the alignment, so the walk and the ground contact are the game's.
    - **An unmapped bone** keeps its rest under its parent.
-   - A zero (hidden) element hides nothing by default. A pack may name model parts to hide with an element
-     (`HiddenParts.cs` today hides classic parts).
+   - A zero-matrix (hidden) element shrinks nothing on a replacement by default, and `HiddenParts.cs` (`Ch_ModelSetHide`
+     model-id bitmask) cuts only classic submeshes. A pack may map hidden model ids (e.g. Rikku's goggles bit) or
+     zero-matrix elements to named parts on its model.
 3. Write target locals into the same `NativePose` arrays `ApplyBonesJob` already writes to transforms
    (`PoseJobs.cs`). `ApplyBonesJob`, the `TransformAccessArray` and the change-only writes are reused.
 
@@ -349,9 +350,10 @@ Nothing else: no clips, no per-model code.
 A pack may register a clip for a (character, motion number) pair, the two halves of `Actor.Motion`. FFXU samples it
 at the game's frame:
 - **The clip's time** is `MotionFrame / 30` s, scaled so the clip's length matches the game motion's frame count
-  (the game motion's length comes from the motion group, read by the importer).
-- **Speed** is `MotionSpeed`. Between updates, the frame advances by `MotionSpeed × 30 × age` (4.4), so a clip runs
-  smoothly at any game speed.
+  (from the active clip's live start/length `+0x718`/`+0x720` once lane 2 adds them, falling back to the motion group's
+  clip length read by the importer).
+- **Speed** is `MotionSpeed`. Between updates, the frame advances smoothly with `Alpha` or `MotionSpeed × 30 × age`
+  (4.4, open question 6), so a clip runs smoothly at any game speed.
 - **Position, root motion and events** stay the game's. A clip's root and hips translation are dropped. The game's
   `Hips` position is used as in 4.2.
 
@@ -359,9 +361,11 @@ The clip is authored on the canonical rig, so one clip drives every model mapped
 Mixamo) is converted once, offline, by the content SDK, not at run time. Clip data is per bone, per frame:
 a rotation, plus a position for the `Hips`.
 
-Blending in and out of motions. The game blends into the next motion over `HOKAN` frames (`Ch_MotionSetHokan`). That
-count, and the motion being left with its frame, are not in the snapshot today. Lane 2 (section 9) adds them to the
-snapshot. Until then an override blends over a fixed 4 frames on a motion change.
+Blending in and out of motions. The game blends into the next motion over `HOKAN` frames (`Ch_MotionSetHokan`, counted
+down in `+0x752` by stepping each bone toward the new clip; game memory does not store a previous motion id or frame).
+Those fields, the live clip start/length (`+0x718`/`+0x720`) and loop count are not in the snapshot today. Lane 2
+(section 9) adds them. On a motion change the layer cross-fades from its own last drawn pose over `HOKAN` frames (or a
+fixed 4 frames without lane 2).
 
 A layer may also add to the pose rather than replace it: a look-at, a breathing layer, a pack's idle fidget, with a
 weight and a bone mask. Additive layers apply after the game pose or override, before `ApplyBonesJob`.
@@ -376,9 +380,13 @@ cursor (`Effects/UpdateCursor.cs`, B27) shows updates in order.
 The new layer samples one moment per drawn frame, `t = Alpha`, from the same two updates:
 - **The game pose** blends element *globals*: rotation nlerp, position lerp. Then it retargets. Blending globals
   keeps hands and feet on the game's path even where the retarget changes bone lengths. Blending locals then
-  retargeting would let a long arm wander.
-- **A clip override** samples its clip at `MotionFrame_present + MotionSpeed × 30 × age`, clamped to one update ahead
-  at most. That removes the one-update lag (~33 ms at ×1) and every step at speed, since the clip has every frame.
+  retargeting would let a long arm wander. Because it interpolates between `past` and `present`, it keeps the same
+  one-update lag as the character's root, camera and classic props.
+- **A clip override** can sample at the blended frame (`MotionFrame` interpolated by `Alpha`, keeping the one-update
+  lag so limbs stay locked to the blended root and `Hips`) or extrapolate forward at
+  `MotionFrame_present + MotionSpeed × 30 × age` (clamped to one update ahead, dropping the ~33 ms lag at ×1 at the
+  cost of leading its blended root and classic props slightly; open question 6). Either way, the clip has every frame
+  and never steps at speed.
 - **A cut** (`GameStateView.Cut`, a warp, a motion id change with no blend) snaps, as today.
 
 This replaces the two-update blend for retargeted characters only. **Classic keeps `BoneDriver` exactly**, including
@@ -407,23 +415,29 @@ point's offset. A replacement model may place it itself (`Socket.<name>`).
 | `Root` | 0x0 | |
 
 How each reader moves:
-- **Weapons and held props.** `Actor.ParentBone` is a game element. The rig map turns it into a socket: the socket
-  whose point hangs on that element, else the nearest mapped bone above it. That is gd-ffx's `AttachMap` rule. The
-  prop then sits on the shown model's socket with the game's grip turn. `StateView3D.GameBone` becomes
-  `SocketFrame(slot, element)`. `RagdollDirector`'s `Array.IndexOf(body.Elements, w.ParentBone)` stays (below).
+- **Weapons and held props.** In Classic, held weapons stay on the game's own `Actor.World`. On a replacement model
+  whose arm length or pose differs from classic, `Actor.Parent` / `Actor.ParentBone` are mapped by the rig map to a
+  socket (the socket whose point hangs on that element, else the nearest mapped bone above it — gd-ffx's `AttachMap`
+  rule), and the prop is re-placed on the shown model's socket with the game's relative grip (from `GameBone` vs
+  weapon `Actor.World`). `StateView3D.GameBone` / `GameBonePose` gain `SocketFrame(slot, element)`. `ActorGroup`
+  follows `Actor.Parent` chains only and keeps working unchanged. `RagdollDirector`'s
+  `Array.IndexOf(body.Elements, w.ParentBone)` stays (below).
 - **Ragdolls and the hand-back.** The ragdoll keeps simulating on the game skeleton's mapped elements, as today
-  (`RagdollPlan`, `RagdollBody`). Its `BodyOverride` output is read as element globals, and that is *the input to
-  the retarget*: a ragdolling replacement model falls with the game skeleton's physics, and the hand-back blends in
-  game space as it does now (`RagdollTiming`). One body plan per game model, whatever is shown.
+  (`RagdollPlan`, `RagdollBody`), and `RagdollDirector`'s get-up run cycle (`StateView3D.GamePose`) stays recorded in
+  game-skeleton space. Its `BodyOverride` output is read as element globals, and that is *the input to the retarget*:
+  a ragdolling replacement model falls with the game skeleton's physics, and the hand-back blends in game space as it
+  does now (`RagdollReturn`, `RagdollDirector.HandBack`). One body plan per game model, whatever is shown.
 - **Cloth.** `ClothView` draws the game's PS2 cloth onto the classic mesh only. A replacement's cloth chains choose a
   mode, as gd-ffx's `ClothMode` does:
   - `Game`: turn each chain bone by how far the game's simulated cloth hangs from its skinned direction;
   - `Physics`: Unity springs on the chain;
   - `Off`.
-- **Portraits.** `BattlePortraits` frames the head from `SkeletonNode_` bones and point 1. It moves to the `Head` and
-  `Neck` sockets and the shown model's skinned bones, so a replacement portrait frames its own face.
-- **Effects and smoothing.** `BodySampler`, `PortraitFraming` and `LoopSubdivider` already read whatever
-  `SkinnedMeshRenderer` is shown. They need only the shown model handed to them.
+- **Portraits.** `BattlePortraits` frames the head from `SkeletonNode_` bones and point 1, and `PortraitFraming`
+  (`PortraitBody.Sample`) looks up the head bone by `"SkeletonNode_<element>"`. Both move to the `Head` and `Neck`
+  sockets/bones from `IRigView` and the shown model's skinned bones, so a replacement portrait frames its own face.
+- **Effects and smoothing.** `BodySampler` already reads whatever `SkinnedMeshRenderer` is shown and needs only the
+  shown model handed to it. `LoopSubdivider` (classic low-poly hand smoothing, FFX-unit `maxAbsX >= 2.0f`) applies to
+  classic models only and is skipped on replacement models.
 - **Cameras and shadows.** `CameraModes` (eye bone) moves to `Head`. `GroundShadowView` moves to `Foot.L`, `Foot.R`
   and `Hips`.
 - **Blink.** `ProceduralBlink` moves from element numbers to the `Eyelid.*` chains.
@@ -433,12 +447,15 @@ over `BoneDriver` with the same numbers as today. That keeps Classic exact while
 
 ### 4.6 The Lua mod API (API 3) and content packs
 
-Heavy data (models, clips) lives in content packs: AssetBundles registered by the game's ids (design §11.2). What a
-pack *registers*, and the knobs on it, is hot-reloadable Lua. Lua never runs per bone or per frame in the pose path:
-the frame handler budget is 2 ms (`docs/modding.md`).
+Heavy data (models, clips) lives in content packs: AssetBundles registered by the game's ids (design §11.2). **Not
+yet built:** FFXU does not yet have a content-pack / AssetBundle loader, so lane 7 either adds a minimal pack loader
+(AssetBundle or folder glTF + clip data) or depends on a separate content-pack loader lane. What a pack *registers*,
+and the knobs on it, is hot-reloadable Lua. Lua never runs per bone or per frame in the pose path: the frame handler
+budget is 2 ms (`docs/modding.md`).
 
 - `ffxu.anim.replace(model, spec)`: shows a pack model for game model `model` (`"c001"`). `spec`: `asset`; optional
-  `rig` (a rig file in the pack), `cloth` mode, `hide` (parts by element).
+  `rig` (a rig file in the pack), `cloth` mode, `hide` (named parts mapped from `HiddenParts` model ids or zero-matrix
+  elements).
 - `ffxu.anim.override(motion, spec)`: registers a clip for `motion` (`"c001:0x1040"` or a number). `spec`: `asset`,
   `blend` frames, `mask` (bone names), `loop`.
 - `ffxu.anim.layer(slot_or_model, spec)`: an additive layer (look-at, breathing): `asset` or `target`, `weight`,
@@ -446,7 +463,8 @@ the frame handler budget is 2 ms (`docs/modding.md`).
 - `ffxu.anim.clear(id)`: removes a registration; a live reload clears the mod's registrations first.
 - `ffxu.anim.rig(model)`: read-only, the canonical bones and sockets the map found for `model` (tooling, checks).
 - `ffxu.anim.socket(slot, name)`: read-only, a socket's world position and rotation this frame.
-- `ffxu.state.party[i].motion`, `.motion_frame`, `.motion_speed`: the motion fields (2.1) on the existing tables.
+- `ffxu.anim.actor(slot)` and `.motion`, `.motion_frame`, `.motion_speed` on `ffxu.state.battlers[i]` (and `party[i]`
+  when the party member has a live actor): exposes the motion fields (2.1) for party, enemies and field NPCs.
 - Event `motion(slot, motion, frame)`: a character's motion changed (not per frame).
 
 Registrations are data the C# side copies into `NativeArray`s once. The Burst jobs read only those. A bad
@@ -460,7 +478,7 @@ errors are today.
 - The Remastered look with no replacement registered runs the same path. The layer costs nothing until a pack
   replaces a model.
 - The `IRigView` seam (4.5) is a pure read over `BoneDriver`. Each reader moves behind it in its own lane, with:
-  - the sweep (`tools/sweep.sh`, test-box) exact;
+  - the sweep (`tools/test-box.sh (not published) sweep`) exact;
   - an EditMode test that the seam returns today's numbers;
   - the reader's own self-test.
 
@@ -549,6 +567,9 @@ offline. B also absorbs C: B90's matcher becomes one more way to make a rig map 
   `BoneDriver`.
 - The game's motion timing and events: the layer never advances a motion, it only reads the frame.
 - The snapshot copy and decode (`GameStateView`), apart from lane 2's added fields.
+- Out of scope for this layer (grouped in `docs/lanes/BACKLOG.md` under speed/animation): battle effects' animated
+  textures and 3D map objects stepping at high speed are separate non-skeleton systems (`EffectDrawView`, map
+  `UpdateObjects`).
 
 ## 7. Checks each lane keeps
 
