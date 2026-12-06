@@ -2545,4 +2545,35 @@ public sealed class IntroFireTests
             EffectReplacements.Reset();
         }
     }
+
+    [Test]
+    public void BuildSourcePreservesVerticalMidpointWhenMaxHeightClampsGiantFire()
+    {
+        var ruleWreck = new FireRule("azit06", 0, FireType.WreckageFire, expectedCount: 3);
+        var giantEntry = new FpEntry
+        {
+            EntryIndex = 0, ProgIndex = 0, StateFlags = FpEntry.FlagActive,
+            Pos = new Vector3(430f, 0f, 870f), Scale = new Vector3(6f, 6f, 6f),
+        };
+        // Classic plume spans [-180, +212] -> measured Height=255, OffsetY=-110 (midpoint +17.5).
+        // Capping Height at MaxHeight=64 must keep the midpoint at +17.5 (Base.y = -14.5), not sink to -96.
+        var giantMeasured = new FireMeasuredSize { Radius = 83f, Height = 255f, OffsetY = -110f };
+        var giantSrc = FireCatalogue.BuildSource(in giantEntry, in ruleWreck, "azit06-fp0", in giantMeasured, hasMeasured: true);
+        Assert.That(giantSrc.Radius, Is.EqualTo(18f).Within(1e-4f));
+        Assert.That(giantSrc.Height, Is.EqualTo(64f).Within(1e-4f));
+        Assert.That(giantSrc.Base.y, Is.EqualTo(-14.5f).Within(0.01f), "capped giant fire stays centered on Classic vertical midpoint");
+        Assert.That(giantSrc.Base.y + giantSrc.Height * 0.5f, Is.EqualTo(17.5f).Within(0.01f));
+
+        // Clamping UP to MinHeight (small candle) keeps the base anchored at the wick.
+        var ruleCandle = new FireRule("bsyt04", 0, FireType.Candle, expectedCount: 5);
+        var candleEntry = new FpEntry
+        {
+            EntryIndex = 0, ProgIndex = 0, StateFlags = FpEntry.FlagActive,
+            Pos = new Vector3(11f, 29.5f, -11f), Scale = new Vector3(0.4f, 0.4f, 0.4f),
+        };
+        var candleMeasured = new FireMeasuredSize { Radius = 0.54f, Height = 1.45f, OffsetY = -0.49f };
+        var candleSrc = FireCatalogue.BuildSource(in candleEntry, in ruleCandle, "bsyt04-fp0", in candleMeasured, hasMeasured: true);
+        Assert.That(candleSrc.Height, Is.EqualTo(1.8f).Within(1e-4f));
+        Assert.That(candleSrc.Base.y, Is.EqualTo(29.5f - 0.49f).Within(0.01f), "clamping up to MinHeight keeps wick base unchanged");
+    }
 }
