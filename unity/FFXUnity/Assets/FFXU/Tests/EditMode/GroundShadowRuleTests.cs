@@ -133,5 +133,181 @@ namespace FFXU.Tests.EditMode
             Assert.That(GroundShadowRule.DistanceFade(GroundShadowRule.MaxDistance), Is.EqualTo(0f));
             Assert.That(GroundShadowRule.DistanceFade(float.NaN), Is.EqualTo(0f));
         }
+
+        [Test]
+        public void RebuildRuleRebuildsOnUpdateOrMoveAndReusesOtherwise()
+        {
+            var pos = new Vector3(10f, 2f, 20f);
+            var right = Vector3.right;
+            var scale = Vector3.one;
+
+            // Uncached always rebuilds.
+            Assert.IsTrue(GroundShadowRule.ShouldRebuildShape(
+                hasCachedShape: false, 5, 5, pos, pos, right, right, scale, scale));
+
+            // Same update, same root pose: reuse cached shape.
+            Assert.IsFalse(GroundShadowRule.ShouldRebuildShape(
+                hasCachedShape: true, 5, 5, pos, pos, right, right, scale, scale));
+
+            // Sub-millimetre jitter stays within epsilon: still reuses.
+            Assert.IsFalse(GroundShadowRule.ShouldRebuildShape(
+                hasCachedShape: true, 5, 5, pos, pos + new Vector3(0.002f, 0f, 0f), right, right, scale, scale));
+
+            // New game update arrives: rebuild.
+            Assert.IsTrue(GroundShadowRule.ShouldRebuildShape(
+                hasCachedShape: true, 5, 6, pos, pos, right, right, scale, scale));
+
+            // Same update, caster moved smoothly between 30 Hz updates: rebuild.
+            Assert.IsTrue(GroundShadowRule.ShouldRebuildShape(
+                hasCachedShape: true, 5, 5, pos, pos + new Vector3(0.15f, 0f, 0f), right, right, scale, scale));
+
+            // Same update, caster turned smoothly (yaw or pitch around local right): rebuild.
+            Assert.IsTrue(GroundShadowRule.ShouldRebuildShape(
+                hasCachedShape: true, 5, 5, pos, pos, right, new Vector3(0.98f, 0f, 0.2f).normalized, Vector3.up, Vector3.up, scale, scale));
+            Assert.IsTrue(GroundShadowRule.ShouldRebuildShape(
+                hasCachedShape: true, 5, 5, pos, pos, right, right, Vector3.up, new Vector3(0f, 0.98f, 0.2f).normalized, scale, scale),
+                "pitch rotation around local right must still trigger rebuild");
+
+            // Same update, caster scaled or forced (ragdoll): rebuild.
+            Assert.IsTrue(GroundShadowRule.ShouldRebuildShape(
+                hasCachedShape: true, 5, 5, pos, pos, right, right, Vector3.up, Vector3.up, scale, Vector3.one * 1.1f));
+            Assert.IsTrue(GroundShadowRule.ShouldRebuildShape(
+                hasCachedShape: true, 5, 5, pos, pos, right, right, Vector3.up, Vector3.up, scale, scale, forceRebuild: true));
+
+            // Decal box reuses when shape did not rebuild and light did not move; rebuilds when either changes.
+            var light = ShadowRule.FromAngles(55f, 35f);
+            var shiftedLight = ShadowRule.FromAngles(55f, 40f);
+            Assert.IsFalse(GroundShadowRule.ShouldRebuildBox(hasCachedBox: true, shapeRebuilt: false, light, light));
+            Assert.IsTrue(GroundShadowRule.ShouldRebuildBox(hasCachedBox: false, shapeRebuilt: false, light, light));
+            Assert.IsTrue(GroundShadowRule.ShouldRebuildBox(hasCachedBox: true, shapeRebuilt: true, light, light));
+            Assert.IsTrue(GroundShadowRule.ShouldRebuildBox(hasCachedBox: true, shapeRebuilt: false, light, shiftedLight));
+        }
+
+        [Test]
+        public void SampledBonesMatchFullSkeletonAcrossDiverseBodyShapes()
+        {
+            static void AssertMatches(string label, Vector3 root, List<Vector3> bones, float posTol, float radTol)
+            {
+                var full = GroundShadowRule.BuildShape(root, Vector3.right, bones);
+                var sel = GroundShadowRule.SelectSampledBones(root, Vector3.right, bones);
+                Assert.IsTrue(sel.Valid, $"{label}: expected valid selection");
+
+                bool ReadPair(int a, int b, out Vector3 p)
+                {
+                    if (a >= 0 && b >= 0) { p = (bones[a] + bones[b]) * 0.5f; return true; }
+                    if (a >= 0) { p = bones[a]; return true; }
+                    if (b >= 0) { p = bones[b]; return true; }
+                    p = default;
+                    return false;
+                }
+
+                bool hasPelvis = ReadPair(sel.PelvisA, sel.PelvisB, out var pelvis);
+                bool hasTorso = ReadPair(sel.TorsoA, sel.TorsoB, out var torso);
+                bool hasHead = ReadPair(sel.HeadA, sel.HeadB, out var head);
+                var sampled = GroundShadowRule.BuildShapeFromSampled(
+                    root, Vector3.right, sel,
+                    sel.FootL >= 0, sel.FootL >= 0 ? bones[sel.FootL] : default,
+                    sel.FootR >= 0, sel.FootR >= 0 ? bones[sel.FootR] : default,
+                    hasPelvis, pelvis, hasTorso, torso, hasHead, head,
+                    sel.Top >= 0, sel.Top >= 0 ? bones[sel.Top] : default);
+
+                Assert.That(sampled.GroundY, Is.EqualTo(full.GroundY).Within(0.05f), $"{label}: GroundY");
+                Assert.That(sampled.Height, Is.EqualTo(full.Height).Within(0.05f), $"{label}: Height");
+                Assert.That(Vector3.Distance(sampled.FootL, full.FootL), Is.LessThan(posTol), $"{label}: FootL pos");
+                Assert.That(Vector3.Distance(sampled.FootR, full.FootR), Is.LessThan(posTol), $"{label}: FootR pos");
+                Assert.That(Vector3.Distance(sampled.Pelvis, full.Pelvis), Is.LessThan(posTol), $"{label}: Pelvis pos");
+                Assert.That(Vector3.Distance(sampled.Torso, full.Torso), Is.LessThan(posTol), $"{label}: Torso pos");
+                Assert.That(Vector3.Distance(sampled.Head, full.Head), Is.LessThan(posTol), $"{label}: Head pos");
+                Assert.That(sampled.Pelvis.w, Is.EqualTo(full.Pelvis.w).Within(radTol), $"{label}: Pelvis radius");
+                Assert.That(sampled.Torso.w, Is.EqualTo(full.Torso.w).Within(radTol), $"{label}: Torso radius");
+                Assert.That(sampled.Head.w, Is.EqualTo(full.Head.w).Within(radTol), $"{label}: Head radius");
+            }
+
+            // Kimahri: tall humanoid (~22 u) with broad shoulders and trailing tail.
+            AssertMatches("Kimahri", Vector3.zero, new List<Vector3>
+            {
+                new Vector3(-1.8f, 0.3f, 0.6f), new Vector3(1.8f, 0.3f, -0.4f), // feet
+                new Vector3(-1.4f, 5.5f, 0.2f), new Vector3(1.4f, 5.5f, -0.2f), // knees
+                new Vector3(0.0f, 10.5f, 0.0f), new Vector3(0.0f, 9.2f, -4.5f), // pelvis + tail
+                new Vector3(-3.6f, 16.5f, 0.1f), new Vector3(3.6f, 16.5f, 0.1f), // broad shoulders
+                new Vector3(0.0f, 16.0f, 0.2f), // chest midline
+                new Vector3(0.0f, 20.5f, 0.3f), new Vector3(0.0f, 22.0f, 0.3f), // head + horn
+            }, posTol: 2.5f, radTol: 0.05f);
+
+            // Chocobo: tall biped (~28 u) with long horizontal body and forward neck/head.
+            AssertMatches("Chocobo", Vector3.zero, new List<Vector3>
+            {
+                new Vector3(-2.1f, 0.3f, 0.2f), new Vector3(2.1f, 0.3f, -0.2f), // talons
+                new Vector3(-2.0f, 6.5f, -1.0f), new Vector3(2.0f, 6.5f, -1.0f), // knees
+                new Vector3(0.0f, 12.5f, 0.0f), new Vector3(0.0f, 13.0f, -6.0f), new Vector3(0.0f, 13.0f, 5.5f), // body + tail + breast
+                new Vector3(-2.5f, 17.5f, 1.5f), new Vector3(2.5f, 17.5f, 1.5f), // folded wings
+                new Vector3(0.0f, 21.5f, 5.0f), // neck
+                new Vector3(0.0f, 26.5f, 6.5f), new Vector3(0.0f, 28.0f, 8.0f), // head + beak
+            }, posTol: 2.5f, radTol: 0.05f);
+
+            // Tall winged fiend / Aeon (Garuda / Valefor-like, ~52 u tall, wide wingspan).
+            AssertMatches("Aeon/TallFiend", Vector3.zero, new List<Vector3>
+            {
+                new Vector3(-3.5f, 4.0f, 0.0f), new Vector3(3.5f, 4.0f, 0.0f), // claws
+                new Vector3(0.0f, 22.0f, -1.0f), new Vector3(-8.0f, 24.0f, -4.0f), new Vector3(8.0f, 24.0f, -4.0f), // lower body/tail
+                new Vector3(0.0f, 36.0f, 0.5f), new Vector3(-22.0f, 38.0f, -1.0f), new Vector3(22.0f, 38.0f, -1.0f), // chest + wings
+                new Vector3(0.0f, 47.0f, 2.0f), new Vector3(0.0f, 52.0f, 2.5f), // head + crest
+            }, posTol: 3.5f, radTol: 0.05f);
+
+            // Wide vehicle / machina (4 corners + chassis + turret, ~14 u tall, wide horizontal spread).
+            AssertMatches("Vehicle/Machina", Vector3.zero, new List<Vector3>
+            {
+                new Vector3(-5.5f, 0.5f, 6.0f), new Vector3(5.5f, 0.5f, 6.0f),
+                new Vector3(-5.5f, 0.5f, -6.0f), new Vector3(5.5f, 0.5f, -6.0f),
+                new Vector3(-4.0f, 6.5f, 0.0f), new Vector3(4.0f, 6.5f, 0.0f),
+                new Vector3(-3.0f, 10.0f, 0.0f), new Vector3(3.0f, 10.0f, 0.0f),
+                new Vector3(0.0f, 13.5f, 0.0f),
+            }, posTol: 1.5f, radTol: 0.05f);
+        }
+
+        [Test]
+        public void SampledBonesMatchFullSkeletonBuildShape()
+        {
+            var root = new Vector3(10f, 2f, 20f);
+            var bones = new List<Vector3>
+            {
+                new Vector3(8.8f, 2.3f, 22.5f),   // 0: left foot
+                new Vector3(11.3f, 3.6f, 18.2f),  // 1: right foot
+                new Vector3(10.0f, 10.5f, 20.1f), // 2: pelvis
+                new Vector3(8.0f, 14.5f, 20.0f),  // 3: left shoulder (torso band, off-center)
+                new Vector3(12.0f, 14.5f, 20.0f), // 4: right shoulder (torso band, off-center)
+                new Vector3(10.0f, 18.5f, 20.2f), // 5: head / crown
+                new Vector3(float.NaN, 0f, 0f),   // 6: invalid bone ignored
+                new Vector3(500f, 500f, 500f),    // 7: far outlier ignored
+            };
+
+            var full = GroundShadowRule.BuildShape(root, Vector3.right, bones);
+            var sel = GroundShadowRule.SelectSampledBones(root, Vector3.right, bones);
+            Assert.IsTrue(sel.Valid);
+            Assert.That(sel.FootL, Is.EqualTo(0));
+            Assert.That(sel.FootR, Is.EqualTo(1));
+            Assert.That(sel.PelvisA, Is.EqualTo(2));
+            Assert.That(sel.PelvisB, Is.EqualTo(-1), "midline pelvis uses one bone");
+            Assert.That(sel.TorsoA, Is.EqualTo(3).Or.EqualTo(4));
+            Assert.That(sel.TorsoB, Is.EqualTo(3).Or.EqualTo(4), "symmetric shoulders pair up to stay centered");
+            Assert.That(sel.TorsoA, Is.Not.EqualTo(sel.TorsoB));
+            Assert.That(sel.HeadA, Is.EqualTo(5));
+            Assert.That(sel.Top, Is.EqualTo(5));
+
+            Vector3 torso = (bones[sel.TorsoA] + bones[sel.TorsoB]) * 0.5f;
+            var sampled = GroundShadowRule.BuildShapeFromSampled(
+                root, Vector3.right, sel,
+                true, bones[sel.FootL], true, bones[sel.FootR],
+                true, bones[sel.PelvisA], true, torso,
+                true, bones[sel.HeadA], true, bones[sel.Top]);
+
+            Assert.That(sampled.GroundY, Is.EqualTo(full.GroundY).Within(1e-4f));
+            Assert.That(sampled.Height, Is.EqualTo(full.Height).Within(1e-3f));
+            Assert.That(Vector4.Distance(sampled.FootL, full.FootL), Is.LessThan(1e-3f));
+            Assert.That(Vector4.Distance(sampled.FootR, full.FootR), Is.LessThan(1e-3f));
+            Assert.That(Vector4.Distance(sampled.Pelvis, full.Pelvis), Is.LessThan(1e-3f));
+            Assert.That(Vector4.Distance(sampled.Torso, full.Torso), Is.LessThan(1e-3f));
+            Assert.That(Vector4.Distance(sampled.Head, full.Head), Is.LessThan(1e-3f));
+        }
     }
 }
