@@ -19,10 +19,14 @@ namespace FFXU.Runtime.Looks.Fire
         // the campfire and every detected fire (lane B65: a detected fire's card is hidden, so it must always be drawn)
         private const int MaxFires = 1 + FireDetector.MaxDetected;
         private const int FlameLayers = 5;
+        private const int SmokyFlameLayers = 3;
+        private const int SmokeLayers = 2;
         private const int EmbersPerFire = 18;
-        private const int QuadsPerFire = 1 + FlameLayers + EmbersPerFire; // 1 coal glow + 5 flame tongues + 18 embers
+        private const int QuadsPerFire = 1 + FlameLayers + EmbersPerFire; // 1 coal glow + 5 flame tongues + up to 18 embers
         private const int MaxVertices = MaxFires * QuadsPerFire * 4;
         private const int MaxIndices = MaxFires * QuadsPerFire * 6;
+        private const int MaxSmokeVertices = MaxFires * SmokeLayers * 4;
+        private const int MaxSmokeIndices = MaxFires * SmokeLayers * 6;
         private const MeshUpdateFlags Quiet = MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontRecalculateBounds
             | MeshUpdateFlags.DontNotifyMeshUsers | MeshUpdateFlags.DontResetBoneBounds;
 
@@ -31,6 +35,7 @@ namespace FFXU.Runtime.Looks.Fire
             public Vector3 Pos;
             public Vector4 A;
             public Vector4 B;
+            public Vector4 C;
         }
 
         private static readonly int TimeId = Shader.PropertyToID("_FireTime");
@@ -63,6 +68,8 @@ namespace FFXU.Runtime.Looks.Fire
 
         private readonly Vertex[] _vertices = new Vertex[MaxVertices];
         private readonly ushort[] _indices = new ushort[MaxIndices];
+        private readonly Vertex[] _smokeVertices = new Vertex[MaxSmokeVertices];
+        private readonly ushort[] _smokeIndices = new ushort[MaxSmokeIndices];
         private readonly FireSource[] _sources = new FireSource[MaxFires];
         private readonly Matrix4x4[] _lightMatrices = new Matrix4x4[MaxFires];
         private readonly MaterialPropertyBlock[] _lightBlocks = new MaterialPropertyBlock[MaxFires];
@@ -99,6 +106,7 @@ namespace FFXU.Runtime.Looks.Fire
 
         private Shader? _shader;
         private Mesh? _mesh;
+        private Mesh? _smokeMesh;
         private Mesh? _cubeMesh;
         private Material? _material;
         private Camera? _camera;
@@ -114,12 +122,16 @@ namespace FFXU.Runtime.Looks.Fire
         private int _sourceCount;
         private int _vertexCount;
         private int _indexCount;
+        private int _smokeVertexCount;
+        private int _smokeIndexCount;
         private int _started;
         private double _clock;
 
         internal int ActiveFires => _sourceCount;
         internal int Vertices => _vertexCount;
         internal int Indices => _indexCount;
+        internal int SmokeVertices => _smokeVertexCount;
+        internal int SmokeIndices => _smokeIndexCount;
         internal long FlamePassFrames { get; private set; }
         internal long LightPassFrames { get; private set; }
         internal double Clock => _clock;
@@ -179,6 +191,7 @@ namespace FFXU.Runtime.Looks.Fire
                 if (_tracked[i].Active) _tracked[i].MissedCaptures = MissCapturesToDrop - 1;
             _sourceCount = 0;
             _vertexCount = _indexCount = 0;
+            _smokeVertexCount = _smokeIndexCount = 0;
         }
 
         /// <summary>Wipes every settled room anchor (campfire and extra fires) on room change or teardown.</summary>
@@ -192,6 +205,7 @@ namespace FFXU.Runtime.Looks.Fire
             ClearExtraFires();
             _sourceCount = 0;
             _vertexCount = _indexCount = 0;
+            _smokeVertexCount = _smokeIndexCount = 0;
         }
 
         /// <summary>Whether <paramref name="id"/> currently has a tracked anchor slot in this room.</summary>
@@ -395,6 +409,7 @@ namespace FFXU.Runtime.Looks.Fire
             {
                 _sourceCount = 0;
                 _vertexCount = _indexCount = 0;
+                _smokeVertexCount = _smokeIndexCount = 0;
                 return;
             }
 
@@ -406,6 +421,7 @@ namespace FFXU.Runtime.Looks.Fire
                 _sources[_sourceCount++] = _extraFires[i];
 
             _vertexCount = _indexCount = 0;
+            _smokeVertexCount = _smokeIndexCount = 0;
             if (_sourceCount == 0 || c.Camera == null) return;
             if (!EnsureResources()) return;
             Build(c.Camera, c.Gamma);
@@ -418,6 +434,7 @@ namespace FFXU.Runtime.Looks.Fire
             _sources[0] = source;
             _sourceCount = 1;
             _vertexCount = _indexCount = 0;
+            _smokeVertexCount = _smokeIndexCount = 0;
             if (!EnsureResources()) return;
             Build(camera, gamma);
         }
@@ -479,10 +496,13 @@ namespace FFXU.Runtime.Looks.Fire
                 Height = _campfireAnchor.Height,
                 LightRadius = CampfireLightRadius,
                 LightReach = CampfireLightReach,
-                Intensity = 0.92f,
-                LightPower = 0.85f,
                 Seed = 0x5A4E4B44u
             };
+            var campStyle = FireCatalogue.RecipeOf(FireType.HeroCampfire);
+            if (_hasCampfireLook)
+                FireCatalogue.ApplyStrengthRule(ref _campfire, in _campfireLook, in campStyle);
+            else
+                FireCatalogue.ApplyStrengthRule(ref _campfire, in FireCatalogue.UnmeasuredFallbackLook, in campStyle);
         }
 
         private bool EnsureResources()
@@ -498,10 +518,24 @@ namespace FFXU.Runtime.Looks.Fire
                 _mesh.SetVertexBufferParams(MaxVertices,
                     new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3),
                     new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 4),
-                    new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float32, 4));
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float32, 4),
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord2, VertexAttributeFormat.Float32, 4));
                 _mesh.SetIndexBufferParams(MaxIndices, IndexFormat.UInt16);
                 _mesh.subMeshCount = 1;
                 _mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e6f);
+            }
+            if (_smokeMesh == null)
+            {
+                _smokeMesh = new Mesh { name = "FFXU Remaster Fire Smoke", hideFlags = HideFlags.HideAndDontSave };
+                _smokeMesh.MarkDynamic();
+                _smokeMesh.SetVertexBufferParams(MaxSmokeVertices,
+                    new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3),
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 4),
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float32, 4),
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord2, VertexAttributeFormat.Float32, 4));
+                _smokeMesh.SetIndexBufferParams(MaxSmokeIndices, IndexFormat.UInt16);
+                _smokeMesh.subMeshCount = 1;
+                _smokeMesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e6f);
             }
             if (_cubeMesh == null) _cubeMesh = MakeUnitCube();
             if (_material == null) _material = new Material(_shader) { name = "FFXU Remaster Fire", hideFlags = HideFlags.HideAndDontSave };
@@ -530,17 +564,53 @@ namespace FFXU.Runtime.Looks.Fire
             {
                 ref var s = ref _sources[f];
                 float seedF = (s.Seed & 0xFFFFu) / 65535f;
+                float alpha = s.HasLookStyle ? Mathf.Clamp01(s.Alpha) : 1.0f;
+                float tempScale = s.HasLookStyle ? Mathf.Clamp(s.TempScale, 0.35f, 1.0f) : 1.0f;
+                float smokeShare = s.HasLookStyle ? Mathf.Clamp(s.SmokeShare, 0f, 0.65f) : 0f;
+                float flickerAmp = s.HasLookStyle ? Mathf.Clamp(s.FlickerAmp, 0.04f, 0.28f) : 0.10f;
+                float flameTaper = s.HasLookStyle ? Mathf.Clamp(s.FlameTaper, 0.2f, 0.95f) : 0.58f;
+                float turbulence = s.HasLookStyle ? Mathf.Clamp(s.Turbulence, 0.25f, 1.35f) : 1.0f;
+                int emberCount = s.HasLookStyle ? Mathf.Clamp(s.EmberCount, 0, EmbersPerFire) : EmbersPerFire;
+                float emberScale = s.HasLookStyle ? Mathf.Clamp(s.EmberScale, 0f, 1.5f) : 1.0f;
+                Vector4 cStyle = new Vector4(flickerAmp, flameTaper, turbulence, alpha);
+
+                // 0. Optional soft alpha-blended smoke wisps for smoky/faint-wisp Classic fires (Pass 2, drawn before flames).
+                if (smokeShare >= 0.05f)
+                {
+                    float smokeAlpha = Mathf.Clamp(smokeShare * 0.65f, 0.06f, 0.42f);
+                    float warmTint = Mathf.Clamp01(s.Intensity * alpha * 0.85f);
+                    for (int sm = 0; sm < SmokeLayers; sm++)
+                    {
+                        float sAng = seedF * 6.2832f + sm * 3.1416f + 0.7f;
+                        float sRad = s.Radius * 0.22f;
+                        Vector3 sOff = flatRight * (Mathf.Cos(sAng) * sRad)
+                                     + flatForward * (Mathf.Sin(sAng) * sRad)
+                                     + Vector3.up * (s.Height * (0.12f + 0.14f * sm));
+                        float sWidth = s.Radius * (1.28f + 0.24f * sm);
+                        float sHeight = s.Height * (1.22f + 0.22f * sm);
+                        float sSpeed = 0.75f + 0.30f * Hash01(s.Seed, (uint)sm, 21);
+                        AddSmokeBaseQuad(s.Base + sOff, flatRight, Vector3.up, sWidth, sHeight,
+                            new Vector4(0, 0, seedF + sm * 0.413f, 3f),
+                            new Vector4(smokeAlpha, sSpeed, warmTint, 1f),
+                            cStyle);
+                    }
+                }
 
                 // 1. Warm coal-bed glow nestled at the base of the fire.
                 Vector3 coalCenter = s.Base + Vector3.up * (s.Height * 0.10f);
-                AddCenteredQuad(coalCenter, right, up, s.Radius * 1.35f, s.Radius * 0.95f,
-                    new Vector4(0, 0, seedF, 2f), new Vector4(0.36f * s.Intensity, 1f, 0f, 1f));
+                AddCenteredQuad(coalCenter, right, up, s.Radius * 1.25f, s.Radius * 0.88f,
+                    new Vector4(0, 0, seedF, 2f),
+                    new Vector4(0.28f * s.Intensity * alpha, 1f, 0f, tempScale),
+                    cStyle);
 
-                // 2. Five overlapping volumetric flame sheets staggered around the pit for rich 3D depth.
-                for (int l = 0; l < FlameLayers; l++)
+                // 2. Overlapping volumetric flame sheets staggered around the pit (3 when smoky, 5 when clean).
+                int layers = smokeShare >= 0.10f ? SmokyFlameLayers : FlameLayers;
+                float layerGainBase = s.Intensity * alpha * 1.45f;
+                float outerWeight = layers > 1 ? 0.66f / (layers - 1) : 0f;
+                for (int l = 0; l < layers; l++)
                 {
-                    float layerNorm = l / (float)(FlameLayers - 1);
-                    float ang = seedF * 6.2832f + l * 1.2566f;
+                    float layerNorm = layers > 1 ? l / (float)(layers - 1) : 0f;
+                    float ang = seedF * 6.2832f + l * (6.2832f / layers);
                     float radial = l == 0 ? 0f : s.Radius * (0.16f + 0.18f * (l & 1));
                     Vector3 offset = flatRight * (Mathf.Cos(ang) * radial)
                                    + flatForward * (Mathf.Sin(ang) * radial)
@@ -550,14 +620,16 @@ namespace FFXU.Runtime.Looks.Fire
                     float height = s.Height * (l == 0 ? 1.12f : (0.80f + 0.40f * Hash01(s.Seed, (uint)l, 2)));
                     float speed = 0.85f + 0.40f * Hash01(s.Seed, (uint)l, 3);
                     float layerSeed = seedF + l * 0.317f;
-                    float layerIntensity = s.Intensity * (l == 0 ? 0.50f : 0.28f);
+                    float layerIntensity = layerGainBase * (l == 0 ? 0.34f : outerWeight);
 
                     AddBaseQuad(s.Base + offset, flatRight, Vector3.up, width, height,
-                        new Vector4(0, 0, layerSeed, 0f), new Vector4(layerIntensity, speed, layerNorm, 1f));
+                        new Vector4(0, 0, layerSeed, 0f),
+                        new Vector4(layerIntensity, speed, layerNorm, tempScale),
+                        cStyle);
                 }
 
-                // 3. Eighteen rising sparks/embers drifting upward on gentle spirals and cooling as they climb.
-                for (int e = 0; e < EmbersPerFire; e++)
+                // 3. Rising sparks/embers scaled by measured strength and archetype ember style.
+                for (int e = 0; e < emberCount; e++)
                 {
                     float r0 = Hash01(s.Seed, (uint)e, 10);
                     float r1 = Hash01(s.Seed, (uint)e, 11);
@@ -577,11 +649,13 @@ namespace FFXU.Runtime.Looks.Fire
 
                     float fadeIn = Mathf.Clamp01(phase * 6f);
                     float fadeOut = Mathf.Clamp01((1f - phase) * 2.5f);
-                    float size = Mathf.Clamp(s.Radius * (0.045f + 0.045f * r2), 0.16f, 0.55f) * (0.65f + 0.35f * fadeOut);
+                    float size = Mathf.Clamp(s.Radius * (0.045f + 0.045f * r2) * emberScale, 0.14f, 0.52f) * (0.65f + 0.35f * fadeOut);
                     float temp = 1f - phase * 0.85f;
 
                     AddCenteredQuad(pos, right, up, size, size,
-                        new Vector4(0, 0, r1 + r2, 1f), new Vector4(0.95f * s.Intensity * fadeIn * fadeOut, 1f, temp, 1f));
+                        new Vector4(0, 0, r1 + r2, 1f),
+                        new Vector4(0.90f * s.Intensity * alpha * fadeIn * fadeOut, 1f, temp, tempScale),
+                        cStyle);
                 }
 
                 // 4. Warm local firelight volume matrix + property block.
@@ -601,30 +675,53 @@ namespace FFXU.Runtime.Looks.Fire
             _mesh!.SetVertexBufferData(_vertices, 0, 0, _vertexCount, 0, Quiet);
             _mesh.SetIndexBufferData(_indices, 0, 0, _indexCount, Quiet);
             _mesh.SetSubMesh(0, new SubMeshDescriptor(0, _indexCount) { firstVertex = 0, vertexCount = _vertexCount }, Quiet);
+            if (_smokeIndexCount > 0 && _smokeMesh != null)
+            {
+                _smokeMesh.SetVertexBufferData(_smokeVertices, 0, 0, _smokeVertexCount, 0, Quiet);
+                _smokeMesh.SetIndexBufferData(_smokeIndices, 0, 0, _smokeIndexCount, Quiet);
+                _smokeMesh.SetSubMesh(0, new SubMeshDescriptor(0, _smokeIndexCount) { firstVertex = 0, vertexCount = _smokeVertexCount }, Quiet);
+            }
             _material!.SetFloat(TimeId, t);
             _material.SetFloat(GammaId, gamma ? 1f : 0f);
         }
 
-        private void AddBaseQuad(Vector3 baseCenter, Vector3 right, Vector3 up, float halfWidth, float height, Vector4 a, Vector4 b)
+        private void AddBaseQuad(Vector3 baseCenter, Vector3 right, Vector3 up, float halfWidth, float height, Vector4 a, Vector4 b, Vector4 c)
         {
             if (_vertexCount + 4 > MaxVertices || _indexCount + 6 > MaxIndices) return;
             int v = _vertexCount;
-            _vertices[v + 0] = new Vertex { Pos = baseCenter - right * halfWidth, A = new Vector4(-1f, 0f, a.z, a.w), B = b };
-            _vertices[v + 1] = new Vertex { Pos = baseCenter + right * halfWidth, A = new Vector4(1f, 0f, a.z, a.w), B = b };
-            _vertices[v + 2] = new Vertex { Pos = baseCenter + right * halfWidth + up * height, A = new Vector4(1f, 1f, a.z, a.w), B = b };
-            _vertices[v + 3] = new Vertex { Pos = baseCenter - right * halfWidth + up * height, A = new Vector4(-1f, 1f, a.z, a.w), B = b };
+            _vertices[v + 0] = new Vertex { Pos = baseCenter - right * halfWidth, A = new Vector4(-1f, 0f, a.z, a.w), B = b, C = c };
+            _vertices[v + 1] = new Vertex { Pos = baseCenter + right * halfWidth, A = new Vector4(1f, 0f, a.z, a.w), B = b, C = c };
+            _vertices[v + 2] = new Vertex { Pos = baseCenter + right * halfWidth + up * height, A = new Vector4(1f, 1f, a.z, a.w), B = b, C = c };
+            _vertices[v + 3] = new Vertex { Pos = baseCenter - right * halfWidth + up * height, A = new Vector4(-1f, 1f, a.z, a.w), B = b, C = c };
             EmitQuadIndices(v);
         }
 
-        private void AddCenteredQuad(Vector3 center, Vector3 right, Vector3 up, float halfW, float halfH, Vector4 a, Vector4 b)
+        private void AddCenteredQuad(Vector3 center, Vector3 right, Vector3 up, float halfW, float halfH, Vector4 a, Vector4 b, Vector4 c)
         {
             if (_vertexCount + 4 > MaxVertices || _indexCount + 6 > MaxIndices) return;
             int v = _vertexCount;
-            _vertices[v + 0] = new Vertex { Pos = center - right * halfW - up * halfH, A = new Vector4(-1f, -1f, a.z, a.w), B = b };
-            _vertices[v + 1] = new Vertex { Pos = center + right * halfW - up * halfH, A = new Vector4(1f, -1f, a.z, a.w), B = b };
-            _vertices[v + 2] = new Vertex { Pos = center + right * halfW + up * halfH, A = new Vector4(1f, 1f, a.z, a.w), B = b };
-            _vertices[v + 3] = new Vertex { Pos = center - right * halfW + up * halfH, A = new Vector4(-1f, 1f, a.z, a.w), B = b };
+            _vertices[v + 0] = new Vertex { Pos = center - right * halfW - up * halfH, A = new Vector4(-1f, -1f, a.z, a.w), B = b, C = c };
+            _vertices[v + 1] = new Vertex { Pos = center + right * halfW - up * halfH, A = new Vector4(1f, -1f, a.z, a.w), B = b, C = c };
+            _vertices[v + 2] = new Vertex { Pos = center + right * halfW + up * halfH, A = new Vector4(1f, 1f, a.z, a.w), B = b, C = c };
+            _vertices[v + 3] = new Vertex { Pos = center - right * halfW + up * halfH, A = new Vector4(-1f, 1f, a.z, a.w), B = b, C = c };
             EmitQuadIndices(v);
+        }
+
+        private void AddSmokeBaseQuad(Vector3 baseCenter, Vector3 right, Vector3 up, float halfWidth, float height, Vector4 a, Vector4 b, Vector4 c)
+        {
+            if (_smokeVertexCount + 4 > MaxSmokeVertices || _smokeIndexCount + 6 > MaxSmokeIndices) return;
+            int v = _smokeVertexCount;
+            _smokeVertices[v + 0] = new Vertex { Pos = baseCenter - right * halfWidth, A = new Vector4(-1f, 0f, a.z, a.w), B = b, C = c };
+            _smokeVertices[v + 1] = new Vertex { Pos = baseCenter + right * halfWidth, A = new Vector4(1f, 0f, a.z, a.w), B = b, C = c };
+            _smokeVertices[v + 2] = new Vertex { Pos = baseCenter + right * halfWidth + up * height, A = new Vector4(1f, 1f, a.z, a.w), B = b, C = c };
+            _smokeVertices[v + 3] = new Vertex { Pos = baseCenter - right * halfWidth + up * height, A = new Vector4(-1f, 1f, a.z, a.w), B = b, C = c };
+            _smokeIndices[_smokeIndexCount++] = (ushort)v;
+            _smokeIndices[_smokeIndexCount++] = (ushort)(v + 1);
+            _smokeIndices[_smokeIndexCount++] = (ushort)(v + 2);
+            _smokeIndices[_smokeIndexCount++] = (ushort)v;
+            _smokeIndices[_smokeIndexCount++] = (ushort)(v + 2);
+            _smokeIndices[_smokeIndexCount++] = (ushort)(v + 3);
+            _smokeVertexCount += 4;
         }
 
         private void EmitQuadIndices(int v)
@@ -657,11 +754,26 @@ namespace FFXU.Runtime.Looks.Fire
         {
             float seedF = (s.Seed & 0xFFFFu) / 65535f;
             float intensity = Mathf.Max(0f, s.Intensity);
+            float alpha = s.HasLookStyle ? Mathf.Clamp01(s.Alpha) : 1.0f;
+            float tempScale = s.HasLookStyle ? Mathf.Clamp(s.TempScale, 0.35f, 1.0f) : 1.0f;
+            float smokeShare = s.HasLookStyle ? Mathf.Clamp(s.SmokeShare, 0f, 0.65f) : 0f;
+            float flickerAmp = s.HasLookStyle ? Mathf.Clamp(s.FlickerAmp, 0.04f, 0.28f) : 0.10f;
+            float taper = s.HasLookStyle ? Mathf.Clamp(s.FlameTaper, 0.2f, 0.95f) : 0.58f;
+            float turb = s.HasLookStyle ? Mathf.Clamp(s.Turbulence, 0.25f, 1.35f) : 1.0f;
+            int layers = smokeShare >= 0.10f ? SmokyFlameLayers : FlameLayers;
+            int smokeQuads = smokeShare >= 0.05f ? SmokeLayers : 0;
+            float layerGainBase = intensity * alpha * 1.45f;
+            float outerWeight = layers > 1 ? 0.66f / (layers - 1) : 0f;
+
             const int timeSteps = FireRuntime.MeasuredSettleSamples;
             float[] frameMeanLums = new float[timeSteps];
             float totalR = 0f, totalG = 0f, totalB = 0f, totalLum = 0f, totalAlpha = 0f;
             float peakLum = 0f;
             int totalSamples = 0;
+
+            float baseW = Mathf.Lerp(0.84f, 0.64f, Mathf.Clamp01(taper));
+            float tipW = Mathf.Lerp(0.32f, 0.12f, Mathf.Clamp01(taper));
+            float taperPow = Mathf.Lerp(0.58f, 0.88f, Mathf.Clamp01(taper));
 
             for (int ti = 0; ti < timeSteps; ti++)
             {
@@ -673,7 +785,7 @@ namespace FFXU.Runtime.Looks.Fire
                     float v = 0.16f + iy * 0.17f; // 0.16 .. 0.84
                     float edgeTop = Smoothstep(1.0f, 0.62f, v);
                     float edgeBot = Smoothstep(0.0f, 0.16f, v);
-                    float baseWidth = Mathf.Lerp(0.76f, 0.18f, Mathf.Pow(Mathf.Clamp01(v), 0.72f));
+                    float baseWidth = Mathf.Lerp(baseW, tipW, Mathf.Pow(Mathf.Clamp01(v), taperPow));
                     for (int ix = 0; ix < 5; ix++)
                     {
                         float u = -0.56f + ix * 0.28f; // -0.56 .. +0.56
@@ -682,27 +794,25 @@ namespace FFXU.Runtime.Looks.Fire
                         if (window <= 0.001f) continue;
 
                         float sumR = 0f, sumG = 0f, sumB = 0f;
-                        for (int l = 0; l < FlameLayers; l++)
+                        for (int l = 0; l < layers; l++)
                         {
-                            float layerNorm = l / (float)(FlameLayers - 1);
+                            float layerNorm = layers > 1 ? l / (float)(layers - 1) : 0f;
                             float speed = 0.85f + 0.40f * Hash01(s.Seed, (uint)l, 3);
                             float layerSeed = seedF + l * 0.317f;
-                            float layerInt = intensity * (l == 0 ? 0.50f : 0.28f);
+                            float layerInt = layerGainBase * (l == 0 ? 0.34f : outerWeight);
                             float lt = t * speed;
                             float sway = (0.14f * Mathf.Sin(lt * 2.1f + layerSeed * 6.2832f + v * 2.6f)
-                                + 0.07f * Mathf.Sin(lt * 4.7f + layerSeed * 13.1f)) * v * v;
+                                + 0.07f * Mathf.Sin(lt * 4.7f + layerSeed * 13.1f)) * v * v * turb;
                             float x = (u - sway) / Mathf.Max(baseWidth, 0.08f);
-                            // Analytical mean tongue (~0.18) matching Fbm2 envelope in FfxuRemasterFire.shader.
                             float r2 = x * x + Mathf.Pow(Mathf.Max(0f, v - 0.14f), 1.55f) * 0.75f;
-                            float shape = 1.0f - r2 + 0.15f * (0.55f + 0.65f * v);
+                            float shape = 1.0f - r2 + 0.15f * (0.55f + 0.65f * v) * Mathf.Lerp(0.65f, 1.15f, Mathf.Clamp01(turb));
                             float density = Smoothstep(0.02f, 0.68f, shape);
                             float core = Mathf.Exp(-(x * x * 2.4f + Mathf.Pow(Mathf.Clamp01(v - 0.18f), 2.0f) * 5.0f)) * 0.90f;
                             float wisp = Smoothstep(0.18f, 0.78f, shape) * Smoothstep(0.25f, 0.88f, v) * 0.42f;
-                            float temp = Mathf.Clamp01(density * 0.72f + core * 0.65f - v * 0.42f + layerNorm * 0.12f);
-                            float flicker = 0.90f + 0.10f * Mathf.Sin(lt * 5.3f + layerSeed * 19.0f) * Mathf.Sin(lt * 8.7f + layerSeed * 7.0f);
+                            float temp = Mathf.Clamp01((density * 0.72f + core * 0.65f - v * 0.42f + layerNorm * 0.12f) * tempScale);
+                            float flicker = (1.0f - flickerAmp) + flickerAmp * Mathf.Sin(lt * 5.3f + layerSeed * 19.0f) * Mathf.Sin(lt * 8.7f + layerSeed * 7.0f);
                             Vector3 ramp = EvalFireRamp(temp);
                             float gain = (density * 0.95f + core * 0.85f + wisp) * window * layerInt * flicker;
-                            // Shader soft-clip per layer before additive Blend One One:
                             sumR += 1.0f - Mathf.Exp(-ramp.x * gain * 1.15f);
                             sumG += 1.0f - Mathf.Exp(-ramp.y * gain * 1.15f);
                             sumB += 1.0f - Mathf.Exp(-ramp.z * gain * 1.15f);
@@ -742,7 +852,6 @@ namespace FFXU.Runtime.Looks.Fire
             }
             float flickerCv = flMean > 1e-4f ? Mathf.Sqrt(flVar / timeSteps) / flMean : 0f;
 
-            // Bounding box aspect matching FireReplacement's 5-quad radial spread (~2.4x Radius width) and ~1.12x Height.
             float effWidth = Mathf.Max(0.01f, s.Radius * 2.4f);
             float effHeight = s.Height * 1.12f;
             return new FireLookMetrics
@@ -754,12 +863,12 @@ namespace FFXU.Runtime.Looks.Fire
                 ColorG = mg,
                 ColorB = mb,
                 Warmth = FireDetector.WarmthOf(mr, mg, mb),
-                SmokeShare = 0f,
+                SmokeShare = smokeShare,
                 Flicker = flickerCv,
                 HeightFlicker = 0f,
                 Aspect = effHeight / effWidth,
-                FlameQuads = FlameLayers,
-                SmokeQuads = 0,
+                FlameQuads = layers,
+                SmokeQuads = smokeQuads,
             };
         }
 
@@ -825,9 +934,19 @@ namespace FFXU.Runtime.Looks.Fire
 
         private void DrawFlames(RasterCommandBuffer cmd)
         {
-            if (_indexCount == 0 || _mesh == null || _material == null) return;
-            FlamePassFrames++;
-            cmd.DrawMesh(_mesh, Matrix4x4.identity, _material, 0, 0);
+            if (_material == null) return;
+            bool drew = false;
+            if (_smokeIndexCount > 0 && _smokeMesh != null)
+            {
+                cmd.DrawMesh(_smokeMesh, Matrix4x4.identity, _material, 0, 2);
+                drew = true;
+            }
+            if (_indexCount > 0 && _mesh != null)
+            {
+                cmd.DrawMesh(_mesh, Matrix4x4.identity, _material, 0, 0);
+                drew = true;
+            }
+            if (drew) FlamePassFrames++;
         }
 
         public override void Kill()
@@ -853,9 +972,11 @@ namespace FFXU.Runtime.Looks.Fire
             _cachedDraw = null;
             _cachedIdOf = null;
             CoreUtils.Destroy(_mesh);
+            CoreUtils.Destroy(_smokeMesh);
             CoreUtils.Destroy(_cubeMesh);
             CoreUtils.Destroy(_material);
             _mesh = null;
+            _smokeMesh = null;
             _cubeMesh = null;
             _material = null;
         }

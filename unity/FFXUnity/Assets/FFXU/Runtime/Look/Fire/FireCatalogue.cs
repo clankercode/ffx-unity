@@ -83,7 +83,11 @@ namespace FFXU.Runtime.Looks.Fire
         }
     }
 
-    /// <summary>Remastered rendering recipe shared by every fire instance of a <see cref="FireType"/>.</summary>
+    /// <summary>
+    /// Remastered style recipe shared by every fire instance of a <see cref="FireType"/>.
+    /// Lane B131: holds geometry bounds and flame/ember style only — strength, opacity, smoke share,
+    /// flicker, light power and ember count all come from <see cref="FireCatalogue.ApplyStrengthRule"/>.
+    /// </summary>
     internal readonly struct FireRecipe
     {
         public readonly float BaseRadius;
@@ -93,12 +97,18 @@ namespace FFXU.Runtime.Looks.Fire
         public readonly float MaxRadius;
         public readonly float MinHeight;
         public readonly float MaxHeight;
-        public readonly float Intensity;
-        public readonly float LightPower;
+        /// <summary>Flame silhouette taper (0.35 broad billowing .. 0.85 slim teardrop candle).</summary>
+        public readonly float FlameTaper;
+        /// <summary>Domain-warp &amp; sway liveliness (0.45 calm candle .. 1.15 billowing wreckage).</summary>
+        public readonly float Turbulence;
+        /// <summary>Maximum embers at full measured strength (0 for candles .. 18 for campfires).</summary>
+        public readonly int MaxEmbers;
+        /// <summary>Relative ember quad size for this archetype style.</summary>
+        public readonly float EmberScale;
 
         public FireRecipe(float baseRadius, float baseHeight, float baseOffsetY,
             float minRadius, float maxRadius, float minHeight, float maxHeight,
-            float intensity, float lightPower)
+            float flameTaper, float turbulence, int maxEmbers, float emberScale)
         {
             BaseRadius = baseRadius;
             BaseHeight = baseHeight;
@@ -107,8 +117,10 @@ namespace FFXU.Runtime.Looks.Fire
             MaxRadius = maxRadius;
             MinHeight = minHeight;
             MaxHeight = maxHeight;
-            Intensity = intensity;
-            LightPower = lightPower;
+            FlameTaper = flameTaper;
+            Turbulence = turbulence;
+            MaxEmbers = maxEmbers;
+            EmberScale = emberScale;
         }
     }
 
@@ -188,21 +200,39 @@ namespace FFXU.Runtime.Looks.Fire
     /// </summary>
     internal static class FireCatalogue
     {
+        /// <summary>Neutral fallback look used only while a culled fire has 0 Classic samples yet.</summary>
+        internal static readonly FireLookMetrics UnmeasuredFallbackLook = new FireLookMetrics
+        {
+            MeanLum = 0.30f,
+            PeakLum = 0.65f,
+            Opacity = 0.42f,
+            ColorR = 1.00f,
+            ColorG = 0.65f,
+            ColorB = 0.20f,
+            Warmth = 0.80f,
+            SmokeShare = 0.00f,
+            Flicker = 0.08f,
+            HeightFlicker = 0.04f,
+            Aspect = 1.40f,
+            FlameQuads = 16,
+            SmokeQuads = 0,
+        };
+
         private static readonly FireRecipe[] Recipes =
         {
             default, // None
-            // TempleBrazier: Kilika, Besaid, Baaj, Bevelle, Guadosalam, Remiem temple braziers
-            new FireRecipe(4.6f, 16.5f, -1.5f, 1.4f, 18.0f, 4.0f, 64.0f, 0.65f, 0.45f),
-            // Torch: standing and wall torches
-            new FireRecipe(2.8f, 10.5f, -1.0f, 1.0f, 14.0f, 3.0f, 42.0f, 0.62f, 0.40f),
-            // Candle: small interior temple/hut candles
-            new FireRecipe(1.6f, 5.5f, -0.3f, 0.6f, 6.0f, 1.8f, 16.0f, 0.58f, 0.30f),
-            // Campfire: wood campfires and bonfires
-            new FireRecipe(4.2f, 12.5f, -1.2f, 1.5f, 16.0f, 4.0f, 48.0f, 0.72f, 0.55f),
-            // WreckageFire: burning Al Bhed Home / Bikanel ruins
-            new FireRecipe(7.5f, 24.0f, -4.0f, 1.8f, 18.0f, 5.0f, 64.0f, 0.70f, 0.45f),
-            // HeroCampfire: handled by FireReplacement's CampfireKey path
-            new FireRecipe(4.2f, 12.5f, -1.2f, 1.5f, 16.0f, 4.0f, 48.0f, 0.72f, 0.55f),
+            // TempleBrazier: bold lapping tongues, moderate rising embers
+            new FireRecipe(4.6f, 16.5f, -1.5f, 1.4f, 18.0f, 4.0f, 64.0f, 0.55f, 1.00f, 14, 1.00f),
+            // Torch: crisp medium-tapered lively flame, smaller sparks
+            new FireRecipe(2.8f, 10.5f, -1.0f, 1.0f, 14.0f, 3.0f, 42.0f, 0.65f, 0.85f, 10, 0.85f),
+            // Candle: slim calm teardrop, zero rising sparks
+            new FireRecipe(1.6f, 5.5f, -0.3f, 0.6f, 6.0f, 1.8f, 16.0f, 0.85f, 0.45f, 0, 0.00f),
+            // Campfire: broad wood-bed flame, rich rising embers
+            new FireRecipe(4.2f, 12.5f, -1.2f, 1.5f, 16.0f, 4.0f, 48.0f, 0.40f, 1.05f, 18, 1.05f),
+            // WreckageFire: broad loose billowing tongues, sparse drifting sparks
+            new FireRecipe(7.5f, 24.0f, -4.0f, 1.8f, 18.0f, 5.0f, 64.0f, 0.35f, 1.15f, 12, 0.85f),
+            // HeroCampfire: handled by FireReplacement's CampfireKey path (same campfire style)
+            new FireRecipe(4.2f, 12.5f, -1.2f, 1.5f, 16.0f, 4.0f, 48.0f, 0.40f, 1.05f, 18, 1.05f),
         };
 
         /// <summary>
@@ -355,10 +385,58 @@ namespace FFXU.Runtime.Looks.Fire
         }
 
         /// <summary>
+        /// Lane B131: single shared strength rule across every fire in every room.
+        /// Derives intensity, opacity/alpha, core temperature, smoke share, flicker amplitude, light power,
+        /// and active ember count directly from the game's measured Classic fire (<paramref name="look"/>),
+        /// using <paramref name="style"/> for silhouette and ember style only (never hand-set strength).
+        /// </summary>
+        internal static void ApplyStrengthRule(ref FireSource src, in FireLookMetrics look, in FireRecipe style)
+        {
+            float meanLum = Mathf.Clamp01(look.MeanLum);
+            float peakLum = Mathf.Clamp01(look.PeakLum);
+            float opacity = Mathf.Clamp01(look.Opacity);
+
+            float strength = Mathf.Clamp(0.45f * meanLum + 0.35f * peakLum + 0.20f * opacity, 0.10f, 1.00f);
+            float intensity = Mathf.Clamp(Mathf.Lerp(0.16f, 1.05f, strength), 0.16f, 1.05f);
+            float alpha = Mathf.Clamp(Mathf.Lerp(0.20f, 1.00f, Mathf.Clamp01(0.65f * opacity + 0.35f * peakLum)), 0.20f, 1.00f);
+            float tempScale = Mathf.Clamp(Mathf.Lerp(0.44f, 0.96f, Mathf.Clamp01((peakLum - 0.18f) / 0.78f)), 0.44f, 0.96f);
+
+            // Smoke share: direct Classic smoke draws (non-additive dark/neutral or subtractive), plus diffuse faint wisps
+            // (multi-quad low-peak, low-opacity plumes that read as smoky wisps in Classic).
+            float faintWispSmoke = 0f;
+            if (peakLum < 0.52f && opacity < 0.45f && look.FlameQuads >= 16)
+            {
+                float dim = Mathf.Clamp01((0.52f - peakLum) / 0.22f);
+                float thin = Mathf.Clamp01((0.45f - opacity) / 0.22f);
+                faintWispSmoke = 0.35f * dim * thin;
+            }
+            float smokeShare = Mathf.Clamp(Mathf.Max(look.SmokeShare, faintWispSmoke), 0f, 0.65f);
+
+            float flickerAmp = Mathf.Clamp(look.Flicker * 1.6f, 0.04f, 0.28f);
+            float lightPower = Mathf.Clamp(Mathf.Lerp(0.14f, 0.78f, strength) * (1f - 0.45f * smokeShare), 0.08f, 0.80f);
+            float emberActivity = Mathf.Clamp01(0.12f + 0.88f * strength) * (1f - 0.50f * smokeShare);
+            int emberCount = style.MaxEmbers > 0
+                ? Mathf.Clamp(Mathf.RoundToInt(style.MaxEmbers * emberActivity), 1, style.MaxEmbers)
+                : 0;
+
+            src.Intensity = intensity;
+            src.Alpha = alpha;
+            src.TempScale = tempScale;
+            src.SmokeShare = smokeShare;
+            src.FlickerAmp = flickerAmp;
+            src.LightPower = lightPower;
+            src.FlameTaper = style.FlameTaper;
+            src.Turbulence = style.Turbulence;
+            src.EmberScale = style.EmberScale;
+            src.EmberCount = emberCount;
+            src.HasLookStyle = true;
+        }
+
+        /// <summary>
         /// Builds the exact 1-for-1 <see cref="FireSource"/> for a live <see cref="FpEntry"/>.
         /// Uses the fire's Classic-draw measurement (<paramref name="measured"/>) when available, falling back to the
-        /// archetype's unscaled <see cref="FireRecipe"/> only while the fire (and its siblings) have not emitted any
-        /// draws yet (e.g. culled behind the game camera at room entry).
+        /// archetype's unscaled bounds and <see cref="UnmeasuredFallbackLook"/> only while the fire (and its siblings)
+        /// have not emitted any draws yet (e.g. culled behind the game camera at room entry).
         /// </summary>
         internal static FireSource BuildSource(in FpEntry entry, in FireRule rule, string id,
             in FireMeasuredSize measured = default, bool hasMeasured = false)
@@ -394,17 +472,20 @@ namespace FFXU.Runtime.Looks.Fire
 
             float lightRadius = FireDetector.LightRadiusFor(radius);
             float lightReach = FireDetector.LightReachFor(radius);
-            return new FireSource
+            var src = new FireSource
             {
                 Base = basePos,
                 Radius = radius,
                 Height = height,
                 LightRadius = lightRadius,
                 LightReach = lightReach,
-                Intensity = recipe.Intensity,
-                LightPower = recipe.LightPower,
                 Seed = FireDetector.HashId(id),
             };
+            if (hasMeasured && measured.HasLook)
+                ApplyStrengthRule(ref src, in measured.Look, in recipe);
+            else
+                ApplyStrengthRule(ref src, in UnmeasuredFallbackLook, in recipe);
+            return src;
         }
 
         /// <summary>Total distinct maps covered by the whole-game fire catalogue.</summary>
