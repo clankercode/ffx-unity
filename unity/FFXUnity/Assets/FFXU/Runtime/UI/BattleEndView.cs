@@ -97,6 +97,8 @@ namespace FFXU.Runtime.UI
         internal bool ExchangeOpen => _open && _exchange;
         /// <summary>The spoils screen is up (it takes clicks and the wheel: the cursor shows).</summary>
         internal bool Open => _open;
+        /// <summary>True while the results screen or its closing backdrop fade covers the world.</summary>
+        internal bool Covering => _open || _backdropOpen || _backdrop.GlassFade > 0f;
         internal IReadOnlyList<string> HeldNames => _heldNames;
         /// <summary>Lane B107 checks: 3D spoils stage, counts, opening-frame Render time, and survey preview hook.</summary>
         internal SpoilsModelStage ModelsStage => _modelsStage;

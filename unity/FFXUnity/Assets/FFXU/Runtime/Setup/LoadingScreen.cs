@@ -31,6 +31,7 @@ namespace FFXU.Runtime.Setup
         private LoadingView? _view;
         private PanelSettings? _settings;
         private readonly ShowcaseMemory _memory = new();
+        private readonly LoadingWaitRule _waitRule = new();
         private bool _off;
         private int _nextNote;
         private Func<int, string>? _weaponOf;
@@ -40,6 +41,10 @@ namespace FFXU.Runtime.Setup
         internal static readonly string[] PictureFlags = { "--map-shots", "--map-bench", "--look-shot", "--look-bench", "--battle-ui-shots", "--firstrun-shot-dir", "--movie-screenshot" };
         /// <summary>True while the screen is up (or fading); the check and the timing read it.</summary>
         internal bool Shown { get; private set; }
+        /// <summary>True on frames where LateUpdate passed waiting=true to LoadingView.</summary>
+        internal bool Waiting => _view?.Waiting ?? false;
+        /// <summary>Current opacity of LoadingView (0..1).</summary>
+        internal float Alpha => _view?.Alpha ?? 0f;
         /// <summary>True while the screen is at full opacity.</summary>
         internal bool FullyShown => _view?.FullyShown ?? false;
         /// <summary>The spare staged during play, and whether the screen's first visible frame already showed its model.</summary>
@@ -63,7 +68,8 @@ namespace FFXU.Runtime.Setup
             bool check = GameSettings.Arg("loading-check") != null;
             _off = GameSettings.Flag("no-loading-screen")
                 || IsAutomated(Environment.GetCommandLineArgs(), GameSettings.Int("devsave", 0)) && !check
-                    && !GameSettings.Flag("selftest-popin") && !GameSettings.Flag("selftest-load-hold");
+                    && !GameSettings.Flag("selftest-popin") && !GameSettings.Flag("selftest-load-hold")
+                    && !GameSettings.Flag("selftest-results-load-flash");
             if (check) StartCoroutine(Check(GameSettings.Arg("loading-check")!));
         }
 
@@ -113,8 +119,17 @@ namespace FFXU.Runtime.Setup
                 _nextNote = Time.frameCount + 30;
                 _memory.Note(snapshot.Actors, _weaponOf ??= Weapon);
             }
-            bool waiting = !shown && MapPrefetch.IsMapLevel(level) && SetupFlow.Instance is not { Covering: true }
-                && MovieView.Instance is not { PictureVisible: true };
+            bool resultsCovering = snapshot.Menus.BattleEnd.Open
+                || Ui.Instance?.Battle?.End is { Covering: true };
+            bool waiting = _waitRule.ShouldWait(
+                world.MapLevel,
+                level,
+                MapPrefetch.IsMapLevel(level),
+                snapshot.World.Battle,
+                resultsCovering,
+                SetupFlow.Instance is { Covering: true },
+                MovieView.Instance is { PictureVisible: true },
+                Time.realtimeSinceStartupAsDouble);
             // Build during play too, so the next showcase can be instantiated before a wait begins.
             if (_view == null) { if (!waiting && !shown) return; Build(); }
             _view!.Tick(waiting, Time.realtimeSinceStartupAsDouble, world.Library, _memory);

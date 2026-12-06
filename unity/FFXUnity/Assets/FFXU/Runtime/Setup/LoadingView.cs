@@ -49,6 +49,10 @@ namespace FFXU.Runtime.Setup
         private bool _waiting;
         /// <summary>The screen is (at least partly) up.</summary>
         internal bool Visible => _alpha > 0;
+        /// <summary>Current opacity (0..1), for diagnostics and self-checks.</summary>
+        internal float Alpha => _alpha;
+        /// <summary>Whether the last Tick saw waiting == true, for diagnostics and self-checks.</summary>
+        internal bool Waiting => _waiting;
         /// <summary>The screen is fully up (for the check's pictures).</summary>
         internal bool FullyShown => _alpha >= 1;
         /// <summary>The showcase's model, once it has been drawn this wait; empty before.</summary>
