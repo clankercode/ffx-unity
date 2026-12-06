@@ -42,6 +42,12 @@ namespace FFXU.Shadow
 
         private long _updates;
         private long _overlapNotes;
+        /// <summary>The last update replayed (-1: none yet); the updates between it and the one observed are replayed
+        /// too, while the native side still keeps their records.</summary>
+        private long _lastReplayed = -1;
+        private long _missedUpdates;
+        /// <summary>How many updates' records the native side keeps (<c>atel_shadow.rs</c>'s <c>KEEP</c>).</summary>
+        public const int Kept = 8;
 
         public AtelVmCheckpoint(bool lockstep, long plantAt, bool reseed = false)
         {
@@ -62,41 +68,27 @@ namespace FFXU.Shadow
                 c.Report.MissingSample(new ShadowSample(c.Update, Id, "record"), "record", "no native game");
                 return true;
             }
-            int n = c.Native.AtelShadowLog(c.Update, ref _log);
             var at = new ShadowSample(c.Update, Id, "update " + c.Update.ToString(CultureInfo.InvariantCulture));
-            if (n < 0)
+            // every update since the last one replayed, oldest first (a run without lockstep skips frames)
+            long from = c.Update;
+            if (_lastReplayed >= 0 && c.Update > _lastReplayed)
             {
-                _noRecord = true;
-                c.Report.MissingSample(at, "record", "the plug-in has no Atel record (ffxu_atel_shadow_log)");
-                return true;
+                from = Math.Max(_lastReplayed + 1, (long)c.Update - (Kept - 1));
+                _missedUpdates += from - (_lastReplayed + 1);
             }
-            if (n == 0)
+            bool any = false;
+            for (long u = from; u <= c.Update; u++)
+            {
+                int r = ReplayUpdate(c, (uint)u);
+                if (r < 0) return true;
+                any |= r > 0;
+            }
+            _lastReplayed = c.Update;
+            if (!any)
             {
                 // the update ran no script (a movie, a load) or is older than the kept window: nothing to replay
                 c.Report.NotComparable(Id, "record", "no record kept for the update");
                 return false;
-            }
-            _update = c.Update;
-            _callsThisUpdate.Clear();
-            long mismatchedBefore = _replay.Mismatched;
-            _replay.CallEnded = (start, same, mem) => CallEnded(c, start, same);
-            bool ok;
-            try { ok = _replay.Replay(_log, n); }
-            catch (FormatException e)
-            {
-                c.Report.Compare(at, "record", "readable", e.Message);
-                return true;
-            }
-            finally { _replay.CallEnded = null; }
-            c.Report.Ran(Id);
-            _updates++;
-            foreach (var o in _replay.Overlaps)
-                if (_overlapNotes++ < 8) c.Report.Note($"atelVm: overlap at update {c.Update}: {o}");
-            foreach (var m in _replay.LastMismatches)
-            {
-                var where = new ShadowSample(c.Update, Id, m.Call);
-                c.Report.Compare(where, Field(m.Field), m.CSharp, m.Native, m.Field);
-                if (_mismatchNotes++ < 8) c.Report.Note(Describe(c.Update, m));
             }
             if (_lockstep) CompareWorkers(c, at);
             if (_replay.Vm.Planted is { } planted && _mismatchNotes < 9)
@@ -104,9 +96,45 @@ namespace FFXU.Shadow
             return true;
         }
 
-        private void CallEnded(ShadowContext c, AtelLogRecord start, bool same)
+        /// <summary>Replays update <paramref name="update"/>'s record: 1 replayed, 0 none kept, -1 the plug-in has no
+        /// record at all (reported).</summary>
+        private int ReplayUpdate(ShadowContext c, uint update)
         {
-            var at = new ShadowSample(c.Update, Id, start.Tag == (byte)'R' ? "Script_Run" : "AtelDecodeSignal");
+            int n = c.Native!.AtelShadowLog(update, ref _log);
+            var at = new ShadowSample(update, Id, "update " + update.ToString(CultureInfo.InvariantCulture));
+            if (n < 0)
+            {
+                _noRecord = true;
+                c.Report.MissingSample(at, "record", "the plug-in has no Atel record (ffxu_atel_shadow_log)");
+                return -1;
+            }
+            if (n == 0) return 0;
+            _update = update;
+            _callsThisUpdate.Clear();
+            _replay.CallEnded = (start, same, mem) => CallEnded(c, update, start, same);
+            try { _replay.Replay(_log, n); }
+            catch (FormatException e)
+            {
+                c.Report.Compare(at, "record", "readable", e.Message);
+                return 1;
+            }
+            finally { _replay.CallEnded = null; }
+            c.Report.Ran(Id);
+            _updates++;
+            foreach (var o in _replay.Overlaps)
+                if (_overlapNotes++ < 8) c.Report.Note($"atelVm: overlap at update {update}: {o}");
+            foreach (var m in _replay.LastMismatches)
+            {
+                var where = new ShadowSample(update, Id, m.Call);
+                c.Report.Compare(where, Field(m.Field), m.CSharp, m.Native, m.Field);
+                if (_mismatchNotes++ < 8) c.Report.Note(Describe(update, m));
+            }
+            return 1;
+        }
+
+        private void CallEnded(ShadowContext c, uint update, AtelLogRecord start, bool same)
+        {
+            var at = new ShadowSample(update, Id, start.Tag == (byte)'R' ? "Script_Run" : "AtelDecodeSignal");
             // one check per call: it replayed to its end with every instruction, call and line the same
             if (same) c.Report.Compare(at, "call", "same", "same");
         }
@@ -204,6 +232,7 @@ namespace FFXU.Shadow
             string I(long v) => v.ToString(CultureInfo.InvariantCulture);
             string P(long v) => _updates == 0 ? "0" : ((double)v / _updates).ToString("0.#", CultureInfo.InvariantCulture);
             r["atelVm.updates"] = I(_updates);
+            r["atelVm.updatesMissed"] = I(_missedUpdates);
             r["atelVm.computedBytes"] = I(t.ComputedBytes);
             r["atelVm.takenBytes"] = I(t.TakenBytes);
             r["atelVm.takenBytes.call"] = I(t.CallBytes);

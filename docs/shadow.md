@@ -154,7 +154,9 @@ fills it from the record's seeds, as the first draft did (`reseeds` counts them;
 update that just ended, then steps one (`ffxu_step(1)`), so no update is skipped. In lockstep the workers that ran are
 also compared with B68's live sample at the same boundary (`ffxu_atel_workers`, "ATLW"): `worker.entry`,
 `worker.level`, `worker.wait`, `worker.pc` (paths `atelVm.ctrl[N].worker[I].level[L].pc`), from the C# VM's view of the
-update's end. Without lockstep updates the player drew no frame for are skipped and counted.
+update's end. Without lockstep the checkpoint replays every update since the last one it replayed while the native
+side still keeps its record (the last eight), so a frame the player skipped is still replayed in order; updates older
+than that are counted (`run.atelVm.updatesMissed`), and the bytes they changed then show up as taken (`outside`).
 
 `--shadow-plant=N` flips bit 0 of the first integer add (`14`) the C# VM runs from instruction N on, once: the replay
 must report it (`atelVm.ctrl.worker.local` or the stack slot it lands in) and `--shadow-strict` exits 1.
@@ -163,8 +165,8 @@ Run totals (`run.atelVm.*`):
 - Calls and checks: `calls`, `callsMatched`, `callsMismatched`, `instructions`, `externalCalls`, `nativesReplayed`,
   `linesCompared`, `workerChecks`.
 - Modes: `lockstep`, `reseed`, `reseeds`.
-- What was computed vs. taken (above): `updates`, `computedBytes`, `takenBytes` (`.call`, `.outside`, `.new`,
-  `.resync`), `takenResults`, `overlapBytes`, `checkedInstructions`, `checkedCalls`, `perUpdate`.
+- What was computed vs. taken (above): `updates`, `updatesMissed`, `computedBytes`, `takenBytes` (`.call`,
+  `.outside`, `.new`, `.resync`), `takenResults`, `overlapBytes`, `checkedInstructions`, `checkedCalls`, `perUpdate`.
 
 What slice 1 does not do: the natives themselves and the driver (`Atel_RunCtrlWorkers`) stay the game's. Their
 writes are taken, and counted as taken. Slice 2 moves the natives and the driver to C#, so `takenBytes.call` and
