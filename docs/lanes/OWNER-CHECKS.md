@@ -527,6 +527,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     wrap within their row instead of running under each other. Is any row hidden, cut or overlapped at your size?
     Result:
 
+75. **Effects cost less on update frames** (lane B76 `fx-capture-cost`; landed d3f97519; in the first build after
+    060). Nothing should look different: the effects (fire, sparks, pyreflies, battle magic) are built from the game's
+    draws as before, only with less work. Their share of a game update in Besaid fell from about 3.3 ms to 0.9 ms
+    (Classic Besaid 276 → 302 fps on x-left). Walk Besaid and fight a battle with spells in both looks: does any effect
+    look different, flicker, or go missing?
+    Result:
+
 ## Done
 
 (None yet.)

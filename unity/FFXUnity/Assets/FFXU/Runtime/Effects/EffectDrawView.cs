@@ -50,6 +50,19 @@ namespace FFXU.Runtime.Effects
             public float Blur;
             private readonly Dictionary<uint, List<string>> _names = new();
 
+            // Lane B76: what each vertex is, worked out once as the capture is decoded instead of in every pass over
+            // it (the build's primitives, Sanitise, the blend's starts): PointValid (EffectDrawView.ValidPoint) and
+            // ColourSet (not Unset). Known only for a decoded capture (Clear forgets them); any other frame works
+            // them out when asked (VertexFlags).
+            internal const byte PointValid = 1, ColourSet = 2;
+            // (empty until a decode needs them: the always-1x list keeps up to 160 frames that are never decoded)
+            private byte[] _flags = Array.Empty<byte>();
+            private bool _flagsKnown;
+            // decoded vertices whose point is out of range: Sanitise's work (0: nothing to do)
+            private int _invalidPoints;
+            // the decode's scratch for a draw's 16-bit indices
+            private ushort[] _wireIndices = Array.Empty<ushort>();
+
             public Frame() : this(8192, 16384) { }
 
             /// <summary>Lane B43: a frame sized for <paramref name="vertices"/> and <paramref name="indices"/> (it grows as needed).</summary>
@@ -85,15 +98,48 @@ namespace FFXU.Runtime.Effects
 
             internal void Clear()
             {
+                _flagsKnown = false; _invalidPoints = 0;
                 Draws.Clear(); Events.Clear(); VertexCount = IndexCount = BlendCount = 0;
                 DistortionFlags = 0; DistortionVertices = DistortionIndices = 0; Blur = 0; Update = 0; GlowAfterMain = false;
             }
 
-            public bool Decode(byte[] bytes, int length)
+            public bool Decode(byte[] bytes, int length) => Decode(bytes, length, false);
+
+            /// <summary>Lane B76: <paramref name="reference"/> decodes the vertices as before the lane (a vertex at a
+            /// time, no flags), for the checks that the one-pass decode gives the same capture.</summary>
+            internal bool Decode(byte[] bytes, int length, bool reference)
             {
                 Clear();
-                if (length < 24 || length > bytes.Length || !Read(bytes.AsSpan(0, length))) { Clear(); return false; }
+                if (length < 24 || length > bytes.Length || !Read(bytes.AsSpan(0, length), reference)) { Clear(); return false; }
+                if (reference) _flagsKnown = false;
                 return true;
+            }
+
+            /// <summary>
+            /// Lane B76: each vertex's flags (<see cref="PointValid"/>, <see cref="ColourSet"/>) for the first
+            /// <see cref="VertexCount"/> vertices as they are now: kept from the decode (and Sanitise), else worked out
+            /// afresh for a frame filled another way (the always-1x mix, the checks).
+            /// </summary>
+            internal byte[] VertexFlags()
+            {
+                if (_flagsKnown) return _flags;
+                Grow(ref _flags, VertexCount);
+                for (int i = 0; i < VertexCount; i++) _flags[i] = Flag(Positions[i], Colours[i]);
+                return _flags;
+            }
+
+            /// <summary>
+            /// Lane B76: <see cref="EffectDrawView.Sanitise"/> on this frame: every vertex whose point is out of range
+            /// moves to the origin (and its flags say its point is valid). A decoded capture knows whether it has any
+            /// such vertex, so the pass is skipped where none is (most captures).
+            /// </summary>
+            internal void SanitisePositions()
+            {
+                if (!_flagsKnown) { Sanitise(Positions, VertexCount); return; }
+                if (_invalidPoints == 0) return;
+                for (int i = 0; i < VertexCount; i++)
+                    if ((_flags[i] & PointValid) == 0) { Positions[i] = Vector3.zero; _flags[i] |= PointValid; }
+                _invalidPoints = 0;
             }
 
             public bool ApplyTopologies(byte[] bytes, int length)
@@ -110,7 +156,7 @@ namespace FFXU.Runtime.Effects
                 return true;
             }
 
-            private bool Read(ReadOnlySpan<byte> b)
+            private bool Read(ReadOnlySpan<byte> b, bool reference)
             {
                 if (U32(b, 0) != 0x52445846) return false;
                 int version = U16(b, 4);
@@ -161,13 +207,48 @@ namespace FFXU.Runtime.Effects
                     d.Vertices = (int)v; d.IndexCount = (int)n; d.First = VertexCount; d.IndexFirst = IndexCount;
                     VertexCount += (int)v; IndexCount += (int)n;
                     Grow(ref Positions, VertexCount); Grow(ref Colours, VertexCount); Grow(ref Uvs, VertexCount); Grow(ref Indices, IndexCount);
-                    var pos = MemoryMarshal.Cast<byte, Vector3>(b.Slice(at, 12 * (int)v)); at += 12 * (int)v;
-                    for (int k = 0; k < pos.Length; ++k) Positions[d.First + k] = Gd.Space.Point(pos[k]);
+                    if (reference)
+                    {
+                        // before lane B76 (kept for the checks)
+                        var pos = MemoryMarshal.Cast<byte, Vector3>(b.Slice(at, 12 * (int)v)); at += 12 * (int)v;
+                        for (int k = 0; k < pos.Length; ++k) Positions[d.First + k] = Gd.Space.Point(pos[k]);
+                        MemoryMarshal.Cast<byte, Color>(b.Slice(at, 16 * (int)v)).CopyTo(Colours.AsSpan(d.First)); at += 16 * (int)v;
+                        MemoryMarshal.Cast<byte, Vector2>(b.Slice(at, 8 * (int)v)).CopyTo(Uvs.AsSpan(d.First)); at += 8 * (int)v;
+                        for (int k = 0; k < n; ++k, at += 2) Indices[d.IndexFirst + k] = U16(b, at);
+                        Draws.Add(d);
+                        continue;
+                    }
+                    Grow(ref _flags, VertexCount);
+                    // lane B76: block copies, then one pass over the draw's vertices: the X mirror
+                    // (Gd.Space.Point: -x, y, z) and what each vertex is (see VertexFlags)
+                    MemoryMarshal.Cast<byte, Vector3>(b.Slice(at, 12 * (int)v)).CopyTo(Positions.AsSpan(d.First)); at += 12 * (int)v;
                     MemoryMarshal.Cast<byte, Color>(b.Slice(at, 16 * (int)v)).CopyTo(Colours.AsSpan(d.First)); at += 16 * (int)v;
                     MemoryMarshal.Cast<byte, Vector2>(b.Slice(at, 8 * (int)v)).CopyTo(Uvs.AsSpan(d.First)); at += 8 * (int)v;
-                    for (int k = 0; k < n; ++k, at += 2) Indices[d.IndexFirst + k] = U16(b, at);
+                    var positions = Positions; var colours = Colours; var flags = _flags;
+                    for (int k = d.First, end = d.First + (int)v; k < end; ++k)
+                    {
+                        ref var p = ref positions[k];
+                        p.x = -p.x;
+                        // Flag(p, c), written out (Mono doesn't inline it)
+                        int f = p.x < 1e7f && p.x > -1e7f && p.y < 1e7f && p.y > -1e7f && p.z < 1e7f && p.z > -1e7f ? PointValid : 0;
+                        if (f == 0) _invalidPoints++;
+                        ref readonly var c = ref colours[k];
+                        if (c.r >= -.001f && c.r <= 8 && c.g >= -.001f && c.g <= 8 && c.b >= -.001f && c.b <= 8 && c.a >= -.001f && c.a <= 8)
+                            f |= ColourSet;
+                        flags[k] = (byte)f;
+                    }
+                    if (BitConverter.IsLittleEndian)
+                    {
+                        // the wire's 16-bit indices, one block copy into a scratch array (Unity's Mono indexes spans slowly)
+                        if (n > _wireIndices.Length) _wireIndices = new ushort[Math.Max((int)n, _wireIndices.Length * 2)];
+                        MemoryMarshal.Cast<byte, ushort>(b.Slice(at, 2 * (int)n)).CopyTo(_wireIndices); at += 2 * (int)n;
+                        var wire = _wireIndices; var indices = Indices;
+                        for (int k = 0, to = d.IndexFirst; k < n; ++k, ++to) indices[to] = wire[k];
+                    }
+                    else for (int k = 0; k < n; ++k, at += 2) Indices[d.IndexFirst + k] = U16(b, at);
                     Draws.Add(d);
                 }
+                _flagsKnown = !reference;
                 if (version == 1) return at == b.Length;
                 if (b.Length - at < 16) return false;
                 DistortionFlags = U32(b, at); Blur = BitConverter.Int32BitsToSingle((int)U32(b, at + 4));
@@ -183,6 +264,18 @@ namespace FFXU.Runtime.Effects
                 for (int k = 0; k < dn; ++k, at += 2) DistortionTriangles[k] = U16(b, at);
                 return true;
             }
+        }
+
+        /// <summary>
+        /// Lane B76: a vertex's flags (<see cref="Frame.PointValid"/>, <see cref="Frame.ColourSet"/>): exactly
+        /// <see cref="ValidPoint"/> and not <see cref="Unset"/>, written out (Mono calls the Mathf and Vector3 helpers).
+        /// </summary>
+        internal static byte Flag(in Vector3 p, in Color c)
+        {
+            int f = p.x < 1e7f && p.x > -1e7f && p.y < 1e7f && p.y > -1e7f && p.z < 1e7f && p.z > -1e7f ? Frame.PointValid : 0;
+            if (c.r >= -.001f && c.r <= 8 && c.g >= -.001f && c.g <= 8 && c.b >= -.001f && c.b <= 8 && c.a >= -.001f && c.a <= 8)
+                f |= Frame.ColourSet;
+            return (byte)f;
         }
 
         internal static void Grow<T>(ref T[] array, int count)
