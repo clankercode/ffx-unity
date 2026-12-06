@@ -926,6 +926,21 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   - `ClothView.cs:221` still calls `view.Interpolates` when the motion isn't measured (two transforms per character).
   - Remastered kami01 draws 409 more than Classic (GPU 2.82 ms, still fine).
   - Single 24-40 ms present stalls stay in the bench's max: the present-wait recorder runs 1-2 frames late.
+  Items 3, 4 and 6 (blob shadows, the 61 ms foliage room set-up, `Actors()`) went to lane B83 `frame-leftovers`
+  (agy, 2026-12-06 12:20).
+
+## C-track (the C# game)
+
+- **C1 shadow harness** (`docs/lanes/briefs/C1-shadow-harness.md`). **Landed b4279e36** (085dfab4; agy review: land
+  with follow-ups, 1 fix 04a9261a: the room-script checkpoint is now paired to the snapshot's room, so a room change
+  during a boot transition can't double-count or compare two rooms). `--shadow` runs C0's readers beside the native
+  game on every drawn update: 912/832/748/939 checks on saves 7/15/27 and save 7's battle, 0 mismatch; a planted
+  mismatch is reported with the update, checkpoint, resource, field path and both values, and `--shadow-strict`
+  exits 1. Off means off: no object or per-frame work without `--shadow` (bench +0.03 ms, noise); sweep exact; the
+  player grows 197 KB. Post-land: .NET tests 15/0/1, EditMode 1318/1311/0/7. Left for C2 (the Atel VM):
+  - `ShadowCheckpoint.cs:13` mentions `--shadow-lockstep`, which C2 adds.
+  - `IShadowNative` doesn't expose `ffxu_atel_workers` ("ATLW") yet; C2 adds it with lockstep.
+  - roomScript costs 128-349 ms per room with `--shadow` (B68's native disassembly); fine for a debug flag.
 
 ## Design
 
