@@ -20,6 +20,7 @@ namespace FFXU.Runtime
         private long _holdAt = -1;
         private double _heldSince = -1;
         private bool _slowed, _done;
+        private readonly SelfTestProgress _stall = new("Besaid");
         private BesaidTest(StateView3D world, string? shot, bool besaid)
         {
             _world = world; _shot = shot; _besaid = besaid;
@@ -47,6 +48,8 @@ namespace FFXU.Runtime
                 return;
             }
             if (host.View.Current is not { } s) return;
+            if (_stall.Check(time, $"besaid map {s.World.Map} models {_world.Posed.Models}", s.Update, "the Besaid scene to load"))
+            { Finish(false, _stall.Message); return; }
             if (_absoluteHold >= 0 && CanStartHold(_absoluteHold, _world.ModelsPending) && !HoldExact(host, s.Update, time)) return;
             if (!MapPrefetch.IsMapLevel(s.World.Level) || _world.MapLevel != s.World.Level) return;
             if (_besaid && (s.World.Map != 70 || !s.World.PlayerControl || _world.Posed.PosedBones <= 40 || _world.ObjectsPlaced == 0 || _world.Morphed.Meshes == 0)) return;
