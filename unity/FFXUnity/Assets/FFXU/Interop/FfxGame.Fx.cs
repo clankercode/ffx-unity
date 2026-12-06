@@ -15,6 +15,13 @@ namespace FFXU.Interop
 
         [DllImport("ffx_unity_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern long ffxu_fx_owned_update();
+        [DllImport("ffx_unity_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern void ffxu_fx_set_cull_bypass(int on);
+        [DllImport("ffx_unity_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern ulong ffxu_fx_cull_bypassed();
+
+        private bool _noFxCullBypass;
+
         /// <summary>The newest update whose draw owners are stored, or -1.</summary>
         public long FxOwnedUpdate => ffxu_fx_owned_update();
         /// <summary>The effect hooks installed, as bits (15: all four, once the game has started).</summary>
@@ -23,5 +30,40 @@ namespace FFXU.Interop
         public int FxEventsInto(ref byte[] buffer) => CopyInto(ffxu_fx_events(_game, out var b), b, ref buffer);
         /// <summary>The recreated effects' owners of an update's effect draws (a count, then a word per draw).</summary>
         public int FxDrawOwnersInto(uint update, ref byte[] buffer) => CopyInto(ffxu_fx_draw_owners(_game, update, out var b), b, ref buffer);
+
+        /// <summary>
+        /// Lane B110: bypasses the game's field-effect camera-frustum cull (<c>pppCheckViewCylinder</c>) while an FFXU
+        /// camera mode is drawing, or restores the game's exact visibility test in Game camera mode.
+        /// </summary>
+        public void SetFxCullBypass(bool on)
+        {
+            if (_noFxCullBypass) return;
+            try
+            {
+                ffxu_fx_set_cull_bypass(on ? 1 : 0);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noFxCullBypass = true;
+            }
+        }
+
+        /// <summary>Lane B110: how many <c>pppCheckViewCylinder</c> checks were bypassed since boot (diagnostics).</summary>
+        public ulong FxCullBypassed
+        {
+            get
+            {
+                if (_noFxCullBypass) return 0;
+                try
+                {
+                    return ffxu_fx_cull_bypassed();
+                }
+                catch (EntryPointNotFoundException)
+                {
+                    _noFxCullBypass = true;
+                    return 0;
+                }
+            }
+        }
     }
 }
