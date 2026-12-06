@@ -147,9 +147,24 @@ namespace FFXU.Runtime.UI.Battle
     /// </summary>
     public static class SpoilsModelRules
     {
+        // The process's own --spoils-3d, parsed once: Active() runs every frame while the results are open, and
+        // GameSettings.Arg builds its "--spoils-3d=" prefix string on each call (review: per-frame allocation).
+        private static bool _processParsed;
+        private static bool? _process;
+
         public static bool? CliOverride(Func<string, string?>? arg = null)
         {
-            string? raw = (arg ?? GameSettings.Arg)("spoils-3d");
+            if (arg != null) return Parse(arg("spoils-3d"));
+            if (!_processParsed)
+            {
+                _process = Parse(GameSettings.Arg("spoils-3d"));
+                _processParsed = true;
+            }
+            return _process;
+        }
+
+        private static bool? Parse(string? raw)
+        {
             if (string.IsNullOrEmpty(raw)) return null;
             if (raw is "on" or "On" or "ON") return true;
             if (raw is "off" or "Off" or "OFF") return false;
