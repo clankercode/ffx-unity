@@ -3,6 +3,7 @@
 // (see THIRD-PARTY-NOTICES.md). Changes for Unity: verify classic effects and cloth and capture battle FX.
 using System;
 using System.IO;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Effects;
 using UnityEngine;
 using System.Collections;
@@ -22,6 +23,7 @@ namespace FFXU.Runtime
         private uint _lastShotUpdate;
         private double _lastInput, _effectMs, _clothMs;
         private long _allocated;
+private bool _allocKnown = true;
         private readonly SelfTestProgress _stall = new("Effects");
         private EffectsTest(EffectsRuntime runtime) => _runtime = runtime;
         internal static EffectsTest Create(EffectsRuntime runtime) =>
@@ -56,11 +58,13 @@ namespace FFXU.Runtime
             // Wait for the F3 rolling window to fill with the live Besaid sample.
             if (++_samples < 240) return;
             long bytes = _runtime.AllocatedBytes;
-            if (bytes != 0) { _allocFrames++; _allocated += bytes; }
+            if (bytes > 0) { _allocFrames++; _allocated += bytes; }
+            else if (bytes < 0) _allocKnown = false;
             _effectMs += _runtime.EffectCpu.Mean;
             _clothMs += _runtime.ClothCpu.Mean;
             if (_samples < 360) return;
-            Finish(true, $"beach {world.MapLevel} shown, {Summary()}; F3 CPU effects {_effectMs/121:F3} ms, cloth {_clothMs/121:F3} ms, {_allocFrames}/121 allocating ticks ({_allocated} bytes)");
+            Finish(true, $"beach {world.MapLevel} shown, {Summary()}; F3 CPU effects {_effectMs/121:F3} ms, cloth {_clothMs/121:F3} ms, "
+                + (_allocKnown ? $"{_allocFrames}/121 allocating ticks ({_allocated} bytes)" : AllocCounter.NotMeasurable));
         }
 
         private string Summary()

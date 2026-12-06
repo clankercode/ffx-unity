@@ -4,6 +4,7 @@ using System;
 using System.Diagnostics;
 using Unity.Profiling;
 using UnityEngine;
+using FFXU.Runtime.Allocation;
 using Debug = UnityEngine.Debug;
 
 namespace FFXU.Runtime.Looks
@@ -157,7 +158,7 @@ namespace FFXU.Runtime.Looks
             if (id < 0 || id >= _count) return default;
             var auto = Slots[id].Marker.Auto();
             if (!Enabled) return new Scope(auto, -1, 0, 0);
-            return new Scope(auto, id, Stopwatch.GetTimestamp(), GC.GetAllocatedBytesForCurrentThread());
+            return new Scope(auto, id, Stopwatch.GetTimestamp(), AllocCounter.TotalBytes());
         }
 
         public static void ReadFrame(int id, int frame, out double ms, out long bytes, out int calls)
@@ -188,7 +189,7 @@ namespace FFXU.Runtime.Looks
                 if (_id >= 0)
                 {
                     long dt = Stopwatch.GetTimestamp() - _startTicks;
-                    long db = GC.GetAllocatedBytesForCurrentThread() - _startBytes;
+                    long db = AllocCounter.Since(_startBytes);
                     int frame = Time.frameCount;
                     int idx = frame & (Ring - 1);
                     ref var s = ref Slots[_id];
@@ -196,13 +197,14 @@ namespace FFXU.Runtime.Looks
                     {
                         s.Frames[idx] = frame;
                         s.Ticks[idx] = dt;
-                        s.Bytes[idx] = db > 0 ? db : 0;
+                        s.Bytes[idx] = db >= 0 ? db : -1;
                         s.Calls[idx] = 1;
                     }
                     else
                     {
                         s.Ticks[idx] += dt;
                         if (db > 0) s.Bytes[idx] += db;
+                        else if (db < 0) s.Bytes[idx] = -1;
                         s.Calls[idx]++;
                     }
                 }

@@ -4,6 +4,7 @@ using System.Globalization;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
+using FFXU.Runtime.Allocation;
 
 namespace FFXU.Runtime
 {
@@ -48,6 +49,7 @@ namespace FFXU.Runtime
         private bool _measure;
         private int _frames;
         private long _ticks, _bytes, _maxBytes;
+        private bool _allocKnown = true;
 #endif
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -134,12 +136,18 @@ namespace FFXU.Runtime
             if (_measure)
             {
                 if (_frames == 900)
-                    Debug.Log($"FFXU FPS HUD: 300 frames, {_bytes} B total, {_maxBytes} B max per callback, " +
-                        $"{1000.0 * _ticks / System.Diagnostics.Stopwatch.Frequency / 300:F4} ms/frame (refresh + mesh)");
+                    {
+                        if (_allocKnown && AllocCounter.Available)
+                            Debug.Log($"FFXU FPS HUD: 300 frames, {_bytes} B total, {_maxBytes} B max per callback, " +
+                                $"{1000.0 * _ticks / System.Diagnostics.Stopwatch.Frequency / 300:F4} ms/frame (refresh + mesh)");
+                        else
+                            Debug.Log($"FFXU FPS HUD: 300 frames, {AllocCounter.NotMeasurable}, " +
+                                $"{1000.0 * _ticks / System.Diagnostics.Stopwatch.Frequency / 300:F4} ms/frame (refresh + mesh)");
+                    }
                 if (_frames < 901) _frames++;
                 if (Measuring)
                 {
-                    long bytes = GC.GetAllocatedBytesForCurrentThread();
+                    long bytes = AllocCounter.TotalBytes();
                     long ticks = System.Diagnostics.Stopwatch.GetTimestamp();
                     Refresh();
                     Record(bytes, ticks);
@@ -245,7 +253,7 @@ namespace FFXU.Runtime
 #if !FFXU_RELEASE || UNITY_EDITOR
             if (_measure && Measuring)
             {
-                long bytes = GC.GetAllocatedBytesForCurrentThread();
+                long bytes = AllocCounter.TotalBytes();
                 long ticks = System.Diagnostics.Stopwatch.GetTimestamp();
                 DrawPlot(context);
                 Record(bytes, ticks);
@@ -261,7 +269,8 @@ namespace FFXU.Runtime
         private void Record(long bytes, long ticks)
         {
             _ticks += System.Diagnostics.Stopwatch.GetTimestamp() - ticks;
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+            long allocated = AllocCounter.Since(bytes);
+            if (allocated < 0) { _allocKnown = false; return; }
             _bytes += allocated;
             _maxBytes = Math.Max(_maxBytes, allocated);
         }

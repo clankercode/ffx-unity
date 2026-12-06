@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using UnityEngine;
+using FFXU.Runtime.Allocation;
 
 namespace FFXU.Runtime.Effects
 {
@@ -46,7 +47,7 @@ namespace FFXU.Runtime.Effects
             var s = view?.Current;
             // lane B27: a frame the effects do not tick draws each capture as it is (ClassicEffect's _ffx_fx_t)
             if (host?.Game == null || world == null || s == null || world.MapLevel != s.World.Level) { EffectDrawView.SetBlendWeight(1); return; }
-            long alloc = GC.GetAllocatedBytesForCurrentThread();
+            long alloc = AllocCounter.TotalBytes();
             long start = Stopwatch.GetTimestamp();
             _remaster.Poll(host.Game, s); // first: a taken event's classic draws are skipped
             Draw.Tick(host.Game, s, view.Decoded, world.TextureRequests, view.Cut ? 1 : view.Alpha, RunningSpeedNow.Of(host.Game), view.Span);
@@ -67,7 +68,7 @@ namespace FFXU.Runtime.Effects
             Cloth.Tick(host.Game, view, world, _pending != world.ModelsPending || _models != world.Posed.Models);
             _pending = world.ModelsPending; _models = world.Posed.Models;
             long end = Stopwatch.GetTimestamp();
-            AllocatedBytes = GC.GetAllocatedBytesForCurrentThread() - alloc;
+            AllocatedBytes = AllocCounter.Since(alloc);
             EffectCpu.Add((float)((mid-start)/(double)Stopwatch.Frequency));
             ClothCpu.Add((float)((end-mid)/(double)Stopwatch.Frequency));
             _test?.Tick(host, world);

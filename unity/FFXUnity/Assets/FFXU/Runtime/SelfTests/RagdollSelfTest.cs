@@ -495,7 +495,11 @@ namespace FFXU.Runtime
                     const double accepted = .4;
                     Verdict(Math.Max(fallingMs, _costHookMs) < accepted,
                         $"three ragdolls cost {fallingMs:F3} ms a frame falling and {_costHookMs:F3} lying, at 60 fps (under {accepted:F1}, the owner's accepted cost)");
-                    Verdict(fallingBytes + _costBytes == 0, $"nothing allocated a frame ({fallingBytes + _costBytes} bytes)");
+                    // B133 review: -1 is "not measurable in this build", which must not pass as "nothing allocated"
+                    bool bytesKnown = fallingBytes >= 0 && _costBytes >= 0;
+                    Verdict(bytesKnown && fallingBytes + _costBytes == 0, bytesKnown
+                        ? $"nothing allocated a frame ({fallingBytes + _costBytes} bytes)"
+                        : $"nothing allocated a frame: {FFXU.Runtime.Allocation.AllocCounter.NotMeasurable}");
                     _costFree = true;
                     _costPhase = 2; _since = now; _costFrames = 0; _costOnMs = 0;
                     Debug.Log($"ffx selftest ragdolls: cost: uncapped, {_costSeconds} s with ragdolls on from update {s.Update}");
@@ -530,7 +534,7 @@ namespace FFXU.Runtime
             + $"the ragdolls' own time {_costHookMs:F3} ms a frame (most {_costHookMost:F3}, frame {_costSlowest.Frame} of the phase: {_costSlowest.Steps} step(s), "
             + $"Simulate {_costSlowest.StepMs:F3} of it) over {_costHookFrames} frames: Physics.Simulate {_costSplit.StepMs:F3}, "
             + $"the pushers and bounds {_costSplit.FollowMs:F3}, the rest {_costHookMs - _costSplit.StepMs - _costSplit.FollowMs:F3}; {_costSplit.Steps} physics steps "
-            + $"({(double)_costSplit.Steps / Math.Max(1, _costHookFrames):F2} a frame); {_costBytes} bytes allocated (most {_costBytesMost} in a frame)");
+            + $"({(double)_costSplit.Steps / Math.Max(1, _costHookFrames):F2} a frame); {(_costBytes < 0 ? FFXU.Runtime.Allocation.AllocCounter.NotMeasurable : $"{_costBytes} bytes allocated (most {_costBytesMost} in a frame)")}");
 
         private RagdollBody? Body(RagdollDirector director)
         {

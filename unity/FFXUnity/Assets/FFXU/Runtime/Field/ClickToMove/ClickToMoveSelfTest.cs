@@ -136,7 +136,10 @@ namespace FFXU.Runtime.Field.ClickToMove
                 $"ffx click-move cost idle: frames={idleCost.Frames}, ctrlBytes={idleCost.Bytes}, ctrlRays={idleRays}, ctrlMean={idleSelfMs:F4} ms; {idleStats.Format()}"));
             if (idleCost.Bytes != 0)
             {
-                Finish(false, $"idle allocated {idleCost.Bytes} bytes over {idleCost.Frames} frames (must be 0)");
+                // B133 review: -1 is "not measurable in this build"; the zero gate cannot pass on it, so say so
+                Finish(false, idleCost.Bytes < 0
+                    ? $"idle allocation over {idleCost.Frames} frames: {FFXU.Runtime.Allocation.AllocCounter.NotMeasurable} (the check needs 0)"
+                    : $"idle allocated {idleCost.Bytes} bytes over {idleCost.Frames} frames (must be 0)");
                 yield break;
             }
             if (idleRays != 0)

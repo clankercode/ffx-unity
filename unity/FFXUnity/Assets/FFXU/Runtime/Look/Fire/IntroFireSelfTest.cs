@@ -9,6 +9,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Threading;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Effects;
 using FFXU.Runtime.Effects.Remaster;
 using Unity.Profiling;
@@ -688,16 +689,9 @@ namespace FFXU.Runtime.Looks.Fire
             w.WriteLine(sb.ToString());
         }
 
-        // Mono's GetAllocatedBytesForCurrentThread reads 0 in players; Boehm's running total (Linux player) is exact.
-        private static bool _boehm = Application.platform == RuntimePlatform.LinuxPlayer;
-        [System.Runtime.InteropServices.DllImport("libmonobdwgc-2.0.so", EntryPoint = "GC_get_total_bytes")]
-        private static extern UIntPtr BoehmTotalBytes();
-        private static long AllocatedBytes()
-        {
-            if (!_boehm) return -1;
-            try { return (long)BoehmTotalBytes(); }
-            catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { _boehm = false; return -1; }
-        }
+        // The one shared cumulative counter (B133): Boehm's running total in players, the editor's own in the editor;
+        // -1 where a build has no source.
+        private static long AllocatedBytes() => AllocCounter.TotalBytes();
 
         private IEnumerator RunPyreflyBench(GameHost host, EffectsRuntime effects, FireRuntime fireRt, Func<bool> late)
         {
