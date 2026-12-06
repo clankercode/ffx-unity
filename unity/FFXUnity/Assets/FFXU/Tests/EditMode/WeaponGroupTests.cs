@@ -640,5 +640,42 @@ namespace FFXU.Tests.EditMode
             ActorGroup.CollectHeldSlots(actors, 2, heldBy2);
             Assert.That(heldBy2, Is.Empty);
         }
+
+        [Test]
+        public void IsPortraitSlot_CameraCutAwayAndBackHasNoOneFrameWeaponBlink()
+        {
+            var identityWorld = new float[16];
+            identityWorld[0] = identityWorld[5] = identityWorld[10] = identityWorld[15] = 1f;
+            var bones = new List<Bone> { new Bone() };
+
+            // Frame T: battle camera just cut away from Kimahri (slot 3) and his lance (slot 13); portraitSlots still
+            // only holds {3} from frame T-1 when Kimahri was drawn. Lance must already resolve as portrait-only.
+            var actorsCutAway = new List<Actor>
+            {
+                new Actor { Slot = 3, Id = 0x0004, Parent = -1, Drawn = false, Hidden = GameStateView.BattleCameraHideBits, Alpha = 1f, World = identityWorld, Bones = bones },
+                new Actor { Slot = 13, Id = 0x4011, Parent = 3, Drawn = false, Hidden = GameStateView.BattleCameraHideBits, Alpha = 1f, World = identityWorld, Bones = bones },
+            };
+            var battle = new BattleView { InBattle = true, BattlerCount = 1 };
+            battle.Battlers[0] = new BattlerInfo { Index = 3, Slot = 3, Flags = 0x11 };
+            var portraitSlots = new HashSet<ushort> { 3 };
+
+            Assert.That(StateView3D.IsPortraitSlot(3, -1, actorsCutAway, portraitSlots, battle), Is.True);
+            Assert.That(StateView3D.IsPortraitSlot(13, 3, actorsCutAway, portraitSlots, battle), Is.True,
+                "lance stays active on HiddenLayer on the exact frame camera cuts away, without waiting for Ui.LateUpdate");
+
+            // Frame T+1: camera cuts back to Wakka (slot 4, now Drawn=true) while his Blitzball (slot 14) is hidden;
+            // even if portraitSlots still contains {4, 14} from frame T, the thrown Blitzball must NOT stay portrait-only.
+            var actorsCutBack = new List<Actor>
+            {
+                new Actor { Slot = 4, Id = 0x0005, Parent = -1, Drawn = true, Hidden = 0, Alpha = 1f, World = identityWorld, Bones = bones },
+                new Actor { Slot = 14, Id = 0x4021, Parent = 4, Drawn = false, Hidden = GameStateView.BattleCameraHideBits, Alpha = 1f, World = identityWorld, Bones = bones },
+            };
+            var battleWakka = new BattleView { InBattle = true, BattlerCount = 1 };
+            battleWakka.Battlers[0] = new BattlerInfo { Index = 4, Slot = 4, Flags = 0x11 };
+            var staleSlots = new HashSet<ushort> { 4, 14 };
+
+            Assert.That(StateView3D.IsPortraitSlot(14, 4, actorsCutBack, staleSlots, battleWakka), Is.False,
+                "hidden weapon on a newly-drawn holder is deactivated immediately without a 1-frame HiddenLayer linger");
+        }
     }
 }
