@@ -62,7 +62,7 @@ namespace FFXU.Runtime.RoomMap
         private static readonly Color32 SkirtColour = new(255, 255, 255, 255), GateColour = new(255, 255, 255, 255);
 
         /// <summary>How far past the floor the field reaches: what fades out around the room lies within it.</summary>
-        public static float Reach(Bounds b) => Mathf.Clamp(Mathf.Max(b.size.x, b.size.z) * .3f, 40, 170);
+        public static float Reach(Bounds b) => Mathf.Clamp(Mathf.Max(b.size.x, b.size.z) * .45f, 40, 170);
 
         /// <summary>
         /// The reach in a room whose geometry ends near its floor (an interior): no further than half way from the
