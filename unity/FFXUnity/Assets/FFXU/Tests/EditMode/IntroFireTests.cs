@@ -16,10 +16,10 @@ public sealed class IntroFireTests
 {
     // These tests need the Remastered fire look; pin it instead of reading the machine's saved look (lane B125).
     [SetUp]
-    public void PinTheRemasteredLook() => LiveLook.ResetForTest(classic: false, pinned: false);
+    public void SetUp() => LiveLook.ResetForTest(classic: false, pinned: false);
 
     [TearDown]
-    public void ForgetTheLook() => LiveLook.ForgetForTest();
+    public void TearDown() => LiveLook.ForgetForTest();
 
     private static EffectDrawView.Frame MakeUi2dFrame(float blackAlpha, bool withCredits)
     {
@@ -2216,13 +2216,13 @@ public sealed class IntroFireTests
             Assert.That(FireCatalogue.TryMatch("znkd06", 0, out var heroRule), Is.True);
             Assert.That(heroRule.Type, Is.EqualTo(FireType.HeroCampfire));
 
-            // FpEntry binary decode round-trip.
+            // FpEntry binary decode round-trip (including FlagEnded from Fp_End / run + 0x1d).
             var raw = new byte[4 + 32];
             System.BitConverter.GetBytes(1).CopyTo(raw, 0);
             System.BitConverter.GetBytes((ushort)7).CopyTo(raw, 4);
             System.BitConverter.GetBytes((ushort)3).CopyTo(raw, 6);
             System.BitConverter.GetBytes((ushort)12).CopyTo(raw, 8);
-            System.BitConverter.GetBytes(FpEntry.FlagActive).CopyTo(raw, 10);
+            System.BitConverter.GetBytes((ushort)(FpEntry.FlagActive | FpEntry.FlagEnded)).CopyTo(raw, 10);
             System.BitConverter.GetBytes(27.3f).CopyTo(raw, 12);
             System.BitConverter.GetBytes(10.0f).CopyTo(raw, 16);
             System.BitConverter.GetBytes(-74.6f).CopyTo(raw, 20);
@@ -2234,6 +2234,7 @@ public sealed class IntroFireTests
             Assert.That(decoded[0].EntryIndex, Is.EqualTo(7));
             Assert.That(decoded[0].ProgIndex, Is.EqualTo(3));
             Assert.That(decoded[0].IsActive, Is.True);
+            Assert.That(decoded[0].IsEnded, Is.True);
             Assert.That(decoded[0].Pos.x, Is.EqualTo(-27.3f).Within(1e-4f), "Gd.Space.Point converts Godot X to Unity X");
 
             rt = go.AddComponent<FireRuntime>();
@@ -2345,5 +2346,345 @@ public sealed class IntroFireTests
         foreach (var r in FireCatalogue.Rules)
             if (r.HideOnly)
                 Assert.That(primaries.Contains(r.LevelKey), Is.True, $"{r.LevelKey}'s helper layer {r.ProgIndex} sits on a catalogued fire");
+    }
+
+    [Test]
+    public void CataloguedFiresSizeFromClassicDrawsOncePerVisitWithYawInvarianceAndZeroAlloc()
+    {
+        EffectDrawView.Frame MakeBillboards(string id, Vector3 entryPos, float width, float height, float baseOffset,
+            float yawDeg, int coreQuads = 1, bool addDownwindSparks = false, bool addSmoke = false, bool addOversizedHalo = false)
+        {
+            var frame = new EffectDrawView.Frame();
+            float rad = yawDeg * Mathf.Deg2Rad;
+            Vector3 right = new Vector3(Mathf.Cos(rad), 0f, Mathf.Sin(rad));
+            var warm = new Color(0.95f, 0.48f, 0.08f, 0.65f);
+
+            void AddDraw(Vector3 center, float w, float h, int quads, Color col, uint flags, bool sparkOffset = false)
+            {
+                int first = frame.VertexCount;
+                int idxFirst = frame.IndexCount;
+                for (int q = 0; q < quads; q++)
+                {
+                    Vector3 shift = sparkOffset ? new Vector3(55f + q * 8f, 12f, 0f) : Vector3.zero;
+                    Vector3 c = center + shift;
+                    int v = first + q * 4;
+                    int ix = idxFirst + q * 6;
+                    frame.Positions[v + 0] = c - right * (w * 0.5f);
+                    frame.Positions[v + 1] = c + right * (w * 0.5f);
+                    frame.Positions[v + 2] = c + right * (w * 0.5f) + Vector3.up * h;
+                    frame.Positions[v + 3] = c - right * (w * 0.5f) + Vector3.up * h;
+                    for (int k = 0; k < 4; k++) frame.Colours[v + k] = col;
+                    frame.Indices[ix + 0] = q * 4 + 0; frame.Indices[ix + 1] = q * 4 + 1; frame.Indices[ix + 2] = q * 4 + 2;
+                    frame.Indices[ix + 3] = q * 4 + 0; frame.Indices[ix + 4] = q * 4 + 2; frame.Indices[ix + 5] = q * 4 + 3;
+                }
+                frame.VertexCount += quads * 4;
+                frame.IndexCount += quads * 6;
+                frame.Draws.Add(new EffectDrawView.Draw
+                {
+                    Pass = EffectDrawView.PassMain, Flags = flags, First = first, Vertices = quads * 4,
+                    IndexFirst = idxFirst, IndexCount = quads * 6, BlendAt = -1
+                });
+            }
+
+            Vector3 baseAt = new Vector3(entryPos.x, entryPos.y + baseOffset, entryPos.z);
+            AddDraw(baseAt, width, height, coreQuads, warm, 0xA);
+            if (addDownwindSparks)
+                AddDraw(baseAt, 2f, 3f, 2, warm, 0xA, sparkOffset: true);
+            if (addSmoke)
+                AddDraw(baseAt + Vector3.up * 8f, 40f, 60f, 4, new Color(0.25f, 0.25f, 0.25f, 0.4f), 0x8);
+            if (addOversizedHalo)
+                AddDraw(baseAt - Vector3.up * 10f, 80f, 80f, 1, warm, 0xA);
+            return frame;
+        }
+
+        // 1. Yaw invariance (0 deg vs 45 deg): identical radius, height, and vertical offset.
+        var pos = new Vector3(20f, 12f, -30f);
+        var f0 = MakeBillboards("klyt05-fp0", pos, width: 12f, height: 22f, baseOffset: -2f, yawDeg: 0f);
+        var f45 = MakeBillboards("klyt05-fp0", pos, width: 12f, height: 22f, baseOffset: -2f, yawDeg: 45f);
+        Assert.That(FireDetector.MeasureCataloguedFire(f0, _ => "klyt05-fp0", "klyt05-fp0", pos, out var m0), Is.True);
+        Assert.That(FireDetector.MeasureCataloguedFire(f45, _ => "klyt05-fp0", "klyt05-fp0", pos, out var m45), Is.True);
+        Assert.That(m0.Radius, Is.EqualTo(12f * FireDetector.MeasuredRadiusFactor).Within(0.01f));
+        Assert.That(m45.Radius, Is.EqualTo(m0.Radius).Within(0.01f), "horizontal diameter is invariant to billboard yaw");
+        Assert.That(m45.Height, Is.EqualTo(22f * FireDetector.MeasuredHeightFactor).Within(0.01f));
+        Assert.That(m45.OffsetY, Is.EqualTo(-2f + 22f * FireDetector.MeasuredBaseFraction).Within(0.01f));
+
+        // 2. Downwind sparks, alpha-blended smoke, and oversized square halos do not inflate core flame bounds.
+        var noisy = MakeBillboards("klyt01-fp3", pos, width: 10f, height: 18f, baseOffset: -1.5f, yawDeg: 30f,
+            coreQuads: 8, addDownwindSparks: true, addSmoke: true, addOversizedHalo: true);
+        Assert.That(FireDetector.MeasureCataloguedFire(noisy, _ => "klyt01-fp3", "klyt01-fp3", pos, out var mNoisy), Is.True);
+        Assert.That(mNoisy.Radius, Is.EqualTo(10f * FireDetector.MeasuredRadiusFactor).Within(0.15f), "sparks/smoke/halo rejected");
+        Assert.That(mNoisy.Height, Is.EqualTo(18f * FireDetector.MeasuredHeightFactor).Within(0.15f));
+
+        // 2b. Single-quad camera-projected lens flare (klyt01 pattern) and single-quad ambient candle halo (bsyt04 pattern)
+        //     are excluded when multi-quad warm flame draws exist.
+        var candleFrame = new EffectDrawView.Frame();
+        int vStart = 0, iStart = 0;
+        // Multi-quad (3 quads = 12 verts) warm alpha-blended candle flame: 1.4u wide x 2.6u tall.
+        for (int q = 0; q < 3; q++)
+        {
+            float w = 0.7f, h = 2.6f, y0 = pos.y - 0.5f;
+            int v = vStart + q * 4;
+            int ix = iStart + q * 6;
+            candleFrame.Positions[v + 0] = new Vector3(pos.x - w, y0, pos.z);
+            candleFrame.Positions[v + 1] = new Vector3(pos.x + w, y0, pos.z);
+            candleFrame.Positions[v + 2] = new Vector3(pos.x + w, y0 + h, pos.z);
+            candleFrame.Positions[v + 3] = new Vector3(pos.x - w, y0 + h, pos.z);
+            for (int c = 0; c < 4; c++) candleFrame.Colours[v + c] = new Color(0.50f, 0.31f, 0.06f, 0.24f);
+            int b = q * 4;
+            candleFrame.Indices[ix + 0] = b; candleFrame.Indices[ix + 1] = b + 1; candleFrame.Indices[ix + 2] = b + 2;
+            candleFrame.Indices[ix + 3] = b; candleFrame.Indices[ix + 4] = b + 2; candleFrame.Indices[ix + 5] = b + 3;
+        }
+        candleFrame.VertexCount = 12;
+        candleFrame.IndexCount = 18;
+        candleFrame.Draws.Add(new EffectDrawView.Draw
+        {
+            Pass = EffectDrawView.PassMain, Flags = 0x8, First = vStart, Vertices = 12,
+            IndexFirst = iStart, IndexCount = 18, BlendAt = -1,
+        });
+        // Single-quad (4 verts) 9u wide additive ambient halo around the candle.
+        vStart = candleFrame.VertexCount; iStart = candleFrame.IndexCount;
+        candleFrame.Positions[vStart + 0] = new Vector3(pos.x - 4.5f, pos.y - 4.5f, pos.z);
+        candleFrame.Positions[vStart + 1] = new Vector3(pos.x + 4.5f, pos.y - 4.5f, pos.z);
+        candleFrame.Positions[vStart + 2] = new Vector3(pos.x + 4.5f, pos.y + 4.5f, pos.z);
+        candleFrame.Positions[vStart + 3] = new Vector3(pos.x - 4.5f, pos.y + 4.5f, pos.z);
+        for (int c = 0; c < 4; c++) candleFrame.Colours[vStart + c] = new Color(0.50f, 0.41f, 0.20f, 0.14f);
+        candleFrame.Indices[iStart + 0] = 0; candleFrame.Indices[iStart + 1] = 1; candleFrame.Indices[iStart + 2] = 2;
+        candleFrame.Indices[iStart + 3] = 0; candleFrame.Indices[iStart + 4] = 2; candleFrame.Indices[iStart + 5] = 3;
+        candleFrame.VertexCount += 4;
+        candleFrame.IndexCount += 6;
+        candleFrame.Draws.Add(new EffectDrawView.Draw
+        {
+            Pass = EffectDrawView.PassMain, Flags = 0xa, First = vStart, Vertices = 4,
+            IndexFirst = iStart, IndexCount = 6, BlendAt = -1,
+        });
+        Assert.That(FireDetector.MeasureCataloguedFire(candleFrame, _ => "bsyt04-fp0", "bsyt04-fp0", pos, out var mCandle), Is.True);
+        Assert.That(mCandle.Radius, Is.EqualTo(1.4f * FireDetector.MeasuredRadiusFactor).Within(0.05f), "candle ambient halo rejected");
+        Assert.That(mCandle.Height, Is.EqualTo(2.6f * FireDetector.MeasuredHeightFactor).Within(0.05f));
+
+        // 3. FireRuntime settles once per visit, locks, propagates sibling ProgIndex measurement to culled fires,
+        //    preserves locked size across F7 toggle, clears on room change, and allocates 0 bytes in steady state.
+        var go = new GameObject("fire-size-visit-test");
+        var camGo = new GameObject("fire-size-visit-cam");
+        var cam = camGo.AddComponent<Camera>();
+        FireRuntime? rt = null;
+        bool? savedOverride = FireLook.Override;
+        bool savedLegacy = FireDetector.LegacyDetection;
+        try
+        {
+            EffectReplacements.Reset();
+            FireDetector.LegacyDetection = false;
+            FireLook.Override = true;
+            EffectReplacements.SetEnabled(FireLook.Setting, true);
+
+            rt = go.AddComponent<FireRuntime>();
+            rt.InitForTest();
+            var ctx = new EffectContext(1f / 60f, 0.0, null, cam, true, null, Matrix4x4.identity);
+            var buf = new FireSource[8];
+
+            // Two klyt05 prog=0 fires: fp0 is visible (emits draws), fp1 is initially culled (0 draws).
+            var entries = new List<FpEntry>
+            {
+                new FpEntry { EntryIndex = 0, ProgIndex = 0, StateFlags = FpEntry.FlagActive, Pos = pos, Scale = new Vector3(0.5f, 0.5f, 0.5f) },
+                new FpEntry { EntryIndex = 1, ProgIndex = 0, StateFlags = FpEntry.FlagActive, Pos = pos + new Vector3(40f, 0f, 0f), Scale = new Vector3(1.0f, 1.0f, 1.0f) },
+            };
+            System.Func<int, string?> fp0Only = _ => "klyt05-fp0";
+            int rev = 1;
+            for (int k = 0; k < FireRuntime.MeasuredSettleSamples; k++)
+            {
+                rt.StepDetection("/map/klyt/klyt05/", "/map/klyt/klyt05/", true, f0, fp0Only, rev++, assumeMaster: true, fpEntries: entries);
+                rt.Fire!.Tick(null, ctx);
+            }
+
+            Assert.That(rt.TryGetMeasuredSize(0, out var locked0, out int s0), Is.True);
+            Assert.That(s0, Is.EqualTo(FireRuntime.MeasuredSettleSamples), "fp0 locked after settle samples");
+            Assert.That(rt.TryGetMeasuredSize(1, out _, out int s1), Is.False, "culled fp1 has no own draws yet");
+
+            int n = rt.Fire!.CopyActiveSources(buf);
+            Assert.That(n, Is.EqualTo(2));
+            Assert.That(buf[0].Radius, Is.EqualTo(locked0.Radius).Within(0.01f), "fp0 uses its own measured radius");
+            Assert.That(buf[1].Radius, Is.EqualTo(locked0.Radius * 2f).Within(0.05f), "culled sibling fp1 inherits normalized prog measurement scaled by entry.Scale");
+
+            // Once locked, a later wild frame does NOT overwrite fp0's locked size and allocates zero bytes.
+            var wild = MakeBillboards("klyt05-fp0", pos, width: 35f, height: 60f, baseOffset: 5f, yawDeg: 0f);
+            Allocations.None("catalogued fire locked steady state", () =>
+            {
+                for (int k = 0; k < 16; k++)
+                {
+                    rt.StepDetection("/map/klyt/klyt05/", "/map/klyt/klyt05/", true, wild, fp0Only, rev++, assumeMaster: true, fpEntries: entries);
+                    rt.Fire!.Tick(null, ctx);
+                }
+            });
+            rt.Fire!.CopyActiveSources(buf);
+            Assert.That(buf[0].Radius, Is.EqualTo(locked0.Radius).Within(0.01f), "locked measurement stays fixed for the rest of the visit");
+
+            // F7 Classic -> Remastered in the same room preserves locked measurement.
+            FireLook.Override = false;
+            rt.StepDetection("/map/klyt/klyt05/", "/map/klyt/klyt05/", true, wild, fp0Only, rev++, assumeMaster: true, fpEntries: entries);
+            FireLook.Override = true;
+            rt.StepDetection("/map/klyt/klyt05/", "/map/klyt/klyt05/", true, new EffectDrawView.Frame(), _ => null, rev++, assumeMaster: true, fpEntries: entries);
+            rt.Fire!.Tick(null, ctx);
+            rt.Fire!.CopyActiveSources(buf);
+            Assert.That(buf[0].Radius, Is.EqualTo(locked0.Radius).Within(0.01f), "F7 toggle preserves visit measurements");
+
+            // Fp_End (native clears FlagActive and sets FlagEnded) extinguishes fp0 immediately.
+            var ended0 = entries[0]; ended0.StateFlags = FpEntry.FlagEnded; entries[0] = ended0;
+            rt.StepDetection("/map/klyt/klyt05/", "/map/klyt/klyt05/", true, f0, fp0Only, rev++, assumeMaster: true, fpEntries: entries);
+            rt.Fire!.Tick(null, ctx);
+            Assert.That(rt.Fire!.ActiveFires, Is.EqualTo(1), "Fp_End extinguishes fire immediately");
+            Assert.That(EffectReplacements.IsRegistered("klyt05-fp0"), Is.False);
+
+            // Leaving the room wipes measurements so the next visit measures fresh.
+            rt.StepDetection("/map/klyt/klyt01/", "/map/klyt/klyt01/", true, new EffectDrawView.Frame(), _ => null, rev++, assumeMaster: true, fpEntries: new List<FpEntry>());
+            Assert.That(rt.TryGetMeasuredSize(0, out _, out _), Is.False, "room change clears cached measurements");
+        }
+        finally
+        {
+            FireDetector.LegacyDetection = savedLegacy;
+            FireLook.Override = savedOverride;
+            rt?.DisposeForTest();
+            Object.DestroyImmediate(go);
+            Object.DestroyImmediate(camGo);
+            EffectReplacements.Reset();
+        }
+    }
+
+    [Test]
+    public void BuildSourcePreservesVerticalMidpointWhenMaxHeightClampsGiantFire()
+    {
+        var ruleWreck = new FireRule("azit06", 0, FireType.WreckageFire, expectedCount: 3);
+        var giantEntry = new FpEntry
+        {
+            EntryIndex = 0, ProgIndex = 0, StateFlags = FpEntry.FlagActive,
+            Pos = new Vector3(430f, 0f, 870f), Scale = new Vector3(6f, 6f, 6f),
+        };
+        // Classic plume spans [-180, +212] -> measured Height=255, OffsetY=-110 (midpoint +17.5).
+        // Capping Height at MaxHeight=64 must keep the midpoint at +17.5 (Base.y = -14.5), not sink to -96.
+        var giantMeasured = new FireMeasuredSize { Radius = 83f, Height = 255f, OffsetY = -110f };
+        var giantSrc = FireCatalogue.BuildSource(in giantEntry, in ruleWreck, "azit06-fp0", in giantMeasured, hasMeasured: true);
+        Assert.That(giantSrc.Radius, Is.EqualTo(18f).Within(1e-4f));
+        Assert.That(giantSrc.Height, Is.EqualTo(64f).Within(1e-4f));
+        Assert.That(giantSrc.Base.y, Is.EqualTo(-14.5f).Within(0.01f), "capped giant fire stays centered on Classic vertical midpoint");
+        Assert.That(giantSrc.Base.y + giantSrc.Height * 0.5f, Is.EqualTo(17.5f).Within(0.01f));
+
+        // Clamping UP to MinHeight (small candle) keeps the base anchored at the wick.
+        var ruleCandle = new FireRule("bsyt04", 0, FireType.Candle, expectedCount: 5);
+        var candleEntry = new FpEntry
+        {
+            EntryIndex = 0, ProgIndex = 0, StateFlags = FpEntry.FlagActive,
+            Pos = new Vector3(11f, 29.5f, -11f), Scale = new Vector3(0.4f, 0.4f, 0.4f),
+        };
+        var candleMeasured = new FireMeasuredSize { Radius = 0.54f, Height = 1.45f, OffsetY = -0.49f };
+        var candleSrc = FireCatalogue.BuildSource(in candleEntry, in ruleCandle, "bsyt04-fp0", in candleMeasured, hasMeasured: true);
+        Assert.That(candleSrc.Height, Is.EqualTo(1.8f).Within(1e-4f));
+        Assert.That(candleSrc.Base.y, Is.EqualTo(29.5f - 0.49f).Within(0.01f), "clamping up to MinHeight keeps wick base unchanged");
+    }
+
+    [Test]
+    public void MeasureCataloguedFireKeepsLargeMultiQuadPlumesAndIsolatesBattleAndDelayedLighting()
+    {
+        var pos = new Vector3(0f, 10f, 0f);
+        var warm = new Color(0.95f, 0.48f, 0.08f, 0.55f);
+
+        // 1. Multi-quad large wreckage plume (90u wide x 95u tall, aspect 1.05) + wide flat ring (80u x 8u):
+        //    the multi-quad plume stays in Tier 1 (not flagged as OversizedHalo), and the flat ring is rejected.
+        var plumeFrame = new EffectDrawView.Frame();
+        void AddQuads(float w, float h, int quads, float y0)
+        {
+            int first = plumeFrame.VertexCount;
+            int idxFirst = plumeFrame.IndexCount;
+            for (int q = 0; q < quads; q++)
+            {
+                int v = first + q * 4;
+                int ix = idxFirst + q * 6;
+                plumeFrame.Positions[v + 0] = new Vector3(pos.x - w * 0.5f, y0, pos.z);
+                plumeFrame.Positions[v + 1] = new Vector3(pos.x + w * 0.5f, y0, pos.z);
+                plumeFrame.Positions[v + 2] = new Vector3(pos.x + w * 0.5f, y0 + h, pos.z);
+                plumeFrame.Positions[v + 3] = new Vector3(pos.x - w * 0.5f, y0 + h, pos.z);
+                for (int k = 0; k < 4; k++) plumeFrame.Colours[v + k] = warm;
+                plumeFrame.Indices[ix + 0] = q * 4 + 0; plumeFrame.Indices[ix + 1] = q * 4 + 1; plumeFrame.Indices[ix + 2] = q * 4 + 2;
+                plumeFrame.Indices[ix + 3] = q * 4 + 0; plumeFrame.Indices[ix + 4] = q * 4 + 2; plumeFrame.Indices[ix + 5] = q * 4 + 3;
+            }
+            plumeFrame.VertexCount += quads * 4;
+            plumeFrame.IndexCount += quads * 6;
+            plumeFrame.Draws.Add(new EffectDrawView.Draw
+            {
+                Pass = EffectDrawView.PassMain, Flags = 0xA, First = first, Vertices = quads * 4,
+                IndexFirst = idxFirst, IndexCount = quads * 6, BlendAt = -1,
+            });
+        }
+        AddQuads(90f, 95f, quads: 4, y0: pos.y - 40f);
+        AddQuads(80f, 8f, quads: 4, y0: pos.y - 2f); // flat ring must not pull bounds or reject the flame
+        Assert.That(FireDetector.MeasureCataloguedFire(plumeFrame, _ => "azit00-fp1", "azit00-fp1", pos, out var mPlume), Is.True);
+        Assert.That(mPlume.Radius, Is.EqualTo(90f * FireDetector.MeasuredRadiusFactor).Within(0.1f));
+        Assert.That(mPlume.Height, Is.EqualTo(95f * FireDetector.MeasuredHeightFactor).Within(0.1f));
+
+        // 2. Delayed script lighting (inactive at room entry, later activated) and battle -> field round-trip isolation.
+        var go = new GameObject("fire-lifecycle-test");
+        var camGo = new GameObject("fire-lifecycle-cam");
+        var cam = camGo.AddComponent<Camera>();
+        FireRuntime? rt = null;
+        bool? savedOverride = FireLook.Override;
+        bool savedLegacy = FireDetector.LegacyDetection;
+        try
+        {
+            EffectReplacements.Reset();
+            FireDetector.LegacyDetection = false;
+            FireLook.Override = true;
+            EffectReplacements.SetEnabled(FireLook.Setting, true);
+
+            rt = go.AddComponent<FireRuntime>();
+            rt.InitForTest();
+            var ctx = new EffectContext(1f / 60f, 0.0, null, cam, true, null, Matrix4x4.identity);
+            var emptyFrame = new EffectDrawView.Frame();
+            var buf = new FireSource[8];
+            int rev = 1;
+
+            // Fire unlit at room entry (StateFlags = 0) -> nothing drawn, nothing hidden.
+            var azitField = new List<FpEntry>
+            {
+                new FpEntry { EntryIndex = 3, ProgIndex = 3, StateFlags = 0, Pos = pos, Scale = new Vector3(0.5f, 0.5f, 0.5f) },
+            };
+            rt.StepDetection("/map/azit/azit03/", "/map/azit/azit03/", true, emptyFrame, _ => null, rev++, assumeMaster: true, fpEntries: azitField);
+            rt.Fire!.Tick(null, ctx);
+            Assert.That(rt.Fire.ActiveFires, Is.EqualTo(0));
+
+            // Script lights it before draws arrive -> spawns at non-zero recipe fallback size.
+            azitField[0] = new FpEntry { EntryIndex = 3, ProgIndex = 3, StateFlags = FpEntry.FlagActive, Pos = pos, Scale = new Vector3(0.5f, 0.5f, 0.5f) };
+            rt.StepDetection("/map/azit/azit03/", "/map/azit/azit03/", true, emptyFrame, _ => null, rev++, assumeMaster: true, fpEntries: azitField);
+            rt.Fire.Tick(null, ctx);
+            Assert.That(rt.Fire.CopyActiveSources(buf), Is.EqualTo(1));
+            Assert.That(buf[0].Radius, Is.GreaterThan(0f), "newly lit fire before first draw never stays at size 0");
+            Assert.That(buf[0].Height, Is.GreaterThan(0f));
+
+            // Draws arrive -> measures and locks on field size.
+            for (int k = 0; k < FireRuntime.MeasuredSettleSamples; k++)
+            {
+                rt.StepDetection("/map/azit/azit03/", "/map/azit/azit03/", true, plumeFrame, _ => "azit03-fp3", rev++, assumeMaster: true, fpEntries: azitField);
+                rt.Fire.Tick(null, ctx);
+            }
+            Assert.That(rt.TryGetMeasuredSize(3, out _, out int fieldSamples), Is.True);
+            Assert.That(fieldSamples, Is.EqualTo(FireRuntime.MeasuredSettleSamples));
+
+            // Enter battle stage (/btlmap/azit/azit03_a/) -> field measurement cleared; no leak into battle.
+            var azitBattle = new List<FpEntry>
+            {
+                new FpEntry { EntryIndex = 3, ProgIndex = 6, StateFlags = FpEntry.FlagActive, Pos = pos, Scale = new Vector3(0.5f, 0.5f, 0.5f) },
+            };
+            rt.StepDetection("/btlmap/azit/azit03_a/", "/btlmap/azit/azit03_a/", true, emptyFrame, _ => null, rev++, assumeMaster: true, fpEntries: azitBattle);
+            Assert.That(rt.TryGetMeasuredSize(3, out _, out _), Is.False, "field measurement never leaks into battle");
+
+            // Return to field (/map/azit/azit03/) -> battle measurement cleared; measures fresh.
+            rt.StepDetection("/map/azit/azit03/", "/map/azit/azit03/", true, emptyFrame, _ => null, rev++, assumeMaster: true, fpEntries: azitField);
+            Assert.That(rt.TryGetMeasuredSize(3, out _, out _), Is.False, "battle measurement never leaks back into field");
+        }
+        finally
+        {
+            FireDetector.LegacyDetection = savedLegacy;
+            FireLook.Override = savedOverride;
+            rt?.DisposeForTest();
+            Object.DestroyImmediate(go);
+            Object.DestroyImmediate(camGo);
+            EffectReplacements.Reset();
+        }
     }
 }
