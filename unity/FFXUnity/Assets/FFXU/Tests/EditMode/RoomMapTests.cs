@@ -1216,5 +1216,50 @@ namespace FFXU.Tests.EditMode
                 Object.DestroyImmediate(skyMat);
             }
         }
+
+        // ---- room number display and setting (lane B96) -----------------------------------------------------------
+
+        [Test]
+        public void RoomNumberTextFormatsMapAndShortLevel()
+        {
+            Assert.That(MapData.ShortLevel("/map/ptkl/ptkl10/"), Is.EqualTo("ptkl10"));
+            Assert.That(MapData.ShortLevel("/map/klyt/klyt00/"), Is.EqualTo("klyt00"));
+            Assert.That(MapData.ShortLevel("ptkl01"), Is.EqualTo("ptkl01"));
+            Assert.That(MapData.ShortLevel(""), Is.EqualTo(""));
+            Assert.That(MapData.ShortLevel(null), Is.EqualTo(""));
+
+            Assert.That(MapView.RoomNumberText(53, "/map/ptkl/ptkl10/"), Is.EqualTo("Map 53 · ptkl10"));
+            Assert.That(MapView.RoomNumberText(43, "/map/ptkl/ptkl01/"), Is.EqualTo("Map 43 · ptkl01"));
+            Assert.That(MapView.RoomNumberText(18, "/map/klyt/klyt00/"), Is.EqualTo("Map 18 · klyt00"));
+            Assert.That(MapView.RoomNumberText(53, ""), Is.EqualTo("Map 53"));
+            Assert.That(MapView.RoomNumberText(-1, "/map/ptkl/ptkl10/"), Is.EqualTo(""));
+        }
+
+        [Test]
+        public void RoomNumberSettingDefaultsToDevToolsAndTakesOverrides()
+        {
+            var settings = new MapSettings();
+            Assert.That(settings.RoomNumber, Is.EqualTo(-1), "default follows F12 dev tools availability");
+            Assert.That(settings.ShowsRoomNumber(devTools: true), Is.True, "on by default when F12 dev tools are available");
+            Assert.That(settings.ShowsRoomNumber(devTools: false), Is.False, "off by default for release players");
+
+            settings.RoomNumber = 1;
+            Assert.That(settings.ShowsRoomNumber(devTools: false), Is.True, "release player can opt in");
+            settings.RoomNumber = 0;
+            Assert.That(settings.ShowsRoomNumber(devTools: true), Is.False, "dev can turn it off");
+
+            var onArgs = new Dictionary<string, string> { ["minimap-room-number"] = "on" };
+            var offArgs = new Dictionary<string, string> { ["minimap-room-number"] = "off" };
+            Assert.That(settings.WithOverrides(k => onArgs.TryGetValue(k, out var v) ? v : null).ShowsRoomNumber(false), Is.True);
+            settings.RoomNumber = 1;
+            Assert.That(settings.WithOverrides(k => offArgs.TryGetValue(k, out var v) ? v : null).ShowsRoomNumber(true), Is.False);
+
+            var broken = new MapSettings { RoomNumber = 99 };
+            broken.Clamp();
+            Assert.That(broken.RoomNumber, Is.EqualTo(1));
+            broken.RoomNumber = -99;
+            broken.Clamp();
+            Assert.That(broken.RoomNumber, Is.EqualTo(-1));
+        }
     }
 }

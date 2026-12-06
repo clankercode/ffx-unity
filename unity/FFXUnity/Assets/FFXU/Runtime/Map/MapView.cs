@@ -49,6 +49,7 @@ namespace FFXU.Runtime.RoomMap
         private static readonly PauseHolds.Owner PauseOwner = new PauseHolds.Owner("the room map");
         private MapRenderer? _renderer;
         private MapSettings? _run;
+        private bool? _roomNumberOverride;
         private bool _automated, _holding, _captured, _pauseRefused, _wasActive, _available;
 
         // the room
@@ -101,7 +102,10 @@ namespace FFXU.Runtime.RoomMap
         // the UI
         private VisualElement? _root, _dim, _corner, _chrome, _head, _compass, _pins, _caption, _pill;
         private Picture? _picture;
-        private Label? _captionText, _title, _you;
+        private Label? _captionText, _title, _roomId, _you;
+        private int _roomIdMap = int.MinValue;
+        private string _roomIdLevel = "";
+        private bool _roomIdVisible;
         private readonly Label[] _labels = new Label[MaxLabels];
         private int _labelCount;
         private RenderTexture? _icons;
@@ -160,6 +164,7 @@ namespace FFXU.Runtime.RoomMap
             _automated = FpsHud.IsAutomated(args) && !own && GameSettings.Arg("minimap") != "on";
             foreach (var arg in args)
                 if (arg.StartsWith("--minimap", StringComparison.Ordinal)) { _run = UserSettings.Current.Minimap.WithOverrides(GameSettings.Arg); break; }
+            _roomNumberOverride = MapSettings.ParseSwitch(GameSettings.Arg("minimap-room-number"));
             if (own) gameObject.AddComponent<MapSelfTest>();
             // lane B44: the room map in the debug launcher (~); it opens where its own key would
             DebugTools.LauncherEntries.Add("room-map", "Room map (" + OpenKeyName + ")", "The room from above: you, people, exits and treasure.",
@@ -196,6 +201,7 @@ namespace FFXU.Runtime.RoomMap
 
             LoadRoom(game, s);
             Place(game, s);
+            UpdateRoomId();
             bool field = _roomReady && MapPrefetch.IsMapLevel(s.World.Level) && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
                 && !s.World.Battle && !s.World.Paused && !s.World.MapChange && !s.World.SceneLoading && !menu
                 && s.Menus.MainMask == 0 && s.Menus.SaveState == 0 && !s.SphereGrid.Open && !ForceOff;
@@ -458,6 +464,35 @@ namespace FFXU.Runtime.RoomMap
         /// The title and the minimap's caption: the place the game's own save screen names this spot
         /// (<c>ffxu_save_place</c>, then the same dictionary the save screens read), so the two never disagree.
         /// </summary>
+        /// <summary>
+        /// Lane B96: formats the small room identifier shown beside the room map's title
+        /// (e.g. <c>"Map 53 · ptkl10"</c>, <c>"Map 43 · ptkl01"</c>). Empty when no map is loaded.
+        /// </summary>
+        public static string RoomNumberText(int map, string? level)
+        {
+            if (map < 0) return "";
+            string key = MapData.ShortLevel(level);
+            return key.Length > 0 ? $"Map {map} · {key}" : $"Map {map}";
+        }
+
+        private bool ShowsRoomNumber => _roomNumberOverride ?? UserSettings.Current.Minimap.ShowsRoomNumber(BuildFlavor.IsDev);
+
+        private void UpdateRoomId()
+        {
+            if (_roomId == null) return;
+            bool show = _roomReady && _map >= 0 && ShowsRoomNumber;
+            if (show != _roomIdVisible)
+            {
+                _roomIdVisible = show;
+                _roomId.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
+            }
+            if (!show) return;
+            if (_map == _roomIdMap && _level == _roomIdLevel) return;
+            _roomIdMap = _map;
+            _roomIdLevel = _level;
+            _roomId.text = RoomNumberText(_map, _level);
+        }
+
         private void Place(FfxGame game, Snapshot s)
         {
             if (_title == null || !_roomReady) return;
@@ -785,7 +820,10 @@ namespace FFXU.Runtime.RoomMap
             _chrome = Element(_root, "map-chrome");
             _head = Element(_chrome, "map-head");
             Text(_head, "map-kicker", "ROOM MAP");
-            _title = Text(_head, "map-title", "");
+            var titleRow = Element(_head, "map-title-row");
+            _title = Text(titleRow, "map-title", "");
+            _roomId = Text(titleRow, "map-room-id", "");
+            _roomId.style.display = DisplayStyle.None;
             Text(_chrome, "map-badge", "GAME HELD");
             var compass = _compass = Element(_chrome, "map-compass");
             _needle = new Needle();
@@ -972,7 +1010,9 @@ namespace FFXU.Runtime.RoomMap
         private Vector2 HeadSize()
         {
             float w = _head!.resolvedStyle.width, h = _head.resolvedStyle.height;
-            return float.IsNaN(w) || w <= 0 || float.IsNaN(h) || h <= 0 ? new Vector2(Mathf.Max(90, _title!.text.Length * 16), 56) : new Vector2(w, h);
+            return float.IsNaN(w) || w <= 0 || float.IsNaN(h) || h <= 0
+                ? new Vector2(Mathf.Max(90, _title!.text.Length * 16 + (_roomIdVisible ? 130 : 0)), 56)
+                : new Vector2(w, h);
         }
 
         /// <summary>The "YOU" tag's box on the panel: below (1), above (-1), right (2) or left (-2) of the arrow.</summary>
