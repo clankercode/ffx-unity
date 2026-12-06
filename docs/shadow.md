@@ -56,7 +56,7 @@ does not pause the game: the developer save and battle requests are served at th
 | Name | Trigger | C# side (C0) | Native side | Fields |
 | --- | --- | --- | --- | --- |
 | `saveLoad` | `--devsave=N`: the first update after the native side answers the request, then the first settled room | `ViewerSave` (archive `savesforviewer/N`), `SaveState` | the snapshot's `Save` and `World` | `story`, `storage0.storyProgress`, `gil`, `playTime` (native − C# within 0..60 s: it ticks), `frontline`, `backline`, `keyItems`, `sharedCommands`, `items.used/id/count` per slot, `party.*` per character (name, joined, HP/MP and maxima, stats, AP, sphere levels, limit gauge, weapon, armour, commands, overdrive modes), then `map`, `entrance` against the save's return map and entrance |
-| `roomScript` | a new map or event with no map change under way, once B68 names its archive script | `ScriptFile.Parse` of that archive file | B68's parse of the same file (`archive.*`) and controller 0's block in memory (`memory.*`) | `workers` count; per worker `kind`, `entries`, `labels` (offsets, hex), `instructions` (decoded count) |
+| `roomScript` | a new map or event with no map change under way, once B68 names its archive script | `ScriptFile.Parse` of that archive file | B68's parse of the same file (`archive.*`) and controller 0's block in memory (`memory.*`) | `workers` count; per worker `kind`, `entries`, `labels` (offsets, hex), `instructions` (decoded count; the native side is asked for `summary:`, counts without text) |
 | `battleStart` | `--battle=F,G,N`: asks for the battle after 36 updates of field control, compares once the battle runs | `EncounterTable.FormationFile` (the formation file's name), `FormationFile.MonsterSlots` | the battle cameras' file name (FXBC bytes 56..67), the battle view's monsters (index ≥ 20, their id) of the same update | `file`, `monsters` (ids `0x1000|n` in slot order) |
 | `message` | a message window shows new text | `Charset.Glyphs` of the snapshot's `Message.Text` in the game's language | `ffxu_message_text`, what FFXU draws | `text` (opening quotes folded: FFXU turns U+201D into U+201C by context), `quotes` (exact) |
 
@@ -93,7 +93,86 @@ message text, battle view and cameras). Rules: compare only fields both sides ha
 field one name and the exact place as the path; never write to the game; keep `Observe` cheap when the trigger has not
 fired (it is timed as idle).
 
-C2's first checkpoint: run the C# Atel VM for the update the snapshot ended, then compare each worker's PC, wait state
-and entry with B68's live workers (`ffxu_atel_workers`, "ATLW") and the snapshot's script variables. The native side
-gives those per update already; what C2 needs from the harness is a lockstep mode (pause, step one update, compare) for
-the VM, since a VM that falls one update behind must not be compared against the next update's state.
+## atelVm (C2)
+
+The C# Atel VM (`FFXU.Game.Atel.Vm`, game/README.md "C2") runs beside the game on the game's own record of its
+interpreter. With `--shadow` the player calls `ffxu_enable_atel_shadow` before the boot; the native core then chains
+`Script_Run` and `AtelDecodeSignal` (both ported in ffx-rust) and runs each top-level call on the main thread through
+ffx-rust's own interpreter over a recording host (`native/ffx-unity-core/src/atel_shadow.rs`). Without `--shadow`
+nothing is hooked. The record of an update is filed at the next frame boundary under that boundary's snapshot count and
+kept for the last eight updates (`ffxu_atel_shadow_log`; the format is in `native/include/ffx_unity_atel.h`).
+
+The record splits each call into epochs at its external calls: the game functions and the native handlers (a native's
+start, poll and finish function, run on the game). The game's wrappers around them, `Script_CallNative`,
+`Script_PollNative` and `Script_FinishNative`, are interpreter work and run on the recording host: the table reads,
+the camera group's `FLAGS2` flag, and the push of the finish handler's result onto the worker's stack. The record keeps
+the handler's result (`N`'s `EAX`; `F`'s kind and value), and the C# VM makes the flag and the push itself. Per
+epoch it holds every 64-byte line the interpreter touched, as it was before the first touch (`S`), every line it
+wrote, as it was at the epoch's end (`W`), the opcodes run and the external call with its arguments and result. After
+each external call it reads again every line the interpreter wrote earlier in the run and logs the ones the call
+changed (`A`).
+
+`AtelLogReplay` runs the C# VM on its own memory, kept across calls and updates, checks each external call's address
+and arguments, answers it from the record, and compares what the interpreter does:
+
+| Field | C# | native | rule |
+| --- | --- | --- | --- |
+| `instruction` | the opcode and operand the C# VM runs next | the record's `I` | exact, in order |
+| `call` | the game function and words the C# VM calls | the record's `C` | exact |
+| `native.args` | native id, worker, argument block, stack | the record's `N`/`P`/`F` | exact |
+| `ctrl.worker.<field>` (and `ctrl.storage0`, `ctrl.0x...`, `memory`) | each byte the C# VM wrote in the epoch | the record's `W` lines | exact, lines in address order; the path names the first byte that differs |
+| `result` | `Script_Run`'s return | the record's `E` | exact |
+| `call` (a match) | one check per top-level call that replayed to its end with all of the above the same | | |
+
+A line is the unit: a line written on one side and not the other is a mismatch of that line. Reads of lines the record
+never seeded fail as `memory` (the VM read something the game's interpreter did not). An `idiv` fault the game would
+take fails as `fault`.
+
+### What the VM computes and what it takes
+
+The VM takes from the record only bytes the interpreter does not write itself. Each kind is counted in bytes:
+
+| Taken | from | run total |
+| --- | --- | --- |
+| bytes an external call changed | the `A` lines after it, and `S` bytes of a line the run had seen that differ from the C# memory | `takenBytes.call` |
+| bytes changed outside the interpreter before the run first touched the line (the engine between runs, or an external call of the run; the record cannot tell which) | `S` bytes of a line the run touches for the first time that differ from the C# memory | `takenBytes.outside` |
+| lines the VM never held (script code, blocks the engine loaded) | the `S` line, whole | `takenBytes.new` |
+| a call's or a native handler's result | `C`'s `EAX`, `P`'s byte, `F`'s kind and value (the VM pushes it) | `takenResults` |
+| after a mismatch, the rest of that call | each line's last state in the call | `takenBytes.resync` |
+
+Everything the interpreter writes (PC, stack, levels, wait state, registers, variables) is computed and compared with
+`W`, never taken (`computedBytes`; with `checkedInstructions` and `checkedCalls`, the opcodes and call arguments the
+VM decoded itself). If an external call writes a byte the interpreter wrote earlier in the same run, that is an
+overlap: `overlapBytes`, plus a note with the field and the call. The call's value is kept, since the game's next
+reads see it. `run.atelVm.perUpdate` gives the same figures per update.
+
+A mismatch stops its call. The rest of that call's lines put the memory right, counted as resync, so the next call
+starts from the game's state. The first mismatch is kept with the call it happened in, the worker's last 16
+instructions (C#'s) and the record's arguments of the external call where it showed (`run.atelVm.firstMismatch` and
+the notes).
+
+`--shadow-reseed` is a debug fallback only. It drops the memory at every call and after every external call and
+fills it from the record's seeds, as the first draft did (`reseeds` counts them; nothing is counted as taken).
+
+`--shadow-lockstep` holds the game at every boundary through the shared pause gate (`GameHost.HoldPause`), checks the
+update that just ended, then steps one (`ffxu_step(1)`), so no update is skipped. In lockstep the workers that ran are
+also compared with B68's live sample at the same boundary (`ffxu_atel_workers`, "ATLW"): `worker.entry`,
+`worker.level`, `worker.wait`, `worker.pc` (paths `atelVm.ctrl[N].worker[I].level[L].pc`), from the C# VM's view of the
+update's end. Without lockstep the checkpoint replays every update since the last one it replayed while the native
+side still keeps its record (the last eight), so a frame the player skipped is still replayed in order; updates older
+than that are counted (`run.atelVm.updatesMissed`), and the bytes they changed then show up as taken (`outside`).
+
+`--shadow-plant=N` flips bit 0 of the first integer result the C# VM computes from two operands (logic `01`/`02`,
+arithmetic `03`-`05` and `12`-`18`, an integer compare `06`-`0f`, a bit test `10`/`11`) from instruction N on, once (a
+flipped compare also turns the jump that reads it): the replay must report it (`atelVm.ctrl.worker.local` or the stack slot it lands in) and `--shadow-strict` exits 1.
+
+Run totals (`run.atelVm.*`):
+- Calls and checks: `calls`, `callsMatched`, `callsMismatched`, `instructions`, `externalCalls`, `nativesReplayed`,
+  `linesCompared`, `workerChecks`.
+- Modes: `lockstep`, `reseed`, `reseeds`.
+- What was computed vs. taken (above): `updates`, `updatesMissed`, `computedBytes`, `takenBytes` (`.call`,
+  `.outside`, `.new`, `.resync`), `takenResults`, `overlapBytes`, `checkedInstructions`, `checkedCalls`, `perUpdate`.
+
+What slice 1 does not do: the natives themselves and the driver (`Atel_RunCtrlWorkers`) stay the game's. Their
+writes are taken, and counted as taken. Slice 2 moves the natives and the driver to C#, so `takenBytes.call` and
+`.outside` shrink to what the rest of the engine writes.
