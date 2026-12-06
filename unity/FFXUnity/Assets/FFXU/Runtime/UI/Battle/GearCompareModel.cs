@@ -187,31 +187,35 @@ namespace FFXU.Runtime.UI.Battle
     /// </summary>
     public static class GearPlacement
     {
-        public const float MinScale = 0.7f;
+        private static readonly string[,] Names =
+        {
+            { "beside", "raised", "above" }, { "beside 90%", "raised 90%", "above 90%" },
+            { "beside 80%", "raised 80%", "above 80%" }, { "beside 70%", "raised 70%", "above 70%" },
+        };
 
         public static (UnityEngine.Vector2 Pos, float Scale, string Where)? Fit(UnityEngine.Vector2 safe,
             UnityEngine.Vector2 pane, float margin, float gap, UnityEngine.Rect window, UnityEngine.Rect help,
             UnityEngine.Rect party, UnityEngine.Rect ctb)
         {
-            for (float scale = 1f; scale >= MinScale - 0.001f; scale -= 0.1f)
+            // no allocation: it runs every frame the list is open
+            for (int step = 0; step < Names.GetLength(0); step++)
             {
-                float w = pane.x * scale, h = pane.y * scale;
-                float besideX = window.xMax + gap;
-                var spots = new (float X, float Y, string Where)[]
+                float scale = 1f - 0.1f * step, w = pane.x * scale, h = pane.y * scale;
+                for (int spot = 0; spot < 3; spot++)
                 {
-                    (besideX, safe.y - margin - h, "beside"),
-                    (besideX, (party.height > 0 ? party.yMin : safe.y - margin) - gap - h, "raised"),
-                    (window.xMin, (help.height > 0 ? help.yMin : window.yMin) - gap - h, "above"),
-                };
-                foreach (var (x, y, where) in spots)
-                {
+                    float x = spot == 2 ? window.xMin : window.xMax + gap;
+                    float y = spot switch
+                    {
+                        0 => safe.y - margin - h,
+                        1 => (party.height > 0 ? party.yMin : safe.y - margin) - gap - h,
+                        _ => (help.height > 0 ? help.yMin : window.yMin) - gap - h,
+                    };
                     var box = new UnityEngine.Rect(x, y, w, h);
                     if (box.xMin < margin - 0.5f || box.yMin < margin - 0.5f || box.xMax > safe.x - margin + 0.5f
                         || box.yMax > safe.y - margin + 0.5f) continue;
                     if (Hits(box, window, gap) || Hits(box, help, gap) || Hits(box, party, gap) || Hits(box, ctb, gap))
                         continue;
-                    string said = scale >= 0.999f ? where : $"{where} {UnityEngine.Mathf.RoundToInt(scale * 100)}%";
-                    return (new UnityEngine.Vector2(x, y), scale, said);
+                    return (new UnityEngine.Vector2(x, y), scale, Names[step, spot]);
                 }
             }
             return null;
