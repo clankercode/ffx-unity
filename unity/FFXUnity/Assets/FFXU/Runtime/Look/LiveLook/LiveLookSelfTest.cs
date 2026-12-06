@@ -42,7 +42,7 @@ namespace FFXU.Runtime.Looks
         private static int SteadySeconds => GameSettings.Int("live-look-steady", 0);
 
         private string _dir = "";
-        private Keyboard? _keys;
+        private readonly SelfTestInput _input = new SelfTestInput();
         private bool _done;
         private double _deadline;
 
@@ -67,20 +67,11 @@ namespace FFXU.Runtime.Looks
 
         private void OnDestroy()
         {
-            if (_keys != null) InputSystem.RemoveDevice(_keys);
+            _input.Dispose();
             BesaidTest.BeforeCapture = null;
         }
 
-        private void Press(params Key[] keys)
-        {
-            if (_keys == null)
-            {
-                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
-                _keys = InputSystem.AddDevice<Keyboard>();
-            }
-            _keys.MakeCurrent();
-            InputSystem.QueueStateEvent(_keys, new KeyboardState(keys));
-        }
+        private void Press(params Key[] keys) => _input.Press(keys);
 
         private void Finish(bool pass, string why)
         {
@@ -555,8 +546,8 @@ namespace FFXU.Runtime.Looks
                 bool pinned = LiveLook.Pinned;
 
                 // First F7 press
-                Press(Key.F7); yield return null; Press();
-                for (int k = 0; k < 3; k++) yield return null;
+                yield return _input.TapAndWait(Key.F7, () => ui.LookToastShown, 1.0);
+                for (int k = 0; k < 2; k++) yield return null;
                 string expect1 = UI.LookToast.Message(LiveLook.Classic, pinned);
                 if (!ui.LookToastShown) problems.Add($"{tag} press 1: toast not shown");
                 if (ui.LookToastText != expect1) problems.Add($"{tag} press 1: text '{ui.LookToastText}', expected '{expect1}'");
@@ -577,8 +568,9 @@ namespace FFXU.Runtime.Looks
                 // Second F7 press while still showing: replaces text (and flips look if unpinned)
                 if (!pinned)
                 {
-                    Press(Key.F7); yield return null; Press();
-                    for (int k = 0; k < 3; k++) yield return null;
+                    bool lookBefore2 = LiveLook.Classic;
+                    yield return _input.TapAndWait(Key.F7, () => LiveLook.Classic != lookBefore2, 1.0);
+                    for (int k = 0; k < 2; k++) yield return null;
                     string expect2 = UI.LookToast.Message(LiveLook.Classic, false);
                     if (!ui.LookToastShown) problems.Add($"{tag} press 2: toast not shown");
                     if (ui.LookToastText != expect2) problems.Add($"{tag} press 2: text '{ui.LookToastText}', expected '{expect2}'");
@@ -643,7 +635,7 @@ namespace FFXU.Runtime.Looks
                     for (int i = 0; i < 4; i++)
                     {
                         bool before = LiveLook.Classic;
-                        Press(Key.F7); yield return null; Press();
+                        yield return _input.TapAndWait(Key.F7, () => LiveLook.Classic != before, 1.0);
                         if (LiveLook.Classic == before) problems.Add($"battle press {i}: look did not flip");
                         for (int k = 0; k < 5; k++) yield return null;
                         if (i == 0) yield return Shot("awkward-battle-classic", shots);
@@ -660,61 +652,49 @@ namespace FFXU.Runtime.Looks
                     var ui = UI.Ui.Instance!;
 
                     // 1) Esc menu (Settings > Graphics)
-                    Press(Key.F10); yield return null; Press();
-                    double wait = Time.realtimeSinceStartupAsDouble + 5.0;
-                    while (!ui.Pause.Blocking && Time.realtimeSinceStartupAsDouble < wait) yield return null;
+                    yield return _input.TapAndWait(Key.F10, () => ui.Pause.Blocking, 5.0);
                     if (!ui.Pause.Blocking) problems.Add("F10 did not open Settings");
                     else
                     {
                         ui.Pause.Options.SetCategory(UI.OptionsPanel.GraphicsPage);
                         for (int k = 0; k < 5; k++) yield return null;
-                        Press(Key.F7); yield return null; Press();
+                        yield return _input.TapAndWait(Key.F7, () => LiveLook.Classic, 1.0);
                         if (!LiveLook.Classic) problems.Add("Esc/Settings: F7 did not switch to Classic");
                         if (!ui.Pause.Options.TryRowTextForTest(UI.OptionsPanel.GraphicsPage, "Look", out string txt1) || !txt1.Contains("Classic"))
                             problems.Add($"Esc/Settings: Look row did not update to Classic ({txt1})");
                         for (int k = 0; k < 4; k++) yield return null;
                         yield return Shot("awkward-esc-classic", shots);
 
-                        Press(Key.F7); yield return null; Press();
+                        yield return _input.TapAndWait(Key.F7, () => !LiveLook.Classic, 1.0);
                         if (LiveLook.Classic) problems.Add("Esc/Settings: second F7 did not switch back to Remastered");
                         if (!ui.Pause.Options.TryRowTextForTest(UI.OptionsPanel.GraphicsPage, "Look", out string txt2) || !txt2.Contains("Remastered"))
                             problems.Add($"Esc/Settings: Look row did not update to Remastered ({txt2})");
                         for (int k = 0; k < 4; k++) yield return null;
                         yield return Shot("awkward-esc-remastered", shots);
 
-                        Press(Key.Escape); yield return null; Press();
-                        wait = Time.realtimeSinceStartupAsDouble + 5.0;
-                        while (ui.Pause.Blocking && Time.realtimeSinceStartupAsDouble < wait) yield return null;
+                        yield return _input.TapAndWait(Key.Escape, () => !ui.Pause.Blocking, 5.0);
                         if (ui.Pause.Blocking) problems.Add("Esc did not close Settings");
                     }
 
                     // 2) Field menu (Triangle = V; hold long enough for the 30 Hz game to sample)
-                    double pauseAfterEsc = Time.realtimeSinceStartupAsDouble + 0.3;
-                    while (Time.realtimeSinceStartupAsDouble < pauseAfterEsc) yield return null;
-                    Press(Key.V);
-                    double holdV = Time.realtimeSinceStartupAsDouble + 0.25;
-                    while (Time.realtimeSinceStartupAsDouble < holdV) yield return null;
-                    Press();
-                    wait = Time.realtimeSinceStartupAsDouble + 5.0;
-                    while (!ui.FieldBackdropOpen && Time.realtimeSinceStartupAsDouble < wait) yield return null;
+                    yield return _input.WaitSeconds(0.3);
+                    yield return _input.TapAndWait(Key.V, () => ui.FieldBackdropOpen, 5.0, holdSeconds: 0.25);
                     if (!ui.FieldBackdropOpen) problems.Add("V did not open field menu backdrop");
                     else
                     {
-                        double glassSettle = Time.realtimeSinceStartupAsDouble + 0.35;
-                        while (Time.realtimeSinceStartupAsDouble < glassSettle) yield return null;
-                        Press(Key.F7); yield return null; Press();
-                        yield return new WaitForEndOfFrame(); // let Ui.LateUpdate tick FieldMenuBackdrop on the press frame
+                        yield return _input.WaitSeconds(0.35);
+                        yield return _input.TapAndWait(Key.F7, () => LiveLook.Classic && !ui.FieldBackdropOpen, 1.0);
+                        yield return new WaitForEndOfFrame(); // let Ui.LateUpdate tick FieldMenuBackdrop
                         if (!LiveLook.Classic) problems.Add("field menu: F7 did not switch to Classic");
                         if (ui.FieldBackdropOpen) problems.Add("field menu: backdrop stayed open in Classic");
                         for (int k = 0; k < 3; k++) yield return null;
                         yield return Shot("awkward-fieldmenu-classic", shots);
 
-                        Press(Key.F7); yield return null; Press();
+                        yield return _input.TapAndWait(Key.F7, () => !LiveLook.Classic && ui.FieldBackdropOpen, 1.0);
                         yield return new WaitForEndOfFrame();
                         if (LiveLook.Classic) problems.Add("field menu: second F7 did not switch back to Remastered");
                         if (!ui.FieldBackdropOpen) problems.Add("field menu: backdrop did not return in Remastered");
-                        double backSettle = Time.realtimeSinceStartupAsDouble + 0.35;
-                        while (Time.realtimeSinceStartupAsDouble < backSettle) yield return null;
+                        yield return _input.WaitSeconds(0.35);
                         yield return Shot("awkward-fieldmenu-remastered", shots);
                     }
                 }
