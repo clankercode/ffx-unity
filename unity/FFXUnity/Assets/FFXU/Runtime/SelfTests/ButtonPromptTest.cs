@@ -141,7 +141,7 @@ namespace FFXU.Runtime.SelfTests
                 {
                     step = "button-prompt title load";
                     waiting = "the title and its native cursor";
-                    limit = 60;
+                    limit = SelfTestProgress.BootStallSeconds;
                 }
                 else
                 {

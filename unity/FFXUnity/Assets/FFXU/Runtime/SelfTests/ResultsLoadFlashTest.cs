@@ -112,7 +112,7 @@ namespace FFXU.Runtime.SelfTests
             while (!Late() && !CleanField(host))
             {
                 double now = Time.realtimeSinceStartupAsDouble;
-                if (_stall.Check(now, "rlf initial field", 0, 60, "a clean field with player control"))
+                if (_stall.Check(now, "rlf initial field", 0, SelfTestProgress.BootStallSeconds, "a clean field with player control"))
                 { Finish(false, _stall.Message); yield break; }
                 yield return null;
             }

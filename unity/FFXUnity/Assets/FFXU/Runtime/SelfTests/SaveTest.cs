@@ -109,7 +109,7 @@ namespace FFXU.Runtime
             if (_host.View.Current is not { } s || Ui.Instance?.Flash is not { } flash) return;
             double stallLimit = _phase switch
             {
-                Phase.Boot => 30,
+                Phase.Boot => SelfTestProgress.BootStallSeconds, // the overall 85 s still ends it
                 Phase.Title => 30,
                 Phase.Loaded => 15,
                 _ => 10,

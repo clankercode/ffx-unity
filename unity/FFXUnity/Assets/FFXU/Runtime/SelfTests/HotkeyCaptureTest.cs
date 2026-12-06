@@ -106,7 +106,7 @@ namespace FFXU.Runtime
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (now > deadline) { Finish(false, "the field with player control never came"); yield break; }
                 if (GameHost.Instance is { Error: { Length: > 0 } error }) { Finish(false, $"the game failed: {error}"); yield break; }
-                if (_stall.Check(now, "hotkey-capture boot", 0, 60, "the field with player control"))
+                if (_stall.Check(now, "hotkey-capture boot", 0, SelfTestProgress.BootStallSeconds, "the field with player control"))
                 { Finish(false, _stall.Message); yield break; }
                 if (Ready()) { if (readySince < 0) readySince = now; } else readySince = -1;
                 if (readySince >= 0 && now - readySince > 1.5) break;

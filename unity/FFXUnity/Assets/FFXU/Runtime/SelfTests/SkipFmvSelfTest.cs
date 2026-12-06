@@ -59,7 +59,7 @@ namespace FFXU.Runtime
             {
                 if (GameHost.Instance is { Error: { Length: > 0 } } bad) { Finish(false, bad.Error); yield break; }
                 if (Time.realtimeSinceStartupAsDouble - started > timeout) { Finish(false, "timed out waiting for field"); yield break; }
-                if (_stall.Check(Time.realtimeSinceStartupAsDouble, "skip-fmv settings field", 0, 60, "the field and warm settings"))
+                if (_stall.Check(Time.realtimeSinceStartupAsDouble, "skip-fmv settings field", 0, SelfTestProgress.BootStallSeconds, "the field and warm settings"))
                 { Finish(false, _stall.Message); yield break; }
                 yield return null;
             }

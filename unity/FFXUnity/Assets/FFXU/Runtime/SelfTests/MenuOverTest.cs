@@ -52,7 +52,7 @@ namespace FFXU.Runtime.SelfTests
             }
             if (GameHost.Instance is not { Started: true, Game: { } game } host || Ui.Instance is not { } ui) return;
             if (host.View.Current is not { } s) return;
-            double stallLimit = _phase switch { Phase.Boot => 60, Phase.Choice => 30, Phase.Menu => 10, Phase.Toast => 10, Phase.Saves => 15, _ => 0 };
+            double stallLimit = _phase switch { Phase.Boot => SelfTestProgress.BootStallSeconds, Phase.Choice => 30, Phase.Menu => 10, Phase.Toast => 10, Phase.Saves => 15, _ => 0 };
             if (stallLimit > 0 && _stall.Check(now, (int)_phase, 0, stallLimit, $"the menu-over {_phase} step to finish"))
             { Finish(false, _stall.Message); return; }
             bool choice = s.Messages.Exists(m => m.Window == 1 && m.Choice >= 0 && m.Text.Length > 0);

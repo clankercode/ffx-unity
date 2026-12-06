@@ -35,7 +35,7 @@ namespace FFXU.Runtime
             var s = host.View.Current;
             if (_battle)
             {
-                if (_stall.Check(now, $"effects battle phase {_phase} captured {_captured}", 0, 30, "the battle effect and its picture"))
+                if (_stall.Check(now, $"effects battle phase {_phase} captured {_captured}", 0, _phase == 0 ? SelfTestProgress.BootStallSeconds : 30, _phase == 0 ? "the field, then the battle" : "the battle effect and its picture"))
                 { Finish(false, _stall.Message); return; }
                 if (_phase == 0 && (s.World.Battle || (s.World.Map == 70 && s.World.PlayerControl && world.Posed.Models > 0 && host.Game.RequestBattle(3, 0, 0))))
                     _phase = 1;

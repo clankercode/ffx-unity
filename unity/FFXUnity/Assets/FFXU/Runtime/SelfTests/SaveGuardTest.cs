@@ -278,7 +278,7 @@ namespace FFXU.Runtime
 
         private double StallLimit(Phase phase) => phase switch
         {
-            Phase.Field => 60,
+            Phase.Field => SelfTestProgress.BootStallSeconds,
             Phase.Saving => 30,
             Phase.Load => 60,
             Phase.Loading => 60,

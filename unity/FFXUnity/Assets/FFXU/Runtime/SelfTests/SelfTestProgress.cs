@@ -16,6 +16,12 @@ namespace FFXU.Runtime
     {
         public const double DefaultStallSeconds = 5.0;
 
+        /// <summary>
+        /// The limit for a step that waits, with nothing to watch, for the game to boot and a developer save to reach
+        /// the field: the boot grace the self-tests had before lane B128 (120 s). A cold start reads the archive for the
+        /// first time and a busy box slows it; a release check must not fail there.
+        /// </summary>
+        public const double BootStallSeconds = 120.0;
         private const double MinimumStallSeconds = 0.001;
 
         private readonly string _check;

@@ -75,7 +75,7 @@ namespace FFXU.Runtime
             if (host.View.Current is not { } s) return;
             double stallLimit = _phase switch
             {
-                Phase.Field => 60,
+                Phase.Field => SelfTestProgress.BootStallSeconds,
                 Phase.Saving or Phase.QuickSaving => 15,
                 Phase.FieldLoad => 30,
                 Phase.FieldLoading => 60,

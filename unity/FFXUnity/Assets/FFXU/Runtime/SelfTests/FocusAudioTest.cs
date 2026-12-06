@@ -50,7 +50,7 @@ namespace FFXU.Runtime.SelfTests
             {
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (now > deadline) { Finish(false, "no field with GameAudio pulling (use --devsave=7, --audio, no --mute)"); yield break; }
-                if (_stall.Check(now, "focus-audio field", 0, 60, "the field with GameAudio pulling"))
+                if (_stall.Check(now, "focus-audio field", 0, SelfTestProgress.BootStallSeconds, "the field with GameAudio pulling"))
                 { Finish(false, _stall.Message); yield break; }
                 yield return null;
             }
