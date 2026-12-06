@@ -776,6 +776,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     deaths at the cap +3.5 ms GPU (main thread 8.7 ms mean, 12.5 ms p99). Kill a few small fiends, Lord Ochu and
     Geneaux: do big fiends look right with more pyreflies, and does Geneaux's death look finished?
     Result:
+112. **Softer bumps on smooth floors** (lane B113 `relief-strength`; landed 60d67be7; next build). Remastered's path
+    detail now reads real tile joints and carvings, not painted grain, by one rule for every room: smooth tiles go
+    nearly flat, rough cobbles keep their bevels, and indoor floors are calmer. Across all 224 3D rooms the mean tilt
+    fell from 0.93 to 0.07; Mi'ihen's hard-edged patch is gone. Cost +0.04 to +0.12 ms. Walk the Kilika cloister of
+    trials, the Kilika and Besaid temple steps, Kilika woods and the Mi'ihen road: are the floors right now, and do
+    carvings (the Kilika emblem) still stand out?
+    Result:
 
 ## Done
 
