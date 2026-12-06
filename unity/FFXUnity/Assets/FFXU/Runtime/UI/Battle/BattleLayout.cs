@@ -22,8 +22,8 @@ namespace FFXU.Runtime.UI.Battle
             e.style.left = e.style.top = e.style.right = e.style.bottom = 0;
             // lane B14: BattleHudView.Cover moves it off screen under the Esc menu; a dynamic transform keeps that cheap
             e.usageHints = UsageHints.DynamicTransform;
-            // lane B11: inside the UI's safe area (21:9 at most, centred), so the turn order, the gauges and the command
-            // window keep to it on an ultrawide screen
+            // lane B11 / B84: inside the UI's safe area (full window width in landscape by default, or the player's
+            // chosen UI layout in Settings › Display; portrait and below 4:3 keep B11's margins)
             Ui.Safe(root).Add(e);
             return e;
         }
