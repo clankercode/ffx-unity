@@ -352,6 +352,27 @@ ffxu.log('map ' .. ffxu.state.map .. ' ' .. ffxu.state.map_name .. ' ' .. ffxu.s
         }
 
         [Test]
+        public void WarmUpCallsGetTheLoadBudgetThenTheEventBudget()
+        {
+            // lane B91: a mod's first calls after loading also pay one-time warm-up; they get the load budget, then 4 ms
+            Write("slowish", @"
+local n = 0
+ffxu.on('update', function()
+  n = n + 1
+  local t = os.clock()
+  while os.clock() - t < 0.02 do end -- 20 ms: over an event's budget, under the load budget
+  ffxu.log('call ' .. n)
+end)");
+            var host = Load();
+            for (int i = 0; i < ModHost.WarmUpCalls; i++) host.Fire(ModEvent.Update);
+            Assert.That(host.Find("slowish").Running, Is.True, host.Find("slowish").Error);
+            Assert.That(_services.Logs("slowish"), Does.Contain("call " + ModHost.WarmUpCalls));
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Find("slowish").Running, Is.False, "past the warm-up the event budget applies");
+            Assert.That(host.Find("slowish").Error, Does.Contain("budget"));
+        }
+
+        [Test]
         public void NativeCapsStopHugeAllocationsAndPatternDos()
         {
             Write("concat", "local s = string.rep('x', 500000); ffxu.on('update', function() local _ = table.concat({s, s, s}) end)");
