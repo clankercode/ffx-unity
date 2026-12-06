@@ -55,24 +55,28 @@ namespace FFXU.Runtime.Looks.Fire
             IntroFireSelfTest.Install(this);
             LiveLook.Changed += OnLook; // lane B67: the fire follows F7 on the frame of the press
         }
+        private static readonly int OnLookSlot = LiveLookProfile.Register("FFXU.LiveLook.Fire");
         private void OnLook(bool classic)
         {
-            SyncFireSetting(force: false);
-            if (classic)
+            using (LiveLookProfile.Enter(OnLookSlot))
             {
-                if (_detected.Count > 0) { _detected.Clear(); Fire?.SetExtraFires(_detected); }
-                ReleaseAll();
-                _lastDetectRevision = -1;
-                return;
-            }
-            if (FireLook.On && RemasterRuntime.Effective(UserSettings.Current.RemasteredEffects, false))
-            {
-                var effects = EffectsRuntime.Instance;
-                var world = StateView3D.Instance;
-                var host = GameHost.Instance;
-                if (effects?.Draw != null && world != null && host?.Game != null)
-                    StepDetection(host.View?.Current?.World.Level, world.MapLevel, true,
-                        effects.Draw.Capture, effects.Draw.IdOf, effects.Draw.Revision, assumeMaster: true);
+                SyncFireSetting(force: false);
+                if (classic)
+                {
+                    if (_detected.Count > 0) { _detected.Clear(); Fire?.SetExtraFires(_detected); }
+                    ReleaseAll();
+                    _lastDetectRevision = -1;
+                    return;
+                }
+                if (FireLook.On && RemasterRuntime.Effective(UserSettings.Current.RemasteredEffects, false))
+                {
+                    var effects = EffectsRuntime.Instance;
+                    var world = StateView3D.Instance;
+                    var host = GameHost.Instance;
+                    if (effects?.Draw != null && world != null && host?.Game != null)
+                        StepDetection(host.View?.Current?.World.Level, world.MapLevel, true,
+                            effects.Draw.Capture, effects.Draw.IdOf, effects.Draw.Revision, assumeMaster: true);
+                }
             }
         }
 

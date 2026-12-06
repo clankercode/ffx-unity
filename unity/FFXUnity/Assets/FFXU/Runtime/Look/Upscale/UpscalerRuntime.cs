@@ -23,13 +23,18 @@ namespace FFXU.Runtime.Looks.Upscale
         /// <summary>Current effective upscaler settings (live override wins over saved/CLI settings).</summary>
         public static UpscaleSettings Effective => _override ?? _active;
 
+        private static readonly int ApplySlot = LiveLookProfile.Register("FFXU.LiveLook.Upscale");
+
         /// <summary>Applies the current effective settings (from UserSettings / OptionsPanel).</summary>
         public static void Apply(UpscaleSettings settings)
         {
-            var next = settings != null ? settings.Clone() : new UpscaleSettings();
-            next.Clamp();
-            _active = next;
-            Changed?.Invoke(Effective);
+            using (LiveLookProfile.Enter(ApplySlot))
+            {
+                var next = settings != null ? settings.Clone() : new UpscaleSettings();
+                next.Clamp();
+                _active = next;
+                Changed?.Invoke(Effective);
+            }
         }
 
         /// <summary>Sets or clears a temporary runtime override (used by self-tests and A/B comparisons).</summary>

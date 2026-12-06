@@ -93,7 +93,14 @@ public sealed class Charset {
     /// </summary>
     public string Display(ReadOnlySpan<byte> bytes) => Decode(bytes, display: true);
 
-    private string Decode(ReadOnlySpan<byte> bytes, bool display) {
+    /// <summary>
+    ///     Decodes one string as FFXU draws it (<c>ffxu_message_text</c>): every glyph as its table character, also a
+    ///     duplicate (no <c>{c:…}</c> escape when the table has it), braces doubled, control codes as in
+    ///     <see cref="Decode"/> (<c>{0a:41}</c>, <c>{01}</c>). Not meant to be encoded back.
+    /// </summary>
+    public string Glyphs(ReadOnlySpan<byte> bytes) => Decode(bytes, display: false, glyphs: true);
+
+    private string Decode(ReadOnlySpan<byte> bytes, bool display, bool glyphs = false) {
         int end = bytes.IndexOf((byte)0);
         if (end >= 0) bytes = bytes[..end];
         StringBuilder sb = new();
@@ -111,32 +118,32 @@ public sealed class Charset {
                     break;
                 case 0x04:
                     if (ReadChar(bytes[(i + 1)..]) is (int index, int len)) {
-                        PushChar(sb, index + Bank, banked: true, display);
+                        PushChar(sb, index + Bank, banked: true, display, glyphs);
                         i += 1 + len;
                     }
                     else {
-                        sb.Append(FormattableString.Invariant($"{{raw:{b:x2}}}"));
+                        sb.Append("{raw:" + X2(b) + "}");
                         i++;
                     }
                     break;
                 case >= 0x06 and <= 0x2b:
                     if (i + 1 < bytes.Length) {
                         byte arg = bytes[i + 1];
-                        sb.Append(display ? ControlCodes.Display(b, arg) : FormattableString.Invariant($"{{{b:x2}:{arg:x2}}}"));
+                        sb.Append(display ? ControlCodes.Display(b, arg) : "{" + X2(b) + ":" + X2(arg) + "}");
                         i += 2;
                     }
                     else {
-                        sb.Append(FormattableString.Invariant($"{{raw:{b:x2}}}"));
+                        sb.Append("{raw:" + X2(b) + "}");
                         i++;
                     }
                     break;
                 default:
                     if (ReadChar(bytes[i..]) is (int c, int n)) {
-                        PushChar(sb, c, banked: false, display);
+                        PushChar(sb, c, banked: false, display, glyphs);
                         i += n;
                     }
                     else {
-                        sb.Append(FormattableString.Invariant($"{{raw:{b:x2}}}"));
+                        sb.Append("{raw:" + X2(b) + "}");
                         i++;
                     }
                     break;
@@ -145,12 +152,19 @@ public sealed class Charset {
         return sb.ToString();
     }
 
-    private static string Hex(byte b) => FormattableString.Invariant($"{{{b:x2}}}");
+    // Not an interpolated string: Mono's composite formatting (Unity) reads "{0:x2}}}" as the format "x2}" and prints
+    // "x2"; .NET Core does not, so only the player showed it (found by the shadow harness, lane C1).
+    private static string X2(byte b) => b.ToString("x2", CultureInfo.InvariantCulture);
+    private static string Hex(byte b) => "{" + X2(b) + "}";
 
-    private void PushChar(StringBuilder sb, int index, bool banked, bool display) {
+    private void PushChar(StringBuilder sb, int index, bool banked, bool display, bool glyphs = false) {
         string? c = CharAt(index);
         if (display && c is not null && c != "\n") {
             sb.Append(c);
+            return;
+        }
+        if (glyphs && c is not null && c != "\n") {
+            sb.Append(c switch { "{" => "{{", "}" => "}}", _ => c });
             return;
         }
         // `\n` stands for code 03, so a table newline needs the escape; so does a duplicate.
@@ -158,7 +172,7 @@ public sealed class Charset {
             sb.Append(c switch { "{" => "{{", "}" => "}}", _ => c });
         }
         else {
-            sb.Append(FormattableString.Invariant($"{{c:{index:x}}}"));
+            sb.Append("{c:" + index.ToString("x", CultureInfo.InvariantCulture) + "}");
         }
     }
 
