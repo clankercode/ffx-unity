@@ -98,7 +98,10 @@ Shape decides from about 190 of the model's own vertices, posed each frame: heig
 point lies along the body and up it, and how much of the body's box its parts fill. A short table by model id
 (`PortraitFraming.ByModel`) names the owner's two: the Larva (m209, midpoint) and the Gold Element (m080, frame-all). The
 picture is then fit to the mode's part of the posed body as the portrait camera sees it, so it is centred on it. Every
-avatar, the party's and the aeons' included, has a light outline against its flat backdrop.
+avatar, the party's and the aeons' included, has a light outline against its flat backdrop built from draw coverage in
+the canvas alpha channel (lane B87, `PortraitOutlineMask`, no colour key). Party slots render at 2× the large slot size
+with a 128 px floor into a 4× MSAA `R16G16B16A16_SFloat` canvas and box-downsample for small rows so thin sub-pixel parts
+(such as Lulu's hair pins) stay outlined on every frame; fiends render at 2× their slot size on the same mask.
 
 `--selftest-portraits --devsave=N --battle=F,G,N [--portrait-large] [--portrait-shots=DIR]` starts that battle, waits for
 every avatar, and saves each one as the bar shows it (`DIR/F-G-N-INDEX-NAME.png`), the avatar texture and the screen.
@@ -109,7 +112,10 @@ to `34,0,7` hold Melusine, Kusariqqu, Aerouge, Buer and Qactuars. For comparing:
 
 - `--portrait-mode=humanoid|quadruped|midpoint|frame-all` frames every fiend and aeon in one mode;
 - `--portrait-mode=legacy` keeps lane B28's framing (face part, else head point);
-- `--no-party-outline` outlines the fiends only, and `--no-portrait-outline` nobody.
+- `--no-party-outline` outlines the fiends only, and `--no-portrait-outline` nobody;
+- `--portrait-frames=N [--portrait-actor=NAME]` captures N consecutive idle frames of one avatar (post-outline PNG and
+  linear pre-outline canvas dump) to check temporal stability;
+- `--portrait-cost=SECONDS` measures per-frame work (main, render thread, GPU) with avatars off, no-outline, and on.
 
 ## Ragdoll check
 
