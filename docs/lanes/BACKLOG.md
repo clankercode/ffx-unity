@@ -802,7 +802,7 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 - **B107 drops-3d, owner 2026-12-06 22:05** ("3D spoils: also show them in Classic? Add the game's 2D item icons
   beside items (option B)?": "Yes"): after B107 lands, a follow-up lane turns the turning 3D spoils on in Classic too
   and draws the game's own 2D item icons beside item rows (read at run time from the player's game, never shipped).
-- **Formation page in the Triangle menu**: next free lane number B117 (B113-B116 taken 2026-12-06 22:10).
+- **Formation page in the Triangle menu**: lane B117 `formation` (`docs/lanes/briefs/B117-formation.md`), from 23:25.
 - **B91 lua-api-2** (1bf846c4), from its agy review (`.scratch/landed/lua-api-2/REVIEW.md`, 6 fixes):
   1. `ModWindows._images` keeps a mod's textures until the file changes or the host closes: evict them when a mod is
      unloaded or stops using an image.
