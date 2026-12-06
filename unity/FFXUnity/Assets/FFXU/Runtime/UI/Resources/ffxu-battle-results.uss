@@ -150,3 +150,31 @@
 .br-done:hover { background-color: #f3c787; color: #112f36; }
 .br-done:active { background-color: #ffe1aa; }
 .br-col:hover { background-color: rgba(39, 83, 91, 0.45); }
+
+/* lane B107: 3D equipment spoils tray inside Equipment won, below its text rows */
+.br-models { flex-shrink: 0; overflow: hidden; margin-top: 8px; }
+.br-spoil-grid { flex-direction: row; flex-wrap: wrap; align-items: flex-start; }
+.br-spoil-card { flex-direction: column; align-items: center; flex-shrink: 0; overflow: hidden; }
+.br-spoil-frame {
+    background-color: rgba(10, 30, 40, 0.92);
+    border-width: 1px; border-color: rgba(132, 200, 186, 0.34); border-radius: 6px;
+    overflow: hidden; flex-shrink: 0;
+}
+.br-section-active .br-spoil-frame { border-color: rgba(243, 199, 135, 0.48); }
+.br-spoil-viewport { width: 100%; height: 100%; }
+.br-spoil-caption {
+    width: 100%; height: 16px; margin: 0; padding: 1px 2px 0 2px;
+    font-size: 11px; color: #b1dccc; -unity-text-align: middle-center;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.br-spoil-more {
+    height: 16px; margin: 2px 0 0 0; padding: 0; font-size: 12px; color: #9fbfb8;
+    -unity-text-align: middle-left;
+}
+
+/* survey-only 2D item category badge (never shown in normal play; enabled only by Spoils3DSelfTest survey shots) */
+.br-item-badge {
+    width: 18px; height: 18px; border-radius: 9px; margin-right: 7px; flex-shrink: 0;
+    font-size: 11px; -unity-font-style: bold; -unity-text-align: middle-center;
+    color: #091d24; border-width: 1px; border-color: rgba(255, 255, 255, 0.28);
+}

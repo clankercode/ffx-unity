@@ -60,6 +60,18 @@ namespace FFXU.Runtime.UI
         private readonly GearSpoil _named = new() { Used = true };
         private readonly string[] _wornName = new string[HeldRows], _wornBy = new string[HeldRows], _wornText = new string[HeldRows];
         private readonly Action<int, bool> _otherSide;
+        // Lane B107: slowly turning 3D models for dropped equipment (weapons and armour) inside Equipment won.
+        private readonly SpoilsModelStage _modelsStage = new();
+        private readonly VisualElement _modelsTray, _modelsGrid;
+        private readonly SpoilTile[] _modelTiles = new SpoilTile[SpoilsModelLayout.MaxSlots];
+        private readonly Label _modelsMore;
+        private readonly List<SpoilModelEntry> _spoilModels = new();
+        private readonly Dictionary<long, int> _weaponModelIds = new();
+        private readonly Func<long, int> _weaponModelLookup;
+        private readonly Func<GearSpoil, string> _spoilLabelOf;
+        private UiText _lastText;
+        private SpoilsModelLayout.Plan _lastPlan;
+        private bool _modelsEnabledLast;
         private bool _open, _closing, _backdropOpen, _hadBackdropThisOpen, _exchange, _picked, _heldActive;
         private int _count, _side, _top, _lastTop, _aboveKey = -1, _belowKey = -1, _scrollTo = -1, _scrollTries;
         private uint _scrollSent;
@@ -85,6 +97,40 @@ namespace FFXU.Runtime.UI
         /// <summary>The spoils screen is up (it takes clicks and the wheel: the cursor shows).</summary>
         internal bool Open => _open;
         internal IReadOnlyList<string> HeldNames => _heldNames;
+        /// <summary>Lane B107 checks: 3D spoils stage, counts, opening-frame Render time, and survey preview hook.</summary>
+        internal SpoilsModelStage ModelsStage => _modelsStage;
+        internal int SpoilModelCount => _spoilModels.Count;
+        internal int VisibleSpoilTiles => _lastPlan.VisibleCount;
+        internal bool ModelsShown => Shown(_modelsTray);
+        internal double FirstOpenMs { get; private set; }
+        /// <summary>Survey-only mode (0 default/shipped; 1 shows 2D item category badges for the survey comparison shot).</summary>
+        internal int SurveyItemOption;
+        internal VisualElement ItemsColumn => _itemsColumn;
+        internal VisualElement GearColumn => _gearColumn;
+        /// <summary>For the checks: every visible 3D spoil tile lies strictly inside Equipment won and clear of text rows.</summary>
+        internal bool SpoilTilesClearText
+        {
+            get
+            {
+                if (!Shown(_modelsTray)) return true;
+                var col = _gearColumn.worldBound;
+                var gearRows = _gear.Root.worldBound;
+                var itemsCol = _itemsColumn.worldBound;
+                var gilCol = _gilSection.worldBound;
+                if (col.width < 1f || col.height < 1f) return false;
+                if (_modelsTray.worldBound.yMax > col.yMax + 0.5f) return false;
+                if (gearRows.height > 0f && _modelsTray.worldBound.yMin < gearRows.yMax - 0.5f) return false;
+                for (int i = 0; i < _lastPlan.VisibleCount; i++)
+                {
+                    var r = _modelTiles[i].Root.worldBound;
+                    if (r.xMin < col.xMin - 0.5f || r.xMax > col.xMax + 0.5f || r.yMax > col.yMax + 0.5f) return false;
+                    if (gearRows.height > 0f && r.Overlaps(gearRows)) return false;
+                    if (Shown(_itemsColumn) && itemsCol.width > 0f && r.Overlaps(itemsCol)) return false;
+                    if (Shown(_gilSection) && gilCol.width > 0f && r.Overlaps(gilCol)) return false;
+                }
+                return true;
+            }
+        }
         /// <summary>For the checks: no row of the spoils reaches past its column (the columns clip what does not fit).</summary>
         internal bool SpoilsFit
         {
@@ -93,7 +139,8 @@ namespace FFXU.Runtime.UI
                 foreach (var item in _items)
                     if (Shown(item.Root) && item.Root.worldBound.yMax > _itemsColumn.worldBound.yMax + .5f) return false;
                 if (Shown(_heldColumn) && _below.worldBound.yMax > _heldColumn.worldBound.yMax + .5f) return false;
-                return !Shown(_gearColumn) || _gear.Root.worldBound.yMax <= _gearColumn.worldBound.yMax + .5f;
+                if (Shown(_gearColumn) && _gear.Root.worldBound.yMax > _gearColumn.worldBound.yMax + .5f) return false;
+                return !Shown(_modelsTray) || _modelsTray.worldBound.yMax <= _gearColumn.worldBound.yMax + .5f;
             }
         }
 
@@ -172,6 +219,18 @@ namespace FFXU.Runtime.UI
             _gearColumn = Column(spoils, "Equipment won", out _wonTitle);
             _gear = ui.Menu(_gearColumn, "spoils-gear");
             _noGear = Ui.Label(_gearColumn, "br-empty", "No equipment");
+
+            // Lane B107: 3D spoil preview tray strictly below the equipment text rows.
+            _weaponModelLookup = LookupWeaponModel;
+            _spoilLabelOf = g => _lastText != null ? _lastText.Gear(g) : "";
+            _modelsTray = Box(_gearColumn, "br-models");
+            _modelsGrid = Box(_modelsTray, "br-spoil-grid");
+            for (int i = 0; i < _modelTiles.Length; i++) _modelTiles[i] = new SpoilTile(_modelsGrid, _modelsStage);
+            _modelsMore = Ui.Label(_modelsTray, "br-spoil-more");
+            Ui.Show(_modelsTray, false);
+            _gearColumn.RegisterCallback<GeometryChangedEvent>(_ => { if (_open) ApplySpoilModelsLayout(); });
+            _gear.Root.RegisterCallback<GeometryChangedEvent>(_ => { if (_open) ApplySpoilModelsLayout(); });
+
             _full = Ui.Label(_panel, "br-full");
 
             var hint = Box(_panel, "br-hint");
@@ -213,14 +272,21 @@ namespace FFXU.Runtime.UI
             var e = Staged ?? s.Menus.BattleEnd;
             var view = StagedView ?? BattleData.Shared.View;
             bool open = Staged != null || e.Open && (s.Menus.MainMask & BattleEndMask) != 0;
+            long openingStart = 0;
             if (open != _open)
             {
                 _open = open;
                 Ui.Show(_root, open);
-                if (open) Restart();
-                else { _closing = false; _hadBackdropThisOpen = false; }
+                if (open) { openingStart = System.Diagnostics.Stopwatch.GetTimestamp(); Restart(); }
+                else { _closing = false; _hadBackdropThisOpen = false; ReleaseSpoilModels(); }
             }
-            if (!open) return;
+            if (!open)
+            {
+                // Lane B107: pre-import pending dropped gear models during battle victory before results open.
+                if (view.InBattle && view.SpoilModelCount > 0 && SpoilsModelRules.Active())
+                    _modelsStage.Prefetch(StateView3D.Instance?.Library, view);
+                return;
+            }
             if (Staged == null && ResultsBackdropCapture.IsClosingState(e.State)) _closing = true;
             var r = BattleData.Shared.Results;
             bool growth = BattleData.Shared.Available;
@@ -260,7 +326,7 @@ namespace FFXU.Runtime.UI
 
             int items = Math.Min(e.Items.Count, MaxItems);
             for (int i = 0; i < _items.Length; i++)
-                if (i < items) _items[i].Render(text, e.Items[i]);
+                if (i < items) _items[i].Render(text, e.Items[i], SurveyItemOption);
                 else Ui.Show(_items[i].Root, false);
             Ui.Show(_noItems, items == 0);
 
@@ -281,6 +347,8 @@ namespace FFXU.Runtime.UI
             _gear.Present(_gearNames, _exchange && (_side == 1 || _picked) ? e.CursorWon : -1, scope, null,
                 !_exchange || wonActive ? null : _otherSide);
             Ui.Show(_noGear, _gearNames.Count == 0);
+            _lastText = text;
+            SyncSpoilModels(e.GearSpoils);
 
             // the gear held: the six rows the game shows from its list's top
             _top = Math.Max(0, e.Top);
@@ -355,6 +423,83 @@ namespace FFXU.Runtime.UI
                 : "← →  switch list     ↑ ↓  choose     Confirm: pick     Select: done");
             Ui.Text(_pointer, !_exchange ? counting ? "Click or tap to skip" : "Click or tap to continue"
                 : _picked ? "Click the piece to swap it with" : "Click a list, then a piece of gear");
+            if (openingStart != 0)
+                FirstOpenMs = (System.Diagnostics.Stopwatch.GetTimestamp() - openingStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        }
+
+        private int LookupWeaponModel(long key)
+        {
+            if (_weaponModelIds.TryGetValue(key, out int id)) return id;
+            id = GameHost.Instance?.Game?.WeaponModel(key) ?? 0;
+            if (id != 0) _weaponModelIds[key] = id;
+            return id;
+        }
+
+        private void SyncSpoilModels(IReadOnlyList<GearSpoil> spoils)
+        {
+            SpoilsModelResolver.Collect(spoils, _weaponModelLookup, _spoilLabelOf, _spoilModels);
+            ApplySpoilModelsLayout();
+        }
+
+        private void ApplySpoilModelsLayout()
+        {
+            bool active = _open && SpoilsModelRules.Active() && !SpoilsModelStage.SuppressRender;
+            _modelsEnabledLast = active;
+            if (!active || _spoilModels.Count == 0)
+            {
+                _lastPlan = default;
+                Ui.Show(_modelsTray, false);
+                _modelsStage.Sync(_spoilModels, 0, StateView3D.Instance?.Library, false);
+                return;
+            }
+
+            float availW = _gearColumn.contentRect.width;
+            float colBottom = _gearColumn.contentRect.yMax;
+            float rowsBottom = _gear.Root.layout.yMax;
+            // Before the first layout pass, estimate cleanly from the column's known geometry so frame 0 starts async loads.
+            bool measured = availW > 1f && colBottom > 1f && !float.IsNaN(rowsBottom);
+            float availH = measured ? colBottom - rowsBottom : (_exchange ? 110f : 180f);
+            if (!measured) availW = _exchange ? 480f : 310f;
+
+            var plan = SpoilsModelLayout.Compute(_spoilModels.Count, Math.Max(0f, availW - 1f), availH);
+            _lastPlan = plan;
+            if (plan.Empty)
+            {
+                Ui.Show(_modelsTray, false);
+                _modelsStage.Sync(_spoilModels, 0, StateView3D.Instance?.Library, false);
+                return;
+            }
+
+            Ui.Show(_modelsTray, true);
+            for (int i = 0; i < _modelTiles.Length; i++)
+            {
+                if (i < plan.VisibleCount)
+                {
+                    bool lastInRow = (i % plan.Columns) == plan.Columns - 1;
+                    bool lastRow = (i / plan.Columns) == plan.Rows - 1;
+                    _modelTiles[i].Configure(_spoilModels[i].Label, plan.TileSize, plan.Caption,
+                        lastInRow ? 0f : SpoilsModelLayout.Gap, lastRow ? 0f : SpoilsModelLayout.Gap);
+                    _modelTiles[i].Sync(i);
+                }
+                else
+                {
+                    Ui.Show(_modelTiles[i].Root, false);
+                }
+            }
+            Ui.Show(_modelsMore, plan.ExtraCount > 0);
+            if (plan.ExtraCount > 0)
+                Ui.Text(_modelsMore, "+" + plan.ExtraCount.ToString(Numbers) + " more");
+
+            _modelsStage.Sync(_spoilModels, plan.VisibleCount, StateView3D.Instance?.Library, true);
+        }
+
+        private void ReleaseSpoilModels()
+        {
+            _spoilModels.Clear();
+            _lastPlan = default;
+            _modelsEnabledLast = false;
+            Ui.Show(_modelsTray, false);
+            _modelsStage.Release();
         }
 
         /// <summary>
@@ -443,6 +588,7 @@ namespace FFXU.Runtime.UI
         public void Dispose()
         {
             _backdropOpen = false;
+            _modelsStage.Dispose();
             _backdrop.Dispose();
             _capture.Dispose();
             _backdropLayer.RemoveFromHierarchy();
@@ -471,6 +617,14 @@ namespace FFXU.Runtime.UI
             }
             for (int i = 0; i < _count; i++) _rows[i].Tick(dt, k, i);
             _gil.Tick(dt, k);
+
+            bool wantModels = SpoilsModelRules.Active() && !SpoilsModelStage.SuppressRender;
+            if (wantModels != _modelsEnabledLast) ApplySpoilModelsLayout();
+            if (_modelsEnabledLast && _lastPlan.VisibleCount > 0)
+            {
+                _modelsStage.Tick(dt, StateView3D.Instance?.Library, true);
+                for (int i = 0; i < _lastPlan.VisibleCount; i++) _modelTiles[i].Sync(i);
+            }
         }
 
         private void Restart()
@@ -825,19 +979,21 @@ namespace FFXU.Runtime.UI
         private sealed class ItemRow
         {
             internal readonly VisualElement Root;
-            private readonly Label _name, _count;
+            private readonly Label _badge, _name, _count;
             private string _language;
             private int _id = -1;
 
             internal ItemRow(VisualElement parent)
             {
                 Root = Box(parent, "br-item", PickingMode.Position);
+                _badge = Ui.Label(Root, "br-item-badge");
+                Ui.Show(_badge, false);
                 _name = Ui.Label(Root, "br-item-name");
                 _count = Ui.Label(Root, "br-item-count");
                 Ui.Show(Root, false);
             }
 
-            internal void Render(UiText text, ItemStack item)
+            internal void Render(UiText text, ItemStack item, int surveyOption)
             {
                 Ui.Show(Root, true);
                 if (item.Id != _id || !ReferenceEquals(text.Language, _language))
@@ -845,8 +1001,54 @@ namespace FFXU.Runtime.UI
                     _id = item.Id; _language = text.Language;
                     Ui.Text(_name, text.Kernel(item.Id));
                 }
+                bool badge = surveyOption == 1;
+                Ui.Show(_badge, badge);
+                if (badge)
+                {
+                    int raw = item.Id & 0x0fff;
+                    bool sphere = raw >= 70 && raw <= 99;
+                    bool heal = raw <= 9 || (raw >= 20 && raw <= 22);
+                    Ui.Text(_badge, sphere ? "S" : heal ? "+" : "I");
+                    _badge.style.backgroundColor = sphere
+                        ? new Color(0.51f, 0.85f, 0.92f)
+                        : heal ? new Color(0.49f, 0.86f, 0.63f) : new Color(0.95f, 0.78f, 0.53f);
+                }
                 Ui.Text(_count, Times[Math.Min((int)item.Count, Times.Length - 1)]);
             }
+        }
+
+        /// <summary>Lane B107: one small framed 3D equipment viewport tile inside Equipment won.</summary>
+        private sealed class SpoilTile
+        {
+            internal readonly VisualElement Root;
+            private readonly VisualElement _frame;
+            private readonly SpoilModelElement _viewport;
+            private readonly Label _caption;
+
+            internal SpoilTile(VisualElement parent, SpoilsModelStage stage)
+            {
+                Root = Box(parent, "br-spoil-card");
+                _frame = Box(Root, "br-spoil-frame");
+                _viewport = new SpoilModelElement(stage);
+                _frame.Add(_viewport);
+                _caption = Ui.Label(Root, "br-spoil-caption");
+                Ui.Show(Root, false);
+            }
+
+            internal void Configure(string label, float tileSize, float captionHeight, float marginRight, float marginBottom)
+            {
+                Ui.Show(Root, true);
+                Root.style.width = tileSize;
+                Root.style.height = tileSize + captionHeight;
+                Root.style.marginRight = marginRight;
+                Root.style.marginBottom = marginBottom;
+                _frame.style.width = tileSize;
+                _frame.style.height = tileSize;
+                Ui.Show(_caption, captionHeight > 0f);
+                if (captionHeight > 0f) Ui.Text(_caption, label);
+            }
+
+            internal void Sync(int slot) => _viewport.Sync(slot);
         }
     }
 }
