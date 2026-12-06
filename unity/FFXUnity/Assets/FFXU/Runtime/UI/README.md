@@ -162,8 +162,15 @@ page. While a save or load from the page is on its way the menu stays open
   rotate among themselves (the newest 3), so loading again and again never
   pushes out a quick save the player made, and the rotation never removes the
   save being loaded.
-- **Rotation** goes by the order quick saves were made (`SaveEntry.sequence`),
-  never by the clock, and never removes the save just written.
+- **Short names and rotation** (lane B103): every quick save (including "Before
+  loading …" undo saves) gets a monotonic short name `Q-<sequence>` from
+  `SaveEntry.sequence`, persisted atomically in `anywhere/quick/counter.txt` so
+  numbers never repeat across rotations or deletions while existing saves keep
+  their numbers. `Q-N` is shown in the load list (`Q-23  ·  <label or place>`),
+  the quick-save toast (`Quick saved: Q-24`), the details pane, and the Load /
+  Keep / Rename / Pin / Delete dialogs and statuses; numbered game saves keep
+  "Save N". Rotation goes by `SaveEntry.sequence`, never by the clock, and never
+  removes the save just written.
 - **Controls** are the save screen's: arrows or the d-pad move, C / Enter / pad
   South choose, Left and Right switch the book (and pick Cancel or the action
   in a confirmation), X / Esc / pad East go back one step. Up from the first
@@ -267,6 +274,19 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
   follows the models, not the number of battlers: four piranhas with the party
   (6 avatars) took 0.093 ms, Sahagin Chiefs (5) 0.082 ms, and the Sinscales
   of field 85 (5) 0.168 ms, the dearest seen and not looked into.
+
+  **Coverage-mask outline and supersampling (lane B87).** Models draw into a
+  4× MSAA `R16G16B16A16_SFloat` canvas cleared to zero alpha (`a = 0`), at
+  `max(2 × bigSlot, 128)` px for party slots (capped at 256 px) and 2× slot
+  size for fiends, then `PortraitOutline.shader` downsamples (1-tap bilinear up
+  to 2×, 4-tap bilinear box above 2×) and composites the outline behind the
+  model in one pass into the single-sampled opaque `B10G11R11_UFloatPack32`
+  atlas (`PortraitOutlineMask`, no colour key). Measured on the same RX 5700 XT
+  at 1920×1080 fullscreen (dev save 12, battle `9,0,0`, 7 avatars): Vulkan
+  avatars on minus off is +0.498 ms mean / +0.562 ms p95 on the render thread
+  and +0.667 ms mean / +0.212 ms p95 on the GPU (+0.020 ms GPU over no-outline,
+  0.453 ms own main-thread work, 0 B); OpenGL core is +0.407 ms mean / +0.224 ms
+  p95 on the render thread (0.563 ms own, 0 B).
 - **The command window** names who is choosing and lists the game's commands or
   targets with the game's own cursor. Under "Target" it names the one battler
   aimed at, or "All enemies" / "All allies". Lane B21:

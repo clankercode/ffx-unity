@@ -69,7 +69,12 @@ namespace FFXU.Runtime.UI.Battle
         private string? _clipDir;
         private int _clipFrames;
         private string _walkSummary = "";
-        private bool _finish, _cost, _sequence, _hover, _sawCount, _sawGil, _sawLetters, _sawTarget;
+        private bool _finish, _cost, _sequence, _hover, _lowHp, _sawCount, _sawGil, _sawLetters, _sawTarget;
+        // lane B94: --battle-ui-low-hp lowers party HP via ally attacks and captures the panel once below half
+        private int _lowHpVictim = -1, _lowHpHits;
+        private bool _lowHpShotMid, _lowHpCaptured;
+        private double _lowHpProgressAt, _lowHpAimedAt, _lowHpTargetAt = -1, _lowHpSettledAt = -1;
+        private string _lowHpSig = "", _lowHpSummary = "";
         private string _summary = "";
         // the cost measurement
         private int _segment = -1, _n;
@@ -96,6 +101,7 @@ namespace FFXU.Runtime.UI.Battle
             _cost = GameSettings.Flag("battle-ui-cost");
             _sequence = GameSettings.Flag("battle-ui-sequence");
             _hover = GameSettings.Flag("battle-ui-hover");
+            _lowHp = GameSettings.Flag("battle-ui-low-hp");
             if (GameSettings.Flag("battle-ui-walk")) _walk = new BattleWalkCheck();
             _command = GameSettings.Arg("battle-ui-command");
             _clickTarget = GameSettings.Flag("battle-ui-click-target");
@@ -175,6 +181,7 @@ namespace FFXU.Runtime.UI.Battle
                     if (!CheckBar(s, ui, hud, data, out string why)) { Finish(false, why); break; }
                     if (!CheckOverdrive(ui, hud, data, out _overdriveSummary)) { Finish(false, _overdriveSummary); break; }
                     Shot("bar-choosing");
+                    if (_lowHp) { _phase = 70; _entered = now; _lowHpProgressAt = now; _lowHpSig = ""; break; }
                     if (_axes != null) { _phase = 60; _entered = now; break; }
                     if (_walk != null) { _phase = 40; _entered = now; break; }
                     if (_shotDir != null) { _phase = 30; _entered = now; break; }
@@ -203,6 +210,10 @@ namespace FFXU.Runtime.UI.Battle
                     if (GameSettings.Flag("battle-ui-stop-after-aim"))
                     { Finish(true, $"battle UI (stopped after the aim): {_axesSummary}"); break; }
                     _phase = 4; _entered = now; break;
+                // lane B94: lower party HP in a real battle by targeting allies with Attack, verify classes, and snap
+                case 70:
+                    TickLowHp(s, ui, hud, data, host, now);
+                    break;
                 // lane B21: an item used from the Item list (the list that counts items), then the game's status line
                 case 50:
                     if (UseItem(s, ui, host, now) is { } used)
@@ -936,6 +947,147 @@ namespace FFXU.Runtime.UI.Battle
         private static string Ms(long ticks, int frames) => ((double)ticks / Stopwatch.Frequency * 1000 / frames).ToString("F4");
 
         // ---- helpers ----
+
+        /// <summary>
+        /// Lane B94 (<c>--battle-ui-low-hp</c>): attacks party members with Attack until one sits below 50% HP (orange)
+        /// and, when three are fighting, another sits at or below 25% (red-orange) while the first stays healthy.
+        /// Verifies every shown party row's live USS classes against <see cref="BattleHudView.ClassifyHp"/> and saves
+        /// a picture of the battle panel in the active look.
+        /// </summary>
+        private void TickLowHp(Snapshot s, Ui ui, BattleHudView hud, BattleData data, GameHost host, double now)
+        {
+            if (_lowHpCaptured)
+            {
+                if (_frame > _shotFrame + 2) Finish(true, _lowHpSummary);
+                return;
+            }
+            if (!s.World.Battle || s.Menus.BattleEnd.Open)
+            { Finish(false, "battle ended before party HP dropped below half"); return; }
+
+            var party = new System.Collections.Generic.List<Battler>();
+            int hpSum = 0;
+            foreach (var b in s.Battlers)
+            {
+                if (!b.Exists || b.Index >= BattleHudView.FirstMonster) continue;
+                party.Add(b);
+                hpSum += b.Hp;
+            }
+            string sig = $"{hpSum}:{s.Menus.BattleWindow}:{s.Menus.BattleDepth}:{s.Menus.BattleTarget.Open}:{data.View.ActingActor}:{s.Messages.Count}";
+            if (sig != _lowHpSig) { _lowHpSig = sig; _lowHpProgressAt = now; }
+            if (now - _lowHpProgressAt > 12)
+            { Finish(false, $"low-hp check stuck for 12s ({sig}, hits {_lowHpHits}, victim {_lowHpVictim})"); return; }
+
+            if (s.Messages.Count > 0)
+            {
+                if (now >= _nextTap) Tap(host, now);
+                return;
+            }
+
+            if (s.Menus.BattleTarget.Open && ui.Battle.TargetOpen)
+            {
+                if (_lowHpTargetAt < 0) { _lowHpTargetAt = now; return; }
+                if (_lowHpVictim >= 0 && now - _lowHpTargetAt > 0.25 && now - _lowHpAimedAt > 1.5)
+                {
+                    _lowHpAimedAt = now;
+                    _lowHpHits++;
+                    Debug.Log($"ffx battle-ui: low-hp hit #{_lowHpHits} aiming at party actor {_lowHpVictim}");
+                    BattleData.Shared.PickTarget?.Invoke(_lowHpVictim, true);
+                }
+                return;
+            }
+            _lowHpTargetAt = -1;
+            _lowHpAimedAt = 0;
+
+            if (s.Menus.BattleWindow == 0 || s.Menus.BattleDepth != 0 || data.View.ActingActor != BattleView.NoActor)
+            {
+                _lowHpSettledAt = -1;
+                return;
+            }
+
+            int lowCount = 0, critCount = 0, koCount = 0;
+            foreach (var b in party)
+            {
+                var st = BattleHudView.ClassifyHp(b.Hp, b.MaxHp, b.Dead);
+                if (st == BattleHudView.HpState.Low) lowCount++;
+                else if (st == BattleHudView.HpState.Critical) critCount++;
+                else if (st == BattleHudView.HpState.Ko) koCount++;
+            }
+
+            string look = Looks.LiveLook.Classic ? "classic" : "remastered";
+            bool wantMore = party.Count >= 3 && (lowCount == 0 || (critCount == 0 && koCount == 0)) && _lowHpHits < 8;
+            bool haveAnyBelowHalf = lowCount > 0 || critCount > 0;
+            if (lowCount > 0 && !_lowHpShotMid && wantMore && (hud.Portraits.Pending == 0 || now - _entered > 15))
+            {
+                if (_lowHpSettledAt < 0) { _lowHpSettledAt = now; return; }
+                if (now - _lowHpSettledAt > 0.35)
+                {
+                    _lowHpShotMid = true;
+                    Shot("hp-low-" + look);
+                }
+                return;
+            }
+
+            if (haveAnyBelowHalf && (!wantMore || (lowCount > 0 && (critCount > 0 || koCount > 0))))
+            {
+                if (hud.Portraits.Pending > 0 && now - _entered < 15) return;
+                if (_lowHpSettledAt < 0) { _lowHpSettledAt = now; return; }
+                if (now - _lowHpSettledAt < 0.35 || _frame <= _shotFrame + 1) return;
+
+                var byActor = new System.Collections.Generic.Dictionary<int, Battler>();
+                foreach (var b in party) byActor[b.Index] = b;
+                var parts = new System.Collections.Generic.List<string>();
+                foreach (var row in hud.HpStates())
+                {
+                    if (!byActor.TryGetValue(row.Actor, out var b)) continue;
+                    var expect = BattleHudView.ClassifyHp(b.Hp, b.MaxHp, b.Dead);
+                    bool ok = row.State == expect
+                        && row.LowClass == (expect == BattleHudView.HpState.Low)
+                        && row.CriticalClass == (expect == BattleHudView.HpState.Critical)
+                        && row.KoClass == (expect == BattleHudView.HpState.Ko);
+                    string line = $"{data.Name(s, Text(ui), b.Index)} {b.Hp}/{b.MaxHp} ({expect} low={row.LowClass} crit={row.CriticalClass} ko={row.KoClass})";
+                    parts.Add(line);
+                    if (!ok) { Finish(false, $"HP class mismatch on {line}"); return; }
+                }
+                _lowHpSummary = $"hp-orange ({look}, {_lowHpHits} hit(s)): " + string.Join("; ", parts);
+                Debug.Log("ffx battle-ui: " + _lowHpSummary);
+                Shot("hp-orange-" + look);
+                _lowHpCaptured = true;
+                return;
+            }
+
+            if (_frame <= _shotFrame + 1) return;
+
+            if (_lowHpHits >= 12)
+            { Finish(false, $"no party member dropped below 50% after {_lowHpHits} hit(s)"); return; }
+
+            // Pick a target party member: keep party[0] untouched when 3+ members are present so healthy HP shows beside low/critical.
+            int start = party.Count >= 3 ? 1 : 0;
+            int victim = -1;
+            if (lowCount == 0)
+            {
+                for (int i = start; i < party.Count; i++)
+                    if (!party[i].Dead && BattleHudView.ClassifyHp(party[i].Hp, party[i].MaxHp, false) == BattleHudView.HpState.Normal)
+                    { victim = party[i].Index; break; }
+            }
+            if (victim < 0)
+            {
+                // Push a second member (not the one already sitting in Low) down to <= 25% (Critical).
+                for (int i = party.Count - 1; i >= start; i--)
+                    if (!party[i].Dead && (lowCount == 0 || BattleHudView.ClassifyHp(party[i].Hp, party[i].MaxHp, false) != BattleHudView.HpState.Low))
+                    { victim = party[i].Index; break; }
+            }
+            if (victim < 0)
+            {
+                for (int i = 0; i < party.Count; i++)
+                    if (!party[i].Dead) { victim = party[i].Index; break; }
+            }
+            _lowHpVictim = victim;
+            if (now >= _nextTap)
+            {
+                if (ui.Battle.Commands.Cursor > 0) { host.TapUpdates(UpKey, 2); _nextTap = now + 0.4; }
+                else Tap(host, now);
+            }
+        }
 
         private bool FieldReady(Snapshot s, double now)
         {

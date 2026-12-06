@@ -177,6 +177,11 @@ namespace FFXU.Runtime
         // battle, and nothing of the battle's cameras is read or written. Command line: --battle-cameras=on|off.
         public bool BattleCameras;
 
+        // lane B101 (dev-panel-scale): Settings › Developer › "Developer panel size" (0.75, 1.0, 1.25, 1.5; default 1.0).
+        // Scales the F12 / Shift+F12 developer panel and F9 frame-time panel on top of DevPanelScale.BaseScale.
+        // Command line: --dev-panel-scale=75%|100%|125%|150% (or 0.75..1.5).
+        public float DeveloperPanelScale = DevPanelScale.DefaultMultiplier;
+
         /// <remarks>The opening plays by default in every build (the owner, 2026-12-04); a saved value still wins.</remarks>
         public static UserSettings Load(string directory)
         {
@@ -256,6 +261,7 @@ namespace FFXU.Runtime
             run.MenuBackground = MenuBackground.WithOverrides(arg);
             run.Upscale = (Upscale ?? new Looks.Upscale.UpscaleSettings()).WithOverrides(arg, flag);
             if (Viewport.ParseCutsceneWidth(arg("cutscene-width")) is { } cap) run.CutsceneWidth = (int)cap;
+            if (DevPanelScale.ParseMultiplier(arg("dev-panel-scale")) is { } devScale) run.DeveloperPanelScale = devScale;
             run.Clamp();
             return run;
         }
@@ -297,6 +303,7 @@ namespace FFXU.Runtime
             Movies = Bounded(Movies, 0, 1);
             Background = Bounded(Background, 0, 1);
             UiScale = Bounded(UiScale, 0.8f, 1.3f);
+            DeveloperPanelScale = DevPanelScale.ClampMultiplier(DeveloperPanelScale);
             QuickSlots = Mathf.Clamp(QuickSlots, 1, 99);
             Shadows = Mathf.Clamp(Shadows, 0, 2);
             CutsceneWidth = Mathf.Clamp(CutsceneWidth, 0, 2);

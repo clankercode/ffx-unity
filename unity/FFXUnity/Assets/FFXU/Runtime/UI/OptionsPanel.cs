@@ -312,6 +312,7 @@ namespace FFXU.Runtime.UI
             BuildModsPage(); // lane B62
             if (DeveloperPageIndex >= 0)
             {
+                DevPanelScale.RegisterDeveloperRow(() => _prefs);
                 Looks.CausticGlassDeveloperRows.Register(() => PcMenuBackdrop.Settings);
                 BuildDeveloperPage();
             }
