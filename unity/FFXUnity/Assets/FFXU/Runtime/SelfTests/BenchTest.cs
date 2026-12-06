@@ -27,6 +27,8 @@ namespace FFXU.Runtime
     /// --battle=F,G,N [--party=HEX]</c>: the window starts when the first aeon arrives; save 12, 34,0,0 and
     /// 01000405ff020306 give Yuna, Tidus and Wakka). Lane B71 adds the work, not the gap: the main thread's player
     /// loop less its frame-limit and present waits, the render thread and the GPU, each as mean and percentiles.
+    /// Lane B76: <c>--battle=F,G,N</c> picks the battle scene's fight, and <c>--bench-auto-battle</c> lets the game's
+    /// auto-battle fight it (effects in the window).
     /// </summary>
     [DefaultExecutionOrder(1000)]
     internal sealed class BenchTest : MonoBehaviour
@@ -56,6 +58,8 @@ namespace FFXU.Runtime
         private readonly FrameTiming[] _timingsBuffer = new FrameTiming[1];
         private readonly BenchSeries _workUpdate = new(BenchSamples.Capacity), _workBetween = new(BenchSamples.Capacity);
         private long _decodedSeen = -1;
+        private double _fxDraws, _fxVertices, _fxIndices;
+        private int _fxFrames;
         // the slowest frames' work and what in them took the time (kept small: a fixed list, filled after the frame)
         private const int SlowKept = 8;
         private readonly List<(double Ms, string What)> _slowest = new();
@@ -141,7 +145,13 @@ namespace FFXU.Runtime
             _decodedSeen = decoded;
             (update ? _workUpdate : _workBetween).Add(work);
             if (_slowest.Count < SlowKept || work > _slowest[_slowest.Count - 1].Ms) NoteSlow(work, update);
-            BenchProbe.EndFrame();
+            BenchProbe.EndFrame(update);
+            // lane B76: the effects capture's size, so runs of one scene can be compared
+            if (Effects.EffectsRuntime.Instance?.Draw is { } fx)
+            {
+                _fxDraws += fx.Capture.Draws.Count; _fxVertices += fx.Capture.VertexCount; _fxIndices += fx.Capture.IndexCount;
+                _fxFrames++;
+            }
         }
 
         /// <summary>Keeps the slowest frames with the loop systems and probes over 0.25 ms in them (rare: allocates).</summary>
@@ -237,6 +247,7 @@ namespace FFXU.Runtime
             if (_window < 0 && now - _start > (_scene == "summon" ? 200 : 100)) { Fail($"scene did not become ready: {host.View.Current?.World.Level}"); return; }
             if (host.Game is not { } game || host.View.Current is not { } state || StateView3D.Instance is not { } world) return;
             bool battle = _scene is "battle" or "summon";
+            if (battle && AutoBattle && state.World.Battle) Fight(host, state, now);
             int wantMap = _scene switch { "luca" => 267, "field" or "summon" => _benchMap, _ => 70 };
             bool fieldReady = !state.World.Battle && (wantMap < 0 || state.World.Map == wantMap) && state.World.Level.Length > 0;
             if (battle && !_battleRequested && fieldReady && state.World.PlayerControl)
@@ -255,6 +266,9 @@ namespace FFXU.Runtime
                 {
                     _ready = ready ? now : -1;
                     _level = ready ? state.World.Level : "";
+                    // warm probe span buffers during settle so their backing arrays are not allocated inside the window
+                    if (ready) { BenchProbe.Reset(); BenchProbe.On = true; }
+                    else BenchProbe.On = false;
                     return;
                 }
                 if (now - _ready < (_scene == "summon" ? 0.5 : SettleSeconds)) return;
@@ -263,11 +277,11 @@ namespace FFXU.Runtime
                 Application.targetFrameRate = -1;
                 _loadStart = LoadAverage();
                 _window = _previous = Time.realtimeSinceStartupAsDouble;
+                BenchProbe.ClearSamples();
+                BenchProbe.On = true;
                 _gc0 = GC.CollectionCount(0); _gc1 = GC.CollectionCount(1); _gc2 = GC.CollectionCount(2);
                 _allocStart = GC.GetAllocatedBytesForCurrentThread();
                 _decodedSeen = host.View.Decoded;
-                BenchProbe.Reset();
-                BenchProbe.On = true;
                 Debug.Log($"ffx bench: window starts in {state.World.Level} (map {state.World.Map}) at update {state.Update}");
                 if (_scene == "besaid-walk")
                 {
@@ -308,7 +322,8 @@ namespace FFXU.Runtime
 
         private bool RequestBattle(FfxGame game)
         {
-            if (_scene == "battle") return game.RequestBattle(3, 0, 0);
+            // lane B76: --battle=F,G,N picks the battle scene's fight too (default 3,0,0)
+            if (_scene == "battle" && GameSettings.Arg("battle") == null) return game.RequestBattle(3, 0, 0);
             string[] parts = (GameSettings.Arg("battle") ?? "").Split(',');
             if (parts.Length != 3 || !int.TryParse(parts[0], out int field) || !int.TryParse(parts[1], out int group)
                 || !int.TryParse(parts[2], out int formation)) { Fail("use --battle=FIELD,GROUP,FORMATION"); return false; }
@@ -348,6 +363,20 @@ namespace FFXU.Runtime
             host.TapUpdates(press, 1);
             _tapAt = s.Update;
             return false;
+        }
+
+        /// <summary>
+        /// Lane B76: <c>--bench-auto-battle</c>: the game's auto-battle fights the battle scene, so the window holds
+        /// attacks and their effects rather than a turn menu waiting (as the host-cost check's fight).
+        /// </summary>
+        private static readonly bool AutoBattle = GameSettings.Flag("bench-auto-battle");
+        private double _lastFightInput;
+        private void Fight(GameHost host, Snapshot s, double now)
+        {
+            if (now - _lastFightInput < .55) return;
+            _lastFightInput = now;
+            if (!s.Boosters.AutoBattle) host.Tap(0x3e); // F4
+            else if (s.Menus.BattleCursor >= 0) host.Tap(0x1c);
         }
 
         private static int Row(Menus m, string name)
@@ -414,6 +443,7 @@ namespace FFXU.Runtime
                     sampled_frames = timing.Samples, p99_ms = timing.Series!.Dist().p99 });
             BenchProbe.On = false;
             BenchProbe.Report(costs, report.frames);
+            BenchProbe.Reset();
             costs.Sort((a, b) => b.ms_per_frame.CompareTo(a.ms_per_frame));
             report.main_thread_costs = costs.ToArray();
             report.gc_gen0 = GC.CollectionCount(0) - _gc0;
@@ -443,6 +473,11 @@ namespace FFXU.Runtime
             report.work_update_frames = _workUpdate.Dist();
             report.work_between_frames = _workBetween.Dist();
             report.slowest_frames = _slowest.ConvertAll(x => x.What).ToArray();
+            if (_fxFrames > 0)
+            {
+                report.fx_draws_mean = _fxDraws / _fxFrames; report.fx_vertices_mean = _fxVertices / _fxFrames;
+                report.fx_indices_mean = _fxIndices / _fxFrames;
+            }
             try
             {
                 string path = Path.GetFullPath(GameSettings.Arg("bench-json") ?? Path.Combine(Paths.Data, $"bench-{_scene}.json"));
@@ -472,6 +507,8 @@ namespace FFXU.Runtime
         private void OnDestroy()
         {
             if (_walking) Walk(false);
+            BenchProbe.On = false;
+            BenchProbe.Reset();
             if (_loopInstalled) PlayerLoop.SetPlayerLoop(_originalLoop);
             _main.Dispose(); _draws.Dispose(); _gpu.Dispose(); _render.Dispose(); _gcAlloc.Dispose(); _presentWait.Dispose();
             foreach (var timing in _timings) timing.Recorder.Dispose();
