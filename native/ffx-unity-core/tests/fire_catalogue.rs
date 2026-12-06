@@ -186,25 +186,36 @@ fn parse_fp_section(sec: &[u8]) -> Option<FpTable> {
                 let key_base = pdt_off.saturating_add(key_rel);
 
                 if is_color_op(op_idx) && stride >= 16 {
+                    // `pppColor` adds four signed `i16` RGBA deltas (`+8..+15`) to `work + 0xa0` (zeroed by
+                    // `pppColorCon`); accumulate signed deltas so fade-out negatives never wrap to large `u16` values.
                     let mut prev_frame = 0u32;
+                    let mut acc = [0i32; 4];
                     for j in 0..64usize {
                         let key_at = key_base.saturating_add(j.saturating_mul(stride));
                         if key_at + 16 > sec.len() {
                             break;
                         }
                         let frame = u32_at(sec, key_at).unwrap_or(0x7000_0000);
-                        if frame >= 0x7000_0000 || (j > 1 && frame < prev_frame) {
+                        if frame >= 0x7000_0000 || (j > 0 && frame <= prev_frame) {
                             break;
                         }
                         prev_frame = frame;
-                        if let (Some(r), Some(g), Some(b), Some(a)) = (
-                            u16_at(sec, key_at + 8),
-                            u16_at(sec, key_at + 10),
-                            u16_at(sec, key_at + 12),
-                            u16_at(sec, key_at + 14),
-                        ) && (r > 0 || g > 0 || b > 0)
-                        {
-                            info.colors.push([r, g, b, a]);
+                        if let (Some(dr), Some(dg), Some(db), Some(da)) = (
+                            i16_at(sec, key_at + 8),
+                            i16_at(sec, key_at + 10),
+                            i16_at(sec, key_at + 12),
+                            i16_at(sec, key_at + 14),
+                        ) {
+                            acc[0] = acc[0].saturating_add(i32::from(dr));
+                            acc[1] = acc[1].saturating_add(i32::from(dg));
+                            acc[2] = acc[2].saturating_add(i32::from(db));
+                            acc[3] = acc[3].saturating_add(i32::from(da));
+                            let clamped = acc.map(|v| {
+                                u16::try_from(v.clamp(0, i32::from(u16::MAX))).unwrap_or(0)
+                            });
+                            if clamped[0] > 0 || clamped[1] > 0 || clamped[2] > 0 {
+                                info.colors.push(clamped);
+                            }
                         }
                     }
                 }
