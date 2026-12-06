@@ -149,7 +149,19 @@ namespace FFXU.Runtime.Looks.Foliage
         {
             Instance = this;
             _shader = Resources.Load<Shader>("FoliageMap");
-            if (!LiveLook.ClassicOnly) FloraTextures.StartPrebuild();
+            if (!LiveLook.ClassicOnly)
+            {
+                FloraTextures.StartPrebuild();
+                // Pre-create procedural flora layers & shaders once at startup so a room change never pays
+                // first-use Resources.Load<Shader> or procedural mesh creation stalls (lane B83).
+                _floraPass = new FloraDrawPass();
+                _moss = new FloraMoss();
+                _grass = new FoliageGrass();
+                _cover = new FloraGroundCover();
+                _bushes = new FloraBushes();
+                _underwater = new FloraUnderwater();
+                _detail = new FloraDetail();
+            }
             if (FoliageSelfTest.Wanted) gameObject.AddComponent<FoliageSelfTest>();
         }
 
@@ -486,6 +498,7 @@ namespace FFXU.Runtime.Looks.Foliage
             public double MainThreadMs;
             public double MaxFrameMs;
             public string MaxFramePhase = "";
+            public string LastAssetTag = "";
             public int Frames;
             public int Reads;
 
@@ -668,9 +681,9 @@ namespace FFXU.Runtime.Looks.Foliage
                         break;
 
                     case SetupPhase.CreateUnityAssets:
-                        phaseTag = "Assets";
                         if (!setup.Splitter.IsDone)
                             setup.Splitter.Step(Math.Max(0.1, rem));
+                        phaseTag = setup.LastAssetTag.Length > 0 ? setup.LastAssetTag : "Assets";
                         if (!setup.Splitter.IsDone) goto DoneFrame;
                         setup.Phase = SetupPhase.Reveal;
                         break;
@@ -1240,6 +1253,7 @@ namespace FFXU.Runtime.Looks.Foliage
             var output = setup.Output!;
             if (step < setup.PlantMatEnd)
             {
+                setup.LastAssetTag = "Assets:plantMat";
                 int mi = plantMatList[step];
                 var m = setup.Materials[mi];
                 if (m != null && _shader != null)
@@ -1258,6 +1272,7 @@ namespace FFXU.Runtime.Looks.Foliage
             }
             if (step < setup.MossMatEnd)
             {
+                setup.LastAssetTag = "Assets:mossMat";
                 int mi = mossMatList[step - setup.PlantMatEnd];
                 var m = setup.Materials[mi];
                 if (m != null && _moss != null)
@@ -1269,6 +1284,7 @@ namespace FFXU.Runtime.Looks.Foliage
             }
             if (step < setup.SwapEnd)
             {
+                setup.LastAssetTag = "Assets:swapMesh";
                 var plan = output.PartPlans[step - setup.MossMatEnd];
                 var p = plan.Part;
                 if (p.Renderer == null || p.Mesh == null) return;
@@ -1335,9 +1351,11 @@ namespace FFXU.Runtime.Looks.Foliage
             switch (uploadStep)
             {
                 case 0:
+                    setup.LastAssetTag = "Assets:walkField";
                     if (_moss != null && _moss.MaterialCount > 0) _moss.SetWalkField(setup.Floor);
                     break;
                 case 1:
+                    setup.LastAssetTag = "Assets:underwater";
                     if (output.Underwater is { AllItems: { Count: > 0 } })
                     {
                         _underwater ??= new FloraUnderwater();
@@ -1347,6 +1365,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     else _underwater?.Clear();
                     break;
                 case 2:
+                    setup.LastAssetTag = "Assets:bushes";
                     if (output.Bushes is { AllAnchors: { Count: > 0 } })
                     {
                         _bushes ??= new FloraBushes();
@@ -1356,6 +1375,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     else _bushes?.Clear();
                     break;
                 case 3:
+                    setup.LastAssetTag = "Assets:grass";
                     if (output.Grass is { AllBlades: { Count: > 0 } })
                     {
                         _grass ??= new FoliageGrass();
@@ -1366,6 +1386,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     else _grass?.Clear();
                     break;
                 case 4:
+                    setup.LastAssetTag = "Assets:cover";
                     if (output.Cover is { AllItems: { Count: > 0 } })
                     {
                         _cover ??= new FloraGroundCover();
@@ -1376,6 +1397,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     else _cover?.Clear();
                     break;
                 case 5:
+                    setup.LastAssetTag = "Assets:detail";
                     if (output.Detail is { AllItems: { Count: > 0 } })
                     {
                         _detail ??= new FloraDetail();

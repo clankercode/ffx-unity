@@ -44,6 +44,7 @@ namespace FFXU.Runtime.Looks.Flora
 
         private readonly Material? _material;
         private readonly Mesh _fernMesh, _cloverMesh;
+        private bool _atlasBound;
         private readonly List<Group> _groups = new List<Group>();
         private GraphicsBuffer? _buffer;
 
@@ -60,10 +61,16 @@ namespace FFXU.Runtime.Looks.Flora
                 && SystemInfo.maxComputeBufferInputsVertex > 0)
             {
                 _material = new Material(shader) { name = "FloraCover", enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
-                _material.SetTexture(AtlasId, FloraTextures.Atlas);
             }
             _fernMesh = SmallFernMesh();
             _cloverMesh = CloverMesh();
+        }
+
+        private void EnsureAtlas()
+        {
+            if (_atlasBound || _material == null) return;
+            _material.SetTexture(AtlasId, FloraTextures.Atlas);
+            _atlasBound = true;
         }
 
         public void Build(IReadOnlyList<FoliageGrass.Ground> ground, float density, Func<Vector3, bool>? onGround, FloraEdgeMap? edges)
@@ -133,6 +140,7 @@ namespace FFXU.Runtime.Looks.Flora
             }
             if (all.Count > 0 && _material != null)
             {
+                EnsureAtlas();
                 _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, all.Count, Stride) { name = "FloraGroundCover" };
                 _buffer.SetData(all);
             }
@@ -222,6 +230,7 @@ namespace FFXU.Runtime.Looks.Flora
             Clovers = data.Clovers;
             if (_material != null)
             {
+                EnsureAtlas();
                 _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, data.AllItems.Count, Stride) { name = "FloraGroundCover" };
                 _buffer.SetData(data.AllItems);
             }

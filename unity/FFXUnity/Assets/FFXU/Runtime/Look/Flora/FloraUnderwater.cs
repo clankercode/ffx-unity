@@ -31,6 +31,7 @@ namespace FFXU.Runtime.Looks.Flora
 
         private readonly Material? _material;
         private readonly Mesh _seaGrassMesh, _kelpMesh, _coralMesh, _moteMesh;
+        private bool _atlasBound;
         private GraphicsBuffer? _buffer;
         private readonly MaterialPropertyBlock _grassBlock = new MaterialPropertyBlock();
         private readonly MaterialPropertyBlock _kelpBlock = new MaterialPropertyBlock();
@@ -52,12 +53,18 @@ namespace FFXU.Runtime.Looks.Flora
                 && SystemInfo.maxComputeBufferInputsVertex > 0)
             {
                 _material = new Material(shader) { name = "FloraUnderwater", enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
-                _material.SetTexture(AtlasId, FloraTextures.Atlas);
             }
             _seaGrassMesh = SeaGrassMesh();
             _kelpMesh = KelpRibbonMesh();
             _coralMesh = CoralFanMesh();
             _moteMesh = MoteMesh();
+        }
+
+        private void EnsureAtlas()
+        {
+            if (_atlasBound || _material == null) return;
+            _material.SetTexture(AtlasId, FloraTextures.Atlas);
+            _atlasBound = true;
         }
 
         /// <summary>
@@ -140,6 +147,7 @@ namespace FFXU.Runtime.Looks.Flora
 
             if (all.Count > 0 && _material != null)
             {
+                EnsureAtlas();
                 _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, all.Count, Stride) { name = "FloraUnderwater" };
                 _buffer.SetData(all);
             }
@@ -241,6 +249,7 @@ namespace FFXU.Runtime.Looks.Flora
             _moteStart = data.MoteStart; _moteCount = data.MoteCount;
             if (_material != null)
             {
+                EnsureAtlas();
                 _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, data.AllItems.Count, Stride) { name = "FloraUnderwater" };
                 _buffer.SetData(data.AllItems);
             }
