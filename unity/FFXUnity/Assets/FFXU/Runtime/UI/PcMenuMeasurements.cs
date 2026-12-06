@@ -8,6 +8,7 @@ using UnityEngine.LowLevel;
 using UnityEngine.PlayerLoop;
 using UnityEngine.Profiling;
 using UnityEngine.Scripting;
+using FFXU.Runtime.Allocation;
 using Debug = UnityEngine.Debug;
 
 namespace FFXU.Runtime.UI
@@ -19,10 +20,11 @@ namespace FFXU.Runtime.UI
     /// phase. Nothing here allocates per frame: the arrays are made once, and strings are built only at report time.
     /// </summary>
     /// <remarks>
-    /// <c>GC.GetAllocatedBytesForCurrentThread()</c> reads 0 on the players' Mono, so allocation is measured as the
-    /// heap's growth (<see cref="Profiler.GetMonoUsedSizeLong"/>) over a window with the collector disabled: with no
-    /// collection the heap only grows, and Boehm hands out whole blocks, so even a few bytes a frame over 300 frames
-    /// show up as growth.
+    /// Allocation comes from the one shared counter (B133): Boehm's running total in players, the editor's own in
+    /// the editor. The collector-off window stays for <c>HeapGrowth</c>, which is a different number the counter
+    /// cannot give: the live managed heap's size (allocations minus what the collector reclaimed), the quantity
+    /// PcMenuBench's idle gate uses. With no collection the heap only grows, so it is a clean measure of retained
+    /// growth; the cumulative counter cannot say what was reclaimed.
     /// </remarks>
     internal sealed class PcMenuMeasurements : IDisposable
     {
@@ -55,17 +57,7 @@ namespace FFXU.Runtime.UI
         private int _windowFrames, _gcAtStart, _gpuSamples;
         private long _heapAtStart, _uiTicks, _uiMax, _gpuNs, _frameTicks, _frameMax;
 
-        // Boehm's running total of bytes allocated (never decreases): an exact second read where the player's Mono
-        // exports it (the Linux player's libmonobdwgc does). 0 when it is not there.
-        private static bool _boehm = Application.platform == RuntimePlatform.LinuxPlayer;
-        [DllImport("libmonobdwgc-2.0.so", EntryPoint = "GC_get_total_bytes")]
-        private static extern UIntPtr BoehmTotalBytes();
-        private static long Allocated()
-        {
-            if (!_boehm) return 0;
-            try { return (long)BoehmTotalBytes(); }
-            catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { _boehm = false; return 0; }
-        }
+        // The shared cumulative counter (B133): exact in players and the editor; -1 where a build has no source.
         private long _allocatedAtStart;
 
         internal static PcMenuMeasurements Current { get; private set; }
@@ -280,7 +272,7 @@ namespace FFXU.Runtime.UI
             Array.Clear(_traceGrowth, 0, _traceGrowth.Length);
             _renderGrowth = 0;
             _gcAtStart = GC.CollectionCount(0);
-            _allocatedAtStart = Allocated();
+            _allocatedAtStart = AllocCounter.TotalBytes();
             _heapAtStart = Profiler.GetMonoUsedSizeLong();
         }
 
@@ -292,7 +284,7 @@ namespace FFXU.Runtime.UI
             if (traceName != null) LogTrace(traceName);
             w.Frames = _windowFrames;
             w.HeapGrowth = Profiler.GetMonoUsedSizeLong() - _heapAtStart;
-            w.Allocated = _boehm ? Allocated() - _allocatedAtStart : -1;
+            w.Allocated = AllocCounter.Since(_allocatedAtStart);
             w.Collections = GC.CollectionCount(0) - _gcAtStart;
             w.GcDisabled = GarbageCollector.GCMode == GarbageCollector.Mode.Disabled;
             double tick = 1000d / Stopwatch.Frequency;
@@ -332,7 +324,7 @@ namespace FFXU.Runtime.UI
                     name, Frames, HeapGrowth, Frames == 0 ? 0 : HeapGrowth / (double)Frames, Collections, GcDisabled ? 1 : 0,
                     UiMeanMs, UiMaxMs, FrameMeanMs, FrameMaxMs,
                     GpuMs < 0 ? "unavailable" : GpuMs.ToString("F3", c), phases.Length == 0 ? "" : " growth_by_phase:" + phases,
-                    Allocated < 0 ? "unavailable" : Allocated.ToString(c));
+                    Allocated < 0 ? "not measurable in this build" : Allocated.ToString(c));
             }
         }
 

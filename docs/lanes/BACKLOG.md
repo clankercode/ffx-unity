@@ -480,6 +480,25 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   with the menu shown and focus true; passes on x-boss); it predates B128 (the old code timed out at the same
   place) and is the same family as `--selftest-ux` phase 2 (B98); (b) PcMenuBench and Display still use
   `frameCount` as motion inside steps that have their own caps.
+- **One allocation counter for every check** (B100's review follow-up 7: the bench's GC counter is invalid in
+  non-development players). Lane B133 `alloc-counter` (Kiro, brief `docs/lanes/briefs/B133-alloc-counter.md`).
+  **Landed 02ff1346** (test tooling, no owner check; Opus-high review: land with follow-ups, 3 fixes: the ragdoll
+  "nothing allocated" gate failed open on unmeasured frames, `--shot --loadpack` ends under B128's stall rule
+  instead of the self-test timeout, three reports no longer print -1 as a byte count; review
+  `.scratch/landed/alloc-counter/REVIEW.md`). `Runtime/Debug/AllocCounter.cs`: a cumulative total or -1 ("not
+  measurable", never a fake 0), Boehm in the editor and Mono, linked Boehm in IL2CPP (planted 8 MiB read as
+  8,388,656 B in both); about 4 ns a call, no allocation; 24 users moved onto it. Left:
+  1. `--selftest-ragdolls` now fails on a real 1,968 B allocation in the first falling frame (the old gate couldn't
+     see it): remove the allocation, or allow one warm-up frame.
+  2. IL2CPP on Windows and macOS: the static link to `GC_get_total_bytes` is unverified; check it in the first
+     Windows IL2CPP build.
+  3. `AllocCounter`'s `GameAssembly.so` fallback is dead code: remove it and its comment.
+  4. `FxSelfTest`'s allocation gate passes when nothing can be measured (Linux always has a source).
+  5. `ModRuntime` and `EffectsRuntime` read the counter every frame in release players (about 8 ns); gate them.
+  6. Plain `--shot` on the title gives an all-black picture (predates the lane, same in 083).
+  7. `--selftest-shop=weapon --devsave=55` fails before the shop opens: O'aka's talk never starts (predates the
+     lane).
+  8. The pack and load-hold wait before a shot applies to every `--shot` run; harmless, worth a comment.
 - **The new-game choices step instead of fading** (owner, 2026-12-04, build 020: "when choosing sphere grid and
   music type: it feels like it lags when fading them in and out. fps graph says smooth 60 tho"). Likely cause, not
   yet confirmed: `MessageView.Render` draws a window at 65% opacity while the game opens or closes it (`State` 1
@@ -888,10 +907,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
      the band-pass relief bake (owner check 112).
   4. klyt00 room setup with the rules on: 51.5-62.1 ms main-thread work vs 38.6-41.3 ms off, in the room's first
      0.6 s (once per room; cause not isolated).
-  5. `--shot` with `--loadpack` writes black pictures (release 067 player).
+  5. `--shot` with `--loadpack` writes black pictures (release 067 player). Done by B133 `alloc-counter` (landed
+     02ff1346): the shot waits for the loaded room (bsil00 98.5% non-black).
   6. `--selftest-aspects --aspect-scene=battle --battle=8,0,4` fails ("the battle's command menu never came"), on 067
      too: not a regression.
   7. The bench's GC counter is invalid in this player flavour, so allocation per frame can't be measured with it.
+     Done by B133 `alloc-counter` (landed 02ff1346): one counter, `AllocCounter`, for every check.
 - **B107 drops-3d, owner 2026-12-06 22:05** ("3D spoils: also show them in Classic? Add the game's 2D item icons
   beside items (option B)?": "Yes"): B107 landed 193e5775 (owner check 105). The follow-up lane turns the turning 3D
   spoils on in Classic too and draws the game's own 2D item icons beside item rows (read at run time from the

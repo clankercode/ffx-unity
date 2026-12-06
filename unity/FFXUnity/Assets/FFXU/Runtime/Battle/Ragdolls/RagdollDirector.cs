@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using FFXU.Api;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
 using UnityEngine;
@@ -75,6 +76,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private int _handedWeapons;
         // the checks' cost of a frame: the two hooks' own time and allocation (not the posing between them)
         private long _frameTicks, _frameBytes, _frameStepTicks, _frameFollowTicks;
+        private bool _frameBytesUnknown;
         private int _frameSteps;
         private bool _frameWorked, _frameBuilt;
 
@@ -242,20 +244,23 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private void MeasuredBefore(StateView3D world, GameStateView view)
         {
             if (!Measure) { Before(world, view); return; }
-            long t = System.Diagnostics.Stopwatch.GetTimestamp(), b = GC.GetAllocatedBytesForCurrentThread();
+            long t = System.Diagnostics.Stopwatch.GetTimestamp(), b = AllocCounter.TotalBytes();
             _frameTicks = _frameBytes = _frameStepTicks = _frameFollowTicks = 0; _frameSteps = 0; _frameWorked = _frameBuilt = false;
+            _frameBytesUnknown = false;
             Before(world, view);
             _frameTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t;
-            _frameBytes += GC.GetAllocatedBytesForCurrentThread() - b;
+            long bd = AllocCounter.Since(b);
+            if (bd >= 0) _frameBytes += bd; else _frameBytesUnknown = true;
         }
 
         private void MeasuredAfter(StateView3D world, GameStateView view)
         {
             if (!Measure) { After(world, view); return; }
-            long t = System.Diagnostics.Stopwatch.GetTimestamp(), b = GC.GetAllocatedBytesForCurrentThread();
+            long t = System.Diagnostics.Stopwatch.GetTimestamp(), b = AllocCounter.TotalBytes();
             After(world, view);
             _frameTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t;
-            _frameBytes += GC.GetAllocatedBytesForCurrentThread() - b;
+            long ad = AllocCounter.Since(b);
+            if (ad >= 0) _frameBytes += ad; else _frameBytesUnknown = true;
             // a frame that made a rig (once per fall, a pusher once per character) is not the steady cost
             if (!_frameWorked || _frameBuilt) return;
             double ms = _frameTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
@@ -269,7 +274,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
             HookStepMs += _frameStepTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             HookFollowMs += _frameFollowTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             HookSteps += _frameSteps;
-            HookBytes += _frameBytes; HookBytesMost = Math.Max(HookBytesMost, _frameBytes);
+            // B133 review: a build that cannot count makes the phase's bytes -1 ("not measurable"), never a fake 0
+            if (_frameBytesUnknown || HookBytes < 0) HookBytes = HookBytesMost = -1;
+            else { HookBytes += _frameBytes; HookBytesMost = Math.Max(HookBytesMost, _frameBytes); }
             HookFrames++;
         }
 
