@@ -39,7 +39,7 @@ namespace FFXU.Runtime.UI.Battle
         private bool _finish, _cost, _costStarted, _clipActive, _clipDone;
         private string? _shotDir, _surveyDir, _clipDir;
         private FrameClip? _clip;
-        private double _firstOpenMs;
+        private double _firstOpenMs, _firstOpenSpoilsMs;
         private int _battle1Rts = -1, _battle20Rts = -1;
         private long _battle1Mem = -1, _battle20Mem = -1;
         private string _costSummary = "";
@@ -84,7 +84,8 @@ namespace FFXU.Runtime.UI.Battle
             double now = Time.realtimeSinceStartupAsDouble;
             if (now - _started > GameSettings.Int("selftest-timeout", 280))
             {
-                Finish(false, $"timed out in phase {_phase} (battles {_leakDone}/{_leakTarget})");
+                var st = host.View.Current?.Menus.BattleEnd;
+                Finish(false, $"timed out in phase {_phase} (battles {_leakDone}/{_leakTarget}, endOpen={st?.Open}, state=0x{st?.State:x})");
                 return;
             }
             if (host.Game == null || host.View.Current is not { } s) return;
@@ -136,7 +137,8 @@ namespace FFXU.Runtime.UI.Battle
                 // Phase 1: fight until BattleEnd opens.
                 case 1 when end.Open && view.Open:
                     _firstOpenMs = view.FirstOpenMs;
-                    Debug.Log($"ffx drops-3d: results opened at update {s.Update}; firstOpenMs={F(_firstOpenMs)}, "
+                    _firstOpenSpoilsMs = view.FirstOpenSpoilsMs;
+                    Debug.Log($"ffx drops-3d: results opened at update {s.Update}; firstOpenMs={F(_firstOpenMs)} (spoils {F(_firstOpenSpoilsMs)}), "
                         + $"items={end.Items.Count}, gear={end.GearSpoils.Count}, models={view.SpoilModelCount}, "
                         + $"tiles={view.VisibleSpoilTiles}, shown={view.ModelsShown}, classic={classic}");
                     Next(now);
@@ -174,7 +176,7 @@ namespace FFXU.Runtime.UI.Battle
                         if (_clipActive) { _phase = 5; _entered = now; break; }
                         Tap(host, now, 0.4); _phase = 6; _entered = now;
                     }
-                    else if (!r.Done && now - _entered > 0.6 && now >= _nextTap)
+                    else if ((!r.Done || end.State < 0x1a) && now - _entered > 0.6 && now >= _nextTap)
                     {
                         Tap(host, now, _leakTarget > 0 ? 0.35 : 0.7);
                     }
