@@ -338,6 +338,7 @@ namespace FFXU.Runtime.Effects.Remaster
         private readonly double[] _gpu = new double[2], _frameMs = new double[2], _alloc = new double[2];
         private readonly int[] _segments = new int[2];
         private readonly List<double>[] _gpuOf = { new List<double>(), new List<double>() };
+        private readonly List<double>[] _gpuMeasured = { new List<double>(), new List<double>() };
         private readonly List<double> _workSamples = new List<double>(4096), _renderSamples = new List<double>(4096);
         private readonly List<double>[] _workMeasured = { new List<double>(), new List<double>() }, _renderMeasured = { new List<double>(), new List<double>() };
         private readonly List<double> _paired = new List<double>();
@@ -446,6 +447,7 @@ namespace FFXU.Runtime.Effects.Remaster
             }
             _anyClock = _firstMemoryClock == null;
             _workMeasured[0].Clear(); _workMeasured[1].Clear(); _renderMeasured[0].Clear(); _renderMeasured[1].Clear();
+            _gpuMeasured[0].Clear(); _gpuMeasured[1].Clear();
             for (int i = 0; i < _segs.Count; i++)
             {
                 var g = _segs[i];
@@ -502,6 +504,7 @@ namespace FFXU.Runtime.Effects.Remaster
                         + $"(medians of {_gpuOf[1].Count} segments with, {withMedian:F3}, and {_gpuOf[0].Count} without, {withoutMedian:F3}; the means' difference {_gpu[1] / a - _gpu[0] / b:F3}; "
                         + $"each with-segment against its neighbours: median {Median(_paired):F3}, {Spread(_paired)}; {_leftOut} segment(s) left out, memory clock {(_anyClock ? "any (no clock had both kinds)" : _firstMemoryClock)}{(enough ? "" : ", NO SEGMENT OF ONE KIND")}); box at the end {Box()}; "
                         + $"main work with {WorkStats(_workMeasured[1])}, without {WorkStats(_workMeasured[0])}; render thread with {WorkStats(_renderMeasured[1])}, without {WorkStats(_renderMeasured[0])}; "
+                        + $"GPU with {WorkStats(_gpuMeasured[1])}, without {WorkStats(_gpuMeasured[0])}; "
                         + $"allocations {_alloc[1] / a:F1} B a frame with, {_alloc[0] / b:F1} B without; budget {budget:F1} ms ({BurstBudget} a burst): {(_costOk ? "within" : "NOT within")}");
                     Application.targetFrameRate = -1;
                     return true;
@@ -546,6 +549,7 @@ namespace FFXU.Runtime.Effects.Remaster
             }
             double main = MsValue(_mainRecorder);
             double waits = Math.Max(MsValue(_presentRecorder), MsValue(_gfxWaitRecorder)) + MsValue(_fpsWaitRecorder);
+            if (ms > 0 && _segment > 0) _gpuMeasured[_segment % 2 == 1 ? 1 : 0].Add(ms);
             if (main > 0) _workSamples.Add(Math.Max(0, main - waits));
             if (renderMs > 0) _renderSamples.Add(renderMs);
             _gpuSum += ms;
