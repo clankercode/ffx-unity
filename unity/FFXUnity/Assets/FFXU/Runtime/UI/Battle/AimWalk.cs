@@ -21,8 +21,9 @@ namespace FFXU.Runtime.UI.Battle
     /// </summary>
     internal sealed class AimWalk
     {
-        internal const double GiveUp = 3, ConfirmGap = .5;
+        internal const double GiveUp = 3, ConfirmGap = .5, ConfirmLockGiveUp = 1.5;
         internal const int Settle = 5, Swaps = 2;
+        internal const uint ConfirmLockUpdates = 30;
         /// <summary>The battler being walked to, -1 none.</summary>
         internal int Want { get; private set; } = -1;
         /// <summary>
@@ -35,7 +36,7 @@ namespace FFXU.Runtime.UI.Battle
         private int _taps, _last = -1, _swaps, _sideAt = -1;
         /// <summary>The layout learnt from an unexpected swap while the game's was not known (-1 none).</summary>
         private int _learnt = -1;
-        private uint _sentAt;
+        private uint _sentAt, _confirmedUpdate;
         private double _since, _confirmedAt = double.NegativeInfinity;
 
         /// <summary>
@@ -72,12 +73,13 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         /// <summary>Locks aiming after a whole-side Confirm sent outside <see cref="Tick"/> until <see cref="PickClosed"/>.</summary>
-        internal void LockConfirm(double now)
+        internal void LockConfirm(double now, uint update = 0)
         {
             Want = -1;
             _confirm = false;
             ConfirmLocked = true;
             _confirmedAt = now;
+            _confirmedUpdate = update;
         }
 
         /// <summary>Drops the walk (a key or pad press of the player's, the Esc menu). A tap already sent still settles.</summary>
@@ -105,7 +107,12 @@ namespace FFXU.Runtime.UI.Battle
             int cursorType, uint update, double now)
         {
             if (!picking) PickClosed();
-            if (Want < 0) return 0;
+            if (Want < 0)
+            {
+                if (ConfirmLocked && now - _confirmedAt > ConfirmLockGiveUp && unchecked(update - _confirmedUpdate) >= ConfirmLockUpdates)
+                    ConfirmLocked = false;
+                return 0;
+            }
             if (!picking || !listed || now - _since > GiveUp) { Cancel(); return 0; }
             if (_waiting && unchecked(update - _sentAt) < Settle) return 0;
             if (_waiting && _sideAt >= 0 && side != _sideAt)
@@ -120,7 +127,8 @@ namespace FFXU.Runtime.UI.Battle
             _waiting = false; _swapTap = false;
             int layout = Layout(cursorType);
             var keys = Keys(layout);
-            bool whole = (mask & (mask - 1)) != 0 && Want < 32 && (mask & 1u << Want) != 0;
+            bool inMask = Want < 32 && (mask & 1u << Want) != 0;
+            bool whole = inMask && ((mask & (mask - 1)) != 0 || character < 0 || character >= 28);
             if (character == Want || whole)
             {
                 bool confirm = _confirm;
@@ -128,6 +136,7 @@ namespace FFXU.Runtime.UI.Battle
                 if (!confirm) return 0;
                 ConfirmLocked = true;
                 _confirmedAt = now;
+                _confirmedUpdate = update;
                 return CommandList.Confirm;
             }
             if (SideOf(Want) != side)
