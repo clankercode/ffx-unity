@@ -21,14 +21,14 @@ Shader "Hidden/FFXU/RoomSideFill"
 
             TEXTURE2D(_RoomSideFillTex);
             float4 _RoomSideFillTex_TexelSize;
-            // (leftX, rightX, 0, 0) in logical NDC (-1 left .. +1 right).
+            // (leftX, rightX, bottomY, topY) in logical NDC (-1..+1).
             float4 _RoomSideFillBounds;
 
             struct Varyings
             {
                 float4 clip : SV_POSITION;
                 float2 ndc : TEXCOORD0;
-                float signX : TEXCOORD1;
+                float2 signXY : TEXCOORD1;
             };
 
             Varyings Vert(uint id : SV_VertexID)
@@ -40,7 +40,7 @@ Shader "Hidden/FFXU/RoomSideFill"
                 Varyings o;
                 o.clip = float4(ndc.x * sx, ndc.y * sy, UNITY_RAW_FAR_CLIP_VALUE, 1.0);
                 o.ndc = ndc;
-                o.signX = sx;
+                o.signXY = float2(sx, sy);
                 return o;
             }
 
@@ -48,40 +48,74 @@ Shader "Hidden/FFXU/RoomSideFill"
             {
                 float leftX = _RoomSideFillBounds.x;
                 float rightX = _RoomSideFillBounds.y;
+                float bottomY = _RoomSideFillBounds.z;
+                float topY = _RoomSideFillBounds.w;
                 bool onLeft = i.ndc.x < leftX;
                 bool onRight = i.ndc.x >= rightX;
-                if (!onLeft && !onRight) discard;
+                bool onBottom = i.ndc.y < bottomY;
+                bool onTop = i.ndc.y >= topY;
+                if (!onLeft && !onRight && !onBottom && !onTop) discard;
 
-                // Distance outside the painting (0 at painting edge .. 1 at outer window edge).
-                float stripWidth = onLeft ? max(leftX - (-1.0), 1e-4) : max(1.0 - rightX, 1e-4);
-                float dist = onLeft ? (leftX - i.ndc.x) : (i.ndc.x - rightX);
-                float t = saturate(dist / stripWidth);
-
-                // Sample a soft band just inside the painting's edge column so 1-2 px PS2 border padding does
-                // not darken the fill, blurred vertically with a Gaussian that softens slightly outward.
-                bool sampleLowU = onLeft ? (i.signX > 0) : (i.signX < 0);
-                float baseU = sampleLowU ? 0.0 : 1.0;
-                float dirU = sampleLowU ? 1.0 : -1.0;
-                // GetNormalizedScreenSpaceUV matches the rasterizer's RT row origin on Vulkan, OpenGL and D3D.
-                float v = saturate(GetNormalizedScreenSpaceUV(i.clip).y);
-                float stepV = _RoomSideFillTex_TexelSize.y * lerp(1.6, 3.8, t);
-
-                static const float uOffsets[3] = { 0.014, 0.034, 0.062 };
-                static const float uWeights[3] = { 0.45, 0.35, 0.20 };
-                static const float vWeights[4] = { 0.28, 0.22, 0.10, 0.04 };
-
+                static const float edgeOffsets[3] = { 0.014, 0.034, 0.062 };
+                static const float edgeWeights[3] = { 0.45, 0.35, 0.20 };
+                static const float blurWeights[4] = { 0.28, 0.22, 0.10, 0.04 };
+                float2 screenUv = saturate(GetNormalizedScreenSpaceUV(i.clip));
                 float3 sum = 0;
-                for (int ui = 0; ui < 3; ui++)
+                float t;
+
+                if (onLeft || onRight)
                 {
-                    float u = saturate(baseU + dirU * uOffsets[ui]);
-                    float3 col = SAMPLE_TEXTURE2D_LOD(_RoomSideFillTex, sampler_LinearClamp, float2(u, v), 0).rgb * vWeights[0];
-                    for (int vi = 1; vi < 4; vi++)
+                    // Distance outside the painting (0 at painting edge .. 1 at outer window edge).
+                    float stripWidth = onLeft ? max(leftX - (-1.0), 1e-4) : max(1.0 - rightX, 1e-4);
+                    float dist = onLeft ? (leftX - i.ndc.x) : (i.ndc.x - rightX);
+                    t = saturate(dist / stripWidth);
+
+                    // Sample a soft band just inside the painting's edge column so 1-2 px PS2 border padding does
+                    // not darken the fill, blurred vertically with a Gaussian that softens slightly outward.
+                    bool sampleLowU = onLeft ? (i.signXY.x > 0) : (i.signXY.x < 0);
+                    float baseU = sampleLowU ? 0.0 : 1.0;
+                    float dirU = sampleLowU ? 1.0 : -1.0;
+                    float v = screenUv.y;
+                    float stepV = _RoomSideFillTex_TexelSize.y * lerp(1.6, 3.8, t);
+
+                    for (int ui = 0; ui < 3; ui++)
                     {
-                        float dv = vi * stepV;
-                        col += (SAMPLE_TEXTURE2D_LOD(_RoomSideFillTex, sampler_LinearClamp, float2(u, saturate(v + dv)), 0).rgb
-                              + SAMPLE_TEXTURE2D_LOD(_RoomSideFillTex, sampler_LinearClamp, float2(u, saturate(v - dv)), 0).rgb) * vWeights[vi];
+                        float u = saturate(baseU + dirU * edgeOffsets[ui]);
+                        float3 col = SAMPLE_TEXTURE2D_LOD(_RoomSideFillTex, sampler_LinearClamp, float2(u, v), 0).rgb * blurWeights[0];
+                        for (int vi = 1; vi < 4; vi++)
+                        {
+                            float dv = vi * stepV;
+                            col += (SAMPLE_TEXTURE2D_LOD(_RoomSideFillTex, sampler_LinearClamp, float2(u, saturate(v + dv)), 0).rgb
+                                  + SAMPLE_TEXTURE2D_LOD(_RoomSideFillTex, sampler_LinearClamp, float2(u, saturate(v - dv)), 0).rgb) * blurWeights[vi];
+                        }
+                        sum += col * edgeWeights[ui];
                     }
-                    sum += col * uWeights[ui];
+                }
+                else
+                {
+                    // Vert- below 4:3 (lane B11): extend the painting's top/bottom edge rows outward instead of bare black bars.
+                    float stripHeight = onBottom ? max(bottomY - (-1.0), 1e-4) : max(1.0 - topY, 1e-4);
+                    float dist = onBottom ? (bottomY - i.ndc.y) : (i.ndc.y - topY);
+                    t = saturate(dist / stripHeight);
+
+                    bool sampleLowV = onBottom ? (i.signXY.y > 0) : (i.signXY.y < 0);
+                    float baseV = sampleLowV ? 0.0 : 1.0;
+                    float dirV = sampleLowV ? 1.0 : -1.0;
+                    float u = screenUv.x;
+                    float stepU = _RoomSideFillTex_TexelSize.x * lerp(1.6, 3.8, t);
+
+                    for (int vi = 0; vi < 3; vi++)
+                    {
+                        float v = saturate(baseV + dirV * edgeOffsets[vi]);
+                        float3 col = SAMPLE_TEXTURE2D_LOD(_RoomSideFillTex, sampler_LinearClamp, float2(u, v), 0).rgb * blurWeights[0];
+                        for (int ui = 1; ui < 4; ui++)
+                        {
+                            float du = ui * stepU;
+                            col += (SAMPLE_TEXTURE2D_LOD(_RoomSideFillTex, sampler_LinearClamp, float2(saturate(u + du), v), 0).rgb
+                                  + SAMPLE_TEXTURE2D_LOD(_RoomSideFillTex, sampler_LinearClamp, float2(saturate(u - du), v), 0).rgb) * blurWeights[ui];
+                        }
+                        sum += col * edgeWeights[vi];
+                    }
                 }
 
                 // Darken in gamma space: clearly recessed behind the crisp painting, never hard black.

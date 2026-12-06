@@ -131,6 +131,7 @@ namespace FFXU.Runtime
                 _nextPlot = _nextText = 0;
             }
             if (!show) return;
+            UI.SafeArea.SyncReference(_settings);
 
 #if !FFXU_RELEASE || UNITY_EDITOR
             if (_measure)
@@ -174,7 +175,7 @@ namespace FFXU.Runtime
         {
             _settings = ScriptableObject.CreateInstance<PanelSettings>();
             _settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
-            _settings.referenceResolution = new Vector2Int(1280, 720);
+            _settings.referenceResolution = UI.SafeArea.Reference(Screen.width, Screen.height);
             _settings.screenMatchMode = PanelScreenMatchMode.Expand;
             _settings.sortingOrder = 40;
             _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("StateOverlayTheme");
@@ -187,6 +188,7 @@ namespace FFXU.Runtime
             layer.SetActive(true);
             var root = document.rootVisualElement;
             root.pickingMode = PickingMode.Ignore;
+            var safe = UI.SafeArea.Create(root); // lane B11
             var card = _card = new VisualElement { pickingMode = PickingMode.Ignore };
             card.style.position = Position.Absolute;
             card.style.left = Left;
@@ -196,7 +198,7 @@ namespace FFXU.Runtime
             card.style.paddingLeft = card.style.paddingRight = 5;
             card.style.backgroundColor = (Color)new Color32(18, 22, 29, 226);
             card.style.color = (Color)new Color32(241, 245, 250, 255);
-            root.Add(card);
+            safe.Add(card);
 
             // The theme's default label margins and padding pushed the digits below the row and into
             // the plot. Without them the text fits, and the fixed, clipped row keeps it above the plot.

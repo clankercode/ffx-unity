@@ -163,6 +163,13 @@ namespace FFXU.Runtime.Effects
         internal void Tick(FfxGame game, Snapshot state, long decoded, TextureFetcher fetch, float alpha = 1, double speed = 1, float span = 1)
         {
             if (Disabled || !_shader) return;
+            long probe = BenchProbe.Begin();
+            try { TickCapture(game, state, decoded, fetch, alpha, speed, span); }
+            finally { BenchProbe.End("fx.tick", probe); }
+        }
+
+        private void TickCapture(FfxGame game, Snapshot state, long decoded, TextureFetcher fetch, float alpha, double speed, float span)
+        {
             bool levelChanged = _level != state.World.Level;
             if (levelChanged) { _cursor.Reset(); _blend.Reset(); }
             // lane R10: refresh whether the falling-water look hides the game's falls before AtOne runs, so
@@ -174,7 +181,9 @@ namespace FFXU.Runtime.Effects
             // lane B43: the always-1x list's effects on their own clock above 1x (held under the Esc menu, as the
             // texture animations are; a paused game hands over no newer state, so they stop at the one shown)
             _atFetch = fetch;
+            long atOne = BenchProbe.Begin();
             AtOneFrame(state, speed, levelChanged, state.Menus.EscMenu, fallsChanged);
+            BenchProbe.End("fx.atone-frame", atOne);
             bool blend = Blends(speed);
             // back at 1× with --no-smooth-3d (or the blend switched off): the mesh may hold a blended moment of the shown capture, so it
             // is drawn again as the game has it, whether or not a new capture comes this frame
@@ -194,6 +203,7 @@ namespace FFXU.Runtime.Effects
                 if (LastPath == 3) Rereads++;
                 _seen = decoded; _level = state.World.Level; _wanted = wanted;
                 bool valid = ReadCapture(game, (uint)wanted);
+                long probe = BenchProbe.Begin();
                 // The ABI can fall back to the latest capture if this update is not ready.
                 // Owners must always be fetched for the update actually decoded.
                 if (!valid || Capture.Update < wanted) _seen = -1;
@@ -217,11 +227,16 @@ namespace FFXU.Runtime.Effects
                     }
                     if (valid && Capture.Draws.Count != 0 && !FxOwned) FxOwnerMisses++;
                 }
+                BenchProbe.End("fx.owners", probe);
                 CaptureChosen?.Invoke(game, state);
+                probe = BenchProbe.Begin();
                 if (valid) AtOneTake(state);
+                BenchProbe.End("fx.atone-take", probe);
                 Remaster.EffectReplacements.BeginCapture();
                 Revision++;
+                probe = BenchProbe.Begin();
                 if (valid) _blend.Begin(Capture, blend, WarpDistance * Mathf.Max(span, 1)); else _blend.Reset();
+                BenchProbe.End("fx.blend-begin", probe);
             }
             else if (!_pending)
             {
@@ -233,7 +248,9 @@ namespace FFXU.Runtime.Effects
             {
                 Remaster.EffectReplacements.BeginCapture();
             }
+            long built = BenchProbe.Begin();
             Build((uint)wanted, fetch, alpha);
+            BenchProbe.End("fx.build-all", built);
         }
 
         /// <summary>
@@ -246,9 +263,14 @@ namespace FFXU.Runtime.Effects
             _uploadedAlpha = Mathf.Clamp01(alpha);
             _startsUploaded = true;
             // the capture was sanitised by Build and a blended start is a valid point (Blendable): no second pass
+            long probe = BenchProbe.Begin();
             _blend.Starts(Capture);
+            BenchProbe.End("fx.starts", probe);
+            if (Verify) VerifyStarts();
+            probe = BenchProbe.Begin();
             Upload(_mesh, Capture.Positions, Capture.Colours, Capture.Uvs, Capture.VertexCount, _indices, _parts,
                 _blend.StartPositions, _blend.StartColours);
+            BenchProbe.End("fx.upload", probe);
         }
 
         /// <summary>
@@ -272,8 +294,14 @@ namespace FFXU.Runtime.Effects
 
         private bool ReadCapture(FfxGame game, uint update)
         {
+            long probe = BenchProbe.Begin();
             int bytes = game.EffectDrawsInto(update, ref _bytes, ref _topologies, out int topologyLength);
-            if (!Capture.Decode(_bytes, bytes)) return false;
+            BenchProbe.End("fx.read-native", probe);
+            probe = BenchProbe.Begin();
+            bool decoded = Capture.Decode(_bytes, bytes);
+            BenchProbe.End("fx.read-decode", probe);
+            if (Verify) VerifyDecode(_bytes, bytes, decoded);
+            if (!decoded) return false;
             if (topologyLength < 0 || Capture.ApplyTopologies(_topologies, topologyLength)) return true;
             Capture.Clear();
             return false;
@@ -291,6 +319,8 @@ namespace FFXU.Runtime.Effects
             _startsUploaded = false;
             int used = 0, drawn = 0, textured = 0;
             Grow(ref _indices, Capture.IndexCount);
+            // lane B76: what each vertex is, from the decode (one pass, not a check per primitive corner)
+            byte[] flags = Capture.VertexFlags();
             for (int i = 0; i < Capture.Draws.Count; i++)
             {
                 var d = Capture.Draws[i];
@@ -316,14 +346,19 @@ namespace FFXU.Runtime.Effects
                 var state = LookOf(d, Capture.Blends);
                 if (state.Mask == 0) continue;
                 int first = used;
-                used = AppendPrimitives(Capture, d, _indices, used);
+                long probe = BenchProbe.Begin();
+                used = AppendPrimitives(Capture, d, _indices, used, flags);
+                BenchProbe.End("fx.build-primitives", probe);
+                if (Verify) VerifyPrimitives(d, first, used);
                 if (used == first) continue;
                 bool fb = d.Texture == FrameBufferName;
                 string textureKey = state.Textured ? d.Texture : "";
                 // A textured shader with no texture name is not drawn (gd-ffx: a flat quad of the
                 // vertex colour, the white boxes of the sun's glare, is never right).
                 if (state.Textured && (textureKey.Length == 0 || textureKey == "NoTexture")) { used = first; continue; }
+                probe = BenchProbe.Begin();
                 var material = MaterialFor(textureKey, state, d.Pass == PassAfterPost, update, fetch);
+                BenchProbe.End("fx.build-material", probe);
                 if (!material) { used = first; continue; }
                 if (fb) { NeedsCopy[d.Pass] = true; NoteFrameBuffer(Capture, d); }
                 if (state.Textured && textureKey.Length != 0) { textured++; _shownTextures.Add(textureKey); }
@@ -338,9 +373,15 @@ namespace FFXU.Runtime.Effects
             Shown = (drawn, textured, update);
             _usedIndices = used;
             if (used == 0) return;
-            Sanitise(Capture.Positions, Capture.VertexCount);
+            if (Verify) VerifySanitiseBefore();
+            long sanitise = BenchProbe.Begin();
+            Capture.SanitisePositions();
+            BenchProbe.End("fx.sanitise", sanitise);
+            if (Verify) VerifySanitiseAfter();
             if (_blend.Blending) { UploadBlended(alpha); return; }
+            long upload = BenchProbe.Begin();
             Upload(_mesh, Capture.Positions, Capture.Colours, Capture.Uvs, Capture.VertexCount, _indices, _parts);
+            BenchProbe.End("fx.upload", upload);
         }
 
         /// <summary>
@@ -376,7 +417,8 @@ namespace FFXU.Runtime.Effects
             else
             {
                 Grow(ref _colourStarts, vertices);
-                for (int i = 0; i < vertices; i++) _colourStarts[i] = colours[i];
+                // Color and Vector4 are the same four floats: one block copy (lane B76), not a conversion per vertex
+                MemoryMarshal.Cast<Color, Vector4>(colours.AsSpan(0, vertices)).CopyTo(_colourStarts);
                 mesh.SetUVs(2, _colourStarts, 0, vertices, UploadFlags);
             }
             mesh.indexFormat = IndexFormat.UInt32;
@@ -417,11 +459,45 @@ namespace FFXU.Runtime.Effects
             return used;
         }
 
+        /// <summary>
+        /// Lane B76: <see cref="AppendPrimitives(Frame, Draw, int[], int)"/> with each vertex's flags worked out before
+        /// (<see cref="Frame.VertexFlags"/>): the same primitives, in the same order.
+        /// </summary>
+        internal static int AppendPrimitives(Frame capture, Draw d, int[] indices, int used, byte[] flags)
+        {
+            int stride = d.LineList ? 2 : 3;
+            int need = KeepUnset ? Frame.PointValid : Frame.PointValid | Frame.ColourSet;
+            int[] wire = capture.Indices;
+            int vertices = d.Vertices, first = d.First, end = d.IndexFirst + d.IndexCount - stride;
+            for (int k = d.IndexFirst; k <= end; k += stride)
+            {
+                int a = wire[k], b = wire[k + 1];
+                if (a >= vertices || b >= vertices || a == b) continue;
+                a += first; b += first;
+                if ((flags[a] & need) != need || (flags[b] & need) != need) continue;
+                if (d.LineList)
+                {
+                    indices[used++] = a; indices[used++] = b;
+                }
+                else
+                {
+                    int c = wire[k + 2];
+                    if (c >= vertices) continue;
+                    c += first;
+                    if (a == c || b == c || (flags[c] & need) != need) continue;
+                    indices[used++] = a; indices[used++] = c; indices[used++] = b; // X mirror reverses winding.
+                }
+            }
+            return used;
+        }
+
         private static bool ValidVertex(Frame capture, int i) =>
             ValidPoint(capture.Positions[i]) && (KeepUnset || !Unset(capture.Colours[i]));
 
         /// <summary>Lane B27: a kept vertex the effects' blend may start from (what <see cref="ValidVertex"/> draws).</summary>
         internal static bool Blendable(Vector3 p, Color c) => ValidPoint(p) && (KeepUnset || !Unset(c));
+        /// <summary>Lane B76: the <see cref="Frame.VertexFlags"/> a vertex needs to be <see cref="Blendable"/> (and drawn).</summary>
+        internal static int BlendableFlags => KeepUnset ? Frame.PointValid : Frame.PointValid | Frame.ColourSet;
 
         internal static bool ValidPoint(Vector3 p) => Mathf.Abs(p.x) < 1e7f && Mathf.Abs(p.y) < 1e7f && Mathf.Abs(p.z) < 1e7f;
 
