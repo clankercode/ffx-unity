@@ -1,0 +1,704 @@
+// FFXU (lanes B90, B116): deterministic close-up capture, live-switch check, and 20-room-change memory probe
+// for Smooth hands and High-detail field models.
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using FFXU.Api;
+using FFXU.Runtime.Effects;
+using FFXU.Runtime.Looks;
+using FFXU.Runtime.Looks.ModelDetail;
+using Unity.Collections;
+using UnityEngine;
+using UnityEngine.Experimental.Rendering;
+using UnityEngine.Rendering;
+using UnityEngine.UIElements;
+
+namespace FFXU.Runtime
+{
+    /// <summary>
+    /// Lane B116 verification self-test (<c>--selftest-model-detail</c>).
+    /// <list type="bullet">
+    /// <item><c>--md-shots=DIR</c>: output directory for PNG stills.</item>
+    /// <item><c>--md-prefix=TAG</c>: filename prefix.</item>
+    /// <item><c>--md-actors=c001,c002,...</c>: game model ids to capture (default: all party members present).</item>
+    /// <item><c>--md-views=full,body,face,hand-l,hand-r</c>: views per actor.</item>
+    /// <item><c>--battle=F,G,N</c> and <c>--party=HEX</c>: optional battle entry.</item>
+    /// <item><c>--md-verify-live</c>: verifies live Smooth hands toggle, High-detail toggle, and F7 look switch.</item>
+    /// <item><c>--md-room-leak=N</c>: performs N room changes via <c>RequestMapJump</c> and verifies flat Mesh/RAM counts.</item>
+    /// </list>
+    /// </summary>
+    [DefaultExecutionOrder(210)]
+    internal sealed class ModelDetailSelfTest : MonoBehaviour
+    {
+        private const double StallSeconds = 5.0;
+
+        private readonly struct RigAnchors
+        {
+            public readonly int Head, Chest, Pelvis;
+            public readonly int[] RightHand, LeftHand;
+            public RigAnchors(int head, int chest, int pelvis, int[] rightHand, int[] leftHand)
+            {
+                Head = head; Chest = chest; Pelvis = pelvis; RightHand = rightHand; LeftHand = leftHand;
+            }
+        }
+
+        // Verified low-model (c00x) bone indices from FFX_Data.vbf bind-pose inspection (same snapshot elements
+        // regardless of whether c00x or swapped c10x is rendered, guaranteeing pixel-identical cameras).
+        private static readonly Dictionary<string, RigAnchors> Anchors = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["c001"] = new RigAnchors(61, 7, 3, new[] { 17, 18, 19, 20, 21, 22 }, new[] { 43, 44, 45, 46, 47, 48 }),
+            ["c002"] = new RigAnchors(60, 7, 3, new[] { 42, 43, 44, 45, 46, 47 }, new[] { 17, 18, 19, 20, 21, 22 }),
+            ["c003"] = new RigAnchors(44, 41, 39, new[] { 81, 82, 83, 84, 85, 86 }, new[] { 56, 57, 58, 59, 60, 61 }),
+            ["c004"] = new RigAnchors(10, 7, 3, new[] { 55, 56, 57, 58, 59, 60, 61 }, new[] { 28, 29, 30, 31, 32, 33, 34 }),
+            ["c005"] = new RigAnchors(38, 35, 31, new[] { 77, 78, 79, 80, 81, 82 }, new[] { 50, 51, 52, 53, 54, 55 }),
+            ["c006"] = new RigAnchors(134, 79, 75, new[] { 89, 90, 91, 92, 93, 94 }, new[] { 114, 115, 116, 117, 118, 119 }),
+            ["c007"] = new RigAnchors(72, 7, 3, new[] { 17, 18, 19, 20, 21, 22 }, new[] { 43, 44, 45, 46, 47, 48 }),
+            ["c008"] = new RigAnchors(64, 7, 3, new[] { 17, 18, 19, 20, 21, 22 }, new[] { 43, 44, 45, 46, 47, 48 }),
+        };
+
+        private string _shotDir = "";
+        private string _prefix = "md";
+        private string? _battle, _party;
+        private string[] _actorFilter = Array.Empty<string>();
+        private string[] _views = { "full", "body", "face", "hand-l", "hand-r" };
+        private bool _verifyLive;
+        private int _roomLeakCount;
+        private int _jumpMap = -1, _jumpEnt;
+        private string _jumpFromLevel = "";
+        private float _handDist = 5.4f;
+        private float _faceDist = 8.6f;
+        private float _bodyDist = 33.0f;
+        private float _yawOffsetDeg;
+
+        private int _phase;
+        private bool _running, _finished;
+        private double _started, _readySince = -1;
+        private uint _lastUpdate;
+        private double _updateSeen;
+        private readonly List<Behaviour> _hiddenUi = new();
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (GameSettings.Flag("selftest-model-detail"))
+                new GameObject("Model detail check").AddComponent<ModelDetailSelfTest>();
+        }
+
+        private void Awake()
+        {
+            _shotDir = GameSettings.Arg("md-shots") ?? "";
+            _prefix = GameSettings.Arg("md-prefix") ?? "md";
+            _battle = GameSettings.Arg("battle");
+            _party = GameSettings.Arg("party");
+            _verifyLive = GameSettings.Flag("md-verify-live");
+            _roomLeakCount = Math.Max(0, GameSettings.Int("md-room-leak", 0));
+            if (GameSettings.Arg("md-jump") is { Length: > 0 } jmp)
+            {
+                var jp = jmp.Split(',');
+                if (jp.Length >= 1 && int.TryParse(jp[0], out int jm))
+                {
+                    _jumpMap = jm;
+                    _jumpEnt = jp.Length >= 2 && int.TryParse(jp[1], out int je) ? je : 0;
+                }
+            }
+            if (float.TryParse(GameSettings.Arg("md-hand-dist"), NumberStyles.Float, CultureInfo.InvariantCulture, out float hd) && hd > 1f)
+                _handDist = hd;
+            if (float.TryParse(GameSettings.Arg("md-face-dist"), NumberStyles.Float, CultureInfo.InvariantCulture, out float fd) && fd > 1f)
+                _faceDist = fd;
+            if (float.TryParse(GameSettings.Arg("md-yaw"), NumberStyles.Float, CultureInfo.InvariantCulture, out float yaw))
+                _yawOffsetDeg = yaw;
+            if (GameSettings.Arg("md-actors") is { Length: > 0 } acts)
+                _actorFilter = acts.Split(',', StringSplitOptions.RemoveEmptyEntries);
+            if (GameSettings.Arg("md-views") is { Length: > 0 } vs)
+                _views = vs.Split(',', StringSplitOptions.RemoveEmptyEntries);
+            _started = Time.realtimeSinceStartupAsDouble;
+        }
+
+        private void LateUpdate()
+        {
+            if (_finished || _running || GameHost.Instance is not { } host) return;
+            if (host.Error.Length != 0) { Finish(false, host.Error); return; }
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (now - _started > GameSettings.Int("selftest-timeout", 240))
+            {
+                Finish(false, $"timed out in phase {_phase} (level {host.View.Current?.World.Level})");
+                return;
+            }
+            if (host.Game == null || host.View.Current is not { } s || StateView3D.Instance is not { } world) return;
+
+            if (world.MapLevel.Length == 0 || world.ModelsPending > 0) { _lastUpdate = s.Update; _updateSeen = now; }
+            else if (s.Update != _lastUpdate || _updateSeen == 0) { _lastUpdate = s.Update; _updateSeen = now; }
+            else if (now - _updateSeen > StallSeconds)
+            {
+                Finish(false, $"game stalled at update {s.Update} in {s.World.Level} (phase {_phase})");
+                return;
+            }
+
+            if (_phase == 0)
+            {
+                if (!FieldReady(world, s, now)) return;
+                if (_jumpMap >= 0)
+                {
+                    _jumpFromLevel = s.World.Level;
+                    if (!host.Game.RequestMapJump(_jumpMap, _jumpEnt))
+                    {
+                        Finish(false, $"RequestMapJump({_jumpMap},{_jumpEnt}) failed");
+                        return;
+                    }
+                    _jumpMap = -1;
+                    _phase = 2;
+                    _readySince = -1;
+                    return;
+                }
+                if (_roomLeakCount > 0)
+                {
+                    _running = true;
+                    StartCoroutine(RoomLeakSequence(host, world, _roomLeakCount));
+                    return;
+                }
+                if (_verifyLive)
+                {
+                    _running = true;
+                    StartCoroutine(VerifyLiveSequence(host, world));
+                    return;
+                }
+                if (_battle == null)
+                {
+                    _running = true;
+                    StartCoroutine(CaptureSequence(host, world, false));
+                    return;
+                }
+                string[] parts = _battle.Split(',');
+                if (parts.Length != 3 || !int.TryParse(parts[0], out int field) || !int.TryParse(parts[1], out int group) || !int.TryParse(parts[2], out int formation))
+                {
+                    Finish(false, "use --battle=FIELD,GROUP,FORMATION");
+                    return;
+                }
+                if (_party is { Length: 16 })
+                {
+                    var bytes = new byte[8];
+                    for (int i = 0; i < 8; i++) bytes[i] = Convert.ToByte(_party.Substring(2 * i, 2), 16);
+                    Debug.Log(host.Game.SetBattleParty(bytes) ? $"ffx model-detail: battle party {_party}" : "ffx model-detail: --party not written");
+                }
+                if (!host.Game.RequestBattle(field, group, formation))
+                {
+                    Finish(false, "cannot queue battle");
+                    return;
+                }
+                _phase = 1;
+                _readySince = -1;
+            }
+            else if (_phase == 1)
+            {
+                var m = s.Menus;
+                if (!s.World.Battle || !Ready(world, s) || m.BattleWindow == 0 || m.BattleDepth != 0 || m.BattleIds.Length < 2)
+                {
+                    _readySince = -1;
+                    return;
+                }
+                if (_readySince < 0) _readySince = now;
+                if (now - _readySince < 2.0) return;
+                _running = true;
+                StartCoroutine(CaptureSequence(host, world, true));
+            }
+            else if (_phase == 2)
+            {
+                if (s.World.Level == _jumpFromLevel || !FieldReady(world, s, now)) return;
+                _phase = 0;
+            }
+        }
+
+        private bool FieldReady(StateView3D world, Snapshot s, double now)
+        {
+            if (s.World.Battle || !s.World.PlayerControl || !Ready(world, s)) { _readySince = -1; return false; }
+            if (_readySince < 0) _readySince = now;
+            return now - _readySince > 1.5;
+        }
+
+        private static bool Ready(StateView3D world, Snapshot s) =>
+            world.MapLevel == s.World.Level && world.Posed.Models > 0 && world.ModelsPending == 0;
+
+        private IEnumerator VerifyLiveSequence(GameHost host, StateView3D world)
+        {
+            var snap = host.View.Current;
+            var tidus = snap != null ? FindActor(snap, "c001") : null;
+            if (tidus == null) { Finish(false, "no c001 actor for live switch verification"); yield break; }
+
+            int ActiveVerts(ushort slot)
+            {
+                var inst = world.ActorModel(slot);
+                if (inst == null) return 0;
+                int v = 0;
+                foreach (var p in inst.Parts)
+                {
+                    if (p.Renderer is SkinnedMeshRenderer s && s.sharedMesh != null) v += s.sharedMesh.vertexCount;
+                    else if (p.Renderer != null && p.Renderer.TryGetComponent<MeshFilter>(out var mf) && mf.sharedMesh != null) v += mf.sharedMesh.vertexCount;
+                }
+                return v;
+            }
+
+            // 1. Default Remastered SmoothHands = On -> smoothed vertex count > base vertex count.
+            int smoothVerts = ActiveVerts(tidus.Slot);
+            string visDefault = world.VisualModelName(tidus.Slot) ?? "";
+
+            // 2. Toggle SmoothHands Off live (no restart).
+            UserSettings.Current.SmoothHands = false;
+            ModelDetailSettings.NotifyChanged();
+            yield return null; yield return null;
+            int rawVerts = ActiveVerts(tidus.Slot);
+
+            // 3. Toggle SmoothHands back On live.
+            UserSettings.Current.SmoothHands = true;
+            ModelDetailSettings.NotifyChanged();
+            yield return null; yield return null;
+            int smoothAgainVerts = ActiveVerts(tidus.Slot);
+
+            // 4. Toggle F7 to Classic -> must show original mesh (rawVerts) and c001.
+            LiveLook.Set(true, "selftest");
+            yield return null; yield return null;
+            int classicVerts = ActiveVerts(tidus.Slot);
+
+            // 5. Toggle F7 back to Remastered -> smooth hands restored.
+            LiveLook.Set(false, "selftest");
+            yield return null; yield return null;
+            int remasteredAgainVerts = ActiveVerts(tidus.Slot);
+
+            // 6. Toggle High-detail field models On live -> c001 swaps to c101 in field!
+            UserSettings.Current.HighDetailFieldModels = true;
+            ModelDetailSettings.NotifyChanged();
+            double waitEnd = Time.realtimeSinceStartupAsDouble + 15.0;
+            while (Time.realtimeSinceStartupAsDouble < waitEnd
+                && (world.VisualModelName(tidus.Slot) != "c101" || world.ActorModel(tidus.Slot) == null))
+                yield return null;
+            yield return null; yield return null;
+            string visHigh = world.VisualModelName(tidus.Slot) ?? "";
+            int highVerts = ActiveVerts(tidus.Slot);
+
+            // 7. Toggle F7 to Classic while High-detail is On -> must drop back to c001 raw!
+            LiveLook.Set(true, "selftest");
+            yield return null; yield return null;
+            string visHighClassic = world.VisualModelName(tidus.Slot) ?? "";
+            int highClassicVerts = ActiveVerts(tidus.Slot);
+
+            // Restore defaults so settings file is untouched.
+            LiveLook.Set(false, "selftest");
+            UserSettings.Current.HighDetailFieldModels = false;
+            UserSettings.Current.SmoothHands = true;
+            ModelDetailSettings.NotifyChanged();
+
+            Debug.Log($"ffx hands-smooth live: default={visDefault}({smoothVerts}v) off={rawVerts}v onAgain={smoothAgainVerts}v " +
+                $"classic={classicVerts}v remastered={remasteredAgainVerts}v high={visHigh}({highVerts}v) highClassic={visHighClassic}({highClassicVerts}v)");
+
+            bool ok = smoothVerts > rawVerts
+                && smoothAgainVerts == smoothVerts
+                && classicVerts == rawVerts
+                && remasteredAgainVerts == smoothVerts
+                && visHigh == "c101"
+                && visHighClassic == "c001"
+                && highClassicVerts == rawVerts;
+
+            Finish(ok, ok
+                ? $"live toggles OK (c001 {rawVerts}->{smoothVerts}v, high={visHigh} {highVerts}v, F7 classic={visHighClassic} {highClassicVerts}v)"
+                : $"live toggle mismatch (smooth={smoothVerts} raw={rawVerts} classic={classicVerts} high={visHigh} highClassic={visHighClassic})");
+        }
+
+        private IEnumerator RoomLeakSequence(GameHost host, StateView3D world, int changes)
+        {
+            // Alternate between two known-valid Besaid field rooms: map 67 (0x43 bsil06, ent 3) and map 70 (0x46 bsil00, ent 2).
+            int[] maps = { 67, 70 };
+            int[] entrances = { 3, 2 };
+            int baseMeshes = -1;
+            long baseManagedKb = -1;
+            int maxMeshes = 0;
+            long maxManagedKb = 0;
+            int finalMeshes = 0;
+            long finalManagedKb = 0;
+
+            for (int step = 0; step < changes; step++)
+            {
+                int targetMap = maps[step % maps.Length];
+                int targetEnt = entrances[step % entrances.Length];
+                string prevLevel = world.MapLevel;
+
+                // Exercise live F7 switching every 5th room change too.
+                if (step > 0 && step % 5 == 0 && !LiveLook.Pinned)
+                {
+                    LiveLook.Set(true, "leak-check");
+                    yield return null;
+                    LiveLook.Set(false, "leak-check");
+                    yield return null;
+                }
+
+                bool jumped = false;
+                double jumpDeadline = Time.realtimeSinceStartupAsDouble + 5.0;
+                while (Time.realtimeSinceStartupAsDouble < jumpDeadline)
+                {
+                    if (host.Game != null && host.Game.RequestMapJump(targetMap, targetEnt))
+                    { jumped = true; break; }
+                    yield return new WaitForSecondsRealtime(0.2f);
+                }
+                if (!jumped)
+                {
+                    string? why = host.Game?.MapJumpRefusal(targetMap, targetEnt);
+                    Finish(false, $"RequestMapJump({targetMap},{targetEnt}) failed on step {step} ({why ?? "unknown"})");
+                    yield break;
+                }
+
+                double deadline = Time.realtimeSinceStartupAsDouble + 25.0;
+                while (Time.realtimeSinceStartupAsDouble < deadline)
+                {
+                    if (host.View.Current is { } cur && cur.World.Level != prevLevel && Ready(world, cur) && cur.World.PlayerControl)
+                        break;
+                    yield return null;
+                }
+                if (host.View.Current is not { } after || after.World.Level == prevLevel)
+                {
+                    Finish(false, $"room change {step + 1}/{changes} to map {targetMap} timed out (stuck in {prevLevel})");
+                    yield break;
+                }
+                for (int f = 0; f < 6; f++) yield return null;
+
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                int meshes = Resources.FindObjectsOfTypeAll<Mesh>().Length;
+                long managedKb = GC.GetTotalMemory(false) / 1024;
+                // Take baseline after step 3 once both rooms + party models are warm in cache.
+                if (step == 3) { baseMeshes = meshes; baseManagedKb = managedKb; }
+                if (step >= 3)
+                {
+                    if (meshes > maxMeshes) maxMeshes = meshes;
+                    if (managedKb > maxManagedKb) maxManagedKb = managedKb;
+                }
+                finalMeshes = meshes;
+                finalManagedKb = managedKb;
+                Debug.Log($"ffx hands-smooth leak: step {step + 1}/{changes} level={after.World.Level} meshes={meshes} managedKB={managedKb} highDetail={ModelDetailSettings.HighDetailFieldEnabled} smooth={ModelDetailSettings.SmoothHandsEnabled}");
+            }
+
+            int meshDrift = baseMeshes >= 0 ? finalMeshes - baseMeshes : 0;
+            long kbDrift = baseManagedKb >= 0 ? finalManagedKb - baseManagedKb : 0;
+            bool ok = meshDrift <= 20 && kbDrift <= 32768;
+            Finish(ok, $"changes={changes} meshes base={baseMeshes} final={finalMeshes} max={maxMeshes} (drift={meshDrift}), managedKB base={baseManagedKb} final={finalManagedKb} max={maxManagedKb} (drift={kbDrift}KB)");
+        }
+
+        private IEnumerator CaptureSequence(GameHost host, StateView3D world, bool inBattle)
+        {
+            if (_shotDir.Length > 0) Directory.CreateDirectory(_shotDir);
+
+            if (inBattle)
+            {
+                for (int i = 0; i < 30; i++) yield return null;
+            }
+
+            string syncModel = _actorFilter.Length > 0 ? _actorFilter[0] : "c001";
+            double syncDeadline = Time.realtimeSinceStartupAsDouble + 4.5;
+            while (Time.realtimeSinceStartupAsDouble < syncDeadline && host.View.Current is { } ss)
+            {
+                var a = FindActor(ss, syncModel);
+                if (a != null && a.MotionFrame >= 0f && a.MotionFrame <= 2.5f) break;
+                yield return null;
+            }
+
+            bool paused = host.Game != null && host.Game.SetPaused(true);
+            for (int i = 0; i < 4; i++) yield return null;
+
+            var snap = host.View.Current;
+            if (snap == null)
+            {
+                if (paused) host.Game?.SetPaused(false);
+                Finish(false, "no snapshot at capture time");
+                yield break;
+            }
+
+            LogDiagnostics(world, snap, inBattle);
+
+            // Battle rule assertion: in battle, NO actor may ever be swapped to c10x!
+            if (inBattle)
+            {
+                foreach (var a in snap.Actors)
+                {
+                    if (GameStateView.Drawn(a) && world.IsModelSwapped(a.Slot))
+                    {
+                        if (paused) host.Game?.SetPaused(false);
+                        Finish(false, $"battle rule violated: {a.Model}#{a.Slot} was swapped to {world.VisualModelName(a.Slot)} in battle");
+                        yield break;
+                    }
+                }
+            }
+
+            if (HasView("full") && _shotDir.Length > 0)
+            {
+                world.CloseUp = null;
+                yield return null;
+                yield return new WaitForEndOfFrame();
+                yield return SavePng(Path.Combine(Path.GetFullPath(_shotDir), $"{_prefix}-full.png"));
+            }
+
+            HideUiForCloseups(true);
+            yield return null;
+
+            var targets = CollectTargets(snap, world);
+            foreach (var a in targets)
+            {
+                foreach (var viewName in _views)
+                {
+                    if (viewName.Equals("full", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!ComputeCamera(a, world, viewName, 0f, out var from, out var at, out float fov))
+                    {
+                        Debug.LogWarning($"ffx model-detail: could not frame {a.Model} view {viewName}");
+                        continue;
+                    }
+                    world.CloseUpFov = fov;
+                    world.CloseUp = (from, at);
+                    yield return null;
+                    yield return null;
+                    yield return new WaitForEndOfFrame();
+                    if (_shotDir.Length > 0)
+                    {
+                        string path = Path.Combine(Path.GetFullPath(_shotDir), $"{_prefix}-{a.Model}-{viewName}.png");
+                        yield return SavePng(path);
+                        Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                            "ffx model-detail: shot {0} actor={1} visual={2} update={3} mot=0x{4:x}@{5:F2}",
+                            Path.GetFileName(path), a.Model, world.VisualModelName(a.Slot) ?? a.Model,
+                            snap.Update, a.Motion, a.MotionFrame));
+                    }
+                }
+            }
+
+            world.CloseUp = null;
+            world.CloseUpFov = 30f;
+            HideUiForCloseups(false);
+            if (paused) host.Game?.SetPaused(false);
+
+            Finish(true, $"captured {targets.Count} actor(s) in {snap.World.Level} (prefix {_prefix})");
+        }
+
+        private IEnumerator SavePng(string path)
+        {
+            var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
+            ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
+            int w = rt.width, h = rt.height;
+            bool done = false;
+            byte[]? pngBytes = null;
+            AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, request =>
+            {
+                RenderTexture.ReleaseTemporary(rt);
+                if (!request.hasError)
+                {
+                    var raw = request.GetData<byte>();
+                    var pixels = new byte[w * h * 4];
+                    if (SystemInfo.graphicsUVStartsAtTop)
+                    {
+                        int stride = w * 4;
+                        for (int y = 0; y < h; y++)
+                            NativeArray<byte>.Copy(raw, (h - 1 - y) * stride, pixels, y * stride, stride);
+                    }
+                    else
+                    {
+                        raw.CopyTo(pixels);
+                    }
+                    using var nat = new NativeArray<byte>(pixels, Allocator.Temp);
+                    using var png = ImageConversion.EncodeNativeArrayToPNG(nat, GraphicsFormat.R8G8B8A8_SRGB, (uint)w, (uint)h);
+                    pngBytes = png.ToArray();
+                }
+                done = true;
+            });
+            for (int wait = 0; wait < 300 && !done; wait++) yield return null;
+            if (pngBytes != null) File.WriteAllBytes(path, pngBytes);
+            else ScreenCapture.CaptureScreenshot(path);
+        }
+
+        private bool ComputeCamera(Actor a, StateView3D world, string viewName, float orbitDeg, out Vector3 from, out Vector3 at, out float fov)
+        {
+            from = default; at = default; fov = 26f;
+            var root = GameStateView.FieldTransform(a.World);
+            Vector3 facing = -(root.Rotation * Vector3.forward);
+            facing.y = 0f;
+            if (facing.sqrMagnitude < 1e-6f) facing = Vector3.forward;
+            facing.Normalize();
+            Vector3 right = Vector3.Cross(Vector3.up, facing).normalized;
+
+            bool hasAnchors = Anchors.TryGetValue(a.Model, out var rig);
+            Vector3 BoneWorld(int elem) =>
+                elem >= 0 && elem < a.Bones.Count ? GameStateView.BonePoint(a.World, a.Bones[elem].Matrix) : root.Origin + Vector3.up * 10f;
+
+            Vector3 HandCenter(int[] elems)
+            {
+                Vector3 sum = Vector3.zero;
+                int cnt = 0;
+                for (int i = 0; i < elems.Length; i++)
+                {
+                    if (elems[i] >= 0 && elems[i] < a.Bones.Count)
+                    {
+                        sum += GameStateView.BonePoint(a.World, a.Bones[elems[i]].Matrix);
+                        cnt++;
+                    }
+                }
+                return cnt > 0 ? sum / cnt : root.Origin + Vector3.up * 9f;
+            }
+
+            Vector3 chestPos = hasAnchors ? BoneWorld(rig.Chest) : root.Origin + Vector3.up * 11f;
+            Vector3 dir;
+            float dist;
+            switch (viewName.ToLowerInvariant())
+            {
+                case "hand-l":
+                {
+                    at = hasAnchors ? HandCenter(rig.LeftHand) : root.Origin + Vector3.up * 9f - right * 2.5f;
+                    float side = Vector3.Dot(at - chestPos, right) >= 0f ? 1f : -1f;
+                    dir = (facing * 0.80f + right * (side * 0.56f) + Vector3.up * 0.20f).normalized;
+                    dist = _handDist;
+                    fov = 22f;
+                    break;
+                }
+                case "hand-r":
+                {
+                    at = hasAnchors ? HandCenter(rig.RightHand) : root.Origin + Vector3.up * 9f + right * 2.5f;
+                    float side = Vector3.Dot(at - chestPos, right) >= 0f ? 1f : -1f;
+                    dir = (facing * 0.80f + right * (side * 0.56f) + Vector3.up * 0.20f).normalized;
+                    dist = _handDist;
+                    fov = 22f;
+                    break;
+                }
+                case "face":
+                    at = hasAnchors ? BoneWorld(rig.Head) + Vector3.up * 0.85f : root.Origin + Vector3.up * 15.2f;
+                    dir = (facing * 0.94f + right * 0.28f + Vector3.up * 0.08f).normalized;
+                    dist = _faceDist;
+                    fov = 25f;
+                    break;
+                case "body":
+                    at = hasAnchors ? 0.5f * (BoneWorld(rig.Chest) + BoneWorld(rig.Pelvis)) + Vector3.up * 0.5f : root.Origin + Vector3.up * 9f;
+                    dir = (facing * 0.95f + right * 0.25f + Vector3.up * 0.12f).normalized;
+                    dist = _bodyDist;
+                    fov = 32f;
+                    break;
+                default:
+                    return false;
+            }
+
+            float totalOrbit = orbitDeg + _yawOffsetDeg;
+            if (Mathf.Abs(totalOrbit) > 0.01f)
+                dir = (Quaternion.AngleAxis(totalOrbit, Vector3.up) * dir).normalized;
+
+            from = at + dir * dist;
+            return true;
+        }
+
+        private void LogDiagnostics(StateView3D world, Snapshot s, bool inBattle)
+        {
+            var cloth = EffectsRuntime.Instance?.Cloth;
+            Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                "ffx model-detail: diag prefix={0} level={1} battle={2} update={3} highDetail={4} smooth={5} poseMs={6:F3}",
+                _prefix, s.World.Level, inBattle, s.Update,
+                ModelDetailSettings.HighDetailFieldEnabled, ModelDetailSettings.SmoothHandsEnabled, world.PoseMs));
+
+            var sb = new StringBuilder();
+            foreach (var a in s.Actors)
+            {
+                if (!GameStateView.Drawn(a) || a.Model.Length == 0) continue;
+                var inst = world.ActorModel(a.Slot);
+                if (inst == null) continue;
+                int verts = 0, tris = 0;
+                foreach (var p in inst.Parts)
+                {
+                    Mesh? active = p.Renderer is SkinnedMeshRenderer smr ? smr.sharedMesh : p.Mesh;
+                    if (active != null)
+                    {
+                        verts += active.vertexCount;
+                        for (int k = 0; k < active.subMeshCount; k++)
+                            tris += (int)(active.GetIndexCount(k) / 3);
+                    }
+                }
+                sb.Clear();
+                sb.Append($"ffx model-detail: actor {a.Model}#{a.Slot} visual={world.VisualModelName(a.Slot) ?? a.Model} ");
+                sb.Append($"verts={verts} tris={tris} ");
+                if (world.MeasureSize(a) is { } sz)
+                    sb.Append(string.Format(CultureInfo.InvariantCulture, "sizeRatio={0:F3}({1}b) ", sz.Ratio, sz.Bones));
+                if (cloth != null)
+                {
+                    sb.Append("cloth=(");
+                    cloth.Describe(a.Slot, inst, sb, false);
+                    sb.Append(") ");
+                }
+                Debug.Log(sb.ToString());
+            }
+        }
+
+        private List<Actor> CollectTargets(Snapshot s, StateView3D world)
+        {
+            var list = new List<Actor>();
+            if (_actorFilter.Length > 0)
+            {
+                foreach (var model in _actorFilter)
+                {
+                    var a = FindActor(s, model);
+                    if (a != null && world.ActorModel(a.Slot) != null) list.Add(a);
+                }
+            }
+            else
+            {
+                foreach (var a in s.Actors)
+                {
+                    if (GameStateView.Drawn(a) && Anchors.ContainsKey(a.Model) && world.ActorModel(a.Slot) != null)
+                        list.Add(a);
+                }
+            }
+            return list;
+        }
+
+        private static Actor? FindActor(Snapshot s, string gameModel)
+        {
+            foreach (var a in s.Actors)
+                if (GameStateView.Drawn(a) && string.Equals(a.Model, gameModel, StringComparison.OrdinalIgnoreCase))
+                    return a;
+            return null;
+        }
+
+        private bool HasView(string name)
+        {
+            foreach (var v in _views)
+                if (v.Equals(name, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        private void HideUiForCloseups(bool hide)
+        {
+            if (hide)
+            {
+                _hiddenUi.Clear();
+                void HideAll<T>() where T : Behaviour
+                {
+                    foreach (var b in FindObjectsByType<T>(FindObjectsSortMode.None))
+                        if (b.enabled) { b.enabled = false; _hiddenUi.Add(b); }
+                }
+                HideAll<StateOverlay>();
+                HideAll<FpsOverlay>();
+                HideAll<UIDocument>();
+                HideAll<Canvas>();
+            }
+            else
+            {
+                foreach (var b in _hiddenUi) if (b != null) b.enabled = true;
+                _hiddenUi.Clear();
+            }
+        }
+
+        private void Finish(bool pass, string why)
+        {
+            _finished = true;
+            Debug.Log($"ffx selftest model-detail: {(pass ? "PASS" : "FAIL")} ({why})");
+            StartCoroutine(Exit(pass));
+        }
+
+        private IEnumerator Exit(bool pass)
+        {
+            yield return new WaitForEndOfFrame();
+            yield return null;
+            Application.Quit(pass ? 0 : 1);
+        }
+    }
+}

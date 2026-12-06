@@ -32,7 +32,11 @@ shipped. A fresh Luca extract was 33,946,139 bytes and took 0.32 s on the
 development machine. Unity 6.3 on Linux decoded its VP8 picture directly
 (1280 × 720 at 30000/1001 fps); Windows playback was not verified.
 The Unity video player draws it without playing its audio: audio
-continues in the game mix. Movie state owns pause, seek and lifetime; the
+continues in the game mix.
+
+Live 60 fps movies (lane B119, `Runtime/Look/FrameGen/`): Settings › Graphics › Movies › "60 fps movies (experimental)" (default Off, Remastered only; Classic always plays the game's 30 fps exactly) runs AMD FidelityFX FSR 3 Optical Flow v5 + midpoint optical-flow vector field + bidirectional flow-warped interpolation in Unity compute shaders (`FfxuFsr3OpticalFlow.compute` and `FfxuFsr3Interpolate.compute`, MIT) at source resolution (1280 × 720) before `MovieUpscaler` (FSR 1). To generate the midpoint frame between consecutive source frames, display buffers one source frame (33.4 ms) and advances the decoder target by +1 source frame so the shown picture stays locked to the heard sound clock (B18 lip sync). Hard shot cuts are caught by AMD's 3×3 spatial histogram KL-divergence detector paired with a normalized luma MAD guard and repeat the source frame instead of cross-blending. Above ×1 speed, while paused/seeking, in Classic look, or when the adaptive frame-budget guard trips, playback falls back to plain 30 fps without stuttering. All GPU render targets and compute buffers are released when a movie ends, on F7 to Classic, on a room change, and on quit. Dev flags: `--movie-fg=off|fsr3` overrides the setting for a run; `--movie-clip=DIR` records every shown frame asynchronously as JPEGs plus `frames.csv` (`frame,shown_time_s,source_frame,generated,cut,wall_time_s`); `--selftest-movie-fg` runs spike still capture (`--movie-fg-spike=DIR`), 4-excerpt cost benchmarks (`--movie-fg-bench`), or 60 fps gallery capture (`--movie-fg-capture=DIR`).
+
+Movie state owns pause, seek and lifetime; the
 picture also pauses while the native updates are parked (F12's developer
 panel, `FfxGame.IsPaused`), and a movie that does not loop holds its last
 frame. The stock picture is shown behind the game's movie frame by the
