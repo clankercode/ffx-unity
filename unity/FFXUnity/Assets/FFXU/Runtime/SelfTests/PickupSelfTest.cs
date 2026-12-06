@@ -22,6 +22,7 @@ namespace FFXU.Runtime.SelfTests
     internal sealed class PickupSelfTest : MonoBehaviour
     {
         private const int Confirm = 0x2e; // the game's confirm key (C)
+        private readonly SelfTestProgress _stall = new("Pickup");
         private double _started, _settled, _askedAt, _stage;
         private int _phase, _worker, _beforeCount, _windowUpdate = -1, _closedUpdate = -1, _controlUpdate = -1, _askUpdate;
         private uint _beforeGil;
@@ -72,9 +73,13 @@ namespace FFXU.Runtime.SelfTests
             if (now - _started > GameSettings.Int("selftest-timeout", 120)) { Finish(false, $"timed out in phase {_phase}; {_log}"); return; }
             if (GameHost.Instance is not { Started: true, Game: { } game } host || host.View.Current is not { } s || Ui.Instance is not { } ui)
                 return;
-            // Stuck: the game's update hasn't moved for 5 s once the check has begun (RULES.md: stop at once and say where).
-            if (s.Update != _lastUpdate) { _lastUpdate = s.Update; _updateMoved = now; }
-            else if (_phase > 0 && now - _updateMoved > 5) { Finish(false, $"the game stopped at update {s.Update} in phase {_phase}; {_log}"); return; }
+            // Phase 0 is the developer save/load (a long wait); later phases must keep the game's update moving.
+            double limit = _phase == 0 ? SelfTestProgress.BootStallSeconds : 0;
+            long motion = _phase == 0 ? 0 : s.Update;
+            bool stalled = limit > 0
+                ? _stall.Check(now, _phase, motion, limit, "the field with player control (use --devsave=6)")
+                : _stall.Check(now, _phase, motion, "the pickup step to advance with the game update");
+            if (stalled) { Finish(false, _stall.Message); return; }
             switch (_phase)
             {
                 case 0: // free control in the field for 3 s
@@ -254,8 +259,8 @@ namespace FFXU.Runtime.SelfTests
 
         private int _bench;
         private bool _benchOpen;
-        private uint _lastUpdate, _checkedUpdate;
-        private double _updateMoved, _wrongMap;
+        private uint _checkedUpdate;
+        private double _wrongMap;
         private PcMenuMeasurements _metrics;
 
         private void Finish(bool ok, string why)

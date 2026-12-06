@@ -71,6 +71,7 @@ namespace FFXU.Runtime
         private IDisposable? _catchRegistration;
         private readonly StringBuilder _catchReport = new();
         private UnityEngine.InputSystem.Keyboard? _movieKeys;
+        private readonly SelfTestProgress _stall = new("Media");
         /// <summary>--media-menu-pause: the step, its start, the output peaks before, in and after the menu, the counters at
         /// its start, and the report.</summary>
         private bool _menuPause, _menuOk;
@@ -240,6 +241,8 @@ namespace FFXU.Runtime
                 }
                 bool keepSea = GameSettings.Flag("media-keep-sea");
                 if (battle ? !world.Battle : world.Map != 70 || view == null || !keepSea && !view.TryGetSfx(Sea, out _)) return;
+                if (_stall.Check(now, $"media audio phase {_stallPhase}", host.AudioFrames, "the audio mix to keep pulling"))
+                { Finish(false, _stall.Message); return; }
                 if (_buses && _warmup == 0 && now - _started > 20 && !game.State.AudioBusMode && game.State.AudioRunning)
                 { Finish(false, "--media-buses: the mix never came one bus at a time (an old plug-in, or the buses are off)"); return; }
                 if (_warmup == 0)
@@ -341,6 +344,9 @@ namespace FFXU.Runtime
             if (movie == null) return;
             if (_fromTitle && _moviePhase == 0 && !movie.PictureVisible && !FromTitle(game, world, now)) return;
             var playback = movie.Playback;
+            double stallLimit = _moviePhase == 0 ? (_fromTitle ? limit : 60) : 30;
+            if (_stall.Check(now, $"media movie phase {_moviePhase}", playback.frame, stallLimit, "the movie to advance"))
+            { Finish(false, _stall.Message); return; }
             // the native state itself (MovieView resets its copy when it closes)
             var native = _moviePhase >= 2 ? game.MovieState() : playback;
             if (_requestFrame > 0) TraceSkip(movie, game, native);

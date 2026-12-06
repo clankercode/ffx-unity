@@ -1,5 +1,6 @@
 // FFXU (lane B42, resume-control): a movie's view never outlives the game's movie.
 #nullable enable
+using System;
 using System.Collections;
 using FFXU.Runtime.Media;
 using UnityEngine;
@@ -19,6 +20,7 @@ namespace FFXU.Runtime
     internal sealed class MovieCloseTest : MonoBehaviour
     {
         private const double CloseLimit = 3;
+        private readonly SelfTestProgress _stall = new("MovieClose");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -37,6 +39,8 @@ namespace FFXU.Runtime
             while (MovieView.Instance is not { IsActive: true })
             {
                 if (Time.realtimeSinceStartupAsDouble > deadline) { Finish(false, "no movie opened"); yield break; }
+                if (_stall.Check(Time.realtimeSinceStartupAsDouble, "movie-close wait", 0, 240, "a movie to open"))
+                { Finish(false, _stall.Message); yield break; }
                 yield return null;
             }
             var view = MovieView.Instance!;
@@ -53,6 +57,8 @@ namespace FFXU.Runtime
                 if (unfocus > 0 && !unfocused && now - opened > 3) { unfocused = true; host.ForceFocusForTest(false); Say($"focus taken for {unfocus} s"); }
                 if (unfocused && !refocused && now - opened > 3 + unfocus) { refocused = true; host.ForceFocusForTest(true); Say("focus back"); }
                 var state = game.MovieState();
+                if (_stall.Check(now, $"movie-close {name}", state.frame, Math.Max(30, unfocus + 10), "the movie and its view to finish"))
+                { Finish(false, _stall.Message); yield break; }
                 bool gameMovie = state.playing && !state.ended && state.player != 0;
                 if (player == 0 && state.player != 0) player = state.player;
                 if (now >= nextLog)
@@ -67,7 +73,12 @@ namespace FFXU.Runtime
                     // the game must go on: a few updates after the close
                     long from = host.View.Current?.Update ?? 0;
                     double until = now + 10;
-                    while (Time.realtimeSinceStartupAsDouble < until && (host.View.Current?.Update ?? 0) < from + 10) yield return null;
+                    while (Time.realtimeSinceStartupAsDouble < until && (host.View.Current?.Update ?? 0) < from + 10)
+                    {
+                        if (_stall.Check(Time.realtimeSinceStartupAsDouble, "movie-close game runs on", host.View.Current?.Update ?? 0, "the game to keep updating"))
+                        { Finish(false, _stall.Message); yield break; }
+                        yield return null;
+                    }
                     long to = host.View.Current?.Update ?? 0;
                     Finish(to >= from + 10, $"{name}: the view closed and the game ran on (update {from} to {to})");
                     yield break;

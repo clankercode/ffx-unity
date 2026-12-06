@@ -58,6 +58,7 @@ namespace FFXU.Runtime
         private double _choiceTalkAt = -1;
         private double _choiceVerifyAt = -1;
         private readonly bool[] _arrows = new bool[4];
+        private readonly SelfTestProgress _stall = new("CutsceneSkip");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -142,15 +143,8 @@ namespace FFXU.Runtime
 
         private bool CheckProgressStall(Snapshot s, double now, string where)
         {
-            ulong key = ProgressKey(s);
-            if (_progressAt < 0 || key != _lastProgressKey)
-            {
-                _lastProgressKey = key;
-                _progressAt = now;
-                return false;
-            }
-            if (now - _progressAt <= StallSeconds) return false;
-            Finish(false, $"no progress for {StallSeconds:F0}s in {where} at update {s.Update} (map={s.World.Map}, level={s.World.Level}, story={s.World.Story}, eventFrame={s.World.EventFrame}, control={s.World.PlayerControl})");
+            if (!_stall.Check(now, where, unchecked((long)ProgressKey(s)), $"{where} to advance")) return false;
+            Finish(false, _stall.Message);
             return true;
         }
 

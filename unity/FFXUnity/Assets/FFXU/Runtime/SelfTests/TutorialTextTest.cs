@@ -26,7 +26,7 @@ namespace FFXU.Runtime.SelfTests
     {
         private const int Confirm = 0x1c, Cancel = 0x2d, Up = 0xc8, Down = 0xd0, Left = 0xcb, Right = 0xcd, SwitchKey = 0x10; // Enter, X, Up, Down, Left, Right, Q (L1)
         private static readonly Key[] Arrows = { Key.UpArrow, Key.DownArrow, Key.LeftArrow, Key.RightArrow };
-        private const double StallSeconds = 5;
+        private readonly SelfTestProgress _stall = new("TutorialText");
 
         private readonly MessageWindows _frames = new();
         private readonly Dictionary<int, string> _lastLogged = new();
@@ -36,8 +36,8 @@ namespace FFXU.Runtime.SelfTests
 
         private string _dir = "";
         private int _shots, _wantBattles, _battlesStarted, _battlesEnded, _wantShots;
-        private double _seconds, _deadline, _progress, _nextTap, _fightSince;
-        private uint _lastUpdate, _tapAt;
+        private double _seconds, _deadline, _nextTap, _fightSince;
+        private uint _tapAt;
         private bool _done, _watch, _oaka, _inBattle, _walking, _walkStarted, _rikkuNoGrenades;
         private string _menuSeen = "", _lastHelp = "", _lastStatus = "", _oakaFirstRaw = "";
         private int _oakaStage;
@@ -59,7 +59,6 @@ namespace FFXU.Runtime.SelfTests
             string arg = GameSettings.Arg("tutorial-shots") ?? "tutorial-text";
             _dir = Path.GetFullPath(Path.IsPathRooted(arg) ? arg : Path.Combine(Paths.Data, arg));
             Directory.CreateDirectory(_dir);
-            _progress = Time.realtimeSinceStartupAsDouble + 150; // boot + loadpack
             Debug.Log($"ffx tutorial-text: started (watch={_watch}, seconds={_seconds:F0}, battles={_wantBattles}, dir={_dir})");
         }
 
@@ -67,15 +66,12 @@ namespace FFXU.Runtime.SelfTests
         {
             if (_done) return;
             double now = Time.realtimeSinceStartupAsDouble;
-            if (now - _progress > StallSeconds)
-            {
-                Finish(false, $"stuck {StallSeconds:F0} s (battles {_battlesStarted}/{_battlesEnded}, shots {_shots})");
-                return;
-            }
             if (GameHost.Instance is not { Started: true, Game: { } game } host || Ui.Instance is not { } ui) return;
             if (host.StartupPackPending || host.View.Current is not { } s) return;
 
-            if (s.Update != _lastUpdate) { _lastUpdate = s.Update; _progress = now; }
+            string step = _watch ? "watch" : _oaka ? $"oaka stage {_oakaStage}" : _inBattle ? $"battle {_battlesStarted}" : _walking ? "walk" : "field";
+            if (_stall.Check(now, step, s.Update, "the tutorial scene to keep updating"))
+            { Finish(false, _stall.Message); return; }
             if (_deadline == 0) _deadline = now + _seconds;
 
             ObserveMessages(ui, s, game, now);
@@ -410,7 +406,7 @@ namespace FFXU.Runtime.SelfTests
             _menuSeen = seen;
             if (menu.BattleWindow == 0 || !settled || BattleData.Shared.View.ActingActor != BattleView.NoActor)
                 _fightSince = now;
-            else if (now - _fightSince > StallSeconds)
+            else if (now - _fightSince > SelfTestProgress.DefaultStallSeconds)
             {
                 // Tutorial might be waiting for L1 (Switch) or Confirm
                 var rows = new List<string>();

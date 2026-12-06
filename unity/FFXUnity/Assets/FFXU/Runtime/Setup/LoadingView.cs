@@ -456,6 +456,14 @@ namespace FFXU.Runtime.Setup
             _studioDirs[1] = (-direction + .30f * Vector3.up - .60f * right).normalized;
             _studioDirs[2] = Vector4.zero;
             // the draws, once: each part's sub-meshes with their own materials
+            CollectDraws(model);
+            HideFromWorld();
+            model.Root.SetActive(true);
+        }
+
+        /// <summary>Each part's sub-meshes with the materials its renderer has now, into <see cref="_draws"/>.</summary>
+        private void CollectDraws(ClassicLibrary.Instance model)
+        {
             _draws.Clear();
             foreach (var part in model.Parts)
             {
@@ -464,14 +472,31 @@ namespace FFXU.Runtime.Setup
                 int count = Mathf.Min(_materials.Count, part.Mesh.subMeshCount);
                 for (int i = 0; i < count; i++)
                 {
-                    if (_materials[i] is not { } material) continue;
+                    var material = _materials[i];
+                    if (material == null) continue;
                     int pass = material.FindPass("UniversalForward");
                     _draws.Add((part.Renderer, material, i, pass < 0 ? 0 : pass));
                 }
             }
             _materials.Clear();
-            HideFromWorld();
-            model.Root.SetActive(true);
+        }
+        private static readonly System.Func<(Renderer Renderer, Material Material, int Submesh, int Pass), Renderer?> DrawRendererOf = d => d.Renderer;
+        private static readonly System.Func<(Renderer Renderer, Material Material, int Submesh, int Pass), Material?> DrawMaterialOf = d => d.Material;
+
+        /// <summary>Rebuilds <see cref="_draws"/> at once when any kept renderer or material was destroyed.</summary>
+        private void RefreshDraws()
+        {
+            if (!CachedDraws.Stale(_draws, DrawRendererOf, DrawMaterialOf)) return;
+            CachedDraws.CountRebuild("loading showcase");
+            if (_model != null && _model.Root != null) CollectDraws(_model); else _draws.Clear();
+        }
+
+        /// <summary>For the checks: the kept showcase draw list of <paramref name="model"/> as <see cref="Render"/> draws it.</summary>
+        internal IReadOnlyList<(Renderer Renderer, Material Material, int Submesh, int Pass)> DrawsForTest(ClassicLibrary.Instance model)
+        {
+            if (!ReferenceEquals(_model, model)) { _model = model; CollectDraws(model); }
+            else RefreshDraws();
+            return _draws;
         }
 
         /// <summary>The world's camera never draws the showcase's layer (before its model first shows, and after).</summary>
@@ -542,10 +567,13 @@ namespace FFXU.Runtime.Setup
             cmd.SetGlobalVector(ColourScale, Vector4.one);
             cmd.SetGlobalVectorArray(LightDirs, _studioDirs);
             cmd.SetGlobalVectorArray(LightColours, StudioColours);
+            // lane B130 (CachedDraws): the draws were collected when the model was staged; a material or renderer
+            // destroyed since (a look switch, cloth rebinding) is collected again from the model, never drawn
+            RefreshDraws();
             for (int i = 0; i < _draws.Count; i++)
             {
                 var d = _draws[i];
-                if (d.Renderer != null && d.Renderer.enabled && d.Renderer.gameObject.activeInHierarchy)
+                if (!CachedDraws.Gone(d.Renderer, d.Material) && d.Renderer.enabled && d.Renderer.gameObject.activeInHierarchy)
                     cmd.DrawRenderer(d.Renderer, d.Material, d.Submesh, d.Pass);
             }
             cmd.SetGlobalFloat(LinearOut, 0);
