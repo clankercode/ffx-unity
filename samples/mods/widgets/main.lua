@@ -18,7 +18,7 @@ local function draw(force)
   shown.map, shown.story, shown.gil, shown.hp, shown.most = s.map_name, s.story, s.gil, hp, most
   ffxu.ui.window("all", {
     title = ffxu.settings.title or "Widgets",
-    anchor = "left", y = 40, width = 250,
+    anchor = "left", y = 120, width = 250, -- below the API 1 panel (top left)
     show = { "field", "battle" },
     items = {
       { "image", "icon.png", height = 32 },
