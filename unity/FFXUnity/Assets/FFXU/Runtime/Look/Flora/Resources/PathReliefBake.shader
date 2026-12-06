@@ -48,17 +48,21 @@ Shader "Hidden/FFXU/Look/PathReliefBake"
         return saturate((c.g - max(c.r * .92, c.b * 1.05)) * 7.0) * saturate((sat - .14) / .18);
     }
 
-    float3 SampleWrap(float2 uv)
+    float3 SampleWrapGrad(float2 uv, float2 duvdx, float2 duvdy)
     {
-        return SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, frac(uv)).rgb;
+        return SAMPLE_TEXTURE2D_GRAD(_MainTex, sampler_MainTex, frac(uv), duvdx, duvdy).rgb;
     }
 
     // Pass 0: stone/joint height (R), moss dominance (G), band-pass structural height (B)
     float4 FragHeight(Varyings i) : SV_Target
     {
         float2 uv = i.uv;
+        // Continuous unwrapped derivatives prevent frac(uv) wrap discontinuities from selecting top mip levels
+        // on mipmapped map textures (ClassicLibrary imports maps with GenerateMipMaps = true).
+        float2 duvdx = ddx(uv);
+        float2 duvdy = ddy(uv);
         float2 ts = _MainTex_TexelSize.xy;
-        float3 c0 = SampleWrap(uv);
+        float3 c0 = SampleWrapGrad(uv, duvdx, duvdy);
         float l0 = Luma(c0);
         float moss = MossDom(c0);
 
@@ -66,38 +70,38 @@ Shader "Hidden/FFXU/Look/PathReliefBake"
         // while keeping tile joints and embossed reliefs sharp across 128..1024px textures.
         float2 r0 = max(ts * 1.5, float2(.0065, .0065));
         float lFine = l0 * .24;
-        lFine += (Luma(SampleWrap(uv + float2( r0.x,  r0.y)))
-                + Luma(SampleWrap(uv + float2(-r0.x,  r0.y)))
-                + Luma(SampleWrap(uv + float2( r0.x, -r0.y)))
-                + Luma(SampleWrap(uv + float2(-r0.x, -r0.y)))) * .12;
-        lFine += (Luma(SampleWrap(uv + float2( r0.x * 1.4, 0.0)))
-                + Luma(SampleWrap(uv + float2(-r0.x * 1.4, 0.0)))
-                + Luma(SampleWrap(uv + float2( 0.0,  r0.y * 1.4)))
-                + Luma(SampleWrap(uv + float2( 0.0, -r0.y * 1.4)))) * .07;
+        lFine += (Luma(SampleWrapGrad(uv + float2( r0.x,  r0.y), duvdx, duvdy))
+                + Luma(SampleWrapGrad(uv + float2(-r0.x,  r0.y), duvdx, duvdy))
+                + Luma(SampleWrapGrad(uv + float2( r0.x, -r0.y), duvdx, duvdy))
+                + Luma(SampleWrapGrad(uv + float2(-r0.x, -r0.y), duvdx, duvdy))) * .12;
+        lFine += (Luma(SampleWrapGrad(uv + float2( r0.x * 1.4, 0.0), duvdx, duvdy))
+                + Luma(SampleWrapGrad(uv + float2(-r0.x * 1.4, 0.0), duvdx, duvdy))
+                + Luma(SampleWrapGrad(uv + float2( 0.0,  r0.y * 1.4), duvdx, duvdy))
+                + Luma(SampleWrapGrad(uv + float2( 0.0, -r0.y * 1.4), duvdx, duvdy))) * .07;
 
         // 8-tap local ring (r ~ 3.2% of tile) + 8-tap broad ring (r ~ 8.5% of tile)
         float2 r1 = max(ts * 4.0, float2(.032, .032));
         float2 r2 = max(ts * 10.0, float2(.085, .085));
         float localSum = lFine;
-        localSum += Luma(SampleWrap(uv + float2( r1.x,  0.0)));
-        localSum += Luma(SampleWrap(uv + float2(-r1.x,  0.0)));
-        localSum += Luma(SampleWrap(uv + float2( 0.0,  r1.y)));
-        localSum += Luma(SampleWrap(uv + float2( 0.0, -r1.y)));
-        localSum += Luma(SampleWrap(uv + float2( r1.x,  r1.y) * .707));
-        localSum += Luma(SampleWrap(uv + float2(-r1.x,  r1.y) * .707));
-        localSum += Luma(SampleWrap(uv + float2( r1.x, -r1.y) * .707));
-        localSum += Luma(SampleWrap(uv + float2(-r1.x, -r1.y) * .707));
+        localSum += Luma(SampleWrapGrad(uv + float2( r1.x,  0.0), duvdx, duvdy));
+        localSum += Luma(SampleWrapGrad(uv + float2(-r1.x,  0.0), duvdx, duvdy));
+        localSum += Luma(SampleWrapGrad(uv + float2( 0.0,  r1.y), duvdx, duvdy));
+        localSum += Luma(SampleWrapGrad(uv + float2( 0.0, -r1.y), duvdx, duvdy));
+        localSum += Luma(SampleWrapGrad(uv + float2( r1.x,  r1.y) * .707, duvdx, duvdy));
+        localSum += Luma(SampleWrapGrad(uv + float2(-r1.x,  r1.y) * .707, duvdx, duvdy));
+        localSum += Luma(SampleWrapGrad(uv + float2( r1.x, -r1.y) * .707, duvdx, duvdy));
+        localSum += Luma(SampleWrapGrad(uv + float2(-r1.x, -r1.y) * .707, duvdx, duvdy));
         float meanLocal = localSum * (1.0 / 9.0);
 
         float broadSum = lFine;
-        broadSum += Luma(SampleWrap(uv + float2( r2.x,  0.0)));
-        broadSum += Luma(SampleWrap(uv + float2(-r2.x,  0.0)));
-        broadSum += Luma(SampleWrap(uv + float2( 0.0,  r2.y)));
-        broadSum += Luma(SampleWrap(uv + float2( 0.0, -r2.y)));
-        broadSum += Luma(SampleWrap(uv + float2( r2.x,  r2.y) * .707));
-        broadSum += Luma(SampleWrap(uv + float2(-r2.x,  r2.y) * .707));
-        broadSum += Luma(SampleWrap(uv + float2( r2.x, -r2.y) * .707));
-        broadSum += Luma(SampleWrap(uv + float2(-r2.x, -r2.y) * .707));
+        broadSum += Luma(SampleWrapGrad(uv + float2( r2.x,  0.0), duvdx, duvdy));
+        broadSum += Luma(SampleWrapGrad(uv + float2(-r2.x,  0.0), duvdx, duvdy));
+        broadSum += Luma(SampleWrapGrad(uv + float2( 0.0,  r2.y), duvdx, duvdy));
+        broadSum += Luma(SampleWrapGrad(uv + float2( 0.0, -r2.y), duvdx, duvdy));
+        broadSum += Luma(SampleWrapGrad(uv + float2( r2.x,  r2.y) * .707, duvdx, duvdy));
+        broadSum += Luma(SampleWrapGrad(uv + float2(-r2.x,  r2.y) * .707, duvdx, duvdy));
+        broadSum += Luma(SampleWrapGrad(uv + float2( r2.x, -r2.y) * .707, duvdx, duvdy));
+        broadSum += Luma(SampleWrapGrad(uv + float2(-r2.x, -r2.y) * .707, duvdx, duvdy));
         float meanBroad = broadSum * (1.0 / 9.0);
 
         float dLocal = lFine - meanLocal;
@@ -111,12 +115,12 @@ Shader "Hidden/FFXU/Look/PathReliefBake"
 
     float SampleStruct(float2 uv)
     {
-        return SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, frac(uv)).b;
+        return SAMPLE_TEXTURE2D_LOD(_MainTex, sampler_MainTex, frac(uv), 0).b;
     }
 
     float SampleJointH(float2 uv)
     {
-        return SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, frac(uv)).r;
+        return SAMPLE_TEXTURE2D_LOD(_MainTex, sampler_MainTex, frac(uv), 0).r;
     }
 
     // Pass 1: coherent gradient on band-pass height with soft noise-floor dead-zone -> normal (RG), height (B), jointMask (A)
@@ -154,7 +158,7 @@ Shader "Hidden/FFXU/Look/PathReliefBake"
         float2 nxy = nSlope * invLen;
 
         // 5-tap smoothed joint height for crevice AO and joint mask
-        float4 center = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, frac(uv));
+        float4 center = SAMPLE_TEXTURE2D_LOD(_MainTex, sampler_MainTex, frac(uv), 0);
         float hSmooth = (center.r * 4.0
             + SampleJointH(uv + float2(-ts.x, 0)) + SampleJointH(uv + float2(ts.x, 0))
             + SampleJointH(uv + float2(0, -ts.y)) + SampleJointH(uv + float2(0, ts.y))) * .125;
