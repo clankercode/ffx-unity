@@ -277,22 +277,15 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   added first-call or per-open work (Saves page, pause info, results/backdrop captures, Lua windows are suspects).
   Bisect with the bench on x-left (`--exclusive`, short), fix the cause for every FFXU panel that opens the same
   way (RULES: the class, not the instance), and add the bench to the release checks so it can't drift again.
-  Start after B111 lands (it changes the menu's open path).
+  Lane B123 `menu-open` (brief `docs/lanes/briefs/B123-menu-open.md`), now that B111 has landed.
+- **B111 `pause-info` follow-ups** (landed 6c3f6456, owner check 115; review `.scratch/landed/pause-info/REVIEW.md`):
+  (1) filing a report's longest frame is 16.3 ms on Vulkan (31.7 ms on OpenGL) because the map's GPU read-back is
+  asked for in the frame that draws it: ask on the next frame, as `ReadShots` does; (2) not run on IL2CPP yet
+  (P/Invokes in `SaveLocks`); (3) the cold Esc open (18.7-19.3 ms, plus 7.6 ms for the map still the first time) is
+  lane B123 `menu-open`.
 - **"Light.shadowResolution is compatible only with the Built-In Render Pipeline"** logged about 1,300 times per
   20 s run (`ShadowView.Light()`, every call): B114 `char-shadows` removed the line (landed 29aead62); check the
   next build's log is quiet.
-- **Every autosave copied twice, and "ffx_091 already exists"** (owner, 2026-12-06: "autosaves being copied twice to
-  a new save each time when enabled in f12 menu"). Cause (lead, from the owner's two logs): two FFXU games were
-  running at once (build 062 from 14:57 and build 065 from 18:15, same save folder), both with F12 "Copy every new
-  autosave to a new slot" on (the option is one file, `dev-autosave-copies.json`, shared by every running copy). Each
-  game's `AutosaveKeeper` (`Runtime/Saves/AutosaveKeeper.cs`) saw the same new `ffx_000` and copied it: slots 88/89
-  and 92/93 are byte-identical pairs, and slot 91 was a race the 065 game lost (`File.Move` onto the 062 game's
-  copy). `SaveLibrary.KeepAsSave`'s `lock (_gate)` only guards one process. Fix: (1) one copy per autosave write
-  across processes: take an exclusive lock file in the book's folder for the copy, and record the copied autosave's
-  stamp (write time + size, or a hash) beside it, so a second game skips a write that is already kept; (2) a slot
-  clash retries the next free slot instead of failing; (3) EditMode tests: two keepers on one folder copy one
-  autosave once; a save written between the pick and the move. Also worth a startup note when another FFXU game is
-  already running on the same save folder. Small; group with B111 (saves and reports) or the next saves lane.
 - **Shop follow-ups** (review of B102 `shop`, landed ca760ab0, 2026-12-06): (1) the shop self-test's talk harness
   (`ShopSelfTest.OpenShop`) can pick the wrong choice row under load (a queued greeting Confirm reaches the choice
   menu); wait for the choice menu to settle before tapping; (2) Wantz (devsave 91) and Rin (devsave 56) not rerun in
