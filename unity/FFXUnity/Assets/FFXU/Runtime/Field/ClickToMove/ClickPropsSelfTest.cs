@@ -87,7 +87,7 @@ namespace FFXU.Runtime.Field.ClickToMove
             Debug.Log($"ffx click-props: {s.World.Level} map {s.World.Map}, player {PlayerPos(host):F1}, {ctrl.TalkTargetCount} talk targets");
 
             // every character, with the slot it is bound to
-            var actors = host.View.Actors();
+            var actors = new List<GameStateView.ActorFrame>(host.View.Actors());
             foreach (var f in actors)
             {
                 var a = f.Actor;
@@ -113,15 +113,17 @@ namespace FFXU.Runtime.Field.ClickToMove
             int holderWorker = -1;
             for (int approach = 0; approach < 3; approach++)
             {
-                FindProp(ctrl, world, cam, host.View.Actors(), out prop, out holder, out propScreen, out holderWorker);
+                // View.Actors() refills one shared list: copy it before nesting loops over it
+                var now = new List<GameStateView.ActorFrame>(host.View.Actors());
+                FindProp(ctrl, world, cam, now, out prop, out holder, out propScreen, out holderWorker);
                 if (prop != null) break;
                 Vector3 me = PlayerPos(host);
                 Vector3? goal = null;
                 float best = float.PositiveInfinity;
-                foreach (var f in host.View.Actors())
+                foreach (var f in now)
                 {
                     if (f.Actor.Parent < 0 || f.Actor.Player) continue;
-                    foreach (var g in host.View.Actors())
+                    foreach (var g in now)
                     {
                         if (g.Actor.Slot != f.Actor.Parent) continue;
                         float d = Flat(g.Root.Origin - me);
