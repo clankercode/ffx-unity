@@ -1554,23 +1554,25 @@ public sealed class IntroFireTests
     [Test]
     public void FireAnchorSmoothingIsIdenticalAt60And240FpsAndFreezesWhenPaused()
     {
-        var a60 = new FireAnchor();
-        var a240 = new FireAnchor();
         var origin = new Vector3(0f, 0f, 0f);
         var moved = new Vector3(15f, 0f, -8f);
 
         // Compare mid-settle smoothing at t = 0.25s (15 frames @ 60 fps == 60 frames @ 240 fps).
-        a60.Observe(MakeTorchObs(origin, 11.2f, 7f, 2.4f));
-        a240.Observe(MakeTorchObs(origin, 11.2f, 7f, 2.4f));
-        a60.Observe(MakeTorchObs(new Vector3(0.4f, 0f, -0.3f), 10.0f, 7.6f, 2.7f));
-        a240.Observe(MakeTorchObs(new Vector3(0.4f, 0f, -0.3f), 10.0f, 7.6f, 2.7f));
-        for (int i = 0; i < 15; i++) a60.Step(1f / 60f);
-        for (int i = 0; i < 60; i++) a240.Step(1f / 240f);
-        Assert.That(a60.State, Is.EqualTo(FireAnchorState.Settling));
-        Assert.That(a240.State, Is.EqualTo(FireAnchorState.Settling));
-        Assert.That(Vector3.Distance(a60.Base, a240.Base), Is.LessThan(1e-4f), "mid-settle smoothing matches at 60 and 240 fps");
+        var s60 = new FireAnchor();
+        var s240 = new FireAnchor();
+        s60.Observe(MakeTorchObs(origin, 11.2f, 7f, 2.4f));
+        s240.Observe(MakeTorchObs(origin, 11.2f, 7f, 2.4f));
+        s60.Observe(MakeTorchObs(new Vector3(0.4f, 0f, -0.3f), 10.0f, 7.6f, 2.7f));
+        s240.Observe(MakeTorchObs(new Vector3(0.4f, 0f, -0.3f), 10.0f, 7.6f, 2.7f));
+        for (int i = 0; i < 15; i++) s60.Step(1f / 60f);
+        for (int i = 0; i < 60; i++) s240.Step(1f / 240f);
+        Assert.That(s60.State, Is.EqualTo(FireAnchorState.Settling));
+        Assert.That(s240.State, Is.EqualTo(FireAnchorState.Settling));
+        Assert.That(Vector3.Distance(s60.Base, s240.Base), Is.LessThan(1e-4f), "mid-settle smoothing matches at 60 and 240 fps");
 
-        // Finish locking both identically at origin.
+        // Lock both identically at origin, then compare mid-flight Moving smoothing at 60 vs 240 fps.
+        var a60 = new FireAnchor();
+        var a240 = new FireAnchor();
         for (int i = 0; i < 60; i++) { a60.Observe(MakeTorchObs(origin, 10f, 7f, 2.4f)); a60.Step(1f / 60f); }
         for (int i = 0; i < 240; i++) { a240.Observe(MakeTorchObs(origin, 10f, 7f, 2.4f)); a240.Step(1f / 240f); }
         Assert.That(a60.State, Is.EqualTo(FireAnchorState.Locked));
