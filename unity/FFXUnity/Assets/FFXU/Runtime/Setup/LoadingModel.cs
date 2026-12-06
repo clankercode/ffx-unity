@@ -307,11 +307,17 @@ namespace FFXU.Runtime.Setup
     /// covers the screen, and never when returning from a battle arena (<c>/btlmap/</c>) back to the same field room
     /// (<c>/map/</c>) shown before the battle (victory, flee, or a battle-end cutscene in the same room). Real room
     /// changes (a door, a warp, a save load, a story battle leading to a different room, or game over to a cold room)
-    /// still wait once no covering screen is up.
+    /// still wait once no covering screen is up. The return to the pre-battle room is let off only for
+    /// <see cref="ReturnGrace"/> of uncovered time: a restore that runs on (a slow import, a room-load hold, a save of
+    /// the same room loaded from a battle) counts as a wait after that, so the screen still comes up instead of a
+    /// frozen battle frame.
     /// </summary>
     public sealed class LoadingWaitRule
     {
+        /// <summary>Uncovered seconds a return to the pre-battle room may take before it counts as a wait.</summary>
+        public const double ReturnGrace = 0.5;
         private string _preBattleField = "";
+        private double _returnSince = -1;
 
         /// <summary>The field room remembered from before the current or most recent battle, if any.</summary>
         public string PreBattleField => _preBattleField;
@@ -332,7 +338,8 @@ namespace FFXU.Runtime.Setup
             bool inBattle,
             bool resultsCovering,
             bool setupCovering,
-            bool movieCovering)
+            bool movieCovering,
+            double now = 0)
         {
             string shown = shownLevel ?? "";
             string target = targetLevel ?? "";
@@ -344,13 +351,21 @@ namespace FFXU.Runtime.Setup
                 _preBattleField = shown;
 
             if (same || !isMapLevel || setupCovering || movieCovering || resultsCovering)
+            {
+                _returnSince = -1;
                 return false;
+            }
 
             // Returning from a battle arena back to the same field room: victory (even if results closed early at
-            // high speed), flee (no results screen), or a battle-end cutscene in the same room.
+            // high speed), flee (no results screen), or a battle-end cutscene in the same room. Only for a short
+            // uncovered time: a restore that runs on is a real wait.
             if (IsBattleLevel(shown) && IsFieldLevel(target) && _preBattleField.Length > 0 && target == _preBattleField)
-                return false;
+            {
+                if (_returnSince < 0) _returnSince = now;
+                return now - _returnSince >= ReturnGrace;
+            }
 
+            _returnSince = -1;
             return true;
         }
     }
