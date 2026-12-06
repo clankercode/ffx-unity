@@ -421,6 +421,12 @@ namespace FFXU.Runtime
             _mouseInside = inside;
             var physical = Mouse.current;
             if (mouse != null) BeforeMousePoll?.Invoke();
+            if (ModKeys.PointerOverWindow && physical != null)
+            {
+                if (physical.leftButton.wasPressedThisFrame) _blockedMouse[0] = true;
+                if (physical.rightButton.wasPressedThisFrame) _blockedMouse[1] = true;
+                if (physical.middleButton.wasPressedThisFrame) _blockedMouse[2] = true;
+            }
             if (_withholdLeftMousePending)
             {
                 _withholdLeftMousePending = false;

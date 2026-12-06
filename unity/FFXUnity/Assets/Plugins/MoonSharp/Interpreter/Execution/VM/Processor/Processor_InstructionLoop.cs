@@ -1174,8 +1174,12 @@ namespace MoonSharp.Interpreter.Execution.VM
 			{
 				// FFXU patch (lane B62): enforce optional string length cap on `..` concatenation.
 				int maxLen = m_Script.Options.MaxStringLength;
-				if (maxLen > 0 && (long)ls.Length + rs.Length > maxLen)
+				long concatLen = (long)ls.Length + rs.Length;
+				if (maxLen > 0 && concatLen > maxLen)
 					throw new ScriptRuntimeException("string concatenation: the result would be over 1 MiB");
+				// FFXU patch (lane B91): large native concatenations count toward the step budget (FreeSteps).
+				if (concatLen >= 4096 && m_Script.Options.NativeStepCheck != null)
+					for (long n = concatLen >> 12; n > 0; n--) m_Script.Options.NativeStepCheck();
 				m_ValueStack.Push(DynValue.NewString(ls + rs));
 				return instructionPtr;
 			}
