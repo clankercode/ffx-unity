@@ -519,8 +519,8 @@ namespace FFXU.Tests.EditMode
                 }
             };
             var view = new BattleView();
-            view.Battlers[0] = new BattlerInfo { Index = 4, Slot = 4, Flags = 0x10 }; // bit 4 = Shown, bit 1 = Dead (0)
-            view.Battlers[1] = new BattlerInfo { Index = 3, Slot = 3, Flags = 0x10 };
+            view.Battlers[0] = new BattlerInfo { Index = 4, Slot = 4, Flags = 0x11 }; // InOrder | Shown
+            view.Battlers[1] = new BattlerInfo { Index = 3, Slot = 3, Flags = 0x11 };
             view.BattlerCount = 2;
 
             var slots = new List<ushort>();
@@ -530,6 +530,55 @@ namespace FFXU.Tests.EditMode
             Assert.That(slots.Contains(14), Is.False, "hidden weapon on a drawn holder must NOT be unhidden onto HiddenLayer");
             Assert.That(slots.Contains(3), Is.True);
             Assert.That(slots.Contains(13), Is.True, "weapon held by a battle-camera-hidden holder must stay posed with its holder");
+        }
+
+        [Test]
+        public void PortraitVisibleAndCollectSlots_ExcludesBenchFledDeadAndAllowsB92Minions()
+        {
+            var identityWorld = new float[16];
+            identityWorld[0] = identityWorld[5] = identityWorld[10] = identityWorld[15] = 1f;
+            var bones = new List<Bone> { new Bone() };
+
+            Actor HiddenCameraActor(ushort slot, ushort id) => new Actor
+            {
+                Slot = slot, Id = id, Parent = -1, Drawn = false,
+                Hidden = GameStateView.BattleCameraHideBits, Alpha = 1f, World = identityWorld, Bones = bones,
+            };
+
+            var minionActor = HiddenCameraActor(20, 0x1010);
+            var benchedActor = HiddenCameraActor(5, 0x0006);
+            var deadActor = HiddenCameraActor(2, 0x0003);
+            var drawnPetrifiedActor = new Actor
+            {
+                Slot = 1, Id = 0x0002, Parent = -1, Drawn = true,
+                Hidden = 0, Alpha = 1f, World = identityWorld, Bones = bones,
+            };
+
+            // B92 minion: Shown=false (+0xdd2 clear), InOrder=true (Flags=0x01)
+            var minion = new BattlerInfo { Index = 20, Slot = 20, Flags = 0x01 };
+            // Benched / fled / unspawned: InOrder=false, Dead=false
+            var benched = new BattlerInfo { Index = 5, Slot = 5, Flags = 0x00 };
+            // Dead: Dead=true, InOrder=false
+            var dead = new BattlerInfo { Index = 2, Slot = 2, Flags = 0x02 };
+            // Petrified on field: Drawn=true, InOrder=false
+            var petrified = new BattlerInfo { Index = 1, Slot = 1, Flags = 0x30 };
+
+            Assert.That(BattlePortraits.PortraitVisible(minion, minionActor, 0), Is.True, "camera-hidden B92 minion in CTB stays visible");
+            Assert.That(BattlePortraits.PortraitVisible(benched, benchedActor, 0), Is.False, "benched/fled/unspawned battler must not pass HiddenByBattleCamera");
+            Assert.That(BattlePortraits.PortraitVisible(dead, deadActor, 0), Is.False, "dead battler must not pass HiddenByBattleCamera");
+            Assert.That(BattlePortraits.PortraitVisible(petrified, drawnPetrifiedActor, 0), Is.True, "drawn battler remains visible");
+
+            var snap = new Snapshot { Actors = new List<Actor> { minionActor, benchedActor, deadActor, drawnPetrifiedActor } };
+            var view = new BattleView { BattlerCount = 4 };
+            view.Battlers[0] = minion;
+            view.Battlers[1] = benched;
+            view.Battlers[2] = dead;
+            view.Battlers[3] = petrified;
+
+            var slots = new List<ushort>();
+            BattlePortraits.CollectPortraitSlots(snap, view, new[] { 20, 5, 2, 1 }, slots);
+
+            Assert.That(slots, Is.EqualTo(new ushort[] { 20 }));
         }
     }
 }
