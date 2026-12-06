@@ -542,7 +542,8 @@ namespace FFXU.Modding
             for (int i = 0; i < keys.Count; i++)
             {
                 var e = keys[i];
-                if (!k[e.Key].wasPressedThisFrame) continue;
+                if ((int)e.Key < 1 || (int)e.Key > k.allKeys.Count) continue;
+                if (!k[e.Key].wasPressedThisFrame || FfxuKeys.IsKeyBlocked(k, e.Key)) continue;
                 _host.BoundKey(e.ModId, e.Name);
                 if (keys.Count <= i || keys[i] != e) break; // the handler reloaded or released keys
             }

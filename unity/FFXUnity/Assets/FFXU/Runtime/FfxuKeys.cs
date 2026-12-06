@@ -233,6 +233,7 @@ namespace FFXU.Runtime
         internal static void Reset(UserSettings prefs)
         {
             prefs.FfxuKeyBindings = Array.Empty<FfxuKeyBinding>();
+            ModKeys.DropConflicts(prefs); // lane B91: drop mod keys that now clash with restored FFXU defaults
             for (int pass = 0; pass < GameInput.KeyActions.Length; pass++)
             {
                 bool moved = false;
@@ -268,6 +269,7 @@ namespace FFXU.Runtime
                 } while (removed);
                 prefs.FfxuKeyBindings = list.ToArray();
             }
+            ModKeys.DropConflicts(prefs); // lane B91: drop mod keys that clash with restored Gameplay/FFXU defaults
             Changed();
         }
 
@@ -378,10 +380,10 @@ namespace FFXU.Runtime
             return key != Key.None && k[key].isPressed;
         }
 
-        /// <summary>The game never gets <paramref name="key"/>: a fixed FFXU key or one an always-FFXU action holds.</summary>
+        /// <summary>The game never gets <paramref name="key"/>: a fixed FFXU key, an always-FFXU action, or a bound Lua mod key.</summary>
         internal static bool Withheld(Key key)
         {
-            if (FixedWithheld(key)) return true;
+            if (FixedWithheld(key) || ModKeys.IsBound(key)) return true;
             Build();
             int k = (int)key;
             return k > 0 && k < WithheldKeys.Length && WithheldKeys[k];
