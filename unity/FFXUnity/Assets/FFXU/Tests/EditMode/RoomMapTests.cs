@@ -1261,5 +1261,53 @@ namespace FFXU.Tests.EditMode
             broken.Clamp();
             Assert.That(broken.RoomNumber, Is.EqualTo(-1));
         }
+
+        // ---- room map blurred backdrop (lane B96) -----------------------------------------------------------------
+
+        [Test]
+        public void RoomMapBackdropMatchesEscMenuModesAndFadesWithOpening()
+        {
+            Assert.That(MapBackdrop.EffectiveMode(FFXU.Runtime.Looks.MenuBackground.Glass, glassSupported: true, blurSupported: true),
+                Is.EqualTo(FFXU.Runtime.Looks.MenuBackground.Glass));
+            Assert.That(MapBackdrop.EffectiveMode(FFXU.Runtime.Looks.MenuBackground.Glass, glassSupported: false, blurSupported: true),
+                Is.EqualTo(FFXU.Runtime.Looks.MenuBackground.Blur));
+            Assert.That(MapBackdrop.EffectiveMode(FFXU.Runtime.Looks.MenuBackground.Glass, glassSupported: false, blurSupported: false),
+                Is.EqualTo(FFXU.Runtime.Looks.MenuBackground.Dim));
+            Assert.That(MapBackdrop.EffectiveMode(FFXU.Runtime.Looks.MenuBackground.Blur, glassSupported: true, blurSupported: true),
+                Is.EqualTo(FFXU.Runtime.Looks.MenuBackground.Blur));
+            Assert.That(MapBackdrop.EffectiveMode(FFXU.Runtime.Looks.MenuBackground.Dim, glassSupported: true, blurSupported: true),
+                Is.EqualTo(FFXU.Runtime.Looks.MenuBackground.Dim));
+
+            // Closed (or minimap only): zero dim, zero blur.
+            Assert.That(MapBackdrop.DimAlpha(0f, FFXU.Runtime.Looks.MenuBackground.Glass), Is.EqualTo(0f));
+            Assert.That(MapBackdrop.DimAlpha(0.5f, FFXU.Runtime.Looks.MenuBackground.Glass),
+                Is.EqualTo(FFXU.Runtime.UI.PcMenuBackdrop.GlassDim * 0.5f).Within(1e-4f));
+            Assert.That(MapBackdrop.DimAlpha(1f, FFXU.Runtime.Looks.MenuBackground.Glass),
+                Is.EqualTo(FFXU.Runtime.UI.PcMenuBackdrop.GlassDim).Within(1e-4f));
+            Assert.That(MapBackdrop.DimAlpha(1f, FFXU.Runtime.Looks.MenuBackground.Blur),
+                Is.EqualTo(FFXU.Runtime.UI.PcMenuBackdrop.PlainDim).Within(1e-4f));
+            Assert.That(MapBackdrop.DimAlpha(1f, FFXU.Runtime.Looks.MenuBackground.Dim),
+                Is.EqualTo(MapBackdrop.FallbackDim).Within(1e-4f));
+
+            // Plain blur fades smoothly while keeping PyramidRadius constant so render graph doesn't churn.
+            var midBlur = MapBackdrop.PlainBlurFor(0.5f);
+            var fullBlur = MapBackdrop.PlainBlurFor(1f);
+            Assert.That(midBlur.MaxRadius, Is.EqualTo(fullBlur.MaxRadius * 0.5f).Within(1e-4f));
+            Assert.That(midBlur.PyramidRadius, Is.EqualTo(fullBlur.PyramidRadius).Within(1e-4f));
+
+            // Glass look matches PcMenuBackdrop's steady-open tint and lift.
+            var baseLook = FFXU.Runtime.Looks.CausticGlassLook.Default;
+            var styled = MapBackdrop.GlassLookFor(baseLook);
+            float lift = FFXU.Runtime.UI.PcMenuBackdrop.GlassLift(1f);
+            Assert.That(styled.Blur.Tint.g, Is.EqualTo(baseLook.Blur.Tint.g * new Color(0.62f, 0.70f, 0.71f).linear.g * lift).Within(1e-4f));
+
+            int passesBefore = FFXU.Runtime.Looks.LookPasses.Count;
+            using var backdrop = new MapBackdrop();
+            Assert.That(backdrop.Sync(0f, blockedByMenu: false), Is.EqualTo(0f));
+            Assert.That(backdrop.Active, Is.False, "closed / minimap keeps blur pass off");
+            Assert.That(backdrop.Sync(1f, blockedByMenu: true), Is.EqualTo(0f));
+            Assert.That(backdrop.Active, Is.False, "menu active cuts the room map's backdrop off");
+            Assert.That(FFXU.Runtime.Looks.LookPasses.Count, Is.EqualTo(passesBefore));
+        }
     }
 }

@@ -48,6 +48,7 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>The map's own hold on the game (lane B31): releasing it never unpauses another owner's hold.</summary>
         private static readonly PauseHolds.Owner PauseOwner = new PauseHolds.Owner("the room map");
         private MapRenderer? _renderer;
+        private MapBackdrop? _backdrop;
         private MapSettings? _run;
         private bool? _roomNumberOverride;
         private bool _automated, _holding, _captured, _pauseRefused, _wasActive, _available;
@@ -189,10 +190,11 @@ namespace FFXU.Runtime.RoomMap
 
         private void Tick()
         {
-            if (_automated || GameHost.Instance is not { Started: true, Game: { } game } host || host.Error.Length != 0) return;
-            if (host.View.Current is not { } s || !BuildUi()) return;
+            if (_automated || GameHost.Instance is not { Started: true, Game: { } game } host || host.Error.Length != 0) { _backdrop?.Off(); return; }
+            if (host.View.Current is not { } s || !BuildUi()) { _backdrop?.Off(); return; }
             _renderer ??= new MapRenderer();
-            if (!_renderer.Ready) return;
+            if (!_renderer.Ready) { _backdrop?.Off(); return; }
+            _backdrop ??= new MapBackdrop();
             float dt = Mathf.Min(Time.unscaledDeltaTime, .1f);
             double now = Time.realtimeSinceStartupAsDouble;
             var settings = Settings;
@@ -227,10 +229,10 @@ namespace FFXU.Runtime.RoomMap
             bool wanted = available && (settings.Enabled || _state.Active);
             _shown = Mathf.MoveTowards(_shown, wanted ? 1 : 0, dt / .18f);
             if (!available && !_state.Active) _snap = true;
-            if (_shown <= 0 || _root == null || _renderer == null || !_roomReady) { Show(0, 0, settings); return; }
+            if (_shown <= 0 || _root == null || _renderer == null || !_roomReady) { Show(0, 0, settings, menu); return; }
 
             float w = _root.resolvedStyle.width, h = _root.resolvedStyle.height;
-            if (float.IsNaN(w) || w <= 0 || h <= 0) return;
+            if (float.IsNaN(w) || w <= 0 || h <= 0) { _backdrop?.Off(); return; }
             float scale = Screen.height / h, e = _state.Eased;
             if (_cornerSize != settings.Size) { _cornerSize = settings.Size; _corner!.style.width = _corner.style.height = settings.Size; }
 
@@ -306,7 +308,7 @@ namespace FFXU.Runtime.RoomMap
             _picture!.Set(_renderer.Picture, _renderer.PictureUv(pw, ph), rect);
             _pictureRect = rect;
             Chrome(rect, e, scale, pose.Yaw); // the title and legend ride the growing frame, never outside it
-            Show(_shown, e, settings);
+            Show(_shown, e, settings, menu);
         }
 
         /// <summary>The room map's panel on a root of that size.</summary>
@@ -433,6 +435,7 @@ namespace FFXU.Runtime.RoomMap
             _level = ""; _map = -1; _data = null; _walk = null; _roomReady = false; _labelCount = 0; _exitNames = Array.Empty<string?>();
             _renderer?.SetRoom(null);
             _renderer?.SetWalk(null);
+            _backdrop?.Off();
             if (_state.Active) _state.Reset();
         }
 
@@ -460,10 +463,6 @@ namespace FFXU.Runtime.RoomMap
             }
         }
 
-        /// <summary>
-        /// The title and the minimap's caption: the place the game's own save screen names this spot
-        /// (<c>ffxu_save_place</c>, then the same dictionary the save screens read), so the two never disagree.
-        /// </summary>
         /// <summary>
         /// Lane B96: formats the small room identifier shown beside the room map's title
         /// (e.g. <c>"Map 53 · ptkl10"</c>, <c>"Map 43 · ptkl01"</c>). Empty when no map is loaded.
@@ -493,6 +492,10 @@ namespace FFXU.Runtime.RoomMap
             _roomId.text = RoomNumberText(_map, _level);
         }
 
+        /// <summary>
+        /// The title and the minimap's caption: the place the game's own save screen names this spot
+        /// (<c>ffxu_save_place</c>, then the same dictionary the save screens read), so the two never disagree.
+        /// </summary>
         private void Place(FfxGame game, Snapshot s)
         {
             if (_title == null || !_roomReady) return;
@@ -856,7 +859,7 @@ namespace FFXU.Runtime.RoomMap
             }
             var hints = Element(foot, "map-row");
             Hint(hints, "Drag", "Orbit"); Hint(hints, "Wheel", "Zoom"); Hint(hints, "Right-drag", "Pan"); Hint(hints, "M", "Close");
-            Show(0, 0, Settings);
+            Show(0, 0, Settings, false);
             return true;
         }
 
@@ -1056,11 +1059,12 @@ namespace FFXU.Runtime.RoomMap
             if (Mathf.Abs(old.x.value - at.x) > .05f || Mathf.Abs(old.y.value - at.y) > .05f) pin.style.translate = new Translate(at.x, at.y);
         }
 
-        private void Show(float shown, float e, MapSettings settings)
+        private void Show(float shown, float e, MapSettings settings, bool menu)
         {
             if (_root == null) return;
             Fade(_picture!, ref _pictureShown, shown * Mathf.Lerp(settings.Opacity, 1, e));
-            Fade(_dim!, ref _dimShown, shown * e * .7f);
+            float dimAlpha = _backdrop != null ? _backdrop.Sync(shown * e, menu) : shown * e * MapBackdrop.FallbackDim;
+            Fade(_dim!, ref _dimShown, dimAlpha);
             Fade(_chrome!, ref _chromeShown, shown * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.78f, 1, e)));
             Fade(_pins!, ref _pinsShown, Mathf.InverseLerp(.9f, 1, e));
             // gone as the panel starts to grow: its edge reaches the caption within a frame
@@ -1163,6 +1167,8 @@ namespace FFXU.Runtime.RoomMap
             if (_captured) GameHost.Instance?.Capture(this, false);
             _root?.RemoveFromHierarchy();
             if (_icons != null) { _icons.Release(); Destroy(_icons); }
+            _backdrop?.Dispose();
+            _backdrop = null;
             _renderer?.Dispose();
             if (Instance == this) Instance = null;
         }
