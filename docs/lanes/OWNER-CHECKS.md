@@ -513,6 +513,20 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     an exit walks you out of the room. Does it go where you clicked, and does it ever talk to the wrong person?
     Result:
 
+73. **F7 without the first-press stutter** (lane B75 `look-switch`; landed 6c3a66e8; in the first build after 059).
+    In Kilika (or any busy room), press F7 to switch to Classic and back a few times, starting from each look. The
+    first press in a room should no longer stutter visibly (it was about 24 ms of work; now 12-14 ms going to Classic,
+    up to about 17 ms going back to Remastered at Kilika). In Classic, Settings › Game rows for remaster parts (KO'd
+    fighters, Item pickups) read "(Classic look)" and are greyed. Does any switch still hitch?
+    Result:
+
+74. **Operations menu: the description no longer covers the rows** (lane `ops-help`; landed b3e17b13; in the first
+    build after 059). Open Operations (`\`) and move down the list with the arrows or the wheel. The rows scroll inside
+    the box (thin bar on the right), the cursor's row stays in view, and the description sits in its own three-line
+    area under the rows, above the key hints. Long names and values ("Camera lock (Tab)", "Off: scenes take over")
+    wrap within their row instead of running under each other. Is any row hidden, cut or overlapped at your size?
+    Result:
+
 ## Done
 
 (None yet.)

@@ -39,6 +39,23 @@ Button.pc-setting:hover, Button.pc-setting:focus, .pc-setting.ui-row-selected { 
 .ops-close { position: absolute; top: 20px; right: 20px; width: 36px; height: 36px; margin: 0; padding: 0 0 3px 0; font-size: 26px; -unity-text-align: middle-center; -unity-font-style: bold; color: #ace0d4; background-color: #1c414b; border-width: 1px; border-color: #4c777a; border-radius: 4px; }
 .ops-close:hover { background-color: #27535b; border-color: #f3c787; color: #f1e9cd; }
 .ops-close:active { background-color: #346a72; }
+/* The operations menu's rows scroll (each keeps its height) and the line under them, what the last row did, keeps a
+   fixed area of its own: three lines at most, the rest cut with an ellipsis, the same height whatever it says. */
+.ops-scroll { flex-shrink: 1; min-height: 0; }
+.ops-scroll .unity-scroller--vertical { width: 10px; border-width: 0; background-color: rgba(0,0,0,0); }
+.ops-scroll .unity-scroller--vertical > .unity-repeat-button { display: none; }
+.ops-scroll .unity-scroller--vertical > .unity-slider { margin-top: 0; margin-bottom: 0; width: 10px; }
+.ops-scroll .unity-scroller--vertical .unity-base-slider__tracker { background-color: #0d2730; border-width: 0; }
+.ops-scroll .unity-scroller--vertical .unity-base-slider__dragger { left: 2px; width: 6px; background-color: #4c777a; border-width: 0; border-radius: 3px; }
+.ops-scroll .unity-scroller--vertical .unity-base-slider__dragger-border { display: none; }
+/* In a narrow box a long name and a long value share the row rather than one running under the other: both wrap at
+   spaces, the name keeps at least 40% of the row and the value 110 px (its longest word; short values never break). */
+#operations-rows .ui-row > .ui-copy { flex-shrink: 1; min-width: 40%; }
+#operations-rows .ui-row > .ui-count { flex-shrink: 1; min-width: 110px; white-space: normal; }
+.ops-said {
+    flex-shrink: 0; height: 72px; margin: 10px 0 0 0; padding: 0; overflow: hidden;
+    font-size: 18px; color: #ace0d4; white-space: normal; text-overflow: ellipsis; -unity-text-align: upper-left;
+}
 /* lane B54: the Controls page's two columns, Gameplay and FFXU, each half the page (they wrap below each other when
    the page is too narrow for two). */
 .pc-columns { flex-direction: row; flex-wrap: wrap; flex-shrink: 0; margin-right: 12px; }
