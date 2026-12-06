@@ -126,6 +126,7 @@ namespace FFXU.Runtime.UI
         private PickupFeed _pickups;
         internal PickupFeed Pickups => _pickups;
         private bool? _pickupToasts;
+        private bool? _messageSkipFast;
         private long _decoded = -1;
         private int _lookRevision = Looks.LiveLook.Revision;
         private bool _reportedFailure, _startup;
@@ -391,6 +392,9 @@ namespace FFXU.Runtime.UI
             }
             // First and on its own: a claimed pickup window is hidden, so its close must never wait on the rest.
             TickPickups(host, game);
+            // lane B98 (msg-skip): push the Fast/Classic setting into the native core on startup and live changes.
+            bool msgSkipFast = MessageSkip.Active;
+            if (_messageSkipFast != msgSkipFast) { _messageSkipFast = msgSkipFast; game.SetMessageSkip(msgSkipFast); }
             try
             {
                 if (!_startup)

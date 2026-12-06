@@ -138,6 +138,11 @@ namespace FFXU.Runtime
         // chest gives shows as a toast and the game's window is closed at once; true: the game's own window and wait.
         public bool ClassicPickups;
 
+        // lane B98 (msg-skip): "Message skip: Fast (1/10) / Classic" on the Game page. False (the default, "Fast (1/10)"):
+        // unvoiced field dialogue lines can be dismissed after 1/10 of the game's lock in game ticks with a 0.15 s
+        // real-time floor; true ("Classic"): the game's own lock. Command line: --message-skip=fast|classic.
+        public bool ClassicMessageSkip;
+
         // lane B33 (cloister-skip): "Cloister of Trials: Ask / Off" on the Game page. True (the default, "Ask"):
         // entering an unfinished Cloister of Trials offers to skip it; false ("Off"): no panel.
         // Command line: --cloister-skip=ask|off.
@@ -266,6 +271,7 @@ namespace FFXU.Runtime
             run.AntiAliasing = (int)Looks.AntiAliasing.AntiAliasingSettings.Parse(
                 arg("aa"), (Looks.AntiAliasing.AntiAliasingMode)Looks.AntiAliasing.AntiAliasingSettings.Clamp(AntiAliasing));
             run.CloisterSkipAsk = UI.Cloister.CloisterRules.ParseSetting(arg("cloister-skip")) ?? CloisterSkipAsk;
+            run.ClassicMessageSkip = UI.MessageSkip.ParseClassic(arg("message-skip")) ?? ClassicMessageSkip;
             run.MusicAtGameSpeed = BusSpeed(arg("music-speed"), MusicAtGameSpeed);
             run.AmbienceAtGameSpeed = BusSpeed(arg("ambience-speed"), AmbienceAtGameSpeed);
             run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), automated || SkipIntro);

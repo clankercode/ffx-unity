@@ -685,6 +685,23 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Fight a few battles at ×1 and ×4, win and flee, both looks: any flash left? Known: a story battle that ends in
     another room and a game over were checked in tests only.
     Result:
+100. **Many-part bosses and Phoenix Down on KO'd allies** (lane B92 `multipart-battle`; landed e66b331e; next
+    build). Bosses made of several parts (Sinspawn Echuilles, Geneaux) now get an order-bar picture and a target
+    row per part, from the game's own lists. Phoenix Down and other revive items now list every KO'd ally (your
+    bug: Lulu was missing once the cursor left the KO'd ally). Try Echuilles and Geneaux, and a revive with two
+    allies down: are all the parts and all the KO'd allies there, and nothing that can't be targeted?
+    Result:
+101. **Faster message skip** (lane B98 `msg-skip`; landed 20f994da; next build). Pressing Confirm on a field line
+    that the game holds for a while (no choice, no voice) now closes it much sooner: a Besaid line went from 3.9 s to
+    0.43 s at ×1. The first press still only finishes the text crawl; choices and voiced lines are untouched. Talk
+    through a few people in Besaid and Kilika: does skipping feel right, and does any line close before you read it?
+    Result:
+102. **No plants on floors, plinths and stalls in towns** (lane B100 `kilika-flora`; landed 37ac64f7; next build).
+    Grass, ferns and moss no longer grow on made floors (rugs, paving, stall boards) or in towns. The plants on the
+    statue plinths in the Kilika temple square (your save 92) are gone, and so are the floating bush islands at the
+    Kilika woods entrance. Natural ground (Besaid island, Mi'ihen) keeps its grass. Walk Kilika and Luca in both
+    looks: any plant left where it shouldn't be, or bare ground that should be green?
+    Result:
 
 ## Done
 
