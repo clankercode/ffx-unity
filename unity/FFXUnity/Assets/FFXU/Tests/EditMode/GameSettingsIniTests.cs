@@ -136,9 +136,21 @@ namespace FFXU.Tests
         [Test]
         public void InvalidLanguageIsRefusedWithoutCreatingIni()
         {
+            Assert.That(GameSettings.SetGameLanguage(_dir, ""), Does.Contain("not a language"));
             Assert.That(GameSettings.SetGameLanguage(_dir, "zz"), Does.Contain("not a language"));
             Assert.That(GameSettings.PrepareGameSettings(_dir, "zz"), Does.Contain("not a language"));
             Assert.That(File.Exists(GameSettings.GameSettingIni(_dir)), Is.False);
+        }
+
+        [Test]
+        public void ExistingEmptyFileGetsCustomAndHighTextures()
+        {
+            Assert.That(GameSettings.SetGameLanguage(_dir, "en"), Is.Null);
+            string ini = GameSettings.GameSettingIni(_dir);
+            File.WriteAllText(ini, "");
+
+            Assert.That(GameSettings.PrepareGameSettings(_dir, null), Is.Null);
+            Assert.That(File.ReadAllText(ini), Is.EqualTo("Quality=VQ_CUSTOM\nTextureQuality=TQ_HIGH\n"));
         }
     }
 }
