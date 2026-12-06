@@ -1,0 +1,112 @@
+# Water (lane R11)
+
+The game's water in the Remastered look: you can see through it to the floor by depth, and it shows real reflections
+of the boardwalk, huts, palms, characters and sky, rippled by the game's own normal maps and strongest at grazing
+angles. This answers the owner's request of 2026-12-06 at the Kilika dock: "we should be able to see through the water
+more in general" and "the water should show some actual reflections like it would irl". Classic keeps the game's
+water exactly. Nothing here reads the game's files. The look shades with the textures the game's own water material
+already has (its two textures, two normal maps and its reflection cube) and with the camera's own depth and colour.
+
+**Settings › Graphics › Water:** Classic, Clear, or Clear with reflections (the default in Remastered).
+**Reflection quality:** High (the mirror at half the view's size) or Low (a quarter). Both rows are read every
+frame, so a change shows on the next frame. Under the Classic look (F7, or `--look=classic`) the game's water draws
+as before, whatever the rows say. Command line, for the run:
+- `--water=classic|clear|reflections` and `--water-quality=low|high`;
+- for the gallery: `--water-reflect=planar|ssr` and `--water-clarity=default|clearer`;
+- `--water-debug=floor|reflection` draws the share of the floor or the share of the reflection as grey;
+- `--water-f0=F` sets the reflectance looking straight down (0.04).
+
+## Survey: what the game's water is made of
+
+The survey read every water material (`PhyreWaterShader`, `PhyreWaveShader`) in the shared import cache, with its
+switches, its mesh bounds, whether it is level, and the opaque parts below it. It found no `CubeMapSampler`
+texture in any of them: the cube is the map's own `tex/reflection*.dds`, bound when the room loads.
+
+| Place | Map | Water | Floor modelled | The game's own mirror |
+| --- | --- | --- | --- | --- |
+| Kilika dock (the owner's view) | `ptkl01` | refraction + texture; layered sheets 1257×1267 (y −49..0 and −8..0) and a top sheet 257×239 at y 0 | little: the harbour floor near the boardwalk only | none |
+| Kilika port, other views | `ptkl02/06/13/16` | the same layered ocean, 2403×2439 | little | none |
+| Kilika woods, river | `klyt00` | texture water at y 1, 105×146 | 3 parts below | yes: three river parts are the land turned upside down (mirrored share 0.91-1.00) |
+| Kilika woods, road | `klyt01` | refraction + texture, 1186×1269 | yes | none |
+| Besaid beach and lagoon | `bsil00` | a refraction lagoon at y 0, 331×298; the open sea is a cylinder 603×603 (not level) | 13 parts below the lagoon | none |
+| Besaid, by the falls | `bsil01` | refraction, 658×711 | yes | none |
+| Luca harbour, docks | `luca01`, `lchb02/05` | flat at y −2 | partly | none |
+| Macalania lake | `mcyt00` | flat at y −73, 1784×1203 | yes (the lake floor) | none |
+| Besaid falls battle | `bsil05_a` | water at y −9 | yes | none |
+| Underwater battle | `cdsp00_a` | refraction at y 30 (seen from below) | n/a | none |
+| Gagazet pools | `mtgz06/07` | small pools | yes | none |
+| Domes and skies | `slik00`, `lchb08`, `lchb18` | water shaders on domes or cylinders (not level) | n/a | never mirrors |
+
+The game's water: two scrolling textures, two scrolling normal maps that tilt the reflection cube, a specular term,
+and with `REFRACTION_ENABLED` a premultiplied layer drawn after the transparent queue (3800) that shifts the picture
+behind by the normals. It does not see into the water by depth and has no real reflection, only the room's cube.
+
+## How it works
+
+`WaterRuntime` finds the room's water materials (`FFXU/Classic/Water`) and turns on their local keyword
+`FFXU_WATER_CLEAR` in Remastered. `ClassicSurface.hlsl` then calls `FfxuWater` (`Water.hlsl`) instead of the classic
+water path. With the keyword off the classic path is the same code as before, byte for byte.
+
+1. **The game's water.** It is worked out exactly as the classic path does: textures, scroll, normal maps, cube, fog
+   and colour curve. The layer keeps the game's blend (`_WaterClarity.w`):
+   - 0: premultiplied refraction;
+   - 1: by alpha;
+   - 2: any other.
+
+   With the other two terms at 0 the output equals the classic one.
+2. **Real reflections.** The mirror replaces the cube's highlight where it covers. Its share is Schlick's Fresnel:
+   F0 0.04 straight down, 1 at grazing angles. The game's two normal maps ripple it: the picture is sampled at the
+   screen position shifted by the normal's tilt.
+3. **The floor by depth.** The camera's depth behind the water gives the length of water the view ray crosses. That
+   length is measured at the refracted pixel, or at the straight one if the bent sample lands in front of the water.
+   - The floor shows through by Beer-Lambert, `Most × exp(−path / Length) × (1 − Fresnel)`, with Length 30 units
+     (3 m; the clearer step 6 m).
+   - What lies deeper takes the hue of the game's own water colour.
+   - Past 900 units, or with the sky behind, there is no floor: the game's look stays, and it fades in over the last
+     fifth so no edge shows.
+
+The rules are in `WaterRules` (EditMode tests: `WaterRulesTests`). The shader does the same arithmetic per pixel.
+
+### The reflection method, and why
+
+- **Planar mirror (chosen).** A second camera, mirrored about the room's main water plane, draws the room before the
+  world camera. `WaterRules.FindPlane` picks the height whose level water covers the most ground.
+  - It draws at half (High) or a quarter (Low) of the view's size.
+  - It uses an oblique near plane on the water and inverted culling.
+  - It draws no SSAO, no shadows and no post effects.
+  - The 2D layers and the water itself are left out (`_FfxuWaterMirror`).
+
+  It shows what the eye cannot see: the underside of the boardwalk, characters facing away, the sky behind. That is
+  what makes a dock look like a real dock. It is drawn only while the eye is above the plane and the water is in
+  view, and the water uses it only within 8 units of the plane. Water at other heights keeps the cube.
+- **Screen-space (`--water-reflect=ssr`, for comparison).** A 20-step march over the depth buffer. It can only
+  reflect what is already on screen, so a dock's posts lose their tops at the screen's edge and characters seen from
+  behind reflect their backs. Where it finds nothing, the cube stays.
+- **The game's own mirror.** In Kilika woods' river (`klyt00`) the game draws the land a second time, upside down
+  under the water. While the planar mirror is on, those parts are hidden so nothing is doubled; they come back with
+  Clear, Classic or F7. The test is lane B65's `FloraUnderwater.MirroredShare`: a part is the game's mirror at 0.6 or
+  more.
+
+Gallery, pictures, clips and cost: see `.scratch/water/REPORT.md` and the choice gallery linked there.
+
+## Checks
+
+`--selftest-water` (dev builds, the Remastered look) reaches the room (a save, then the falls check's
+`--falling-water-walk` or `--battle`) and checks the following:
+- the room's water materials and plane are found;
+- Classic leaves no Remastered keyword, no mirror, and the game's mirrored parts shown;
+- Clear sets the keyword;
+- Clear with reflections draws the mirror each frame and hides the game's mirrored parts;
+- F7's Classic gives everything back the next frame;
+- at ×1, ×2 and ×4 the mirror is drawn on every frame.
+
+Further flags:
+- `--water-shots=DIR` keeps a still of each option, and with `--water-clip=S`, S seconds of 60 fps frames.
+- `--water-cost=S` measures each option uncapped: main-thread work minus its waits, the render thread and the GPU,
+  mean, p95 and p99.
+- `--water-cam=fx,fy,fz,ax,ay,az` places the camera.
+
+## Lua
+
+Nothing is exposed to Lua yet. The look is a material keyword, a mirror camera and per-pixel shading, with no UI or
+rule a mod would script. The setting is a normal Settings row.
