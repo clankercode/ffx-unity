@@ -16,7 +16,7 @@ namespace FFXU.Runtime
     [DefaultExecutionOrder(1000)]
     internal sealed class PcMenuBench : MonoBehaviour
     {
-        private const int Settle = 120, Window = 300, Baseline = 60, AfterOpen = 30;
+        private const int Settle = 120, EdgeSettle = 30, PauseEdgeSamples = 5, Window = 300, Baseline = 60, AfterOpen = 30;
         private const double OpenGateMs = 1.0;
         /// <summary>
         /// Lane B123: the open gate for this run. 1 ms on x-left's GPU; <c>--pc-menu-gate-ms=N</c> sets another for runs on a
@@ -27,10 +27,16 @@ namespace FFXU.Runtime
             CultureInfo.InvariantCulture, out var gate) && gate > 0 ? gate : OpenGateMs;
         private enum Step { WaitField, SettleEdge, PauseEdge, Reference, Settle, OpenCold, AfterOpenCold, IdleCold, NavigateHome, Navigate, Close1, Settle2, OpenWarm, AfterOpenWarm, IdleWarm, Close2, Done }
         private Step _step;
-        private int _frames, _pressFrame = -1, _nav;
+        private int _frames, _pressFrame = -1, _nav, _edgeCount;
         private double _start, _baseline, _open0, _panel0, _pauseEdge;
         private string _slow0;
         private readonly double[] _recent = new double[Baseline];
+        private readonly double[] _sorted = new double[Baseline];
+        private readonly double[] _edgeSamples = new double[PauseEdgeSamples];
+        private readonly double[] _edgeFrame0 = new double[PauseEdgeSamples];
+        private readonly double[] _edgeFrame1 = new double[PauseEdgeSamples];
+        private readonly double[] _edgeBase = new double[PauseEdgeSamples];
+        private readonly System.Collections.Generic.List<string> _failures = new System.Collections.Generic.List<string>();
         private int _recentCount;
         private Keyboard _keys;
         private bool _pass = true;
@@ -81,8 +87,9 @@ namespace FFXU.Runtime
             var m = ui?.Pause?.Measurements;
             if (host == null || host.Error.Length != 0) { Finish(false, host?.Error ?? "no host"); return; }
             if (ui == null || m == null || host.View.Current is not { } s) return;
-            // Frame time samples for the pre-open baseline (the last 60 whole frames before a press).
-            if (_step is Step.Settle or Step.Settle2 or Step.SettleEdge && m.LastFrameMs > 0)
+            // Frame time samples for the pre-open baseline (the last 60 whole frames before a press; skip unpause edge frames).
+            if (_step is Step.Settle or Step.Settle2 or Step.SettleEdge && m.LastFrameMs > 0
+                && !(_step == Step.SettleEdge && _edgeCount > 0 && _frames < 2))
             {
                 _recent[_recentCount % Baseline] = m.LastFrameMs; _recentCount++;
             }
@@ -108,10 +115,11 @@ namespace FFXU.Runtime
                     }
                     break;
                 case Step.SettleEdge:
-                    // A reference edge first: the world paused the way the menu pauses it, with no menu. Not gated; its
-                    // frames are what pausing costs the rest of the game (the world and effects views), menu or not.
-                    if (_frames < Settle) break;
-                    _baseline = Mean();
+                    // Reference pause edges: the world paused the way the menu pauses it, with no menu. Taking the median of
+                    // several edges keeps a one-off GC/OS spike from inflating pause_edge_ms and giving open_cold/open_warm a
+                    // large negative phantom credit.
+                    if (_frames < (_edgeCount == 0 ? Settle : EdgeSettle)) break;
+                    _baseline = MedianRecent();
                     host.HoldPause(this, true);
                     _pressFrame = Time.frameCount;
                     Next(Step.PauseEdge);
@@ -121,11 +129,22 @@ namespace FFXU.Runtime
                     if (Time.frameCount - _pressFrame < 2) break;
                     {
                         double frame1 = m.LastFrameMs, worst = System.Math.Max(_open0, frame1);
-                        _pauseEdge = System.Math.Max(0, worst - _baseline);
-                        Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                            "ffx pc-menu pause_edge: frame0_ms={0:F3} frame1_ms={1:F3} baseline_ms={2:F3} delta_ms={3:F3} gate=reference",
-                            _open0, frame1, _baseline, worst - _baseline));
+                        int k = _edgeCount++;
+                        _edgeFrame0[k] = _open0; _edgeFrame1[k] = frame1; _edgeBase[k] = _baseline;
+                        _edgeSamples[k] = System.Math.Max(0, worst - _baseline);
                         _open0 = 0;
+                        if (_edgeCount < PauseEdgeSamples)
+                        {
+                            host.HoldPause(this, false);
+                            Next(Step.SettleEdge);
+                            break;
+                        }
+                        int mid = MedianIndex(_edgeSamples, PauseEdgeSamples);
+                        _pauseEdge = _edgeSamples[mid];
+                        double rawDelta = System.Math.Max(_edgeFrame0[mid], _edgeFrame1[mid]) - _edgeBase[mid];
+                        Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                            "ffx pc-menu pause_edge: frame0_ms={0:F3} frame1_ms={1:F3} baseline_ms={2:F3} delta_ms={3:F3} samples={4} gate=reference",
+                            _edgeFrame0[mid], _edgeFrame1[mid], _edgeBase[mid], rawDelta, PauseEdgeSamples));
                     }
                     // Then the reference window: the world held, the menu shut. It separates what the paused frame
                     // allocates anyway from what the open menu adds.
@@ -153,7 +172,7 @@ namespace FFXU.Runtime
                 case Step.Settle2:
                     if (_frames < Settle) break;
                     m.LogSlowSystems(_step == Step.Settle ? "before_cold" : "before_warm");
-                    _baseline = Mean();
+                    _baseline = MedianRecent();
                     _keys = _keys ?? AddKeyboard();
                     InputSystem.QueueStateEvent(_keys, _escape);
                     _pressFrame = Time.frameCount;
@@ -237,7 +256,7 @@ namespace FFXU.Runtime
                         break;
                     }
                     InputSystem.QueueStateEvent(_keys, _none);
-                    if (_step == Step.Close2) { Finish(_pass, "gates"); return; }
+                    if (_step == Step.Close2) { Finish(_pass, _pass ? "gates" : string.Join("; ", _failures)); return; }
                     _recentCount = 0;
                     Next(Step.Settle2);
                     break;
@@ -285,6 +304,7 @@ namespace FFXU.Runtime
             var c = CultureInfo.InvariantCulture;
             bool ok = _open0 > 0 && menu <= GateMs;
             _pass &= ok;
+            if (!ok) _failures.Add(string.Format(c, "{0} menu_ms={1:F2}>{2:F1}", name, menu, GateMs));
             Debug.Log(string.Format(c, "ffx pc-menu {0}: frame0_ms={1:F3} frame1_ms={2:F3} baseline_ms={3:F3} delta_ms={4:F3} pause_edge_ms={5:F3} menu_ms={6:F3} panel0_ms={7:F3} panel1_ms={8:F3} open_call_ms={9:F3} first_tick_ms={10:F3} still_ms={11:F3} gate={12}",
                 name, _open0, frame1, _baseline, delta, _pauseEdge, menu, _panel0, panel1, ui.Pause.OpenCallMs, ui.Pause.FirstTickMs, still, ok ? "pass" : "fail"));
             // lane B123: the same two frames as the profiler counts them (main thread less its waits, render thread, GPU)
@@ -310,6 +330,7 @@ namespace FFXU.Runtime
             {
                 bool ok = w.Collections == 0 && w.Frames >= Window - 2;
                 _pass &= ok;
+                if (!ok) _failures.Add(string.Format(c, "{0} gc={1} frames={2}", name, w.Collections, w.Frames));
                 verdict = string.Format(c, " menu_B={0} presses={1} B_per_press={2:F0} gate={3}", menu, presses,
                     presses == 0 ? 0 : (double)w.HeapGrowth / presses, ok ? "reported" : "fail");
             }
@@ -317,6 +338,7 @@ namespace FFXU.Runtime
             {
                 bool ok = menu <= MenuSlack && w.Collections == 0 && w.Frames >= Window - 2 && w.UiMeanMs < UiGateMs;
                 _pass &= ok;
+                if (!ok) _failures.Add(string.Format(c, "{0} menu_B={1} gc={2} ui_ms={3:F3}", name, menu, w.Collections, w.UiMeanMs));
                 verdict = string.Format(c, " menu_B={0} ref_B={1} gate={2}", menu, _reference.HeapGrowth, ok ? "pass" : "fail");
             }
             Debug.Log(w.Format(name) + verdict);
@@ -326,13 +348,30 @@ namespace FFXU.Runtime
         private PcMenuMeasurements.Window _reference;
         private double _roomWantedAt;
 
-        private double Mean()
+        private double MedianRecent()
         {
             int n = Mathf.Min(_recentCount, Baseline);
             if (n == 0) return 0;
-            double sum = 0;
-            for (int i = 0; i < n; i++) sum += _recent[i];
-            return sum / n;
+            System.Array.Copy(_recent, _sorted, n);
+            System.Array.Sort(_sorted, 0, n);
+            return (n & 1) == 1 ? _sorted[n / 2] : 0.5 * (_sorted[n / 2 - 1] + _sorted[n / 2]);
+        }
+
+        private static int MedianIndex(double[] values, int count)
+        {
+            // Small fixed count (5): simple selection of the median index without allocating.
+            int half = count / 2;
+            for (int i = 0; i < count; i++)
+            {
+                int less = 0, equalBefore = 0;
+                for (int j = 0; j < count; j++)
+                {
+                    if (values[j] < values[i]) less++;
+                    else if (values[j] == values[i] && j < i) equalBefore++;
+                }
+                if (less + equalBefore == half) return i;
+            }
+            return 0;
         }
 
         private Keyboard AddKeyboard()
