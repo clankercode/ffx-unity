@@ -239,6 +239,76 @@ impl Pacing {
 }
 
 // The host platform is process-lifetime, so these checks use one boot.
+/// Lane B69: hidden, the game keeps its update rate while the draw's leaves
+/// are skipped; shown again, nothing more is skipped.
+/// This process's CPU (utime + stime) per thread name over `span`, as
+/// "name %, ..." (% of one core), busiest first (lane B69's evidence).
+fn thread_cpu(span: Duration) -> String {
+    fn ticks() -> std::collections::HashMap<String, u64> {
+        let mut out = std::collections::HashMap::new();
+        for e in std::fs::read_dir("/proc/self/task").into_iter().flatten().flatten() {
+            let Ok(stat) = std::fs::read_to_string(e.path().join("stat")) else { continue };
+            let (Some(open), Some(close)) = (stat.find('('), stat.rfind(')')) else { continue };
+            let f: Vec<&str> = stat[close + 2..].split(' ').collect();
+            let t = f.get(11).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0)
+                + f.get(12).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+            *out.entry(stat[open + 1..close].to_owned()).or_insert(0) += t;
+        }
+        out
+    }
+    let a = ticks();
+    let start = Instant::now();
+    sleep(span);
+    let b = ticks();
+    let dt = start.elapsed().as_secs_f64();
+    let mut rows: Vec<(String, f64)> = b
+        .iter()
+        .map(|(k, v)| (k.clone(), (v - a.get(k).copied().unwrap_or(0)) as f64 / dt))
+        .filter(|r| r.1 > 0.0)
+        .collect();
+    rows.sort_by(|x, y| y.1.total_cmp(&x.1));
+    let total: f64 = rows.iter().map(|r| r.1).sum();
+    let top: Vec<String> = rows.iter().take(5).map(|(k, v)| format!("{k} {v:.1}%")).collect();
+    format!("total {total:.1}% ({})", top.join(", "))
+}
+
+fn check_hidden(g: *mut Game, shown_rate: f64) {
+    let state = || -> serde_json::Value {
+        serde_json::from_str(&text(g, ffxu_hidden_state)).unwrap()
+    };
+    let n = |v: &serde_json::Value, k: &str| v[k].as_u64().unwrap();
+    let before = state();
+    assert_eq!(before["asked"], false);
+    let shown_cpu = thread_cpu(Duration::from_secs(2));
+    assert_eq!(unsafe { ffxu_set_hidden(g, 1) }, 1);
+    let first = unsafe { ffxu_snapshot_update(g) };
+    wait_for(g, || unsafe { ffxu_snapshot_update(g) } >= first + 2);
+    let a = unsafe { ffxu_snapshot_update(g) };
+    let start = Instant::now();
+    sleep(Duration::from_secs(2));
+    let b = unsafe { ffxu_snapshot_update(g) };
+    let rate = (b - a) as f64 / start.elapsed().as_secs_f64();
+    let hidden = state();
+    eprintln!("hidden: {a} -> {b} ({rate:.1} updates/s, shown {shown_rate:.1}); {hidden}");
+    let hidden_cpu = thread_cpu(Duration::from_secs(2));
+    eprintln!("CPU % of a core by thread, shown: {shown_cpu}");
+    eprintln!("CPU % of a core by thread, hidden: {hidden_cpu}");
+    assert!((24.0..=36.0).contains(&rate), "hidden kept the update rate: {rate}");
+    assert!(n(&hidden, "frames") > n(&before, "frames") + 40);
+    assert!(n(&hidden, "meshes") > n(&before, "meshes"), "mesh draws skipped");
+    assert!(n(&hidden, "shadows") > n(&before, "shadows"), "shadow passes skipped");
+    assert_eq!(unsafe { ffxu_set_hidden(g, 0) }, 1);
+    let back = unsafe { ffxu_snapshot_update(g) };
+    wait_for(g, || unsafe { ffxu_snapshot_update(g) } >= back + 2);
+    let shown = state();
+    sleep(Duration::from_millis(500));
+    let later = state();
+    assert_eq!(later["frame"], false);
+    for k in ["frames", "fills", "meshes", "shadows"] {
+        assert_eq!(n(&later, k), n(&shown, k), "{k} skipped while shown");
+    }
+}
+
 #[test]
 fn headless_real_clock_and_besaid_devsave() {
     let Ok(dir) = std::env::var("FFX_GAME_DIR") else {
@@ -452,6 +522,7 @@ fn headless_real_clock_and_besaid_devsave() {
     assert!(b > a, "fast mode stalled snapshot publishing");
     assert_eq!(unsafe { ffxu_set_fast(g, 0) }, 1);
     assert!((24.0..=36.0).contains(&rate));
+    check_hidden(g, rate);
     let shared = unsafe { g.as_ref().unwrap() }.shared().unwrap();
     let pacing = Pacing::observe(&shared);
     let parked = || unsafe { ffxu_is_paused(g) } == 1;
@@ -880,6 +951,47 @@ fn headless_real_clock_and_besaid_devsave() {
         assert!((0x14..=0x1b).contains(&word(4)) && (word(2) as i32) >= 0);
         assert_eq!(word(6) & 0xff, word(4));
         sleep(Duration::from_secs(4));
+    }
+    // Lane B66: map-jump pre-check and live jump from Besaid beach (70) to Besaid village (17, bsvr00).
+    {
+        wait_for(g, || unsafe { ffxu_save_availability(g) } == 1);
+        let check_jump = |map: i32, entrance: i32| -> String {
+            let mut buf = [0 as c_char; 512];
+            let n = unsafe { ffxu_map_jump_check(g, map, entrance, buf.as_mut_ptr(), 512) };
+            assert!((0..512).contains(&n), "map_jump_check({map}, {entrance}) -> {n}");
+            unsafe { CStr::from_ptr(buf.as_ptr()) }
+                .to_string_lossy()
+                .into_owned()
+        };
+        let why3 = check_jump(3, 0);
+        assert!(why3.contains("crashes"), "room 3 refusal: {why3}");
+        assert_eq!(unsafe { ffxu_request_map_jump(g, 3, 0) }, 0);
+        assert!(text(g, ffxu_last_error).contains("crashes"));
+        let why186 = check_jump(186, 0);
+        assert!(why186.contains("hangs"), "room 186 refusal: {why186}");
+        let why399 = check_jump(399, 0);
+        assert!(why399.contains("soft reset"), "room 399 refusal: {why399}");
+        // The gate is read only while asked (lane B66 review): the first ask may answer "checking".
+        let mut ok17 = check_jump(17, 0);
+        wait_for(g, || {
+            ok17 = check_jump(17, 0);
+            ok17.is_empty()
+        });
+        assert!(ok17.is_empty(), "expected room 17 allowed from Besaid beach, got: {ok17}");
+        let _ = text(g, ffxu_request_results);
+        assert_eq!(unsafe { ffxu_request_map_jump(g, 17, 0) }, 1);
+        let mut jump_reply = String::new();
+        wait_for(g, || {
+            jump_reply = text(g, ffxu_request_results);
+            jump_reply.contains("map jump queued") || jump_reply.contains("err ")
+        });
+        eprintln!("B66 map jump 70 -> 17: {jump_reply}");
+        assert!(jump_reply.contains("map jump queued: room 17"), "{jump_reply}");
+        wait_for(g, || {
+            let s: serde_json::Value = serde_json::from_str(&text(g, ffxu_state)).unwrap();
+            s["map"] == 17 && s["event_frame"].as_u64().is_some_and(|n| n > 15)
+        });
+        eprintln!("B66 arrived at room 17 (bsvr00)");
     }
     assert_eq!(unsafe { ffxu_set_paused(g, 1) }, 1);
     wait_for(g, parked);

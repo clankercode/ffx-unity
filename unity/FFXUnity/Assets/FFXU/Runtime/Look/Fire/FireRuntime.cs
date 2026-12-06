@@ -1,6 +1,7 @@
 // FFXU (lane B59, intro-fire): runtime coordinator for Pass::Ui2d opening fade/credits overlay,
 // Remastered fire look (opening campfire + detected braziers), and opening pyreflies.
 #nullable enable
+using System;
 using System.Collections.Generic;
 using FFXU.Runtime.Effects;
 using FFXU.Runtime.Effects.Remaster;
@@ -17,6 +18,18 @@ namespace FFXU.Runtime.Looks.Fire
         internal OpeningPyreflies? Pyreflies { get; private set; }
 
         private readonly List<FireSource> _detected = new List<FireSource>(FireDetector.MaxDetected);
+        private readonly List<string> _detectedIds = new List<string>(FireDetector.MaxDetected);
+        /// <summary>
+        /// Lane B65: the detected fires' ids registered with <see cref="EffectReplacements"/> (so the game's card is
+        /// skipped, not drawn under the new flame), with the last capture revision each was seen in.
+        /// </summary>
+        private readonly Dictionary<string, int> _hidden = new Dictionary<string, int>(FireDetector.MaxDetected);
+        private readonly List<string> _release = new List<string>(FireDetector.MaxDetected);
+        private readonly HiddenCard _card = new HiddenCard();
+        private string? _detectLevel;
+        private Func<string, bool>? _isOwnCard;
+        /// <summary>A hidden card not seen for this many captures (about a second at ×1) is the game's again.</summary>
+        internal const int HoldCaptures = 30;
         private bool _ui2dAdded;
         private bool _fireRegistered;
         private bool _pyrefliesRegistered;
@@ -33,12 +46,34 @@ namespace FFXU.Runtime.Looks.Fire
 
         private void Awake()
         {
+            _isOwnCard = IsOwnCard;
             Instance = this;
             Ui2d = new Ui2dOverlay();
             Fire = new FireReplacement();
             Pyreflies = new OpeningPyreflies();
             RegisterReplacements();
             IntroFireSelfTest.Install(this);
+            LiveLook.Changed += OnLook; // lane B67: the fire follows F7 on the frame of the press
+        }
+        private void OnLook(bool classic)
+        {
+            SyncFireSetting(force: false);
+            if (classic)
+            {
+                if (_detected.Count > 0) { _detected.Clear(); Fire?.SetExtraFires(_detected); }
+                ReleaseAll();
+                _lastDetectRevision = -1;
+                return;
+            }
+            if (FireLook.On && RemasterRuntime.Effective(UserSettings.Current.RemasteredEffects, false))
+            {
+                var effects = EffectsRuntime.Instance;
+                var world = StateView3D.Instance;
+                var host = GameHost.Instance;
+                if (effects?.Draw != null && world != null && host?.Game != null)
+                    StepDetection(host.View?.Current?.World.Level, world.MapLevel, true,
+                        effects.Draw.Capture, effects.Draw.IdOf, effects.Draw.Revision, assumeMaster: true);
+            }
         }
 
         private void RegisterReplacements()
@@ -85,21 +120,116 @@ namespace FFXU.Runtime.Looks.Fire
 
             if (Fire != null)
             {
-                if (!FireLook.On)
+                var host = GameHost.Instance;
+                StepDetection(host?.View?.Current?.World.Level, world.MapLevel, host?.Game != null,
+                    effects.Draw.Capture, effects.Draw.IdOf, effects.Draw.Revision);
+            }
+        }
+
+        internal void StepDetection(string? level, string? mapLevel, bool gameRunning,
+            EffectDrawView.Frame capture, Func<int, string?> idOf, int revision, bool assumeMaster = false)
+        {
+            if (Fire == null) return;
+            // EffectsRuntime skips ticking EffectDrawView while world.MapLevel != s.World.Level (map loading), so the
+            // capture still holds the previous room's draws until MapLevel catches up and Revision advances.
+            bool master = assumeMaster || EffectReplacements.Master;
+            bool mapReady = gameRunning && !string.IsNullOrEmpty(level) && mapLevel == level;
+            bool sameRoom = mapReady && level == _detectLevel;
+            if (!FireLook.On || !master || !sameRoom)
+            {
+                // Classic, --fire=off, the effects switched to Classic, or another room: every card is the game's
+                if (_detected.Count > 0)
                 {
-                    if (_detected.Count > 0)
-                    {
-                        _detected.Clear();
-                        Fire.SetExtraFires(_detected);
-                    }
-                }
-                else if (_lastDetectRevision != effects.Draw.Revision)
-                {
-                    _lastDetectRevision = effects.Draw.Revision;
-                    FireDetector.DetectExtraFires(effects.Draw.Capture, effects.Draw.IdOf, _detected);
+                    _detected.Clear();
                     Fire.SetExtraFires(_detected);
                 }
+                ReleaseAll();
+                if (!mapReady)
+                {
+                    _detectLevel = null;
+                    _lastDetectRevision = revision;
+                }
+                else
+                {
+                    _detectLevel = level;
+                    if (!FireLook.On || !master) _lastDetectRevision = -1;
+                }
             }
+            if (FireLook.On && master && mapReady && _detectLevel == level && _lastDetectRevision != revision)
+            {
+                _lastDetectRevision = revision;
+                FireDetector.DetectExtraFires(capture, idOf, _detected, _detectedIds, _isOwnCard);
+                Fire.SetExtraFires(_detected);
+                HideCards(_detectedIds, revision);
+            }
+        }
+
+        /// <summary>Whether <paramref name="id"/> is a detected card this runtime registered (it still counts as found).</summary>
+        private bool IsOwnCard(string id) => _hidden.ContainsKey(id);
+
+        /// <summary>
+        /// Registers each newly detected fire's id, so <c>EffectDrawView</c> skips the game's card from the next
+        /// capture on, and gives back the cards not seen for <see cref="HoldCaptures"/> captures. A skipped card is
+        /// still in the capture (only its drawing is skipped), so the detector keeps finding it while it burns.
+        /// </summary>
+        private void HideCards(List<string> ids, int revision)
+        {
+            for (int i = 0; i < ids.Count; i++)
+            {
+                string id = ids[i];
+                if (!_hidden.ContainsKey(id))
+                {
+                    // never take over a key someone else registered (the campfire, the opening's pyreflies)
+                    if (EffectReplacements.IsRegistered(id)) continue;
+                    EffectReplacements.Register(id, _card, FireLook.Setting);
+                    Debug.Log($"ffxu fire: {id} is a Remastered fire, the game's card hidden ({_hidden.Count + 1} in the room)");
+                }
+                _hidden[id] = revision;
+            }
+            _release.Clear();
+            foreach (var pair in _hidden)
+                if (revision - pair.Value > HoldCaptures) _release.Add(pair.Key);
+            for (int i = 0; i < _release.Count; i++) Release(_release[i]);
+        }
+
+        private void Release(string id)
+        {
+            _hidden.Remove(id);
+            if (ReferenceEquals(EffectReplacements.Find(id), _card)) EffectReplacements.Unregister(id);
+        }
+
+        private void ReleaseAll()
+        {
+            if (_hidden.Count == 0) return;
+            _release.Clear();
+            foreach (var pair in _hidden) _release.Add(pair.Key);
+            for (int i = 0; i < _release.Count; i++) Release(_release[i]);
+        }
+
+        /// <summary>Hidden-card count, for the checks.</summary>
+        internal int HiddenCards => _hidden.Count;
+
+        internal void InitForTest()
+        {
+            _isOwnCard = IsOwnCard;
+            Fire ??= new FireReplacement();
+        }
+
+        internal void DisposeForTest()
+        {
+            ReleaseAll();
+            Fire?.Dispose();
+            Fire = null;
+        }
+
+        /// <summary>
+        /// What a detected fire's id is registered with: nothing of its own to draw (the flames are
+        /// <see cref="FireReplacement"/>'s extra fires); its registration only makes the game's card skipped.
+        /// Shared by every detected id, so unregistering one never disposes anything.
+        /// </summary>
+        private sealed class HiddenCard : EffectReplacement
+        {
+            public override string Describe() => "the game's brazier card hidden under a Remastered fire";
         }
 
         private void ShowUi2d(bool on)
@@ -112,6 +242,7 @@ namespace FFXU.Runtime.Looks.Fire
 
         private void OnDestroy()
         {
+            LiveLook.Changed -= OnLook;
             ShowUi2d(false);
             if (_pyrefliesRegistered)
             {
@@ -120,6 +251,7 @@ namespace FFXU.Runtime.Looks.Fire
             }
             Pyreflies?.Dispose();
             Pyreflies = null;
+            ReleaseAll();
             if (_fireRegistered)
             {
                 _fireRegistered = false;

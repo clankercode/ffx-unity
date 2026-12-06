@@ -1,5 +1,7 @@
 //! C boundary helpers. These never dereference an audio-thread handle.
+mod atel; // lane B68 (atel-view)
 mod battle;
+mod battle_cameras; // lane B52 (battle-cameras)
 mod classic;
 mod cloister; // lane B33 (cloister-skip)
 mod core;
@@ -28,6 +30,7 @@ pub(crate) mod pickups; // lane B16 (pickup-toasts)
 pub(crate) mod saves;
 mod setup;
 mod sphere_grid; // lane B32 (sphere-grid)
+mod talk; // lane B70 (click-to-move)
 mod texanim; // lane B19 (room-animations)
 
 use std::ffi::{CStr, c_char};

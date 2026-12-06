@@ -159,7 +159,7 @@ page. While a save or load from the page is on its way the menu stays open
   save reaches the bar; Confirm on a save reaches its actions. In menu mode
   nothing on the page takes UI Toolkit's focus (every press comes from the
   menu), except the rename box: there Enter renames and Esc cancels.
-- **Settings › Controls** (lane B54) has two columns: **Gameplay**, the game's keyboard and pad actions, and **FFXU**, FFXU's own keys (`FfxuKeys.Table`: quick save, Settings, game speed, FPS display, room map, sound replacements, movie skip, and the camera keys), each row with its key and pad button and each column with its Reset to defaults. Enter or a click on a row takes the next key; one the other column holds is refused with the action holding it (a game action never lands on a key FFXU keeps from the game, and the reverse). Esc, the `\` `\` double tap, the Ctrl+Shift chords and F9/F12 are fixed (greyed). Left and right move between the columns. The keys named in this README are the defaults.
+- **Settings › Controls** (lane B54) has two columns: **Gameplay**, the game's keyboard and pad actions, and **FFXU**, FFXU's own keys (`FfxuKeys.Table`: quick save, Settings, game speed, FPS display, room map, sound replacements, movie skip, click to move / talk, and the camera keys), each row with its key and pad button and each column with its Reset to defaults. Above the columns sit **First person turns the leader** (lane B39) and **Click to move** (lane B70, on by default; `--click-to-move=on|off`). Enter or a click on a row takes the next key; one the other column holds is refused with the action holding it (a game action never lands on a key FFXU keeps from the game, and the reverse). Esc, the `\` `\` double tap, the Ctrl+Shift chords, Click to move / talk (`Left click · Tap`) and F9/F12 are fixed (greyed). Left and right move between the columns. The keys named in this README are the defaults.
 - **F6 is the quick save key** during play by default (`FfxuAction.QuickSave`, rebindable; `GameInput.OwnKey` keeps it from the game; the game's
   default tables bind nothing to it, and F5 stays the game's HUD toggle). The
   save is packed at the next frame boundary and written on a worker, and its
@@ -204,6 +204,11 @@ isolated `--data-dir` under `.scratch/`. Player checks:
 - `--selftest-pc-menu-bench --devsave=7` (the real GPU only: see above)
 - `--selftest-saves-menu --devsave=7 [--battle=3,0,0]` and
   `--selftest-saves-menu=quit --devsave=7`: the Saves page (see `docs/dev-tools.md`)
+- `--selftest-battle-cameras --devsave=7 --battle=6,0,0`: the battle camera toolbar (lane B52,
+  `Battle/BattleCameras.md`): every camera of the battle stepped through twice, one attack with a pick held,
+  auto, then a step again. `--camera-shots=DIR`, `--camera-clip=DIR` for pictures and a 60 fps clip.
+  `--camera-cost=8` (the same battle, without `--battle-cameras`) measures the toolbar's cost: main-thread work,
+  render thread and GPU, off against on, then its own code per update and per frame.
 - Add `--ux-shots=DIR` to save PNGs of the screens visited in that run; the
   same flag also captures opening, autosave, save/load, results and grid
   screens when visited manually. Use a fresh data directory per check.

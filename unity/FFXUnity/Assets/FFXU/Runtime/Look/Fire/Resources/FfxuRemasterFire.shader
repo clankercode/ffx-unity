@@ -220,6 +220,7 @@ Shader "FFXU/Look/RemasterFire"
 
             // Per-fire light volume properties (via MaterialPropertyBlock)
             float4 _FireLightPosRadius;  // xyz = world pos, w = radius
+            float _FireLightReach;       // lane B65: the pass's reach (<= radius); faded out over its last fifth
             float4 _FireLightColorPower; // rgb = warm tint, w = strength
             float _FireLightSeed;
 
@@ -273,9 +274,13 @@ Shader "FFXU/Look/RemasterFire"
                 float dist = length(toLight);
                 if (dist >= radius) return 0;
 
+                // lane B65: the cube is only as wide as the reach; fade to nothing over its last fifth
+                float reach = _FireLightReach > 0.0 ? min(_FireLightReach, radius) : radius;
+                if (dist >= reach) return 0;
+                float edge = saturate((reach - dist) / (0.2 * reach));
                 float u = 1.0 - dist / radius;
                 // Smooth quadratic-cubic falloff that reaches zero cleanly at the volume boundary.
-                float atten = u * u * (0.45 + 0.55 * u);
+                float atten = u * u * (0.45 + 0.55 * u) * edge;
 
                 // Approximate surface normal via screen-space derivatives, oriented toward camera.
                 float3 dpdx = ddx(worldPos);
