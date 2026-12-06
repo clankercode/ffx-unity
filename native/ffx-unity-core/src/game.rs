@@ -891,6 +891,7 @@ fn run_game(
     crate::hidden::register(&mut table); // lane B69: the draw's leaves skipped while minimized
     crate::tex_audit::register(&mut table); // lane B112: only with FFXU_LOG_TEX_SIZES=1
     crate::atel_shadow::register(&mut table); // lane C2: only after ffxu_enable_atel_shadow
+    let _ = crate::file_mods::setup_at_boot(&mut table); // lane B134: boot-time file mods + live overlay
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,
         Err(e) => return format!("boot: {e}"),

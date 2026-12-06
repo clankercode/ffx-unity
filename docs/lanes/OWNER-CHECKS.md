@@ -899,6 +899,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Remiem's fire stay blue-violet as in Classic (Remastered draws it orange)?
      Result:
 
+128. **An enemies and formations editor, and file mods** (lane B134 `enemy-editor`; landed 225efd5b; next build). Dev
+     builds: `~` › Enemies editor lists all 361 monsters (stats, a turning 3D model) and the 96 battle fields with
+     their formations; edit a value, Save, and the next battle uses it (**Fight it** starts one). Saves go to your
+     own mods folder (`<data>/mods/ffxu-editor/`), never the game folder; Revert removes them. Mods can now replace
+     game files too (Settings › Mods says which take effect at the next start), and Lua mods can read a monster
+     (`ffxu.data.monster`). Try: raise a Besaid fiend's HP, Fight it, then Revert. Known: the kernel tables and
+     text editors come next; a file replaced while the game reads it can still give a mismatched size.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

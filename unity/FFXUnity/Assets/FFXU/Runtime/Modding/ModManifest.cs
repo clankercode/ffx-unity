@@ -14,13 +14,15 @@ namespace FFXU.Modding
     public sealed class ModManifest
     {
         /// <summary>The mod API this FFXU runs. A mod asking for a newer one is refused; older ones load.</summary>
-        public const int CurrentApi = 2;
+        public const int CurrentApi = 3;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
         private static readonly Regex IdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
 
         public string Id = "", Name = "", Version = "", Entry = DefaultEntry;
         public int Api;
         public bool Enabled = true;
+        /// <summary>True when mod.toml explicitly specified an entry script.</summary>
+        public bool ExplicitEntry;
         /// <summary>API 2 (lane B91): ffxu.store is saved beside the user settings and read at the next start.</summary>
         public bool KeepStore;
         public Dictionary<string, object> Settings = new Dictionary<string, object>(StringComparer.Ordinal);
@@ -49,6 +51,7 @@ namespace FFXU.Modding
             {
                 if (entry is not string entryText || entryText.Length == 0) { error = "mod.toml: 'entry' must be a file name in quotes"; return null; }
                 m.Entry = entryText;
+                m.ExplicitEntry = true;
             }
             if (!SafeScriptPath(m.Entry)) { error = $"mod.toml: entry '{m.Entry}' must be a .lua file inside the mod's folder"; return null; }
             if (toml.TryGetValue("enabled", out var enabled))
@@ -66,6 +69,44 @@ namespace FFXU.Modding
                 if (settings is not Dictionary<string, object> table) { error = "mod.toml: 'settings' must be a [settings] table"; return null; }
                 m.Settings = table;
             }
+            return m;
+        }
+
+        /// <summary>Reads a minimal ffx-rust / FFX Studio file-mod <c>mod.toml</c> (where id/version/api may be omitted;
+        /// used only for folders with game files and no Lua entry script).</summary>
+        public static ModManifest ParseFileMod(string text, string folderName, out string error)
+        {
+            Dictionary<string, object> toml;
+            try { toml = MiniToml.Parse(text); }
+            catch (MiniToml.ParseError e) { error = "mod.toml " + e.Message; return null; }
+            if (toml.ContainsKey("entry"))
+            {
+                error = "mod.toml: declares 'entry' but failed standard manifest validation";
+                return null;
+            }
+            if (toml.TryGetValue("api", out var apiObj))
+            {
+                if (apiObj is not long apiNumber) { error = "mod.toml: 'api' must be a whole number"; return null; }
+                if (apiNumber > CurrentApi) { error = $"mod.toml: the mod needs mod API {apiNumber}; this FFXU runs API {CurrentApi}"; return null; }
+                if (apiNumber < 1) { error = $"mod.toml: api {apiNumber} is not a mod API (the first is 1)"; return null; }
+            }
+            var m = new ModManifest { Id = folderName ?? "", Name = folderName ?? "", Version = "", Api = 1, Enabled = true };
+            if (toml.TryGetValue("id", out var idObj))
+            {
+                if (idObj is not string idText || idText.Trim().Length == 0 || idText.IndexOfAny(new[] { '/', '\\', '\0' }) >= 0)
+                { error = "mod.toml: invalid 'id'"; return null; }
+                m.Id = idText.Trim();
+            }
+            if (toml.TryGetValue("name", out var nameObj) && nameObj is string nameText && nameText.Trim().Length > 0)
+                m.Name = nameText.Trim();
+            if (toml.TryGetValue("version", out var verObj) && verObj is string verText)
+                m.Version = verText.Trim();
+            if (toml.TryGetValue("enabled", out var enObj))
+            {
+                if (enObj is not bool on) { error = "mod.toml: 'enabled' must be true or false"; return null; }
+                m.Enabled = on;
+            }
+            error = null;
             return m;
         }
 
