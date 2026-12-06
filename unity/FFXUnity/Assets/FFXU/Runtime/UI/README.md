@@ -274,6 +274,19 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
   follows the models, not the number of battlers: four piranhas with the party
   (6 avatars) took 0.093 ms, Sahagin Chiefs (5) 0.082 ms, and the Sinscales
   of field 85 (5) 0.168 ms, the dearest seen and not looked into.
+
+  **Coverage-mask outline and supersampling (lane B87).** Models draw into a
+  4× MSAA `R16G16B16A16_SFloat` canvas cleared to zero alpha (`a = 0`), at
+  `max(2 × bigSlot, 128)` px for party slots (capped at 256 px) and 2× slot
+  size for fiends, then `PortraitOutline.shader` downsamples (1-tap bilinear up
+  to 2×, 4-tap bilinear box above 2×) and composites the outline behind the
+  model in one pass into the single-sampled opaque `B10G11R11_UFloatPack32`
+  atlas (`PortraitOutlineMask`, no colour key). Measured on the same RX 5700 XT
+  at 1920×1080 fullscreen (dev save 12, battle `9,0,0`, 7 avatars): Vulkan
+  avatars on minus off is +0.498 ms mean / +0.562 ms p95 on the render thread
+  and +0.667 ms mean / +0.212 ms p95 on the GPU (+0.020 ms GPU over no-outline,
+  0.453 ms own main-thread work, 0 B); OpenGL core is +0.407 ms mean / +0.224 ms
+  p95 on the render thread (0.563 ms own, 0 B).
 - **The command window** names who is choosing and lists the game's commands or
   targets with the game's own cursor. Under "Target" it names the one battler
   aimed at, or "All enemies" / "All allies". Lane B21:
