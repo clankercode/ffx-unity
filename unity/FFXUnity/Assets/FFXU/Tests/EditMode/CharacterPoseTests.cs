@@ -601,5 +601,153 @@ namespace FFXU.Tests.EditMode
                 Object.DestroyImmediate(refInstB.Root); Object.DestroyImmediate(refInstB.Parts[0].Mesh);
             }
         }
+
+        private static float[] SceneObjectWorld(Vector3 position, Quaternion rotation, Vector3 scale)
+        {
+            var m = Matrix4x4.TRS(position, rotation, scale);
+            // Reverse ObjectMatrix packing: col0=(m[3],m[7],m[11]), col1=(m[0],m[1],m[2]), col2=(m[4],m[5],m[6]), col3=(m[8],m[9],m[10]) in game space
+            // (apply Space.Matrix = Mirror*M*Mirror first so ObjectMatrix recovers m).
+            var g = FFXU.Gd.Space.Matrix(m);
+            var c0 = g.GetColumn(0); var c1 = g.GetColumn(1); var c2 = g.GetColumn(2); var c3 = g.GetColumn(3);
+            return new[]
+            {
+                c1.x, c1.y, c1.z, c0.x,
+                c2.x, c2.y, c2.z, c0.y,
+                c3.x, c3.y, c3.z, c0.z,
+            };
+        }
+
+        private static SceneObject MakeSceneObject(uint id, float[] world, bool drawn = true, bool dobj = false, float morph = 0f, float morphV = 0f) =>
+            new SceneObject
+            {
+                Id = id,
+                Dobj = dobj,
+                Morph = morph,
+                MorphV = morphV,
+                Meshes = new List<SceneMesh> { new SceneMesh { World = world, Drawn = drawn } },
+            };
+
+        [Test]
+        public void MapObjectSkipNeverSkipsMovedPartAndPreservesInterpolationAndCuts()
+        {
+            // Lane B77: a map object part skipped by MapObjectEntry is never one that moved, is still interpolating,
+            // just stopped after interpolating, changed visibility, or sits under a driven parent.
+            var mapRoot = new GameObject("map-root");
+            mapRoot.transform.localScale = Vector3.one * ClassicLibrary.MapScale;
+            var mesh = new Mesh();
+            try
+            {
+                var holder = new GameObject("holder").transform;
+                holder.SetParent(mapRoot.transform, false);
+                var partGo = new GameObject("part");
+                partGo.transform.SetParent(holder, false);
+                var renderer = partGo.AddComponent<MeshRenderer>();
+
+                var childGo = new GameObject("child-part");
+                childGo.transform.SetParent(partGo.transform, false);
+                var childRenderer = childGo.AddComponent<MeshRenderer>();
+
+                var part = new ClassicLibrary.Part(renderer, mesh, default, 0, 0);
+                var childPart = new ClassicLibrary.Part(childRenderer, mesh, default, 1, 0);
+                var driven = new HashSet<Transform> { partGo.transform, childGo.transform };
+                var morphs = new Dictionary<Renderer, (int Kind, Vector2 Last)>
+                {
+                    { renderer, (2, new Vector2(float.NaN, float.NaN)) }
+                };
+                var block = new MaterialPropertyBlock();
+
+                var entry = new StateView3D.MapObjectEntry(new List<ClassicLibrary.Part> { part }, morphs, mapRoot.transform, driven);
+                var childEntry = new StateView3D.MapObjectEntry(new List<ClassicLibrary.Part> { childPart }, morphs, mapRoot.transform, driven);
+                Assert.That(entry.AnyParentDriven, Is.False);
+                Assert.That(childEntry.AnyParentDriven, Is.True);
+
+                var wA = SceneObjectWorld(new Vector3(10f, 2f, -5f), Quaternion.Euler(0f, 30f, 0f), Vector3.one);
+                var wB = SceneObjectWorld(new Vector3(20f, 4f, -1f), Quaternion.Euler(0f, 60f, 0f), Vector3.one);
+                var wWarp = SceneObjectWorld(new Vector3(500f, 4f, -1f), Quaternion.Euler(0f, 90f, 0f), Vector3.one);
+
+                long tm = 0, tt = 0, tmo = 0;
+                int Run(StateView3D.MapObjectEntry e, SceneObject cur, SceneObject prev, long decoded, bool cut, float alpha, float span = 1f)
+                {
+                    int moved = 0;
+                    StateView3D.ApplyObjectMesh(e, cur, prev, 0, decoded, cut, alpha, span, false, morphs, block, ref moved, false, ref tm, ref tt, ref tmo);
+                    return moved;
+                }
+
+                // 1. First decode: must apply (not skipped).
+                var objA = MakeSceneObject(1, wA, drawn: true, dobj: true, morph: 0.25f);
+                int m1 = Run(entry, objA, null, 1, false, 1f);
+                Assert.That(entry.LastSkipped, Is.False, "initial placement");
+                Assert.That(m1, Is.EqualTo(1));
+                Assert.That(Vector3.Distance(partGo.transform.position, new Vector3(10f, 2f, -5f)), Is.LessThan(1e-3f));
+
+                // 2. Same decode & next decode with identical world: skipped!
+                Run(entry, objA, null, 1, false, 1f);
+                Assert.That(entry.LastSkipped, Is.True, "same decode static skip");
+                var objA2 = MakeSceneObject(1, (float[])wA.Clone(), drawn: true, dobj: true, morph: 0.5f);
+                int m2 = Run(entry, objA2, objA, 2, false, 0.5f);
+                Assert.That(entry.LastSkipped, Is.True, "next decode static transform skip");
+                Assert.That(m2, Is.EqualTo(1), "morph still updates while transform skipped");
+                Assert.That(morphs[renderer].Last.x, Is.EqualTo(0.375f).Within(1e-4f));
+
+                // 3. Visibility toggle without movement: must NOT skip.
+                var objHidden = MakeSceneObject(1, (float[])wA.Clone(), drawn: false);
+                Run(entry, objHidden, objA2, 3, false, 1f);
+                Assert.That(entry.LastSkipped, Is.False, "drawn toggle must apply");
+                Assert.That(renderer.enabled, Is.False);
+                Run(entry, objHidden, objA2, 3, false, 1f);
+                Assert.That(entry.LastSkipped, Is.True, "drawn already synced");
+
+                // 4. Moving part: interpolates across alphas, never skips.
+                var objB = MakeSceneObject(1, wB, drawn: true);
+                Run(entry, objB, objA2, 4, false, 0.25f);
+                Assert.That(entry.LastSkipped, Is.False, "moving alpha 0.25");
+                Assert.That(renderer.enabled, Is.True);
+                Assert.That(Vector3.Distance(partGo.transform.position, Vector3.Lerp(new Vector3(10f, 2f, -5f), new Vector3(20f, 4f, -1f), 0.25f)), Is.LessThan(1e-3f));
+
+                Run(entry, objB, objA2, 4, false, 0.75f);
+                Assert.That(entry.LastSkipped, Is.False, "moving alpha 0.75");
+                Assert.That(Vector3.Distance(partGo.transform.position, Vector3.Lerp(new Vector3(10f, 2f, -5f), new Vector3(20f, 4f, -1f), 0.75f)), Is.LessThan(1e-3f));
+
+                // 5. Part stops at wB on next decode: frame 0 MUST NOT skip (transform held alpha=0.75), then frame 1 skips!
+                var objBStop = MakeSceneObject(1, (float[])wB.Clone(), drawn: true);
+                Run(entry, objBStop, objB, 5, false, 0.1f);
+                Assert.That(entry.LastSkipped, Is.False, "first frame after stop must finish snapping to wB");
+                Assert.That(Vector3.Distance(partGo.transform.position, new Vector3(20f, 4f, -1f)), Is.LessThan(1e-3f));
+                Run(entry, objBStop, objB, 5, false, 0.5f);
+                Assert.That(entry.LastSkipped, Is.True, "second frame after stop skips");
+
+                // 6. Warp (distance 480 >= 200 at span 1): snaps immediately without interpolating, then skips.
+                var objWarp = MakeSceneObject(1, wWarp, drawn: true);
+                Run(entry, objWarp, objBStop, 6, false, 0.25f, span: 1f);
+                Assert.That(entry.LastSkipped, Is.False, "warp snap applies");
+                Assert.That(Vector3.Distance(partGo.transform.position, new Vector3(500f, 4f, -1f)), Is.LessThan(1e-2f));
+                Run(entry, objWarp, objBStop, 6, false, 0.75f, span: 1f);
+                Assert.That(entry.LastSkipped, Is.True, "same decode after warp snap skips");
+
+                // 7. Same move at span 4 (threshold 800 > 480, B27 multi-tick update): interpolates!
+                Run(entry, objWarp, objBStop, 7, false, 0.5f, span: 4f);
+                Assert.That(entry.LastSkipped, Is.False, "B27 high-span interpolates");
+                Assert.That(Vector3.Distance(partGo.transform.position, Vector3.Lerp(new Vector3(20f, 4f, -1f), new Vector3(500f, 4f, -1f), 0.5f)), Is.LessThan(1e-2f));
+
+                // 8. Cut snaps to target even for small move.
+                Run(entry, objA, objBStop, 8, cut: true, 0.2f);
+                Assert.That(entry.LastSkipped, Is.False, "cut snaps");
+                Assert.That(Vector3.Distance(partGo.transform.position, new Vector3(10f, 2f, -5f)), Is.LessThan(1e-3f));
+
+                // 9. Child under a driven parent never skips even with constant world matrix.
+                var childObj = MakeSceneObject(2, (float[])wB.Clone(), drawn: true);
+                Run(childEntry, childObj, null, 8, false, 1f);
+                Assert.That(childEntry.LastSkipped, Is.False);
+                Assert.That(Vector3.Distance(childGo.transform.position, new Vector3(20f, 4f, -1f)), Is.LessThan(1e-3f));
+                Run(childEntry, childObj, childObj, 9, false, 0.5f);
+                Assert.That(childEntry.LastSkipped, Is.False, "driven-parent child never skips");
+                Assert.That(Vector3.Distance(childGo.transform.position, new Vector3(20f, 4f, -1f)), Is.LessThan(1e-3f));
+            }
+            finally
+            {
+                Object.DestroyImmediate(mapRoot);
+                Object.DestroyImmediate(mesh);
+            }
+        }
     }
 }
