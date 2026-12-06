@@ -84,6 +84,8 @@ namespace FFXU.Runtime.UI
         internal bool ExchangeOpen => _open && _exchange;
         /// <summary>The spoils screen is up (it takes clicks and the wheel: the cursor shows).</summary>
         internal bool Open => _open;
+        /// <summary>True while the results screen or its closing backdrop fade covers the world.</summary>
+        internal bool Covering => _open || _backdropOpen || _backdrop.GlassFade > 0f;
         internal IReadOnlyList<string> HeldNames => _heldNames;
         /// <summary>For the checks: no row of the spoils reaches past its column (the columns clip what does not fit).</summary>
         internal bool SpoilsFit
