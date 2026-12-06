@@ -212,6 +212,8 @@ namespace FFXU.Game.Atel.Vm
         public long Instructions { get; private set; }
         public long ExternalCalls { get; private set; }
         public long NativesReplayed { get; private set; }
+        /// <summary>Per-opcode instruction counts (indexed by opcode <c>0x00..0x7a</c>).</summary>
+        public readonly long[] OpcodeCounts = new long[AtelVm.Last + 1];
         /// <summary>Lines compared (written lines of every epoch).</summary>
         public long LinesCompared { get; private set; }
         /// <summary>Workers that ran (distinct per log).</summary>
@@ -488,6 +490,7 @@ namespace FFXU.Game.Atel.Vm
         {
             Instructions++;
             Last.InstructionFields++;
+            if (op <= AtelVm.Last) OpcodeCounts[op]++;
             while (_at < _recs.Count && _recs[_at].Tag == (byte)'S') _at++;
             var r = Next();
             uint mine = ((uint)op << 24) | (operand & 0x00ffffff);

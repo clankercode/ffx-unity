@@ -256,6 +256,14 @@ namespace FFXU.Shadow
                 $"taken {P(t.CallBytes)} B from calls, {P(t.OutsideBytes)} B changed outside before first touch, {P(t.NewBytes)} B new lines, " +
                 $"{P(t.ResultFields)} results; overlaps {P(t.OverlapBytes)} B";
             r["atelVm.instructions"] = _replay.Instructions.ToString(CultureInfo.InvariantCulture);
+            var ops = new StringBuilder();
+            for (int op = 0; op < _replay.OpcodeCounts.Length; op++)
+            {
+                if (_replay.OpcodeCounts[op] == 0) continue;
+                if (ops.Length > 0) ops.Append(',');
+                ops.Append(op.ToString("x2", CultureInfo.InvariantCulture));
+            }
+            r["atelVm.opcodesSeen"] = ops.ToString();
             r["atelVm.externalCalls"] = _replay.ExternalCalls.ToString(CultureInfo.InvariantCulture);
             r["atelVm.nativesReplayed"] = _replay.NativesReplayed.ToString(CultureInfo.InvariantCulture);
             r["atelVm.linesCompared"] = _replay.LinesCompared.ToString(CultureInfo.InvariantCulture);
