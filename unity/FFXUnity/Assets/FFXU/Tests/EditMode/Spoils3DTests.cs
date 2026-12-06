@@ -89,28 +89,77 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void RulesDefaultOnInRemasteredOffInClassicAndRespectCliOverride()
+        public void RulesDefaultOnInBothLooksAndRespectCliOverride()
         {
             var prefs = new UserSettings();
-            Assert.That(prefs.Spoils3D, Is.True, "3D spoils defaults on in Remastered");
+            Assert.That(prefs.Spoils3D, Is.True, "3D spoils defaults on in both looks");
             Assert.That(SpoilsModelRules.Enabled(prefs.Spoils3D, classic: false, cliOverride: null), Is.True);
-            Assert.That(SpoilsModelRules.Enabled(prefs.Spoils3D, classic: true, cliOverride: null), Is.False);
-            Assert.That(SpoilsModelRules.Enabled(prefs.Spoils3D, classic: true, cliOverride: true), Is.True,
-                "--spoils-3d=on shows them in Classic too (the brief: Classic off by default, on when asked)");
+            Assert.That(SpoilsModelRules.Enabled(prefs.Spoils3D, classic: true, cliOverride: null), Is.True,
+                "lane B121: 3D spoils defaults on in Classic too");
+            Assert.That(SpoilsModelRules.Enabled(prefs.Spoils3D, classic: true, cliOverride: true), Is.True);
             Assert.That(SpoilsModelRules.Enabled(false, classic: true, cliOverride: null), Is.False);
             Assert.That(SpoilsModelRules.Enabled(true, classic: true, cliOverride: false), Is.False);
             Assert.That(SpoilsModelRules.Enabled(prefs.Spoils3D, classic: false, cliOverride: false), Is.False);
             Assert.That(SpoilsModelRules.Enabled(false, classic: false, cliOverride: true), Is.True);
 
-            Assert.That(SpoilsModelRules.Label(prefs, classicOverride: true, arg: _ => null), Is.EqualTo("Off (Classic look)"));
-            Assert.That(SpoilsModelRules.Label(prefs, classicOverride: true, arg: k => k == "spoils-3d" ? "on" : null),
-                Is.EqualTo("On"));
+            Assert.That(SpoilsModelRules.Label(prefs, classicOverride: true, arg: _ => null), Is.EqualTo("On"));
+            Assert.That(SpoilsModelRules.Label(prefs, classicOverride: true, arg: k => k == "spoils-3d" ? "off" : null),
+                Is.EqualTo("Off"));
             Assert.That(SpoilsModelRules.Label(prefs, classicOverride: false, arg: _ => null), Is.EqualTo("On"));
             Assert.That(SpoilsModelRules.Label(prefs, classicOverride: false, arg: k => k == "spoils-3d" ? "off" : null),
                 Is.EqualTo("Off"));
 
+            prefs.Spoils3D = false;
+            Assert.That(SpoilsModelRules.Label(prefs, classicOverride: true, arg: _ => null), Is.EqualTo("Off"));
+            Assert.That(SpoilsModelRules.Label(prefs, classicOverride: true, arg: k => k == "spoils-3d" ? "on" : null),
+                Is.EqualTo("On"));
+            prefs.Spoils3D = true;
+
             var overridden = prefs.WithOverrides(k => k == "spoils-3d" ? "off" : null, _ => false);
             Assert.That(overridden.Spoils3D, Is.False);
+        }
+
+        [Test]
+        public void SettingsRowStaysUnlockedAndToggleableInClassic()
+        {
+            var prefs = UserSettings.Current;
+            bool savedClassic = prefs.ClassicLook;
+            bool savedSpoils = prefs.Spoils3D;
+            GameObject? host = null;
+            PauseView? view = null;
+            try
+            {
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: true, pinned: false);
+                prefs.ClassicLook = true;
+                prefs.Spoils3D = true;
+
+                host = new GameObject("Spoils3D classic settings test");
+                var ui = host.AddComponent<Ui>();
+                view = new PauseView(new UnityEngine.UIElements.VisualElement(), ui);
+                view.OpenForTest();
+                var options = view.Options;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.InterfacePage);
+
+                Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "3D spoils", out string rowText), Is.True);
+                Assert.That(rowText, Does.Contain("On").And.Not.Contain("Classic look"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.InterfacePage, "3D spoils", out bool enabled, out bool greyed), Is.True);
+                Assert.That(enabled, Is.True, "3D spoils row is unlocked in Classic");
+                Assert.That(greyed, Is.False, "3D spoils row is not greyed in Classic");
+
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "3D spoils", 1), Is.True);
+                Assert.That(prefs.Spoils3D, Is.False, "toggling 3D spoils in Classic updates the setting");
+                Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "3D spoils", out string rowAfter), Is.True);
+                Assert.That(rowAfter, Does.Contain("Off"));
+            }
+            finally
+            {
+                view?.Dispose();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+                prefs.ClassicLook = savedClassic;
+                prefs.Spoils3D = savedSpoils;
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: savedClassic, pinned: false);
+            }
         }
 
         [TestCase(1920, 1080, 3, 1, false, Description = "16:9, 3 party, 1 drop")]
@@ -171,6 +220,11 @@ namespace FFXU.Tests.EditMode
             // Tray sits strictly below textRowsBottom and within [0, colInnerW] x [textRowsBottom, colInnerH].
             if (!plan.Empty)
             {
+                if (plan.Caption > 0f)
+                {
+                    Assert.That(plan.TileSize, Is.GreaterThanOrEqualTo(SpoilsModelLayout.MinCaptionTileSize),
+                        "Tiles under 64 px must omit captions rather than truncate labels");
+                }
                 Assert.That(textRowsBottom + plan.TotalHeight, Is.LessThanOrEqualTo(colInnerH + 0.5f),
                     "Tray must not exceed the column bottom");
                 var rects = new Rect[plan.VisibleCount];
@@ -244,6 +298,30 @@ namespace FFXU.Tests.EditMode
             var planTight = SpoilsModelLayout.Compute(8, 310f, 110f);
             Assert.That(planTight.VisibleCount, Is.EqualTo(SpoilsModelLayout.MaxColumns));
             Assert.That(planTight.ExtraCount, Is.EqualTo(5));
+        }
+
+        [Test]
+        public void SmallTilesOmitCaptionsToAvoidTruncation()
+        {
+            // B107 review: 6 members + 6 pieces at 16:9 yielded 52 px tiles with truncated captions ("フラタ…").
+            // When captions would push tiles below 64 px, the solver drops captions (which also recovers 16 px/row).
+            var tightSix = SpoilsModelLayout.Compute(6, 290f, 154f);
+            Assert.That(tightSix.Empty, Is.False);
+            Assert.That(tightSix.VisibleCount, Is.EqualTo(6));
+            Assert.That(tightSix.Caption, Is.EqualTo(0f));
+            Assert.That(tightSix.TileSize, Is.GreaterThanOrEqualTo(SpoilsModelLayout.MinTileSize));
+
+            // Narrow width that forces tile size < 64 px even with ample height also omits captions.
+            var narrowThree = SpoilsModelLayout.Compute(3, 180f, 200f);
+            Assert.That(narrowThree.Empty, Is.False);
+            Assert.That(narrowThree.TileSize, Is.LessThan(SpoilsModelLayout.MinCaptionTileSize));
+            Assert.That(narrowThree.Caption, Is.EqualTo(0f));
+
+            // Ample width and height (>= 64 px tiles) keeps captions.
+            var roomy = SpoilsModelLayout.Compute(3, 300f, 160f);
+            Assert.That(roomy.Empty, Is.False);
+            Assert.That(roomy.TileSize, Is.GreaterThanOrEqualTo(SpoilsModelLayout.MinCaptionTileSize));
+            Assert.That(roomy.Caption, Is.EqualTo(SpoilsModelLayout.CaptionHeight));
         }
 
         [Test]

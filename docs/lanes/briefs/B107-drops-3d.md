@@ -33,7 +33,9 @@ turn slowly, lit like the loading screen's showcase and the battle portraits.
      long list scrolls or shows the first few.
    - Load models off the main thread or ahead (the results screen's first frame must not stall; measure it).
    - Classic: the game's look. Ask in the report whether Classic shows them too; default off in Classic.
-   - A setting (Settings › Interface or Display, "3D spoils", on by default in Remastered).
+     *(Update, lane B121 `spoils-classic`, owner 2026-12-06 22:05: 3D spoils now default on in Classic too, the
+     Settings row is unlocked in Classic, and item rows show the game's own 2D item icons.)*
+   - A setting (Settings › Interface or Display, "3D spoils", on by default in Remastered and, from B121, Classic).
    - The gear exchange (gear full) still works as now.
 3. Clean up every render texture, camera and model when the screen closes (no leak across 20 battles).
 
