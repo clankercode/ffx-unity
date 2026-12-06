@@ -96,6 +96,13 @@ namespace FFXU.Tests.EditMode
                 Is.EqualTo(PathKind.None), "off-path ledge/roof rejected");
             Assert.That(PathPavingRules.Classify(levelFloor, pavingPm, opaqueDepth: true, emissive: false, heightWorld: 600f, onWalkShare: .8f),
                 Is.EqualTo(PathKind.None), "huge sky dome rejected");
+            // Review: a prop's top (a clay pot in a hut) sits all on the walk mesh but is too small to walk on
+            Assert.That(PathPavingRules.Classify(levelFloor, pavingPm, opaqueDepth: true, emissive: false, heightWorld: 8f,
+                    onWalkShare: 1f, onWalkAreaM2: .6f),
+                Is.EqualTo(PathKind.None), "small prop top on the walk mesh rejected");
+            Assert.That(PathPavingRules.Classify(levelFloor, pavingPm, opaqueDepth: true, emissive: false, heightWorld: 20f,
+                    onWalkShare: .8f, onWalkAreaM2: 60f),
+                Is.EqualTo(PathKind.PavedStone), "a real path's area passes");
         }
 
         [Test]
