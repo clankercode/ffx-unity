@@ -39,11 +39,12 @@ namespace FFXU.Runtime.Effects.Remaster
         public const int Points = 256;
         /// <summary>The body's size when the fiend's model cannot be read (world units).</summary>
         public const float FallbackRadius = 9;
-        public const int BurstMaxVertices = Bursts * (MaxFlies * (PyreFlight.MaxSamples * 2 + 4) + 4);
-        public const int BurstMaxIndices = Bursts * (MaxFlies * ((PyreFlight.MaxSamples - 1) * 6 + 6) + 6);
+        public const int BurstMaxVertices = MaxBurstFlies * (PyreFlight.MaxSamples * 2 + 4) + Bursts * 4;
+        public const int BurstMaxIndices = MaxBurstFlies * ((PyreFlight.MaxSamples - 1) * 6 + 6) + Bursts * 6;
         /// <summary>Maximum individually placed flies active at once (opening scene pyreflies, etc.) and trail points per fly.</summary>
         public const int MaxPlaced = 128;
         public const int PlacedMaxSamples = 40;
+        private const int TrailScratch = PyreFlight.MaxSamples > PlacedMaxSamples ? PyreFlight.MaxSamples : PlacedMaxSamples;
         public const int PlacedMaxVertices = MaxPlaced * (PlacedMaxSamples * 2 + 4);
         public const int PlacedMaxIndices = MaxPlaced * ((PlacedMaxSamples - 1) * 6 + 6);
         public const int MaxVertices = BurstMaxVertices + PlacedMaxVertices;
@@ -118,10 +119,10 @@ namespace FFXU.Runtime.Effects.Remaster
         private readonly Burst[] _bursts = new Burst[Bursts];
         private readonly Vector3[] _points = new Vector3[Points];
         private readonly BodySampler _sampler = new();
-        private readonly float[] _ages = new float[PyreFlight.MaxSamples];
-        private readonly float[] _lights = new float[PyreFlight.MaxSamples];
-        private readonly Vector3[] _trail = new Vector3[PyreFlight.MaxSamples], _side = new Vector3[PyreFlight.MaxSamples];
-        private readonly float[] _half = new float[PyreFlight.MaxSamples];
+        private readonly float[] _ages = new float[TrailScratch];
+        private readonly float[] _lights = new float[TrailScratch];
+        private readonly Vector3[] _trail = new Vector3[TrailScratch], _side = new Vector3[TrailScratch];
+        private readonly float[] _half = new float[TrailScratch];
         private readonly Vertex[] _vertices = new Vertex[MaxVertices];
         private readonly ushort[] _indices = new ushort[MaxIndices];
         private PlacedSlot[] _placed;
@@ -897,6 +898,11 @@ namespace FFXU.Runtime.Effects.Remaster
             _vertexCount += 4;
         }
 
+        // Per-fly ribbon width stays crisp on giant bosses instead of scaling linearly with body radius (which drove
+        // 400+ px-wide ribbons and heavy overdraw); small fiends up to CountRadius are unchanged.
+        internal static float SmokeWidthScale(float flight) =>
+            flight <= CountRadius ? flight : CountRadius + Mathf.Min(2.5f, (flight - CountRadius) * 0.1f);
+
         // the smoke the fly left: a ribbon facing the camera through the trail's points, widening with its age
         private void Trail(in PyreFly f, Burst b, float age, Vector3 eyeAt, Vector3 forward, float pxPerDist)
         {
@@ -907,7 +913,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 _trail[i] = PyreFlight.Smoke(f, b.Centre, b.Radius, _ages[i], age);
                 _lights[i] = PyreFlight.Light(f, _ages[i]);
             }
-            EmitRibbon(n, age, PyreFlight.History, b.Radius, f.Hue, f.Seed, eyeAt, forward, pxPerDist, 3f, 7f);
+            EmitRibbon(n, age, PyreFlight.History, SmokeWidthScale(b.Radius), f.Hue, f.Seed, eyeAt, forward, pxPerDist, 3f, 7f);
         }
 
         private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
@@ -1060,33 +1066,48 @@ namespace FFXU.Runtime.Effects.Remaster
             float minPxTail)
         {
             int first = _vertexCount;
+            float invHistory = 1f / history;
             Vector3 lastSide = Vector3.zero;
             // first each point's side and half-width, then both smoothed along the trail: a half-width that jumps
             // from point to point (the turn's cap is a hard limit) or a side that swings saw-tooths the ribbon's edges
             for (int i = 0; i < n; i++)
             {
                 var p = _trail[i];
-                var along = _trail[Math.Max(0, i - 1)] - _trail[Math.Min(n - 1, i + 1)];
+                var along = _trail[i > 0 ? i - 1 : 0] - _trail[i < n - 1 ? i + 1 : n - 1];
                 var view = p - eyeAt;
                 var side = Vector3.Cross(along, view);
-                float length = side.magnitude;
-                side = length > 1e-6f ? side / length : lastSide != Vector3.zero ? lastSide : Vector3.Cross(Vector3.up, view).normalized;
+                float sqrLen = side.sqrMagnitude;
+                if (sqrLen > 1e-12f) side *= 1f / Mathf.Sqrt(sqrLen);
+                else side = lastSide != Vector3.zero ? lastSide : Vector3.Cross(Vector3.up, view).normalized;
                 // no flip from one point to the next (a ribbon turned inside out shows as a fan)
-                if (lastSide != Vector3.zero && Vector3.Dot(side, lastSide) < 0) side = -side;
+                if (lastSide != Vector3.zero && Vector3.Dot(side, lastSide) < 0f) side = -side;
                 lastSide = side;
                 _side[i] = side;
-                float since = age - _ages[i], share = Mathf.Clamp01(since / history);
-                float half = widthScale * (0.035f + 0.24f * Mathf.Pow(share, 0.75f));
+                float share = Mathf.Clamp01((age - _ages[i]) * invHistory);
+                float sr = Mathf.Sqrt(share);
+                float half = widthScale * (0.035f + 0.24f * (sr * Mathf.Sqrt(sr)));
                 // no wider than the turn is tight (wider, the inner edge folds back on itself and shows as a fan of spikes)
                 if (i > 0 && i < n - 1)
                 {
-                    // the turn as the camera sees it: the ribbon folds on the screen, not in the world
-                    Vector3 d0 = Vector3.ProjectOnPlane(_trail[i] - _trail[i - 1], view), d1 = Vector3.ProjectOnPlane(_trail[i + 1] - _trail[i], view);
-                    float l0 = d0.magnitude, l1 = d1.magnitude;
-                    if (l0 > 1e-5f && l1 > 1e-5f)
+                    float viewSqr = view.sqrMagnitude;
+                    if (viewSqr > 1e-10f)
                     {
-                        float turn = Vector3.Angle(d0, d1) * Mathf.Deg2Rad;
-                        if (turn > 1e-3f) half = Mathf.Min(half, 0.6f * 0.5f * (l0 + l1) / turn);
+                        float invViewSqr = 1f / viewSqr;
+                        // the turn as the camera sees it: the ribbon folds on the screen, not in the world
+                        var s0 = p - _trail[i - 1];
+                        var s1 = _trail[i + 1] - p;
+                        var d0 = s0 - view * (Vector3.Dot(s0, view) * invViewSqr);
+                        var d1 = s1 - view * (Vector3.Dot(s1, view) * invViewSqr);
+                        float l0 = d0.magnitude, l1 = d1.magnitude;
+                        if (l0 > 1e-5f && l1 > 1e-5f)
+                        {
+                            float cos = Mathf.Clamp(Vector3.Dot(d0, d1) / (l0 * l1), -1f, 1f);
+                            if (cos < 0.999999f)
+                            {
+                                float turn = Mathf.Acos(cos);
+                                if (turn > 1e-3f) half = Mathf.Min(half, 0.3f * (l0 + l1) / turn);
+                            }
+                        }
                     }
                 }
                 _half[i] = half;
@@ -1099,15 +1120,16 @@ namespace FFXU.Runtime.Effects.Remaster
             for (int i = 1; i < n - 1; i++)
             {
                 var here = _side[i];
-                var mean = before + 2 * here + _side[i + 1];
-                _side[i] = mean.sqrMagnitude > 1e-8f ? mean.normalized : here;
+                var mean = before + 2f * here + _side[i + 1];
+                float mSqr = mean.sqrMagnitude;
+                _side[i] = mSqr > 1e-8f ? mean * (1f / Mathf.Sqrt(mSqr)) : here;
                 before = here;
             }
             for (int i = 0; i < n; i++)
             {
                 var p = _trail[i];
                 var view = p - eyeAt;
-                float since = age - _ages[i], share = Mathf.Clamp01(since / history);
+                float share = Mathf.Clamp01((age - _ages[i]) * invHistory);
                 float dist = Mathf.Max(0.5f, Vector3.Dot(view, forward));
                 // never thinner on the screen than a few pixels, more as the smoke spreads (a far fiend's smoke keeps a body)
                 float half = Mathf.Max(_half[i], (minPxHead + minPxTail * Mathf.Sqrt(share)) * dist * pxPerDist);
@@ -1121,10 +1143,14 @@ namespace FFXU.Runtime.Effects.Remaster
                 // the age the trail spans per world unit here, as the camera sees it (from the neighbouring points,
                 // across the view: a trail running toward the camera packs much more age into a pixel, and its
                 // smoke's detail must give way there or it aliases)
-                int i0 = Math.Max(0, i - 1), i1 = Math.Min(n - 1, i + 1);
-                float span = Vector3.ProjectOnPlane(_trail[i0] - _trail[i1], view).magnitude;
+                int i0 = i > 0 ? i - 1 : 0, i1 = i < n - 1 ? i + 1 : n - 1;
+                var delta = _trail[i0] - _trail[i1];
+                float viewSqr = view.sqrMagnitude;
+                float span = viewSqr > 1e-10f
+                    ? (delta - view * (Vector3.Dot(delta, view) / viewSqr)).magnitude
+                    : delta.magnitude;
                 float ageSpan = Mathf.Abs(_ages[i0] - _ages[i1]);
-                var cc = new Vector2(ageSpan / Mathf.Max(span, 1e-4f * (1 + ageSpan)), 0);
+                var cc = new Vector2(ageSpan / Mathf.Max(span, 1e-4f * (1f + ageSpan)), 0f);
                 _vertices[_vertexCount++] = new Vertex { Position = p - side * half, A = a, B = bb, C = cc };
                 a.x = half;
                 _vertices[_vertexCount++] = new Vertex { Position = p + side * half, A = a, B = bb, C = cc };

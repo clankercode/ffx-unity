@@ -18,6 +18,8 @@ namespace FFXU.Runtime.Effects.Remaster
         public float Hue, Size, Seed;
         /// <summary>The phases and rates of its wandering on three axes.</summary>
         public Vector3 Phase, Rate;
+        /// <summary>Precomputed constants for <see cref="PyreFlight.Head"/> (avoids per-sample trig/sign calls).</summary>
+        public float SinPhaseX, PhiRate;
     }
 
     /// <summary>
@@ -34,8 +36,8 @@ namespace FFXU.Runtime.Effects.Remaster
         /// <summary>Seconds of smoke a fly trails, and the time between its points.</summary>
         public const float History = 1.3f;
         /// <summary>Trail points at most: one every <see cref="Step"/>, the newest and the oldest end.</summary>
-        public const int MaxSamples = 50;
-        public const float Step = History / 48f;
+        public const int MaxSamples = 34;
+        public const float Step = History / 32f;
         /// <summary>Seconds the death's flash lasts.</summary>
         public const float Flash = 0.6f;   // the shader fades it out by then (FfxuPyreSmoke.shader Flash)
 
@@ -92,22 +94,26 @@ namespace FFXU.Runtime.Effects.Remaster
             f.Seed = R(9);
             f.Phase = new Vector3(R(10), R(11), R(12)) * (2 * Mathf.PI);
             f.Rate = new Vector3(0.8f + 0.9f * R(13), 0.7f + 0.8f * R(14), 0.8f + 0.9f * R(15));
+            f.SinPhaseX = Mathf.Sin(f.Phase.x);
+            f.PhiRate = Mathf.Sign(f.Omega) * (3.0f + 3.5f * f.Rate.x);
             return f;
         }
 
         /// <summary>Where the fly is at <paramref name="age"/> seconds after it left the body (0: its start point).</summary>
         public static Vector3 Head(in PyreFly f, Vector3 centre, float radius, float age)
         {
-            float t = Mathf.Max(0, age);
-            float theta = f.Theta0 + f.Omega * t + 0.4f * (Mathf.Sin(1.3f * t + f.Phase.x) - Mathf.Sin(f.Phase.x));
+            float t = age > 0f ? age : 0f;
+            float theta = f.Theta0 + f.Omega * t + 0.4f * (Mathf.Sin(1.3f * t + f.Phase.x) - f.SinPhaseX);
             // thrown out a little, then spreading slowly as they rise: the burst opens and thins out
-            float rho = f.Rho0 + radius * (f.Kick * (1 - Mathf.Exp(-t / 0.3f)) + 0.17f * t);
+            float rho = f.Rho0 + radius * (f.Kick * (1f - Mathf.Exp(-t * (1f / 0.3f))) + 0.17f * t);
             // they rise, and faster as they go: spirits drawn upwards
             float y = f.Start.y + radius * (f.Rise * t + 0.2f * t * t);
-            float wander = radius * 0.24f * Mathf.Clamp01(t / 0.6f);
+            float wFrac = t < 0.6f ? t * (1f / 0.6f) : 1f;
+            float wander = radius * 0.24f * wFrac;
             // the spiral: a tight turn round its own path, a turn or two a second, as it rises
-            float coil = radius * 0.2f * Mathf.Clamp01(t / 0.5f);
-            float phi = f.Phase.z + Mathf.Sign(f.Omega) * (5.5f + 3.5f * f.Rate.x - 2.5f) * t;
+            float cFrac = t < 0.5f ? t * 2f : 1f;
+            float coil = radius * 0.2f * cFrac;
+            float phi = f.Phase.z + f.PhiRate * t;
             return new Vector3(
                 centre.x + rho * Mathf.Cos(theta) + wander * Mathf.Sin(f.Rate.x * t + f.Phase.x) + coil * Mathf.Cos(phi),
                 y + wander * 0.6f * Mathf.Sin(f.Rate.y * t + f.Phase.y) + coil * 0.35f * Mathf.Sin(phi * 0.5f),

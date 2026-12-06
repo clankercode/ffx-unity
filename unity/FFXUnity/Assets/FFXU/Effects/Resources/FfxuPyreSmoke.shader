@@ -50,7 +50,7 @@ Shader "FFXU/Remaster/PyreSmoke"
                 return o;
             }
 
-            // ---- noise: 3D gradient noise from an integer hash ----
+            // ---- noise: 3D value noise from an integer hash (trilinear quintic, C2 smooth) ----
             uint Hash(uint3 p)
             {
                 uint h = p.x * 1597334677u ^ p.y * 3812015801u ^ p.z * 2798796415u;
@@ -58,42 +58,50 @@ Shader "FFXU/Remaster/PyreSmoke"
                 h ^= h >> 12; h *= 0x297a2d39u; h ^= h >> 15;
                 return h;
             }
-            float3 Grad(int3 c)
+            float Val(int3 c) { return (Hash((uint3)c) & 65535u) * (2.0 / 65535.0) - 1.0; }
+            float2 Val2(int3 c)
             {
                 uint h = Hash((uint3)c);
-                return float3(h & 1023u, (h >> 10) & 1023u, (h >> 20) & 1023u) * (2.0 / 1023.0) - 1.0;
+                return float2(h & 65535u, h >> 16) * (2.0 / 65535.0) - 1.0;
             }
-            float Noise(float3 p)
+            float ValNoise(float3 p)
             {
                 float3 i = floor(p), f = p - i;
                 int3 c = (int3)i;
                 float3 u = f * f * f * (f * (f * 6 - 15) + 10);
-                float n000 = dot(Grad(c), f), n100 = dot(Grad(c + int3(1, 0, 0)), f - float3(1, 0, 0));
-                float n010 = dot(Grad(c + int3(0, 1, 0)), f - float3(0, 1, 0)), n110 = dot(Grad(c + int3(1, 1, 0)), f - float3(1, 1, 0));
-                float n001 = dot(Grad(c + int3(0, 0, 1)), f - float3(0, 0, 1)), n101 = dot(Grad(c + int3(1, 0, 1)), f - float3(1, 0, 1));
-                float n011 = dot(Grad(c + int3(0, 1, 1)), f - float3(0, 1, 1)), n111 = dot(Grad(c + int3(1, 1, 1)), f - float3(1, 1, 1));
-                float x0 = lerp(lerp(n000, n100, u.x), lerp(n010, n110, u.x), u.y);
-                float x1 = lerp(lerp(n001, n101, u.x), lerp(n011, n111, u.x), u.y);
-                return lerp(x0, x1, u.z);   // about -0.9..0.9
+                float x0 = lerp(lerp(Val(c), Val(c + int3(1, 0, 0)), u.x),
+                                lerp(Val(c + int3(0, 1, 0)), Val(c + int3(1, 1, 0)), u.x), u.y);
+                float x1 = lerp(lerp(Val(c + int3(0, 0, 1)), Val(c + int3(1, 0, 1)), u.x),
+                                lerp(Val(c + int3(0, 1, 1)), Val(c + int3(1, 1, 1)), u.x), u.y);
+                return lerp(x0, x1, u.z);
             }
-            // fbm band-limited by the pixel's footprint fp (noise units a pixel spans): an octave finer than about two
-            // pixels fades out instead of aliasing into speckle
-            float Fbm(float3 p, int octaves, float fp)
+            // Dual-channel 3D value noise: both warp axes from one hash per corner (half the hashes of two noises).
+            float2 ValNoise2(float3 p)
             {
-                float s = 0, a = 0.5, f = 1;
-                for (int i = 0; i < octaves; i++)
+                float3 i = floor(p), f = p - i;
+                int3 c = (int3)i;
+                float3 u = f * f * f * (f * (f * 6 - 15) + 10);
+                float2 x0 = lerp(lerp(Val2(c), Val2(c + int3(1, 0, 0)), u.x),
+                                 lerp(Val2(c + int3(0, 1, 0)), Val2(c + int3(1, 1, 0)), u.x), u.y);
+                float2 x1 = lerp(lerp(Val2(c + int3(0, 0, 1)), Val2(c + int3(1, 0, 1)), u.x),
+                                 lerp(Val2(c + int3(0, 1, 1)), Val2(c + int3(1, 1, 1)), u.x), u.y);
+                return lerp(x0, x1, u.z);
+            }
+            // 2-octave fbm band-limited by the pixel's footprint fp (noise units a pixel spans): an octave finer
+            // than about two pixels fades out instead of aliasing into speckle.
+            float ValFbm2(float3 p, float fp)
+            {
+                float keep0 = saturate(1.6 - fp * 3.0);
+                if (keep0 <= 0) return 0;
+                float s = 0.5 * ValNoise(p) * keep0;
+                float keep1 = saturate(1.6 - fp * 6.09);
+                [branch] if (keep1 > 0)
                 {
-                    // this octave and every finer one are gone at this footprint: stop (the same picture, cheaper far away)
-                    float keep = saturate(1.6 - fp * f * 3.0);
-                    if (keep <= 0) break;
-                    s += a * Noise(p) * keep;
-                    // a turn between octaves, so no axis shows
                     p = float3(0.80 * p.x - 0.60 * p.z, p.y, 0.60 * p.x + 0.80 * p.z) * 2.03 + float3(5.1, 1.7, 9.3);
-                    a *= 0.5; f *= 2.03;
+                    s += 0.25 * ValNoise(p) * keep1;
                 }
                 return s;
             }
-            float Fbm(float3 p, int octaves) { return Fbm(p, octaves, 0); }
 
             float Sqr(float x) { return x * x; }
             // the thin-film palette: cyan, blue, violet, pink, sea green, round and round
@@ -124,13 +132,14 @@ Shader "FFXU/Remaster/PyreSmoke"
                 // strong by the light, gone at the tail; the ribbon's own edges never show
                 float fade = pow(saturate(1 - share), 0.95) * saturate(share * 40 + 0.25) * lit;
                 float edges = Sqr(smoothstep(1.0, 0.25, abs(across)));
-                if (fade * edges < 0.002) return 0;
+                if (fade * edges < 0.004) return 0;
 
                 // the smoke's own coordinates: when it was made (along), across, and time
                 float3 p = float3(made * 3.1 + seed * 41.0, across * (1.1 + 0.6 * share), t * 0.42 + seed * 17.0);
                 float fp = max(fpv.x, fpv.y);
-                // the warp: one octave each (its finer octave barely showed, and every evaluation is paid over the smoke's overdraw)
-                float2 w = float2(Fbm(p * 0.8 + float3(3.2, 7.1, 0), 1, fp), Fbm(p * 0.8 + float3(9.4, 1.3, 4.7), 1, fp)) * 1.25;
+                // the warp: both axes from a single dual-channel noise lookup
+                float keep0 = saturate(1.6 - fp * 3.0);
+                float2 w = keep0 > 0 ? ValNoise2(p * 0.8 + float3(3.2, 7.1, 0)) * (0.55 * keep0) : 0;
 
                 // the strands: four threads of light braided round the trail, one at the light, unwinding and
                 // curling as the smoke ages. Each is a line about a pixel wide where it is new (the laser's cut),
@@ -139,6 +148,8 @@ Shader "FFXU/Remaster/PyreSmoke"
                 float spread = 0.6 * pow(share, 0.6);
                 float wpx = 0.8 + 1.2 * share;
                 float norm = 1.0 / (0.5 + 0.5 * wpx);
+                float invFa = 1.0 / fa;
+                float wxOff = w.x * (0.25 + 0.6 * share);
                 [unroll] for (int j = 0; j < 4; j++)
                 {
                     float sj = frac(seed * 7.13 + j * 0.618034);
@@ -148,15 +159,17 @@ Shader "FFXU/Remaster/PyreSmoke"
                     // where the trail is foreshortened the twist turns faster than a pixel can show (it sawed back
                     // and forth): there the strand's swing gives way to a wider, softer band over the same span
                     float keep = saturate(1.3 - rate * fm * 2.5);
-                    float off = spread * (0.8 * cos(ang) * keep + w.x * (0.25 + 0.6 * share));
-                    float d = abs(across - off) / fa;
-                    float facing = lerp(0.75, 0.55 + 0.45 * sin(ang), keep);
-                    float wj = wpx + (1 - keep) * 0.8 * spread / fa;
-                    // the line itself, and the smoke it lights round it (a soft glow some pixels wide, wider as it spreads)
-                    float strand = (exp(-Sqr(d / wj)) + 0.18 * exp(-d / (2.5 * wj))) * (wpx / wj) + 0.08 * exp(-Sqr(d / (wj * 2.5 + 2.0)));
-                    // most of a wide ribbon is far from any one strand: its colour is worked out only where it shows
-                    [branch] if (strand > 0.002)
-                        col += Pal(hue + 0.17 * j + share * 1.1 + t * 0.05 + w.y * 0.45) * strand * norm * facing;
+                    float off = spread * (0.8 * cos(ang) * keep + wxOff);
+                    float d = abs(across - off) * invFa;
+                    float wj = wpx + (1 - keep) * 0.8 * spread * invFa;
+                    // most of a wide ribbon is far from any one strand: skip exp() and palette where it cannot show
+                    [branch] if (d < wj * 6.5 + 5.5)
+                    {
+                        float facing = lerp(0.75, 0.55 + 0.45 * sin(ang), keep);
+                        float strand = (exp(-Sqr(d / wj)) + 0.18 * exp(-d / (2.5 * wj))) * (wpx / wj) + 0.08 * exp(-Sqr(d / (wj * 2.5 + 2.0)));
+                        if (strand > 0.004)
+                            col += Pal(hue + 0.17 * j + share * 1.1 + t * 0.05 + w.y * 0.45) * strand * norm * facing;
+                    }
                 }
                 // the light's energy running back along its smoke: slow waves of brightness, made at the light and
                 // carried down the trail as the smoke ages
@@ -165,38 +178,51 @@ Shader "FFXU/Remaster/PyreSmoke"
 
                 // the smoke the strands leave, sliced by the light: faint caustic lines of the warped noise, growing
                 // as the smoke spreads, broken where the smoke is thin
-                float3 q = p + (0.35 + 1.5 * share) * float3(w.x, w.y, 0.4 * w.x);
-                // the body first: it is nothing over about half the smoke, and there the finer noise is not paid for
-                float body = saturate((Fbm(q * 0.55 + float3(11, 5, 2), 1, fp) * 1.2 - 0.02) * 3.6);
                 float sheet = exp(-Sqr(across) * 3.2) * smoothstep(0.0, 0.25, share);
-                [branch] if (body * sheet > 0)
+                [branch] if (sheet > 0.01 && keep0 > 0)
                 {
-                    float n = Fbm(q, 3, fp) * 1.2 + 0.5;
-                    float sharp = saturate(1.25 - fp * 2.2);
-                    float sig = 0.018 + 0.03 * share + 0.06 * fp;
-                    float fil = (exp(-Sqr((n - 0.5) / sig)) + 0.45 * exp(-Sqr((n - 0.35) / (sig * 1.3)))) * body * sharp;
-                    // where the lines are too fine for the pixels they fade, and what they would have lit goes into the
-                    // body instead (a far fiend's smoke keeps its glow, not just hair-lines)
-                    float haze = lerp(smoothstep(0.4, 0.9, n), smoothstep(0.15, 0.85, n), 1 - sharp) * body * (0.22 + 1.0 * (1 - sharp));
-                    col += Pal(hue + n * 1.1 + share * 0.45 + across * 0.25 + t * 0.06 + w.x * 0.6) * (fil * 8.0 + haze * 3.0) * sheet;
+                    float3 q = p + (0.35 + 1.5 * share) * float3(w.x, w.y, 0.4 * w.x);
+                    // the body first: it is nothing over about half the smoke, and there the finer noise is not paid for
+                    float body = saturate((0.55 * ValNoise(q * 0.55 + float3(11, 5, 2)) * keep0 - 0.02) * 3.6);
+                    [branch] if (body * sheet > 0.01)
+                    {
+                        float n = ValFbm2(q, fp) * 1.15 + 0.5;
+                        float sharp = saturate(1.25 - fp * 2.2);
+                        float sig = 0.018 + 0.03 * share + 0.06 * fp;
+                        float fil = (exp(-Sqr((n - 0.5) / sig)) + 0.45 * exp(-Sqr((n - 0.35) / (sig * 1.3)))) * body * sharp;
+                        // where the lines are too fine for the pixels they fade, and what they would have lit goes into the
+                        // body instead (a far fiend's smoke keeps its glow, not just hair-lines)
+                        float haze = lerp(smoothstep(0.4, 0.9, n), smoothstep(0.15, 0.85, n), 1 - sharp) * body * (0.22 + 1.0 * (1 - sharp));
+                        col += Pal(hue + n * 1.1 + share * 0.45 + across * 0.25 + t * 0.06 + w.x * 0.6) * (fil * 8.0 + haze * 3.0) * sheet;
+                    }
                 }
 
                 // motes: now and then a glint caught in the smoke, twinkling
                 float cell = floor(made * 12.0);
                 uint hm = Hash(uint3((int)cell + 4096, (uint)(seed * 65536.0), 7u));
                 float hr = (hm & 1023u) / 1023.0;
-                if (hr > 0.72)
+                [branch] if (hr > 0.72)
                 {
                     float mc = (cell + 0.3 + 0.4 * ((hm >> 10) & 255u) / 255.0) / 12.0;
                     float ac = spread * (((hm >> 18) & 255u) / 127.5 - 1.0);
-                    float dm = (made - mc) / fm, da = (across - ac) / fa;
-                    float tw = pow(saturate(sin(t * (3.0 + 5.0 * hr) + hr * 60.0)), 3.0) * saturate(share * 4);
-                    col += exp(-(dm * dm + da * da) / 1.6) * tw * 2.2 * lerp(Pal(hue + hr), 1, 0.5);
+                    float dm = (made - mc) / fm, da = (across - ac) * invFa;
+                    float d2 = dm * dm + da * da;
+                    [branch] if (d2 < 12.0)
+                    {
+                        float tw = pow(saturate(sin(t * (3.0 + 5.0 * hr) + hr * 60.0)), 3.0) * saturate(share * 4);
+                        col += exp(-d2 / 1.6) * tw * 2.2 * lerp(Pal(hue + hr), 1, 0.5);
+                    }
                 }
 
                 // the light's own wake: the strands meet in a bright thread just behind it
-                float wake = exp(-Sqr(across / max(0.12, fa * 1.2))) * exp(-share * 14.0) * lit;
-                return col * fade * edges + wake * 0.8 * lerp(Pal(hue + t * 0.05), 1, 0.5);
+                float3 outCol = col * (fade * edges);
+                [branch] if (share < 0.55)
+                {
+                    float wake = exp(-Sqr(across / max(0.12, fa * 1.2))) * exp(-share * 14.0) * lit;
+                    [branch] if (wake > 0.002)
+                        outCol += wake * 0.8 * lerp(Pal(hue + t * 0.05), 1, 0.5);
+                }
+                return outCol;
             }
 
             float3 Light(float4 a, float4 b)
@@ -205,7 +231,7 @@ Shader "FFXU/Remaster/PyreSmoke"
                 float2 xy = a.xy;
                 float rn = length(xy);
                 float window = smoothstep(1.0, 0.8, rn);
-                if (window <= 0) return 0;
+                if (window <= 0.001 || lit <= 0.001) return 0;
                 float t = _PyreTime;
                 // each breathes in its own time, like something alive
                 float breath = 0.5 + 0.5 * sin(t * (2.4 + 2.2 * seed) + seed * 40);
