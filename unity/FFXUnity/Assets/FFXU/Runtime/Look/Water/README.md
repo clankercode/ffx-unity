@@ -19,7 +19,9 @@ as before, whatever the rows say. Command line, for the run:
 ## Survey: what the game's water is made of
 
 The survey read every water material (`PhyreWaterShader`, `PhyreWaveShader`) in the shared import cache, with its
-switches, its mesh bounds, whether it is level, and the opaque parts below it. It found no `CubeMapSampler`
+switches, its mesh bounds, whether it is level, and the opaque parts below it. The sizes are the import's units; the
+game's units are ten times larger (`--selftest-water` logs the plane in those: the Kilika dock's 2575×2388 at y 4.1).
+Luca's own rooms (`luca00`, `luca01`, `luca06`) hold no water: the harbour is `lchb02` and `lchb05`. It found no `CubeMapSampler`
 texture in any of them: the cube is the map's own `tex/reflection*.dds`, bound when the room loads.
 
 | Place | Map | Water | Floor modelled | The game's own mirror |
@@ -30,7 +32,7 @@ texture in any of them: the cube is the map's own `tex/reflection*.dds`, bound w
 | Kilika woods, road | `klyt01` | refraction + texture, 1186×1269 | yes | none |
 | Besaid beach and lagoon | `bsil00` | a refraction lagoon at y 0, 331×298; the open sea is a cylinder 603×603 (not level) | 13 parts below the lagoon | none |
 | Besaid, by the falls | `bsil01` | refraction, 658×711 | yes | none |
-| Luca harbour, docks | `luca01`, `lchb02/05` | flat at y −2 | partly | none |
+| Luca harbour (`lchb` is Luca's prefix in the room graph) | `lchb02`, `lchb05` | `lchb05`: one flat sheet, 295×288 and 642×613; `lchb02`: 295×288 at y −2 | partly | none |
 | Macalania lake | `mcyt00` | flat at y −73, 1784×1203 | yes (the lake floor) | none |
 | Besaid falls battle | `bsil05_a` | water at y −9 | yes | none |
 | Underwater battle | `cdsp00_a` | refraction at y 30 (seen from below) | n/a | none |
@@ -98,16 +100,30 @@ Gallery, pictures, clips and cost: see `.scratch/water/REPORT.md` and the choice
 - Clear sets the keyword;
 - Clear with reflections draws the mirror each frame and hides the game's mirrored parts;
 - F7's Classic gives everything back the next frame;
-- at ×1, ×2 and ×4 the mirror is drawn on every frame.
+- at ×1, ×2 and ×4 the mirror is drawn on every frame;
+- Classic looks the same after the mirror has drawn as before it. The first picture is taken while no mirror was ever
+  drawn in the run (the mirror is held from the start); then the mirror draws, the view is held at one moment, and the
+  Classic picture is compared with the first, 16×16 block by block: more than 4 % of the blocks moved by over 32/255
+  fails, and so does an inverted culling left behind. This is the check the lane lacked when the mirror's inverted
+  culling stayed on for the main camera and every one-sided face vanished, Classic included, while every state check
+  passed.
 
 Further flags:
 - `--water-shots=DIR` keeps a still of each option, and with `--water-clip=S`, S seconds of 60 fps frames.
 - `--water-cost=S` measures each option uncapped: main-thread work minus its waits, the render thread and the GPU,
   mean, p95 and p99.
-- `--water-cam=fx,fy,fz,ax,ay,az` places the camera.
-- `--water-warp=MAP` jumps to that room first, as the room graph does (Luca: `--devsave=7 --water-warp=104`).
+- `--water-cam=fx,fy,fz,ax,ay,az` places the camera (the log prints where the game's camera is and the plane's centre,
+  to place one). Several cameras, separated by `;`: the first gives every option's still, each further one only the
+  game's water and the planar mirror (`<option>-cam2.png`), to look for a view.
+- `--water-warp=MAP` jumps to that room first, as the room graph does, by map number (`104`) or by room code, looked up
+  in the room graph's catalogue (`lchb02`, Luca's harbour).
+- With `--look=classic` and `--water-shots=DIR` the check only takes `DIR/look-classic.png`: the game's whole Classic
+  look at that place and camera, for the survey's pairs.
 
 ## Lua
 
-Nothing is exposed to Lua yet. The look is a material keyword, a mirror camera and per-pixel shading, with no UI or
-rule a mod would script. The setting is a normal Settings row.
+Nothing is exposed to Lua. The look is a material keyword, a mirror camera and per-pixel shading, and the setting is a
+normal Settings row; no game setting reaches Lua on `ffxu-dev` today (`ffxu.settings` is the mod's own table; `ffxu`
+has `state`, `ui`, `request.speed|pause|quick_save`). A mod that wants the look (for example Clear without the mirror in
+a room of its own) needs a setter there, such as `ffxu.request.water("clear")`: that belongs to the Lua API lane, which
+owns `ModHost`.

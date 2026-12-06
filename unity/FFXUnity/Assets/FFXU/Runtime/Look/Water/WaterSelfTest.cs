@@ -31,8 +31,10 @@ namespace FFXU.Runtime.Looks.Water
     /// <c>--water-clip=S</c>, S seconds of 60 fps frames of each (<c>DIR/&lt;option&gt;/0000.jpg</c>).
     /// <c>--water-cost=S</c> measures S seconds of each option uncapped: main-thread work minus its waits, the render
     /// thread and the GPU, mean, p95 and p99 (<c>ffx water cost:</c> lines, <c>DIR/cost.txt</c>). <c>--water-cam=
-    /// fx,fy,fz,ax,ay,az</c> puts the camera (else the game's own view). <c>--water-warp=MAP</c> jumps to another room
-    /// first, by map number or by its code (<c>lchb02</c>). Every step fails after 5 s without progress.
+    /// fx,fy,fz,ax,ay,az</c> puts the camera (else the game's own view; several separated by <c>;</c>). <c>--water-warp=MAP</c>
+    /// jumps to another room first, by map number or by its code (<c>lchb02</c>). With <c>--look=classic</c> and
+    /// <c>--water-shots</c> it only takes <c>look-classic.png</c>: the game's whole Classic look at that place. Every step
+    /// fails after 5 s without progress.
     /// </summary>
     internal sealed class WaterSelfTest : MonoBehaviour
     {
@@ -147,7 +149,19 @@ namespace FFXU.Runtime.Looks.Water
             { Progress("room-shown"); yield return null; }
             Progress("reached");
             var runtime = WaterRuntime.Instance;
-            if (runtime == null || world == null) { Finish(false, "no water runtime (pinned Classic?)"); yield break; }
+            if (runtime == null || world == null)
+            {
+                // --look=classic with --selftest-water: the game's whole Classic look at the same place and camera, for the
+                // survey's pairs (the water runtime is not installed under the pinned Classic look)
+                if (!LiveLook.ClassicOnly) { Finish(false, "no water runtime"); yield break; }
+                if (_dir == null) { Finish(false, "the pinned Classic look has nothing to check: give --look=remastered"); yield break; }
+                if (ParseCam(GameSettings.Arg("water-cam")) is { } classicCam) world.CloseUp = classicCam;
+                HideUi();
+                yield return Frames(20, "classic-look");
+                yield return Shot("look-classic");
+                Finish(true, "the Classic look: picture");
+                yield break;
+            }
             if (LiveLook.Classic) { Finish(false, "the run starts in the Classic look: give --look=remastered"); yield break; }
             yield return Frames(4, "scan");
             string room = world.MapLevel.Trim('/').Replace('/', '-');
@@ -162,10 +176,13 @@ namespace FFXU.Runtime.Looks.Water
                 var at = eye.transform.position + eye.transform.forward * 30;
                 Log(FormattableString.Invariant($"camera: at {eye.transform.position:F1}, looking at {at:F1}; plane centre ({plane?.Area.center.x:F1}, {plane?.Height:F1}, {plane?.Area.center.y:F1})"));
             }
-            if (ParseCam(GameSettings.Arg("water-cam")) is { } cam)
+            // --water-cam takes one camera, or several separated by ';': the first gives the stills of every option, each
+            // further one only the game's water and the planar mirror (to look for a view)
+            var cams = ParseCams(GameSettings.Arg("water-cam"));
+            if (cams.Count > 0)
             {
-                world.CloseUp = cam;
-                Log(FormattableString.Invariant($"camera: from {cam.From:F1} at {cam.At:F1}"));
+                world.CloseUp = cams[0];
+                Log(FormattableString.Invariant($"camera: from {cams[0].From:F1} at {cams[0].At:F1}"));
             }
             if (_dir != null) HideUi();
 
@@ -257,12 +274,19 @@ namespace FFXU.Runtime.Looks.Water
             int clip = GameSettings.Int("water-clip", 0);
             if (_dir != null)
             {
-                foreach (var o in Options)
+                for (int ci = 0; ci < Math.Max(1, cams.Count); ci++)
                 {
-                    Use(runtime, o);
-                    yield return Seconds(.6, "shot-" + o.Name);
-                    yield return Shot(o.Name);
-                    if (clip > 0) yield return Record(o.Name, clip);
+                    if (ci > 0) world.CloseUp = cams[ci];
+                    foreach (var o in Options)
+                    {
+                        bool main = o.Name == Options[0].Name || o.Name == Options[3].Name;
+                        if (ci > 0 && !main) continue;
+                        Use(runtime, o);
+                        yield return Seconds(ci > 0 ? .3 : .6, "shot-" + o.Name);
+                        yield return Shot(ci == 0 ? o.Name : $"{o.Name}-cam{ci + 1}");
+                        if (clip > 0 && ci == 0) yield return Record(o.Name, clip);
+                    }
+                    if (ci > 0) Log(FormattableString.Invariant($"camera {ci + 1}: from {cams[ci].From:F1} at {cams[ci].At:F1}"));
                 }
                 foreach (var o in Views)
                 {
@@ -320,7 +344,7 @@ namespace FFXU.Runtime.Looks.Water
             }
             catch (Exception e) { fail(e.Message); yield break; }
             if (room == null) { fail($"no field room is named '{arg}'"); yield break; }
-            Log($"warp target {arg}: map {room.Map} ({room.Level})");
+            Log($"warp target {arg}: map {room.Map} ({room.Level}, {room.DisplayName})");
             found(room.Map);
         }
 
@@ -391,6 +415,15 @@ namespace FFXU.Runtime.Looks.Water
             if (r.MirrorFrame < Time.frameCount - 1 && StateView3D.Instance is { } w && MirrorWanted(w)) return "the mirror did not draw";
             if (r.MirroredHidden != r.MirroredParts) return "the game's mirrored parts are not all hidden";
             return null;
+        }
+
+        private static List<(Vector3 From, Vector3 At)> ParseCams(string? arg)
+        {
+            var cams = new List<(Vector3, Vector3)>();
+            if (string.IsNullOrEmpty(arg)) return cams;
+            foreach (string one in arg.Split(';'))
+                if (ParseCam(one) is { } cam) cams.Add(cam);
+            return cams;
         }
 
         private static (Vector3 From, Vector3 At)? ParseCam(string? arg)
