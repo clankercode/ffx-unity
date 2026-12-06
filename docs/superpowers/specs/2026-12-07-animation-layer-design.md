@@ -597,46 +597,53 @@ offline. B also absorbs C: B90's matcher becomes one more way to make a rig map 
 
 Each lane is small enough for one review, keeps Classic exact, and proves one thing.
 
-1. **anim-rig-maps** (native `ffx-import`, tests). Writes `<model>.rig.json` (canonical bones, sockets, alignment) at
-   import, with the labeller, parent-list sharing and the override file. *Proves:* maps by tool. The import report
-   matches 2.4 (250 of 259 people, creature rigs for monsters).
-2. **anim-snapshot** (a carried patch to ffx-state, regenerated `GameStateApi.g.cs`). Adds the hokan frames, the
-   motion being left and its frame, and the loop count. *Proves:* the clip sampler has what the game blends with.
-3. **anim-rig-seam** (`Runtime/Animation/`: `CanonicalRig`, `RigMap`, `IRigView` over `BoneDriver`). Moves the
-   readers that only need a frame: weapons (`GameBone`), the camera eye, shadows and blink. *Proves:* one seam, with
-   the sweep exact.
+1. **anim-rig-maps** (native `ffx-import`, tests). Writes `<model>.rig.json` (canonical bones, sockets, alignment,
+   and `Eyelid.*` chains from points/overrides) at import, with the labeller, parent-list sharing and the override
+   file. *Proves:* maps by tool. The import report matches 2.4 (250 of 259 people, creature rigs for monsters).
+2. **anim-snapshot** (a carried patch to ffx-state, regenerated `GameStateApi.g.cs`; gated on Q7). Adds `HOKAN`
+   (`+0x73a`), remaining hokan (`+0x752`), live clip start/length (`+0x718`, `+0x720`) and loop count
+   (`MOTION_LOOPS_LEFT`). *Proves:* the clip sampler has the game's exact blend length and active clip range.
+3. **anim-rig-seam** (`Runtime/Animation/`: `CanonicalRig`, `RigMap`, `IRigView` over `BoneDriver`). Adds socket-based
+   prop placement for replacements while keeping Classic on `Actor.World`, and moves the readers that only need a
+   frame: `GameBone`/`GameBonePose`, camera eye, shadows and blink. *Proves:* one seam, with the sweep exact.
 4. **anim-retarget** (`RetargetJob` in Burst, in `PoseBatch`; the stand-in humanoid in code). Tidus, Kimahri on the
    stand-in, field and battle. *Proves:* quality and cost against 4.8.
 5. **anim-drawn-moment** (globals blended at `Alpha`, `Span` at speed, cuts). *Proves:* smooth at ×1-×4, 60-144 fps.
-6. **anim-b90-onto-layer** (the `c10x` models through the layer; `ModelRetarget`'s matcher as a map source).
-   *Proves:* the existing high-detail path moves with no regression; B90 can leave "experimental".
-7. **anim-clip-overrides** (clip registry by motion id, sampler, hokan blends; Lua API 3 `ffxu.anim`; a test pack
-   with an original clip on the stand-in). *Proves:* a pack clip runs in step with the game at every speed.
-8. **anim-readers-2** (ragdolls feeding the retarget, cloth modes, portraits and `BodySampler` on the shown model).
-   *Proves:* every reader in 2.3 works on a replacement.
+6. **anim-b90-onto-layer** (gated on Q8; the `c10x` models through the layer; `ModelRetarget`'s matcher as a map
+   source). *Proves:* the existing high-detail path moves with no regression; B90 can leave "experimental".
+7. **anim-clip-overrides** (clip registry by motion id, sampler, hokan cross-fades from last pose; Lua API 3
+   `ffxu.anim`; minimal pack/AssetBundle loader since design §11.2 is not built yet; a test pack with an original clip
+   on the stand-in). *Proves:* a pack clip runs in step with the game at every speed.
+8. **anim-readers-2** (ragdolls and their `GamePose` run cycle feeding the retarget, cloth modes, `BattlePortraits`
+   and `PortraitBody.Sample` off `SkeletonNode_` onto `IRigView`, and `BodySampler` on the shown model). *Proves:*
+   every reader in 2.3 works on a replacement.
 9. **anim-creatures** (creature rigs for monsters and aeons, families by parent list such as `m112` from `c004`,
    portraits and ragdolls on them). *Proves:* the layer is not people-only.
 10. **anim-pack-sdk** (content SDK template: a model with canonical names or a rig file, the Humanoid clip
     converter, `--selftest-rig <pack>`). *Proves:* an author outside the project can ship a model that "just works".
 
-Lanes 1 and 2 can run in parallel. 3 needs 1, 4 needs 3, and 5 needs 4. 6, 7 and 8 need 5 and can run in
-parallel. 9 needs 8, and 10 can start after 7.
+Lanes 1 and 2 can run in parallel. 3 needs 1, 4 needs 3, and 5 needs 4. 6 (if Q8 approves), 7 (also needs 2 if Q7
+approves) and 8 need 5 and can run in parallel. 9 needs 8, and 10 can start after 7.
 
 ## 10. Questions only the owner can answer
 
 1. **Humanoid names.** Should the canonical person rig use Unity's `HumanBodyBones` names, so authors can use Humanoid
    tools and clips (converted offline), while the run time stays FFXU's own Burst retarget? (Recommended: yes.)
-2. **The override file.** The maps are made on the player's machine from their files. About 7 models need a short
-   table of element numbers in git, like `ProceduralBlink.cs`'s eyelid elements. Is that acceptable, or should those
-   models simply stay classic?
+2. **The override file.** The maps are made on the player's machine from their files. 6 entries covering 7 models need
+   a short table of element numbers in git, like `ProceduralBlink.cs`'s eyelid elements. Is that acceptable, or should
+   those models stay classic? (Recommended: yes, matching `ProceduralBlink.cs`.)
 3. **Who owns timing.** May a pack's clip change a motion's length or move the character (root motion)? (Recommended:
    no. The game owns position, timing and events, and a clip is stretched to the game motion's length.)
 4. **Monsters.** Is retargeting monsters within a shared parent list (`m112` from Kimahri) plus a pack's own rig file
-   enough? The alternative is a richer creature rig with named limbs for all 341.
+   enough, or should FFXU build a richer creature rig with named limbs for all 341? (Recommended: shared parent lists
+   plus a pack's own rig file first.)
 5. **Cloth on replacements.** Which default: follow the game's cloth (`Game`), Unity springs (`Physics`), or `Off`?
-6. **Lag.** Retargeted and clip-driven characters lose today's one-update lag (~33 ms) and would lead classic props
-   slightly. Accept, or keep the lag for everything?
-7. **The snapshot patch.** Is a carried patch to `ffx-state` (hokan frames, previous motion) acceptable, or should
-   the layer guess blends on motion changes (4 frames)?
+   (Recommended: `Game` where a cloth capture matches, else `Physics`.)
+6. **Clip lag.** Should clip overrides extrapolate from `MotionFrame_present` (dropping ~33 ms lag at ×1, slightly
+   leading the blended root and classic props) or sample at the blended `Alpha` frame (keeping the one-update lag,
+   locked to root, hips, camera and props, like retargeted poses)? (Recommended: sample at `Alpha` so clips stay
+   locked to the root and props.)
+7. **The snapshot patch.** Is a carried patch to `ffx-state` (hokan frames, live clip start/length and loop count)
+   acceptable, or should the layer guess blends on motion changes (4 frames)? (Recommended: yes, as lane 2.)
 8. **B90.** Should `c10x` high-detail field models move onto the layer (lane 6) and leave "experimental", or stay as
-   they are until a pack needs them?
+   they are until a pack needs them? (Recommended: yes, as lane 6, once lane 5 is proven.)
