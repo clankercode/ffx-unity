@@ -233,6 +233,40 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void PlacementAllocatesNothingAndIsCheap()
+        {
+            // review: placing numbers runs every frame while they show (up to 8 targets x a few numbers)
+            var (go, cam, rt) = MakeCamera(new Vector3(0f, 30f, -40f), Quaternion.Euler(10f, 0f, 0f));
+            try
+            {
+                var small = new Bounds(new Vector3(5f, 10f, 100f), new Vector3(16f, 20f, 16f));
+                var huge = new Bounds(new Vector3(9f, 68f, 878f), new Vector3(300f, 571f, 300f));
+                var at = new Vector3(5f, 24f, 100f);
+                var far = new Vector3(1f, 34f, 945f);
+                sbyte a = -1, b = -1;
+                for (int i = 0; i < 100; i++)
+                {
+                    BattleHudView.PlaceNumber(cam, at, true, small, Panel, FullSafe, i, 0, LabelSize, ref a);
+                    BattleHudView.PlaceNumber(cam, far, true, huge, Panel, FullSafe, i, 1, LabelSize, ref b);
+                }
+                const int n = 20000;
+                long before = System.GC.GetAllocatedBytesForCurrentThread();
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                for (int i = 0; i < n; i++)
+                {
+                    a = -1; b = -1;
+                    BattleHudView.PlaceNumber(cam, at, true, small, Panel, FullSafe, i & 31, 0, LabelSize, ref a);
+                    BattleHudView.PlaceNumber(cam, far, true, huge, Panel, FullSafe, i & 31, 1, LabelSize, ref b);
+                }
+                sw.Stop();
+                long bytes = System.GC.GetAllocatedBytesForCurrentThread() - before;
+                TestContext.WriteLine($"PlaceNumber: {sw.Elapsed.TotalMilliseconds * 1000.0 / (2 * n):F3} us a call, {bytes} bytes over {2 * n} calls");
+                Assert.That(bytes, Is.EqualTo(0), "no allocation per placed number");
+            }
+            finally { DisposeCamera(go, cam, rt); }
+        }
+
+        [Test]
         public void FallbackWithoutActorMapsPs2CoordinatesIntoSafeArea()
         {
             var safe = new Rect(160f, 0f, 960f, 720f);
