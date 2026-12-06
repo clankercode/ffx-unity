@@ -101,6 +101,7 @@ namespace FFXU.Runtime
                     if (s.World.Map == 70 && s.World.PlayerControl && ui.Pause.Warm && StateView3D.Instance is { Posed: { Models: > 0 } })
                     {
                         QualitySettings.vSyncCount = 0; Application.targetFrameRate = -1;
+                        ChangeLayout(ui);
                         _keys = _keys ?? AddKeyboard(); // added well before the press: adding a device is not the menu's cost
                         _recentCount = 0;
                         Next(Step.SettleEdge);
@@ -287,8 +288,9 @@ namespace FFXU.Runtime
             Debug.Log(string.Format(c, "ffx pc-menu {0}: frame0_ms={1:F3} frame1_ms={2:F3} baseline_ms={3:F3} delta_ms={4:F3} pause_edge_ms={5:F3} menu_ms={6:F3} panel0_ms={7:F3} panel1_ms={8:F3} open_call_ms={9:F3} first_tick_ms={10:F3} still_ms={11:F3} gate={12}",
                 name, _open0, frame1, _baseline, delta, _pauseEdge, menu, _panel0, panel1, ui.Pause.OpenCallMs, ui.Pause.FirstTickMs, still, ok ? "pass" : "fail"));
             // lane B123: the same two frames as the profiler counts them (main thread less its waits, render thread, GPU)
-            Debug.Log(string.Format(c, "ffx pc-menu {0}_threads: work0_ms={1:F3} work1_ms={2:F3} render0_ms={3:F3} render1_ms={4:F3} gpu0_ms={5:F3} gpu1_ms={6:F3}",
-                name, _work0, WorkMs, _render0, Ms(_render), _gpu0, Ms(_gpu)));
+            var map = ui.Pause.InfoMap;
+            Debug.Log(string.Format(c, "ffx pc-menu {0}_threads: work0_ms={1:F3} work1_ms={2:F3} render0_ms={3:F3} render1_ms={4:F3} gpu0_ms={5:F3} gpu1_ms={6:F3} still={7}x{8}",
+                name, _work0, WorkMs, _render0, Ms(_render), _gpu0, Ms(_gpu), map != null ? map.width : 0, map != null ? map.height : 0));
             _open0 = _panel0 = 0;
         }
 
@@ -341,6 +343,28 @@ namespace FFXU.Runtime
         }
 
         private void Next(Step step) { _step = step; _frames = 0; }
+
+        /// <summary>
+        /// Lane B123: <c>--pc-menu-ui-scale=S</c> and <c>--pc-menu-window=WxH</c> change the UI scale or the window after the
+        /// menu's boot warm-up and before the reference edge (a few seconds before the cold open): the cold open is then the
+        /// first open after such a change, which must pass too.
+        /// </summary>
+        private static void ChangeLayout(Ui ui)
+        {
+            var c = CultureInfo.InvariantCulture;
+            if (float.TryParse(GameSettings.Arg("pc-menu-ui-scale"), NumberStyles.Float, c, out float scale) && scale > 0)
+            {
+                ui.SetScale(scale);
+                Debug.Log(string.Format(c, "ffx pc-menu bench: UI scale set to {0:F2} before the cold open", scale));
+            }
+            string window = GameSettings.Arg("pc-menu-window") ?? "";
+            int x = window.IndexOf('x');
+            if (x > 0 && int.TryParse(window.Substring(0, x), out int w) && int.TryParse(window.Substring(x + 1), out int h) && w > 0 && h > 0)
+            {
+                Screen.SetResolution(w, h, FullScreenMode.Windowed);
+                Debug.Log($"ffx pc-menu bench: window set to {w}x{h} before the cold open (was {Screen.width}x{Screen.height})");
+            }
+        }
 
         private void OnDestroy() { _main.Dispose(); _present.Dispose(); _fps.Dispose(); _render.Dispose(); _gpu.Dispose(); }
 
