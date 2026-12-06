@@ -48,6 +48,8 @@ namespace FFXU.Runtime.UI.Battle
         private int _seqFrames;
         private string _seqActor = "lulu";
         private double _costSeconds;
+        private float _uiScale;
+        private bool _uiScaleApplied;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -73,6 +75,8 @@ namespace FFXU.Runtime.UI.Battle
             if (GameSettings.Arg("portrait-actor") is { Length: > 0 } actor) _seqActor = actor;
             if (double.TryParse(GameSettings.Arg("portrait-cost"), NumberStyles.Float, CultureInfo.InvariantCulture, out double costS) && costS > 0)
                 _costSeconds = costS;
+            if (float.TryParse(GameSettings.Arg("portrait-ui-scale"), NumberStyles.Float, CultureInfo.InvariantCulture, out float uiScale) && uiScale > 0)
+                _uiScale = Mathf.Clamp(uiScale, 0.8f, 1.3f);
             if (GameSettings.Arg("portrait-clip") is { } clip)
             {
                 _clipDir = Path.IsPathRooted(clip) ? clip : Path.Combine(Paths.Data, clip);
@@ -130,6 +134,7 @@ namespace FFXU.Runtime.UI.Battle
         private void LateUpdate()
         {
             if (_finish || Ui.Instance is not { } ui || GameHost.Instance is not { } host) return;
+            if (_uiScale > 0 && !_uiScaleApplied) { _uiScaleApplied = true; ui.SetScale(_uiScale); }
             if (host.Error.Length != 0) { Finish(false, host.Error); return; }
             double now = Time.realtimeSinceStartupAsDouble;
             if (now - _started > GameSettings.Int("selftest-timeout", 150)) { Finish(false, $"timed out in phase {_phase}"); return; }
@@ -342,6 +347,7 @@ namespace FFXU.Runtime.UI.Battle
             meta.WriteLine(FormattableString.Invariant($"canvas_width={portraits.CanvasWidth}"));
             meta.WriteLine(FormattableString.Invariant($"canvas_height={portraits.CanvasHeight}"));
             meta.WriteLine(FormattableString.Invariant($"mask_mode=Alpha"));
+            meta.WriteLine(FormattableString.Invariant($"canvas_format={portraits.ActiveCanvasFormat}"));
             meta.WriteLine(FormattableString.Invariant($"msaa={portraits.ActiveMsaa}"));
             meta.WriteLine(FormattableString.Invariant($"x0={x0}"));
             meta.WriteLine(FormattableString.Invariant($"y0={y0}"));
