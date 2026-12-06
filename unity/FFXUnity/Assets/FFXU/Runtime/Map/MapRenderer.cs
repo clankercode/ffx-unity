@@ -250,6 +250,9 @@ namespace FFXU.Runtime.RoomMap
             public MapPose BasePose;
             public float BasePlane, BaseExtent;
             public int BaseWidth, BaseHeight;
+            /// <summary>Lane B129 (the still's cache): <see cref="TextureChanges"/> and <see cref="SceneSignature"/> when the
+            /// base was drawn (the minimap may have taken a texture change first; a room part may have moved or been hidden).</summary>
+            public int BaseTextures = -1, BaseScene;
             public void Dispose()
             {
                 Release(ref Scene); Release(ref Aux); Release(ref Base); Release(ref Final);
@@ -707,12 +710,47 @@ namespace FFXU.Runtime.RoomMap
         {
             if (!Ready) return null;
             Ensure(_still, f.BaseWidth, f.BaseHeight, f.Width, f.Height);
-            bool texChanged = RefreshTextures() > 0;
-            if (texChanged || !SameStillBase(_still.HasBase, _still.BaseWidth, _still.BaseHeight, _still.BasePose, _still.BaseExtent, f))
+            // (the textures counted, not just this call's changes: the minimap's own refresh may have taken one since the
+            // base was drawn; and a room part that moved, opened or was shown or hidden since makes it stale too)
+            RefreshTextures();
+            int scene = SceneSignature();
+            if (TextureChanges != _still.BaseTextures || scene != _still.BaseScene
+                || !SameStillBase(_still.HasBase, _still.BaseWidth, _still.BaseHeight, _still.BasePose, _still.BaseExtent, f))
+            {
                 DrawRoom(_still, f);
+                _still.BaseTextures = TextureChanges;
+                _still.BaseScene = scene;
+            }
             Markers.Upload();
             DrawPicture(_still, f);
             return _still.Final;
+        }
+
+        /// <summary>
+        /// Lane B129 (the still's cache): what of the room the base was drawn from beyond its pose and textures: each room
+        /// part's and blended layer's shown state and place (a door that opened, a lift that moved, a chest's lid, a part
+        /// the game hid). Reads the renderers only; nothing allocated.
+        /// </summary>
+        private int SceneSignature()
+        {
+            unchecked
+            {
+                int h = 17;
+                for (int i = 0; i < _room.Count; i++) h = h * 31 + PartSignature(_room[i].Renderer);
+                for (int i = 0; i < _layers.Count; i++) h = h * 31 + PartSignature(_layers[i].Renderer);
+                return h;
+            }
+        }
+
+        internal static int PartSignature(Renderer? r)
+        {
+            if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) return 0;
+            unchecked
+            {
+                var t = r.transform;
+                t.GetPositionAndRotation(out var p, out var q);
+                return (p.GetHashCode() * 31 + q.GetHashCode()) * 31 + t.lossyScale.GetHashCode() | 1;
+            }
         }
 
         private static RenderTexture Target(string name, int width, int height, GraphicsFormat format, bool depth, FilterMode filter)
