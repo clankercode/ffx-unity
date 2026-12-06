@@ -56,6 +56,16 @@ namespace FFXU.Runtime.Looks.Flora
         /// </summary>
         public PathSurface? GetOrCreate(Material classic, PathKind kind, Color32[]? probeTexels, int probeSize, int triangles)
         {
+            PathReliefMap? reliefMap = probeTexels != null && probeSize >= 8 ? PathRelief.Analyze(probeTexels, probeSize) : null;
+            return GetOrCreate(classic, kind, reliefMap, triangles);
+        }
+
+        /// <summary>
+        /// Lane B83/R12: creates a path-relief material copy using a <see cref="PathReliefMap"/> precomputed on the
+        /// foliage worker thread so main-thread setup only runs the lightweight GPU relief blit.
+        /// </summary>
+        public PathSurface? GetOrCreate(Material classic, PathKind kind, PathReliefMap? reliefMap, int triangles)
+        {
             if (_pathShader == null || kind == PathKind.None) return null;
             if (_surfaces.TryGetValue(classic, out var existing)) return existing;
 
@@ -75,8 +85,6 @@ namespace FFXU.Runtime.Looks.Flora
             var srcTex = classic.HasProperty(TexId) ? classic.GetTexture(TexId) : null;
             var rt = BakeRelief(srcTex);
             copy.SetTexture(ReliefId, rt != null ? (Texture)rt : Texture2D.linearGrayTexture);
-
-            PathReliefMap? reliefMap = probeTexels != null && probeSize >= 8 ? PathRelief.Analyze(probeTexels, probeSize) : null;
 
             var surface = new PathSurface
             {
