@@ -257,6 +257,200 @@ namespace FFXU.Tests
             Assert.That(json, Does.Contain("\"ClassicPyreflies\": true").Or.Contain("\"ClassicPyreflies\":true"), "it is saved with the settings");
         }
 
+        [Test]
+        public void PlacedFliesBuildTrailAndLightMeshWithZeroAllocations()
+        {
+            Assert.That(PyreSmoke.BurstMaxVertices + PyreSmoke.PlacedMaxVertices, Is.EqualTo(PyreSmoke.MaxVertices));
+            Assert.That(PyreSmoke.MaxVertices, Is.LessThanOrEqualTo(65535), "16-bit indices");
+            var go = new GameObject("PyreSmokeTests placed camera");
+            var smoke = new PyreSmoke(null);
+            try
+            {
+                var camera = go.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(new Vector3(0, 5, -50), Quaternion.identity);
+                var tick = new EffectContext(1f / 60f, 0, null, camera, true, null, Matrix4x4.identity);
+
+                var handles = new PyreSmoke.PlacedFlyHandle[6];
+                for (int i = 0; i < handles.Length; i++)
+                {
+                    handles[i] = smoke.SpawnPlaced(
+                        new Vector3(-10 + i * 4f, 4f, 0f),
+                        light: 0.85f,
+                        scale: 1.5f,
+                        seed: (uint)(100 + i * 37),
+                        history: 0.8f,
+                        group: 0x15D,
+                        heroBoost: i == 0 ? 1.25f : 1f);
+                    Assert.That(handles[i].IsValid, Is.True);
+                }
+
+                // Seed mid-life trail on fly 0 and confirm immediate trail + light geometry before any dt step.
+                var seedPts = new Vector3[8];
+                for (int k = 0; k < seedPts.Length; k++)
+                    seedPts[k] = new Vector3(-10f - k * 0.4f, 4f - k * 0.2f, 0f);
+                smoke.SeedPlacedTrail(handles[0], seedPts, seedPts.Length, 0.85f, 0.6f);
+                smoke.FlushForTest(camera, gamma: true);
+
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(6));
+                Assert.That(smoke.Showing, Is.EqualTo(0), "placed flies must not affect death burst Showing");
+                Assert.That(smoke.Started, Is.EqualTo(0), "placed flies must not affect death burst Started");
+                Assert.That(smoke.FromBody, Is.EqualTo(0), "placed flies must not affect death burst FromBody");
+                Assert.That(smoke.Vertices, Is.GreaterThan(handles.Length * 4), "seeded trail plus light quads");
+                Assert.That(smoke.Indices, Is.GreaterThan(handles.Length * 6));
+                Assert.That(smoke.Vertices, Is.LessThanOrEqualTo(PyreSmoke.MaxVertices));
+                Assert.That(smoke.Indices, Is.LessThanOrEqualTo(PyreSmoke.MaxIndices));
+
+                // Advance all placed flies along smooth curves.
+                float t = 0f;
+                for (int step = 0; step < 30; step++)
+                {
+                    t += 1f / 60f;
+                    smoke.Tick(null, tick);
+                    for (int i = 0; i < handles.Length; i++)
+                    {
+                        var pos = new Vector3(-10 + i * 4f + Mathf.Sin(t * 2f + i) * 2f, 4f + t * 3f, Mathf.Cos(t * 1.5f + i));
+                        smoke.UpdatePlaced(handles[i], pos, 0.85f, 1.5f, 1f / 60f);
+                    }
+                    smoke.FlushForTest(camera, gamma: true);
+                }
+                Assert.That(smoke.Vertices, Is.GreaterThan(handles.Length * 16), "all placed flies grew smoke ribbons");
+
+                // Steady-state update + tick + mesh build/upload must allocate zero GC memory.
+                FFXU.Tests.Allocations.None("placed flies steady-state frame", () =>
+                {
+                    t += 1f / 60f;
+                    smoke.Tick(null, tick);
+                    for (int i = 0; i < handles.Length; i++)
+                    {
+                        var pos = new Vector3(-10 + i * 4f + Mathf.Sin(t * 2f + i) * 2f, 4f + t * 3f, Mathf.Cos(t * 1.5f + i));
+                        smoke.UpdatePlaced(handles[i], pos, 0.85f, 1.5f, 1f / 60f);
+                    }
+                    smoke.NotePlacedContext(camera, gamma: true);
+                    smoke.FlushForTest(camera, gamma: true);
+                });
+            }
+            finally { smoke.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void PlacedFlyFixedStepTrailFreezesOnPauseReleasesCleanlyAndCullsBehindCamera()
+        {
+            var go = new GameObject("PyreSmokeTests pause camera");
+            var smoke = new PyreSmoke(null);
+            try
+            {
+                var camera = go.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(new Vector3(0, 0, -40), Quaternion.identity);
+                var stepCtx = new EffectContext(1f / 60f, 0, null, camera, true, null, Matrix4x4.identity);
+                var pauseCtx = new EffectContext(0f, 0, null, camera, true, null, Matrix4x4.identity);
+
+                var h = smoke.SpawnPlaced(new Vector3(0, 0, 0), 0.9f, 1.6f, 42u, history: 0.75f, group: 7);
+                for (int i = 1; i <= 30; i++)
+                {
+                    smoke.Tick(null, stepCtx);
+                    smoke.UpdatePlaced(h, new Vector3(i * 0.15f, i * 0.08f, 0f), 0.9f, 1.6f, 1f / 60f);
+                }
+                smoke.FlushForTest(camera, gamma: true);
+
+                var pos0 = new List<Vector3>(); var a0 = new List<Vector4>(); var b0 = new List<Vector4>(); var c0 = new List<Vector2>(); var idx0 = new List<ushort>();
+                var pos1 = new List<Vector3>(); var a1 = new List<Vector4>(); var b1 = new List<Vector4>(); var c1 = new List<Vector2>(); var idx1 = new List<ushort>();
+                smoke.SnapshotMeshForTest(pos0, a0, b0, c0, idx0);
+                Assert.That(pos0.Count, Is.GreaterThan(10));
+
+                // Pause (dt == 0): repeated ticks/updates keep the mesh bit-for-bit frozen.
+                for (int i = 0; i < 10; i++)
+                {
+                    smoke.Tick(null, pauseCtx);
+                    smoke.UpdatePlaced(h, new Vector3(30 * 0.15f, 30 * 0.08f, 0f), 0.9f, 1.6f, 0f);
+                    smoke.FlushForTest(camera, gamma: true);
+                }
+                smoke.SnapshotMeshForTest(pos1, a1, b1, c1, idx1);
+                Assert.That(pos1, Is.EqualTo(pos0), "positions freeze when paused");
+                Assert.That(a1, Is.EqualTo(a0), "ribbon attributes freeze when paused");
+                Assert.That(b1, Is.EqualTo(b0));
+                Assert.That(c1, Is.EqualTo(c0));
+                Assert.That(idx1, Is.EqualTo(idx0));
+
+                // ReleasePlaced smoothly fades light and dissolves trail, then frees the slot.
+                smoke.ReleasePlaced(h);
+                smoke.Tick(null, stepCtx);
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(1), "released fly stays alive while fading");
+                var tick30 = new EffectContext(1f / 30f, 0, null, camera, true, null, Matrix4x4.identity);
+                int frames = 0;
+                while (smoke.PlacedShowing > 0 && frames < 120) { smoke.Tick(null, tick30); frames++; }
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(0), "released fly deactivates after fade + history");
+                Assert.That(frames / 30f, Is.InRange(0.75f, 1.5f));
+
+                // Fly behind the camera emits zero geometry.
+                smoke.SpawnPlaced(new Vector3(0, 0, -60), 1.0f, 2.0f, 99u, history: 0.75f, group: 7);
+                smoke.FlushForTest(camera, gamma: true);
+                Assert.That(smoke.Vertices, Is.EqualTo(0), "behind-camera placed fly is culled");
+                Assert.That(smoke.Indices, Is.EqualTo(0));
+            }
+            finally { smoke.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void ClearPlacedPreservesActiveDeathBurstsAndDeathBurstOutputIsIdentical()
+        {
+            var go = new GameObject("PyreSmokeTests invariance camera");
+            var baseline = new PyreSmoke(null);
+            var combined = new PyreSmoke(null);
+            try
+            {
+                var camera = go.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(new Vector3(0, 5, -75), Quaternion.identity);
+                var tick = new EffectContext(1f / 60f, 0, null, camera, true, null, Matrix4x4.identity);
+
+                // Baseline: death burst alone.
+                baseline.Play(new Vector3(4, 2, 0), 9f, 7777u, 0, 1.4f);
+                baseline.Tick(null, tick);
+                var basePos = new List<Vector3>(); var baseA = new List<Vector4>(); var baseB = new List<Vector4>(); var baseC = new List<Vector2>(); var baseIdx = new List<ushort>();
+                baseline.SnapshotMeshForTest(basePos, baseA, baseB, baseC, baseIdx);
+                Assert.That(basePos.Count, Is.GreaterThan(100));
+
+                // Combined: exact same death burst + placed flies in two groups.
+                combined.Play(new Vector3(4, 2, 0), 9f, 7777u, 0, 1.4f);
+                var h1 = combined.SpawnPlaced(new Vector3(-12, 8, 5), 0.9f, 1.5f, 11u, group: 0x15D);
+                var h2 = combined.SpawnPlaced(new Vector3(12, 8, 5), 0.9f, 1.5f, 22u, group: 0x200);
+                combined.UpdatePlaced(h1, new Vector3(-11.5f, 8.2f, 5f), 0.9f, 1.5f, 1f / 60f);
+                combined.UpdatePlaced(h2, new Vector3(12.5f, 8.2f, 5f), 0.9f, 1.5f, 1f / 60f);
+                combined.FlushForTest(camera, gamma: true);
+                Assert.That(combined.PlacedShowing, Is.EqualTo(2));
+                Assert.That(combined.Vertices, Is.GreaterThan(basePos.Count), "placed flies add geometry alongside burst");
+
+                // ClearPlaced(0x15D) removes only group 0x15D; group 0x200 and the death burst stay alive.
+                combined.ClearPlaced(0x15D);
+                Assert.That(combined.PlacedShowing, Is.EqualTo(1));
+                Assert.That(combined.Showing, Is.EqualTo(1), "ClearPlaced must never touch death bursts");
+
+                // Clear remaining placed group and step combined identically to baseline -> bit-for-bit identical output.
+                combined.ClearPlaced(0x200);
+                Assert.That(combined.PlacedShowing, Is.EqualTo(0));
+                Assert.That(combined.Showing, Is.EqualTo(1));
+                combined.Tick(null, tick);
+
+                var combPos = new List<Vector3>(); var combA = new List<Vector4>(); var combB = new List<Vector4>(); var combC = new List<Vector2>(); var combIdx = new List<ushort>();
+                combined.SnapshotMeshForTest(combPos, combA, combB, combC, combIdx);
+
+                Assert.That(combPos.Count, Is.EqualTo(basePos.Count), "identical vertex count");
+                Assert.That(combIdx.Count, Is.EqualTo(baseIdx.Count), "identical index count");
+                for (int i = 0; i < basePos.Count; i++)
+                {
+                    Assert.That(combPos[i], Is.EqualTo(basePos[i]), $"pos[{i}]");
+                    Assert.That(combA[i], Is.EqualTo(baseA[i]), $"a[{i}]");
+                    Assert.That(combB[i], Is.EqualTo(baseB[i]), $"b[{i}]");
+                    Assert.That(combC[i], Is.EqualTo(baseC[i]), $"c[{i}]");
+                }
+                for (int i = 0; i < baseIdx.Count; i++)
+                    Assert.That(combIdx[i], Is.EqualTo(baseIdx[i]), $"idx[{i}]");
+                Assert.That(combined.Started, Is.EqualTo(baseline.Started));
+                Assert.That(combined.FromBody, Is.EqualTo(baseline.FromBody));
+                Assert.That(combined.Showing, Is.EqualTo(baseline.Showing));
+            }
+            finally { baseline.Dispose(); combined.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
+        }
+
         private static byte[] Words(params uint[] words)
         {
             var bytes = new byte[words.Length * 4];
