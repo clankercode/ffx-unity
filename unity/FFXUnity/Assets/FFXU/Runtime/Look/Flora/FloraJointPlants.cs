@@ -176,10 +176,11 @@ namespace FFXU.Runtime.Looks.Flora
         /// <summary>Pure worker-thread joint plant scatter (zero Unity object calls).</summary>
         internal static ComputedJointData? ComputeData(IReadOnlyList<ExtractedPathSource> sources,
             RoomMap.WalkGeometry? floor, float? waterLevel, bool highQuality, int maxItems = 9000,
-            Func<Vector3, bool>? groundFilter = null)
+            Func<Vector3, bool>? groundFilter = null, float densityScale = 1f)
         {
             var sw = Stopwatch.StartNew();
-            if (sources == null || sources.Count == 0) return null;
+            if (sources == null || sources.Count == 0 || densityScale <= 0f) return null;
+            float scale = Mathf.Clamp01(densityScale);
 
             float totalArea = 0f;
             for (int i = 0; i < sources.Count; i++)
@@ -192,6 +193,12 @@ namespace FFXU.Runtime.Looks.Flora
             float baseDensity = highQuality ? 52f : 24f;
             if (totalArea > 0f && cap > 0)
                 baseDensity = Mathf.Min(baseDensity, (cap * 2.5f) / totalArea);
+            if (scale < 1f)
+            {
+                cap = Mathf.RoundToInt(cap * scale);
+                baseDensity *= scale;
+            }
+            if (cap <= 0 || baseDensity <= 0f) return null;
 
             var byMat = new Dictionary<int, (List<JointItem> Tufts, List<JointItem> Moss, List<JointItem> Ferns)>();
             var matOrder = new List<int>();

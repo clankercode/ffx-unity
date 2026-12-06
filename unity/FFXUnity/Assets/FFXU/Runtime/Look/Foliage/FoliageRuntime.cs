@@ -125,6 +125,8 @@ namespace FFXU.Runtime.Looks.Foliage
         private static readonly bool PlacementLog = BuildFlavor.IsDev && GameSettings.Flag("flora-placement-log");
         /// <summary>Lane B100, dev builds: <c>--flora-legacy-placement</c> restores pre-B100 placement for before/after checks.</summary>
         private static readonly bool LegacyPlacement = BuildFlavor.IsDev && GameSettings.Flag("flora-legacy-placement");
+        /// <summary>Lane B126, dev builds: <c>--flora-legacy-joints</c> bypasses the indoor/natural room gate for before/after timing checks.</summary>
+        private static readonly bool LegacyJoints = BuildFlavor.IsDev && GameSettings.Flag("flora-legacy-joints");
 
         /// <summary>What the rules found in the room shown (the checks and the log).</summary>
         public int Plants { get; private set; }
@@ -155,6 +157,7 @@ namespace FFXU.Runtime.Looks.Foliage
         public int JointMossCount => Ready ? (_jointPlants?.MossCount ?? 0) : 0;
         public int JointFernCount => Ready ? (_jointPlants?.FernCount ?? 0) : 0;
         public double JointPlantsBuildMs => Ready ? (_jointPlants?.BuildMs ?? 0) : 0;
+        public double JointPlantsComputeMs { get; private set; }
         public int BushCount => Ready ? (_bushes?.Total ?? 0) : 0;
         public int UnderwaterCount => Ready ? (_underwater?.Total ?? 0) : 0;
         public int DetailCount => Ready ? (_detail?.Total ?? 0) : 0;
@@ -738,6 +741,7 @@ namespace FFXU.Runtime.Looks.Foliage
             RoomHasSky = hasSky;
             RoomCeilingCoverage = 0f;
             RoomIndoorFactor = 0f;
+            JointPlantsComputeMs = 0;
             var setup = new RoomSetup(_setupGen, _room, _applied, _appliedPathBuilt && _pathDetail.Supported, _appliedVinesBuilt,
                 WaterLevel, WaterArea, _moss.Supported, hasSky, skySet);
             for (int i = 0; i < parts.Count; i++) setup.RawParts.Add(parts[i]);
@@ -1390,7 +1394,8 @@ namespace FFXU.Runtime.Looks.Foliage
             var seabedParts = setup.FoliageBuilt && setup.WaterLevel != null ? new List<FloraUnderwater.ExtractedSeabedPart>() : null;
             var leafParts = setup.FoliageBuilt && setup.High ? new List<FloraDetail.ExtractedLeafPart>() : null;
             var vineParts = setup.VinesBuilt ? new List<FloraVines.ExtractedVinePart>() : null;
-            var pathSources = setup.PathDetailBuilt ? new List<FloraJointPlants.ExtractedPathSource>() : null;
+            float jointDensityScale = LegacyJoints ? 1f : PathPavingRules.ComputeJointPlantDensityScale(naturalRoom, output.IndoorFactor);
+            var pathSources = setup.PathDetailBuilt && jointDensityScale > 0f ? new List<FloraJointPlants.ExtractedPathSource>() : null;
 
             for (int pi = 0; pi < setup.Parts.Count; pi++)
             {
@@ -1678,10 +1683,10 @@ namespace FFXU.Runtime.Looks.Foliage
             }
 
             ct.ThrowIfCancellationRequested();
-            if (setup.PathDetailBuilt && pathSources != null && pathSources.Count > 0)
+            if (setup.PathDetailBuilt && jointDensityScale > 0f && pathSources != null && pathSources.Count > 0)
             {
                 output.JointPlants = FloraJointPlants.ComputeData(pathSources, floor, setup.WaterLevel,
-                    !setup.FoliageBuilt || setup.High, 9000, groundFilter);
+                    !setup.FoliageBuilt || setup.High, 9000, groundFilter, jointDensityScale);
             }
 
             return output;
@@ -1963,6 +1968,7 @@ namespace FFXU.Runtime.Looks.Foliage
             _naturalRoom = output.NaturalRoom;
             RoomCeilingCoverage = output.CeilingCoverage;
             RoomIndoorFactor = output.IndoorFactor;
+            JointPlantsComputeMs = output.JointPlants?.ComputeMs ?? 0;
             _moss?.SetRoomWetness(WaterLevel != null, output.NaturalPlantMats, output.NaturalPlantTris, output.GroundMatCount);
             if (output.PlacementLogs != null)
                 for (int i = 0; i < output.PlacementLogs.Count; i++) Debug.Log(output.PlacementLogs[i]);
@@ -1991,7 +1997,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 + $"{(_cover?.Ferns ?? 0)} fern(s) + {(_cover?.Clovers ?? 0)} clover(s), {(_bushes?.BushCount ?? 0)} bush(es) + {(_bushes?.FernCount ?? 0)} bush-fern(s), "
                 + $"moss {(_moss?.MaterialCount ?? 0)} mat(s), "
                 + $"path {PathMaterials} mat(s) ({PavedStoneMaterials} stone, {OvergrownPathMaterials} overgrown, {PathUniqueBaked} baked, scale mean {PathMeanReliefScale:F2} max {PathMaxReliefScale:F2}, indoor {RoomIndoorFactor:F2} [sky={RoomHasSky}, ceil={RoomCeilingCoverage:F2}], bake {PathBakeMs:F1} ms), "
-                + $"joints {JointPlantCount} ({JointTuftCount} tufts, {JointMossCount} moss, {JointFernCount} ferns), "
+                + $"joints {JointPlantCount} ({JointTuftCount} tufts, {JointMossCount} moss, {JointFernCount} ferns, worker {JointPlantsComputeMs:F2} ms), "
                 + $"vines {VineCount} ({HangingVineCount} hang, {CatenaryVineCount} cat, {ClimbingVineCount} climb, {VineTriangles} tris), "
                 + $"underwater {(_underwater?.SeaGrassCount ?? 0)} seagrass + {(_underwater?.KelpCount ?? 0)} kelp + {(_underwater?.CoralCount ?? 0)} coral + {(_underwater?.MoteCount ?? 0)} motes, "
                 + $"{(_detail?.Flowers ?? 0)} flower(s) + {(_detail?.SeedHeads ?? 0)} seed(s) + {(_detail?.FallenLeaves ?? 0)} fallen leaf(s); "
@@ -2136,6 +2142,7 @@ namespace FFXU.Runtime.Looks.Foliage
             RoomHasSky = false;
             RoomCeilingCoverage = 0f;
             RoomIndoorFactor = 0f;
+            JointPlantsComputeMs = 0;
             Census = "";
             WaterLevel = null;
             _waterLog.Clear();
