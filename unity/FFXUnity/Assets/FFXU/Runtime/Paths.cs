@@ -7,6 +7,7 @@ namespace FFXU.Runtime
 {
     public static class Paths
     {
+#if UNITY_EDITOR
         private static string? _dataForTest;
 
         /// <summary>
@@ -17,11 +18,16 @@ namespace FFXU.Runtime
 
         public static string Data => _dataForTest ?? Path.GetFullPath(GameSettings.Arg("data-dir")
             ?? Environment.GetEnvironmentVariable("FFXU_DATA_DIR") ?? Application.persistentDataPath);
+#else
+        public static string Data => Path.GetFullPath(GameSettings.Arg("data-dir")
+            ?? Environment.GetEnvironmentVariable("FFXU_DATA_DIR") ?? Application.persistentDataPath);
+#endif
         public static string Documents => Path.Combine(Data, "documents");
         public static string Classic => Path.Combine(Data, "classic");
         public static string? ExplicitGame => GameSettings.Arg("game-dir") ?? Environment.GetEnvironmentVariable("FFX_GAME_DIR");
         public static string? Game => ExplicitGame ?? Setup.SetupChoice.Load(Data)?.gameDirectory;
 
+#if UNITY_EDITOR
         /// <summary>
         /// Tests (the EditMode assembly's SetUpFixture): point <see cref="Data"/> at a temp folder, ahead of the command
         /// line and environment, so no test reads or writes the machine's real settings. Null restores the normal path.
@@ -48,5 +54,6 @@ namespace FFXU.Runtime
             string p = Normalized(path), f = Normalized(folder);
             return p.StartsWith(f, Comparison);
         }
+#endif
     }
 }
