@@ -19,6 +19,9 @@ float4 _SceneTan, _LayerRect, _LayerUV;
 float4x4 _SceneView;
 float _FogEffect, _AlphaThreshold, _UvMorphSet, _Morph, _HasCube, _Shininess, _MultiTexBlend, _MapPanY;
 float _ShadowReceive; // lane R7: 1 on the surfaces that take real-time shadows (Look/Shadows)
+// lane R11 (water, Remastered only, FFXU_WATER_CLEAR): x 1/clear length (per world unit), y most of the scene behind shown,
+// z the path beyond which there is no floor (the game's look stays), w the game's blend (0 premultiplied, 1 by alpha, 2 other)
+float4 _WaterClarity;
 #if FFX_CLOTH
 float4 _ClothBase;
 float _ClothUV;
@@ -38,6 +41,8 @@ float4 _ffx_target_mask_value;
 TEXTURE2D_X_FLOAT(_ffx_target_scene_depth);
 float4 _ffx_target_id_scale; // xy: full-res / id-res, zw: full-res - 1
 #endif
+// lane R11 (water): 1 while the planar reflection's mirrored view draws (the 2D layers and the water itself stay out of it)
+float _FfxuWaterMirror;
 struct Attributes { float3 p:POSITION; float3 n:NORMAL; float4 tangent:TANGENT; float2 uv:TEXCOORD0; float2 uv1:TEXCOORD1; float2 colourRG:TEXCOORD2; float2 colourBA:TEXCOORD3; float4 colour:COLOR;
 #if FFX_CLOTH
     float2 uv4:TEXCOORD4; float2 uv5:TEXCOORD5; float2 uv6:TEXCOORD6; float2 uv7:TEXCOORD7;
@@ -99,6 +104,10 @@ Varyings Vert(Attributes i) {
 #endif
     return o;
 }
+#if FFX_WATER && FFXU_WATER_CLEAR
+// lane R11: the Remastered water (after Curve, Fog and Scroll, which it uses)
+#include "Assets/FFXU/Runtime/Look/Water/Water.hlsl"
+#endif
 float4 Frag(Varyings i):SV_Target {
 #if !FFX_LAYER && !FFX_PROJECTEDLAYER && !FFXU_SHADOW_CASTER && !FFX_CHARACTER && !FFXU_TARGET_MASK && !FFXU_TARGET_ID
     // lanes B41/B104/B85: scenery between the third-person camera and the leader (the colour and depth passes alike, so
@@ -165,6 +174,7 @@ float4 Frag(Varyings i):SV_Target {
     return float4(OutputColour(lit),1);
     #endif
 #elif FFX_LAYER || FFX_PROJECTEDLAYER
+    if (_FfxuWaterMirror>.5) clip(-1); // lane R11: not in the water's mirrored view
     c*=_MaterialColour;
     #if FFX_LAYER
     c*=i.colour;
@@ -172,6 +182,11 @@ float4 Frag(Varyings i):SV_Target {
     c*=_VertexColour;
     #endif
     clip(c.a-_AlphaThreshold); return float4(OutputColour(c.rgb),c.a);
+#elif FFX_WATER && FFXU_WATER_CLEAR
+    // lane R11: the Remastered water (Look/Water/Water.hlsl): the game's water as below, then real reflections and the
+    // scene under the surface by depth
+    if (_FfxuWaterMirror>.5) clip(-1);
+    return FfxuWater(i.world,i.normal,i.tangent,i.uv,i.colour,i.clip,depth);
 #elif FFX_WATER
     float3 n=normalize(i.normal), v=normalize(i.world-GetCameraPositionWS());
     float4 reflectN=float4(.56,.70,.80,1), reflectV=reflectN;
