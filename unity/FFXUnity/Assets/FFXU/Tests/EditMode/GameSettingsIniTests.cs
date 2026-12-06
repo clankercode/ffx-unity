@@ -21,7 +21,14 @@ namespace FFXU.Tests
         public void TearDown()
         {
             if (_dir.Length > 0 && Directory.Exists(_dir))
+            {
+                foreach (var file in Directory.EnumerateFiles(_dir, "*", SearchOption.AllDirectories))
+                {
+                    try { File.SetAttributes(file, FileAttributes.Normal); }
+                    catch { }
+                }
                 Directory.Delete(_dir, true);
+            }
         }
 
         [Test]
@@ -151,6 +158,82 @@ namespace FFXU.Tests
 
             Assert.That(GameSettings.PrepareGameSettings(_dir, null), Is.Null);
             Assert.That(File.ReadAllText(ini), Is.EqualTo("Quality=VQ_CUSTOM\nTextureQuality=TQ_HIGH\n"));
+        }
+
+        [Test]
+        public void InvalidSandboxMarkerIsRefusedWithoutWritingIni()
+        {
+            Directory.CreateDirectory(_dir);
+            string marker = Path.Combine(_dir, ".ffxu-sandbox");
+            File.WriteAllText(marker, "not the right magic\n");
+
+            Assert.That(GameSettings.PrepareGameSettings(_dir, "en"), Does.Contain("marker is invalid"));
+            Assert.That(File.Exists(GameSettings.GameSettingIni(_dir)), Is.False);
+            Assert.That(File.ReadAllText(marker), Is.EqualTo("not the right magic\n"));
+        }
+
+        [Test]
+        public void SteamGameFolderAndRelativePathsAreRefusedWithoutCreatingFiles()
+        {
+            string steamDocs = Path.Combine(_dir, "steamapps", "common", "docs");
+            Assert.That(GameSettings.PrepareGameSettings(steamDocs, "en"), Does.Contain("isolated"));
+            Assert.That(Directory.Exists(steamDocs), Is.False);
+
+            string compatDocs = Path.Combine(_dir, "compatdata", "359870", "docs");
+            Assert.That(GameSettings.PrepareGameSettings(compatDocs, "en"), Does.Contain("isolated"));
+            Assert.That(Directory.Exists(compatDocs), Is.False);
+
+            string gameDir = Path.Combine(_dir, "game");
+            string inGameDocs = Path.Combine(gameDir, "documents");
+            Assert.That(GameSettings.PrepareGameSettings(inGameDocs, "en", gameDir), Does.Contain("isolated"));
+            Assert.That(Directory.Exists(inGameDocs), Is.False);
+
+            Assert.That(GameSettings.PrepareGameSettings("", "en"), Does.Contain("absolute"));
+            Assert.That(GameSettings.PrepareGameSettings("relative/docs", "en"), Does.Contain("absolute"));
+            Assert.That(GameSettings.PrepareGameSettings(Path.Combine(_dir, "..", "escape"), "en"), Does.Contain("isolated"));
+        }
+
+        [Test]
+        public void ReadOnlyIniReturnsErrorAndLeavesFileUnchanged()
+        {
+            Assert.That(GameSettings.SetGameLanguage(_dir, "en"), Is.Null);
+            string ini = GameSettings.GameSettingIni(_dir);
+            const string original = "Language=en\nQuality=VQ_LOW\nTextureQuality=TQ_LOW\n";
+            File.WriteAllText(ini, original);
+            File.SetAttributes(ini, FileAttributes.ReadOnly);
+
+            Assert.That(GameSettings.PrepareGameSettings(_dir, "en"), Is.Not.Null);
+            Assert.That(File.ReadAllText(ini), Is.EqualTo(original));
+        }
+
+        [Test]
+        public void LockedIniReturnsErrorAndLeavesFileUnchanged()
+        {
+            Assert.That(GameSettings.SetGameLanguage(_dir, "en"), Is.Null);
+            string ini = GameSettings.GameSettingIni(_dir);
+            const string original = "Language=en\nQuality=VQ_LOW\nTextureQuality=TQ_LOW\n";
+            File.WriteAllText(ini, original);
+
+            using (new FileStream(ini, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                Assert.That(GameSettings.PrepareGameSettings(_dir, "en"), Is.Not.Null);
+            }
+            Assert.That(File.ReadAllText(ini), Is.EqualTo(original));
+        }
+
+        [Test]
+        public void BomAndUnknownQualityValuesAreNormalizedWithoutBom()
+        {
+            Assert.That(GameSettings.SetGameLanguage(_dir, "en"), Is.Null);
+            string ini = GameSettings.GameSettingIni(_dir);
+            var utf8Bom = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
+            File.WriteAllText(ini, "\uFEFFQuality=VQ_BOGUS\r\nTextureQuality=TQ_UNKNOWN\r\nShadow=0\r\n", utf8Bom);
+
+            Assert.That(GameSettings.PrepareGameSettings(_dir, null), Is.Null);
+            byte[] raw = File.ReadAllBytes(ini);
+            Assert.That(raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF, Is.False);
+            Assert.That(System.Text.Encoding.UTF8.GetString(raw), Is.EqualTo(
+                "Quality=VQ_CUSTOM\r\nTextureQuality=TQ_HIGH\r\nShadow=0\r\n"));
         }
     }
 }

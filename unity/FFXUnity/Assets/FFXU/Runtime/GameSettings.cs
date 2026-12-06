@@ -43,26 +43,84 @@ namespace FFXU.Runtime
         /// <summary>The core's private-documents marker (native/ffx-unity-core/src/game.rs, prepare_documents).</summary>
         private const string SandboxMarker = ".ffxu-sandbox";
         private const string SandboxMagic = "FFX Unity private documents v1\n";
+        private static readonly byte[] SandboxMagicBytes = System.Text.Encoding.ASCII.GetBytes(SandboxMagic);
+        private static readonly char[] PathSeparators = { '/', '\\' };
+
+        private static bool HasForbiddenPathSegment(string path)
+        {
+            foreach (var segment in path.Split(PathSeparators, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (segment == ".."
+                    || segment.Equals("steamapps", StringComparison.OrdinalIgnoreCase)
+                    || segment.Equals("compatdata", StringComparison.OrdinalIgnoreCase)
+                    || segment.Equals("userdata", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        private static string NormalizeDirectory(string path)
+        {
+            var full = System.IO.Path.GetFullPath(path).TrimEnd(
+                System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar);
+            return full + System.IO.Path.DirectorySeparatorChar;
+        }
+
+        private static bool PathsOverlap(string a, string b)
+        {
+            var cmp = System.IO.Path.DirectorySeparatorChar == '\\'
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            string na = NormalizeDirectory(a);
+            string nb = NormalizeDirectory(b);
+            return na.StartsWith(nb, cmp) || nb.StartsWith(na, cmp);
+        }
 
         /// <summary>
-        /// Writes the core's sandbox marker into <paramref name="documents"/> when the folder is new or empty, so
-        /// files written before the boot (GameSetting.ini) don't make the core refuse it. A folder with the marker is
-        /// already a sandbox; a non-empty folder without it is not touched (error).
+        /// Validates <paramref name="documents"/> against the same isolation rules as the native core and writes the
+        /// sandbox marker when the folder is new or empty, so files written before the boot (GameSetting.ini) don't
+        /// make the core refuse it. A folder with a valid marker is already a sandbox; a non-empty folder without a
+        /// valid marker, or a path inside Steam or <paramref name="gameDirectory"/>, is not touched (error).
         /// </summary>
-        private static string? ClaimSandbox(string documents)
+        private static string? ClaimSandbox(string documents, string? gameDirectory)
         {
-            var marker = System.IO.Path.Combine(documents, SandboxMarker);
-            if (System.IO.File.Exists(marker)) return null;
-            if (System.IO.Directory.Exists(documents))
+            if (string.IsNullOrWhiteSpace(documents) || !System.IO.Path.IsPathRooted(documents))
+                return "documents folder must be absolute";
+            if (HasForbiddenPathSegment(documents))
+                return "documents must be isolated from the game folder and Steam library";
+            var fullDocs = System.IO.Path.GetFullPath(documents);
+            if (!string.IsNullOrWhiteSpace(gameDirectory) && PathsOverlap(fullDocs, gameDirectory))
+                return "documents must be isolated from the game folder and Steam library";
+            var myDocs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            var cmp = System.IO.Path.DirectorySeparatorChar == '\\'
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            if (!string.IsNullOrEmpty(myDocs)
+                && string.Equals(NormalizeDirectory(fullDocs), NormalizeDirectory(myDocs), cmp))
+                return "documents must not be the user's Documents folder";
+
+            var marker = System.IO.Path.Combine(fullDocs, SandboxMarker);
+            if (System.IO.File.Exists(marker) || System.IO.Directory.Exists(marker))
             {
-                using var entries = System.IO.Directory.EnumerateFileSystemEntries(documents).GetEnumerator();
+                var attrs = System.IO.File.GetAttributes(marker);
+                if ((attrs & (System.IO.FileAttributes.Directory | System.IO.FileAttributes.ReparsePoint)) != 0)
+                    return "documents sandbox marker is invalid";
+                var existing = System.IO.File.ReadAllBytes(marker);
+                if (existing.Length != SandboxMagicBytes.Length)
+                    return "documents sandbox marker is invalid";
+                for (int i = 0; i < SandboxMagicBytes.Length; i++)
+                    if (existing[i] != SandboxMagicBytes[i]) return "documents sandbox marker is invalid";
+                return null;
+            }
+            if (System.IO.Directory.Exists(fullDocs))
+            {
+                using var entries = System.IO.Directory.EnumerateFileSystemEntries(fullDocs).GetEnumerator();
                 if (entries.MoveNext())
                     return "the documents folder is not empty and not an FFXU sandbox: pass a new or empty private folder";
             }
-            System.IO.Directory.CreateDirectory(documents);
+            System.IO.Directory.CreateDirectory(fullDocs);
             using var stream = new System.IO.FileStream(marker, System.IO.FileMode.CreateNew, System.IO.FileAccess.Write);
-            var bytes = System.Text.Encoding.ASCII.GetBytes(SandboxMagic);
-            stream.Write(bytes, 0, bytes.Length);
+            stream.Write(SandboxMagicBytes, 0, SandboxMagicBytes.Length);
             return null;
         }
 
@@ -86,7 +144,7 @@ namespace FFXU.Runtime
         /// <c>TextureQuality=TQ_HIGH</c> (and <c>Language=CODE</c> when <paramref name="language"/> is non-empty),
         /// keeping every other line. Called on every boot so old sandbox files are upgraded too. Returns an error or null.
         /// </summary>
-        public static string? PrepareGameSettings(string documents, string? language = null)
+        public static string? PrepareGameSettings(string documents, string? language = null, string? gameDirectory = null)
         {
             string? code = null;
             if (!string.IsNullOrEmpty(language))
@@ -94,16 +152,17 @@ namespace FFXU.Runtime
                 code = language.ToLowerInvariant();
                 if (Array.IndexOf(GameLanguages, code) < 0) return $"not a language of the game: {code}";
             }
-            var ini = GameSettingIni(documents);
             try
             {
                 // The core accepts only a new/empty folder or one carrying its sandbox marker, so claim a new or empty
                 // folder with the marker first (as the core would); a folder holding anything else without the
                 // marker is left untouched and the core refuses it.
-                if (ClaimSandbox(documents) is { } claimError) return claimError;
+                if (ClaimSandbox(documents, gameDirectory) is { } claimError) return claimError;
+                var ini = GameSettingIni(documents);
                 System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(ini)!);
                 if (!System.IO.File.Exists(ini))
                 {
+                    if (System.IO.Directory.Exists(ini)) return "GameSetting.ini path is a directory";
                     var initial = new System.Collections.Generic.List<string>(3);
                     if (code != null) initial.Add($"Language={code}");
                     initial.Add($"Quality={GameQualityCustom}");
@@ -111,7 +170,9 @@ namespace FFXU.Runtime
                     System.IO.File.WriteAllText(ini, string.Join("\r\n", initial) + "\r\n");
                     return null;
                 }
-                var text = System.IO.File.ReadAllText(ini);
+                if ((System.IO.File.GetAttributes(ini) & System.IO.FileAttributes.ReparsePoint) != 0)
+                    return "refusing to write through symlink GameSetting.ini";
+                var text = System.IO.File.ReadAllText(ini).TrimStart('\uFEFF');
                 var nl = text.Contains("\r\n") ? "\r\n" : "\n";
                 var lines = new System.Collections.Generic.List<string>();
                 foreach (var line in text.Split('\n')) lines.Add(line.TrimEnd('\r'));
@@ -122,7 +183,8 @@ namespace FFXU.Runtime
                 System.IO.File.WriteAllText(ini, string.Join(nl, lines) + nl);
                 return null;
             }
-            catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException)
+            catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException
+                or ArgumentException or NotSupportedException or System.Security.SecurityException)
             {
                 return e.Message;
             }
@@ -135,7 +197,7 @@ namespace FFXU.Runtime
             for (int i = 0; i < lines.Count; i++)
             {
                 int eq = lines[i].IndexOf('=');
-                if (eq > 0 && lines[i].Substring(0, eq).Trim().Equals(key, StringComparison.OrdinalIgnoreCase))
+                if (eq > 0 && lines[i].Substring(0, eq).Trim().TrimStart('\uFEFF').Equals(key, StringComparison.OrdinalIgnoreCase))
                 {
                     if (!found) { lines[i] = entry; found = true; }
                     else { lines.RemoveAt(i); i--; }
