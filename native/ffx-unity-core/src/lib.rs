@@ -28,6 +28,7 @@ mod map_jump; // lane B66 (room-warp)
 mod media;
 mod message_text;
 mod movie_eof;
+mod msg_skip; // lane B98 (msg-skip): fast unvoiced message dismiss
 mod overdrive; // lane B28 (battle-polish)
 mod parts; // lane B22 (baaj-models)
 mod sphere_grid; // lane B32 (sphere-grid)
