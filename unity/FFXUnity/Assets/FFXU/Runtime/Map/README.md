@@ -265,14 +265,15 @@ as they were, and reads the room only from the Esc menu's first open on
 (`MapView.WantRoom`): nothing else of the map runs there.
 
 `MapView.KeepStill` runs each frame from two frames after the room is
-in. While the window and the UI scale are as they were and the still has
-the rail's size, it is three compares. Until then, and for three frames
-after the window or the scale changes (the rail's layout follows the
-window a frame later), it compares the size of the last still drawn with
-the size the Esc menu's rail shows its stills at (`MapView.StillSize`,
-set by the menu; unknown until the rail is laid out), and where they
-differ, draws one there. A still's first draw at a size is that size's
-one-time cost on the main thread (its targets and the graphics API's
-first use of them: 4 ms on x-boss, 7 ms on x-left); it is better spent
-where the room's own loading still settles (or in a frame of play after
-a resize) than at the Esc menu's first open.
+in (and after any deferred async blended-layer film probes finish). While the
+room, window and UI scale are as they were and the still has the rail's size,
+it is four compares. On a room change, or after a window or UI-scale change
+(waiting four frames so `PauseInfoView.SyncClosedLayout` and Yoga settle the
+rail's layout first), it warms the still off the open frame. `MapRenderer.DrawStill`
+reuses its cached room base (`_still.HasBase`) when the target size, pose and
+room textures match, redrawing only the markers and composite quad on open.
+`MapView` also keeps its `_live` targets at the full room-map size across `M`
+open/close so toggling the room map allocates no render targets, and rebinds
+`MapRenderer._textured` to the renderers' live `sharedMaterials` whenever
+`LiveLook.Revision` or `FoliageRuntime.MaterialRevision` changes so animated
+textures keep running after F7 or Foliage Quality changes.

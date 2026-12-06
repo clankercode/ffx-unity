@@ -33,6 +33,7 @@ namespace FFXU.Runtime.SelfTests
 
         private enum Phase { WaitReady, WaitWarp, TriggerTalk, WaitOpen, InDialogue, DoubleVerify, PostClose, Done }
         private Phase _phase = Phase.WaitReady;
+        private readonly SelfTestProgress _stall = new("MsgSkip");
 
         private int _warpMap = -1, _warpEntrance;
         private int _worker = -1, _talks = 1, _talkIndex;
@@ -129,6 +130,20 @@ namespace FFXU.Runtime.SelfTests
                 return;
             }
             if (s.Update != _lastUpdate) _lastUpdate = s.Update;
+
+            double stallLimit = _phase switch
+            {
+                Phase.WaitReady => 150,
+                Phase.WaitWarp => 60,
+                Phase.TriggerTalk => 10,
+                Phase.WaitOpen => 10,
+                Phase.InDialogue => 120,
+                Phase.DoubleVerify => 30,
+                Phase.PostClose => 30,
+                _ => 0,
+            };
+            if (stallLimit > 0 && _stall.Check(now, (int)_phase, 0, stallLimit, $"the msg-skip {_phase} step to finish"))
+            { Finish(false, _stall.Message); return; }
 
             switch (_phase)
             {

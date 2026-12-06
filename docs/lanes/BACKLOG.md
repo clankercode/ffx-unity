@@ -293,6 +293,14 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   asked for in the frame that draws it: ask on the next frame, as `ReadShots` does; (2) not run on IL2CPP yet
   (P/Invokes in `SaveLocks`); (3) the cold Esc open (18.7-19.3 ms, plus 7.6 ms for the map still the first time) is
   lane B123 `menu-open`.
+  **(1) and the restore wait done by B129 `ui-hitches`, landed 015138f9** (Opus-high review: land with follow-ups,
+  4 fixes: a restore into a new room kept the room change, the cached Esc still notices moved or hidden parts, the
+  report names its longest frame, the kept still has the right size at UI scale 1.25). Bug report on Vulkan: main
+  work mean 3.4 / p99 9.2 ms; restore waits 0 ms (was 32.9). Left, from `.scratch/landed/ui-hitches/REVIEW.md`:
+  (a) the quick save's notice picture decodes on the main thread (`Ui.ShowNoticePicture` → `SaveThumbnail.Decode`,
+  the remaining 12-14 ms report frame): decode on a worker; (b) `PcMenuBench`'s 1.0 ms x-left gate fails at 1×
+  too: take a median of several opens or gate on work minus baseline; (c) `PcMenuBackdrop.WarmResting` encodes on
+  the read-back callback (warm-up, once); (d) the Vulkan restore not re-run in review.
 - **"Light.shadowResolution is compatible only with the Built-In Render Pipeline"** logged about 1,300 times per
   20 s run (`ShadowView.Light()`, every call): B114 `char-shadows` removed the line (landed 29aead62); check the
   next build's log is quiet.
@@ -322,6 +330,7 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   room loaded, so after F7 to Classic (or a Foliage Quality change) without a room change, animated textures on those
   surfaces stop refreshing on the map until the next room load. No crash or blank map. Fix: re-read the room's
   materials on a look or foliage change (`LiveLook` already signals it). `.scratch/landed/minimap-kilika/REVIEW.md`.
+  **Done by B129 `ui-hitches`, landed 015138f9** (`MapRenderer.RebindMaterials` on a look or foliage change).
 - **An item's name came out in Japanese on an English run** (review-cloister, 2026-12-05). The cloister skip's
   "Prize taken" line showed "ワイズロッド" (Rod of Wisdom) on an x-left run whose system language was en_US. The name
   comes from `Ui.PickupName` (`_text.Raw(c.Name)`), the same lookup the pickup toasts use, so the toasts may do it
@@ -441,12 +450,21 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 - **One list of self-ending flags** (B6's review, 2026-12-04). The flags that make a run end itself are listed three
   times: `Boot.SelfEndingFlags`, `FpsHud.AutomationPrefixes` and `GameHost.IsToolRun`. Have `FpsHud` and `GameHost`
   call `Boot.IsSelfEnding`. Small; it goes to the next lane that touches `Boot` or `FpsHud`.
+  **Done by B128 `selftest-stall`, landed 2ea01c3b** (`Boot.IsSelfEndingArg`, used by all three).
 
 - **The other self-checks that press still wait for their timeout** (B16 slice 2's review, 2026-12-04).
   `--selftest-ux` now fails 5 s after its step stops advancing and lists what it waited for. `--selftest-menu`,
   `--selftest-battle`, `--selftest-title` and `--selftest-speed` (`UiSelfTest`) still run to `--selftest-timeout`
   (100 s), against RULES.md's 5 s rule. Give them the same rule (`UxStalled` generalised by check). Small; the next
   lane that touches `UiSelfTest`.
+  **Done by B128 `selftest-stall`, landed 2ea01c3b** (test tooling, no owner check; review
+  `.scratch/landed/selftest-stall/REVIEW.md`): one stall rule for 48 self-tests (`SelfTestProgress`: a step and a
+  motion value, 5 s with neither changing fails, `--selftest-stall=S`), room loads restart the window (at most
+  60 s), boot and field waits share `BootStallSeconds` = 120 s, `--selftest-plant-stall` proves it fails in 5 s.
+  Left: (a) `--selftest-menu` fails 3/3 on x-left at phase 2 (the Down tap is never acted on: cursor at 0 for 90 s
+  with the menu shown and focus true; passes on x-boss); it predates B128 (the old code timed out at the same
+  place) and is the same family as `--selftest-ux` phase 2 (B98); (b) PcMenuBench and Display still use
+  `frameCount` as motion inside steps that have their own caps.
 - **The new-game choices step instead of fading** (owner, 2026-12-04, build 020: "when choosing sphere grid and
   music type: it feels like it lags when fading them in and out. fps graph says smooth 60 tho"). Likely cause, not
   yet confirmed: `MessageView.Render` draws a window at 65% opacity while the game opens or closes it (`State` 1
@@ -1179,6 +1197,13 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Left, from `.scratch/landed/ssao-normals/REVIEW.md`: (1) `BattlePortraits.DrawCell` logs a null-material
   exception in battles (older than B124); (2) `SsaoSelfTest` uses reflection, check it under IL2CPP; (3)
   `--ao=low|high` both mean On; (4) `ClassicMap` gains 64 shader variants (build time only).
+  **(1)-(3) done by B130 `log-exceptions`, landed 268083f3** (owner check 126; review
+  `.scratch/landed/log-exceptions/REVIEW.md`): `CachedDraws` checks kept draw lists where they are drawn
+  (BattlePortraits, LoadingView, SpoilsModelStage), battles 277-304 exception lines → 0; `tools/log-scan.py` in
+  release.sh (fails on a repeat) and xleft.sh (warns); `--ao` low/high refused once; link.xml keeps URP's SSAO types.
+  Left: (a) `docs/dev-tools.md` should name SpoilsModelStage beside the other `CachedDraws` users; (b) a B105-style
+  test for release.sh's `run_check` summary path (the `set -e` exit it had); (c) the Garuda portraits self-test
+  still times out in phase 1 (scripted battle).
 - **B122 `fire-sizes` landed c39a08e9** (owner check 119; review `.scratch/landed/fire-sizes/REVIEW.md`): every
   catalogued fire is sized from its own Classic draws (no hand `scaleMul`/`offsetYMul`), `Fp_End` read, a native test
   over every `mapout.vpa` table. Follow-ups: (1) the Al Bhed Home and Bikanel wreckage fires are much brighter than
@@ -1241,6 +1266,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     pages), including Yunalesca's three forms and the form transition clips. Port ideas and look, not ImGui code.
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
+
+- **Rejoin after a failed resume** (ffx-multiplayer, 2026-12-07, mod main d349770; spec `docs/design.md` §3.11; no
+  wire change, vectors byte-equal, relay unchanged). After a cut longer than the relay's resume grace, the desktop
+  client redials for up to 120 s with backoff and jitter, on network failures only, and rejoins its room on the
+  Welcome; a relay error or a 4xx ends the rejoin at once. Mirror it only when FFXU builds a client with a reconnect
+  path.
 
 - **G5b Wakka Slots hold** (ffx-multiplayer, 2026-12-07, mod main 725c593; spec `docs/design.md` G5b; no wire or
   vector change). Behind `FFXMP_G5B_HOLD` (unset = no change). On: a shared battle holds Wakka's reel result for one
