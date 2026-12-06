@@ -26,26 +26,48 @@ namespace FFXU.Runtime.Looks.Fire
     internal static class FireDetector
     {
         /// <summary>
-        /// The most fires taken in one room (lane B65: Kilika temple, klyt05, has 12 brazier cards; lane B97: Kilika
-        /// dock, ptkl01, has 15 torch cards fp4..fp18 — at 12, three dropped in and out of the cap and churned hidden
-        /// cards). A fire past it keeps the game's card: only a detected fire's card is hidden.
+        /// The most fires taken in one room (lane B65: Kilika temple, klyt05; lane B97: Kilika dock, ptkl01, 15 torches;
+        /// lane B110: raised to 32 so big rooms such as Kilika temple courtyard, klyt03, with 16 braziers never crowd
+        /// out or churn). A fire past it keeps the game's card: only a detected fire's card is hidden.
         /// </summary>
-        internal const int MaxDetected = 16;
-        // effects measured per capture before the shape filters (more than are kept, so a glow can't crowd out a fire)
-        private const int BucketCapacity = 32;
-        /// <summary>The least height over width (of the effect's draws together) taken as a flame, not a glow.</summary>
+        internal const int MaxDetected = 32;
+        // effects measured per capture before the shape/colour filters (holds every additive -fp program in a room)
+        private const int BucketCapacity = 64;
+        /// <summary>The least height over width (of the effect's draws together, or a multi-draw flame's core draw) taken as a flame, not a glow.</summary>
         internal const float MinFlameAspect = 1.15f;
+        /// <summary>Combined height/width floor when a multi-draw effect already has a tall flame draw (&gt;= <see cref="MinFlameAspect"/>).</summary>
+        internal const float MinMultiDrawFlameAspect = 0.85f;
+        /// <summary>Upper bounds of a single brazier/niche flame (covers Kilika temple's tall niche flames while excluding room-wide glows).</summary>
+        internal const float MaxFlameSpanY = 120f;
+        internal const float MaxFlameHoriz = 64f;
+        /// <summary>Minimum mean vertex alpha of a warm additive flame draw (skips 2–4% opacity heat-shimmer overlays such as klyt01-fp13/14).</summary>
+        internal const float MinFlameAlpha = 0.08f;
+        /// <summary>Dev-only census flag (<c>--fire-census-legacy</c>): reproduces pre-B110 detection/cap/expiry rules for exact before/after census comparisons.</summary>
+        internal static bool LegacyDetection;
 
         private struct Bucket
         {
             public string Id;
             public Vector3 Min;
             public Vector3 Max;
-            public int Draws;
+            public int WarmDraws;
+            public int WarmVerts;
+            public float MaxWarmDrawAspect;
+            public float AllR;
+            public float AllG;
+            public float AllB;
+            public float AllA;
+            public int AllVerts;
             public bool Own;
         }
 
         private static readonly Bucket[] Buckets = new Bucket[BucketCapacity];
+        private static readonly int[] Order = new int[BucketCapacity];
+        private static readonly float[] EmittedCx = new float[MaxDetected];
+        private static readonly float[] EmittedCz = new float[MaxDetected];
+        private static readonly float[] EmittedMinY = new float[MaxDetected];
+        private static readonly float[] EmittedMaxY = new float[MaxDetected];
+        private static readonly float[] EmittedHoriz = new float[MaxDetected];
 
         /// <summary>
         /// Computes bounds of a single effect id (e.g. <c>znkd06-fp0</c>) from the capture. Prefers additive
@@ -180,7 +202,7 @@ namespace FFXU.Runtime.Looks.Fire
 
                 Vector3 dMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
                 Vector3 dMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
-                float rSum = 0f, gSum = 0f, bSum = 0f;
+                float rSum = 0f, gSum = 0f, bSum = 0f, aSum = 0f;
                 int valid = 0;
                 int idxEnd = Math.Min(d.IndexFirst + d.IndexCount, frame.Indices.Length);
                 for (int k = d.IndexFirst; k + 2 < idxEnd; k += 3)
@@ -195,25 +217,11 @@ namespace FFXU.Runtime.Looks.Fire
                     if (Vector3.Cross(p1 - p0, p2 - p0).sqrMagnitude <= 1e-8f) continue;
                     var c0 = frame.Colours[v0]; var c1 = frame.Colours[v1]; var c2 = frame.Colours[v2];
                     if (EffectDrawView.Unset(c0) || EffectDrawView.Unset(c1) || EffectDrawView.Unset(c2)) continue;
-                    AccumulateDrawVertex(p0, c0, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref valid);
-                    AccumulateDrawVertex(p1, c1, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref valid);
-                    AccumulateDrawVertex(p2, c2, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref valid);
+                    AccumulateDrawVertex(p0, c0, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref aSum, ref valid);
+                    AccumulateDrawVertex(p1, c1, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref aSum, ref valid);
+                    AccumulateDrawVertex(p2, c2, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref aSum, ref valid);
                 }
                 if (valid < 3) continue;
-
-                float r = rSum / valid, g = gSum / valid, b = bSum / valid;
-                // Must be distinctly warm fire-coloured (orange/amber/gold), not white/blue/green/violet.
-                if (r < 0.28f || r <= b * 1.65f || g < b * 1.05f || g > r * 1.05f) continue;
-
-                float spanX = dMax.x - dMin.x;
-                float spanY = dMax.y - dMin.y;
-                float spanZ = dMax.z - dMin.z;
-                float horiz = Mathf.Max(spanX, spanZ);
-                // Big flame cards / braziers: exclude tiny sparks and huge room/sky glows.
-                // Already-accepted own cards keep tracking through steep camera tilts (shorter projected spanY).
-                float minSpanY = isOwn ? 1.5f : 3.5f;
-                float minHoriz = isOwn ? 1.5f : 2.2f;
-                if (spanY < minSpanY || spanY > 32f || horiz < minHoriz || horiz > 28f) continue;
 
                 int bIdx = -1;
                 for (int k = 0; k < bucketCount; k++)
@@ -228,65 +236,180 @@ namespace FFXU.Runtime.Looks.Fire
                 {
                     if (bucketCount >= BucketCapacity) continue;
                     bIdx = bucketCount++;
-                    Buckets[bIdx] = new Bucket { Id = id, Min = dMin, Max = dMax, Draws = 1, Own = isOwn };
+                    Buckets[bIdx] = new Bucket { Id = id, Own = isOwn };
+                }
+
+                // Lane B110: accumulate additive vertex colour across ALL draws of this field program so a
+                // predominantly green or neutral effect (e.g. green wall sconces or white spark bursts) never flickers
+                // into Remastered orange fire when one draw briefly shifts warmer.
+                var bk = Buckets[bIdx];
+                bk.AllR += rSum;
+                bk.AllG += gSum;
+                bk.AllB += bSum;
+                bk.AllA += aSum;
+                bk.AllVerts += valid;
+                bk.Own |= isOwn;
+
+                bool legacy = LegacyDetection;
+                float r = rSum / valid, g = gSum / valid, b = bSum / valid, a = aSum / valid;
+                // Must be distinctly warm fire-coloured (orange/amber/gold) and visible, not white/blue/green/violet or
+                // near-invisible heat-shimmer puffs.
+                if ((!legacy && a < MinFlameAlpha) || r < 0.28f || r <= b * 1.65f || g < b * 1.05f || g > r * 1.05f)
+                {
+                    Buckets[bIdx] = bk;
+                    continue;
+                }
+
+                float spanX = dMax.x - dMin.x;
+                float spanY = dMax.y - dMin.y;
+                float spanZ = dMax.z - dMin.z;
+                float horiz = Mathf.Max(spanX, spanZ);
+                // Big flame cards / braziers: exclude tiny sparks and huge room/sky glows.
+                // Already-accepted own cards keep tracking through steep camera tilts and tall plume peaks.
+                float minSpanY = isOwn ? 1.5f : 3.5f;
+                float minHoriz = isOwn ? 1.5f : 2.2f;
+                float maxSpanY = legacy ? 32f : (isOwn ? 140f : MaxFlameSpanY);
+                float maxHoriz = legacy ? 28f : MaxFlameHoriz;
+                if (spanY < minSpanY || spanY > maxSpanY || horiz < minHoriz || horiz > maxHoriz)
+                {
+                    Buckets[bIdx] = bk;
+                    continue;
+                }
+
+                float drawAspect = horiz > 1e-4f ? spanY / horiz : 0f;
+                if (bk.WarmDraws == 0)
+                {
+                    bk.Min = dMin;
+                    bk.Max = dMax;
+                    bk.MaxWarmDrawAspect = drawAspect;
                 }
                 else
                 {
-                    var bk = Buckets[bIdx];
                     bk.Min = Vector3.Min(bk.Min, dMin);
                     bk.Max = Vector3.Max(bk.Max, dMax);
-                    bk.Draws++;
-                    bk.Own |= isOwn;
-                    Buckets[bIdx] = bk;
+                    if (drawAspect > bk.MaxWarmDrawAspect) bk.MaxWarmDrawAspect = drawAspect;
                 }
+                bk.WarmDraws++;
+                bk.WarmVerts += valid;
+                Buckets[bIdx] = bk;
             }
 
-            // Emit already-owned fires first so a room with > MaxDetected fires never churns locked anchors when
-            // draw order shifts; remaining slots up to MaxDetected take unowned newcomers.
-            for (int pass = 0; pass < 2 && output.Count < MaxDetected; pass++)
+            // Stable insertion sort on bucket indices: already-owned fires first (so a room past MaxDetected never
+            // churns locked anchors when draw order shifts), then richest warm geometry first (WarmVerts descending)
+            // so primary multi-quad braziers always beat co-located single-quad glow helpers or spark bursts while
+            // equal-sized fires preserve exact capture order.
+            bool legacyEmit = LegacyDetection;
+            int cap = legacyEmit ? 16 : MaxDetected;
+            for (int k = 0; k < bucketCount; k++) Order[k] = k;
+            for (int i = 1; i < bucketCount; i++)
             {
-                bool wantOwn = pass == 0;
-                for (int k = 0; k < bucketCount && output.Count < MaxDetected; k++)
+                int idx = Order[i];
+                var cur = Buckets[idx];
+                int j = i - 1;
+                while (j >= 0 && BucketPrecedes(in cur, in Buckets[Order[j]], legacyEmit))
                 {
-                    var bk = Buckets[k];
-                    if (bk.Own != wantOwn) continue;
-                    float spanX = bk.Max.x - bk.Min.x;
-                    float spanY = bk.Max.y - bk.Min.y;
-                    float spanZ = bk.Max.z - bk.Min.z;
-                    float horiz = Mathf.Max(spanX, spanZ);
-                    // Reject wide scattered particle fields spanning across a whole room.
-                    if (horiz > 30f || spanY > 34f) continue;
-                    // A flame stands taller than it is wide; a lamp's round glow card is square. The S.S. Liki's deck
-                    // lamps (slik04, nine warm additive glows, height/width 1.04) were turned into fires; Kilika
-                    // temple's braziers (klyt05) measure 1.22 to 1.74. Once accepted, keep an active fire through steep
-                    // camera pitches or brief particle-cycle dips so it never blinks off while its card stays hidden.
-                    if (!bk.Own && spanY < horiz * MinFlameAspect) continue;
-                    float radius = Mathf.Clamp(horiz * 0.50f, 2.0f, 8.0f);
-                    float height = Mathf.Clamp(spanY, 4.0f, 18.0f);
-                    var obs = FireObservation.FromBounds(bk.Min, bk.Max, 0.12f, radius, height);
-                    output.Add(new FireSource
-                    {
-                        Base = obs.Base,
-                        Radius = radius,
-                        Height = height,
-                        LightRadius = LightRadiusFor(radius),
-                        // lane B65: the pass stops short, as the campfire's does (the cube covered the screen near a brazier)
-                        LightReach = LightReachFor(radius),
-                        Intensity = 0.65f,
-                        LightPower = 0.45f,
-                        Seed = HashId(bk.Id)
-                    });
-                    ids?.Add(bk.Id);
-                    observations?.Add(obs);
+                    Order[j + 1] = Order[j];
+                    j--;
                 }
+                Order[j + 1] = idx;
+            }
+
+            int emitted = 0;
+            for (int o = 0; o < bucketCount && output.Count < cap; o++)
+            {
+                var bk = Buckets[Order[o]];
+                if (bk.WarmDraws == 0 || bk.AllVerts <= 0) continue;
+
+                // Bucket-wide colour hue & opacity check: reject predominantly green/cyan/neutral effects or faint
+                // 2–4% opacity heat-shimmer bursts even if one sub-draw momentarily dipped into the warm window.
+                if (!legacyEmit)
+                {
+                    float allR = bk.AllR / bk.AllVerts;
+                    float allG = bk.AllG / bk.AllVerts;
+                    float allB = bk.AllB / bk.AllVerts;
+                    float allA = bk.AllA / bk.AllVerts;
+                    if (allA < MinFlameAlpha || allG > allR * 1.05f || allR <= allB * 1.30f) continue;
+                }
+
+                float spanX = bk.Max.x - bk.Min.x;
+                float spanY = bk.Max.y - bk.Min.y;
+                float spanZ = bk.Max.z - bk.Min.z;
+                float horiz = Mathf.Max(spanX, spanZ);
+                // Reject wide scattered particle fields spanning across a whole room.
+                float maxBucketSpanY = legacyEmit ? 34f : (bk.Own ? 140f : MaxFlameSpanY);
+                float maxBucketHoriz = legacyEmit ? 30f : MaxFlameHoriz;
+                if (horiz > maxBucketHoriz || spanY > maxBucketSpanY) continue;
+
+                // A flame stands taller than it is wide; a lamp's round glow card is square (slik04: 1.04) and a flat
+                // fire pit is wide (klyt03-fp16: 0.33). Multi-draw braziers whose tight core flame is tall (>= 1.15)
+                // but whose surrounding particle plume widens the merged AABB to ~0.9-1.1 still count when combined
+                // aspect >= 0.85. Once accepted, keep an active fire through steep camera pitches or brief cycles.
+                bool tallEnough = spanY >= horiz * MinFlameAspect
+                    || (!legacyEmit && bk.WarmDraws >= 2 && bk.MaxWarmDrawAspect >= MinFlameAspect && spanY >= horiz * MinMultiDrawFlameAspect);
+                if (!bk.Own && !tallEnough) continue;
+
+                // Spatial deduplication (lane B110): skip co-located helper effects (e.g. separate glow/ember-ring
+                // field programs sitting on the same brazier, or intermittent spark bursts cycling over braziers).
+                float cx = (bk.Min.x + bk.Max.x) * 0.5f;
+                float cz = (bk.Min.z + bk.Max.z) * 0.5f;
+                if (!legacyEmit)
+                {
+                    bool duplicate = false;
+                    for (int e = 0; e < emitted; e++)
+                    {
+                        float xzThresh = Mathf.Clamp(EmittedHoriz[e] * 0.65f, 6.0f, 14.0f);
+                        float dx = cx - EmittedCx[e];
+                        float dz = cz - EmittedCz[e];
+                        if (dx * dx + dz * dz <= xzThresh * xzThresh
+                            && bk.Min.y <= EmittedMaxY[e] + 4.0f
+                            && bk.Max.y >= EmittedMinY[e] - 4.0f)
+                        {
+                            duplicate = true;
+                            break;
+                        }
+                    }
+                    if (duplicate) continue;
+                }
+
+                EmittedCx[emitted] = cx;
+                EmittedCz[emitted] = cz;
+                EmittedMinY[emitted] = bk.Min.y;
+                EmittedMaxY[emitted] = bk.Max.y;
+                EmittedHoriz[emitted] = horiz;
+                emitted++;
+
+                float radius = legacyEmit ? Mathf.Clamp(horiz * 0.50f, 2.0f, 8.0f) : Mathf.Clamp(horiz * 0.42f, 2.0f, 16.0f);
+                float height = legacyEmit ? Mathf.Clamp(spanY, 4.0f, 18.0f) : Mathf.Clamp(spanY, 4.0f, 72.0f);
+                var obs = FireObservation.FromBounds(bk.Min, bk.Max, 0.12f, radius, height);
+                output.Add(new FireSource
+                {
+                    Base = obs.Base,
+                    Radius = radius,
+                    Height = height,
+                    LightRadius = LightRadiusFor(radius),
+                    // lane B65: the pass stops short, as the campfire's does (the cube covered the screen near a brazier)
+                    LightReach = LightReachFor(radius),
+                    Intensity = 0.65f,
+                    LightPower = 0.45f,
+                    Seed = HashId(bk.Id)
+                });
+                ids?.Add(bk.Id);
+                observations?.Add(obs);
             }
             // the buckets hold strings the capture owns: let them go
             for (int k = 0; k < bucketCount; k++) Buckets[k].Id = null!;
         }
 
+        private static bool BucketPrecedes(in Bucket a, in Bucket b, bool legacy)
+        {
+            if (a.Own != b.Own) return a.Own;
+            if (legacy) return false;
+            return a.WarmVerts > b.WarmVerts;
+        }
+
         private static void AccumulateDrawVertex(in Vector3 p, in Color c,
             ref Vector3 dMin, ref Vector3 dMax,
-            ref float rSum, ref float gSum, ref float bSum, ref int valid)
+            ref float rSum, ref float gSum, ref float bSum, ref float aSum, ref int valid)
         {
             if (p.x < dMin.x) dMin.x = p.x;
             if (p.y < dMin.y) dMin.y = p.y;
@@ -297,6 +420,7 @@ namespace FFXU.Runtime.Looks.Fire
             rSum += c.r;
             gSum += c.g;
             bSum += c.b;
+            aSum += c.a;
             valid++;
         }
 

@@ -208,8 +208,8 @@ namespace FFXU.Runtime
         /// <summary><c>cull</c>, <c>depth_func</c> (null: none, or not a string).</summary>
         public string? Cull, DepthFunc;
 
-        /// <summary><c>front_ccw</c>, <c>depth_write</c>, <c>depth_test</c> (null: none, or not a bool).</summary>
-        public bool? FrontCcw, DepthWrite, DepthTest;
+        /// <summary><c>front_ccw</c>, <c>depth_write</c>, <c>depth_test</c>, <c>alpha_to_coverage</c> (null: none, or not a bool).</summary>
+        public bool? FrontCcw, DepthWrite, DepthTest, AlphaToCoverage;
 
         /// <summary><c>blend</c>: render target 0's factors and operation (null: none or not an object); each null when not a string.</summary>
         public (string? Src, string? Dst, string? Op)? Blend;
@@ -230,6 +230,7 @@ namespace FFXU.Runtime
                     case "front_ccw": r.FrontCcw = Bool(p.Value); break;
                     case "depth_write": r.DepthWrite = Bool(p.Value); break;
                     case "depth_test": r.DepthTest = Bool(p.Value); break;
+                    case "alpha_to_coverage": r.AlphaToCoverage = Bool(p.Value); break;
                     case "blend" when p.Value is JObject:
                         string? src = null, dst = null, op = null;
                         foreach (var q in GltfExtras.Members(p.Value))

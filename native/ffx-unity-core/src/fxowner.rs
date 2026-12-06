@@ -58,9 +58,12 @@ const FP_RUN_SIZE: u32 = 0x80;
 /// placed by the record's matrix at `+0xc`).
 const FP_DISP: u32 = 0x00d3_0260;
 const FP_DISP_SIZE: u32 = 0x4c;
+/// `g_pppFpDisp`: the field effects' global display switch (0: all hidden).
+const FP_DISP_ON: u32 = 0x00ce_c1f0;
+/// `g_FpRun + 0`: entry not yet started (`-0x1000`).
+const FP_NOT_STARTED: u32 = 0xffff_f000;
 /// The display flags that put an entry at the display record's matrix
 /// instead of its table position: the sticking bits and `0x100`.
-#[cfg(test)]
 const PLACED_BY_MATRIX: u32 = 0x10f;
 /// A part's object list head.
 const PART_OBJECTS: u32 = 0x30;
@@ -69,8 +72,11 @@ const MAGIC_ID: u32 = 0x00c6_4ca0;
 const MAGIC_HANDLE: u32 = 0x00c6_4cac;
 /// At most this many objects are walked per part (a broken list stops).
 const MAX_OBJECTS: usize = 4096;
-/// The most entries a table has (113 in the archive's largest).
-const MAX_ENTRIES: u32 = 512;
+/// The most entries read from a table: as many run records as fit between
+/// `g_FpRun` and `g_FpDisp` (128; 113 in the archive's largest table). A
+/// larger count would read `g_FpDisp` as run records.
+const MAX_ENTRIES: u32 = (FP_DISP - FP_RUN) / FP_RUN_SIZE;
+const _: () = assert!(MAX_ENTRIES == 128 && FP_RUN + FP_RUN_SIZE * MAX_ENTRIES <= FP_DISP);
 
 /// An owner's kind, in the owner word's top byte.
 pub const KIND_FIELD: u32 = 1;
@@ -80,6 +86,23 @@ pub const KIND_MAGIC: u32 = 2;
 #[must_use]
 pub const fn owner(kind: u32, n: u32) -> u32 {
     (kind << 24) | (n & 0x00ff_ffff)
+}
+
+/// Lane B110: one entry of the active map's field-program table (`g_FpData`),
+/// carrying its source program index, live run/visibility state, and exact
+/// world transform (independent of game-camera culling).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FpEntry {
+    pub entry_index: u16,
+    pub prog_index: u16,
+    pub entry_id: u16,
+    /// Bit 0: active (`g_pppFpDisp != 0`, not hidden, started and running).
+    /// Bit 1: has_objects (`g_FpRun + 0x30 != 0`).
+    /// Bit 2: placed_by_matrix (`g_FpDisp + 0` has any bit of `0x10f`).
+    /// Bit 3: hidden (`g_FpDisp + 0` has bit `0x10`).
+    pub state_flags: u16,
+    pub pos: [f32; 3],
+    pub scale: [f32; 3],
 }
 
 /// The owners of one frame's draws.
@@ -95,6 +118,9 @@ pub struct Owners {
     /// object or placed by the display record's matrix (its draws then tell
     /// its place better).
     pub places: Places,
+    /// Lane B110: every entry of `g_FpData` with its source program index,
+    /// live state, world position, and scale.
+    pub fp_entries: Vec<FpEntry>,
 }
 
 /// The game's memory, read where it is mapped.
@@ -130,16 +156,21 @@ impl Mem {
 type Places = Vec<(u32, [f32; 3], u32)>;
 
 /// The objects of each running field-program entry: object address ->
-/// entry index; and each entry's place.
-fn field_objects(m: &Mem) -> (HashMap<u32, u32>, Places) {
+/// entry index; each entry's place; and the full `g_FpData` entry table.
+fn field_objects(m: &Mem) -> (HashMap<u32, u32>, Places, Vec<FpEntry>) {
     let mut objects = HashMap::new();
     let mut places = Vec::new();
+    let mut fp_entries = Vec::new();
     let Some(data) = m.u32(FP_DATA).filter(|&d| d != 0) else {
-        return (objects, places);
+        return (objects, places, fp_entries);
     };
+    let fp_disp_on = m.u32(FP_DISP_ON).unwrap_or(1) != 0;
     let count = u32::from(m.u16(data + 4).unwrap_or(0)).min(MAX_ENTRIES);
+    fp_entries.reserve(count as usize);
     for i in 0..count {
         let part = FP_RUN + FP_RUN_SIZE * i;
+        let disp = FP_DISP + FP_DISP_SIZE * i;
+        let entry = data + 0x20 + 0x50 * i;
         let mut obj = m.u32(part + PART_OBJECTS).unwrap_or(0);
         let mut n = 0;
         let mut any = false;
@@ -151,18 +182,56 @@ fn field_objects(m: &Mem) -> (HashMap<u32, u32>, Places) {
             obj = m.u32(obj).unwrap_or(0);
             n += 1;
         }
+        let table_pos = [
+            -m.f32(entry).unwrap_or(0.0),
+            -m.f32(entry + 4).unwrap_or(0.0),
+            m.f32(entry + 8).unwrap_or(0.0),
+        ];
+        let flags = m.u32(disp).unwrap_or(0);
         if any {
-            let entry = data + 0x20 + 0x50 * i;
-            let p = [
-                -m.f32(entry).unwrap_or(0.0),
-                -m.f32(entry + 4).unwrap_or(0.0),
-                m.f32(entry + 8).unwrap_or(0.0),
-            ];
-            let flags = m.u32(FP_DISP + FP_DISP_SIZE * i).unwrap_or(0);
-            places.push((owner(KIND_FIELD, i), p, flags));
+            places.push((owner(KIND_FIELD, i), table_pos, flags));
         }
+        let placed_by_matrix = (flags & PLACED_BY_MATRIX) != 0;
+        let pos = if placed_by_matrix {
+            [
+                -m.f32(disp + 0x3c).unwrap_or(0.0),
+                -m.f32(disp + 0x40).unwrap_or(0.0),
+                m.f32(disp + 0x44).unwrap_or(0.0),
+            ]
+        } else {
+            [
+                -m.f32(part + 0x40).unwrap_or(-table_pos[0]),
+                -m.f32(part + 0x44).unwrap_or(-table_pos[1]),
+                m.f32(part + 0x48).unwrap_or(table_pos[2]),
+            ]
+        };
+        let scale = [
+            m.f32(entry + 0x20).unwrap_or(1.0),
+            m.f32(entry + 0x24).unwrap_or(1.0),
+            m.f32(entry + 0x28).unwrap_or(1.0),
+        ];
+        let counter_raw = m.u32(part).unwrap_or(FP_NOT_STARTED);
+        let counter = counter_raw.cast_signed();
+        let hidden = (flags & 0x10) != 0;
+        let active = fp_disp_on && !hidden && counter_raw != FP_NOT_STARTED && counter <= 0;
+        let state_flags = u16::from(active)
+            | (u16::from(any) << 1)
+            | (u16::from(placed_by_matrix) << 2)
+            | (u16::from(hidden) << 3);
+        #[allow(clippy::cast_possible_truncation)]
+        let prog_index = m.u32(entry + 0x34).unwrap_or(0) as u16;
+        let entry_id = m.u16(entry + 0x44).unwrap_or(0);
+        #[allow(clippy::cast_possible_truncation)]
+        fp_entries.push(FpEntry {
+            entry_index: i as u16,
+            prog_index,
+            entry_id,
+            state_flags,
+            pos,
+            scale,
+        });
     }
-    (objects, places)
+    (objects, places, fp_entries)
 }
 
 /// The loaded spell overlay's image range and id, if one is loaded.
@@ -182,7 +251,7 @@ fn magic_range(m: &Mem) -> Option<(u32, u32, u32)> {
 
 /// The owners of `frame`'s draws, read from the game's memory now.
 fn resolve(m: &Mem, frame: &ffx_host::vfx::Frame) -> Owners {
-    let (objects, places) = field_objects(m);
+    let (objects, places, fp_entries) = field_objects(m);
     let magic = magic_range(m);
     let draws = frame
         .draws
@@ -211,6 +280,7 @@ fn resolve(m: &Mem, frame: &ffx_host::vfx::Frame) -> Owners {
         update: frame.update,
         draws,
         places,
+        fp_entries,
     }
 }
 
@@ -232,6 +302,35 @@ pub fn owners(update: u32) -> Option<Arc<Owners>> {
         .rev()
         .find(|o| o.update == update)
         .cloned()
+}
+
+/// Lane B110: the newest stored owners snapshot (for live `g_FpData` inspection).
+#[must_use]
+pub fn latest_owners() -> Option<Arc<Owners>> {
+    kept().lock().ok()?.back().cloned()
+}
+
+/// Lane B110: encodes `fp_entries` as a little-endian byte buffer:
+/// `u32 count`, then `count` 32-byte records:
+/// `[u16 entry_index, u16 prog_index, u16 entry_id, u16 state_flags, f32 px, py, pz, sx, sy, sz]`.
+#[must_use]
+pub fn encode_fp_entries(entries: &[FpEntry]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(4 + entries.len() * 32);
+    let count = u32::try_from(entries.len()).unwrap_or(u32::MAX);
+    out.extend_from_slice(&count.to_le_bytes());
+    for e in entries {
+        out.extend_from_slice(&e.entry_index.to_le_bytes());
+        out.extend_from_slice(&e.prog_index.to_le_bytes());
+        out.extend_from_slice(&e.entry_id.to_le_bytes());
+        out.extend_from_slice(&e.state_flags.to_le_bytes());
+        for f in e.pos {
+            out.extend_from_slice(&f.to_le_bytes());
+        }
+        for f in e.scale {
+            out.extend_from_slice(&f.to_le_bytes());
+        }
+    }
+    out
 }
 
 /// Registers the observer that resolves each update's draws on the game
@@ -284,6 +383,14 @@ mod tests {
             update: 5,
             draws: vec![0, owner(KIND_FIELD, 3)],
             places: vec![(owner(KIND_FIELD, 3), [1.0, -2.0, 3.5], 0x100)],
+            fp_entries: vec![FpEntry {
+                entry_index: 3,
+                prog_index: 5,
+                entry_id: 12,
+                state_flags: 3,
+                pos: [1.0, -2.0, 3.5],
+                scale: [0.5, 0.5, 0.5],
+            }],
         };
         let v = encode(&o);
         assert_eq!(v[0], 2);
@@ -297,5 +404,15 @@ mod tests {
             0,
             "hidden is not placed by the matrix"
         );
+        let enc = encode_fp_entries(&o.fp_entries);
+        assert_eq!(enc.len(), 4 + 32);
+        assert_eq!(u32::from_le_bytes(enc[0..4].try_into().unwrap()), 1);
+        assert_eq!(u16::from_le_bytes(enc[4..6].try_into().unwrap()), 3);
+        assert_eq!(u16::from_le_bytes(enc[6..8].try_into().unwrap()), 5);
+        assert_eq!(u16::from_le_bytes(enc[8..10].try_into().unwrap()), 12);
+        assert_eq!(u16::from_le_bytes(enc[10..12].try_into().unwrap()), 3);
+        assert_eq!(f32::from_le_bytes(enc[16..20].try_into().unwrap()), -2.0);
+        assert_eq!(f32::from_le_bytes(enc[24..28].try_into().unwrap()), 0.5);
     }
+
 }
