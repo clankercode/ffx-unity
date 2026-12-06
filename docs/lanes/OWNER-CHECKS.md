@@ -791,6 +791,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     avatar with the outline. Fight with Auron, Kimahri and Lulu (long weapons) and Geneaux in Kilika woods: are the
     avatars and outlines right?
     Result:
+114. **Character shadows you can see in Remastered** (lane B114 `char-shadows`; landed 29aead62; next build). You
+    said the party's shadows were hard to see. A census of 74 rooms found three causes and fixed each by one rule:
+    the sharp shadow area now covers the usual camera distance, the biases no longer shrink limbs off the feet,
+    midtone dirt and stone keep their shadow, the sun stays between 38° and 62° high, and flat-lit or 2D rooms use
+    the soft ground shadow instead. Clear shadows went from 37 to 55 of 74 rooms (High); cost is flat. Walk Besaid
+    village and temple, Kilika port and woods and the Mi'ihen road in Game and Third person, Shadows High and Low:
+    are the shadows visible and grounded, with no flicker as you cross lit and dim areas?
+    Result:
 
 ## Done
 

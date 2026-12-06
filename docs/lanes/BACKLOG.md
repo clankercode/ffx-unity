@@ -271,8 +271,8 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   way (RULES: the class, not the instance), and add the bench to the release checks so it can't drift again.
   Start after B111 lands (it changes the menu's open path).
 - **"Light.shadowResolution is compatible only with the Built-In Render Pipeline"** logged about 1,300 times per
-  20 s run (`ShadowView.Light()`, every call): B114 `char-shadows` (in review) removes the line; check the log is
-  quiet after it lands.
+  20 s run (`ShadowView.Light()`, every call): B114 `char-shadows` removed the line (landed 29aead62); check the
+  next build's log is quiet.
 - **Every autosave copied twice, and "ffx_091 already exists"** (owner, 2026-12-06: "autosaves being copied twice to
   a new save each time when enabled in f12 menu"). Cause (lead, from the owner's two logs): two FFXU games were
   running at once (build 062 from 14:57 and build 065 from 18:15, same save folder), both with F12 "Copy every new
@@ -958,6 +958,13 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   **Landed 1458816** (owner check 50). Left from its review: R6's foliage and grass shaders don't mirror
   `FFXU_SHADOWS` yet (lane R9 `flora` owns those files now); `luca06`'s shadow wasn't pictured (no player control
   there); the Kilika walk self-check failed at (0,0,0) while the room shot passed; OpenGL Core cost wasn't measured.
+  **B114 `char-shadows` follow-ups** (landed 29aead62, owner check 114; review `.scratch/landed/char-shadows/REVIEW.md`):
+  - Rooms whose walkable floor is only screen-space `ClassicLayer` cards (`swin04`, `slik04`, `hiku00`) have no 3D
+    receiver under the leader and don't set `LayersOnly`: detect a missing 3D floor receiver and fall back to B57.
+  - `ClassicProjectedLayer.shader` is unused by `ClassicMaterials.cs`, and `ClassicSurface.hlsl:156` applies
+    `FfxuMapShadow` without a `_ShadowReceive` gate: add the gate if projected layers are wired up blended.
+  - Third-person zoomed out past 560 u (High) / 400 u (Low) loses real-time shadows at the shadow distance; scale
+    the distance with the zoom if anyone reports it.
   **Lane R7 `shadows` found** (2026-12-05): FFXU draws no blob shadows at all, in either look. The game's shadow
   quads go to `SceneInputs.chars.dyn_geo`, which nothing in FFXU reads. So Classic is missing the game's blobs today.
 - **Classic: draw the game's blob shadows** (from R7's finding above). Read `SceneInputs.chars.dyn_geo` and draw
@@ -1172,6 +1179,15 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     pages), including Yunalesca's three forms and the form transition clips. Port ideas and look, not ImGui code.
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
+
+- **G5b Wakka Slots hold** (ffx-multiplayer, 2026-12-07, mod main 725c593; spec `docs/design.md` G5b; no wire or
+  vector change). Behind `FFXMP_G5B_HOLD` (unset = no change). On: a shared battle holds Wakka's reel result for one
+  ordered proposal (the owner proposes, the others park); deadline the turn timeout + 5 s, or 15 s with no turn
+  limit, after which a game finishes its reels natively. Nothing to do until FFXU does overdrive minigames.
+- **Chat text: ZWJ policy** (exe-wasm-conversion, 2026-12-07; ffx-multiplayer `protocol.md` §6.2 step 4 and §6.3,
+  live in the browser build). U+200D is kept only between emoji (78 Extended_Pictographic ranges, Unicode 15.1);
+  player handles always drop it. A FFXU client that normalizes chat text must apply the same rule and pass
+  chat-vectors 534a6d76.
 
 - **Blitzball PvP, one team per player** (ffx-multiplayer, 2026-12-06, a design proposal only:
   `/data/ff33-wt/notes/mp-blitz/design-proposal.md`). A new channel 10 (Decide, Aim and a 30-tick hash) keeps both
