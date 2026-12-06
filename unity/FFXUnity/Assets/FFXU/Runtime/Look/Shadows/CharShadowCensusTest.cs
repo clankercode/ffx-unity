@@ -183,14 +183,29 @@ namespace FFXU.Runtime.Looks
 
         private IEnumerator LoadSpec(string spec)
         {
-            // Formats: "s7" (devsave 7), "w17" (load devsave 7 then warp 17), "s13w53" (devsave 13 then warp 53), "b7" (devsave 7 then battle 3,0,0)
+            // Formats: "s7" (devsave 7), "w17" (load devsave 7 then warp 17), "s13w53" (devsave 13 then warp 53),
+            // "b7" (devsave 7 then battle 3,0,0), or "b7:8-0-4" (devsave 7 then battle 8,0,4)
             spec = spec.Trim().ToLowerInvariant();
             if (string.IsNullOrEmpty(spec)) yield break;
             if (spec.StartsWith("b", StringComparison.Ordinal))
             {
-                int save = int.TryParse(spec.Substring(1), NumberStyles.Integer, CultureInfo.InvariantCulture, out int sv) ? sv : 7;
+                string body = spec.Substring(1);
+                int field = 3, group = 0, formation = 0;
+                int colon = body.IndexOf(':');
+                if (colon >= 0)
+                {
+                    var parts = body.Substring(colon + 1).Split('-');
+                    if (parts.Length == 3)
+                    {
+                        int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out field);
+                        int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out group);
+                        int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out formation);
+                    }
+                    body = body.Substring(0, colon);
+                }
+                int save = int.TryParse(body, NumberStyles.Integer, CultureInfo.InvariantCulture, out int sv) ? sv : 7;
                 yield return LoadDevSave(save, 8.0, true);
-                yield return EnterBattle(3, 0, 0);
+                yield return EnterBattle(field, group, formation);
                 yield break;
             }
             int wIdx = spec.IndexOf('w');
@@ -227,7 +242,7 @@ namespace FFXU.Runtime.Looks
                 Log($"battle {field},{group},{formation} refused: {game.LastError}");
                 yield break;
             }
-            double end = Time.realtimeSinceStartupAsDouble + 15.0;
+            double end = Time.realtimeSinceStartupAsDouble + 18.0;
             double readySince = -1;
             while (Time.realtimeSinceStartupAsDouble < end)
             {
@@ -239,7 +254,8 @@ namespace FFXU.Runtime.Looks
                 if (ok)
                 {
                     if (readySince < 0) readySince = Time.realtimeSinceStartupAsDouble;
-                    if (Time.realtimeSinceStartupAsDouble - readySince >= 1.5) yield break;
+                    // Wait past the battle shatter transition so the settled 3D arena is measured/captured.
+                    if (Time.realtimeSinceStartupAsDouble - readySince >= 4.5) yield break;
                 }
                 else readySince = -1;
                 yield return null;
@@ -810,6 +826,7 @@ namespace FFXU.Runtime.Looks
             var s = Host.View.Current;
             if (s == null) yield break;
             string key = ShadowRule.Key(s.World.Level ?? "");
+            string safeSpec = spec.Replace(':', '_');
             var modes = Cameras.CameraModes.Instance;
 
             Host.HoldPause(this, true);
@@ -820,29 +837,29 @@ namespace FFXU.Runtime.Looks
             yield return WaitFrames(4, $"shots {key}: game cam");
             UI.OptionsPanel.ApplyShadowsForRun((int)ShadowLevel.High);
             yield return Seconds(0.4, $"shots {key}: game high");
-            yield return SaveFullShot($"{tag}-{key}-{spec}-game-high.png");
+            yield return SaveFullShot($"{tag}-{key}-{safeSpec}-game-high.png");
             if (bothQualities)
             {
                 UI.OptionsPanel.ApplyShadowsForRun((int)ShadowLevel.Low);
                 yield return Seconds(0.4, $"shots {key}: game low");
-                yield return SaveFullShot($"{tag}-{key}-{spec}-game-low.png");
+                yield return SaveFullShot($"{tag}-{key}-{safeSpec}-game-low.png");
             }
 
             // Third person (unpause briefly so CameraModes transitions to Third, then pause for crisp still)
             Host.HoldPause(this, false);
-            if (modes != null && s.World.PlayerControl)
+            if (modes != null && s.World.PlayerControl && !s.World.Battle)
             {
                 modes.Ask(Cameras.CameraMode.Third);
                 yield return Seconds(0.7, $"shots {key}: third person");
                 Host.HoldPause(this, true);
                 UI.OptionsPanel.ApplyShadowsForRun((int)ShadowLevel.High);
                 yield return Seconds(0.4, $"shots {key}: third high");
-                yield return SaveFullShot($"{tag}-{key}-{spec}-third-high.png");
+                yield return SaveFullShot($"{tag}-{key}-{safeSpec}-third-high.png");
                 if (bothQualities)
                 {
                     UI.OptionsPanel.ApplyShadowsForRun((int)ShadowLevel.Low);
                     yield return Seconds(0.4, $"shots {key}: third low");
-                    yield return SaveFullShot($"{tag}-{key}-{spec}-third-low.png");
+                    yield return SaveFullShot($"{tag}-{key}-{safeSpec}-third-low.png");
                 }
                 Host.HoldPause(this, false);
                 modes.Ask(Cameras.CameraMode.Game);
