@@ -26,7 +26,8 @@ namespace FFXU.Runtime.UI.Battle
     /// <item><c>--drops-3d-clip=DIR</c>: captures every rendered frame at 60 fps from the battle-end fade through
     /// results opening and 2.5 s of 3D spoil rotation.</item>
     /// <item><c>--drops-3d-cost</c>: uncapped 3 rounds × 4 s alternating 3D spoils off vs on, reporting main-thread
-    /// work (minus waits), render thread, GPU, and frame gap as mean/p95/p99, plus opening-frame time.</item>
+    /// work (minus waits), render thread, GPU, and frame gap as mean/p95/p99, plus opening-frame time and managed
+    /// bytes per frame (Boehm's running total; "n/a" where the player's Mono does not export it).</item>
     /// <item><c>--drops-3d-leak=N</c>: runs N consecutive real battles (20 for sign-off), checking that every close
     /// leaves no spoil render texture, stage or model alive (counted by name among Unity's objects), that the
     /// render texture count is not still growing at the last close, and what memory did. Fastest with
@@ -466,16 +467,19 @@ namespace FFXU.Runtime.UI.Battle
             var render = Recorder(ProfilerCategory.Internal, "CPU Render Thread Frame Time");
             var presentWait = Recorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
             var targetWait = Recorder(ProfilerCategory.Internal, "WaitForTargetFPS");
-            var gc = Recorder(ProfilerCategory.Memory, "GC Allocated In Frame");
-
+            // Managed allocation per frame comes from Boehm's running total (AllocatedBytes below): Mono's own count
+            // reads 0 in players, and the profiler's per-frame GC counter is not there either. The total covers every
+            // thread, so the lists are sized once and nothing of this check allocates inside a measured pass.
             const int rounds = 3;
             const double seconds = 4.0;
-            var mainWork = new[] { new List<double>(), new List<double>() };
-            var renderWork = new[] { new List<double>(), new List<double>() };
-            var gpuWork = new[] { new List<double>(), new List<double>() };
-            var frameGap = new[] { new List<double>(), new List<double>() };
+            const int room = 16384;
+            var mainWork = new[] { new List<double>(room), new List<double>(room) };
+            var renderWork = new[] { new List<double>(room), new List<double>(room) };
+            var gpuWork = new[] { new List<double>(room), new List<double>(room) };
+            var frameGap = new[] { new List<double>(room), new List<double>(room) };
             var gcBytes = new double[2];
             var gcFrames = new int[2];
+            bool gcKnown = AllocatedBytes() >= 0;
 
             long[] drawsDelta = new long[2];
             for (int round = 0; round < rounds; round++)
@@ -503,13 +507,16 @@ namespace FFXU.Runtime.UI.Battle
                     yield return new WaitForSecondsRealtime(0.8f);
 
                     long drawsStart = view.ModelsStage.AtlasDraws;
+                    long gcLast = AllocatedBytes();
                     double until = Time.realtimeSinceStartupAsDouble + seconds;
                     while (Time.realtimeSinceStartupAsDouble < until)
                     {
                         yield return null;
                         frameGap[p].Add(Time.unscaledDeltaTime * 1000.0);
-                        // whole frames while the results are open with the spoils off vs on (managed + native allocs)
-                        if (gc.Valid && gc.Count > 0 && gc.LastValue > 0) { gcBytes[p] += gc.LastValue; gcFrames[p]++; }
+                        // frames of the open results screen on which anything was allocated on the managed heap
+                        long gcNow = AllocatedBytes();
+                        if (gcNow > gcLast) { gcBytes[p] += gcNow - gcLast; gcFrames[p]++; }
+                        if (gcNow >= 0) gcLast = gcNow;
                         if (main.Valid && main.Count > 0 && main.LastValue > 0)
                         {
                             double m = main.LastValue * 1e-6;
@@ -538,7 +545,6 @@ namespace FFXU.Runtime.UI.Battle
             if (render.Valid) render.Dispose();
             if (presentWait.Valid) presentWait.Dispose();
             if (targetWait.Valid) targetWait.Dispose();
-            if (gc.Valid) gc.Dispose();
 
             string[] names = { "off", "on" };
             var mStats = new (double Mean, double P95, double P99)[2];
@@ -553,13 +559,18 @@ namespace FFXU.Runtime.UI.Battle
                 fStats[p] = Stats(frameGap[p]);
                 Debug.Log($"ffx drops-3d: cost {names[p]} ({Screen.width}x{Screen.height}, {SystemInfo.graphicsDeviceName}, {SystemInfo.graphicsDeviceType}, models={view.SpoilModelCount}, tiles={view.VisibleSpoilTiles}, atlasDraws={drawsDelta[p]}): "
                     + $"main-work {Fmt(mStats[p])} ms, render {Fmt(rStats[p])} ms, gpu {Fmt(gStats[p])} ms, frame-gap {Fmt(fStats[p])} ms ({frameGap[p].Count} frames); "
-                    + $"GC {F(gcFrames[p] > 0 ? gcBytes[p] / gcFrames[p] : 0)} B/frame over {gcFrames[p]} frame(s) with any ({F(gcBytes[p] / Math.Max(1, frameGap[p].Count))} B averaged over all frames)");
+                    + (gcKnown
+                        ? $"GC {F(gcBytes[p] / Math.Max(1, frameGap[p].Count))} B/frame ({gcFrames[p]} of {frameGap[p].Count} frame(s) with any)"
+                        : "GC n/a (this player's Mono does not export its running total)"));
             }
             _costSummary = $"cost {Screen.width}x{Screen.height} (firstOpen {F(_firstOpenMs)} ms): "
                 + $"main-work delta {F(mStats[1].Mean - mStats[0].Mean)} ms (off {Fmt(mStats[0])} -> on {Fmt(mStats[1])}), "
                 + $"render delta {F(rStats[1].Mean - rStats[0].Mean)} ms (off {Fmt(rStats[0])} -> on {Fmt(rStats[1])}), "
                 + $"gpu delta {F(gStats[1].Mean - gStats[0].Mean)} ms (off {Fmt(gStats[0])} -> on {Fmt(gStats[1])}); "
-                + $"GC {F(gcBytes[0] / Math.Max(1, frameGap[0].Count))} -> {F(gcBytes[1] / Math.Max(1, frameGap[1].Count))} B/frame";
+                + (gcKnown
+                    ? $"GC {F(gcBytes[0] / Math.Max(1, frameGap[0].Count))} -> {F(gcBytes[1] / Math.Max(1, frameGap[1].Count))} B/frame "
+                        + $"({gcFrames[0]} and {gcFrames[1]} frame(s) with any)"
+                    : "GC n/a (this player's Mono does not export its running total)");
             Debug.Log("ffx drops-3d: " + _costSummary);
             Finish(true, $"{BuildSummary(classic)}; {_costSummary}");
         }
@@ -715,6 +726,21 @@ namespace FFXU.Runtime.UI.Battle
             Directory.CreateDirectory(dir);
             ScreenCapture.CaptureScreenshot(Path.Combine(dir, name + ".png"));
             _shots++;
+        }
+
+        // Boehm's running total of bytes allocated on every thread (it never decreases), which the Linux player's Mono
+        // exports. Mono's GetAllocatedBytesForCurrentThread reads 0 in players, and the profiler's per-frame GC counter
+        // is not there either: it said "0 B over 0 frames" as if nothing had been allocated. -1 where it is not there.
+        private static bool _boehm = Application.platform == RuntimePlatform.LinuxPlayer;
+
+        [System.Runtime.InteropServices.DllImport("libmonobdwgc-2.0.so", EntryPoint = "GC_get_total_bytes")]
+        private static extern UIntPtr BoehmTotalBytes();
+
+        private static long AllocatedBytes()
+        {
+            if (!_boehm) return -1;
+            try { return (long)BoehmTotalBytes(); }
+            catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { _boehm = false; return -1; }
         }
 
         private static ProfilerRecorder Recorder(ProfilerCategory cat, string name)
