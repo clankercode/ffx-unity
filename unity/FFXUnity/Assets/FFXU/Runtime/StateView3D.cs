@@ -309,11 +309,8 @@ namespace FFXU.Runtime
                             ShowMap(w.Level, parked);
                             DropStale(w.Level);
                         }
-                        else
-                        {
-                            ShowMap(w.Level, null);
-                            DropStale(w.Level);
-                        }
+                        // Still importing or instantiating: let the game run and leave the reveal to UpdateMap, as before
+                        // the hold. Showing the room empty here would set MapLevel and the map would never be shown.
                     }
                     break;
                 default:

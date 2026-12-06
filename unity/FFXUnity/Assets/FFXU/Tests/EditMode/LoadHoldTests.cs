@@ -152,6 +152,24 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TimedOutRoomRevealedLaterClearsTheTimeoutAndCostsNothing()
+        {
+            var hold = new RoomLoadHold(limitSeconds: 5.0);
+            hold.Step(Ptkl01, Ptkl00, isMapLevel: true, gameLoading: false,
+                roomInitialized: true, waitingForAssets: true, suppressed: false, update: 500, now: 100.0);
+            Assert.That(hold.Step(Ptkl01, Ptkl00, isMapLevel: true, gameLoading: false,
+                roomInitialized: true, waitingForAssets: true, suppressed: false, update: 500, now: 105.0),
+                Is.EqualTo(RoomLoadHold.Decision.TimedOutRelease));
+
+            // Review fix: the room is shown later, when its import ends (the timeout no longer shows it empty).
+            Assert.That(hold.Step(Ptkl01, Ptkl01, isMapLevel: true, gameLoading: false,
+                roomInitialized: true, waitingForAssets: false, suppressed: false, update: 560, now: 107.0),
+                Is.EqualTo(RoomLoadHold.Decision.None));
+            Assert.That(hold.HasTimedOut, Is.False, "StateView3D ticks the hold every frame while HasTimedOut");
+            Assert.That(hold.Holding, Is.False);
+        }
+
+        [Test]
         public void SuppressionReleasesActiveHoldAndBlocksNewHolds()
         {
             var hold = new RoomLoadHold();
