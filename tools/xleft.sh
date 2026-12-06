@@ -154,13 +154,25 @@ if [[ \$link_cache == 1 ]]; then mkdir -p "\$run/data"; ln -sfn "\$PWD/classic" 
 export XDG_RUNTIME_DIR=/run/user/\$(id -u) FFX_NO_STEAM=1 FFX_GAME_DIR="\$game"
 status=0
 tmc=\$HOME/src/tm-ci-lease/tmc
+tmc_launch_retry() {
+    local tmc=\$1 tries=0 status=0
+    shift
+    while :; do
+        status=0
+        "\$tmc" "\$@" || status=\$?
+        if [[ \$status != 75 ]] || (( tries >= 24 )); then return \$status; fi
+        tries=\$((tries + 1))
+        echo "tmc is launching another FFX Unity run; retry \$tries/24 in 5 s..." >&2
+        sleep 5
+    done
+}
 if [[ \$headless == 1 && \$gpu == 1 && -x \$tmc ]]; then
     # tmc's own slots (the same ~/.ffxu-headless-N.lock files) and the GPU lock held shared; its scope sets the
     # memory and CPU limits; never wrapped in our own flock (tmc would wait for it forever)
     while (( \$(awk '/^MemAvailable:/ {print \$2}' /proc/meminfo) < 10 * 1024 * 1024 )); do
         echo 'Waiting for 10 GB of free memory on the box...' >&2; sleep 15
     done
-    "\$tmc" launch --game ffxu $tmc_display --exe "\$PWD/player/FFXUnity.x86_64" --exe-arg=-force-vulkan \
+    tmc_launch_retry "\$tmc" launch --game ffxu $tmc_display --exe "\$PWD/player/FFXUnity.x86_64" --exe-arg=-force-vulkan \
         --exe-arg=-logFile --exe-arg="\$PWD/\$run/player.log" --exe-arg=--data-dir="\$PWD/\$run/data" \
         $tmc_args --holder "$lane_name" --note "tools/xleft.sh run --headless" --timeout "\$timeout" --wait-exit \
         || status=\$?
