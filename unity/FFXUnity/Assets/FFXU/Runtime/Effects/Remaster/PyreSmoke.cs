@@ -27,8 +27,12 @@ namespace FFXU.Runtime.Effects.Remaster
         public const string ShaderName = "FFXU/Remaster/PyreSmoke";
         /// <summary>The fiends that can be dying at once (a battle has at most eight), and the lights of a small fiend's death.</summary>
         public const int Bursts = 8, Flies = 12;
-        /// <summary>The most flies one death may release, and the most all active death bursts share at once.</summary>
-        public const int MaxFlies = 64, MaxBurstFlies = 256;
+        /// <summary>
+        /// The most flies one death may release, and the most all active death bursts share at once: three max-size
+        /// deaths. A 64-fly burst costs about 4 ms of GPU on x-left at 1080p, so three plus the fight stay within a
+        /// 60 fps frame; a fourth big death ends the oldest burst early instead of going over.
+        /// </summary>
+        public const int MaxFlies = 64, MaxBurstFlies = 3 * MaxFlies;
         /// <summary>Body radii up to this keep the approved dozen; larger bodies add three flies per world unit, to MaxFlies.</summary>
         public const float CountRadius = 12f, FliesPerRadius = 3f;
         /// <summary>Body points a burst picks its lights' starts from.</summary>

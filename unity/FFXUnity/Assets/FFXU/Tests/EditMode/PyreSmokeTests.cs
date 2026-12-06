@@ -162,7 +162,8 @@ namespace FFXU.Tests
                     smoke.Play(new Vector3(i * 20, 0, 0), 30, (uint)(500 + i), 0, 0);
                 Assert.That(smoke.Started, Is.EqualTo(5));
                 Assert.That(smoke.LastFlyCount, Is.EqualTo(PyreSmoke.MaxFlies));
-                Assert.That(smoke.Showing, Is.EqualTo(4), "the oldest burst ended early when the fifth big death arrived");
+                int maxBursts = PyreSmoke.MaxBurstFlies / PyreSmoke.MaxFlies;
+                Assert.That(smoke.Showing, Is.EqualTo(maxBursts), "the oldest bursts ended early when the fourth big death arrived");
                 Assert.That(smoke.ActiveFlies, Is.EqualTo(PyreSmoke.MaxBurstFlies));
             }
             finally { smoke.Dispose(); }
