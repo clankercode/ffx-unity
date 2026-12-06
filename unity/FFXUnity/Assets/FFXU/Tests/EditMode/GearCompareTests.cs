@@ -161,6 +161,49 @@ namespace FFXU.Tests
             Assert.That(sheet.importedWithWarnings, Is.False, "ffxu-gear-compare.uss has import warnings");
         }
 
+        // the pane's place: made-up boxes in a 1400 x 760 safe area, the window at the bottom-left corner
+        private static readonly UnityEngine.Vector2 Safe = new(1400, 760), Pane = new(360, 200);
+        private static readonly UnityEngine.Rect Window = new(24, 500, 300, 236), Help = new(24, 440, 600, 48);
+
+        [Test]
+        public void ThePaneGoesBesideTheWindowWhenThereIsRoom()
+        {
+            var party = new UnityEngine.Rect(900, 590, 476, 146);
+            var fit = GearPlacement.Fit(Safe, Pane, 24, 12, Window, Help, party, default);
+            Assert.That(fit, Is.Not.Null);
+            Assert.That((fit!.Value.Pos.x, fit.Value.Pos.y, fit.Value.Scale, fit.Value.Where), Is.EqualTo((336f, 536f, 1f, "beside")));
+        }
+
+        [Test]
+        public void APartyPanelInTheWayRaisesThePaneAboveIt()
+        {
+            // the party panel starts 150 right of the window (a large interface scale): the pane goes over the field
+            var party = new UnityEngine.Rect(474, 590, 900, 146);
+            var ctb = new UnityEngine.Rect(1300, 24, 76, 400);
+            var fit = GearPlacement.Fit(Safe, Pane, 24, 12, Window, default, party, ctb);
+            Assert.That(fit, Is.Not.Null);
+            var (pos, scale, where) = fit!.Value;
+            Assert.That((pos.x, pos.y, scale, where), Is.EqualTo((336f, 378f, 1f, "raised")));
+            var box = new UnityEngine.Rect(pos, Pane * scale);
+            Assert.That(box.Overlaps(party) || box.Overlaps(Window) || box.Overlaps(ctb), Is.False);
+        }
+
+        [Test]
+        public void ThePaneShrinksOnlyAsFarAsItMustAndHidesWhenNothingIsClear()
+        {
+            // a short safe area: full size fits nowhere, 80% fits beside the window
+            var shortSafe = new UnityEngine.Vector2(1400, 400);
+            var window = new UnityEngine.Rect(24, 200, 300, 176);
+            var fit = GearPlacement.Fit(shortSafe, new UnityEngine.Vector2(360, 440), 24, 12, window, default, default, default);
+            Assert.That(fit, Is.Not.Null);
+            Assert.That(fit!.Value.Scale, Is.EqualTo(0.8f).Within(0.001f));
+            Assert.That(fit.Value.Where, Is.EqualTo("beside 80%"));
+            // the party panel right against the window, a bar over the help box's left: no place, hidden
+            var party = new UnityEngine.Rect(330, 24, 1046, 712);
+            var bar = new UnityEngine.Rect(24, 24, 300, 404);
+            Assert.That(GearPlacement.Fit(Safe, Pane, 24, 12, Window, Help, party, bar), Is.Null);
+        }
+
         [Test]
         public void TheModelChangesOnlyWhenTheComparisonDoes()
         {

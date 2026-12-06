@@ -177,4 +177,50 @@ namespace FFXU.Runtime.UI.Battle
             return string.Join(",", parts);
         }
     }
+
+    /// <summary>
+    /// Lane B80: where the gear pane goes in the battle's safe area, from the boxes already there (top-left origin,
+    /// panel units). The places in order: right of the command window with bottom edges level; the same x just above
+    /// the party panel (over the field); above the help box, left edges level with the window. The first clear of the
+    /// window, the help box, the party panel and the CTB bar (with a gap) at full size wins; else each again at 90%, 80%
+    /// and 70%; else none (the pane hides rather than covering one).
+    /// </summary>
+    public static class GearPlacement
+    {
+        public const float MinScale = 0.7f;
+
+        public static (UnityEngine.Vector2 Pos, float Scale, string Where)? Fit(UnityEngine.Vector2 safe,
+            UnityEngine.Vector2 pane, float margin, float gap, UnityEngine.Rect window, UnityEngine.Rect help,
+            UnityEngine.Rect party, UnityEngine.Rect ctb)
+        {
+            for (float scale = 1f; scale >= MinScale - 0.001f; scale -= 0.1f)
+            {
+                float w = pane.x * scale, h = pane.y * scale;
+                float besideX = window.xMax + gap;
+                var spots = new (float X, float Y, string Where)[]
+                {
+                    (besideX, safe.y - margin - h, "beside"),
+                    (besideX, (party.height > 0 ? party.yMin : safe.y - margin) - gap - h, "raised"),
+                    (window.xMin, (help.height > 0 ? help.yMin : window.yMin) - gap - h, "above"),
+                };
+                foreach (var (x, y, where) in spots)
+                {
+                    var box = new UnityEngine.Rect(x, y, w, h);
+                    if (box.xMin < margin - 0.5f || box.yMin < margin - 0.5f || box.xMax > safe.x - margin + 0.5f
+                        || box.yMax > safe.y - margin + 0.5f) continue;
+                    if (Hits(box, window, gap) || Hits(box, help, gap) || Hits(box, party, gap) || Hits(box, ctb, gap))
+                        continue;
+                    string said = scale >= 0.999f ? where : $"{where} {UnityEngine.Mathf.RoundToInt(scale * 100)}%";
+                    return (new UnityEngine.Vector2(x, y), scale, said);
+                }
+            }
+            return null;
+        }
+
+        /// <summary>The box comes within <paramref name="gap"/> of another (an empty one never counts).</summary>
+        private static bool Hits(UnityEngine.Rect box, UnityEngine.Rect other, float gap) =>
+            other.width > 0 && other.height > 0
+            && box.xMin < other.xMax + gap - 0.5f && box.xMax > other.xMin - gap + 0.5f
+            && box.yMin < other.yMax + gap - 0.5f && box.yMax > other.yMin - gap + 0.5f;
+    }
 }

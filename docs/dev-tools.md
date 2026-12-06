@@ -617,9 +617,11 @@ compares the piece under the cursor with the one the choosing character wears of
 gear names), their auto-abilities row by row (the game's `a_ability` names; `+` the selected piece adds it, `−` it drops
 it, plain both have it; empty slots read "empty slot"), and for weapons the power and crit bonus when they differ and a
 damage formula other than the usual one in plain words (FFXU's English labels, from ffx-rust's `formula_damage`). On the
-worn piece itself it says "Equipped". It sits right of the window when it fits left of the party panel; a larger
-Interface scale puts it above the help box, or, with no room there, shrinks it beside the window. The pane keeps one
-size while the cursor moves and is redrawn only when the comparison changes.
+worn piece itself it says "Equipped". Its place (`GearPlacement.Fit`) is the first clear of the window, the help box,
+the party panel and the CTB bar: right of the window, bottoms level ("beside"); the same x just above the party panel
+("raised"); above the help box ("above"); then each again at 90%, 80% and 70% size ("beside 80%"); with none clear it
+hides rather than cover one. The pane keeps one size while the cursor moves and is redrawn only when the comparison
+changes.
 
 The data is the battle view's version 4 block (`native/include/ffx_unity_battle.h`): both pieces' `g_Equipment` records,
 read through ffx-rust's `MsGetSaveWeapon`, the worn one from `ply_save` `+0x2d`/`+0x2e`; `ffxu_kernel_name` names

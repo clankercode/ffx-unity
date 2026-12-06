@@ -82,7 +82,7 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>Hides the pane (no gear list open, a target being picked, the window shut).</summary>
         internal void Hide()
         {
-            if (!_shown) return;
+            if (!_shown && _root.resolvedStyle.display == DisplayStyle.None) return;
             _shown = false;
             Ui.Show(_root, false);
         }
@@ -107,60 +107,57 @@ namespace FFXU.Runtime.UI.Battle
             if (!_model.Shown) { Hide(); return; }
             if (changed || !ReferenceEquals(_language, text.Language)) Fill(text);
             // not shown until it has a place (the window laid out): never a frame at the corner
-            if (!Place(panel, help)) return;
+            if (!Place(panel, help))
+            {
+                // no place yet (or none clear): hidden, though it stays laid out to measure its height
+                if (_shown) { _shown = false; _root.style.visibility = Visibility.Hidden; }
+                return;
+            }
             if (!_shown) { _shown = true; Ui.Show(_root, true); }
         }
 
-        /// <summary>How the pane was last placed, for the checks: beside the window, above the help box, or shrunk.</summary>
+        /// <summary>How the pane was last placed, for the checks: "beside", "raised", "above" (with " N%" when shrunk), or "none".</summary>
         internal string Placement { get; private set; } = "";
-        private VisualElement? _party;
+        private VisualElement? _party, _ctb;
 
         /// <summary>
-        /// To the right of the command window, bottom edges level, when it fits left of the party panel (its left edge,
-        /// less a gap). A larger Interface scale narrows the screen in panel units: then above the help box, left edges
-        /// level with the window; with no room there either, beside the window, shrunk to the space left.
+        /// The pane's place in the safe area (<see cref="GearPlacement.Fit"/>), from the window, the help box, the party
+        /// panel and the CTB bar as laid out. Nothing until the window has been laid out; hidden (false) when no place
+        /// is clear of them, rather than covering one.
         /// </summary>
         private bool Place(VisualElement panel, VisualElement help)
         {
             var safe = _root.parent;
-            float width = panel.resolvedStyle.width, safeWidth = safe?.resolvedStyle.width ?? float.NaN;
-            if (float.IsNaN(width) || width <= 0 || float.IsNaN(safeWidth) || safeWidth <= 0) return false;
-            _party ??= safe!.Q("battle-party");
-            float beside = BattleLayout.Margin + width + Gap;
-            // the room up to the party panel (its own place in the safe area), else up to the safe area's margin
-            float limit = safeWidth - BattleLayout.Margin;
-            if (_party != null && _party.resolvedStyle.display != DisplayStyle.None)
-            {
-                float partyLeft = _party.layout.xMin;
-                if (!float.IsNaN(partyLeft) && partyLeft > 0) limit = partyLeft - Gap;
-            }
-            float left, bottom, scale = 1;
-            string where;
-            if (limit - beside >= Width) { left = beside; bottom = BattleLayout.Margin; where = "beside"; }
-            else
-            {
-                float helpTop = help.layout.yMin, safeHeight = safe!.resolvedStyle.height, height = _root.resolvedStyle.height;
-                float aboveBottom = float.IsNaN(helpTop) || float.IsNaN(safeHeight) ? float.NaN : safeHeight - helpTop + Gap;
-                bool fitsAbove = !float.IsNaN(aboveBottom) && !float.IsNaN(height) && height > 0
-                    && aboveBottom + height <= safeHeight - BattleLayout.Margin;
-                if (fitsAbove) { left = BattleLayout.Margin; bottom = aboveBottom; where = "above"; }
-                else
-                {
-                    left = beside; bottom = BattleLayout.Margin; where = "shrunk";
-                    scale = Mathf.Clamp((limit - beside) / Width, 0.5f, 1f);
-                }
-            }
-            if (_root.style.left.value.value != left) _root.style.left = left;
-            if (_root.style.bottom.value.value != bottom) _root.style.bottom = bottom;
+            if (safe == null) return false;
+            float safeWidth = safe.resolvedStyle.width, safeHeight = safe.resolvedStyle.height, height = _root.resolvedStyle.height;
+            var window = panel.layout;
+            if (float.IsNaN(safeWidth) || safeWidth <= 0 || float.IsNaN(window.width) || window.width <= 0) return false;
+            // before its first layout the pane's own height is unknown: lay it out hidden first
+            if (float.IsNaN(height) || height <= 0) { _root.style.visibility = Visibility.Hidden; Ui.Show(_root, true); return false; }
+            _root.style.visibility = StyleKeyword.Null;
+            _party ??= safe.Q("battle-party");
+            _ctb ??= safe.Q(className: "ctb-bar");
+            var fit = GearPlacement.Fit(new Vector2(safeWidth, safeHeight), new Vector2(Width, height), BattleLayout.Margin, Gap,
+                window, BoxIfShown(help), BoxIfShown(_party), BoxIfShown(_ctb));
+            if (fit == null) { Placement = "none"; return false; }
+            var (pos, scale, where) = fit.Value;
+            if (_root.style.left.value.value != pos.x) _root.style.left = pos.x;
+            if (_root.style.top.value.value != pos.y) _root.style.top = pos.y;
+            if (_root.style.bottom.keyword != StyleKeyword.Auto) _root.style.bottom = StyleKeyword.Auto;
             var want = new Scale(new Vector3(scale, scale, 1));
             if (_root.style.scale.value.value != want.value)
             {
-                _root.style.transformOrigin = new TransformOrigin(0, Length.Percent(100));
+                _root.style.transformOrigin = new TransformOrigin(0, 0);
                 _root.style.scale = want;
             }
             Placement = where;
             return true;
         }
+
+        /// <summary>An element's box in its parent (the safe area), or an empty one when it isn't shown.</summary>
+        private static Rect BoxIfShown(VisualElement? e) =>
+            e == null || e.resolvedStyle.display == DisplayStyle.None || e.resolvedStyle.visibility == Visibility.Hidden
+            || float.IsNaN(e.layout.width) ? Rect.zero : e.layout;
 
         private void Fill(UiText text)
         {
