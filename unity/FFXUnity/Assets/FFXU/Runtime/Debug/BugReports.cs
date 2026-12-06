@@ -645,7 +645,7 @@ namespace FFXU.Runtime
             _layer.AddToClassList("pc-report-layer");
             if (style != null) _layer.styleSheets.Add(style);
             _layer.usageHints = UsageHints.DynamicTransform;
-            root.Add(_layer);
+            UI.UiOrder.AddFront(root, _layer); // lane B123: a front layer, never moved behind
             _box = Ui.Panel(_layer, "pc-report", 540);
             _box.AddToClassList("pc-report");
             _box.pickingMode = PickingMode.Position;

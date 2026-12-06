@@ -274,7 +274,7 @@ namespace FFXU.Runtime.DebugTools
             if (!_built && !Build(ui.GetComponent<UIDocument>()?.rootVisualElement)) return;
             _open = true;
             if (!_captured) { _captured = true; host.Capture(this, true); }
-            _layer!.BringToFront();
+            UiOrder.Forward(_layer!); // over another panel opened since; nothing when already on top
             Ui.Show(_layer, true);
             _hoveredMap = -1;
             _selectedMap = -1;
@@ -1120,7 +1120,7 @@ namespace FFXU.Runtime.DebugTools
             _layer.RegisterCallback<NavigationCancelEvent>(StopNavEvent, TrickleDown.TrickleDown);
             _layer.RegisterCallback<AttachToPanelEvent>(e => RegisterNavBlocker(e.destinationPanel?.visualTree));
             _layer.RegisterCallback<DetachFromPanelEvent>(_ => UnregisterNavBlocker());
-            root.Add(_layer);
+            UiOrder.AddFront(root, _layer); // lane B123: a front layer, never moved behind
             if (_layer.panel != null) RegisterNavBlocker(_layer.panel.visualTree);
 
             BuildTopBar(_layer);
@@ -2342,7 +2342,7 @@ namespace FFXU.Runtime.DebugTools
             _warpBanner.style.borderTopColor = _warpBanner.style.borderBottomColor =
                 _warpBanner.style.borderLeftColor = _warpBanner.style.borderRightColor =
                 isError ? WarpErrorRed : (_warpTracker.Status == RoomWarpStatus.Arrived ? WarpOkGreen : BarBorderColor);
-            _warpBanner.BringToFront();
+            UiOrder.Forward(_warpBanner);
             Ui.Show(_warpBanner, true);
             _warpBannerVisible = true;
             _warpBannerHideAt = Time.realtimeSinceStartupAsDouble + durationSeconds;
