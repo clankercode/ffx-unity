@@ -134,6 +134,9 @@ checks=(
     "smoke|x-left|--selftest-devsave --devsave=7 --assume-focus"
     "overdrive|x-left|--selftest-overdrive --battle=6,0,0 --devsave=7 --language=en --assume-focus"
     "walk|x-boss|--selftest-resume-control --devsave=7 --assume-focus"
+    # lane B123: the Esc menu's cold and warm open (~20 s); the gate, 6 ms of the menu's own share of the open, is wider
+    # than x-left's 1 ms for x-boss's hidden runs; a big layer moved at the open (the B123 regression) cost 14-33 ms there
+    "menu-open|x-boss|--selftest-pc-menu-bench --devsave=7 --language=en --assume-focus --pc-menu-gate-ms=6"
 )
 
 # what can be reused: native_plan is run, install or skip; editmode_plan is run or skip
