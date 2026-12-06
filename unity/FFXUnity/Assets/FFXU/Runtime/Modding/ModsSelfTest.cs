@@ -36,7 +36,7 @@ namespace FFXU.Modding
     {
         private const string Hello = "hello-ffxu", BattleLog = "battle-log", Widgets = "widgets", Counter = "encounters";
         private string _samples = "", _folder = "", _bundled = "", _shots = "";
-        private Keyboard _keys;
+        private readonly SelfTestInput _input = new SelfTestInput("FFXU virtual mods keyboard");
         private Mouse _mouse;
         private bool _started, _finish;
         private double _lastProgress;
@@ -62,7 +62,7 @@ namespace FFXU.Modding
 
         private void OnDestroy()
         {
-            if (_keys != null) { InputSystem.RemoveDevice(_keys); _keys = null; }
+            _input.Dispose();
             if (_mouse != null) { InputSystem.RemoveDevice(_mouse); _mouse = null; }
         }
 
@@ -101,19 +101,7 @@ namespace FFXU.Modding
             Debug.Log($"ffx selftest mods: picture {name}: {file}");
         }
 
-        private IEnumerator TapKey(Key key)
-        {
-            if (_keys == null)
-            {
-                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
-                _keys = InputSystem.AddDevice<Keyboard>("FFXU virtual mods keyboard");
-            }
-            _keys.MakeCurrent();
-            InputSystem.QueueStateEvent(_keys, new KeyboardState(key));
-            for (int i = 0; i < 3; i++) yield return null;
-            InputSystem.QueueStateEvent(_keys, new KeyboardState());
-            for (int i = 0; i < 3; i++) yield return null;
-        }
+        private IEnumerator TapKey(Key key) => _input.Tap(key);
 
         /// <summary>A left click on element <paramref name="index"/> of a window (row <paramref name="row"/> of a list),
         /// with the virtual mouse; false when it isn't drawn.</summary>
@@ -594,6 +582,7 @@ namespace FFXU.Modding
         {
             if (_finish) return;
             _finish = true;
+            _input.Dispose();
             ModRuntime.ForceOff = false;
             string line = $"ffx selftest: {(pass ? "PASS" : "FAIL")} (selftest-mods: {why})";
             if (pass) Debug.Log(line); else Debug.LogError(line);

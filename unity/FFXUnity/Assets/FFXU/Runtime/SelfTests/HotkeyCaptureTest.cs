@@ -28,8 +28,7 @@ namespace FFXU.Runtime
         private const double StepLimit = 5.0;
         private const double LoadLimit = 25.0;
 
-        private Keyboard? _keys;
-        private Gamepad? _pad;
+        private readonly SelfTestInput _input = new SelfTestInput();
         private bool _finished;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -45,34 +44,16 @@ namespace FFXU.Runtime
 
         private static void Say(string what) => Debug.Log($"ffx selftest hotkey-capture: {what}");
 
-        private void EnsureKeyboard()
-        {
-            if (_keys != null) return;
-            InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
-            _keys = InputSystem.AddDevice<Keyboard>();
-        }
+        private void Press(params Key[] keys) => _input.Press(keys);
 
-        private void Press(params Key[] keys)
-        {
-            EnsureKeyboard();
-            _keys!.MakeCurrent();
-            InputSystem.QueueStateEvent(_keys, new KeyboardState(keys));
-        }
-
-        private IEnumerator Tap(Key key)
-        {
-            Press(key);
-            for (int i = 0; i < 3; i++) yield return null;
-            Press();
-            for (int i = 0; i < 3; i++) yield return null;
-        }
+        private IEnumerator Tap(Key key) => _input.Tap(key);
 
         private IEnumerator TypeKey(Key key, KeyCode keyCode, char ch)
         {
-            EnsureKeyboard();
-            _keys!.MakeCurrent();
-            InputSystem.QueueStateEvent(_keys, new KeyboardState(key));
-            InputSystem.QueueTextEvent(_keys, ch);
+            var kb = _input.EnsureKeyboard();
+            kb.MakeCurrent();
+            InputSystem.QueueStateEvent(kb, new KeyboardState(key));
+            InputSystem.QueueTextEvent(kb, ch);
             // Without an EventSystem/InputSystemUIInputModule in the scene, UI Toolkit's DefaultEventSystem receives
             // text from OS IMGUI KeyDown events rather than virtual InputSystem devices; send the KeyDownEvent (with
             // its backing Event so TextEditingUtilities handles the character) to whatever element holds keyboard focus.
@@ -87,45 +68,14 @@ namespace FFXU.Runtime
                     target.SendEvent(evt);
                 }
             }
-            for (int i = 0; i < 3; i++) yield return null;
-            InputSystem.QueueStateEvent(_keys, new KeyboardState());
-            for (int i = 0; i < 3; i++) yield return null;
+            yield return _input.WaitSeconds(SelfTestInput.DefaultHoldSeconds);
+            _input.ReleaseKeys();
+            yield return _input.WaitSeconds(SelfTestInput.DefaultReleaseSeconds);
         }
 
-        private void SendPad(GamepadState state)
-        {
-            if (_pad == null)
-            {
-                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
-                _pad = InputSystem.AddDevice<Gamepad>();
-            }
-            _pad.MakeCurrent();
-            InputSystem.QueueStateEvent(_pad, state);
-        }
+        private IEnumerator TapPad(GamepadButton button) => _input.TapPad(button);
 
-        private IEnumerator TapPad(GamepadButton button)
-        {
-            SendPad(new GamepadState().WithButton(button));
-            for (int i = 0; i < 3; i++) yield return null;
-            SendPad(new GamepadState());
-            for (int i = 0; i < 3; i++) yield return null;
-        }
-
-        private void RemoveDevices()
-        {
-            if (_keys != null)
-            {
-                InputSystem.QueueStateEvent(_keys, new KeyboardState());
-                InputSystem.RemoveDevice(_keys);
-                _keys = null;
-            }
-            if (_pad != null)
-            {
-                InputSystem.QueueStateEvent(_pad, new GamepadState());
-                InputSystem.RemoveDevice(_pad);
-                _pad = null;
-            }
-        }
+        private void RemoveDevices() => _input.Dispose();
 
         private static bool Ready() =>
             GameHost.Instance is { Started: true } host && !host.StartupPackPending && host.View.Current is { } s
@@ -158,9 +108,9 @@ namespace FFXU.Runtime
                 }
                 var captor = new object();
                 Press(Key.UpArrow);
-                for (int i = 0; i < 20; i++) yield return null;
+                yield return _input.WaitSeconds(0.35);
                 host.Capture(captor, true);
-                for (int i = 0; i < 30; i++) yield return null;
+                yield return _input.WaitSeconds(0.5);
                 var from = Leader();
                 host.Capture(captor, false);
                 double end = Time.realtimeSinceStartupAsDouble + 1;
@@ -251,17 +201,17 @@ namespace FFXU.Runtime
             }
             if (GameSettings.Flag("hotkey-real-text"))
             {
-                EnsureKeyboard();
-                _keys!.MakeCurrent();
+                var kb = _input.EnsureKeyboard();
+                kb.MakeCurrent();
                 foreach (var (key, ch) in new[] { (Key.M, 'm'), (Key.Minus, '-') })
                 {
-                    InputSystem.QueueStateEvent(_keys, new KeyboardState(key));
-                    InputSystem.QueueTextEvent(_keys, ch);
-                    for (int i = 0; i < 3; i++) yield return null;
-                    InputSystem.QueueStateEvent(_keys, new KeyboardState());
-                    for (int i = 0; i < 3; i++) yield return null;
+                    InputSystem.QueueStateEvent(kb, new KeyboardState(key));
+                    InputSystem.QueueTextEvent(kb, ch);
+                    yield return _input.WaitSeconds(SelfTestInput.DefaultHoldSeconds);
+                    _input.ReleaseKeys();
+                    yield return _input.WaitSeconds(SelfTestInput.DefaultReleaseSeconds);
                 }
-                for (int i = 0; i < 4; i++) yield return null;
+                yield return _input.WaitSeconds(0.08);
                 Say($"real path: search holds '{graph.SearchField?.value}' after InputSystem state+text events only; " +
                     $"room map open={roomMap.State.HoldsGame || MapView.Active}, FPS wish={FpsHud.Requested}, " +
                     $"input={UnityEngine.InputSystem.InputSystem.settings.updateMode}");
@@ -309,20 +259,17 @@ namespace FFXU.Runtime
 
             // Hold M while pressing and releasing Escape to close the graph.
             Press(Key.M, Key.Escape);
-            for (int i = 0; i < 3; i++) yield return null;
+            yield return _input.WaitSeconds(SelfTestInput.DefaultHoldSeconds);
             Press(Key.M);
-            began = Time.realtimeSinceStartupAsDouble;
-            while (graph.IsOpen || RoomGraphView.Open || host.Captured)
-            {
-                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "second Esc did not close room graph / release capture"); yield break; }
-                yield return null;
-            }
-            // Keep M held for several frames after release: room map must NOT open from the held key.
-            for (int i = 0; i < 8; i++) yield return null;
+            yield return _input.WaitUntil(() => !graph.IsOpen && !RoomGraphView.Open && !host.Captured, StepLimit);
+            if (graph.IsOpen || RoomGraphView.Open || host.Captured)
+            { Finish(false, "second Esc did not close room graph / release capture"); yield break; }
+            // Keep M held for a short real-time window after release: room map must NOT open from the held key.
+            yield return _input.WaitSeconds(0.15);
             if (roomMap.State.HoldsGame || MapView.Active)
             { Finish(false, "M held across capture release opened the room map"); yield break; }
-            Press();
-            for (int i = 0; i < 6; i++) yield return null;
+            _input.ReleaseKeys();
+            yield return _input.WaitSeconds(0.1);
             Say("ok   graph closed; M held across capture release stayed quiet");
 
             // 4. Fresh M press now opens the room map again.
@@ -358,7 +305,10 @@ namespace FFXU.Runtime
             if (ui.Pause.Options.Category != OptionsPanel.ControlsPage)
             { Finish(false, $"could not navigate Settings to Controls (category={ui.Pause.Options.Category})"); yield break; }
             yield return Tap(Key.RightArrow); // into the Controls rows
-            yield return Tap(Key.DownArrow);  // first Gameplay action row (Up)
+            for (int step = 0; step < 10 && ui.Pause.Options.SelectedColumnForTest < 0; step++)
+                yield return Tap(Key.DownArrow);  // skip top toggle rows to first Gameplay action row (Up)
+            if (ui.Pause.Options.SelectedColumnForTest < 0)
+            { Finish(false, "could not navigate Controls rows to a binding row"); yield break; }
             yield return Tap(Key.Enter);      // start waiting for a key bind
             began = Time.realtimeSinceStartupAsDouble;
             while (!ui.Pause.Options.Editing)
@@ -387,12 +337,10 @@ namespace FFXU.Runtime
             if (!LiveLook.Pinned)
             {
                 bool lookBeforeLive = LiveLook.Classic;
-                yield return Tap(Key.F7);
-                for (int i = 0; i < 3; i++) yield return null;
+                yield return _input.TapAndWait(Key.F7, () => LiveLook.Classic != lookBeforeLive, StepLimit);
                 if (LiveLook.Classic == lookBeforeLive)
                 { Finish(false, "F7 did not switch look after closing Settings"); yield break; }
-                yield return Tap(Key.F7);
-                for (int i = 0; i < 3; i++) yield return null;
+                yield return _input.TapAndWait(Key.F7, () => LiveLook.Classic == lookBeforeLive, StepLimit);
                 if (LiveLook.Classic != lookBeforeLive)
                 { Finish(false, "second F7 did not switch look back"); yield break; }
                 Say("ok   F7 switched look and switched back once Settings closed");

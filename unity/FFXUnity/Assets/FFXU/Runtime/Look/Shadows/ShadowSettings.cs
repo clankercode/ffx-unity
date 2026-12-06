@@ -32,16 +32,33 @@ namespace FFXU.Runtime.Looks
         public readonly struct Level
         {
             public readonly int Resolution, Cascades;
-            public readonly float Distance;
+            public readonly float Distance, Cascade2Split, DepthBias, NormalBias;
+            public readonly Vector3 Cascade4Split;
             public readonly SoftShadowQuality Soft;
-            public Level(int resolution, int cascades, float distance, SoftShadowQuality soft)
-            { Resolution = resolution; Cascades = cascades; Distance = distance; Soft = soft; }
+            public Level(
+                int resolution, int cascades, float distance, SoftShadowQuality soft,
+                float cascade2Split, Vector3 cascade4Split, float depthBias, float normalBias)
+            {
+                Resolution = resolution;
+                Cascades = cascades;
+                Distance = distance;
+                Soft = soft;
+                Cascade2Split = cascade2Split;
+                Cascade4Split = cascade4Split;
+                DepthBias = depthBias;
+                NormalBias = normalBias;
+            }
         }
 
-        /// <summary>Low and High (game units: a person is about 18 tall).</summary>
+        /// <summary>
+        /// Low and High (game units: a person is about 18 tall). Cascade 0 reaches ~123 u (High) / ~144 u (Low),
+        /// keeping the party leader in the sharpest cascade across third-person zooms (~85-95 u) and most fixed field
+        /// cameras; biases are calibrated against URP's soft-shadow PCF kernel multiplier (3.5x on High, 1.5x on Low)
+        /// so feet stay grounded and thin limbs never collapse in cascade 1/2.
+        /// </summary>
         public static Level For(ShadowLevel q) => q == ShadowLevel.High
-            ? new Level(2048, 4, 900, SoftShadowQuality.High)
-            : new Level(1024, 2, 500, SoftShadowQuality.Low);
+            ? new Level(2048, 4, 560f, SoftShadowQuality.High, 0.36f, new Vector3(0.22f, 0.45f, 0.72f), 0.14f, 0.14f)
+            : new Level(1024, 2, 400f, SoftShadowQuality.Low, 0.36f, new Vector3(0.22f, 0.45f, 0.72f), 0.32f, 0.30f);
 
         /// <summary>Whether a level needs the pipeline asset changed (a runtime copy; Off changes nothing).</summary>
         public static bool ChangesPipeline(UserSettings s) => Effective(s.Shadows, LiveLook.Classic) != ShadowLevel.Off;
@@ -102,11 +119,11 @@ namespace FFXU.Runtime.Looks
                 urp.mainLightShadowmapResolution = l.Resolution;
                 urp.shadowCascadeCount = l.Cascades;
                 urp.shadowDistance = l.Distance;
-                urp.cascade2Split = .2f;
-                urp.cascade4Split = new Vector3(.067f, .2f, .467f);
+                urp.cascade2Split = l.Cascade2Split;
+                urp.cascade4Split = l.Cascade4Split;
                 urp.cascadeBorder = .1f;
-                urp.shadowDepthBias = 1f;
-                urp.shadowNormalBias = 1f;
+                urp.shadowDepthBias = l.DepthBias;
+                urp.shadowNormalBias = l.NormalBias;
                 Soft = l.Soft;
             }
         }
@@ -180,7 +197,8 @@ namespace FFXU.Runtime.Looks
         }
 
         internal static bool IsMapShader(string name) =>
-            name == "FFXU/Classic/Map" || (!ClassicMapOnly && (name == "FFXU/Foliage/Map" || name == "FFXU/Flora/MossMap"));
+            name == "FFXU/Classic/Map"
+            || (!ClassicMapOnly && (name == "FFXU/Foliage/Map" || name == "FFXU/Flora/MossMap" || name == "FFXU/Flora/PathMap"));
 
         /// <summary>Dev builds: <c>--shadows-classic-map-only</c> keeps the rule before lane B65 (for its before count).</summary>
         private static readonly bool ClassicMapOnly = BuildFlavor.IsDev && GameSettings.Flag("shadows-classic-map-only");

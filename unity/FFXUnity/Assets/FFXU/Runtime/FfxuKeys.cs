@@ -16,6 +16,8 @@ namespace FFXU.Runtime
         CameraLock, OwnConfirm, OwnCancel, OwnMenu, MoveForward, MoveLeft, MoveBack, MoveRight, FreeDown, FreeUp,
         Menu, OperationsMenu, SpeedChord, SkipScene, ClickToMove, FrameTimes, DeveloperPanel, DebugLauncher,
         LookToggle,
+        // lane B111 (pause-info): the in-game bug report's box
+        BugReport,
     }
 
     /// <summary>
@@ -97,6 +99,9 @@ namespace FFXU.Runtime
             Fixed(FfxuAction.DebugLauncher, "debug-launcher", "Debug launcher (developer)", Key.Backquote, "~"),
             // lane B67 (live-look): gd-ffx's Remaster key; Settings › Graphics › Look is the same switch
             Fixed(FfxuAction.LookToggle, "look", "Classic / Remastered look", Key.F7, "F7"),
+            // lane B111 (pause-info): the bug report's box. Insert: no action of the game's default table, no FFXU key, and no
+            // desktop screenshot on it (Print Screen is the desktops' own)
+            Always(FfxuAction.BugReport, "bug-report", "Bug report", Key.Insert),
         };
 
         private static FfxuKeyInfo Always(FfxuAction a, string id, string label, Key key, string? pad = null) =>

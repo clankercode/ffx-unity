@@ -117,8 +117,8 @@ namespace FFXU.Runtime.Cameras
         /// or the boom pulled in in front of it (as before). Either way the boom keeps clear of the floor below it.
         /// </summary>
         internal static bool PullInAtScenery;
-        /// <summary>On-screen share covered by the third-person see-through fade (lane B104; default Half the view).</summary>
-        internal static SeeThroughSize SeeThroughSize = SeeThroughSize.Half;
+        /// <summary>Third-person see-through circle size (lane B115; default Normal).</summary>
+        internal static SeeThroughSize SeeThroughSize = ThirdPersonView.ParseSeeThroughSize(GameSettings.Arg("see-through-size"));
         /// <summary>The third-person boom's pivot (the leader's upper chest, smoothed), for the self-check.</summary>
         internal Vector3 Pivot => _pivot;
         private static readonly string[] SceneryChoices = { "See through", "Pull the camera in" };
@@ -126,6 +126,11 @@ namespace FFXU.Runtime.Cameras
         internal bool CursorFreed { get; private set; }
         private readonly object _pauseOwner = new object();
         private bool _holding, _locked;
+        /// <summary>Lane B110: dev flag to keep the game's field-effect camera cull even in own cameras (A/B cost runs).</summary>
+        private static readonly bool NoVfxCullBypass = GameSettings.Flag("no-vfx-cull-bypass");
+        /// <summary>Lane B110: self-test toggle to isolate VFX cull bypass cost without changing character culling.</summary>
+        internal static bool ForceNoVfxCullBypass;
+        private bool _vfxCullBypass;
         private Vector3 _freePosition, _pivot, _eye;
         // the walls' distance field, cells a side: fine enough (a few units in a room) that the third-person boom stops
         // at the floor's edge and not in the bushes past it; built once a room, off the main thread
@@ -202,6 +207,7 @@ namespace FFXU.Runtime.Cameras
         private void OnDestroy()
         {
             Leave(CameraMode.Game);
+            SyncVfxCullBypass(CameraMode.Game);
             if (Instance == this) Instance = null;
         }
 
@@ -239,6 +245,7 @@ namespace FFXU.Runtime.Cameras
             {
                 // no game to draw: let go of the hold, the input turn, the hidden leader and the cursor once
                 if (Drawn != CameraMode.Game) { Leave(CameraMode.Game); Drawn = CameraMode.Game; _clearSince = -1; }
+                SyncVfxCullBypass(CameraMode.Game);
                 return;
             }
             // lane B41: Tab and E/Q/R are FFXU's while Third or First is asked (drawn or waiting on a scene)
@@ -246,7 +253,7 @@ namespace FFXU.Runtime.Cameras
             // (not while another screen has the keys: the Esc menu, name entry, the room map; as LateUpdate's input)
             if (GameInput.OwnModeKeys && HasInput(host) && FfxuKeys.PressedFree(host, FfxuAction.CameraLock))
                 SetLock(!CameraLocked);
-            if (Asked == CameraMode.Game && Drawn == CameraMode.Game) { CostMs = 0; return; }
+            if (Asked == CameraMode.Game && Drawn == CameraMode.Game) { SyncVfxCullBypass(CameraMode.Game); CostMs = 0; return; }
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             var view = host.View;
             (GameForward, GameRight) = GameYaw(s, view);
@@ -267,7 +274,9 @@ namespace FFXU.Runtime.Cameras
             if (why != Suspended && why != "settling")
                 Debug.Log(why.Length > 0 ? $"ffx cameras: {CameraMath.Names[(int)Asked]} gives way to the game's camera: {why}" : $"ffx cameras: {CameraMath.Names[(int)Asked]} may come back");
             Suspended = why;
-            if (effective != _was) { Leave(effective); Enter(effective); }
+            bool wasBypass = _vfxCullBypass;
+            SyncVfxCullBypass(effective);
+            if (effective != _was) { Leave(effective); Enter(effective, wasBypass); }
             Drawn = effective;
             _decideTicks = System.Diagnostics.Stopwatch.GetTimestamp() - began;
             _decided = true;
@@ -378,8 +387,9 @@ namespace FFXU.Runtime.Cameras
                     bool valid = now > 2 && now < 400;
                     if (!known) height = valid ? now : DefaultHeight;
                     else if (valid && now > height) height = now;
-                    // kept only once the skin is known: a first look at every element would hold the larger figure
-                    if (used != null) _heights[a.Model] = height;
+                    // kept only once the skin is known and the reach is valid: never cache the DefaultHeight fallback
+                    // (it is taller than Tidus/Yuna/Rikku and would block real measurements forever)
+                    if (used != null && valid) _heights[a.Model] = height;
                 }
                 LeaderHeight = height;
                 return true;
@@ -428,7 +438,17 @@ namespace FFXU.Runtime.Cameras
 
         // ---- entering and leaving ---------------------------------------------------------------------------------------
 
-        private void Enter(CameraMode mode)
+        private void SyncVfxCullBypass(CameraMode mode)
+        {
+            bool want = CameraMath.BypassVfxCull(mode, GameStateView.GameCameraCull || NoVfxCullBypass || ForceNoVfxCullBypass);
+            if (want == _vfxCullBypass) return;
+            var game = GameHost.Instance?.Game;
+            if (want && game == null) return;
+            _vfxCullBypass = want;
+            game?.SetFxCullBypass(want);
+        }
+
+        private void Enter(CameraMode mode, bool wasVfxBypass)
         {
             _was = mode;
             switch (mode)
@@ -436,7 +456,14 @@ namespace FFXU.Runtime.Cameras
                 case CameraMode.Free:
                     // the pose is taken in LateUpdate, once StateView3D has put the game's camera on it this frame
                     _freeFromCamera = true;
-                    if (GameHost.Instance is { } host) _holding = host.HoldPause(_pauseOwner, true) || _holding;
+                    if (GameHost.Instance is { } host)
+                    {
+                        bool alreadyPaused = host.Game?.IsPaused == true;
+                        _holding = host.HoldPause(_pauseOwner, true) || _holding;
+                        // lane B110: if we just entered Free from Game (turning the cull bypass on), run one game
+                        // update before parking so field effects outside the game camera populate the frozen capture.
+                        if (!alreadyPaused && !wasVfxBypass && _vfxCullBypass) host.Game?.Step(1);
+                    }
                     GameInput.HoldAll = true;
                     break;
                 case CameraMode.Third:

@@ -132,6 +132,46 @@ name entry, menus, battles or movies, and Esc or Ctrl+Shift+Right cancels it.
   Mono, so it is not used. `--pc-menu-alloc-trace` adds per-system growth and
   the slow systems around each open, to find allocators.
 
+### The left rail's map and place (lane B111)
+
+Under the wordmark the rail shows where the player is (`PauseInfoView`, filled
+at each open and never while the menu is shut): the room's map as the room map
+draws it (the leader with facing, the exits and the other markers the player has
+on), then two lines: the place as the game's save screen names it, with the
+map number and the room's code ("Kilika · Pilgrimage Road · map 65 `klyt01`"),
+and the play time with the Saves page's "Last saved" line. A 2D room, or one
+whose map is not in, gets the text only; a battle says "Battle" with the room
+it is in. The block is absolute in the rail, so the Settings categories keep
+their place (it stands aside on the Settings page); the map's box keeps 5:3 of
+the rail's width and gives way when the lines need the room (4:3, and every UI
+scale).
+
+The map is a still: `MapView.DrawStill` draws the room, once per open, into the
+renderer's own still targets (`MapRenderer.DrawStill`; the minimap's are not
+touched), on the first frame after the open, once its box has its size (again
+when the box changes size: a resized window). `PauseView` asks `Ui` for the
+lines (`ReadInfo`) and the still (`DrawStill`); the text is `PauseInfo`'s (pure:
+`Tests/EditMode/PauseInfoTests.cs`). It stays in C#, not Lua: it lives in the
+warmed menu tree, which no Lua overlay can join, and it needs the map renderer's
+targets.
+
+The first open is as warm as the rest of the menu's: the warm-up shows the
+rail's lines with their sample text (their glyphs and font sizes are made
+then, not at the first open), and `MapView.KeepStill` keeps a still at the
+rail's own size: drawn when the first room with a map is in, and again when
+the rail changes size (a still's first draw at a size is that size's one-time
+cost: paid there, not at an open). The game's place name is read
+on a worker as soon as the game names the place, a few frames into a room
+(`Ui.PlaceNow`: the game's first read opens its macro dictionary, which is not
+a frame's work, under the lock the text calls take: asked for only at an open, it
+held that open's frame for 8 ms on test-box); if it is still being read at an open,
+the rail takes its lines again when it has come (`PauseInfoView.Refresh`).
+The PC menu bench's open gate (the menu's own share ≤ 1 ms) leaves the still's
+time out of frame +1 and reports it as `still_ms` (about 1 ms warm).
+
+The **bug report** box (`Runtime/Debug/BugReports.cs` (`FFXU.Runtime.BugReports`, the Insert key) is the
+Esc menu's neighbour: `docs/dev-tools.md`, "In-game bug report".
+
 ### The Saves page (lane B14)
 
 The Esc menu's Home page has a **Saves** row after Resume. It shows FFXU's save
@@ -190,7 +230,7 @@ page. While a save or load from the page is on its way the menu stays open
   save reaches the bar; Confirm on a save reaches its actions. In menu mode
   nothing on the page takes UI Toolkit's focus (every press comes from the
   menu), except the rename box: there Enter renames and Esc cancels.
-- **Settings › Controls** (lane B54) has two columns: **Gameplay**, the game's keyboard and pad actions, and **FFXU**, FFXU's own keys (`FfxuKeys.Table`: quick save, Settings, game speed, FPS display, room map, sound replacements, movie skip, click to move / talk, and the camera keys), each row with its key and pad button and each column with its Reset to defaults. Above the columns sit **First person turns the leader** (lane B39) and **Click to move** (lane B70, on by default; `--click-to-move=on|off`). Enter or a click on a row takes the next key; one the other column holds is refused with the action holding it (a game action never lands on a key FFXU keeps from the game, and the reverse). Esc, the `\` `\` double tap, the Ctrl+Shift chords, Click to move / talk (`Left click · Tap`) and F9/F12 are fixed (greyed). Left and right move between the columns. The keys named in this README are the defaults.
+- **Settings › Controls** (lane B54) has two columns: **Gameplay**, the game's keyboard and pad actions, and **FFXU**, FFXU's own keys (`FfxuKeys.Table`: quick save, Settings, game speed, FPS display, room map, sound replacements, movie skip, click to move / talk, the bug report, and the camera keys), each row with its key and pad button and each column with its Reset to defaults. Above the columns sit **First person turns the leader** (lane B39) and **Click to move** (lane B70, on by default; `--click-to-move=on|off`). Enter or a click on a row takes the next key; one the other column holds is refused with the action holding it (a game action never lands on a key FFXU keeps from the game, and the reverse). Esc, the `\` `\` double tap, the Ctrl+Shift chords, Click to move / talk (`Left click · Tap`) and F9/F12 are fixed (greyed). Left and right move between the columns. The keys named in this README are the defaults.
 - **F6 is the quick save key** during play by default (`FfxuAction.QuickSave`, rebindable; `GameInput.OwnKey` keeps it from the game; the game's
   default tables bind nothing to it, and F5 stays the game's HUD toggle). The
   save is packed at the next frame boundary and written on a worker, and its
@@ -232,7 +272,8 @@ isolated `--data-dir` under `.scratch/`. Player checks:
 - `--selftest-cutscene-skip [--skip-walk=MAP] [--skip-shot=PATH]`, `--selftest-cutscene-skip=natural`,
   and `--selftest-cutscene-skip=movie`: cutscene skip (`Ctrl+Shift+Right`) for movies and in-engine scenes,
   verifying the "Skipping…" notice, cancel/restore, and state equivalence against a natural run.
-- `--selftest-pc-menu-bench --devsave=7` (the real GPU only: see above)
+- `--selftest-pc-menu-bench --devsave=7` (the real GPU only: see above; its open gate leaves out the rail's map still, which it logs as `still_ms`)
+- `--selftest-bug-report [--bug-report-when=field|battle|menu|cutscene] [--battle=F,G,N]`: the bug report's box and files (`docs/dev-tools.md`)
 - `--selftest-saves-menu --devsave=7 [--battle=3,0,0]` and
   `--selftest-saves-menu=quit --devsave=7`: the Saves page (see `docs/dev-tools.md`)
 - `--selftest-battle-cameras --devsave=7 --battle=6,0,0`: the battle camera toolbar (lane B52,
@@ -300,6 +341,24 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
   and +0.667 ms mean / +0.212 ms p95 on the GPU (+0.020 ms GPU over no-outline,
   0.453 ms own main-thread work, 0 B); OpenGL core is +0.407 ms mean / +0.224 ms
   p95 on the render thread (0.563 ms own, 0 B).
+  **Held weapons belong to their holder (lane B108).** A held weapon is its own
+  actor (`Actor.Parent` chains, resolved by `ActorGroup.HolderOf` /
+  `StateView3D.GroupRenderers`). `BattlePortraits` draws each battler's active
+  held weapons alongside the battler's own model into the same supersampled
+  canvas slot (queue-sorted with the body's draws) so depth testing and
+  `PortraitOutline.shader` outline both as one shape, while `Aim` frames
+  strictly on the battler's own model so long weapons never shrink or shift the
+  face. `BattleTargetOutline` outlines the union of holder and held weapons via
+  `GroupRenderers`, and `BattleMenuView.PickBodies` adds separate per-weapon
+  screen boxes so hovering or clicking a weapon picks its holder without
+  inflating the body AABB. `--no-weapon-group` disables grouping for
+  before/after checks; `--no-offscreen-portraits` disables posing camera-culled
+  CTB battlers on `HiddenLayer` (which keeps off-camera enemy and party avatars
+  animating without drawing into the main camera, shadows, outlines, or cloth);
+  `--old-midpoint-framing` restores B37's middle-80% crop (replaced by 2% trim,
+  99th-percentile top keep, and ≤84% height/width fill so big round bosses like
+  Sinspawn Geneaux show their top silhouette and outline).
+  `--selftest-weapon-group=battle|field|boss|offscreen` verifies all four.
 - **The command window** names who is choosing and lists the game's commands or
   targets with the game's own cursor. Under "Target" it names the one battler
   aimed at, or "All enemies" / "All allies". Lane B21:
@@ -359,6 +418,36 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
     four elemental rows, status immunities (`g_LibraLines`) and full Scan help
     (`MsGetMenuChrInfo(chr, 2)`), styled for both Remastered and Classic looks.
     Self-check: `--selftest-sensor[=none|on|scan]` (`Battle/SensorSelfTest.cs`).
+  - **Hover highlights only, exact pixel picking, click-to-aim and confirm lock (lane B85).**
+    Hovering a 3D battler, a target-list row or a CTB row highlights that battler in ice-white
+    without moving the game's cursor or battle camera. Clicking a non-current target aims the
+    game's cursor there (first click on the opposite side swaps and aims); clicking the current
+    target (or any member of a whole-side aim) confirms. From the confirming click until the
+    target pick closes or the action starts, `AimWalk.ConfirmLocked` sends the game no further
+    aims, and press-to-release drift keeps the body under the mouse press (`InputSystem.onEvent`
+    rising-edge position). Body picking reads a quarter-resolution `R8_UNorm` `TargetId` buffer
+    (`AsyncGPUReadback`, one frame late, box fallback only before the first readback) rendered
+    through the same vertex/cloth/hidden-part/depth path as the battle outlines.
+  - **Depth-tested battle outlines with cloth, hidden parts and underwater wobble (lane B85).**
+    Every battle character/cloth/map/water shader carries custom `FFXU_TargetMask` and
+    `FFXU_TargetId` passes using the renderer's own material, cloth displacement (`ClothView`),
+    `_AlphaThreshold` hidden parts, alpha clip, and scene depth (`ZTest LEqual` against the
+    camera depth buffer, including transparent water). When underwater refraction is active
+    (lane R8 `_UwWobble`), both the outline composite and ID-buffer sampling apply the exact
+    wobble UV warp so outlines stay locked to what the player sees.
+  - **Party swap button and live reserve list (lane B85).** `ffxu_battle_view` version 6
+    carries the choosing actor's Change (`0x3002`) availability (header byte 51) and live
+    reserve party records after B92's target lists (header byte 71 = count, 24-byte header +
+    status strings per member). The tab row shows a `Party` button on depth-0 and depth-1 side
+    pages (`0xc`/`0xd`) — greyed with the reason when swapping is disallowed (`no reserve`,
+    `locked`, `aeon`) — driving the game's own swap key (`A` on main, `S`/L1 on side pages).
+    When the Change window (`0xa`) opens, `BattleMenuView` renders live reserve rows with staged
+    3D headshots (`BattlePortraits.AssignReserve` on `HiddenLayer`), HP/MP bars and decoded
+    statuses; clicking a row confirms through the game's own Confirm.
+  - **`‹ Back` tab (lane B85).** At index 0 of the fixed-height (`24 px`, `flex-wrap: nowrap`)
+    tab row whenever Cancel steps back one level (Party `0xa`, Items, Magic, Skill, Special,
+    Summon, depth-2 Weapon/Armor/Overdrive/Trigger, and the Target window; hidden at depth 0
+    and depth-1 `0xc`/`0xd`), clicking `‹ Back` sends the game's own Cancel once.
   - **Cost.** The help and status lines are read again only when the game's
     update changes. `--battle-ui-profile` logs the native battle read's
     game-thread time. Measured on test-box (exclusive, Tros, save 4) with the
@@ -511,3 +600,26 @@ Player check: `--selftest-msg-skip --msg-skip-worker=W [--msg-skip-warp=MAP,ENT]
 [--msg-skip-talks=N] [--msg-skip-first-ms=MS] [--msg-skip-press-ms=MS]
 [--msg-skip-double-ms=50 --msg-skip-double-talk=K] [--msg-skip-clip=DIR]
 [--message-skip=fast|classic] [--msg-trace]`.
+
+### Triangle-menu Formation page (`Formation/`, lane B117)
+
+FFX's Formation page (main menu option id 6) does not open a separate slot in
+`g_TkMenuMainActiveMask`; the mask keeps bit `0x2` (slot 1) while `TkMenuCtrlMain`
+runs in states `0x0a..=0x18` on `g_TkMenuMainRecord + 0x1c`. The native observer
+(`native/ffx-unity-core/src/formation.rs`, `ffxu_formation_state`, `"FXFM"` v1)
+reads `g_TkMenuPlayers`, `g_TkMenuPlayerPartyMask`, `g_TkMenuPlayerListMax`/
+`ListMax2`, `g_TkMenuMainSwapFrom`/`SwapTo`, per-row `ply_save + 0x2c` flags
+(`PlyJoin` bit 0, `PlyFix` bit 2, `PlyJoined` bit 4), and `g_TkMenuHelpMessage`
+only while Formation is open (lock-free, zero allocation while closed).
+
+`FieldMenuView` hosts `FormationView` (backed by `FormationModel` and
+`FormationDriver` + `ffxu-formation.uss`, both Remastered and Classic looks):
+active three on top, reserve below, each row showing name, HP/MP, and S.Lv,
+with pending first pick highlighted and story-locked (`PlyFix`) or absent
+(`!PlyJoin`) members greyed. Hover highlights via CSS only; mouse clicks walk
+the game's wrapping cursor with shortest-path Up/Down taps and Confirm, never
+writing party memory directly, and Back cancels a pending pick before closing
+the page.
+
+Player check: `--selftest-formation --devsave=N [--party=HEX]
+[--formation-shots=DIR] [--formation-cost=S]`.

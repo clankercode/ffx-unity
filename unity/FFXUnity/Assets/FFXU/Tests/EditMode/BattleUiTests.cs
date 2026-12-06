@@ -801,9 +801,13 @@ namespace FFXU.Tests
             w.Aim(21, false, 0);
             w.Aim(22, false, 0.01);
             Assert.That(Walk(w, 2, 22, 3, 100), Is.EqualTo(0), "a hover arrives without Confirm");
+            // lane B85 (part 1 confirm lock): a confirming click locks the target until the pick closes, so a second
+            // click on another battler before Confirm finishes does not redirect the action
             w.Aim(20, true, 1);
             w.Aim(21, true, 1.01);
-            Assert.That(Walk(w, 2, 21, 3, 200), Is.EqualTo(CommandList.Confirm), "the last click wins");
+            Assert.That(w.Want, Is.EqualTo(20), "the first confirming click locks the target");
+            Assert.That(w.ConfirmLocked, Is.True);
+            Assert.That(Walk(w, 2, 20, 3, 200), Is.EqualTo(CommandList.Confirm), "the locked confirming click wins");
         }
 
         [Test]
@@ -897,8 +901,12 @@ namespace FFXU.Tests
             w.Aim(20, true, 0.2);
             Assert.That(w.Want, Is.EqualTo(-1), "the second click of a double click is held back");
             Assert.That(Walk(w, true, 20, 3, true, 105, 0.25), Is.EqualTo(0));
+            // lane B85 (part 1 confirm lock): while the target pick is still open, even past ConfirmGap, no aim is sent
             w.Aim(20, true, AimWalk.ConfirmGap + .1);
-            Assert.That(w.Want, Is.EqualTo(20), "a later aim is taken again");
+            Assert.That(w.Want, Is.EqualTo(-1), "still locked until the target pick closes");
+            w.PickClosed();
+            w.Aim(20, true, AimWalk.ConfirmGap + .2);
+            Assert.That(w.Want, Is.EqualTo(20), "a later pick takes aims again once closed");
         }
 
         [Test]
@@ -921,6 +929,46 @@ namespace FFXU.Tests
             Assert.That(foe.r, Is.GreaterThan(foe.b), "a foe's side: warm (an attack)");
             Assert.That(ally.b, Is.GreaterThan(ally.r), "the party's side: cool (a cure, a buff)");
             Assert.That(foe, Is.Not.EqualTo(ally));
+        }
+
+        [Test]
+        public void EveryBattleCharacterShaderHasTargetMaskAndIdPasses()
+        {
+            foreach (string name in new[] { "ClassicCharacter", "ClassicCloth", "ClassicMap", "ClassicWater" })
+            {
+                var shader = UnityEngine.Resources.Load<UnityEngine.Shader>(name);
+                Assert.That(shader, Is.Not.Null, $"shader {name} missing from Resources");
+                var mat = new UnityEngine.Material(shader!);
+                try
+                {
+                    int maskPass = mat.FindPass(BattleTargetOutline.MaskPassName);
+                    int idPass = mat.FindPass(BattleTargetOutline.IdPassName);
+                    Assert.That(maskPass, Is.GreaterThanOrEqualTo(0),
+                        $"{name} is missing the {BattleTargetOutline.MaskPassName} pass");
+                    Assert.That(idPass, Is.GreaterThanOrEqualTo(0),
+                        $"{name} is missing the {BattleTargetOutline.IdPassName} pass");
+                    // Custom LightMode tags stop URP's SRPDefaultUnlit pass from drawing TargetMask/TargetId into the scene buffer.
+                    var lightMode = new UnityEngine.Rendering.ShaderTagId("LightMode");
+                    Assert.That(shader!.FindPassTagValue(maskPass, lightMode),
+                        Is.EqualTo(new UnityEngine.Rendering.ShaderTagId("FFXU_TargetMask")),
+                        $"{name} TargetMask must tag LightMode=FFXU_TargetMask");
+                    Assert.That(shader.FindPassTagValue(idPass, lightMode),
+                        Is.EqualTo(new UnityEngine.Rendering.ShaderTagId("FFXU_TargetId")),
+                        $"{name} TargetId must tag LightMode=FFXU_TargetId");
+                }
+                finally { UnityEngine.Object.DestroyImmediate(mat); }
+            }
+            var outline = UnityEngine.Resources.Load<UnityEngine.Shader>("TargetOutline");
+            Assert.That(outline, Is.Not.Null, "TargetOutline shader missing");
+            var outlineMat = new UnityEngine.Material(outline!);
+            try
+            {
+                Assert.That(outlineMat.FindPass("Mask"), Is.EqualTo(0));
+                Assert.That(outlineMat.FindPass("Ring"), Is.EqualTo(1));
+                Assert.That(outlineMat.FindPass("DualRing"), Is.EqualTo(2));
+                Assert.That(outlineMat.FindPass("MaskDepth"), Is.EqualTo(3));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(outlineMat); }
         }
 
         [Test]
@@ -1027,6 +1075,78 @@ namespace FFXU.Tests
                     Assert.That(at, Is.EqualTo(to));
                     Assert.That(taps, Is.EqualTo(CommandList.Distance(from, to, 2)), $"{from} to {to}");
                 }
+        }
+
+        [Test]
+        public void TargetClickAimsNonCurrentConfirmsCurrentAndHandlesWholeSide()
+        {
+            // Single-target: click non-current target aims (never confirms); click current confirms
+            Assert.That(T.ClickAction(21, currentTarget: 20, walkingTo: -1, wholeSide: false,
+                onAimedSide: true, onOtherSide: false, inSideMask: false), Is.EqualTo(T.TargetClickAction.Aim));
+            Assert.That(T.ClickAction(20, currentTarget: 20, walkingTo: -1, wholeSide: false,
+                onAimedSide: true, onOtherSide: false, inSideMask: false), Is.EqualTo(T.TargetClickAction.Confirm));
+            // Second click while already walking to 21 confirms on arrival
+            Assert.That(T.ClickAction(21, currentTarget: 20, walkingTo: 21, wholeSide: false,
+                onAimedSide: true, onOtherSide: false, inSideMask: false), Is.EqualTo(T.TargetClickAction.Confirm));
+            // Clicking another target while walking redirects aim without confirming
+            Assert.That(T.ClickAction(22, currentTarget: 20, walkingTo: 21, wholeSide: false,
+                onAimedSide: true, onOtherSide: false, inSideMask: false), Is.EqualTo(T.TargetClickAction.Aim));
+            // First click on the other side swaps + aims without confirming
+            Assert.That(T.ClickAction(0, currentTarget: 20, walkingTo: -1, wholeSide: false,
+                onAimedSide: false, onOtherSide: true, inSideMask: false), Is.EqualTo(T.TargetClickAction.Aim));
+            // Second click on the other side while already walking there confirms on arrival
+            Assert.That(T.ClickAction(0, currentTarget: 20, walkingTo: 0, wholeSide: false,
+                onAimedSide: false, onOtherSide: true, inSideMask: false), Is.EqualTo(T.TargetClickAction.Confirm));
+            // Whole-side: click any member of the aimed side confirms immediately; other side or another group on the same side aims (second click while walking confirms)
+            Assert.That(T.ClickAction(21, currentTarget: 20, walkingTo: -1, wholeSide: true,
+                onAimedSide: true, onOtherSide: false, inSideMask: true), Is.EqualTo(T.TargetClickAction.ConfirmSide));
+            Assert.That(T.ClickAction(0, currentTarget: 20, walkingTo: -1, wholeSide: true,
+                onAimedSide: false, onOtherSide: true, inSideMask: false), Is.EqualTo(T.TargetClickAction.Aim));
+            Assert.That(T.ClickAction(0, currentTarget: 20, walkingTo: 0, wholeSide: true,
+                onAimedSide: false, onOtherSide: true, inSideMask: false), Is.EqualTo(T.TargetClickAction.Confirm));
+            Assert.That(T.ClickAction(22, currentTarget: 20, walkingTo: -1, wholeSide: true,
+                onAimedSide: true, onOtherSide: false, inSideMask: false), Is.EqualTo(T.TargetClickAction.Aim));
+            Assert.That(T.ClickAction(22, currentTarget: 20, walkingTo: 22, wholeSide: true,
+                onAimedSide: true, onOtherSide: false, inSideMask: false), Is.EqualTo(T.TargetClickAction.Confirm));
+            // Dead or untargetable battler: None
+            Assert.That(T.ClickAction(22, currentTarget: 20, walkingTo: -1, wholeSide: false,
+                onAimedSide: false, onOtherSide: false, inSideMask: false), Is.EqualTo(T.TargetClickAction.None));
+            Assert.That(T.ClickAction(-1, currentTarget: 20, walkingTo: -1, wholeSide: false,
+                onAimedSide: true, onOtherSide: false, inSideMask: false), Is.EqualTo(T.TargetClickAction.None));
+        }
+
+        [Test]
+        public void ExactIdBufferLookupMatchesDrawnPixelsAndWobble()
+        {
+            // 16x10 ID buffer representing a 160x100 screen; actor 23 (Sin's fin = byte 24) at top-left,
+            // actor 20 (Sinscale = byte 21) in front at (4, 3) top-down.
+            const int idW = 16, idH = 10, scrW = 160, scrH = 100;
+            var pixels = new byte[idW * idH];
+            for (int y = 0; y < 5; y++)
+                for (int x = 0; x < 6; x++)
+                    pixels[y * idW + x] = 24; // actor 23
+            pixels[3 * idW + 4] = 21; // actor 20 in front
+            // Top-down buffer (Vulkan/D3D): pointer (45, 65) from bottom-left -> top-down y=35 -> idY=3, idX=4 -> actor 20
+            Assert.That(BattleTargetOutline.SampleIdBuffer(pixels, idW, idH, new UnityEngine.Vector2(45, 65),
+                scrW, scrH, topDownBuffer: true, UnityEngine.Vector4.zero, 0f), Is.EqualTo(20));
+            // Adjacent pixel on Sin's fin -> actor 23
+            Assert.That(BattleTargetOutline.SampleIdBuffer(pixels, idW, idH, new UnityEngine.Vector2(25, 85),
+                scrW, scrH, topDownBuffer: true, UnityEngine.Vector4.zero, 0f), Is.EqualTo(23));
+            // Empty sky outside drawn pixels -> -1
+            Assert.That(BattleTargetOutline.SampleIdBuffer(pixels, idW, idH, new UnityEngine.Vector2(120, 20),
+                scrW, scrH, topDownBuffer: true, UnityEngine.Vector4.zero, 0f), Is.EqualTo(-1));
+            // Bottom-up buffer (OpenGL): pointer (45, 35) from bottom-left -> idY=3, idX=4 -> actor 20
+            Assert.That(BattleTargetOutline.SampleIdBuffer(pixels, idW, idH, new UnityEngine.Vector2(45, 35),
+                scrW, scrH, topDownBuffer: false, UnityEngine.Vector4.zero, 0f), Is.EqualTo(20));
+            // Zero-amplitude wobble (B93 Clear/Atmospheric battles) leaves coordinates unbent even when strength is 1
+            Assert.That(BattleTargetOutline.SampleIdBuffer(pixels, idW, idH, new UnityEngine.Vector2(45, 65),
+                scrW, scrH, topDownBuffer: true, new UnityEngine.Vector4(0f, 2.2f, 1.1f, 1f), 12.3f), Is.EqualTo(20));
+            // Fallback ID pass exists on TargetOutline shader
+            var outline = UnityEngine.Resources.Load<UnityEngine.Shader>("TargetOutline");
+            Assert.That(outline, Is.Not.Null);
+            var mat = new UnityEngine.Material(outline);
+            try { Assert.That(mat.FindPass("IdFallback"), Is.GreaterThanOrEqualTo(0)); }
+            finally { UnityEngine.Object.DestroyImmediate(mat); }
         }
 
         // ---- lane B92: multi-part & spawning battles (target lists, CTB avatars, win shortcut) --------------------
@@ -1359,6 +1479,213 @@ namespace FFXU.Tests
             Assert.That(critFill, Is.GreaterThanOrEqualTo(0));
             Assert.That(koVal, Is.GreaterThan(critVal), "KO number rule comes after low/critical");
             Assert.That(koFill, Is.GreaterThan(critFill), "KO bar rule comes after low/critical");
+        }
+
+        [Test]
+        public void PartySwapButtonShowsGreysAndHidesByDepthWindowAndStatus()
+        {
+            // Depth 0 main page: allowed opens via A (0x1e); disallowed states show greyed with reason and send no key
+            var ok = T.SwapState(targeting: false, depth: 0, window: 0, BattleView.SwapAvailability.Allowed);
+            Assert.That((ok.Show, ok.Enabled, ok.Active, ok.Text, ok.Key), Is.EqualTo((true, true, false, "Party", T.SwapMainKey)));
+
+            var noRes = T.SwapState(false, 0, 0, BattleView.SwapAvailability.NoReserve);
+            Assert.That((noRes.Show, noRes.Enabled, noRes.Active, noRes.Reason, noRes.Key), Is.EqualTo((true, false, false, "no reserve", 0)));
+            Assert.That(noRes.Text, Does.Contain("no reserve"));
+
+            var locked = T.SwapState(false, 0, 0, BattleView.SwapAvailability.Forbidden);
+            Assert.That((locked.Show, locked.Enabled, locked.Active, locked.Reason, locked.Key), Is.EqualTo((true, false, false, "forbidden", 0)));
+
+            var aeon = T.SwapState(false, 0, 0, BattleView.SwapAvailability.AeonActive);
+            Assert.That((aeon.Show, aeon.Enabled, aeon.Active, aeon.Reason, aeon.Key), Is.EqualTo((true, false, false, "aeon active", 0)));
+
+            // Depth-1 side pages (0xc Left, 0xd Right): allowed opens via S/L1 (0x1f)
+            var left = T.SwapState(false, 1, T.SpecialsWindow, BattleView.SwapAvailability.Allowed);
+            Assert.That((left.Show, left.Enabled, left.Key), Is.EqualTo((true, true, T.SwapSideKey)));
+            var right = T.SwapState(false, 1, T.RightWindow, BattleView.SwapAvailability.Allowed);
+            Assert.That((right.Show, right.Enabled, right.Key), Is.EqualTo((true, true, T.SwapSideKey)));
+
+            // Open Change window (0xa): lit active, does not send another key
+            var open = T.SwapState(false, 1, T.ChangeWindow, BattleView.SwapAvailability.Allowed);
+            Assert.That((open.Show, open.Enabled, open.Active, open.Key), Is.EqualTo((true, false, true, 0)));
+
+            // Deeper submenus (Items, Black Magic, Weapon under 0xd), target window, and unknown/unavailable hide the button
+            Assert.That(T.SwapState(false, 1, 4, BattleView.SwapAvailability.Allowed).Show, Is.False);
+            Assert.That(T.SwapState(false, 2, 8, BattleView.SwapAvailability.Allowed).Show, Is.False);
+            Assert.That(T.SwapState(true, 0, 0, BattleView.SwapAvailability.Allowed).Show, Is.False);
+            Assert.That(T.SwapState(false, 0, 0, BattleView.SwapAvailability.Unknown).Show, Is.False);
+            Assert.That(T.SwapState(false, 0, 0, BattleView.SwapAvailability.Unavailable).Show, Is.False);
+        }
+
+        [Test]
+        public void BattleViewParsesV6SwapStatusGearCompareTargetListsAndReserveMembers()
+        {
+            // Minimal FXBV v6 packet: 76-byte header + 44-byte B80 gear compare + B92 target lists (1 party, 2 monster)
+            // + B85 reserve members (2 members with raw statuses) cleanly chained in tail order.
+            byte[] st0 = { 0x61, 0x62, 0x63 };
+            byte[] st1 = { 0x70, 0x71 };
+            int compareBytes = 44;
+            int targetBytes = 4 * (1 + 2);
+            int reserve0Bytes = 24 + (1 + st0.Length) + (1 + st1.Length);
+            int reserve1Bytes = 24;
+            var buf = new byte[76 + compareBytes + targetBytes + reserve0Bytes + reserve1Bytes];
+            buf[0] = (byte)'F'; buf[1] = (byte)'X'; buf[2] = (byte)'B'; buf[3] = (byte)'V';
+            buf[4] = 6; buf[6] = 76; // version 6, header 76
+            buf[12] = 1; // in battle
+            buf[40] = 72; // battler record size
+            buf[51] = 0x80 | (byte)BattleView.SwapAvailability.Allowed;
+            buf[68] = 1; buf[69] = 44; buf[70] = 20; // B80 gear comparison present
+            buf[71] = 2; // B85 (v6): 2 reserve members after B92 target masks
+            buf[72] = 1; buf[73] = 2; buf[74] = 0; buf[75] = 3; // B92 (v5+): 1 party, 2 monster, mode 0, hasLists|battleActive
+            // Gear compare block at offset 76
+            buf[76] = 0; buf[77] = 3; // weapon, has selected + worn
+            buf[76 + 4] = 0x05; buf[76 + 5] = 0x50; // selected id 0x5005
+            // B92 target lists immediately after compare
+            int tAt = 76 + compareBytes;
+            BitConverter.GetBytes(1u << 0).CopyTo(buf, tAt);
+            BitConverter.GetBytes(1u << 21).CopyTo(buf, tAt + 4);
+            BitConverter.GetBytes(1u << 20).CopyTo(buf, tAt + 8);
+            // B85 reserve members immediately after B92 target lists
+            int o = tAt + targetBytes;
+            // Reserve 0 (Kimahri, index 3, Haste flag=4, OD 50/100, slot 2, HP 644/844, MP 78/118, 2 statuses)
+            buf[o] = 3; buf[o + 1] = 4; buf[o + 2] = 50; buf[o + 3] = 100;
+            buf[o + 4] = 2; buf[o + 5] = 0; buf[o + 6] = 2; buf[o + 7] = 0;
+            BitConverter.GetBytes(644).CopyTo(buf, o + 8);
+            BitConverter.GetBytes(844).CopyTo(buf, o + 12);
+            BitConverter.GetBytes(78).CopyTo(buf, o + 16);
+            BitConverter.GetBytes(118).CopyTo(buf, o + 20);
+            int sAt = o + 24;
+            buf[sAt++] = (byte)st0.Length; Array.Copy(st0, 0, buf, sAt, st0.Length); sAt += st0.Length;
+            buf[sAt++] = (byte)st1.Length; Array.Copy(st1, 0, buf, sAt, st1.Length); sAt += st1.Length;
+            // Reserve 1 (Yuna, index 1, KO flag=1, slot 1, HP 0/475, MP 84/84, 0 statuses)
+            buf[sAt] = 1; buf[sAt + 1] = 1; buf[sAt + 4] = 1;
+            BitConverter.GetBytes(0).CopyTo(buf, sAt + 8);
+            BitConverter.GetBytes(475).CopyTo(buf, sAt + 12);
+            BitConverter.GetBytes(84).CopyTo(buf, sAt + 16);
+            BitConverter.GetBytes(84).CopyTo(buf, sAt + 20);
+
+            var view = new BattleView();
+            Assert.That(view.Parse(buf, buf.Length), Is.True);
+            Assert.That(view.Compare.Open, Is.True);
+            Assert.That(view.Compare.Selected.Id, Is.EqualTo(0x5005));
+            Assert.That(view.BattleActive, Is.True);
+            Assert.That(view.HasTargetLists, Is.True);
+            Assert.That((view.PartyTargetCount, view.MonsterTargetCount), Is.EqualTo((1, 2)));
+            Assert.That(view.PartyTargets[0], Is.EqualTo(1u << 0));
+            Assert.That(view.MonsterTargets[0], Is.EqualTo(1u << 21));
+            Assert.That(view.MonsterTargets[1], Is.EqualTo(1u << 20));
+            Assert.That(view.SwapStatus, Is.EqualTo(BattleView.SwapAvailability.Allowed));
+            Assert.That(view.ReserveCount, Is.EqualTo(2));
+            var r0 = view.FindReserve(3);
+            Assert.That(r0, Is.Not.Null);
+            Assert.That((r0!.Index, r0.Haste, r0.Dead, r0.Limit, r0.LimitMax, r0.Slot), Is.EqualTo((3, true, false, 50, 100, 2)));
+            Assert.That((r0.Hp, r0.MaxHp, r0.Mp, r0.MaxMp), Is.EqualTo((644, 844, 78, 118)));
+            Assert.That(r0.Statuses.Count, Is.EqualTo(2));
+            Assert.That(r0.Statuses[0], Is.EqualTo(st0));
+            Assert.That(r0.Statuses[1], Is.EqualTo(st1));
+            var r1 = view.FindReserve(1);
+            Assert.That(r1, Is.Not.Null);
+            Assert.That((r1!.Dead, r1.Hp, r1.MaxHp, r1.Statuses.Count), Is.EqualTo((true, 0, 475, 0)));
+
+            // Truncated reserve tail is refused cleanly
+            Assert.That(new BattleView().Parse(buf, buf.Length - 1), Is.False);
+
+            // Older v3 (68B), v4 (72B), and v5 (76B without reserve) libraries all parse cleanly with 0 reserve members
+            var v3 = new byte[68];
+            v3[0] = (byte)'F'; v3[1] = (byte)'X'; v3[2] = (byte)'B'; v3[3] = (byte)'V';
+            v3[4] = 3; v3[6] = 68; v3[12] = 1; v3[40] = 72;
+            Assert.That(view.Parse(v3, v3.Length), Is.True);
+            Assert.That(view.SwapStatus, Is.EqualTo(BattleView.SwapAvailability.Unknown));
+            Assert.That(view.ReserveCount, Is.EqualTo(0));
+
+            var v5 = new byte[76 + 4];
+            v5[0] = (byte)'F'; v5[1] = (byte)'X'; v5[2] = (byte)'B'; v5[3] = (byte)'V';
+            v5[4] = 5; v5[6] = 76; v5[12] = 1; v5[40] = 72;
+            v5[71] = 2; // ignored on v5 so an older library never misreads tail bytes
+            v5[72] = 1; v5[75] = 3;
+            BitConverter.GetBytes(1u << 0).CopyTo(v5, 76);
+            Assert.That(view.Parse(v5, v5.Length), Is.True);
+            Assert.That(view.HasTargetLists, Is.True);
+            Assert.That(view.PartyTargets[0], Is.EqualTo(1u << 0));
+            Assert.That(view.ReserveCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void ConfirmClickLocksTargetUntilPickClosesAndPressReleaseDriftKeepsPressedBody()
+        {
+            // Confirming Cure on party member 0 locks AimWalk immediately (both while walking and after Confirm fires):
+            // sweeping hover/click/list/CTB aims across enemy 20 sends nothing until the target window closes.
+            var w = new AimWalk();
+            w.Aim(0, true, 1.0);
+            Assert.That(w.ConfirmLocked, Is.True);
+            Assert.That(Walk(w, 2, 0, 2, 100), Is.EqualTo(CommandList.Confirm));
+            Assert.That(w.ConfirmLocked, Is.True, "stays locked after Confirm until the game closes the pick");
+            Assert.That(w.Want, Is.EqualTo(-1));
+
+            // Even past ConfirmGap, hover and click aims on enemies (body, target list, CTB) are all blocked.
+            w.Aim(20, false, 1.0 + AimWalk.ConfirmGap + 0.5);
+            Assert.That(w.Want, Is.EqualTo(-1));
+            Assert.That(Walk(w, 2, 0, 2, 110), Is.EqualTo(0));
+            w.Aim(20, true, 1.0 + AimWalk.ConfirmGap + 1.0);
+            Assert.That(w.Want, Is.EqualTo(-1));
+            Assert.That(Walk(w, 2, 0, 2, 115), Is.EqualTo(0));
+
+            // Closing the target pick (or starting the action) unlocks the next turn's pick.
+            Assert.That(w.Tick(false, -1, 0, 0, 0, false, false, 2, 120, 3.0), Is.EqualTo(0));
+            Assert.That(w.ConfirmLocked, Is.False);
+            w.Aim(20, false, 3.1);
+            Assert.That(w.Want, Is.EqualTo(20));
+
+            // Whole-side ConfirmSide lock likewise blocks aims until PickClosed.
+            w.LockConfirm(4.0, 200);
+            Assert.That(w.ConfirmLocked, Is.True);
+            w.Aim(0, true, 6.0);
+            Assert.That(w.Want, Is.EqualTo(-1));
+            // Stays locked if the game is paused (updates did not advance) or before ConfirmLockGiveUp.
+            Assert.That(w.Tick(true, 0, 2, 0, 1u, true, true, 2, 200, 10.0), Is.EqualTo(0));
+            Assert.That(w.ConfirmLocked, Is.True, "paused game does not prematurely release confirm lock");
+            Assert.That(w.Tick(true, 0, 2, 0, 1u, true, true, 2, 200 + AimWalk.ConfirmLockUpdates, 4.5), Is.EqualTo(0));
+            Assert.That(w.ConfirmLocked, Is.True, "stays locked before ConfirmLockGiveUp elapses");
+            // If the game refuses/drops Confirm and the pick stays open past both time and update bounds, the lock releases.
+            Assert.That(w.Tick(true, 0, 2, 0, 1u, true, true, 2, 200 + AimWalk.ConfirmLockUpdates, 4.0 + AimWalk.ConfirmLockGiveUp + 0.1), Is.EqualTo(0));
+            Assert.That(w.ConfirmLocked, Is.False, "refused/dropped confirm releases lock instead of sticking forever");
+            w.PickClosed();
+            Assert.That(w.ConfirmLocked, Is.False);
+
+            // Press on party member 0, drift onto enemy 20 while held, release on enemy 20 -> click is on 0 only.
+            var press = new T.BodyPressTracker();
+            Assert.That(press.Step(hovered: 0, overUi: false, pressed: true, isPressed: true, released: false), Is.EqualTo(0));
+            Assert.That(press.Holding, Is.True);
+            Assert.That(press.Step(hovered: 20, overUi: false, pressed: false, isPressed: true, released: false), Is.EqualTo(-1));
+            Assert.That(press.Step(hovered: 20, overUi: false, pressed: false, isPressed: false, released: true), Is.EqualTo(-1));
+            Assert.That(press.Holding, Is.False);
+
+            // Press on empty space or UI then drag onto enemy 20 and release -> no click on 20.
+            Assert.That(press.Step(hovered: -1, overUi: false, pressed: true, isPressed: true, released: false), Is.EqualTo(-1));
+            Assert.That(press.Step(hovered: 20, overUi: false, pressed: false, isPressed: false, released: true), Is.EqualTo(-1));
+            Assert.That(press.Step(hovered: 20, overUi: true, pressed: true, isPressed: true, released: false), Is.EqualTo(-1));
+            Assert.That(press.Step(hovered: 20, overUi: false, pressed: false, isPressed: false, released: true), Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void BackTabShowsOnlyWhereCancelBacksOutOneLevel()
+        {
+            // Depth 0 main command window: Cancel does nothing -> hidden.
+            Assert.That(T.ShowsBackTab(targeting: false, depth: 0, window: 0), Is.False);
+            Assert.That(T.ShowsBackTab(targeting: false, depth: -1, window: 0), Is.False);
+            // Depth 1 side pages (0xc Overdrive/Trigger, 0xd Equip/Escape): TOBtlGetSidePad ignores Cancel -> hidden.
+            Assert.That(T.ShowsBackTab(targeting: false, depth: 1, window: T.SpecialsWindow), Is.False);
+            Assert.That(T.ShowsBackTab(targeting: false, depth: 1, window: T.RightWindow), Is.False);
+            // Depth 1 submenus where Cancel returns to main: Party (0xa), Items, Skill, Special, Magic, Summon -> shown.
+            foreach (int win in new[] { T.ChangeWindow, 0x4, 0x5, 0x6, 0x7, 0x8, 0x9 })
+                Assert.That(T.ShowsBackTab(targeting: false, depth: 1, window: win), Is.True, $"depth 1 win 0x{win:x}");
+            // Depth 2+ sub-lists under side pages (Weapon, Armor, Overdrive, Trigger): Cancel returns to depth 1 -> shown.
+            Assert.That(T.ShowsBackTab(targeting: false, depth: 2, window: T.RightWindow), Is.True);
+            Assert.That(T.ShowsBackTab(targeting: false, depth: 2, window: T.SpecialsWindow), Is.True);
+            Assert.That(T.ShowsBackTab(targeting: false, depth: 2, window: 0x10), Is.True);
+            // Target window at any depth: Cancel backs out -> shown.
+            Assert.That(T.ShowsBackTab(targeting: true, depth: 0, window: 0), Is.True);
+            Assert.That(T.ShowsBackTab(targeting: true, depth: 1, window: 0x6), Is.True);
+            Assert.That(T.ShowsBackTab(targeting: true, depth: 2, window: T.SpecialsWindow), Is.True);
         }
     }
 }

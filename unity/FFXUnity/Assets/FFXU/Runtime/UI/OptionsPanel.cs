@@ -281,6 +281,17 @@ namespace FFXU.Runtime.UI
             Choice(GraphicsPage, "Skip FMV button", () => OnOff(SkipFmvEffective()),
                 _ => { if (SkipFmvOverridden) return; _prefs.SkipFmvButton = !_prefs.SkipFmvButton; },
                 commandLine: SkipFmvOverridden);
+            // lane B119 (movie-fsr3): live AMD FSR 3 30 -> 60 fps movie frame generation (default Off, Remastered only)
+            bool movieFgCli = Looks.FrameGen.MovieFrameGenRuntime.CliOverride.HasValue;
+            Choice(GraphicsPage, "60 fps movies (experimental)",
+                () => Looks.FrameGen.MovieFrameGenRuntime.Label(_prefs, Looks.FrameGen.MovieFrameGenResources.HasComputeSupport),
+                _ =>
+                {
+                    if (Looks.LiveLook.Classic || movieFgCli || !Looks.FrameGen.MovieFrameGenResources.HasComputeSupport) return;
+                    _prefs.MovieFrameGen = !_prefs.MovieFrameGen;
+                    Looks.FrameGen.MovieFrameGenRuntime.Apply(Run().MovieFrameGen);
+                }, commandLine: movieFgCli,
+                enabledWhen: () => !Looks.LiveLook.Classic && Looks.FrameGen.MovieFrameGenResources.HasComputeSupport);
             Audio("Master", () => _prefs.Master, () => _prefs.MuteMaster, (v, m) => { _prefs.Master = v; _prefs.MuteMaster = m; }, "master-volume");
             Audio("Music", () => _prefs.Music, () => _prefs.MuteMusic, (v, m) => { _prefs.Music = v; _prefs.MuteMusic = m; });
             Audio("Sound effects", () => _prefs.Effects, () => _prefs.MuteEffects, (v, m) => { _prefs.Effects = v; _prefs.MuteEffects = m; });
@@ -1167,6 +1178,7 @@ namespace FFXU.Runtime.UI
             SafeArea.SetLayout((UiLayout)Mathf.Clamp(s.UiLayout, 0, SafeArea.LayoutNames.Length - 1));
             _brightness = s.Brightness;
             Looks.Upscale.UpscalerRuntime.Apply(s.Upscale);
+            Looks.FrameGen.MovieFrameGenRuntime.Apply(s.MovieFrameGen);
             // Render scale, Shadows, and MSAA apply to a runtime copy of the pipeline asset; post AA and game upscaling run in LookPasses.
             // lane B67: a run whose look can switch keeps the runtime copy from the start, so a switch to Remastered
             // (shadows, MSAA) never makes a new pipeline on the frame of the press

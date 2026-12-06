@@ -34,7 +34,7 @@ namespace FFXU.Runtime.UI.Battle
             /// <summary>The slot's corner in the texture. The picture fills <see cref="Size"/> pixels from it.</summary>
             public Vector2Int At;
             /// <summary>The battler shown (-1: free), the size asked for, the size last drawn at, and its canvas render size.</summary>
-            public int Battler, Size, Shown, CanvasSize;
+            public int Battler, Size, Shown, CanvasSize, HeldDraws;
             public bool Ready, Framed;
             public string Why;
             /// <summary>For the checks: how the picture was framed last (<see cref="Aim"/>'s path).</summary>
@@ -106,8 +106,14 @@ namespace FFXU.Runtime.UI.Battle
         private readonly Cell[] _cells = new Cell[Cells];
         private readonly List<DrawList> _lists = new();
         private readonly List<Material> _materials = new();
+        private readonly List<ushort> _heldSlots = new(8);
+        private readonly List<ushort> _portraitSlots = new(24);
+        private readonly List<Draw> _cellDraws = new(32);
         // skinned battlers the main camera does not see are still posed, so that their avatars are not stale
         private readonly List<SkinnedMeshRenderer> _offscreen = new();
+        // skins whose forceMatrixRecalculationPerRender was set to true in the current / previous render pass
+        private readonly List<SkinnedMeshRenderer> _forcedSkins = new(16);
+        private readonly List<SkinnedMeshRenderer> _forcedSkinsPrev = new(16);
         private CommandBuffer? _commands;
         private int _big, _small, _focus = -1, _target = -1;
         private double _now;
@@ -146,6 +152,12 @@ namespace FFXU.Runtime.UI.Battle
         internal static bool KeepDiagnostics;
         /// <summary>For the cost check: skips the avatars' render while keeping their texture displayed in the bar.</summary>
         internal static bool SkipRender;
+        /// <summary>
+        /// Lane B108, for before/after checks (<c>--no-offscreen-portraits</c>): disables posing/drawing CTB battlers
+        /// that are culled by the game's camera (restoring the old off-camera freeze).
+        /// </summary>
+        internal static bool OffscreenFreeze = GameSettings.Flag("no-offscreen-portraits");
+        internal int CulledDrawnLast { get; private set; }
         internal int ActiveMsaa => _canvasMsaa;
         internal GraphicsFormat ActiveCanvasFormat => _canvasFormat;
         internal int CanvasWidth => _canvas != null ? _canvas.width : 0;
@@ -195,14 +207,112 @@ namespace FFXU.Runtime.UI.Battle
             RenderPipelineManager.beginContextRendering -= BeforeRendering;
             Application.quitting -= Quit;
             _request = null; _requestView = null;
+            StateView3D.Instance?.ClearPortraitSlots();
             Release();
+            _lists.Clear();
+            ResetOffscreenSkins();
         }
+
+        private void ClearForcedSkins()
+        {
+            if (_forcedSkins.Count == 0 && _forcedSkinsPrev.Count == 0) return;
+            for (int i = 0; i < _forcedSkins.Count; i++)
+                if (_forcedSkins[i] != null) _forcedSkins[i].forceMatrixRecalculationPerRender = false;
+            _forcedSkins.Clear();
+            for (int i = 0; i < _forcedSkinsPrev.Count; i++)
+                if (_forcedSkinsPrev[i] != null) _forcedSkinsPrev[i].forceMatrixRecalculationPerRender = false;
+            _forcedSkinsPrev.Clear();
+        }
+
+        private void ResetOffscreenSkins()
+        {
+            ClearForcedSkins();
+            for (int i = 0; i < _offscreen.Count; i++)
+                if (_offscreen[i] != null)
+                {
+                    _offscreen[i].updateWhenOffscreen = false;
+                    _offscreen[i].forceMatrixRecalculationPerRender = false;
+                }
+            _offscreen.Clear();
+        }
+
+        /// <summary>
+        /// Lane B108: stops off-camera portrait posing and clears any forced skinning flags when the CTB bar is hidden
+        /// (e.g. during Overdrives, Summons, battle cutscenes, or the victory/results screen).
+        /// </summary>
+        internal void StopOffscreen()
+        {
+            StateView3D.Instance?.ClearPortraitSlots();
+            ClearForcedSkins();
+        }
+
+        /// <summary>
+        /// Lane B108: collects the actor slots whose CTB avatars should stay posed on <see cref="StateView3D.HiddenLayer"/>
+        /// when hidden by the game's camera. Held weapons are added only when their holder is not drawn normally, so an
+        /// intentionally hidden weapon (e.g. Wakka's thrown Blitzball, <c>+0x1d == 0</c>) on a visible holder is never
+        /// unhidden.
+        /// </summary>
+        internal static void CollectPortraitSlots(Snapshot s, BattleView v, IReadOnlyList<int> activeBattlers, List<ushort> into)
+        {
+            into.Clear();
+            for (int i = 0; i < activeBattlers.Count; i++)
+            {
+                // Never gate on b.Shown (+0xdd2): lane B92 minions (e.g. Echuilles's Sinscales) clear +0xdd2 while
+                // still active in the CTB bar. Gate on InOrder (+0xdd7 && !dead && !stone) so fled, ejected, benched,
+                // dead, or unspawned battlers hidden with msSetChrVisibleReq (0x12) are never posed on HiddenLayer.
+                if (v.Find(activeBattlers[i]) is not { Slot: >= 0, InOrder: true, Dead: false } b) continue;
+                ushort slot = (ushort)b.Slot;
+                into.Add(slot);
+                if (ActorGroup.Disabled) continue;
+                Actor? holder = null;
+                for (int a = 0; a < s.Actors.Count; a++)
+                    if (s.Actors[a].Slot == slot) { holder = s.Actors[a]; break; }
+                // Only unhide held weapons onto HiddenLayer when the holder itself is camera-hidden/culled.
+                if (holder != null && !GameStateView.Drawn(holder))
+                    ActorGroup.CollectHeldSlots(s.Actors, b.Slot, into, v);
+            }
+        }
+
+        private readonly List<int> _activeBattlers = new(Cells);
 
         /// <summary>Asks for this frame's avatars: they are drawn once the frame's models are posed and skinned.</summary>
         internal void Request(Snapshot s, BattleView v, double now)
         {
             _request = s; _requestView = v; _requestAt = now;
+            if (StateView3D.Instance is { } world)
+            {
+                if (OffscreenFreeze || SkipRender || !v.InBattle)
+                {
+                    world.ClearPortraitSlots();
+                    ClearForcedSkins();
+                }
+                else
+                {
+                    _activeBattlers.Clear();
+                    for (int i = 0; i < Cells; i++)
+                        if (InUse(_cells[i])) _activeBattlers.Add(_cells[i].Battler);
+                    CollectPortraitSlots(s, v, _activeBattlers, _portraitSlots);
+                    world.SetPortraitSlots(_portraitSlots);
+                }
+            }
         }
+
+        /// <summary>
+        /// Lane B108: whether an actor is visible for CTB avatar rendering — either drawn normally by the game,
+        /// culled only by <c>Ch_CullByDistance</c>, or hidden only by the battle camera (<c>MsSetChrVisibleCamera</c>,
+        /// <c>HIDE_BATTLE | HIDE_EFFECT</c>) while its bones stay live in the snapshot.
+        /// </summary>
+        internal static bool PortraitVisible(Actor actor, int magic) =>
+            GameStateView.Drawn(actor)
+            || (!OffscreenFreeze && (GameStateView.CulledByGameCamera(actor, magic) || GameStateView.HiddenByBattleCamera(actor, magic)));
+
+        /// <summary>
+        /// Lane B108: battler-aware portrait visibility. A normally drawn battler is always visible; a camera-hidden
+        /// (<c>0x12</c>/<c>0x28</c>) battler is visible only while active in the CTB turn order (<c>InOrder &amp;&amp; !Dead</c>),
+        /// so bench party members, fled/ejected battlers, and unspawned bosses are never posed or counted in <see cref="Sides"/>.
+        /// </summary>
+        internal static bool PortraitVisible(BattlerInfo b, Actor actor, int magic) =>
+            GameStateView.Drawn(actor) || (b.InOrder && !b.Dead && PortraitVisible(actor, magic));
 
         private void BeforeRendering(ScriptableRenderContext context, List<UnityEngine.Camera> cameras)
         {
@@ -210,7 +320,7 @@ namespace FFXU.Runtime.UI.Battle
             // another view's own render (a map, a preview) may come first: wait for the frame's
             if (StateView3D.ClassicCamera is { } main && !cameras.Contains(main)) return;
             _request = null;
-            if (SkipRender) return;
+            if (SkipRender) { ClearForcedSkins(); return; }
             long ticks = 0, bytes = 0;
             if (Measure) { ticks = System.Diagnostics.Stopwatch.GetTimestamp(); bytes = System.GC.GetAllocatedBytesForCurrentThread(); }
             Render(context, s, v, _requestAt);
@@ -264,6 +374,19 @@ namespace FFXU.Runtime.UI.Battle
             return -1;
         }
         internal double DrawnAt(int cell) => _cells[cell].Drawn;
+        internal int HeldDrawCount(int cell) => (uint)cell < Cells ? _cells[cell].HeldDraws : 0;
+        internal bool FramingOf(int cell, out Vector3 centre, out float radius)
+        {
+            if ((uint)cell < Cells && _cells[cell].Framed)
+            {
+                centre = _cells[cell].Centre;
+                radius = _cells[cell].Radius;
+                return true;
+            }
+            centre = default;
+            radius = 0;
+            return false;
+        }
         internal RectInt Slot(int cell) => new RectInt(_cells[cell].At.x, _cells[cell].At.y, _big, _big);
         /// <summary>For the checks: what stands behind a slot's battler (linear).</summary>
         internal Color Backdrop(int cell) => _cells[cell].Battler >= BattleHudView.FirstMonster ? _cells[cell].Back : PartyBack;
@@ -307,11 +430,10 @@ namespace FFXU.Runtime.UI.Battle
                 _cells[i].Battler = -1; _cells[i].Ready = _cells[i].Framed = false;
             }
             _request = null; _requestView = null;
+            StateView3D.Instance?.ClearPortraitSlots();
             Release();
             _lists.Clear();
-            for (int i = 0; i < _offscreen.Count; i++)
-                if (_offscreen[i] != null) _offscreen[i].updateWhenOffscreen = false;
-            _offscreen.Clear();
+            ResetOffscreenSkins();
             if (any) Version++;
         }
 
@@ -424,9 +546,9 @@ namespace FFXU.Runtime.UI.Battle
         /// The slot of battler <paramref name="battler"/>, assigned when new. Every row of one battler has the same
         /// slot: it is drawn once a frame, however often it is shown.
         /// </summary>
-        internal int Assign(int battler)
+        internal int Assign(int battler, bool forceBig = false)
         {
-            int size = AllLarge || battler == _focus || battler == _target ? _big : _small, free = -1, oldest = -1;
+            int size = AllLarge || forceBig || battler == _focus || battler == _target ? _big : _small, free = -1, oldest = -1;
             for (int i = 0; i < Cells; i++)
             {
                 ref var c = ref _cells[i];
@@ -451,11 +573,11 @@ namespace FFXU.Runtime.UI.Battle
         private void Render(ScriptableRenderContext context, Snapshot s, BattleView v, double now)
         {
             _now = now;
-            InUseCount = DrawnLast = 0;
+            InUseCount = DrawnLast = CulledDrawnLast = 0;
             // the world shows the battle once its map is up: until then the models stand where they last were
-            if (_big == 0 || !v.InBattle || StateView3D.Instance is not { } world || world.MapLevel != s.World.Level) return;
+            if (_big == 0 || !v.InBattle || StateView3D.Instance is not { } world || world.MapLevel != s.World.Level) { ClearForcedSkins(); return; }
             for (int i = 0; i < Cells; i++) if (InUse(_cells[i])) InUseCount++;
-            if (InUseCount == 0) return;
+            if (InUseCount == 0) { ClearForcedSkins(); return; }
             EnsureTargets();
             Sides(s, v);
             var cmd = _commands!;
@@ -475,8 +597,20 @@ namespace FFXU.Runtime.UI.Battle
             cmd.SetGlobalVector(AmbientId, StudioAmbient);
             cmd.SetGlobalVectorArray(LightColours, StudioColours);
             _drawnMask = _outlined = _shrunkMask = 0;
+            _forcedSkinsPrev.Clear();
+            for (int i = 0; i < _forcedSkins.Count; i++) _forcedSkinsPrev.Add(_forcedSkins[i]);
+            _forcedSkins.Clear();
             for (int i = 0; i < Cells; i++)
                 if (InUse(_cells[i]) && DrawCell(cmd, world, i, s, v, now)) DrawnLast++;
+            // Clear forceMatrixRecalculationPerRender on any skin that was forced last frame but not this frame
+            // (e.g. a battler that died, swapped out, returned on-camera, or stopped drawing under OffscreenFreeze).
+            for (int i = 0; i < _forcedSkinsPrev.Count; i++)
+            {
+                var prev = _forcedSkinsPrev[i];
+                if (prev != null && !_forcedSkins.Contains(prev))
+                    prev.forceMatrixRecalculationPerRender = false;
+            }
+            _forcedSkinsPrev.Clear();
             cmd.DisableScissorRect();
             Probe(cmd);
             Outline(cmd);
@@ -546,7 +680,7 @@ namespace FFXU.Runtime.UI.Battle
                 if (o.Slot < 0 || o.Dead) continue;
                 foreach (var other in s.Actors)
                 {
-                    if (other.Slot != o.Slot || !GameStateView.Drawn(other)) continue;
+                    if (other.Slot != o.Slot || !PortraitVisible(o, other, s.Effects.Magic)) continue;
                     if (o.Monster) { _foesAt += GameStateView.FieldPoint(other.Position); _foeCount++; }
                     else { _partyAt += GameStateView.FieldPoint(other.Position); _partyCount++; }
                     break;
@@ -560,6 +694,54 @@ namespace FFXU.Runtime.UI.Battle
             c.Why = why;
             if (c.Ready && c.Shown != c.Size) { c.Ready = false; Version++; }
             return false;
+        }
+
+        /// <summary>Lane B85: assigns a portrait cell at large resolution for a reserve party member in Change (0xa).</summary>
+        internal int AssignReserve(int battler) => Assign(battler, forceBig: true);
+
+        private static readonly Vector3 ReserveDirection = (Quaternion.AngleAxis(22f, Vector3.up) * new Vector3(0f, 0.14f, -1f)).normalized;
+
+        /// <summary>
+        /// Lane B85: frames a reserve party member staged in bind pose on <c>HiddenLayer</c> (facing -Z, matching
+        /// <c>LoadingView</c>): head and shoulders from the live skeleton's top sixth, falling back to upper bounds.
+        /// </summary>
+        private static bool AimReserve(ClassicLibrary.Instance model, out Vector3 centre, out Vector3 direction, out float radius)
+        {
+            centre = Vector3.zero; direction = ReserveDirection; radius = 0;
+            bool any = false;
+            Bounds box = default;
+            foreach (var part in model.Parts)
+            {
+                if (part.Renderer == null || !part.Renderer.enabled) continue;
+                if (any) box.Encapsulate(part.Renderer.bounds); else { box = part.Renderer.bounds; any = true; }
+            }
+            if (!any) return false;
+            // In bind/T-pose outstretched arms widen box.size.x; box.size.y is the true upright height.
+            float h = box.size.y > 1e-3f ? box.size.y : Mathf.Max(box.size.x, box.size.z);
+            if (!(h > 1e-3f)) return false;
+            float band = box.max.y - box.size.y / 6f;
+            float loY = float.PositiveInfinity, hiY = float.NegativeInfinity;
+            Vector3 headPos = Vector3.zero, crownPos = Vector3.zero;
+            int found = 0;
+            foreach (var part in model.Parts)
+            {
+                if (part.Renderer is not SkinnedMeshRenderer skin || !skin.enabled) continue;
+                var bones = skin.bones;
+                for (int k = 0; k < bones.Length; k++)
+                {
+                    if (bones[k] == null) continue;
+                    var p = bones[k].position;
+                    if (p.y < band || p.y > box.max.y + 0.05f * h) continue;
+                    found++;
+                    if (p.y < loY) { loY = p.y; headPos = p; }
+                    if (p.y > hiY) { hiY = p.y; crownPos = p; }
+                }
+            }
+            radius = .19f * h;
+            centre = found >= 2
+                ? .5f * (headPos + crownPos) - .22f * radius * Vector3.up
+                : new Vector3(box.center.x, box.max.y - .13f * box.size.y, box.center.z);
+            return radius > 1e-3f && !float.IsNaN(centre.x + centre.y + centre.z);
         }
 
         /// <summary>
@@ -584,21 +766,48 @@ namespace FFXU.Runtime.UI.Battle
         private bool DrawCell(CommandBuffer cmd, StateView3D world, int cell, Snapshot s, BattleView v, double now)
         {
             ref var c = ref _cells[cell];
-            var b = v.Find(c.Battler);
-            if (b == null || b.Slot < 0) return Skip(ref c, "no battler");
-            var model = world.ActorModel((ushort)b.Slot);
-            bool hasModel = model != null && model.Parts.Count > 0;
-            bool modelActive = hasModel && model!.Root.activeInHierarchy;
-            Actor? actor = null;
-            foreach (var a in s.Actors) if (a.Slot == b.Slot) { actor = a; break; }
-            bool actorDrawn = actor != null && GameStateView.Drawn(actor);
-            if (BlockReason(b, hasModel, modelActive, actor != null, actorDrawn, true, 1.0) is { } preWhy)
-                return Skip(ref c, preWhy);
-            var list = ListOf(model!, now);
-            // a model is skinned when a camera first draws it: its first frames have nothing to show
-            if (BlockReason(b, true, true, true, true, list.Draws.Count > 0, now - list.First) is { } postWhy)
-                return Skip(ref c, postWhy);
-            if (!Aim(actor!, b, model!, list, out var centre, out var direction, out float radius, out float close)) return Skip(ref c, "no framing");
+            bool isMonster, culled = false, isReserve = false;
+            int holderSlot = -1;
+            ClassicLibrary.Instance? model;
+            DrawList list;
+            Vector3 centre, direction;
+            float radius, close;
+            if (c.Battler >= 0 && c.Battler < 8 && v.FindReserve(c.Battler) is { } reserve)
+            {
+                isMonster = false;
+                isReserve = true;
+                int slot = reserve.Slot >= 0 ? reserve.Slot : BattleHudView.ActorOf(s, reserve.Index)?.Slot ?? -1;
+                if (slot < 0) return Skip(ref c, "no reserve slot");
+                model = world.ActorModel((ushort)slot);
+                if (model == null || model.Parts.Count == 0) return Skip(ref c, "no reserve model");
+                if (!model.Root.activeInHierarchy) return Skip(ref c, "reserve model inactive");
+                list = ListOf(model, now);
+                if (list.Draws.Count == 0) return Skip(ref c, "nothing to draw");
+                if (now - list.First < 0.08) return Skip(ref c, "new");
+                if (!AimReserve(model, out centre, out direction, out radius)) return Skip(ref c, "no reserve framing");
+                close = 0; _path = "reserve"; _box = Vector3.zero; _headIn = new Vector3(float.NaN, 0, 0);
+            }
+            else
+            {
+                var b = v.Find(c.Battler);
+                if (b == null || b.Slot < 0) return Skip(ref c, "no battler");
+                isMonster = b.Monster;
+                holderSlot = b.Slot;
+                model = world.ActorModel((ushort)b.Slot);
+                bool hasModel = model != null && model.Parts.Count > 0;
+                bool modelActive = hasModel && model!.Root.activeInHierarchy;
+                Actor? actor = null;
+                foreach (var a in s.Actors) if (a.Slot == b.Slot) { actor = a; break; }
+                bool actorVisible = actor != null && PortraitVisible(b, actor, s.Effects.Magic);
+                if (BlockReason(b, hasModel, modelActive, actor != null, actorVisible, true, 1.0) is { } preWhy)
+                    return Skip(ref c, preWhy);
+                culled = !GameStateView.Drawn(actor!);
+                list = ListOf(model!, now);
+                // a model is skinned when a camera first draws it: its first frames have nothing to show
+                if (BlockReason(b, true, true, true, true, list.Draws.Count > 0, now - list.First) is { } postWhy)
+                    return Skip(ref c, postWhy);
+                if (!Aim(actor!, b, model!, list, out centre, out direction, out radius, out close)) return Skip(ref c, "no framing");
+            }
             c.Close = close; c.Path = _path; c.Box = _box; c.HeadIn = _headIn;
             if (c.Framed && (centre - c.Centre).sqrMagnitude < 2.25f * c.Radius * c.Radius)
             {
@@ -623,14 +832,14 @@ namespace FFXU.Runtime.UI.Battle
             // drawn (closer, at the part's own reach, cuts into the head: a part's box is wider than the face)
             float near = c.Close > 0 ? Mathf.Max(distance * .2f, distance - c.Radius) : distance * .2f;
             var projection = Matrix4x4.Perspective(Fov, 1, near, distance * 2.5f);
-            int csize = PortraitOutlineMask.RenderSize(c.Size, CanvasSlot, b.Monster);
+            int csize = PortraitOutlineMask.RenderSize(c.Size, CanvasSlot, isMonster);
             c.CanvasSize = csize;
             var at = CanvasAt(cell);
-            var slot = new Rect(at.x, at.y, csize, csize);
-            cmd.SetViewport(slot);
-            cmd.EnableScissorRect(slot);
-            if (b.Monster) Tone(cmd, ref c, cell, now);
-            cmd.ClearRenderTarget(true, true, PortraitOutlineMask.BackdropClearColor(b.Monster ? c.Back : PartyBack));
+            var slotRect = new Rect(at.x, at.y, csize, csize);
+            cmd.SetViewport(slotRect);
+            cmd.EnableScissorRect(slotRect);
+            if (isMonster) Tone(cmd, ref c, cell, now);
+            cmd.ClearRenderTarget(true, true, PortraitOutlineMask.BackdropClearColor(isMonster ? c.Back : PartyBack));
             cmd.SetViewProjectionMatrices(view, projection);
             // the lights go with the camera (a direction points from the surface to its light)
             Vector3 right = Vector3.Cross(Vector3.up, c.Direction).normalized;
@@ -639,21 +848,68 @@ namespace FFXU.Runtime.UI.Battle
             _studioDirs[2] = Vector4.zero;
             cmd.SetGlobalVectorArray(LightDirs, _studioDirs);
             var draws = list.Draws;
+            int heldDrawCount = 0;
+            // lane B108: draw any active held weapons/props with their holder in the same canvas slot (framing stays
+            // strictly on the holder's own model so long weapons never shrink or shift the face)
+            if (!ActorGroup.Disabled && holderSlot >= 0)
+            {
+                _heldSlots.Clear();
+                ActorGroup.CollectHeldSlots(s.Actors, holderSlot, _heldSlots, v);
+                if (_heldSlots.Count > 0)
+                {
+                    _cellDraws.Clear();
+                    for (int h = 0; h < _heldSlots.Count; h++)
+                    {
+                        if (world.ActorModel(_heldSlots[h]) is not { } heldModel || heldModel.Parts.Count == 0) continue;
+                        if (!heldModel.Root.activeInHierarchy) continue;
+                        if (!culled && heldModel.Root.layer == StateView3D.HiddenLayer) continue;
+                        var heldDraws = ListOf(heldModel, now).Draws;
+                        if (heldDraws.Count == 0) continue;
+                        if (heldDrawCount == 0)
+                        {
+                            for (int i = 0; i < draws.Count; i++) _cellDraws.Add(draws[i]);
+                        }
+                        for (int i = 0; i < heldDraws.Count; i++)
+                        {
+                            var hd = heldDraws[i];
+                            if (hd.Renderer == null || !hd.Renderer.enabled || !hd.Renderer.gameObject.activeInHierarchy) continue;
+                            _cellDraws.Add(hd);
+                            heldDrawCount++;
+                        }
+                    }
+                    if (heldDrawCount > 0)
+                    {
+                        SortDrawsByQueue(_cellDraws);
+                        draws = _cellDraws;
+                    }
+                }
+            }
+            c.HeldDraws = heldDrawCount;
             for (int i = 0; i < draws.Count; i++)
             {
                 var d = draws[i];
-                if (d.Renderer != null && d.Renderer.enabled && d.Renderer.gameObject.activeInHierarchy)
-                    cmd.DrawRenderer(d.Renderer, d.Material, d.Submesh, d.Pass);
+                if (d.Renderer == null || !d.Renderer.enabled || !d.Renderer.gameObject.activeInHierarchy) continue;
+                // lane B108: actors posed on HiddenLayer (culled/hidden by the game camera) are excluded from every
+                // Unity Camera's cullingMask, so force skinning matrix recalculation for them here; normally-drawn
+                // off-frustum skins already update via updateWhenOffscreen = true without per-draw recalculation.
+                if (d.Renderer is SkinnedMeshRenderer skin)
+                {
+                    bool force = (isReserve || !OffscreenFreeze) && d.Renderer.gameObject.layer == StateView3D.HiddenLayer;
+                    skin.forceMatrixRecalculationPerRender = force;
+                    if (force && !_forcedSkins.Contains(skin)) _forcedSkins.Add(skin);
+                }
+                cmd.DrawRenderer(d.Renderer, d.Material, d.Submesh, d.Pass);
             }
             if (c.Shown > c.Size) _shrunkMask |= 1 << cell;
             c.Drawn = now; c.Shown = c.Size;
             Drawn++;
+            if (culled) CulledDrawnLast++;
             _drawnMask |= 1 << cell;
             // lane B37: the party and the aeons too (the owner: "add outlines for the characters in CTB too")
-            if (b.Monster || !NoPartyOutline) _outlined |= 1 << cell;
+            if (isMonster || !NoPartyOutline) _outlined |= 1 << cell;
             if (!c.Ready) { c.Ready = true; Version++; c.ToneAt = now; }
             // once its picture has settled, a fiend's slot is read back once for its colours (after the frame's draws)
-            else if (b.Monster && c.Tone == 0 && now - c.ToneAt > ToneDelay && _probeCell < 0) _probeCell = cell;
+            else if (isMonster && c.Tone == 0 && now - c.ToneAt > ToneDelay && _probeCell < 0) _probeCell = cell;
             return true;
         }
 
@@ -880,7 +1136,13 @@ namespace FFXU.Runtime.UI.Battle
             for (int i = 0; i < _lists.Count; i++) if (ReferenceEquals(_lists[i].Model, model)) { list = _lists[i]; break; }
             if (list == null)
             {
-                if (_lists.Count >= 40) _lists.Clear();
+                if (_lists.Count >= 80)
+                {
+                    // Prune destroyed models first so live battlers do not lose their framing/First timestamps.
+                    for (int i = _lists.Count - 1; i >= 0; i--)
+                        if (_lists[i].Model == null || _lists[i].Model!.Root == null) _lists.RemoveAt(i);
+                    if (_lists.Count >= 80) _lists.Clear();
+                }
                 _lists.Add(list = new DrawList { Model = model, Built = -100, First = now });
             }
             // materials may be replaced under us (other looks): look again now and then
@@ -1104,6 +1366,32 @@ namespace FFXU.Runtime.UI.Battle
         private Vector3 _box, _headIn;
 
         /// <summary>
+        /// Bounds of a single model's enabled parts (excluding any held weapons/props so framing never shrinks or
+        /// shifts around long weapons).
+        /// </summary>
+        internal static bool BodyBounds(IReadOnlyList<ClassicLibrary.Part> parts, out Bounds box)
+        {
+            bool any = false;
+            box = default;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var r = parts[i].Renderer;
+                if (r == null || !r.enabled) continue;
+                if (any) box.Encapsulate(r.bounds); else { box = r.bounds; any = true; }
+            }
+            return any;
+        }
+
+        /// <summary>
+        /// Party member framing from the posed head and crown bones and the body's own height (weapons excluded).
+        /// </summary>
+        internal static void PersonFrame(Vector3 headBone, Vector3 crownBone, float bodyHeight, out Vector3 centre, out float radius)
+        {
+            radius = .19f * bodyHeight;
+            centre = .5f * (headBone + crownBone) - .22f * radius * Vector3.up;
+        }
+
+        /// <summary>
         /// Where a battler's portrait camera looks: at a party member's head and shoulders, at a fiend's or an aeon's
         /// head and upper body when the game gives its head point (<see cref="HeadFrame"/>), else at all of a fiend
         /// (its head and shoulders too when it stands tall), from the side its opponents are on (so it is seen
@@ -1114,15 +1402,9 @@ namespace FFXU.Runtime.UI.Battle
             close = 0; _path = null;
             var root = GameStateView.FieldPoint(a.Position);
             direction = Vector3.forward; centre = root; radius = 0;
-            // the meshes say where the body is (a skeleton may hold bones far from it)
-            bool any = false;
-            Bounds box = default;
-            foreach (var part in model.Parts)
-            {
-                if (part.Renderer == null || !part.Renderer.enabled) continue;
-                if (any) box.Encapsulate(part.Renderer.bounds); else { box = part.Renderer.bounds; any = true; }
-            }
-            if (!any) return false;
+            // the meshes say where the body is (a skeleton may hold bones far from it); held weapons are intentionally
+            // excluded here so a long sword or lance never shrinks or shifts the face (lane B108)
+            if (!BodyBounds(model.Parts, out var box)) return false;
             Vector3 min = box.min, max = box.max, size = box.size;
             float h = size.y, w = Mathf.Max(size.x, size.z);
             centre = box.center;
@@ -1141,8 +1423,7 @@ namespace FFXU.Runtime.UI.Battle
                 {
                     // the bones as the model is posed this frame (between two of the game's poses), not the
                     // newest snapshot's: in a fast move those are further apart than the picture is wide
-                    radius = .19f * list.Height;
-                    centre = .5f * (list.HeadBone.position + list.CrownBone.position) - .22f * radius * Vector3.up;
+                    PersonFrame(list.HeadBone.position, list.CrownBone.position, list.Height, out centre, out radius);
                     _path = "person";
                 }
                 else { radius = .36f * size.magnitude; _path = "person (no head)"; }
