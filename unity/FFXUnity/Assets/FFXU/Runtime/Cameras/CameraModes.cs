@@ -117,6 +117,8 @@ namespace FFXU.Runtime.Cameras
         /// or the boom pulled in in front of it (as before). Either way the boom keeps clear of the floor below it.
         /// </summary>
         internal static bool PullInAtScenery;
+        /// <summary>On-screen share covered by the third-person see-through fade (lane B104; default Half the view).</summary>
+        internal static SeeThroughSize SeeThroughSize = SeeThroughSize.Half;
         /// <summary>The third-person boom's pivot (the leader's upper chest, smoothed), for the self-check.</summary>
         internal Vector3 Pivot => _pivot;
         private static readonly string[] SceneryChoices = { "See through", "Pull the camera in" };
@@ -166,6 +168,7 @@ namespace FFXU.Runtime.Cameras
                 direction => _zoom = ThirdPersonView.StepZoom(_zoom, direction));
             OperationRows.Toggle(Section, "Boom stops at the floor's edge", () => StopAtFloorEdge, v => StopAtFloorEdge = v);
             OperationRows.Choice(Section, "Scenery in the way", SceneryChoices, () => PullInAtScenery ? 1 : 0, v => PullInAtScenery = v == 1);
+            OperationRows.Choice(Section, "See-through size", ThirdPersonView.SeeSizeNames, () => (int)SeeThroughSize, v => SeeThroughSize = (SeeThroughSize)v);
             OperationRows.Add(Section, "Camera lock (Tab)", () => CameraLocked ? "Locked: scenes don't take over" : "Off: scenes take over",
                 _ => SetLock(!CameraLocked));
             // lane B41: the Free camera's field of view (it starts at the game camera's each time Free is entered)
@@ -566,7 +569,7 @@ namespace FFXU.Runtime.Cameras
             if (full > 1e-4f) at = _pivot + (at - _pivot) * (Mathf.Min(_boom, full) / full);
             Place(camera, at, Quaternion.LookRotation(_pivot - at, Vector3.up), ThirdFov);
             if (PullInAtScenery) SeeThroughFade.Off();
-            else SeeThroughFade.Set(camera, at, Chest, h);
+            else SeeThroughFade.Set(camera, at, Chest, LeaderPosition.y, h, SeeThroughSize);
         }
 
         /// <summary>The leader's chest: the see-through fade's far end and the self-check's target (60% of its height).</summary>
