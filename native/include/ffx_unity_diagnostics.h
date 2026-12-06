@@ -11,7 +11,10 @@ void ffxu_enable_atel_stall_check(void);
  * heap_largest; "host": the heap's own figure, those two then 0),
  * regions, mapped, largest_gap (of the 4 GB address space), overlays,
  * virtual_allocs, cloth_setups and cloth_empty (the cloth set-ups the game
- * has built, and those with a piece without vertices). Empty before the game
+ * has built, and those with a piece without vertices), plus
+ * render_texture_quality (Phyre_PRenderInterface +0x1340), settings_quality
+ * (*g_Settings +0x0c), and settings_texture_quality (*g_Settings +0x34;
+ * each -1 before init). Empty before the game
  * runs; still answered after the game thread has ended. For a reading every
  * few seconds, not every frame. Returns the text's length; a short buffer is
  * left unwritten. */

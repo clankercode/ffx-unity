@@ -19,14 +19,15 @@ namespace FFXU.Runtime.UI.Battle
     {
         private const int Confirm = 0x1c;
         private const double Stuck = 5;
-        private enum Step { Top, Opening, Hover, HoverWait, OtherHover, OtherWait, Click, Acting, Done }
+        private enum Step { Top, Opening, Hover, HoverWait, OtherHover, OtherWait, ClickAim, ClickAimWait, ClickConfirm, Acting, Done }
 
         private Step _step = Step.Top;
         private readonly BattleWalkCheck _mouse;
         private readonly List<int> _plan = new();
         private int _parked = -1, _confirms, _turn, _planAt, _want = -1, _side = -1, _hovers, _clicks, _lastActor = -1, _chooser = -1;
+        private int _cursorBeforeHover = -1, _aimsBeforeHover;
         private double _stepAt, _progressAt;
-        private Vector2 _hoverAt;
+        private Vector2 _hoverAt, _clickSpot;
         private bool _judged;
         private readonly StringBuilder _log = new();
 
@@ -75,50 +76,75 @@ namespace FFXU.Runtime.UI.Battle
                 case Step.Hover:
                     if (_planAt >= _plan.Count) { Go(Step.OtherHover, now); return 0; }
                     _want = _plan[_planAt];
-                    // a point of its body no smaller body covers (Sin's fin around its Sinscales), else skip it
-                    if (Box(view.Bodies, _want) is not { } box || Visible(view, (_want, box), hover: true) is not { } at) { _planAt++; return 0; }
-                    // from another body first, so the move onto this one is a fresh one (a pointer resting on a body aims
-                    // once; a boss's box can fill the screen, so a corner isn't off every body)
+                    // a drawn pixel of its body (ID buffer when ready, else visible box fallback)
+                    if (Spot(view, _want, hover: true) is not { } at) { _planAt++; return 0; }
                     if (_parked != _planAt)
                     {
                         _parked = _planAt; _stepAt = now;
-                        foreach (var other in view.Bodies)
-                            if (other.Actor != _want && Visible(view, other, hover: true) is { } away) { _mouse.Move(view, away); return 0; }
                         _mouse.Move(view, new Vector2(2, 2)); return 0;
                     }
                     if (now - _stepAt < 0.2) return 0;
+                    _cursorBeforeHover = t.Character;
+                    _aimsBeforeHover = BattleMenuView.BodyAims;
                     _mouse.Move(view, at); _hoverAt = at;
                     Go(Step.HoverWait, now); return 0;
                 case Step.HoverWait:
+                    // lane B85: hover highlights only, sends nothing to the game, never swaps the side or moves the cursor
                     if (t.Side != _side) return Fail($"a hover over {_want} swapped the side to {t.Side}");
-                    if (t.Character != _want) return 0;
+                    if (BattleMenuView.BodyAims != _aimsBeforeHover) return Fail($"a hover over {_want} sent an aim to the game");
+                    if (t.Character != _cursorBeforeHover) return Fail($"a hover over {_want} moved the cursor from {_cursorBeforeHover} to {t.Character}");
+                    if (view.BodyHovered != _want) return 0;
+                    if (now - _stepAt < 0.35) { _progressAt = now; return 0; }
                     _hovers++; _planAt++;
                     Go(Step.Hover, now); return 0;
                 case Step.OtherHover:
-                    if (view.OtherBodies.Count == 0) { Go(Step.Click, now); return 0; }
+                    if (view.OtherBodies.Count == 0) { Go(Step.ClickAim, now); return 0; }
                     _want = view.OtherBodies[0].Actor;
-                    _mouse.Move(view, Visible(view, view.OtherBodies[0], hover: false) ?? view.OtherBodies[0].Box.center);
+                    _cursorBeforeHover = t.Character;
+                    _aimsBeforeHover = BattleMenuView.BodyAims;
+                    _mouse.Move(view, Spot(view, _want, hover: false) ?? view.OtherBodies[0].Box.center);
                     Go(Step.OtherWait, now); return 0;
                 case Step.OtherWait:
                     if (t.Side != _side) return Fail($"a pointer over {_want} on the other side swapped the side to {t.Side}");
-                    if (now - _stepAt < 1.2) { _progressAt = now; return 0; }
-                    Go(Step.Click, now); return 0;
-                case Step.Click:
+                    if (BattleMenuView.BodyAims != _aimsBeforeHover) return Fail($"a pointer over {_want} on the other side sent an aim");
+                    if (now - _stepAt < 0.8) { _progressAt = now; return 0; }
+                    Go(Step.ClickAim, now); return 0;
+                case Step.ClickAim:
                 {
-                    // turn 0: a fiend that the cursor isn't on (one hover away); turn 1: a party member (a swap)
+                    // turn 0: a fiend that the cursor isn't on (first click aims, second confirms); turn 1: a party member (first click swaps + aims, second confirms)
                     var bodies = _turn == 0 ? (_side == 1 ? view.Bodies : view.OtherBodies) : (_side == 0 ? view.Bodies : view.OtherBodies);
                     if (bodies.Count == 0) return Fail($"no {(_turn == 0 ? "fiend" : "party member")} body to click");
-                    // one the cursor isn't on, at a point of its box no smaller body covers (where a player would click)
                     Vector2? spot = null;
                     foreach (var b in bodies)
-                        if (b.Actor != t.Character && Visible(view, b, hover: false) is { } p) { _want = b.Actor; spot = p; break; }
+                        if (b.Actor != t.Character && Spot(view, b.Actor, hover: false) is { } p) { _want = b.Actor; spot = p; break; }
                     if (spot == null)
                         foreach (var b in bodies)
-                            if (Visible(view, b, hover: false) is { } p) { _want = b.Actor; spot = p; break; }
+                            if (Spot(view, b.Actor, hover: false) is { } p) { _want = b.Actor; spot = p; break; }
                     if (spot == null) return Fail("every body to click is covered by another");
                     _chooser = s.Menus.BattleCharacter; _confirms = BattleMenuView.AimConfirms;
-                    _mouse.Click(view, spot.Value);
+                    _clickSpot = spot.Value;
+                    bool alreadyCurrent = _want == t.Character && AimWalk.SideOf(_want) == t.Side;
+                    _mouse.Click(view, _clickSpot);
                     _log.Append($", {_chooser} clicked {_want} with the cursor on {t.Character}");
+                    Go(alreadyCurrent ? Step.Acting : Step.ClickAimWait, now); return 0;
+                }
+                case Step.ClickAimWait:
+                    if (!t.Open) return Fail($"first click on non-current {_want} closed the pick instead of aiming");
+                    if (BattleMenuView.AimConfirms != _confirms) return Fail($"first click on non-current {_want} sent Confirm");
+                    if (t.Character != _want)
+                    {
+                        if (t.Character != _lastActor) { _lastActor = t.Character; _progressAt = now; }
+                        return 0;
+                    }
+                    if (view.AimWant >= 0) return 0;
+                    if (now - _stepAt < 0.4) { _progressAt = now; return 0; }
+                    Go(Step.ClickConfirm, now); return 0;
+                case Step.ClickConfirm:
+                {
+                    // Re-sample spot after camera settled on _want, then click again to confirm
+                    var spot = Spot(view, _want, hover: false) ?? _clickSpot;
+                    _confirms = BattleMenuView.AimConfirms;
+                    _mouse.Click(view, spot);
                     Go(Step.Acting, now); return 0;
                 }
                 case Step.Acting:
@@ -141,6 +167,16 @@ namespace FFXU.Runtime.UI.Battle
                 default:
                     return 1;
             }
+        }
+
+        /// <summary>A panel point over <paramref name="actor"/>'s drawn pixels (from the ID pass when ready, else Visible box).</summary>
+        private static Vector2? Spot(BattleMenuView view, int actor, bool hover)
+        {
+            var panel = view.Panel.panel?.visualTree.worldBound ?? new Rect(0, 0, Screen.width, Screen.height);
+            if (view.Outline.TryFindPanelPoint(actor, panel, out var p, out _)) return p;
+            if (Box(view.Bodies, actor) is { } b) return Visible(view, (actor, b), hover);
+            if (Box(view.OtherBodies, actor) is { } o) return Visible(view, (actor, o), hover);
+            return null;
         }
 
         /// <summary>

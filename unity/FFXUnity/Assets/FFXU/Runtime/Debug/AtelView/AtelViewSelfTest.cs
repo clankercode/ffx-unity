@@ -9,7 +9,6 @@ using FFXU.Runtime.UI;
 using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.InputSystem.LowLevel;
 
 namespace FFXU.Runtime.DebugTools
 {
@@ -26,7 +25,7 @@ namespace FFXU.Runtime.DebugTools
     {
         private const double StepLimit = 5.0;
 
-        private Keyboard? _keys;
+        private readonly SelfTestInput _input = new SelfTestInput();
         private bool _finished;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -38,26 +37,11 @@ namespace FFXU.Runtime.DebugTools
 
         private void Start() => StartCoroutine(Run());
 
+        private void OnDestroy() => _input.Dispose();
+
         private static void Say(string what) => Debug.Log($"ffx selftest atel-view: {what}");
 
-        private void Press(params Key[] keys)
-        {
-            if (_keys == null)
-            {
-                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
-                _keys = InputSystem.AddDevice<Keyboard>();
-            }
-            _keys.MakeCurrent();
-            InputSystem.QueueStateEvent(_keys, new KeyboardState(keys));
-        }
-
-        private IEnumerator Tap(Key key)
-        {
-            Press(key);
-            for (int i = 0; i < 3; i++) yield return null;
-            Press();
-            for (int i = 0; i < 3; i++) yield return null;
-        }
+        private IEnumerator Tap(Key key) => _input.Tap(key);
 
         private static bool Ready(bool expectBattle)
         {
@@ -595,6 +579,7 @@ namespace FFXU.Runtime.DebugTools
         {
             if (_finished) return;
             _finished = true;
+            _input.Dispose();
             if (pass) Debug.Log($"ffx selftest atel-view PASS: {detail}");
             else Debug.LogError($"ffx selftest atel-view FAIL: {detail}");
 #if !UNITY_EDITOR

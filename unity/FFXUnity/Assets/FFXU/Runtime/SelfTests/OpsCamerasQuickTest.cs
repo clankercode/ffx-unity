@@ -6,7 +6,6 @@ using FFXU.Runtime.Cameras;
 using FFXU.Runtime.Operations;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.InputSystem.LowLevel;
 
 namespace FFXU.Runtime
 {
@@ -28,11 +27,12 @@ namespace FFXU.Runtime
     {
         private const double StallSeconds = 5;
         private const string Name = "selftest-ops-cameras=quick";
-        private Keyboard? _keys;
+        private readonly SelfTestInput _input = new SelfTestInput();
         private bool _finish;
         private string _where = "starting";
         private double _progress;
         private double _started;
+        private int _startFrame;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -42,11 +42,12 @@ namespace FFXU.Runtime
 
         private void Start()
         {
-            QualitySettings.vSyncCount = 0;
-            Application.targetFrameRate = 60;
+            SelfTestInput.ApplyFrameCap(60);
             StartCoroutine(Run());
             StartCoroutine(Watch());
         }
+
+        private void OnDestroy() => _input.Dispose();
 
         private static GameHost Host => GameHost.Instance!;
         private static Api.Snapshot? State => GameHost.Instance?.View.Current;
@@ -63,32 +64,8 @@ namespace FFXU.Runtime
             }
         }
 
-        private void Press(params Key[] keys)
-        {
-            if (_keys == null)
-            {
-                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
-                _keys = InputSystem.AddDevice<Keyboard>();
-            }
-            _keys.MakeCurrent();
-            InputSystem.QueueStateEvent(_keys, new KeyboardState(keys));
-        }
-
-        private static IEnumerator Frames(int n) { for (int i = 0; i < n; i++) yield return null; }
-
-        private IEnumerator Seconds(double seconds, string where)
-        {
-            double end = Time.realtimeSinceStartupAsDouble + seconds;
-            while (Time.realtimeSinceStartupAsDouble < end) { Progress(where); yield return null; }
-        }
-
-        private IEnumerator Tap(Key key)
-        {
-            Press(key);
-            yield return Frames(3);
-            Press();
-            yield return Frames(2);
-        }
+        private IEnumerator Seconds(double seconds, string where) =>
+            _input.WaitSeconds(seconds, () => Progress(where));
 
         private static Vector3? Leader()
         {
@@ -120,34 +97,34 @@ namespace FFXU.Runtime
             }
             if (_finish) yield break;
             _started = Time.realtimeSinceStartupAsDouble;
+            _startFrame = Time.frameCount;
             var modes = CameraModes.Instance!;
             Progress("in the field");
             Debug.Log($"ffx selftest ops-cameras-quick: in the field at {State!.World.Level}, update {State.Update}");
 
             // ---- the operations menu: open and close ----
-            yield return Tap(Key.Backslash);
-            yield return Tap(Key.Backslash);
-            yield return Frames(2);
+            yield return _input.DoubleTapAndWait(Key.Backslash, () => OperationsMenu.Open, StallSeconds,
+                onFrame: () => Progress("opening the operations menu"));
             Verdict(OperationsMenu.Open, "a double tap of \\ opened the operations menu");
             if (_finish) yield break;
             yield return Seconds(.6, "menu open, past the double-tap window");
-            yield return Tap(Key.Backslash);
-            yield return Tap(Key.Backslash);
-            yield return Frames(6);
+            yield return _input.DoubleTapAndWait(Key.Backslash, () => !OperationsMenu.Open && !Host.Captured, StallSeconds,
+                onFrame: () => Progress("closing the operations menu"));
             Verdict(!OperationsMenu.Open, "a second double tap closed it");
             if (_finish) yield break;
             yield return Seconds(.6, "after closing the menu");
 
             // ---- Free: the camera moves, the game is held, and runs on after ----
             modes.Ask(CameraMode.Free);
-            yield return Frames(4);
+            yield return _input.WaitUntil(() => modes.Drawn == CameraMode.Free && Host.Game!.IsPaused, StallSeconds,
+                () => Progress("waiting for Free camera and game pause"));
             long held = State!.Update;
             var cam = StateView3D.ClassicCamera!;
             var from = cam.transform.position;
-            Press(Key.W);
+            _input.Press(Key.W);
             yield return Seconds(1, "free camera, W held");
-            Press();
-            yield return Frames(4);
+            _input.ReleaseKeys();
+            yield return Seconds(.08, "free camera stopped");
             float flown = (cam.transform.position - from).magnitude;
             long still = State!.Update;
             Verdict(modes.Drawn == CameraMode.Free && flown > 10 && still - held <= 1,
@@ -166,8 +143,10 @@ namespace FFXU.Runtime
 
             Verdict(GameInput.Turn == GameInput.TurnIdentity && modes.HiddenRenderers == 0, "back in Game: no input turn, nothing hidden");
             if (_finish) yield break;
+            double elapsed = Time.realtimeSinceStartupAsDouble - _started;
+            double fps = elapsed > 0.1 ? (Time.frameCount - _startFrame) / elapsed : 0;
             Finish(true, string.Format(CultureInfo.InvariantCulture,
-                "the operations menu, Free, Third and First person, each once ({0:F0} s after the save settled)", Time.realtimeSinceStartupAsDouble - _started));
+                "the operations menu, Free, Third and First person, each once ({0:F0} s after the save settled, avg {1:F1} fps)", elapsed, fps));
         }
 
         /// <summary>A following mode: drawn, the forward key held for a second (towards the most open floor), and back to Game.</summary>
@@ -197,7 +176,7 @@ namespace FFXU.Runtime
             yield return Seconds(.5, $"{tag}: turned to the open floor ({bestRun:F0} units)");
             var start = Leader()!.Value;
             var last = start;
-            Press(Key.UpArrow);
+            _input.Press(Key.UpArrow);
             double end = Time.realtimeSinceStartupAsDouble + 1.2, lastMoved = Time.realtimeSinceStartupAsDouble;
             while (Time.realtimeSinceStartupAsDouble < end && !_finish)
             {
@@ -206,8 +185,8 @@ namespace FFXU.Runtime
                 if ((p - last).sqrMagnitude > .25f) { last = p; lastMoved = Time.realtimeSinceStartupAsDouble; Progress($"{tag}: walking"); }
                 else if (Time.realtimeSinceStartupAsDouble - lastMoved > 2) break;
             }
-            Press();
-            yield return Frames(6);
+            _input.ReleaseKeys();
+            yield return Seconds(.1, $"{tag}: walk stopped");
             float walked = new Vector2(last.x - start.x, last.z - start.z).magnitude;
             Verdict(walked > 10, $"{tag}: the leader walked ({walked:F1} units)");
             if (mode == CameraMode.First) Verdict(modes.HiddenRenderers > 0, $"{tag}: the leader's model is hidden ({modes.HiddenRenderers} renderers)");
@@ -222,7 +201,7 @@ namespace FFXU.Runtime
             if (_finish) return;
             _finish = true;
             CameraModes.Instance?.Ask(CameraMode.Game);
-            if (_keys != null) InputSystem.QueueStateEvent(_keys, new KeyboardState());
+            _input.Dispose();
             string line = $"ffx selftest: {(pass ? "PASS" : "FAIL")} ({Name}: {why})";
             if (pass) Debug.Log(line); else Debug.LogError(line);
             StartCoroutine(Exit(pass));

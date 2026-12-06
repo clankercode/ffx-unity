@@ -118,6 +118,24 @@ namespace FFXU.Runtime
         /// <summary>Lane B22, for the checks only: when set, the camera looks from <c>From</c> at <c>At</c> instead of the game's view.</summary>
         internal (Vector3 From, Vector3 At)? CloseUp;
         public bool HideCharacters { get; private set; }
+        // lane B85: reserve party slots temporarily staged on HiddenLayer for battle Party-swap (0xa) portraits
+        private readonly HashSet<ushort> _portraitReserveSlots = new();
+        private readonly HashSet<ushort> _reserveRestApplied = new();
+
+        internal bool IsPortraitReserveSlot(ushort slot) => _portraitReserveSlots.Contains(slot);
+
+        internal void SetPortraitReserveSlots(IReadOnlyList<int>? slots)
+        {
+            if (slots == null || slots.Count == 0)
+            {
+                if (_portraitReserveSlots.Count > 0) { _portraitReserveSlots.Clear(); _reserveRestApplied.Clear(); }
+                return;
+            }
+            _portraitReserveSlots.Clear();
+            for (int i = 0; i < slots.Count; i++)
+                if (slots[i] >= 0 && slots[i] <= ushort.MaxValue) _portraitReserveSlots.Add((ushort)slots[i]);
+            _reserveRestApplied.IntersectWith(_portraitReserveSlots);
+        }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -1210,13 +1228,27 @@ namespace FFXU.Runtime
                     && n.Instance != null && !HideCharacters
                     && IsPortraitSlot(a.Slot, a.Parent, snapActors, _portraitSlots, battleView)
                     && (GameStateView.CulledByGameCamera(a, magic) || GameStateView.HiddenByBattleCamera(a, magic));
-                bool active = (shown || portraitOnly) && n.Instance != null && !HideCharacters;
+                bool reservePortrait = !shown && !portraitOnly && _portraitReserveSlots.Contains(a.Slot) && n.Instance != null && !HideCharacters;
+                bool active = (shown || portraitOnly || reservePortrait) && n.Instance != null && !HideCharacters;
                 if (n.Instance != null)
                 {
                     if (shown && n.Root.layer != 0) SetLayer(n.Root, 0);
-                    else if (portraitOnly && n.Root.layer != HiddenLayer) SetLayer(n.Root, HiddenLayer);
+                    else if ((portraitOnly || reservePortrait) && n.Root.layer != HiddenLayer) SetLayer(n.Root, HiddenLayer);
                 }
                 n.Root.SetActive(active);
+                if (reservePortrait)
+                {
+                    n.Root.transform.SetPositionAndRotation(new Vector3(0f, -10000f, 0f), Quaternion.identity);
+                    n.Root.transform.localScale = Vector3.one;
+                    if (!_noHiddenParts) n.HiddenApplied = _hidden.Apply(n.Instance!, _hidden.Mask(a.Slot), n.HiddenApplied);
+                    if (_reserveRestApplied.Add(a.Slot))
+                    {
+                        n.Bones?.Invalidate();
+                        n.Bones?.Rest();
+                    }
+                    continue;
+                }
+                _reserveRestApplied.Remove(a.Slot);
                 if (!active) continue;
                 if (over is { OwnsRoot: true }) n.Root.transform.SetPositionAndRotation(over.RootPosition, over.RootRotation);
                 else n.Root.transform.SetPositionAndRotation(f.Root.Origin, f.Root.Rotation);
@@ -1987,6 +2019,8 @@ namespace FFXU.Runtime
         }
         private void OnDestroy()
         {
+            _portraitReserveSlots.Clear();
+            _reserveRestApplied.Clear();
             if (_loadHold.Holding)
             {
                 _loadHold.ForceRelease(Time.realtimeSinceStartupAsDouble);

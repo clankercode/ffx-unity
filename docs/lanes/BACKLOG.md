@@ -255,6 +255,16 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## UI polish
 
+- **The PC (Esc) menu's open is a visible stutter again** (found by B111 `pause-info`, 2026-12-07, on ffxu-dev
+  build 071, x-left): `--selftest-pc-menu-bench --devsave=7` fails its own gates (`PcMenuBench.OpenGateMs` = 1 ms):
+  cold open 18.8 ms, warm opens 5.2-8.0 ms. B7's review had both under the gate (2934d08f), so something since
+  added first-call or per-open work (Saves page, pause info, results/backdrop captures, Lua windows are suspects).
+  Bisect with the bench on x-left (`--exclusive`, short), fix the cause for every FFXU panel that opens the same
+  way (RULES: the class, not the instance), and add the bench to the release checks so it can't drift again.
+  Start after B111 lands (it changes the menu's open path).
+- **"Light.shadowResolution is compatible only with the Built-In Render Pipeline"** logged about 1,300 times per
+  20 s run (`ShadowView.Light()`, every call): B114 `char-shadows` (in review) removes the line; check the log is
+  quiet after it lands.
 - **Every autosave copied twice, and "ffx_091 already exists"** (owner, 2026-12-06: "autosaves being copied twice to
   a new save each time when enabled in f12 menu"). Cause (lead, from the owner's two logs): two FFXU games were
   running at once (build 062 from 14:57 and build 065 from 18:15, same save folder), both with F12 "Copy every new
@@ -279,7 +289,8 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   the held time across any pause (the Esc menu too), giving one update a 9-tick span in effect blending; (3) the
   loading screen's texture names assume in-order loads (at worst mislabelled); (4) cap the parallel PNG decode near
   the core count for small machines; (5) re-measure cold room-change worst frames with x-left alone.
-- **The Formation page of the Triangle (field) menu** (owner, 2026-12-06: "implement the formation menu (in triangle
+- **The Formation page of the Triangle (field) menu**: done by B117 `formation`, landed ed6bf998 (owner check 107).
+  Was (owner, 2026-12-06: "implement the formation menu (in triangle
   menu)"). FFXU draws the field menu (`Runtime/UI/FieldMenuView.cs`); its Formation section (bit 5) only lists the
   party members today, with no way to change the order. Build it as the game's own: the active three and the
   reserve, pick one then another to swap them, the game's inputs doing the change while its menu is up (B29's rule:
@@ -812,26 +823,23 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
      self-test.
   4. The layout test is a hand model of the panel (`Spoils3DTests.cs:116-191`) and missed the tray-over-rows bug:
      test the real panel.
-- **Formation page in the Triangle menu**: lane B117 `formation` (`docs/lanes/briefs/B117-formation.md`), from 23:25.
+- **B117 formation** (ed6bf998), from its agy review (`.scratch/landed/formation/REVIEW.md`, 4 fixes):
+  1. A read-only `ffxu.state.formation` table for Lua mods (open, active and reserve rows, cursor, pending pick) in
+     the next mod API version.
+  2. The game's own keyboard quirk: the mouse refuses a locked (`PlyFix`) member, but the keyboard and pad go straight
+     to the game, which swaps it anyway. Leave it unless a story save shows a visible mismatch.
 - **B91 lua-api-2** (1bf846c4), from its agy review (`.scratch/landed/lua-api-2/REVIEW.md`, 6 fixes):
   1. `ModWindows._images` keeps a mod's textures until the file changes or the host closes: evict them when a mod is
      unloaded or stops using an image.
   2. `ModHost.ReadWindow` changes an existing window in place while it parses, so a `pcall`-caught bad item leaves
      earlier fields changed: parse into a copy, then swap.
   3. `FfxuKeys.ModConflict` checks saved keys, not `--bind=` command-line overrides.
-- **tools/xleft.sh: windowed runs ignore `--size`** (found by B107's review, 2026-12-06 23:15; lane B118 `test-timing`):
-  only the tmc and headless branches pass `-screen-width/-screen-height`; a windowed x-left run always comes out at the
-  desktop's 1861×1024, so "4:3 / 21:9 / 720p" pictures taken that way are mislabelled. Pass the size only when `--size`
-  is given (keep 1861×1024 as the default so cost numbers stay comparable), check what KWin does to a window larger than
-  the work area, and test on a scratch lock. Until then, take sized pictures with `run --headless --size WxH`.
-- **Self-tests that tap keys count frames, not time** (release 070's first run, 2026-12-06 23:25; lane B118
-  `test-timing`, from 23:35).
-  `OpsCamerasQuickTest.Tap` holds a key 3 frames and releases it for 2, but the operations menu's double tap is
-  0.35 s of real time (`DoubleTap.DefaultWindow`). On a loaded x-left at about 17 fps, two taps took longer than
-  the window and the check failed ("a double tap of \ opened the operations menu"); the same player passed on
-  x-boss right after. Fix it for every self-test that taps keys, not just this one: time the taps in real seconds
-  (well inside any window they must hit), or wait for the input to be seen before the next tap. Then grep the
-  other self-tests for frame-counted taps against real-time windows.
+- **Self-test taps and windowed `--size`: done by B118 `test-timing`, landed 43de827d** (agy Gemini 4 Neon
+  review: land, 2 fixes: `--fps-cap` only in non-benchmark self-tests, LiveLook disposes its device on a timeout).
+  `SelfTestInput` taps in real seconds (16 self-tests moved), `--fps-cap=N` for slow-box checks (cameras PASS at
+  15 fps), and windowed x-left runs honour `--size` (KWin clamps a window larger than the work area to 1861×1024).
+  Left: `OpsCamerasQuickTest` waits `Seconds(1)` after leaving Free instead of polling the update, as
+  `OpsCamerasTest` does.
 
 ## Waiting for the owner to recheck
 
@@ -1086,6 +1094,23 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     game's own vertex normals; or SSAO `Source: Depth` with depth after opaques), keeping Classic untouched, with a
     Settings row and the cost; or turn the feature off and save its cost;
   - general, not one room: one fix for every shader, checked in every room the sweep reaches.
+- **Fires, after B110 `kilika-road` landed 665d66dc** (owner check 106; agy review: land with follow-ups, 5 fixes;
+  `.scratch/landed/kilika-road/REVIEW.md`). Fires now follow the game's own fire table (`g_FpData`) one for one, but
+  the catalogue is a hand-typed list: 78 rules in 41 rooms, 68 with their own `scaleMul` and 50 with their own
+  `offsetYMul`. That is per-room tuning, which RULES says to replace with a rule. Next fire lane:
+  1. Size each fire from its own Classic draws, keyed by its owner entry (`FireDetector.MeasureEffect` already does
+     this for the campfire), set once per visit; drop the per-rule multipliers.
+  2. A native test that walks every `mapout.vpa` field-program table, checks each rule's `ExpectedCount`, and lists
+     fire-like programs not in the catalogue (needs a fire-program signature, such as its effect textures).
+  3. Not reached live: 17 catalogued rooms, including the battle stage azit03_a; check `g_FpData` holds the battle
+     stage's table during a battle.
+  4. `rd + 0xb6` (set when an effect is Z-clipped in the Game camera) is never cleared after a camera switch: check
+     other effect types after switching to Third or First person.
+  5. The white-cone rule also turns off shadow casting for the shadow-only floor blockers in guad07, klyt05 and
+     klyt11: check Remastered still has its shade there.
+  6. `Fp_End` (`run + 0x1d`) is not read, so a fire a script ends burns on until its part stops; entering Free from
+     the Game camera steps the game one update; six water rooms now have 0 sea plants (bsvr00, dome07, klyt00,
+     lchb04, mcyt02, sins02): look at one to confirm; azit03's 24 fires (each with a light) have no cost measured.
 
 ## C-track (the C# game)
 
