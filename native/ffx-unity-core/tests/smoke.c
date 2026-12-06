@@ -19,5 +19,8 @@ int ffxu_c_smoke(void) {
     if (ffxu_battle_view(NULL, &view) != 0 || view.ptr != NULL || view.len != 0) return 8;
     /* lane B66: map-jump check refuses NULL handle */
     if (ffxu_map_jump_check(NULL, 70, 0, buf, sizeof buf) >= 0 || !*buf) return 9;
+    /* lane B102: no shop state without a game */
+    ffxu_buf shop = { (const uint8_t *)buf, 1 };
+    if (ffxu_shop_state(NULL, &shop) != 0 || shop.ptr != NULL || shop.len != 0) return 10;
     return 0;
 }
