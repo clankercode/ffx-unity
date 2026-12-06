@@ -420,10 +420,9 @@ excepted). The full after table (one run each) is in `.scratch/frame-audit/REPOR
 
 ### Follow-ups, by gain
 
-1. **The effects capture rebuild, about 2 ms of each update frame** in effect-heavy rooms
-   (`Effects/EffectDrawView.Rendering.cs`: `ReadCapture`, `Build`, `Sanitise`, `UploadBlended`). Read and build off the
-   main thread on a job or worker, then upload on the main thread only. Merge `Sanitise` into the build loop (one pass
-   over the vertices, not two). The biggest share of an update frame's spike.
+1. **Done by lane B76** (below, "The effects capture (lane B76)"): the capture's tick went from 3.3-3.4 ms to about
+   1.0 ms of each update frame in Besaid without a worker. What is left of it (the native re-encode, the decode,
+   the upload) is listed there.
 2. **IL2CPP for the Linux and Windows players** (build settings, `tools/unity.sh` build; the Linux IL2CPP module needs
    installing). The hot paths are plain C# loops on Mono. Expect a large cut on every update frame; it needs a measured
    trial and a check that native plug-in calls and reflection-based settings survive stripping.
@@ -441,3 +440,55 @@ excepted). The full after table (one run each) is in `.scratch/frame-audit/REPOR
    whose world matrix matches the update before once their transform holds it.
 7. **`GameStateView.Actors()` rebuilt for each caller** (`GameStateView.cs`; characters, cloth, blob shadows, cameras,
    map; 0.06 ms/frame): cache it per frame.
+
+## The effects capture (lane B76)
+
+Measured 2026-12-06 on x-left as in B71 above (`--exclusive`, 1920×1080 fullscreen, 10-second bench window). The
+before runs are ffxu-dev d08f798d plus the bench split. The two quiet runs were at box CPU 20-27%, other GPU work
+0.1%. The after runs are three runs on 5fef9145 and 3fdc0109 (the lane after merging ffxu-dev), at box CPU 21-29%.
+The battle is developer save 7 `--battle=8,0,4 --bench-auto-battle` (F4 auto-battle, Remastered). Values are ms.
+
+The bench now splits every probe into **update frames** (frames that take a game update) and **frames between**.
+The `fx.*` probes split `EffectDrawView.Tick` (`docs/dev-tools.md`, "Lane B76 added").
+
+| scene | fps | work mean/p95/p99 | update frames mean/p99 | render mean/p99 | GPU mean/p99 | fx tick, update frames mean/p95/p99 | fx share of an update frame |
+|---|---|---|---|---|---|---|---|
+| Classic Besaid before | 265 | 3.52/7.53/8.24 | 7.53/9.38 | 0.71/1.06 | 1.95/1.98 | 3.40/3.87/4.06 | 45% |
+| Classic Besaid after | 285 | 3.29/5.16/5.73 | 5.20/6.51 | 0.68/1.09 | 1.95/1.99 | 1.01/1.13/1.28 | 19% |
+| Remastered Besaid before | 238 | 3.83/8.15/8.94 | 7.95/9.71 | 0.84/1.28 | 2.87/4.00 | 3.32/3.85/4.02 | 42% |
+| Remastered Besaid after | 259 | 3.56/5.80/6.33 | 5.77/7.73 | 0.82/1.24 | 2.66/3.99 | 0.99/1.12/1.23 | 17% |
+| Battle before | 325 | 2.82/4.13/4.88 | 4.59/22.87 | 0.69/1.10 | 2.03/2.42 | 0.60/0.74/0.96 | 13% |
+| Battle after | 316 | 2.94/4.03/4.88 | 4.47/21.56 | 0.69/1.15 | 2.06/2.44 | 0.28/0.28/0.31 | 6% |
+
+The battle's fps and work are within run-to-run noise (its update-frame p99 is the battle's own spikes); its fx tick
+halves.
+
+Per step, Remastered Besaid, update frames mean/p95/p99:
+
+| step | before | after |
+|---|---|---|
+| read: native copy | 0.26/0.30/0.33 | 0.27/0.31/0.34 |
+| read: decode | 0.46/0.52/0.59 | 0.26/0.32/0.36 |
+| owners, blend begin, materials | 0.05 | 0.06 |
+| build: primitives | 0.61/0.72/0.76 | 0.03/0.04/0.04 |
+| Sanitise | 0.44/0.53/0.54 | 0.00 (skipped: no point out of range) |
+| blend starts | 1.29/1.59/1.63 | 0.17/0.21/0.23 |
+| upload | 0.11/0.13/0.15 | 0.12/0.14/0.15 |
+
+What changed (`Effects/EffectDrawView.cs`, `EffectDrawView.Rendering.cs`, `EffectBlend.cs`):
+
+- **The decode works out each vertex's flags once**: point in range, colour set. It block-copies positions, colours,
+  UVs and indices and mirrors X in one loop. It also counts the points out of range.
+- **Primitives, Sanitise and the blend's starts read those flags** instead of calling `ValidPoint` and `Unset` per
+  corner (Mono doesn't inline them). Sanitise runs only when a point is out of range. The blend keeps the flags of the
+  update it blends from, and the colour-start copy is one block copy.
+- **The picture is unchanged.** EditMode tests check each fast path against the old code on synthetic captures
+  (NaN, out of range, unset colours). `--fx-verify` runs the old paths beside the new ones on live captures and
+  compares them bit for bit: 0 mismatches over 720 captures each in Besaid and a battle.
+
+**What is left**: the native read (0.27 ms) re-encodes the capture on every call
+(`ffxu_effect_draws_with_topology_held`, `fxglow::encode_with_topology`). Caching the encoded bytes per update in the
+plug-in would save most of it. Then the decode (0.26 ms; a worker could take it, with the main thread as fallback),
+the starts (0.17) and the upload (0.12; one interleaved `SetVertexBufferData`, or no upload when the bytes match the
+last update's).
+
