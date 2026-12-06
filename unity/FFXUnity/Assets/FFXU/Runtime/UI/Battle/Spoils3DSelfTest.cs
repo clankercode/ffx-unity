@@ -220,9 +220,9 @@ namespace FFXU.Runtime.UI.Battle
                         break;
                     }
                     Debug.Log($"ffx drops-3d: close cleanup verified (rt=False, inst=0, firstOpenMs={F(_firstOpenMs)})");
-                    if (_surveyDir != null && !classic)
+                    if (_surveyDir != null && SpoilsModelRules.Active())
                     {
-                        StageSurveyDrop(s, view);
+                        StageSurveyDrop(s, view, Stress ? GameMostGear : 0);
                         view.SurveyItemOption = 0;
                         _phase = 30;
                         _entered = now;
@@ -294,17 +294,19 @@ namespace FFXU.Runtime.UI.Battle
                     break;
                 }
 
-                // Phases 30..36: capture the 3 Step-1 survey item options + staged gear exchange with weapons & armour.
+                // Phases 30..36: capture the 3 Step-1 survey item options + staged gear exchange with weapons & armour
+                // (in stress mode phase 40 comes first: eight rows, more than the game lists, where the tray may have
+                // nothing to show).
                 case 30 when now - _entered > 15.0:
                     Finish(false, $"survey models timed out (ready={view.ModelsStage.ReadyCount}, tiles={view.VisibleSpoilTiles}, shown={view.ModelsShown})");
                     break;
-                case 30 when now - _entered > 1.0 && view.ModelsStage.ReadyCount >= 3 && view.ModelsStage.AtlasDraws >= 4:
+                case 30 when now - _entered > 1.0 && SurveyDrawn(view, now - _entered):
                     if (!view.SpoilsFit || !view.SpoilTilesClearText)
                     { Finish(false, $"survey opt A layout failed (fit={view.SpoilsFit}, clear={view.SpoilTilesClearText})"); break; }
-                    Shot(_surveyDir!, Stress ? "stress-remastered" : "survey-opt-a-nothing");
-                    Debug.Log($"ffx drops-3d: staged drop (stress={Stress}): tiles={view.VisibleSpoilTiles} of {view.SpoilModelCount}, "
-                        + $"shown={view.ModelsShown}, fit={view.SpoilsFit}, clear={view.SpoilTilesClearText}, rows={view.Staged?.Rows.Count}, "
-                        + Geometry(view));
+                    Shot(_surveyDir!, Stress ? "stress-" + (classic ? "classic" : "remastered")
+                        : "survey-opt-a-nothing");
+                    Debug.Log($"ffx drops-3d: staged drop (stress={Stress}, classic={classic}): " + State(view)
+                        + $", rows={view.Staged?.Rows.Count}, " + Geometry(view));
                     _shotFrame = _frame;
                     _phase = 31;
                     break;
@@ -336,6 +338,31 @@ namespace FFXU.Runtime.UI.Battle
                 case 35 when _frame > _shotFrame + 2:
                     _procItems?.Dispose();
                     _procItems = null;
+                    if (Stress)
+                    {
+                        StageSurveyDrop(s, view, StressGear.Length);
+                        _entered = now;
+                        _phase = 40;
+                        break;
+                    }
+                    StageExchange(s, view);
+                    _entered = now;
+                    _phase = 36;
+                    break;
+                case 40 when now - _entered > 15.0:
+                    Finish(false, $"staged overflow timed out (ready={view.ModelsStage.ReadyCount}, "
+                        + State(view) + ")");
+                    break;
+                case 40 when now - _entered > 1.0 && SurveyDrawn(view, now - _entered):
+                    if (!view.SpoilsFit || !view.SpoilTilesClearText)
+                    { Finish(false, $"staged overflow failed (" + State(view) + ")"); break; }
+                    Shot(_surveyDir!, "stress-overflow");
+                    Debug.Log($"ffx drops-3d: staged overflow (stress=True, classic={classic}): " + State(view)
+                        + $", rows={view.Staged?.Rows.Count}, " + Geometry(view));
+                    _shotFrame = _frame;
+                    _phase = 41;
+                    break;
+                case 41 when _frame > _shotFrame + 2:
                     StageExchange(s, view);
                     _entered = now;
                     _phase = 36;
@@ -346,9 +373,11 @@ namespace FFXU.Runtime.UI.Battle
                 case 36 when now - _entered > 0.9 && view.ModelsStage.ReadyCount >= 2:
                     if (!view.ExchangeOpen || !view.SpoilsFit || !view.SpoilTilesClearText)
                     { Finish(false, $"staged exchange failed (open={view.ExchangeOpen}, fit={view.SpoilsFit}, clear={view.SpoilTilesClearText})"); break; }
-                    Shot(_surveyDir!, Stress ? "stress-exchange" : "staged-exchange-remastered");
-                    Debug.Log($"ffx drops-3d: staged exchange (stress={Stress}): tiles={view.VisibleSpoilTiles} of {view.SpoilModelCount}, "
-                        + $"shown={view.ModelsShown}, fit={view.SpoilsFit}, clear={view.SpoilTilesClearText}, " + Geometry(view));
+                    Shot(_surveyDir!, Stress ? "stress-exchange-" + (classic ? "classic" : "remastered")
+                        : "staged-exchange-remastered");
+                    Debug.Log($"ffx drops-3d: staged exchange (stress={Stress}, classic={classic}): "
+                        + State(view) + ", "
+                        + Geometry(view));
                     _shotFrame = _frame;
                     _phase = 37;
                     break;
@@ -501,10 +530,15 @@ namespace FFXU.Runtime.UI.Battle
             Finish(true, $"{BuildSummary(classic)}; {_costSummary}");
         }
 
+        /// <summary>ffx-rust's BTL_END_MAX_GEAR: the most equipment one battle's results list.</summary>
+        private const int GameMostGear = 6;
+
         /// <summary>
         /// <c>--drops-3d-stress</c> (review, lane B107): with <c>--drops-3d-survey</c>, the staged screens take every joined
-        /// member (the 7-member rows), 8 items and 8 pieces of gear (6 tiles at most, so the "+N more" line), and the
-        /// gear-full exchange with 6; without it the three survey screens are staged as before.
+        /// member (the 7-member rows), 8 items and the game's most gear (<see cref="GameMostGear"/> rows; 6 tiles at
+        /// most), then eight rows (more than the game lists: the tray must show nothing rather than cover them; shot
+        /// <c>stress-overflow</c>), and the gear-full exchange with 6. Without it the three survey screens are as
+        /// before. In Classic too when the command line asks for the models (<c>--spoils-3d=on</c>).
         /// </summary>
         private static bool Stress => GameSettings.Flag("drops-3d-stress");
 
@@ -521,7 +555,7 @@ namespace FFXU.Runtime.UI.Battle
             (0x5001, 0), (0x504d, 0), (0x504a, 1), (0x504a, 0), (0x5001, 0), (0x504d, 0), (0x504a, 1), (0x504a, 0),
         };
 
-        private static void StageSurveyDrop(Snapshot s, BattleEndView view)
+        private static void StageSurveyDrop(Snapshot s, BattleEndView view, int stressGear)
         {
             bool stress = Stress;
             var data = BattleData.Shared;
@@ -550,12 +584,26 @@ namespace FFXU.Runtime.UI.Battle
             if (stress)
             {
                 e.GearSpoils.Clear();
-                for (int i = 0; i < StressGear.Length; i++)
+                for (int i = 0; i < Math.Min(stressGear, StressGear.Length); i++)
                     e.GearSpoils.Add(new GearSpoil { Id = (ushort)(0xb000 + i), Used = true, NameId = StressGear[i].Name, Character = StressGear[i].Character });
             }
             view.Staged = e;
             view.StagedView = v;
         }
+
+        /// <summary>
+        /// The staged screen is settled: its tiles are drawn, or (stress) the layout shows none because the rows leave
+        /// no room, and the stage is then released.
+        /// </summary>
+        /// <summary>Tiles, whether the tray is shown, and the two layout checks, for a staged log line.</summary>
+        private static string State(BattleEndView view) =>
+            $"tiles={view.VisibleSpoilTiles} of {view.SpoilModelCount}, shown={view.ModelsShown}, fit={view.SpoilsFit}, "
+            + $"clear={view.SpoilTilesClearText}";
+
+        private static bool SurveyDrawn(BattleEndView view, double waited) =>
+            (view.ModelsStage.ReadyCount >= Math.Min(3, view.VisibleSpoilTiles) && view.ModelsStage.AtlasDraws >= 4)
+            || (Stress && waited > 2.0 && !view.ModelsShown && view.VisibleSpoilTiles == 0
+                && !view.ModelsStage.HasRenderTarget);
 
         private static void StageExchange(Snapshot s, BattleEndView view)
         {
