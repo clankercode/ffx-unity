@@ -21,6 +21,7 @@ namespace FFXU.Runtime.Media
         private FfxGame? _game;
         private int _revision = -1;
         private long _update = -1;
+        private bool _levelsSeeded;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install() => new GameObject("AudioReplacementView").AddComponent<AudioReplacementView>();
@@ -53,6 +54,7 @@ namespace FFXU.Runtime.Media
                 _game = game;
                 _revision = -1;
                 _update = -1;
+                _levelsSeeded = false;
             }
 
             if (_revision != AudioReplacements.Revision)
@@ -72,11 +74,16 @@ namespace FFXU.Runtime.Media
             var events = game.AudioEvents();
             for (int i = 0; i + 7 < events.Length; i += 8)
                 Event(events[i], events[i + 1], events[i + 2], events[i + 3], events[i + 4], events[i + 5], events[i + 7] != 0, tick);
-            var levels = game.AudioHolds();
-            _master = (float)levels.master;
-            if (!levels.music_held) _levels[0] = (float)levels.music;
-            _levels[1] = (float)levels.sfx;
-            if (!levels.voice_held) _levels[2] = (float)levels.voice;
+            bool anyActive = false;
+            for (int i = 0; i < _channels.Count; i++)
+                if (_channels[i].Cue != null) { anyActive = true; break; }
+            if (!anyActive)
+            {
+                if (!_levelsSeeded) { _levelsSeeded = true; RefreshLevels(game); }
+                return;
+            }
+            _levelsSeeded = true;
+            RefreshLevels(game);
             foreach (var c in _channels)
             {
                 if (c.Cue is not Cue cue) continue;
@@ -84,6 +91,15 @@ namespace FFXU.Runtime.Media
                 if (!cue.Paused && !c.Source.isPlaying || cue.StopAfterFade && cue.Duration == 0) { c.Stop(); continue; }
                 c.Source.volume = Mathf.Clamp01(cue.Volume * _master * _levels[(int)cue.Kind] * c.Sound!.Gain);
             }
+        }
+
+        private void RefreshLevels(FfxGame game)
+        {
+            var levels = game.AudioHolds();
+            _master = (float)levels.master;
+            if (!levels.music_held) _levels[0] = (float)levels.music;
+            _levels[1] = (float)levels.sfx;
+            if (!levels.voice_held) _levels[2] = (float)levels.voice;
         }
 
         private bool HasChannel(Cue cue)
@@ -158,6 +174,7 @@ namespace FFXU.Runtime.Media
             c.Sound = sound;
             c.Source.clip = sound.Clip;
             c.Source.loop = sound.Loop;
+            if (_game != null) RefreshLevels(_game);
             c.Source.volume = Mathf.Clamp01(cue.Volume * _master * _levels[(int)cue.Kind] * sound.Gain);
             c.Source.Play();
             if (cue.Paused) c.Source.Pause();
