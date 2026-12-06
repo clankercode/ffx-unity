@@ -93,6 +93,12 @@ Shader "Hidden/FFXU/Look/FloraCover"
         clip(t.a - .42);
         return 0;
     }
+    float4 CoverDepthNormalsFrag(CoverVaryings i) : SV_Target
+    {
+        float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
+        clip(t.a - .42);
+        return FfxuEncodeDepthNormal(i.world, float3(0, 0, 0));
+    }
     ENDHLSL
 
     SubShader
@@ -120,6 +126,19 @@ Shader "Hidden/FFXU/Look/FloraCover"
             #pragma vertex CoverVert
             #pragma fragment CoverDepthFrag
             #pragma target 4.5
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "DepthNormals"
+            Tags { "LightMode"="DepthNormals" }
+            Cull Off
+            ZWrite On
+            HLSLPROGRAM
+            #pragma vertex CoverVert
+            #pragma fragment CoverDepthNormalsFrag
+            #pragma target 4.5
+            #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
             ENDHLSL
         }
     }

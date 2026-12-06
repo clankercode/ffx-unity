@@ -199,6 +199,17 @@ namespace FFXU.Runtime.UI
             Choice(GraphicsPage, "Shadows", () => Looks.ShadowSettings.Label((_run ?? Run()).Shadows, Looks.LiveLook.Classic, GameSettings.Arg("shadows") != null), d =>
             { if (Looks.LiveLook.Classic) return; _prefs.Shadows = Cycle(_prefs.Shadows, d, 3); ApplyGraphics(Run()); },
                 "shadows", enabledWhen: () => !Looks.LiveLook.Classic);
+            // lane B124 (ssao-normals): screen-space ambient occlusion (Remastered only); greyed and off while Classic is on
+            bool aoCommandLine = Looks.AmbientOcclusion.AmbientOcclusionSettings.CommandLineOverride().HasValue;
+            Choice(GraphicsPage, "Ambient occlusion",
+                () => Looks.AmbientOcclusion.AmbientOcclusionSettings.Label((_run ?? Run()).AmbientOcclusion, Looks.LiveLook.Classic, aoCommandLine),
+                _ =>
+                {
+                    if (Looks.LiveLook.Classic || aoCommandLine) return;
+                    _prefs.AmbientOcclusion = !_prefs.AmbientOcclusion;
+                    ApplyGraphics(Run());
+                }, commandLine: aoCommandLine, enabled: !Looks.LiveLook.ClassicOnly, enabledWhen: () => !Looks.LiveLook.Classic);
+            SettingNote(GraphicsPage, Looks.AmbientOcclusion.AmbientOcclusionSettings.CostNote);
             // lane R8 / B75 / B93: read every frame by the underwater look (Clear, Atmospheric, Off: the game's);
             // greyed and unchangeable while Classic is on
             Choice(GraphicsPage, "Underwater", () => Looks.Underwater.UnderwaterRuntime.Label(_prefs),
@@ -1150,6 +1161,11 @@ namespace FFXU.Runtime.UI
             Looks.AntiAliasing.AntiAliasingRuntime.SetOverride(mode, ApplyGraphics);
         }
 
+        internal static void ApplyAmbientOcclusionForTest(bool? enabled)
+        {
+            Looks.AmbientOcclusion.AmbientOcclusionRuntime.SetOverride(enabled);
+        }
+
         private static readonly int OnLookChangedSlot = Looks.LiveLookProfile.Register("FFXU.LiveLook.Options");
 
         /// <summary>
@@ -1192,6 +1208,7 @@ namespace FFXU.Runtime.UI
             {
                 Looks.ShadowSettings.Apply(s, null);
                 Looks.AntiAliasing.AntiAliasingRuntime.Apply(s, null);
+                Looks.AmbientOcclusion.AmbientOcclusionRuntime.Apply(s, null);
                 return;
             }
             // A runtime copy of the pipeline asset: the tracked asset is never changed (the editor would save it).
@@ -1208,11 +1225,13 @@ namespace FFXU.Runtime.UI
                 urp.renderScale = s.RenderScale;
                 Looks.ShadowSettings.Apply(s, urp); // lane R7
                 Looks.AntiAliasing.AntiAliasingRuntime.Apply(s, urp); // lane B63
+                Looks.AmbientOcclusion.AmbientOcclusionRuntime.Apply(s, urp); // lane B124
             }
             else
             {
                 Looks.ShadowSettings.Apply(s, null);
                 Looks.AntiAliasing.AntiAliasingRuntime.Apply(s, null);
+                Looks.AmbientOcclusion.AmbientOcclusionRuntime.Apply(s, null);
             }
         }
         private static bool _focused = true;

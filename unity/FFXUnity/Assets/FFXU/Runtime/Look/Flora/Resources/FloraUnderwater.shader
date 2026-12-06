@@ -135,6 +135,15 @@ Shader "Hidden/FFXU/Look/FloraUnderwater"
         }
         return 0;
     }
+    float4 SeaDepthNormalsFrag(SeaVaryings i) : SV_Target
+    {
+        if (i.uvKind.z > 1.5 && i.uvKind.z < 2.5)
+        {
+            float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uvKind.xy);
+            clip(t.a - .40);
+        }
+        return FfxuEncodeDepthNormal(i.world, float3(0, 0, 0));
+    }
     ENDHLSL
 
     SubShader
@@ -161,6 +170,19 @@ Shader "Hidden/FFXU/Look/FloraUnderwater"
             #pragma vertex SeaVert
             #pragma fragment SeaDepthFrag
             #pragma target 4.5
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "DepthNormals"
+            Tags { "LightMode"="DepthNormals" }
+            Cull Off
+            ZWrite On
+            HLSLPROGRAM
+            #pragma vertex SeaVert
+            #pragma fragment SeaDepthNormalsFrag
+            #pragma target 4.5
+            #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
             ENDHLSL
         }
     }
