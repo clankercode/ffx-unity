@@ -21,6 +21,8 @@ namespace FFXU.Tests
         [TestCase(0x4u, TestName = "Abilities")]
         [TestCase(0x10u, TestName = "Equipment")]
         [TestCase(0x400u, TestName = "Configuration")]
+        [TestCase(0x1000u, TestName = "the weapon shop")]
+        [TestCase(0x2000u, TestName = "the item shop")]
         [TestCase(0x200000u, TestName = "Overdrive")]
         public void TheBackdropShowsBehindTheFieldMenu(uint mask)
         {
@@ -29,8 +31,6 @@ namespace FFXU.Tests
             Assert.That(FieldMenuBackdrop.Shows(s, classic: false, escOpen: false), Is.True);
         }
 
-        [TestCase(0x1000u, TestName = "the weapon shop")]
-        [TestCase(0x2000u, TestName = "the item shop")]
         [TestCase(0x4000u, TestName = "name entry")]
         [TestCase(0x20000u, TestName = "the battle results")]
         [TestCase(0x80000u, TestName = "the sphere grid's board")]
@@ -38,7 +38,6 @@ namespace FFXU.Tests
         [TestCase(0x8000u, TestName = "the game's save menu")]
         [TestCase(0x10000u, TestName = "the game's load menu")]
         [TestCase(0x4001u, TestName = "name entry beside the main window's slot")]
-        [TestCase(0x1002u, TestName = "a shop beside a field menu bit")]
         [TestCase(0x8002u, TestName = "the save menu over the main menu")]
         [TestCase(0x80002u, TestName = "the sphere grid's board over the main menu")]
         [TestCase(0u, TestName = "no menu")]

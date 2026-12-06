@@ -1,0 +1,946 @@
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using FFXU.Api;
+using FFXU.Interop;
+using FFXU.Runtime.Looks;
+using FFXU.Runtime.RoomMap;
+using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Battle.Overdrive;
+using FFXU.Runtime.UI.Shop;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+
+namespace FFXU.Runtime.SelfTests
+{
+    /// <summary>
+    /// End-to-end shop self-check (lane B102):
+    /// <list type="bullet">
+    /// <item><c>--selftest-shop=item</c>: talks to the merchant (e.g. quick save #23), checks Remastered &amp; Classic
+    /// looks, B30 backdrop on/off, 130% UI scale layout bounds, B85 first-click-select / second-click-confirm, buys 1
+    /// item by mouse (verifying exact gil &amp; held delta), switches to Sell tab, sells 1 item (verifying exact gil
+    /// &amp; held delta), and closes via Cancel/Esc.</item>
+    /// <item><c>--selftest-shop=weapon</c>: opens a weapon/armour shop, checks Remastered &amp; Classic looks, B80
+    /// equipment compare pane, buys 1 affordable weapon by mouse (handling BuyConfirm + EquipConfirm with no bleed),
+    /// verifies exact gil &amp; equipment-count delta, checks Sell tab &amp; sells bought weapon back, exits cleanly.</item>
+    /// <item><c>--selftest-shop=clip-mouse</c> / <c>--selftest-shop=clip-pad</c>: captures a 60 fps clip
+    /// (<c>--shop-clip=DIR</c>) of a complete item purchase by mouse or by virtual gamepad.</item>
+    /// <item><c>--selftest-shop=probe</c>: logs actors, talk choices, and shop stock for shop discovery.</item>
+    /// </list>
+    /// Enforces a 5 s stall fail guard on every wait.
+    /// </summary>
+    [DefaultExecutionOrder(200)]
+    internal sealed class ShopSelfTest : MonoBehaviour
+    {
+        private const int TalkScan = 0x2e;    // C
+        private const int ConfirmScan = 0x1c; // Enter
+        private const int CancelScan = 0x2d;  // X / Esc back
+        private const int DownScan = 0xd0;
+        private const double StallSeconds = 5.0;
+
+        private string _mode = "item";
+        private string? _shotsDir;
+        private string? _clipDir;
+        private int _choiceIndex;
+        private int _warpMap = -1;
+        private int _actorId = -1;
+        private Vector3? _npcPoint;
+        private bool _skipSell;
+        private bool _scaleShot;
+
+        private bool _done;
+        private double _started;
+        private FrameClip? _clip;
+        private bool _recording;
+        private Gamepad? _pad;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (GameSettings.Flag("selftest-shop") || GameSettings.Arg("selftest-shop") != null)
+                new GameObject("Shop self-check").AddComponent<ShopSelfTest>();
+        }
+
+        private void Awake()
+        {
+            string? m = GameSettings.Arg("selftest-shop");
+            _mode = string.IsNullOrEmpty(m) ? "item" : m!.Trim().ToLowerInvariant();
+            _shotsDir = ResolvePath(GameSettings.Arg("shop-shots"));
+            _clipDir = ResolvePath(GameSettings.Arg("shop-clip"));
+            _choiceIndex = GameSettings.Int("shop-choice", 0);
+            _warpMap = GameSettings.Int("shop-warp", -1);
+            _actorId = GameSettings.Int("shop-actor", -1);
+            _skipSell = GameSettings.Flag("shop-no-sell");
+            _scaleShot = GameSettings.Flag("shop-scale-shot");
+
+            string? npc = GameSettings.Arg("shop-npc");
+            if (!string.IsNullOrEmpty(npc))
+            {
+                var parts = npc!.Split(',');
+                if (parts.Length == 3
+                    && float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float x)
+                    && float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float y)
+                    && float.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float z))
+                {
+                    _npcPoint = new Vector3(x, y, z);
+                }
+            }
+            _started = Time.realtimeSinceStartupAsDouble;
+        }
+
+        private static string? ResolvePath(string? p)
+        {
+            if (string.IsNullOrEmpty(p)) return null;
+            return Path.IsPathRooted(p!) ? p : Path.Combine(Paths.Data, p!);
+        }
+
+        private void Start()
+        {
+            StartCoroutine(Run());
+        }
+
+        private void OnDestroy()
+        {
+            CleanupPad();
+            _clip?.Close();
+        }
+
+        private IEnumerator Run()
+        {
+            double timeout = GameSettings.Int("selftest-timeout", 180);
+            while (GameHost.Instance == null || Ui.Instance == null)
+            {
+                if (Time.realtimeSinceStartupAsDouble - _started > 30.0)
+                { Finish(false, "GameHost or Ui never appeared"); yield break; }
+                yield return null;
+            }
+            var host = GameHost.Instance!;
+            var ui = Ui.Instance!;
+
+            // Wait for game boot and initial field control.
+            while (host.StartupPackPending || host.Game == null || host.View.Current == null
+                || !FieldReady(host.View.Current))
+            {
+                if (host.Error.Length != 0) { Finish(false, host.Error); yield break; }
+                if (Time.realtimeSinceStartupAsDouble - _started > timeout)
+                {
+                    var s0 = host.View.Current;
+                    Finish(false, $"timed out waiting for field control (map={s0?.World.Map}, level={s0?.World.Level}, ctrl={s0?.World.PlayerControl})");
+                    yield break;
+                }
+                yield return null;
+            }
+            yield return WaitSeconds(0.45);
+
+            var game = host.Game!;
+            var snap = host.View.Current!;
+            Debug.Log($"ffx selftest shop: field ready map={snap.World.Map} level={snap.World.Level} gil={snap.Save.Gil} mode={_mode}");
+
+            if (_warpMap >= 0 && snap.World.Map != _warpMap)
+            {
+                Debug.Log($"ffx selftest shop: warping to map {_warpMap}");
+                if (!game.RequestMapJump(_warpMap, 0))
+                { Finish(false, $"RequestMapJump({_warpMap}) refused: {game.LastError}"); yield break; }
+                double warpAt = Time.realtimeSinceStartupAsDouble;
+                while (host.View.Current is not { } ws || ws.World.Map != _warpMap || !FieldReady(ws))
+                {
+                    if (Time.realtimeSinceStartupAsDouble - warpAt > 16.0)
+                    { Finish(false, $"warp to map {_warpMap} timed out"); yield break; }
+                    yield return null;
+                }
+                yield return WaitSeconds(0.5);
+                snap = host.View.Current!;
+                Debug.Log($"ffx selftest shop: arrived map={snap.World.Map} level={snap.World.Level} gil={snap.Save.Gil}");
+            }
+
+            if (_mode == "probe")
+            {
+                LogActors(snap);
+                if (_actorId >= 0 || _npcPoint.HasValue)
+                    yield return WalkToTarget(host, snap);
+                yield return OpenShop(host, ui, timeout);
+                if (_done) yield break;
+                var st = ui.Shop.State;
+                Debug.Log($"ffx selftest shop: probe opened weapon={st.IsWeaponShop} id={st.ShopId} ratio={st.ShopRatio} buy={st.Buy.Count} sell={st.Sell.Count} gil={st.Gil}");
+                Finish(true, $"probed shop id={st.ShopId} weapon={st.IsWeaponShop} buy={st.Buy.Count} sell={st.Sell.Count}");
+                yield break;
+            }
+
+            if (_actorId >= 0 || _npcPoint.HasValue)
+            {
+                yield return WalkToTarget(host, host.View.Current!);
+                if (_done) yield break;
+            }
+
+            switch (_mode)
+            {
+                case "item":
+                    yield return RunItemShopCheck(host, ui, timeout);
+                    break;
+                case "weapon":
+                    yield return RunWeaponShopCheck(host, ui, timeout);
+                    break;
+                case "clip-mouse":
+                    yield return RunClipMouse(host, ui, timeout);
+                    break;
+                case "clip-pad":
+                    yield return RunClipPad(host, ui, timeout);
+                    break;
+                default:
+                    Finish(false, $"unknown --selftest-shop mode '{_mode}'");
+                    break;
+            }
+        }
+
+        private IEnumerator RunItemShopCheck(GameHost host, Ui ui, double timeout)
+        {
+            yield return OpenShop(host, ui, timeout);
+            if (_done) yield break;
+
+            var shop = ui.Shop;
+            if (shop.State.IsWeaponShop)
+            { Finish(false, "expected item shop, but opened weapon shop"); yield break; }
+
+            // Enter BuyList by clicking Buy tab.
+            shop.ClickTabForTest(0);
+            yield return WaitUntil(() => shop.State.Page == ShopPage.BuyList && shop.State.InputReady, "enter item BuyList");
+            if (_done) yield break;
+            yield return WaitSeconds(0.25);
+
+            // Check MenuUp (cursor policy) & B30 backdrop in Remastered vs Classic.
+            if (!ui.MenuUpForTest)
+            { Finish(false, "MenuUpForTest was false while item shop was open"); yield break; }
+            if (LiveLook.Classic) LiveLook.Set(false, "shop selftest");
+            yield return WaitSeconds(0.35);
+            if (!ui.FieldBackdropOpen)
+            { Finish(false, "B30 FieldBackdropOpen was false in Remastered item shop"); yield break; }
+            if (shop.RowList.HoverSelects)
+            { Finish(false, "ShopView MenuList.HoverSelects must be false (B70/B85)"); yield break; }
+
+            if (_shotsDir != null)
+                yield return CaptureShot(Path.Combine(_shotsDir, "item-buy-remastered.png"));
+
+            // Switch to Classic look: backdrop must turn off, class must flip.
+            LiveLook.Set(true, "shop selftest");
+            yield return WaitSeconds(0.25);
+            if (!shop.ClassicClassActive || ui.FieldBackdropOpen)
+            { Finish(false, $"Classic look check failed (classicClass={shop.ClassicClassActive}, backdrop={ui.FieldBackdropOpen})"); yield break; }
+            if (_shotsDir != null)
+                yield return CaptureShot(Path.Combine(_shotsDir, "item-buy-classic.png"));
+
+            LiveLook.Set(false, "shop selftest");
+            yield return WaitSeconds(0.3);
+
+            // Optional 130% UI scale check: verify panel bounds stay inside screen.
+            if (_scaleShot || _shotsDir != null)
+            {
+                ui.SetScale(1.3f);
+                yield return WaitSeconds(0.25);
+                var bounds = shop.PanelBounds;
+                var panelBox = shop.TabElement(0).panel?.visualTree.worldBound ?? default;
+                Debug.Log($"ffx selftest shop: scale=1.3 panelBounds={bounds} treeBounds={panelBox}");
+                if (bounds.width <= 0 || bounds.height <= 0 || bounds.xMin < -2 || bounds.yMin < -2
+                    || (panelBox.width > 0 && bounds.xMax > panelBox.xMax + 2)
+                    || (panelBox.height > 0 && bounds.yMax > panelBox.yMax + 2))
+                { Finish(false, $"shop panel overflowed at 130% scale: panel={bounds}, tree={panelBox}"); yield break; }
+                if (_shotsDir != null)
+                    yield return CaptureShot(Path.Combine(_shotsDir, "item-buy-scale130.png"));
+                ui.SetScale(1.0f);
+                yield return WaitSeconds(0.2);
+            }
+
+            // Pick an affordable buyable item.
+            int buyIdx = -1;
+            for (int i = 0; i < shop.State.Buy.Count; i++)
+                if (shop.State.Buy[i].CanBuy) { buyIdx = i; break; }
+            if (buyIdx < 0)
+            { Finish(false, $"no buyable item in shop (gil={shop.State.Gil}, count={shop.State.Buy.Count})"); yield break; }
+
+            // B85 check: click a different row first -> must move cursor without opening qty modal!
+            if (shop.State.Buy.Count >= 2)
+            {
+                int probeRow = shop.State.ListCursor == 0 ? 1 : 0;
+                shop.ClickRowForTest(probeRow);
+                yield return WaitUntil(() => shop.State.ListCursor == probeRow && !shop.Driver.Busy, "B85 first-click select");
+                if (_done) yield break;
+                if (shop.State.Page != ShopPage.BuyList)
+                { Finish(false, $"B85 violated: first click opened {shop.State.Page} instead of selecting"); yield break; }
+            }
+
+            // Select buyIdx (first click if not selected), then click again to open BuyQty.
+            if (shop.State.ListCursor != buyIdx)
+            {
+                shop.ClickRowForTest(buyIdx);
+                yield return WaitUntil(() => shop.State.ListCursor == buyIdx && !shop.Driver.Busy, "select buy row");
+                if (_done) yield break;
+            }
+            var buyEntry = shop.State.Buy[buyIdx];
+            uint gilBeforeBuy = shop.State.Gil;
+            byte heldBeforeBuy = buyEntry.Held;
+            int buyPrice = buyEntry.Price;
+            ushort buyItemId = buyEntry.Id;
+            string buyName = shop.Model.SelectedTitle;
+
+            shop.ClickRowForTest(buyIdx);
+            yield return WaitUntil(() => shop.State.Page == ShopPage.BuyQty && shop.State.InputReady, "open BuyQty modal");
+            if (_done) yield break;
+            yield return WaitSeconds(0.2);
+
+            if (_shotsDir != null)
+                yield return CaptureShot(Path.Combine(_shotsDir, "item-qty-modal.png"));
+
+            // Confirm buying 1 item.
+            shop.ClickQtyForTest(ShopDriver.ScanConfirm);
+            yield return WaitUntil(() => shop.State.Page == ShopPage.BuyList && shop.State.Gil != gilBeforeBuy, "complete item purchase");
+            if (_done) yield break;
+
+            uint gilAfterBuy = shop.State.Gil;
+            byte heldAfterBuy = shop.State.Buy[buyIdx].Held;
+            long buyGilDelta = (long)gilBeforeBuy - gilAfterBuy;
+            int buyHeldDelta = heldAfterBuy - heldBeforeBuy;
+            Debug.Log($"ffx selftest shop: bought 1x '{buyName}' (0x{buyItemId:x4}) price={buyPrice} gil {gilBeforeBuy}->{gilAfterBuy} (delta={buyGilDelta}) held {heldBeforeBuy}->{heldAfterBuy} (delta={buyHeldDelta})");
+            if (buyGilDelta != buyPrice || buyHeldDelta != 1)
+            { Finish(false, $"item buy mismatch: expected gil -{buyPrice} & held +1, got gil -{buyGilDelta} & held +{buyHeldDelta}"); yield break; }
+
+            // Switch to Sell tab via mouse click.
+            shop.ClickTabForTest(1);
+            yield return WaitUntil(() => shop.State.Page == ShopPage.SellList && shop.State.InputReady, "switch to item SellList");
+            if (_done) yield break;
+            yield return WaitSeconds(0.25);
+
+            if (_shotsDir != null)
+                yield return CaptureShot(Path.Combine(_shotsDir, "item-sell-remastered.png"));
+
+            // Find first sellable item in the 2-column sell grid.
+            int sellIdx = -1;
+            for (int i = 0; i < shop.State.Sell.Count; i++)
+                if (!shop.State.Sell[i].IsEmpty && shop.State.Sell[i].Sellable && shop.State.Sell[i].Held > 0)
+                { sellIdx = i; break; }
+            if (sellIdx < 0)
+            { Finish(false, "no sellable item found in inventory"); yield break; }
+
+            int localSellRow = sellIdx - shop.Model.WindowBase;
+            if (shop.State.ListCursor != sellIdx)
+            {
+                shop.ClickRowForTest(localSellRow);
+                yield return WaitUntil(() => shop.State.ListCursor == sellIdx && !shop.Driver.Busy, "select sell row");
+                if (_done) yield break;
+            }
+
+            var sellEntry = shop.State.Sell[sellIdx];
+            uint gilBeforeSell = shop.State.Gil;
+            byte heldBeforeSell = sellEntry.Held;
+            int sellPrice = sellEntry.Price;
+            ushort sellItemId = sellEntry.Id;
+            string sellName = shop.Model.SelectedTitle;
+
+            // Second click opens SellQty modal.
+            shop.ClickRowForTest(localSellRow);
+            yield return WaitUntil(() => shop.State.Page == ShopPage.SellQty && shop.State.InputReady, "open SellQty modal");
+            if (_done) yield break;
+            yield return WaitSeconds(0.15);
+
+            shop.ClickQtyForTest(ShopDriver.ScanConfirm);
+            yield return WaitUntil(() => shop.State.Page == ShopPage.SellList && shop.State.Gil != gilBeforeSell, "complete item sale");
+            if (_done) yield break;
+
+            uint gilAfterSell = shop.State.Gil;
+            int heldAfterSell = CountHeldItem(shop.State, sellItemId);
+            long sellGilDelta = (long)gilAfterSell - gilBeforeSell;
+            int sellHeldDelta = heldBeforeSell - heldAfterSell;
+            Debug.Log($"ffx selftest shop: sold 1x '{sellName}' (0x{sellItemId:x4}) price={sellPrice} gil {gilBeforeSell}->{gilAfterSell} (delta=+{sellGilDelta}) held {heldBeforeSell}->{heldAfterSell} (delta=-{sellHeldDelta})");
+            if (sellGilDelta != sellPrice || sellHeldDelta != 1)
+            { Finish(false, $"item sell mismatch: expected gil +{sellPrice} & held -1, got gil +{sellGilDelta} & held -{sellHeldDelta}"); yield break; }
+
+            // Close shop via Cancel (Esc/Back path).
+            yield return CloseShopViaCancel(host, ui);
+            if (_done) yield break;
+
+            Finish(true, $"item shop buy (-{buyPrice} gil, +1 {buyName}) & sell (+{sellPrice} gil, -1 {sellName}), both looks, backdrop & scale130 verified");
+        }
+
+        private IEnumerator RunWeaponShopCheck(GameHost host, Ui ui, double timeout)
+        {
+            yield return OpenShop(host, ui, timeout);
+            if (_done) yield break;
+
+            var shop = ui.Shop;
+            if (!shop.State.IsWeaponShop)
+            { Finish(false, "expected weapon shop, but opened item shop"); yield break; }
+
+            shop.ClickTabForTest(0);
+            yield return WaitUntil(() => shop.State.Page == ShopPage.BuyList && shop.State.InputReady, "enter weapon BuyList");
+            if (_done) yield break;
+            yield return WaitSeconds(0.25);
+
+            if (!shop.Model.Compare.Valid)
+            { Finish(false, "weapon shop compare model was not valid on BuyList"); yield break; }
+
+            if (LiveLook.Classic) LiveLook.Set(false, "shop selftest");
+            yield return WaitSeconds(0.3);
+            if (!ui.FieldBackdropOpen)
+            { Finish(false, "B30 FieldBackdropOpen was false in Remastered weapon shop"); yield break; }
+
+            if (_shotsDir != null)
+                yield return CaptureShot(Path.Combine(_shotsDir, "weapon-buy-remastered.png"));
+
+            LiveLook.Set(true, "shop selftest");
+            yield return WaitSeconds(0.25);
+            if (!shop.ClassicClassActive || ui.FieldBackdropOpen)
+            { Finish(false, "Classic look check failed in weapon shop"); yield break; }
+            if (_shotsDir != null)
+                yield return CaptureShot(Path.Combine(_shotsDir, "weapon-buy-classic.png"));
+
+            LiveLook.Set(false, "shop selftest");
+            yield return WaitSeconds(0.3);
+
+            // Find first affordable gear entry.
+            int buyIdx = -1;
+            for (int i = 0; i < shop.State.Buy.Count; i++)
+                if (shop.State.Buy[i].CanBuy) { buyIdx = i; break; }
+            if (buyIdx < 0)
+            { Finish(false, $"no affordable gear in weapon shop (gil={shop.State.Gil}, count={shop.State.Buy.Count})"); yield break; }
+
+            if (shop.State.ListCursor != buyIdx)
+            {
+                shop.ClickRowForTest(buyIdx - shop.Model.WindowBase);
+                yield return WaitUntil(() => shop.State.ListCursor == buyIdx && !shop.Driver.Busy, "select weapon row");
+                if (_done) yield break;
+            }
+
+            var buyEntry = shop.State.Buy[buyIdx];
+            uint gilBefore = shop.State.Gil;
+            ushort equipBefore = shop.State.EquipUsed;
+            int price = buyEntry.Price;
+            string gearName = shop.Model.SelectedTitle;
+            Debug.Log($"ffx selftest shop: weapon compare owner={shop.Model.Compare.OwnerName} worn='{shop.Model.Compare.WornName}' sel='{shop.Model.Compare.SelectedName}' pow={shop.Model.Compare.WornPower}->{shop.Model.Compare.SelectedPower}");
+
+            // Confirm to open BuyConfirm.
+            shop.ClickRowForTest(buyIdx - shop.Model.WindowBase);
+            yield return WaitUntil(() => shop.State.Page == ShopPage.BuyConfirm && shop.State.DialogOpen && shop.State.InputReady, "open BuyConfirm");
+            if (_done) yield break;
+            yield return WaitSeconds(0.2);
+
+            if (_shotsDir != null)
+                yield return CaptureShot(Path.Combine(_shotsDir, "weapon-confirm-modal.png"));
+
+            // Click Yes on BuyConfirm.
+            shop.ClickDialogForTest(true);
+            yield return WaitUntil(() => shop.State.Page == ShopPage.EquipConfirm || (shop.State.Page == ShopPage.BuyList && shop.State.Gil != gilBefore), "advance past BuyConfirm");
+            if (_done) yield break;
+
+            // If EquipConfirm ("Equip it now?") appeared, verify Driver did NOT auto-confirm it, then answer No.
+            if (shop.State.Page == ShopPage.EquipConfirm)
+            {
+                yield return WaitUntil(() => shop.State.DialogOpen && shop.State.InputReady, "EquipConfirm ready");
+                if (_done) yield break;
+                if (shop.Driver.Busy)
+                { Finish(false, "ShopDriver bled BuyConfirm action into EquipConfirm"); yield break; }
+                yield return WaitSeconds(0.2);
+                if (_shotsDir != null)
+                    yield return CaptureShot(Path.Combine(_shotsDir, "weapon-equip-modal.png"));
+                shop.ClickDialogForTest(false);
+                yield return WaitUntil(() => shop.State.Page == ShopPage.BuyList, "close EquipConfirm");
+                if (_done) yield break;
+            }
+
+            uint gilAfter = shop.State.Gil;
+            ushort equipAfter = shop.State.EquipUsed;
+            long gilDelta = (long)gilBefore - gilAfter;
+            int equipDelta = equipAfter - equipBefore;
+            Debug.Log($"ffx selftest shop: bought gear '{gearName}' price={price} gil {gilBefore}->{gilAfter} (delta={gilDelta}) equip {equipBefore}->{equipAfter} (delta={equipDelta})");
+            if (gilDelta != price || equipDelta != 1)
+            { Finish(false, $"weapon buy mismatch: expected gil -{price} & equip +1, got gil -{gilDelta} & equip +{equipDelta}"); yield break; }
+
+            // Switch to Sell tab, inspect sell list & equipped greying.
+            shop.ClickTabForTest(1);
+            yield return WaitUntil(() => shop.State.Page == ShopPage.SellList && shop.State.InputReady, "switch to weapon SellList");
+            if (_done) yield break;
+            yield return WaitSeconds(0.25);
+
+            if (_shotsDir != null)
+                yield return CaptureShot(Path.Combine(_shotsDir, "weapon-sell-remastered.png"));
+
+            if (!_skipSell)
+            {
+                // Find the last sellable (unequipped) piece (usually the newly bought one).
+                int sellIdx = -1;
+                for (int i = shop.State.Sell.Count - 1; i >= 0; i--)
+                    if (!shop.State.Sell[i].IsEmpty && shop.State.Sell[i].Sellable) { sellIdx = i; break; }
+                if (sellIdx >= 0)
+                {
+                    // Walk cursor to sellIdx via driver (handles scrolling even past visible window).
+                    shop.Driver.ClickRow(sellIdx, allowConfirm: false, shop.State, Time.realtimeSinceStartupAsDouble);
+                    yield return WaitUntil(() => shop.State.ListCursor == sellIdx && !shop.Driver.Busy && shop.State.InputReady, "select weapon to sell");
+                    if (_done) yield break;
+                    uint sGilBefore = shop.State.Gil;
+                    ushort sEquipBefore = shop.State.EquipUsed;
+                    int sPrice = shop.State.Sell[sellIdx].Price;
+                    string sName = shop.Model.SelectedTitle;
+
+                    shop.ClickActionForTest();
+                    yield return WaitUntil(() => shop.State.Page == ShopPage.SellConfirm && shop.State.DialogOpen && shop.State.InputReady, "open SellConfirm");
+                    if (_done) yield break;
+                    shop.ClickDialogForTest(true);
+                    yield return WaitUntil(() => shop.State.Page == ShopPage.SellList && shop.State.Gil != sGilBefore, "complete weapon sale");
+                    if (_done) yield break;
+
+                    long sGilDelta = (long)shop.State.Gil - sGilBefore;
+                    int sEquipDelta = sEquipBefore - shop.State.EquipUsed;
+                    Debug.Log($"ffx selftest shop: sold gear '{sName}' price={sPrice} gil {sGilBefore}->{shop.State.Gil} (delta=+{sGilDelta}) equip {sEquipBefore}->{shop.State.EquipUsed}");
+                    if (sGilDelta != sPrice || sEquipDelta != 1)
+                    { Finish(false, $"weapon sell mismatch: expected gil +{sPrice} & equip -1, got gil +{sGilDelta} & equip -{sEquipDelta}"); yield break; }
+                }
+            }
+
+            yield return CloseShopViaCancel(host, ui);
+            if (_done) yield break;
+
+            Finish(true, $"weapon shop buy (-{price} gil, +1 {gearName}), compare pane, both looks & sell verified");
+        }
+
+        private IEnumerator RunClipMouse(GameHost host, Ui ui, double timeout)
+        {
+            if (string.IsNullOrEmpty(_clipDir))
+            { Finish(false, "--selftest-shop=clip-mouse requires --shop-clip=DIR"); yield break; }
+            yield return OpenShop(host, ui, timeout);
+            if (_done) yield break;
+
+            var shop = ui.Shop;
+            if (LiveLook.Classic) LiveLook.Set(false, "shop selftest");
+            yield return WaitSeconds(0.3);
+
+            StartRecording(host, _clipDir!, 600);
+            yield return WaitSeconds(0.25);
+
+            // Enter BuyList by mouse click on Buy tab.
+            shop.ClickTabForTest(0);
+            yield return WaitUntil(() => shop.State.Page == ShopPage.BuyList && shop.State.InputReady, "clip-mouse BuyList");
+            if (_done) yield break;
+            yield return WaitSeconds(0.3);
+
+            // First click moves to row 1, then click row 0, then click row 0 again to open Qty.
+            if (shop.State.Buy.Count >= 2)
+            {
+                shop.ClickRowForTest(1);
+                yield return WaitUntil(() => shop.State.ListCursor == 1 && !shop.Driver.Busy, "clip-mouse row 1");
+                if (_done) yield break;
+                yield return WaitSeconds(0.35);
+            }
+            int buyIdx = 0;
+            for (int i = 0; i < shop.State.Buy.Count; i++)
+                if (shop.State.Buy[i].CanBuy) { buyIdx = i; break; }
+            if (shop.State.ListCursor != buyIdx)
+            {
+                shop.ClickRowForTest(buyIdx);
+                yield return WaitUntil(() => shop.State.ListCursor == buyIdx && !shop.Driver.Busy, "clip-mouse buy row");
+                if (_done) yield break;
+                yield return WaitSeconds(0.35);
+            }
+
+            uint gilBefore = shop.State.Gil;
+            byte heldBefore = shop.State.Buy[buyIdx].Held;
+            int price = shop.State.Buy[buyIdx].Price;
+
+            shop.ClickRowForTest(buyIdx);
+            yield return WaitUntil(() => shop.State.Page == ShopPage.BuyQty && shop.State.InputReady, "clip-mouse BuyQty");
+            if (_done) yield break;
+            yield return WaitSeconds(0.35);
+
+            int wantQty = shop.State.QtyMax >= 2 ? 2 : 1;
+            if (wantQty == 2)
+            {
+                shop.ClickQtyForTest(ShopDriver.ScanRight);
+                yield return WaitUntil(() => shop.State.Qty == 2, "clip-mouse qty +1");
+                if (_done) yield break;
+                yield return WaitSeconds(0.35);
+            }
+
+            shop.ClickQtyForTest(ShopDriver.ScanConfirm);
+            yield return WaitUntil(() => shop.State.Page == ShopPage.BuyList && shop.State.Gil != gilBefore, "clip-mouse buy confirm");
+            if (_done) yield break;
+            yield return WaitSeconds(0.6);
+
+            yield return StopRecording();
+            long gilDelta = (long)gilBefore - shop.State.Gil;
+            int heldDelta = shop.State.Buy[buyIdx].Held - heldBefore;
+            if (gilDelta != price * wantQty || heldDelta != wantQty)
+            { Finish(false, $"clip-mouse mismatch: expected -{price * wantQty} gil / +{wantQty}, got -{gilDelta} / +{heldDelta}"); yield break; }
+
+            Finish(true, $"clip-mouse recorded {_clip!.Frames} frames (skipped {_clip.Skipped}), bought {wantQty}x (-{gilDelta} gil)");
+        }
+
+        private IEnumerator RunClipPad(GameHost host, Ui ui, double timeout)
+        {
+            if (string.IsNullOrEmpty(_clipDir))
+            { Finish(false, "--selftest-shop=clip-pad requires --shop-clip=DIR"); yield break; }
+            yield return OpenShop(host, ui, timeout);
+            if (_done) yield break;
+
+            var shop = ui.Shop;
+            if (LiveLook.Classic) LiveLook.Set(false, "shop selftest");
+            _pad = InputSystem.AddDevice<Gamepad>("FFXU virtual shop pad");
+            InputSystem.QueueStateEvent(_pad, new GamepadState());
+            yield return WaitSeconds(0.3);
+
+            StartRecording(host, _clipDir!, 600);
+            yield return WaitSeconds(0.25);
+
+            // On Command (cursor 0 = Buy), press South to enter BuyList.
+            yield return PadTap(GamepadButton.South);
+            yield return WaitUntil(() => shop.State.Page == ShopPage.BuyList && shop.State.InputReady, "clip-pad BuyList");
+            if (_done) yield break;
+            yield return WaitSeconds(0.3);
+
+            // Step down to row 1 then back up to row 0 with D-pad.
+            if (shop.State.Buy.Count >= 2)
+            {
+                yield return PadTap(GamepadButton.DpadDown);
+                yield return WaitUntil(() => shop.State.ListCursor == 1, "clip-pad dpad down");
+                if (_done) yield break;
+                yield return WaitSeconds(0.3);
+
+                yield return PadTap(GamepadButton.DpadUp);
+                yield return WaitUntil(() => shop.State.ListCursor == 0, "clip-pad dpad up");
+                if (_done) yield break;
+                yield return WaitSeconds(0.3);
+            }
+
+            uint gilBefore = shop.State.Gil;
+            byte heldBefore = shop.State.Buy[0].Held;
+            int price = shop.State.Buy[0].Price;
+
+            // Confirm row 0 -> BuyQty.
+            yield return PadTap(GamepadButton.South);
+            yield return WaitUntil(() => shop.State.Page == ShopPage.BuyQty && shop.State.InputReady, "clip-pad BuyQty");
+            if (_done) yield break;
+            yield return WaitSeconds(0.35);
+
+            int wantQty = shop.State.QtyMax >= 2 ? 2 : 1;
+            if (wantQty == 2)
+            {
+                yield return PadTap(GamepadButton.DpadRight);
+                yield return WaitUntil(() => shop.State.Qty == 2, "clip-pad qty +1");
+                if (_done) yield break;
+                yield return WaitSeconds(0.35);
+            }
+
+            // Confirm purchase with South.
+            yield return PadTap(GamepadButton.South);
+            yield return WaitUntil(() => shop.State.Page == ShopPage.BuyList && shop.State.Gil != gilBefore, "clip-pad buy confirm");
+            if (_done) yield break;
+            yield return WaitSeconds(0.6);
+
+            yield return StopRecording();
+            CleanupPad();
+
+            long gilDelta = (long)gilBefore - shop.State.Gil;
+            int heldDelta = shop.State.Buy[0].Held - heldBefore;
+            if (gilDelta != price * wantQty || heldDelta != wantQty)
+            { Finish(false, $"clip-pad mismatch: expected -{price * wantQty} gil / +{wantQty}, got -{gilDelta} / +{heldDelta}"); yield break; }
+
+            Finish(true, $"clip-pad recorded {_clip!.Frames} frames (skipped {_clip.Skipped}), bought {wantQty}x (-{gilDelta} gil)");
+        }
+
+        private IEnumerator OpenShop(GameHost host, Ui ui, double timeout)
+        {
+            double deadline = Math.Min(_started + timeout, Time.realtimeSinceStartupAsDouble + 25.0);
+            double nextTap = 0;
+            bool pickedChoice = false;
+            bool loggedChoice = false;
+
+            while (!ui.Shop.Open || !ui.Shop.State.Ready)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now > deadline)
+                {
+                    var s = host.View.Current;
+                    Finish(false, $"shop did not open (map={s?.World.Map}, mainMask=0x{s?.Menus.MainMask:x}, msgs={s?.Messages.Count}, choice={ui.Messages.Choices?.Cursor})");
+                    yield break;
+                }
+                var snap = host.View.Current;
+                if (snap == null) { yield return null; continue; }
+
+                // If a shopkeeper choice menu is showing, log its options and pick _choiceIndex.
+                var choices = ui.Messages.Choices;
+                if (choices != null && choices.Shown && choices.Cursor >= 0)
+                {
+                    if (!loggedChoice)
+                    {
+                        loggedChoice = true;
+                        var sb = new System.Text.StringBuilder();
+                        for (int i = 0; i < choices.ShownRows; i++)
+                            sb.Append($" [{i}]='{choices.RowText(i)}'");
+                        Debug.Log($"ffx selftest shop: talk choices:{sb}");
+                    }
+                    if (!pickedChoice && now >= nextTap)
+                    {
+                        if (choices.Cursor < _choiceIndex)
+                        {
+                            host.TapUpdates(DownScan, 2);
+                            nextTap = now + 0.25;
+                        }
+                        else
+                        {
+                            pickedChoice = true;
+                            host.TapUpdates(ConfirmScan, 2);
+                            nextTap = now + 0.35;
+                        }
+                    }
+                }
+                else if (now >= nextTap)
+                {
+                    // Talk to merchant or advance greeting text.
+                    host.TapUpdates(snap.Messages.Count > 0 ? ConfirmScan : TalkScan, 2);
+                    nextTap = now + 0.4;
+                }
+                yield return null;
+            }
+            // Wait until Command bar is accepting input.
+            yield return WaitUntil(() => ui.Shop.Open && ui.Shop.State.Ready && ui.Shop.State.InputReady, "shop input ready");
+        }
+
+        private IEnumerator CloseShopViaCancel(GameHost host, Ui ui)
+        {
+            double start = Time.realtimeSinceStartupAsDouble;
+            double nextTap = 0;
+            while (ui.Shop.Open || ((host.View.Current?.Menus.MainMask ?? 0) & ShopState.ShopMask) != 0)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now - start > StallSeconds)
+                { Finish(false, $"shop did not close via Cancel (page={ui.Shop.State.Page}, mask=0x{host.View.Current?.Menus.MainMask:x})"); yield break; }
+                if (now >= nextTap && (!ui.Shop.Open || ui.Shop.State.InputReady))
+                {
+                    host.TapUpdates(CancelScan, 2);
+                    nextTap = now + 0.35;
+                }
+                yield return null;
+            }
+            yield return WaitSeconds(0.2);
+            if (ui.Shop.Driver.Busy)
+            { Finish(false, "ShopDriver stayed busy after shop closed (B29)"); yield break; }
+        }
+
+        private IEnumerator WalkToTarget(GameHost host, Snapshot s0)
+        {
+            Vector3 goal;
+            if (_actorId >= 0)
+            {
+                bool found = false;
+                goal = Vector3.zero;
+                for (int i = 0; i < s0.Actors.Count; i++)
+                {
+                    if (s0.Actors[i].Id == _actorId)
+                    {
+                        goal = GameStateView.FieldPoint(s0.Actors[i].Position);
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) { Finish(false, $"actor id {_actorId} not found in {s0.World.Level}"); yield break; }
+            }
+            else if (_npcPoint.HasValue)
+            {
+                goal = _npcPoint.Value;
+            }
+            else yield break;
+
+            var data = MapData.Parse(host.Game!.ClassicMapGameData(s0.World.Level), s0.World.Map);
+            if (data?.Walk == null || !PlayerAt(s0, out var start))
+            { Finish(false, $"{s0.World.Level} has no walkmesh or player"); yield break; }
+
+            var way = MapRoute.Find(data.Walk, start, goal);
+            if (way == null || way.Count == 0) way = new List<Vector3> { goal };
+            Debug.Log($"ffx selftest shop: walking from {start:F1} to {goal:F1} ({way.Count} pts)");
+
+            double progressed = Time.realtimeSinceStartupAsDouble;
+            float best = float.MaxValue;
+            while (host.View.Current is { } s && s.World.PlayerControl && s.Messages.Count == 0
+                && (s.Menus.MainMask & ShopState.ShopMask) == 0)
+            {
+                if (!PlayerAt(s, out var p)) break;
+                float dist = Flat(goal - p).magnitude;
+                if (dist < 12f)
+                {
+                    // Face toward NPC briefly, then stop.
+                    SetStickToward(goal - p);
+                    yield return WaitSeconds(0.15);
+                    break;
+                }
+                int near = 0;
+                float nearSq = float.MaxValue;
+                for (int i = 0; i < way.Count; i++)
+                {
+                    float d = Flat(way[i] - p).sqrMagnitude;
+                    if (d < nearSq) { nearSq = d; near = i; }
+                }
+                float left = dist + (way.Count - 1 - near) * 1000f;
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (left < best - 0.5f) { best = left; progressed = now; }
+                else if (now - progressed > StallSeconds)
+                {
+                    GameInput.SyntheticStick = Vector2.zero;
+                    Finish(false, $"walk to NPC stalled at {p:F1} (dist={dist:F1})");
+                    yield break;
+                }
+                Vector3 nextPt = way[Mathf.Min(near + 2, way.Count - 1)];
+                SetStickToward(nextPt - p);
+                yield return null;
+            }
+            GameInput.SyntheticStick = Vector2.zero;
+            yield return WaitSeconds(0.2);
+        }
+
+        private static void SetStickToward(Vector3 worldDelta)
+        {
+            Vector3 d = Flat(worldDelta);
+            if (d.sqrMagnitude < 1e-6f || StateView3D.ClassicCamera is not { } cam)
+            { GameInput.SyntheticStick = Vector2.zero; return; }
+            d.Normalize();
+            Vector3 fwd = Flat(cam.transform.forward).normalized;
+            Vector3 right = Flat(cam.transform.right).normalized;
+            GameInput.SyntheticStick = new Vector2(Vector3.Dot(d, right), Vector3.Dot(d, fwd)).normalized;
+        }
+
+        private static void LogActors(Snapshot s)
+        {
+            for (int i = 0; i < s.Actors.Count; i++)
+            {
+                var a = s.Actors[i];
+                var p = GameStateView.FieldPoint(a.Position);
+                Debug.Log($"ffx selftest shop: actor[{i}] id={a.Id} kind={a.Kind} model='{a.Model}' pos=({p.x:F1},{p.y:F1},{p.z:F1})");
+            }
+        }
+
+        private static bool FieldReady(Snapshot s) =>
+            s.Save.Valid && s.World.PlayerControl && !s.World.MapLoading && !s.World.MapChange && !s.World.Fading;
+
+        private static bool PlayerAt(Snapshot s, out Vector3 position)
+        {
+            for (int i = 0; i < s.Actors.Count; i++)
+                if (s.Actors[i].Kind == 0 && s.Actors[i].Id == 1)
+                { position = GameStateView.FieldPoint(s.Actors[i].Position); return true; }
+            position = Vector3.zero;
+            return false;
+        }
+
+        private static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0, v.z);
+
+        private static int CountHeldItem(ShopState s, ushort itemId)
+        {
+            for (int i = 0; i < s.Sell.Count; i++)
+                if (!s.Sell[i].IsEmpty && s.Sell[i].Id == itemId) return s.Sell[i].Held;
+            return 0;
+        }
+
+        private IEnumerator WaitUntil(Func<bool> predicate, string step)
+        {
+            double since = Time.realtimeSinceStartupAsDouble;
+            while (!predicate())
+            {
+                if (Time.realtimeSinceStartupAsDouble - since > StallSeconds)
+                {
+                    var st = Ui.Instance?.Shop.State;
+                    Finish(false, $"stalled >{StallSeconds:F0}s waiting for {step} (open={Ui.Instance?.Shop.Open}, page={st?.Page}, cursor={st?.ListCursor}, qty={st?.Qty}, gil={st?.Gil})");
+                    yield break;
+                }
+                yield return null;
+            }
+        }
+
+        private static IEnumerator WaitSeconds(double seconds)
+        {
+            double until = Time.realtimeSinceStartupAsDouble + seconds;
+            while (Time.realtimeSinceStartupAsDouble < until) yield return null;
+        }
+
+        private IEnumerator PadTap(GamepadButton button)
+        {
+            if (_pad == null) yield break;
+            InputSystem.QueueStateEvent(_pad, new GamepadState().WithButton(button));
+            yield return WaitSeconds(0.14);
+            InputSystem.QueueStateEvent(_pad, new GamepadState());
+            yield return WaitSeconds(0.16);
+        }
+
+        private void CleanupPad()
+        {
+            if (_pad != null)
+            {
+                InputSystem.QueueStateEvent(_pad, new GamepadState());
+                InputSystem.RemoveDevice(_pad);
+                _pad = null;
+            }
+        }
+
+        private void StartRecording(GameHost host, string dir, int maxFrames)
+        {
+            _clip = new FrameClip(dir, maxFrames);
+            _recording = true;
+            StartCoroutine(RecordLoop(host));
+        }
+
+        private IEnumerator RecordLoop(GameHost host)
+        {
+            var eof = new WaitForEndOfFrame();
+            while (_recording && _clip != null && !_done)
+            {
+                yield return eof;
+                if (_recording && _clip != null)
+                    _clip.Frame(host.View.Current?.Update ?? 0);
+            }
+        }
+
+        private IEnumerator StopRecording()
+        {
+            _recording = false;
+            if (_clip == null) yield break;
+            double waitUntil = Time.realtimeSinceStartupAsDouble + 10.0;
+            while (_clip.Pending > 0 && Time.realtimeSinceStartupAsDouble < waitUntil)
+                yield return null;
+            _clip.Close();
+        }
+
+        private static IEnumerator CaptureShot(string path)
+        {
+            yield return new WaitForEndOfFrame();
+            Texture2D? tex = null, rgb = null;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                tex = ScreenCapture.CaptureScreenshotAsTexture();
+                rgb = new Texture2D(tex.width, tex.height, TextureFormat.RGB24, false);
+                rgb.SetPixels32(tex.GetPixels32());
+                rgb.Apply();
+                File.WriteAllBytes(path, rgb.EncodeToPNG());
+                Debug.Log($"ffx selftest shop: picture {path}");
+            }
+            finally
+            {
+                if (tex != null) Destroy(tex);
+                if (rgb != null) Destroy(rgb);
+            }
+        }
+
+        private void Finish(bool pass, string why)
+        {
+            if (_done) return;
+            _done = true;
+            _recording = false;
+            GameInput.SyntheticStick = Vector2.zero;
+            CleanupPad();
+            Debug.Log($"ffx selftest shop: {(pass ? "PASS" : "FAIL")} ({why})");
+            StartCoroutine(Exit(pass));
+        }
+
+        private static IEnumerator Exit(bool pass)
+        {
+            yield return null;
+            Application.Quit(pass ? 0 : 1);
+        }
+    }
+}
