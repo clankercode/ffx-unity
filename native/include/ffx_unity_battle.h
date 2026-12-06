@@ -5,8 +5,8 @@
  * snapshot does not carry, read at each update's boundary on the game thread.
  *
  * ffxu_battle_view: held bytes (copy before the next call), little-endian:
- *   header (72 bytes; 68 before lane B85)
- *      0 u32 magic "FXBV"        4 u16 version (3)       6 u16 header bytes
+ *   header (72 bytes)
+ *      0 u32 magic "FXBV"        4 u16 version (4)       6 u16 header bytes
  *      8 u32 update             12 u8 in battle         13 u8 preview set
  *     14 u8 preview actor       15 u8 preview CTB rank  16 u32 preview targets
  *     20 u16 preview command    22 u8 acting actor      23 u8 game's CTB window hidden
@@ -30,7 +30,9 @@
  *     60 i16 first entry shown  62 i16 cursor           64 u16 cells L         66 u8 cell bytes (12)
  *     67 u8 the page the list is under (lane B28): level 1's window kind (0xc the left page,
  *        0xd the right one, another a main page command's list), 0 at the main page
- *     68 u8 reserve members R (lane B85; present when header >= 72)   69..71 reserved (0)
+ *   version 4 on (lane B80), the gear comparison while a Weapon or Armor list is open:
+ *     68 u8 1: the comparison block follows the cells   69 u8 its bytes (44)   70 u8 piece bytes (20)
+ *     71 u8 reserve members R (lane B85; 0 when none or from an older library; records follow comparison)
  *   B battlers (72 bytes; a reader takes byte 40's size, so the fields after 54 are optional)
  *      0 u8 index (0..0x13 party and aeons, 0x14.. monsters)
  *      1 u8 flags: 1 in the order, 2 KO, 4 haste, 8 slow, 0x10 shown, 0x20 stone
@@ -62,7 +64,18 @@
  *      3 u8 1 has a number, 2 costs Overdrive gauge  4 u32 the number the game draws at the cell's right
  *      8 u32 a piece of gear's name record (the Weapon and Armor lists' 0x5000 + slot): name record |
  *        owner << 16 | kana << 24 | 1 << 31, for ffxu_weapon_name without bit 31; 0 for any other cell
- *   R reserve party members (lane B85, present when header >= 72), each 24 bytes + statuses:
+ *   the gear comparison (lane B80; byte 68 set: the open list is a Weapon or Armor list, its cursor on a
+ *   gear cell):
+ *      0 u8 kind (0 weapon, 1 armour)   1 u8 1 a piece selected, 2 a piece worn, 4 the cursor is on the
+ *        piece worn    2 u16 0
+ *      4 the piece under the cursor, then 24 the piece the choosing character wears of that kind
+ *        (ply_save +0x2d weapon, +0x2e armour); each from its g_Equipment record (20 bytes, zero when
+ *        absent):
+ *        0 u16 id (0x5000 + slot)   2 u8 kind (+5)   3 u8 damage formula (+8)
+ *        4 u32 name record as a cell's (bit 31 set)  8 u8 power (+9)   9 u8 crit bonus (+0xa)
+ *       10 u8 ability slots (+0xb)  11 u8 0         12 u16[4] auto-abilities (+0xe: 0x8000 + a_ability
+ *        id, named by ffxu_kernel_name; 0xff or 0 an empty slot)
+ *   R reserve party members (lane B85; byte 71 = R, last), each 24 bytes + statuses:
  *      0 u8 actor (0..7)         1 u8 flags (1 KO, 2 stone, 4 haste, 8 slow)
  *      2 u8 Overdrive gauge      3 u8 Overdrive max
  *      4 i16 field character slot (-1 none)  6 u8 status count S   7 u8 pad (0)

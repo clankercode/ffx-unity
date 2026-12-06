@@ -1,0 +1,44 @@
+/* Lane B80: the battle's gear comparison pane (Battle/GearComparePane), beside the command window while its Weapon or
+   Armor list is open. Every row is always laid out, one line high, so the box never changes size as the cursor moves. */
+.gear-compare {
+    position: absolute; padding: 10px 14px 8px 14px;
+    background-color: rgba(13, 36, 45, 0.92); border-width: 1px; border-color: #426a70;
+    border-top-width: 3px; border-top-color: #84c8ba; border-radius: 4px 4px 12px 4px;
+}
+.gc-columns { flex-direction: row; }
+.gc-column { width: 50%; overflow: hidden; }
+.gc-column-worn { padding-right: 10px; border-right-width: 1px; border-right-color: #345960; }
+.gc-column-selected { padding-left: 10px; }
+.gc-head { margin: 0; padding: 0; height: 18px; font-size: 13px; color: #9fbfb8; -unity-font-style: bold; }
+.gc-name {
+    margin: 0 0 4px 0; padding: 0; height: 26px; font-size: 18px; color: #ffe1aa;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.gc-row {
+    margin: 0; padding: 0; height: 22px; font-size: 15px; color: #e6f2ee;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.gc-added { color: #9fe6a8; -unity-font-style: bold; }
+.gc-dropped { color: #ff9d8a; }
+.gc-empty { color: #6f8f8a; -unity-font-style: italic; }
+.gc-on-worn {
+    left: 10px; right: 0; top: 48px; height: 88px; margin: 0; padding: 0;
+    font-size: 18px; color: #ffe1aa; -unity-font-style: bold; -unity-text-align: middle-center;
+}
+.gc-stats { margin: 6px 0 0 0; padding: 0; height: 20px; font-size: 15px; color: #ffb378; -unity-text-align: middle-left; }
+.gc-stats.gc-up { color: #9fe6a8; }
+.gc-formula { margin: 2px 0 0 0; padding: 0; height: 20px; font-size: 14px; color: #b1dccc; -unity-font-style: italic; }
+
+/* the classic look: the game's plainer navy window, square corners, white text */
+.gc-classic { background-color: rgba(10, 14, 40, 0.92); border-color: #8a8fb8; border-top-color: #c9cde8; border-radius: 2px; }
+.gc-classic .gc-column-worn { border-right-color: #5a5f88; }
+.gc-classic .gc-head { color: #c9cde8; }
+.gc-classic .gc-name { color: #ffffff; }
+.gc-classic .gc-row { color: #ffffff; }
+.gc-classic .gc-added { color: #8cf08c; }
+.gc-classic .gc-dropped { color: #ff8a7a; }
+.gc-classic .gc-empty { color: #8a8fb8; }
+.gc-classic .gc-on-worn { color: #fff27a; }
+.gc-classic .gc-stats { color: #ffcf6a; }
+.gc-classic .gc-stats.gc-up { color: #8cf08c; }
+.gc-classic .gc-formula { color: #c9cde8; }
