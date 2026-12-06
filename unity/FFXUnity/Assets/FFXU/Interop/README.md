@@ -103,7 +103,9 @@ last frame-boundary eligibility, `RequestParameters` queues a confirmed action,
 and `ParametersResult` polls the ticket without allocating. A successful gil
 request returns the authoritative gil plus one. N1 currently grants one update
 to run a job, publishes the result in the next snapshot, and parks again. `CloseUnexpectedPcMenu` is a
-recovery request, not a way to operate the original menu. The native library
-exports 131 `ffxu_*` symbols at this revision (`nm -D`).
+recovery request, not a way to operate the original menu. `ShopState` (`ffxu_shop_state`,
+`FfxGame.Shop.cs`, `native/include/ffx_unity_shop.h`) copies the active item or weapon/armour shop's
+`"FXSH"` v1 snapshot into a caller-reused buffer (zero work while no shop is open). The native library
+exports 132 `ffxu_*` symbols at this revision (`nm -D`).
 
 Before game start, `CheckInstallation` (`ffxu_game_check`) and `OpenClassicForSetup` run on a worker without a game handle; the check callback reports SHA-256 bytes on that worker. `ClassicRecentJson` (`ffxu_classic_recent`, `abi/import_recent.rs`) lists the latest classic imports and their state for the loading screen; any thread.
