@@ -1,0 +1,330 @@
+#nullable enable
+using System.Collections.Generic;
+using FFXU.Api;
+using FFXU.Runtime;
+using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Battle;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests.EditMode
+{
+    /// <summary>
+    /// Lane B108: shared actor/weapon group helper (holder + held weapons/props, multi-hop chains, hidden/disabled
+    /// skipping, monsters without weapons), battle weapon-box picking, draw queue merging, and CTB avatar framing
+    /// immunity to long weapons.
+    /// </summary>
+    public sealed class WeaponGroupTests
+    {
+        private readonly List<Object> _created = new();
+        private bool _savedDisabled;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _savedDisabled = ActorGroup.Disabled;
+            ActorGroup.Disabled = false;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            ActorGroup.Disabled = _savedDisabled;
+            for (int i = _created.Count - 1; i >= 0; i--)
+                if (_created[i] != null) Object.DestroyImmediate(_created[i]);
+            _created.Clear();
+        }
+
+        private static Actor MakeActor(ushort slot, short parent = -1, byte kind = 0, string model = "c001") =>
+            new Actor { Slot = slot, Parent = parent, Kind = kind, Model = model };
+
+        private MeshRenderer MakeBoxRenderer(string name, Vector3 center, Vector3 size, bool enabled = true, bool active = true)
+        {
+            var go = new GameObject(name);
+            _created.Add(go);
+            var mesh = new Mesh { name = name + "_mesh" };
+            _created.Add(mesh);
+            Vector3 h = size * 0.5f;
+            mesh.vertices = new[]
+            {
+                center + new Vector3(-h.x, -h.y, -h.z),
+                center + new Vector3( h.x, -h.y, -h.z),
+                center + new Vector3( h.x,  h.y, -h.z),
+                center + new Vector3(-h.x,  h.y, -h.z),
+                center + new Vector3(-h.x, -h.y,  h.z),
+                center + new Vector3( h.x, -h.y,  h.z),
+                center + new Vector3( h.x,  h.y,  h.z),
+                center + new Vector3(-h.x,  h.y,  h.z),
+            };
+            mesh.triangles = new[] { 0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7 };
+            mesh.RecalculateBounds();
+            var mf = go.AddComponent<MeshFilter>();
+            mf.sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.enabled = enabled;
+            go.SetActive(active);
+            return mr;
+        }
+
+        [Test]
+        public void GroupHelper_HolderWithOneWeapon_CollectsBothRenderers()
+        {
+            var actors = new List<Actor>
+            {
+                MakeActor(1, -1, 0, "c001"),
+                MakeActor(5, 1, 4, "w001"),
+                MakeActor(2, -1, 0, "c002"),
+                MakeActor(6, 2, 4, "w002"),
+            };
+            var body = MakeBoxRenderer("tidus", Vector3.zero, new Vector3(4, 18, 4));
+            var sword = MakeBoxRenderer("sword", new Vector3(4, 10, 0), new Vector3(1, 14, 1));
+            var otherBody = MakeBoxRenderer("yuna", new Vector3(20, 0, 0), new Vector3(4, 17, 4));
+            var staff = MakeBoxRenderer("staff", new Vector3(23, 10, 0), new Vector3(1, 20, 1));
+            var bySlot = new Dictionary<ushort, IReadOnlyList<Renderer>>
+            {
+                [1] = new Renderer[] { body },
+                [5] = new Renderer[] { sword },
+                [2] = new Renderer[] { otherBody },
+                [6] = new Renderer[] { staff },
+            };
+
+            var renderers = new List<Renderer>();
+            var scratch = new List<ushort>();
+            bool ok = ActorGroup.CollectRenderers(1, actors, renderers, scratch, s => bySlot.TryGetValue(s, out var r) ? r : null);
+
+            Assert.That(ok, Is.True);
+            Assert.That(renderers, Is.EqualTo(new Renderer[] { body, sword }));
+            Assert.That(ActorGroup.HolderOf(actors, 5), Is.EqualTo(1));
+            Assert.That(ActorGroup.IsHeld(actors, 5), Is.True);
+            Assert.That(ActorGroup.IsHeld(actors, 1), Is.False);
+        }
+
+        [Test]
+        public void GroupHelper_WeaponBoundToWeapon_FollowsParentChain()
+        {
+            // Holder #3 holds lance #10, and a tassel/ornament #14 is bound to lance #10.
+            var actors = new List<Actor>
+            {
+                MakeActor(3, -1, 0, "c005"),
+                MakeActor(10, 3, 4, "w050"),
+                MakeActor(14, 10, 4, "w051"),
+            };
+            var body = MakeBoxRenderer("kimahri", Vector3.zero, new Vector3(6, 22, 6));
+            var lance = MakeBoxRenderer("lance", new Vector3(5, 16, 0), new Vector3(1, 30, 1));
+            var ornament = MakeBoxRenderer("ornament", new Vector3(5, 31, 0), new Vector3(2, 2, 2));
+            var bySlot = new Dictionary<ushort, IReadOnlyList<Renderer>>
+            {
+                [3] = new Renderer[] { body },
+                [10] = new Renderer[] { lance },
+                [14] = new Renderer[] { ornament },
+            };
+
+            Assert.That(ActorGroup.HolderOf(actors, 10), Is.EqualTo(3));
+            Assert.That(ActorGroup.HolderOf(actors, 14), Is.EqualTo(3));
+
+            var renderers = new List<Renderer>();
+            var scratch = new List<ushort>();
+            bool ok = ActorGroup.CollectRenderers(3, actors, renderers, scratch, s => bySlot.TryGetValue(s, out var r) ? r : null);
+
+            Assert.That(ok, Is.True);
+            Assert.That(renderers, Is.EqualTo(new Renderer[] { body, lance, ornament }));
+        }
+
+        [Test]
+        public void GroupHelper_HiddenOrDisabledWeapon_IsSkipped()
+        {
+            var actors = new List<Actor>
+            {
+                MakeActor(1, -1, 0, "c001"),
+                MakeActor(5, 1, 4, "w001"), // inactive GameObject (hidden actor)
+                MakeActor(6, 1, 4, "w002"), // disabled Renderer (hidden part)
+                MakeActor(7, 1, 4, "w003"), // active & enabled
+            };
+            var body = MakeBoxRenderer("body", Vector3.zero, new Vector3(4, 18, 4), enabled: true, active: true);
+            var hiddenGo = MakeBoxRenderer("hidden_go", Vector3.right * 4f, Vector3.one * 3f, enabled: true, active: false);
+            var disabledPart = MakeBoxRenderer("disabled_part", Vector3.right * 5f, Vector3.one * 3f, enabled: false, active: true);
+            var shownWeapon = MakeBoxRenderer("shown_weapon", Vector3.right * 6f, Vector3.one * 3f, enabled: true, active: true);
+            var bySlot = new Dictionary<ushort, IReadOnlyList<Renderer>>
+            {
+                [1] = new Renderer[] { body },
+                [5] = new Renderer[] { hiddenGo },
+                [6] = new Renderer[] { disabledPart },
+                [7] = new Renderer[] { shownWeapon },
+            };
+
+            var renderers = new List<Renderer>();
+            var scratch = new List<ushort>();
+            bool ok = ActorGroup.CollectRenderers(1, actors, renderers, scratch, s => bySlot.TryGetValue(s, out var r) ? r : null);
+
+            Assert.That(ok, Is.True);
+            Assert.That(renderers, Is.EqualTo(new Renderer[] { body, shownWeapon }));
+        }
+
+        [Test]
+        public void GroupHelper_MonsterWithNoWeapon_ReturnsOnlyOwnRenderers()
+        {
+            var actors = new List<Actor>
+            {
+                MakeActor(1, -1, 0, "c001"),
+                MakeActor(5, 1, 4, "w001"),
+                MakeActor(20, -1, 1, "m001"),
+            };
+            var monster = MakeBoxRenderer("dingo", new Vector3(50, 0, 0), new Vector3(8, 12, 24));
+            var bySlot = new Dictionary<ushort, IReadOnlyList<Renderer>>
+            {
+                [20] = new Renderer[] { monster },
+            };
+
+            var held = new List<ushort>();
+            ActorGroup.CollectHeldSlots(actors, 20, held);
+            Assert.That(held, Is.Empty);
+
+            var renderers = new List<Renderer>();
+            var scratch = new List<ushort>();
+            bool ok = ActorGroup.CollectRenderers(20, actors, renderers, scratch, s => bySlot.TryGetValue(s, out var r) ? r : null);
+            Assert.That(ok, Is.True);
+            Assert.That(renderers, Is.EqualTo(new Renderer[] { monster }));
+        }
+
+        [Test]
+        public void GroupHelper_DisabledFlag_ReturnsSingleSlotOnly()
+        {
+            var actors = new List<Actor>
+            {
+                MakeActor(1, -1, 0, "c001"),
+                MakeActor(5, 1, 4, "w001"),
+            };
+            var body = MakeBoxRenderer("body", Vector3.zero, new Vector3(4, 18, 4));
+            var sword = MakeBoxRenderer("sword", new Vector3(4, 10, 0), new Vector3(1, 14, 1));
+            var bySlot = new Dictionary<ushort, IReadOnlyList<Renderer>>
+            {
+                [1] = new Renderer[] { body },
+                [5] = new Renderer[] { sword },
+            };
+
+            ActorGroup.Disabled = true;
+            var renderers = new List<Renderer>();
+            var scratch = new List<ushort>();
+            bool ok = ActorGroup.CollectRenderers(1, actors, renderers, scratch, s => bySlot.TryGetValue(s, out var r) ? r : null);
+            Assert.That(ok, Is.True);
+            Assert.That(renderers, Is.EqualTo(new Renderer[] { body }));
+        }
+
+        [Test]
+        public void BattleBodyPicking_HoveringWeaponBoxOutsideBodyPicksHolder()
+        {
+            // Party member 4 (Auron) body box + separate long sword box extending to the right; monster 20 behind.
+            var bodies = new List<(int Actor, Rect Box)>
+            {
+                (4, new Rect(100, 100, 80, 160)),
+                (20, new Rect(150, 80, 220, 220)),
+            };
+            var weapons = new List<(int Actor, Rect Box)>
+            {
+                (4, new Rect(175, 90, 60, 120)),
+            };
+
+            // Point on Auron's sword outside his body box (overlaps monster 20's larger box): sword box is tighter, picks Auron (4).
+            int picked = BattleMenuView.BodyAtWithWeapons(bodies, weapons, new Vector2(210, 140), out _);
+            Assert.That(picked, Is.EqualTo(4));
+
+            // Point on monster 20 well away from Auron and his sword: picks monster 20.
+            int pickedFoe = BattleMenuView.BodyAtWithWeapons(bodies, weapons, new Vector2(320, 140), out _);
+            Assert.That(pickedFoe, Is.EqualTo(20));
+
+            // Point in empty air above Auron's body (not inside inflated union AABB): picks nobody.
+            int pickedAir = BattleMenuView.BodyAtWithWeapons(bodies, weapons, new Vector2(110, 85), out _);
+            Assert.That(pickedAir, Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void AvatarFraming_LongWeaponDoesNotShrinkOrShiftTheFace()
+        {
+            // Character standing 20 units tall (feet at y=0, head at y=17..20), holding a 60-unit-long lance/greatsword
+            // extending far above and sideways from the character.
+            var bodyRenderer = MakeBoxRenderer("auron_body", new Vector3(0, 10, 0), new Vector3(6, 20, 4));
+            var longWeaponRenderer = MakeBoxRenderer("auron_sword", new Vector3(14, 30, 0), new Vector3(24, 60, 4));
+
+            var bodyParts = new List<ClassicLibrary.Part>
+            {
+                new ClassicLibrary.Part { Renderer = bodyRenderer, Mesh = bodyRenderer.GetComponent<MeshFilter>().sharedMesh },
+            };
+            var combinedParts = new List<ClassicLibrary.Part>
+            {
+                new ClassicLibrary.Part { Renderer = bodyRenderer, Mesh = bodyRenderer.GetComponent<MeshFilter>().sharedMesh },
+                new ClassicLibrary.Part { Renderer = longWeaponRenderer, Mesh = longWeaponRenderer.GetComponent<MeshFilter>().sharedMesh },
+            };
+
+            // 1. Party ("person") framing reads bounds strictly from the character's own model parts, never the weapon.
+            Assert.That(BattlePortraits.BodyBounds(bodyParts, out Bounds bodyBox), Is.True);
+            Assert.That(BattlePortraits.BodyBounds(combinedParts, out Bounds naiveBox), Is.True);
+            float bodyHeight = Mathf.Max(bodyBox.size.y, Mathf.Max(bodyBox.size.x, bodyBox.size.z));
+            float naiveHeight = Mathf.Max(naiveBox.size.y, Mathf.Max(naiveBox.size.x, naiveBox.size.z));
+            Assert.That(naiveHeight, Is.GreaterThan(bodyHeight * 2.5f), "sanity: a long weapon would more than double naive bounds");
+
+            var headPos = new Vector3(0, 17.5f, 0);
+            var crownPos = new Vector3(0, 20.0f, 0);
+            BattlePortraits.PersonFrame(headPos, crownPos, bodyHeight, out Vector3 faceCentre, out float faceRadius);
+            BattlePortraits.PersonFrame(headPos, crownPos, naiveHeight, out Vector3 naiveCentre, out float naiveRadius);
+
+            // Body-only framing keeps the face tight (~3.8 units radius) and centered on head/crown, whereas including
+            // the weapon in bounds would zoom out >2.5x and pull the center downward.
+            Assert.That(faceRadius, Is.EqualTo(0.19f * 20f).Within(1e-3f));
+            Assert.That(naiveRadius, Is.GreaterThan(faceRadius * 2.5f));
+            Assert.That(Mathf.Abs(faceCentre.y - 18.75f), Is.LessThan(1f), "face stays centered on head/crown");
+            Assert.That(faceCentre.y, Is.GreaterThan(naiveCentre.y + 1f), "long weapon would shift centre down if included in framing");
+
+            // 2. Humanoid framing (e.g. Kimahri as a foe m112) also frames strictly from the character's own points:
+            // adding a long weapon's vertices would shift/shrink the portrait, so PortraitFraming.Fit runs on body points only.
+            var bodyPts = new List<Vector3>();
+            for (int x = 0; x < 4; x++)
+                for (int y = 0; y < 8; y++)
+                    for (int z = 0; z < 4; z++)
+                        bodyPts.Add(new Vector3(-3f + x * 2f, y * (20f / 7f), -2f + z * (4f / 3f)));
+            var bodyArr = bodyPts.ToArray();
+            var head = new Vector3(0, 18.5f, 0);
+            var dir = Vector3.forward;
+
+            Assert.That(PortraitFraming.Fit(PortraitMode.Humanoid, bodyArr, bodyArr.Length, head, dir, out var fitCentre, out float fitRadius), Is.True);
+            var withWeapon = new List<Vector3>(bodyPts);
+            for (int k = 0; k < 20; k++)
+                withWeapon.Add(new Vector3(12f + k * 0.8f, 10f + k * 2.5f, 0));
+            var withWeaponArr = withWeapon.ToArray();
+            Assert.That(PortraitFraming.Fit(PortraitMode.Humanoid, withWeaponArr, withWeaponArr.Length, head, dir, out var bloatedCentre, out float bloatedRadius), Is.True);
+
+            Assert.That(bloatedRadius, Is.GreaterThan(fitRadius * 1.5f), "including weapon points would zoom out Humanoid framing");
+            Assert.That(Vector3.Distance(bloatedCentre, fitCentre), Is.GreaterThan(3f), "including weapon points would shift Humanoid framing");
+            Assert.That(fitRadius, Is.LessThan(10f), "body-only Humanoid framing stays tight on head and shoulders");
+        }
+
+        [Test]
+        public void AvatarDraws_WeaponAndBodySortOpaqueBeforeBlendedGlass()
+        {
+            var shader = Shader.Find("Hidden/InternalErrorShader");
+            var opaqueMat = new Material(shader) { renderQueue = 2000 };
+            var glassMat = new Material(shader) { renderQueue = 3100 };
+            _created.Add(opaqueMat);
+            _created.Add(glassMat);
+
+            var rBody = MakeBoxRenderer("body", Vector3.zero, Vector3.one);
+            var rGoggles = MakeBoxRenderer("goggles", Vector3.zero, Vector3.one);
+            var rWeaponOpaque = MakeBoxRenderer("weapon_blade", Vector3.right, Vector3.one);
+            var rWeaponGlow = MakeBoxRenderer("weapon_glow", Vector3.right, Vector3.one);
+
+            var merged = new List<BattlePortraits.Draw>
+            {
+                new BattlePortraits.Draw { Renderer = rBody, Material = opaqueMat, Queue = 2000 },
+                new BattlePortraits.Draw { Renderer = rGoggles, Material = glassMat, Queue = 3100 },
+                new BattlePortraits.Draw { Renderer = rWeaponOpaque, Material = opaqueMat, Queue = 2000 },
+                new BattlePortraits.Draw { Renderer = rWeaponGlow, Material = glassMat, Queue = 3100 },
+            };
+
+            BattlePortraits.SortDrawsByQueue(merged);
+
+            Assert.That(merged[0].Renderer, Is.SameAs(rBody));
+            Assert.That(merged[1].Renderer, Is.SameAs(rWeaponOpaque));
+            Assert.That(merged[2].Renderer, Is.SameAs(rGoggles));
+            Assert.That(merged[3].Renderer, Is.SameAs(rWeaponGlow));
+        }
+    }
+}
