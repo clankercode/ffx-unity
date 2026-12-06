@@ -43,6 +43,10 @@ namespace FFXU.Runtime
         // lane B76: a probe's time on the frames that took a game update and on the frames between (ms, 0 where it
         // did not run; probes only)
         public BenchDist update_frames = new(), between_frames = new();
+        // lane B77: p95 and update-frame vs between-frame splits (ms), -1 when not kept
+        public double p95_ms = -1;
+        public double update_mean_ms = -1, update_p95_ms = -1, update_p99_ms = -1;
+        public double between_mean_ms = -1, between_p95_ms = -1, between_p99_ms = -1;
     }
 
     /// <summary>Lane B71: mean and percentiles of one per-frame series, in ms; samples 0 means unavailable.</summary>
@@ -136,11 +140,13 @@ namespace FFXU.Runtime
     {
         internal static bool On;
         private static readonly System.Collections.Generic.Dictionary<string, Span> Spans = new(System.StringComparer.Ordinal);
-        internal static void Reset() => Spans.Clear();
+        private static int _frames, _updateFrames, _betweenFrames;
+        internal static void Reset() { Spans.Clear(); _frames = 0; _updateFrames = 0; _betweenFrames = 0; }
 
         /// <summary>Clears recorded samples while keeping already-allocated span buffers (warmed during settle).</summary>
         internal static void ClearSamples()
         {
+            _frames = 0; _updateFrames = 0; _betweenFrames = 0;
             foreach (var span in Spans.Values)
             {
                 span.Ticks = 0;
@@ -162,18 +168,37 @@ namespace FFXU.Runtime
         }
         private const int SplitCapacity = 65536;
 
+        private static Span GetOrAdd(string name)
+        {
+            if (!Spans.TryGetValue(name, out var span))
+            {
+                span = new Span();
+                for (int i = 0; i < _frames; i++) span.Series.Add(0);
+                for (int i = 0; i < _updateFrames; i++) span.Update.Add(0);
+                for (int i = 0; i < _betweenFrames; i++) span.Between.Add(0);
+                Spans.Add(name, span);
+            }
+            span.Seen = true;
+            return span;
+        }
+
         public static long Begin() => On ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
 
         public static void End(string name, long start)
         {
             if (!On || start == 0) return;
             long ticks = System.Diagnostics.Stopwatch.GetTimestamp() - start;
-            if (!Spans.TryGetValue(name, out var span)) Spans.Add(name, span = new Span());
-            span.Seen = true;
-            span.ThisFrame += ticks;
+            GetOrAdd(name).ThisFrame += ticks;
         }
 
-        /// <summary>Appends this frame's spans of at least <paramref name="minMs"/> (before <see cref="EndFrame"/>).</summary>
+        /// <summary>Lane B77: adds accumulated Stopwatch ticks for <paramref name="name"/> (avoids per-item lookup in inner loops).</summary>
+        public static void AddTicks(string name, long ticks)
+        {
+            if (!On || ticks <= 0) return;
+            GetOrAdd(name).ThisFrame += ticks;
+        }
+
+        /// <summary>Appends this frame's spans of at least <paramref name="minMs"/> (before <see cref="EndFrame(bool?)"/>).</summary>
         internal static void Describe(System.Text.StringBuilder into, double minMs)
         {
             foreach (var kv in Spans)
@@ -184,10 +209,13 @@ namespace FFXU.Runtime
         }
 
         /// <summary>Closes a frame: every span's time this frame becomes one sample (0 where it did not run).</summary>
-        /// <remarks>Lane B76: with <paramref name="update"/>, the sample also counts as an update frame's (true) or a
+        /// <remarks>Lane B76/B77: with <paramref name="update"/>, the sample also counts as an update frame's (true) or a
         /// frame between's (false).</remarks>
         internal static void EndFrame(bool? update = null)
         {
+            _frames++;
+            if (update == true) _updateFrames++;
+            else if (update == false) _betweenFrames++;
             foreach (var span in Spans.Values)
             {
                 double ms = span.ThisFrame * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
@@ -204,10 +232,25 @@ namespace FFXU.Runtime
             foreach (var kv in Spans)
             {
                 if (!kv.Value.Seen) continue;
-                into.Add(new BenchCost { marker = "probe/" + kv.Key,
+                var all = kv.Value.Series.Dist();
+                var upd = kv.Value.Update.Dist();
+                var btw = kv.Value.Between.Dist();
+                into.Add(new BenchCost
+                {
+                    marker = "probe/" + kv.Key,
                     ms_per_frame = kv.Value.Ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / System.Math.Max(frames, 1),
-                    sampled_frames = kv.Value.Series.Count, p99_ms = kv.Value.Series.Dist().p99,
-                    update_frames = kv.Value.Update.Dist(), between_frames = kv.Value.Between.Dist() });
+                    sampled_frames = kv.Value.Series.Count,
+                    p95_ms = all.p95,
+                    p99_ms = all.p99,
+                    update_frames = upd,
+                    between_frames = btw,
+                    update_mean_ms = upd.mean,
+                    update_p95_ms = upd.p95,
+                    update_p99_ms = upd.p99,
+                    between_mean_ms = btw.mean,
+                    between_p95_ms = btw.p95,
+                    between_p99_ms = btw.p99,
+                });
             }
         }
     }

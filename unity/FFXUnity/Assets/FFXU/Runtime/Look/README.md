@@ -214,7 +214,9 @@ developer-save sweep measures); every remaster feature reads it each frame or li
 
 - **Who sets it.** F7 (`FfxuAction.LookToggle`, fixed and kept from the game), the Settings › Graphics row "Look", and
   at start the saved `UserSettings.ClassicLook`. `--look=classic` or `--look=remastered` pins it for the run: F7 and the
-  row do nothing (the row says "(command line)"), so the sweep can't be switched by accident.
+  row do nothing (the row says "(command line)"), so the sweep can't be switched by accident. Pressing F7 shows a ~2 s
+  status toast at the top centre ("Look: Remastered" / "Look: Classic", or "(set by the command line)" when pinned;
+  `Runtime/UI/LookToast.cs`); the Settings row shows the look itself and does not raise the toast.
 - **Pinned Classic** (`LiveLook.ClassicOnly`) builds nothing of the Remastered look, exactly as before the switch
   existed: no foliage copies, no shadow casters or receive flags, no underwater runtime, no flora atlas.
 - **A switchable run** keeps both looks resident, so the frame of the press is already the other look and builds
