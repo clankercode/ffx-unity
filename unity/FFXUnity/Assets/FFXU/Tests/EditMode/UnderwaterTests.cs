@@ -102,8 +102,28 @@ namespace FFXU.Tests.EditMode
             // R8 saved Off as 0 and On as 1: On is now Clear
             var back = JsonUtility.FromJson<UserSettings>("{\"Underwater\":1}");
             Assert.AreEqual(UnderwaterLook.On, back.Underwater);
+            var off = JsonUtility.FromJson<UserSettings>("{\"Underwater\":0}");
+            Assert.AreEqual(UnderwaterLook.Off, off.Underwater);
             var atmos = JsonUtility.FromJson<UserSettings>(JsonUtility.ToJson(new UserSettings { Underwater = UnderwaterLook.Atmospheric }));
             Assert.AreEqual(UnderwaterLook.Atmospheric, atmos.Underwater);
+
+            // Pre-R8 file (no Underwater key) gets the default (Clear / On), and out-of-range values clamp to Clear
+            string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ffxu-uw-test-" + System.Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(dir);
+            try
+            {
+                string path = System.IO.Path.Combine(dir, "settings.json");
+                System.IO.File.WriteAllText(path, "{}");
+                Assert.AreEqual(UnderwaterLook.On, UserSettings.Load(dir).Underwater, "pre-R8 file defaults to Clear");
+
+                System.IO.File.WriteAllText(path, "{\"Underwater\":99}");
+                Assert.AreEqual(UnderwaterLook.On, UserSettings.Load(dir).Underwater, "out-of-range value clamps to Clear");
+
+                var saved = new UserSettings { Underwater = UnderwaterLook.Atmospheric };
+                saved.Save(dir);
+                Assert.AreEqual(UnderwaterLook.Atmospheric, UserSettings.Load(dir).Underwater, "saved Atmospheric round-trips");
+            }
+            finally { System.IO.Directory.Delete(dir, true); }
         }
 
         [Test]

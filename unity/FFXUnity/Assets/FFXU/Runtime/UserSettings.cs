@@ -306,6 +306,8 @@ namespace FFXU.Runtime
             DeveloperPanelScale = DevPanelScale.ClampMultiplier(DeveloperPanelScale);
             QuickSlots = Mathf.Clamp(QuickSlots, 1, 99);
             Shadows = Mathf.Clamp(Shadows, 0, 2);
+            if (Underwater < Looks.Underwater.UnderwaterLook.Off || Underwater > Looks.Underwater.UnderwaterLook.Atmospheric)
+                Underwater = Looks.Underwater.UnderwaterLook.On;
             CutsceneWidth = Mathf.Clamp(CutsceneWidth, 0, 2);
             TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);
             VoiceLanguage = LanguageOverride(VoiceLanguage, "", VoiceLanguages);
