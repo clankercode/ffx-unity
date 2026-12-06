@@ -124,20 +124,25 @@ namespace FFXU.Modding
             {
                 InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
                 _mouse = InputSystem.AddDevice<Mouse>("FFXU virtual mods mouse");
+                // events queued on a device in the frame it is added are lost
+                for (int i = 0; i < 3; i++) yield return null;
             }
             _mouse.MakeCurrent();
             if (!mods.ScreenPoint(w, index, row, out var at)) yield break;
+            _clickAt = at;
             for (int k = 3; k >= 0; k--)
             {
                 InputSystem.QueueStateEvent(_mouse, new MouseState { position = at + new Vector2(k * 10, 0), delta = new Vector2(-10, 0) });
                 for (int i = 0; i < 2; i++) yield return null;
             }
-            InputSystem.QueueStateEvent(_mouse, new MouseState { position = at, buttons = 1 });
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = at }.WithButton(MouseButton.Left, true));
             for (int i = 0; i < 4; i++) yield return null;
             InputSystem.QueueStateEvent(_mouse, new MouseState { position = at });
             for (int i = 0; i < 2; i++) yield return null;
             done[0] = true;
         }
+
+        private Vector2 _clickAt;
 
         private static int LogIndex(ModRuntime mods, int from, string start)
         {
@@ -360,7 +365,7 @@ namespace FFXU.Modding
             since = Time.realtimeSinceStartupAsDouble;
             while (LogIndex(mods, logs, "widgets: clicked 1") < 0)
             {
-                if (Time.realtimeSinceStartupAsDouble - since > 2) { Finish(false, $"the click on widgets' button never reached Lua (pointer over a window: {ModRuntime.PointerOverWindow})"); yield break; }
+                if (Time.realtimeSinceStartupAsDouble - since > 2) { Finish(false, $"the click on widgets' button never reached Lua (pointer over a window: {ModRuntime.PointerOverWindow}; at {_clickAt} of {Screen.width}x{Screen.height} the UI picks {mods.PickedAt(_clickAt)}; widgets: '{mods.Host.Find(Widgets)?.Error}')"); yield break; }
                 yield return null;
             }
             yield return Click(mods, all, 7, 2, done);

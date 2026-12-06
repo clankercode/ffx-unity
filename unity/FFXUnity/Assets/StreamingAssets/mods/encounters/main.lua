@@ -20,9 +20,16 @@ local function gil_text(n)
   return (out:gsub("^,", ""))
 end
 
+-- the window is rebuilt only when what it shows changes (not each update: that would spend the frame budget)
+local drawn
+
 local function draw()
-  if not store.shown then ffxu.ui.close("counter") return end
   local s = ffxu.state
+  local key = tostring(store.shown) .. store.battles .. "/" .. store.won .. "/" .. store.fled .. "/" .. store.lost
+    .. "/" .. store.gil .. "/" .. last .. "/" .. s.map_name .. "/" .. s.look .. "/" .. TITLE
+  if key == drawn then return end
+  drawn = key
+  if not store.shown then ffxu.ui.close("counter") return end
   ffxu.ui.window("counter", {
     title = TITLE,
     anchor = "top_right", y = 60, width = 230,
@@ -45,7 +52,7 @@ local function draw()
 end
 
 -- HP labels over the enemies whose HP Sensor or Scan has shown (one small window that follows each)
-local labelled = {}
+local labelled, labelKeys = {}, {}
 local function labels()
   if ffxu.settings.labels == false then return end
   local seen = {}
@@ -54,15 +61,19 @@ local function labels()
       local id = "hp" .. b.index
       seen[id] = true
       labelled[id] = true
-      ffxu.ui.window(id, {
-        follow = b.index, area = "full", y = -8, show = "battle",
-        items = { {"bar", b.max_hp > 0 and b.hp / b.max_hp or 0, label = b.name, value = b.hp .. " / " .. b.max_hp,
-          color = b.hp * 4 < b.max_hp and "low" or "hp", height = 4} },
-      })
+      local key = b.hp .. "/" .. b.max_hp
+      if labelKeys[id] ~= key then
+        labelKeys[id] = key
+        ffxu.ui.window(id, {
+          follow = b.index, area = "full", y = -8, show = "battle",
+          items = { {"bar", b.max_hp > 0 and b.hp / b.max_hp or 0, label = b.name, value = b.hp .. " / " .. b.max_hp,
+            color = b.hp * 4 < b.max_hp and "low" or "hp", height = 4} },
+        })
+      end
     end
   end
   for id in pairs(labelled) do
-    if not seen[id] then ffxu.ui.close(id) labelled[id] = nil end
+    if not seen[id] then ffxu.ui.close(id) labelled[id] = nil labelKeys[id] = nil end
   end
 end
 
@@ -78,7 +89,7 @@ ffxu.on("battle_end", function(seconds, result)
   last = string.format("%s in %.0f s", result, seconds)
   store.last = last
   for id in pairs(labelled) do ffxu.ui.close(id) end
-  labelled = {}
+  labelled, labelKeys = {}, {}
 end)
 
 -- the battle's gil is counted into the party's on the results screen, after battle_end

@@ -93,6 +93,8 @@ namespace FFXU.Modding
             at = default;
             return _windows != null && _windows.ScreenPoint(w, index, row, out at);
         }
+        /// <summary>What the game UI picks at a screen point (for the self-test's failure line).</summary>
+        public string PickedAt(Vector2 screen) => _windows?.PickedAt(screen) ?? "(no windows)";
         /// <summary>The mods' log lines (ffxu.log), the last 128, for the self-test.</summary>
         public readonly List<string> Logs = new List<string>();
         /// <summary>The windows shown now (for the self-test).</summary>
