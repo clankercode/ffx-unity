@@ -32,32 +32,33 @@ namespace FFXU.Tests.PlayMode
         [UnityTest]
         public IEnumerator PlantedAllocation_MeasuresEachEditorSource()
         {
-            var block = new byte[Planted];
-
             // GC.GetAllocatedBytesForCurrentThread
             long managedBefore = System.GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < block.Length; i += 4096) block[i] = 1;
+            var managedBlock = Plant(1);
             long managed = System.GC.GetAllocatedBytesForCurrentThread() - managedBefore;
 
             // the shared counter (Boehm in this editor)
             long before = Total();
-            for (int i = 0; i < block.Length; i += 4096) block[i] = 2;
+            var sharedBlock = Plant(2);
             long shared = Total() - before;
 
-            // Profiler.GetMonoUsedSizeLong with the collector off
-            GarbageCollector.Mode mode = GarbageCollector.GCMode;
+            // Profiler.GetMonoUsedSizeLong with the collector off (the editor refuses the mode: -1)
+            GarbageCollector.Mode mode = GarbageCollector.Mode.Enabled;
             bool disabled = false;
             long heap = -1;
             try
             {
                 System.GC.Collect();
+                mode = GarbageCollector.GCMode;
                 GarbageCollector.GCMode = GarbageCollector.Mode.Disabled;
                 disabled = GarbageCollector.GCMode == GarbageCollector.Mode.Disabled;
                 long start = Profiler.GetMonoUsedSizeLong();
-                for (int i = 0; i < block.Length; i += 4096) block[i] = 3;
+                var heapBlock = Plant(3);
                 long end = Profiler.GetMonoUsedSizeLong();
                 if (start > 0 && end >= start) heap = end - start;
+                System.GC.KeepAlive(heapBlock);
             }
+            catch (Exception e) when (e is NotSupportedException || e is InvalidOperationException) { heap = -1; }
             finally
             {
                 if (disabled) GarbageCollector.GCMode = mode;
@@ -67,8 +68,7 @@ namespace FFXU.Tests.PlayMode
             var recorder = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame");
             yield return null;
             long profilerBefore = recorder.Valid ? recorder.LastValue : -1;
-            var profilerBlock = new byte[Planted];
-            for (int i = 0; i < profilerBlock.Length; i += 4096) profilerBlock[i] = 4;
+            var profilerBlock = Plant(4);
             yield return null;
             long profilerPlanted = recorder.Valid ? recorder.LastValue : -1;
             bool profilerValid = recorder.Valid;
@@ -76,11 +76,19 @@ namespace FFXU.Tests.PlayMode
 
             Debug.Log($"ffx alloc-counter: editor census planted={Planted} managed={managed} shared={shared} heap={heap} "
                 + $"profiler_valid={profilerValid} profiler_baseline={profilerBefore} profiler_planted={profilerPlanted}");
-            System.GC.KeepAlive(block);
+            System.GC.KeepAlive(managedBlock);
+            System.GC.KeepAlive(sharedBlock);
             System.GC.KeepAlive(profilerBlock);
 
             Assert.That(shared, Is.GreaterThanOrEqualTo((long)(Planted * 0.95)), "the shared editor counter measures the planted allocation");
             Assert.That(shared, Is.LessThanOrEqualTo((long)(Planted * 1.05)), "the shared editor counter is not inflated");
+        }
+
+        private static byte[] Plant(byte value)
+        {
+            var block = new byte[Planted];
+            for (int i = 0; i < block.Length; i += 4096) block[i] = value;
+            return block;
         }
     }
 }
