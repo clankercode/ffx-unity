@@ -710,6 +710,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     window (battles won, fled and lost, gil from battles). Mods cost 0.05 ms a frame. Play a few battles with it on:
     do its numbers match what happened, and does anything a mod draws get in your way?
     Result:
+104. **Water you can see into, with reflections** (lane R11 `water`; landed 205aac67; next build). In the
+    Remastered look, still water (Kilika's dock, Besaid's lagoon, Luca's harbour, the Kilika woods river) is clear:
+    you see the seabed, pilings and plants under it, fading with depth, and the shore and the sky reflect in it.
+    Settings › Graphics › Water: Classic, Clear, or Clear with reflections (the default); Reflection quality: High or
+    Low. F7's Classic look draws the game's own water as before. Cost on x-left at Kilika's dock: Clear +0.03 ms GPU;
+    reflections +0.5 ms GPU and +0.8 ms main thread. Walk those four places in both looks and try each Water row:
+    does the water look right (no dark edges at the shore, no reflections of things that aren't there), and is
+    anything under the water that shouldn't show?
+    Result:
 
 ## Done
 

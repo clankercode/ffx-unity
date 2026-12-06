@@ -106,6 +106,8 @@ namespace FFXU.Runtime
         public int ObjectsPlaced { get; private set; }
         public int ObjectsUnmatched { get; private set; }
         public int ModelsPending { get; private set; }
+        /// <summary>For the checks (lane R11): whether lane B95's room-load hold holds the game while the room loads.</summary>
+        internal bool LoadHolding => _loadHold.Holding;
         /// <summary>
         /// Characters the game had placed (drawn, with a model) on a room's first frame who were not drawing yet.
         /// Empty when the room waited for them. <c>--no-hold</c> is the old reveal, for the before clip.
