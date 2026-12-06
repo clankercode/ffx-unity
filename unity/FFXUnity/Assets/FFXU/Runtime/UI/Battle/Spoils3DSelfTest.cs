@@ -29,7 +29,8 @@ namespace FFXU.Runtime.UI.Battle
     /// work (minus waits), render thread, GPU, and frame gap as mean/p95/p99, plus opening-frame time.</item>
     /// <item><c>--drops-3d-leak=N</c>: runs N consecutive real battles (20 for sign-off), checking that every close
     /// leaves no spoil render texture, stage or model alive (counted by name among Unity's objects), that the
-    /// render texture count is not still growing at the last close, and what memory did.</item>
+    /// render texture count is not still growing at the last close, and what memory did. Fastest with
+    /// <c>--speed=4</c> (about 160 s for 20 battles); at x1 the check allows 240 s plus 35 s per battle.</item>
     /// </list>
     /// </summary>
     internal sealed class Spoils3DSelfTest : MonoBehaviour
@@ -37,6 +38,7 @@ namespace FFXU.Runtime.UI.Battle
         private const int ConfirmKey = 0x1c;
         private int _phase, _frame, _shots, _shotFrame, _leakTarget, _leakDone;
         private double _started, _entered, _readySince = -1, _battleCleanSince = -1, _nextTap, _progressAt;
+        private double _limit;
         private uint _lastUpdate;
         private bool _finish, _cost, _costStarted, _clipActive, _clipDone;
         private string? _shotDir, _surveyDir, _clipDir;
@@ -61,6 +63,10 @@ namespace FFXU.Runtime.UI.Battle
             _started = _entered = _progressAt = Time.realtimeSinceStartupAsDouble;
             _cost = GameSettings.Flag("drops-3d-cost");
             _leakTarget = GameSettings.Int("drops-3d-leak", 0);
+            // Read the time limit once. A leak check runs whole battles one after another (about 25 s each at x1 on a
+            // busy box), so its limit grows with their number; 280 s is for the modes that fight one battle.
+            int limit = GameSettings.Int("selftest-timeout", 280);
+            _limit = _leakTarget > 0 ? Math.Max(limit, 240 + 35 * _leakTarget) : limit;
             if (GameSettings.Arg("drops-3d-shots") is { } sdir)
                 _shotDir = Path.IsPathRooted(sdir) ? sdir : Path.Combine(Paths.Data, sdir);
             if (GameSettings.Arg("drops-3d-survey") is { } svdir)
@@ -86,7 +92,7 @@ namespace FFXU.Runtime.UI.Battle
             if (_finish || Ui.Instance is not { } ui || GameHost.Instance is not { } host) return;
             if (host.Error.Length != 0) { Finish(false, host.Error); return; }
             double now = Time.realtimeSinceStartupAsDouble;
-            if (now - _started > GameSettings.Int("selftest-timeout", 280))
+            if (now - _started > _limit)
             {
                 var st = host.View.Current?.Menus.BattleEnd;
                 Finish(false, $"timed out in phase {_phase} (battles {_leakDone}/{_leakTarget}, endOpen={st?.Open}, state=0x{st?.State:x})");

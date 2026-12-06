@@ -438,7 +438,8 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
   command buffer, and model instance.
   - **Check:** `--selftest-drops-3d --devsave=7 --battle=8,0,4` with
     `--drops-3d-shots=DIR`, `--drops-3d-survey=DIR`, `--drops-3d-clip=DIR`,
-    `--drops-3d-cost`, or `--drops-3d-leak=20`.
+    `--drops-3d-cost`, or `--drops-3d-leak=20` (fastest with `--speed=4`, about
+    160 s; at ×1 the check allows 240 s plus 35 s per battle, so give the run 1000 s).
 - **A battle started from the F12 panel.** The open panel holds the player's
   keys, so it closes once a battle it asked for runs. A request that fails
   leaves it open with the reason, and one that gets no answer while the game's
