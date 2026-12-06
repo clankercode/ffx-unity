@@ -24,9 +24,10 @@ namespace FFXU.Runtime.Looks.FrameGen
 
         /// <summary>
         /// Normalized frame-to-frame luma MAD threshold (0..1) paired with AMD's histogram divergence
-        /// so same-brightness shot cuts (e.g. close-ups) are always caught without cross-blending.
+        /// so same-brightness shot cuts (e.g. close-ups) are always caught without false positives on
+        /// fast full-screen spray or leaping characters.
         /// </summary>
-        public const float DefaultMadThreshold = 0.14f;
+        public const float DefaultMadThreshold = 0.24f;
 
         /// <summary>Parses <c>--movie-fg=</c>: off, fsr3 (or on), or fsr3-stock (spike diagnostic). Null if absent/unknown.</summary>
         public static MovieFrameGenMode? ParseOverride(string? arg)
