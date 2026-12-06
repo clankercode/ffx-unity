@@ -147,7 +147,8 @@ namespace FFXU.Runtime
         {
             if (UI.PcMenuMeasurements.Current?.SlowSystems("report " + what) is { } line) Debug.Log(line);
         }
-        private double _gatherMs, _dumpMs, _boxMs, _submitMs, _doneMs, _keyFrameMs = -1;
+        private double _gatherMs, _dumpMs, _boxMs, _submitMs, _doneMs, _keyFrameMs = -1, _longestMs;
+        private int _longestAt;
 
         private const string SelfTestText = "Self-check of the bug report: nothing is wrong here. The dock flickers when the camera turns.";
         private const int TimeoutSeconds = 120;
@@ -948,7 +949,7 @@ namespace FFXU.Runtime
         {
             if (_measuring) StopMeasuring();
             _work.Clear(); _renderTimes.Clear(); _gpuTimes.Clear(); _heavy.Clear(); _stages.Clear();
-            _keyFrameMs = -1;
+            _keyFrameMs = -1; _longestMs = 0; _longestAt = 0;
             _keyFrame = Time.frameCount;
             _main = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread");
             _present = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
@@ -968,6 +969,7 @@ namespace FFXU.Runtime
                 if (_fps.Valid && _fps.LastValue > 0) work -= _fps.LastValue * 1e-6;
                 work = Math.Max(0, work);
                 _work.Add(work);
+                if (work > _longestMs) { _longestMs = work; _longestAt = Time.frameCount - 1 - _keyFrame; }
                 if (work > HeavyMs) _heavy.Add("+" + (Time.frameCount - 1 - _keyFrame) + ": " + work.ToString("F0", CultureInfo.InvariantCulture));
                 if (_keyFrameMs < 0) _keyFrameMs = work;
             }
@@ -983,8 +985,8 @@ namespace FFXU.Runtime
             LastCosts = new Costs(_gatherMs, _dumpMs, Math.Max(_keyFrameMs, 0), _boxMs, _submitMs, _doneMs,
                 _work, _renderTimes, _gpuTimes, (Time.realtimeSinceStartupAsDouble - _beganAt) * 1000, _beginMs,
                 string.Join(", ", _heavy), string.Join(", ", _stages),
-                string.Format(CultureInfo.InvariantCulture, "the place's name {0:F2}, the actors {1:F2}, the snapshot dump {2:F2}, the hold {3:F2}; the room's map, drawn once the box is up, {4:F2}",
-                    _placeMs, _actorsMs, _dumpMs, _holdMs, _stillMs));
+                string.Format(CultureInfo.InvariantCulture, "the place's name {0:F2}, the actors {1:F2}, the snapshot dump {2:F2}, the hold {3:F2}; the room's map, drawn once the box is up, {4:F2}; the longest frame +{5} ({6:F2} ms)",
+                    _placeMs, _actorsMs, _dumpMs, _holdMs, _stillMs, _longestAt, _longestMs));
         }
 
         // ---- the self-check -----------------------------------------------------------------------------------------------
