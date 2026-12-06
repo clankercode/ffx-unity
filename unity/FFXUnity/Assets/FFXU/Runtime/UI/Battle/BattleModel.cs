@@ -455,6 +455,12 @@ namespace FFXU.Runtime.UI.Battle
         public const int MaxTargetActors = 28;
 
         /// <summary>
+        /// Checks only (<c>--selftest-revive-targets --revive-fallback</c>): build the lists as with an older native
+        /// library that has no FXBV v5 target lists, so a live run reaches that path too.
+        /// </summary>
+        internal static bool ForceFallback;
+
+        /// <summary>
         /// Fills <paramref name="ids"/> with the current side's targetable battler indices (in the game's cursor order)
         /// and <paramref name="otherIds"/> with the other side's when <see cref="BattleTarget.Switchable"/> is set.
         /// Returns the active row index in <paramref name="ids"/>, or -1 for whole-side / no single selection.
@@ -464,7 +470,7 @@ namespace FFXU.Runtime.UI.Battle
         {
             ids.Clear();
             otherIds.Clear();
-            if (view.HasTargetLists)
+            if (view.HasTargetLists && !ForceFallback)
             {
                 bool monsters = target.Side == 1;
                 AppendMasks(monsters ? view.MonsterTargets : view.PartyTargets,
@@ -477,12 +483,13 @@ namespace FFXU.Runtime.UI.Battle
             {
                 // Older native library (FXBV < 5): fall back to snapshot battlers without dropping monsters that
                 // cleared +0xdd2 (STAT_EXIST_FLAG).
+                bool deadOk = DeadAimed(target, battlers);
                 for (int i = 0; i < battlers.Count; i++)
                 {
                     var b = battlers[i];
                     if (b.Index >= MaxTargetActors) continue;
                     bool targeted = (target.Mask & (1u << b.Index)) != 0;
-                    if (b.Dead && !targeted) continue;
+                    if (b.Dead && !targeted && !deadOk) continue;
                     if (b.Index < BattlerInfo.FirstMonster && !b.Exists && !targeted) continue;
                     bool onSide = (b.Index >= BattlerInfo.FirstMonster) == (target.Side == 1);
                     if (onSide) ids.Add(b.Index);
@@ -508,7 +515,7 @@ namespace FFXU.Runtime.UI.Battle
         public static bool IsTargetable(BattleView view, BattleTarget target, System.Collections.Generic.IReadOnlyList<Battler> battlers, int actor)
         {
             if (!target.Open || actor < 0 || actor >= MaxTargetActors) return false;
-            if (view.HasTargetLists)
+            if (view.HasTargetLists && !ForceFallback)
             {
                 uint bit = 1u << actor;
                 if ((view.SideTargetMask(target.Side) & bit) != 0) return true;
@@ -521,10 +528,37 @@ namespace FFXU.Runtime.UI.Battle
                 var b = battlers[i];
                 if (b.Index != actor) continue;
                 bool targeted = (target.Mask & (1u << actor)) != 0;
-                if (b.Dead && !targeted) return false;
+                if (b.Dead && !targeted && !DeadAimed(target, battlers)) return false;
                 return b.Index >= BattlerInfo.FirstMonster || b.Exists || targeted;
             }
             return false;
+        }
+
+        /// <summary>
+        /// Without the game's target lists (FXBV &lt; 5): whether this pick takes KO'd battlers. The game's dead mask
+        /// (<c>0x0133d168</c>) is all ones only for a command with flag 0x40 in its record's <c>+0x1a</c> (Phoenix Down,
+        /// Life, Revive: <c>TOBtlMakeTargetCommandBit</c>); otherwise only the living get a bit
+        /// (<c>TOBtlMakeTargetChrStatusBit</c>). Two signs of it, both the game's own: a KO'd battler under the cursor,
+        /// where <c>TOBtlSetNextAction</c> starts such a pick, and the game's list for the cursor's side
+        /// (<c>target.Count</c>, <c>TOBtlMakeTargetTargetBit</c>) holding more entries than the side has living
+        /// battlers. The second keeps the KO'd rows listed once the cursor moves onto a living ally (a revive item
+        /// takes the living too). Then every KO'd battler of the side is a target, not only the one the cursor is on.
+        /// </summary>
+        private static bool DeadAimed(BattleTarget target, System.Collections.Generic.IReadOnlyList<Battler> battlers)
+        {
+            if (target.Mask == 0) return false;
+            int living = 0;
+            bool koOnSide = false;
+            for (int i = 0; i < battlers.Count; i++)
+            {
+                var b = battlers[i];
+                if (b.Index >= MaxTargetActors) continue;
+                if (b.Dead && (target.Mask & (1u << b.Index)) != 0) return true;
+                bool monster = b.Index >= BattlerInfo.FirstMonster;
+                if (monster != (target.Side == 1) || (!monster && !b.Exists)) continue;
+                if (b.Dead) koOnSide = true; else living++;
+            }
+            return koOnSide && target.Count > living;
         }
 
         private static void AppendMasks(uint[] masks, int count, System.Collections.Generic.List<int> dst)

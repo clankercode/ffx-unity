@@ -1193,6 +1193,72 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TargetListListsEveryKoAllyForReviveAndNoneForCure()
+        {
+            // Owner bug (2026-12-06): Phoenix Down didn't list KO'd allies. Party: Tidus (0) alive, Yuna (1) and
+            // Wakka (4) KO'd. A revive item's pick (command flag 0x40: the game's dead mask is all ones) starts on the
+            // first KO'd member; Cure's (no 0x40) can't reach the KO'd at all.
+            var battlers = new List<Battler>
+            {
+                new Battler { Index = 0, Exists = true },
+                new Battler { Index = 1, Exists = true, Dead = true },
+                new Battler { Index = 4, Exists = true, Dead = true },
+                new Battler { Index = 20, Exists = true },
+            };
+            var revive = new BattleTarget { Open = true, Side = 0, Character = 1, Mask = 1u << 1, Count = 3 };
+            var cure = new BattleTarget { Open = true, Side = 0, Character = 0, Mask = 1u << 0, Count = 1 };
+            var ids = new List<int>();
+            var otherIds = new List<int>();
+
+            // FXBV v5: the game's own lists decide
+            var r = Battle();
+            r.Version = 5; r.HasTargetLists = true;
+            r.PartyTargets.AddRange(new[] { 1u << 0, 1u << 1, 1u << 4 });
+            var reviveView = Parse(r);
+            Assert.That(TargetList.Build(reviveView, revive, battlers, ids, otherIds), Is.EqualTo(1));
+            Assert.That(ids, Is.EqualTo(new[] { 0, 1, 4 }), "revive (v5): every KO'd ally listed");
+            foreach (int a in new[] { 0, 1, 4 })
+                Assert.That(TargetList.IsTargetable(reviveView, revive, battlers, a), Is.True, $"revive (v5): {a} targetable");
+
+            r.PartyTargets.Clear(); r.PartyTargets.Add(1u << 0);
+            var cureView = Parse(r);
+            TargetList.Build(cureView, cure, battlers, ids, otherIds);
+            Assert.That(ids, Is.EqualTo(new[] { 0 }), "cure (v5): no KO'd ally");
+            Assert.That(TargetList.IsTargetable(cureView, cure, battlers, 1), Is.False);
+            Assert.That(TargetList.IsTargetable(cureView, cure, battlers, 4), Is.False);
+
+            // an older native library (no lists): a KO'd ally under the cursor, or the game's list for the side
+            // (target.Count) longer than the living, means the pick takes the KO'd
+            var old = Parse(Battle());
+            Assert.That(TargetList.Build(old, revive, battlers, ids, otherIds), Is.EqualTo(1));
+            Assert.That(ids, Is.EqualTo(new[] { 0, 1, 4 }), "revive (fallback): every KO'd ally listed");
+            Assert.That(TargetList.IsTargetable(old, revive, battlers, 4), Is.True, "revive (fallback): Wakka targetable");
+            TargetList.Build(old, cure, battlers, ids, otherIds);
+            Assert.That(ids, Is.EqualTo(new[] { 0 }), "cure (fallback): no KO'd ally");
+            Assert.That(TargetList.IsTargetable(old, cure, battlers, 4), Is.False);
+
+            // the cursor moved onto Tidus (a revive item takes the living too): the KO'd rows stay
+            var moved = new BattleTarget { Open = true, Side = 0, Character = 0, Mask = 1u << 0, Count = 3 };
+            Assert.That(TargetList.Build(old, moved, battlers, ids, otherIds), Is.EqualTo(0));
+            Assert.That(ids, Is.EqualTo(new[] { 0, 1, 4 }), "revive (fallback), cursor on Tidus: every KO'd ally listed");
+            Assert.That(TargetList.IsTargetable(old, moved, battlers, 1), Is.True);
+            Assert.That(TargetList.IsTargetable(old, moved, battlers, 4), Is.True);
+            // the v5 rows keep the game's list order wherever the cursor is: Tidus's row is his place in it
+            Assert.That(TargetList.Build(reviveView, moved, battlers, ids, otherIds), Is.EqualTo(0), "revive (v5): Tidus's row");
+            Assert.That(ids, Is.EqualTo(new[] { 0, 1, 4 }), "revive (v5), cursor on Tidus: every KO'd ally listed");
+            Assert.That(TargetList.IsTargetable(reviveView, moved, battlers, 4), Is.True);
+
+            // a library too old to carry the list's length: only a KO'd ally under the cursor tells a revive pick,
+            // and with the cursor on Tidus it can't be told from Cure's
+            var noLength = new BattleTarget { Open = true, Side = 0, Character = 1, Mask = 1u << 1 };
+            Assert.That(TargetList.Build(old, noLength, battlers, ids, otherIds), Is.EqualTo(1));
+            Assert.That(ids, Is.EqualTo(new[] { 0, 1, 4 }), "revive (fallback, no length): every KO'd ally listed");
+            noLength.Character = 0; noLength.Mask = 1u << 0;
+            TargetList.Build(old, noLength, battlers, ids, otherIds);
+            Assert.That(ids, Is.EqualTo(new[] { 0 }), "no length, cursor on Tidus: as Cure");
+        }
+
+        [Test]
         public void CtbAvatarAllowsMinionsWithExistFlagClearedAndFallsBackOnlyWhileLoading()
         {
             // Sinscale A in Echuilles: Flags = 0x01 (InOrder=true, Shown=false because +0xdd2 == 0).
