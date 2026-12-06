@@ -20,6 +20,7 @@ namespace FFXU.Runtime.Looks.Flora
             public RenderTexture? ReliefRt;
             public Texture? LastSourceTex;
             public PathReliefMap? ReliefMap;
+            public Vector4 ReliefScale;
             public int Triangles;
         }
 
@@ -31,12 +32,17 @@ namespace FFXU.Runtime.Looks.Flora
         private readonly Shader? _pathShader;
         private readonly Material? _bakeMaterial;
         private readonly Dictionary<Material, PathSurface> _surfaces = new Dictionary<Material, PathSurface>();
+        // Lane B113: cache baked relief RTs by source texture so shared floor textures bake once per room
+        private readonly Dictionary<Texture, RenderTexture> _bakedBySource = new Dictionary<Texture, RenderTexture>();
         private RenderTexture? _bakeTemp;
 
         public int MaterialCount => _surfaces.Count;
         public int PavedStoneCount { get; private set; }
         public int OvergrownPathCount { get; private set; }
+        public int UniqueBakedCount => _bakedBySource.Count;
         public double BakeMs { get; private set; }
+        public float MeanNormalScale { get; private set; }
+        public float MaxNormalScale { get; private set; }
 
         public bool Supported => _pathShader != null && _pathShader.isSupported;
 
@@ -60,17 +66,19 @@ namespace FFXU.Runtime.Looks.Flora
         /// Creates a path-relief material copy for <paramref name="classic"/>, bakes its normal/height/joint RT on the
         /// GPU, and stores the CPU relief map derived from the 64x64 probe texels.
         /// </summary>
-        public PathSurface? GetOrCreate(Material classic, PathKind kind, Color32[]? probeTexels, int probeSize, int triangles)
+        public PathSurface? GetOrCreate(Material classic, PathKind kind, Color32[]? probeTexels, int probeSize,
+            int triangles, float indoorFactor = 0f)
         {
             PathReliefMap? reliefMap = probeTexels != null && probeSize >= 8 ? PathRelief.Analyze(probeTexels, probeSize) : null;
-            return GetOrCreate(classic, kind, reliefMap, triangles);
+            return GetOrCreate(classic, kind, reliefMap, triangles, indoorFactor);
         }
 
         /// <summary>
-        /// Lane B83/R12: creates a path-relief material copy using a <see cref="PathReliefMap"/> precomputed on the
-        /// foliage worker thread so main-thread setup only runs the lightweight GPU relief blit.
+        /// Lane B83/R12/B113: creates a path-relief material copy using a <see cref="PathReliefMap"/> precomputed on the
+        /// foliage worker thread so main-thread setup only runs the lightweight GPU relief blit (cached per source texture).
         /// </summary>
-        public PathSurface? GetOrCreate(Material classic, PathKind kind, PathReliefMap? reliefMap, int triangles)
+        public PathSurface? GetOrCreate(Material classic, PathKind kind, PathReliefMap? reliefMap, int triangles,
+            float indoorFactor = 0f)
         {
             if (_pathShader == null || kind == PathKind.None) return null;
             if (_surfaces.TryGetValue(classic, out var existing)) return existing;
@@ -82,14 +90,12 @@ namespace FFXU.Runtime.Looks.Flora
             copy.renderQueue = classic.renderQueue;
             copy.SetShaderPassEnabled("ShadowCaster", classic.GetShaderPassEnabled("ShadowCaster"));
 
-            // Paved stone gets strong crisp bevels + parallax + crevice AO; overgrown trails get gentler organic relief
-            var scale = kind == PathKind.PavedStone
-                ? new Vector4(1.45f, .012f, .28f, .12f)
-                : new Vector4(.95f, .006f, .18f, .04f);
+            // Lane B113: per-material relief strength from structural contrast and geometric indoor enclosure
+            var scale = PathPavingRules.ComputeReliefScale(kind, reliefMap, indoorFactor);
             copy.SetVector(ReliefScaleId, scale);
 
             var srcTex = classic.HasProperty(TexId) ? classic.GetTexture(TexId) : null;
-            var rt = BakeRelief(srcTex);
+            var rt = GetOrBakeRelief(srcTex);
             copy.SetTexture(ReliefId, rt != null ? (Texture)rt : Texture2D.linearGrayTexture);
 
             var surface = new PathSurface
@@ -100,11 +106,13 @@ namespace FFXU.Runtime.Looks.Flora
                 ReliefRt = rt,
                 LastSourceTex = srcTex,
                 ReliefMap = reliefMap,
+                ReliefScale = scale,
                 Triangles = triangles,
             };
             _surfaces[classic] = surface;
             if (kind == PathKind.PavedStone) PavedStoneCount++;
             else OvergrownPathCount++;
+            UpdateScaleStats();
             BakeMs += sw.Elapsed.TotalMilliseconds;
             return surface;
         }
@@ -123,8 +131,7 @@ namespace FFXU.Runtime.Looks.Flora
                     if (t != s.LastSourceTex)
                     {
                         s.LastSourceTex = t;
-                        if (s.ReliefRt != null) { s.ReliefRt.Release(); CoreUtils.Destroy(s.ReliefRt); }
-                        s.ReliefRt = BakeRelief(t);
+                        s.ReliefRt = GetOrBakeRelief(t);
                         s.PathMat.SetTexture(ReliefId, s.ReliefRt != null ? (Texture)s.ReliefRt : Texture2D.linearGrayTexture);
                     }
                 }
@@ -134,6 +141,29 @@ namespace FFXU.Runtime.Looks.Flora
         public void UpdateGlobals(bool enabled)
         {
             Shader.SetGlobalVector(PathParamsId, new Vector4(enabled ? 1f : 0f, 0f, 0f, 0f));
+        }
+
+        private RenderTexture? GetOrBakeRelief(Texture? src)
+        {
+            if (src == null) return null;
+            if (_bakedBySource.TryGetValue(src, out var cached) && cached != null) return cached;
+            var rt = BakeRelief(src);
+            if (rt != null) _bakedBySource[src] = rt;
+            return rt;
+        }
+
+        private void UpdateScaleStats()
+        {
+            if (_surfaces.Count == 0) { MeanNormalScale = MaxNormalScale = 0f; return; }
+            float sum = 0f, max = 0f;
+            foreach (var s in _surfaces.Values)
+            {
+                float x = s.ReliefScale.x;
+                sum += x;
+                if (x > max) max = x;
+            }
+            MeanNormalScale = sum / _surfaces.Count;
+            MaxNormalScale = max;
         }
 
         private RenderTexture? BakeRelief(Texture? src, int forcedSize = 0)
@@ -187,10 +217,15 @@ namespace FFXU.Runtime.Looks.Flora
             foreach (var s in _surfaces.Values)
             {
                 if (s.PathMat != null) CoreUtils.Destroy(s.PathMat);
-                if (s.ReliefRt != null) { s.ReliefRt.Release(); CoreUtils.Destroy(s.ReliefRt); }
             }
             _surfaces.Clear();
+            foreach (var rt in _bakedBySource.Values)
+            {
+                if (rt != null) { rt.Release(); CoreUtils.Destroy(rt); }
+            }
+            _bakedBySource.Clear();
             PavedStoneCount = OvergrownPathCount = 0;
+            MeanNormalScale = MaxNormalScale = 0f;
             BakeMs = 0;
         }
 

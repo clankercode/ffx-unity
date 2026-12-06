@@ -22,14 +22,24 @@ namespace FFXU.Runtime.Looks.Flora
         public readonly Vector2[] NormalXY;
         /// <summary>Fraction of texels classified as sunk joints (JointMask &gt; 0.35).</summary>
         public readonly float JointShare;
+        /// <summary>Mean tangent-space normal tilt magnitude |NormalXY| across the tile (0..1).</summary>
+        public readonly float MeanNormalMag;
+        /// <summary>95th-percentile tangent-space normal tilt magnitude |NormalXY| (captures joints/embossing on smooth tiles).</summary>
+        public readonly float PeakNormalMag;
+        /// <summary>Rough-stone indicator (0 = smooth tile / isolated relief, 1 = rough cobblestone/paving).</summary>
+        public readonly float RoughStoneFactor;
 
-        internal PathReliefMap(int size, float[] height, float[] jointMask, Vector2[] normalXY, float jointShare)
+        internal PathReliefMap(int size, float[] height, float[] jointMask, Vector2[] normalXY, float jointShare,
+            float meanNormalMag = 0f, float peakNormalMag = 0f, float roughStoneFactor = 0f)
         {
             Size = size;
             Height = height;
             JointMask = jointMask;
             NormalXY = normalXY;
             JointShare = jointShare;
+            MeanNormalMag = meanNormalMag;
+            PeakNormalMag = peakNormalMag;
+            RoughStoneFactor = roughStoneFactor;
         }
 
         /// <summary>Bilinear wrapping sample of height (0..1) at UV.</summary>
@@ -69,6 +79,11 @@ namespace FFXU.Runtime.Looks.Flora
     /// <summary>Pure-CPU height, normal and joint-mask analyzer matching <c>PathReliefBake.shader</c>.</summary>
     public static class PathRelief
     {
+        /// <summary>Noise-floor gradient below which fine stone grain flattens smoothly to zero (matches PathReliefBake.shader).</summary>
+        public const float NoiseFloor = 0.028f;
+        /// <summary>Coherent gradient at which the soft relief gate reaches full pass-through (matches PathReliefBake.shader).</summary>
+        public const float NoiseRampEnd = 0.11f;
+
         public static PathReliefMap Analyze(Color32[] texels, int size)
         {
             int n = size * size;
@@ -90,27 +105,37 @@ namespace FFXU.Runtime.Looks.Flora
                 moss[i] = gDom;
             }
 
+            // Pre-smooth luminance (3x3 Gaussian) to reject high-frequency painted speckle while keeping joints & logos
+            var scratch = new float[n];
+            var lFine = new float[n];
+            SeparableGaussian3(lum, scratch, lFine, size);
+
             int radLocal = Mathf.Max(2, size / 24);
             int radBroad = Mathf.Max(4, size / 10);
-            var scratch = new float[n];
             var meanLocal = new float[n];
             var meanBroad = new float[n];
-            SeparableBoxBlur(lum, scratch, meanLocal, size, radLocal);
-            SeparableBoxBlur(lum, scratch, meanBroad, size, radBroad);
+            SeparableBoxBlur(lFine, scratch, meanLocal, size, radLocal);
+            SeparableBoxBlur(lFine, scratch, meanBroad, size, radBroad);
 
-            var hRaw = new float[n];
+            var hJointRaw = new float[n];
+            var hStruct = new float[n];
             for (int i = 0; i < n; i++)
             {
-                float rel = (lum[i] - meanLocal[i]) * 2.4f + (lum[i] - meanBroad[i]) * 1.1f;
-                float h = .50f + rel + (lum[i] - .35f) * .55f - moss[i] * .32f;
-                hRaw[i] = Mathf.Clamp01(h);
+                float dLocal = lFine[i] - meanLocal[i];
+                float dBroad = lFine[i] - meanBroad[i];
+                // Stone-vs-joint height (compatible with FloraJointPlants)
+                hJointRaw[i] = Mathf.Clamp01(.50f + dLocal * 2.2f + dBroad * 1.0f + (lFine[i] - .35f) * .45f - moss[i] * .32f);
+                // Band-pass structural height (no raw luminance gradient bias, no fine colour speckle)
+                hStruct[i] = Mathf.Clamp01(.50f + dLocal * 1.35f + dBroad * .70f - moss[i] * .16f);
             }
 
             var height = new float[n];
-            SeparableBoxBlur(hRaw, scratch, height, size, 1);
+            SeparableGaussian3(hJointRaw, scratch, height, size);
 
             var joint = new float[n];
             var normalXY = new Vector2[n];
+            var mags = new float[n];
+            double magSum = 0;
             int jointCount = 0;
             for (int y = 0; y < size; y++)
             {
@@ -127,17 +152,36 @@ namespace FFXU.Runtime.Looks.Flora
                     int xm2 = (x - 2 + size) % size;
                     int xp2 = (x + 2) % size;
 
-                    float gx1 = (height[rowM + xp] + 2f * height[row + xp] + height[rowP + xp])
-                              - (height[rowM + xm] + 2f * height[row + xm] + height[rowP + xm]);
-                    float gy1 = (height[rowP + xm] + 2f * height[rowP + x] + height[rowP + xp])
-                              - (height[rowM + xm] + 2f * height[rowM + x] + height[rowM + xp]);
-                    float gx2 = height[row + xp2] - height[row + xm2];
-                    float gy2 = height[rowP2 + x] - height[rowM2 + x];
-                    float nx = -(gx1 * 1.4f + gx2 * 1.6f);
-                    float ny = -(gy1 * 1.4f + gy2 * 1.6f);
-                    float inv = 1f / Mathf.Sqrt(nx * nx + ny * ny + 1f);
+                    float gx1 = ((hStruct[rowM + xp] + 2f * hStruct[row + xp] + hStruct[rowP + xp])
+                               - (hStruct[rowM + xm] + 2f * hStruct[row + xm] + hStruct[rowP + xm])) * .125f;
+                    float gy1 = ((hStruct[rowP + xm] + 2f * hStruct[rowP + x] + hStruct[rowP + xp])
+                               - (hStruct[rowM + xm] + 2f * hStruct[rowM + x] + hStruct[rowM + xp])) * .125f;
+                    float gx2 = (hStruct[row + xp2] - hStruct[row + xm2]) * .5f;
+                    float gy2 = (hStruct[rowP2 + x] - hStruct[rowM2 + x]) * .5f;
+
+                    float gx = gx1 * .60f + gx2 * .40f;
+                    float gy = gy1 * .60f + gy2 * .40f;
+                    float gMag = Mathf.Sqrt(gx * gx + gy * gy);
+                    float excess = Mathf.Max(0f, gMag - NoiseFloor);
+                    float gateT = Mathf.Clamp01((gMag - NoiseFloor) / (NoiseRampEnd - NoiseFloor));
+                    float gate = gateT * gateT * (3f - 2f * gateT);
+                    float slopeMag = (excess * 4.8f) * gate;
+
+                    float nx = 0f, ny = 0f;
+                    if (gMag > 1e-5f && slopeMag > 0f)
+                    {
+                        float sc = slopeMag / gMag;
+                        float sx = -gx * sc;
+                        float sy = -gy * sc;
+                        float inv = 1f / Mathf.Sqrt(sx * sx + sy * sy + 1f);
+                        nx = sx * inv;
+                        ny = sy * inv;
+                    }
                     int idx = row + x;
-                    normalXY[idx] = new Vector2(nx * inv, ny * inv);
+                    normalXY[idx] = new Vector2(nx, ny);
+                    float mag = Mathf.Sqrt(nx * nx + ny * ny);
+                    mags[idx] = mag;
+                    magSum += mag;
 
                     float hVal = height[idx];
                     float crevice = Mathf.Clamp01((.44f - hVal) * (1f / .24f));
@@ -147,7 +191,33 @@ namespace FFXU.Runtime.Looks.Flora
                     if (jm > .35f) jointCount++;
                 }
             }
-            return new PathReliefMap(size, height, joint, normalXY, jointCount / (float)n);
+            Array.Sort(mags);
+            float meanMag = (float)(magSum / n);
+            float peakMag = mags[Mathf.Clamp((int)(n * .95f), 0, n - 1)];
+            float roughStone = Mathf.Clamp01((meanMag - .10f) / .18f);
+            return new PathReliefMap(size, height, joint, normalXY, jointCount / (float)n, meanMag, peakMag, roughStone);
+        }
+
+        private static void SeparableGaussian3(float[] src, float[] tmp, float[] dst, int size)
+        {
+            for (int y = 0; y < size; y++)
+            {
+                int row = y * size;
+                for (int x = 0; x < size; x++)
+                {
+                    int xm = (x - 1 + size) % size;
+                    int xp = (x + 1) % size;
+                    tmp[row + x] = (src[row + xm] + 2f * src[row + x] + src[row + xp]) * .25f;
+                }
+            }
+            for (int y = 0; y < size; y++)
+            {
+                int row = y * size;
+                int rowM = ((y - 1 + size) % size) * size;
+                int rowP = ((y + 1) % size) * size;
+                for (int x = 0; x < size; x++)
+                    dst[row + x] = (tmp[rowM + x] + 2f * tmp[row + x] + tmp[rowP + x]) * .25f;
+            }
         }
 
         private static void SeparableBoxBlur(float[] src, float[] tmp, float[] dst, int size, int rad)
