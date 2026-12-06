@@ -2,6 +2,7 @@
 # Build and test the native Unity plugin under the shared resource cap.
 set -euo pipefail
 repo="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+FFXU_LOCK_COMMAND="$0 $*"
 # one Cargo target and one ffx-rust source path for every worktree (tools/wt.sh): the same source
 # path keeps the shared target's cache valid (14 GB not rebuilt per lane); Cargo locks the target
 root=$repo

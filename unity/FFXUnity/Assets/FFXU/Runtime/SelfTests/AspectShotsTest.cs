@@ -95,6 +95,21 @@ namespace FFXU.Runtime.SelfTests
                 case "esc":
                 case "settings":
                     yield return new WaitForSeconds(1);
+                    // lane B84 review: the menu's blur takes its still of the world when it opens, so the room must have
+                    // faded in first (devsave 7 can still be dark after 1 s; the menu itself then passes the lit check):
+                    // lit, and steady between two looks 0.25 s apart (no fade still running)
+                    float lastLit = -100;
+                    while (true)
+                    {
+                        yield return new WaitForEndOfFrame();
+                        var world = ScreenCapture.CaptureScreenshotAsTexture();
+                        float worldLit = Mean(world);
+                        Destroy(world);
+                        if (worldLit >= 6 && Mathf.Abs(worldLit - lastLit) < 1f) break;
+                        lastLit = worldLit;
+                        if (TimedOut()) { Finish(false, "the room never showed a picture before the Esc menu"); yield break; }
+                        yield return new WaitForSeconds(0.25f);
+                    }
                     if (Ui.Instance is not { } ui || host.Game is not { } game) { Finish(false, "no UI"); yield break; }
                     if (_scene == "settings") ui.Pause.OpenSettings();
                     else ui.Pause.Open(host, game, false);
@@ -202,9 +217,9 @@ namespace FFXU.Runtime.SelfTests
                     var frame = Viewport.Current;
                     var safe = Ui.Instance?.SafeArea?.layout ?? Rect.zero;
                     Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                        "ffx aspects: {0} {1}x{2}{3} aspect {4:F3} scaleY {5:F3} cap {6:F3} capShown {7:F2} safe ({8:F0},{9:F0} {10:F0}x{11:F0}) mean {12:F1} -> {13}",
+                        "ffx aspects: {0} {1}x{2}{3} aspect {4:F3} scaleY {5:F3} cap {6:F3} capShown {7:F2} uiLayout {8} safe ({9:F0},{10:F0} {11:F0}x{12:F0}) mean {13:F1} -> {14}",
                         _scene, Screen.width, Screen.height, reached ? "" : $" (asked {size.x}x{size.y})", frame.WindowAspect, frame.ScaleY,
-                        frame.CapWidth, CutsceneCap.Shown, safe.x, safe.y, safe.width, safe.height, mean, file));
+                        frame.CapWidth, CutsceneCap.Shown, SafeArea.CurrentLayout, safe.x, safe.y, safe.width, safe.height, mean, file));
                     if (_scene is "devpanel" or "devpanel-compact" or "overlays")
                         yield return CheckDevPanel(e => { devErrors++; Debug.LogError($"ffx aspects: devpanel check failed at {Screen.width}x{Screen.height}: {e}"); });
                     if (_costSeconds > 0) yield return Cost();
