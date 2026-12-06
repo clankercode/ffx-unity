@@ -1,0 +1,129 @@
+using System.IO;
+using FFXU.Runtime.UI.Battle;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.Experimental.Rendering;
+
+namespace FFXU.Tests
+{
+    /// <summary>Lane B87: coverage-mask, supersampling and behind-model compositing rules for CTB avatar outlines.</summary>
+    public sealed class PortraitOutlineTests
+    {
+        [Test]
+        public void CanvasCarriesAlphaCoverageAndAtlasStaysOpaque()
+        {
+            Assert.That(GraphicsFormatUtility.HasAlphaChannel(PortraitOutlineMask.CanvasFormat), Is.True,
+                "offscreen portrait canvas must carry an alpha channel for hardware-resolved MSAA coverage");
+            Assert.That(GraphicsFormatUtility.HasAlphaChannel(PortraitOutlineMask.AtlasFormat), Is.False,
+                "final UI Toolkit portrait atlas stays single-sampled opaque RGB");
+            Assert.That(PortraitOutlineMask.TargetMsaa, Is.EqualTo(4));
+        }
+
+        [Test]
+        public void BackdropClearForcesZeroAlphaWithoutAlteringRgb()
+        {
+            var party = new Color(0.016f, 0.060f, 0.078f, 1f);
+            var cleared = PortraitOutlineMask.BackdropClearColor(party);
+            Assert.That(cleared.r, Is.EqualTo(party.r));
+            Assert.That(cleared.g, Is.EqualTo(party.g));
+            Assert.That(cleared.b, Is.EqualTo(party.b));
+            Assert.That(cleared.a, Is.EqualTo(0f));
+        }
+
+        [Test]
+        public void SupersamplingAndSmallSlotFloorHoldThinPartsAcrossResolutions()
+        {
+            // 1080p: big=76, small=45 -> canvas cell=152; party always renders at 152 (4-tap for small, 1-tap for big)
+            int slot1080 = PortraitOutlineMask.CanvasSlotSize(76);
+            Assert.That(slot1080, Is.EqualTo(152));
+            Assert.That(PortraitOutlineMask.RenderSize(76, slot1080, false), Is.EqualTo(152));
+            Assert.That(PortraitOutlineMask.RenderSize(45, slot1080, false), Is.EqualTo(152));
+            Assert.That(PortraitOutlineMask.UsesFourTapDownsample(152, 76), Is.False);
+            Assert.That(PortraitOutlineMask.UsesFourTapDownsample(152, 45), Is.True);
+            // Fiends at 1080p: 2x output size (152 when big, 90 when small -> 1-tap box filter)
+            Assert.That(PortraitOutlineMask.RenderSize(76, slot1080, true), Is.EqualTo(152));
+            Assert.That(PortraitOutlineMask.RenderSize(45, slot1080, true), Is.EqualTo(90));
+            Assert.That(PortraitOutlineMask.UsesFourTapDownsample(90, 45), Is.False);
+
+            // 720p: big=52, small=31 -> floor raises canvas cell to MinCanvasSize (128) so pins stay above mip cut
+            int slot720 = PortraitOutlineMask.CanvasSlotSize(52);
+            Assert.That(slot720, Is.EqualTo(PortraitOutlineMask.MinCanvasSize));
+            Assert.That(PortraitOutlineMask.RenderSize(52, slot720, false), Is.EqualTo(128));
+            Assert.That(PortraitOutlineMask.RenderSize(31, slot720, false), Is.EqualTo(128));
+            Assert.That(PortraitOutlineMask.UsesFourTapDownsample(128, 52), Is.True);
+            Assert.That(PortraitOutlineMask.UsesFourTapDownsample(128, 31), Is.True);
+
+            // 4K: big=152 -> capped at MaxCanvasSize (256)
+            Assert.That(PortraitOutlineMask.CanvasSlotSize(152), Is.EqualTo(PortraitOutlineMask.MaxCanvasSize));
+        }
+
+        [Test]
+        public void MaskDependsOnDrawCoverageNeverOnColourDifferenceFromBackdrop()
+        {
+            var backdrop = new Color(0.016f, 0.060f, 0.078f, 1f);
+            var outline = BattlePortraits.OutlineColour.linear;
+            outline.a = BattlePortraits.OutlineColour.a;
+
+            // A drawn model pixel whose RGB matches the backdrop identically still has coverage = 1:
+            // - its neighbours receive full ring contribution (the old colour key gave 0!)
+            Assert.That(PortraitOutlineMask.RingContribution(1f), Is.EqualTo(1f));
+            // - the pixel itself is protected as interior (no outline bleeds onto it)
+            var interior = PortraitOutlineMask.Composite(backdrop, 1f, 16f, backdrop, outline);
+            Assert.That(interior.r, Is.EqualTo(backdrop.r).Within(1e-5f));
+            Assert.That(interior.g, Is.EqualTo(backdrop.g).Within(1e-5f));
+            Assert.That(interior.b, Is.EqualTo(backdrop.b).Within(1e-5f));
+            Assert.That(interior.a, Is.EqualTo(1f));
+
+            // Sub-pixel coverage (1/16, 2/16, 4/16 from 2x + 4x MSAA) stays strictly positive and monotonic
+            float c1 = PortraitOutlineMask.RingContribution(1f / 16f);
+            float c2 = PortraitOutlineMask.RingContribution(2f / 16f);
+            float c4 = PortraitOutlineMask.RingContribution(4f / 16f);
+            Assert.That(c1, Is.GreaterThan(0f));
+            Assert.That(c2, Is.GreaterThan(c1));
+            Assert.That(c4, Is.EqualTo(1f).Within(1e-5f));
+        }
+
+        [Test]
+        public void BlendedGlassOverOpaqueBodyStaysProtectedAndEdgesCompositeBehindModel()
+        {
+            var backdrop = new Color(0.016f, 0.060f, 0.078f, 1f);
+            var outline = BattlePortraits.OutlineColour.linear;
+            outline.a = BattlePortraits.OutlineColour.a;
+
+            // FFX_CHAR_GLASS (Larva shell, Rikku goggles) blended over opaque body can yield alpha 0.75:
+            // InteriorCoverage maps >= 0.70 to 1.0 so no outline leaks onto the glass.
+            var glassColour = new Color(0.20f, 0.25f, 0.30f, 1f);
+            var glassOut = PortraitOutlineMask.Composite(glassColour, 0.75f, 12f, backdrop, outline);
+            Assert.That(glassOut.r, Is.EqualTo(glassColour.r).Within(1e-5f));
+            Assert.That(glassOut.g, Is.EqualTo(glassColour.g).Within(1e-5f));
+            Assert.That(glassOut.b, Is.EqualTo(glassColour.b).Within(1e-5f));
+
+            // Pure backdrop pixel (coverage = 0) with full ring hits equals standard lerp(backdrop, outline, outline.a)
+            var pureOut = PortraitOutlineMask.Composite(backdrop, 0f, 4f, backdrop, outline);
+            var expected = Color.Lerp(backdrop, outline, outline.a);
+            Assert.That(pureOut.r, Is.EqualTo(expected.r).Within(1e-5f));
+            Assert.That(pureOut.g, Is.EqualTo(expected.g).Within(1e-5f));
+            Assert.That(pureOut.b, Is.EqualTo(expected.b).Within(1e-5f));
+            Assert.That(pureOut.a, Is.EqualTo(1f));
+
+            // Outline disabled (alpha = 0) passes source RGB through untouched
+            var disabled = PortraitOutlineMask.Composite(backdrop, 0f, 12f, backdrop, new Color(1, 1, 1, 0));
+            Assert.That(disabled.r, Is.EqualTo(backdrop.r).Within(1e-5f));
+            Assert.That(disabled.g, Is.EqualTo(backdrop.g).Within(1e-5f));
+            Assert.That(disabled.b, Is.EqualTo(backdrop.b).Within(1e-5f));
+        }
+
+        [Test]
+        public void PortraitOutlineShaderUsesDrawCoverageNotColourKey()
+        {
+            var shader = Resources.Load<Shader>("PortraitOutline");
+            Assert.That(shader, Is.Not.Null, "PortraitOutline shader must load from Resources");
+            string path = Path.Combine(Application.dataPath, "FFXU", "Runtime", "UI", "Resources", "PortraitOutline.shader");
+            Assert.That(File.Exists(path), Is.True, path);
+            string source = File.ReadAllText(path);
+            Assert.That(source, Does.Not.Contain("abs(c - _PoBack"), "old colour-key difference must be removed");
+            Assert.That(source, Does.Not.Contain("step(.004"), "old colour-key threshold must be removed");
+            Assert.That(source, Does.Contain("src.a"), "shader must read draw-coverage alpha");
+        }
+    }
+}
