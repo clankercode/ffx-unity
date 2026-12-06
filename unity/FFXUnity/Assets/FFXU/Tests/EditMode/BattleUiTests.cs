@@ -785,9 +785,13 @@ namespace FFXU.Tests
             w.Aim(21, false, 0);
             w.Aim(22, false, 0.01);
             Assert.That(Walk(w, 2, 22, 3, 100), Is.EqualTo(0), "a hover arrives without Confirm");
+            // lane B85 (part 1 confirm lock): a confirming click locks the target until the pick closes, so a second
+            // click on another battler before Confirm finishes does not redirect the action
             w.Aim(20, true, 1);
             w.Aim(21, true, 1.01);
-            Assert.That(Walk(w, 2, 21, 3, 200), Is.EqualTo(CommandList.Confirm), "the last click wins");
+            Assert.That(w.Want, Is.EqualTo(20), "the first confirming click locks the target");
+            Assert.That(w.ConfirmLocked, Is.True);
+            Assert.That(Walk(w, 2, 20, 3, 200), Is.EqualTo(CommandList.Confirm), "the locked confirming click wins");
         }
 
         [Test]
@@ -881,8 +885,12 @@ namespace FFXU.Tests
             w.Aim(20, true, 0.2);
             Assert.That(w.Want, Is.EqualTo(-1), "the second click of a double click is held back");
             Assert.That(Walk(w, true, 20, 3, true, 105, 0.25), Is.EqualTo(0));
+            // lane B85 (part 1 confirm lock): while the target pick is still open, even past ConfirmGap, no aim is sent
             w.Aim(20, true, AimWalk.ConfirmGap + .1);
-            Assert.That(w.Want, Is.EqualTo(20), "a later aim is taken again");
+            Assert.That(w.Want, Is.EqualTo(-1), "still locked until the target pick closes");
+            w.PickClosed();
+            w.Aim(20, true, AimWalk.ConfirmGap + .2);
+            Assert.That(w.Want, Is.EqualTo(20), "a later pick takes aims again once closed");
         }
 
         [Test]
@@ -1284,6 +1292,55 @@ namespace FFXU.Tests
             Assert.That(view.Parse(v3, v3.Length), Is.True);
             Assert.That(view.SwapStatus, Is.EqualTo(BattleView.SwapAvailability.Unknown));
             Assert.That(view.ReserveCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void ConfirmClickLocksTargetUntilPickClosesAndPressReleaseDriftKeepsPressedBody()
+        {
+            // Confirming Cure on party member 0 locks AimWalk immediately (both while walking and after Confirm fires):
+            // sweeping hover/click/list/CTB aims across enemy 20 sends nothing until the target window closes.
+            var w = new AimWalk();
+            w.Aim(0, true, 1.0);
+            Assert.That(w.ConfirmLocked, Is.True);
+            Assert.That(Walk(w, 2, 0, 2, 100), Is.EqualTo(CommandList.Confirm));
+            Assert.That(w.ConfirmLocked, Is.True, "stays locked after Confirm until the game closes the pick");
+            Assert.That(w.Want, Is.EqualTo(-1));
+
+            // Even past ConfirmGap, hover and click aims on enemies (body, target list, CTB) are all blocked.
+            w.Aim(20, false, 1.0 + AimWalk.ConfirmGap + 0.5);
+            Assert.That(w.Want, Is.EqualTo(-1));
+            Assert.That(Walk(w, 2, 0, 2, 110), Is.EqualTo(0));
+            w.Aim(20, true, 1.0 + AimWalk.ConfirmGap + 1.0);
+            Assert.That(w.Want, Is.EqualTo(-1));
+            Assert.That(Walk(w, 2, 0, 2, 115), Is.EqualTo(0));
+
+            // Closing the target pick (or starting the action) unlocks the next turn's pick.
+            Assert.That(w.Tick(false, -1, 0, 0, 0, false, false, 2, 120, 3.0), Is.EqualTo(0));
+            Assert.That(w.ConfirmLocked, Is.False);
+            w.Aim(20, false, 3.1);
+            Assert.That(w.Want, Is.EqualTo(20));
+
+            // Whole-side ConfirmSide lock likewise blocks aims until PickClosed.
+            w.LockConfirm(4.0);
+            Assert.That(w.ConfirmLocked, Is.True);
+            w.Aim(0, true, 6.0);
+            Assert.That(w.Want, Is.EqualTo(-1));
+            w.PickClosed();
+            Assert.That(w.ConfirmLocked, Is.False);
+
+            // Press on party member 0, drift onto enemy 20 while held, release on enemy 20 -> click is on 0 only.
+            var press = new T.BodyPressTracker();
+            Assert.That(press.Step(hovered: 0, overUi: false, pressed: true, isPressed: true, released: false), Is.EqualTo(0));
+            Assert.That(press.Holding, Is.True);
+            Assert.That(press.Step(hovered: 20, overUi: false, pressed: false, isPressed: true, released: false), Is.EqualTo(-1));
+            Assert.That(press.Step(hovered: 20, overUi: false, pressed: false, isPressed: false, released: true), Is.EqualTo(-1));
+            Assert.That(press.Holding, Is.False);
+
+            // Press on empty space or UI then drag onto enemy 20 and release -> no click on 20.
+            Assert.That(press.Step(hovered: -1, overUi: false, pressed: true, isPressed: true, released: false), Is.EqualTo(-1));
+            Assert.That(press.Step(hovered: 20, overUi: false, pressed: false, isPressed: false, released: true), Is.EqualTo(-1));
+            Assert.That(press.Step(hovered: 20, overUi: true, pressed: true, isPressed: true, released: false), Is.EqualTo(-1));
+            Assert.That(press.Step(hovered: 20, overUi: false, pressed: false, isPressed: false, released: true), Is.EqualTo(-1));
         }
     }
 }

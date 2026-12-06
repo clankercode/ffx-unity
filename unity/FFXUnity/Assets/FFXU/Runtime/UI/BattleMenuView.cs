@@ -143,6 +143,12 @@ namespace FFXU.Runtime.UI
         internal int BodyHovered { get; private set; } = -1;
         internal int HoveredTarget { get; private set; } = -1;
         internal int AimWant => _aim.Want;
+        internal bool ConfirmLocked => _aim.ConfirmLocked;
+        private BodyPressTracker _bodyPress;
+        // Lane B85 (part 1): exact screen position of a left-mouse press captured on the InputSystem event itself,
+        // before any later motion in the same frame can drift Mouse.current.position onto another body.
+        private bool _pressEventPending, _lastEventLeftDown;
+        private Vector2 _pressEventPos;
         internal IReadOnlyList<(int Actor, Rect Box)> Bodies => _bodies;
         /// <summary>Lane B49, for the checks: the other side's bodies while the side can swap.</summary>
         internal IReadOnlyList<(int Actor, Rect Box)> OtherBodies => _otherBodies;
@@ -230,6 +236,24 @@ namespace FFXU.Runtime.UI
                 ConfirmSide();
                 e.StopPropagation();
             });
+            UnityEngine.InputSystem.InputSystem.onEvent += OnInputEvent;
+        }
+
+        private void OnInputEvent(UnityEngine.InputSystem.LowLevel.InputEventPtr eventPtr, UnityEngine.InputSystem.InputDevice device)
+        {
+            if (!_targeting || device is not UnityEngine.InputSystem.Mouse mouse) return;
+            if (!eventPtr.IsA<UnityEngine.InputSystem.LowLevel.StateEvent>()
+                && !eventPtr.IsA<UnityEngine.InputSystem.LowLevel.DeltaStateEvent>()) return;
+            if (!UnityEngine.InputSystem.InputControlExtensions.ReadValueFromEvent(mouse.leftButton, eventPtr, out float btn)) return;
+            bool down = btn >= 0.5f;
+            if (down && !_lastEventLeftDown && !_aim.ConfirmLocked && !_pressEventPending)
+            {
+                if (!UnityEngine.InputSystem.InputControlExtensions.ReadValueFromEvent(mouse.position, eventPtr, out Vector2 pos))
+                    pos = mouse.position.ReadValue();
+                _pressEventPos = pos;
+                _pressEventPending = true;
+            }
+            _lastEventLeftDown = down;
         }
 
         private int _lookRevision = Looks.LiveLook.Revision;
@@ -258,7 +282,7 @@ namespace FFXU.Runtime.UI
             PanelOpen = open;
             _shown = s; _targeting = open && targeting; _side = target.Side; _aimMask = target.Mask;
             _currentTarget = _targeting ? target.Character : -1;
-            if (!_targeting) { _ctbHovered = -1; _listHovered = -1; HoveredTarget = -1; }
+            if (!_targeting) { _ctbHovered = -1; _listHovered = -1; HoveredTarget = -1; _aim.PickClosed(); _bodyPress.Reset(); _pressEventPending = false; _lastEventLeftDown = false; }
             if (AimTrace && s.World.Battle && (BattleData.Shared.View.CursorType != _tracedLayout || target.Open != _tracedOpen))
             {
                 _tracedLayout = BattleData.Shared.View.CursorType; _tracedOpen = target.Open;
@@ -427,7 +451,7 @@ namespace FFXU.Runtime.UI
                     var mark = new VisualElement { pickingMode = PickingMode.Position };
                     mark.AddToClassList("target-mark");
                     _root.Add(mark);
-                    mark.RegisterCallback<ClickEvent>(e =>
+                    mark.RegisterCallback<PointerDownEvent>(e =>
                     {
                         if (e.button != 0) return;
                         int actor = (int)mark.userData;
@@ -926,9 +950,11 @@ namespace FFXU.Runtime.UI
         /// </summary>
         private void ConfirmSide()
         {
+            if (_aim.ConfirmLocked) return;
             double now = Time.realtimeSinceStartupAsDouble;
             if (now - _sideConfirmed < .4) return;
             _sideConfirmed = now;
+            _aim.LockConfirm(now);
             SideConfirms++;
             GameHost.Instance?.TapUpdates(CommandList.Confirm, 2);
         }
@@ -979,9 +1005,40 @@ namespace FFXU.Runtime.UI
             return TargetClickAction.Aim;
         }
 
+        /// <summary>
+        /// Lane B85 (part 1): tracks a mouse press-to-release over 3D battle bodies. Latches the body under the press
+        /// so a press and release that drift onto another body count as a click on the body under the press (never the
+        /// body drifted onto).
+        /// </summary>
+        internal struct BodyPressTracker
+        {
+            internal int PressedActor { get; private set; }
+            internal bool Holding { get; private set; }
+
+            internal void Reset() { PressedActor = -1; Holding = false; }
+
+            internal int Step(int hovered, bool overUi, bool pressed, bool isPressed, bool released)
+            {
+                if (!Holding)
+                {
+                    if (!pressed) return -1;
+                    if (overUi || hovered < 0) return -1;
+                    PressedActor = hovered;
+                    Holding = isPressed && !released;
+                    return hovered;
+                }
+                if (released || !isPressed)
+                {
+                    Holding = false;
+                    PressedActor = -1;
+                }
+                return -1;
+            }
+        }
+
         internal TargetClickAction ClickTarget(int actor, bool fromBody = false)
         {
-            if (_handsOpen == 0) return TargetClickAction.None;
+            if (_handsOpen == 0 || _aim.ConfirmLocked) return TargetClickAction.None;
             var action = ClickAction(actor, _currentTarget, _aim.Want, _wholeSide,
                 _targetIds.Contains(actor), _otherIds.Contains(actor), _sideIds.Contains(actor));
             switch (action)
@@ -1034,35 +1091,60 @@ namespace FFXU.Runtime.UI
                 }
                 if (mouse != null && input && Screen.width > 0 && Screen.height > 0)
                 {
-                    var at = new Vector2(pointer.x * panel.width / Screen.width, (Screen.height - pointer.y) * panel.height / Screen.height);
-                    bool overUi = _root.panel.Pick(at) is { } picked && picked != _root && picked.pickingMode == PickingMode.Position;
-                    bool click = mouse.leftButton.wasPressedThisFrame;
-                    if (!overUi)
+                    if (_aim.ConfirmLocked)
                     {
-                        if (_outline.TryPickAt(pointer, Screen.width, Screen.height, out int idPicked))
-                        {
-                            if (idPicked >= 0 && (_targetIds.Contains(idPicked) || _otherIds.Contains(idPicked)))
-                                hovered = idPicked;
-                        }
-                        else
-                        {
-                            // Fallback only while the first async ID readback is in flight.
-                            hovered = BodyAt(_bodies, at);
-                            if (_otherBodies.Count > 0)
-                            {
-                                int other = BodyAt(_otherBodies, at);
-                                if (other >= 0 && (hovered < 0 || Area(_otherBodies, other) < Area(_bodies, hovered))) hovered = other;
-                            }
-                        }
+                        _bodyPress.Reset();
+                        _pressEventPending = false;
                     }
-                    if (click && hovered >= 0) ClickTarget(hovered, fromBody: true);
+                    else
+                    {
+                        hovered = PickBodyAt(pointer, panel, out bool overUi);
+                        bool pressed = _pressEventPending || mouse.leftButton.wasPressedThisFrame;
+                        int pressHovered = hovered;
+                        bool pressOverUi = overUi;
+                        if (_pressEventPending)
+                        {
+                            _pressEventPending = false;
+                            pressHovered = PickBodyAt(_pressEventPos, panel, out pressOverUi);
+                        }
+                        int clickedActor = _bodyPress.Step(pressHovered, pressOverUi,
+                            pressed, mouse.leftButton.isPressed, mouse.leftButton.wasReleasedThisFrame);
+                        if (clickedActor >= 0) ClickTarget(clickedActor, fromBody: true);
+                    }
+                }
+                else
+                {
+                    _bodyPress.Reset();
+                    _pressEventPending = false;
                 }
             }
+            else
+            {
+                _bodyPress.Reset();
+                _pressEventPending = false;
+            }
             BodyHovered = hovered;
-            int outlineHover = _ctbHovered >= 0 ? _ctbHovered : _listHovered >= 0 ? _listHovered : hovered;
+            int outlineHover = _aim.ConfirmLocked ? -1 : _ctbHovered >= 0 ? _ctbHovered : _listHovered >= 0 ? _listHovered : hovered;
             if (outlineHover >= 0 && !_targetIds.Contains(outlineHover) && !_otherIds.Contains(outlineHover)) outlineHover = -1;
             HoveredTarget = outlineHover;
             if (s != null) _outline.Update(s, _targeting, _side, _aimMask, outlineHover, _targeting ? _pickActors : null);
+        }
+
+        private int PickBodyAt(Vector2 screenPos, Rect panel, out bool overUi)
+        {
+            var at = new Vector2(screenPos.x * panel.width / Screen.width, (Screen.height - screenPos.y) * panel.height / Screen.height);
+            overUi = _root.panel.Pick(at) is { } picked && picked != _root && picked.pickingMode == PickingMode.Position;
+            if (overUi) return -1;
+            if (_outline.TryPickAt(screenPos, Screen.width, Screen.height, out int idPicked))
+                return idPicked >= 0 && (_targetIds.Contains(idPicked) || _otherIds.Contains(idPicked)) ? idPicked : -1;
+            // Fallback only while the first async ID readback is in flight.
+            int hovered = BodyAt(_bodies, at);
+            if (_otherBodies.Count > 0)
+            {
+                int other = BodyAt(_otherBodies, at);
+                if (other >= 0 && (hovered < 0 || Area(_otherBodies, other) < Area(_bodies, hovered))) hovered = other;
+            }
+            return hovered;
         }
 
         // lane B28: the battler the game's target cursor is being walked to
@@ -1086,12 +1168,13 @@ namespace FFXU.Runtime.UI
         private void WalkAim()
         {
             if (!_targeting || _shown?.Menus.BattleTarget == null) _aim.PickClosed();
-            if (_aim.Want < 0) return;
+            if (_aim.Want < 0 && !_aim.ConfirmLocked) return;
             var host = GameHost.Instance;
             if (host == null) return;
             if (UnityEngine.InputSystem.Keyboard.current?.anyKey.wasPressedThisFrame == true
                 || UnityEngine.InputSystem.Gamepad.current is { } pad && GameInput.PressedPad(pad) != 0)
             { _aim.Cancel(); return; }
+            if (_aim.Want < 0) return;
             var s = _shown;
             var t = s?.Menus.BattleTarget;
             int wanted = _aim.Want;
@@ -1157,12 +1240,16 @@ namespace FFXU.Runtime.UI
             _bodies.Clear(); _otherBodies.Clear(); _pickActors.Clear();
             BodyHovered = HoveredTarget = _ctbHovered = _listHovered = -1;
             _aim.Cancel();
+            _bodyPress.Reset();
+            _pressEventPending = false;
+            _lastEventLeftDown = false;
             CloseReserve();
         }
 
         /// <summary>The outline's pass unhooked and its material freed (the UI's teardown).</summary>
         internal void Dispose()
         {
+            UnityEngine.InputSystem.InputSystem.onEvent -= OnInputEvent;
             CloseReserve();
             _outline.Dispose();
         }
