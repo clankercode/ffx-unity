@@ -20,10 +20,10 @@ upright share, and frames each candidate for a picture.
 
 | Place | Map | Made of | Developer save |
 | --- | --- | --- | --- |
-| Besaid falls, field | `bsil05` | map effects: three tall sheets (`fp0`, `fp4`, `fp16`, 3 to 8 draws each, about 140-200 wide and 400 high), about 25 strips (one 256×128 texture) down the cliffs, eight splashes | 11, walk 20, 21/22, 22 |
+| Besaid falls, field | `bsil05` | map effects: three tall sheets (`fp0`, `fp4`, `fp16`, 3 to 8 draws each, about 140-200 wide and 400 high), 27 strips (one 256×128 texture) down the cliffs, eight splashes | 11, walk 20, 21/22, 22 |
 | Besaid falls, battle | `bsil05_a` | map effects: two sheets (`fp0`, `fp1`, about 200 wide and 450 high), a thin fall (`fp8`), strips (`fp2`-`fp5`), spray (`fp6`) | 7, `--battle=8,0,4` |
-| Macalania Woods, Lake Road | `mcfr04` | small map effects: a thin sheet down a trunk (`fp15`, 3 draws) | 55 |
-| Mushroom Rock, valley | `kino01` | not falls: low mist sheets (`fp20`-`fp24`) | 39 |
+| Macalania Woods, Lake Road | `mcfr04` | not falls: a vertical light/mist shaft beside a trunk (`fp15`, 3 draws) | 55 |
+| Mushroom Rock, valley | `kino01` | not falls: low mist sheets (`fp20`-`fp26`) | 39 |
 | Kilika, Djose, Macalania lake, Gagazet, Calm Lands, Moonflow | `klyt01`, `djyt01`, `maca03`, `mtgz00`-`02`, `nagi00`/`01`, `kino02`/`05`/`07` | no falling water drawn in the rooms the saves start in | 17, 46, 60, 90-92, 82/86, 39-44 |
 
 What the survey ruled out:
@@ -32,7 +32,7 @@ What the survey ruled out:
   room has a fall built as map geometry. The rule keeps a size limit for that reason (below), so a dome can't count.
 - **The texture.** The effects' texture names are video-memory slots (`13888_19_0_0_256_128`), the same slot holding
   different pictures in different rooms. A texture can't name a fall.
-- Lane B43's always-1x list missed two of the field's strips (`bsil05-fp2`, `fp7`); this lane's list has them.
+- Lane B43's always-1x list missed one of the field's sheets (`bsil05-fp0`) and two strips (`bsil05-fp2`, `fp7`); this lane's list has them.
 
 Pictures of each place: the lane's report (`.scratch/falling-water/`); none are committed.
 
@@ -70,8 +70,9 @@ a cycle of the game's animation.
 
 `FallingWaterRuntime` groups the slots by effect (one frame each: top, bottom, height, the across axis) and draws in
 one pass just after the game's Main effects (`AfterRenderingTransparents + 1`): Besaid's sky and sea are effects
-too, and drawing before them hid the falls behind them. Every moving term runs on `EffectClock` (the game's clock
-between updates), so nothing steps at 30 Hz, the look follows the game speed and holds still when paused.
+too, and drawing before them hid the falls behind them. Every moving term runs on the water's clock (the game's clock
+between updates at 1×, or the normal rate above 1× with always-1x on), so nothing steps at 30 Hz and it holds still
+when paused, held or loading a room.
 
 ## The look
 
@@ -88,11 +89,11 @@ effects (`AfterRenderingTransparents + 1`), depth-tested against the scene:
 **The clock.** At 1× the water runs on the game's clock between updates (`EffectClock`). Above 1× with the always-1x
 setting on (Settings › Game, the default) it runs at the normal rate, as the game's own listed falls do (lane B43),
 so a fast game doesn't race the water; with it off it follows the game speed. It holds still while the game is
-paused, held or under the Esc menu.
+paused, held, under the Esc menu or loading a room.
 
 **Cost** (x-left, 1920×1080, Vulkan, `--exclusive`, Besaid's field falls, on against off, 2 × 8 s each): GPU +0.20 ms
-mean (+0.69 ms p95), main-thread work +0.12 ms mean (+0.64 ms p95), render thread unchanged. The budget (a guide) was 0.2 ms of GPU time and under
-0.1 ms of main-thread work.
+mean (+0.65 ms p95), main-thread work +0.05 ms mean (+0.28 ms p95), render thread unchanged (0.00 / −0.03 ms). The
+budget (a guide) was 0.2 ms of GPU time and under 0.1 ms of main-thread work.
 
 ## Checks
 
@@ -111,7 +112,8 @@ FFX_NO_STEAM=1 tools/xleft.sh run --exclusive --size 1920x1080 --timeout 300 -- 
 keeps shapes, leaves the game's falls out and draws; that the setting on Classic and F7's Classic each bring the
 game's falls back the next frame; that the water holds still while the game is held; and that at ×1, ×2 and ×4 it
 moves at about the normal rate, never stepping back or jumping more than 0.25 s in a frame. `--falling-water-shots=DIR` frames the falls
-(`--falling-water-zoom=Z`, `--falling-water-view=all` for strips and splashes too) with FFXU's UI hidden and keeps
+(`--falling-water-zoom=Z`, `--falling-water-view=all` for strips and splashes too, or a fixed world pose
+`--falling-water-cam=FX,FY,FZ,AX,AY,AZ`) with FFXU's UI hidden and keeps
 `DIR/classic.png`, `DIR/remastered.png`; `--falling-water-clip=S` adds S seconds of 60 fps frames (half size) of each
 look at each speed, `DIR/<look>-x<speed>/0000.jpg` (`ffmpeg -framerate 60`); `--falling-water-cost=S` measures S
 seconds each of off, on, off, on at 1×, uncapped: the main thread's work minus its waits, the render thread and the
