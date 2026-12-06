@@ -60,6 +60,7 @@ namespace FFXU.Runtime
                 bool shift = keys.leftShiftKey.isPressed || keys.rightShiftKey.isPressed;
                 SetMode(host, shift && !_compact, !shift && !_full);
             }
+            if (_compact || _full) UI.SafeArea.SyncReference(_panel);
             double now = Time.realtimeSinceStartupAsDouble;
             if ((!_compact && !_full && !_request) || now < _next) return;
             _next = now + .25;
@@ -147,6 +148,9 @@ namespace FFXU.Runtime
         private void CreatePanel()
         {
             _panel = ScriptableObject.CreateInstance<PanelSettings>();
+            _panel.scaleMode = PanelScaleMode.ScaleWithScreenSize;
+            _panel.referenceResolution = UI.SafeArea.Reference(Screen.width, Screen.height);
+            _panel.screenMatchMode = PanelScreenMatchMode.Expand;
             _panel.sortingOrder = 42;
             _panel.themeStyleSheet = Resources.Load<ThemeStyleSheet>("StateOverlayTheme");
             _layer = new GameObject("Developer panel");
@@ -159,7 +163,9 @@ namespace FFXU.Runtime
 
         private void CreateContent(VisualElement root)
         {
-            root.Clear(); root.pickingMode = PickingMode.Ignore;
+            root.pickingMode = PickingMode.Ignore;
+            var safe = UI.SafeArea.Create(root); // lane B11
+            safe.Clear();
             var card = new VisualElement { pickingMode = _full ? PickingMode.Position : PickingMode.Ignore };
             var style = card.style;
             style.position = Position.Absolute; style.right = 12; style.top = 12;
@@ -167,7 +173,7 @@ namespace FFXU.Runtime
             style.paddingLeft = style.paddingRight = 12; style.paddingTop = style.paddingBottom = 8;
             style.backgroundColor = (Color)new Color32(25, 25, 25, 246);
             style.color = (Color)new Color32(233, 239, 244, 255);
-            root.Add(card);
+            safe.Add(card);
             var title = new Label(_full ? "DEVELOPER TOOLS  /  F12" : "STATE  /  SHIFT+F12") { pickingMode = PickingMode.Ignore };
             title.style.unityFontStyleAndWeight = FontStyle.Bold;
             var header = new VisualElement { pickingMode = PickingMode.Ignore };

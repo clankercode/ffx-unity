@@ -27,6 +27,10 @@ namespace FFXU.Runtime.UI
         internal Cloister.CloisterView Cloister { get; private set; }
         internal NameEntryView NameEntry { get; private set; }
         internal FieldMenuView Field => _field;
+        /// <summary>Lane B11: the panel's safe area (<see cref="UI.SafeArea"/>), the parent of every placed window.</summary>
+        internal VisualElement SafeArea { get; private set; }
+        /// <summary>The safe area under a panel root (the root itself where there is none, as in a self-check's panel).</summary>
+        internal static VisualElement Safe(VisualElement root) => root.Q(UI.SafeArea.Name) ?? root;
         /// <summary>For the checks: the field menu's backdrop is up.</summary>
         internal bool FieldBackdropOpen => _fieldBackdrop != null && _fieldBackdrop.Open;
         internal AnywhereLoadView OwnedSaves => _saves;
@@ -184,7 +188,7 @@ namespace FFXU.Runtime.UI
             Instance = this;
             _settings = ScriptableObject.CreateInstance<PanelSettings>();
             _settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
-            _settings.referenceResolution = new Vector2Int(1280, 720);
+            _settings.referenceResolution = FFXU.Runtime.UI.SafeArea.Reference(Screen.width, Screen.height);
             _settings.screenMatchMode = PanelScreenMatchMode.Expand;
             if (GameSettings.Flag("selftest-save-input") && float.TryParse(GameSettings.Arg("selftest-save-scale"),
                 System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float scale)
@@ -205,10 +209,12 @@ namespace FFXU.Runtime.UI
             var theme = Resources.Load<StyleSheet>("ffxu");
             if (theme != null) root.styleSheets.Add(theme);
             InstallFonts(root);
+            // lane B30: under the field menu's windows (and Ui.SafeArea), over the world
+            _fieldBackdrop = new FieldMenuBackdrop(root);
+            // lane B11: the safe area every screen places its windows in (clamped 4:3..21:9, 9:16..3:4 portrait)
+            SafeArea = UI.SafeArea.Create(root);
             Flash = new FlashScreens();
             _hud = new BattleHudView(root);
-            // lane B30: under the field menu's windows, over the world (FieldMenuView adds its panels after this)
-            _fieldBackdrop = new FieldMenuBackdrop(root);
             _field = new FieldMenuView(root, this);
             Battle = new BattleMenuView(root, this);
             _legacySaves = new SaveLoadView(root, this);
@@ -232,9 +238,11 @@ namespace FFXU.Runtime.UI
                     Debug.Log($"ffx selftest: save operation: {message}");
             };
             _bootCurtain = root.Q<VisualElement>("opening");
+            // lane B11: save toast sits in a safe-area-clamped layer above _saves (preserving draw order over the Saves page)
+            var noticeLayer = UI.SafeArea.Attach(new VisualElement { name = "save-notice-safe", pickingMode = PickingMode.Ignore }, root);
             _saveNoticeBox = new VisualElement { name = "save-notice", pickingMode = PickingMode.Ignore };
             _saveNoticeBox.AddToClassList("save-notice");
-            root.Add(_saveNoticeBox);
+            noticeLayer.Add(_saveNoticeBox);
             _saveNoticePicture = new Image { scaleMode = ScaleMode.ScaleAndCrop, pickingMode = PickingMode.Ignore };
             _saveNoticePicture.AddToClassList("save-notice-picture");
             _saveNoticeBox.Add(_saveNoticePicture);
@@ -352,6 +360,7 @@ namespace FFXU.Runtime.UI
         private void LateUpdate()
         {
             TickCursor();
+            FFXU.Runtime.UI.SafeArea.SyncReference(_settings);
             // the Saves page shows the toast of its own Quick save; any other notice (one from before the menu opened)
             // gives way to the page, as it does to the save screen, and the page's toast (placed on its panel) closes
             // with the page

@@ -1,5 +1,5 @@
-// FFXU (lane B59, intro-fire): replaces the opening campfire scene's (map 0x15d, znkd06) pyrefly cards
-// with the already-landed PyreSmoke effect (Runtime/Effects/Remaster/PyreSmoke.cs) in Remastered.
+// FFXU (lane intro-pyreflies): replaces the opening campfire scene's (map 0x15d / 0x84, znkd06) pyrefly cards
+// 1:1 with individually placed PyreSmoke pyreflies (Runtime/Effects/Remaster/PyreSmoke.cs) in Remastered.
 // Classic and --pyreflies=classic keep the game's own cards.
 #nullable enable
 using System;
@@ -11,52 +11,50 @@ namespace FFXU.Runtime.Looks.Fire
 {
     internal sealed class OpeningPyreflies : EffectReplacement
     {
-        /// <summary>The znkd06 field programs that draw the opening's spiral pyrefly cards (14592_19_0_0_512_256).</summary>
+        /// <summary>Group identifier passed to <see cref="PyreSmoke.ClearPlaced"/> so opening cleanup never disturbs death bursts.</summary>
+        internal const int OpeningGroup = 0x15D;
+
+        /// <summary>The znkd06 field programs that draw the opening's pyrefly cards (14496 heads + 14592 trails).</summary>
         internal static readonly string[] Keys =
         {
-            "znkd06-fp5",  // foreground pyreflies rising beside the party and campfire
-            "znkd06-fp6",  // mid-distance pyreflies rising over the Zanarkand ruins (left/rear)
-            "znkd06-fp17", // mid-distance pyreflies rising over the ruins (right)
+            "znkd06-fp5",  // foreground pyreflies rising beside the party and weapons hill
+            "znkd06-fp6",  // rear-left high ruins pyreflies
+            "znkd06-fp17", // mid-right ruins pyreflies
         };
 
-        private struct Emitter
-        {
-            public bool Active;
-            public Vector3 Base;
-            public float Radius;
-            public float Flight;
-            public float Timer;
-            public float Interval;
-            public uint Serial;
-        }
-
-        private readonly Emitter[] _emitters = new Emitter[Keys.Length];
         private readonly PyreSmoke? _explicitSmoke;
+        private readonly Func<bool>? _cutProvider;
+        private readonly PyreflyCardTracker _tracker = new PyreflyCardTracker();
+        private readonly bool[] _programActive = new bool[Keys.Length];
+        private EffectDrawView? _cachedDraw;
+        private Func<int, string?>? _cachedIdOf;
+        private uint _lastCaptureUpdate;
+        private uint _lastCutUpdate;
+        private bool _hasCaptureUpdate;
+        private bool _hasCutUpdate;
+        private float _captureAlpha;
         private int _started;
 
-        internal OpeningPyreflies(PyreSmoke? smoke = null)
+        internal OpeningPyreflies(PyreSmoke? smoke = null, Func<bool>? cutProvider = null)
         {
             _explicitSmoke = smoke;
-            for (int i = 0; i < _emitters.Length; i++)
-            {
-                _emitters[i].Interval = i == 0 ? 3.4f : 4.6f;
-                _emitters[i].Serial = (uint)(0x15D00 + i * 97 + 1);
-            }
+            _cutProvider = cutProvider;
         }
+
+        private bool IsCutNow() => _cutProvider != null ? _cutProvider() : GameHost.Instance?.View?.Cut == true;
 
         private PyreSmoke? Smoke => _explicitSmoke ?? EffectReplacements.Find(EffectReplacements.DeathKey) as PyreSmoke;
 
         public override int Started => _started;
-        public override int Showing
-        {
-            get
-            {
-                int n = 0;
-                for (int i = 0; i < _emitters.Length; i++) if (_emitters[i].Active) n++;
-                return n;
-            }
-        }
-        public override string Describe() => $"{Showing} opening pyrefly emitter(s) feeding landed PyreSmoke ({_started} burst(s))";
+        public override int Showing => _tracker.ActiveCount;
+        internal int LiveCardCount => _tracker.ObservedCount;
+        internal int ActiveFlyCount => _tracker.ActiveCount;
+
+        public override string Describe() =>
+            $"{ActiveFlyCount} opening pyrefly(s) on {LiveCardCount} live card(s) feeding PyreSmoke ({_started} spawned)";
+
+        internal int CopyTrackedSnapshot(PyreflyCardTracker.TrackedSnapshot[] dst) => _tracker.CopyTrackedSnapshot(dst);
+        internal int CopyObservedCards(PyreflyCardTracker.ObservedCard[] dst) => _tracker.CopyObservedCards(dst);
 
         internal static void Register(OpeningPyreflies handler)
         {
@@ -70,148 +68,220 @@ namespace FFXU.Runtime.Looks.Fire
                 EffectReplacements.Unregister(Keys[i]);
         }
 
-        private static int IndexOf(string? id)
+        private bool AnyProgramActive()
         {
-            if (id == null) return -1;
-            for (int i = 0; i < Keys.Length; i++)
-                if (string.Equals(Keys[i], id, StringComparison.Ordinal)) return i;
+            for (int i = 0; i < _programActive.Length; i++)
+                if (_programActive[i]) return true;
+            return false;
+        }
+
+        private int FirstActiveProgram()
+        {
+            for (int i = 0; i < _programActive.Length; i++)
+                if (_programActive[i]) return i;
             return -1;
         }
 
         public override void OnStart(string id, in EffectContext c)
         {
-            int idx = IndexOf(id);
+            int idx = PyreflyCardTracker.IndexOfProgram(id);
             if (idx < 0) return;
-            var smoke = Smoke;
-            if (smoke == null || !PyreSmoke.Available) return;
-
-            ref var em = ref _emitters[idx];
-            em.Active = true;
-            em.Timer = idx * 1.1f;
-            UpdateBounds(idx, id, c.Anchor, c.Camera);
-
-            // Seed one mature burst past PyreFlight.Flash (no death-explosion flash) so pyreflies are
-            // already rising gracefully as soon as the scene fades in without overcrowding the frame.
-            Emit(smoke, ref em, PyreFlight.Flash + 0.85f + idx * 0.35f);
+            _programActive[idx] = true;
         }
 
         public override void OnStop(string id, in EffectContext c)
         {
-            int idx = IndexOf(id);
+            int idx = PyreflyCardTracker.IndexOfProgram(id);
             if (idx < 0) return;
-            _emitters[idx].Active = false;
+            _programActive[idx] = false;
+            if (!AnyProgramActive())
+            {
+                var smoke = Smoke;
+                if (IsCutNow()) ClearAll(smoke);
+                else ReleaseAll(smoke);
+            }
         }
 
         public override void Tick(string id, in EffectContext c)
         {
-            int idx = IndexOf(id);
+            // If all programs already stopped and a camera cut occurs while trails are fading, clear immediately.
+            if (id == null)
+            {
+                if (!AnyProgramActive() && IsCutNow())
+                    ClearAll(Smoke);
+                return;
+            }
+            int idx = PyreflyCardTracker.IndexOfProgram(id);
             if (idx < 0) return;
+            _programActive[idx] = true;
+            if (FirstActiveProgram() != idx) return;
+
+            var draw = EffectsRuntime.Instance?.Draw;
+            if (draw == null) return;
+            if (!ReferenceEquals(draw, _cachedDraw))
+            {
+                _cachedDraw = draw;
+                _cachedIdOf = draw.IdOf;
+            }
+            var view = GameHost.Instance?.View;
+            float viewAlpha = view != null ? view.Alpha : 1f;
+            bool cut = view != null && view.Cut;
+            StepWithCapture(draw.Capture, _cachedIdOf!, draw.Capture.Update, viewAlpha, cut, in c);
+        }
+
+        internal void StepWithCapture(
+            EffectDrawView.Frame frame,
+            Func<int, string?> idOf,
+            uint captureUpdate,
+            float viewAlpha,
+            bool cut,
+            in EffectContext c)
+        {
             var smoke = Smoke;
             if (smoke == null || !PyreSmoke.Available) return;
 
-            ref var em = ref _emitters[idx];
-            if (!em.Active)
+            bool isNewCut = cut && (!_hasCutUpdate || captureUpdate != _lastCutUpdate);
+            bool discontinuity = _hasCaptureUpdate && (captureUpdate < _lastCaptureUpdate || captureUpdate - _lastCaptureUpdate > 30u);
+            bool hardCut = isNewCut || discontinuity;
+            bool newCapture = !_hasCaptureUpdate || captureUpdate != _lastCaptureUpdate || hardCut;
+            if (newCapture)
             {
-                OnStart(id, c);
-                return;
-            }
-            UpdateBounds(idx, id, c.Anchor, c.Camera);
-            if (c.Dt <= 0f) return;
-
-            em.Timer += c.Dt;
-            if (em.Timer >= em.Interval)
-            {
-                em.Timer -= em.Interval;
-                if (em.Timer >= em.Interval) em.Timer = 0f;
-                Emit(smoke, ref em, PyreFlight.Flash + 0.02f);
-            }
-        }
-
-        private void UpdateBounds(int idx, string id, in Matrix4x4 anchor, Camera? camera)
-        {
-            ref var em = ref _emitters[idx];
-            Vector3 centre = anchor.GetColumn(3);
-            float radius = idx == 0 ? 16f : 14f;
-            float flight = idx == 0 ? 22f : 26f;
-
-            var draw = EffectsRuntime.Instance?.Draw;
-            if (draw != null && MeasureEmitter(draw.Capture, draw.IdOf, id, out var measuredBase, out float r, out float h))
-            {
-                centre = measuredBase;
-                radius = r;
-                flight = Mathf.Clamp(h * 0.85f, 12f, 34f);
-            }
-            else
-            {
-                centre.y -= 6f;
-            }
-
-            em.Base = centre;
-            em.Radius = radius;
-            em.Flight = camera != null ? Mathf.Max(flight, PyreSmoke.FlightScale(radius * 0.55f, centre, camera)) : flight;
-        }
-
-        private void Emit(PyreSmoke smoke, ref Emitter em, float startTime)
-        {
-            uint seed = em.Serial * 2654435761u + 17u;
-            em.Serial++;
-            // Slight random drift in spawn centre inside the emitter's footprint so bursts don't repeat identically.
-            float ox = (PyreFlight.Rand(seed, 0, 71) * 2f - 1f) * em.Radius * 0.35f;
-            float oz = (PyreFlight.Rand(seed, 0, 72) * 2f - 1f) * em.Radius * 0.35f;
-            Vector3 pos = new Vector3(em.Base.x + ox, em.Base.y, em.Base.z + oz);
-            smoke.Play(pos, em.Radius, seed, 0, startTime, em.Flight);
-            _started++;
-        }
-
-        private static bool MeasureEmitter(EffectDrawView.Frame frame, Func<int, string?> idOf, string targetId, out Vector3 basePos, out float radius, out float height)
-        {
-            basePos = default;
-            radius = 15f;
-            height = 24f;
-            Vector3 min = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
-            Vector3 max = new Vector3(float.MinValue, float.MinValue, float.MinValue);
-            bool found = false;
-
-            for (int i = 0; i < frame.Draws.Count; i++)
-            {
-                var d = frame.Draws[i];
-                if (d.Pass > EffectDrawView.PassDtt || d.Vertices == 0) continue;
-                if (!string.Equals(idOf(i), targetId, StringComparison.Ordinal)) continue;
-                int end = Math.Min(d.First + d.Vertices, frame.Positions.Length);
-                for (int v = d.First; v < end; v++)
+                _hasCaptureUpdate = true;
+                _lastCaptureUpdate = captureUpdate;
+                if (hardCut)
                 {
-                    var p = frame.Positions[v];
-                    if (!EffectDrawView.ValidPoint(p)) continue;
-                    if (p.x < min.x) min.x = p.x;
-                    if (p.y < min.y) min.y = p.y;
-                    if (p.z < min.z) min.z = p.z;
-                    if (p.x > max.x) max.x = p.x;
-                    if (p.y > max.y) max.y = p.y;
-                    if (p.z > max.z) max.z = p.z;
-                    found = true;
+                    if (cut) { _hasCutUpdate = true; _lastCutUpdate = captureUpdate; }
+                    smoke.ClearPlaced(OpeningGroup);
+                    _captureAlpha = 1f;
+                }
+                else
+                {
+                    _captureAlpha = Mathf.Clamp01(viewAlpha);
+                }
+
+                _tracker.Ingest(frame, idOf, captureUpdate, hardCut);
+
+                if (!hardCut)
+                {
+                    for (int i = 0; i < _tracker.RetiredCount; i++)
+                        smoke.ReleasePlaced(_tracker.RetiredHandle(i));
                 }
             }
+            else if (c.Dt > 0f)
+            {
+                float clamped = Mathf.Clamp01(viewAlpha);
+                if (clamped > _captureAlpha) _captureAlpha = clamped;
+            }
 
-            if (!found) return false;
-            float spanX = max.x - min.x;
-            float spanY = max.y - min.y;
-            float spanZ = max.z - min.z;
-            radius = Mathf.Clamp(Mathf.Max(spanX, spanZ) * 0.42f, 8f, 26f);
-            height = Mathf.Clamp(spanY, 12f, 40f);
-            basePos = new Vector3((min.x + max.x) * 0.5f, min.y + spanY * 0.15f, (min.z + max.z) * 0.5f);
-            return true;
+            float alpha = _captureAlpha;
+            float dt = c.Dt;
+
+            for (int i = 0; i < PyreflyCardTracker.MaxTracked; i++)
+            {
+                ref var t = ref _tracker.Slot(i);
+                if (!t.Active) continue;
+
+                bool alreadySpawned = t.Handle.IsValid;
+                if (alreadySpawned && dt > 0f) t.Age += dt;
+
+                Vector3 basePos = t.HasPrev ? Vector3.Lerp(t.PrevPos, t.CurPos, alpha) : t.CurPos;
+                float light = t.HasPrev ? Mathf.Lerp(t.PrevAlpha, t.CurAlpha, alpha) : t.CurAlpha;
+                Vector3 renderPos = basePos + ComputeWander(in t, light);
+                t.LastRenderPos = renderPos;
+                t.LastRenderAlpha = light;
+
+                float history = HistoryForProgram(t.ProgIdx);
+                float trailScale = Mathf.Clamp(t.HeadWidth * 1.9f, 1.0f, 5.5f);
+                float driftScale = Mathf.Clamp(t.HeadWidth * 0.30f, 0.15f, 1.4f);
+                float heroBoost = t.ProgIdx == 0 && t.HasHeroFlare ? 1.25f : 1.0f;
+
+                if (!alreadySpawned)
+                {
+                    t.Handle = smoke.SpawnPlaced(
+                        renderPos, light, t.HeadWidth, t.Seed,
+                        trailScale: trailScale,
+                        driftScale: driftScale,
+                        history: history,
+                        group: OpeningGroup,
+                        hueOverride: t.Hue,
+                        heroBoost: heroBoost);
+                    if (t.Handle.IsValid)
+                    {
+                        _started++;
+                        if (t.JustSpawned && t.SpawnObservedIdx >= 0)
+                        {
+                            ref readonly var obs = ref _tracker.Observed(t.SpawnObservedIdx);
+                            if (obs.SeedCount >= 2 && obs.Alpha > 0.15f)
+                            {
+                                float span = history * Mathf.Clamp01(obs.TrailQuadCount / 30f);
+                                smoke.SeedPlacedTrail(t.Handle, _tracker.SeedBuffer, obs.SeedOffset, obs.SeedCount, light, span);
+                                smoke.UpdatePlaced(t.Handle, renderPos, light, t.HeadWidth, 0f);
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    smoke.UpdatePlaced(
+                        t.Handle, renderPos, light, t.HeadWidth, dt,
+                        resetTrail: false,
+                        trailScale: trailScale,
+                        heroBoost: heroBoost);
+                }
+
+                t.JustSpawned = false;
+                t.SpawnObservedIdx = -1;
+            }
+
+            smoke.NotePlacedContext(c.Camera, c.Gamma);
+        }
+
+        internal static float HistoryForProgram(int progIdx) =>
+            progIdx == 0 ? 0.85f : progIdx == 1 ? 0.50f : 0.70f;
+
+        private static Vector3 ComputeWander(in PyreflyCardTracker.TrackedFly t, float light)
+        {
+            if (t.Age <= 0f || light <= 0.002f) return Vector3.zero;
+            float amp = Mathf.Min(0.18f, t.HeadWidth * 0.12f) * Mathf.Clamp01(t.Age / 0.5f) * light;
+            if (amp <= 1e-5f) return Vector3.zero;
+            float px = PyreFlight.Rand(t.Seed, 0, 31) * 6.2831853f;
+            float py = PyreFlight.Rand(t.Seed, 0, 32) * 6.2831853f;
+            float pz = PyreFlight.Rand(t.Seed, 0, 33) * 6.2831853f;
+            return new Vector3(
+                Mathf.Sin(t.Age * 2.3f + px),
+                Mathf.Sin(t.Age * 1.9f + py) * 0.65f,
+                Mathf.Cos(t.Age * 2.1f + pz)) * amp;
+        }
+
+        private void ClearAll(PyreSmoke? smoke)
+        {
+            _tracker.Clear();
+            _hasCaptureUpdate = false;
+            _hasCutUpdate = false;
+            _captureAlpha = 0f;
+            smoke?.ClearPlaced(OpeningGroup);
+        }
+
+        private void ReleaseAll(PyreSmoke? smoke)
+        {
+            if (smoke != null)
+            {
+                for (int i = 0; i < PyreflyCardTracker.MaxTracked; i++)
+                {
+                    ref var t = ref _tracker.Slot(i);
+                    if (t.Active && t.Handle.IsValid) smoke.ReleasePlaced(t.Handle);
+                }
+            }
+            _tracker.Clear();
+            _hasCaptureUpdate = false;
+            _hasCutUpdate = false;
+            _captureAlpha = 0f;
         }
 
         public override void Kill()
         {
-            bool hadActive = false;
-            for (int i = 0; i < _emitters.Length; i++)
-            {
-                hadActive |= _emitters[i].Active;
-                _emitters[i].Active = false;
-                _emitters[i].Timer = 0f;
-            }
-            if (hadActive) Smoke?.Kill();
+            for (int i = 0; i < _programActive.Length; i++) _programActive[i] = false;
+            ClearAll(Smoke);
         }
     }
 }

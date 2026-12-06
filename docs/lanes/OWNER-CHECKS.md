@@ -527,6 +527,42 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     wrap within their row instead of running under each other. Is any row hidden, cut or overlapped at your size?
     Result:
 
+75. **Effects cost less on update frames** (lane B76 `fx-capture-cost`; landed d3f97519; in the first build after
+    060). Nothing should look different: the effects (fire, sparks, pyreflies, battle magic) are built from the game's
+    draws as before, only with less work. Their share of a game update in Besaid fell from about 3.3 ms to 0.9 ms
+    (Classic Besaid 276 → 302 fps on x-left). Walk Besaid and fight a battle with spells in both looks: does any effect
+    look different, flicker, or go missing?
+    Result:
+
+76. **Any window shape: wide, ultrawide, portrait, and resizing** (lane B11 `viewport`; landed 7819de01; in the first
+    build after 061). At 16:9 nothing should change. Resize the window to other shapes (ultrawide 21:9 or 32:9, 4:3,
+    tall or portrait) and drag its edges:
+    - the 3D view keeps the game's 4:3 box and adds view at the sides when wider (above or below when taller);
+    - menus, the battle HUD, saves, F9/F12 and the welcome card stay in a centred box instead of running to the
+      far edges;
+    - wide cutscenes have the strips past 16:9 blurred and darkened (Settings › Display › Cutscene width: 16:9, 21:9
+      or Full);
+    - movies have a soft, dim wash of the movie in the bars, not hard black;
+    - resizing should not flash the whole window black (a one-frame dark strip on a growing edge can remain on X11).
+    Does anything get cut off, stretched, or land in the wrong place at your window shapes?
+    Result:
+
+77. **The opening's pyreflies follow the game's own** (lane B79 `intro-pyreflies`; landed 89d67ac0; in the first
+    build after 061). In Remastered, the pyreflies in the opening (the Zanarkand campfire, before and after the cut,
+    and again after New Game) are now one soft, smoky pyrefly for each of the game's own: the same number in the
+    same places, moving the same way (5-6 near Brotherhood's hill, 1-2 far over the ruins, 3-4 after the cut), not a
+    cloud of bursts. Fiend deaths are unchanged. Watch the opening in Remastered and switch with F7: do they sit where
+    Classic's do, too many or too few, and do they look right?
+    Result:
+78. **Pause while minimized, and a frame limit when unfocused** (lane B81 `min-pause`; landed 69530e3f; in the
+    first build after 061). Settings › Display has two new rows under "In the background": **Pause while
+    minimized** (Off by default) pauses the game and its sound only while the window is minimized, never when it is
+    just behind another window; **Frame limit when unfocused** (30 by default; 15, 30, 60, 90 or Unlimited) caps the
+    frame rate while another window has focus. Turn Pause on, minimize during a battle, a cutscene and a movie for a
+    while, and restore: does everything pick up where it stopped, in sync, with no jump? Is the CPU use low while
+    minimized? (Saved play time still counts while minimized; that's a follow-up.)
+    Result:
+
 ## Done
 
 (None yet.)
