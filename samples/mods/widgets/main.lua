@@ -5,10 +5,17 @@ local picked = 1
 local clicks = 0
 local choices = { "Remastered look", "Classic look", "Either" }
 
-local function draw()
+-- what the window last showed: it is rebuilt only when one of these changes (a window spec each update would
+-- cost the mod's frame budget for nothing)
+local shown = {}
+
+local function draw(force)
   local s = ffxu.state
   local hp, most = 0, 0
   for _, m in ipairs(s.party) do hp, most = hp + m.hp, most + m.max_hp end
+  if not force and shown.map == s.map_name and shown.story == s.story and shown.gil == s.gil
+    and shown.hp == hp and shown.most == most then return end
+  shown.map, shown.story, shown.gil, shown.hp, shown.most = s.map_name, s.story, s.gil, hp, most
   ffxu.ui.window("all", {
     title = ffxu.settings.title or "Widgets",
     anchor = "left", y = 40, width = 250,
@@ -24,17 +31,19 @@ local function draw()
       { "list", choices, selected = picked, on_select = function(i)
         picked = i
         ffxu.log("picked " .. choices[i])
+        draw(true)
       end },
       { "button", "Clicked " .. clicks .. " times", on_click = function()
         clicks = clicks + 1
         ffxu.log("clicked " .. clicks)
-        draw()
+        draw(true)
       end },
     },
   })
 end
 
 local open = {}
+local last = {}
 local function labels()
   local seen = {}
   for _, b in ipairs(ffxu.state.battlers) do
@@ -42,15 +51,20 @@ local function labels()
       local id = "hp" .. b.index
       seen[id] = true
       open[id] = true
-      ffxu.ui.window(id, {
-        follow = b.index, area = "full", y = -10, show = "battle", width = 120,
-        items = { { "bar", b.max_hp > 0 and b.hp / b.max_hp or 0, label = b.name, value = tostring(b.hp),
-          color = b.acting and "gold" or "hp" } },
-      })
+      -- the window follows the battler by itself; it is rebuilt only when its numbers change
+      local key = b.hp .. "/" .. b.max_hp .. (b.acting and "*" or "")
+      if last[id] ~= key then
+        last[id] = key
+        ffxu.ui.window(id, {
+          follow = b.index, area = "full", y = -10, show = "battle", width = 120,
+          items = { { "bar", b.max_hp > 0 and b.hp / b.max_hp or 0, label = b.name, value = tostring(b.hp),
+            color = b.acting and "gold" or "hp" } },
+        })
+      end
     end
   end
   for id in pairs(open) do
-    if not seen[id] then ffxu.ui.close(id) open[id] = nil end
+    if not seen[id] then ffxu.ui.close(id) open[id] = nil last[id] = nil end
   end
 end
 

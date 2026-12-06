@@ -482,6 +482,25 @@ namespace FFXU.Modding
             return true;
         }
 
+        /// <summary>What the game UI's panel picks at <paramref name="screen"/> (Input System pixels), for the self-test's
+        /// failure line: the element's name and classes, or "(nothing)".</summary>
+        internal string PickedAt(Vector2 screen)
+        {
+            if (_safe?.panel is not { } panel) return "(no panel)";
+            var at = RuntimePanelUtils.ScreenToPanel(panel, new Vector2(screen.x, Screen.height - screen.y));
+            var hit = panel.Pick(at);
+            if (hit == null) return $"(nothing at {at})";
+            var b = new System.Text.StringBuilder();
+            for (var e = hit; e != null && b.Length < 300; e = e.parent)
+            {
+                if (b.Length > 0) b.Append(" < ");
+                b.Append(e.GetType().Name);
+                if (!string.IsNullOrEmpty(e.name)) b.Append('#').Append(e.name);
+                foreach (var c in e.GetClasses()) { b.Append('.').Append(c); break; }
+            }
+            return $"{b} at {at}";
+        }
+
         /// <summary>The title a window shows now, or null when it isn't drawn (for the self-test).</summary>
         internal string Drawn(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown ? v.Title.text : null;
 
