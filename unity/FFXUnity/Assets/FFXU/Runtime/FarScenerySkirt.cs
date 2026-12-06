@@ -141,28 +141,27 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
-        /// Builds a downward skirt mesh in <paramref name="source"/>'s local space from the open bottom-rim boundary
-        /// edges of <paramref name="submesh"/>. Returns null if no valid bottom rim is found or if a blended rim
-        /// already fades out below <see cref="MinBlendedRimAlpha"/>.
+        /// Whether an unmarked (<c>DobjKind != 1</c>) non-water shell sits strictly above another wide, centered
+        /// perimeter shell in the room (e.g. S.S. Liki <c>slik11</c>'s upper sky dome resting on top of a lower
+        /// ocean/underwater cylinder) and should therefore not be extruded downward over that lower scenery.
         /// </summary>
-        internal static Mesh? BuildSkirtMesh(Mesh source, int submesh, float yBottom, bool isWater, bool blended, out int triangleCount)
-        {
-            triangleCount = 0;
-            if (source == null || submesh < 0 || submesh >= source.subMeshCount) return null;
-            var tris = source.GetTriangles(submesh);
-            if (tris == null || tris.Length < 3) return null;
-            var srcVerts = source.vertices;
-            if (srcVerts == null || srcVerts.Length == 0) return null;
+        internal static bool IsAboveLowerPerimeterShell(bool farBackground, bool water, float minY, float lowestWideShellMinY, float roomWidth) =>
+            !farBackground && !water && float.IsFinite(lowestWideShellMinY)
+            && minY > lowestWideShellMinY + Mathf.Max(5f, 0.03f * roomWidth);
 
-            // Compute submesh bounds from referenced vertices only.
+        /// <summary>
+        /// Computes the map-space axis-aligned bounds of <paramref name="tris"/> in <paramref name="mapVerts"/>.
+        /// </summary>
+        private static bool TryComputeBounds(Vector3[] mapVerts, int[] tris, out Bounds bounds)
+        {
             float minX = float.PositiveInfinity, maxX = float.NegativeInfinity;
             float minY = float.PositiveInfinity, maxY = float.NegativeInfinity;
             float minZ = float.PositiveInfinity, maxZ = float.NegativeInfinity;
             for (int i = 0; i < tris.Length; i++)
             {
                 int vi = tris[i];
-                if (vi < 0 || vi >= srcVerts.Length) continue;
-                var v = srcVerts[vi];
+                if (vi < 0 || vi >= mapVerts.Length) continue;
+                var v = mapVerts[vi];
                 if (v.x < minX) minX = v.x;
                 if (v.x > maxX) maxX = v.x;
                 if (v.y < minY) minY = v.y;
@@ -170,24 +169,99 @@ namespace FFXU.Runtime
                 if (v.z < minZ) minZ = v.z;
                 if (v.z > maxZ) maxZ = v.z;
             }
-            if (!float.IsFinite(minY)) return null;
+            if (!float.IsFinite(minY)) { bounds = default; return false; }
+            bounds = new Bounds();
+            bounds.SetMinMax(new Vector3(minX, minY, minZ), new Vector3(maxX, maxY, maxZ));
+            return true;
+        }
+
+        private static Bounds TransformBounds(Bounds local, Matrix4x4 m)
+        {
+            if (m.isIdentity) return local;
+            var c = local.center;
+            var e = local.extents;
+            var worldC = m.MultiplyPoint3x4(c);
+            float ex = Mathf.Abs(m.m00) * e.x + Mathf.Abs(m.m01) * e.y + Mathf.Abs(m.m02) * e.z;
+            float ey = Mathf.Abs(m.m10) * e.x + Mathf.Abs(m.m11) * e.y + Mathf.Abs(m.m12) * e.z;
+            float ez = Mathf.Abs(m.m20) * e.x + Mathf.Abs(m.m21) * e.y + Mathf.Abs(m.m22) * e.z;
+            return new Bounds(worldC, new Vector3(ex * 2f, ey * 2f, ez * 2f));
+        }
+
+        private static bool IsWideCenteredVerticalShell(Bounds b, float roomWidth)
+        {
+            var size = b.size;
+            float width = Mathf.Max(size.x, size.z);
+            if (!(width > 0f) || width < 0.65f * roomWidth || width < MinUnmarkedWidth || size.y < 0.015f * width)
+                return false;
+            var c = b.center;
+            return Mathf.Abs(c.x) <= 0.2f * width && Mathf.Abs(c.z) <= 0.2f * width;
+        }
+
+        /// <summary>
+        /// Builds a downward skirt mesh in <paramref name="source"/>'s local space from the open bottom-rim boundary
+        /// edges of <paramref name="submesh"/>. Returns null if no valid bottom rim is found or if a blended rim
+        /// already fades out below <see cref="MinBlendedRimAlpha"/>.
+        /// </summary>
+        internal static Mesh? BuildSkirtMesh(Mesh source, int submesh, float yBottom, bool isWater, bool blended, out int triangleCount) =>
+            BuildSkirtMesh(source, submesh, yBottom, isWater, blended, Matrix4x4.identity, out triangleCount);
+
+        /// <summary>
+        /// Transform-aware overload: evaluates bounds, boundary edges (welded across all submeshes of
+        /// <paramref name="source"/>), bottom rim, and downward extrusion in map space via <paramref name="localToMap"/>,
+        /// then maps output vertices back into <paramref name="source"/>'s local space.
+        /// </summary>
+        internal static Mesh? BuildSkirtMesh(Mesh source, int submesh, float yBottom, bool isWater, bool blended, Matrix4x4 localToMap, out int triangleCount)
+        {
+            triangleCount = 0;
+            if (source == null || submesh < 0 || submesh >= source.subMeshCount) return null;
+            if (Mathf.Abs(localToMap.determinant) < 1e-6f) return null;
+            var tris = source.GetTriangles(submesh);
+            if (tris == null || tris.Length < 3) return null;
+            var srcVerts = source.vertices;
+            if (srcVerts == null || srcVerts.Length == 0) return null;
+
+            bool isIdentity = localToMap.isIdentity;
+            Matrix4x4 mapToLocal = isIdentity ? Matrix4x4.identity : localToMap.inverse;
+            Vector3[] mapVerts;
+            if (isIdentity)
+            {
+                mapVerts = srcVerts;
+            }
+            else
+            {
+                mapVerts = new Vector3[srcVerts.Length];
+                for (int i = 0; i < srcVerts.Length; i++) mapVerts[i] = localToMap.MultiplyPoint3x4(srcVerts[i]);
+            }
+
+            if (!TryComputeBounds(mapVerts, tris, out var subBounds)) return null;
+            float minX = subBounds.min.x, maxX = subBounds.max.x;
+            float minY = subBounds.min.y, maxY = subBounds.max.y;
+            float minZ = subBounds.min.z, maxZ = subBounds.max.z;
             float height = maxY - minY;
             float width = Mathf.Max(maxX - minX, maxZ - minZ);
             if (!(width > 0f) || height < 0.01f * width) return null;
 
-            // Count undirected boundary edges using quantized positions so split UV-seam vertices weld cleanly.
+            // Count undirected boundary edges across ALL submeshes of this mesh in map space so shared seams between
+            // upper and lower submeshes weld cleanly (count >= 2) and are never mistaken for open bottom rims.
             var edgeCount = new Dictionary<UndirectedEdge, int>(tris.Length);
             var edgeInfo = new Dictionary<UndirectedEdge, RimEdge>(tris.Length);
-            for (int i = 0; i + 2 < tris.Length; i += 3)
+            int subMeshCount = source.subMeshCount;
+            for (int sm = 0; sm < subMeshCount; sm++)
             {
-                int i0 = tris[i], i1 = tris[i + 1], i2 = tris[i + 2];
-                if (i0 < 0 || i1 < 0 || i2 < 0 || i0 >= srcVerts.Length || i1 >= srcVerts.Length || i2 >= srcVerts.Length) continue;
-                var q0 = new QuantizedPos(srcVerts[i0]);
-                var q1 = new QuantizedPos(srcVerts[i1]);
-                var q2 = new QuantizedPos(srcVerts[i2]);
-                CountEdge(edgeCount, edgeInfo, q0, q1, i0, i1, i2);
-                CountEdge(edgeCount, edgeInfo, q1, q2, i1, i2, i0);
-                CountEdge(edgeCount, edgeInfo, q2, q0, i2, i0, i1);
+                var smTris = sm == submesh ? tris : source.GetTriangles(sm);
+                if (smTris == null || smTris.Length < 3) continue;
+                bool record = sm == submesh;
+                for (int i = 0; i + 2 < smTris.Length; i += 3)
+                {
+                    int i0 = smTris[i], i1 = smTris[i + 1], i2 = smTris[i + 2];
+                    if (i0 < 0 || i1 < 0 || i2 < 0 || i0 >= mapVerts.Length || i1 >= mapVerts.Length || i2 >= mapVerts.Length) continue;
+                    var q0 = new QuantizedPos(mapVerts[i0]);
+                    var q1 = new QuantizedPos(mapVerts[i1]);
+                    var q2 = new QuantizedPos(mapVerts[i2]);
+                    CountEdge(edgeCount, edgeInfo, record, q0, q1, i0, i1, i2);
+                    CountEdge(edgeCount, edgeInfo, record, q1, q2, i1, i2, i0);
+                    CountEdge(edgeCount, edgeInfo, record, q2, q0, i2, i0, i1);
+                }
             }
 
             float yThresh = minY + Mathf.Max(2f, 0.20f * height);
@@ -195,16 +269,16 @@ namespace FFXU.Runtime
             float cz = 0.5f * (minZ + maxZ);
             var rim = new List<RimEdge>();
             int sectorMask = 0;
-            foreach (var pair in edgeCount)
+            foreach (var pair in edgeInfo)
             {
-                if (pair.Value != 1) continue;
-                var e = edgeInfo[pair.Key];
-                var va = srcVerts[e.A];
-                var vb = srcVerts[e.B];
-                var vc = srcVerts[e.C];
+                if (!edgeCount.TryGetValue(pair.Key, out int cnt) || cnt != 1) continue;
+                var e = pair.Value;
+                var va = mapVerts[e.A];
+                var vb = mapVerts[e.B];
+                var vc = mapVerts[e.C];
                 if (Mathf.Max(va.y, vb.y) > yThresh) continue;
                 float midY = 0.5f * (va.y + vb.y);
-                if (vc.y <= midY + 1e-3f) continue; // triangle must sit above the bottom rim
+                if (vc.y <= midY + 1e-3f) continue; // triangle must sit above the bottom rim in map space
                 float dx = vb.x - va.x, dz = vb.z - va.z;
                 float horizLen = Mathf.Sqrt(dx * dx + dz * dz);
                 if (horizLen < 0.5f * Mathf.Abs(vb.y - va.y) || horizLen < 1e-3f) continue;
@@ -261,17 +335,19 @@ namespace FFXU.Runtime
             for (int i = 0; i < rim.Count; i++)
             {
                 var e = rim[i];
-                var va = srcVerts[e.A];
-                var vb = srcVerts[e.B];
-                var vc = srcVerts[e.C];
-                float botY = Mathf.Min(yBottom, Mathf.Min(va.y, vb.y) - 10f);
-                var vaBot = new Vector3(va.x, botY, va.z);
-                var vbBot = new Vector3(vb.x, botY, vb.z);
+                var vaMap = mapVerts[e.A];
+                var vbMap = mapVerts[e.B];
+                var vcMap = mapVerts[e.C];
+                float botY = Mathf.Min(yBottom, Mathf.Min(vaMap.y, vbMap.y) - 10f);
+                var vaBotMap = new Vector3(vaMap.x, botY, vaMap.z);
+                var vbBotMap = new Vector3(vbMap.x, botY, vbMap.z);
+                var vaBot = isIdentity ? vaBotMap : mapToLocal.MultiplyPoint3x4(vaBotMap);
+                var vbBot = isIdentity ? vbBotMap : mapToLocal.MultiplyPoint3x4(vbBotMap);
 
                 int vBase = i * 4;
                 // Vertices: 0=B (top), 1=A (top), 2=A_bot, 3=B_bot.
-                outVerts[vBase] = vb;
-                outVerts[vBase + 1] = va;
+                outVerts[vBase] = srcVerts[e.B];
+                outVerts[vBase + 1] = srcVerts[e.A];
                 outVerts[vBase + 2] = vaBot;
                 outVerts[vBase + 3] = vbBot;
 
@@ -296,12 +372,12 @@ namespace FFXU.Runtime
                     Vector2 uaBot = ua, ubBot = ub;
                     if (isWater)
                     {
-                        float dyTri = vc.y - 0.5f * (va.y + vb.y);
+                        float dyTri = vcMap.y - 0.5f * (vaMap.y + vbMap.y);
                         if (dyTri > 1e-3f)
                         {
                             float dvPerY = Mathf.Clamp((srcUv0[e.C].y - 0.5f * (ua.y + ub.y)) / dyTri, -MaxWaterUvSlope, MaxWaterUvSlope);
-                            uaBot.y = ua.y + dvPerY * (botY - va.y);
-                            ubBot.y = ub.y + dvPerY * (botY - vb.y);
+                            uaBot.y = ua.y + dvPerY * (botY - vaMap.y);
+                            ubBot.y = ub.y + dvPerY * (botY - vbMap.y);
                         }
                     }
                     outUv0[vBase] = ub;
@@ -317,12 +393,12 @@ namespace FFXU.Runtime
                     Vector2 uaBot = ua, ubBot = ub;
                     if (isWater)
                     {
-                        float dyTri = vc.y - 0.5f * (va.y + vb.y);
+                        float dyTri = vcMap.y - 0.5f * (vaMap.y + vbMap.y);
                         if (dyTri > 1e-3f)
                         {
                             float dvPerY = Mathf.Clamp((srcUv1[e.C].y - 0.5f * (ua.y + ub.y)) / dyTri, -MaxWaterUvSlope, MaxWaterUvSlope);
-                            uaBot.y = ua.y + dvPerY * (botY - va.y);
-                            ubBot.y = ub.y + dvPerY * (botY - vb.y);
+                            uaBot.y = ua.y + dvPerY * (botY - vaMap.y);
+                            ubBot.y = ub.y + dvPerY * (botY - vbMap.y);
                         }
                     }
                     outUv1[vBase] = ub;
@@ -363,8 +439,10 @@ namespace FFXU.Runtime
             if (addCap)
             {
                 float inv = 1f / rim.Count;
-                outVerts[centerIndex] = new Vector3(cx, yBottom, cz);
-                if (outNorms != null) outNorms[centerIndex] = Vector3.up;
+                var centerMap = new Vector3(cx, yBottom, cz);
+                outVerts[centerIndex] = isIdentity ? centerMap : mapToLocal.MultiplyPoint3x4(centerMap);
+                if (outNorms != null)
+                    outNorms[centerIndex] = isIdentity ? Vector3.up : mapToLocal.MultiplyVector(Vector3.up).normalized;
                 if (outTans != null) outTans[centerIndex] = new Vector4(1f, 0f, 0f, 1f);
                 if (outUv0 != null) outUv0[centerIndex] = avgUv0 * inv;
                 if (outUv1 != null) outUv1[centerIndex] = avgUv1 * inv;
@@ -396,12 +474,30 @@ namespace FFXU.Runtime
         private static void CountEdge(
             Dictionary<UndirectedEdge, int> counts,
             Dictionary<UndirectedEdge, RimEdge> info,
+            bool record,
             QuantizedPos qa, QuantizedPos qb, int ia, int ib, int ic)
         {
             if (qa.Equals(qb)) return;
             var key = new UndirectedEdge(qa, qb);
             if (counts.TryGetValue(key, out int n)) counts[key] = n + 1;
-            else { counts[key] = 1; info[key] = new RimEdge(ia, ib, ic); }
+            else counts[key] = 1;
+            if (record && !info.ContainsKey(key)) info[key] = new RimEdge(ia, ib, ic);
+        }
+
+        private readonly struct SubmeshCandidate
+        {
+            public readonly ClassicLibrary.Part Part;
+            public readonly int Submesh;
+            public readonly Material Material;
+            public readonly Matrix4x4 LocalToMap;
+            public readonly bool Water;
+            public readonly float MinY;
+            public readonly float Width;
+            public SubmeshCandidate(ClassicLibrary.Part part, int submesh, Material material, Matrix4x4 localToMap, bool water, float minY, float width)
+            {
+                Part = part; Submesh = submesh; Material = material; LocalToMap = localToMap;
+                Water = water; MinY = minY; Width = width;
+            }
         }
 
         /// <summary>
@@ -418,19 +514,40 @@ namespace FFXU.Runtime
             var parts = model.Parts;
             if (parts.Count == 0) return 0;
 
-            float roomWidth = SkyToggle.RoomWidth(parts);
-            if (!(roomWidth > 0f)) return 0;
-
+            Matrix4x4 rootWorldToLocal = model.Root != null ? model.Root.transform.worldToLocalMatrix : Matrix4x4.identity;
+            var partTransforms = new Matrix4x4[parts.Count];
+            float far = 0f;
             float roomMinY = float.PositiveInfinity;
             for (int i = 0; i < parts.Count; i++)
             {
-                var mesh = parts[i].Mesh;
-                if (mesh != null && mesh.bounds.min.y < roomMinY) roomMinY = mesh.bounds.min.y;
+                var p = parts[i];
+                if (p.Renderer == null || p.Mesh == null) continue;
+                var m = rootWorldToLocal * p.Renderer.transform.localToWorldMatrix;
+                partTransforms[i] = m;
+                var b = TransformBounds(p.Mesh.bounds, m);
+                far = Mathf.Max(far, Mathf.Max(
+                    Mathf.Max(Mathf.Abs(b.min.x), Mathf.Abs(b.max.x)),
+                    Mathf.Max(Mathf.Abs(b.min.z), Mathf.Abs(b.max.z))));
+                if (b.min.y < roomMinY) roomMinY = b.min.y;
             }
+            float roomWidth = 2f * far;
+            if (!(roomWidth > 0f)) return 0;
             if (!float.IsFinite(roomMinY)) roomMinY = 0f;
 
-            // Collect candidate parts separated into non-water and water groups.
-            var candidates = new List<(ClassicLibrary.Part Part, bool Water, float MinY, float Width)>();
+            // Find the lowest wide centered perimeter shell across the room so an unmarked upper dome resting on a
+            // lower cylinder (such as S.S. Liki slik11) is not extruded down through the lower scenery.
+            float lowestWideShellMinY = float.PositiveInfinity;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var p = parts[i];
+                if (p.Renderer == null || p.Mesh == null) continue;
+                var b = TransformBounds(p.Mesh.bounds, partTransforms[i]);
+                if (IsWideCenteredVerticalShell(b, roomWidth) && b.min.y < lowestWideShellMinY)
+                    lowestWideShellMinY = b.min.y;
+            }
+
+            // Collect per-submesh candidates in true map space, separated into non-water and water groups.
+            var candidates = new List<SubmeshCandidate>();
             float minYNonWater = float.PositiveInfinity, maxWNonWater = 0f;
             float minYWater = float.PositiveInfinity, maxWWater = 0f;
 
@@ -438,26 +555,72 @@ namespace FFXU.Runtime
             {
                 var p = parts[i];
                 if (p.Renderer == null || p.Mesh == null) continue;
+                var localToMap = partTransforms[i];
+                if (Mathf.Abs(localToMap.determinant) < 1e-6f) continue;
+
                 var mats = p.Renderer.sharedMaterials;
-                bool water = false, uv = false;
-                for (int m = 0; m < mats.Length; m++)
+                int subCount = Mathf.Min(p.Mesh.subMeshCount, mats.Length);
+                if (subCount <= 0) continue;
+
+                bool farBg = p.Meta.DobjKind == 1;
+                // Quick whole-mesh reject before reading vertices/triangles.
+                var wholeBounds = TransformBounds(p.Mesh.bounds, localToMap);
+                float wholeW = Mathf.Max(wholeBounds.size.x, wholeBounds.size.z);
+                if (farBg)
                 {
-                    if (MaterialIsWater(mats[m])) water = true;
-                    if (MaterialIsUvScrolled(mats[m])) uv = true;
-                }
-                var b = p.Mesh.bounds;
-                if (!IsFarShellCandidate(p.Meta.DobjKind == 1, uv, water, b, roomWidth)) continue;
-                float w = Mathf.Max(b.size.x, b.size.z);
-                candidates.Add((p, water, b.min.y, w));
-                if (water)
-                {
-                    if (b.min.y < minYWater) minYWater = b.min.y;
-                    if (w > maxWWater) maxWWater = w;
+                    if (wholeW < 0.25f * roomWidth || wholeW < MinFarWidth) continue;
                 }
                 else
                 {
-                    if (b.min.y < minYNonWater) minYNonWater = b.min.y;
-                    if (w > maxWNonWater) maxWNonWater = w;
+                    bool anyMat = false;
+                    for (int m = 0; m < subCount; m++)
+                        if (MaterialIsWater(mats[m]) || MaterialIsUvScrolled(mats[m])) { anyMat = true; break; }
+                    if (!anyMat || wholeW < 0.65f * roomWidth || wholeW < MinUnmarkedWidth) continue;
+                }
+
+                Vector3[]? mapVerts = null;
+                for (int sub = 0; sub < subCount; sub++)
+                {
+                    var mat = mats[sub];
+                    if (mat == null) continue;
+                    bool subWater = MaterialIsWater(mat);
+                    bool subUv = MaterialIsUvScrolled(mat);
+                    Bounds subBounds;
+                    if (subCount == 1)
+                    {
+                        subBounds = wholeBounds;
+                    }
+                    else
+                    {
+                        if (mapVerts == null)
+                        {
+                            var sv = p.Mesh.vertices;
+                            if (localToMap.isIdentity) mapVerts = sv;
+                            else
+                            {
+                                mapVerts = new Vector3[sv.Length];
+                                for (int vi = 0; vi < sv.Length; vi++) mapVerts[vi] = localToMap.MultiplyPoint3x4(sv[vi]);
+                            }
+                        }
+                        var tris = p.Mesh.GetTriangles(sub);
+                        if (tris == null || tris.Length < 3 || !TryComputeBounds(mapVerts, tris, out subBounds)) continue;
+                    }
+
+                    if (!IsFarShellCandidate(farBg, subUv, subWater, subBounds, roomWidth)) continue;
+                    if (IsAboveLowerPerimeterShell(farBg, subWater, subBounds.min.y, lowestWideShellMinY, roomWidth)) continue;
+
+                    float w = Mathf.Max(subBounds.size.x, subBounds.size.z);
+                    candidates.Add(new SubmeshCandidate(p, sub, mat, localToMap, subWater, subBounds.min.y, w));
+                    if (subWater)
+                    {
+                        if (subBounds.min.y < minYWater) minYWater = subBounds.min.y;
+                        if (w > maxWWater) maxWWater = w;
+                    }
+                    else
+                    {
+                        if (subBounds.min.y < minYNonWater) minYNonWater = subBounds.min.y;
+                        if (w > maxWNonWater) maxWNonWater = w;
+                    }
                 }
             }
 
@@ -469,33 +632,25 @@ namespace FFXU.Runtime
                 float grpMaxW = c.Water ? maxWWater : maxWNonWater;
                 if (!IsLowestInGroup(c.MinY, grpMinY, grpMaxW)) continue;
 
-                var mats = c.Part.Renderer.sharedMaterials;
                 float yBot = SkirtBottomY(c.MinY, roomMinY, c.Width);
-                int subCount = Mathf.Min(c.Part.Mesh.subMeshCount, mats.Length);
-                for (int sub = 0; sub < subCount; sub++)
-                {
-                    var mat = mats[sub];
-                    if (mat == null) continue;
-                    bool subWater = MaterialIsWater(mat);
-                    bool blended = MaterialIsBlended(mat);
-                    var skirtMesh = BuildSkirtMesh(c.Part.Mesh, sub, yBot, subWater, blended, out int tris);
-                    if (skirtMesh == null || tris == 0) continue;
+                bool blended = MaterialIsBlended(c.Material);
+                var skirtMesh = BuildSkirtMesh(c.Part.Mesh, c.Submesh, yBot, c.Water, blended, c.LocalToMap, out int tris);
+                if (skirtMesh == null || tris == 0) continue;
 
-                    var go = new GameObject($"FFXU Skirt {c.Part.Renderer.name}#{sub}");
-                    go.layer = c.Part.Renderer.gameObject.layer;
-                    go.transform.SetParent(c.Part.Renderer.transform, false);
-                    var mf = go.AddComponent<MeshFilter>();
-                    mf.sharedMesh = skirtMesh;
-                    var mr = go.AddComponent<MeshRenderer>();
-                    mr.sharedMaterial = mat;
-                    mr.shadowCastingMode = ShadowCastingMode.Off;
-                    mr.receiveShadows = false;
-                    mr.forceRenderingOff = true;
+                var go = new GameObject($"FFXU Skirt {c.Part.Renderer.name}#{c.Submesh}");
+                go.layer = c.Part.Renderer.gameObject.layer;
+                go.transform.SetParent(c.Part.Renderer.transform, false);
+                var mf = go.AddComponent<MeshFilter>();
+                mf.sharedMesh = skirtMesh;
+                var mr = go.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = c.Material;
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+                mr.forceRenderingOff = true;
 
-                    model.Skirts.Add(mr);
-                    model.SkirtMeshes.Add(skirtMesh);
-                    totalTris += tris;
-                }
+                model.Skirts.Add(mr);
+                model.SkirtMeshes.Add(skirtMesh);
+                totalTris += tris;
             }
 
             if (model.Skirts.Count > 0)

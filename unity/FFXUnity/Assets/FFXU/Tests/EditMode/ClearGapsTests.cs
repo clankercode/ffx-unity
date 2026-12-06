@@ -235,5 +235,100 @@ namespace FFXU.Tests
             Assert.That(HorizonFillPass.ShouldBeActive(CameraMode.Third, false, false, hasMap: false, false), Is.False);
             Assert.That(HorizonFillPass.ShouldBeActive(CameraMode.Third, false, false, true, disabled: true), Is.False);
         }
+
+        [Test]
+        public void MultiSubmeshSharedSeamDoesNotExtrudeUpperSubmeshDownward()
+        {
+            // Two stacked rings sharing a horizontal seam at y = 0 (submesh 0: -100..0, submesh 1: 0..100),
+            // matching multi-submesh domes like maca00, mtgz08, bsil05_a, kino04, kino07.
+            const int sides = 16;
+            int cols = sides + 1;
+            var verts = new Vector3[cols * 3];
+            for (int i = 0; i < cols; i++)
+            {
+                float ang = (float)i / sides * Mathf.PI * 2f;
+                float x = Mathf.Sin(ang) * 500f, z = Mathf.Cos(ang) * 500f;
+                verts[i] = new Vector3(x, -100f, z);
+                verts[cols + i] = new Vector3(x, 0f, z);
+                verts[2 * cols + i] = new Vector3(x, 100f, z);
+            }
+            var lowTris = new int[sides * 6];
+            var highTris = new int[sides * 6];
+            for (int i = 0; i < sides; i++)
+            {
+                int k = i * 6;
+                int b0 = i, b1 = i + 1, m0 = cols + i, m1 = cols + i + 1, t0 = 2 * cols + i, t1 = 2 * cols + i + 1;
+                lowTris[k] = b0; lowTris[k + 1] = m0; lowTris[k + 2] = b1;
+                lowTris[k + 3] = b1; lowTris[k + 4] = m0; lowTris[k + 5] = m1;
+                highTris[k] = m0; highTris[k + 1] = t0; highTris[k + 2] = m1;
+                highTris[k + 3] = m1; highTris[k + 4] = t0; highTris[k + 5] = t1;
+            }
+            var m = new Mesh { name = "TwoRingDome", subMeshCount = 2 };
+            m.vertices = verts;
+            m.SetTriangles(lowTris, 0, true);
+            m.SetTriangles(highTris, 1, true);
+            m.RecalculateBounds();
+            Mesh? lowSkirt = null;
+            Mesh? highSkirt = null;
+            try
+            {
+                highSkirt = FarScenerySkirt.BuildSkirtMesh(m, 1, -1500f, isWater: false, blended: false, out int highTrisOut);
+                Assert.That(highSkirt, Is.Null, "upper submesh sharing a seam with lower submesh must not extrude a wall");
+                Assert.That(highTrisOut, Is.EqualTo(0));
+
+                lowSkirt = FarScenerySkirt.BuildSkirtMesh(m, 0, -1500f, isWater: false, blended: false, out int lowTrisOut);
+                Assert.That(lowSkirt, Is.Not.Null);
+                Assert.That(lowTrisOut, Is.EqualTo(48));
+            }
+            finally
+            {
+                Object.DestroyImmediate(m);
+                if (lowSkirt != null) Object.DestroyImmediate(lowSkirt);
+                if (highSkirt != null) Object.DestroyImmediate(highSkirt);
+            }
+        }
+
+        [Test]
+        public void InvertedTransformExtrudesDownwardInMapSpace()
+        {
+            // Local cylinder spans y = 45..420; rotated 180 deg around Z (like mihn02 m58),
+            // in map space it spans y = -420..-45, so its map-space bottom rim is at local y = +420
+            // and extruding down to map y = -1500 produces local y = +1500.
+            var src = MakeCylinder(16, 16, 500f, 45f, 420f, 0.9f, 0.1f, 255, 255);
+            var flipZ = Matrix4x4.Rotate(Quaternion.Euler(0f, 0f, 180f));
+            Mesh? skirt = null;
+            try
+            {
+                skirt = FarScenerySkirt.BuildSkirtMesh(src, 0, -1500f, isWater: false, blended: false, flipZ, out int tris);
+                Assert.That(skirt, Is.Not.Null);
+                Assert.That(tris, Is.EqualTo(48));
+                float mapMinY = float.PositiveInfinity, mapMaxY = float.NegativeInfinity;
+                foreach (var v in skirt!.vertices)
+                {
+                    float my = flipZ.MultiplyPoint3x4(v).y;
+                    if (my < mapMinY) mapMinY = my;
+                    if (my > mapMaxY) mapMaxY = my;
+                }
+                Assert.That(mapMaxY, Is.EqualTo(-420f).Within(1e-2f), "skirt starts at map-space bottom rim (-420)");
+                Assert.That(mapMinY, Is.EqualTo(-1500f).Within(1e-2f), "skirt extrudes downward in map space to -1500");
+            }
+            finally
+            {
+                Object.DestroyImmediate(src);
+                if (skirt != null) Object.DestroyImmediate(skirt);
+            }
+        }
+
+        [Test]
+        public void UnmarkedUpperDomeAboveLowerPerimeterShellIsRejected()
+        {
+            // S.S. Liki slik11: unmarked UV-scrolled dome m1 at y=+28.7 above lower cylinder m0 at y=-92.4 (roomW=338)
+            Assert.That(FarScenerySkirt.IsAboveLowerPerimeterShell(farBackground: false, water: false, 28.7f, -92.4f, 338f), Is.True);
+            // Besaid Crossroads bsil02: unmarked dome m23 at y=-12.8 IS the lowest wide shell
+            Assert.That(FarScenerySkirt.IsAboveLowerPerimeterShell(farBackground: false, water: false, -12.8f, -12.8f, 398f), Is.False);
+            // Marked DobjKind == 1 and water shells use their own group lowest-ring rule
+            Assert.That(FarScenerySkirt.IsAboveLowerPerimeterShell(farBackground: true, water: false, 28.7f, -92.4f, 338f), Is.False);
+            Assert.That(FarScenerySkirt.IsAboveLowerPerimeterShell(farBackground: false, water: true, -27.0f, -180.2f, 1380f), Is.False);
+        }
     }
 }
