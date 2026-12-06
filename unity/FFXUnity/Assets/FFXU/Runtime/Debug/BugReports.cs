@@ -597,7 +597,7 @@ namespace FFXU.Runtime
             // still's targets at that size, so none are made here, and the rail's still is still where it was.
             var (across, down) = RoomMap.MapView.StillSize?.Invoke() ?? (0, 0);
             if (across < 8 || down < 8) (across, down) = (MapWidth, MapWidth * 9 / 16);
-            var map = RoomMap.MapView.Instance?.DrawStill(across, down, 1f);
+            var map = RoomMap.MapView.Instance?.DrawStill(across, down, UI.Ui.Instance?.PanelScale ?? 1f);
             if (map == null) return null;
             var done = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
             int width = map.width, height = map.height;
@@ -814,6 +814,8 @@ namespace FFXU.Runtime
             if (string.IsNullOrEmpty(file)) return;
             copies.Add((subfolder, file));
             copies.Add((subfolder, file + ".json"));
+            // Quick saves keep their JSON sidecar as save.json beside ffx_001 rather than ffx_001.json.
+            if (Path.GetDirectoryName(file) is { Length: > 0 } dir) copies.Add((subfolder, Path.Combine(dir, "save.json")));
             if (!string.IsNullOrEmpty(thumbnail)) copies.Add((subfolder, thumbnail));
         }
 
@@ -925,7 +927,7 @@ namespace FFXU.Runtime
             // the field's report keeps the room's map, and an automated run reads the room only when asked
             // the field's report keeps the room's map, and the cutscene's key waits for the room: both read the room only when asked
             var map = RoomMap.MapView.Instance;
-            bool room = map == null || map.RoomReady || (_testWhen != "field" && _testWhen != "cutscene");
+            bool room = map == null || map.RoomReady || (_testWhen != "field" && _testWhen != "cutscene" && _testWhen != "menu");
             if (!room) map!.WantRoom();
             bool ready = room;
             switch (_testWhen)
