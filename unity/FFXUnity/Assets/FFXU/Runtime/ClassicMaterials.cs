@@ -242,7 +242,7 @@ namespace FFXU.Runtime
             float t = now.GlobalTime;
             if (previous?.Look is { Valid: true } was && was.GlobalTime <= t && t - was.GlobalTime < .5f)
                 t = Mathf.Lerp(was.GlobalTime, t, alpha);
-            Shader.SetGlobalFloat("_ffx_time", t);
+            Shader.SetGlobalFloat(TimeId, t);
             return t;
         }
 
@@ -251,32 +251,44 @@ namespace FFXU.Runtime
         /// reads 0 in Unity, so the colour scale would black out the picture and the far fog
         /// (65536, 65537) would fog everything until the game's look arrives.
         /// </summary>
+        private static readonly int ColourScaleId = Shader.PropertyToID("_ffx_colour_scale"),
+            FogColourId = Shader.PropertyToID("_ffx_fog_colour"),
+            FogId = Shader.PropertyToID("_ffx_fog"),
+            AmbientId = Shader.PropertyToID("_ffx_ambient"),
+            LightDirsId = Shader.PropertyToID("_ffx_light_dirs"),
+            LightColoursId = Shader.PropertyToID("_ffx_light_colours"),
+            LayerWindowId = Shader.PropertyToID("_ffx_layer_window"),
+            LayerFarId = Shader.PropertyToID("_ffx_layer_far"),
+            TimeId = Shader.PropertyToID("_ffx_time"),
+            LinearOutId = Shader.PropertyToID("_ffx_linear_out"),
+            GlowId = Shader.PropertyToID("_ffx_glow");
+
         public static void EnsureGlobals()
         {
             if (_globals) return;
             _globals = true;
-            Shader.SetGlobalVector("_ffx_colour_scale", Vector4.one);
-            Shader.SetGlobalVector("_ffx_fog_colour", Vector4.zero);
-            Shader.SetGlobalVector("_ffx_fog", new Vector4(65536, 65537, 1, 0));
-            Shader.SetGlobalVector("_ffx_ambient", new Vector4(.42f, .42f, .42f, 0));
+            Shader.SetGlobalVector(ColourScaleId, Vector4.one);
+            Shader.SetGlobalVector(FogColourId, Vector4.zero);
+            Shader.SetGlobalVector(FogId, new Vector4(65536, 65537, 1, 0));
+            Shader.SetGlobalVector(AmbientId, new Vector4(.42f, .42f, .42f, 0));
             Directions[0] = -Gd.Space.Direction(new Vector3(-.4f, .8f, .45f).normalized);
             Colours[0] = new Vector4(.75f, .75f, .75f, 0);
             Directions[1] = Directions[2] = Colours[1] = Colours[2] = Vector4.zero;
-            Shader.SetGlobalVectorArray("_ffx_light_dirs", Directions);
-            Shader.SetGlobalVectorArray("_ffx_light_colours", Colours);
-            Shader.SetGlobalVector("_ffx_layer_window", new Vector4(1f / 3f - 2f * .035f, 4f / 3f, 0, 0));
-            Shader.SetGlobalFloat("_ffx_layer_far", 19000);
-            Shader.SetGlobalFloat("_ffx_time", 0);
-            Shader.SetGlobalFloat("_ffx_linear_out", 0);
+            Shader.SetGlobalVectorArray(LightDirsId, Directions);
+            Shader.SetGlobalVectorArray(LightColoursId, Colours);
+            Shader.SetGlobalVector(LayerWindowId, new Vector4(1f / 3f - 2f * .035f, 4f / 3f, 0, 0));
+            Shader.SetGlobalFloat(LayerFarId, 19000);
+            Shader.SetGlobalFloat(TimeId, 0);
+            Shader.SetGlobalFloat(LinearOutId, 0);
         }
         private static bool _globals;
         public static void SetLook(Look? look)
         {
             if (look is not { Valid: true } l) return;
-            Shader.SetGlobalVector("_ffx_colour_scale", l.ColourScale);
-            Shader.SetGlobalVector("_ffx_fog_colour", l.FogColour);
-            Shader.SetGlobalVector("_ffx_fog", new Vector4(l.FogNear, l.FogFar, l.FogCurve, l.FogLimit));
-            Shader.SetGlobalVector("_ffx_ambient", l.Ambient + l.CharacterAmbient);
+            Shader.SetGlobalVector(ColourScaleId, l.ColourScale);
+            Shader.SetGlobalVector(FogColourId, l.FogColour);
+            Shader.SetGlobalVector(FogId, new Vector4(l.FogNear, l.FogFar, l.FogCurve, l.FogLimit));
+            Shader.SetGlobalVector(AmbientId, l.Ambient + l.CharacterAmbient);
             for (int i = 0; i < 3; i++)
             {
                 if (i >= l.Lights.Count) { Directions[i] = Colours[i] = Vector4.zero; continue; }
@@ -284,10 +296,10 @@ namespace FFXU.Runtime
                 Directions[i] = -Gd.Space.Direction(Quaternion.AngleAxis(x.Pitch, Vector3.right) * (Quaternion.AngleAxis(x.Yaw, Vector3.up) * x.Direction.normalized));
                 Colours[i] = x.Colour * x.Level;
             }
-            Shader.SetGlobalVectorArray("_ffx_light_dirs", Directions);
-            Shader.SetGlobalVectorArray("_ffx_light_colours", Colours);
-            Shader.SetGlobalFloat("_ffx_linear_out", 0);
-            Shader.SetGlobalVector("_ffx_glow", new Vector4(l.GlowNone, l.GlowFull, l.GlowGain, l.GlowSpread));
+            Shader.SetGlobalVectorArray(LightDirsId, Directions);
+            Shader.SetGlobalVectorArray(LightColoursId, Colours);
+            Shader.SetGlobalFloat(LinearOutId, 0);
+            Shader.SetGlobalVector(GlowId, new Vector4(l.GlowNone, l.GlowFull, l.GlowGain, l.GlowSpread));
         }
     }
 }

@@ -13,12 +13,30 @@ namespace FFXU.Runtime
         private static readonly string[] Args = Environment.GetCommandLineArgs();
         public static string? Arg(string name)
         {
-            string prefix = "--" + name + "=";
+            int nlen = name.Length;
+            int minLen = nlen + 3;
             for (int i = Args.Length - 1; i > 0; i--)
-                if (Args[i].StartsWith(prefix, StringComparison.Ordinal)) return Args[i].Substring(prefix.Length);
+            {
+                var a = Args[i];
+                if (a.Length >= minLen && a[0] == '-' && a[1] == '-' && a[nlen + 2] == '='
+                    && string.CompareOrdinal(a, 2, name, 0, nlen) == 0)
+                    return a.Substring(minLen);
+            }
             return null;
         }
-        public static bool Flag(string name) => Array.IndexOf(Args, "--" + name) >= 0;
+        public static bool Flag(string name)
+        {
+            int nlen = name.Length;
+            int wantLen = nlen + 2;
+            for (int i = 1; i < Args.Length; i++)
+            {
+                var a = Args[i];
+                if (a.Length == wantLen && a[0] == '-' && a[1] == '-'
+                    && string.CompareOrdinal(a, 2, name, 0, nlen) == 0)
+                    return true;
+            }
+            return false;
+        }
 
         /// <summary>
         /// Old name, kept only for lanes in flight (lane B67): reads the LIVE look, <see cref="Looks.LiveLook.Classic"/>,
