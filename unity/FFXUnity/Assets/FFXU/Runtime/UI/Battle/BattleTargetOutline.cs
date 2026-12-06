@@ -212,7 +212,7 @@ namespace FFXU.Runtime.UI.Battle
                     if (!isAimed && !isHovered) continue;
                     if (BattleHudView.ActorOf(s, i) is not { } a) continue;
                     _scratch.Clear();
-                    if (!world.Renderers(a.Slot, _scratch)) continue;
+                    if (!world.GroupRenderers(a.Slot, s.Actors, _scratch)) continue;
                     var value = new Vector4(isAimed ? 1f : 0f, isHovered ? 1f : 0f, 0f, 1f);
                     for (int r = 0; r < _scratch.Count; r++)
                         _entries.Add(new DrawEntry { Renderer = _scratch[r], MaskValue = value });
@@ -227,7 +227,7 @@ namespace FFXU.Runtime.UI.Battle
                         if ((uint)actor >= 32) continue;
                         if (BattleHudView.ActorOf(s, actor) is not { } a) continue;
                         _scratch.Clear();
-                        if (!world.Renderers(a.Slot, _scratch)) continue;
+                        if (!world.GroupRenderers(a.Slot, s.Actors, _scratch)) continue;
                         var value = new Vector4((actor + 1) / 255f, 0f, 0f, 1f);
                         for (int r = 0; r < _scratch.Count; r++)
                             _pickEntries.Add(new DrawEntry { Renderer = _scratch[r], MaskValue = value });

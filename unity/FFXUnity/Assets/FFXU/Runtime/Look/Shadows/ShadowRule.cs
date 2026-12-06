@@ -27,8 +27,10 @@ namespace FFXU.Runtime.Looks
     /// </summary>
     public static class ShadowRule
     {
-        public const float MinElevation = 40, MaxElevation = 75, DefaultElevation = 55, DefaultBearing = 35;
-        public const float MaxStrength = .55f;
+        public const float MinElevation = 38, MaxElevation = 62, DefaultElevation = 52, DefaultBearing = 35;
+        public const float MinStrength = .34f, MaxStrength = .58f;
+        public const float MinKeyLuminance = .12f, MinKeyShare = .25f, MinRealtimeStrength = .05f;
+        public const float MinKeyLuminanceExit = .08f, MinKeyShareExit = .18f, FallbackDwell = .75f;
 
         /// <summary>A room's own choice: a fixed travel direction (from elevation and bearing, degrees) and/or a strength.</summary>
         public readonly struct Entry
@@ -87,16 +89,120 @@ namespace FFXU.Runtime.Looks
         }
 
         /// <summary>
-        /// The strength from the characters' light: the key's share of key plus ambient (by luminance), scaled so a sunny
-        /// room (key about twice the ambient) gets <see cref="MaxStrength"/>, and none below a faint key.
+        /// True when the room carries a clear directional key light: finite non-zero direction, sufficient key
+        /// luminance (<see cref="MinKeyLuminance"/>), and a clear share over ambient (<see cref="MinKeyShare"/>).
+        /// Rooms without a clear key light fall back to B57 soft ground shadows in Remastered instead of drawing nothing.
+        /// </summary>
+        public static bool HasClearKeyLight(Vector3 towardLight, Vector3 keyColour, Vector3 ambient)
+        {
+            if (towardLight.sqrMagnitude < 1e-8f || !IsFinite(towardLight)) return false;
+            float key = Luminance(keyColour);
+            if (!(key >= MinKeyLuminance) || !float.IsFinite(key)) return false;
+            float amb = Luminance(ambient);
+            if (!float.IsFinite(amb)) amb = 0;
+            float share = key / (key + Mathf.Max(amb, 0));
+            return share >= MinKeyShare;
+        }
+
+        /// <summary>
+        /// The strength from the characters' light: rooms with a clear key light scale smoothly from
+        /// <see cref="MinStrength"/> (dim or flat-lit rooms) to <see cref="MaxStrength"/> (sunny rooms), so character
+        /// shadows stay readable without vanishing in low-contrast lighting. Below the clear-key thresholds returns 0.
         /// </summary>
         public static float Strength(Vector3 keyColour, Vector3 ambient)
         {
             float key = Luminance(keyColour), amb = Luminance(ambient);
-            if (!(key > .05f) || !float.IsFinite(key)) return 0;
+            if (!(key >= MinKeyLuminance) || !float.IsFinite(key)) return 0;
             if (!float.IsFinite(amb)) amb = 0;
             float share = key / (key + Mathf.Max(amb, 0));
-            return MaxStrength * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.3f, .65f, share));
+            if (share < MinKeyShare) return 0;
+            return Mathf.Lerp(MinStrength, MaxStrength, Mathf.SmoothStep(0, 1, Mathf.InverseLerp(MinKeyShare, .65f, share)));
+        }
+
+        /// <summary>
+        /// Hysteresis counterpart to <see cref="HasClearKeyLight"/>: once a room is already drawing real-time shadows,
+        /// minor lighting dips down to <see cref="MinKeyLuminanceExit"/> / <see cref="MinKeyShareExit"/> keep
+        /// real-time shadows active so walking between light zones does not pop into blob fallback.
+        /// </summary>
+        public static bool HasSustainedKeyLight(Vector3 towardLight, Vector3 keyColour, Vector3 ambient)
+        {
+            if (towardLight.sqrMagnitude < 1e-8f || !IsFinite(towardLight)) return false;
+            float key = Luminance(keyColour);
+            if (!(key >= MinKeyLuminanceExit) || !float.IsFinite(key)) return false;
+            float amb = Luminance(ambient);
+            if (!float.IsFinite(amb)) amb = 0;
+            float share = key / (key + Mathf.Max(amb, 0));
+            return share >= MinKeyShareExit;
+        }
+
+        /// <summary>
+        /// Whether Remastered with Shadows Low/High should fall back to B57 soft ground shadows for this room instead
+        /// of real-time shadow maps (no clear key light, 2D-layer-only room with no 3D floor, or negligible strength).
+        /// Classic and Remastered Shadows Off already use B57 through their primary draw rule and return false here.
+        /// </summary>
+        public static bool ShouldFallbackToGroundShadow(
+            ShadowLevel quality, bool classic, bool hasClearKeyLight, bool layersOnly, float strength)
+        {
+            if (classic || quality == ShadowLevel.Off) return false;
+            if (layersOnly || !hasClearKeyLight) return true;
+            return !float.IsFinite(strength) || strength < MinRealtimeStrength;
+        }
+
+        /// <summary>
+        /// Updates the Remastered real-time/ground-shadow fallback state across frames.
+        /// On a room change, <paramref name="layersOnly"/> change, or look/quality reset
+        /// (<paramref name="snap"/> true), snaps immediately via <see cref="ShouldFallbackToGroundShadow"/>.
+        /// Within the same room, applies hysteresis (<see cref="HasSustainedKeyLight"/>) and requires the opposite
+        /// state to persist continuously for <see cref="FallbackDwell"/> seconds before switching, preventing visible
+        /// pops while walking across lighting zones or during brief flashes.
+        /// </summary>
+        public static bool UpdateFallback(
+            bool currentFallback, ref float pendingSeconds, bool snap,
+            ShadowLevel quality, bool classic, bool layersOnly,
+            Vector3 towardLight, Vector3 keyColour, Vector3 ambient, float strength, float dt,
+            bool hasTableStrength = false)
+        {
+            if (classic || quality == ShadowLevel.Off)
+            {
+                pendingSeconds = 0;
+                return false;
+            }
+            if (layersOnly)
+            {
+                pendingSeconds = 0;
+                return true;
+            }
+            bool clearKey = HasClearKeyLight(towardLight, keyColour, ambient);
+            if (snap)
+            {
+                pendingSeconds = 0;
+                bool effectiveKey = clearKey || (hasTableStrength && strength >= MinRealtimeStrength);
+                return ShouldFallbackToGroundShadow(quality, classic, effectiveKey, layersOnly: false, strength);
+            }
+            bool wantFallback;
+            if (!currentFallback)
+            {
+                wantFallback = hasTableStrength
+                    ? (!float.IsFinite(strength) || strength < MinRealtimeStrength)
+                    : !HasSustainedKeyLight(towardLight, keyColour, ambient);
+            }
+            else
+            {
+                bool effectiveKey = clearKey || (hasTableStrength && strength >= MinRealtimeStrength);
+                wantFallback = ShouldFallbackToGroundShadow(quality, classic, effectiveKey, layersOnly: false, strength);
+            }
+            if (wantFallback == currentFallback)
+            {
+                pendingSeconds = 0;
+                return currentFallback;
+            }
+            pendingSeconds += Mathf.Max(dt, 0);
+            if (pendingSeconds >= FallbackDwell)
+            {
+                pendingSeconds = 0;
+                return wantFallback;
+            }
+            return currentFallback;
         }
 
         /// <summary>A room's shadow light from the game's look values (the shader's key vector and colours), and the table.</summary>

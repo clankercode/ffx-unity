@@ -17,7 +17,7 @@ namespace FFXU.Runtime.UI.Battle
         Humanoid,
         /// <summary>The head and the front of the body: a long body with its head at one end (wolves, serpents, birds).</summary>
         Quadruped,
-        /// <summary>The middle 80% of the body each way, centred on it: round or odd bodies (the Larva).</summary>
+        /// <summary>Most of the body with breathing room at the top (~84% height fill, keeping the upper silhouette and outline inside the disc).</summary>
         Midpoint,
         /// <summary>All of the body: sparse or blocky fiends (the elementals, whose parts float apart).</summary>
         FrameAll,
@@ -427,8 +427,12 @@ namespace FFXU.Runtime.UI.Battle
                 return Fit(PortraitMode.FrameAll, points, count, head, direction, out centre, out radius);
             }
             depth /= n;
-            // the middle 80% for midpoint; for the rest all but stray tips (a claw, a tail's end)
-            float cut = mode == PortraitMode.Midpoint ? .10f : mode == PortraitMode.FrameAll ? .01f : .03f;
+            // lane B108: Midpoint keeps the outer silhouette (2% trim, 99th-percentile top kept) with ~16% breathing room
+            // (<=84% height/width fill) so round/shell bosses like Sinspawn Geneaux show their top outline instead of
+            // filling 100% of the disc; --old-midpoint-framing restores B37's middle-80% crop for before/after checks.
+            bool newMidpoint = mode == PortraitMode.Midpoint && !LegacyMidpoint;
+            float cut = mode == PortraitMode.Midpoint ? (LegacyMidpoint ? .10f : MidpointCut)
+                : mode == PortraitMode.FrameAll ? .01f : .03f;
             // the head stays in the picture: always for a head mode, and for the others when the point is on the body (a
             // flan's face at its top; the Larva's point floats above it); a quadruped's with room for the snout ahead of it
             var inside = new Bounds(.5f * (lo + hi), hi - lo);
@@ -437,7 +441,12 @@ namespace FFXU.Runtime.UI.Battle
             float room = mode == PortraitMode.Quadruped ? HeadRoom * extent : 0;
             Range(_u, n, cut, withHead ? 0 : float.NaN, room, out float u0, out float u1);
             Range(_v, n, cut, withHead ? 0 : float.NaN, room, out float v0, out float v1);
-            float pad = mode == PortraitMode.Midpoint ? 1.02f : 1.06f;
+            if (newMidpoint)
+            {
+                Range(_v, n, .01f, float.NaN, 0, out _, out float vTop);
+                if (vTop > v1) v1 = vTop;
+            }
+            float pad = mode == PortraitMode.Midpoint ? (LegacyMidpoint ? 1.02f : 1f / MidpointMaxFill) : 1.06f;
             radius = .5f * Mathf.Max(u1 - u0, v1 - v0) * pad;
             // never a speck: at least a tenth of the body
             radius = Mathf.Max(radius, .10f * extent, 1e-3f);
@@ -467,6 +476,11 @@ namespace FFXU.Runtime.UI.Battle
             }
             Range(_su, m, cut, hx, hroom, out float x0, out float x1);
             Range(_sv, m, cut, hy, hroom, out float y0, out float y1);
+            if (newMidpoint)
+            {
+                Range(_sv, m, .01f, float.NaN, 0, out _, out float yTop);
+                if (yTop > y1) y1 = yTop;
+            }
             float scale = .5f * Mathf.Max(x1 - x0, y1 - y0) * pad;
             if (!(scale > 1e-4f)) return true;
             // shift by the picture's own offset (at the centre's depth one unit across is the radius), then scale
@@ -477,6 +491,15 @@ namespace FFXU.Runtime.UI.Battle
 
         /// <summary>The room kept round a quadruped's head point (its skull's back on a wolf), as a share of the body: the snout.</summary>
         internal const float HeadRoom = .12f;
+        /// <summary>
+        /// Lane B108: maximum share of the avatar height/width a <see cref="PortraitMode.Midpoint"/> body fills (0.84 ->
+        /// ~16% total breathing room so big round bosses like Sinspawn Geneaux show their top silhouette and outline).
+        /// </summary>
+        internal const float MidpointMaxFill = .84f;
+        /// <summary>Lane B108: percentile trim for <see cref="PortraitMode.Midpoint"/> (trims stray tips without cropping the shell).</summary>
+        internal const float MidpointCut = .02f;
+        /// <summary>For before/after checks (<c>--old-midpoint-framing</c>): restores B37's tight middle-80% framing.</summary>
+        internal static bool LegacyMidpoint = GameSettings.Flag("old-midpoint-framing");
 
         private static float Flat(Vector3 v) => Mathf.Sqrt(v.x * v.x + v.z * v.z);
 
