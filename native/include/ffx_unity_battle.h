@@ -6,7 +6,7 @@
  *
  * ffxu_battle_view: held bytes (copy before the next call), little-endian:
  *   header (76 bytes)
- *      0 u32 magic "FXBV"        4 u16 version (5)       6 u16 header bytes
+ *      0 u32 magic "FXBV"        4 u16 version (6)       6 u16 header bytes
  *      8 u32 update             12 u8 in battle         13 u8 preview set
  *     14 u8 preview actor       15 u8 preview CTB rank  16 u32 preview targets
  *     20 u16 preview command    22 u8 acting actor      23 u8 game's CTB window hidden
@@ -21,6 +21,8 @@
  *        battles: 1 the battle is under water (MsBattleWater), 2 the field's flag
  *        (g_AtelInWater: the map's, or the camera below the water level), 4 the save event's
  *        "in water" byte (+0x28), 8 the save event's map flag (+0x29)
+ *     51 u8 party swap status (lane B85; 0 from an older library): 0x80 | code for the choosing
+ *        actor: 0 allowed, 1 no reserve, 2 forbidden by battle, 3 aeon active, 4 unavailable
  *   version 3 on (lane B21), the open command list (g_BtlActionDepth's record):
  *     52 u8 list open           53 i8 level             54 u8 kind (1 target)  55 u8 window kind
  *     56 u8 actor               57 u8 columns (Down moves this many entries, Right one)
@@ -30,7 +32,7 @@
  *        0xd the right one, another a main page command's list), 0 at the main page
  *   version 4 on (lane B80), the gear comparison while a Weapon or Armor list is open:
  *     68 u8 1: the comparison block follows the cells   69 u8 its bytes (44)   70 u8 piece bytes (20)
- *     71 u8 0 (spare)
+ *     71 u8 reserve members R (version 6 on, lane B85; 0 in v4/v5 or when none; records follow target masks)
  *   version 5 on (lane B92), the game's live target lists (TOBtlMakeTargetTargetBit):
  *     72 u8 party target entries P (0..=20, 0x0133d17c)
  *     73 u8 monster target entries M (0..=8, 0x0133d1d0)
@@ -80,7 +82,13 @@
  *       10 u8 ability slots (+0xb)  11 u8 0         12 u16[4] auto-abilities (+0xe: 0x8000 + a_ability
  *        id, named by ffxu_kernel_name; 0xff or 0 an empty slot)
  *   P party target masks (u32 each, 0x0133d180[0..P]) then M monster target masks (u32 each,
- *   0x0133d1d4[0..M]), in the game's exact cursor order, last (version 5 on, when header byte 75 bit 0 set).
+ *   0x0133d1d4[0..M]), in the game's exact cursor order (version 5 on, when header byte 75 bit 0 set).
+ *   R reserve party members (version 6 on, lane B85; byte 71 = R, last, after target masks), each 24 bytes + statuses:
+ *      0 u8 actor (0..7)         1 u8 flags (1 KO, 2 stone, 4 haste, 8 slow)
+ *      2 u8 Overdrive gauge      3 u8 Overdrive max
+ *      4 i16 field character slot (-1 none)  6 u8 status count S   7 u8 pad (0)
+ *      8 i32 hp                 12 i32 max_hp           16 i32 mp             20 i32 max_mp
+ *     24 S status entries of [u8 len, bytes[len]] in raw FFX text encoding (ffxu_decode_text)
  * Actors are 0xff and commands 0xffff when there is none.
  * Returns 1 with bytes, 0 without a game. */
 int32_t ffxu_battle_view(ffxu_game *g, ffxu_buf *out);

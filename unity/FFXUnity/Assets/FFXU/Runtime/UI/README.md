@@ -359,6 +359,36 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
     four elemental rows, status immunities (`g_LibraLines`) and full Scan help
     (`MsGetMenuChrInfo(chr, 2)`), styled for both Remastered and Classic looks.
     Self-check: `--selftest-sensor[=none|on|scan]` (`Battle/SensorSelfTest.cs`).
+  - **Hover highlights only, exact pixel picking, click-to-aim and confirm lock (lane B85).**
+    Hovering a 3D battler, a target-list row or a CTB row highlights that battler in ice-white
+    without moving the game's cursor or battle camera. Clicking a non-current target aims the
+    game's cursor there (first click on the opposite side swaps and aims); clicking the current
+    target (or any member of a whole-side aim) confirms. From the confirming click until the
+    target pick closes or the action starts, `AimWalk.ConfirmLocked` sends the game no further
+    aims, and press-to-release drift keeps the body under the mouse press (`InputSystem.onEvent`
+    rising-edge position). Body picking reads a quarter-resolution `R8_UNorm` `TargetId` buffer
+    (`AsyncGPUReadback`, one frame late, box fallback only before the first readback) rendered
+    through the same vertex/cloth/hidden-part/depth path as the battle outlines.
+  - **Depth-tested battle outlines with cloth, hidden parts and underwater wobble (lane B85).**
+    Every battle character/cloth/map/water shader carries custom `FFXU_TargetMask` and
+    `FFXU_TargetId` passes using the renderer's own material, cloth displacement (`ClothView`),
+    `_AlphaThreshold` hidden parts, alpha clip, and scene depth (`ZTest LEqual` against the
+    camera depth buffer, including transparent water). When underwater refraction is active
+    (lane R8 `_UwWobble`), both the outline composite and ID-buffer sampling apply the exact
+    wobble UV warp so outlines stay locked to what the player sees.
+  - **Party swap button and live reserve list (lane B85).** `ffxu_battle_view` version 6
+    carries the choosing actor's Change (`0x3002`) availability (header byte 51) and live
+    reserve party records after B92's target lists (header byte 71 = count, 24-byte header +
+    status strings per member). The tab row shows a `Party` button on depth-0 and depth-1 side
+    pages (`0xc`/`0xd`) — greyed with the reason when swapping is disallowed (`no reserve`,
+    `locked`, `aeon`) — driving the game's own swap key (`A` on main, `S`/L1 on side pages).
+    When the Change window (`0xa`) opens, `BattleMenuView` renders live reserve rows with staged
+    3D headshots (`BattlePortraits.AssignReserve` on `HiddenLayer`), HP/MP bars and decoded
+    statuses; clicking a row confirms through the game's own Confirm.
+  - **`‹ Back` tab (lane B85).** At index 0 of the fixed-height (`24 px`, `flex-wrap: nowrap`)
+    tab row whenever Cancel steps back one level (Party `0xa`, Items, Magic, Skill, Special,
+    Summon, depth-2 Weapon/Armor/Overdrive/Trigger, and the Target window; hidden at depth 0
+    and depth-1 `0xc`/`0xd`), clicking `‹ Back` sends the game's own Cancel once.
   - **Cost.** The help and status lines are read again only when the game's
     update changes. `--battle-ui-profile` logs the native battle read's
     game-thread time. Measured on x-left (exclusive, Tros, save 4) with the

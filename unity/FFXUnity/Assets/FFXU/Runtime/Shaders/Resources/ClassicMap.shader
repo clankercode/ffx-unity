@@ -115,5 +115,47 @@ Shader "FFXU/Classic/Map"
             #include "../ClassicSurface.hlsl"
             ENDHLSL
         }
+        Pass
+        {
+            Name "TargetMask"
+            Tags { "LightMode"="FFXU_TargetMask" }
+            Cull [_Cull]
+            ZTest LEqual
+            ZWrite Off
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma target 3.5
+            #define FFXU_TARGET_MASK 1
+            #pragma multi_compile_local _ FFX_ALPHA_TEST
+            #pragma multi_compile_local _ FFX_UV_ANIM
+            #pragma multi_compile_local _ FFX_UV1
+            #pragma multi_compile_local _ FFX_UV_MORPH
+            #pragma multi_compile_local _ FFX_UV_SCROLL
+            #define FFX_MAP 1
+            #include "../ClassicSurface.hlsl"
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "TargetId"
+            Tags { "LightMode"="FFXU_TargetId" }
+            Cull [_Cull]
+            ZTest LEqual
+            ZWrite On
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma target 3.5
+            #define FFXU_TARGET_ID 1
+            #pragma multi_compile_local _ FFX_ALPHA_TEST
+            #pragma multi_compile_local _ FFX_UV_ANIM
+            #pragma multi_compile_local _ FFX_UV1
+            #pragma multi_compile_local _ FFX_UV_MORPH
+            #pragma multi_compile_local _ FFX_UV_SCROLL
+            #define FFX_MAP 1
+            #include "../ClassicSurface.hlsl"
+            ENDHLSL
+        }
     }
 }
