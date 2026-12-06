@@ -39,8 +39,10 @@ namespace FFXU.Runtime
         private const int Confirm = 0x1c, Cancel = 0x2d, Up = 0xc8, Down = 0xd0, Right = 0xcd, F2 = 0x3c, F4 = 0x3e;
         private enum Step { Field, Battle, Fall, Switch, Refall, Summon, Arrive, Dismiss, Back, Revive, Return, Finish, Cost, Done }
         private Step _step;
-        private double _started, _since, _lastProgress, _nextLog, _nextTap, _deadline;
+        private readonly SelfTestProgress _stall = new("Ragdoll");
+        private double _started, _since, _nextLog, _nextTap, _deadline;
         private uint _tapAt, _lastUpdate;
+        private int _motion;
         private string _progress = "", _menuSeen = "", _menuState = "";
         private string? _shotDir, _clipDir, _battle, _party;
         private int _ko, _shots, _switches, _rights, _rightsFor = -1, _hideWeapon = -1;
@@ -75,7 +77,7 @@ namespace FFXU.Runtime
             _party = GameSettings.Arg("party") ?? "01000405ff020306";
             _ko = GameSettings.Int("ragdoll-ko", 0);
             _costSeconds = GameSettings.Int("ragdoll-cost", 0);
-            _started = _lastProgress = Time.realtimeSinceStartupAsDouble;
+            _started = Time.realtimeSinceStartupAsDouble;
             RagdollDirector.Forced = true;
             if (_clipDir != null || _costSeconds > 0) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = FrameRate; }
             if (_clipDir != null) { _clip = new ClipWriter(Path.GetFullPath(_clipDir)); StartCoroutine(ClipFrames()); }
@@ -101,7 +103,7 @@ namespace FFXU.Runtime
         {
             if (what == _progress) return;
             _progress = what;
-            _lastProgress = Time.realtimeSinceStartupAsDouble;
+            _motion++;
             Debug.Log($"ffx selftest ragdolls: {what}");
         }
 
@@ -132,9 +134,10 @@ namespace FFXU.Runtime
             var s = host.View.Current;
             if (now - _started > GameSettings.Int("selftest-timeout", 300)) { Finish(false, $"timed out at step {_step} ({_progress})"); return; }
             if (host.Game is not { } game || s == null || StateView3D.Instance is not { } world || RagdollDirector.Instance is not { } director) return;
-            if (s.Update != _lastUpdate) { _lastUpdate = s.Update; if (_waitingOnGame) _lastProgress = now; }
+            if (s.Update != _lastUpdate) { _lastUpdate = s.Update; if (_waitingOnGame) _motion++; }
             if (_deadline > 0 && now > _deadline) { Finish(false, $"step {_step} took too long ({_progress}), update {s.Update}"); return; }
-            if (now - _lastProgress > 5) { Finish(false, $"no progress for 5 s at step {_step} ({_progress}), update {s.Update}"); return; }
+            if (_stall.Check(now, (int)_step, _motion, $"{_progress} (game update {s.Update})"))
+            { Finish(false, _stall.Message); return; }
             if (s.World.Battle && now >= _nextLog) { _nextLog = now + 1; State(s, director); }
             _waitingOnGame = false;
             switch (_step)
@@ -455,7 +458,7 @@ namespace FFXU.Runtime
 
         private static float Flat(Vector3 v) { v.y = 0; return v.magnitude; }
 
-        private void Next(Step step, double now) { _step = step; _since = now; _lastProgress = now; _deadline = 0; _menuSeen = _menuState = ""; }
+        private void Next(Step step, double now) { _step = step; _since = now; _motion++; _deadline = 0; _menuSeen = _menuState = ""; }
 
         /// <summary>
         /// The cost, in three parts. At 60 fps (a frame carries one physics step), from the moment the three bodies
@@ -586,7 +589,7 @@ namespace FFXU.Runtime
         {
             var m = s.Menus;
             string state = $"{m.BattleWindow:x}/{m.BattleCharacter}/{m.BattleDepth}/{m.BattleCursor}/{m.BattleTarget.Open}/{m.BattleIds.Length}";
-            if (state != _menuState) { _menuState = state; _lastProgress = now; }
+            if (state != _menuState) { _menuState = state; _motion++; }
             if (m.BattleWindow == 0 || BattleData.Shared.View.ActingActor != BattleView.NoActor) { _waitingOnGame = true; return; }
             if (now < _nextTap || unchecked(s.Update - _tapAt) < 10) return;
             if (_rightsFor != m.BattleCharacter) { _rightsFor = m.BattleCharacter; _rights = 0; }
@@ -623,7 +626,7 @@ namespace FFXU.Runtime
         {
             var m = s.Menus;
             string state = $"{m.BattleWindow:x}/{m.BattleCharacter}/{m.BattleDepth}/{m.BattleCursor}/{m.BattleTarget.Open}/{m.BattleIds.Length}";
-            if (state != _menuState) { _menuState = state; _lastProgress = now; Debug.Log($"ffx selftest ragdolls: dismiss: after {_dismissPresses} press(es) the window shows {state}: {Rows(m)}"); }
+            if (state != _menuState) { _menuState = state; _motion++; Debug.Log($"ffx selftest ragdolls: dismiss: after {_dismissPresses} press(es) the window shows {state}: {Rows(m)}"); }
             if (_dismissPresses >= 12) { _waitingOnGame = true; return; }
             // only on the aeon's own window, nobody acting
             if (m.BattleWindow == 0 || BattleData.Shared.View.ActingActor != BattleView.NoActor || BattleHudView.ActorOf(s, m.BattleCharacter) is not { Kind: 3 })

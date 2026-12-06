@@ -37,7 +37,9 @@ namespace FFXU.Runtime.SelfTests
         private string? _partyHex;
         private double _costSeconds;
         private bool _done;
+        private int _waitSerial;
         private readonly List<byte> _lastDrawnActive = new List<byte>(3);
+        private readonly SelfTestProgress _stall = new("Formation");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -81,6 +83,8 @@ namespace FFXU.Runtime.SelfTests
                     Finish(false, "timed out waiting for field control");
                     yield break;
                 }
+                if (_stall.Check(Time.realtimeSinceStartupAsDouble, "formation boot", 0, SelfTestProgress.BootStallSeconds, "field control"))
+                { Finish(false, _stall.Message); yield break; }
                 yield return null;
             }
             yield return WaitSeconds(0.5);
@@ -527,16 +531,17 @@ namespace FFXU.Runtime.SelfTests
 
         private IEnumerator WaitUntil(Func<bool> predicate, string step)
         {
-            double since = Time.realtimeSinceStartupAsDouble;
+            int serial = ++_waitSerial;
             while (!predicate())
             {
-                if (Time.realtimeSinceStartupAsDouble - since > StallSeconds)
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (_stall.Check(now, step, serial, () =>
                 {
                     var ui = Ui.Instance;
                     var f = ui?.Field?.Formation;
-                    Finish(false, $"stalled >{StallSeconds:F0}s waiting for {step} (open={f?.Open}, {FormationModel.Describe(f?.State!)})");
-                    yield break;
-                }
+                    return $"{step} (open={f?.Open}, {FormationModel.Describe(f?.State!)})";
+                }))
+                { Finish(false, _stall.Message); yield break; }
                 yield return null;
             }
         }

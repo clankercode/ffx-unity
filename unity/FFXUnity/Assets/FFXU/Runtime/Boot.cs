@@ -9,14 +9,25 @@ namespace FFXU.Runtime
         // A player ignores the Editor's -quit and would run on. For the headless boot check
         // (-batchmode -quit) it quits after a couple of frames, unless the native game started
         // or a self-check runs: those (self-tests, benchmarks, shots) end with their own exit code.
+        //
+        // The one list of self-ending run prefixes. FpsHud, GameHost and SetupDiscovery read it through
+        // IsSelfEndingArg; GameHost alone excludes --selftest-firstrun, because that check deliberately drives setup.
         internal static readonly string[] SelfEndingFlags = { "--selftest", "--bench", "--shot", "--ux-shots", "--world-frame-times" };
+
+        /// <summary>Whether one command-line argument starts a self-ending run (prefix match, so values may follow '=').</summary>
+        internal static bool IsSelfEndingArg(string arg)
+        {
+            if (string.IsNullOrEmpty(arg)) return false;
+            foreach (string flag in SelfEndingFlags)
+                if (arg.StartsWith(flag, System.StringComparison.Ordinal)) return true;
+            return false;
+        }
 
         /// <summary>Whether the command line runs a self-check that ends the run itself (a self-test, benchmark or shot).</summary>
         internal static bool IsSelfEnding(string[] args)
         {
             foreach (string arg in args)
-                foreach (string flag in SelfEndingFlags)
-                    if (arg.StartsWith(flag, System.StringComparison.Ordinal)) return true;
+                if (IsSelfEndingArg(arg)) return true;
             return false;
         }
 

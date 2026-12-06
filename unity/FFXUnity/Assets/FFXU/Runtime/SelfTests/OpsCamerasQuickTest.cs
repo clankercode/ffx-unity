@@ -30,9 +30,11 @@ namespace FFXU.Runtime
         private readonly SelfTestInput _input = new SelfTestInput();
         private bool _finish;
         private string _where = "starting";
-        private double _progress;
+        private int _progressVersion;
+        private bool _progressSeen;
         private double _started;
         private int _startFrame;
+        private readonly SelfTestProgress _stall = new("OpsCamerasQuick");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -52,14 +54,17 @@ namespace FFXU.Runtime
         private static GameHost Host => GameHost.Instance!;
         private static Api.Snapshot? State => GameHost.Instance?.View.Current;
 
-        private void Progress(string where) { _where = where; _progress = Time.realtimeSinceStartupAsDouble; }
+        private void Progress(string where) { _where = where; _progressVersion++; _progressSeen = true; }
 
         private IEnumerator Watch()
         {
-            _progress = Time.realtimeSinceStartupAsDouble + 120; // the boot and the developer save get two minutes
             while (!_finish)
             {
-                if (Time.realtimeSinceStartupAsDouble - _progress > StallSeconds) { Finish(false, $"stuck {StallSeconds:F0} s at: {_where}"); yield break; }
+                double now = Time.realtimeSinceStartupAsDouble;
+                bool stalled = _progressSeen
+                    ? _stall.Check(now, _where, _progressVersion, "the camera check to advance")
+                    : _stall.Check(now, "boot", 0, SelfTestProgress.BootStallSeconds, "the developer save and the field");
+                if (stalled) { Finish(false, _stall.Message); yield break; }
                 yield return null;
             }
         }

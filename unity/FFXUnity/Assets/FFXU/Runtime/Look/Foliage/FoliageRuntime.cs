@@ -253,6 +253,9 @@ namespace FFXU.Runtime.Looks.Foliage
             if (Instance == this) Instance = null;
         }
 
+        /// <summary>Lane B129: incremented whenever <see cref="Apply(bool, bool, bool)"/> swaps room renderer materials (F7, Foliage Quality, Path detail, or async room reveal).</summary>
+        public static int MaterialRevision { get; private set; }
+
         /// <summary>The quality the run asks for now (a check may override it).</summary>
         public FoliageQuality? Override;
         /// <summary>Runtime overrides for Vines and Path detail (used by self-checks for before/after pictures &amp; cost).</summary>
@@ -454,6 +457,7 @@ namespace FFXU.Runtime.Looks.Foliage
         {
             ExtractParts,
             ProbeTextures,
+            SubmitTextureReadback,
             WaitGpuAndFloor,
             WorkerCompute,
             CreateUnityAssets,
@@ -594,6 +598,7 @@ namespace FFXU.Runtime.Looks.Foliage
             public int StripsDone;
             public bool ReadbackTimedOut;
             public bool SyncFallbackStarted;
+            public int ProbeFinishedFrame = -1;
 
             // Walk mesh floor task
             public bool FloorStarted;
@@ -812,6 +817,20 @@ namespace FFXU.Runtime.Looks.Foliage
                         if (!setup.Splitter.IsDone)
                             setup.Splitter.Step(Math.Max(0.1, rem));
                         if (!setup.Splitter.IsDone) goto DoneFrame;
+                        if (setup.UseAsyncReadback)
+                        {
+                            // Lane B129: defer AsyncGPUReadback.Request to the frame after the last blit/copy so
+                            // OpenGL/Vulkan never flush the render pipeline synchronously on the probe frame.
+                            setup.ProbeFinishedFrame = Time.frameCount;
+                            setup.Phase = SetupPhase.SubmitTextureReadback;
+                            goto DoneFrame;
+                        }
+                        FinishTextureProbeSubmit(setup);
+                        break;
+
+                    case SetupPhase.SubmitTextureReadback:
+                        phaseTag = "ProbeReadback";
+                        if (Time.frameCount <= setup.ProbeFinishedFrame) goto DoneFrame;
                         FinishTextureProbeSubmit(setup);
                         break;
 
@@ -2105,6 +2124,7 @@ namespace FFXU.Runtime.Looks.Foliage
                         else if (s.Skin != null) s.Skin.sharedMesh = mesh;
                     }
                 }
+                if (_swaps.Count > 0) MaterialRevision++;
             }
         }
 

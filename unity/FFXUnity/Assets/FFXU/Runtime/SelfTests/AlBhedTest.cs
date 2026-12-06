@@ -19,11 +19,10 @@ namespace FFXU.Runtime.SelfTests
     /// </summary>
     internal sealed class AlBhedTest : MonoBehaviour
     {
-        private const double StallSeconds = 5;
+        private readonly SelfTestProgress _stall = new("AlBhed");
         private readonly MessageWindows _windows = new();
         private readonly HashSet<string> _seen = new();
-        private double _progress, _nextTap, _deadline;
-        private uint _lastUpdate;
+        private double _nextTap, _deadline;
         private int _lines, _want;
         private string _dir = "";
         private bool _done, _watch, _trace;
@@ -49,18 +48,18 @@ namespace FFXU.Runtime.SelfTests
             string arg = GameSettings.Arg("albhed-shots") ?? "albhed";
             _dir = Path.GetFullPath(Path.IsPathRooted(arg) ? arg : Path.Combine(Paths.Data, arg));
             Directory.CreateDirectory(_dir);
-            _progress = Time.realtimeSinceStartupAsDouble + 150; // the boot and the developer save
         }
 
         private void LateUpdate()
         {
             if (_done) return;
             double now = Time.realtimeSinceStartupAsDouble;
-            if (now - _progress > StallSeconds) { Finish(false, $"stuck {StallSeconds:F0} s after {_lines} Al Bhed line(s)"); return; }
             if (GameHost.Instance is not { Started: true, Game: { } game } host || Ui.Instance is not { } ui) return;
             if (host.StartupPackPending || host.View.Current is not { } s) return;
-            // the game running is progress (a frozen game is not); the scene gets 150 s in all
-            if (s.Update != _lastUpdate) { _lastUpdate = s.Update; _progress = now; }
+            // The scene gets its own overall deadline; the stall rule fires first when the game stops updating.
+            if (_stall.Check(now, "Al Bhed line " + _lines, s.Update,
+                $"an Al Bhed line (have {_lines}/{_want}) or the game to keep updating (update {s.Update})"))
+            { Finish(false, _stall.Message); return; }
             if (_deadline == 0) _deadline = now + _seconds;
             if (now > _deadline) { Finish(false, $"only {_lines} Al Bhed line(s) in {_seconds:F0} s"); return; }
             if (_trace) Trace(ui, s, game, now);

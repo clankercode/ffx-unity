@@ -449,11 +449,37 @@ namespace FFXU.Runtime.Looks.AmbientOcclusion
             if (f != null) f.SetValue(target, f.FieldType.IsEnum ? Enum.ToObject(f.FieldType, value) : value);
         }
 
+        /// <summary>The tune grid's fields on URP's SSAO settings (internal to URP, so reached by reflection only).</summary>
+        internal static readonly string[] TuneFields = { "Intensity", "Radius", "Falloff", "Downsample", "BlurQuality" };
+
+        /// <summary>
+        /// URP's private SSAO settings object, or null with the reason (lane B130). The settings are internal to URP:
+        /// an IL2CPP build keeps them through <c>Assets/link.xml</c>, and if a URP update renames them the grid says
+        /// "tune grid skipped" instead of quietly measuring nothing.
+        /// </summary>
+        internal static object? TuneSettings(ScreenSpaceAmbientOcclusion? ssao, out string? why)
+        {
+            why = null;
+            if (ssao == null) { why = "no SSAO feature"; return null; }
+            var sf = typeof(ScreenSpaceAmbientOcclusion).GetField("m_Settings", BindingFlags.NonPublic | BindingFlags.Instance);
+            if (sf == null) { why = "no m_Settings"; return null; }
+            var s = sf.GetValue(ssao);
+            if (s == null) { why = "m_Settings is null"; return null; }
+            var missing = new List<string>();
+            foreach (var name in TuneFields)
+                if (s.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance) == null) missing.Add(name);
+            if (missing.Count > 0) { why = "no " + string.Join(", ", missing); return null; }
+            return s;
+        }
+
         private IEnumerator RunTuneGrid(ScreenSpaceAmbientOcclusion ssao, string prefix, Texture2D offTex)
         {
-            var sf = typeof(ScreenSpaceAmbientOcclusion).GetField("m_Settings", BindingFlags.NonPublic | BindingFlags.Instance);
-            var s = sf?.GetValue(ssao);
-            if (s == null) yield break;
+            var s = TuneSettings(ssao, out string? why);
+            if (s == null)
+            {
+                Log($"tune grid skipped: {why} (URP's private SSAO settings; IL2CPP keeps them through Assets/link.xml)");
+                yield break;
+            }
             var presets = new (string Name, float Intensity, float Radius, float Falloff, bool Downsample, int BlurQuality)[]
             {
                 ("subtle_r3_i05", 0.50f, 3.0f, 550f, false, 0),

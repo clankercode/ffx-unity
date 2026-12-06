@@ -45,6 +45,30 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        /// <summary>Lane B129: true once at least one backdrop (the Esc menu's) has completed its boot warm-up.</summary>
+        internal static bool AnyWarm
+        {
+            get
+            {
+                for (int i = 0; i < All.Count; i++)
+                    if (All[i].Warm) return true;
+                return false;
+            }
+        }
+
+        private static int _lastPrepareFrame = -1;
+        /// <summary>
+        /// Lane B129: spreads off-open RT allocations/resizes across frames so at most one target across all backdrops
+        /// is created or resized per frame (never colliding on the same frame after a window resize).
+        /// </summary>
+        internal static bool TryTakePrepareSlot() => TryTakePrepareSlot(Time.frameCount, ref _lastPrepareFrame);
+        internal static bool TryTakePrepareSlot(int nowFrame, ref int lastFrame)
+        {
+            if (lastFrame == nowFrame) return false;
+            lastFrame = nowFrame;
+            return true;
+        }
+
         /// <summary>
         /// Lane B96: cuts any non-active menu backdrop's glass that is still easing out, so the room map's backdrop
         /// never stacks a second full-screen blur in <see cref="LookPasses"/>.
@@ -127,6 +151,7 @@ namespace FFXU.Runtime.UI
         private MenuBackground _mode = MenuBackground.Blur;
         private float _fade, _fadeTarget, _dimAlpha = -1;
         private int _glassWarm, _fadeFrame = -1, _stillAt = -1;
+        private int _preparedTexW, _preparedTexH, _preparedGlassW, _preparedGlassH;
         private bool _glassOn, _live, _crossfade, _sourceDimImage;
         private float _stillOpacity = 1, _stillTintFor = -1;
         internal MenuBackground Mode => _mode;
@@ -169,7 +194,12 @@ namespace FFXU.Runtime.UI
                 var camera = Ui.Camera;
                 if (WantsCapture || camera == null || !camera.enabled) { GlassOff(); return; }
             }
-            if (!warm && _fade <= 0 && _fadeTarget <= 0) { GlassOff(); return; }
+            if (!warm && _fade <= 0 && _fadeTarget <= 0)
+            {
+                GlassOff();
+                TickPreparedSize();
+                return;
+            }
             if (!CausticGlass.Supported) { _fade = _fadeTarget = 0; _glassWarm = 0; GlassOff(); return; }
             _fade = Step(_fade, _fadeTarget, Time.unscaledDeltaTime);
             _glass ??= new CausticGlass();
@@ -362,11 +392,42 @@ namespace FFXU.Runtime.UI
             if (_image.style.translate.value.x.value != at.x.value) _image.style.translate = at;
         }
 
+        /// <summary>
+        /// Lane B129: keeps this backdrop's capture texture and caustic-glass mask sized for the current window/render
+        /// target while the menu is closed, spread one target per frame across all backdrops (<see cref="TryTakePrepareSlot"/>),
+        /// so opening any menu (Esc, Field, Battle results) after boot or a window/render-scale resize allocates nothing.
+        /// </summary>
+        private void TickPreparedSize()
+        {
+            if (!Application.isPlaying || Application.isBatchMode || Current == this || _warming || AnyWarming || !AnyWarm) return;
+            int sw = Screen.width, sh = Screen.height;
+            if (sw <= 0 || sh <= 0) return;
+            var cam = Ui.Camera;
+            int tw = cam != null && cam.scaledPixelWidth > 0 ? cam.scaledPixelWidth : sw;
+            int th = cam != null && cam.scaledPixelHeight > 0 ? cam.scaledPixelHeight : sh;
+            if (tw != _preparedTexW || th != _preparedTexH)
+            {
+                if (!TryTakePrepareSlot()) return;
+                Prepare(tw, th);
+                _preparedTexW = tw; _preparedTexH = th;
+                return;
+            }
+            if (CausticGlass.Supported && (sw != _preparedGlassW || sh != _preparedGlassH))
+            {
+                if (!TryTakePrepareSlot()) return;
+                _glass ??= new CausticGlass();
+                _glass.Look = Settings.Glass;
+                _glass.Prepare(sw, sh);
+                _preparedGlassW = sw; _preparedGlassH = sh;
+            }
+        }
+
         /// <summary>Allocates the quarter-size texture for this screen and binds it as the image's background.</summary>
         internal void Prepare(int width, int height)
         {
             int w = Mathf.Max(1, width / 4), h = Mathf.Max(1, height / 4);
-            if (_texture != null && _texture.rt.width == w && _texture.rt.height == h) return;
+            _preparedTexW = width; _preparedTexH = height;
+            if (_texture != null && _texture.rt != null && _texture.rt.width == w && _texture.rt.height == h) return;
             _texture?.Release();
             _texture = RTHandles.Alloc(w, h, colorFormat: GraphicsFormat.R8G8B8A8_UNorm,
                 filterMode: FilterMode.Bilinear, name: "PC menu backdrop");
@@ -598,6 +659,7 @@ namespace FFXU.Runtime.UI
         internal void Dispose()
         {
             _warming = false; StopImmediate(); _texture?.Release(); _texture = null;
+            _preparedTexW = _preparedTexH = _preparedGlassW = _preparedGlassH = 0;
             Application.onBeforeRender -= _beforeRender;
             All.Remove(this);
             _fade = 0; GlassOff();
