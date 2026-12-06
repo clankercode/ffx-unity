@@ -421,6 +421,7 @@ namespace FFXU.Runtime.Looks.Foliage
             public RenderTexture? Rt;
             public Color32[]? Pixels;
             public bool Done;
+            public bool HadError;
         }
 
         private sealed class WorkerOutput
@@ -469,10 +470,16 @@ namespace FFXU.Runtime.Looks.Foliage
             public readonly List<ExtractedPart> Parts = new List<ExtractedPart>();
 
             // Texture probing (async GPU readback strips or sync fallback)
+            public const double AsyncReadbackTimeoutMs = 3000.0;
+            public const double AtlasWaitTimeoutMs = 2000.0;
             public bool UseAsyncReadback;
+            public int StripCapacity = MaxTexturesPerStrip;
+            public bool[]? TexBlitted;
             public readonly List<TextureStrip> Strips = new List<TextureStrip>();
             public Color32[]?[]? FallbackTexels;
             public int StripsDone;
+            public bool ReadbackTimedOut;
+            public bool SyncFallbackStarted;
 
             // Walk mesh floor task
             public bool FloorStarted;
@@ -809,13 +816,16 @@ namespace FFXU.Runtime.Looks.Foliage
 
             if (setup.UseAsyncReadback)
             {
+                int stripCap = Math.Min(MaxTexturesPerStrip, Math.Max(1, SystemInfo.maxTextureSize / ProbeSize));
+                setup.StripCapacity = stripCap;
+                setup.TexBlitted = new bool[count];
                 _probe ??= new RenderTexture(ProbeSize, ProbeSize, 0, GraphicsFormat.R8G8B8A8_UNorm)
                     { name = "Foliage probe", hideFlags = HideFlags.HideAndDontSave };
                 if (!_probe.IsCreated()) _probe.Create();
 
-                for (int start = 0; start < count; start += MaxTexturesPerStrip)
+                for (int start = 0; start < count; start += stripCap)
                 {
-                    int batch = Math.Min(MaxTexturesPerStrip, count - start);
+                    int batch = Math.Min(stripCap, count - start);
                     var rt = new RenderTexture(batch * ProbeSize, ProbeSize, 0, GraphicsFormat.R8G8B8A8_UNorm)
                         { name = "Foliage probe strip", hideFlags = HideFlags.HideAndDontSave };
                     rt.Create();
@@ -840,12 +850,15 @@ namespace FFXU.Runtime.Looks.Foliage
         {
             var tex = setup.Textures[texIdx];
             if (tex == null || _probe == null) return;
-            int stripIdx = texIdx / MaxTexturesPerStrip;
-            int localIdx = texIdx % MaxTexturesPerStrip;
+            int stripIdx = texIdx / setup.StripCapacity;
+            int localIdx = texIdx % setup.StripCapacity;
             var strip = setup.Strips[stripIdx];
             if (strip.Rt == null) return;
+            var prevActive = RenderTexture.active;
             Graphics.Blit(tex, _probe);
+            RenderTexture.active = prevActive;
             Graphics.CopyTexture(_probe, 0, 0, 0, 0, ProbeSize, ProbeSize, strip.Rt, 0, 0, localIdx * ProbeSize, 0);
+            if (setup.TexBlitted != null && texIdx < setup.TexBlitted.Length) setup.TexBlitted[texIdx] = true;
             setup.Reads++;
             _reads++;
         }
@@ -864,13 +877,17 @@ namespace FFXU.Runtime.Looks.Foliage
                     AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, req =>
                     {
                         if (rt != null) { rt.Release(); Destroy(rt); }
-                        if (gen != _setupGen || _setup != setup) return;
+                        if (gen != _setupGen || _setup != setup || setup.ReadbackTimedOut) return;
                         if (!req.hasError)
                         {
                             var raw = req.GetData<Color32>();
                             var copy = new Color32[raw.Length];
                             raw.CopyTo(copy);
                             strip.Pixels = copy;
+                        }
+                        else
+                        {
+                            strip.HadError = true;
                         }
                         strip.Done = true;
                         setup.StripsDone++;
@@ -881,9 +898,66 @@ namespace FFXU.Runtime.Looks.Foliage
             setup.Phase = SetupPhase.WaitGpuAndFloor;
         }
 
+        private void BeginSyncFallbackForMissingStrips(RoomSetup setup, string reason)
+        {
+            setup.ReadbackTimedOut = true;
+            setup.UseAsyncReadback = false;
+            setup.SyncFallbackStarted = true;
+            setup.FallbackTexels ??= new Color32[]?[setup.Textures.Count];
+            var missing = new List<int>();
+            for (int si = 0; si < setup.Strips.Count; si++)
+            {
+                var strip = setup.Strips[si];
+                if (strip.Done && !strip.HadError && strip.Pixels != null) continue;
+                for (int local = 0; local < strip.Count; local++)
+                {
+                    int idx = strip.StartIndex + local;
+                    if (idx < setup.Textures.Count && setup.Textures[idx] != null)
+                        missing.Add(idx);
+                }
+            }
+            Debug.LogWarning($"ffx foliage: {setup.Room}: {reason}; falling back to sync read for {missing.Count} texture(s)");
+            if (missing.Count > 0)
+            {
+                setup.Splitter.Begin(missing.Count, k =>
+                {
+                    int idx = missing[k];
+                    var tex = setup.Textures[idx];
+                    setup.FallbackTexels![idx] = tex != null ? ReadSmall(tex) : null;
+                    setup.Reads++;
+                });
+                setup.Phase = SetupPhase.ProbeTextures;
+            }
+        }
+
         private bool CheckGpuAndFloorReady(RoomSetup setup)
         {
-            if (setup.UseAsyncReadback && setup.StripsDone < setup.Strips.Count) return false;
+            double waitedMs = (Stopwatch.GetTimestamp() - setup.WaitStartTicks) * 1000.0 / Stopwatch.Frequency;
+            if (setup.UseAsyncReadback)
+            {
+                if (setup.StripsDone < setup.Strips.Count)
+                {
+                    if (waitedMs < RoomSetup.AsyncReadbackTimeoutMs) return false;
+                    BeginSyncFallbackForMissingStrips(setup, $"async texture readback timed out ({setup.StripsDone}/{setup.Strips.Count})");
+                    return false;
+                }
+                if (!setup.SyncFallbackStarted)
+                {
+                    bool anyError = false;
+                    for (int i = 0; i < setup.Strips.Count; i++)
+                        if (setup.Strips[i].HadError || setup.Strips[i].Pixels == null) { anyError = true; break; }
+                    if (anyError)
+                    {
+                        BeginSyncFallbackForMissingStrips(setup, "async texture readback reported an error");
+                        return false;
+                    }
+                }
+            }
+            if (!FloraTextures.IsReady && waitedMs < RoomSetup.AtlasWaitTimeoutMs)
+            {
+                FloraTextures.StartPrebuild();
+                return false;
+            }
             if (setup.FloorTask != null)
             {
                 if (!setup.FloorTask.IsCompleted) return false;
@@ -894,7 +968,6 @@ namespace FFXU.Runtime.Looks.Foliage
                 return true;
             }
             // Wait briefly for GameHost snapshot level to match world.MapLevel (typically immediate); never stall forever.
-            double waitedMs = (Stopwatch.GetTimestamp() - setup.WaitStartTicks) * 1000.0 / Stopwatch.Frequency;
             return waitedMs >= 250.0;
         }
 
@@ -949,31 +1022,30 @@ namespace FFXU.Runtime.Looks.Foliage
                 }
             }
 
-            // 2. Measure textures (extract each 64x64 tile from the 1D strip or fallback array) and classify each material.
+            // 2. Measure textures (extract each 64x64 tile from completed 1D strips and any sync fallback array) and classify.
             int texCount = setup.Textures.Count;
             var tileCache = new Color32[]?[texCount];
-            if (setup.UseAsyncReadback)
+            for (int si = 0; si < setup.Strips.Count; si++)
             {
-                for (int si = 0; si < setup.Strips.Count; si++)
+                var strip = setup.Strips[si];
+                if (!strip.Done || strip.HadError || strip.Pixels == null) continue;
+                int stripW = strip.Count * ProbeSize;
+                if (strip.Pixels.Length < stripW * ProbeSize) continue;
+                for (int local = 0; local < strip.Count; local++)
                 {
-                    var strip = setup.Strips[si];
-                    if (strip.Pixels == null) continue;
-                    int stripW = strip.Count * ProbeSize;
-                    if (strip.Pixels.Length < stripW * ProbeSize) continue;
-                    for (int local = 0; local < strip.Count; local++)
-                    {
-                        var tile = new Color32[ProbeSize * ProbeSize];
-                        int xOff = local * ProbeSize;
-                        for (int y = 0; y < ProbeSize; y++)
-                            Array.Copy(strip.Pixels, y * stripW + xOff, tile, y * ProbeSize, ProbeSize);
-                        tileCache[strip.StartIndex + local] = tile;
-                    }
+                    int idx = strip.StartIndex + local;
+                    if (setup.TexBlitted != null && idx < setup.TexBlitted.Length && !setup.TexBlitted[idx]) continue;
+                    var tile = new Color32[ProbeSize * ProbeSize];
+                    int xOff = local * ProbeSize;
+                    for (int y = 0; y < ProbeSize; y++)
+                        Array.Copy(strip.Pixels, y * stripW + xOff, tile, y * ProbeSize, ProbeSize);
+                    tileCache[idx] = tile;
                 }
             }
-            else if (setup.FallbackTexels != null)
+            if (setup.FallbackTexels != null)
             {
                 for (int i = 0; i < texCount && i < setup.FallbackTexels.Length; i++)
-                    tileCache[i] = setup.FallbackTexels[i];
+                    if (setup.FallbackTexels[i] != null) tileCache[i] = setup.FallbackTexels[i];
             }
 
             int totalPlantTris = 0, plantMatCount = 0, groundMatCount = 0;
@@ -1515,7 +1587,7 @@ namespace FFXU.Runtime.Looks.Foliage
         }
 
         /// <summary>Where the generated grass stands (world space, a sample of the blades).</summary>
-        internal IReadOnlyList<Vector3> GrassPoints => (IReadOnlyList<Vector3>?)_grass?.Samples ?? Array.Empty<Vector3>();
+        internal IReadOnlyList<Vector3> GrassPoints => Ready ? ((IReadOnlyList<Vector3>?)_grass?.Samples ?? Array.Empty<Vector3>()) : Array.Empty<Vector3>();
 
         private static readonly int ApplySlot = LiveLookProfile.Register("FFXU.LiveLook.Foliage");
 

@@ -85,6 +85,8 @@ namespace FFXU.Runtime.Looks.Foliage
                 while (!Late() && !Settled(host)) yield return null;
                 if (Late()) { Finish(false, $"timed out before the room settled ({Where(host)})"); yield break; }
                 // the room's people and props, and the foliage's set-up
+                while (!Late() && !foliage.Ready) yield return null;
+                if (Late()) { Finish(false, $"timed out waiting for foliage ready ({Where(host)})"); yield break; }
                 double settle = Time.realtimeSinceStartupAsDouble + 3;
                 while (Time.realtimeSinceStartupAsDouble < settle) yield return null;
                 string room = StateView3D.Instance!.MapLevel.Trim('/').Replace('/', '-');
