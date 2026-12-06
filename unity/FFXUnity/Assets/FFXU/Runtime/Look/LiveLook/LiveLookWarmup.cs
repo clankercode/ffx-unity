@@ -37,6 +37,7 @@ namespace FFXU.Runtime.Looks
             "FloraCover",
             "FloraBush",
             "FloraDetail",
+            "FloraVine",
             "FoliageMap",
             "FloraMossMap",
             "FloraPathMap",

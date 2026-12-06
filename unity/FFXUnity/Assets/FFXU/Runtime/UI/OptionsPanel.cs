@@ -183,7 +183,10 @@ namespace FFXU.Runtime.UI
             Choice(GraphicsPage, "Foliage", () => Looks.Foliage.FoliageRuntime.Label(_prefs),
                 d => { if (Looks.LiveLook.Classic) return; _prefs.Foliage = (Looks.Foliage.FoliageQuality)Cycle((int)_prefs.Foliage, d, 3); },
                 "foliage", enabledWhen: () => !Looks.LiveLook.Classic);
-            // lane R12 (kilika-woods): live-switchable path relief & joint plants (Remastered only; greyed in Classic)
+            // lane R12 (kilika-woods): live-switchable hanging/climbing vines and path relief + joint plants (Remastered only)
+            Choice(GraphicsPage, "Vines", () => Looks.Foliage.FoliageRuntime.VinesLabel(_prefs),
+                _ => { if (Looks.LiveLook.Classic || Looks.Foliage.FoliageRuntime.ForcedVines.HasValue) return; _prefs.Vines = !_prefs.Vines; },
+                "vines", enabledWhen: () => !Looks.LiveLook.Classic);
             Choice(GraphicsPage, "Path detail", () => Looks.Foliage.FoliageRuntime.PathDetailLabel(_prefs),
                 _ => { if (Looks.LiveLook.Classic || Looks.Foliage.FoliageRuntime.ForcedPathDetail.HasValue) return; _prefs.PathDetail = !_prefs.PathDetail; },
                 "path-detail", enabledWhen: () => !Looks.LiveLook.Classic);
