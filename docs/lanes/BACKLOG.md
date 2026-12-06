@@ -809,6 +809,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   2. `ModHost.ReadWindow` changes an existing window in place while it parses, so a `pcall`-caught bad item leaves
      earlier fields changed: parse into a copy, then swap.
   3. `FfxuKeys.ModConflict` checks saved keys, not `--bind=` command-line overrides.
+- **tools/xleft.sh: windowed runs ignore `--size`** (found by B107's review, 2026-12-06 23:15): only the tmc and
+  headless branches pass `-screen-width/-screen-height`; a windowed x-left run always comes out at the desktop's
+  1861×1024, so "4:3 / 21:9 / 720p" pictures taken that way are mislabelled. Pass the size only when `--size` is given
+  (keep 1861×1024 as the default so cost numbers stay comparable), check what KWin does to a window larger than the
+  work area, and test on a scratch lock. Until then, take sized pictures with `run --headless --size WxH`.
 
 ## Waiting for the owner to recheck
 
