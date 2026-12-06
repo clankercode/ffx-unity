@@ -148,6 +148,25 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void WaitsForPlayerOnlyWhileAWindowWaitsForAPress()
+        {
+            static FFXU.Api.Snapshot With(params FFXU.Api.Message[] messages)
+            {
+                var s = new FFXU.Api.Snapshot();
+                s.Messages.AddRange(messages);
+                return s;
+            }
+            Assert.That(SelfTestProgress.WaitsForPlayer(With()), Is.False, "a cutscene with no window plays on");
+            Assert.That(SelfTestProgress.WaitsForPlayer(With(new FFXU.Api.Message { State = 2, Mode = 0, Choice = -1 })),
+                Is.False, "a window that closes by itself (no waiting bit) plays on");
+            Assert.That(SelfTestProgress.WaitsForPlayer(With(new FFXU.Api.Message { State = 1, Mode = 0x10, Choice = -1 })),
+                Is.False, "still opening");
+            Assert.That(SelfTestProgress.WaitsForPlayer(With(new FFXU.Api.Message { State = 2, Mode = 0x10, Choice = -1 })), Is.True);
+            Assert.That(SelfTestProgress.WaitsForPlayer(With(new FFXU.Api.Message { State = 2, Mode = 0x02, Choice = -1 })), Is.True);
+            Assert.That(SelfTestProgress.WaitsForPlayer(With(new FFXU.Api.Message { State = 2, Mode = 0, Choice = 0 })), Is.True);
+        }
+
+        [Test]
         public void IdentifiesTitleAndOpeningMaps()
         {
             Assert.That(SelfTestProgress.IsTitleOrOpeningMap(0x17), Is.True);

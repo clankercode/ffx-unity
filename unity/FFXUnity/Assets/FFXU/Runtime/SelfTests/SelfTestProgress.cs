@@ -114,6 +114,22 @@ namespace FFXU.Runtime
             return false;
         }
 
+        /// <summary>
+        /// True while a message window is fully open and waits for the player: the game's waiting bit (<c>Mode &amp; 0x10</c>)
+        /// or a choice (<c>Mode &amp; 0x22</c>, a cursor). A scene standing there goes no further without a press; a cutscene
+        /// whose windows close by themselves, or with no window at all, is still playing and is not waiting.
+        /// </summary>
+        internal static bool WaitsForPlayer(Snapshot s)
+        {
+            var messages = s.Messages;
+            for (int i = 0; i < messages.Count; i++)
+            {
+                var m = messages[i];
+                if (m.State == 2 && ((m.Mode & 0x32) != 0 || m.Choice >= 0)) return true;
+            }
+            return false;
+        }
+
         /// <summary>Combines two counters into one motion value (equality only, not ordering).</summary>
         internal static long Combine(int a, int b) => ((long)a << 32) ^ (uint)b;
 
