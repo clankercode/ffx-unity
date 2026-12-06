@@ -110,10 +110,14 @@
 /* ---- the command window ---- */
 /* lane B28: the pages as a row of short tabs on the window's top edge (battle-ui-3 had the left page's alone):
    the left page (Overdrive, Trigger Commands), the main page, the right page (Weapon, Armor, Escape...) */
-.battle-tabs { flex-direction: row; align-items: flex-end; margin: -2px 0 6px 0; }
-.battle-tab { margin: 0 4px 0 0; padding: 1px 8px; font-size: 13px; border-radius: 3px 3px 0 0;
+.battle-tabs { flex-direction: row; align-items: flex-end; height: 24px; flex-wrap: nowrap; overflow: hidden; margin: -2px 0 6px 0; }
+.battle-tab { height: 22px; margin: 0 3px 0 0; padding: 1px 6px; font-size: 13px; border-radius: 3px 3px 0 0;
     color: #8fb3ad; background-color: rgba(20, 52, 58, 0.75); border-width: 1px 1px 2px 1px;
-    border-color: rgba(96, 140, 136, 0.55); border-bottom-color: rgba(96, 140, 136, 0.35); -unity-font-style: normal; }
+    border-color: rgba(96, 140, 136, 0.55); border-bottom-color: rgba(96, 140, 136, 0.35); -unity-font-style: normal;
+    white-space: nowrap; flex-shrink: 0; -unity-text-align: middle-center; }
+.battle-tab-left { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.battle-tab-back { color: #e2f5ee; background-color: rgba(28, 72, 76, 0.88); border-color: #6ea8a0; border-bottom-color: #84c8ba; }
+.battle-tab-back.battle-tab-live:hover { color: #ffffff; background-color: rgba(64, 140, 118, 0.95); border-color: #a8e2d6; }
 .battle-tab-on { color: #fff6e0; background-color: rgba(48, 110, 92, 0.95); border-color: #84c8ba; border-bottom-color: #f3c787;
     -unity-font-style: bold; }
 .battle-tab-live:hover { color: #e6fbf4; background-color: rgba(64, 140, 118, 0.9); }
@@ -129,7 +133,15 @@
 .battle-tabs-classic .battle-tab-live:hover { color: #ffffff; background-color: rgba(48, 58, 128, 0.95); }
 .battle-tabs-classic .battle-tab-overdrive { color: #ffd27a; }
 .battle-tabs-classic .battle-tab-overdrive.battle-tab-on { color: #2a1a04; background-color: #e8c060; border-color: #fff1c8; }
-.battle-who { color: #ffe1aa; font-size: 22px; margin-bottom: 2px; -unity-font-style: bold; }
+.battle-tabs-classic .battle-tab-back { color: #e6e9ff; background-color: rgba(22, 30, 76, 0.92); border-color: #9ea4cf; border-bottom-color: #c9cde8; }
+.battle-tabs-classic .battle-tab-back.battle-tab-live:hover { color: #ffffff; background-color: rgba(48, 58, 128, 0.96); border-color: #ffffff; }
+/* lane B85: greyed tab/control (Party button when swap is disallowed) */
+.battle-tab-disabled { color: rgba(143, 179, 173, 0.55); background-color: rgba(14, 34, 40, 0.55); border-color: rgba(74, 108, 106, 0.38); border-bottom-color: rgba(74, 108, 106, 0.38); }
+.battle-tabs-classic .battle-tab-disabled { color: rgba(154, 160, 200, 0.52); background-color: rgba(8, 12, 34, 0.65); border-color: rgba(90, 95, 136, 0.45); border-bottom-color: rgba(90, 95, 136, 0.45); }
+.battle-who-row { flex-direction: row; align-items: center; justify-content: space-between; height: 30px; margin-bottom: 2px; }
+.battle-who { color: #ffe1aa; font-size: 22px; margin: 0; padding: 0; -unity-font-style: bold; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 1; }
+.battle-party-btn { margin: 0 0 0 8px; flex-shrink: 0; border-radius: 3px; border-bottom-width: 1px; white-space: nowrap; }
+.battle-tabs-classic .battle-party-btn { border-radius: 0; }
 .battle-target { color: #f4f5ec; font-size: 20px; margin-top: 0; margin-bottom: 6px; white-space: normal; }
 /* a whole side aimed at (lane B28): the heading confirms it on a click */
 .battle-target-all { border-left-width: 3px; border-left-color: #f3c787; padding-left: 10px; background-color: #21464d; color: #ffe1aa; border-radius: 2px; }
@@ -364,3 +376,56 @@ Button.cam-on:hover { color: #14272a; background-color: #a3ddd1; border-color: #
 .cam-classic .cam-name { color: #ffffff; }
 .cam-classic Button.cam-on { color: #0a0e28; background-color: #c9cde8; border-color: #ffffff; }
 .cam-classic Button.cam-on:hover { background-color: #e0e3f5; }
+
+/* ---- lane B85 (part 2): battle reserve party list (Change window 0xa) ---- */
+.reserve-list { margin-top: 2px; }
+.reserve-row {
+    flex-direction: row; align-items: center; height: 48px; padding: 4px 8px 4px 4px;
+    border-left-width: 3px; border-left-color: rgba(0, 0, 0, 0); border-radius: 2px;
+}
+.reserve-row:hover { background-color: rgba(39, 83, 91, 0.45); }
+.reserve-row-selected { border-left-color: #f3c787; background-color: rgba(39, 83, 91, 0.78); }
+.reserve-row-disabled { opacity: 0.52; }
+.reserve-row-disabled:hover { background-color: rgba(0, 0, 0, 0); }
+.reserve-cursor {
+    width: 16px; margin: 0; padding: 0; font-size: 16px; color: #f3c787;
+    -unity-text-align: middle-center; flex-shrink: 0;
+}
+.reserve-avatar { width: 38px; height: 38px; margin-right: 8px; flex-shrink: 0; }
+.reserve-initial {
+    position: absolute; left: 0; top: 0; right: 0; bottom: 0; margin: 0; padding: 0;
+    -unity-text-align: middle-center; font-size: 17px; color: #84c8ba;
+}
+.reserve-body { flex-grow: 1; min-width: 0; justify-content: center; }
+.reserve-top { flex-direction: row; justify-content: space-between; align-items: baseline; }
+.reserve-name {
+    margin: 0; padding: 0; font-size: 17px; color: #f4f5ec; -unity-font-style: bold;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 1;
+}
+.reserve-row-selected .reserve-name { color: #ffe1aa; }
+.reserve-row.party-ko .reserve-name { color: #ff9d8a; }
+.reserve-status {
+    margin: 0 0 0 8px; padding: 0; font-size: 12px; color: #ffe1aa; -unity-font-style: bold;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 1;
+}
+.reserve-stats { flex-direction: row; align-items: center; margin-top: 2px; }
+.reserve-stat-hp { width: 158px; }
+.reserve-stat-mp { width: 108px; margin-left: 10px; }
+.reserve-stat-head { flex-direction: row; justify-content: space-between; align-items: flex-end; }
+.reserve-tag { margin: 0; padding: 0; font-size: 11px; color: #84c8ba; -unity-font-style: bold; }
+.reserve-val { margin: 0; padding: 0; font-size: 13px; color: #f4f5ec; }
+.reserve-meter { height: 4px; margin-top: 2px; border-radius: 2px; background-color: #2a4a52; }
+.reserve-fill { height: 4px; border-radius: 2px; background-color: #84c8ba; }
+.reserve-fill-mp { background-color: #7fb2e8; }
+.reserve-row.party-ko .party-value-hp { color: #ff9d8a; }
+.reserve-row.party-ko .party-fill-hp { background-color: #ff9d8a; }
+/* classic look for reserve party list */
+.reserve-classic .reserve-row { border-radius: 0; }
+.reserve-classic .reserve-row:hover { background-color: rgba(34, 44, 104, 0.55); }
+.reserve-classic .reserve-row-selected { border-left-color: #ffffff; background-color: rgba(34, 44, 104, 0.90); }
+.reserve-classic .reserve-cursor { color: #ffffff; }
+.reserve-classic .reserve-row-selected .reserve-name { color: #ffffff; }
+.reserve-classic .reserve-status { color: #fff27a; }
+.reserve-classic .reserve-tag { color: #c9cde8; }
+.reserve-classic .reserve-meter { border-radius: 0; background-color: #1d2248; }
+.reserve-classic .reserve-fill { border-radius: 0; }

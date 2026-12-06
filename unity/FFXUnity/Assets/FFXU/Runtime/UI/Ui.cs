@@ -355,6 +355,7 @@ namespace FFXU.Runtime.UI
             if (GameHost.Instance is not { Started: true } host) why.Append("no running game; ");
             else if (host.Captured) why.Append("input captured; ");
             if (Battle?.End is { Open: true }) why.Append("spoils; ");
+            if (Battle is { ReserveOpen: true }) why.Append("battle-party; ");
             for (int i = 0; i < _menus.Count; i++)
                 if (_menus[i].Shown) why.Append($"list {_menus[i].Root.name}; ");
             return why.Length == 0 ? "none" : why.ToString();
@@ -363,7 +364,7 @@ namespace FFXU.Runtime.UI
         {
             if (Pause is { Blocking: true } || NameEntry is { Open: true } || Shop is { Open: true } || _field is { FormationOpen: true } || _saveScreen != 0 || _menuSaves || RoomMap.MapView.Active || StateOverlay.FullOpen) return true;
             if (GameHost.Instance is not { Started: true } host || host.Captured) return true;
-            if (Battle?.End is { Open: true }) return true;
+            if (Battle?.End is { Open: true } || Battle is { ReserveOpen: true }) return true;
             for (int i = 0; i < _menus.Count; i++)
                 if (_menus[i].Shown) return true;
             return false;

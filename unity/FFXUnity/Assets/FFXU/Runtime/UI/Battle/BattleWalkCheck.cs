@@ -81,6 +81,36 @@ namespace FFXU.Runtime.UI.Battle
             InputSystem.QueueStateEvent(_mouse, new MouseState { position = screen }, InputState.currentTime + .05);
         }
 
+        /// <summary>
+        /// Lane B85 (part 1): immediate pointer move to <paramref name="at"/> (panel points), no button — for rapid
+        /// post-click sweeps across other targets.
+        /// </summary>
+        internal void MoveNow(BattleMenuView view, Vector2 at)
+        {
+            if (_mouse == null || view.Panel.panel == null) return;
+            var root = view.Panel.panel.visualTree.worldBound;
+            var screen = new Vector2(at.x * Screen.width / root.width, Screen.height - at.y * Screen.height / root.height);
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = screen });
+        }
+
+        /// <summary>
+        /// Lane B85 (part 1): presses left mouse button on <paramref name="from"/>, drifts while held onto
+        /// <paramref name="to"/>, and releases over <paramref name="to"/> (panel points).
+        /// </summary>
+        internal void PressDriftRelease(BattleMenuView view, Vector2 from, Vector2 to)
+        {
+            if (_mouse == null || view.Panel.panel == null) return;
+            var root = view.Panel.panel.visualTree.worldBound;
+            var s0 = new Vector2(from.x * Screen.width / root.width, Screen.height - from.y * Screen.height / root.height);
+            var s1 = new Vector2(to.x * Screen.width / root.width, Screen.height - to.y * Screen.height / root.height);
+            var mid = Vector2.Lerp(s0, s1, 0.5f);
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = s0 });
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = s0 }.WithButton(MouseButton.Left, true), InputState.currentTime + .03);
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = mid }.WithButton(MouseButton.Left, true), InputState.currentTime + .06);
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = s1 }.WithButton(MouseButton.Left, true), InputState.currentTime + .09);
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = s1 }, InputState.currentTime + .12);
+        }
+
         /// <summary>One frame: 0 still walking, 1 done, -1 failed (<see cref="Why"/>).</summary>
         internal int Tick(Api.Snapshot s, Ui ui, GameHost host, double now)
         {
