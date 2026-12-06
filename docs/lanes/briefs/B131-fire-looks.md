@@ -40,7 +40,8 @@ same way; nobody has measured it. Also:
    fires, and list the rest with the reason.
 4. **Pictures.** Classic against Remastered, before and after, at the Kilika road and temple, Besaid, Al Bhed Home
    and the Bikanel wreckage. Reach rooms with a developer save plus the room warp (`--water-warp=`, or the room
-   graph's `--room-warp-list`/`--room-warp-shots`, as `FireCensusSelfTest` and B122 did); developer saves only. Put them in `.scratch/fire-looks/pictures/` and say in the report where to look.
+   graph's `--room-warp-list`/`--room-warp-shots`, as `FireCensusSelfTest` and B122 did); developer saves only.
+   Put them in `.scratch/fire-looks/pictures/` and say in the report where to look.
 
 ## Checks
 
