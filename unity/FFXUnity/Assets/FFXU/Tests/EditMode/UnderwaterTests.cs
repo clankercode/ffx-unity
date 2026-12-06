@@ -220,6 +220,18 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ARoomOfOnly2DLayersKeepsItsOwnBigEffect()
+        {
+            // Kilika's tavern (map 151, ptkl08): bits 14, its own ptkl08-fp0 over half the view; never looked for by kind
+            Assert.IsFalse(UnderwaterSense.WetForKind(KilikaInnBits, battle: false, flatRoom: true));
+            // Via Purifico's field (a 3D map, the same bits): its murk is looked for
+            Assert.IsTrue(UnderwaterSense.WetForKind(KilikaInnBits, battle: false, flatRoom: false));
+            // a battle over a 2D room still counts its own flag
+            Assert.IsTrue(UnderwaterSense.WetForKind(BattleView.WaterBattle, battle: true, flatRoom: true));
+            Assert.IsFalse(UnderwaterSense.WetForKind(0, battle: false, flatRoom: false));
+        }
+
+        [Test]
         public void TheFieldIsWetWithTheGamesGridOrItsOverlay()
         {
             // Via Purifico's field (stbv00): the same bits, its grid tinted blue (0.89, 1.21, 1.50) and its murk
