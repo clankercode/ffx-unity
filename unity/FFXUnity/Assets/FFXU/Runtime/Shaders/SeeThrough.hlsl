@@ -60,6 +60,9 @@ float SeeThroughKeep(float3 w, float3 n)
 // Drops the pixel when the pattern says so (the one call each pass makes, early in its fragment).
 void SeeThroughClip(float3 world, float3 normal, float4 positionCS)
 {
+    // off (Game mode, every other camera): nothing more per pixel. A uniform test, so the derivatives below stay in
+    // uniform control flow.
+    if (_ffxu_see_from.w <= 0) return;
     float3 gn = cross(ddx(world), ddy(world));
     float gnLenSq = dot(gn, gn);
     float3 n = gnLenSq > 1e-12 ? gn * rsqrt(gnLenSq) : normal;
