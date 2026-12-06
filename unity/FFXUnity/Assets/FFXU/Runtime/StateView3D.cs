@@ -120,6 +120,8 @@ namespace FFXU.Runtime
         /// <summary>How long the last reveal waited for characters after the map was otherwise ready, in milliseconds (0: nothing missing).</summary>
         public double RevealHoldMs { get; private set; }
         public static StateView3D? Instance { get; private set; }
+        /// <summary>A room load hold keeps the game until its room is in (the screen is not that room's yet).</summary>
+        internal bool LoadHeld => _loadHold.Holding;
         public static Camera? ClassicCamera => Instance?._camera;
         /// <summary>Lane B22, for the checks only: when set, the camera looks from <c>From</c> at <c>At</c> instead of the game's view.</summary>
         internal (Vector3 From, Vector3 At)? CloseUp;

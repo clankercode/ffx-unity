@@ -64,6 +64,14 @@ namespace FFXU.Runtime.UI
         internal VisualElement Layer => _dim;
         private readonly Label _title, _help, _noteLabel;
         private readonly MenuList _menu, _categories;
+        /// <summary>Lane B111 (pause-info): the left rail's room map and place.</summary>
+        private readonly PauseInfoView _info;
+        /// <summary>Lane B111: the rail's lines for where the player is now, and the room map's still as a picture of the
+        /// given pixel size (null when the room has none yet). Ui sets both.</summary>
+        internal Func<PlaceText> ReadInfo;
+        internal Func<int, int, Texture?>? DrawStill;
+        /// <summary>Lane B111: the pixel size of the rail's map frame as laid out now ((0, 0) before the first layout).</summary>
+        internal (int Width, int Height) StillSize => _info.StillSize();
         private readonly OptionsPanel _options;
         private readonly PcMenuBackdrop _background;
         private readonly string[][] _rows = { HomeLabels, null, new string[4], new string[3], new string[2], QuitRows, Array.Empty<string>() };
@@ -148,7 +156,7 @@ namespace FFXU.Runtime.UI
             _box = Ui.Panel(area, "pc-menu"); _box.AddToClassList("pc-shell"); _box.pickingMode = PickingMode.Position;
             var body = new VisualElement(); body.AddToClassList("pc-body"); _box.Add(body);
             _rail = new VisualElement(); _rail.AddToClassList("pc-rail"); body.Add(_rail);
-            Ui.Label(_rail, "pc-wordmark", "FFX Unity");
+            _info = new PauseInfoView(_rail, Ui.Label(_rail, "pc-wordmark", "FFX Unity"), (w, h) => DrawStill?.Invoke(w, h));
             _categories = ui.Menu(_rail, "pc-categories");
             _categories.Present(OptionsPanel.Categories, 0, local: _category);
             var content = new VisualElement(); content.AddToClassList("pc-content"); body.Add(content);
@@ -237,12 +245,19 @@ namespace FFXU.Runtime.UI
             if (_warm || _warmStep < 0) return;
             int pages = 1 + 4 + _options.PageCount;
             int step = _warmStep++;
-            if (step == 0) { _box.EnableInClassList("pc-shell-compact", true); ShowPage(Page.Home); }
+            if (step == 0)
+            {
+                _box.EnableInClassList("pc-shell-compact", true);
+                ShowPage(Page.Home);
+                // lane B111: the rail's lines with their sample text: their glyphs and sizes are made here, not at the first open
+                _info.Show(PlaceText.Sample, false);
+            }
             else if (step <= 4) ShowPage((Page)(step + 1));
             else if (step < pages)
             {
                 _box.EnableInClassList("pc-shell-compact", false);
                 OptionsPanel.Move(_menu.Root, false); OptionsPanel.Move(_categories.Root, true);
+                _info.OnPage(true);
                 _options.ShowPageForWarmUp(step - 5);
                 Ui.Text(_title, OptionsPanel.Categories[step - 5]);
             }
@@ -265,6 +280,9 @@ namespace FFXU.Runtime.UI
             }
             else
             {
+                // Layout has now run for the compact Home shell restored in the previous step: place the rail block so
+                // MapView.KeepStill warms the still at the compact Home rail size rather than the wider Settings rail.
+                _info.Place();
                 _background.WarmResting(false);
                 Shown(_box, false); Shown(_dim, false);
                 _dim.style.opacity = 1;
@@ -336,6 +354,7 @@ namespace FFXU.Runtime.UI
         {
             _host = host; _game = game;
             TickCutsceneSkip(host, game);
+            if (BugReports.Active) return; // lane B111: the bug report's box owns the keys while it is up
             if (!host.Focused) return;
             var k = Keyboard.current;
             var p = Gamepad.current;
@@ -527,12 +546,18 @@ namespace FFXU.Runtime.UI
             _dim.pickingMode = PickingMode.Position;
             Shown(_dim, true); Shown(_box, true); Shown(_pause, false);
             if (_dim.focusController?.focusedElement is Focusable focused) focused.Blur();
+            _info.Show(ReadInfo?.Invoke() ?? PlaceText.Sample, _page == Page.Options); // lane B111
             if (Measurements != null) _openTicks = System.Diagnostics.Stopwatch.GetTimestamp() - began;
         }
         private long _openTicks, _firstTickTicks;
         /// <summary>The last open's own call and its first open tick, in ms (the bench logs them after the open frames).</summary>
         internal double OpenCallMs => _openTicks * 1000d / System.Diagnostics.Stopwatch.Frequency;
         internal double FirstTickMs => _firstTickTicks * 1000d / System.Diagnostics.Stopwatch.Frequency;
+        /// <summary>Lane B111: the rail's room map still's own time at this open (frame +1's share of it), in ms.</summary>
+        internal double InfoDrawMs => _info.DrawMs;
+        internal string InfoTextForTest => _info.Text;
+        internal bool InfoMapShown => _info.MapShown;
+        internal UnityEngine.Texture? InfoMap => _info.Map;
 
         private void TickCutsceneSkip(GameHost host, FfxGame game)
         {
@@ -590,6 +615,9 @@ namespace FFXU.Runtime.UI
                     _note = result > 0 ? Applied : Failed; _dirty = true;
                 }
             }
+            if (_info.Waiting) _info.Refresh(ReadInfo?.Invoke() ?? PlaceText.Sample); // lane B111: the place's name, once read
+            if (_page != Page.Options && _page != Page.Saves)
+                _info.Tick(Time.frameCount > _openedAt); // lane B111: the room's map, once the frame it goes into has its size
             TickOpen(s, game.IsPaused && PcMenuCore.ParametersEnabled(game));
             if (tickBegan != 0) _firstTickTicks = System.Diagnostics.Stopwatch.GetTimestamp() - tickBegan;
         }
@@ -630,6 +658,7 @@ namespace FFXU.Runtime.UI
             _box.EnableInClassList("pc-shell-compact", !options);
             OptionsPanel.Move(_menu.Root, !options);
             OptionsPanel.Move(_categories.Root, options);
+            _info.OnPage(options); // lane B111: the rail's map and place stand aside for the categories
             var help = _pad ? _playStation ? PlayStationHelp : PadHelp : KeyboardHelp;
             Ui.Text(_help, help[_page == Page.Home ? 0 : 1]);
             Ui.Text(_noteLabel, _note); Ui.Show(_noteLabel, _note.Length != 0);
