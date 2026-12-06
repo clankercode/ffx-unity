@@ -244,6 +244,7 @@ namespace FFXU.Runtime.UI
             Pause.DrawStill = DrawPauseStill;
             // the still a room's loading keeps for the menu has the rail's own size, so the first open finds its targets made
             RoomMap.MapView.StillSize = () => Pause.StillSize;
+            RoomMap.MapView.StillScale = () => PanelScale;
             root.Add(_saves = new AnywhereLoadView());
             _saveController = new SaveController(Paths.Data);
             _autosaves = new AutosaveKeeper(_saveController.Library, Paths.Data);

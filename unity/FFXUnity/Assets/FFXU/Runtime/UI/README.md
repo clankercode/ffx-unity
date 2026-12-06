@@ -161,9 +161,11 @@ then, not at the first open), and `MapView.KeepStill` keeps a still at the
 rail's own size: drawn when the first room with a map is in, and again when
 the rail changes size (a still's first draw at a size is that size's one-time
 cost: paid there, not at an open). The game's place name is read
-on a worker when the room changes (`Ui.PlaceNow`: the game's first read opens
-its macro dictionary, which is not a frame's work); if it is still being read at
-an open, the rail takes its lines again when it has come (`PauseInfoView.Refresh`).
+on a worker as soon as the game names the place, a few frames into a room
+(`Ui.PlaceNow`: the game's first read opens its macro dictionary, which is not
+a frame's work, under the lock the text calls take: asked for only at an open, it
+held that open's frame for 8 ms on test-box); if it is still being read at an open,
+the rail takes its lines again when it has come (`PauseInfoView.Refresh`).
 The PC menu bench's open gate (the menu's own share ≤ 1 ms) leaves the still's
 time out of frame +1 and reports it as `still_ms` (about 1 ms warm).
 

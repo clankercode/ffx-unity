@@ -65,6 +65,14 @@ namespace FFXU.Runtime.RoomMap
         private bool _roomReady, _roomWanted;
         /// <summary>Lane B111: the pixel size of the last still drawn (<see cref="DrawStill"/>), (-1, -1) before any.</summary>
         private (int Width, int Height) _stillSize = (-1, -1);
+        /// <summary>
+        /// Lane B111 (<see cref="KeepStill"/>): whether the still has the rail's own size; the window and the UI scale it was last
+        /// compared under; and the frames left of a comparison after they changed.
+        /// </summary>
+        private bool _stillFits;
+        private int _stillWindowWidth = -1, _stillWindowHeight = -1, _stillChecks;
+        private float _stillScale = -1f;
+        private const int StillChecks = 3;
         private int _roomReadyAt = -1;
         private readonly List<Renderer> _found = new();
         private readonly List<long?> _foundKinds = new();
@@ -600,20 +608,39 @@ namespace FFXU.Runtime.RoomMap
         internal static Func<(int Width, int Height)>? StillSize;
 
         /// <summary>
+        /// Lane B111 (pause-info): the UI scale the Esc menu's rail shows its still at (screen pixels per panel unit), for
+        /// <see cref="KeepStill"/>; 1 when it is not known.
+        /// </summary>
+        internal static Func<float>? StillScale;
+
+        /// <summary>
         /// Lane B111 (pause-info): a still's first draw at a size is that size's one-time cost on the main thread (its
-        /// targets, the graphics API's first use of them: 4 ms on the test boxes, 7 on test-box). So from two frames after the
-        /// room is in, each frame compares the size of the last still drawn (<see cref="_stillSize"/>) with the size the
-        /// Esc menu's rail shows stills at (<see cref="StillSize"/>): when they differ (the first room with a map, a rail
-        /// that was not laid out yet, a resized window, another UI scale), the still is drawn there. That is spent where
-        /// the room's own loading still settles, not at the menu's open: the open finds it made and draws in about 1 ms.
-        /// While both are the same, this is one read of the rail's layout.
+        /// targets, the graphics API's first use of them: 4 ms on the test boxes, 7 on test-box). So from two frames after a
+        /// room is in, the size of the last still drawn (<see cref="_stillSize"/>) is compared with the size the Esc menu's
+        /// rail shows stills at (<see cref="StillSize"/>): where they differ (the first room with a map, a rail that was not
+        /// laid out yet, a resized window, another UI scale), the still is drawn there. That is spent where the room's own
+        /// loading still settles, or in a frame of play after a resize, not at the menu's open: the open finds it made and
+        /// draws in about 1 ms. The rail's size follows the window and the UI scale alone, so the rail's layout is read only
+        /// until the still has its size and, for <see cref="StillChecks"/> frames, after the window or the scale changed (the
+        /// layout follows the window a frame later). While the menu is shut and neither changed, this is three compares.
         /// </summary>
         private void KeepStill()
         {
-            if (!_roomReady || Time.frameCount < _roomReadyAt + 2 || StillSize == null) return;
+            if (!_roomReady || StillSize == null) return;
+            int width = Screen.width, height = Screen.height;
+            float scale = StillScale?.Invoke() ?? 1f;
+            if (_stillChecks == 0)
+            {
+                if (_stillFits && width == _stillWindowWidth && height == _stillWindowHeight && scale == _stillScale) return;
+                _stillChecks = StillChecks;
+            }
+            if (Time.frameCount < _roomReadyAt + 2) return;
             var size = StillSize();
-            if (size.Width < 8 || size.Height < 8 || size == _stillSize) return;
-            DrawStill(size.Width, size.Height, 1f);
+            if (size.Width < 8 || size.Height < 8) return; // the rail is not laid out yet: asked again next frame
+            if (size != _stillSize && DrawStill(size.Width, size.Height, 1f) == null) return; // the room's map is not in yet
+            if (--_stillChecks != 0) return;
+            _stillFits = true;
+            _stillWindowWidth = width; _stillWindowHeight = height; _stillScale = scale;
         }
 
         // ---- the cameras ----------------------------------------------------------------------------------------------
