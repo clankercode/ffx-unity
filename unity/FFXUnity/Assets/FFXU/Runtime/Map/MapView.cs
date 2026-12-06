@@ -62,7 +62,9 @@ namespace FFXU.Runtime.RoomMap
         private MapData? _data;
         private WalkGeometry? _walk;
         private Bounds _bounds;
-        private bool _roomReady, _roomWanted, _stillWarm;
+        private bool _roomReady, _roomWanted;
+        /// <summary>Lane B111: the pixel size of the last still drawn (<see cref="DrawStill"/>), (-1, -1) before any.</summary>
+        private (int Width, int Height) _stillSize = (-1, -1);
         private int _roomReadyAt = -1;
         private readonly List<Renderer> _found = new();
         private readonly List<long?> _foundKinds = new();
@@ -199,7 +201,7 @@ namespace FFXU.Runtime.RoomMap
                 // lane B111 (pause-info): an automated run shows no minimap, but the Esc menu's still of the room needs the
                 // room read: from the menu's first open on it is, and nothing else of the map runs
                 if (_roomWanted) LoadRoom(game, s);
-                WarmStill();
+                KeepStill();
                 return;
             }
             if (!BuildUi()) { _backdrop?.Off(); return; }
@@ -213,7 +215,7 @@ namespace FFXU.Runtime.RoomMap
             bool menu = ui != null && ui.Pause.Blocking || s.Menus.EscMenu;
 
             LoadRoom(game, s);
-            WarmStill(); // lane B111
+            KeepStill(); // lane B111
             Place(game, s);
             UpdateRoomId();
             bool field = _roomReady && MapPrefetch.IsMapLevel(s.World.Level) && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
@@ -586,7 +588,9 @@ namespace FFXU.Runtime.RoomMap
             };
             var actors = GameHost.Instance?.View.Actors();
             Mark(actors is { Count: > 0 } seen ? seen : GameStateView.ActorFrameList.Empty, frame, Settings, scale, 1f, still: true);
-            return _renderer.DrawStill(frame);
+            var texture = _renderer.DrawStill(frame);
+            _stillSize = (w, h); // once per size, made or not (the menu's own open asks again, with its retries)
+            return texture;
         }
 
         /// <summary>
@@ -597,23 +601,20 @@ namespace FFXU.Runtime.RoomMap
 
         /// <summary>
         /// Lane B111 (pause-info): a still's first draw at a size is that size's one-time cost on the main thread (its
-        /// targets, the graphics API's first use of them: 4 ms on the test boxes, 7 on test-box). The first room with a map
-        /// has one drawn two frames after it is in, where its own loading still settles, at the size the Esc menu's rail
-        /// shows stills: the menu's first open finds it made, and draws in about 1 ms.
+        /// targets, the graphics API's first use of them: 4 ms on the test boxes, 7 on test-box). So from two frames after the
+        /// room is in, each frame compares the size of the last still drawn (<see cref="_stillSize"/>) with the size the
+        /// Esc menu's rail shows stills at (<see cref="StillSize"/>): when they differ (the first room with a map, a rail
+        /// that was not laid out yet, a resized window, another UI scale), the still is drawn there. That is spent where
+        /// the room's own loading still settles, not at the menu's open: the open finds it made and draws in about 1 ms.
+        /// While both are the same, this is one read of the rail's layout.
         /// </summary>
-        private void WarmStill()
+        private void KeepStill()
         {
-            if (_stillWarm || !_roomReady || Time.frameCount < _roomReadyAt + 2) return;
-            _stillWarm = true;
-            var (width, height) = StillSize?.Invoke() ?? (0, 0);
-            if (width < 8 || height < 8) (width, height) = (WarmWidth, WarmWidth * 3 / 5);
-            DrawStill(width, height, 1f);
+            if (!_roomReady || Time.frameCount < _roomReadyAt + 2 || StillSize == null) return;
+            var size = StillSize();
+            if (size.Width < 8 || size.Height < 8 || size == _stillSize) return;
+            DrawStill(size.Width, size.Height, 1f);
         }
-
-        /// <summary>The rail changed its size (a resized window, another UI scale): its still is made again for the new size,
-        /// before the next open.</summary>
-        internal void WarmStillAgain() => _stillWarm = false;
-        private const int WarmWidth = 160;
 
         // ---- the cameras ----------------------------------------------------------------------------------------------
 

@@ -157,10 +157,10 @@ targets.
 
 The first open is as warm as the rest of the menu's: the warm-up shows the
 rail's lines with their sample text (their glyphs and font sizes are made
-then, not at the first open), and `MapView.WarmStill` draws one still, at the
-rail's own size, when the first room with a map is in and again when the rail
-changes size (a still's first draw at a size is that size's one-time cost: paid
-there, not at an open). The game's place name is read
+then, not at the first open), and `MapView.KeepStill` keeps a still at the
+rail's own size: drawn when the first room with a map is in, and again when
+the rail changes size (a still's first draw at a size is that size's one-time
+cost: paid there, not at an open). The game's place name is read
 on a worker when the room changes (`Ui.PlaceNow`: the game's first read opens
 its macro dictionary, which is not a frame's work); if it is still being read at
 an open, the rail takes its lines again when it has come (`PauseInfoView.Refresh`).

@@ -264,10 +264,12 @@ bench flag, `--minimap=on` aside) shows no minimap, so its checks' pictures stay
 as they were, and reads the room only from the Esc menu's first open on
 (`MapView.WantRoom`): nothing else of the map runs there.
 
-`MapView.WarmStill` draws one still two frames after the first room with a map
-is in, at the size the Esc menu's rail shows its stills (`MapView.StillSize`,
-set by the menu; 160×96 until the rail is laid out), and again when the rail
-changes size (`WarmStillAgain`). A still's first draw at a size is that size's
-one-time cost on the main thread (its targets and the graphics API's first use
-of them: 4 ms on local-box, 7 ms on test-box); it is better spent where the room's
-own loading still settles than at the Esc menu's first open.
+`MapView.KeepStill` runs from two frames after the room is in, each frame:
+when the size of the last still drawn is not the size the Esc menu's rail
+shows its stills at (`MapView.StillSize`, set by the menu; unknown until the
+rail is laid out), one is drawn there. A still's first draw at a size is that
+size's one-time cost on the main thread (its targets and the graphics API's
+first use of them: 4 ms on local-box, 7 ms on test-box); it is better spent where
+the room's own loading still settles (or in a frame of play after a resize)
+than at the Esc menu's first open. While the sizes are the same, it is one
+read of the rail's layout.

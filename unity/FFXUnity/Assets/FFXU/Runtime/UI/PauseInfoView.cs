@@ -46,11 +46,7 @@ namespace FFXU.Runtime.UI
             _place = Line("pc-info-place");
             _info = Line("");
             rail.Add(_block);
-            _block.RegisterCallback<GeometryChangedEvent>(e => Resized?.Invoke()); // a resized window, another UI scale
         }
-
-        /// <summary>The rail's block changed its size (not while the menu is open: <see cref="PauseView"/> sees to that).</summary>
-        internal event Action? Resized;
 
         /// <summary>
         /// The still's pixel size for the frame as laid out now: the frame's own when it is shown; else the shape it will

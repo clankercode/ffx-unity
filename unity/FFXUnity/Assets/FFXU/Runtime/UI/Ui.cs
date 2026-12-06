@@ -242,10 +242,8 @@ namespace FFXU.Runtime.UI
             // lane B111 (pause-info): the rail's lines and its room map still
             Pause.ReadInfo = ReadPauseInfo;
             Pause.DrawStill = DrawPauseStill;
-            // the still a room's loading makes for the menu has the rail's own size (so the first open finds its targets
-            // made), and is made again when the rail changes size
+            // the still a room's loading keeps for the menu has the rail's own size, so the first open finds its targets made
             RoomMap.MapView.StillSize = () => Pause.StillSize;
-            Pause.StillResized = () => RoomMap.MapView.Instance?.WarmStillAgain();
             root.Add(_saves = new AnywhereLoadView());
             _saveController = new SaveController(Paths.Data);
             _autosaves = new AutosaveKeeper(_saveController.Library, Paths.Data);
@@ -934,7 +932,6 @@ namespace FFXU.Runtime.UI
         internal void SetScale(float scale)
         {
             if (_settings != null) _settings.scale = scale;
-            RoomMap.MapView.Instance?.WarmStillAgain(); // lane B111: the rail's still is a picture in screen pixels
         }
 
         // ---- lane B111 (pause-info): the Esc menu's left rail, and what a bug report uses ----
