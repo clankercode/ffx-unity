@@ -227,6 +227,15 @@ a menu over a paused game still finishes it.
 - 60 fps clips (test-box, `--selftest-game-frames`, x1): Clear and Off for Echuilles (dev save 12, `--battle=9,1,0`),
   Besaid's fight, Baaj (owner save 30) and Via Purifico's field; every run PASS at 57-60 fps drawn.
 - Pictures and clips for the owner's pick: the lane's choice gallery (Clear, Atmospheric, R8 as landed, the game's).
+- Cost on test-box, exclusive, 1080p Vulkan, 8 s a phase twice, uncapped (mean/p95/p99 ms; others on the GPU 0.0%):
+  - Besaid's fight (dev save 7): main work 1.97/3.10/3.47 (Off) vs 1.97/3.03/3.36 (Clear), render thread
+    0.85/1.11/1.23 vs 0.87/1.15/1.23; GPU Off 2.138/2.451/2.458, Clear 2.196/3.277/3.291 (+0.058 mean),
+    Atmospheric 2.207/3.277/3.292 (+0.069), R8 2.254/3.520/3.540 (+0.116). Clock: 0 repeats, 0 jumps.
+  - Echuilles (dev save 12, `--battle=9,1,0`): main work 2.63/4.55/5.31 (Off) vs 2.70/4.56/5.09 (Clear), render
+    thread 1.00/1.33/1.57 vs 0.99/1.35/1.60; GPU Off 2.663/3.352/3.365, Clear 2.762/4.172/4.189 (+0.099 mean),
+    Atmospheric 2.755/4.167/4.186 (+0.092), R8 2.828/4.410/4.433 (+0.165). Clock: 0 repeats, 0 jumps.
+  - The picture runs on a shared GPU failed only the clock check (2-7 repeats); with the GPU to itself it is clean,
+    and the look off logs the same misses under load: frame stalls, not the look.
 
 ## Evidence (lane R8)
 
