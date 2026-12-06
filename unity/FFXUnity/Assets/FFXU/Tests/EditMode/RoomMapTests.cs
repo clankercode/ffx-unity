@@ -1205,6 +1205,11 @@ namespace FFXU.Tests.EditMode
                 Assert.That(renderer.RoomParts, Is.EqualTo(1), "only the dock is accepted; the DobjKind == 1 sky dome is skipped");
                 Assert.That(renderer.RoomShell.HasValue, Is.True);
                 Assert.That(renderer.RoomShell!.Value.size.x, Is.LessThan(100f), "sky dome bounds must not stretch RoomShell");
+
+                // Unmarked sky renderers (e.g. bsil05 cloud dome from StateView3D.SkyRenderers) are matched by reference.
+                Assert.That(MapView.IsSkyRenderer(new Renderer[] { skyRenderer }, skyRenderer), Is.True);
+                Assert.That(MapView.IsSkyRenderer(new Renderer[] { skyRenderer }, dockRenderer), Is.False);
+                Assert.That(MapView.IsSkyRenderer(null, dockRenderer), Is.False);
             }
             finally
             {
@@ -1214,6 +1219,49 @@ namespace FFXU.Tests.EditMode
                 Object.DestroyImmediate(skyMesh);
                 Object.DestroyImmediate(dockMat);
                 Object.DestroyImmediate(skyMat);
+            }
+        }
+
+        [Test]
+        public void FarClassWaterPlanesDrawWithoutWideningRoomShell()
+        {
+            var dockMat = World("{\"ffx_effect\":\"PhyreDefaultLitShader.fx#2\",\"ffx_passes\":[{\"pass\":\"OpaqueNoMSAA\",\"depth_write\":true,\"depth_test\":true,\"cull\":\"FRONT\"}]}");
+            var seaMat = World("{\"ffx_effect\":\"PhyreWaterShader.fx#0\"}");
+            var dockGo = new GameObject("deck");
+            var seaGo = new GameObject("sea");
+            var dockMesh = new Mesh();
+            dockMesh.SetVertices(new[] { new Vector3(0, 0, 0), new Vector3(30, 0, 0), new Vector3(0, 0, 30) });
+            dockMesh.SetIndices(new[] { 0, 1, 2 }, MeshTopology.Triangles, 0);
+            dockMesh.RecalculateBounds();
+            var seaMesh = new Mesh();
+            seaMesh.SetVertices(new[] { new Vector3(-8000, -10, -8000), new Vector3(8000, -10, 0), new Vector3(0, -10, 8000) });
+            seaMesh.SetIndices(new[] { 0, 1, 2 }, MeshTopology.Triangles, 0);
+            seaMesh.RecalculateBounds();
+            try
+            {
+                Assert.That(MapSurfaces.IsWater(seaMat), Is.True);
+                Assert.That(MapSurfaces.IsWater(dockMat), Is.False);
+                dockGo.AddComponent<MeshFilter>().sharedMesh = dockMesh;
+                var dockRenderer = dockGo.AddComponent<MeshRenderer>();
+                dockRenderer.sharedMaterial = dockMat;
+                seaGo.AddComponent<MeshFilter>().sharedMesh = seaMesh;
+                var seaRenderer = seaGo.AddComponent<MeshRenderer>();
+                seaRenderer.sharedMaterial = seaMat;
+
+                using var renderer = new MapRenderer();
+                renderer.SetRoom(new Renderer[] { seaRenderer, dockRenderer }, new long?[] { 1, 0 });
+                Assert.That(renderer.RoomParts, Is.EqualTo(2), "far-class water plane (slik02/bsil07 sea) still draws as water");
+                Assert.That(renderer.RoomShell.HasValue, Is.True);
+                Assert.That(renderer.RoomShell!.Value.size.x, Is.LessThan(100f), "far-class sea bounds must not stretch RoomShell");
+            }
+            finally
+            {
+                Object.DestroyImmediate(dockGo);
+                Object.DestroyImmediate(seaGo);
+                Object.DestroyImmediate(dockMesh);
+                Object.DestroyImmediate(seaMesh);
+                Object.DestroyImmediate(dockMat);
+                Object.DestroyImmediate(seaMat);
             }
         }
 
