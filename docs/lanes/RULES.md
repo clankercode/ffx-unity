@@ -230,6 +230,16 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   `Ui.cs`, `SafeArea`, `UserSettings`, the native seams, the look passes, saves) or the brief asks for it; the lead runs
   it once after each landing anyway. A **small task** (a colour, a label, a position, one setting row) gets: compile,
   its own test class if it has one, and one live picture. No sweep, no clip, no review round, no full suite.
+- **Never sit waiting (the owner, 2026-12-06).** "We should really try to avoid them ever waiting for this kind of
+  thing. If an agent is ever waiting, they can spend time on optimizing the build process etc so that there will be
+  less waiting in future." Start every long job (a Unity check, tests, a player build, an x-left run, a box sync) in
+  the background and keep working while it queues or runs: the next step, the next test, the docs, a re-read of your
+  own diff, the report. Never end a turn with "waiting for a build slot". If your lane has nothing left to do until
+  the job ends, spend the wait making waits shorter: measure where your job's time went (lock wait, mirror sync, editor
+  start, compile, domain reload, tests, player build, box sync; the logs have the times) and write one file,
+  `/data/projects/ffx-unity/.scratch/build-waits/<lane>.md` (the one place in the main tree a lane may write), with
+  the numbers and your best idea to cut them. Lane B105 `build-speed` owns `tools/unity.sh`, `tools/shared.sh`,
+  `tools/xleft.sh` and `tools/release.sh` and reads those files; don't change those four scripts in your own lane.
 
 ## Definition of done (a lane's deliverable)
 

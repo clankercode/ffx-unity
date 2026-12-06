@@ -58,4 +58,12 @@ if [[ -n $build ]]; then
     . "$here/shared.sh"
     take_build_lock
 fi
+# A direct cargo/Unity caller (native.sh and unity.sh take the lock themselves) must keep this shell alive until
+# the job ends so the lock's release is logged. An exec would lose the EXIT trap. Direct commands that need no
+# build lock keep the old exec path.
+if [[ ${FFXU_BUILD_LOCKED:-} == 1 && -n ${FFXU_BUILD_LOCK_FD:-} ]]; then
+    status=0
+    systemd-run --user --scope -q --slice=ffxu.slice -p "CPUQuota=${FFXU_CPU_QUOTA:-300%}" "${properties[@]}" "$@" || status=$?
+    exit "$status"
+fi
 exec systemd-run --user --scope -q --slice=ffxu.slice -p "CPUQuota=${FFXU_CPU_QUOTA:-300%}" "${properties[@]}" "$@"
