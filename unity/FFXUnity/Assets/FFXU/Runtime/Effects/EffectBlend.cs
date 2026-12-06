@@ -37,6 +37,9 @@ namespace FFXU.Runtime.Effects
         // the capture this one is blended from (the kept one, set aside when a new capture is shown)
         private Vector3[] _fromPositions = new Vector3[1024];
         private Color[] _fromColours = new Color[1024];
+        // lane B76: the kept and the blended-from capture's vertex flags (EffectDrawView.Frame.VertexFlags), taken
+        // with their positions: whether a vertex may be blended from is known without testing it again
+        private byte[] _keptFlags = new byte[1024], _fromFlags = new byte[1024];
 
         /// <summary>The blended vertices this frame (valid while <see cref="Blending"/>).</summary>
         internal Vector3[] Positions = new Vector3[1024];
@@ -95,11 +98,14 @@ namespace FFXU.Runtime.Effects
                 // the kept vertices become this blend's start; the other buffers take the new capture's copy
                 (_fromPositions, _keptPositions) = (_keptPositions, _fromPositions);
                 (_fromColours, _keptColours) = (_keptColours, _fromColours);
+                (_fromFlags, _keptFlags) = (_keptFlags, _fromFlags);
                 EffectDrawView.Grow(ref Positions, _vertices); EffectDrawView.Grow(ref Colours, _vertices);
             }
             EffectDrawView.Grow(ref _keptPositions, _vertices); EffectDrawView.Grow(ref _keptColours, _vertices);
+            EffectDrawView.Grow(ref _keptFlags, _vertices);
             Array.Copy(now.Positions, _keptPositions, _vertices);
             Array.Copy(now.Colours, _keptColours, _vertices);
+            Array.Copy(now.VertexFlags(), _keptFlags, _vertices);
             _keptDraws.Clear(); _nth.Clear();
             foreach (var d in now.Draws)
             {
@@ -178,6 +184,43 @@ namespace FFXU.Runtime.Effects
             // Color and Vector4 are the same four floats: one block copy, not a conversion per vertex
             MemoryMarshal.Cast<Color, Vector4>(now.Colours.AsSpan(0, _vertices)).CopyTo(StartColours);
             if (!Blending) return;
+            // lane B76: the blended-from vertices' flags (taken by Begin) instead of Blendable per vertex, twice
+            int need = EffectDrawView.BlendableFlags;
+            var flags = _fromFlags;
+            var fromPositions = _fromPositions; var fromColours = _fromColours;
+            var startPositions = StartPositions; var startColours = StartColours;
+            for (int i = 0; i < _draws && i < now.Draws.Count; i++)
+            {
+                int from = _match[i];
+                if (from < 0) continue;
+                var d = now.Draws[i];
+                int group = Group(d.Vertices);
+                for (int g = 0; g + group <= d.Vertices; g += group)
+                {
+                    if (Jumped(now, from + g, d.First + g, group, flags, need)) continue;
+                    for (int k = g; k < g + group; k++)
+                    {
+                        if ((flags[from + k] & need) != need) continue;
+                        startPositions[d.First + k] = fromPositions[from + k];
+                        // Color to Vector4: the same four floats (Unity's conversion, written out)
+                        ref readonly var c = ref fromColours[from + k];
+                        ref var s = ref startColours[d.First + k];
+                        s.x = c.r; s.y = c.g; s.z = c.b; s.w = c.a;
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Lane B76, for the checks: <see cref="Starts"/> as it was before the lane (<see cref="EffectDrawView.Blendable"/>
+        /// tested per vertex), into <paramref name="positions"/> and <paramref name="colours"/>.
+        /// </summary>
+        internal void StartsReference(EffectDrawView.Frame now, ref Vector3[] positions, ref Vector4[] colours)
+        {
+            EffectDrawView.Grow(ref positions, _vertices); EffectDrawView.Grow(ref colours, _vertices);
+            Array.Copy(now.Positions, positions, _vertices);
+            for (int i = 0; i < _vertices; i++) colours[i] = now.Colours[i];
+            if (!Blending) return;
             for (int i = 0; i < _draws && i < now.Draws.Count; i++)
             {
                 int from = _match[i];
@@ -192,11 +235,32 @@ namespace FFXU.Runtime.Effects
                         var p = _fromPositions[from + k];
                         var c = _fromColours[from + k];
                         if (!EffectDrawView.Blendable(p, c)) continue;
-                        StartPositions[d.First + k] = p;
-                        StartColours[d.First + k] = c;
+                        positions[d.First + k] = p;
+                        colours[d.First + k] = c;
                     }
                 }
             }
+        }
+
+        /// <summary>Lane B76, for the checks: the vertices this blend starts from (valid while <see cref="Blending"/>).</summary>
+        internal int StartVertices => _vertices;
+
+        /// <summary>Lane B76: <see cref="Jumped(EffectDrawView.Frame, int, int, int)"/> by the vertices' flags.</summary>
+        private bool Jumped(EffectDrawView.Frame now, int from, int at, int count, byte[] flags, int need)
+        {
+            if (float.IsPositiveInfinity(_warp2)) return false;
+            var positions = now.Positions; var fromPositions = _fromPositions;
+            float warp2 = _warp2;
+            for (int k = 0; k < count; k++)
+            {
+                if ((flags[from + k] & need) != need) continue;
+                // (now - from).sqrMagnitude, written out: the same float operations in the same order
+                ref readonly var a = ref positions[at + k];
+                ref readonly var b = ref fromPositions[from + k];
+                float x = a.x - b.x, y = a.y - b.y, z = a.z - b.z;
+                if (x * x + y * y + z * z > warp2) return true;
+            }
+            return false;
         }
 
         /// <summary>
