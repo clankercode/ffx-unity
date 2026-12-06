@@ -172,11 +172,17 @@ namespace FFXU.Runtime.Effects
         {
             bool levelChanged = _level != state.World.Level;
             if (levelChanged) { _cursor.Reset(); _blend.Reset(); }
+            // lane R10: refresh whether the falling-water look hides the game's falls before AtOne runs, so
+            // switching at >1x (Settings or F7) updates AtOne on this frame too (no double-draw or vanish)
+            bool hidesFalls = Looks.FallingWater.FallingWaterRuntime.Hides;
+            bool fallsChanged = _fallsHidden != hidesFalls;
+            _fallsHidden = hidesFalls;
+            if (fallsChanged) _pending = true;
             // lane B43: the always-1x list's effects on their own clock above 1x (held under the Esc menu, as the
             // texture animations are; a paused game hands over no newer state, so they stop at the one shown)
             _atFetch = fetch;
             long atOne = BenchProbe.Begin();
-            AtOneFrame(state, speed, levelChanged, state.Menus.EscMenu);
+            AtOneFrame(state, speed, levelChanged, state.Menus.EscMenu, fallsChanged);
             BenchProbe.End("fx.atone-frame", atOne);
             bool blend = Blends(speed);
             // back at 1× with --no-smooth-3d (or the blend switched off): the mesh may hold a blended moment of the shown capture, so it
@@ -306,6 +312,10 @@ namespace FFXU.Runtime.Effects
             _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); Array.Clear(NeedsCopy, 0, NeedsCopy.Length); _pending = false;
             UnderwaterDraws = 0; // lane R8
             _underwaterReplaces = Looks.Underwater.UnderwaterRuntime.Replaces;
+            // lane R10: the game's falls go to FFXU's look (their shapes), not drawn here
+            _fallsHidden = Looks.FallingWater.FallingWaterRuntime.Hides;
+            var falls = _fallsHidden ? Looks.FallingWater.FallingWaterRuntime.Instance!.Shapes : null;
+            falls?.Begin(_level, Capture.Update);
             _startsUploaded = false;
             int used = 0, drawn = 0, textured = 0;
             Grow(ref _indices, Capture.IndexCount);
@@ -320,6 +330,9 @@ namespace FFXU.Runtime.Effects
                 // Lane R1: a recreated effect stands in for this draw's effect (its id, or its game event).
                 string id = _owners.IdAt(i, _level);
                 uint fxOwner = FxOwner(i);
+                if (falls != null && Looks.FallingWater.FallingWaterRules.Effect(id, out var fallPart)
+                    && NoteFall(falls, id, fallPart, d, update, fetch))
+                    continue;
                 // lane B43: drawn on its own clock (EffectDrawView.AtOne)
                 if (AtOneSkips(id)) continue;
                 // lane R8: the game's underwater overlay; FFXU's underwater look stands in for it (Remastered, setting On)
@@ -356,6 +369,7 @@ namespace FFXU.Runtime.Effects
                     _parts[last] = (material, d.Pass, p.First, used - p.First, topology);
                 else _parts.Add((material, d.Pass, first, used - first, topology));
             }
+            falls?.End();
             Shown = (drawn, textured, update);
             _usedIndices = used;
             if (used == 0) return;
@@ -531,6 +545,46 @@ namespace FFXU.Runtime.Effects
             m.SetInt("_SrcBlend", (int)l.Src); m.SetInt("_DstBlend", (int)l.Dst); m.SetInt("_BlendOp", (int)l.Op);
             m.SetInt("_SrcAlpha", (int)l.SrcAlpha); m.SetInt("_DstAlpha", (int)l.DstAlpha); m.SetInt("_AlphaOp", (int)l.AlphaOp);
             return _materials[key] = m;
+        }
+
+        private bool _fallsHidden;
+
+        /// <summary>
+        /// Lane R10: encodes a draw's blend for <c>FfxuFallingWater.shader</c> (0 SrcAlpha/OneMinusSrcAlpha,
+        /// 1 SrcAlpha/One, 2 One/One, 3 One/OneMinusSrcAlpha, 4 One/Zero), or -1 when the look's single
+        /// premultiplied pass cannot reproduce it (e.g. ReverseSubtract, Mask == 0, untextured).
+        /// </summary>
+        internal static int FallingWaterBlend(Look look)
+        {
+            if (look.Mask == 0 || !look.Textured || look.Op != BlendOp.Add) return -1;
+            if (look.Dst == BlendMode.One)
+                return look.Src == BlendMode.SrcAlpha ? 1 : look.Src == BlendMode.One ? 2 : -1;
+            if (look.Dst == BlendMode.OneMinusSrcAlpha)
+                return look.Src == BlendMode.SrcAlpha ? 0 : look.Src == BlendMode.One ? 3 : -1;
+            if (look.Dst == BlendMode.Zero && look.Src == BlendMode.One) return 4;
+            return -1;
+        }
+
+        /// <summary>Lane R10: whether a listed fall's draw is one the falling-water look can redraw (otherwise Classic keeps it).</summary>
+        internal static bool CanTakeFall(Draw d, byte[] blends) =>
+            d.Pass == PassMain && !d.LineList
+            && !string.IsNullOrEmpty(d.Texture) && d.Texture != FrameBufferName && d.Texture != "NoTexture"
+            && FallingWaterBlend(LookOf(d, blends)) >= 0;
+
+        /// <summary>Lane R10: a listed fall's draw, handed to the falling-water look with its texture (loaded as for drawing).</summary>
+        private bool NoteFall(Looks.FallingWater.FallingWaterShapes falls, string id, Looks.FallingWater.FallingWaterRules.Part part,
+            Draw d, uint update, TextureFetcher fetch)
+        {
+            if (d.Pass != PassMain || d.LineList || string.IsNullOrEmpty(d.Texture) || d.Texture == FrameBufferName || d.Texture == "NoTexture")
+                return false;
+            var look = LookOf(d, Capture.Blends);
+            int blend = FallingWaterBlend(look);
+            if (blend < 0) return false;
+            Texture texture = null;
+            var material = MaterialFor(d.Texture, look, false, update, fetch);
+            if (material) texture = material.GetTexture("_Tex");
+            falls.Note(id, part, Capture, d, texture, blend, look.Form);
+            return true;
         }
 
         internal bool HasPass(int pass)

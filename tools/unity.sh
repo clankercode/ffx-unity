@@ -6,7 +6,8 @@ scratch="$root/.scratch"
 # shellcheck source=tools/shared.sh
 . "$root/tools/shared.sh"   # $shared: the main tree (the machine-wide Unity lock lives there)
 usage() {
-    printf 'Usage: %s check|build win64|build linux64|test|test PlayMode|csproj|quickbuild|settings|configure-splash|open\n' "$0" >&2
+    printf 'Usage: %s check|build win64|build linux64|test [EditMode|PlayMode [filter]]|csproj|quickbuild|settings|' "$0" >&2
+    printf 'configure-splash|open\n' >&2
     printf '       FFXU_BACKEND=il2cpp %s build linux64   (an IL2CPP player; the project stays Mono)\n' "$0" >&2
     exit 2
 }
@@ -191,7 +192,12 @@ case ${1:-} in
         esac ;;
     test)
         mode=${2:-EditMode}
-        [[ $# -le 2 && ( $mode == EditMode || $mode == PlayMode ) ]] || usage
+        # An optional third argument runs only the tests whose names match it (the CLI's --filter, e.g. a class name
+        # `BattleUiTests` or `BattleUiTests|LiveLookTests`): what a small lane runs. A filtered run is never stamped.
+        filter=${3:-}
+        [[ $# -le 3 && ( $mode == EditMode || $mode == PlayMode ) ]] || usage
+        filter_args=()
+        if [[ -n $filter ]]; then filter_args=(--filter "$filter"); stamp_key=""; fi
         results=$(mktemp --suffix=.xml "$scratch/unity-$mode.XXXXXXXX")
         printf '%s results: %s\n' "$mode" "$results"
         # Unity sometimes writes its results and then hangs in shutdown, holding the machine-wide
@@ -228,7 +234,8 @@ case ${1:-} in
         ) &
         watchdog=$!
         status=0
-        editor test "$project" --mode "$mode" --output "$results" -- -nographics "${jobs_args[@]}" || status=$?
+        editor test "$project" --mode "$mode" "${filter_args[@]}" --output "$results" -- -nographics "${jobs_args[@]}" \
+            || status=$?
         kill "$watchdog" 2>/dev/null || true
         wait "$watchdog" 2>/dev/null || true
         # A finished run whose editor had to be ended still has its results: judge by the file.
