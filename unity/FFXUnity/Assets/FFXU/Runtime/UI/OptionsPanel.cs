@@ -233,6 +233,23 @@ namespace FFXU.Runtime.UI
                 if (Looks.LiveLook.Classic || Looks.Water.WaterRuntime.ForcedQuality.HasValue) return;
                 _prefs.WaterQuality = _prefs.WaterQuality == 0 ? 1 : 0;
             }, "water-quality", enabledWhen: () => !Looks.LiveLook.Classic);
+            // lane B116 (hands-smooth): load-time hand subdivision (Remastered default On, live-switchable)
+            // and experimental cutscene models in field rooms only (default Off, battle always normal).
+            bool smoothHandsPinned = Looks.ModelDetail.ModelDetailSettings.SmoothHandsCommandLine;
+            Choice(GraphicsPage, "Smooth hands", () => Looks.ModelDetail.ModelDetailSettings.SmoothHandsLabel(_prefs), _ =>
+            {
+                if (Looks.LiveLook.Classic || smoothHandsPinned) return;
+                _prefs.SmoothHands = !_prefs.SmoothHands;
+                Looks.ModelDetail.ModelDetailSettings.NotifyChanged();
+            }, commandLine: smoothHandsPinned, enabledWhen: () => !Looks.LiveLook.Classic);
+            bool highDetailPinned = Looks.ModelDetail.ModelDetailSettings.HighDetailCommandLine;
+            Choice(GraphicsPage, "High-detail field models (experimental)", () => Looks.ModelDetail.ModelDetailSettings.HighDetailFieldLabel(_prefs), _ =>
+            {
+                if (Looks.LiveLook.Classic || highDetailPinned) return;
+                _prefs.HighDetailFieldModels = !_prefs.HighDetailFieldModels;
+                Looks.ModelDetail.ModelDetailSettings.NotifyChanged();
+            }, commandLine: highDetailPinned, enabledWhen: () => !Looks.LiveLook.Classic);
+            SettingNote(GraphicsPage, "Uses cutscene party models in field rooms (battle keeps normal models). Cloth is static (sleeves/skirts stay rigid) and Kimahri's fingers stay in rest pose.");
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
             { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });
             // lane B63 / B75 (anti-aliasing): Remastered only; "Off (Classic look)", greyed and unchangeable while Classic is on
@@ -275,6 +292,17 @@ namespace FFXU.Runtime.UI
             Choice(GraphicsPage, "Skip FMV button", () => OnOff(SkipFmvEffective()),
                 _ => { if (SkipFmvOverridden) return; _prefs.SkipFmvButton = !_prefs.SkipFmvButton; },
                 commandLine: SkipFmvOverridden);
+            // lane B119 (movie-fsr3): live AMD FSR 3 30 -> 60 fps movie frame generation (default Off, Remastered only)
+            bool movieFgCli = Looks.FrameGen.MovieFrameGenRuntime.CliOverride.HasValue;
+            Choice(GraphicsPage, "60 fps movies (experimental)",
+                () => Looks.FrameGen.MovieFrameGenRuntime.Label(_prefs, Looks.FrameGen.MovieFrameGenResources.HasComputeSupport),
+                _ =>
+                {
+                    if (Looks.LiveLook.Classic || movieFgCli || !Looks.FrameGen.MovieFrameGenResources.HasComputeSupport) return;
+                    _prefs.MovieFrameGen = !_prefs.MovieFrameGen;
+                    Looks.FrameGen.MovieFrameGenRuntime.Apply(Run().MovieFrameGen);
+                }, commandLine: movieFgCli,
+                enabledWhen: () => !Looks.LiveLook.Classic && Looks.FrameGen.MovieFrameGenResources.HasComputeSupport);
             Audio("Master", () => _prefs.Master, () => _prefs.MuteMaster, (v, m) => { _prefs.Master = v; _prefs.MuteMaster = m; }, "master-volume");
             Audio("Music", () => _prefs.Music, () => _prefs.MuteMusic, (v, m) => { _prefs.Music = v; _prefs.MuteMusic = m; });
             Audio("Sound effects", () => _prefs.Effects, () => _prefs.MuteEffects, (v, m) => { _prefs.Effects = v; _prefs.MuteEffects = m; });
@@ -1166,6 +1194,7 @@ namespace FFXU.Runtime.UI
             SafeArea.SetLayout((UiLayout)Mathf.Clamp(s.UiLayout, 0, SafeArea.LayoutNames.Length - 1));
             _brightness = s.Brightness;
             Looks.Upscale.UpscalerRuntime.Apply(s.Upscale);
+            Looks.FrameGen.MovieFrameGenRuntime.Apply(s.MovieFrameGen);
             // Render scale, Shadows, and MSAA apply to a runtime copy of the pipeline asset; post AA and game upscaling run in LookPasses.
             // lane B67: a run whose look can switch keeps the runtime copy from the start, so a switch to Remastered
             // (shadows, MSAA) never makes a new pipeline on the frame of the press

@@ -48,6 +48,7 @@ namespace FFXU.Runtime.UI
         private AnywhereLoadView _saves;
         private SaveController _saveController;
         private AutosaveKeeper _autosaves;
+        private bool _secondGame;
         /// <summary>The latest save or autosave-copy message, and a count that changes with each (the F12 panel shows it).</summary>
         internal string SaveNotice { get; private set; } = "";
         internal int SaveNoticeSeq { get; private set; }
@@ -117,10 +118,14 @@ namespace FFXU.Runtime.UI
         internal SaveThumbnail SaveCapture { get; } = new();
         private System.Threading.Tasks.Task<byte[]?> _sphereThumbnail, _pauseThumbnail, _lastFieldThumbnail;
         private string _thumbnailLevel;
+        private int _placeAsked = -1; // lane B111: the place whose name was last asked for (-1: none)
         private bool _ownSaves, _closingSave, _saveThumbnailTracking;
         private int _saveScreen;
         private double _closeDeadline;
         private readonly Dictionary<int, string> _savePlaces = new();
+        // lane B111: each place's name with the task that reads it off the main thread (PlaceNow)
+        private readonly Dictionary<int, System.Threading.Tasks.Task<string>> _placeNames = new();
+        private string _placeNamesLanguage = "";
         private OpeningView _opening;
         private BoosterView _boosters;
         private PickupFeed _pickups;
@@ -210,6 +215,7 @@ namespace FFXU.Runtime.UI
             doc.panelSettings = _settings;
             FfxuKeys.WatchTextFocus(doc);
             var root = doc.rootVisualElement;
+            OverlayRoot = root;
             root.style.flexGrow = 1;
             root.pickingMode = PickingMode.Ignore;
             root.AddToClassList("ui-game");
@@ -235,10 +241,22 @@ namespace FFXU.Runtime.UI
             _opening = new OpeningView(root);
             NameEntry = new NameEntryView(root);
             Pause = new PauseView(root, this);
+            // lane B111 (pause-info): the rail's lines and its room map still
+            Pause.ReadInfo = ReadPauseInfo;
+            Pause.DrawStill = DrawPauseStill;
+            // the still a room's loading keeps for the menu has the rail's own size, so the first open finds its targets made
+            RoomMap.MapView.StillSize = () => Pause.StillSize;
+            RoomMap.MapView.StillScale = () => PanelScale;
             root.Add(_saves = new AnywhereLoadView());
             _saveController = new SaveController(Paths.Data);
             _autosaves = new AutosaveKeeper(_saveController.Library, Paths.Data);
             _autosaves.Notice += SetSaveNotice;
+            // the owner, 2026-12-06: two games on one save folder both copied each autosave; say so when it happens
+            if (!SaveLocks.ClaimGame(Paths.Data))
+            {
+                Debug.LogWarning("ffx: saves: another FFXU game is already running on this save folder");
+                _secondGame = true;
+            }
             _saveController.Notice += message =>
             {
                 SetSaveNotice(message);
@@ -258,6 +276,7 @@ namespace FFXU.Runtime.UI
             _saveNoticeLabel = Label(_saveNoticeBox, "save-notice-text");
             Show(_saveNoticeBox, false); Show(_saveNoticePicture, false);
             _lookToast = new LookToast(_noticeLayer);
+            if (_secondGame) SetSaveNotice("Another FFXU game is already running on this save folder.", RepairNoticeSeconds);
             _saveController.Repaired += OnRepaired;
             _saveController.GameSaved += e =>
             {
@@ -467,6 +486,11 @@ namespace FFXU.Runtime.UI
                 // screen reservation. Freeze the last playable frame at that first edge.
                 bool field = s.World.PlayerControl && !s.World.Paused && !s.World.Battle &&
                     !s.World.MapLoading && s.Menus.MainMask == 0 && !s.Menus.EscMenu && !Pause.Blocking && game.SaveScreen == 0;
+                // lane B111: a place's name is read on a worker as soon as the game names the place, a few frames into a room. Asked for
+                // only at the Esc menu's first open, the read ran in that frame: its first call opens the game's macro dictionary under
+                // the lock the text calls take, and the open's frame waited for it (8 ms on test-box)
+                int place = game.SavePlace;
+                if (_placeAsked != place) { _placeAsked = place; if (place > 0) PlaceNow(game, s); }
                 if (_thumbnailLevel != s.World.Level || field) _lastFieldThumbnail = null;
                 if (!field && _saveThumbnailTracking && _thumbnailLevel == s.World.Level)
                     _lastFieldThumbnail = SaveCapture.Freeze();
@@ -565,6 +589,7 @@ namespace FFXU.Runtime.UI
                 _saveScreen = kind;
                 host.Capture(_saves, true);
                 _savePlaces.Clear();
+                _placeNames.Clear();
                 _saves.Open(_saveController.Library, !game.AnywhereActive, kind == 2, PlaceName, MemberName, _text.Language == "jp");
                 return true;
             }
@@ -648,6 +673,7 @@ namespace FFXU.Runtime.UI
                 if (GameHost.Instance?.Game is not { } game) return false;
                 _menuSaves = true;
                 _savePlaces.Clear();
+                _placeNames.Clear();
                 _saves.OpenMenu(_saveController.Library, !game.AnywhereActive, PlaceName, MemberName, _text.Language == "jp");
                 UpdateSavesPage(game);
                 return true;
@@ -868,7 +894,12 @@ namespace FFXU.Runtime.UI
         {
             SaveCapture.Dispose();
             if (_saveNoticePicture?.image is Texture2D picture) Destroy(picture);
-            if (Instance == this) Instance = null;
+            if (Instance == this)
+            {
+                Instance = null;
+                RoomMap.MapView.StillSize = null;
+                RoomMap.MapView.StillScale = null;
+            }
             Cloister?.Dispose();
             _fieldBackdrop?.Dispose();
             Pause?.Dispose();
@@ -914,7 +945,97 @@ namespace FFXU.Runtime.UI
             if (label.text != text) label.text = text;
         }
 
-        internal void SetScale(float scale) { if (_settings != null) _settings.scale = scale; }
+        internal void SetScale(float scale)
+        {
+            if (_settings != null) _settings.scale = scale;
+        }
+
+        // ---- lane B111 (pause-info): the Esc menu's left rail, and what a bug report uses ----
+        /// <summary>The panel's root: its size gives the panel's scale, and an overlay that belongs to no other view (the bug
+        /// report's box) goes here, on top.</summary>
+        internal VisualElement? OverlayRoot { get; private set; }
+        /// <summary>Screen pixels per panel unit, the panel's own scale with the UI scale setting in it (as the room map's).</summary>
+        internal float PanelScale
+        {
+            get
+            {
+                var root = OverlayRoot;
+                return root != null && root.resolvedStyle.height > 0 ? Screen.height / root.resolvedStyle.height : 1f;
+            }
+        }
+        /// <summary>The Saves page's "Last saved" line as it is now ("Last saved 3 min ago (quick save Q-12)").</summary>
+        internal string LastSavedLine => SaveRules.LastSaved(_progress.Play, _progress.SavedAtPlay, _progress.Kind);
+
+        /// <summary>
+        /// The place the game's save screen names this spot, as clean text ("" when the game has no name for it, and while
+        /// its name is still being read: <paramref name="pending"/> then says so). The name is read on a worker, once per
+        /// place: the game's first read opens its macro dictionary, which is not a frame's work. It is asked for when the room
+        /// changes, so the Esc menu's open finds it in; what came goes into the Saves page's cache too.
+        /// </summary>
+        internal string PlaceNow(FfxGame game, Snapshot s, out bool pending) =>
+            PlaceName(game, game.SavePlace, MessageView.LanguageCode(s.World.Language), out pending);
+
+        /// <summary>
+        /// The name of the place number <paramref name="index"/> stands for (the game's save-place number of a frame, for
+        /// a report: the game may be in another place by the time the name has come); "" while it is still being read.
+        /// </summary>
+        internal string PlaceName(FfxGame game, int index, string language, out bool pending)
+        {
+            pending = false;
+            if (index <= 0) return "";
+            if (_placeNamesLanguage != language) { _placeNamesLanguage = language; _savePlaces.Clear(); _placeNames.Clear(); }
+            if (!_savePlaces.TryGetValue(index, out var name))
+            {
+                if (!_placeNames.TryGetValue(index, out var task))
+                    _placeNames[index] = task = System.Threading.Tasks.Task.Run(() => game.PlaceName(index, language));
+                if (!task.IsCompleted) { pending = true; return ""; }
+                _placeNames.Remove(index);
+                _savePlaces[index] = name = task.IsCompletedSuccessfully ? MessageView.Clean(task.Result).Trim() : "";
+            }
+            return name;
+        }
+
+        /// <summary>The same without asking whether the name has come: what is known now.</summary>
+        internal string PlaceNow(FfxGame game, Snapshot s) => PlaceNow(game, s, out _);
+        internal string PlaceName(FfxGame game, int index, string language) => PlaceName(game, index, language, out _);
+
+        private PlaceText ReadPauseInfo()
+        {
+            var host = GameHost.Instance;
+            var s = host?.View.Current;
+            bool pending = false;
+            string place = s != null && host!.Game is { } game ? PlaceNow(game, s, out pending) : "";
+            var map = RoomMap.MapView.Instance;
+            map?.WantRoom(); // an automated run reads the room for the rail's still from the first open on
+            if (place.Length == 0) place = map?.CatalogueName ?? "";
+            return PauseInfo.Describe(place, s?.World.Map ?? -1, s?.World.Level, s != null && s.Camera.Scene3d,
+                s?.World.Battle == true, _progress.Play, LastSavedLine, pending);
+        }
+
+        private Texture? DrawPauseStill(int width, int height) => RoomMap.MapView.Instance?.DrawStill(width, height, PanelScale);
+
+        /// <summary>A notice over the game (top right), like a save's.</summary>
+        internal void Notice(string message) => SetSaveNotice(message, 8);
+
+        /// <summary>
+        /// Lane B111: a quick save for a bug report, the one the quick save key makes (through the locked library), finishing with its
+        /// entry or null. Null, with the reason, where it can't be made: Anywhere saves off, another save or load busy, or the game's
+        /// own refusal for this spot.
+        /// </summary>
+        internal System.Threading.Tasks.Task<SaveEntry?>? QuickSaveForReport(FfxGame game, out string reason)
+        {
+            reason = "";
+            if (!UserSettings.Current.AnywhereSaves) { reason = "Anywhere saves are off"; return null; }
+            if (_saveController.Busy) { reason = "another save or load was in progress"; return null; }
+            if (game.SaveAvailability == 0) { reason = "the game had saved nothing yet"; return null; }
+            string refusal = SaveRules.SaveReason(game.SaveAvailability);
+            if (refusal.Length != 0) { reason = "the game allows no save here (" + refusal + ")"; return null; }
+            var done = new System.Threading.Tasks.TaskCompletionSource<SaveEntry?>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+            void Finished(SaveEntry? entry) { _saveController.QuickSaveDone -= Finished; done.TrySetResult(entry); }
+            _saveController.QuickSaveDone += Finished;
+            if (!StartQuickSave(game)) { _saveController.QuickSaveDone -= Finished; reason = "the save could not start"; return null; }
+            return done.Task;
+        }
 
         internal static UnityEngine.Camera Camera => StateView3D.ClassicCamera;
     }

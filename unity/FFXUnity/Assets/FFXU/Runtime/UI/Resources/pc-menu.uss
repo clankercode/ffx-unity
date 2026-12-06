@@ -66,3 +66,19 @@ Button.pc-setting:hover, Button.pc-setting:focus, .pc-setting.ui-row-selected { 
 .pc-binding-fixed { color: #8fa9a8; background-color: #173640; }
 .pc-binding-reset { margin-top: 6px; color: #f1e9cd; }
 .pc-binding-note { font-size: 13px; color: #8fa9a8; }
+
+/* Lane B111 (pause-info): the room's map and two lines under the wordmark (PauseInfoView). The block is absolute in
+   the rail, so the Settings categories keep their place; the map keeps its shape and gives way when the rail is short. */
+.pc-info { position: absolute; flex-direction: column; }
+.pc-info-map { flex-shrink: 1; min-height: 0; margin-bottom: 10px; border-width: 1px; border-color: #4c777a; border-radius: 4px; background-color: #0a1c24; overflow: hidden; }
+.pc-info-picture { width: 100%; height: 100%; }
+.pc-info-line { flex-shrink: 0; font-size: 15px; color: #cfe3dd; white-space: normal; margin: 0 0 5px 0; }
+.pc-info-place { font-size: 16px; color: #f1e9cd; margin-bottom: 4px; }
+/* Lane B111: the bug report's box (BugReports), over everything. */
+.pc-report-layer { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background-color: rgba(6, 21, 28, 0.55); align-items: center; }
+.pc-report { margin-top: 16%; max-width: 86%; padding: 20px 24px; }
+.pc-report-title { font-size: 24px; color: #f1e9cd; -unity-font-style: bold; margin-bottom: 6px; }
+.pc-report-note { font-size: 15px; color: #cfe3dd; white-space: normal; margin-bottom: 10px; }
+.pc-report-help { font-size: 14px; color: #ace0d4; margin: 8px 0 0 0; }
+.pc-report-input .unity-base-text-field__input { margin: 0; color: #f4f5ec; background-color: #091f29; border-width: 1px; border-color: #84c8ba; border-radius: 4px; padding: 8px 10px; font-size: 16px; -unity-text-align: top-left; --unity-cursor-color: #f4f5ec; --unity-selection-color: rgba(132, 200, 186, 0.35); }
+.pc-report-input:focus .unity-base-text-field__input { border-color: #f3c787; }

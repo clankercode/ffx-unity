@@ -153,11 +153,26 @@ namespace FFXU.Runtime.Saves
         public int QuickSlots { get => _quickSlots; set => _quickSlots = Math.Max(1, Math.Min(99, value)); }
         private readonly string _root, _quick;
         private readonly object _gate = new();
+        /// <summary>The cross-process lock every numbered-slot write, quick save and autosave copy takes
+        /// (<see cref="SaveLocks"/>; the owner, 2026-12-06: two games on one folder copied one autosave twice). Held
+        /// for file operations only (milliseconds); a game that waits longer than this gives up with a message.</summary>
+        internal const string LockName = "saves";
+        internal static TimeSpan LockWait = TimeSpan.FromSeconds(5);
+        /// <summary>How many taken slots a copy steps past before it gives up (each one taken by someone else between
+        /// the pick and the move).</summary>
+        private const int SlotRetries = 64;
+        /// <summary>The record of the last autosave the keeper copied, per book, in <c>&lt;data&gt;/locks/</c>.</summary>
+        internal static string KeptRecordName(bool classic) => classic ? "autosave-classic.kept" : "autosave-anywhere.kept";
         public SaveLibrary(string data)
         {
             _root = Path.GetFullPath(data);
             _quick = Path.Combine(_root, "anywhere", "quick");
         }
+
+        /// <summary>The cross-process save lock (<see cref="LockName"/>), or an <see cref="IOException"/> when
+        /// another game holds it longer than <see cref="LockWait"/>.</summary>
+        private IDisposable Exclusive() => SaveLocks.Take(_root, LockName, LockWait)
+            ?? throw new IOException("Another FFXU game is writing saves in this folder; try again.");
 
         private static bool IsPlain(string path, bool directory)
         {
@@ -331,6 +346,7 @@ namespace FFXU.Runtime.Saves
             lock (_gate)
             {
                 EnsureDirectory(_root);
+                using var exclusive = Exclusive(); // another game's quick save must not take the same Q-N number
                 EnsureDirectory(Path.Combine(_root, "anywhere"));
                 EnsureDirectory(_quick);
                 SweepTemporary(_quick);
@@ -830,6 +846,7 @@ namespace FFXU.Runtime.Saves
             lock (_gate)
             {
                 EnsureDirectory(_root);
+                using var exclusive = Exclusive();
                 var directory = _root;
                 foreach (var part in classic ? new[] { "documents", "Square Enix", "FINAL FANTASY X&X-2 HD Remaster", "FINAL FANTASY X" } : new[] { "anywhere" })
                 {
@@ -883,11 +900,11 @@ namespace FFXU.Runtime.Saves
                             if (payload != null) System.IO.File.Replace(temp, path, backup);
                             else System.IO.File.Move(path, backup);
                         }
-                        else if (payload != null) System.IO.File.Move(temp, path);
+                        else if (payload != null) SaveLocks.MoveNoClobber(temp, path);
                         ++published;
                         StepForTest?.Invoke("published " + suffix);
                     }
-                    if (overwrite == null) { DropStaleBackup(target); System.IO.File.Move(staged, target); }
+                    if (overwrite == null) { DropStaleBackup(target); SaveLocks.MoveNoClobber(staged, target); }
                     else
                     {
                         // the save that was there becomes the slot's backup first, as a copy, so the slot itself only
@@ -939,78 +956,166 @@ namespace FFXU.Runtime.Saves
         public SaveEntry CopyAutosave(bool classic) => KeepAsSave(new SaveEntry { id = "0", Stock = true, Classic = classic });
 
         /// <summary>
+        /// The keeper's copy (<see cref="AutosaveKeeper"/>): copies the book's autosave as <see cref="CopyAutosave"/>
+        /// does, unless that exact autosave (by its content) was the last one any game kept. Under the cross-process
+        /// lock, so two games watching one folder copy each autosave write once (the owner, 2026-12-06: slots 88/89
+        /// and 92/93 were byte-identical pairs). Null when it was already kept.
+        /// </summary>
+        public SaveEntry? CopyAutosaveOnce(bool classic)
+        {
+            lock (_gate)
+            {
+                using var exclusive = Exclusive();
+                var entry = new SaveEntry { id = "0", Stock = true, Classic = classic };
+                var bytes = Load(entry);
+                string hash = Hash(bytes);
+                string record = Path.Combine(_root, SaveLocks.Folder, KeptRecordName(classic));
+                if (ReadRecord(record) == hash) return null;
+                var copy = KeepAsSaveHeld(entry, bytes);
+                WriteRecord(record, hash);
+                return copy;
+            }
+        }
+
+        internal static string Hash(byte[] bytes)
+        {
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+        }
+
+        private static string? ReadRecord(string path)
+        {
+            try { return IsPlain(path, false) && new FileInfo(path).Length <= 256 ? System.IO.File.ReadAllText(path).Trim() : null; }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+
+        private static void WriteRecord(string path, string hash)
+        {
+            string temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
+            try
+            {
+                WriteDurable(temp, System.Text.Encoding.ASCII.GetBytes(hash + "\n"));
+                if (SidecarExists(path)) System.IO.File.Replace(temp, path, null);
+                else System.IO.File.Move(temp, path);
+            }
+            catch (IOException error)
+            {
+                Debug.LogWarning($"ffx: saves: could not write autosave record ({error.Message})");
+            }
+            catch (UnauthorizedAccessException error)
+            {
+                Debug.LogWarning($"ffx: saves: could not write autosave record ({error.Message})");
+            }
+            finally { if (System.IO.File.Exists(temp)) System.IO.File.Delete(temp); }
+        }
+
+        /// <summary>
         /// "Keep as a save" (the owner's "promote", 2026-12-04): copies the autosave or a quick save byte for byte, with
         /// its sidecar and picture, to the next free numbered slot of the same book. Books never mix: the Classic
         /// autosave becomes a Classic save; the Anywhere autosave and every quick save become Anywhere saves. The
         /// source stays as it is. A quick save's own label goes with it; "Quick save" becomes "Save N".
+        ///
+        /// The slot is picked when the files move, not from a list read earlier: a move never replaces a file
+        /// (<see cref="SaveLocks.MoveNoClobber"/>), and a slot taken in between (by the game's own save menu, or a game
+        /// without the lock) sends the copy to the next free one.
         /// </summary>
         public SaveEntry KeepAsSave(SaveEntry entry)
         {
             lock (_gate)
             {
-                bool classic = entry.Stock && entry.Classic;
-                if (entry.Stock && entry.Id != "0") throw new IOException("This is already a kept save.");
-                var bytes = Load(entry);
-                string source, sourcePicture;
-                byte[]? details = null;
-                if (entry.Stock)
+                using var exclusive = Exclusive();
+                return KeepAsSaveHeld(entry, Load(entry));
+            }
+        }
+
+        /// <summary><see cref="KeepAsSave"/> with both locks held and the source's bytes read.</summary>
+        private SaveEntry KeepAsSaveHeld(SaveEntry entry, byte[] bytes)
+        {
+            bool classic = entry.Stock && entry.Classic;
+            if (entry.Stock && entry.Id != "0") throw new IOException("This is already a kept save.");
+            string sourcePicture;
+            byte[]? details = null;
+            if (entry.Stock)
+            {
+                string source = SlotPath(StockDirectory(classic) ?? throw new IOException("No autosave in this book."), 0);
+                sourcePicture = source + ".png";
+                if (IsPlain(source + ".json", false) && new FileInfo(source + ".json").Length <= 65536)
+                    details = System.IO.File.ReadAllBytes(source + ".json");
+            }
+            else
+            {
+                string quick = EntryDirectory(entry);
+                sourcePicture = Path.Combine(quick, "preview.png");
+                string label = CleanLabel(entry.label);
+                details = System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(
+                    new SaveEntry { metadata = entry.metadata, label = label == QuickLabel ? "" : label }));
+                EnsureDirectory(Path.Combine(_root, "anywhere"));
+            }
+            var directory = StockDirectory(classic) ?? throw new IOException("This book has no folder yet.");
+            var staged = Path.Combine(directory, ".copy-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                WriteDurable(staged, bytes);
+                var parts = new List<string>(); // the suffixes staged beside the save: its sidecar, its picture
+                if (details != null) { WriteDurable(staged + ".json", details); parts.Add(".json"); }
+                if (IsPlain(sourcePicture, false) && new FileInfo(sourcePicture).Length <= 2 * 1024 * 1024)
                 {
-                    source = SlotPath(StockDirectory(classic) ?? throw new IOException("No autosave in this book."), 0);
-                    sourcePicture = source + ".png";
-                    if (IsPlain(source + ".json", false) && new FileInfo(source + ".json").Length <= 65536)
-                        details = System.IO.File.ReadAllBytes(source + ".json");
+                    System.IO.File.Copy(sourcePicture, staged + ".png");
+                    parts.Add(".png");
                 }
-                else
+                int slot = 0;
+                for (int attempt = 0; ; ++attempt)
                 {
-                    string quick = EntryDirectory(entry);
-                    sourcePicture = Path.Combine(quick, "preview.png");
-                    string label = CleanLabel(entry.label);
-                    details = System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(
-                        new SaveEntry { metadata = entry.metadata, label = label == QuickLabel ? "" : label }));
-                    EnsureDirectory(Path.Combine(_root, "anywhere"));
-                }
-                var directory = StockDirectory(classic) ?? throw new IOException("This book has no folder yet.");
-                var occupied = new HashSet<int>(SlotNumbers(directory));
-                int slot = 1;
-                string target;
-                for (;; slot = checked(slot + 1))
-                {
-                    target = SlotPath(directory, slot);
-                    if (!occupied.Contains(slot) && !System.IO.File.Exists(target + ".json")
-                        && !Directory.Exists(target + ".json") && !System.IO.File.Exists(target + ".png")
-                        && !Directory.Exists(target + ".png")) break;
-                }
-                var staged = Path.Combine(directory, ".copy-" + Guid.NewGuid().ToString("N"));
-                var published = new List<string>();
-                try
-                {
-                    WriteDurable(staged, bytes);
-                    if (details != null)
+                    slot = FreeSlot(directory, slot + 1);
+                    string target = SlotPath(directory, slot);
+                    StepForTest?.Invoke("slot picked");
+                    var published = new List<string>();
+                    string trying = "";
+                    try
                     {
-                        WriteDurable(staged + ".json", details);
-                        System.IO.File.Move(staged + ".json", target + ".json");
-                        published.Add(target + ".json");
+                        // sidecars first, then the game's file: the slot only shows once it is whole
+                        foreach (string suffix in parts)
+                        {
+                            trying = target + suffix;
+                            SaveLocks.MoveNoClobber(staged + suffix, trying);
+                            published.Add(suffix);
+                        }
+                        trying = target;
+                        SaveLocks.MoveNoClobber(staged, target);
+                        // after the move, so a clash never drops the backup of a save someone else just put there
+                        DropStaleBackup(target);
+                        return ReadNumberedEntry(target, slot, classic) ?? throw new IOException("Copied save is unavailable.");
                     }
-                    if (IsPlain(sourcePicture, false) && new FileInfo(sourcePicture).Length <= 2 * 1024 * 1024)
+                    catch (IOException) when (attempt < SlotRetries && trying.Length != 0 && SidecarExists(trying))
                     {
-                        System.IO.File.Copy(sourcePicture, staged + ".png");
-                        System.IO.File.Move(staged + ".png", target + ".png");
-                        published.Add(target + ".png");
+                        // the slot was taken between the pick and the move: take ours back and try the next one
+                        foreach (string suffix in published) System.IO.File.Move(target + suffix, staged + suffix);
+                        Debug.Log($"ffx: saves: slot {slot} was taken while copying; trying the next free one");
                     }
-                    DropStaleBackup(target);
-                    System.IO.File.Move(staged, target);
+                    catch
+                    {
+                        foreach (string suffix in published) System.IO.File.Delete(target + suffix);
+                        throw;
+                    }
                 }
-                catch
-                {
-                    foreach (var path in published) System.IO.File.Delete(path);
-                    throw;
-                }
-                finally
-                {
-                    foreach (var suffix in new[] { "", ".json", ".png" })
-                        if (System.IO.File.Exists(staged + suffix)) System.IO.File.Delete(staged + suffix);
-                }
-                return ReadNumberedEntry(target, slot, classic) ?? throw new IOException("Copied save is unavailable.");
+            }
+            finally
+            {
+                foreach (var suffix in new[] { "", ".json", ".png" })
+                    if (System.IO.File.Exists(staged + suffix)) System.IO.File.Delete(staged + suffix);
+            }
+        }
+
+        /// <summary>The first slot from <paramref name="from"/> on whose number nothing uses (the save, its sidecar or
+        /// picture), read from the folder now.</summary>
+        private static int FreeSlot(string directory, int from)
+        {
+            var occupied = new HashSet<int>(SlotNumbers(directory));
+            for (int slot = Math.Max(1, from); ; slot = checked(slot + 1))
+            {
+                string target = SlotPath(directory, slot);
+                if (!occupied.Contains(slot) && !SidecarExists(target + ".json") && !SidecarExists(target + ".png")) return slot;
             }
         }
     }

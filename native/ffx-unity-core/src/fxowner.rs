@@ -65,6 +65,9 @@ const FP_NOT_STARTED: u32 = 0xffff_f000;
 /// The display flags that put an entry at the display record's matrix
 /// instead of its table position: the sticking bits and `0x100`.
 const PLACED_BY_MATRIX: u32 = 0x10f;
+/// A part's status byte (`0`: running, `1`: ended by `Fp_End`/`Fp_EndGroup`
+/// or finished one-shot, `2`: pending `Fp_RestartMode2`).
+const PART_STATUS: u32 = 0x1d;
 /// A part's object list head.
 const PART_OBJECTS: u32 = 0x30;
 /// `g_MagicFile_MagicId`, `g_MagicFile_Handle`.
@@ -96,10 +99,11 @@ pub struct FpEntry {
     pub entry_index: u16,
     pub prog_index: u16,
     pub entry_id: u16,
-    /// Bit 0: active (`g_pppFpDisp != 0`, not hidden, started and running).
+    /// Bit 0: active (`g_pppFpDisp != 0`, not hidden, not ended, started and running).
     /// Bit 1: has_objects (`g_FpRun + 0x30 != 0`).
     /// Bit 2: placed_by_matrix (`g_FpDisp + 0` has any bit of `0x10f`).
     /// Bit 3: hidden (`g_FpDisp + 0` has bit `0x10`).
+    /// Bit 4: ended (`g_FpRun + 0x1d != 0`, set by `Fp_End` / `Fp_EndGroup`).
     pub state_flags: u16,
     pub pos: [f32; 3],
     pub scale: [f32; 3],
@@ -143,6 +147,10 @@ impl Mem {
         (at != 0 && self.arena.is_mapped(at, 4)).then(|| self.mem.read(at))
     }
 
+    fn u8(&self, at: u32) -> Option<u8> {
+        (at != 0 && self.arena.is_mapped(at, 1)).then(|| self.mem.read(at))
+    }
+
     fn u16(&self, at: u32) -> Option<u16> {
         (at != 0 && self.arena.is_mapped(at, 2)).then(|| self.mem.read(at))
     }
@@ -154,6 +162,18 @@ impl Mem {
 
 /// Each field-program owner's place and display flags ([`Owners::places`]).
 type Places = Vec<(u32, [f32; 3], u32)>;
+
+/// Whether a field-program entry is actively burning: global display is on,
+/// the entry is neither hidden (`g_FpDisp + 0 & 0x10`) nor ended by a script
+/// (`g_FpRun + 0x1d != 0`, `Fp_End` / `Fp_EndGroup`), and its frame counter has
+/// started and reached 0 or below. Matches `pppFpSaveStat` / `fp_id_state`.
+fn entry_active(fp_disp_on: bool, hidden: bool, ended: bool, counter_raw: u32) -> bool {
+    fp_disp_on
+        && !hidden
+        && !ended
+        && counter_raw != FP_NOT_STARTED
+        && counter_raw.cast_signed() <= 0
+}
 
 /// The objects of each running field-program entry: object address ->
 /// entry index; each entry's place; and the full `g_FpData` entry table.
@@ -211,13 +231,14 @@ fn field_objects(m: &Mem) -> (HashMap<u32, u32>, Places, Vec<FpEntry>) {
             m.f32(entry + 0x28).unwrap_or(1.0),
         ];
         let counter_raw = m.u32(part).unwrap_or(FP_NOT_STARTED);
-        let counter = counter_raw.cast_signed();
         let hidden = (flags & 0x10) != 0;
-        let active = fp_disp_on && !hidden && counter_raw != FP_NOT_STARTED && counter <= 0;
+        let ended = m.u8(part + PART_STATUS).unwrap_or(0) != 0;
+        let active = entry_active(fp_disp_on, hidden, ended, counter_raw);
         let state_flags = u16::from(active)
             | (u16::from(any) << 1)
             | (u16::from(placed_by_matrix) << 2)
-            | (u16::from(hidden) << 3);
+            | (u16::from(hidden) << 3)
+            | (u16::from(ended) << 4);
         #[allow(clippy::cast_possible_truncation)]
         let prog_index = m.u32(entry + 0x34).unwrap_or(0) as u16;
         let entry_id = m.u16(entry + 0x44).unwrap_or(0);
@@ -415,4 +436,18 @@ mod tests {
         assert_eq!(f32::from_le_bytes(enc[24..28].try_into().unwrap()), 0.5);
     }
 
+    #[test]
+    fn fp_end_marks_entry_inactive() {
+        assert!(entry_active(true, false, false, 0));
+        assert!(entry_active(true, false, false, (-1i32).cast_unsigned()));
+        assert!(!entry_active(true, false, true, 0), "Fp_End stops active fire");
+        assert!(
+            !entry_active(true, false, true, (-5i32).cast_unsigned()),
+            "Fp_End stops already-running fire immediately"
+        );
+        assert!(!entry_active(false, false, false, 0), "global disp off");
+        assert!(!entry_active(true, true, false, 0), "hidden flag");
+        assert!(!entry_active(true, false, false, FP_NOT_STARTED), "not started");
+        assert!(!entry_active(true, false, false, 10), "countdown still pending");
+    }
 }
