@@ -135,5 +135,38 @@ namespace FFXU.Tests.EditMode
             Assert.That(Vector3.Distance(actors[0].Root.Origin, expected.Origin), Is.LessThan(1e-4f));
             Assert.That(Quaternion.Angle(actors[0].Root.Rotation, expected.Rotation), Is.LessThan(1e-3f));
         }
+
+        [Test]
+        public void RoomChangeCutTitleEmptyAndNoSnapshotInvalidateCleanly()
+        {
+            var view = new GameStateView { FrameOverride = 20 };
+            var prev = MakeSnapshot(1, MakeActor(0, 0x0001, 0f, 0f, 0f));
+            var cur = MakeSnapshot(2, MakeActor(0, 0x0001, 10f, 0f, 0f));
+            view.SetStateForTest(prev, cur, alpha: 0.5f, decoded: 1, cut: false);
+
+            var smooth = view.Actors();
+            Assert.That(smooth.Count, Is.EqualTo(1));
+            Assert.IsNotNull(smooth[0].Previous, "normal update interpolates from previous");
+
+            // Room/battle cut on the same frame invalidates cache and clears Previous.
+            view.SetStateForTest(prev, cur, alpha: 0.5f, decoded: 1, cut: true);
+            var afterCut = view.Actors();
+            Assert.AreNotSame(smooth, afterCut);
+            Assert.IsNull(afterCut[0].Previous, "cut must not interpolate across room or battle change");
+
+            // Title return with empty actor list returns 0 actors.
+            var emptySnap = MakeSnapshot(3);
+            view.FrameOverride = 21;
+            view.SetStateForTest(cur, emptySnap, alpha: 1f, decoded: 2, cut: true);
+            var atTitle = view.Actors();
+            Assert.That(atTitle.Count, Is.EqualTo(0));
+
+            // Frame with no snapshot returns shared Empty view without throwing.
+            view.FrameOverride = 22;
+            view.SetStateForTest(null, null, alpha: 0f, decoded: 2, cut: false);
+            var noSnap = view.Actors();
+            Assert.AreSame(GameStateView.ActorFrameList.Empty, noSnap);
+            Assert.That(noSnap.Count, Is.EqualTo(0));
+        }
     }
 }

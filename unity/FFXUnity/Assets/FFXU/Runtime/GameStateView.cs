@@ -395,6 +395,7 @@ public sealed class GameStateView
     private Snapshot? _cachedPrevious;
     private float _cachedAlpha = float.NaN;
     private bool _cachedOwnCamera;
+    private bool _cachedCut;
 
     /// <summary>Test seam: overrides <see cref="Time.frameCount"/> in EditMode when non-negative.</summary>
     internal int FrameOverride = -1;
@@ -572,7 +573,8 @@ public sealed class GameStateView
             && ReferenceEquals(_cachedCurrent, Current)
             && ReferenceEquals(_cachedPrevious, Previous)
             && _cachedAlpha == Alpha
-            && _cachedOwnCamera == own)
+            && _cachedOwnCamera == own
+            && _cachedCut == Cut)
         {
             return _cachedActors;
         }
@@ -607,6 +609,7 @@ public sealed class GameStateView
         _cachedPrevious = Previous;
         _cachedAlpha = alpha;
         _cachedOwnCamera = own;
+        _cachedCut = Cut;
         ActorsRebuildCount++;
         return view;
     }
