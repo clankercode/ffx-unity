@@ -43,7 +43,11 @@ namespace FFXU.Runtime.Looks.Water
             _ => "Clear with reflections",
         };
 
-        public static WaterLook Next(WaterLook look, int d) => (WaterLook)(((int)look + (d < 0 ? 2 : 1)) % 3);
+        public static WaterLook Next(WaterLook look, int d)
+        {
+            int cur = (((int)look % 3) + 3) % 3;
+            return (WaterLook)((cur + (d < 0 ? 2 : 1)) % 3);
+        }
 
         /// <summary>
         /// The water's clarity: how far light goes through it before the game's own water colour takes over.
