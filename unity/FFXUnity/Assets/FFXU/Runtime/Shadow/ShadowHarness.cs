@@ -62,7 +62,7 @@ namespace FFXU.Shadow
             _checkpoints.Add(new BattleStartCheckpoint());
             _checkpoints.Add(new MessageCheckpoint());
             _lockstep = GameSettings.Flag("shadow-lockstep");
-            _checkpoints.Add(new AtelVmCheckpoint(_lockstep, GameSettings.Int("shadow-plant", -1)));
+            _checkpoints.Add(new AtelVmCheckpoint(_lockstep, GameSettings.Int("shadow-plant", -1), GameSettings.Flag("shadow-reseed")));
             _checkpoints.AddRange(Extra);
             int seconds = GameSettings.Int("shadow-seconds", 0);
             if (seconds > 0) _deadline = Time.realtimeSinceStartupAsDouble + seconds;
@@ -243,6 +243,7 @@ namespace FFXU.Shadow
         {
             var parts = new List<string> { "--shadow" };
             if (GameSettings.Flag("shadow-lockstep")) parts.Add("--shadow-lockstep");
+            if (GameSettings.Flag("shadow-reseed")) parts.Add("--shadow-reseed");
             foreach (var name in new[] { "devsave", "battle", "language", "look", "shadow-plant" })
                 if (GameSettings.Arg(name) is { } v) parts.Add($"--{name}={v}");
             return string.Join(" ", parts);

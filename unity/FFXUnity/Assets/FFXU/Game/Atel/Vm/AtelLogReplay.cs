@@ -45,7 +45,8 @@ namespace FFXU.Game.Atel.Vm
                     case 'R': Need(log, p, 12); r.Add(new AtelLogRecord(t, Word(log, p), Word(log, p + 4), Word(log, p + 8), 0, 0, 0, 0)); i = p + 12; break;
                     case 'D': Need(log, p, 8); r.Add(new AtelLogRecord(t, Word(log, p), Word(log, p + 4), 0, 0, 0, 0, 0)); i = p + 8; break;
                     case 'S':
-                    case 'W': Need(log, p, 4 + Line); r.Add(new AtelLogRecord(t, Word(log, p), 0, 0, 0, p + 4, Line, 0)); i = p + 4 + Line; break;
+                    case 'W':
+                    case 'A': Need(log, p, 4 + Line); r.Add(new AtelLogRecord(t, Word(log, p), 0, 0, 0, p + 4, Line, 0)); i = p + 4 + Line; break;
                     case 'I':
                     case 'E': Need(log, p, 4); r.Add(new AtelLogRecord(t, Word(log, p), 0, 0, 0, 0, 0, 0)); i = p + 4; break;
                     case 'N':
@@ -94,19 +95,33 @@ namespace FFXU.Game.Atel.Vm
 
     /// <summary>
     /// Runs the native game's record through the C# VM: each top-level <c>Script_Run</c> and <c>AtelDecodeSignal</c> the
-    /// game ran, with the same seeds, and checks what the C# side does against what the game did. Lines are seeded
-    /// from the record's <c>S</c> lines (before the first touch of each epoch), the external calls are checked
-    /// (address, arguments) and answered from the record (their result, and the lines the game had written by the end
-    /// of the call, which are the next epoch's seeds); the C# VM's writes in an epoch are compared with the record's
-    /// <c>W</c> lines, its instructions with the <c>I</c> records and the call's result with <c>E</c>.
-    /// <para>The memory is reset per top-level call: the record seeds every line a call touches, so nothing carries
-    /// over, and a mismatch in one call never spoils the next (the shadow re-seeds by construction).</para>
+    /// game ran, and checks what the C# side does against what the game did: its instructions against the <c>I</c>
+    /// records, its external calls (address, arguments) against <c>C</c>/<c>N</c>/<c>P</c>/<c>F</c>, the lines it
+    /// wrote in each epoch against <c>W</c> and the call's result against <c>E</c>.
+    /// <para>The C# memory is the VM's own and is kept across calls and updates. It takes from the record only what
+    /// the interpreter does not make itself (<see cref="Taken"/>):</para>
+    /// <list type="bullet">
+    /// <item>bytes an external call changed: the <c>A</c> lines after the call (lines the interpreter wrote earlier
+    /// in the run) and, in the epoch after it, the <c>S</c> bytes that differ from the C# memory;</item>
+    /// <item>bytes changed outside the interpreter before the run first touched their line (the engine between runs,
+    /// or an external call): the <c>S</c> bytes that differ;</item>
+    /// <item>lines the VM has never held (script code, a block the engine loaded), whole;</item>
+    /// <item>the results of external calls and native polls.</item>
+    /// </list>
+    /// <para>What the interpreter writes is never taken: it is compared. A byte both the interpreter and an external
+    /// call wrote in one run is counted and reported (<see cref="Overlaps"/>), and the call's value is kept, since the
+    /// game's next reads see it. With <see cref="Reseed"/> (a debug fallback) the memory is instead dropped at each
+    /// call and after each external call and filled from the record's seeds, as the first draft did.</para>
     /// </summary>
     public sealed class AtelLogReplay : IAtelHost
     {
         private readonly AtelMemory _m = new();
-        private readonly AtelMemory _final = new();
         private readonly AtelVm _vm;
+        /// <summary>Per line, the bytes the C# interpreter wrote in the current top-level call (bit k: byte k).</summary>
+        private readonly Dictionary<uint, ulong> _runWritten = new();
+        /// <summary>Lines the current top-level call has seen (seeded, written or changed by a call).</summary>
+        private readonly HashSet<uint> _runSeen = new();
+        private string _lastExternal = "";
         private byte[] _log = Array.Empty<byte>();
         private List<AtelLogRecord> _recs = new();
         private int _at;
@@ -123,6 +138,71 @@ namespace FFXU.Game.Atel.Vm
         }
 
         public AtelVm Vm => _vm;
+
+        /// <summary>Debug fallback (<c>--shadow-reseed</c>): drop the memory at every call and after every external call
+        /// and fill it from the record's seeds. Off by default: the VM keeps its own memory.</summary>
+        public bool Reseed { get; set; }
+
+        /// <summary>Re-seeds done (with <see cref="Reseed"/>): calls plus external calls.</summary>
+        public long Reseeds { get; private set; }
+
+        /// <summary>What the C# VM computed itself and what it took from the record, in bytes and fields.</summary>
+        public sealed class Tally
+        {
+            /// <summary>Bytes the interpreter wrote and the record's <c>W</c> lines checked.</summary>
+            public long ComputedBytes;
+            /// <summary>Bytes taken because an external call (game function, native) changed them.</summary>
+            public long CallBytes;
+            /// <summary>Bytes taken because something outside the interpreter changed them before the run first touched
+            /// the line: the engine between runs, or an external call of this run (the record cannot tell which).</summary>
+            public long OutsideBytes;
+            /// <summary>Bytes of lines the VM had never held, taken whole.</summary>
+            public long NewBytes;
+            /// <summary>Bytes taken after a mismatch: the lines the rest of that call recorded, so the VM's own wrong
+            /// bytes do not carry into the next call.</summary>
+            public long ResyncBytes;
+            /// <summary>Results taken: <c>EAX</c> of game functions and native polls.</summary>
+            public long ResultFields;
+            /// <summary>Bytes an external call wrote over the interpreter's in the same run.</summary>
+            public long OverlapBytes;
+            /// <summary>Instructions checked (each opcode and operand the C# VM decoded itself).</summary>
+            public long InstructionFields;
+            /// <summary>External calls checked (address and arguments the C# VM computed itself).</summary>
+            public long CallFields;
+
+            public long TakenBytes => CallBytes + OutsideBytes + NewBytes + ResyncBytes;
+
+            public void Add(Tally t)
+            {
+                ComputedBytes += t.ComputedBytes; CallBytes += t.CallBytes; OutsideBytes += t.OutsideBytes;
+                NewBytes += t.NewBytes; ResyncBytes += t.ResyncBytes; ResultFields += t.ResultFields; OverlapBytes += t.OverlapBytes;
+                InstructionFields += t.InstructionFields; CallFields += t.CallFields;
+            }
+
+            public void Reset() => this.ComputedBytes = this.CallBytes = this.OutsideBytes = this.NewBytes = this.ResyncBytes =
+                this.ResultFields = this.OverlapBytes = this.InstructionFields = this.CallFields = 0;
+        }
+
+        /// <summary>The last <see cref="Replay"/>'s tally.</summary>
+        public Tally Last { get; } = new();
+        /// <summary>All replays'.</summary>
+        public Tally Total { get; } = new();
+
+        /// <summary>A byte both the interpreter and an external call wrote in one run.</summary>
+        public readonly struct Overlap
+        {
+            public readonly string Field, Call, External;
+            public readonly int Bytes;
+            public Overlap(string field, string call, string external, int bytes)
+            {
+                Field = field; Call = call; External = external; Bytes = bytes;
+            }
+
+            public override string ToString() => $"{Field}: {Bytes} byte(s) written by the interpreter, then by {External}, in {Call}";
+        }
+
+        /// <summary>The last <see cref="Replay"/>'s overlaps (at most 16 kept).</summary>
+        public List<Overlap> Overlaps { get; } = new();
         /// <summary>Top-level calls replayed (all logs).</summary>
         public long Calls { get; private set; }
         /// <summary>Calls whose replay matched throughout.</summary>
@@ -144,9 +224,8 @@ namespace FFXU.Game.Atel.Vm
         /// as the call left it): the shadow reads the worker's fields there.</summary>
         public Action<AtelLogRecord, bool, AtelMemory>? CallEnded { get; set; }
 
-        /// <summary>The last known bytes of every line the last <see cref="Replay"/> touched (the record's seeds, then the
-        /// C# VM's writes, in order): the VM's view of the game at the update's end, where it ran.</summary>
-        public AtelMemory Final => _final;
+        /// <summary>The C# VM's memory as the last <see cref="Replay"/> left it: its view of the game at the update's end.</summary>
+        public AtelMemory Final => _m;
         /// <summary>The workers (addresses) <c>Script_Run</c> ran for in the last <see cref="Replay"/>.</summary>
         public HashSet<uint> RanWorkers { get; } = new();
 
@@ -160,7 +239,8 @@ namespace FFXU.Game.Atel.Vm
             _recs = AtelLog.Parse(new ReadOnlySpan<byte>(log, 0, length));
             _at = 0;
             LastMismatches.Clear();
-            _final.Clear();
+            Overlaps.Clear();
+            Last.Reset();
             RanWorkers.Clear();
             var workers = RanWorkers;
             while (_at < _recs.Count)
@@ -173,6 +253,7 @@ namespace FFXU.Game.Atel.Vm
                 ReplayCall(r);
             }
             Workers = workers.Count;
+            Total.Add(Last);
             return LastMismatches.Count == 0;
         }
 
@@ -185,9 +266,13 @@ namespace FFXU.Game.Atel.Vm
             int end = _at + 1;
             while (end < _recs.Count && _recs[end].Tag != (byte)'E') end++;
             if (end >= _recs.Count) throw new FormatException("atel log: a call without its end");
-            _m.Clear();
+            int callAt = _at;
+            if (Reseed) { _m.Clear(); Reseeds++; }
+            _runWritten.Clear();
+            _runSeen.Clear();
             _vm.ClearTrace();
             _at++;
+            _lastExternal = "";
             BeginEpoch();
             Calls++;
             int before = LastMismatches.Count;
@@ -216,8 +301,23 @@ namespace FFXU.Game.Atel.Vm
                 Mismatch("fault", e.Message, "no fault", noThrow: true);
             }
             finally { _vm.OnInstruction = null; }
-            _at = end + 1;
             bool same = LastMismatches.Count == before;
+            // a mismatch stopped the call: each line's last state in the record puts the VM's memory right
+            if (!same && !Reseed)
+            {
+                var last = new Dictionary<uint, int>();
+                for (int i = callAt + 1; i < end; i++)
+                {
+                    byte t = _recs[i].Tag;
+                    if (t == (byte)'S' || t == (byte)'W' || t == (byte)'A') last[_recs[i].A] = _recs[i].Offset;
+                }
+                foreach (var kv in last) Take(kv.Key, kv.Value, Source.Resync);
+                // lines the C# VM wrote that the game's call never touched: dropped, so they come back as new lines
+                _dirty.Clear();
+                foreach (uint line in _m.DirtyLines) if (!last.ContainsKey(line)) _dirty.Add(line);
+                foreach (uint line in _dirty) _m.Forget(line, AtelLog.Line);
+            }
+            _at = end + 1;
             if (same) Matched++;
             else Mismatched++;
             CallEnded?.Invoke(start, same, _m);
@@ -240,7 +340,9 @@ namespace FFXU.Game.Atel.Vm
 
         // ---- epochs ----
 
-        /// <summary>Reads the epoch's seeds: the <c>S</c> records up to the next external call.</summary>
+        /// <summary>Reads the epoch's seeds (the <c>S</c> records up to the next external call): a line the VM has never
+        /// held is taken whole; of a held line only the bytes that differ, which an external call of this run changed
+        /// (the run saw the line before) or something outside the interpreter did before the run's first touch.</summary>
         private void BeginEpoch()
         {
             _seeds.Clear();
@@ -251,10 +353,70 @@ namespace FFXU.Game.Atel.Vm
                 if (t == (byte)'S')
                 {
                     _seeds[_recs[i].A] = _recs[i].Offset;
-                    _final.Load(_recs[i].A, new ReadOnlySpan<byte>(_log, _recs[i].Offset, AtelLog.Line));
+                    // a line the run saw before and that differs now: the external call between changed it; a line
+                    // the run touches for the first time: something outside the interpreter changed it before (the
+                    // engine between runs, or an external call of this run)
+                    uint line = _recs[i].A;
+                    if (!Reseed) Take(line, _recs[i].Offset, _runSeen.Contains(line) ? Source.Call : Source.Outside);
+                    _runSeen.Add(line);
                 }
                 else if (t != (byte)'I') break;
             }
+        }
+
+        private enum Source { Outside, Call, Resync }
+
+        /// <summary>Brings the C# memory's line to the record's bytes at <paramref name="off"/>, counting what it took.</summary>
+        private void Take(uint line, int off, Source from)
+        {
+            var mine = _m.Line(line);
+            var theirs = new ReadOnlySpan<byte>(_log, off, AtelLog.Line);
+            if (mine == null)
+            {
+                _m.Load(line, theirs);
+                Last.NewBytes += AtelLog.Line;
+                return;
+            }
+            ulong differ = 0;
+            for (int k = 0; k < AtelLog.Line; k++)
+                if (mine[k] != theirs[k]) differ |= 1UL << k;
+            if (differ == 0) return;
+            int n = PopCount(differ);
+            if (from == Source.Resync) Last.ResyncBytes += n;
+            else if (from == Source.Outside) Last.OutsideBytes += n;
+            else Last.CallBytes += n;
+            if (from == Source.Call && _runWritten.TryGetValue(line, out ulong ours) && (ours & differ) != 0)
+            {
+                int both = PopCount(ours & differ);
+                Last.OverlapBytes += both;
+                if (Overlaps.Count < 16)
+                    Overlaps.Add(new Overlap(AtelPaths.Name(_m, line + (uint)TrailingZeros(ours & differ)), _call, _lastExternal, both));
+            }
+            theirs.CopyTo(mine);
+        }
+
+        /// <summary>The <c>A</c> records after an external call: lines the interpreter wrote this run that the call changed.</summary>
+        private void TakeAfter()
+        {
+            while (_at < _recs.Count && _recs[_at].Tag == (byte)'A')
+            {
+                if (!Reseed) Take(_recs[_at].A, _recs[_at].Offset, Source.Call);
+                _at++;
+            }
+        }
+
+        private static int PopCount(ulong v)
+        {
+            int n = 0;
+            while (v != 0) { v &= v - 1; n++; }
+            return n;
+        }
+
+        private static int TrailingZeros(ulong v)
+        {
+            int n = 0;
+            while (v != 0 && (v & 1) == 0) { v >>= 1; n++; }
+            return n;
         }
 
         private bool FillFromSeeds(uint line, byte[] into)
@@ -281,20 +443,26 @@ namespace FFXU.Game.Atel.Vm
             _dirty.Clear();
             _dirty.AddRange(_m.DirtyLines);
             _dirty.Sort();
-            foreach (uint line in _dirty) _final.Load(line, _m.Line(line));
+            foreach (uint line in _dirty)
+            {
+                _runSeen.Add(line);
+                ulong wrote = _m.WrittenMask(line);
+                _runWritten[line] = (_runWritten.TryGetValue(line, out ulong had) ? had : 0) | wrote;
+            }
             foreach (uint line in _dirty)
             {
                 LinesCompared++;
+                Last.ComputedBytes += PopCount(_m.WrittenMask(line));
                 var mine = _m.Line(line)!;
                 if (!native.TryGetValue(line, out int off))
                 {
-                    Mismatch(AtelPaths.Name(_final, line), "written", "not written");
+                    Mismatch(AtelPaths.Name(_m, line), "written", "not written");
                     return;
                 }
                 for (int k = 0; k < AtelLog.Line; k++)
                     if (mine[k] != _log[off + k])
                     {
-                        Mismatch(AtelPaths.Name(_final, line + (uint)k), Hex8(mine, k), Hex8(_log, off + k));
+                        Mismatch(AtelPaths.Name(_m, line + (uint)k), Hex8(mine, k), Hex8(_log, off + k));
                         return;
                     }
             }
@@ -302,22 +470,24 @@ namespace FFXU.Game.Atel.Vm
                 if (_dirty.BinarySearch(line) < 0)
                 {
                     LinesCompared++;
-                    Mismatch(AtelPaths.Name(_final, line), "not written", "written");
+                    Mismatch(AtelPaths.Name(_m, line), "not written", "written");
                     return;
                 }
         }
 
-        /// <summary>The external call's effects: the next epoch's seeds come from the record (the lines as the game
-        /// left them), so the C# memory starts the epoch over.</summary>
+        /// <summary>The external call's effects: the lines it changed that the interpreter wrote this run (<c>A</c>), then
+        /// the next epoch's seeds. With <see cref="Reseed"/> the C# memory starts the epoch over from the seeds.</summary>
         private void AfterExternal()
         {
-            _m.Clear();
+            TakeAfter();
+            if (Reseed) { _m.Clear(); Reseeds++; }
             BeginEpoch();
         }
 
         private void CheckInstruction(uint w, uint pc, byte op, uint operand)
         {
             Instructions++;
+            Last.InstructionFields++;
             while (_at < _recs.Count && _recs[_at].Tag == (byte)'S') _at++;
             var r = Next();
             uint mine = ((uint)op << 24) | (operand & 0x00ffffff);
@@ -338,6 +508,9 @@ namespace FFXU.Game.Atel.Vm
             if (r.Tag != (byte)'C') Mismatch("call", mineText, $"'{(char)r.Tag}'");
             string native = CallText(r.A, r.Count, LogWords(r));
             if (!string.Equals(mineText, native, StringComparison.Ordinal)) Mismatch("call", mineText, native, native);
+            Last.CallFields++;
+            Last.ResultFields++;
+            _lastExternal = native;
             _at++;
             AfterExternal();
             return r.Result;
@@ -366,6 +539,9 @@ namespace FFXU.Game.Atel.Vm
             if (r.Tag != (byte)tag) Mismatch("native", mine, r.Tag == 0 ? "end of log" : $"'{(char)r.Tag}'");
             string native = NativeText((char)r.Tag, r.A, r.B, r.C, tag == 'P' ? 0 : r.D);
             if (!string.Equals(mine, native, StringComparison.Ordinal)) Mismatch("native.args", mine, native, native);
+            Last.CallFields++;
+            if (tag == 'P') Last.ResultFields++;
+            _lastExternal = native;
             _at++;
             AfterExternal();
             return r;

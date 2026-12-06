@@ -25,6 +25,66 @@ public sealed class AtelReplayTests
         Assert.Equal(9, replay.Instructions);
         Assert.Equal(1, replay.NativesReplayed);
         Assert.True(replay.LinesCompared > 0);
+        // what the VM proved itself vs. what it took: the interpreter's writes are all computed; the native's push
+        // (7 and the depth, onto a stack line run 2 first touches after the poll) is taken as changed outside
+        var t = replay.Last;
+        Assert.True(t.ComputedBytes > 0);
+        Assert.True(t.NewBytes > 0);
+        Assert.True(t.CallBytes + t.OutsideBytes > 0);
+        Assert.Equal(0, t.ResyncBytes);
+        Assert.Equal(0, t.OverlapBytes);
+        Assert.Equal(9, t.InstructionFields);
+        Assert.Equal(0, replay.Reseeds);
+    }
+
+    [Fact]
+    public void TheMemoryIsKeptAndOutsideChangesAreCountedApart()
+    {
+        var log = Fixture();
+        var replay = new AtelLogReplay();
+        Assert.True(replay.Replay(log, log.Length));
+        long newFirst = replay.Last.NewBytes;
+        // the same update again: the VM's memory now holds var 0 = 8 and the native's state; the record's first
+        // seeds say 0, as if the engine had reset them between runs
+        Assert.True(replay.Replay(log, log.Length), string.Join("; ", replay.LastMismatches));
+        Assert.True(replay.Last.OutsideBytes > 0);
+        Assert.True(replay.Last.NewBytes < newFirst);
+        Assert.Equal(0, replay.Last.OverlapBytes);
+    }
+
+    [Fact]
+    public void ANativeWritingOverTheInterpretersBytesIsReported()
+    {
+        var log = Fixture();
+        // after the native starts, the game says var 0 (worker +0x48, written by the interpreter's store) became 6
+        const uint line = 0x0030_0040;
+        int w = FindLine(log, (byte)'W', line);
+        var a = new byte[1 + 4 + AtelLog.Line];
+        a[0] = (byte)'A';
+        BitConverter.GetBytes(line).CopyTo(a, 1);
+        Array.Copy(log, w + 5, a, 5, AtelLog.Line);
+        a[5 + 8] = 6;
+        int n = Find(log, (byte)'N');
+        var edited = new byte[log.Length + a.Length];
+        Array.Copy(log, edited, n + 17);
+        a.CopyTo(edited, n + 17);
+        Array.Copy(log, n + 17, edited, n + 17 + a.Length, log.Length - n - 17);
+        var replay = new AtelLogReplay();
+        Assert.True(replay.Replay(edited, edited.Length), string.Join("; ", replay.LastMismatches));
+        Assert.Equal(1, replay.Last.OverlapBytes);
+        Assert.Single(replay.Overlaps);
+        Assert.Equal("ctrl[0].worker[0].local[0x0]", replay.Overlaps[0].Field);
+        Assert.Contains("start 0x1001", replay.Overlaps[0].External);
+    }
+
+    [Fact]
+    public void TheDebugReseedStillReplays()
+    {
+        var log = Fixture();
+        var replay = new AtelLogReplay { Reseed = true };
+        Assert.True(replay.Replay(log, log.Length), string.Join("; ", replay.LastMismatches));
+        Assert.True(replay.Reseeds >= 2);
+        Assert.Equal(0, replay.Last.TakenBytes);
     }
 
     [Fact]
@@ -39,9 +99,11 @@ public sealed class AtelReplayTests
         Assert.Contains("Script_Run", m.Call);
         Assert.NotEmpty(m.Trail);
         Assert.NotNull(replay.Vm.Planted);
-        // the second call is replayed from its own seeds: it matches again
+        // the rest of the call's lines put the VM's memory right (counted apart), so the second call matches again
         Assert.Equal(1, replay.Matched);
         Assert.Equal(1, replay.Mismatched);
+        Assert.True(replay.Last.ResyncBytes > 0);
+        Assert.Equal(0, replay.Reseeds);
     }
 
     [Fact]
@@ -61,6 +123,18 @@ public sealed class AtelReplayTests
     {
         Assert.Throws<FormatException>(() => AtelLog.Parse(new byte[] { (byte)'Q' }));
         Assert.Throws<FormatException>(() => AtelLog.Parse(new byte[] { (byte)'R', 1, 2 }));
+    }
+
+    /// <summary>The first <paramref name="tag"/> line record for <paramref name="line"/>.</summary>
+    private static int FindLine(byte[] log, byte tag, uint line)
+    {
+        int i = 0;
+        foreach (var r in AtelLog.Parse(log))
+        {
+            if (r.Tag == tag && r.A == line) return OffsetOf(log, r, i);
+            i++;
+        }
+        throw new InvalidOperationException("no such line");
     }
 
     /// <summary>The first record with tag <paramref name="tag"/> (walking the records, not the bytes).</summary>
@@ -83,7 +157,7 @@ public sealed class AtelReplayTests
             if (n == index) return at;
             at += 1 + r.Tag switch
             {
-                (byte)'R' => 12, (byte)'D' => 8, (byte)'S' or (byte)'W' => 4 + AtelLog.Line,
+                (byte)'R' => 12, (byte)'D' => 8, (byte)'S' or (byte)'W' or (byte)'A' => 4 + AtelLog.Line,
                 (byte)'I' or (byte)'E' => 4, (byte)'N' or (byte)'F' => 16, (byte)'P' => 13,
                 (byte)'C' => 5 + 4 * r.Count + 4, _ => 0,
             };

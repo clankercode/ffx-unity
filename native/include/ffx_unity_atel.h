@@ -109,6 +109,9 @@ int32_t ffxu_atel_block_checksum(ffxu_game *g, uint32_t controller, uint64_t *ou
  *   'D' index, level (u32, i32)       an AtelDecodeSignal starts
  *   'S' line, 64 bytes                a line as it was before the epoch's first touch
  *   'W' line, 64 bytes                a line the epoch wrote, at the epoch's end
+ *   'A' line, 64 bytes                after an external call: a line the
+ *                                     interpreter wrote earlier in the run that
+ *                                     the call changed, as the call left it
  *   'I' insn (u32: opcode << 24 | operand)  an instruction runs
  *   'C' addr (u32), n (u8), n words, eax (u32)  a game function was called
  *   'N' id, worker, args, stack (u32) a native started
@@ -117,7 +120,7 @@ int32_t ffxu_atel_block_checksum(ffxu_game *g, uint32_t controller, uint64_t *ou
  *   'E' result (u32)                  the call returned
  *   'X'                               the update's record was cut at 32 MiB
  * An epoch ends at each external call (C, N, P, F) and at E; its W lines come
- * before the call. Returns 1 when kept, 0 otherwise (out cleared). */
+ * before the call, its A lines right after it. Returns 1 when kept, 0 otherwise (out cleared). */
 void ffxu_enable_atel_shadow(void);
 int32_t ffxu_atel_shadow_log(uint32_t update, ffxu_buf *out);
 

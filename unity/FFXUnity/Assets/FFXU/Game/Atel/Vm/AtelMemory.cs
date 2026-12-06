@@ -28,6 +28,8 @@ namespace FFXU.Game.Atel.Vm
 
         private readonly Dictionary<uint, byte[]> _lines = new();
         private readonly HashSet<uint> _dirty = new();
+        /// <summary>Per dirty line, the bytes written (bit k: byte k), since <see cref="ClearDirty"/>.</summary>
+        private readonly Dictionary<uint, ulong> _written = new();
         private readonly HashSet<uint> _read = new();
 
         /// <summary>Supplies a missing line (its address, a <see cref="LineSize"/>-byte buffer to fill); false when it
@@ -77,6 +79,7 @@ namespace FFXU.Game.Atel.Vm
         {
             _lines.Clear();
             _dirty.Clear();
+            _written.Clear();
             _read.Clear();
         }
 
@@ -90,7 +93,19 @@ namespace FFXU.Game.Atel.Vm
         public void ClearDirty()
         {
             _dirty.Clear();
+            _written.Clear();
             _read.Clear();
+        }
+
+        /// <summary>The bytes of <paramref name="line"/> written since <see cref="ClearDirty"/> (bit k: byte k).</summary>
+        public ulong WrittenMask(uint line) => _written.TryGetValue(line, out var m) ? m : 0;
+
+        private void MarkWritten(uint addr, int n)
+        {
+            uint line = LineOf(addr);
+            int off = (int)(addr & LineMask);
+            ulong bits = n >= 64 ? ulong.MaxValue : ((1UL << n) - 1) << off;
+            _written[line] = WrittenMask(line) | bits;
         }
 
         /// <summary>A held line's bytes (null when not held), for comparisons.</summary>
@@ -136,6 +151,7 @@ namespace FFXU.Game.Atel.Vm
                 int off = (int)(a & LineMask);
                 int n = Math.Min(LineSize - off, data.Length - i);
                 data.Slice(i, n).CopyTo(b.AsSpan(off, n));
+                MarkWritten(a, n);
                 i += n;
             }
         }
@@ -163,7 +179,11 @@ namespace FFXU.Game.Atel.Vm
         public sbyte I8(uint addr) => unchecked((sbyte)U8(addr));
         public int I32(uint addr) => unchecked((int)U32(addr));
 
-        public void W8(uint addr, byte v) => LineFor(addr, true)[addr & LineMask] = v;
+        public void W8(uint addr, byte v)
+        {
+            LineFor(addr, true)[addr & LineMask] = v;
+            MarkWritten(addr, 1);
+        }
 
         public void W16(uint addr, ushort v)
         {
