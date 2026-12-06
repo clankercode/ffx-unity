@@ -95,6 +95,11 @@ end";
             public bool Enabled;
             /// <summary>Loaded and running (enabled and not failed).</summary>
             public bool Running;
+            /// <summary>Lane B134: number of game archive files under <c>files/</c> (or legacy <c>ffx_ps2/</c>/<c>ffx_data/</c>).</summary>
+            public int FileCount;
+            /// <summary>Lane B134: true when this mod has a Lua entry script (false for pure file mods).</summary>
+            public bool HasScript;
+            public bool HasFiles => FileCount > 0;
             /// <summary>Why it stopped, or "" (cleared by a reload).</summary>
             public string Error = "";
             internal Script Script;
@@ -214,22 +219,49 @@ end";
         {
             var m = new Mod { Id = id, Name = id, Folder = Path.Combine(RootOf(id) ?? Folder, id) };
             m.Bundled = RootOf(id) is string root && root != Folder;
+            m.FileCount = Runtime.FileModDiscovery.CountGameFiles(m.Folder);
             int at = 0;
             while (at < _mods.Count && string.CompareOrdinal(_mods[at].Id, id) < 0) at++;
             _mods.Insert(at, m);
             Version++;
             string manifestPath = Path.Combine(m.Folder, ModManifest.FileName);
-            if (!File.Exists(manifestPath)) { m.Enabled = _choice(id) ?? true; return Fail(m, "no mod.toml in the folder"); }
+            if (!File.Exists(manifestPath))
+            {
+                if (m.HasFiles)
+                {
+                    // File-only mod without mod.toml (ffx-rust / FFX Studio layout): off until enabled on Settings › Mods.
+                    m.Manifest = new ModManifest { Id = id, Name = id, Version = "", Api = 1, Enabled = false };
+                    m.Enabled = _choice(id) ?? false;
+                    m.HasScript = false;
+                    m.Running = m.Enabled;
+                    if (m.Running) _services.Log(id, $"file mod {m.Name} ({m.FileCount} file(s))", false);
+                    return m;
+                }
+                m.Enabled = _choice(id) ?? true;
+                return Fail(m, "no mod.toml in the folder");
+            }
             if (!IsInsideFolder(m.Folder, manifestPath)) { m.Enabled = _choice(id) ?? true; return Fail(m, "mod.toml points outside the mod's folder"); }
             string text;
             try { text = File.ReadAllText(manifestPath); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { m.Enabled = _choice(id) ?? true; return Fail(m, "mod.toml: " + e.Message); }
             m.Manifest = ModManifest.Parse(text, id, out string error);
+            if (m.Manifest == null && m.HasFiles && !File.Exists(Path.Combine(m.Folder, ModManifest.DefaultEntry)))
+                m.Manifest = ModManifest.ParseFileMod(text, id, out error);
             if (m.Manifest == null) { m.Enabled = _choice(id) ?? true; return Fail(m, error); }
             m.Name = m.Manifest.Name;
             m.Version = m.Manifest.Version;
             m.Enabled = _choice(id) ?? m.Manifest.Enabled;
             if (!m.Enabled) return m;
+            string defaultEntryPath = Path.Combine(m.Folder, m.Manifest.Entry.Replace('/', Path.DirectorySeparatorChar));
+            if (m.HasFiles && !m.Manifest.ExplicitEntry && !File.Exists(defaultEntryPath))
+            {
+                // Pure file mod (mod.toml + files/, no main.lua): valid without a Lua script.
+                m.HasScript = false;
+                m.Running = true;
+                _services.Log(id, $"file mod {m.Name} ({m.FileCount} file(s))", false);
+                return m;
+            }
+            m.HasScript = true;
             if (!ReadScript(m, m.Manifest.Entry, out string source, out error)) return Fail(m, error);
             Dictionary<string, object> settings;
             try { settings = Settings(m); }
