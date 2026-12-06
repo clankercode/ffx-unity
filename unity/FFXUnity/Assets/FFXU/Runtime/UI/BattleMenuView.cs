@@ -104,9 +104,12 @@ namespace FFXU.Runtime.UI
         private int _side;
         private uint _aimMask;
         private readonly List<Renderer> _bodyRenderers = new();
+        private readonly List<ushort> _heldSlots = new(8);
         private readonly List<(int Actor, Rect Box)> _bodies = new();
+        private readonly List<(int Actor, Rect Box)> _weaponBodies = new();
         // lane B49: the other side's bodies while the side can swap (a click there swaps and confirms)
         private readonly List<(int Actor, Rect Box)> _otherBodies = new();
+        private readonly List<(int Actor, Rect Box)> _otherWeaponBodies = new();
         private Vector2 _lastPointer = new(-1, -1);
         /// <summary>For the checks: the battler under the mouse (-1 none), and the bodies' screen boxes (panel points).</summary>
         internal int BodyHovered { get; private set; } = -1;
@@ -513,7 +516,7 @@ namespace FFXU.Runtime.UI
         /// </summary>
         private void PickBodies(UnityEngine.Camera? camera)
         {
-            _bodies.Clear(); _otherBodies.Clear();
+            _bodies.Clear(); _weaponBodies.Clear(); _otherBodies.Clear(); _otherWeaponBodies.Clear();
             int hovered = -1;
             var s = _shown;
             var mouse = UnityEngine.InputSystem.Mouse.current;
@@ -536,6 +539,22 @@ namespace FFXU.Runtime.UI
                     var b = _bodyRenderers[0].bounds;
                     for (int i = 1; i < _bodyRenderers.Count; i++) b.Encapsulate(_bodyRenderers[i].bounds);
                     if (ScreenBox(camera, b, panel) is { } box) (other ? _otherBodies : _bodies).Add((actor, box));
+                    // lane B108: held weapons get separate screen boxes so hovering or clicking a weapon picks its holder
+                    // without inflating the body's AABB across empty air
+                    if (!ActorGroup.Disabled)
+                    {
+                        _heldSlots.Clear();
+                        ActorGroup.CollectHeldSlots(s.Actors, a.Slot, _heldSlots);
+                        var weaponList = other ? _otherWeaponBodies : _weaponBodies;
+                        for (int h = 0; h < _heldSlots.Count; h++)
+                        {
+                            _bodyRenderers.Clear();
+                            if (!world.Renderers(_heldSlots[h], _bodyRenderers)) continue;
+                            var wb = _bodyRenderers[0].bounds;
+                            for (int i = 1; i < _bodyRenderers.Count; i++) wb.Encapsulate(_bodyRenderers[i].bounds);
+                            if (ScreenBox(camera, wb, panel) is { } wbox) weaponList.Add((actor, wbox));
+                        }
+                    }
                 }
                 if (mouse != null && input && Screen.width > 0 && Screen.height > 0)
                 {
@@ -546,11 +565,11 @@ namespace FFXU.Runtime.UI
                     bool click = mouse.leftButton.wasPressedThisFrame;
                     if (!overUi)
                     {
-                        hovered = BodyAt(_bodies, at);
-                        if (click && _otherBodies.Count > 0)
+                        hovered = BodyAtWithWeapons(_bodies, _weaponBodies, at, out float hoveredArea);
+                        if (click && (_otherBodies.Count > 0 || _otherWeaponBodies.Count > 0))
                         {
-                            int other = BodyAt(_otherBodies, at);
-                            if (other >= 0 && (hovered < 0 || Area(_otherBodies, other) < Area(_bodies, hovered))) hovered = other;
+                            int other = BodyAtWithWeapons(_otherBodies, _otherWeaponBodies, at, out float otherArea);
+                            if (other >= 0 && (hovered < 0 || otherArea < hoveredArea)) hovered = other;
                         }
                     }
                     if (hovered >= 0)
@@ -614,12 +633,6 @@ namespace FFXU.Runtime.UI
         private int _tracedLayout = -2;
         private bool _tracedOpen;
 
-        private static float Area(IReadOnlyList<(int Actor, Rect Box)> bodies, int actor)
-        {
-            foreach (var (a, box) in bodies) if (a == actor) return box.width * box.height;
-            return float.MaxValue;
-        }
-
         /// <summary>The battler whose box holds <paramref name="at"/>, the smallest box first; -1 none.</summary>
         internal static int BodyAt(IReadOnlyList<(int Actor, Rect Box)> bodies, Vector2 at)
         {
@@ -629,6 +642,34 @@ namespace FFXU.Runtime.UI
                 if (!box.Contains(at)) continue;
                 float a = box.width * box.height;
                 if (a < area) { area = a; best = actor; }
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// Lane B108: the battler whose body or held-weapon box holds <paramref name="at"/>, smallest box first; -1 none.
+        /// </summary>
+        internal static int BodyAtWithWeapons(
+            IReadOnlyList<(int Actor, Rect Box)> bodies,
+            IReadOnlyList<(int Actor, Rect Box)> weapons,
+            Vector2 at,
+            out float bestArea)
+        {
+            int best = -1;
+            bestArea = float.MaxValue;
+            for (int i = 0; i < bodies.Count; i++)
+            {
+                var (actor, box) = bodies[i];
+                if (!box.Contains(at)) continue;
+                float a = box.width * box.height;
+                if (a < bestArea) { bestArea = a; best = actor; }
+            }
+            for (int i = 0; i < weapons.Count; i++)
+            {
+                var (actor, box) = weapons[i];
+                if (!box.Contains(at)) continue;
+                float a = box.width * box.height;
+                if (a < bestArea) { bestArea = a; best = actor; }
             }
             return best;
         }
@@ -654,7 +695,7 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _hands.Count; i++) Ui.Show(_hands[i].Mark, false);
             // the outline and the bodies too (Place stops while the Esc menu is up), and no walk runs on under it
             _outline.Clear();
-            _bodies.Clear(); _otherBodies.Clear(); BodyHovered = -1;
+            _bodies.Clear(); _weaponBodies.Clear(); _otherBodies.Clear(); _otherWeaponBodies.Clear(); BodyHovered = -1;
             _aim.Cancel();
         }
 

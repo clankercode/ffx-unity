@@ -91,7 +91,7 @@ namespace FFXU.Runtime.UI.Battle
                 {
                     if ((mask & (1u << i)) == 0 && i != hovered) continue;
                     if (BattleHudView.ActorOf(s, i) is not { } a) continue;
-                    if (!world.Renderers(a.Slot, _renderers)) continue;
+                    if (!world.GroupRenderers(a.Slot, s.Actors, _renderers)) continue;
                     _aimed++;
                 }
             }
