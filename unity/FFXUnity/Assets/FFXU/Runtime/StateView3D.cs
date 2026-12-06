@@ -115,7 +115,12 @@ namespace FFXU.Runtime
         public static Camera? ClassicCamera => Instance?._camera;
         /// <summary>Lane B22, for the checks only: when set, the camera looks from <c>From</c> at <c>At</c> instead of the game's view.</summary>
         internal (Vector3 From, Vector3 At)? CloseUp;
+        /// <summary>Lanes B90/B116: optional field of view (degrees) while <see cref="CloseUp"/> is active (default 30).</summary>
+        internal float CloseUpFov = 30f;
         public bool HideCharacters { get; private set; }
+        // lane B116: tracks LiveLook + ModelDetailSettings revisions so Smooth hands swaps live without restart.
+        private int _detailLookRev = -1, _detailSettingsRev = -1;
+        private bool _detailMeshSyncPending;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -211,7 +216,7 @@ namespace FFXU.Runtime
                 if (CloseUp is { } look)
                 {
                     _camera.transform.SetPositionAndRotation(look.From, Quaternion.LookRotation(look.At - look.From, Vector3.up));
-                    _camera.fieldOfView = 30;
+                    _camera.fieldOfView = CloseUpFov;
                     _camera.ResetProjectionMatrix();
                 }
             }
@@ -510,22 +515,65 @@ namespace FFXU.Runtime
         internal static bool RevealNow(int placed, int ready, int failed, int coming, bool stillPlacing, bool noHold) =>
             noHold || !stillPlacing && coming == 0 && ready + failed >= placed;
 
+        private static bool IsBattleSnapshot(Snapshot? s) =>
+            s != null && (s.World.Battle || Looks.ModelDetail.ModelDetailSettings.IsBattleLevel(s.World.Level));
+
+        private static string VisualModelOf(string gameModel, bool inBattle) =>
+            Looks.ModelDetail.ModelDetailSettings.ResolveModel(gameModel, inBattle);
+
+        private static string PoolKeyOf(string gameModel, string visualModel) =>
+            string.Equals(gameModel, visualModel, StringComparison.OrdinalIgnoreCase)
+                ? visualModel
+                : gameModel + ">" + visualModel;
+
+        private static (string GameModel, string VisualModel) SplitPoolKey(string key)
+        {
+            int sep = key.IndexOf('>');
+            return sep >= 0 ? (key.Substring(0, sep), key.Substring(sep + 1)) : (key, key);
+        }
+
+        private BoneDriver CreateBoneDriver(ClassicLibrary.Instance inst, string gameModel, string visualModel)
+        {
+            Looks.ModelDetail.SkeletonRetargetMap? retarget = null;
+            if (!string.Equals(gameModel, visualModel, StringComparison.OrdinalIgnoreCase) && _library != null)
+            {
+                var lowPath = _library.Path("chr", gameModel);
+                var highPath = _library.Path("chr", visualModel);
+                if (lowPath != null && highPath != null)
+                {
+                    retarget = Looks.ModelDetail.ModelRetarget.Build(
+                        gameModel, lowPath, visualModel, highPath,
+                        Looks.ModelDetail.ModelDetailSettings.RetargetFingers,
+                        Looks.ModelDetail.ModelDetailSettings.RetargetJaw);
+                }
+            }
+            return new BoneDriver(inst, retarget);
+        }
+
+        private static Looks.ModelDetail.ProceduralBlink? CreateBlink(ClassicLibrary.Instance inst, string gameModel, string visualModel, int seed) =>
+            string.Equals(gameModel, visualModel, StringComparison.OrdinalIgnoreCase)
+                ? null
+                : Looks.ModelDetail.ProceduralBlink.TryCreate(visualModel, inst.Root.transform, seed);
+
         /// <summary>Models the incoming snapshot draws that do not yet have an instance, and how many do.</summary>
         private (int Placed, int Ready, int Failed, int Coming) Incoming(GameStateView view)
         {
             NoteLive(view);
+            bool inBattle = IsBattleSnapshot(view.Current);
             var need = new Dictionary<string, int>();
             int placed = 0, failed = 0, ready = 0;
             foreach (var f in view.Actors())
             {
                 if (!f.Shown || f.Actor.Model.Length == 0) continue;
                 placed++;
-                if (Unreadable(f.Actor.Model)) { failed++; continue; }
+                string visual = VisualModelOf(f.Actor.Model, inBattle);
+                string key = PoolKeyOf(f.Actor.Model, visual);
+                if (Unreadable(key, visual)) { failed++; continue; }
                 // a slot that already holds this model does not need another instance
-                if (_actors.TryGetValue(f.Actor.Slot, out var held) && held.Model == f.Actor.Model && held.Instance != null)
+                if (_actors.TryGetValue(f.Actor.Slot, out var held) && held.PoolKey == key && held.Instance != null)
                 { ready++; continue; }
-                need.TryGetValue(f.Actor.Model, out int n);
-                need[f.Actor.Model] = n + 1;
+                need.TryGetValue(key, out int n);
+                need[key] = n + 1;
             }
             int coming = 0;
             foreach (var pair in need)
@@ -576,31 +624,31 @@ namespace FFXU.Runtime
         private string _claimLevel = "";
 
         /// <summary>A model the library or Unity's own read has given up on (not waited for).</summary>
-        private bool Unreadable(string model) =>
-            _unreadable.Contains(model) || _library != null && _library.Failed("chr", model);
+        private bool Unreadable(string key, string visual) =>
+            _unreadable.Contains(key) || _library != null && _library.Failed("chr", visual);
 
         /// <summary>
         /// Instances that can be given to a character who does not already hold one: the pool, the ones staged for
         /// this room, and any still on a slot the new snapshot does not keep with this model (those are pooled
         /// before the new room rents). An instance a remaining slot still needs is not free.
         /// </summary>
-        private int Available(string model)
+        private int Available(string key)
         {
             int n = 0;
-            foreach (var p in _actorPool) if (p.Name == model && p.Node.Instance != null) n++;
-            foreach (var p in _ready) if (p.Name == model && p.Node.Instance != null) n++;
+            foreach (var p in _actorPool) if (p.Name == key && p.Node.Instance != null) n++;
+            foreach (var p in _ready) if (p.Name == key && p.Node.Instance != null) n++;
             foreach (var pair in _actors)
             {
                 var a = pair.Value;
-                if (a.Model != model || a.Instance == null) continue;
+                if (a.PoolKey != key || a.Instance == null) continue;
                 if (!_liveSlots.Contains(pair.Key)) n++;
             }
             foreach (var pair in _claimed)
-                if (pair.Value.Model == model && pair.Value.Instance != null) n++;
+                if (pair.Value.PoolKey == key && pair.Value.Instance != null) n++;
             return n;
         }
 
-        private int Inflight(string model) => _staging.TryGetValue(model, out var list) ? list.Count : 0;
+        private int Inflight(string key) => _staging.TryGetValue(key, out var list) ? list.Count : 0;
 
         /// <summary>
         /// While the new room is not shown, instantiate the models the game is drawing there, hidden, one completion
@@ -626,25 +674,32 @@ namespace FFXU.Runtime
             }
             NoteLive(view);
             DrainStaging();
+            bool inBattle = IsBattleSnapshot(view.Current);
             var need = new Dictionary<string, int>();
             foreach (var f in view.Actors())
             {
-                if (!f.Shown || f.Actor.Model.Length == 0 || _library.Failed("chr", f.Actor.Model)) continue;
-                need.TryGetValue(f.Actor.Model, out int n);
-                need[f.Actor.Model] = n + 1;
+                if (!f.Shown || f.Actor.Model.Length == 0) continue;
+                string visual = VisualModelOf(f.Actor.Model, inBattle);
+                if (_library.Failed("chr", visual)) continue;
+                string key = PoolKeyOf(f.Actor.Model, visual);
+                need.TryGetValue(key, out int n);
+                need[key] = n + 1;
             }
             int started = 0;
             foreach (var pair in need)
             {
                 int missing = pair.Value - Available(pair.Key) - Inflight(pair.Key);
                 if (missing <= 0) continue;
+                var (gameModel, visual) = SplitPoolKey(pair.Key);
+                bool swapped = !string.Equals(gameModel, visual, StringComparison.OrdinalIgnoreCase);
+                bool lowReady = !swapped || _library.Path("chr", gameModel) != null || _library.Failed("chr", gameModel);
                 // Ask for every model now (a request is cheap). Instantiate one a frame, so the picture
                 // still showing does not hitch, and a room waits for the slowest import, not the sum.
-                var asset = _library.Load("chr", pair.Key);
+                var asset = _library.Load("chr", visual);
                 if (asset is { IsCompleted: true } && (asset.Result == null || !asset.IsCompletedSuccessfully))
                 { _unreadable.Add(pair.Key); continue; }
-                if (started >= 1 || asset is not { IsCompletedSuccessfully: true, Result: not null }) continue;
-                StartStage(pair.Key, asset.Result);
+                if (started >= 1 || !lowReady || asset is not { IsCompletedSuccessfully: true, Result: not null }) continue;
+                StartStage(pair.Key, asset.Result, swapped);
                 started++;
             }
             // Hold a staged instance aside, not on the live slot. The reveal counts it as ready; if the pool
@@ -659,18 +714,22 @@ namespace FFXU.Runtime
         private void ClaimForHold(GameStateView view)
         {
             _claimKeep.Clear();
+            bool inBattle = IsBattleSnapshot(view.Current);
             foreach (var f in view.Actors())
             {
                 var a = f.Actor;
-                if (!f.Shown || a.Model.Length == 0 || Unreadable(a.Model)) continue;
-                if (_actors.TryGetValue(a.Slot, out var live) && live.Model == a.Model && live.Instance != null) continue;
+                if (!f.Shown || a.Model.Length == 0) continue;
+                string visual = VisualModelOf(a.Model, inBattle);
+                string key = PoolKeyOf(a.Model, visual);
+                if (Unreadable(key, visual)) continue;
+                if (_actors.TryGetValue(a.Slot, out var live) && live.PoolKey == key && live.Instance != null) continue;
                 _claimed.TryGetValue(a.Slot, out var already);
-                if (already != null && already.Model == a.Model && already.Instance != null)
+                if (already != null && already.PoolKey == key && already.Instance != null)
                 {
                     _claimKeep.Add(a.Slot);
                     continue;
                 }
-                if (TakeStaged(a.Model, a.Id) is not { } staged) continue;
+                if (TakeStaged(key, a.Id) is not { } staged) continue;
                 if (already != null) ReleaseNode(already);
                 SetLayer(staged.Root, HiddenLayer);
                 staged.Root.SetActive(false);
@@ -724,10 +783,10 @@ namespace FFXU.Runtime
                 t.gameObject.layer = layer;
         }
 
-        private void StartStage(string model, ClassicLibrary.Asset asset)
+        private void StartStage(string key, ClassicLibrary.Asset asset, bool drapeCloth)
         {
-            if (!_staging.TryGetValue(model, out var list)) _staging[model] = list = new();
-            list.Add(asset.Instantiate(transform, _cancel.Token));
+            if (!_staging.TryGetValue(key, out var list)) _staging[key] = list = new();
+            list.Add(asset.Instantiate(transform, _cancel.Token, drapeCloth));
         }
 
         private void DrainStaging()
@@ -756,16 +815,22 @@ namespace FFXU.Runtime
             foreach (var name in done) _staging.Remove(name);
         }
 
-        private void ParkReady(string model, ClassicLibrary.Instance inst)
+        private void ParkReady(string key, ClassicLibrary.Instance inst)
         {
-            var root = new GameObject("Actor " + model);
+            var (gameModel, visual) = SplitPoolKey(key);
+            var root = new GameObject("Actor " + visual);
             root.transform.SetParent(transform, false);
             root.SetActive(false);
             inst.Root.transform.SetParent(root.transform, false);
             inst.Root.transform.localRotation = Quaternion.Euler(0, 0, 180);
             inst.Root.SetActive(true);
-            var node = new ActorNode(root, 0, model) { Instance = inst, Bones = new BoneDriver(inst) };
-            _ready.Add((model, node));
+            var node = new ActorNode(root, 0, gameModel, visual, key)
+            {
+                Instance = inst,
+                Bones = CreateBoneDriver(inst, gameModel, visual),
+                Blink = CreateBlink(inst, gameModel, visual, key.GetHashCode()),
+            };
+            _ready.Add((key, node));
         }
 
         private void NoteReveal(GameStateView view, Snapshot s)
@@ -774,19 +839,22 @@ namespace FFXU.Runtime
             if (_revealLevel == MapLevel) return;
             _revealLevel = MapLevel;
             _revealFrame = Time.frameCount;
+            bool inBattle = IsBattleSnapshot(s);
             int placed = 0, drawing = 0;
             foreach (var f in view.Actors())
             {
                 if (!f.Shown || f.Actor.Model.Length == 0) continue;
                 placed++;
-                bool on = _actors.TryGetValue(f.Actor.Slot, out var n) && n.Model == f.Actor.Model && n.Instance != null && n.Root.activeInHierarchy;
+                string visual = VisualModelOf(f.Actor.Model, inBattle);
+                string key = PoolKeyOf(f.Actor.Model, visual);
+                bool on = _actors.TryGetValue(f.Actor.Slot, out var n) && n.PoolKey == key && n.Instance != null && n.Root.activeInHierarchy;
                 if (on) drawing++;
-                else if (!Unreadable(f.Actor.Model))
+                else if (!Unreadable(key, visual))
                 {
                     if (PopIns.Count < 32)
                     {
                         string why = n == null ? "no node" : n.Instance == null ? "no instance" : n.Root.activeSelf ? "root not in the hierarchy" : "root inactive";
-                        PopIns.Add($"{MapLevel} {f.Actor.Model}#{f.Actor.Slot} not drawing on the room's first frame ({why})");
+                        PopIns.Add($"{MapLevel} {visual}#{f.Actor.Slot} not drawing on the room's first frame ({why})");
                     }
                 }
             }
@@ -1121,15 +1189,39 @@ namespace FFXU.Runtime
         {
             public GameObject Root;
             public ushort Id;
+            public string GameModel;
             public string Model;
+            public string PoolKey;
             public bool Seen;
             public ClassicLibrary.Instance? Instance;
             public Task<ClassicLibrary.Instance?>? Loading;
             public BoneDriver? Bones;
+            public Looks.ModelDetail.ProceduralBlink? Blink;
             /// <summary>Lane B22: the hidden models last applied to <see cref="Instance"/>'s submeshes.</summary>
             public ulong HiddenApplied;
             public BodyOverride? Override;
-            public ActorNode(GameObject root, ushort id, string model) { Root=root; Id=id; Model=model; }
+            public ActorNode(GameObject root, ushort id, string gameModel, string visualModel, string poolKey)
+            { Root = root; Id = id; GameModel = gameModel; Model = visualModel; PoolKey = poolKey; }
+        }
+        private void SyncActorDetailMeshes()
+        {
+            if (Looks.LiveLook.ClassicOnly) return;
+            int lookRev = Looks.LiveLook.Revision;
+            int setRev = Looks.ModelDetail.ModelDetailSettings.Revision;
+            if (lookRev == _detailLookRev && setRev == _detailSettingsRev && !_detailMeshSyncPending) return;
+            _detailLookRev = lookRev;
+            _detailSettingsRev = setRev;
+            bool wantSmooth = Looks.ModelDetail.ModelDetailSettings.SmoothHandsEnabled;
+            bool allReady = true;
+            foreach (var n in _actors.Values)
+                if (n.Instance != null && !n.Instance.SyncDetailMeshes(wantSmooth)) allReady = false;
+            foreach (var p in _actorPool)
+                if (p.Node.Instance != null && !p.Node.Instance.SyncDetailMeshes(wantSmooth)) allReady = false;
+            foreach (var p in _ready)
+                if (p.Node.Instance != null && !p.Node.Instance.SyncDetailMeshes(wantSmooth)) allReady = false;
+            foreach (var n in _claimed.Values)
+                if (n.Instance != null && !n.Instance.SyncDetailMeshes(wantSmooth)) allReady = false;
+            _detailMeshSyncPending = !allReady;
         }
         private void UpdateActors(GameStateView view)
         {
@@ -1140,26 +1232,32 @@ namespace FFXU.Runtime
             // Hand models the new room does not use back first, so its party takes them instead of loading copies.
             RetireUnseen(actors);
             DrainSpareLoads();
+            SyncActorDetailMeshes();
             foreach (var n in _actors.Values) n.Seen = false;
             // lane B22: the parts the game hides, for the update drawn
             if (GameHost.Instance?.Game is { } game && view.Current is { } drawnState) _hidden.Read(game, view.Decoded, drawnState.Update);
+            bool inBattle = IsBattleSnapshot(view.Current);
+            uint gameUpdate = view.Current?.Update ?? 0;
             _poseBatch.BeginFrame();
             float actorAlpha = view.Cut ? 1 : view.Alpha;
             foreach (var f in actors)
             {
                 var a = f.Actor;
-                if (_actors.TryGetValue(a.Slot, out var n) && n.Model == a.Model && n.Instance != null && n.Id != a.Id)
+                string visual = a.Model.Length > 0 ? VisualModelOf(a.Model, inBattle) : "";
+                string key = visual.Length > 0 ? PoolKeyOf(a.Model, visual) : "";
+                bool swapped = visual.Length > 0 && !string.Equals(a.Model, visual, StringComparison.OrdinalIgnoreCase);
+                if (_actors.TryGetValue(a.Slot, out var n) && n.PoolKey == key && n.Instance != null && n.Id != a.Id)
                     n.Id = a.Id; // the reveal counted this instance; a new id must not drop it
-                else if (n == null || n.Id != a.Id || n.Model != a.Model)
+                else if (n == null || n.Id != a.Id || n.PoolKey != key)
                 {
                     if (n != null) Pool(n);
-                    n = Rent(a.Model, a.Id, f.Shown);
+                    n = Rent(a.Model, visual, key, a.Id, f.Shown);
                     _actors[a.Slot] = n;
                 }
                 // A slot can already have an empty node while a spare instance sits staged. The reveal counts that
                 // spare as ready; claim it, or the first frame draws the room without this character.
                 // A hidden actor must not take the spare the reveal counted for a shown one.
-                if (f.Shown && n.Instance == null && a.Model.Length > 0 && TakeStaged(a.Model, a.Id) is { } staged)
+                if (f.Shown && n.Instance == null && visual.Length > 0 && TakeStaged(key, a.Id) is { } staged)
                 {
                     if (n.Loading != null) _spareLoads.Add(n);
                     else if (n != staged) Destroy(n.Root);
@@ -1175,20 +1273,22 @@ namespace FFXU.Runtime
                     if (n.Instance != null)
                     {
                         n.Instance.Root.transform.localRotation = Quaternion.Euler(0, 0, 180); // exporter FlipXY, not a handedness conversion
-                        n.Bones = new BoneDriver(n.Instance);
+                        n.Bones = CreateBoneDriver(n.Instance, n.GameModel, n.Model);
+                        n.Blink = CreateBlink(n.Instance, n.GameModel, n.Model, a.Slot * 31 + n.Model.GetHashCode());
                         n.Instance.Root.SetActive(true);
                         attaches++;
                     }
                 }
                 else if (n.Instance != null && !n.Instance.Root.activeSelf)
                     n.Instance.Root.SetActive(true);
-                if (n.Instance == null && n.Loading == null && a.Model.Length != 0
-                    && _library!.Load("chr", a.Model)?.IsCompletedSuccessfully == true)
+                bool lowReady = !swapped || _library!.Path("chr", a.Model) != null || _library.Failed("chr", a.Model);
+                if (n.Instance == null && n.Loading == null && visual.Length != 0 && lowReady
+                    && _library!.Load("chr", visual)?.IsCompletedSuccessfully == true)
                 {
-                    var asset = _library.Load("chr", a.Model)!.Result;
-                    if (asset != null) n.Loading = asset.Instantiate(n.Root.transform, _cancel.Token);
+                    var asset = _library.Load("chr", visual)!.Result;
+                    if (asset != null) n.Loading = asset.Instantiate(n.Root.transform, _cancel.Token, swapped);
                 }
-                if (n.Instance == null && a.Model.Length != 0 && !_library!.Failed("chr", a.Model) && f.Shown) pending++;
+                if (n.Instance == null && visual.Length != 0 && !_library!.Failed("chr", visual) && f.Shown) pending++;
                 // lane R5: a body someone else poses (a ragdoll) may stay drawn while the game hides it, at its own place
                 var over = n.Override;
                 bool shown = f.Shown || over is { KeepShown: true };
@@ -1202,7 +1302,11 @@ namespace FFXU.Runtime
                 if (f.Previous != null) size = Vector3.Lerp(RootScale(f.Previous.World), size, f.Alpha);
                 n.Root.transform.localScale = size;
                 models++;
-                if (!_noHiddenParts) n.HiddenApplied = _hidden.Apply(n.Instance, _hidden.Mask(a.Slot), n.HiddenApplied);
+                if (!_noHiddenParts)
+                {
+                    ulong mask = Looks.ModelDetail.ModelDetailSettings.RemapHiddenPartsMask(n.GameModel, n.Model, _hidden.Mask(a.Slot));
+                    n.HiddenApplied = _hidden.Apply(n.Instance, mask, n.HiddenApplied);
+                }
                 var bones = n.Bones!;
                 if (bones.BoneCount > 0)
                     _poseBatch.Enqueue(bones, a, f.Previous, view.Decoded, actorAlpha, over);
@@ -1219,6 +1323,13 @@ namespace FFXU.Runtime
                 }
             }
             posed += _poseBatch.Execute();
+            // lane B116: procedural eyelid-bone blink on swapped c10x field models (after PoseBatch writes rest poses).
+            float dt = Time.unscaledDeltaTime;
+            foreach (var n in _actors.Values)
+            {
+                if (n.Blink != null && n.Root != null && n.Root.activeSelf)
+                    n.Blink.Tick(gameUpdate, dt);
+            }
             // lane B19: a room whose 2D layers are not shown yet, or whose animations' frame textures are still
             // read, is not complete either (a held picture taken before shows the room without its layers, or the
             // materials' own textures, by load timing). Unseen actors were already pooled at the start of this
@@ -1468,19 +1579,19 @@ namespace FFXU.Runtime
             if (n.Instance == null) { Destroy(n.Root); return; }
             if (n.Override != null) { n.Override = null; n.Bones!.Rest(); }
             n.Root.SetActive(false); n.Bones!.Invalidate();
-            _actorPool.Add((n.Model, n));
+            _actorPool.Add((n.PoolKey, n));
             // trimmed after this frame's rents: dropping the oldest here can destroy the model the new room is about to claim
         }
-        /// <summary>A staged or pooled instance of <paramref name="model"/>, or null when the room still has to load one.</summary>
-        private ActorNode? TakeStaged(string model, ushort id)
+        /// <summary>A staged or pooled instance of <paramref name="key"/>, or null when the room still has to load one.</summary>
+        private ActorNode? TakeStaged(string key, ushort id)
         {
             for (int i = _ready.Count - 1; i >= 0; i--)
-                if (_ready[i].Name == model)
+                if (_ready[i].Name == key)
                 {
                     var n = _ready[i].Node; _ready.RemoveAt(i); n.Id = id; return n;
                 }
             for (int i = _actorPool.Count - 1; i >= 0; i--)
-                if (_actorPool[i].Name == model)
+                if (_actorPool[i].Name == key)
                 {
                     var n = _actorPool[i].Node; _actorPool.RemoveAt(i); n.Id = id; return n;
                 }
@@ -1500,24 +1611,26 @@ namespace FFXU.Runtime
                 if (n.Instance != null)
                 {
                     n.Instance.Root.transform.localRotation = Quaternion.Euler(0, 0, 180);
-                    n.Bones = new BoneDriver(n.Instance);
+                    n.Bones = CreateBoneDriver(n.Instance, n.GameModel, n.Model);
+                    n.Blink = CreateBlink(n.Instance, n.GameModel, n.Model, n.PoolKey.GetHashCode());
                     Pool(n);
                 }
                 else Destroy(n.Root);
             }
         }
 
-        private ActorNode Rent(string model, ushort id, bool shown)
+        private ActorNode Rent(string gameModel, string visualModel, string key, ushort id, bool shown)
         {
             // A hidden actor must not take the spare the reveal counted for a shown one.
-            if (shown && TakeStaged(model, id) is { } staged) return staged;
-            var root = new GameObject("Actor " + model);
+            if (shown && TakeStaged(key, id) is { } staged) return staged;
+            var root = new GameObject("Actor " + visualModel);
             root.transform.SetParent(transform, false);
-            return new ActorNode(root, id, model);
+            return new ActorNode(root, id, gameModel, visualModel, key);
         }
         internal sealed class BoneDriver
         {
-            private readonly (Transform Target, int Parent, int Element, Matrix4x4 RestMatrix)[] _bones;
+            private readonly (Transform Target, int Parent, int Element, Matrix4x4 RestMatrix, Matrix4x4 RetargetOffset, bool HasOffset)[] _bones;
+            private readonly Dictionary<Transform, int> _boneElements = new();
             private readonly (Transform Target, int Model, Matrix4x4 ParentInv)[] _rigid;
             private readonly Matrix4x4[] _globals;
             private readonly Pose[] _rest;
@@ -1554,20 +1667,29 @@ namespace FFXU.Runtime
             internal void DetachBatch() { _batch = null; BatchOffset = 0; }
             /// <summary>For the tests: whether the last decode swapped <c>_present</c> into <c>_past</c> instead of recomputing.</summary>
             internal bool LastReusedPast { get; set; }
-            public BoneDriver(ClassicLibrary.Instance instance)
+            public BoneDriver(ClassicLibrary.Instance instance, Looks.ModelDetail.SkeletonRetargetMap? retarget = null)
             {
                 var root = instance.Root.transform;
-                var bones = new List<(Transform,int,int,Matrix4x4)>();
-                var map = new Dictionary<Transform,int>();
+                var bones = new List<(Transform, int, int, Matrix4x4, Matrix4x4, bool)>();
+                var map = new Dictionary<Transform, int>();
                 int Add(Transform t)
                 {
                     if (t == root || t == null) return -1;
-                    if (map.TryGetValue(t,out int i)) return i;
+                    if (map.TryGetValue(t, out int i)) return i;
                     int parent = Add(t.parent);
                     const string prefix = "SkeletonNode_";
-                    int element = t.name.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(t.name.AsSpan(prefix.Length),out var e) ? e : -1;
-                    i = bones.Count; map.Add(t,i);
-                    bones.Add((t,parent,element,Matrix4x4.TRS(t.localPosition,t.localRotation,t.localScale)));
+                    int rawElement = t.name.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(t.name.AsSpan(prefix.Length), out var e) ? e : -1;
+                    int element = rawElement;
+                    Matrix4x4 retargetOffset = Matrix4x4.identity;
+                    bool hasOffset = false;
+                    if (retarget != null && rawElement >= 0)
+                    {
+                        if (!retarget.TryMap(rawElement, out element, out retargetOffset, out hasOffset))
+                            element = -1;
+                    }
+                    i = bones.Count; map.Add(t, i);
+                    _boneElements[t] = element;
+                    bones.Add((t, parent, element, Matrix4x4.TRS(t.localPosition, t.localRotation, t.localScale), retargetOffset, hasOffset));
                     return i;
                 }
                 foreach (var p in instance.Parts)
@@ -1589,10 +1711,13 @@ namespace FFXU.Runtime
                         Element = _bones[i].Element,
                         RestMatrix = rm,
                         RestPose = NativePose.FromMatrix(rm),
+                        RetargetOffset = _bones[i].RetargetOffset,
+                        HasRetargetOffset = _bones[i].HasOffset ? (byte)1 : (byte)0,
                     };
                 }
                 _rigid = _bones.Length == 0 ? BuildRigid(root, instance.Parts) : Array.Empty<(Transform, int, Matrix4x4)>();
             }
+            internal bool TryMappedElement(Transform bone, out int element) => _boneElements.TryGetValue(bone, out element);
             /// <summary>
             /// Lane B46: the transforms of a rigid (unskinned) actor that <see cref="BoneDriver"/> drives directly.
             /// glTFast puts primitive 0 of a mesh on the glTF node itself and extra primitives (<c>Number &gt; 0</c>,
@@ -1645,7 +1770,7 @@ namespace FFXU.Runtime
                 var game = new List<Vector3>(); var drawn = new List<Vector3>(); var latest = new List<Vector3>();
                 float travel = 0; int moved = 0;
                 bool blend = prev != null && prev.Bones.Count == a.Bones.Count && alpha < 1;
-                foreach (var (target, _, element, _) in _bones)
+                foreach (var (target, _, element, _, _, _) in _bones)
                 {
                     if (element < 0 || element >= a.Bones.Count || target == null) continue;
                     var m = a.Bones[element].Matrix;
@@ -1733,14 +1858,14 @@ namespace FFXU.Runtime
             }
             public void List(List<Transform> bones, List<int> parents, List<int> elements, List<Matrix4x4> rests)
             {
-                foreach (var (target, parent, element, rest) in _bones) { bones.Add(target); parents.Add(parent); elements.Add(element); rests.Add(rest); }
+                foreach (var (target, parent, element, rest, _, _) in _bones) { bones.Add(target); parents.Add(parent); elements.Add(element); rests.Add(rest); }
             }
             /// <summary>The driven bones by what the snapshot holds for them (the checks; allocates).</summary>
             public void Describe(Actor a, System.Text.StringBuilder sb)
             {
                 int posed = 0, none = 0;
                 List<int> identity = new(), zero = new(), outside = new();
-                foreach (var (_, _, element, _) in _bones)
+                foreach (var (_, _, element, _, _, _) in _bones)
                 {
                     if (element < 0) { none++; continue; }
                     if (element >= a.Bones.Count) { outside.Add(element); continue; }
@@ -1766,7 +1891,7 @@ namespace FFXU.Runtime
                 long tRow = 0, tGlobal = 0, tSplit = 0;
                 for (int i = 0; i < _bones.Length; i++)
                 {
-                    var (_, parent, element, rest) = _bones[i];
+                    var (_, parent, element, rest, retargetOffset, hasOffset) = _bones[i];
                     var p = parent < 0 ? Matrix4x4.identity : _globals[parent];
                     into[i] = default;
                     if (element >= 0 && element < a.Bones.Count)
@@ -1775,6 +1900,7 @@ namespace FFXU.Runtime
                         {
                             if (GameGlobal(RowMajor(a.Bones[element].Matrix)) is { } global)
                             {
+                                if (hasOffset) global = global * retargetOffset;
                                 var local = new Pose(SplitPose(p, global));
                                 if (local.Solid) { into[i] = local; _globals[i] = p * local.Matrix; continue; }
                             }
@@ -1790,6 +1916,7 @@ namespace FFXU.Runtime
                             tGlobal += t2 - t1;
                             if (global is { } g)
                             {
+                                if (hasOffset) g = g * retargetOffset;
                                 var local = new Pose(SplitPose(p, g));
                                 if (local.Solid)
                                 {
@@ -1902,12 +2029,29 @@ namespace FFXU.Runtime
             _poseBatch.Dispose();
             foreach (var actor in _actors.Values) actor.Instance?.DisposeCloth();
             foreach (var actor in _actorPool) actor.Node.Instance?.DisposeCloth();
+            foreach (var actor in _ready) actor.Node.Instance?.DisposeCloth();
+            foreach (var actor in _claimed.Values) actor.Instance?.DisposeCloth();
+            foreach (var actor in _spareLoads) actor.Instance?.DisposeCloth();
             _mapAnimations?.Dispose(); _layers.Dispose(); // lane B19: the frames' textures
             _cancel.Cancel(); _library?.Dispose(); _cancel.Dispose();
             if (Instance == this) Instance = null;
         }
         // Phase C: plug remastered materials, rebuilt rooms and overrides in at ShowMap / actor attachment.
         internal ClassicLibrary.Instance? ActorModel(ushort slot) => _actors.TryGetValue(slot, out var node) ? node.Instance : null;
+        internal bool IsModelSwapped(ushort slot) =>
+            _actors.TryGetValue(slot, out var n) && !string.Equals(n.GameModel, n.Model, StringComparison.OrdinalIgnoreCase);
+        internal string? VisualModelName(ushort slot) => _actors.TryGetValue(slot, out var n) ? n.Model : null;
+        internal bool TryResolveSnapshotElement(ushort slot, Transform? bone, out int element)
+        {
+            if (bone != null && _actors.TryGetValue(slot, out var n) && n.Bones != null && n.Bones.TryMappedElement(bone, out element))
+                return element >= 0;
+            const string prefix = "SkeletonNode_";
+            if (bone != null && bone.name.StartsWith(prefix, StringComparison.Ordinal)
+                && int.TryParse(bone.name.AsSpan(prefix.Length), out element))
+                return true;
+            element = -1;
+            return false;
+        }
         internal TextureFetcher? TextureRequests => _library?.TextureRequests;
     }
 }

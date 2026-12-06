@@ -81,6 +81,9 @@ namespace FFXU.Runtime
         public int Element;
         public float4x4 RestMatrix;
         public NativePose RestPose;
+        // lanes B90/B116: optional bind-frame offset (R_low^-1 * R_high in Unity space) for retargeted c10x joints
+        public float4x4 RetargetOffset;
+        public byte HasRetargetOffset;
     }
 
     internal struct LocalsTask
@@ -167,6 +170,16 @@ namespace FFXU.Runtime
                             gx = c0.xyz;
                             gy = c1.xyz;
                             gz = c2.xyz;
+                            if (desc.HasRetargetOffset != 0)
+                            {
+                                float4x4 gMat = math.mul(
+                                    new float4x4(new float4(gx, 0f), new float4(gy, 0f), new float4(gz, 0f), new float4(gt, 1f)),
+                                    desc.RetargetOffset);
+                                gx = gMat.c0.xyz;
+                                gy = gMat.c1.xyz;
+                                gz = gMat.c2.xyz;
+                                gt = gMat.c3.xyz;
+                            }
                         }
                         else
                         {

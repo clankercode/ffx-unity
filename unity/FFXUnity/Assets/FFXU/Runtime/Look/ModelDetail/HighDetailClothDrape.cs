@@ -1,0 +1,189 @@
+// FFXU (lane B116, hands-smooth): safe gravity-draped rest pose for unsimulated single-bone horizontal
+// cloth strips on swapped high-detail field models (c00x -> c10x).
+// Pure C# implementation (MIT OR Apache-2.0).
+#nullable enable
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace FFXU.Runtime.Looks.ModelDetail
+{
+    /// <summary>
+    /// On swapped <c>c00x -&gt; c10x</c> field models, <see cref="Effects.ClothView"/> falls back to rigid skinning
+    /// because <c>c00x</c>'s PS2 cloth simulation buffers do not match <c>c10x</c>'s cloth submeshes. Most cloth parts
+    /// (skirts, coats, multi-bone hair/scarf chains) already hang or animate via bones, but narrow rigid strips modeled
+    /// sticking straight out horizontally along ±Z expecting cloth gravity (e.g. Yuna <c>c102</c>'s earring and obi
+    /// feather tassels, Auron <c>c103</c>'s coat straps) stick outward rigidly.
+    /// <para>
+    /// This pass produces a cached mesh clone for swapped <c>c10x</c> actors only (native cutscene <c>c10x</c> keeps
+    /// its untouched mesh and live cloth simulation) that pivots qualifying single-bone horizontal strips downward
+    /// toward +Y (mesh-space gravity) around their body-side attachment root, keeping slight outward clearance.
+    /// </para>
+    /// </summary>
+    internal static class HighDetailClothDrape
+    {
+        /// <summary>Drape pitch toward +Y (gravity in FFX mesh space): 78 deg leaves ~12 deg outward clearance.</summary>
+        private const float DrapeAngleRad = 78f * Mathf.Deg2Rad;
+
+        /// <summary>
+        /// Clones <paramref name="source"/> with horizontal protruding single-bone cloth strips draped downward,
+        /// or returns <paramref name="source"/> itself if no submesh qualifies.
+        /// </summary>
+        internal static Mesh DrapeHorizontalClothStrips(
+            Mesh source,
+            bool[]? clothSubmeshes,
+            out int drapedSubmeshes)
+        {
+            drapedSubmeshes = 0;
+            if (source == null || clothSubmeshes == null || clothSubmeshes.Length == 0)
+                return source!;
+
+            var verts = source.vertices;
+            int vCount = verts.Length;
+            if (vCount == 0) return source;
+
+            var weights = source.boneWeights;
+            var binds = source.bindposes;
+            if (weights.Length != vCount || binds.Length == 0) return source;
+
+            int subCount = Math.Min(source.subMeshCount, clothSubmeshes.Length);
+            var strips = new List<(HashSet<int> Verts, Vector3 Anchor, float DirSign)>();
+            var boneAccum = new Dictionary<int, float>(8);
+
+            for (int s = 0; s < subCount; s++)
+            {
+                if (!clothSubmeshes[s]) continue;
+                var idx = source.GetTriangles(s);
+                if (idx.Length < 3) continue;
+
+                var vset = new HashSet<int>(idx.Length / 2);
+                Vector3 mn = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+                Vector3 mx = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+                for (int i = 0; i < idx.Length; i++)
+                {
+                    int vi = idx[i];
+                    if ((uint)vi >= (uint)vCount || !vset.Add(vi)) continue;
+                    Vector3 p = verts[vi];
+                    if (p.x < mn.x) mn.x = p.x; if (p.x > mx.x) mx.x = p.x;
+                    if (p.y < mn.y) mn.y = p.y; if (p.y > mx.y) mx.y = p.y;
+                    if (p.z < mn.z) mn.z = p.z; if (p.z > mx.z) mx.z = p.z;
+                }
+                if (vset.Count < 3) continue;
+
+                float extX = mx.x - mn.x;
+                float extY = mx.y - mn.y;
+                float extZ = mx.z - mn.z;
+                // Must be a long, narrow, flat-in-Y horizontal protrusion along Z.
+                if (extZ < 1.2f || extZ <= 2.2f * Math.Max(extY, 0.05f) || extZ <= 2.0f * Math.Max(extX, 0.05f))
+                    continue;
+
+                // Must be dominated by a single bone (>65% weight) so multi-bone animated chains (Lulu braids,
+                // Rikku scarf tails) are left untouched.
+                boneAccum.Clear();
+                float totalW = 0f;
+                foreach (int vi in vset)
+                {
+                    var bw = weights[vi];
+                    if (bw.weight0 > 0f) { AddBone(boneAccum, bw.boneIndex0, bw.weight0); totalW += bw.weight0; }
+                    if (bw.weight1 > 0f) { AddBone(boneAccum, bw.boneIndex1, bw.weight1); totalW += bw.weight1; }
+                    if (bw.weight2 > 0f) { AddBone(boneAccum, bw.boneIndex2, bw.weight2); totalW += bw.weight2; }
+                    if (bw.weight3 > 0f) { AddBone(boneAccum, bw.boneIndex3, bw.weight3); totalW += bw.weight3; }
+                }
+                if (totalW <= 1e-4f) continue;
+
+                int domBone = -1;
+                float domWeight = 0f;
+                foreach (var kv in boneAccum)
+                {
+                    if (kv.Value > domWeight) { domWeight = kv.Value; domBone = kv.Key; }
+                }
+                if (domBone < 0 || domBone >= binds.Length || domWeight / totalW < 0.65f)
+                    continue;
+
+                // Exclude arm/sleeve bones (lateral |x| >= 2.5 in T-pose) so sleeves stay in their natural arm pose.
+                var invBind = binds[domBone].inverse;
+                Vector3 bonePos = new Vector3(invBind.m03, invBind.m13, invBind.m23);
+                if (Math.Abs(bonePos.x) >= 2.5f)
+                    continue;
+
+                // Anchor is the Z end closer to the dominant bone / body center; strip extends along dirSign * +Z.
+                float distMin = Math.Abs(mn.z - bonePos.z);
+                float distMax = Math.Abs(mx.z - bonePos.z);
+                float anchorZ = distMin <= distMax ? mn.z : mx.z;
+                float dirSign = distMin <= distMax ? 1f : -1f;
+
+                // Compute average (x, y) near the anchor end for a clean hinge pivot.
+                float band = Math.Max(0.25f, extZ * 0.15f);
+                Vector3 anchorSum = Vector3.zero;
+                int anchorCount = 0;
+                foreach (int vi in vset)
+                {
+                    if (Math.Abs(verts[vi].z - anchorZ) <= band)
+                    {
+                        anchorSum += verts[vi];
+                        anchorCount++;
+                    }
+                }
+                Vector3 anchor = anchorCount > 0
+                    ? new Vector3(anchorSum.x / anchorCount, anchorSum.y / anchorCount, anchorZ)
+                    : new Vector3(0.5f * (mn.x + mx.x), 0.5f * (mn.y + mx.y), anchorZ);
+
+                strips.Add((vset, anchor, dirSign));
+            }
+
+            if (strips.Count == 0)
+                return source;
+
+            var clone = UnityEngine.Object.Instantiate(source);
+            clone.name = source.name + " (DrapedCloth)";
+            var outVerts = clone.vertices;
+            var outNorms = clone.normals;
+            var outTangents = clone.tangents;
+            bool hasNorms = outNorms.Length == vCount;
+            bool hasTangents = outTangents.Length == vCount;
+
+            float c = Mathf.Cos(DrapeAngleRad);
+            float sSin = Mathf.Sin(DrapeAngleRad);
+
+            var touched = new HashSet<int>();
+            foreach (var (vset, anchor, dirSign) in strips)
+            {
+                // Proper rigid 2D rotation in (Y, Z) sending (0, 0, dirSign) -> (0, +sin, dirSign * cos),
+                // i.e. pivoting the protruding strip downward toward +Y (gravity in FFX mesh space).
+                float sgnS = dirSign * sSin;
+                foreach (int vi in vset)
+                {
+                    if (!touched.Add(vi)) continue;
+                    Vector3 rel = outVerts[vi] - anchor;
+                    float ny = rel.y * c + rel.z * sgnS;
+                    float nz = -rel.y * sgnS + rel.z * c;
+                    outVerts[vi] = new Vector3(anchor.x + rel.x, anchor.y + ny, anchor.z + nz);
+
+                    if (hasNorms)
+                    {
+                        Vector3 n = outNorms[vi];
+                        outNorms[vi] = new Vector3(n.x, n.y * c + n.z * sgnS, -n.y * sgnS + n.z * c);
+                    }
+                    if (hasTangents)
+                    {
+                        Vector4 t = outTangents[vi];
+                        outTangents[vi] = new Vector4(t.x, t.y * c + t.z * sgnS, -t.y * sgnS + t.z * c, t.w);
+                    }
+                }
+            }
+
+            clone.vertices = outVerts;
+            if (hasNorms) clone.normals = outNorms;
+            if (hasTangents) clone.tangents = outTangents;
+            clone.RecalculateBounds();
+            drapedSubmeshes = strips.Count;
+            return clone;
+        }
+
+        private static void AddBone(Dictionary<int, float> map, int bone, float weight)
+        {
+            map.TryGetValue(bone, out float cur);
+            map[bone] = cur + weight;
+        }
+    }
+}

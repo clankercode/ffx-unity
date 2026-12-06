@@ -628,20 +628,20 @@ namespace FFXU.Runtime.Cameras
         /// while the model isn't drawn yet.</summary>
         private bool[]? SkinnedElements(Api.Actor a)
         {
-            if (_skinnedElements.TryGetValue(a.Model, out var used)) return used;
-            if (StateView3D.Instance?.ActorRoot(a.Slot) is not { } root) return null;
+            var world = StateView3D.Instance;
+            string cacheKey = world?.VisualModelName(a.Slot) ?? a.Model;
+            if (_skinnedElements.TryGetValue(cacheKey, out var used)) return used;
+            if (world?.ActorRoot(a.Slot) is not { } root) return null;
             root.GetComponentsInChildren(true, _skins);
             used = new bool[a.Bones.Count];
             int count = 0;
-            const string prefix = "SkeletonNode_";
             foreach (var skin in _skins)
                 foreach (var t in skin.bones)
-                    if (t != null && t.name.StartsWith(prefix, StringComparison.Ordinal)
-                        && int.TryParse(t.name.AsSpan(prefix.Length), out int e) && e >= 0 && e < used.Length && !used[e])
+                    if (t != null && world.TryResolveSnapshotElement(a.Slot, t, out int e) && e >= 0 && e < used.Length && !used[e])
                     { used[e] = true; count++; }
             _skins.Clear();
             if (count == 0) return null;
-            _skinnedElements[a.Model] = used;
+            _skinnedElements[cacheKey] = used;
             return used;
         }
 

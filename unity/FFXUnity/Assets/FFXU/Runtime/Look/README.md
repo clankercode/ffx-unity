@@ -12,6 +12,7 @@ look data).
 | Look passes | `LookPasses.cs` | The full-screen passes that are on this frame; the world camera enqueues them |
 | Test view | `LookTest.cs` | `--look-test=...`: pictures and costs (dev builds) |
 | Live look | `LiveLook/` | The one Classic / Remastered state: F7, Settings › Graphics › Look, `--look=` (lane B67) |
+| Model detail | `ModelDetail/` | Smooth hands (Loop subdivision, default On) and experimental high-detail field models (`c10x`) (lanes B90, B116) |
 
 ## Caustics
 

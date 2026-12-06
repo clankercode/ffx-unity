@@ -266,7 +266,12 @@ namespace FFXU.Runtime.Effects
                     if (s.Actor != a.Slot || _matched[i]) continue;
                     unmatched++;
                     if (_unmatched.Add((a.Model, s.Instance, s.Piece, s.Model, s.Count)))
-                        UnityEngine.Debug.LogWarning($"ffx cloth: {a.Model}#{a.Slot}: segment of PS2 model {s.Model} piece {s.Piece} ({s.Count} vertices, instance {s.Instance}) matches no surface");
+                    {
+                        if (world.IsModelSwapped(a.Slot))
+                            UnityEngine.Debug.Log($"ffx cloth: {a.Model}#{a.Slot} (swapped to {world.VisualModelName(a.Slot)}): segment of PS2 model {s.Model} piece {s.Piece} ({s.Count} vertices, instance {s.Instance}) unmatched (expected static cloth fallback)");
+                        else
+                            UnityEngine.Debug.LogWarning($"ffx cloth: {a.Model}#{a.Slot}: segment of PS2 model {s.Model} piece {s.Piece} ({s.Count} vertices, instance {s.Instance}) matches no surface");
+                    }
                 }
             }
             if (next != 0)

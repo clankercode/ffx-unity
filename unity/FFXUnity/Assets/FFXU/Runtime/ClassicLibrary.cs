@@ -7,7 +7,10 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
+using System.Globalization;
 using FFXU.Interop;
+using FFXU.Runtime.Looks;
+using FFXU.Runtime.Looks.ModelDetail;
 using GLTFast;
 using GLTFast.Addons;
 using GLTFast.Logging;
@@ -317,6 +320,11 @@ namespace FFXU.Runtime
             private readonly string _kind, _name;
             private readonly TextureFetcher _fetch;
             private readonly Dictionary<(int, long), UnityEngine.Material> _materials = new();
+            // lane B116: cached per-source-mesh smooth-hands and swapped-c10x draped-cloth meshes (owned by Asset).
+            private readonly Dictionary<Mesh, Mesh> _smoothedMeshes = new();
+            private readonly Dictionary<Mesh, Task<Mesh?>> _smoothingTasks = new();
+            private readonly Dictionary<Mesh, Mesh> _drapedMeshes = new();
+            private bool _disposed;
             internal Asset(GltfImport import, GltfExtras extras, string kind, string name, TextureFetcher fetch)
             { _import = import; _extras = extras; _kind = kind; _name = name; _fetch = fetch; }
 
@@ -340,12 +348,12 @@ namespace FFXU.Runtime
                 foreach (var made in _materials) if (made.Key.Item1 == index) into.Add(made.Value);
             }
 
-            internal async Task<Instance?> Instantiate(Transform parent, CancellationToken cancel)
+            internal async Task<Instance?> Instantiate(Transform parent, CancellationToken cancel, bool drapeCloth = false)
             {
                 var root = new GameObject(_kind + " " + _name);
                 root.SetActive(false);
                 root.transform.SetParent(parent, false);
-                var result = new Instance(root);
+                var result = new Instance(root, this, drapeCloth);
                 var inst = new GameObjectInstantiator(_import, root.transform, settings: new InstantiationSettings {
                     Mask = GLTFast.ComponentType.Mesh, SceneObjectCreation = SceneObjectCreation.Never,
                     SkinUpdateWhenOffscreen = true
@@ -357,7 +365,8 @@ namespace FFXU.Runtime
                     long order = ClassicMaterials.EffectiveRenderOrder(meta.RenderOrder ?? 0, meta.DobjKind ?? 0);
                     for (int i = 0; i < mats.Length; i++) mats[i] = MaterialFor(mesh.materialIndices[i], order);
                     r.sharedMaterials = mats;
-                    if (_kind == "chr") Effects.ClothView.Bind(result, r, meta, mats, _extras.Cloth[mesh.meshIndex], mesh.primitiveIndices);
+                    var clothSurfaces = mesh.meshIndex < _extras.Cloth.Length ? _extras.Cloth[mesh.meshIndex] : Array.Empty<Effects.ClothView.Surface>();
+                    if (_kind == "chr") Effects.ClothView.Bind(result, r, meta, mats, clothSurfaces, mesh.primitiveIndices);
                     Looks.ShadowSettings.Renderer(r, _kind, meta.ObjId); // lane R7: casters (Remastered only)
                     // lane B22: each submesh's game model id (submesh i is primitive primitiveIndices[i])
                     var ids = mesh.meshIndex < _extras.PrimitiveModelIds.Length ? _extras.PrimitiveModelIds[mesh.meshIndex] : Array.Empty<int>();
@@ -367,11 +376,27 @@ namespace FFXU.Runtime
                         int p = mesh.primitiveIndices[i];
                         submeshModels[i] = p >= 0 && p < ids.Length ? ids[p] : -1;
                     }
-                    result.Parts.Add(new Part(r, mesh.mesh, meta, node, number, submeshModels));
+                    bool[]? clothMask = null;
+                    if (_kind == "chr" && clothSurfaces.Length > 0)
+                    {
+                        clothMask = new bool[mesh.primitiveIndices.Length];
+                        for (int i = 0; i < mesh.primitiveIndices.Length; i++)
+                        {
+                            int pi = mesh.primitiveIndices[i];
+                            if (pi >= 0 && pi < clothSurfaces.Length && clothSurfaces[pi].Count > 0)
+                                clothMask[i] = true;
+                        }
+                    }
+                    result.Parts.Add(new Part(r, mesh.mesh, meta, node, number, submeshModels, clothMask));
                 };
                 try
                 {
-                    if (await _import.InstantiateMainSceneAsync(inst, cancel)) return result;
+                    if (await _import.InstantiateMainSceneAsync(inst, cancel))
+                    {
+                        if (_kind == "chr" && !LiveLook.ClassicOnly)
+                            await PrepareInstanceMeshesAsync(result, ModelDetailSettings.SmoothHandsEnabled, drapeCloth, cancel);
+                        return result;
+                    }
                 }
                 catch (OperationCanceledException) { }
                 catch (Exception e) { Debug.LogError($"ffx: cannot instantiate classic {_name}: {e.Message}"); }
@@ -379,8 +404,150 @@ namespace FFXU.Runtime
                 UnityEngine.Object.Destroy(root);
                 return null;
             }
+
+            /// <summary>
+            /// Ensures smooth-hands meshes (built once per source mesh on a worker thread) and optional draped-cloth
+            /// meshes (for swapped high-detail field models) are ready and bound to <paramref name="instance"/>.
+            /// </summary>
+            internal async Task PrepareInstanceMeshesAsync(Instance instance, bool wantSmooth, bool drapeCloth, CancellationToken cancel)
+            {
+                if (_disposed) return;
+                bool eligible = ModelDetailSettings.ShouldSmoothModel(_kind, _name);
+                if (wantSmooth && eligible)
+                {
+                    for (int i = 0; i < instance.Parts.Count; i++)
+                    {
+                        var part = instance.Parts[i];
+                        if (part.Mesh == null || part.Renderer is not SkinnedMeshRenderer skin) continue;
+                        await EnsureSmoothedAsync(part.Mesh, skin, part.ClothSubmeshes, cancel);
+                    }
+                }
+                if (_disposed || cancel.IsCancellationRequested || instance.Root == null) return;
+                ApplyInstanceMeshes(instance, wantSmooth, drapeCloth);
+            }
+
+            /// <summary>
+            /// Applies cached smooth/original (and draped) meshes synchronously to <paramref name="instance"/>.
+            /// Returns true if every part's desired mesh was already cached; false if a background worker build
+            /// was started (and will apply once done).
+            /// </summary>
+            internal bool ApplyInstanceMeshes(Instance instance, bool wantSmooth, bool drapeCloth)
+            {
+                if (_disposed || instance.Root == null) return true;
+                bool eligible = ModelDetailSettings.ShouldSmoothModel(_kind, _name);
+                bool allReady = true;
+                for (int i = 0; i < instance.Parts.Count; i++)
+                {
+                    var part = instance.Parts[i];
+                    if (part.Renderer == null || part.Mesh == null) continue;
+                    Mesh baseMesh = part.Mesh;
+                    if (wantSmooth && eligible && part.Renderer is SkinnedMeshRenderer skin)
+                    {
+                        if (_smoothedMeshes.TryGetValue(part.Mesh, out var sm))
+                            baseMesh = sm;
+                        else
+                        {
+                            allReady = false;
+                            // Kick off worker-thread subdivision once; next sync picks it up automatically.
+                            _ = EnsureSmoothedAsync(part.Mesh, skin, part.ClothSubmeshes, CancellationToken.None);
+                        }
+                    }
+                    Mesh target = drapeCloth && part.ClothSubmeshes != null
+                        ? GetOrCreateDraped(baseMesh, part.ClothSubmeshes)
+                        : baseMesh;
+                    if (part.Renderer is SkinnedMeshRenderer smr)
+                    {
+                        if (!ReferenceEquals(smr.sharedMesh, target)) smr.sharedMesh = target;
+                    }
+                    else if (part.Renderer.TryGetComponent<MeshFilter>(out var mf))
+                    {
+                        if (!ReferenceEquals(mf.sharedMesh, target)) mf.sharedMesh = target;
+                    }
+                }
+                instance.AppliedSmooth = wantSmooth && allReady;
+                return allReady;
+            }
+
+            private Task<Mesh?> EnsureSmoothedAsync(Mesh source, SkinnedMeshRenderer skin, bool[]? clothMask, CancellationToken cancel)
+            {
+                if (_smoothedMeshes.TryGetValue(source, out var cached))
+                    return Task.FromResult<Mesh?>(cached);
+                if (_smoothingTasks.TryGetValue(source, out var inflight))
+                    return inflight;
+
+                var handBones = LoopSubdivider.DetectHandBoneIndices(skin);
+                if (handBones.Count == 0)
+                {
+                    _smoothedMeshes[source] = source;
+                    return Task.FromResult<Mesh?>(source);
+                }
+
+                // Snapshot mesh buffers on main thread (~0.5 ms), then run Loop subdivision on a worker thread.
+                var snapshot = LoopSubdivider.CaptureSnapshot(source, clothMask, handBones);
+                var task = RunSmoothWorkerAsync(source, snapshot, cancel);
+                _smoothingTasks[source] = task;
+                return task;
+            }
+
+            private async Task<Mesh?> RunSmoothWorkerAsync(Mesh source, LoopSubdivider.MeshSnapshot snapshot, CancellationToken cancel)
+            {
+                try
+                {
+                    var data = await Task.Run(() => LoopSubdivider.SubdivideHandsData(snapshot), cancel);
+                    if (_disposed || cancel.IsCancellationRequested)
+                    {
+                        _smoothingTasks.Remove(source);
+                        return null;
+                    }
+                    Mesh resultMesh = data.Modified ? data.BuildMesh() : source;
+                    _smoothedMeshes[source] = resultMesh;
+                    _smoothingTasks.Remove(source);
+                    if (data.Modified)
+                    {
+                        var st = data.Stats;
+                        Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                            "ffx hands-smooth: {0} [{1}] verts {2}->{3} tris {4}->{5} handTris={6} worker={7:F2} ms",
+                            _name, source.name, st.OriginalVertices, st.OutputVertices,
+                            st.OriginalTriangles, st.OutputTriangles, st.SubdividedTriangles, st.ElapsedMs));
+                    }
+                    return resultMesh;
+                }
+                catch (OperationCanceledException)
+                {
+                    _smoothingTasks.Remove(source);
+                    return null;
+                }
+                catch (Exception e)
+                {
+                    _smoothingTasks.Remove(source);
+                    Debug.LogWarning($"ffx hands-smooth: {_name} failed ({e.Message}); keeping original mesh");
+                    _smoothedMeshes[source] = source;
+                    return source;
+                }
+            }
+
+            private Mesh GetOrCreateDraped(Mesh baseMesh, bool[] clothMask)
+            {
+                if (_drapedMeshes.TryGetValue(baseMesh, out var cached)) return cached;
+                var draped = HighDetailClothDrape.DrapeHorizontalClothStrips(baseMesh, clothMask, out int count);
+                if (count > 0)
+                    Debug.Log($"ffx model-detail: draped {count} horizontal cloth strip(s) on {_name} [{baseMesh.name}]");
+                _drapedMeshes[baseMesh] = draped;
+                return draped;
+            }
+
             public void Dispose()
             {
+                _disposed = true;
+                _smoothingTasks.Clear();
+                foreach (var pair in _drapedMeshes)
+                    if (pair.Value != null && !ReferenceEquals(pair.Value, pair.Key))
+                        UnityEngine.Object.Destroy(pair.Value);
+                _drapedMeshes.Clear();
+                foreach (var pair in _smoothedMeshes)
+                    if (pair.Value != null && !ReferenceEquals(pair.Value, pair.Key))
+                        UnityEngine.Object.Destroy(pair.Value);
+                _smoothedMeshes.Clear();
                 foreach (var m in _materials.Values) UnityEngine.Object.Destroy(m);
                 _import.Dispose();
             }
@@ -390,8 +557,15 @@ namespace FFXU.Runtime
             public readonly GameObject Root;
             public readonly List<Part> Parts = new();
             internal readonly List<Effects.ClothView.Binding> Cloth = new();
-            public Instance(GameObject root) => Root = root;
+            internal readonly Asset? OwnerAsset;
+            internal readonly bool DrapeCloth;
+            internal bool AppliedSmooth;
+            public Instance(GameObject root, Asset? ownerAsset = null, bool drapeCloth = false)
+            { Root = root; OwnerAsset = ownerAsset; DrapeCloth = drapeCloth; }
             internal void DisposeCloth() => Effects.ClothView.Unbind(Cloth);
+            /// <summary>Lane B116: live-switches this instance between smooth and original hand meshes.</summary>
+            internal bool SyncDetailMeshes(bool wantSmooth) =>
+                OwnerAsset == null || OwnerAsset.ApplyInstanceMeshes(this, wantSmooth, DrapeCloth);
         }
         internal readonly struct Part
         {
@@ -402,8 +576,10 @@ namespace FFXU.Runtime
             public readonly int Number;
             /// <summary>Lane B22: each submesh's game model id (-1 none): the game hides a character's parts by model.</summary>
             public readonly int[] SubmeshModels;
-            public Part(Renderer renderer, Mesh mesh, MeshExtras meta, uint node, int number, int[]? submeshModels = null)
-            { Renderer = renderer; Mesh = mesh; Meta = meta; Node = node; Number = number; SubmeshModels = submeshModels ?? Array.Empty<int>(); }
+            /// <summary>Lane B116: per-submesh cloth lock mask (null for non-cloth / non-chr parts).</summary>
+            public readonly bool[]? ClothSubmeshes;
+            public Part(Renderer renderer, Mesh mesh, MeshExtras meta, uint node, int number, int[]? submeshModels = null, bool[]? clothSubmeshes = null)
+            { Renderer = renderer; Mesh = mesh; Meta = meta; Node = node; Number = number; SubmeshModels = submeshModels ?? Array.Empty<int>(); ClothSubmeshes = clothSubmeshes; }
         }
         public void Dispose()
         {
