@@ -862,8 +862,15 @@ namespace FFXU.Modding
                 string id = m.Id;
                 rows.Add(new ModsPage.Row
                 {
-                    Name = $"{m.Name}  {m.Version}",
-                    Read = () => mod.Error.Length != 0 ? "Error" : mod.Enabled ? (mod.Running ? "On" : "On · next start") : "Off",
+                    Name = string.IsNullOrEmpty(m.Version) ? m.Name : $"{m.Name}  {m.Version}",
+                    Read = () =>
+                    {
+                        if (mod.Error.Length != 0) return "Error";
+                        if (!mod.Enabled) return mod.HasFiles ? $"Off ({mod.FileCount} files)" : "Off";
+                        if (mod.HasFiles && !mod.HasScript) return $"On · {mod.FileCount} files";
+                        if (mod.HasFiles) return mod.Running ? $"On · {mod.FileCount} files" : "On · next start";
+                        return mod.Running ? "On" : "On · next start";
+                    },
                     Change = _ => Toggle(id),
                     Note = () =>
                     {
