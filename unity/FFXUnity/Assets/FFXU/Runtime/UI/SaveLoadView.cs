@@ -19,7 +19,7 @@ namespace FFXU.Runtime.UI
         {
             _dim = new VisualElement { name = "save-load", pickingMode = PickingMode.Ignore };
             _dim.AddToClassList("ui-dimmer"); root.Add(_dim);
-            var area = SafeArea.Create(_dim); // lane B11
+            var area = SafeArea.Create(_dim, SafeAreaRole.Menu); // lane B11 / B84
             _box = Ui.Panel(area, "save-files", 1040); Ui.Center(_box);
             _help = Ui.Label(_box, "ui-title"); _count = Ui.Label(_box);
             _list = ui.Menu(_box, "slots");

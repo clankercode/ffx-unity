@@ -169,6 +169,16 @@ namespace FFXU.Interop
         public bool SetBattleParty(byte[] party) => ffxu_set_battle_party(_game, party, (uint)party.Length) != 0;
         /// <summary>Self-checks only: party actor <paramref name="actor"/>'s Overdrive gauge full at the first turn menu.</summary>
         public bool SelfCheckFullGauge(int actor) => ffxu_selfcheck_full_gauge(_game, (uint)actor) != 0;
+        /// <summary>
+        /// Development only (lane B92): ends the active battle as a victory through the game's own end-of-battle path
+        /// (<c>Native_7034_BtlSetEndForced(2)</c>). Never edits HP. Result appears in <see cref="RequestResults"/>.
+        /// </summary>
+        public bool RequestBattleWin()
+        {
+            if (_game == IntPtr.Zero) return false;
+            try { return ffxu_request_battle_win(_game) != 0; }
+            catch (EntryPointNotFoundException) { return false; }
+        }
         public bool RequestDevSave(int n) => ffxu_request_devsave(_game, n) != 0;
         public bool RequestMapJump(int map, int entrance) => ffxu_request_map_jump(_game, map, entrance) != 0;
         /// <summary>

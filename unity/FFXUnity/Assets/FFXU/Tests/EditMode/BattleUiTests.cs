@@ -35,13 +35,17 @@ namespace FFXU.Tests
             /// the two pieces (id, kind, formula, name record, power, crit, slots, four abilities).
             /// </summary>
             public (int Kind, int Flags, int[] Selected, int[] Worn)? Compare;
+            /// <summary>Lane B92 (version 5): game target lists and active-battle status bit.</summary>
+            public bool HasTargetLists, BattleActive = true;
+            public int TargetMode;
+            public readonly List<uint> PartyTargets = new(), MonsterTargets = new();
 
             public byte[] Bytes()
             {
                 var b = new List<byte>();
                 void U16(int v) { b.Add((byte)v); b.Add((byte)(v >> 8)); }
                 void U32(uint v) { U16((int)(v & 0xffff)); U16((int)(v >> 16)); }
-                U32(0x56425846); U16(Version); U16(Version >= 4 ? 72 : Version >= 3 ? 68 : Version >= 2 ? 52 : 48); U32(77);
+                U32(0x56425846); U16(Version); U16(Version >= 5 ? 76 : Version >= 4 ? 72 : Version >= 3 ? 68 : Version >= 2 ? 52 : 48); U32(77);
                 b.Add((byte)(InBattle ? 1 : 0)); b.Add((byte)(HasPreview ? 1 : 0)); b.Add((byte)PreviewActor); b.Add((byte)Rank);
                 U32(Targets); U16(0x3000); b.Add((byte)Acting); b.Add(0);
                 U32(0); U16(0xffff); b.Add((byte)Battlers.Count); b.Add(32);
@@ -56,6 +60,13 @@ namespace FFXU.Tests
                     U16(0); U16(ListCursor); U16(ListOpen ? Cells.Count : 0); b.Add((byte)(GearCells.Count > 0 ? 12 : 8)); b.Add((byte)ListPage);
                 }
                 if (Version >= 4) { b.Add((byte)(Compare != null ? 1 : 0)); b.Add(44); b.Add(20); b.Add(0); }
+                if (Version >= 5)
+                {
+                    b.Add((byte)(HasTargetLists ? PartyTargets.Count : 0));
+                    b.Add((byte)(HasTargetLists ? MonsterTargets.Count : 0));
+                    b.Add((byte)TargetMode);
+                    b.Add((byte)((HasTargetLists ? 1 : 0) | (BattleActive ? 2 : 0)));
+                }
                 foreach (var x in Battlers)
                 {
                     int start = b.Count;
@@ -104,6 +115,11 @@ namespace FFXU.Tests
                         b.Add((byte)p[4]); b.Add((byte)p[5]); b.Add((byte)p[6]); b.Add(0);
                         for (int i = 0; i < 4; i++) U16(p[7 + i]);
                     }
+                }
+                if (Version >= 5 && HasTargetLists)
+                {
+                    foreach (uint m in PartyTargets) U32(m);
+                    foreach (uint m in MonsterTargets) U32(m);
                 }
                 return b.ToArray();
             }
@@ -1124,6 +1140,267 @@ namespace FFXU.Tests
             finally { UnityEngine.Object.DestroyImmediate(mat); }
         }
 
+        // ---- lane B92: multi-part & spawning battles (target lists, CTB avatars, win shortcut) --------------------
+
+        [Test]
+        public void FxbvV5ParsesTargetListsAndBattleActiveFlag()
+        {
+            var r = Battle();
+            r.Version = 5;
+            r.HasTargetLists = true;
+            r.BattleActive = true;
+            r.TargetMode = 0;
+            r.PartyTargets.AddRange(new[] { 1u << 0, 1u << 4 });
+            r.MonsterTargets.AddRange(new[] { 1u << 21, 1u << 20, 1u << 22 });
+            var v = Parse(r);
+            Assert.That(v.HasTargetLists, Is.True);
+            Assert.That(v.BattleActive, Is.True);
+            Assert.That(v.TargetMode, Is.EqualTo(0));
+            Assert.That(v.PartyTargetCount, Is.EqualTo(2));
+            Assert.That(v.MonsterTargetCount, Is.EqualTo(3));
+            Assert.That(v.SideTargetMask(0), Is.EqualTo((1u << 0) | (1u << 4)));
+            Assert.That(v.SideTargetMask(1), Is.EqualTo((1u << 20) | (1u << 21) | (1u << 22)));
+            // Truncated trailing target masks and truncated v5 header (48 <= len < 76) are both refused safely.
+            var bytes = r.Bytes();
+            Assert.That(new BattleView().Parse(bytes, bytes.Length - 1), Is.False);
+            var shortHeader = new byte[60];
+            Array.Copy(bytes, shortHeader, shortHeader.Length);
+            Assert.That(new BattleView().Parse(shortHeader, shortHeader.Length), Is.False);
+            // Battle ending (STATUS != 1) clears BattleActive while keeping InBattle.
+            r.BattleActive = false;
+            r.HasTargetLists = false;
+            var ending = Parse(r);
+            Assert.That(ending.InBattle, Is.True);
+            Assert.That(ending.BattleActive, Is.False);
+            Assert.That(ending.HasTargetLists, Is.False);
+            // Older FXBV v3 and v4 (gear-compare) keep BattleActive == InBattle and HasTargetLists == false.
+            var oldV3 = Parse(Battle());
+            Assert.That(oldV3.BattleActive, Is.True);
+            Assert.That(oldV3.HasTargetLists, Is.False);
+            var r4 = Battle();
+            r4.Version = 4;
+            r4.Compare = (0, 3, new[] { 0x5005, 0, 0x0b, 0x0022, 20, 6, 4, 0x8002, 0xff, 0xff, 0xff },
+                new[] { 0x5003, 0, 1, 0x0011, 16, 3, 2, 0x8001, 0xff, 0xff, 0xff });
+            var oldV4 = Parse(r4);
+            Assert.That(oldV4.BattleActive, Is.True);
+            Assert.That(oldV4.HasTargetLists, Is.False);
+            Assert.That(oldV4.Compare.Open, Is.True);
+            Assert.That(oldV4.Compare.Selected.Id, Is.EqualTo(0x5005));
+            // FXBV v5 carrying both gear comparison (v4 payload) and target masks (v5 payload) chains offsets cleanly.
+            r4.Version = 5;
+            r4.HasTargetLists = true;
+            r4.BattleActive = true;
+            r4.PartyTargets.Add(1u << 0);
+            r4.MonsterTargets.AddRange(new[] { 1u << 21, 1u << 20 });
+            var both = Parse(r4);
+            Assert.That(both.Compare.Open, Is.True);
+            Assert.That(both.Compare.Selected.Id, Is.EqualTo(0x5005));
+            Assert.That(both.Compare.Worn.Id, Is.EqualTo(0x5003));
+            Assert.That(both.HasTargetLists, Is.True);
+            Assert.That(both.PartyTargetCount, Is.EqualTo(1));
+            Assert.That(both.MonsterTargetCount, Is.EqualTo(2));
+            Assert.That(both.MonsterTargets[0], Is.EqualTo(1u << 21));
+            Assert.That(both.MonsterTargets[1], Is.EqualTo(1u << 20));
+        }
+
+        [Test]
+        public void TargetListFollowsGameCursorOrderAndIncludesMinionsWithExistFlagCleared()
+        {
+            // Sinspawn Echuilles (20, Exists=true) + 4 Sinscales A..D (21..24, Exists=false because m115 clears +0xdd2).
+            var r = new Recorded { Version = 5, HasTargetLists = true, BattleActive = true, TargetMode = 0 };
+            r.Battlers.Add((0, 0x11, 0, 0, 0, 14, "Tidus"));
+            r.Battlers.Add((20, 0x11, 0, 0x1072, 5, 13, "Sinspawn Echuilles"));
+            r.Battlers.Add((21, 0x01, 0, 0x1073, 6, 15, "Sinscale"));
+            r.Battlers.Add((22, 0x01, 1, 0x1073, 7, 15, "Sinscale"));
+            r.Battlers.Add((23, 0x01, 2, 0x1073, 8, 15, "Sinscale"));
+            r.Battlers.Add((24, 0x01, 3, 0x1073, 9, 15, "Sinscale"));
+            r.PartyTargets.Add(1u << 0);
+            // Game's cursor order (0x0133f0f0): Sinscales A, B, Echuilles, C, D.
+            r.MonsterTargets.AddRange(new[] { 1u << 21, 1u << 22, 1u << 20, 1u << 23, 1u << 24 });
+            var view = Parse(r);
+
+            var battlers = new List<Battler>
+            {
+                new Battler { Index = 0, Exists = true },
+                new Battler { Index = 20, Exists = true },
+                new Battler { Index = 21, Exists = false },
+                new Battler { Index = 22, Exists = false },
+                new Battler { Index = 23, Exists = false },
+                new Battler { Index = 24, Exists = false },
+            };
+            var target = new BattleTarget { Open = true, Side = 1, Character = 20, Mask = 1u << 20, Count = 5, Switchable = true };
+            var ids = new List<int>();
+            var otherIds = new List<int>();
+            int active = TargetList.Build(view, target, battlers, ids, otherIds);
+            Assert.That(ids, Is.EqualTo(new[] { 21, 22, 20, 23, 24 }), "exact game cursor order including Exists=false Sinscales");
+            Assert.That(otherIds, Is.EqualTo(new[] { 0 }));
+            Assert.That(active, Is.EqualTo(2), "Echuilles is row 2 in the game's cursor order");
+            for (int a = 20; a <= 24; a++)
+                Assert.That(TargetList.IsTargetable(view, target, battlers, a), Is.True, $"actor {a} is targetable");
+
+            // Mid-battle spawn (Sinscale E at index 25) appears as soon as the game's list adds it.
+            r.MonsterTargets.Add(1u << 25);
+            view = Parse(r);
+            target.Character = 25; target.Mask = 1u << 25; target.Count = 6;
+            active = TargetList.Build(view, target, battlers, ids, otherIds);
+            Assert.That(ids, Is.EqualTo(new[] { 21, 22, 20, 23, 24, 25 }));
+            Assert.That(active, Is.EqualTo(5));
+        }
+
+        [Test]
+        public void TargetListExcludesOutOfRangeFoesHandlesDeadAlliesWholeSideAndV3Fallback()
+        {
+            // Sin's Fin (23) out of melee range: only Sinscales 20..22 are in the game's monster target list.
+            var r = Battle();
+            r.Version = 5; r.HasTargetLists = true;
+            r.PartyTargets.AddRange(new[] { 1u << 0, 1u << 4 });
+            r.MonsterTargets.AddRange(new[] { 1u << 20, 1u << 21, 1u << 22 });
+            var view = Parse(r);
+            var battlers = new List<Battler>
+            {
+                new Battler { Index = 0, Exists = true },
+                new Battler { Index = 1, Exists = true, Dead = true },
+                new Battler { Index = 2, Exists = false }, // reserve party member
+                new Battler { Index = 20, Exists = true },
+                new Battler { Index = 21, Exists = false }, // minion with +0xdd2 == 0
+                new Battler { Index = 22, Exists = false },
+                new Battler { Index = 23, Exists = true }, // Sin's Fin out of range
+            };
+            var ids = new List<int>();
+            var otherIds = new List<int>();
+
+            var melee = new BattleTarget { Open = true, Side = 1, Character = 20, Mask = 1u << 20, Count = 3, Switchable = false };
+            TargetList.Build(view, melee, battlers, ids, otherIds);
+            Assert.That(ids, Is.EqualTo(new[] { 20, 21, 22 }));
+            Assert.That(otherIds, Is.Empty, "not switchable: other side stays empty");
+            Assert.That(TargetList.IsTargetable(view, melee, battlers, 23), Is.False, "out-of-range foe is not targetable");
+
+            // Phoenix Down / Life targeting a KO'd party member (1).
+            r.PartyTargets.Clear(); r.PartyTargets.Add(1u << 1);
+            r.MonsterTargets.Clear();
+            view = Parse(r);
+            var revive = new BattleTarget { Open = true, Side = 0, Character = 1, Mask = 1u << 1, Count = 1, Switchable = false };
+            int active = TargetList.Build(view, revive, battlers, ids, otherIds);
+            Assert.That(ids, Is.EqualTo(new[] { 1 }));
+            Assert.That(active, Is.EqualTo(0));
+            Assert.That(TargetList.IsTargetable(view, revive, battlers, 1), Is.True);
+
+            // Whole-side command (mode 2): single mask entry expands all targets, active = -1.
+            r.TargetMode = 2;
+            r.MonsterTargets.Add((1u << 20) | (1u << 21) | (1u << 22));
+            view = Parse(r);
+            var allFoes = new BattleTarget { Open = true, Side = 1, Character = 0xff, Mask = (1u << 20) | (1u << 21) | (1u << 22), Count = 1 };
+            active = TargetList.Build(view, allFoes, battlers, ids, otherIds);
+            Assert.That(ids, Is.EqualTo(new[] { 20, 21, 22 }));
+            Assert.That(active, Is.EqualTo(-1));
+
+            // Older FXBV v3 fallback: still includes living monsters with Exists=false, skips reserve party & dead.
+            var v3 = Parse(Battle());
+            var fb = new BattleTarget { Open = true, Side = 1, Character = 21, Mask = 1u << 21, Switchable = true };
+            active = TargetList.Build(v3, fb, battlers, ids, otherIds);
+            Assert.That(ids, Is.EqualTo(new[] { 20, 21, 22, 23 }));
+            Assert.That(otherIds, Is.EqualTo(new[] { 0 }), "dead ally (1) and reserve ally (2) excluded on fallback");
+            Assert.That(active, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void TargetListListsEveryKoAllyForReviveAndNoneForCure()
+        {
+            // Owner bug (2026-12-06): Phoenix Down didn't list KO'd allies. Party: Tidus (0) alive, Yuna (1) and
+            // Wakka (4) KO'd. A revive item's pick (command flag 0x40: the game's dead mask is all ones) starts on the
+            // first KO'd member; Cure's (no 0x40) can't reach the KO'd at all.
+            var battlers = new List<Battler>
+            {
+                new Battler { Index = 0, Exists = true },
+                new Battler { Index = 1, Exists = true, Dead = true },
+                new Battler { Index = 4, Exists = true, Dead = true },
+                new Battler { Index = 20, Exists = true },
+            };
+            var revive = new BattleTarget { Open = true, Side = 0, Character = 1, Mask = 1u << 1, Count = 3 };
+            var cure = new BattleTarget { Open = true, Side = 0, Character = 0, Mask = 1u << 0, Count = 1 };
+            var ids = new List<int>();
+            var otherIds = new List<int>();
+
+            // FXBV v5: the game's own lists decide
+            var r = Battle();
+            r.Version = 5; r.HasTargetLists = true;
+            r.PartyTargets.AddRange(new[] { 1u << 0, 1u << 1, 1u << 4 });
+            var reviveView = Parse(r);
+            Assert.That(TargetList.Build(reviveView, revive, battlers, ids, otherIds), Is.EqualTo(1));
+            Assert.That(ids, Is.EqualTo(new[] { 0, 1, 4 }), "revive (v5): every KO'd ally listed");
+            foreach (int a in new[] { 0, 1, 4 })
+                Assert.That(TargetList.IsTargetable(reviveView, revive, battlers, a), Is.True, $"revive (v5): {a} targetable");
+
+            r.PartyTargets.Clear(); r.PartyTargets.Add(1u << 0);
+            var cureView = Parse(r);
+            TargetList.Build(cureView, cure, battlers, ids, otherIds);
+            Assert.That(ids, Is.EqualTo(new[] { 0 }), "cure (v5): no KO'd ally");
+            Assert.That(TargetList.IsTargetable(cureView, cure, battlers, 1), Is.False);
+            Assert.That(TargetList.IsTargetable(cureView, cure, battlers, 4), Is.False);
+
+            // an older native library (no lists): a KO'd ally under the cursor, or the game's list for the side
+            // (target.Count) longer than the living, means the pick takes the KO'd
+            var old = Parse(Battle());
+            Assert.That(TargetList.Build(old, revive, battlers, ids, otherIds), Is.EqualTo(1));
+            Assert.That(ids, Is.EqualTo(new[] { 0, 1, 4 }), "revive (fallback): every KO'd ally listed");
+            Assert.That(TargetList.IsTargetable(old, revive, battlers, 4), Is.True, "revive (fallback): Wakka targetable");
+            TargetList.Build(old, cure, battlers, ids, otherIds);
+            Assert.That(ids, Is.EqualTo(new[] { 0 }), "cure (fallback): no KO'd ally");
+            Assert.That(TargetList.IsTargetable(old, cure, battlers, 4), Is.False);
+
+            // the cursor moved onto Tidus (a revive item takes the living too): the KO'd rows stay
+            var moved = new BattleTarget { Open = true, Side = 0, Character = 0, Mask = 1u << 0, Count = 3 };
+            Assert.That(TargetList.Build(old, moved, battlers, ids, otherIds), Is.EqualTo(0));
+            Assert.That(ids, Is.EqualTo(new[] { 0, 1, 4 }), "revive (fallback), cursor on Tidus: every KO'd ally listed");
+            Assert.That(TargetList.IsTargetable(old, moved, battlers, 1), Is.True);
+            Assert.That(TargetList.IsTargetable(old, moved, battlers, 4), Is.True);
+            // the v5 rows keep the game's list order wherever the cursor is: Tidus's row is his place in it
+            Assert.That(TargetList.Build(reviveView, moved, battlers, ids, otherIds), Is.EqualTo(0), "revive (v5): Tidus's row");
+            Assert.That(ids, Is.EqualTo(new[] { 0, 1, 4 }), "revive (v5), cursor on Tidus: every KO'd ally listed");
+            Assert.That(TargetList.IsTargetable(reviveView, moved, battlers, 4), Is.True);
+
+            // a library too old to carry the list's length: only a KO'd ally under the cursor tells a revive pick,
+            // and with the cursor on Tidus it can't be told from Cure's
+            var noLength = new BattleTarget { Open = true, Side = 0, Character = 1, Mask = 1u << 1 };
+            Assert.That(TargetList.Build(old, noLength, battlers, ids, otherIds), Is.EqualTo(1));
+            Assert.That(ids, Is.EqualTo(new[] { 0, 1, 4 }), "revive (fallback, no length): every KO'd ally listed");
+            noLength.Character = 0; noLength.Mask = 1u << 0;
+            TargetList.Build(old, noLength, battlers, ids, otherIds);
+            Assert.That(ids, Is.EqualTo(new[] { 0 }), "no length, cursor on Tidus: as Cure");
+        }
+
+        [Test]
+        public void CtbAvatarAllowsMinionsWithExistFlagClearedAndFallsBackOnlyWhileLoading()
+        {
+            // Sinscale A in Echuilles: Flags = 0x01 (InOrder=true, Shown=false because +0xdd2 == 0).
+            var sinscale = new BattlerInfo { Index = 21, Flags = 0x01, Slot = 6 };
+            Assert.That(sinscale.Shown, Is.False);
+            // Ready once its model is posed, drawn and past the 0.25 s skinning warm-up.
+            Assert.That(BattlePortraits.BlockReason(sinscale, hasModel: true, modelActive: true, hasActor: true, actorDrawn: true, hasDraws: true, modelAge: 0.30),
+                Is.Null, "Shown=false (+0xdd2==0) must never block the live avatar");
+            // Initial stays only as a brief fallback while loading / warming up or when hidden by the game.
+            Assert.That(BattlePortraits.BlockReason(sinscale, false, false, true, true, true, 1.0), Is.EqualTo("no model"));
+            Assert.That(BattlePortraits.BlockReason(sinscale, true, false, true, true, true, 1.0), Is.EqualTo("model not drawn"));
+            Assert.That(BattlePortraits.BlockReason(sinscale, true, true, false, false, true, 1.0), Is.EqualTo("no actor"));
+            Assert.That(BattlePortraits.BlockReason(sinscale, true, true, true, false, true, 1.0), Is.EqualTo("hidden"));
+            Assert.That(BattlePortraits.BlockReason(sinscale, true, true, true, true, false, 1.0), Is.EqualTo("nothing to draw"));
+            Assert.That(BattlePortraits.BlockReason(sinscale, true, true, true, true, true, 0.10), Is.EqualTo("new"));
+            Assert.That(BattlePortraits.BlockReason(new BattlerInfo { Index = 21, Slot = -1 }, true, true, true, true, true, 1.0), Is.EqualTo("no battler"));
+        }
+
+        [TestCase(false, null, 0)]
+        [TestCase(true, null, 1)]
+        [TestCase(false, "1", 1)]
+        [TestCase(false, "3", 3)]
+        [TestCase(true, "2", 2)]
+        [TestCase(false, "0", 0)]
+        [TestCase(false, "-1", 0)]
+        [TestCase(false, "bad", 0)]
+        public void BattleWinShortcutParsesFlagAndCount(bool flag, string arg, int expected)
+        {
+            Assert.That(FFXU.Runtime.BattleWinShortcut.ParseCount(flag, arg), Is.EqualTo(expected));
+        }
+
         [TestCase(100, 100, false, "Normal")]
         [TestCase(50, 100, false, "Normal")]
         [TestCase(49, 100, false, "Low")]
@@ -1231,27 +1508,36 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void BattleViewParsesV4SwapStatusGearCompareAndReserveMembers()
+        public void BattleViewParsesV6SwapStatusGearCompareTargetListsAndReserveMembers()
         {
-            // Minimal FXBV v4 packet (72-byte header + 44-byte gear compare + 2 reserve members with raw statuses)
+            // Minimal FXBV v6 packet: 76-byte header + 44-byte B80 gear compare + B92 target lists (1 party, 2 monster)
+            // + B85 reserve members (2 members with raw statuses) cleanly chained in tail order.
             byte[] st0 = { 0x61, 0x62, 0x63 };
             byte[] st1 = { 0x70, 0x71 };
             int compareBytes = 44;
+            int targetBytes = 4 * (1 + 2);
             int reserve0Bytes = 24 + (1 + st0.Length) + (1 + st1.Length);
             int reserve1Bytes = 24;
-            var buf = new byte[72 + compareBytes + reserve0Bytes + reserve1Bytes];
+            var buf = new byte[76 + compareBytes + targetBytes + reserve0Bytes + reserve1Bytes];
             buf[0] = (byte)'F'; buf[1] = (byte)'X'; buf[2] = (byte)'B'; buf[3] = (byte)'V';
-            buf[4] = 4; buf[6] = 72; // version 4, header 72
+            buf[4] = 6; buf[6] = 76; // version 6, header 76
             buf[12] = 1; // in battle
             buf[40] = 72; // battler record size
             buf[51] = 0x80 | (byte)BattleView.SwapAvailability.Allowed;
             buf[68] = 1; buf[69] = 44; buf[70] = 20; // B80 gear comparison present
-            buf[71] = 2; // B85: 2 reserve members
-            // Gear compare block at offset 72
-            buf[72] = 0; buf[73] = 3; // weapon, has selected + worn
-            buf[72 + 4] = 0x05; buf[72 + 5] = 0x50; // selected id 0x5005
+            buf[71] = 2; // B85 (v6): 2 reserve members after B92 target masks
+            buf[72] = 1; buf[73] = 2; buf[74] = 0; buf[75] = 3; // B92 (v5+): 1 party, 2 monster, mode 0, hasLists|battleActive
+            // Gear compare block at offset 76
+            buf[76] = 0; buf[77] = 3; // weapon, has selected + worn
+            buf[76 + 4] = 0x05; buf[76 + 5] = 0x50; // selected id 0x5005
+            // B92 target lists immediately after compare
+            int tAt = 76 + compareBytes;
+            BitConverter.GetBytes(1u << 0).CopyTo(buf, tAt);
+            BitConverter.GetBytes(1u << 21).CopyTo(buf, tAt + 4);
+            BitConverter.GetBytes(1u << 20).CopyTo(buf, tAt + 8);
+            // B85 reserve members immediately after B92 target lists
+            int o = tAt + targetBytes;
             // Reserve 0 (Kimahri, index 3, Haste flag=4, OD 50/100, slot 2, HP 644/844, MP 78/118, 2 statuses)
-            int o = 72 + compareBytes;
             buf[o] = 3; buf[o + 1] = 4; buf[o + 2] = 50; buf[o + 3] = 100;
             buf[o + 4] = 2; buf[o + 5] = 0; buf[o + 6] = 2; buf[o + 7] = 0;
             BitConverter.GetBytes(644).CopyTo(buf, o + 8);
@@ -1272,6 +1558,12 @@ namespace FFXU.Tests
             Assert.That(view.Parse(buf, buf.Length), Is.True);
             Assert.That(view.Compare.Open, Is.True);
             Assert.That(view.Compare.Selected.Id, Is.EqualTo(0x5005));
+            Assert.That(view.BattleActive, Is.True);
+            Assert.That(view.HasTargetLists, Is.True);
+            Assert.That((view.PartyTargetCount, view.MonsterTargetCount), Is.EqualTo((1, 2)));
+            Assert.That(view.PartyTargets[0], Is.EqualTo(1u << 0));
+            Assert.That(view.MonsterTargets[0], Is.EqualTo(1u << 21));
+            Assert.That(view.MonsterTargets[1], Is.EqualTo(1u << 20));
             Assert.That(view.SwapStatus, Is.EqualTo(BattleView.SwapAvailability.Allowed));
             Assert.That(view.ReserveCount, Is.EqualTo(2));
             var r0 = view.FindReserve(3);
@@ -1285,12 +1577,26 @@ namespace FFXU.Tests
             Assert.That(r1, Is.Not.Null);
             Assert.That((r1!.Dead, r1.Hp, r1.MaxHp, r1.Statuses.Count), Is.EqualTo((true, 0, 475, 0)));
 
-            // Older v3 68-byte header still parses cleanly with Unknown swap status and 0 reserve members
+            // Truncated reserve tail is refused cleanly
+            Assert.That(new BattleView().Parse(buf, buf.Length - 1), Is.False);
+
+            // Older v3 (68B), v4 (72B), and v5 (76B without reserve) libraries all parse cleanly with 0 reserve members
             var v3 = new byte[68];
             v3[0] = (byte)'F'; v3[1] = (byte)'X'; v3[2] = (byte)'B'; v3[3] = (byte)'V';
             v3[4] = 3; v3[6] = 68; v3[12] = 1; v3[40] = 72;
             Assert.That(view.Parse(v3, v3.Length), Is.True);
             Assert.That(view.SwapStatus, Is.EqualTo(BattleView.SwapAvailability.Unknown));
+            Assert.That(view.ReserveCount, Is.EqualTo(0));
+
+            var v5 = new byte[76 + 4];
+            v5[0] = (byte)'F'; v5[1] = (byte)'X'; v5[2] = (byte)'B'; v5[3] = (byte)'V';
+            v5[4] = 5; v5[6] = 76; v5[12] = 1; v5[40] = 72;
+            v5[71] = 2; // ignored on v5 so an older library never misreads tail bytes
+            v5[72] = 1; v5[75] = 3;
+            BitConverter.GetBytes(1u << 0).CopyTo(v5, 76);
+            Assert.That(view.Parse(v5, v5.Length), Is.True);
+            Assert.That(view.HasTargetLists, Is.True);
+            Assert.That(view.PartyTargets[0], Is.EqualTo(1u << 0));
             Assert.That(view.ReserveCount, Is.EqualTo(0));
         }
 

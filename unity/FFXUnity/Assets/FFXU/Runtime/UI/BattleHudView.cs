@@ -41,9 +41,27 @@ namespace FFXU.Runtime.UI
                 yield return (_gaugeActors[i], _gauges[i].LimitShown, _gauges[i].LimitGlows);
         }
         private readonly List<Pop> _pops = new();
+        private readonly List<Renderer> _popRenderers = new();
         private int _popCount;
         private bool _battle;
         internal int VisibleNumbers => _popCount;
+        /// <summary>For the checks: a live damage number's battler, text, visibility and placed position/box.</summary>
+        internal bool PopInfo(int index, out int battler, out string text, out bool shown, out Rect bound, out float left, out float top)
+        {
+            if ((uint)index >= (uint)_popCount)
+            {
+                battler = -1; text = ""; shown = false; bound = default; left = top = float.NaN;
+                return false;
+            }
+            var p = _pops[index];
+            battler = p.Battler;
+            text = p.Label.text ?? "";
+            shown = p.Label.style.display.value != DisplayStyle.None;
+            bound = p.Label.worldBound;
+            left = p.Label.style.left.value.value;
+            top = p.Label.style.top.value.value;
+            return true;
+        }
         /// <summary>For the checks: the bar's rows, the avatars with a picture, and the cells drawn so far.</summary>
         internal CtbBar Bar => _bar;
         internal BattlePortraits Portraits => _portraits;
@@ -119,7 +137,8 @@ namespace FFXU.Runtime.UI
             if (battle)
                 foreach (var n in s.Effects.Numbers)
                 {
-                    if (n.Age < 1 || n.Age >= n.Life || ActorOf(s, n.Battler) is not { } a) continue;
+                    if (n.Age < 1 || n.Age >= n.Life) continue;
+                    var a = ActorOf(s, n.Battler);
                     if (_popCount == _pops.Count) _pops.Add(new Pop(Ui.Label(_root, "ui-pop")));
                     // several over one battler (the damage and "Overkill") stack instead of covering each other
                     int above = 0;
@@ -127,6 +146,225 @@ namespace FFXU.Runtime.UI
                     _pops[_popCount++].Update(a, n, above);
                 }
             for (int i = _popCount; i < _pops.Count; i++) Ui.Show(_pops[i].Label, false);
+        }
+
+        /// <summary>Thresholds above which a battler is treated as a large target (placed on its visible renderer box).</summary>
+        internal const float LargeTargetHeight = 60f, LargeTargetSpan = 80f, PopStackStep = 36f;
+
+        /// <summary>The 12 edges of an axis-aligned box, as pairs of corner indices (bit 0 = +x, bit 1 = +y, bit 2 = +z).</summary>
+        private static readonly int[] BoxEdges =
+        {
+            0, 1, 2, 3, 4, 5, 6, 7, // X edges
+            0, 2, 1, 3, 4, 6, 5, 7, // Y edges
+            0, 4, 1, 5, 2, 6, 3, 7, // Z edges
+        };
+
+        /// <summary>
+        /// Projects the in-front-of-camera portion of a world <see cref="Bounds"/> into camera viewport space
+        /// (<c>[0..1]</c>, bottom-left origin), clipping edges that cross the near plane so huge bosses straddling the
+        /// camera still produce a valid box. Returns false only when all 8 corners lie behind the near plane.
+        /// </summary>
+        internal static bool ViewportBox(UnityEngine.Camera camera, Bounds bounds, out Rect box)
+        {
+            float near = Mathf.Max(camera.nearClipPlane, 0.01f);
+            var camPos = camera.transform.position;
+            var camFwd = camera.transform.forward;
+            var c = bounds.center;
+            var e = bounds.extents;
+            Vector3 c0 = c + new Vector3(-e.x, -e.y, -e.z), c1 = c + new Vector3(e.x, -e.y, -e.z);
+            Vector3 c2 = c + new Vector3(-e.x, e.y, -e.z), c3 = c + new Vector3(e.x, e.y, -e.z);
+            Vector3 c4 = c + new Vector3(-e.x, -e.y, e.z), c5 = c + new Vector3(e.x, -e.y, e.z);
+            Vector3 c6 = c + new Vector3(-e.x, e.y, e.z), c7 = c + new Vector3(e.x, e.y, e.z);
+            Vector3 Corner(int i) => i switch
+            {
+                0 => c0, 1 => c1, 2 => c2, 3 => c3,
+                4 => c4, 5 => c5, 6 => c6, _ => c7,
+            };
+            float z0 = Vector3.Dot(c0 - camPos, camFwd), z1 = Vector3.Dot(c1 - camPos, camFwd);
+            float z2 = Vector3.Dot(c2 - camPos, camFwd), z3 = Vector3.Dot(c3 - camPos, camFwd);
+            float z4 = Vector3.Dot(c4 - camPos, camFwd), z5 = Vector3.Dot(c5 - camPos, camFwd);
+            float z6 = Vector3.Dot(c6 - camPos, camFwd), z7 = Vector3.Dot(c7 - camPos, camFwd);
+            float Depth(int i) => i switch
+            {
+                0 => z0, 1 => z1, 2 => z2, 3 => z3,
+                4 => z4, 5 => z5, 6 => z6, _ => z7,
+            };
+
+            float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+            bool any = false;
+            void Add(Vector3 world)
+            {
+                var v = camera.WorldToViewportPoint(world);
+                if (!float.IsFinite(v.x) || !float.IsFinite(v.y)) return;
+                any = true;
+                if (v.x < x0) x0 = v.x;
+                if (v.x > x1) x1 = v.x;
+                if (v.y < y0) y0 = v.y;
+                if (v.y > y1) y1 = v.y;
+            }
+            for (int i = 0; i < 8; i++)
+                if (Depth(i) >= near) Add(Corner(i));
+            for (int k = 0; k < BoxEdges.Length; k += 2)
+            {
+                int a = BoxEdges[k], b = BoxEdges[k + 1];
+                float za = Depth(a), zb = Depth(b);
+                if ((za >= near) == (zb >= near)) continue;
+                float t = (near - za) / (zb - za);
+                Add(Vector3.Lerp(Corner(a), Corner(b), t));
+            }
+            if (!any) { box = default; return false; }
+            box = Rect.MinMaxRect(x0, y0, x1, y1);
+            return true;
+        }
+
+        /// <summary>
+        /// Computes the panel-space <c>(left, top)</c> position for a damage number so every number the game produces
+        /// is visible inside <paramref name="safeRect"/> (with <see cref="BattleLayout.Margin"/> padding):
+        /// <list type="bullet">
+        /// <item>Normal-sized on-screen targets keep the classic <paramref name="defaultWorld"/> anchor unchanged.</item>
+        /// <item>Very large targets (such as Sin's Fin) or targets whose ground point lands off screen / far outside
+        /// their rendered body place the number on the visible portion of their renderer screen box.</item>
+        /// <item>Targets off screen or behind the camera clamp to the directional edge inside the safe margins rather
+        /// than disappearing.</item>
+        /// </list>
+        /// </summary>
+        internal static Vector2 PlaceNumber(
+            UnityEngine.Camera camera,
+            Vector3 defaultWorld,
+            bool hasBounds,
+            Bounds worldBounds,
+            Vector2 panelSize,
+            Rect safeRect,
+            float ageRise,
+            int above,
+            Vector2 labelSize)
+        {
+            sbyte latch = -1;
+            return PlaceNumber(camera, defaultWorld, hasBounds, worldBounds, panelSize, safeRect, ageRise, above, labelSize, ref latch);
+        }
+
+        /// <summary>
+        /// As above, with <paramref name="latch"/> holding the anchor chosen on a number's first frame (-1 not chosen
+        /// yet, 0 its point over the body, 1 its body's screen box), so a number keeps one anchor for its life and never
+        /// jumps between the two as the camera moves or the body animates (lane B84 review).
+        /// </summary>
+        internal static Vector2 PlaceNumber(
+            UnityEngine.Camera camera,
+            Vector3 defaultWorld,
+            bool hasBounds,
+            Bounds worldBounds,
+            Vector2 panelSize,
+            Rect safeRect,
+            float ageRise,
+            int above,
+            Vector2 labelSize,
+            ref sbyte latch)
+        {
+            if (panelSize.x <= 0 || panelSize.y <= 0) return Vector2.zero;
+            if (safeRect.width <= 0 || safeRect.height <= 0) safeRect = new Rect(0, 0, panelSize.x, panelSize.y);
+            float lw = labelSize.x > 0 && float.IsFinite(labelSize.x) ? labelSize.x : 60f;
+            float lh = labelSize.y > 0 && float.IsFinite(labelSize.y) ? labelSize.y : 42f;
+
+            var vpDefault = camera.WorldToViewportPoint(defaultWorld);
+            bool defaultBehind = vpDefault.z <= 0 || !float.IsFinite(vpDefault.x) || !float.IsFinite(vpDefault.y);
+            bool defaultOffScreen = defaultBehind || vpDefault.x < 0f || vpDefault.x > 1f || vpDefault.y < 0f || vpDefault.y > 1f;
+
+            bool isLarge = hasBounds && (worldBounds.size.y > LargeTargetHeight || worldBounds.size.x > LargeTargetSpan || worldBounds.size.z > LargeTargetSpan);
+            bool defaultFarFromBody = hasBounds && (defaultWorld.y < worldBounds.min.y - 10f || defaultWorld.y > worldBounds.max.y + 30f);
+
+            float anchorX, anchorY;
+            bool centerX = false;
+
+            // (chosen only once the body's renderers are known, so a first frame before its model shows doesn't fix it)
+            if (latch < 0 && hasBounds) latch = (sbyte)(isLarge || defaultOffScreen || defaultFarFromBody ? 1 : 0);
+            if (hasBounds && latch == 1)
+            {
+                if (ViewportBox(camera, worldBounds, out var vpBox))
+                {
+                    float sx0 = Mathf.Clamp01(safeRect.xMin / panelSize.x);
+                    float sx1 = Mathf.Clamp01(safeRect.xMax / panelSize.x);
+                    float sy0 = Mathf.Clamp01(1f - safeRect.yMax / panelSize.y);
+                    float sy1 = Mathf.Clamp01(1f - safeRect.yMin / panelSize.y);
+                    float visX0 = Mathf.Max(vpBox.xMin, sx0), visX1 = Mathf.Min(vpBox.xMax, sx1);
+                    float visY0 = Mathf.Max(vpBox.yMin, sy0), visY1 = Mathf.Min(vpBox.yMax, sy1);
+                    float vx, vy;
+                    if (visX0 <= visX1 && visY0 <= visY1)
+                    {
+                        vx = (visX0 + visX1) * 0.5f;
+                        vy = Mathf.Lerp(visY0, visY1, 0.60f);
+                    }
+                    else
+                    {
+                        vx = Mathf.Clamp(vpBox.center.x, sx0, sx1);
+                        vy = Mathf.Clamp(vpBox.center.y, sy0, sy1);
+                    }
+                    anchorX = vx * panelSize.x;
+                    anchorY = (1f - vy) * panelSize.y;
+                    centerX = true;
+                }
+                else
+                {
+                    var edge = BehindCameraViewportEdge(camera, worldBounds.center);
+                    anchorX = edge.x * panelSize.x;
+                    anchorY = (1f - edge.y) * panelSize.y;
+                    centerX = true;
+                }
+            }
+            else if (defaultBehind)
+            {
+                var edge = BehindCameraViewportEdge(camera, defaultWorld);
+                anchorX = edge.x * panelSize.x;
+                anchorY = (1f - edge.y) * panelSize.y;
+                centerX = true;
+            }
+            else
+            {
+                anchorX = vpDefault.x * panelSize.x;
+                anchorY = (1f - vpDefault.y) * panelSize.y;
+            }
+
+            float left = centerX ? anchorX - lw * 0.5f : anchorX - 20f;
+            return ClampToSafe(left, anchorY - ageRise, above, safeRect, lw, lh);
+        }
+
+        /// <summary>Fallback placement when a damage number's battler has no 3D actor: maps PS2 512×416 coordinates into the safe area.</summary>
+        internal static Vector2 PlaceFallback(int ps2X, int ps2Y, Rect safeRect, float ageRise, int above, Vector2 labelSize)
+        {
+            float lw = labelSize.x > 0 && float.IsFinite(labelSize.x) ? labelSize.x : 60f;
+            float lh = labelSize.y > 0 && float.IsFinite(labelSize.y) ? labelSize.y : 42f;
+            float vx = ps2X > 0 || ps2Y > 0 ? Mathf.Clamp01(ps2X / 512f) : 0.5f;
+            float vy = ps2X > 0 || ps2Y > 0 ? Mathf.Clamp01(ps2Y / 416f) : 0.45f;
+            float left = safeRect.xMin + vx * safeRect.width - lw * 0.5f;
+            float top = safeRect.yMin + vy * safeRect.height - ageRise;
+            return ClampToSafe(left, top, above, safeRect, lw, lh);
+        }
+
+        /// <summary>Maps a world point behind the camera onto the viewport boundary (<c>[0..1]</c>) in its true camera-space direction.</summary>
+        private static Vector2 BehindCameraViewportEdge(UnityEngine.Camera camera, Vector3 worldPoint)
+        {
+            var local = camera.transform.InverseTransformPoint(worldPoint);
+            float dx = local.x, dy = local.y;
+            float max = Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dy));
+            if (max < 1e-4f) return new Vector2(0.5f, 0f);
+            float scale = 0.5f / max;
+            return new Vector2(0.5f + dx * scale, 0.5f + dy * scale);
+        }
+
+        /// <summary>Clamps a label's top-left corner inside <paramref name="safeRect"/> with <see cref="BattleLayout.Margin"/> padding, keeping stacked numbers separated.</summary>
+        private static Vector2 ClampToSafe(float left, float baseTop, int above, Rect safeRect, float lw, float lh)
+        {
+            float pad = BattleLayout.Margin;
+            float minX = safeRect.xMin + pad;
+            float maxX = Mathf.Max(minX, safeRect.xMax - pad - lw);
+            float minY = safeRect.yMin + pad;
+            float maxY = Mathf.Max(minY, safeRect.yMax - pad - lh);
+            float clampedLeft = Mathf.Clamp(left, minX, maxX);
+            float clampedBase = Mathf.Clamp(baseTop, minY, maxY);
+            float stackOffset = above * PopStackStep;
+            float top = clampedBase - stackOffset >= minY
+                ? clampedBase - stackOffset
+                : Mathf.Min(maxY, minY + stackOffset);
+            return new Vector2(clampedLeft, top);
         }
 
         /// <summary>Every frame: the bar's motion, the request for the avatars due, and the damage numbers over their battlers.</summary>
@@ -150,13 +388,41 @@ namespace FFXU.Runtime.UI
             _overdrive.Place(GameHost.Instance?.View.Alpha ?? 1f);
             _cameraBar.Place(GameHost.Instance);
             if (_popCount == 0 || Ui.Camera == null) return;
+            var panelSize = new Vector2(_root.layout.width, _root.layout.height);
+            if (!(panelSize.x > 0) || !(panelSize.y > 0)) return;
+            var safeEl = _safe.parent; // BattleLayout.Container sits in the safe area (Ui.Safe), so no query a frame
+            var safeRect = safeEl != null && safeEl.layout.width > 0 && safeEl.layout.height > 0
+                ? safeEl.layout
+                : SafeArea.Fit(panelSize.x, panelSize.y);
+            var world = StateView3D.Instance;
             for (int i = 0; i < _popCount; i++)
             {
                 var p = _pops[i];
-                var at = Ui.Camera.WorldToViewportPoint(p.At);
-                Ui.Show(p.Label, at.z > 0);
-                p.Label.style.left = at.x * _root.layout.width - 20;
-                p.Label.style.top = (1 - at.y) * _root.layout.height - p.Rise;
+                var labelSize = new Vector2(p.Label.layout.width, p.Label.layout.height);
+                Vector2 pos;
+                if (p.HasActor)
+                {
+                    bool hasBounds = false;
+                    Bounds bounds = default;
+                    if (world != null)
+                    {
+                        _popRenderers.Clear();
+                        if (world.Renderers(p.Slot, _popRenderers))
+                        {
+                            bounds = _popRenderers[0].bounds;
+                            for (int r = 1; r < _popRenderers.Count; r++) bounds.Encapsulate(_popRenderers[r].bounds);
+                            hasBounds = true;
+                        }
+                    }
+                    pos = PlaceNumber(Ui.Camera, p.At, hasBounds, bounds, panelSize, safeRect, p.AgeRise, p.Above, labelSize, ref p.Anchor);
+                }
+                else
+                {
+                    pos = PlaceFallback(p.Ps2X, p.Ps2Y, safeRect, p.AgeRise, p.Above, labelSize);
+                }
+                Ui.Show(p.Label, true);
+                p.Label.style.left = pos.x;
+                p.Label.style.top = pos.y;
             }
         }
 
@@ -331,21 +597,36 @@ namespace FFXU.Runtime.UI
         {
             internal readonly Label Label;
             internal Vector3 At;
-            internal float Rise;
-            internal int Battler;
-            private int _value = int.MinValue, _word = -1, _digits = -1;
+            internal float AgeRise;
+            internal int Battler, Above, Ps2X, Ps2Y;
+            internal ushort Slot;
+            internal bool HasActor;
+            /// <summary>The anchor kept for this number's life (<see cref="PlaceNumber(UnityEngine.Camera, Vector3, bool, Bounds, Vector2, Rect, float, int, Vector2, ref sbyte)"/>).</summary>
+            internal sbyte Anchor = -1;
+            private int _value = int.MinValue, _word = -1, _digits = -1, _age = -1;
             internal Pop(Label label) => Label = label;
             internal void Update(Actor a, BattleNumber n, int above)
             {
+                // a pop is reused by list position: another battler, another value or a younger age is a new number
+                if (n.Battler != Battler || n.Value != _value || n.Word != _word || n.Age < _age) Anchor = -1;
+                _age = n.Age;
                 Battler = n.Battler;
+                Above = above;
+                Ps2X = n.X;
+                Ps2Y = n.Y;
                 if (n.Value != _value || n.Word != _word || n.Digits != _digits)
                 {
                     _value = n.Value; _word = n.Word; _digits = n.Digits;
                     string word = n.Word switch { 0x3a => "MP", 0x3b => "Miss", 0x3c => "Immune", 0x3d => "Overkill", _ => "" };
                     Label.text = n.Digits == 0 ? word : word.Length == 0 ? n.Value.ToString() : $"{n.Value} {word}";
                 }
-                At = StateView3D.BodyPoint(a) + 14f * Vector3.up; // lane R5: where the body is drawn
-                Rise = n.Age * 1.2f + above * 36;
+                HasActor = a != null;
+                if (a != null)
+                {
+                    Slot = a.Slot;
+                    At = StateView3D.BodyPoint(a) + 14f * Vector3.up; // lane R5: where the body is drawn
+                }
+                AgeRise = n.Age * 1.2f;
                 Label.style.opacity = Mathf.Clamp01((n.Life - n.Age) / 5f);
                 Label.style.color = n.Colour == 1 ? new Color(.64f, 1f, .69f) : new Color(1f, .93f, .80f);
             }

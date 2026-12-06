@@ -24,6 +24,9 @@ enum Job {
     /// The self-check's full Overdrive gauge for this actor, at the battle's
     /// first turn menu (`crate::battle::fill_gauge_for_self_check`).
     FullGauge(u32, u32),
+    /// Developer shortcut (lane B92): ends the active battle as a win through
+    /// the game's own end-of-battle path (`crate::battle::win_battle`).
+    WinBattle,
 }
 
 type Inbox = Arc<Mutex<Vec<Job>>>;
@@ -196,6 +199,8 @@ pub(crate) struct Game {
     pub(crate) parts: Vec<u8>,
     /// Lane B68: `ffxu_atel_workers`' held binary buffer (only filled while Atel view is open).
     pub(crate) atel_workers: Vec<u8>,
+    /// Lane B102: `ffxu_shop_state`'s held binary buffer (only filled while a shop is open).
+    pub(crate) shop: Vec<u8>,
     pub(crate) fx: Vec<u8>,
     pub(crate) fx_topologies: Arc<[u8]>,
     pub(crate) cloth: Vec<u8>,
@@ -355,6 +360,7 @@ impl Game {
             shatter: Vec::new(),
             parts: Vec::new(),
             atel_workers: Vec::new(),
+            shop: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
@@ -415,7 +421,9 @@ impl Game {
         crate::abi::name_entry::reset();
         crate::cloister::reset();
         crate::map_jump::reset();
+        crate::msg_skip::reset();
         crate::hidden::reset();
+        crate::shop::reset();
         true
     }
 
@@ -700,6 +708,12 @@ impl Game {
         }
         self.enqueue(Job::FullGauge(actor, 0))
     }
+
+    /// Developer shortcut (lane B92): queues winning the active battle through
+    /// the game's own end-of-battle path (`crate::battle::win_battle`).
+    pub(crate) fn request_battle_win(&mut self) -> bool {
+        self.enqueue(Job::WinBattle)
+    }
 }
 
 /// A self-check that may fill an Overdrive gauge runs: the battle UI's (lane
@@ -793,6 +807,19 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results) {
                         v.push("battle party updated".into());
                     }
                 }
+                Job::WinBattle => {
+                    let mut mem = ffx_host::arena::ArenaMem {
+                        arena: Arc::clone(shared.arena()),
+                    };
+                    let line = match crate::battle::win_battle(&mut mem) {
+                        Ok(ok) => ok,
+                        Err(e) => format!("err {e}"),
+                    };
+                    eprintln!("ffx: {line}");
+                    if let Ok(mut v) = results.lock() {
+                        v.push(line);
+                    }
+                }
                 Job::Request(request) => {
                     if matches!(request, Request::DevSave(_)) {
                         crate::atel_breaks::note_devsave_request();
@@ -847,9 +874,11 @@ fn run_game(
     crate::dream::register(&mut table); // lane B23: the flashback filter's quads
     crate::shatter::register(&mut table); // lane B23: the battle-entry transition's pieces
     crate::abi::pickups::register(&mut table);
+    crate::msg_skip::register(&mut table); // lane B98: message lock diagnostics and fast dismiss
     crate::host_cost::register(&mut table); // lane N3: only with FFXU_HOST_COST=1
     crate::world_skip::register(&mut table); // lane N3: the game's world draw, which FFXU never shows
     crate::hidden::register(&mut table); // lane B69: the draw's leaves skipped while minimized
+    crate::atel_shadow::register(&mut table); // lane C2: only after ffxu_enable_atel_shadow
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,
         Err(e) => return format!("boot: {e}"),
@@ -870,6 +899,8 @@ fn run_game(
     crate::sphere_grid::observe(s);
     // lane B48: Sensor and Scan (Libra) state, stored before the snapshot it goes with is published
     crate::sensor::observe(s);
+    // lane B102: active item/weapon shop state, stored before the snapshot it goes with is published
+    crate::shop::observe(s);
     crate::snapshots::observe(s);
     crate::battle::observe(s);
     crate::texanim::observe(s); // lane B19: the frame each texture animation shows
@@ -878,6 +909,7 @@ fn run_game(
     crate::parts::observe(s); // lane B22: the parts of each character the game hides
     crate::atel_breaks::install_hooks(); // lane B73: story-progress watch and 0x40 breakpoint hooks
     crate::atel_stall::observe(s, atel_stall); // lane B68: shared frame-boundary worker sampler + stall check
+    crate::atel_shadow::observe(s); // lane C2: files the update's Atel record before the lockstep park
     if std::env::var_os("FFX_NO_VFX").is_none() {
         s.vfx.set_enabled(true);
         crate::fxowner::observe(s);
@@ -937,6 +969,7 @@ mod tests {
             shatter: Vec::new(),
             parts: Vec::new(),
             atel_workers: Vec::new(),
+            shop: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),

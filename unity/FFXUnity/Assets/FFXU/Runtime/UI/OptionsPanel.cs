@@ -168,6 +168,11 @@ namespace FFXU.Runtime.UI
             // lane B11 (viewport): how wide a cutscene is drawn on a wider window; past it the strips are dimmed and soft
             Choice(0, "Cutscene width", () => Viewport.CutsceneWidthNames[Mathf.Clamp(Run().CutsceneWidth, 0, 2)], d =>
             { _prefs.CutsceneWidth = Cycle(_prefs.CutsceneWidth, d, 3); ApplyGraphics(Run()); }, "cutscene-width");
+            // lane B84 (battle-hud): how wide the UI lays out on landscape widescreen (live on change; portrait/below 4:3 stay B11)
+            bool uiLayoutPinned = SafeArea.ParseLayout(GameSettings.Arg("ui-layout") ?? GameSettings.Arg("ui-width")) != null;
+            Choice(0, "UI layout", () => SafeArea.LayoutNames[Mathf.Clamp(Run().UiLayout, 0, SafeArea.LayoutNames.Length - 1)], d =>
+            { if (uiLayoutPinned) return; _prefs.UiLayout = Cycle(_prefs.UiLayout, d, SafeArea.LayoutNames.Length); ApplyGraphics(Run()); },
+                commandLine: uiLayoutPinned);
             // lane B67 (live-look): the whole game's look, as F7; the frame after a step is already the other look
             Choice(GraphicsPage, "Look", () => Looks.LiveLook.Label, _ => Looks.LiveLook.Toggle("Settings"),
                 commandLine: Looks.LiveLook.Pinned);
@@ -183,13 +188,21 @@ namespace FFXU.Runtime.UI
             Choice(GraphicsPage, "Foliage", () => Looks.Foliage.FoliageRuntime.Label(_prefs),
                 d => { if (Looks.LiveLook.Classic) return; _prefs.Foliage = (Looks.Foliage.FoliageQuality)Cycle((int)_prefs.Foliage, d, 3); },
                 "foliage", enabledWhen: () => !Looks.LiveLook.Classic);
+            // lane R12 (kilika-woods): live-switchable hanging/climbing vines and path relief + joint plants (Remastered only)
+            Choice(GraphicsPage, "Vines", () => Looks.Foliage.FoliageRuntime.VinesLabel(_prefs),
+                _ => { if (Looks.LiveLook.Classic || Looks.Foliage.FoliageRuntime.ForcedVines.HasValue) return; _prefs.Vines = !_prefs.Vines; },
+                "vines", enabledWhen: () => !Looks.LiveLook.Classic);
+            Choice(GraphicsPage, "Path detail", () => Looks.Foliage.FoliageRuntime.PathDetailLabel(_prefs),
+                _ => { if (Looks.LiveLook.Classic || Looks.Foliage.FoliageRuntime.ForcedPathDetail.HasValue) return; _prefs.PathDetail = !_prefs.PathDetail; },
+                "path-detail", enabledWhen: () => !Looks.LiveLook.Classic);
             // lane R7 / B75: real-time shadows (Remastered); applied at once, greyed and unchangeable while Classic is on
             Choice(GraphicsPage, "Shadows", () => Looks.ShadowSettings.Label((_run ?? Run()).Shadows, Looks.LiveLook.Classic, GameSettings.Arg("shadows") != null), d =>
             { if (Looks.LiveLook.Classic) return; _prefs.Shadows = Cycle(_prefs.Shadows, d, 3); ApplyGraphics(Run()); },
                 "shadows", enabledWhen: () => !Looks.LiveLook.Classic);
-            // lane R8 / B75: read every frame by the underwater look; greyed and unchangeable while Classic is on
+            // lane R8 / B75 / B93: read every frame by the underwater look (Clear, Atmospheric, Off: the game's);
+            // greyed and unchangeable while Classic is on
             Choice(GraphicsPage, "Underwater", () => Looks.Underwater.UnderwaterRuntime.Label(_prefs),
-                _ => { if (Looks.LiveLook.Classic) return; _prefs.Underwater = _prefs.Underwater == Looks.Underwater.UnderwaterLook.On ? Looks.Underwater.UnderwaterLook.Off : Looks.Underwater.UnderwaterLook.On; },
+                d => { if (Looks.LiveLook.Classic) return; _prefs.Underwater = Looks.Underwater.UnderwaterRuntime.Next(_prefs.Underwater, d); },
                 "underwater", enabledWhen: () => !Looks.LiveLook.Classic);
             // lane R10 / B75: read every frame by the falling-water look; greyed and unchangeable while Classic is on
             Choice(GraphicsPage, "Falling water", () => Looks.FallingWater.FallingWaterRuntime.Label(_prefs), _ =>
@@ -274,6 +287,10 @@ namespace FFXU.Runtime.UI
             Choice(GamePage, "Item pickups", () => PickupsLabel(_prefs, Looks.LiveLook.Classic, PickupToasts.Forced),
                 _ => { if (Looks.LiveLook.Classic && PickupToasts.Forced != true) return; _prefs.ClassicPickups = !_prefs.ClassicPickups; },
                 "pickups", enabledWhen: () => !(Looks.LiveLook.Classic && PickupToasts.Forced != true));
+            // lane B98 (msg-skip): Fast (1/10) (default) cuts unvoiced dialogue locks to 1/10 with a 0.15 s floor; Classic keeps the game's own
+            Choice(GamePage, "Message skip", () => MessageSkip.Label(MessageSkipFastEffective()),
+                _ => { if (MessageSkipOverridden) return; _prefs.ClassicMessageSkip = !_prefs.ClassicMessageSkip; },
+                commandLine: MessageSkipOverridden);
             // lane B33 (cloister-skip): Ask (default) offers the panel on entering an unfinished Cloister of Trials; Off hides it
             Choice(3, "Cloister of Trials", () => Cloister.CloisterRules.AskEnabled ? "Ask" : "Off",
                 _ => _prefs.CloisterSkipAsk = !_prefs.CloisterSkipAsk, "cloister-skip");
@@ -360,6 +377,10 @@ namespace FFXU.Runtime.UI
         private bool SkipFmvEffective() => SkipFmvArgForTest != null
             ? SkipFmvButton.SettingEnabled(_prefs.SkipFmvButton, SkipFmvArgForTest)
             : Run().SkipFmvButton;
+
+        internal static string MessageSkipArgForTest;
+        private static bool MessageSkipOverridden => MessageSkip.ParseClassic(MessageSkipArgForTest ?? GameSettings.Arg("message-skip")).HasValue;
+        private bool MessageSkipFastEffective() => MessageSkip.IsFast(_prefs.ClassicMessageSkip, MessageSkipArgForTest ?? GameSettings.Arg("message-skip"));
 
         private string RenderScaleText()
         {
@@ -1076,6 +1097,7 @@ namespace FFXU.Runtime.UI
         private static void ApplyGraphics(UserSettings s)
         {
             Viewport.CutsceneSetting = (CutsceneWidth)Mathf.Clamp(s.CutsceneWidth, 0, 2);
+            SafeArea.SetLayout((UiLayout)Mathf.Clamp(s.UiLayout, 0, SafeArea.LayoutNames.Length - 1));
             _brightness = s.Brightness;
             Looks.Upscale.UpscalerRuntime.Apply(s.Upscale);
             // Render scale, Shadows, and MSAA apply to a runtime copy of the pipeline asset; post AA and game upscaling run in LookPasses.
@@ -1235,6 +1257,7 @@ namespace FFXU.Runtime.UI
         {
             _gameVolumes = -1;
             ApplyAudio(UserSettings.Effective());
+            game?.SetMessageSkip(MessageSkip.Active);
         }
     }
 

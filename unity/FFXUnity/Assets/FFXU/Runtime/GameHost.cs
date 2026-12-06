@@ -200,7 +200,10 @@ namespace FFXU.Runtime
                     NativeOpening = _startupPack == null && devsave <= 0 && GameSettings.Int("devsave", 0) <= 0 && !GameSettings.Flag("skip-opening")
                         && (GameSettings.Flag("selftest-firstrun") || (WantNativeOpening?.Invoke() ?? false));
                     Game.SetNativeOpening(NativeOpening);
+                    Game.SetMessageSkip(UI.MessageSkip.Active);
                     if (BuildFlavor.IsDev && GameSettings.Flag("atel-stall")) FfxGame.EnableAtelStallCheck();
+                    // lane C2: the shadow replays the game's Atel interpreter, recorded from the boot on (docs/shadow.md)
+                    if (GameSettings.Flag("shadow") && !FfxGame.EnableAtelShadow()) Debug.LogWarning("ffx shadow: the plug-in has no Atel record");
                     if (!Game.Start(gameDir, Paths.Documents)) return Fail(Game.LastError);
                     Game.SetSpeed(preferences.Speed);
                     GameDirectory = gameDir;

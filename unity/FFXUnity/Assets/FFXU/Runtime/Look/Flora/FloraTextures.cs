@@ -13,19 +13,36 @@ namespace FFXU.Runtime.Looks.Flora
     {
         private static Texture2D? _atlas;
         private static Task<Color32[]>? _prebuild;
+        private static Texture2D? _vineAtlas;
+        private static Task<Color32[]>? _vinePrebuild;
         private static readonly object PrebuildLock = new object();
 
         public static double PixelBuildMs { get; private set; }
         public static double UploadMs { get; private set; }
-        public static bool IsReady { get { if (_atlas != null) return true; lock (PrebuildLock) return _prebuild is { IsCompleted: true }; } }
+        public static bool IsReady
+        {
+            get
+            {
+                bool mainReady = _atlas != null;
+                bool vineReady = _vineAtlas != null;
+                if (mainReady && vineReady) return true;
+                lock (PrebuildLock)
+                {
+                    if (!mainReady) mainReady = _prebuild is { IsCompleted: true };
+                    if (!vineReady) vineReady = _vinePrebuild is { IsCompleted: true };
+                    return mainReady && vineReady;
+                }
+            }
+        }
 
-        /// <summary>Starts synthesizing the 512x512 RGBA pixel buffer on a worker thread so the first room load does not hitch.</summary>
+        /// <summary>Starts synthesizing procedural botanical atlases on worker threads so the first room load does not hitch.</summary>
         public static void StartPrebuild()
         {
-            if (_atlas != null) return;
+            if (_atlas != null && _vineAtlas != null) return;
             lock (PrebuildLock)
             {
-                if (_prebuild == null) _prebuild = Task.Run(BuildPixels);
+                if (_atlas == null && _prebuild == null) _prebuild = Task.Run(BuildPixels);
+                if (_vineAtlas == null && _vinePrebuild == null) _vinePrebuild = Task.Run(BuildVinePixels);
             }
         }
 
@@ -45,10 +62,24 @@ namespace FFXU.Runtime.Looks.Flora
             }
         }
 
+        /// <summary>
+        /// Lane R12: 256x256 procedural vine foliage atlas with mipmaps:
+        /// left half (0..0.5, 0..1) trailing hanging vine sprig; right half (0.5..1, 0..1) climbing ivy cluster.
+        /// </summary>
+        public static Texture2D VineAtlas
+        {
+            get
+            {
+                if (_vineAtlas == null) _vineAtlas = BuildVineAtlas();
+                return _vineAtlas;
+            }
+        }
+
         public static void Dispose()
         {
             if (_atlas != null) { UnityEngine.Rendering.CoreUtils.Destroy(_atlas); _atlas = null; }
-            lock (PrebuildLock) { _prebuild = null; }
+            if (_vineAtlas != null) { UnityEngine.Rendering.CoreUtils.Destroy(_vineAtlas); _vineAtlas = null; }
+            lock (PrebuildLock) { _prebuild = null; _vinePrebuild = null; }
         }
 
         internal static Color32[] BuildPixels()
@@ -286,6 +317,151 @@ namespace FFXU.Runtime.Looks.Flora
             Branch(.50f, .05f, Mathf.PI * .5f, .24f, .032f, 3);
             Branch(.50f, .12f, Mathf.PI * .5f + .55f, .20f, .024f, 2);
             Branch(.50f, .12f, Mathf.PI * .5f - .55f, .20f, .024f, 2);
+        }
+
+        // ---- Lane R12 (kilika-woods): 256x256 trailing hanging vine + climbing ivy procedural atlas ----------------
+
+        internal static Color32[] BuildVinePixels()
+        {
+            const int N = 256, H = 128;
+            var px = new Color32[N * N];
+            // Mid-dark tropical green clear with alpha 0 so bilinear filtering at leaf edges never bleeds halos
+            var clear = new Color32(46, 76, 30, 0);
+            for (int i = 0; i < px.Length; i++) px[i] = clear;
+
+            // Left half [0..128): trailing hanging vine sprig with alternating curved ovate-acuminate tropical leaves
+            var pts = new Vector2[11];
+            for (int i = 0; i < pts.Length; i++)
+                pts[i] = new Vector2(.50f + .07f * MathF.Sin(i * 1.15f), .04f + .92f * (i / 10f));
+            for (int i = 0; i < pts.Length - 1; i++)
+                DrawVineStemPx(px, N, 0, H, N, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y, 1.6f, .24f, .34f, .14f);
+            for (int i = 1; i < 10; i++)
+            {
+                float t = i / 10f;
+                float side = (i % 2 == 0) ? 1f : -1f;
+                float ang = (90f - side * 56f) * Mathf.Deg2Rad;
+                float len = 30f + 10f * MathF.Sin(t * MathF.PI);
+                float wid = len * .41f;
+                float sh = .76f + .30f * t;
+                DrawVineLeafPx(px, N, 0, H, N, pts[i].x, pts[i].y, ang, len, wid, sh, .05f + .15f * t, side * .15f);
+                if (i % 3 == 1)
+                {
+                    float ang2 = (90f + side * 44f) * Mathf.Deg2Rad;
+                    DrawVineLeafPx(px, N, 0, H, N, pts[i].x, pts[i].y - .02f, ang2, len * .68f, wid * .70f, sh * .86f, 0f, -side * .11f);
+                }
+            }
+            DrawVineLeafPx(px, N, 0, H, N, pts[10].x, pts[10].y - .02f, 90f * Mathf.Deg2Rad, 22f, 9.5f, 1.04f, .20f, .04f);
+
+            // Right half [128..256): lush climbing ivy cluster for tree trunks & rock faces
+            DrawVineStemPx(px, N, H, H, N, .50f, .03f, .48f, .94f, 2.0f, .22f, .30f, .12f);
+            DrawVineStemPx(px, N, H, H, N, .49f, .28f, .26f, .58f, 1.3f, .24f, .33f, .13f);
+            DrawVineStemPx(px, N, H, H, N, .49f, .44f, .74f, .74f, 1.3f, .24f, .33f, .13f);
+            (float x, float y, float deg, float l, float w, float sh, float wm, float cv)[] ivy =
+            {
+                (.47f, .12f, 142f, 34f, 14.5f, .66f, -.06f, -.14f),
+                (.53f, .16f,  38f, 34f, 14.5f, .68f, -.04f,  .14f),
+                (.40f, .30f, 150f, 36f, 15.5f, .74f,  .00f, -.16f),
+                (.58f, .34f,  30f, 36f, 15.5f, .76f,  .02f,  .16f),
+                (.32f, .46f, 128f, 34f, 14.5f, .84f,  .06f, -.12f),
+                (.66f, .50f,  52f, 34f, 14.5f, .86f,  .08f,  .12f),
+                (.47f, .44f, 112f, 38f, 16.5f, .90f,  .10f, -.08f),
+                (.53f, .56f,  68f, 38f, 16.5f, .94f,  .12f,  .08f),
+                (.40f, .68f, 122f, 32f, 13.5f, .98f,  .14f, -.10f),
+                (.59f, .72f,  58f, 32f, 13.5f, 1.00f, .16f,  .10f),
+                (.49f, .76f,  92f, 32f, 13.5f, 1.06f, .20f,  .04f),
+            };
+            foreach (var lf in ivy)
+                DrawVineLeafPx(px, N, H, H, N, lf.x, lf.y, lf.deg * Mathf.Deg2Rad, lf.l, lf.w, lf.sh, lf.wm, lf.cv);
+            return px;
+        }
+
+        private static Texture2D BuildVineAtlas()
+        {
+            Task<Color32[]>? task;
+            lock (PrebuildLock) { task = _vinePrebuild; _vinePrebuild = null; }
+            var px = task != null ? task.GetAwaiter().GetResult() : BuildVinePixels();
+
+            const int N = 256;
+            var tex = new Texture2D(N, N, TextureFormat.RGBA32, true, true)
+            {
+                name = "FloraVineAtlas",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Trilinear,
+                anisoLevel = 4,
+                hideFlags = HideFlags.HideAndDontSave,
+            };
+            tex.SetPixels32(px);
+            tex.Apply(true, true);
+            return tex;
+        }
+
+        private static void DrawVineStemPx(Color32[] px, int stride, int ox, int halfW, int height,
+            float nx0, float ny0, float nx1, float ny1, float radiusPx, float r, float g, float b)
+        {
+            float x0 = nx0 * halfW, y0 = ny0 * height;
+            float x1 = nx1 * halfW, y1 = ny1 * height;
+            int minX = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(x0, x1) - radiusPx - 2f));
+            int maxX = Mathf.Min(halfW - 1, Mathf.CeilToInt(Mathf.Max(x0, x1) + radiusPx + 2f));
+            int minY = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(y0, y1) - radiusPx - 2f));
+            int maxY = Mathf.Min(height - 1, Mathf.CeilToInt(Mathf.Max(y0, y1) + radiusPx + 2f));
+            float dx = x1 - x0, dy = y1 - y0;
+            float l2 = MathF.Max(dx * dx + dy * dy, 1e-4f);
+            for (int y = minY; y <= maxY; y++)
+            {
+                float py = y + .5f;
+                for (int x = minX; x <= maxX; x++)
+                {
+                    float pxn = x + .5f;
+                    float t = Mathf.Clamp01(((pxn - x0) * dx + (py - y0) * dy) / l2);
+                    float w = radiusPx * Mathf.Lerp(1.15f, .65f, t);
+                    float rx = pxn - (x0 + dx * t), ry = py - (y0 + dy * t);
+                    float dist = MathF.Sqrt(rx * rx + ry * ry);
+                    float a = Mathf.Clamp01((w - dist) / 1.15f);
+                    if (a > .01f) BlendPixel(px, stride, ox + x, y, r, g, b, a);
+                }
+            }
+        }
+
+        private static void DrawVineLeafPx(Color32[] px, int stride, int ox, int halfW, int height,
+            float nx, float ny, float angle, float lenPx, float widPx, float shade, float warmth, float curve)
+        {
+            float cx = nx * halfW, cy = ny * height;
+            float ca = MathF.Cos(angle), sa = MathF.Sin(angle);
+            int pad = Mathf.CeilToInt(MathF.Max(lenPx, widPx) * 1.18f) + 3;
+            int icx = Mathf.RoundToInt(cx), icy = Mathf.RoundToInt(cy);
+            int x0 = Mathf.Max(0, icx - pad), x1 = Mathf.Min(halfW - 1, icx + pad);
+            int y0 = Mathf.Max(0, icy - pad), y1 = Mathf.Min(height - 1, icy + pad);
+            for (int y = y0; y <= y1; y++)
+            {
+                float dy = (y + .5f) - cy;
+                for (int x = x0; x <= x1; x++)
+                {
+                    float dx = (x + .5f) - cx;
+                    float u = (dx * ca + dy * sa) / lenPx;
+                    if (u < -.03f || u > 1.03f) continue;
+                    float v = (-dx * sa + dy * ca) / widPx - curve * u * u;
+                    // Smooth ovate-acuminate tropical leaf silhouette with subtle organic edge waviness
+                    float uc = u < 0f ? 0f : (u > 1f ? 1f : u);
+                    float serrate = 1f + .05f * MathF.Sin(uc * 26f);
+                    float edge = MathF.Sin(MathF.Pow(uc, .64f) * MathF.PI) * (1f - .10f * uc) * serrate;
+                    float av = MathF.Abs(v);
+                    if (av > edge + .10f) continue;
+                    float alpha = (edge - av) * (1f / .12f);
+                    if (alpha <= 0f) continue;
+                    if (alpha > 1f) alpha = 1f;
+
+                    float midrib = MathF.Exp(-av * av * 70f) * (1f - uc * .55f);
+                    float sv = MathF.Sin((uc * 7.5f - av * 2.2f) * MathF.PI);
+                    float sv2 = sv * sv;
+                    float veins = (sv2 * sv2 * sv2) * .11f;
+                    float cup = .82f + .20f * (1f - av / (edge > .1f ? edge : .1f)) + .16f * uc;
+                    float lum = shade * (cup - veins * .45f + midrib * .14f);
+                    float r = lum * (.34f + warmth * .14f);
+                    float g = lum * (.56f + warmth * .08f);
+                    float b = lum * (.20f - warmth * .04f);
+                    BlendPixel(px, stride, ox + x, y, r, g, b, alpha);
+                }
+            }
         }
     }
 }

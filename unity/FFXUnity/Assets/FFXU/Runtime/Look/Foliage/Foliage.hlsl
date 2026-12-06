@@ -14,6 +14,8 @@
 // xy: the wind's direction over the ground (world xz, unit), z: its strength (0 calm .. 1 a stiff breeze),
 // w: the clock (seconds, wrapped at 1024)
 float4 _FoliageWind;
+// lane R12 (still air): x flutter suppression (0 full flutter .. 1 no flutter), y gust suppression (0 full gusts .. 1 calm drift)
+float4 _FoliageWindCalm;
 // x: the room's water surface height (world), y: 1 when the room has water, z: the current's strength, w: unused
 float4 _FoliageWater;
 // the water surface's extent over the ground: x, z min, then x, z max (world)
@@ -52,20 +54,24 @@ float3 FoliageWindOffsetEx(float3 world, float weight, float seed, float amplitu
     float strength = _FoliageWind.z;
     float stiff = smoothstep(.05, .88, saturate(stiffness));
 
-    // fast grass/herb gust + brisk per-tuft flutter
-    float gust = FoliageGustValue(world);
+    // fast grass/herb gust + brisk per-tuft flutter (suppressed in sheltered still-air canopies)
+    float flutterKeep = saturate(1.0 - _FoliageWindCalm.x);
+    float gustKeep = saturate(1.0 - _FoliageWindCalm.y);
+    float gust = lerp(.22, FoliageGustValue(world), gustKeep);
     float phase = seed * 6.2831853 + dot(world.xz, float2(.071, .053));
     float fastFlutter = sin(t * (1120 * FOLIAGE_W) + phase) * .62 + sin(t * (1840 * FOLIAGE_W) + phase * 1.73) * .30;
-    float grassBend = (.18 + gust * 1.15) * strength;
-    float grassFlut = fastFlutter * (.30 + gust * .95) * strength;
-    float2 grassXZ = dir * (grassBend + grassFlut * .38) + side * (grassFlut * .32);
-
-    // slow stately tree/palm sway (period ~7 s, tiny leaf-edge rustle, muted lean)
     float slowWave = sin(along * .009 - t * (144 * FOLIAGE_W) + seed * 3.14159) * .5 + .5;
     float slowSway = sin(t * (144 * FOLIAGE_W) + seed * 6.2831853) * .72 + sin(t * (232 * FOLIAGE_W) + seed * 4.9 + 1.2) * .28;
+
+    float grassBend = (.18 + gust * 1.15) * strength;
+    float grassFlut = fastFlutter * (.30 + gust * .95) * strength * flutterKeep;
+    float grassStillDrift = slowSway * .35 * strength * (1.0 - flutterKeep);
+    float2 grassXZ = dir * (grassBend + grassFlut * .38 + grassStillDrift * .55) + side * (grassFlut * .32 + grassStillDrift * .45);
+
+    // slow stately tree/palm sway (period ~7 s, tiny leaf-edge rustle, muted lean)
     float treeBend = (.10 + slowWave * .38) * strength;
     float treeSway = slowSway * (.40 + slowWave * .35) * strength;
-    float leafRustle = fastFlutter * .09 * strength;
+    float leafRustle = fastFlutter * .09 * strength * flutterKeep;
     float2 treeXZ = dir * (treeBend + treeSway * .55 + leafRustle) + side * (treeSway * .42 + leafRustle * .6);
 
     float3 offset;
