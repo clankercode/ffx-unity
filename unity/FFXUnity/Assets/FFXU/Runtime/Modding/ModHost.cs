@@ -80,8 +80,9 @@ end";
             internal readonly ModBudget Budget = new ModBudget();
             internal readonly List<DynValue>[] Handlers = new List<DynValue>[EventNames.Length];
             internal readonly Dictionary<string, DynValue> Required = new Dictionary<string, DynValue>(StringComparer.Ordinal);
-            internal Table State, Room, Leader, PartyData;
+            internal Table State, Room, Leader, PartyData, BattlersData;
             internal readonly List<Table> Members = new List<Table>();
+            internal readonly List<Table> BattlerTables = new List<Table>();
             internal readonly ModState Pushed = new ModState();
             internal bool PushedOnce, PauseHeld, HandlersDirty;
             internal DynValue ReadOnly;
@@ -367,8 +368,10 @@ end";
             m.Room = new Table(script);
             m.Leader = new Table(script);
             m.PartyData = new Table(script);
+            m.BattlersData = new Table(script);
             m.State.Set("room", ReadOnly(m, m.Room, "ffxu.state.room"));
             m.State.Set("party", ReadOnly(m, m.PartyData, "ffxu.state.party"));
+            m.State.Set("battlers", ReadOnly(m, m.BattlersData, "ffxu.state.battlers"));
             m.State.Set("leader", ReadOnly(m, m.Leader, "ffxu.state.leader"));
             ffxu.Set("state", ReadOnly(m, m.State, "ffxu.state"));
 
@@ -675,7 +678,10 @@ end";
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
             m.Members.Clear();
-            m.State = m.Room = m.Leader = m.PartyData = null;
+            m.BattlerTables.Clear();
+            m.Pushed.Party.Clear();
+            m.Pushed.Battlers.Clear();
+            m.State = m.Room = m.Leader = m.PartyData = m.BattlersData = null;
             m.ReadOnly = null;
             m.Script = null;
             m.PushedOnce = false;
@@ -750,6 +756,37 @@ end";
                 m.Members.RemoveAt(last);
                 p.Party.RemoveAt(last);
             }
+            for (int i = 0; i < s.Battlers.Count; i++)
+            {
+                var now = s.Battlers[i];
+                if (i >= p.Battlers.Count)
+                {
+                    var data = new Table(m.Script);
+                    m.BattlerTables.Add(data);
+                    p.Battlers.Add(default);
+                    m.BattlersData.Set(i + 1, ReadOnly(m, data, "ffxu.state.battlers[" + (i + 1) + "]"));
+                    BattlerEntry(m.BattlerTables[i], now, default, true);
+                }
+                else BattlerEntry(m.BattlerTables[i], now, p.Battlers[i], all);
+                p.Battlers[i] = now;
+            }
+            while (p.Battlers.Count > s.Battlers.Count)
+            {
+                int last = p.Battlers.Count - 1;
+                m.BattlersData.Remove(last + 1);
+                m.BattlerTables.RemoveAt(last);
+                p.Battlers.RemoveAt(last);
+            }
+        }
+
+        private static void BattlerEntry(Table t, ModBattler now, ModBattler was, bool all)
+        {
+            if (all || now.Index != was.Index) t.Set("index", DynValue.NewNumber(now.Index));
+            if (all || !string.Equals(now.Name, was.Name, StringComparison.Ordinal)) t.Set("name", DynValue.NewString(now.Name ?? ""));
+            if (all || !string.Equals(now.Letter, was.Letter, StringComparison.Ordinal)) t.Set("letter", DynValue.NewString(now.Letter ?? ""));
+            if (all || now.Enemy != was.Enemy) t.Set("enemy", now.Enemy ? DynValue.True : DynValue.False);
+            if (all || now.Dead != was.Dead) t.Set("dead", now.Dead ? DynValue.True : DynValue.False);
+            if (all || now.Targetable != was.Targetable) t.Set("targetable", now.Targetable ? DynValue.True : DynValue.False);
         }
 
         private static void Member(Table t, ModPartyMember now, ModPartyMember was, bool all)
