@@ -289,10 +289,9 @@ quick_check() {
     project_stale_reason="dotnet could not run the generated projects"
     return 75
 }
-# Player builds: a full player is reused when only C# file contents changed. The full-input hash is everything
-# that changes the player's data (source file set, asmdefs, packages, project settings and non-C# assets); the
-# script hash is the C# contents. When only the latter differs, dotnet rebuilds the generated projects and the
-# changed managed DLLs are copied into the existing Mono player. Any other change takes the full Unity build.
+# Player builds: a full player is reused only when nothing changed since it was built (the full-input hash covers the
+# source file set, asmdefs, packages, project settings and non-C# assets; the script hash the C# contents). Any change,
+# C# included, takes the full Unity build: see try_scripts_only_build for why managed DLLs are not patched.
 player_state_file() {
     printf '%s/player-builds/%s.state\n' "$scratch" "$(printf '%s' "${FFXU_PLAYER_DIR}/linux64" | sha256sum | cut -c1-20)"
 }
@@ -346,7 +345,7 @@ write_player_build_state() {
 # The caller holds the quick lock and has synced the mirror when it uses one.
 try_scripts_only_build() {
     local state recorded_project="" platform="" release="" backend="" full="" scripts="" key value reason=""
-    local current_full current_scripts log status out managed base src copied=0 dll
+    local current_full current_scripts
     scripts_only_reason=""
     if [[ ${FFXU_UNITY_SOURCE:-tree} == head ]]; then
         scripts_only_reason="a HEAD build is always made in full"
@@ -401,57 +400,14 @@ try_scripts_only_build() {
         printf 'FFXU build linux64: up to date (no C# change since the last player build)\n'
         return 0
     fi
-    if ! command -v dotnet >/dev/null; then
-        scripts_only_reason=".NET SDK not found"
-        return 75
-    fi
-    printf 'Scripts-only build: compiling the changed C# and patching the existing Mono player\n'
-    log=$(mktemp "$scratch/unity-scripts-only.XXXXXXXX.log")
-    set -o pipefail
-    dotnet_build_projects 2>&1 | tee "$log"
-    status=${PIPESTATUS[0]}
-    if (( status != 0 )); then
-        if grep -qE 'error (CS|MSB)[0-9]+' "$log"; then
-            printf 'Scripts-only build found compiler errors; see %s\n' "$log" >&2
-            return 1
-        fi
-        scripts_only_reason="dotnet could not build the generated projects"
-        return 75
-    fi
-    out=$project/Temp/bin/Debug
-    if [[ ! -f $out/FFXU.Runtime.dll ]]; then
-        out=$(dirname -- "$(find "$project/Temp" -type f -name FFXU.Runtime.dll -print -quit 2>/dev/null)")
-    fi
-    if [[ ! -f ${out:-}/FFXU.Runtime.dll ]]; then
-        printf 'Scripts-only build: no FFXU.Runtime.dll in the dotnet output\n' >&2
-        return 1
-    fi
-    managed=${FFXU_PLAYER_DIR}/linux64/FFXUnity_Data/Managed
-    # Every FFXU assembly the full player has must come out of the quick build. A missing one means the generated
-    # solution did not cover the source (e.g. a stale csproj), and patching the others would ship a mixed player.
-    for dll in "$managed"/FFXU.*.dll "$managed"/MoonSharp.Interpreter.dll; do
-        [[ -f $dll ]] || continue
-        base=${dll##*/}
-        if [[ ! -f $out/$base ]]; then
-            scripts_only_reason="the quick build did not produce $base"
-            return 75
-        fi
-    done
-    for dll in "$managed"/*.dll "$managed"/*.pdb; do
-        [[ -f $dll ]] || continue
-        base=${dll##*/}
-        src=$out/$base
-        [[ -f $src ]] || continue
-        cp -f -- "$src" "$dll.tmp" && mv -f -- "$dll.tmp" "$dll" || return 1
-        [[ $dll == *.dll ]] && copied=$((copied + 1))
-    done
-    if (( copied == 0 )); then
-        printf 'Scripts-only build: no managed DLL matched the player\n' >&2
-        return 1
-    fi
-    write_player_build_state "$current_full" "$current_scripts"
-    printf 'FFXU build linux64: Succeeded (scripts-only: %s managed DLLs updated)\n' "$copied"
-    return 0
+    # Patching the player's managed DLLs from dotnet is off (review of B105, 2026-12-06). The generated projects are
+    # the editor's: they define UNITY_EDITOR and reference UnityEditor.*, so the patched FFXU.Runtime.dll failed to
+    # load in the player ("Could not load file or assembly 'UnityEditor.CoreModule'"; local-box selftest FAIL). Even
+    # with the player's defines, Unity's player build post-processes FFXU.Runtime.dll (ILPostProcess changes it) and
+    # regenerates RuntimeInitializeOnLoads.json and ScriptingAssemblies.json, which a DLL copy never updates. Until
+    # a patch reproduces all of that and a patched player passes a self-test, any C# change takes the full build.
+    scripts_only_reason="C# changed; patching managed DLLs is off (editor-define DLLs broke the player)"
+    return 75
 }
 
 main() {
