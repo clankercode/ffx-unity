@@ -246,3 +246,20 @@ again after it closes. It ends with `ffx map: PASS` or `FAIL` in the log and the
 `MapView.Corner` is the minimap's container: an absolutely placed element, 22 units from the top-right corner of
 the game UI's root. Move or re-parent it into the safe area; the map follows its `worldBound`. The place's name
 hangs under it (5 units below, about 30 high, up to 60 wider on each side), so leave that much room below.
+
+## A still for the Esc menu (lane B111)
+
+`MapView.DrawStill(width, height, scale)` draws the current room once, for the
+Esc menu's left rail (`UI/PauseInfoView.cs`) and for an in-game bug report: the
+room framed as the room map frames it (`MapPose.YawToFill` on the picture's
+aspect), the leader with facing, the exits and the other markers the player has
+on, and none of the panel's chrome (`Mark` with `still: true`: nothing hides
+under a title or a legend). It goes into the renderer's own still targets
+(`MapRenderer.DrawStill`, a second `Targets` set), so the minimap's targets and
+what they hold are untouched; the minimap's own picture is not redrawn for it.
+Null when the room's map is not in (a 2D room, a battle arena).
+
+A player's run reads the room from the start. An automated run (any self-test or
+bench flag, `--minimap=on` aside) shows no minimap, so its checks' pictures stay
+as they were, and reads the room only from the Esc menu's first open on
+(`MapView.WantRoom`): nothing else of the map runs there.

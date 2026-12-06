@@ -235,6 +235,9 @@ namespace FFXU.Runtime.UI
             _opening = new OpeningView(root);
             NameEntry = new NameEntryView(root);
             Pause = new PauseView(root, this);
+            // lane B111 (pause-info): the rail's lines and its room map still
+            Pause.ReadInfo = ReadPauseInfo;
+            Pause.DrawStill = DrawPauseStill;
             root.Add(_saves = new AnywhereLoadView());
             _saveController = new SaveController(Paths.Data);
             _autosaves = new AutosaveKeeper(_saveController.Library, Paths.Data);
@@ -915,6 +918,45 @@ namespace FFXU.Runtime.UI
         }
 
         internal void SetScale(float scale) { if (_settings != null) _settings.scale = scale; }
+
+        // ---- lane B111 (pause-info): the Esc menu's left rail ----
+        /// <summary>The panel's root: its size gives the panel's scale (<see cref="PanelScale"/>).</summary>
+        internal VisualElement? OverlayRoot { get; private set; }
+        /// <summary>Screen pixels per panel unit, the panel's own scale with the UI scale setting in it (as the room map's).</summary>
+        internal float PanelScale
+        {
+            get
+            {
+                var root = OverlayRoot;
+                return root != null && root.resolvedStyle.height > 0 ? Screen.height / root.resolvedStyle.height : 1f;
+            }
+        }
+        /// <summary>The Saves page's "Last saved" line as it is now ("Last saved 3 min ago (quick save Q-12)").</summary>
+        internal string LastSavedLine => SaveRules.LastSaved(_progress.Play, _progress.SavedAtPlay, _progress.Kind);
+
+        /// <summary>The place the game's save screen names this spot, as clean text ("" when the game has no name for it).</summary>
+        internal string PlaceNow(FfxGame game, Snapshot s)
+        {
+            int index = game.SavePlace;
+            if (index <= 0) return "";
+            if (!_savePlaces.TryGetValue(index, out var name))
+                _savePlaces[index] = name = MessageView.Clean(game.PlaceName(index, MessageView.LanguageCode(s.World.Language)));
+            return (name ?? "").Trim();
+        }
+
+        private PlaceText ReadPauseInfo()
+        {
+            var host = GameHost.Instance;
+            var s = host?.View.Current;
+            string place = s != null && host!.Game is { } game ? PlaceNow(game, s) : "";
+            var map = RoomMap.MapView.Instance;
+            map?.WantRoom(); // an automated run reads the room for the rail's still from the first open on
+            if (place.Length == 0) place = map?.CatalogueName ?? "";
+            return PauseInfo.Describe(place, s?.World.Map ?? -1, s?.World.Level, s != null && s.Camera.Scene3d,
+                s?.World.Battle == true, _progress.Play, LastSavedLine);
+        }
+
+        private Texture? DrawPauseStill(int width, int height) => RoomMap.MapView.Instance?.DrawStill(width, height, PanelScale);
 
         internal static UnityEngine.Camera Camera => StateView3D.ClassicCamera;
     }
