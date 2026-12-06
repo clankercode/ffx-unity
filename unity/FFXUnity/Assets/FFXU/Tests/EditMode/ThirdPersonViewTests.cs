@@ -77,8 +77,9 @@ namespace FFXU.Tests
                 "inside *= 1 - floorKeep;",
             })
                 StringAssert.Contains(line, hlsl);
-            StringAssert.Contains("!FFXU_SHADOW_CASTER", System.IO.File.ReadAllText(
-                System.IO.Path.Combine(Application.dataPath, "FFXU/Runtime/Shaders/ClassicSurface.hlsl")), "never in a shadow caster (R7)");
+            StringAssert.Contains("!FFXU_SHADOW_CASTER && !FFX_CHARACTER", System.IO.File.ReadAllText(
+                System.IO.Path.Combine(Application.dataPath, "FFXU/Runtime/Shaders/ClassicSurface.hlsl")),
+                "never in a shadow caster (R7), never on characters or cloth (B104 review)");
             StringAssert.Contains("SeeThroughClip(v.world, v.normal, v.clip);", System.IO.File.ReadAllText(
                 System.IO.Path.Combine(Application.dataPath, "FFXU/Runtime/Look/Flora/FloraMossSurface.hlsl")), "moss depth pass uses the same guard");
         }

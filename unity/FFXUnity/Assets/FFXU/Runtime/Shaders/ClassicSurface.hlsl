@@ -93,9 +93,10 @@ Varyings Vert(Attributes i) {
     return o;
 }
 float4 Frag(Varyings i):SV_Target {
-#if !FFX_LAYER && !FFX_PROJECTEDLAYER && !FFXU_SHADOW_CASTER
+#if !FFX_LAYER && !FFX_PROJECTEDLAYER && !FFXU_SHADOW_CASTER && !FFX_CHARACTER
     // lanes B41/B104: scenery between the third-person camera and the leader (the colour and depth passes alike, so
-    // the depth pass matches what is drawn; never the shadow caster, whose light sees the whole wall)
+    // the depth pass matches what is drawn; never the shadow caster, whose light sees the whole wall; never characters
+    // or their cloth: with the fade over half the view, NPCs and the party in front of the leader dithered away)
     SeeThroughClip(i.world,i.normal,i.clip);
 #endif
     float depth=-TransformWorldToView(i.world).z;
