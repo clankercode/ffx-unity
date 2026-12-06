@@ -268,7 +268,8 @@ namespace FFXU.Runtime
             bool battle = _scene is "battle" or "summon";
             if (battle && AutoBattle && state.World.Battle) Fight(host, state, now);
             int wantMap = _scene switch { "luca" => 267, "field" or "summon" => _benchMap, _ => 70 };
-            if (_warpMap >= 0 && !_warpRequested && !state.World.Battle && state.World.PlayerControl && !state.World.MapChange)
+            if (_warpMap >= 0 && !_warpRequested && !state.World.Battle && state.World.PlayerControl && !state.World.MapChange
+                && !game.IsPaused && !world.LoadHolding && world.MapLevel == state.World.Level)
             {
                 if (state.World.Map != _warpMap)
                 {
