@@ -117,7 +117,12 @@ namespace FFXU.Runtime.Effects.Remaster
         private PlacedSlot[] _placed;
         private PlacedSample[] _placedSamples;
         private int _placedActiveCount;
-        private bool _meshDirty, _lastGamma, _hasGamma;
+        private bool _meshDirty, _placedDirty, _lastGamma, _hasGamma;
+        private bool _builtValid, _builtGamma;
+        private Camera _builtCam;
+        private Vector3 _builtCamPos;
+        private Quaternion _builtCamRot;
+        private float _builtViewHeight, _builtNear;
         private int _vertexCount, _indexCount;
         private Mesh _mesh;
         private Material _material;
@@ -132,9 +137,10 @@ namespace FFXU.Runtime.Effects.Remaster
         private double _clock;
         /// <summary>For the checks: frames this class's pass drew in, and the most lights drawn in one frame.</summary>
         public long PassFrames { get; private set; }
-        /// <summary>For the checks: the vertices and indices of the mesh built last.</summary>
+        /// <summary>For the checks: the vertices and indices of the mesh built last, and how many times Build ran.</summary>
         internal int Vertices => _vertexCount;
         internal int Indices => _indexCount;
+        internal long Builds { get; private set; }
         public int MostLights { get; private set; }
         /// <summary>The developer's sandbox's camera (<see cref="FxSandbox"/>), drawn for as the game's is; null in a game.</summary>
         internal static Camera SandboxCamera;
@@ -258,6 +264,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 b.End = Mathf.Max(b.End, PyreFlight.End(b.Flies[i]));
             }
             _started++; _lastCentre = centre; _lastRadius = flight;
+            _builtValid = false;
         }
 
         /// <summary>
@@ -367,9 +374,9 @@ namespace FFXU.Runtime.Effects.Remaster
             int gen = (s.Generation + 1) & 0x7FFFF;
             if (gen == 0) gen = 1;
 
-            float clampedLight = Mathf.Clamp01(light);
-            float clampedScale = Mathf.Max(0.05f, scale);
-            float clampedHistory = Mathf.Max(0.1f, history);
+            float clampedLight = Clamp01Finite(light);
+            float clampedScale = IsFinite(scale) ? Mathf.Max(0.05f, scale) : 0.05f;
+            float clampedHistory = IsFinite(history) ? Mathf.Max(0.1f, history) : 0.85f;
             float step = clampedHistory / (PlacedMaxSamples - 2);
 
             s.Active = true;
@@ -380,15 +387,15 @@ namespace FFXU.Runtime.Effects.Remaster
             s.Light = s.PrevLight = clampedLight;
             s.Age = s.PrevAge = 0f;
             s.Scale = clampedScale;
-            s.TrailScale = trailScale > 0f ? trailScale : Mathf.Clamp(clampedScale * 1.9f, 1.0f, 5.5f);
-            s.DriftScale = driftScale > 0f ? driftScale : Mathf.Clamp(clampedScale * 0.30f, 0.15f, 1.4f);
+            s.TrailScale = IsFinite(trailScale) && trailScale > 0f ? trailScale : Mathf.Clamp(clampedScale * 1.9f, 1.0f, 5.5f);
+            s.DriftScale = IsFinite(driftScale) && driftScale > 0f ? driftScale : Mathf.Clamp(clampedScale * 0.30f, 0.15f, 1.4f);
             s.History = clampedHistory;
             s.Step = step;
-            s.Hue = hueOverride >= 0f ? hueOverride - Mathf.Floor(hueOverride) : PyreFlight.Rand(seed, 0, 7);
+            s.Hue = IsFinite(hueOverride) && hueOverride >= 0f ? hueOverride - Mathf.Floor(hueOverride) : PyreFlight.Rand(seed, 0, 7);
             s.Seed = PyreFlight.Rand(seed, 0, 9);
             s.PhaseY = PyreFlight.Rand(seed, 0, 11) * (2f * Mathf.PI);
             s.Size = 0.88f + 0.24f * PyreFlight.Rand(seed, 0, 8);
-            s.HeroBoost = heroBoost > 0f ? heroBoost : 1f;
+            s.HeroBoost = IsFinite(heroBoost) && heroBoost > 0f ? heroBoost : 1f;
             s.ReleaseAge = 0f;
             s.ReleaseStartLight = 0f;
             s.LightEndAge = -1f;
@@ -397,6 +404,7 @@ namespace FFXU.Runtime.Effects.Remaster
             s.LastStepIdx = 0;
 
             PushPlacedSample(ref s, idx * PlacedMaxSamples, pos, 0f, clampedLight);
+            _placedDirty = true;
             _meshDirty = true;
             return new PlacedFlyHandle(idx, gen);
         }
@@ -411,10 +419,10 @@ namespace FFXU.Runtime.Effects.Remaster
             if (buffer == null || count < 2 || offset < 0 || offset + count > buffer.Length) return;
             if (!TryGetPlacedSlot(handle, out int idx)) return;
             ref var s = ref _placed[idx];
-            float span = trailAgeSpan > 0f ? Mathf.Clamp(trailAgeSpan, s.Step, s.History) : s.History;
+            float span = IsFinite(trailAgeSpan) && trailAgeSpan > 0f ? Mathf.Clamp(trailAgeSpan, s.Step, s.History) : s.History;
             long maxStep = (long)Math.Floor(span / s.Step + 1e-4);
             if (maxStep < 1) maxStep = 1;
-            float clampedLight = Mathf.Clamp01(headLight);
+            float clampedLight = Clamp01Finite(headLight);
             s.Position = s.PrevPosition = buffer[offset];
             s.Light = s.PrevLight = clampedLight;
             s.Age = s.PrevAge = span;
@@ -439,6 +447,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 PushPlacedSample(ref s, baseIdx, sp, sampleAge, clampedLight);
                 s.LastStepIdx = k;
             }
+            _placedDirty = true;
             _meshDirty = true;
         }
 
@@ -459,12 +468,21 @@ namespace FFXU.Runtime.Effects.Remaster
         {
             if (!TryGetPlacedSlot(handle, out int idx)) return;
             ref var s = ref _placed[idx];
-            float clampedLight = Mathf.Clamp01(light);
-            if (s.Releasing) { s.Releasing = false; s.ReleaseAge = 0f; s.LightEndAge = -1f; }
-            if (scale > 0f) s.Scale = Mathf.Max(0.05f, scale);
-            if (trailScale > 0f) s.TrailScale = trailScale;
-            if (hueOverride >= 0f) s.Hue = hueOverride - Mathf.Floor(hueOverride);
-            if (heroBoost > 0f) s.HeroBoost = heroBoost;
+            float clampedLight = Clamp01Finite(light);
+            bool changed = false;
+            if (s.Releasing) { s.Releasing = false; s.ReleaseAge = 0f; s.LightEndAge = -1f; changed = true; }
+            if (IsFinite(scale) && scale > 0f)
+            {
+                float nextScale = Mathf.Max(0.05f, scale);
+                if (nextScale != s.Scale) { s.Scale = nextScale; changed = true; }
+            }
+            if (IsFinite(trailScale) && trailScale > 0f && trailScale != s.TrailScale) { s.TrailScale = trailScale; changed = true; }
+            if (IsFinite(hueOverride) && hueOverride >= 0f)
+            {
+                float nextHue = hueOverride - Mathf.Floor(hueOverride);
+                if (nextHue != s.Hue) { s.Hue = nextHue; changed = true; }
+            }
+            if (IsFinite(heroBoost) && heroBoost > 0f && heroBoost != s.HeroBoost) { s.HeroBoost = heroBoost; changed = true; }
 
             int baseIdx = idx * PlacedMaxSamples;
             if (resetTrail)
@@ -477,19 +495,23 @@ namespace FFXU.Runtime.Effects.Remaster
                 s.RingCount = 0;
                 s.LastStepIdx = 0;
                 PushPlacedSample(ref s, baseIdx, pos, 0f, clampedLight);
+                _placedDirty = true;
                 _meshDirty = true;
                 return;
             }
-            if (dt <= 0f)
+            if (!IsFinite(dt) || dt <= 0f)
             {
+                bool posFinite = IsFinite(pos);
+                bool prevFinite = IsFinite(s.Position);
+                if (posFinite != prevFinite || (posFinite && pos != s.Position)) changed = true;
                 s.Position = pos;
-                s.Light = clampedLight;
+                if (clampedLight != s.Light) { s.Light = clampedLight; changed = true; }
                 if (s.RingCount == 1 && s.Age == 0f && s.RingHead >= 0)
                 {
                     _placedSamples[baseIdx + s.RingHead].Position = pos;
                     _placedSamples[baseIdx + s.RingHead].Light = clampedLight;
                 }
-                _meshDirty = true;
+                if (changed) { _placedDirty = true; _meshDirty = true; }
                 return;
             }
 
@@ -514,6 +536,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 PushPlacedSample(ref s, baseIdx, samplePos, tAge, Mathf.Lerp(prevLight, clampedLight, u));
                 s.LastStepIdx = k;
             }
+            _placedDirty = true;
             _meshDirty = true;
         }
 
@@ -528,6 +551,7 @@ namespace FFXU.Runtime.Effects.Remaster
             s.ReleaseStartLight = s.Light;
             if (s.Light <= 0.005f) { s.Light = 0f; s.LightEndAge = s.Age; }
             else s.LightEndAge = -1f;
+            _placedDirty = true;
             _meshDirty = true;
         }
 
@@ -543,8 +567,8 @@ namespace FFXU.Runtime.Effects.Remaster
                 _placed[i].Releasing = false;
                 _placedActiveCount--;
             }
-            if (HasAnyActive()) _meshDirty = true;
-            else { _vertexCount = _indexCount = 0; _meshDirty = false; }
+            if (HasAnyActive()) { _placedDirty = true; _meshDirty = true; }
+            else { _vertexCount = _indexCount = 0; _meshDirty = false; _placedDirty = false; _builtValid = false; }
         }
 
         /// <summary>Records camera gamma state and ensures the render pass hook is installed on the first frame placed flies appear.</summary>
@@ -555,7 +579,7 @@ namespace FFXU.Runtime.Effects.Remaster
             if (camera != null && _placedActiveCount > 0 && Ready)
             {
                 Hook();
-                _meshDirty = true;
+                if (_placedDirty || CameraChanged(camera, gamma)) _meshDirty = true;
             }
         }
 
@@ -566,11 +590,15 @@ namespace FFXU.Runtime.Effects.Remaster
             _lastGamma = gamma;
             _hasGamma = true;
             _meshDirty = false;
+            _placedDirty = false;
             _vertexCount = _indexCount = 0;
-            if (!HasAnyActive()) return;
+            if (!HasAnyActive()) { _builtValid = false; return; }
             Hook();
             Build(camera, gamma);
         }
+
+        /// <summary>For EditMode tests: invokes the exact beginCameraRendering Enqueue path against <paramref name="camera"/>.</summary>
+        internal void EnqueueForTest(Camera camera) => Enqueue(default, camera);
 
         /// <summary>For EditMode tests: copies the last built mesh's exact vertex attributes and indices.</summary>
         internal void SnapshotMeshForTest(System.Collections.Generic.List<Vector3> pos, System.Collections.Generic.List<Vector4> a,
@@ -670,9 +698,10 @@ namespace FFXU.Runtime.Effects.Remaster
             {
                 _vertexCount = _indexCount = 0;
                 _meshDirty = false;
-                if (!any) return;
+                _placedDirty = false;
+                if (!any) { _builtValid = false; return; }
                 var camera = c.Camera;
-                if (camera == null) return;
+                if (camera == null) { _builtValid = false; return; }
                 Hook();
                 Build(camera, c.Gamma);
                 return;
@@ -682,10 +711,13 @@ namespace FFXU.Runtime.Effects.Remaster
             {
                 _vertexCount = _indexCount = 0;
                 _meshDirty = false;
+                _placedDirty = false;
+                _builtValid = false;
                 return;
             }
             if (c.Camera != null && Ready) Hook();
-            _meshDirty = true;
+            if (c.Dt > 0f || _placedDirty || !_builtValid || (c.Camera != null && CameraChanged(c.Camera, c.Gamma)))
+                _meshDirty = true;
         }
 
         private void Hook()
@@ -712,6 +744,8 @@ namespace FFXU.Runtime.Effects.Remaster
         // every burst's smoke, lights and flash into the one mesh
         private void Build(Camera camera, bool gamma)
         {
+            Builds++;
+            RecordBuiltCamera(camera, gamma);
             var eye = camera.transform;
             Vector3 eyeAt = eye.position, forward = eye.forward, right = eye.right, up = eye.up;
             // world units a pixel of a 540-line picture is wide, at distance 1
@@ -808,10 +842,34 @@ namespace FFXU.Runtime.Effects.Remaster
             EmitRibbon(n, age, PyreFlight.History, b.Radius, f.Hue, f.Seed, eyeAt, forward, pxPerDist, 3f, 7f);
         }
 
+        private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+
+        private static float Clamp01Finite(float v) => IsFinite(v) ? Mathf.Clamp01(v) : 0f;
+
         private static bool IsFinite(Vector3 v) =>
             !float.IsNaN(v.x) && !float.IsInfinity(v.x)
             && !float.IsNaN(v.y) && !float.IsInfinity(v.y)
             && !float.IsNaN(v.z) && !float.IsInfinity(v.z);
+
+        private bool CameraChanged(Camera camera, bool gamma)
+        {
+            if (!_builtValid || !ReferenceEquals(camera, _builtCam) || gamma != _builtGamma) return true;
+            var eye = camera.transform;
+            if (eye.position != _builtCamPos || eye.rotation != _builtCamRot) return true;
+            return ViewHeight(camera) != _builtViewHeight || camera.nearClipPlane != _builtNear;
+        }
+
+        private void RecordBuiltCamera(Camera camera, bool gamma)
+        {
+            _builtValid = true;
+            _builtCam = camera;
+            var eye = camera.transform;
+            _builtCamPos = eye.position;
+            _builtCamRot = eye.rotation;
+            _builtViewHeight = ViewHeight(camera);
+            _builtNear = camera.nearClipPlane;
+            _builtGamma = gamma;
+        }
 
         private static Vector3 ApplyPlacedDrift(Vector3 pos, float madeAge, float curAge, float driftScale, float phaseY)
         {
@@ -915,7 +973,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 }
             }
 
-            if (n < 2 || !anyInFront || maxLight <= 1e-4f) return;
+            if (n < 2 || !anyInFront || !(maxLight > 1e-4f)) return;
             if (_vertexCount + 2 * n > MaxVertices || _indexCount + 6 * (n - 1) > MaxIndices) return;
             EmitRibbon(n, s.Age, s.History, s.TrailScale, s.Hue, s.Seed, eyeAt, forward, pxPerDist, 1.6f, 4.2f);
         }
@@ -1021,19 +1079,27 @@ namespace FFXU.Runtime.Effects.Remaster
             }
             _vertexCount = _indexCount = 0;
             _meshDirty = false;
+            _placedDirty = false;
+            _builtValid = false;
         }
 
         private void Enqueue(ScriptableRenderContext context, Camera camera)
         {
             if (camera == null || camera != StateView3D.ClassicCamera && camera != SandboxCamera) return;
-            if (_meshDirty)
+            bool gamma = _hasGamma ? _lastGamma : !camera.allowHDR;
+            if (_meshDirty || (HasAnyActive() && CameraChanged(camera, gamma)))
             {
                 _meshDirty = false;
+                _placedDirty = false;
                 _vertexCount = _indexCount = 0;
                 if (HasAnyActive())
                 {
                     Hook();
-                    Build(camera, _hasGamma ? _lastGamma : !camera.allowHDR);
+                    Build(camera, gamma);
+                }
+                else
+                {
+                    _builtValid = false;
                 }
             }
             if (_indexCount == 0) return;
