@@ -356,10 +356,14 @@ namespace FFXU.Runtime.DebugTools
             Debug.Log($"ffx room-graph: opened (current map {_currentMap}, mode={(_is3D ? "3D" : "2D")})");
         }
 
+        internal bool IsCanvasDirtyForTest => _dirty;
+        internal RoomGraphScene3D Scene3DForTest => _scene3D;
+
         internal void Close()
         {
             if (!_open) return;
             _open = false;
+            if (_dragPointerId >= 0) _canvas?.ReleasePointer(_dragPointerId);
             _dragging = false;
             _dragPan3D = false;
             _dragPointerId = -1;
@@ -404,10 +408,17 @@ namespace FFXU.Runtime.DebugTools
         {
             if (_is3D == is3D) return;
             _is3D = is3D;
+            if (_dragPointerId >= 0) _canvas?.ReleasePointer(_dragPointerId);
             _dragging = false;
             _dragPan3D = false;
             _dragPointerId = -1;
+            _hoverByMouse = false;
+            _hoveredMap = -1;
             ApplyViewModeVisuals();
+            // Always schedule a canvas repaint on mode switch so switching 2D -> 3D immediately
+            // clears the previous 2D Painter2D mesh instead of leaving it overlaid on the 3D camera.
+            _dirty = true;
+            _canvas?.MarkDirtyRepaint();
 
             if (_open && _model != null && _layout != null)
             {
@@ -627,7 +638,7 @@ namespace FFXU.Runtime.DebugTools
                 if (_orbit.Tick(Time.unscaledDeltaTime))
                 {
                     _labelsDirty = true;
-                    if (!_hoverByMouse && HoverCardVisible) SyncCursorHoverCard();
+                    if (!_hoverByMouse && _cursorMap >= 0 && !DetailsCardVisible) SyncCursorHoverCard();
                 }
                 _scene3D.SyncCamera(_orbit, TopBarHeightPx, PanelHeight());
                 if (_scene3DDirty && _model != null)
@@ -2431,9 +2442,11 @@ namespace FFXU.Runtime.DebugTools
                 AddDetailsHeader($"Other script jumps ({room.ExternalExits.Length})");
                 foreach (int ext in room.ExternalExits)
                 {
-                    var lbl = new Label($"→ #{ext} (non-field / cutscene event)") { pickingMode = PickingMode.Ignore };
+                    var cond = _model.GetExitCondition(room.Map, ext);
+                    var lockState = cond.Evaluate(_liveState.StoryProgress);
+                    var lbl = new Label($"→ #{ext} (non-field / cutscene event)  [{ExitLockShortTag(lockState)}]") { pickingMode = PickingMode.Ignore };
                     lbl.style.fontSize = 11;
-                    lbl.style.color = TextSub;
+                    lbl.style.color = lockState == ExitLockState.Locked ? EdgeLockedColor : TextSub;
                     lbl.style.marginTop = 2;
                     _detailsLinksBox.Add(lbl);
                 }
@@ -2962,7 +2975,7 @@ namespace FFXU.Runtime.DebugTools
             _hiInOneWay.Clear();
             _highlightNeighbors.Clear();
 
-            // Batch 1: cross-region two-way curves.
+            // Batch 1: cross-region two-way curves (Open only; Locked & Unknown drawn in their own batches).
             painter.lineWidth = 1.1f;
             painter.strokeColor = dimmed ? EdgeDimTwoWay : EdgeCrossTwoWay;
             painter.BeginPath();
@@ -2971,11 +2984,12 @@ namespace FFXU.Runtime.DebugTools
                 var e = edges[i];
                 if (!e.CrossRegion || !e.TwoWay) continue;
                 if (IsIncident(e, focusMap)) { _hiTwoWay.Add(e); RecordNeighbor(e, focusMap); continue; }
+                if (_liveState.EvaluateEdge(_model, e) != ExitLockState.Open) continue;
                 AddEdgePath(painter, pos[e.From], pos[e.To], viewSize, curved: true);
             }
             painter.Stroke();
 
-            // Batch 2: cross-region one-way curves + arrowheads.
+            // Batch 2: cross-region one-way curves + arrowheads (Open only).
             painter.lineWidth = 1.1f;
             painter.strokeColor = dimmed ? EdgeDimOneWay : EdgeCrossOneWay;
             painter.BeginPath();
@@ -2989,11 +3003,12 @@ namespace FFXU.Runtime.DebugTools
                     RecordNeighbor(e, focusMap);
                     continue;
                 }
+                if (_liveState.EvaluateEdge(_model, e) != ExitLockState.Open) continue;
                 AddEdgePath(painter, pos[e.From], pos[e.To], viewSize, curved: true, arrow: true, nodeRadius: nodeRadius);
             }
             painter.Stroke();
 
-            // Batch 3: intra-region two-way lines.
+            // Batch 3: intra-region two-way lines (Open only).
             painter.lineWidth = Mathf.Clamp(1.35f * Mathf.Sqrt(_zoom), 1.0f, 2.2f);
             painter.strokeColor = dimmed ? EdgeDimTwoWay : EdgeIntraTwoWay;
             painter.BeginPath();
@@ -3002,11 +3017,12 @@ namespace FFXU.Runtime.DebugTools
                 var e = edges[i];
                 if (e.CrossRegion || !e.TwoWay) continue;
                 if (IsIncident(e, focusMap)) { _hiTwoWay.Add(e); RecordNeighbor(e, focusMap); continue; }
+                if (_liveState.EvaluateEdge(_model, e) != ExitLockState.Open) continue;
                 AddEdgePath(painter, pos[e.From], pos[e.To], viewSize, curved: false);
             }
             painter.Stroke();
 
-            // Batch 4: intra-region one-way lines + arrowheads.
+            // Batch 4: intra-region one-way lines + arrowheads (Open only).
             painter.lineWidth = Mathf.Clamp(1.35f * Mathf.Sqrt(_zoom), 1.0f, 2.2f);
             painter.strokeColor = dimmed ? EdgeDimOneWay : EdgeIntraOneWay;
             painter.BeginPath();
@@ -3020,7 +3036,21 @@ namespace FFXU.Runtime.DebugTools
                     RecordNeighbor(e, focusMap);
                     continue;
                 }
+                if (_liveState.EvaluateEdge(_model, e) != ExitLockState.Open) continue;
                 AddEdgePath(painter, pos[e.From], pos[e.To], viewSize, curved: false, arrow: true, nodeRadius: nodeRadius);
+            }
+            painter.Stroke();
+
+            // Batch 4a: unknown-condition edges drawn in muted slate-grey (matching 3D and top-bar legend).
+            painter.lineWidth = Mathf.Clamp(1.25f * Mathf.Sqrt(_zoom), 0.95f, 2.0f);
+            painter.strokeColor = dimmed ? EdgeUnknownDimColor : EdgeUnknownColor;
+            painter.BeginPath();
+            for (int i = 0; i < edges.Count; i++)
+            {
+                var e = edges[i];
+                if (IsIncident(e, focusMap)) continue;
+                if (_liveState.EvaluateEdge(_model, e) != ExitLockState.Unknown) continue;
+                AddEdgePath(painter, pos[e.From], pos[e.To], viewSize, curved: e.CrossRegion, arrow: !e.TwoWay, nodeRadius: nodeRadius);
             }
             painter.Stroke();
 
@@ -3047,7 +3077,7 @@ namespace FFXU.Runtime.DebugTools
                 for (int i = 0; i < _hiTwoWay.Count; i++)
                 {
                     var e = _hiTwoWay[i];
-                    if (_liveState.EvaluateEdge(_model, e) == ExitLockState.Locked) continue;
+                    if (_liveState.EvaluateEdge(_model, e) != ExitLockState.Open) continue;
                     AddEdgePath(painter, pos[e.From], pos[e.To], viewSize, curved: e.CrossRegion);
                 }
                 painter.Stroke();
@@ -3060,7 +3090,7 @@ namespace FFXU.Runtime.DebugTools
                 for (int i = 0; i < _hiOutOneWay.Count; i++)
                 {
                     var e = _hiOutOneWay[i];
-                    if (_liveState.EvaluateEdge(_model, e) == ExitLockState.Locked) continue;
+                    if (_liveState.EvaluateEdge(_model, e) != ExitLockState.Open) continue;
                     AddEdgePath(painter, pos[e.From], pos[e.To], viewSize, curved: e.CrossRegion, arrow: true, nodeRadius: nodeRadius, arrowScale: 1.25f);
                 }
                 painter.Stroke();
@@ -3073,11 +3103,25 @@ namespace FFXU.Runtime.DebugTools
                 for (int i = 0; i < _hiInOneWay.Count; i++)
                 {
                     var e = _hiInOneWay[i];
-                    if (_liveState.EvaluateEdge(_model, e) == ExitLockState.Locked) continue;
+                    if (_liveState.EvaluateEdge(_model, e) != ExitLockState.Open) continue;
                     AddEdgePath(painter, pos[e.From], pos[e.To], viewSize, curved: e.CrossRegion, arrow: true, nodeRadius: nodeRadius, arrowScale: 1.25f);
                 }
                 painter.Stroke();
             }
+            // Highlighted unknown incident edges in slate-grey.
+            painter.lineWidth = hiWidth;
+            painter.strokeColor = EdgeUnknownColor;
+            painter.BeginPath();
+            for (int i = 0; i < _hiTwoWay.Count; i++)
+                if (_liveState.EvaluateEdge(_model, _hiTwoWay[i]) == ExitLockState.Unknown)
+                    AddEdgePath(painter, pos[_hiTwoWay[i].From], pos[_hiTwoWay[i].To], viewSize, curved: _hiTwoWay[i].CrossRegion);
+            for (int i = 0; i < _hiOutOneWay.Count; i++)
+                if (_liveState.EvaluateEdge(_model, _hiOutOneWay[i]) == ExitLockState.Unknown)
+                    AddEdgePath(painter, pos[_hiOutOneWay[i].From], pos[_hiOutOneWay[i].To], viewSize, curved: _hiOutOneWay[i].CrossRegion, arrow: true, nodeRadius: nodeRadius, arrowScale: 1.25f);
+            for (int i = 0; i < _hiInOneWay.Count; i++)
+                if (_liveState.EvaluateEdge(_model, _hiInOneWay[i]) == ExitLockState.Unknown)
+                    AddEdgePath(painter, pos[_hiInOneWay[i].From], pos[_hiInOneWay[i].To], viewSize, curved: _hiInOneWay[i].CrossRegion, arrow: true, nodeRadius: nodeRadius, arrowScale: 1.25f);
+            painter.Stroke();
             // Highlighted locked incident edges in vivid red.
             painter.lineWidth = hiWidth;
             painter.strokeColor = EdgeLockedColor;
@@ -3295,6 +3339,11 @@ namespace FFXU.Runtime.DebugTools
                 lbl.style.fontSize = headerFontSize;
                 Color accent = box.Info.Color;
                 lbl.style.color = Color.Lerp(accent, TextCream, 0.55f);
+                // Reset 3D chip styles so switching 3D -> 2D never leaves dark chip boxes over 2D region headers.
+                lbl.style.backgroundColor = Color.clear;
+                lbl.style.paddingLeft = lbl.style.paddingRight = 0;
+                lbl.style.paddingTop = lbl.style.paddingBottom = 0;
+                lbl.style.borderTopLeftRadius = lbl.style.borderTopRightRadius = lbl.style.borderBottomLeftRadius = lbl.style.borderBottomRightRadius = 0;
                 float lx = tl.x + 5f;
                 float ly = tl.y + Mathf.Max(1f, (headerH - headerFontSize - 3f) * 0.5f);
                 float maxW = Mathf.Max(20f, w - 10f);
@@ -3438,6 +3487,9 @@ namespace FFXU.Runtime.DebugTools
                 Color accent = reg.Info.Color;
                 lbl.style.color = Color.Lerp(accent, TextCream, 0.58f);
                 lbl.style.backgroundColor = new Color(0.05f, 0.13f, 0.19f, 0.78f);
+                lbl.style.paddingLeft = lbl.style.paddingRight = 5;
+                lbl.style.paddingTop = lbl.style.paddingBottom = 1;
+                lbl.style.borderTopLeftRadius = lbl.style.borderTopRightRadius = lbl.style.borderBottomLeftRadius = lbl.style.borderBottomRightRadius = 3;
                 lbl.style.left = lx;
                 lbl.style.top = ly;
                 lbl.style.maxWidth = estW;

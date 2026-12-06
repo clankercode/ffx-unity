@@ -254,8 +254,8 @@ namespace FFXU.Runtime.DebugTools
             return state switch
             {
                 RoomGraphInputState.Card => hasEntrancePicker
-                    ? $"↑↓: rows    ←→: entrance    {south}: apply    {east}: back"
-                    : $"↑↓: rows    {south}: apply    {east}: back",
+                    ? $"↑↓: rows    ←→: entrance    {south}: apply    {lb}: {(is3D ? "2D" : "3D")}    {east}: back"
+                    : $"↑↓: rows    {south}: apply    {lb}: {(is3D ? "2D" : "3D")}    {east}: back",
                 RoomGraphInputState.Search =>
                     $"D-pad/L-stick: matches    {south}: jump    {east}: cancel",
                 _ => is3D
