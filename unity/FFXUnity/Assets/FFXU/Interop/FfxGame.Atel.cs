@@ -48,6 +48,34 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_atel_block_checksum(IntPtr g, uint controller, out ulong outHash, out uint outLen);
 
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern void ffxu_enable_atel_shadow();
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_atel_shadow_log(uint update, out NativeMethods.Buffer result);
+
+        private static bool _noAtelShadow;
+
+        /// <summary>Lane C2: records the game's Atel interpreter from the next boot on (before <see cref="Start"/>;
+        /// <c>--shadow</c>). False when the loaded plug-in lacks it.</summary>
+        public static bool EnableAtelShadow()
+        {
+            try { ffxu_enable_atel_shadow(); return true; }
+            catch (EntryPointNotFoundException) { _noAtelShadow = true; return false; }
+        }
+
+        /// <summary>
+        /// Lane C2: copies the Atel record of the update that ended at the boundary whose snapshot counts
+        /// <paramref name="update"/> into <paramref name="buffer"/> (grown if needed; native/include/ffx_unity_atel.h).
+        /// Returns the byte length, 0 when it is not kept, -1 when the plug-in has no record.
+        /// </summary>
+        public static int AtelShadowLogInto(uint update, ref byte[] buffer)
+        {
+            if (_noAtelShadow) return -1;
+            try { return CopyInto(ffxu_atel_shadow_log(update, out var b), b, ref buffer); }
+            catch (EntryPointNotFoundException) { _noAtelShadow = true; return -1; }
+        }
+
         private bool _noAtelDisasm;
         private bool _noAtelWorkers;
         private bool _noAtelBreaks;

@@ -41,6 +41,10 @@ namespace FFXU.Shadow
         private long _lastUpdate = -1;
         private double _deadline = double.PositiveInfinity;
         private bool _finished, _broken;
+        // lane C2: --shadow-lockstep holds the game at every boundary until the update is checked, then steps one
+        private bool _lockstep, _held;
+        private long _stepAsked = -1;
+        private double _stepAt;
         private string? _pendingResult;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -57,6 +61,8 @@ namespace FFXU.Shadow
             _checkpoints.Add(new RoomScriptCheckpoint());
             _checkpoints.Add(new BattleStartCheckpoint());
             _checkpoints.Add(new MessageCheckpoint());
+            _lockstep = GameSettings.Flag("shadow-lockstep");
+            _checkpoints.Add(new AtelVmCheckpoint(_lockstep, GameSettings.Int("shadow-plant", -1)));
             _checkpoints.AddRange(Extra);
             int seconds = GameSettings.Int("shadow-seconds", 0);
             if (seconds > 0) _deadline = Time.realtimeSinceStartupAsDouble + seconds;
@@ -88,6 +94,7 @@ namespace FFXU.Shadow
             if (host.View.Current is not { } snapshot) return;
             if (_context == null && !Begin(host, game)) return;
             var c = _context!;
+            if (_lockstep && !Hold(host, game, snapshot.Update)) return;
             if (_pendingResult != null)
             {
                 c.RequestResult = _pendingResult;
@@ -113,6 +120,44 @@ namespace FFXU.Shadow
                 }
                 _report.Cost(cp.Name, active, _clock.Elapsed.TotalMilliseconds);
             }
+            if (_lockstep) StepOne(game, snapshot.Update);
+        }
+
+        /// <summary>Lockstep: the game is held at a boundary before an update is looked at. False while waiting for
+        /// the hold or for the step asked to arrive (a step lands as the next snapshot).</summary>
+        private bool Hold(GameHost host, FfxGame game, uint update)
+        {
+            if (!_held)
+            {
+                host.HoldPause(this, true, out bool refused);
+                if (refused)
+                {
+                    _lockstep = false;
+                    _report.Note("lockstep refused by the game: " + game.LastError);
+                    return true;
+                }
+                _held = true;
+                _report.Run["lockstep"] = "on";
+            }
+            if (!game.IsPaused) return false;
+            if (_stepAsked >= 0 && update <= _stepAsked)
+            {
+                // the step has not shown yet; a lost one is asked for again after a second
+                if (Time.realtimeSinceStartupAsDouble - _stepAt > 1.0) { _stepAsked = -1; StepOne(game, update); }
+                return false;
+            }
+            return true;
+        }
+
+        private void StepOne(FfxGame game, uint update)
+        {
+            if (!game.Step(1))
+            {
+                _report.Note($"lockstep: the step after update {update} was refused: {game.LastError}");
+                return;
+            }
+            _stepAsked = update;
+            _stepAt = Time.realtimeSinceStartupAsDouble;
         }
 
         private bool Begin(GameHost host, FfxGame game)
@@ -142,11 +187,19 @@ namespace FFXU.Shadow
 
         private void OnApplicationQuit() => Finish(quit: false);
 
+        private void ReleaseHold()
+        {
+            if (!_held) return;
+            _held = false;
+            if (GameHost.Instance is { } host) host.HoldPause(this, false);
+        }
+
         /// <summary>Ends the run: the checkpoints report what never came, the report is written and summarised.</summary>
         public void Finish(bool quit)
         {
             if (_finished) return;
             _finished = true;
+            ReleaseHold();
             if (_context != null)
                 foreach (var cp in _checkpoints)
                 {
@@ -189,7 +242,8 @@ namespace FFXU.Shadow
         private static string ReplayArgs()
         {
             var parts = new List<string> { "--shadow" };
-            foreach (var name in new[] { "devsave", "battle", "language", "look" })
+            if (GameSettings.Flag("shadow-lockstep")) parts.Add("--shadow-lockstep");
+            foreach (var name in new[] { "devsave", "battle", "language", "look", "shadow-plant" })
                 if (GameSettings.Arg(name) is { } v) parts.Add($"--{name}={v}");
             return string.Join(" ", parts);
         }
@@ -203,6 +257,8 @@ namespace FFXU.Shadow
             public int BattleView(ref byte[] buffer) => _game.BattleView(ref buffer);
             public int BattleCameras(byte[] buffer) => _game.BattleCameras(buffer);
             public bool RequestBattle(int field, int group, int formation) => _game.RequestBattle(field, group, formation);
+            public int AtelWorkers(ref byte[] buffer) => _game.AtelWorkersInto(ref buffer);
+            public int AtelShadowLog(uint update, ref byte[] buffer) => FfxGame.AtelShadowLogInto(update, ref buffer);
         }
     }
 }

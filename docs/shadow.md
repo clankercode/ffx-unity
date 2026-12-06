@@ -93,7 +93,51 @@ message text, battle view and cameras). Rules: compare only fields both sides ha
 field one name and the exact place as the path; never write to the game; keep `Observe` cheap when the trigger has not
 fired (it is timed as idle).
 
-C2's first checkpoint: run the C# Atel VM for the update the snapshot ended, then compare each worker's PC, wait state
-and entry with B68's live workers (`ffxu_atel_workers`, "ATLW") and the snapshot's script variables. The native side
-gives those per update already; what C2 needs from the harness is a lockstep mode (pause, step one update, compare) for
-the VM, since a VM that falls one update behind must not be compared against the next update's state.
+## atelVm (C2)
+
+The C# Atel VM (`FFXU.Game.Atel.Vm`, game/README.md "C2") runs beside the game on the game's own record of its
+interpreter. With `--shadow` the player calls `ffxu_enable_atel_shadow` before the boot; the native core then chains
+`Script_Run` and `AtelDecodeSignal` (both ported in ffx-rust) and runs each top-level call on the main thread through
+ffx-rust's own interpreter over a recording host (`native/ffx-unity-core/src/atel_shadow.rs`). Without `--shadow`
+nothing is hooked. The record of an update is filed at the next frame boundary under that boundary's snapshot count and
+kept for the last eight updates (`ffxu_atel_shadow_log`; the format is in `native/include/ffx_unity_atel.h`).
+
+The record splits each call into epochs at its external calls (game functions; natives' start, poll and finish). Per
+epoch it holds every 64-byte line the interpreter touched, as it was before the first touch (the seed), every line it
+wrote, as it was at the epoch's end, the opcodes run and the external call with its arguments and result.
+`AtelLogReplay` gives the C# VM exactly those seeds, answers each external call from the record after checking its
+address and arguments, and compares:
+
+| Field | C# | native | rule |
+| --- | --- | --- | --- |
+| `instruction` | the opcode and operand the C# VM runs next | the record's `I` | exact, in order |
+| `call` | the game function and words the C# VM calls | the record's `C` | exact |
+| `native.args` | native id, worker, argument block, stack | the record's `N`/`P`/`F` | exact |
+| `ctrl.worker.<field>` (and `ctrl.storage0`, `ctrl.0x...`, `memory`) | each byte the C# VM wrote in the epoch | the record's `W` lines | exact, lines in address order; the path names the first byte that differs |
+| `result` | `Script_Run`'s return | the record's `E` | exact |
+| `call` (a match) | one check per top-level call that replayed to its end with all of the above the same | | |
+
+A line is the unit: a line written on one side and not the other is a mismatch of that line. Reads of lines the record
+never seeded fail as `memory` (the VM read something the game's interpreter did not). An `idiv` fault the game would
+take fails as `fault`.
+
+Every top-level call starts from the record's seeds, so nothing carries over from one call to the next and a mismatch
+never spoils the rest of the update: the call that mismatched is the re-seed (`run.atelVm.reseeds`). The first mismatch
+is kept with the call it happened in, the worker's last 16 instructions (C#'s) and the record's arguments of the
+external call where it showed (`run.atelVm.firstMismatch` and the notes).
+
+`--shadow-lockstep` holds the game at every boundary through the shared pause gate (`GameHost.HoldPause`), checks the
+update that just ended, then steps one (`ffxu_step(1)`), so no update is skipped. In lockstep the workers that ran are
+also compared with B68's live sample at the same boundary (`ffxu_atel_workers`, "ATLW"): `worker.entry`,
+`worker.level`, `worker.wait`, `worker.pc` (paths `atelVm.ctrl[N].worker[I].level[L].pc`), from the C# VM's view of the
+update's end. Without lockstep updates the player drew no frame for are skipped and counted.
+
+`--shadow-plant=N` flips bit 0 of the first integer add (`14`) the C# VM runs from instruction N on, once: the replay
+must report it (`atelVm.ctrl.worker.local` or the stack slot it lands in) and `--shadow-strict` exits 1.
+
+Run totals (`run.atelVm.*`): `calls`, `callsMatched`, `callsMismatched`, `reseeds`, `instructions`, `externalCalls`,
+`nativesReplayed`, `linesCompared`, `workerChecks`, `lockstep`.
+
+What slice 1 does not do: the natives themselves and the driver (`Atel_RunCtrlWorkers`) stay the game's; the C# VM
+runs from the record's seeds, not its own state across updates. Slice 2 moves the natives and the driver to C# and lets
+the VM keep its state.

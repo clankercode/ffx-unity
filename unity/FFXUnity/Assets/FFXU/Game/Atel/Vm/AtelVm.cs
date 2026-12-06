@@ -45,6 +45,9 @@ namespace FFXU.Game.Atel.Vm
         /// <summary>Where the plant fired (worker, PC, the right and the flipped value), or null.</summary>
         public string? Planted { get; private set; }
 
+        /// <summary>Called before each instruction runs (worker, PC, opcode, operand): the replay checks it there.</summary>
+        public Action<uint, uint, byte, uint>? OnInstruction { get; set; }
+
         private readonly Dictionary<uint, AtelTraceEntry[]> _trace = new();
         private readonly Dictionary<uint, int> _traceAt = new();
 
@@ -474,6 +477,7 @@ namespace FFXU.Game.Atel.Vm
                     }
                     Trace(w, pc, op, operand);
                     Instructions++;
+                    OnInstruction?.Invoke(w, pc, op, operand);
                     next = Execute(r, op, operand);
                     break;
                 }

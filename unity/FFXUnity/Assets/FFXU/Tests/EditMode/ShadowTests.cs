@@ -292,6 +292,8 @@ public sealed class ShadowTests
         public int BattleCameras(byte[] buffer) => 0;
         public bool Asked;
         public bool RequestBattle(int field, int group, int formation) => Asked = true;
+        public int AtelWorkers(ref byte[] buffer) => 0;
+        public int AtelShadowLog(uint update, ref byte[] buffer) => -1;
     }
 
     [Test]

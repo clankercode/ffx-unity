@@ -12,6 +12,12 @@ applies the carried patches listed in `docs/upstream/carried-patches.txt`
 loader adapts `ffx-host/src/harness.rs` from the pinned ffx-rust submodule
 under those same licences; copyright (c) 2026 the ffx-rust contributors.
 
+The C# Atel VM (`unity/FFXUnity/Assets/FFXU/Game/Atel/Vm/`, lane C2) follows
+ffx-rust's `ffx-script` interpreter (`src/vm/bridge/run.rs`, `signal.rs`,
+`bridge.rs`) and `ffx-bridge`'s x87 rules (`src/x87.rs`), and the native record
+it replays (`native/ffx-unity-core/src/atel_shadow.rs`) runs that interpreter;
+both under those same licences, copyright (c) 2026 the ffx-rust contributors.
+
 The live text adapter uses the ffx-rust `ffx-system`, `ffx-battle`,
 `ffx-kernel`, and `ffx-text` ports for macro and character handling under
 those same terms. No dictionary or character-table data is bundled.
