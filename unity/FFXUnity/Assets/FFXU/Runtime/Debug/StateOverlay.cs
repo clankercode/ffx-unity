@@ -60,7 +60,7 @@ namespace FFXU.Runtime
                 bool shift = keys.leftShiftKey.isPressed || keys.rightShiftKey.isPressed;
                 SetMode(host, shift && !_compact, !shift && !_full);
             }
-            if (_compact || _full) UI.SafeArea.SyncReference(_panel);
+            if (_compact || _full) DevPanelScale.Apply(_panel, Screen.width, Screen.height);
             double now = Time.realtimeSinceStartupAsDouble;
             if ((!_compact && !_full && !_request) || now < _next) return;
             _next = now + .25;
@@ -132,6 +132,16 @@ namespace FFXU.Runtime
             if (GameHost.Instance is { } host && !_automation && on != _compact) SetMode(host, on, false);
         }
 
+        /// <summary>Lane B101: shows or hides the full developer panel (F12), for self-checks.</summary>
+        internal void ShowFull(bool on)
+        {
+            if (GameHost.Instance is { } host && !_automation && on != _full) SetMode(host, false, on);
+        }
+
+        internal float PanelScale => _panel != null ? _panel.scale : 0f;
+        internal VisualElement? PanelRoot => _layer != null ? _layer.GetComponent<UIDocument>()?.rootVisualElement : null;
+        internal string CurrentPage => _page;
+
         private void SetMode(GameHost host, bool compact, bool full)
         {
             _compact = compact; _full = full; FullOpen = full && enabled;
@@ -148,9 +158,7 @@ namespace FFXU.Runtime
         private void CreatePanel()
         {
             _panel = ScriptableObject.CreateInstance<PanelSettings>();
-            _panel.scaleMode = PanelScaleMode.ScaleWithScreenSize;
-            _panel.referenceResolution = UI.SafeArea.Reference(Screen.width, Screen.height);
-            _panel.screenMatchMode = PanelScreenMatchMode.Expand;
+            DevPanelScale.Apply(_panel, Screen.width, Screen.height);
             _panel.sortingOrder = 42;
             _panel.themeStyleSheet = Resources.Load<ThemeStyleSheet>("StateOverlayTheme");
             _layer = new GameObject("Developer panel");
@@ -249,6 +257,14 @@ namespace FFXU.Runtime
             keep.style.marginLeft = 12;
             saves.Add(keep);
             card.Add(saves);
+            // lane B88: hide the room's sky (domes and cloud layers), live, to see water and falls in front of it
+            var sky = new Toggle("Hide the sky (flat grey behind the room; --no-sky)") { value = SkyToggle.Hidden };
+            sky.RegisterValueChangedCallback(e =>
+            {
+                SkyToggle.Hidden = e.newValue;
+                SetStatus(e.newValue ? "The sky is hidden: the room clears to flat grey." : "The sky is drawn again.");
+            });
+            card.Add(sky);
             _status.text = _response;
             card.Add(_status);
             var pages = new VisualElement(); pages.style.flexDirection = FlexDirection.Row;

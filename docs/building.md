@@ -5,11 +5,11 @@ Install the standalone Unity CLI (`unity` on `PATH`) and sign into it. Install t
 From the repository root:
 
 ```sh
-tools/unity.sh check         # Unity startup/import + Editor compile verdict; prints compiler errors
+tools/unity.sh check         # quick dotnet compile when the generated projects are current; Unity editor fallback
 tools/unity.sh test          # Unity Test Framework, EditMode
 tools/unity.sh test PlayMode # Unity Test Framework, PlayMode
 tools/unity.sh build win64   # .build/player/win64/FFXUnity.exe
-tools/unity.sh build linux64 # .build/player/linux64/FFXUnity.x86_64
+tools/unity.sh build linux64 # .build/player/linux64/FFXUnity.x86_64 (reused for C#-only changes when possible)
 tools/unity.sh settings      # effective PlayerSettings and graphics API defaults
 ```
 
@@ -39,7 +39,9 @@ tools/unity.sh quickbuild # fast .NET check against Unity-generated project file
 tools/check-all.sh        # quickbuild, Unity compile, EditMode tests, privacy check
 ```
 
-`quickbuild` compiles with C# 9, matching this Unity version. It holds the editor lock while it builds. While an interactive editor has the project open, the editor commands run in a mirror (`.scratch/unity-mirror/`); the mirror is shared, so `quickbuild` first copies your sources into it again (another lane may have synced its own since your `csproj`); run `csproj` again after adding or removing source files, and use `FFXU_UNITY_SOURCE=head` to check only what is committed (lanes share one working tree). It does not import Unity assets, update project references or replace the Unity compile/test. The generated `.csproj`, `.sln` and `.slnx` files and build products are ignored. Use `check` or `test` before handing off a change.
+`quickbuild` compiles with C# 9, matching this Unity version, under the checkout's light `.scratch/quickbuild.lock`; it takes no machine-wide build or Unity slot. `check` uses the same quick path when the generated project files' stamp is current and falls back to the editor when they are stale (new/removed source files, asmdef, package or project-setting changes), saying why. `FFXU_UNITY_CHECK_MODE=quick|editor` forces one path; the default is `auto`. A quick compiler error is reported directly and is not hidden by an editor fallback. `csproj` writes the stamp used by `check`; run it after adding or removing source files or changing asmdefs/packages so the first quick check does not have to fall back. While an interactive editor has the project open, the editor commands run in a mirror (`.scratch/unity-mirror/`); the mirror is shared, so `quickbuild` first copies your sources into it again (another lane may have synced its own since your `csproj`). Use `FFXU_UNITY_SOURCE=head` to check only what is committed. The quick path does not import Unity assets or replace the Unity compile/test before handing off a change. The generated `.csproj`, `.sln` and `.slnx` files and build products are ignored.
+
+A Linux player build reuses the previous player when only C# file contents changed: `dotnet` rebuilds the generated projects and only the changed managed DLLs are copied into the existing Mono player. `tools/unity.sh build linux64 --scripts-only` requires that path; `--full` forces the full Unity build. Assets, asmdefs, package/project settings, release defines or a non-Mono backend need the full build. `tools/test-box.sh (not published) sync` checksums the player tree, so a scripts-only build transfers only the changed DLLs and the native plug-in only when its bytes change.
 
 To keep a batch Editor open for CLI commands, run `tools/unity.sh open` in a separate terminal. It holds the Editor lock until closed; do not run another Editor command that starts a process while it is open. From a second terminal:
 
