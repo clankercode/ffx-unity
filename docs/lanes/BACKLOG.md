@@ -757,8 +757,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   - Other looks, not wisps: Macalania's diamond motes, the Farplane's ribbons, the aurora curtains, Guadosalam's orbs.
   - A Settings › Graphics row for the fire (only `--fire=off` today).
 - **B113 relief-strength follow-ups** (landed 60d67be7; review `.scratch/relief-strength/REVIEW.md`, owner check 112):
-  - `FloraJointPlants` still scatters grass and fern tufts indoors (56 in klyt10, 1209 in bsyt00). Gate them by
-    `RoomIndoorFactor` / `NaturalRoom` for every room, with a census.
+  - ~~`FloraJointPlants` still scatters grass and fern tufts indoors (56 in klyt10, 1209 in bsyt00).~~ Done by B126
+    `indoor-tufts` (landed 13c06381, owner check 122): one rule, `PathPavingRules.ComputeJointPlantDensityScale`
+    (natural room and `IndoorFactor` < 0.85); census 224 rooms, 113 → 13 with joint plants, 0 natural-outdoor
+    regressions. Follow-ups: `FloraVines.Clear()` doesn't reset `BuildMs` (R12); an EditMode assertion that
+    `FloraJointPlants.Clear()` resets `BuildMs`.
 - **B109 pyrefly-count follow-ups** (landed 77d3168e; review on `lane/pyrefly-count`, owner check 111):
   - Optional CPU polish: Burst-compile `PyreSmoke.Build`/`EmitRibbon`. At the 192-fly cap the main thread is
     8.67 ms mean but 10.68 / 12.48 ms p95/p99 on Mono.

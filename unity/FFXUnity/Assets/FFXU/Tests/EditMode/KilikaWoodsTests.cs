@@ -396,6 +396,82 @@ namespace FFXU.Tests.EditMode
             Assert.That(edgeHits, Is.GreaterThan(centerHits * 2), "path edges should be much denser than walking center");
         }
 
+        // ---- Lane B126 (indoor-tufts): room-level natural + indoor gate for joint plants ----
+
+        [Test]
+        public void JointPlantRoomRuleClearsIndoorsAndTownsAndPreservesOpenNaturalRooms()
+        {
+            // 1. Open natural outdoor room (e.g. Kilika woods, Besaid village, Mi'ihen road): full density (1.0)
+            float openNatural = PathPavingRules.ComputeJointPlantDensityScale(naturalRoom: true, indoorFactor: 0f);
+            Assert.That(openNatural, Is.EqualTo(1f), "open natural outdoor room keeps exact 1.0 density");
+
+            // 2. Enclosed indoor temple/cloister (not natural, indoorFactor = 1): strictly 0
+            float indoorTemple = PathPavingRules.ComputeJointPlantDensityScale(naturalRoom: false, indoorFactor: 1f);
+            Assert.That(indoorTemple, Is.EqualTo(0f), "indoor temple gets zero joint plants");
+
+            // 3. Enclosed indoor room that still passes IsNaturalRoom (e.g. green indoor floor/carpet): strictly 0
+            float indoorNatural = PathPavingRules.ComputeJointPlantDensityScale(naturalRoom: true, indoorFactor: 1f);
+            float nearFullIndoor = PathPavingRules.ComputeJointPlantDensityScale(naturalRoom: true, indoorFactor: PathPavingRules.MaxJointPlantIndoorFactor);
+            Assert.That(indoorNatural, Is.EqualTo(0f), "enclosed indoor room gets zero even if naturalRoom=true");
+            Assert.That(nearFullIndoor, Is.EqualTo(0f), "indoor factor at or above MaxJointPlantIndoorFactor drops to zero");
+
+            // 4. Open town, harbour, ship deck or marble plaza (naturalRoom=false, indoorFactor=0): strictly 0
+            float townPlaza = PathPavingRules.ComputeJointPlantDensityScale(naturalRoom: false, indoorFactor: 0f);
+            Assert.That(townPlaza, Is.EqualTo(0f), "non-natural town/ship/plaza gets zero joint plants");
+
+            // 5. Partly covered natural room (0 < indoorFactor < MaxJointPlantIndoorFactor): smooth taper
+            float lowCover = PathPavingRules.ComputeJointPlantDensityScale(naturalRoom: true, indoorFactor: .20f);
+            float midCover = PathPavingRules.ComputeJointPlantDensityScale(naturalRoom: true, indoorFactor: .50f);
+            float highCover = PathPavingRules.ComputeJointPlantDensityScale(naturalRoom: true, indoorFactor: .75f);
+            Assert.That(lowCover, Is.LessThan(1f).And.GreaterThan(midCover), "more enclosure strictly lowers density");
+            Assert.That(midCover, Is.GreaterThan(highCover).And.GreaterThan(0f), "partly covered keeps reduced density");
+            Assert.That(highCover, Is.GreaterThan(0f).And.LessThan(.25f), "near-threshold enclosure is sparse");
+
+            // 6. ComputeData end-to-end: scale 0 returns null (0 items, 0 work); scale 1 matches full; partial scale reduces items
+            var px = MakeSyntheticPavingTexture(64, withMossyEdges: false);
+            var relief = PathRelief.Analyze(px, 64);
+            var sources = new List<FloraJointPlants.ExtractedPathSource>
+            {
+                new FloraJointPlants.ExtractedPathSource
+                {
+                    MaterialIndex = 0,
+                    Verts = new[]
+                    {
+                        new Vector3(0, 0, 0), new Vector3(0, 0, 10),
+                        new Vector3(10, 0, 0), new Vector3(10, 0, 10),
+                    },
+                    Norms = new[] { Vector3.up, Vector3.up, Vector3.up, Vector3.up },
+                    Uvs = new[] { new Vector2(0, 0), new Vector2(0, 2), new Vector2(2, 0), new Vector2(2, 2) },
+                    Cols = System.Array.Empty<Color>(),
+                    Tris = new[] { 0, 1, 2, 2, 1, 3 },
+                    ToWorld = Matrix4x4.Scale(Vector3.one * 10f),
+                    Kind = PathKind.PavedStone,
+                    Relief = relief,
+                },
+            };
+
+            var indoorData = FloraJointPlants.ComputeData(sources, floor: null, waterLevel: null, highQuality: true,
+                densityScale: PathPavingRules.ComputeJointPlantDensityScale(naturalRoom: false, indoorFactor: 1f));
+            Assert.That(indoorData, Is.Null, "indoor densityScale=0 short-circuits to null");
+
+            var townData = FloraJointPlants.ComputeData(sources, floor: null, waterLevel: null, highQuality: true,
+                densityScale: PathPavingRules.ComputeJointPlantDensityScale(naturalRoom: false, indoorFactor: 0f));
+            Assert.That(townData, Is.Null, "town densityScale=0 short-circuits to null");
+
+            var fullData = FloraJointPlants.ComputeData(sources, floor: null, waterLevel: null, highQuality: true,
+                densityScale: PathPavingRules.ComputeJointPlantDensityScale(naturalRoom: true, indoorFactor: 0f));
+            Assert.That(fullData, Is.Not.Null);
+            int fullCount = fullData!.TuftCount + fullData.MossCount + fullData.FernCount;
+            Assert.That(fullCount, Is.GreaterThan(40), "open natural room keeps full joint plant scatter");
+
+            var partialData = FloraJointPlants.ComputeData(sources, floor: null, waterLevel: null, highQuality: true,
+                densityScale: PathPavingRules.ComputeJointPlantDensityScale(naturalRoom: true, indoorFactor: .425f));
+            Assert.That(partialData, Is.Not.Null);
+            int partialCount = partialData!.TuftCount + partialData.MossCount + partialData.FernCount;
+            Assert.That(partialCount, Is.GreaterThan(0).And.LessThan(fullCount),
+                "partly covered natural room produces fewer joint plants than open outdoor room");
+        }
+
         [Test]
         public void VinePlacementHangsFromSurfacesClearsWalkPathHeadroomAndNeverFloats()
         {
