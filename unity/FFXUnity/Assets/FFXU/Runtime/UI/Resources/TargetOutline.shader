@@ -178,5 +178,26 @@ Shader "Hidden/FFXU/UI/TargetOutline"
             half4 Frag(Varyings i) : SV_Target { return half4(_ffx_target_mask_value); }
             ENDHLSL
         }
+        Pass
+        {
+            Name "IdFallback"
+            Cull Off ZWrite On ZTest LEqual
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma target 3.5
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            float4 _ffx_target_mask_value;
+            struct Attributes { float4 positionOS : POSITION; };
+            struct Varyings { float4 positionCS : SV_POSITION; };
+            Varyings Vert(Attributes v)
+            {
+                Varyings o;
+                o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
+                return o;
+            }
+            half4 Frag(Varyings i) : SV_Target { return half4(_ffx_target_mask_value); }
+            ENDHLSL
+        }
     }
 }

@@ -105,6 +105,7 @@ Shader "FFXU/Classic/Cloth"
         Pass
         {
             Name "TargetMask"
+            Tags { "LightMode"="FFXU_TargetMask" }
             Cull [_Cull]
             ZTest LEqual
             ZWrite Off
@@ -121,6 +122,7 @@ Shader "FFXU/Classic/Cloth"
         Pass
         {
             Name "TargetId"
+            Tags { "LightMode"="FFXU_TargetId" }
             Cull [_Cull]
             ZTest LEqual
             ZWrite On

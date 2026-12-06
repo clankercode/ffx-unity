@@ -1,12 +1,18 @@
 #nullable enable
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using FFXU.Api;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.Media;
+using FFXU.Runtime.UI.Battle.Overdrive;
+using Unity.Profiling;
 using UnityEngine;
+using Debug = UnityEngine.Debug;
 
 namespace FFXU.Runtime.UI.Battle
 {
@@ -33,6 +39,13 @@ namespace FFXU.Runtime.UI.Battle
         private readonly StringBuilder _summary = new();
         private BattleWalkCheck? _mouse;
         private bool _spedUp;
+        // Part 1 click / sin-fin / cost state
+        private int _p1Actor = -1, _p1InitialCursor = -1, _p1Chooser = -1, _p1Aims, _p1Confirms, _trackHoverActor = -1;
+        private Vector2 _p1Point;
+        private FrameClip? _clip;
+        private bool _clipOn;
+        private int _clipTail = -1;
+        private bool _costStarted;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -51,12 +64,37 @@ namespace FFXU.Runtime.UI.Battle
             _phaseAt = _started;
             _mouse = new BattleWalkCheck { Skip = true };
             _mouse.Click(null, Vector2.zero);
+            if (GameSettings.Arg("battle-ux-clip") is { } cdir)
+            {
+                string full = Path.IsPathRooted(cdir) ? cdir : Path.Combine(Paths.Data, cdir);
+                Directory.CreateDirectory(full);
+                _clip = new FrameClip(full, 1500);
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = 60;
+                StartCoroutine(RecordClip());
+            }
         }
 
         private void OnDestroy()
         {
+            _clip?.Close();
             _mouse?.Release();
+            BattleTargetOutline.BenchmarkOff = false;
+            BattleTargetOutline.Measure = false;
             if (_spedUp && GameHost.Instance?.Game is { } g) g.SetSpeed(1.0);
+        }
+
+        private IEnumerator RecordClip()
+        {
+            var end = new WaitForEndOfFrame();
+            while (_clipTail != 0)
+            {
+                yield return end;
+                if (_clip == null || !_clipOn) continue;
+                if (GameHost.Instance?.View.Current is not { } s) continue;
+                if (_clipTail > 0) _clipTail--;
+                _clip.Frame(s.Update);
+            }
         }
 
         private void LateUpdate()
@@ -75,6 +113,14 @@ namespace FFXU.Runtime.UI.Battle
 
             if (_pendingShot.Length > 0)
             {
+                // Keep hover pointer locked onto a moving target (e.g. Sin's orbiting battle camera) without spamming Move every frame.
+                if (_trackHoverActor >= 0 && ui.Battle.Outline.TryFindPanelPoint(_trackHoverActor,
+                        ui.Battle.Panel.panel?.visualTree.worldBound ?? new Rect(0, 0, Screen.width, Screen.height), out var trackedPt, out _)
+                    && (trackedPt - _p1Point).sqrMagnitude > 16f)
+                {
+                    _p1Point = trackedPt;
+                    _mouse?.Move(ui.Battle, trackedPt);
+                }
                 if (--_captureWait > 0) return;
                 string path = Path.Combine(_shotDir, _pendingShot + ".png");
                 ScreenCapture.CaptureScreenshot(path);
@@ -85,7 +131,8 @@ namespace FFXU.Runtime.UI.Battle
             }
             if (_captureWait > 0) { _captureWait--; return; }
 
-            if (_mode == "before-69" || _mode == "before-52" || _mode == "outlines")
+            if (_mode == "before-69" || _mode == "before-52" || _mode == "outlines"
+                || _mode == "part1-click" || _mode == "part1-sin-fin" || _mode == "part1-cost")
                 TickBefore(host, ui, s, now);
             else
                 Finish(false, "unknown --selftest-battle-ux mode: " + _mode);
@@ -152,6 +199,14 @@ namespace FFXU.Runtime.UI.Battle
                 if (t.Open && ui.Battle.TargetOpen && now - _phaseAt > 0.8)
                 {
                     DumpTargetBoxes(s, data, ui);
+                    if (_mode == "part1-click") { Go(10, now); return; }
+                    if (_mode == "part1-sin-fin") { Go(20, now); return; }
+                    if (_mode == "part1-cost")
+                    {
+                        if (!_costStarted) { _costStarted = true; StartCoroutine(RunCostBenchmark(ui)); }
+                        Go(30, now);
+                        return;
+                    }
                     BuildShotList(s, data);
                     _walkIndex = 0;
                     _shotSub = 0;
@@ -166,6 +221,10 @@ namespace FFXU.Runtime.UI.Battle
                 if (now - _phaseAt > 20) Finish(false, "phase 1 stuck opening target window");
                 return;
             }
+
+            if (_mode == "part1-click") { TickPart1Click(host, ui, s, data, now); return; }
+            if (_mode == "part1-sin-fin") { TickPart1SinFin(host, ui, s, data, now); return; }
+            if (_mode == "part1-cost") return;
 
             // Phase 2: walk to each target in _targets, capture Remastered + Classic stills
             if (_phase == 2)
@@ -475,9 +534,419 @@ namespace FFXU.Runtime.UI.Battle
 
         private void Go(int phase, double now) { _phase = phase; _phaseAt = now; }
 
+        // ---- Part 1: hover highlights only -> click aims -> second click confirms ----
+
+        private void TickPart1Click(GameHost host, Ui ui, Snapshot s, BattleData data, double now)
+        {
+            var view = ui.Battle;
+            var t = s.Menus.BattleTarget;
+            var o = view.Outline;
+            string look = LiveLook.Classic ? "classic" : "remastered";
+            var panel = view.Panel.panel?.visualTree.worldBound ?? new Rect(0, 0, Screen.width, Screen.height);
+
+            // Phase 10: wait for ID buffer readback, verify Y-orientation against screen boxes, pick non-current enemy
+            if (_phase == 10)
+            {
+                if (!t.Open) { Finish(false, "part1-click: target closed before ID buffer arrived"); return; }
+                if (!o.HasIdBuffer || o.IdReads < 2)
+                {
+                    if (now - _phaseAt > Stall) Finish(false, $"part1-click: ID readback never arrived (reads={o.IdReads})");
+                    return;
+                }
+                // Empirical Y-orientation sanity check: drawn ID pixel must fall inside each visible body's screen box.
+                var diag = new StringBuilder();
+                int chosen = -1;
+                Vector2 chosenPt = default;
+                foreach (var (actor, box) in view.Bodies)
+                {
+                    bool found = o.TryFindPanelPoint(actor, panel, out var pt, out int px);
+                    bool inBox = found && pt.x >= box.xMin - 24 && pt.x <= box.xMax + 24 && pt.y >= box.yMin - 24 && pt.y <= box.yMax + 24;
+                    diag.Append($" actor={actor}(px={px}, pt={pt:F1}, box={box.center:F1}, inBox={inBox})");
+                    if (found && !inBox)
+                    {
+                        Finish(false, $"part1-click: ID pixel Y/X mismatch for actor {actor}: idPt={pt:F1}, box=({box.xMin:F1},{box.yMin:F1}..{box.xMax:F1},{box.yMax:F1}), topDown={BattleTargetOutline.IdBufferTopDown}");
+                        return;
+                    }
+                    if (found && actor != t.Character && chosen < 0) { chosen = actor; chosenPt = pt; }
+                }
+                Debug.Log($"ffx battle-ux: part1-click ID check ({o.IdWidth}x{o.IdHeight}, reads={o.IdReads}, topDown={BattleTargetOutline.IdBufferTopDown}):{diag}");
+                if (chosen < 0) { Finish(false, $"part1-click: no non-current enemy found in ID buffer (cursor={t.Character}):{diag}"); return; }
+                _p1Actor = chosen;
+                _p1Point = chosenPt;
+                _p1InitialCursor = t.Character;
+                _p1Chooser = s.Menus.BattleCharacter;
+                _p1Aims = BattleMenuView.BodyAims;
+                _p1Confirms = BattleMenuView.BodyConfirms;
+                _clipOn = true;
+                _mouse!.Move(view, new Vector2(2, 2));
+                Go(11, now);
+                return;
+            }
+            // Phase 11: brief pause with initial aim, then hover target list row -> verify 0 aims & cursor unchanged
+            if (_phase == 11)
+            {
+                if (now - _phaseAt < 0.5) return;
+                // Find the row in target list corresponding to _p1Actor and hover it
+                int wantRow = -1;
+                string wantName = data.Name(s, data.Text!, _p1Actor);
+                for (int i = 0; i < view.Targets.ShownRows; i++)
+                    if (view.Targets.RowText(i) == wantName) { wantRow = i; break; }
+                if (wantRow >= 0)
+                {
+                    _mouse!.Move(view, view.Targets.RowBound(wantRow).center);
+                    Go(12, now);
+                }
+                else
+                {
+                    _mouse!.Move(view, _p1Point);
+                    Go(13, now);
+                }
+                return;
+            }
+            // Phase 12: verify hovering target list row highlights _p1Actor without moving cursor
+            if (_phase == 12)
+            {
+                if (t.Character != _p1InitialCursor) { Finish(false, $"part1-click: hovering target list row moved cursor from {_p1InitialCursor} to {t.Character}"); return; }
+                if (now - _phaseAt < 0.5) return;
+                if (view.HoveredTarget != _p1Actor) { Finish(false, $"part1-click: hovering target list row did not highlight {_p1Actor} (got {view.HoveredTarget})"); return; }
+                Debug.Log($"ffx battle-ux: target list hover highlighted {_p1Actor} with cursor still {_p1InitialCursor}");
+                _mouse!.Move(view, _p1Point);
+                Go(13, now);
+                return;
+            }
+            // Phase 13: hover 3D body of _p1Actor -> highlights only, 0 aims, cursor unchanged
+            if (_phase == 13)
+            {
+                if (BattleMenuView.BodyAims != _p1Aims) { Finish(false, $"part1-click: hovering body {_p1Actor} sent aim"); return; }
+                if (t.Character != _p1InitialCursor) { Finish(false, $"part1-click: hovering body {_p1Actor} moved cursor from {_p1InitialCursor} to {t.Character}"); return; }
+                if (view.BodyHovered != _p1Actor)
+                {
+                    if (now - _phaseAt > Stall) Finish(false, $"part1-click: body hover never picked {_p1Actor} at {_p1Point:F1} (got {view.BodyHovered})");
+                    return;
+                }
+                if (now - _phaseAt < 0.8) return;
+                Debug.Log($"ffx battle-ux: body hover picked {_p1Actor} with 0 aims (cursor still {_p1InitialCursor})");
+                _pendingShot = $"part1-hover-{look}";
+                _captureWait = 2;
+                Go(14, now);
+                return;
+            }
+            // Phase 14: first click on _p1Actor -> aims, does NOT confirm
+            if (_phase == 14)
+            {
+                _mouse!.Click(view, _p1Point);
+                Go(15, now);
+                return;
+            }
+            // Phase 15: wait for first click to aim at _p1Actor without confirming
+            if (_phase == 15)
+            {
+                if (!t.Open) { Finish(false, $"part1-click: first click on non-current {_p1Actor} closed target pick instead of aiming"); return; }
+                if (BattleMenuView.BodyConfirms != _p1Confirms) { Finish(false, $"part1-click: first click sent Confirm"); return; }
+                if (t.Character != _p1Actor || view.AimWant >= 0)
+                {
+                    if (now - _phaseAt > Stall) Finish(false, $"part1-click: first click did not aim at {_p1Actor} (cursor={t.Character}, want={view.AimWant}, aims={BattleMenuView.BodyAims - _p1Aims})");
+                    return;
+                }
+                if (now - _phaseAt < 0.9) return;
+                Debug.Log($"ffx battle-ux: first click aimed {_p1Actor} (aims={BattleMenuView.BodyAims - _p1Aims}, confirms=0)");
+                _pendingShot = $"part1-aimed-{look}";
+                _captureWait = 2;
+                Go(16, now);
+                return;
+            }
+            // Phase 16: re-sample body point (camera may have moved!) and click a second time to confirm
+            if (_phase == 16)
+            {
+                if (o.TryFindPanelPoint(_p1Actor, panel, out var fresh, out _)) _p1Point = fresh;
+                _mouse!.Click(view, _p1Point);
+                Go(17, now);
+                return;
+            }
+            // Phase 17: verify second click confirms and action runs on _p1Actor
+            if (_phase == 17)
+            {
+                if (data.View.ActingActor == _p1Chooser && (data.View.ActingTargets & (1u << _p1Actor)) != 0)
+                {
+                    if (BattleMenuView.BodyConfirms <= _p1Confirms) { Finish(false, "part1-click: action ran without body confirm"); return; }
+                    Debug.Log($"ffx battle-ux: second click confirmed; action running on {_p1Actor} (targets=0x{data.View.ActingTargets:x})");
+                    _clipTail = 60;
+                    Go(18, now);
+                    return;
+                }
+                if (now - _phaseAt > Stall) Finish(false, $"part1-click: second click on {_p1Actor} did not run action (open={t.Open}, cursor={t.Character}, acting={data.View.ActingActor}, confirms={BattleMenuView.BodyConfirms - _p1Confirms})");
+                return;
+            }
+            if (_phase == 18)
+            {
+                if (_clip != null && _clipTail > 0 && now - _phaseAt < 3.0) return;
+                Finish(true, $"part1-click ({look}): hover 0 aims -> first click aimed {_p1Actor} (0 confirms) -> second click confirmed & ran (clip={_clip?.Frames ?? 0} frames)");
+            }
+        }
+
+        private void TickPart1SinFin(GameHost host, Ui ui, Snapshot s, BattleData data, double now)
+        {
+            var view = ui.Battle;
+            var t = s.Menus.BattleTarget;
+            var o = view.Outline;
+            var panel = view.Panel.panel?.visualTree.worldBound ?? new Rect(0, 0, Screen.width, Screen.height);
+
+            // Phase 20: wait for ID buffer, check Sinscales vs Sin's fin
+            if (_phase == 20)
+            {
+                if (!o.HasIdBuffer || o.IdReads < 2)
+                {
+                    if (now - _phaseAt > Stall) Finish(false, $"part1-sin-fin: ID readback never arrived (reads={o.IdReads})");
+                    return;
+                }
+                // Find Sin's fin (23) bounding box and Sinscales (20, 21, 22)
+                Rect sinBox = default;
+                bool hasSin = false;
+                foreach (var (a, b) in view.Bodies) if (a == 23) { sinBox = b; hasSin = true; }
+                int sinscalesOk = 0;
+                int overlapOk = 0;
+                int emptyInsideSinBox = 0;
+                var sb = new StringBuilder();
+                foreach (var (actor, box) in view.Bodies)
+                {
+                    if (actor == 23) continue;
+                    if (!o.TryFindPanelPoint(actor, panel, out var pt, out int px))
+                    {
+                        sb.Append($" scale {actor}: NO ID PIXELS;");
+                        continue;
+                    }
+                    var scrPt = new Vector2(pt.x * Screen.width / panel.width, Screen.height - pt.y * Screen.height / panel.height);
+                    o.TryPickAt(scrPt, Screen.width, Screen.height, out int idPick);
+                    int oldBoxPick = BattleMenuView.BodyAt(view.Bodies, pt);
+                    bool inSinBox = hasSin && sinBox.Contains(pt);
+                    sb.Append($" scale {actor}({data.Name(s, data.Text!, actor)}): px={px} pt={pt:F1} idPick={idPick} oldBox={oldBoxPick} insideSinBox={inSinBox};");
+                    if (idPick == actor) sinscalesOk++;
+                    if (idPick == actor && inSinBox) overlapOk++;
+                }
+                // Also find empty space inside Sin's giant bounding box where old BodyAt returned 23 but ID pick returns -1!
+                if (hasSin)
+                {
+                    for (int gy = 1; gy < 12; gy++)
+                        for (int gx = 1; gx < 12; gx++)
+                        {
+                            var pt = new Vector2(
+                                Mathf.Clamp(sinBox.xMin + sinBox.width * gx / 12f, 4, panel.width - 4),
+                                Mathf.Clamp(sinBox.yMin + sinBox.height * gy / 12f, 4, panel.height - 4));
+                            int oldPick = BattleMenuView.BodyAt(view.Bodies, pt);
+                            var scrPt = new Vector2(pt.x * Screen.width / panel.width, Screen.height - pt.y * Screen.height / panel.height);
+                            if (oldPick == 23 && o.TryPickAt(scrPt, Screen.width, Screen.height, out int idPick) && idPick == -1)
+                                emptyInsideSinBox++;
+                        }
+                }
+                Debug.Log($"ffx battle-ux: part1-sin-fin ({o.IdWidth}x{o.IdHeight}):{sb} emptyInsideSinBox={emptyInsideSinBox}");
+                if (sinscalesOk < 2) { Finish(false, $"part1-sin-fin: only {sinscalesOk} Sinscale(s) picked by ID buffer:{sb}"); return; }
+                if (emptyInsideSinBox == 0) { Finish(false, $"part1-sin-fin: no empty pixels found inside Sin's fin bounding box (sinBox={sinBox})"); return; }
+
+                // Prefer a Sinscale whose drawn pixels sit inside Sin's giant bounding box (e.g. Sinscale B or C).
+                _p1Actor = -1;
+                foreach (var (actor, _) in view.Bodies)
+                {
+                    if (actor == 23 || !o.TryFindPanelPoint(actor, panel, out var pt, out _)) continue;
+                    if (_p1Actor < 0 || (hasSin && sinBox.Contains(pt))) { _p1Actor = actor; _p1Point = pt; }
+                }
+                Go(21, now);
+                return;
+            }
+            // Phase 21: walk cursor to Sin (23)
+            if (_phase == 21)
+            {
+                if (t.Character != 23)
+                {
+                    Tap(host, s, AimWalk.Keys(data.View.CursorType).Forward, now, 0.45);
+                    if (now - _phaseAt > Stall) Finish(false, $"part1-sin-fin: could not aim Sin (cursor={t.Character})");
+                    return;
+                }
+                _mouse!.Move(view, new Vector2(2, 2));
+                _shotSub = 0;
+                Go(22, now);
+                return;
+            }
+            // Phase 22: clean Sin's fin shots (no accidental hover fill!) then hover a Sinscale near Sin's fin!
+            if (_phase == 22)
+            {
+                if (_shotSub == 0)
+                {
+                    LiveLook.Set(false, "selftest-battle-ux");
+                    _pendingShot = "after-69-sin-fin-clean-remastered";
+                    _captureWait = 12; _shotSub = 1; return;
+                }
+                if (_shotSub == 1)
+                {
+                    LiveLook.Set(true, "selftest-battle-ux");
+                    _pendingShot = "after-69-sin-fin-clean-classic";
+                    _captureWait = 12; _shotSub = 2; return;
+                }
+                if (_shotSub == 2)
+                {
+                    LiveLook.Set(false, "selftest-battle-ux");
+                    _trackHoverActor = _p1Actor;
+                    if (o.TryFindPanelPoint(_p1Actor, panel, out var pt, out _)) _p1Point = pt;
+                    _mouse!.Move(view, _p1Point);
+                    _shotSub = 3; _phaseAt = now; return;
+                }
+                if (_shotSub == 3)
+                {
+                    if (o.TryFindPanelPoint(_p1Actor, panel, out var pt, out _) && (pt - _p1Point).sqrMagnitude > 16f) { _p1Point = pt; _mouse!.Move(view, pt); }
+                    if (view.BodyHovered != _p1Actor)
+                    {
+                        if (now - _phaseAt > Stall) Finish(false, $"part1-sin-fin: mouse over Sinscale {_p1Actor} at {_p1Point:F1} hovered {view.BodyHovered} instead");
+                        return;
+                    }
+                    if (t.Character != 23) { Finish(false, $"part1-sin-fin: hovering Sinscale {_p1Actor} moved cursor off Sin (23) to {t.Character}"); return; }
+                    _pendingShot = "part1-sinscale-hover-remastered";
+                    _captureWait = 10; _shotSub = 4; return;
+                }
+                if (_shotSub == 4)
+                {
+                    LiveLook.Set(true, "selftest-battle-ux");
+                    if (o.TryFindPanelPoint(_p1Actor, panel, out var pt, out _) && (pt - _p1Point).sqrMagnitude > 16f) { _p1Point = pt; _mouse!.Move(view, pt); }
+                    _pendingShot = "part1-sinscale-hover-classic";
+                    _captureWait = 12; _shotSub = 5; return;
+                }
+                _trackHoverActor = -1;
+                Finish(true, $"part1-sin-fin: Sinscale {_p1Actor} picked cleanly over Sin's fin (cursor stayed 23, hover={view.BodyHovered})");
+            }
+        }
+
+        // ---- Part 1 / Part 4 uncapped work-not-gap cost benchmark ----
+
+        private static ProfilerRecorder Rec(string name)
+        {
+            try { return ProfilerRecorder.StartNew(name == "WaitForTargetFPS" ? ProfilerCategory.Internal : ProfilerCategory.Render, name); }
+            catch (ArgumentException) { return default; }
+        }
+
+        private IEnumerator RunCostBenchmark(Ui ui)
+        {
+            var view = ui.Battle;
+            var o = view.Outline;
+            double phaseSeconds = 8.0;
+            if (GameSettings.Arg("battle-ux-cost-seconds") is { } sArg && double.TryParse(sArg, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed))
+                phaseSeconds = Math.Clamp(parsed, 2.0, 30.0);
+
+            // Hover a non-current enemy so BOTH DualRing (aimed + hover) AND TargetId + readback run every frame!
+            var panel = view.Panel.panel?.visualTree.worldBound ?? new Rect(0, 0, Screen.width, Screen.height);
+            yield return new WaitForSecondsRealtime(0.5f);
+            int cur = GameHost.Instance?.View.Current?.Menus.BattleTarget.Character ?? -1;
+            foreach (var (actor, box) in view.Bodies)
+            {
+                if (actor == cur) continue;
+                var pt = o.TryFindPanelPoint(actor, panel, out var p, out _) ? p : box.center;
+                _mouse!.Move(view, pt);
+                break;
+            }
+            yield return new WaitForSecondsRealtime(0.5f);
+
+            int prevVsync = QualitySettings.vSyncCount;
+            int prevFps = Application.targetFrameRate;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+
+            var rMain = Rec("CPU Main Thread Frame Time");
+            var rWait = Rec("Gfx.WaitForPresentOnGfxThread");
+            var rGfxWait = Rec("Gfx.WaitForGfxCommandsFromMainThread");
+            var rFps = Rec("WaitForTargetFPS");
+            var rRender = Rec("CPU Render Thread Frame Time");
+            var rGpu = Rec("GPU Frame Time");
+
+            var phases = new (string Name, bool On)[] { ("off-1", false), ("on", true), ("off-2", false) };
+            var sb = new StringBuilder();
+            double offWork = 0, onWork = 0, offRender = 0, onRender = 0, offGpu = 0, onGpu = 0;
+            int offCount = 0;
+
+            try
+            {
+                foreach (var (name, on) in phases)
+                {
+                    BattleTargetOutline.BenchmarkOff = !on;
+                    BattleTargetOutline.Measure = true;
+                    // 1 s warmup
+                    double warmEnd = Time.realtimeSinceStartupAsDouble + 1.0;
+                    while (Time.realtimeSinceStartupAsDouble < warmEnd) yield return null;
+
+                    long ticks0 = BattleTargetOutline.Ticks;
+                    long drawn0 = o.FramesDrawn;
+                    int reads0 = o.IdReads;
+                    var work = new List<double>(4096);
+                    var raw = new List<double>(4096);
+                    var wait = new List<double>(4096);
+                    var render = new List<double>(4096);
+                    var gpu = new List<double>(4096);
+                    var gap = new List<double>(4096);
+                    int frames = 0;
+                    double endAt = Time.realtimeSinceStartupAsDouble + phaseSeconds;
+                    while (Time.realtimeSinceStartupAsDouble < endAt)
+                    {
+                        yield return null;
+                        frames++;
+                        gap.Add(Time.unscaledDeltaTime * 1000.0);
+                        double m = LastMs(rMain);
+                        if (m > 0)
+                        {
+                            double w = Math.Max(LastMsOr0(rWait), LastMsOr0(rGfxWait)) + LastMsOr0(rFps);
+                            raw.Add(m); wait.Add(w); work.Add(Math.Max(0.0, m - w));
+                        }
+                        double rt = LastMs(rRender);
+                        if (rt > 0) render.Add(rt);
+                        double g = LastMs(rGpu);
+                        if (g > 0) gpu.Add(g);
+                    }
+                    double ownUs = (BattleTargetOutline.Ticks - ticks0) * 1e6 / Stopwatch.Frequency / Math.Max(1, frames);
+                    long drawn = o.FramesDrawn - drawn0;
+                    int reads = o.IdReads - reads0;
+                    string line = FormattableString.Invariant(
+                        $"{name} ({phaseSeconds:F0}s uncapped, {frames} frames, drawn={drawn}, idReads={reads}, own={ownUs:F1} us/f, {Screen.width}x{Screen.height}): mainWork {Stats(work)}, mainRaw {Stats(raw)}, wait {Stats(wait)}, render {Stats(render)}, gpu {Stats(gpu)}, gap {Stats(gap)}");
+                    Debug.Log("ffx battle-ux cost: " + line);
+                    sb.Append(sb.Length > 0 ? " | " : "").Append(line);
+                    if (on) { onWork = Mean(work); onRender = Mean(render); onGpu = Mean(gpu); }
+                    else { offWork += Mean(work); offRender += Mean(render); offGpu += Mean(gpu); offCount++; }
+                }
+            }
+            finally
+            {
+                BattleTargetOutline.BenchmarkOff = false;
+                BattleTargetOutline.Measure = false;
+                QualitySettings.vSyncCount = prevVsync;
+                Application.targetFrameRate = prevFps;
+                if (rMain.Valid) rMain.Dispose();
+                if (rWait.Valid) rWait.Dispose();
+                if (rGfxWait.Valid) rGfxWait.Dispose();
+                if (rFps.Valid) rFps.Dispose();
+                if (rRender.Valid) rRender.Dispose();
+                if (rGpu.Valid) rGpu.Dispose();
+            }
+            if (offCount > 0) { offWork /= offCount; offRender /= offCount; offGpu /= offCount; }
+            string delta = FormattableString.Invariant(
+                $"delta (on - off): mainWork {onWork - offWork:+0.000;-0.000;0.000} ms, render {onRender - offRender:+0.000;-0.000;0.000} ms, gpu {onGpu - offGpu:+0.000;-0.000;0.000} ms");
+            Debug.Log("ffx battle-ux cost: " + delta);
+            Finish(true, $"part1-cost ({LiveLook.Label}): {delta}");
+        }
+
+        private static double LastMs(ProfilerRecorder r) => r.Valid && r.Count > 0 && r.LastValue > 0 ? r.LastValue * 1e-6 : -1;
+        private static double LastMsOr0(ProfilerRecorder r) => r.Valid && r.Count > 0 && r.LastValue >= 0 ? r.LastValue * 1e-6 : 0;
+        private static double Mean(List<double> v)
+        {
+            if (v.Count == 0) return double.NaN;
+            double s = 0; foreach (var x in v) s += x; return s / v.Count;
+        }
+        private static string Stats(List<double> v)
+        {
+            if (v.Count == 0) return "n/a";
+            v.Sort();
+            double p95 = v[Math.Min(v.Count - 1, (int)(v.Count * 0.95))];
+            double p99 = v[Math.Min(v.Count - 1, (int)(v.Count * 0.99))];
+            return FormattableString.Invariant($"mean {Mean(v):F3} / p95 {p95:F3} / p99 {p99:F3} ms (n={v.Count})");
+        }
+
         private void Finish(bool pass, string message)
         {
             _finish = true;
+            _clip?.Close();
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} ({message})");
             Application.Quit(pass ? 0 : 1);
         }
