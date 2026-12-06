@@ -26,6 +26,23 @@ namespace FFXU.Runtime.Looks.Fire
         /// </summary>
         private readonly Dictionary<string, int> _hidden = new Dictionary<string, int>(FireDetector.MaxDetected);
         private readonly List<string> _release = new List<string>(FireDetector.MaxDetected);
+        private readonly List<string> _keepParked = new List<string>(FireDetector.MaxDetected);
+        private readonly HashSet<string> _presentIds = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _roomSeenIds = new HashSet<string>(StringComparer.Ordinal);
+        private readonly List<string> _hideIds = new List<string>(FireDetector.MaxDetected);
+        private readonly HashSet<string> _hideSet = new HashSet<string>(StringComparer.Ordinal);
+        private readonly Dictionary<ushort, string> _fpIdCache = new Dictionary<ushort, string>(64);
+        private byte[] _fpEntryBuf = new byte[2048];
+        private readonly List<FpEntry> _fpEntries = new List<FpEntry>(64);
+        private bool _hasFpEntries;
+        /// <summary>
+        /// Review (B110): the plug-in reads the live table but has none for this update yet (the room's first frames).
+        /// The catalogue waits for it instead of falling back to the old look-based detection for those frames.
+        /// </summary>
+        private bool _fpPending;
+        private static readonly List<FpEntry> NoFpEntries = new List<FpEntry>(0);
+        private string? _keyLevel;
+        private string _levelKey = "";
         private readonly HiddenCard _card = new HiddenCard();
         private string? _detectLevel;
         private Func<string, bool>? _isOwnCard;
@@ -57,6 +74,7 @@ namespace FFXU.Runtime.Looks.Fire
             RegisterReplacements();
             IntroFireSelfTest.Install(this);
             TorchBobSelfTest.Install(this);
+            FireCensusSelfTest.Install(this);
             LiveLook.Changed += OnLook; // lane B67: the fire follows F7 on the frame of the press
         }
         private static readonly int OnLookSlot = LiveLookProfile.Register("FFXU.LiveLook.Fire");
@@ -92,8 +110,13 @@ namespace FFXU.Runtime.Looks.Fire
                     var world = StateView3D.Instance;
                     var host = GameHost.Instance;
                     if (effects?.Draw != null && world != null && host?.Game != null)
-                        StepDetection(host.View?.Current?.World.Level, world.MapLevel, true,
-                            effects.Draw.Capture, GetIdOf(effects.Draw), effects.Draw.Revision, assumeMaster: true);
+                    {
+                        var lvl = host.View?.Current?.World.Level;
+                        var fpList = FireEntriesFor(host, effects.Draw.Capture.Update, lvl, master: true);
+                        StepDetection(lvl, world.MapLevel, true,
+                            effects.Draw.Capture, GetIdOf(effects.Draw), effects.Draw.Revision, assumeMaster: true,
+                            fpEntries: FireDetector.LegacyDetection ? null : fpList);
+                    }
                 }
             }
         }
@@ -143,13 +166,69 @@ namespace FFXU.Runtime.Looks.Fire
             if (Fire != null)
             {
                 var host = GameHost.Instance;
-                StepDetection(host?.View?.Current?.World.Level, world.MapLevel, host?.Game != null,
-                    effects.Draw.Capture, GetIdOf(effects.Draw), effects.Draw.Revision);
+                var lvl = host?.View?.Current?.World.Level;
+                var fpList = FireEntriesFor(host, effects.Draw.Capture.Update, lvl, EffectReplacements.Master);
+                StepDetection(lvl, world.MapLevel, host?.Game != null,
+                    effects.Draw.Capture, GetIdOf(effects.Draw), effects.Draw.Revision,
+                    fpEntries: FireDetector.LegacyDetection ? null : fpList);
             }
         }
 
+        /// <summary>The short room key of <paramref name="level"/>, cut once per room (no string made each frame).</summary>
+        private string LevelKeyOf(string? level)
+        {
+            if (!string.Equals(level, _keyLevel, StringComparison.Ordinal))
+            {
+                _keyLevel = level;
+                _levelKey = FireCatalogue.LevelKeyOf(level);
+            }
+            return _levelKey;
+        }
+
+        /// <summary>
+        /// The live field-program entries the catalogue needs this frame. Only a Remastered fire in a catalogued room
+        /// reads them: in Classic, with the fire off, or in a room with no catalogued fire, there is nothing to match, so
+        /// the plug-in's table is not copied and decoded each frame (an empty list: no fire, every card the game's).
+        /// </summary>
+        private List<FpEntry>? FireEntriesFor(GameHost? host, uint update, string? level, bool master)
+        {
+            if (FireDetector.LegacyDetection) return null;
+            if (host?.Game is { HasFxFpEntries: true }
+                && !(FireLook.On && master && FireCatalogue.HasRoom(LevelKeyOf(level))))
+            {
+                _hasFpEntries = false;
+                _fpPending = false;
+                _fpEntries.Clear();
+                return NoFpEntries;
+            }
+            return ReadFpEntries(host, update, level == _detectLevel);
+        }
+
+        private List<FpEntry>? ReadFpEntries(GameHost? host, uint update, bool sameRoom)
+        {
+            _fpPending = false;
+            if (host?.Game == null) { _hasFpEntries = false; _fpEntries.Clear(); return null; }
+            int len = host.Game.FxFpEntriesInto(update, ref _fpEntryBuf);
+            if (len >= 4)
+            {
+                FpEntry.Decode(_fpEntryBuf, len, _fpEntries);
+                _hasFpEntries = true;
+                return _fpEntries;
+            }
+            if (!sameRoom)
+            {
+                _hasFpEntries = false;
+                _fpEntries.Clear();
+                _fpPending = host.Game.HasFxFpEntries;
+                return null;
+            }
+            if (!_hasFpEntries) _fpPending = host.Game.HasFxFpEntries;
+            return _hasFpEntries ? _fpEntries : null;
+        }
+
         internal void StepDetection(string? level, string? mapLevel, bool gameRunning,
-            EffectDrawView.Frame capture, Func<int, string?> idOf, int revision, bool assumeMaster = false)
+            EffectDrawView.Frame capture, Func<int, string?> idOf, int revision, bool assumeMaster = false,
+            IReadOnlyList<FpEntry>? fpEntries = null)
         {
             if (Fire == null) return;
             // EffectsRuntime skips ticking EffectDrawView while world.MapLevel != s.World.Level (map loading), so the
@@ -164,7 +243,13 @@ namespace FFXU.Runtime.Looks.Fire
                 _detected.Clear();
                 _detectedIds.Clear();
                 _detectedObs.Clear();
-                if (!sameRoom) Fire.ResetAnchors();
+                if (!sameRoom)
+                {
+                    Fire.ResetAnchors();
+                    RoomSetupCount = 0;
+                    _roomSeenIds.Clear();
+                    _fpIdCache.Clear();
+                }
                 else Fire.SuspendExtraFires();
                 ReleaseAll();
                 if (!mapReady)
@@ -178,33 +263,163 @@ namespace FFXU.Runtime.Looks.Fire
                     if (!FireLook.On || !master) _lastDetectRevision = -1;
                 }
             }
-            if (FireLook.On && master && mapReady && _detectLevel == level && _lastDetectRevision != revision)
+            // the plug-in has no live table for this update yet: wait for it (next frame) rather than guess by look
+            bool waitForTable = fpEntries == null && _fpPending && !FireDetector.LegacyDetection;
+            if (FireLook.On && master && mapReady && _detectLevel == level && _lastDetectRevision != revision && !waitForTable)
             {
                 _lastDetectRevision = revision;
-                FireDetector.DetectExtraFires(capture, idOf, _detected, _detectedIds, _isOwnCard, _detectedObs);
-                Fire.UpdateExtraFires(_detectedIds, _detectedObs, _detected);
-                HideCards(_detectedIds, revision);
+                if (fpEntries != null && !FireDetector.LegacyDetection)
+                {
+                    StepCataloguedFires(level!, fpEntries, revision);
+                }
+                else
+                {
+                    FireDetector.DetectExtraFires(capture, idOf, _detected, _detectedIds, _isOwnCard, _detectedObs);
+                    Fire.UpdateExtraFires(_detectedIds, _detectedObs, _detected);
+                    HideCards(_detectedIds, revision, capture, idOf);
+                }
             }
         }
 
-        /// <summary>Whether <paramref name="id"/> is a detected card this runtime owns in this room (hidden or parked across a look toggle).</summary>
-        private bool IsOwnCard(string id) => _hidden.ContainsKey(id) || (Fire != null && Fire.HasTracked(id));
-
         /// <summary>
-        /// Registers each newly detected fire's id, so <c>EffectDrawView</c> skips the game's card from the next
-        /// capture on, and gives back the cards not seen for <see cref="HoldCaptures"/> captures. A skipped card is
-        /// still in the capture (only its drawing is skipped), so the detector keeps finding it while it burns.
+        /// Lane B110 (addendum 4): 1-for-1 source-based fire replacement from live <c>g_FpData</c> entries matched
+        /// against <see cref="FireCatalogue"/>. Anchors every active fire directly to the game's own transform and hides
+        /// its classic card once per room visit.
         /// </summary>
-        private void HideCards(List<string> ids, int revision)
+        private void StepCataloguedFires(string level, IReadOnlyList<FpEntry> fpEntries, int revision)
         {
-            // Release cards whose anchor was dropped (MissCapturesToDrop) or evicted at MaxDetected immediately so
-            // no fire is ever hidden without an active Remastered flame replacing it, and keep _hidden bounded.
-            if (Fire != null && _hidden.Count > 0)
+            _detected.Clear();
+            _detectedIds.Clear();
+            _hideIds.Clear();
+            _hideSet.Clear();
+
+            string levelKey = LevelKeyOf(level);
+            if (FireCatalogue.HasRoom(levelKey))
+            {
+                for (int i = 0; i < fpEntries.Count; i++)
+                {
+                    var e = fpEntries[i];
+                    if (!FireCatalogue.TryMatch(levelKey, e.ProgIndex, out var rule)) continue;
+                    if (rule.Type == FireType.HeroCampfire) continue; // handled by FireReplacement's CampfireKey
+                    if (!e.IsActive) continue;
+
+                    if (!_fpIdCache.TryGetValue(e.EntryIndex, out string? id))
+                        _fpIdCache[e.EntryIndex] = id = $"{levelKey}-fp{e.EntryIndex}";
+
+                    if (rule.HideOnly)
+                    {
+                        if (_hideSet.Add(id)) _hideIds.Add(id);
+                        continue;
+                    }
+
+                    // General mirrored-half rule (e.g. guad03 fireplace fp3/fp4): two active entries of the exact same
+                    // program sitting within 2.5u of each other are two halves of one single fire; hide both cards and
+                    // spawn one Remastered fire instead of doubling.
+                    bool mirroredHalf = false;
+                    for (int p = 0; p < i; p++)
+                    {
+                        var prev = fpEntries[p];
+                        if (prev.ProgIndex == e.ProgIndex && prev.IsActive
+                            && (prev.Pos - e.Pos).sqrMagnitude < 2.5f * 2.5f)
+                        {
+                            mirroredHalf = true;
+                            break;
+                        }
+                    }
+                    if (mirroredHalf)
+                    {
+                        if (_hideSet.Add(id)) _hideIds.Add(id);
+                        continue;
+                    }
+
+                    // no free fire slot: leave the game's own card drawn rather than hide it with nothing in its place
+                    if (_detected.Count >= FireDetector.MaxDetected) continue;
+                    if (_hideSet.Add(id)) _hideIds.Add(id);
+                    _detectedIds.Add(id);
+                    _detected.Add(FireCatalogue.BuildSource(in e, in rule, id));
+                }
+            }
+
+            Fire!.UpdateCataloguedFires(_detectedIds, _detected);
+            SyncCataloguedHiddenCards(_hideIds, _hideSet, revision);
+        }
+
+        private void SyncCataloguedHiddenCards(List<string> hideIds, HashSet<string> hideSet, int revision)
+        {
+            if (_hidden.Count > 0)
             {
                 _release.Clear();
                 foreach (var pair in _hidden)
-                    if (!Fire.HasTracked(pair.Key)) _release.Add(pair.Key);
+                    if (!hideSet.Contains(pair.Key)) _release.Add(pair.Key);
                 for (int i = 0; i < _release.Count; i++) Release(_release[i]);
+            }
+            for (int i = 0; i < hideIds.Count; i++)
+            {
+                string id = hideIds[i];
+                if (!_hidden.ContainsKey(id))
+                {
+                    if (EffectReplacements.IsRegistered(id)) continue;
+                    EffectReplacements.Register(id, _card, FireLook.Setting);
+                    RoomSetupCount++;
+                    _roomSeenIds.Add(id);
+                    Debug.Log($"ffxu fire: {id} is a Remastered fire (source-catalogued), the game's card hidden ({_hidden.Count + 1} in the room)");
+                }
+                _hidden[id] = revision;
+            }
+        }
+
+        /// <summary>Whether <paramref name="id"/> is a detected card this runtime owns in this room (hidden, active, or parked).</summary>
+        private bool IsOwnCard(string id) => _hidden.ContainsKey(id) || (Fire != null && (Fire.HasTracked(id) || Fire.HasParked(id)));
+
+        /// <summary>
+        /// Registers each newly detected fire's id, so <c>EffectDrawView</c> skips the game's card from the next
+        /// capture on, and gives back cards that were evicted at cap or now draw non-fire geometry. A fire whose draws
+        /// simply disappeared (e.g. game-camera pan/cut) parks its anchor and keeps its hidden-card registration while
+        /// absent (0 draws) so returning into view restores the locked fire with zero re-set-up and zero flicker.
+        /// </summary>
+        private void HideCards(List<string> ids, int revision, EffectDrawView.Frame capture, Func<int, string?> idOf)
+        {
+            if (Fire != null && _hidden.Count > 0)
+            {
+                _release.Clear();
+                _keepParked.Clear();
+                bool needPresent = false;
+                foreach (var pair in _hidden)
+                {
+                    if (Fire.HasTracked(pair.Key)) continue;
+                    if (FireDetector.LegacyDetection || !Fire.HasParked(pair.Key))
+                        _release.Add(pair.Key);
+                    else
+                        needPresent = true;
+                }
+                if (needPresent)
+                {
+                    _presentIds.Clear();
+                    for (int i = 0; i < capture.Draws.Count; i++)
+                    {
+                        var d = capture.Draws[i];
+                        if (d.Pass != EffectDrawView.PassMain || d.Vertices == 0) continue;
+                        string? pid = idOf(i);
+                        if (pid != null) _presentIds.Add(pid);
+                    }
+                    foreach (var pair in _hidden)
+                    {
+                        if (Fire.HasTracked(pair.Key) || !Fire.HasParked(pair.Key)) continue;
+                        if (_presentIds.Contains(pair.Key))
+                        {
+                            // Still drawing in the capture, yet no longer detected as a fire: release immediately.
+                            Fire.ForgetParked(pair.Key);
+                            _release.Add(pair.Key);
+                        }
+                        else
+                        {
+                            // Absent from capture (culled during camera pan/cut): keep registration alive for the visit.
+                            _keepParked.Add(pair.Key);
+                        }
+                    }
+                }
+                for (int i = 0; i < _release.Count; i++) Release(_release[i]);
+                for (int i = 0; i < _keepParked.Count; i++) _hidden[_keepParked[i]] = revision;
             }
             for (int i = 0; i < ids.Count; i++)
             {
@@ -215,6 +430,8 @@ namespace FFXU.Runtime.Looks.Fire
                     // never take over a key someone else registered (the campfire, the opening's pyreflies)
                     if (EffectReplacements.IsRegistered(id)) continue;
                     EffectReplacements.Register(id, _card, FireLook.Setting);
+                    RoomSetupCount++;
+                    _roomSeenIds.Add(id);
                     Debug.Log($"ffxu fire: {id} is a Remastered fire, the game's card hidden ({_hidden.Count + 1} in the room)");
                 }
                 _hidden[id] = revision;
@@ -241,6 +458,14 @@ namespace FFXU.Runtime.Looks.Fire
 
         /// <summary>Hidden-card count, for the checks.</summary>
         internal int HiddenCards => _hidden.Count;
+        /// <summary>Lane B110: total fire card set-ups performed during the current room visit (target: == RoomUniqueFireCount).</summary>
+        internal int RoomSetupCount { get; private set; }
+        /// <summary>Lane B110: distinct fire ids set up during the current room visit.</summary>
+        internal int RoomUniqueFireCount => _roomSeenIds.Count;
+        /// <summary>Lane B110: distinct fire ids seen in the current room visit (for census reporting).</summary>
+        internal IReadOnlyCollection<string> RoomSeenIds => _roomSeenIds;
+        /// <summary>Lane B110: newest decoded <c>g_FpData</c> entries for the current room (for census reporting).</summary>
+        internal IReadOnlyList<FpEntry> LiveFpEntries => _fpEntries;
         internal IReadOnlyList<string> DetectedIds => _detectedIds;
         internal IReadOnlyList<FireSource> DetectedSources => _detected;
 

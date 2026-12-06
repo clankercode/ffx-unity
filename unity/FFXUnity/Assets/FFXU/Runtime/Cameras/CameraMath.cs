@@ -60,6 +60,14 @@ namespace FFXU.Runtime.Cameras
         }
 
         /// <summary>
+        /// Lane B110: whether the game's field-effect camera-frustum cull (<c>pppCheckViewCylinder</c>) should be
+        /// bypassed for <paramref name="drawn"/>. On for every FFXU camera mode (Third, First, Free) unless disabled
+        /// (<c>--game-camera-cull</c> or <c>--no-vfx-cull-bypass</c>), and always off in <see cref="CameraMode.Game"/>
+        /// so the game's own visibility test stays untouched.
+        /// </summary>
+        public static bool BypassVfxCull(CameraMode drawn, bool disabled) => !disabled && drawn != CameraMode.Game;
+
+        /// <summary>
         /// Whether the cursor is locked to the view (the mouse turns the camera) in Third and First person (lane B41):
         /// only while the mode has the input, and, with the camera lock off, not while something on the screen takes
         /// a click (a choice window, the cloister skip's offer, an input dialog). With the lock on the cursor stays
