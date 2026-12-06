@@ -32,6 +32,32 @@ namespace FFXU.Runtime.Looks.Foliage
             public float GreenShare;
         }
 
+        /// <summary>Lane B83: pre-extracted plain-data ground submesh safe for worker-thread scatter.</summary>
+        internal struct ExtractedGround
+        {
+            public int MaterialIndex;
+            public string RendererName;
+            public int Submesh;
+            public int Layer;
+            public uint RenderingLayers;
+            public Vector3[] Vertices;
+            public Vector3[] Normals;
+            public Vector2[] Uvs;
+            public Color[] Colours;
+            public int[] Triangles;
+            public Matrix4x4 LocalToWorld;
+        }
+
+        internal sealed class BuiltData
+        {
+            public readonly List<Blade> AllBlades = new List<Blade>();
+            public readonly List<(int MaterialIndex, int Start, int Count, int Layer, uint RenderingLayers, Bounds Bounds)> Groups = new();
+            public readonly List<Vector3> Samples = new List<Vector3>();
+            public readonly List<string> Parts = new List<string>();
+            public int Lifted;
+            public float BuildMilliseconds;
+        }
+
         /// <summary>One clump as the shader reads it (48 bytes, std430).</summary>
         [StructLayout(LayoutKind.Sequential)]
         internal struct Blade
@@ -224,6 +250,125 @@ namespace FFXU.Runtime.Looks.Foliage
                 _buffer.SetData(all);
             }
             BuildMilliseconds = (float)clock.Elapsed.TotalMilliseconds;
+        }
+
+        /// <summary>Lane B83: pure C# worker-thread grass scatter over pre-extracted ground submeshes.</summary>
+        internal static BuiltData ComputeData(
+            IReadOnlyList<ExtractedGround> sources, float density, int maxBlades,
+            Func<Vector3, bool>? onGround, Func<Vector3, float>? edgeBoost)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var result = new BuiltData();
+            if (sources == null || sources.Count == 0 || density <= 0)
+            {
+                result.BuildMilliseconds = 0;
+                return result;
+            }
+
+            float area = 0;
+            for (int i = 0; i < sources.Count; i++)
+            {
+                var s = sources[i];
+                area += UpArea(s.Vertices, s.Triangles, s.Normals, s.LocalToWorld);
+            }
+            if (area > 0 && maxBlades > 0) density = Mathf.Min(density, maxBlades / area);
+
+            var lists = new List<List<Blade>>();
+            var groupMeta = new List<(int MaterialIndex, int Layer, uint RenderingLayers)>();
+            var byMat = new Dictionary<int, int>();
+
+            for (int si = 0; si < sources.Count; si++)
+            {
+                var s = sources[si];
+                if (!byMat.TryGetValue(s.MaterialIndex, out int index))
+                {
+                    index = groupMeta.Count;
+                    byMat[s.MaterialIndex] = index;
+                    groupMeta.Add((s.MaterialIndex, s.Layer, s.RenderingLayers));
+                    lists.Add(new List<Blade>());
+                }
+                var list = lists[index];
+                int before = list.Count;
+                Scatter(s.Vertices, s.Uvs, s.Colours, s.Normals, s.Triangles, s.LocalToWorld, density,
+                    (uint)index, list, edgeBoost);
+                if (onGround != null)
+                {
+                    int kept = before;
+                    float onMinY = float.PositiveInfinity, onMaxY = float.NegativeInfinity;
+                    float offMinY = float.PositiveInfinity, offMaxY = float.NegativeInfinity;
+                    for (int i = before; i < list.Count; i++)
+                    {
+                        float by = list[i].Position.y;
+                        if (onGround(list[i].Position))
+                        {
+                            if (by < onMinY) onMinY = by; if (by > onMaxY) onMaxY = by;
+                            list[kept++] = list[i];
+                        }
+                        else { if (by < offMinY) offMinY = by; if (by > offMaxY) offMaxY = by; }
+                    }
+                    int scattered = list.Count - before;
+                    if (scattered > 0)
+                    {
+                        string onY = float.IsInfinity(onMinY) ? "-" : $"[{onMinY:F0},{onMaxY:F0}]";
+                        string offY = float.IsInfinity(offMinY) ? "-" : $"[{offMinY:F0},{offMaxY:F0}]";
+                        result.Parts.Add($"{s.RendererName}#{s.Submesh} {kept - before}/{scattered} onY={onY} offY={offY}");
+                    }
+                    if (kept - before < scattered * .4f) kept = before;
+                    result.Lifted += list.Count - kept;
+                    list.RemoveRange(kept, list.Count - kept);
+                }
+            }
+
+            for (int i = 0; i < groupMeta.Count; i++)
+            {
+                var list = lists[i];
+                if (list.Count == 0) continue;
+                int start = result.AllBlades.Count;
+                var bounds = new Bounds(list[0].Position, Vector3.zero);
+                for (int k = 0; k < list.Count; k++) bounds.Encapsulate(list[k].Position);
+                bounds.Expand(BoundsPad * 2);
+                result.AllBlades.AddRange(list);
+                result.Groups.Add((groupMeta[i].MaterialIndex, start, list.Count, groupMeta[i].Layer, groupMeta[i].RenderingLayers, bounds));
+            }
+            int step = Mathf.Max(1, result.AllBlades.Count / 2048);
+            for (int i = 0; i < result.AllBlades.Count; i += step) result.Samples.Add(result.AllBlades[i].Position);
+            result.BuildMilliseconds = (float)clock.Elapsed.TotalMilliseconds;
+            return result;
+        }
+
+        /// <summary>Lane B83: main-thread GPU buffer upload of precomputed grass data.</summary>
+        internal void ApplyData(BuiltData? data, IReadOnlyList<Material> materials)
+        {
+            Clear();
+            if (data == null || data.AllBlades.Count == 0)
+            {
+                BuildMilliseconds = data?.BuildMilliseconds ?? 0f;
+                return;
+            }
+            Lifted = data.Lifted;
+            Parts.AddRange(data.Parts);
+            Samples.AddRange(data.Samples);
+            for (int i = 0; i < data.Groups.Count; i++)
+            {
+                var g = data.Groups[i];
+                if (g.MaterialIndex < 0 || g.MaterialIndex >= materials.Count || materials[g.MaterialIndex] == null) continue;
+                _groups.Add(new Group
+                {
+                    Source = materials[g.MaterialIndex],
+                    Start = g.Start,
+                    Count = g.Count,
+                    Layer = g.Layer,
+                    RenderingLayers = g.RenderingLayers,
+                    Bounds = g.Bounds,
+                });
+            }
+            Blades = data.AllBlades.Count;
+            if (Blades > 0 && _material != null)
+            {
+                _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, Blades, Stride) { name = "FoliageGrass blades" };
+                _buffer.SetData(data.AllBlades);
+            }
+            BuildMilliseconds = data.BuildMilliseconds;
         }
 
         public void Clear()
