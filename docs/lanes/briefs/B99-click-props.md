@@ -46,7 +46,7 @@ write or commit them, delete your copies when done). Developer saves for Besaid.
 - EditMode tests for the rule (a prop hit resolves to its holder; no owner and no floor gives no walk).
 - Live on x-left: on save 79, a hover picture of the hammer (the holder outlined), then a click on the hammer that
   talks to (or walks to) the worker, before and after (60 fps clip of each), and the log lines.
-- `tools/unity.sh check`, `tools/unity.sh test`.
+- `tools/unity.sh check`, `tools/unity.sh test EditMode <your test classes>` (RULES: test only what you touched).
 
 ## When done
 

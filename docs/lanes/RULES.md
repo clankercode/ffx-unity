@@ -223,9 +223,18 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   waiting release takes the build lock before newly queued lane jobs ("a progress build goes first"); nothing running
   is interrupted.
 
+- **Test only what you touched (the owner, 2026-12-06).** The full EditMode suite (1400+ tests, behind the shared
+  Unity lock) is not a lane's routine check. Run `tools/unity.sh check` (compile) and only the test classes for the
+  code you changed or added: `tools/unity.sh test EditMode <filter>` (a name filter such as `BattleUiTests` or
+  `BattleUiTests|LiveLookTests`). Run the whole suite only when you change shared code many systems use (`GameHost`,
+  `Ui.cs`, `SafeArea`, `UserSettings`, the native seams, the look passes, saves) or the brief asks for it; the lead runs
+  it once after each landing anyway. A **small task** (a colour, a label, a position, one setting row) gets: compile,
+  its own test class if it has one, and one live picture. No sweep, no clip, no review round, no full suite.
+
 ## Definition of done (a lane's deliverable)
 
-1. It builds and its tests pass through the project's check commands (listed in the brief).
+1. It builds and the tests for the code it touched pass (`tools/unity.sh check`, `tools/unity.sh test EditMode
+   <filter>`; the whole suite only as the rule above says).
 2. The privacy check passes: `python3 -I tools/check-privacy.py` (no home paths, user names or
    e-mail addresses in tracked files).
 3. Its files are committed (path-scoped), with third-party code listed in `THIRD-PARTY-NOTICES.md`.

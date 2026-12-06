@@ -34,7 +34,7 @@ the developer panel is a dense tool and is not.
   the setting multiplies it).
 - Pictures of F12 and Shift+F12 at 1920×1080, 2580×1343 and 3840×2160 (x-left windowed or x-boss hidden), before
   (062) and after, beside a 060 picture at 2580×1343 if the 060 player is still on the box (`/data/progress/ffxu/`).
-- `tools/unity.sh check`, `tools/unity.sh test`.
+- `tools/unity.sh check`, `tools/unity.sh test EditMode <your test classes>` (RULES: test only what you touched).
 
 ## When done
 

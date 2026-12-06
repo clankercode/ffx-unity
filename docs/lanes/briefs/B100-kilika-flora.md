@@ -53,7 +53,7 @@ saves for the rest.
   alpha-cut material rule.
 - Pictures from the owner's view in map 46, both looks, before and after; two other Kilika rooms; two Besaid rooms.
 - The plants' cost before and after (main thread, render thread, GPU; mean and p95/p99).
-- `tools/unity.sh check`, `tools/unity.sh test`, `tools/xleft.sh sweep 7 15 27` (exact) if you touch materials or
+- `tools/unity.sh check`, `tools/unity.sh test EditMode <your test classes>` (RULES: test only what you touched), `tools/xleft.sh sweep 7 15 27` (exact) if you touch materials or
   shared passes.
 
 ## When done
