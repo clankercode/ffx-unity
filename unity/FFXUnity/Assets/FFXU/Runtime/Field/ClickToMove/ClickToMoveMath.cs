@@ -335,6 +335,65 @@ namespace FFXU.Runtime.Field.ClickToMove
             return desired;
         }
 
+        /// <summary>Most links followed from a prop to its holder (a prop on a prop on a character).</summary>
+        public const int MaxHoldDepth = 8;
+
+        /// <summary>
+        /// Lane B99: the character a held prop belongs to. Follows <see cref="FFXU.Api.Actor.Parent"/> (a weapon or prop
+        /// bound to a holder's bone) up to the character that holds it all; <paramref name="slot"/> itself when nothing
+        /// holds it, -1 when the slot isn't in <paramref name="actors"/>. A broken chain (a parent missing, a loop) stops at
+        /// the last slot found.
+        /// </summary>
+        public static int HolderOf(IReadOnlyList<FFXU.Api.Actor> actors, int slot)
+        {
+            int at = slot;
+            bool found = false;
+            for (int depth = 0; depth <= MaxHoldDepth; depth++)
+            {
+                FFXU.Api.Actor? a = null;
+                for (int i = 0; i < actors.Count; i++)
+                    if (actors[i].Slot == at) { a = actors[i]; break; }
+                if (a == null) return found ? at : -1;
+                found = true;
+                if (a.Parent < 0 || a.Parent == at) return at;
+                bool parentThere = false;
+                for (int i = 0; i < actors.Count; i++)
+                    if (actors[i].Slot == a.Parent) { parentThere = true; break; }
+                if (!parentThere) return at;
+                at = a.Parent;
+            }
+            return at;
+        }
+
+        /// <summary>Lane B99: whether the character in <paramref name="slot"/> is a prop someone holds.</summary>
+        public static bool IsHeld(IReadOnlyList<FFXU.Api.Actor> actors, int slot)
+        {
+            int holder = HolderOf(actors, slot);
+            return holder >= 0 && holder != slot;
+        }
+
+        /// <summary>
+        /// Lane B99: which of <paramref name="targets"/> a click on the character in <paramref name="slot"/> talks to.
+        /// A held prop belongs to its holder: the holder's talk target, or -1 when the holder has none (a prop's own
+        /// worker is never the target: the game keeps its place where the prop was made, not in the holder's hand).
+        /// Returns the index into <paramref name="targets"/>.
+        /// </summary>
+        public static int TalkIndexForSlot(IReadOnlyList<TalkTargetInfo> targets, int count, IReadOnlyList<FFXU.Api.Actor> actors, int slot)
+        {
+            int holder = HolderOf(actors, slot);
+            if (holder < 0) holder = slot;
+            for (int i = 0; i < count && i < targets.Count; i++)
+                if (targets[i].WorkerType == 1 && targets[i].ActorSlot == holder) return i;
+            return -1;
+        }
+
+        /// <summary>
+        /// Lane B99: whether a talk target is a held prop's own worker (its actor is bound to a holder), which a click
+        /// never takes as a target: the prop goes with its holder (<see cref="TalkIndexForSlot"/>).
+        /// </summary>
+        public static bool IsPropTarget(in TalkTargetInfo target, IReadOnlyList<FFXU.Api.Actor> actors) =>
+            target.WorkerType == 1 && target.ActorSlot >= 0 && IsHeld(actors, target.ActorSlot);
+
         /// <summary>
         /// Ray-sphere intersection helper for picking a talkable target without renderer bounds.
         /// </summary>

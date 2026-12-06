@@ -47,7 +47,11 @@ namespace FFXU.Runtime.Field.ClickToMove
             RenderPipelineManager.beginCameraRendering += _enqueue;
         }
 
-        internal void SetHover(int actorSlot, bool showTalkCursor, bool classic)
+        /// <summary>
+        /// Outlines the character in <paramref name="actorSlot"/>; with <paramref name="actors"/> (lane B99) also every
+        /// prop it holds (a worker's hammer, a guard's spear), so the whole character lights up whichever part is hovered.
+        /// </summary>
+        internal void SetHover(int actorSlot, bool showTalkCursor, bool classic, IReadOnlyList<FFXU.Api.Actor>? actors = null)
         {
             if (_disposed) return;
             _renderers.Clear();
@@ -57,6 +61,13 @@ namespace FFXU.Runtime.Field.ClickToMove
             {
                 _hoveredSlot = actorSlot;
                 _colour = classic ? ClassicColour : RemasterColour;
+                if (actors != null)
+                    for (int i = 0; i < actors.Count; i++)
+                    {
+                        var a = actors[i];
+                        if (a.Parent >= 0 && a.Slot != actorSlot && ClickToMoveMath.HolderOf(actors, a.Slot) == actorSlot)
+                            world.Renderers(a.Slot, _renderers);
+                    }
             }
             ApplyCursor(showTalkCursor);
         }
