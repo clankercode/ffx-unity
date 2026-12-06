@@ -2576,4 +2576,113 @@ public sealed class IntroFireTests
         Assert.That(candleSrc.Height, Is.EqualTo(1.8f).Within(1e-4f));
         Assert.That(candleSrc.Base.y, Is.EqualTo(29.5f - 0.49f).Within(0.01f), "clamping up to MinHeight keeps wick base unchanged");
     }
+
+    [Test]
+    public void MeasureCataloguedFireKeepsLargeMultiQuadPlumesAndIsolatesBattleAndDelayedLighting()
+    {
+        var pos = new Vector3(0f, 10f, 0f);
+        var warm = new Color(0.95f, 0.48f, 0.08f, 0.55f);
+
+        // 1. Multi-quad large wreckage plume (90u wide x 95u tall, aspect 1.05) + wide flat ring (80u x 8u):
+        //    the multi-quad plume stays in Tier 1 (not flagged as OversizedHalo), and the flat ring is rejected.
+        var plumeFrame = new EffectDrawView.Frame();
+        void AddQuads(float w, float h, int quads, float y0)
+        {
+            int first = plumeFrame.VertexCount;
+            int idxFirst = plumeFrame.IndexCount;
+            for (int q = 0; q < quads; q++)
+            {
+                int v = first + q * 4;
+                int ix = idxFirst + q * 6;
+                plumeFrame.Positions[v + 0] = new Vector3(pos.x - w * 0.5f, y0, pos.z);
+                plumeFrame.Positions[v + 1] = new Vector3(pos.x + w * 0.5f, y0, pos.z);
+                plumeFrame.Positions[v + 2] = new Vector3(pos.x + w * 0.5f, y0 + h, pos.z);
+                plumeFrame.Positions[v + 3] = new Vector3(pos.x - w * 0.5f, y0 + h, pos.z);
+                for (int k = 0; k < 4; k++) plumeFrame.Colours[v + k] = warm;
+                plumeFrame.Indices[ix + 0] = q * 4 + 0; plumeFrame.Indices[ix + 1] = q * 4 + 1; plumeFrame.Indices[ix + 2] = q * 4 + 2;
+                plumeFrame.Indices[ix + 3] = q * 4 + 0; plumeFrame.Indices[ix + 4] = q * 4 + 2; plumeFrame.Indices[ix + 5] = q * 4 + 3;
+            }
+            plumeFrame.VertexCount += quads * 4;
+            plumeFrame.IndexCount += quads * 6;
+            plumeFrame.Draws.Add(new EffectDrawView.Draw
+            {
+                Pass = EffectDrawView.PassMain, Flags = 0xA, First = first, Vertices = quads * 4,
+                IndexFirst = idxFirst, IndexCount = quads * 6, BlendAt = -1,
+            });
+        }
+        AddQuads(90f, 95f, quads: 4, y0: pos.y - 40f);
+        AddQuads(80f, 8f, quads: 4, y0: pos.y - 2f); // flat ring must not pull bounds or reject the flame
+        Assert.That(FireDetector.MeasureCataloguedFire(plumeFrame, _ => "azit00-fp1", "azit00-fp1", pos, out var mPlume), Is.True);
+        Assert.That(mPlume.Radius, Is.EqualTo(90f * FireDetector.MeasuredRadiusFactor).Within(0.1f));
+        Assert.That(mPlume.Height, Is.EqualTo(95f * FireDetector.MeasuredHeightFactor).Within(0.1f));
+
+        // 2. Delayed script lighting (inactive at room entry, later activated) and battle -> field round-trip isolation.
+        var go = new GameObject("fire-lifecycle-test");
+        var camGo = new GameObject("fire-lifecycle-cam");
+        var cam = camGo.AddComponent<Camera>();
+        FireRuntime? rt = null;
+        bool? savedOverride = FireLook.Override;
+        bool savedLegacy = FireDetector.LegacyDetection;
+        try
+        {
+            EffectReplacements.Reset();
+            FireDetector.LegacyDetection = false;
+            FireLook.Override = true;
+            EffectReplacements.SetEnabled(FireLook.Setting, true);
+
+            rt = go.AddComponent<FireRuntime>();
+            rt.InitForTest();
+            var ctx = new EffectContext(1f / 60f, 0.0, null, cam, true, null, Matrix4x4.identity);
+            var emptyFrame = new EffectDrawView.Frame();
+            var buf = new FireSource[8];
+            int rev = 1;
+
+            // Fire unlit at room entry (StateFlags = 0) -> nothing drawn, nothing hidden.
+            var azitField = new List<FpEntry>
+            {
+                new FpEntry { EntryIndex = 3, ProgIndex = 3, StateFlags = 0, Pos = pos, Scale = new Vector3(0.5f, 0.5f, 0.5f) },
+            };
+            rt.StepDetection("/map/azit/azit03/", "/map/azit/azit03/", true, emptyFrame, _ => null, rev++, assumeMaster: true, fpEntries: azitField);
+            rt.Fire!.Tick(null, ctx);
+            Assert.That(rt.Fire.ActiveFires, Is.EqualTo(0));
+
+            // Script lights it before draws arrive -> spawns at non-zero recipe fallback size.
+            azitField[0] = new FpEntry { EntryIndex = 3, ProgIndex = 3, StateFlags = FpEntry.FlagActive, Pos = pos, Scale = new Vector3(0.5f, 0.5f, 0.5f) };
+            rt.StepDetection("/map/azit/azit03/", "/map/azit/azit03/", true, emptyFrame, _ => null, rev++, assumeMaster: true, fpEntries: azitField);
+            rt.Fire.Tick(null, ctx);
+            Assert.That(rt.Fire.CopyActiveSources(buf), Is.EqualTo(1));
+            Assert.That(buf[0].Radius, Is.GreaterThan(0f), "newly lit fire before first draw never stays at size 0");
+            Assert.That(buf[0].Height, Is.GreaterThan(0f));
+
+            // Draws arrive -> measures and locks on field size.
+            for (int k = 0; k < FireRuntime.MeasuredSettleSamples; k++)
+            {
+                rt.StepDetection("/map/azit/azit03/", "/map/azit/azit03/", true, plumeFrame, _ => "azit03-fp3", rev++, assumeMaster: true, fpEntries: azitField);
+                rt.Fire.Tick(null, ctx);
+            }
+            Assert.That(rt.TryGetMeasuredSize(3, out _, out int fieldSamples), Is.True);
+            Assert.That(fieldSamples, Is.EqualTo(FireRuntime.MeasuredSettleSamples));
+
+            // Enter battle stage (/btlmap/azit/azit03_a/) -> field measurement cleared; no leak into battle.
+            var azitBattle = new List<FpEntry>
+            {
+                new FpEntry { EntryIndex = 3, ProgIndex = 6, StateFlags = FpEntry.FlagActive, Pos = pos, Scale = new Vector3(0.5f, 0.5f, 0.5f) },
+            };
+            rt.StepDetection("/btlmap/azit/azit03_a/", "/btlmap/azit/azit03_a/", true, emptyFrame, _ => null, rev++, assumeMaster: true, fpEntries: azitBattle);
+            Assert.That(rt.TryGetMeasuredSize(3, out _, out _), Is.False, "field measurement never leaks into battle");
+
+            // Return to field (/map/azit/azit03/) -> battle measurement cleared; measures fresh.
+            rt.StepDetection("/map/azit/azit03/", "/map/azit/azit03/", true, emptyFrame, _ => null, rev++, assumeMaster: true, fpEntries: azitField);
+            Assert.That(rt.TryGetMeasuredSize(3, out _, out _), Is.False, "battle measurement never leaks back into field");
+        }
+        finally
+        {
+            FireDetector.LegacyDetection = savedLegacy;
+            FireLook.Override = savedOverride;
+            rt?.DisposeForTest();
+            Object.DestroyImmediate(go);
+            Object.DestroyImmediate(camGo);
+            EffectReplacements.Reset();
+        }
+    }
 }
