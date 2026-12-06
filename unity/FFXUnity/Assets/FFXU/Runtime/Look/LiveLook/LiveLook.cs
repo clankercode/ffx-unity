@@ -229,7 +229,14 @@ namespace FFXU.Runtime.Looks
 
         private void Update()
         {
-            if (FfxuKeys.PressedFree(GameHost.Instance, FfxuAction.LookToggle, allowPcMenu: true)) LiveLook.Toggle("F7");
+            if (FfxuKeys.PressedFree(GameHost.Instance, FfxuAction.LookToggle, allowPcMenu: true)) ToggleFromKey();
+        }
+
+        /// <summary>Lane B86: F7 switches the look (or keeps a pinned one) and shows the status toast.</summary>
+        internal static void ToggleFromKey()
+        {
+            LiveLook.Toggle("F7");
+            UI.Ui.Instance?.ShowLookToast(LiveLook.Classic, LiveLook.Pinned);
         }
     }
 }
