@@ -1,5 +1,6 @@
 mod abi;
 mod atel_breaks; // lane B73 (atel-breaks): story-progress / storage-0 watch and 0x40 breakpoints
+mod atel_shadow; // lane C2 (atel-vm): the record the C# Atel VM replays, only under --shadow
 mod atel_stall;
 mod atel_view; // lane B68 (atel-view): script disassembly and live worker sampling
 mod audio;
@@ -33,6 +34,7 @@ mod parts; // lane B22 (baaj-models)
 mod sphere_grid; // lane B32 (sphere-grid)
 mod platform;
 mod sensor; // lane B48 (sensor)
+mod shop; // lane B102 (shop)
 mod snapshots;
 mod state;
 mod stretch;

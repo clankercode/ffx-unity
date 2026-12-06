@@ -196,6 +196,8 @@ pub(crate) struct Game {
     pub(crate) parts: Vec<u8>,
     /// Lane B68: `ffxu_atel_workers`' held binary buffer (only filled while Atel view is open).
     pub(crate) atel_workers: Vec<u8>,
+    /// Lane B102: `ffxu_shop_state`'s held binary buffer (only filled while a shop is open).
+    pub(crate) shop: Vec<u8>,
     pub(crate) fx: Vec<u8>,
     pub(crate) fx_topologies: Arc<[u8]>,
     pub(crate) cloth: Vec<u8>,
@@ -355,6 +357,7 @@ impl Game {
             shatter: Vec::new(),
             parts: Vec::new(),
             atel_workers: Vec::new(),
+            shop: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
@@ -417,6 +420,7 @@ impl Game {
         crate::map_jump::reset();
         crate::hidden::reset();
         crate::vfx_cull::reset();
+        crate::shop::reset();
         true
     }
 
@@ -852,6 +856,7 @@ fn run_game(
     crate::world_skip::register(&mut table); // lane N3: the game's world draw, which FFXU never shows
     crate::vfx_cull::register(&mut table); // lane B110: field-effect camera cull bypass for own cameras
     crate::hidden::register(&mut table); // lane B69: the draw's leaves skipped while minimized
+    crate::atel_shadow::register(&mut table); // lane C2: only after ffxu_enable_atel_shadow
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,
         Err(e) => return format!("boot: {e}"),
@@ -872,6 +877,8 @@ fn run_game(
     crate::sphere_grid::observe(s);
     // lane B48: Sensor and Scan (Libra) state, stored before the snapshot it goes with is published
     crate::sensor::observe(s);
+    // lane B102: active item/weapon shop state, stored before the snapshot it goes with is published
+    crate::shop::observe(s);
     crate::snapshots::observe(s);
     crate::battle::observe(s);
     crate::texanim::observe(s); // lane B19: the frame each texture animation shows
@@ -880,6 +887,7 @@ fn run_game(
     crate::parts::observe(s); // lane B22: the parts of each character the game hides
     crate::atel_breaks::install_hooks(); // lane B73: story-progress watch and 0x40 breakpoint hooks
     crate::atel_stall::observe(s, atel_stall); // lane B68: shared frame-boundary worker sampler + stall check
+    crate::atel_shadow::observe(s); // lane C2: files the update's Atel record before the lockstep park
     if std::env::var_os("FFX_NO_VFX").is_none() {
         s.vfx.set_enabled(true);
         crate::fxowner::observe(s);
@@ -939,6 +947,7 @@ mod tests {
             shatter: Vec::new(),
             parts: Vec::new(),
             atel_workers: Vec::new(),
+            shop: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
