@@ -1097,11 +1097,17 @@ namespace FFXU.Tests
             // Second click on the other side while already walking there confirms on arrival
             Assert.That(T.ClickAction(0, currentTarget: 20, walkingTo: 0, wholeSide: false,
                 onAimedSide: false, onOtherSide: true, inSideMask: false), Is.EqualTo(T.TargetClickAction.Confirm));
-            // Whole-side: click any member of the aimed side confirms immediately; other side swaps + aims
+            // Whole-side: click any member of the aimed side confirms immediately; other side or another group on the same side aims (second click while walking confirms)
             Assert.That(T.ClickAction(21, currentTarget: 20, walkingTo: -1, wholeSide: true,
                 onAimedSide: true, onOtherSide: false, inSideMask: true), Is.EqualTo(T.TargetClickAction.ConfirmSide));
             Assert.That(T.ClickAction(0, currentTarget: 20, walkingTo: -1, wholeSide: true,
                 onAimedSide: false, onOtherSide: true, inSideMask: false), Is.EqualTo(T.TargetClickAction.Aim));
+            Assert.That(T.ClickAction(0, currentTarget: 20, walkingTo: 0, wholeSide: true,
+                onAimedSide: false, onOtherSide: true, inSideMask: false), Is.EqualTo(T.TargetClickAction.Confirm));
+            Assert.That(T.ClickAction(22, currentTarget: 20, walkingTo: -1, wholeSide: true,
+                onAimedSide: true, onOtherSide: false, inSideMask: false), Is.EqualTo(T.TargetClickAction.Aim));
+            Assert.That(T.ClickAction(22, currentTarget: 20, walkingTo: 22, wholeSide: true,
+                onAimedSide: true, onOtherSide: false, inSideMask: false), Is.EqualTo(T.TargetClickAction.Confirm));
             // Dead or untargetable battler: None
             Assert.That(T.ClickAction(22, currentTarget: 20, walkingTo: -1, wholeSide: false,
                 onAimedSide: false, onOtherSide: false, inSideMask: false), Is.EqualTo(T.TargetClickAction.None));

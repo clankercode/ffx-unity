@@ -264,12 +264,12 @@ namespace FFXU.Runtime.UI
 
         private void OnInputEvent(UnityEngine.InputSystem.LowLevel.InputEventPtr eventPtr, UnityEngine.InputSystem.InputDevice device)
         {
-            if (!_targeting || device is not UnityEngine.InputSystem.Mouse mouse) return;
+            if (device is not UnityEngine.InputSystem.Mouse mouse) return;
             if (!eventPtr.IsA<UnityEngine.InputSystem.LowLevel.StateEvent>()
                 && !eventPtr.IsA<UnityEngine.InputSystem.LowLevel.DeltaStateEvent>()) return;
             if (!UnityEngine.InputSystem.InputControlExtensions.ReadValueFromEvent(mouse.leftButton, eventPtr, out float btn)) return;
             bool down = btn >= 0.5f;
-            if (down && !_lastEventLeftDown && !_aim.ConfirmLocked && !_pressEventPending)
+            if (_targeting && down && !_lastEventLeftDown && !_aim.ConfirmLocked && !_pressEventPending)
             {
                 if (!UnityEngine.InputSystem.InputControlExtensions.ReadValueFromEvent(mouse.position, eventPtr, out Vector2 pos))
                     pos = mouse.position.ReadValue();
@@ -306,7 +306,7 @@ namespace FFXU.Runtime.UI
             PanelOpen = open;
             _shown = s; _targeting = open && targeting; _side = target.Side; _aimMask = target.Mask;
             _currentTarget = _targeting ? target.Character : -1;
-            if (!_targeting) { _ctbHovered = -1; _listHovered = -1; HoveredTarget = -1; _aim.PickClosed(); _bodyPress.Reset(); _pressEventPending = false; _lastEventLeftDown = false; }
+            if (!_targeting) { _ctbHovered = -1; _listHovered = -1; HoveredTarget = -1; _aim.PickClosed(); _bodyPress.Reset(); _pressEventPending = false; }
             if (AimTrace && s.World.Battle && (BattleData.Shared.View.CursorType != _tracedLayout || target.Open != _tracedOpen))
             {
                 _tracedLayout = BattleData.Shared.View.CursorType; _tracedOpen = target.Open;
@@ -438,6 +438,7 @@ namespace FFXU.Runtime.UI
             if (!targeting) return;
             _targetNames.Clear(); _targetHps.Clear();
             int active = TargetList.Build(BattleData.Shared.View, target, s.Battlers, _targetIds, _otherIds);
+            if (active >= 0 && active < _targetIds.Count) _currentTarget = _targetIds[active];
             for (int i = 0; i < _targetIds.Count; i++)
             {
                 int id = _targetIds[i];
@@ -1043,8 +1044,9 @@ namespace FFXU.Runtime.UI
             if (actor < 0) return TargetClickAction.None;
             if (wholeSide)
             {
-                if (inSideMask) return TargetClickAction.ConfirmSide;
-                return onOtherSide ? TargetClickAction.Aim : TargetClickAction.None;
+                if (inSideMask && (walkingTo < 0 || actor == walkingTo)) return TargetClickAction.ConfirmSide;
+                if (!onAimedSide && !onOtherSide) return TargetClickAction.None;
+                return actor == walkingTo ? TargetClickAction.Confirm : TargetClickAction.Aim;
             }
             if (!onAimedSide && !onOtherSide) return TargetClickAction.None;
             if (onAimedSide && actor == currentTarget && walkingTo < 0) return TargetClickAction.Confirm;
@@ -1289,7 +1291,6 @@ namespace FFXU.Runtime.UI
             _aim.Cancel();
             _bodyPress.Reset();
             _pressEventPending = false;
-            _lastEventLeftDown = false;
             CloseReserve();
         }
 
