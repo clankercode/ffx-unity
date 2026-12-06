@@ -71,8 +71,12 @@ FFXU_BUILD_LOCK_LOG=${FFXU_BUILD_LOCK_LOG:-$shared/.scratch/build-lock.log}
 # Who is waiting or holding. The command is one line and never includes Unity's access token.
 _lock_command() {
     local text
-    text=$(printf '%q ' "${FFXU_LOCK_COMMAND:-$0}" "$@")
-    text=${text% }
+    if [[ -n ${FFXU_LOCK_COMMAND:-} ]]; then
+        text=$FFXU_LOCK_COMMAND
+    else
+        text=$(printf '%q ' "$0" "$@")
+        text=${text% }
+    fi
     text=$(printf '%s' "$text" | sed -E 's/(-accessToken|-hubSessionId)(=| )[^ ]+/\1\2[redacted]/g')
     printf '%s' "${text:0:300}"
 }
