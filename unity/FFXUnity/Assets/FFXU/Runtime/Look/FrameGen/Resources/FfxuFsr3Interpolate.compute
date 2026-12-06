@@ -1,0 +1,415 @@
+// Ported from AMD FidelityFX SDK v2.4.0 (FSR 3 Frame Interpolation) for Unity ComputeShader.
+// Source files: Kits/FidelityFX/framegeneration/fsr3/include/gpu/frameinterpolation/
+//   ffx_frameinterpolation_common.h
+//   ffx_frameinterpolation_optical_flow_vector_field.h
+//   ffx_frameinterpolation.h
+//
+// Copyright (C) 2026 Advanced Micro Devices, Inc.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files(the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and /or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions :
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+// THE SOFTWARE.
+
+#pragma kernel ClearVectorField
+#pragma kernel ComputeOpticalFlowVectorField
+#pragma kernel ResolveOpticalFlowField
+#pragma kernel InterpolateFrame
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
+
+int2 _DisplaySize;
+int2 _OfSize;
+float2 _OpticalFlowScale;
+uint _FrameIndexSinceReset;
+int _InterpMode; // 0 = stock FSR 3 FI with zero game MVs (spike test), 1 = FSR 3 OF + flow-warped blend
+float _InputIsLinear;
+float _OutputIsLinear;
+
+Texture2D<float4> _PrevColor;
+Texture2D<float4> _CurrColor;
+SamplerState sampler_LinearClamp;
+
+Texture2D<int2> _OpticalFlow;
+RWTexture2D<uint> _OfMvFieldX;
+RWTexture2D<uint> _OfMvFieldY;
+Texture2D<uint> _OfMvFieldXRead;
+Texture2D<uint> _OfMvFieldYRead;
+
+RWTexture2D<float2> _MidFlowOut;
+Texture2D<float2> _MidFlow;
+RWTexture2D<float4> _OutputColor;
+
+StructuredBuffer<uint> _ScdOutput;
+
+#define SCD_SLOT_IS_CUT 4
+
+static const float FFX_FI_EPSILON = 1e-3;
+static const uint PRIORITY_LOW_MAX = (1u << 5) - 1u;
+static const uint PRIORITY_HIGH_MAX = (1u << 10) - 1u;
+static const uint PRIORITY_LOW_OFFSET = 16u;
+static const uint PRIORITY_HIGH_OFFSET = 21u;
+static const uint PRIMARY_BIT = (1u << 31);
+
+float3 DecodePerceptual(float3 c)
+{
+    if (_InputIsLinear > 0.5)
+        c = LinearToSRGB(max(c, 0.0));
+    return saturate(c);
+}
+
+float3 EncodeOutput(float3 perceptualRgb)
+{
+    perceptualRgb = saturate(perceptualRgb);
+    if (_OutputIsLinear > 0.5)
+        return SRGBToLinear(perceptualRgb);
+    return perceptualRgb;
+}
+
+float RGBToLuma(float3 rgb)
+{
+    return dot(rgb, float3(0.2126, 0.7152, 0.0722));
+}
+
+float MinDividedByMax(float v0, float v1)
+{
+    float m = max(v0, v1);
+    return m > 0.0 ? min(v0, v1) / m : 0.0;
+}
+
+float NormalizedDot3(float3 v0, float3 v1)
+{
+    float m = max(length(v0), length(v1));
+    return m > 0.0 ? dot(v0 / m, v1 / m) : 1.0;
+}
+
+bool IsUvInside(float2 uv)
+{
+    return uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0;
+}
+
+bool IsOnScreen(int2 pos, int2 size)
+{
+    return pos.x >= 0 && pos.y >= 0 && pos.x < size.x && pos.y < size.y;
+}
+
+uint2 PackVectorFieldEntries(bool isPrimary, uint highPrio, uint lowPrio, float2 mv)
+{
+    uint prio = ((isPrimary ? 1u : 0u) * PRIMARY_BIT)
+              | ((highPrio & PRIORITY_HIGH_MAX) << PRIORITY_HIGH_OFFSET)
+              | ((lowPrio & PRIORITY_LOW_MAX) << PRIORITY_LOW_OFFSET);
+    uint px = prio | (f32tof16(mv.x) & 0xFFFFu);
+    uint py = prio | (f32tof16(mv.y) & 0xFFFFu);
+    return uint2(px, py);
+}
+
+float2 UnpackVectorFieldMv(uint2 packed, out bool valid)
+{
+    uint highPrio = (packed.x >> PRIORITY_HIGH_OFFSET) & PRIORITY_HIGH_MAX;
+    valid = (highPrio > 0u);
+    return float2(f16tof32(packed.x & 0xFFFFu), f16tof32(packed.y & 0xFFFFu));
+}
+
+float2 LoadOpticalFlowUv(int2 pos)
+{
+    int2 p = clamp(pos, int2(0, 0), _OfSize - 1);
+    return float2(_OpticalFlow[p]) * _OpticalFlowScale;
+}
+
+// ---------------------------------------------------------------------------
+// 1. ClearVectorField
+// ---------------------------------------------------------------------------
+[numthreads(8, 8, 1)]
+void ClearVectorField(uint3 dtid : SV_DispatchThreadID)
+{
+    int2 pos = int2(dtid.xy);
+    if (pos.x < _OfSize.x && pos.y < _OfSize.y)
+    {
+        _OfMvFieldX[pos] = 0u;
+        _OfMvFieldY[pos] = 0u;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. ComputeOpticalFlowVectorField (AMD ffx_frameinterpolation_optical_flow_vector_field.h)
+// ---------------------------------------------------------------------------
+[numthreads(8, 8, 1)]
+void ComputeOpticalFlowVectorField(uint3 dtid : SV_DispatchThreadID)
+{
+    int2 iPxPos = int2(dtid.xy);
+    if (iPxPos.x >= _OfSize.x || iPxPos.y >= _OfSize.y)
+        return;
+
+    if (_ScdOutput[SCD_SLOT_IS_CUT] != 0u)
+        return;
+
+    float2 fDisplaySize = float2(_DisplaySize);
+    float2 fOpticalFlowVector = float2(0.0, 0.0);
+    float2 fOpticalFlowVector3x3Avg = float2(0.0, 0.0);
+    float sw = 0.0;
+
+    [unroll]
+    for (int y = -1; y <= 1; y++)
+    {
+        [unroll]
+        for (int x = -1; x <= 1; x++)
+        {
+            float2 vs = LoadOpticalFlowUv(iPxPos + int2(x, y));
+            float len = length(vs * fDisplaySize);
+            float w = max(0.0, 512.0 - len) * (len > 1.0 ? 1.0 : 0.0);
+            fOpticalFlowVector3x3Avg += vs * w;
+            sw += w;
+        }
+    }
+
+    if (sw > FFX_FI_EPSILON)
+        fOpticalFlowVector3x3Avg /= sw;
+
+    sw = 0.0;
+    [unroll]
+    for (int y2 = -1; y2 <= 1; y2++)
+    {
+        [unroll]
+        for (int x2 = -1; x2 <= 1; x2++)
+        {
+            float2 vs = LoadOpticalFlowUv(iPxPos + int2(x2, y2));
+            float len = length(vs * fDisplaySize);
+            float lenFactor = max(0.0, 512.0 - len) * (len > 1.0 ? 1.0 : 0.0);
+            float d = max(0.0, dot(fOpticalFlowVector3x3Avg, vs));
+            float w = pow(d, 1.25) * lenFactor;
+            fOpticalFlowVector += vs * w;
+            sw += w;
+        }
+    }
+
+    if (sw > FFX_FI_EPSILON)
+        fOpticalFlowVector /= sw;
+
+    float2 fUv = (float2(iPxPos) + 0.5) / float2(_OfSize);
+    float2 fMotionVectorHalf = fOpticalFlowVector * 0.5;
+
+    float3 prevCol = DecodePerceptual(_PrevColor.SampleLevel(sampler_LinearClamp, fUv + fOpticalFlowVector, 0).rgb);
+    float3 currCol = DecodePerceptual(_CurrColor.SampleLevel(sampler_LinearClamp, fUv, 0).rgb);
+    float prevLuma = 0.001 + RGBToLuma(prevCol);
+    float currLuma = 0.001 + RGBToLuma(currCol);
+
+    float fVelocity = length(fOpticalFlowVector * fDisplaySize);
+    uint uHighPriorityFactor = (fVelocity > 1.0 ? 1u : 0u) * (uint)(saturate(fVelocity / length(fDisplaySize * 0.05)) * (float)PRIORITY_HIGH_MAX);
+
+    if (uHighPriorityFactor > 0u)
+    {
+        uint uLowPriorityFactor = (uint)round(MinDividedByMax(prevLuma, currLuma) * (float)PRIORITY_LOW_MAX)
+                                * (IsUvInside(fUv + fOpticalFlowVector) ? 1u : 0u);
+        uint2 packed = PackVectorFieldEntries(true, uHighPriorityFactor, uLowPriorityFactor, fMotionVectorHalf);
+
+        float2 pxSample = ((fUv + fMotionVectorHalf) * float2(_OfSize)) - 0.5;
+        int2 basePos = int2(floor(pxSample));
+        [unroll]
+        for (int oy = 0; oy <= 1; oy++)
+        {
+            [unroll]
+            for (int ox = 0; ox <= 1; ox++)
+            {
+                int2 sp = basePos + int2(ox, oy);
+                if (IsOnScreen(sp, _OfSize))
+                {
+                    InterlockedMax(_OfMvFieldX[sp], packed.x);
+                    InterlockedMax(_OfMvFieldY[sp], packed.y);
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. ResolveOpticalFlowField
+//    Unpacks the priority-splatted midpoint vector field to a smooth float2
+//    half-vector texture. For empty (disoccluded or sub-pixel) cells, fills
+//    from valid neighbors or smoothed direct optical flow so no blocky holes
+//    appear behind fast-moving objects.
+// ---------------------------------------------------------------------------
+[numthreads(8, 8, 1)]
+void ResolveOpticalFlowField(uint3 dtid : SV_DispatchThreadID)
+{
+    int2 pos = int2(dtid.xy);
+    if (pos.x >= _OfSize.x || pos.y >= _OfSize.y)
+        return;
+
+    if (_ScdOutput[SCD_SLOT_IS_CUT] != 0u)
+    {
+        _MidFlowOut[pos] = float2(0.0, 0.0);
+        return;
+    }
+
+    bool valid = false;
+    float2 mv = UnpackVectorFieldMv(uint2(_OfMvFieldXRead[pos], _OfMvFieldYRead[pos]), valid);
+
+    if (!valid)
+    {
+        // Background fill for disoccluded cells: pick minimum-velocity valid neighbor,
+        // or fall back to direct optical flow if this block itself is static/slow.
+        float2 directHalf = LoadOpticalFlowUv(pos) * 0.5;
+        float bestSpeed = 1e9;
+        float2 bestMv = directHalf;
+        bool foundNeighbor = false;
+        [unroll]
+        for (int dy = -1; dy <= 1; dy++)
+        {
+            [unroll]
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                if (dx == 0 && dy == 0) continue;
+                int2 np = clamp(pos + int2(dx, dy), int2(0, 0), _OfSize - 1);
+                bool nv = false;
+                float2 nmv = UnpackVectorFieldMv(uint2(_OfMvFieldXRead[np], _OfMvFieldYRead[np]), nv);
+                if (nv)
+                {
+                    float sp = dot(nmv, nmv);
+                    if (sp < bestSpeed)
+                    {
+                        bestSpeed = sp;
+                        bestMv = nmv;
+                        foundNeighbor = true;
+                    }
+                }
+            }
+        }
+        // Only adopt neighbor flow if the direct flow at this cell was non-trivial
+        // (avoids bleeding foreground motion onto static backgrounds).
+        float directLenPx = length(directHalf * 2.0 * float2(_DisplaySize));
+        mv = (directLenPx > 1.0) ? directHalf : (foundNeighbor && length(bestMv * 2.0 * float2(_DisplaySize)) < 4.0 ? bestMv : float2(0.0, 0.0));
+    }
+
+    _MidFlowOut[pos] = mv;
+}
+
+// ---------------------------------------------------------------------------
+// 4. InterpolateFrame
+//    - On cut/first frame: repeats _PrevColor cleanly (zero cross-blend).
+//    - _InterpMode == 0: Stock AMD FSR 3 computeInterpolatedColor with zero game MVs.
+//    - _InterpMode == 1: FSR 3 optical flow + midpoint vector field flow-warped blend.
+// ---------------------------------------------------------------------------
+float3 SamplePrev(float2 uv, out bool inside)
+{
+    inside = IsUvInside(uv);
+    return DecodePerceptual(_PrevColor.SampleLevel(sampler_LinearClamp, saturate(uv), 0).rgb);
+}
+
+float3 SampleCurr(float2 uv, out bool inside)
+{
+    inside = IsUvInside(uv);
+    return DecodePerceptual(_CurrColor.SampleLevel(sampler_LinearClamp, saturate(uv), 0).rgb);
+}
+
+float2 SampleRawOfFieldBilinear(float2 uv)
+{
+    float2 pxSample = (uv * float2(_OfSize)) - 0.5;
+    int2 basePos = int2(floor(pxSample));
+    float2 frac = pxSample - floor(pxSample);
+    float w[4] = {
+        (1.0 - frac.x) * (1.0 - frac.y),
+        frac.x * (1.0 - frac.y),
+        (1.0 - frac.x) * frac.y,
+        frac.x * frac.y
+    };
+    int2 off[4] = { int2(0, 0), int2(1, 0), int2(0, 1), int2(1, 1) };
+
+    float2 mv = float2(0.0, 0.0);
+    float wSum = 0.0;
+    [unroll]
+    for (int i = 0; i < 4; i++)
+    {
+        int2 sp = basePos + off[i];
+        if (IsOnScreen(sp, _OfSize))
+        {
+            bool dummy;
+            float2 smv = UnpackVectorFieldMv(uint2(_OfMvFieldXRead[sp], _OfMvFieldYRead[sp]), dummy);
+            mv += smv * w[i];
+            wSum += w[i];
+        }
+    }
+    return wSum > 0.0 ? mv / wSum : float2(0.0, 0.0);
+}
+
+[numthreads(8, 8, 1)]
+void InterpolateFrame(uint3 dtid : SV_DispatchThreadID)
+{
+    int2 pos = int2(dtid.xy);
+    if (pos.x >= _DisplaySize.x || pos.y >= _DisplaySize.y)
+        return;
+
+    // Cut guard or first frame: repeat previous source frame cleanly (no cross-blend).
+    if (_ScdOutput[SCD_SLOT_IS_CUT] != 0u)
+    {
+        float3 prevRaw = DecodePerceptual(_PrevColor[pos].rgb);
+        _OutputColor[pos] = float4(EncodeOutput(prevRaw), 1.0);
+        return;
+    }
+
+    float2 uv = (float2(pos) + 0.5) / float2(_DisplaySize);
+
+    if (_InterpMode == 0)
+    {
+        // Stock AMD FSR 3 computeInterpolatedColor (ffx_frameinterpolation.h) with zero game MVs and flat depth.
+        float2 ofMv = SampleRawOfFieldBilinear(uv);
+        bool pIn, cIn;
+        float3 prevGame = DecodePerceptual(_PrevColor[pos].rgb);
+        float3 currGame = DecodePerceptual(_CurrColor[pos].rgb);
+        float3 prevOF = SamplePrev(uv + ofMv, pIn);
+        float3 currOF = SampleCurr(uv - ofMv, cIn);
+
+        float3 gameColor = lerp(prevGame, currGame, 0.5);
+        float ofT = (pIn && cIn) ? 0.5 : (pIn ? 0.0 : 1.0);
+        float3 ofColor = lerp(prevOF, currOF, ofT);
+
+        float fOF_Sim = NormalizedDot3(prevOF, currOF);
+        float fGame_Sim = NormalizedDot3(prevGame, currGame);
+        float fGameMvBias = saturate(fGame_Sim / max(FFX_FI_EPSILON, fOF_Sim));
+        if (_FrameIndexSinceReset < 10u)
+            fGameMvBias = 1.0;
+
+        float3 result = lerp(ofColor, gameColor, saturate(fGameMvBias));
+        _OutputColor[pos] = float4(EncodeOutput(result), 1.0);
+        return;
+    }
+
+    // Mode 1: FSR 3 Optical Flow v5 + midpoint-splatted vector field + bidirectional flow-warped blend.
+    float2 halfMv = _MidFlow.SampleLevel(sampler_LinearClamp, uv, 0);
+
+    bool prevIn, currIn;
+    float3 prevWarped = SamplePrev(uv + halfMv, prevIn);
+    float3 currWarped = SampleCurr(uv - halfMv, currIn);
+
+    float3 outColor;
+    if (prevIn && currIn)
+    {
+        outColor = lerp(prevWarped, currWarped, 0.5);
+    }
+    else if (prevIn)
+    {
+        outColor = prevWarped;
+    }
+    else if (currIn)
+    {
+        outColor = currWarped;
+    }
+    else
+    {
+        outColor = DecodePerceptual(_PrevColor[pos].rgb);
+    }
+
+    _OutputColor[pos] = float4(EncodeOutput(outColor), 1.0);
+}

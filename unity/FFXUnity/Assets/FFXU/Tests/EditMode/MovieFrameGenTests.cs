@@ -1,0 +1,200 @@
+using System;
+using System.IO;
+using FFXU.Runtime;
+using FFXU.Runtime.Looks;
+using FFXU.Runtime.Looks.FrameGen;
+using NUnit.Framework;
+
+namespace FFXU.Tests.EditMode
+{
+    public sealed class MovieFrameGenTests
+    {
+        [TearDown]
+        public void TearDown()
+        {
+            LiveLook.ForgetForTest();
+            MovieFrameGenRuntime.ResetForTest(null, false);
+        }
+
+        [Test]
+        public void CutRuleCatchesFirstFrameNonConsecutiveScdAndMad()
+        {
+            // Normal intra-shot consecutive pair: not a cut
+            Assert.That(MovieFrameGenSettings.IsCut(10, 11, 0.08f, 0.03f), Is.False);
+            Assert.That(MovieFrameGenSettings.IsCut(10, 11, MovieFrameGenSettings.DefaultScdThreshold, MovieFrameGenSettings.DefaultMadThreshold), Is.False);
+
+            // First frame / missing history
+            Assert.That(MovieFrameGenSettings.IsCut(-1, 0, 0.0f, 0.0f), Is.True);
+
+            // Non-consecutive frames (seek forward, loop wrap, dropped frame, repeated frame)
+            Assert.That(MovieFrameGenSettings.IsCut(10, 12, 0.01f, 0.01f), Is.True);
+            Assert.That(MovieFrameGenSettings.IsCut(100, 0, 0.01f, 0.01f), Is.True);
+            Assert.That(MovieFrameGenSettings.IsCut(10, 10, 0.0f, 0.0f), Is.True);
+
+            // AMD SCD histogram divergence cut
+            Assert.That(MovieFrameGenSettings.IsCut(24, 25, MovieFrameGenSettings.DefaultScdThreshold + 0.01f, 0.05f), Is.True);
+
+            // Same-brightness shot cut caught by luma MAD guard
+            Assert.That(MovieFrameGenSettings.IsCut(24, 25, 0.12f, MovieFrameGenSettings.DefaultMadThreshold + 0.01f), Is.True);
+
+            // NaN values fail closed (treat as cut)
+            Assert.That(MovieFrameGenSettings.IsCut(10, 11, float.NaN, 0.01f), Is.True);
+            Assert.That(MovieFrameGenSettings.IsCut(10, 11, 0.01f, float.NaN), Is.True);
+        }
+
+        [Test]
+        public void MidpointTimingAlternatesCleanlyAt60HzAndHandlesFirstAndLastFrames()
+        {
+            const double fps = 30000.0 / 1001.0;
+            const double period = 1.0 / fps; // 33.3667 ms
+            const double dt60 = 1.0 / 60.0;  // 16.6667 ms (0.017 ms shorter than period/2!)
+            var sched = new MidpointSchedule();
+
+            // Frame 0 (first frame): shown directly, not generated
+            var d0 = sched.Update(0, fps, 0.0, dt60, atEnd: false, fgActive: true);
+            Assert.That(d0.Slot, Is.EqualTo(MovieFrameSlot.Current));
+            Assert.That(d0.SourceFrame, Is.EqualTo(0));
+            Assert.That(d0.IsGenerated, Is.False);
+            Assert.That(d0.NeedsMidpointCompute, Is.False);
+
+            // Frame 1 arrives at t = 33.37 ms: first half shows prev (frame 0)
+            double t1 = period;
+            var d1a = sched.Update(1, fps, t1, dt60, atEnd: false, fgActive: true);
+            Assert.That(d1a.Slot, Is.EqualTo(MovieFrameSlot.Previous));
+            Assert.That(d1a.SourceFrame, Is.EqualTo(0));
+            Assert.That(d1a.ShownMovieTime, Is.EqualTo(0.0).Within(1e-6));
+            Assert.That(d1a.IsGenerated, Is.False);
+            Assert.That(d1a.NeedsMidpointCompute, Is.False);
+
+            // Next 60 Hz refresh (16.6667 ms later, slightly before 16.6833 ms): nearest-refresh flips cleanly to Midpoint!
+            var d1b = sched.Update(1, fps, t1 + dt60, dt60, atEnd: false, fgActive: true);
+            Assert.That(d1b.Slot, Is.EqualTo(MovieFrameSlot.Midpoint));
+            Assert.That(d1b.SourceFrame, Is.EqualTo(0));
+            Assert.That(d1b.ShownMovieTime, Is.EqualTo(0.5 / fps).Within(1e-6));
+            Assert.That(d1b.IsGenerated, Is.True);
+            Assert.That(d1b.NeedsMidpointCompute, Is.True);
+            Assert.That(d1b.DisplayKey, Is.Not.EqualTo(d1a.DisplayKey));
+
+            // A second refresh within the midpoint half (e.g. 120 Hz) reuses the already-computed midpoint
+            var d1c = sched.Update(1, fps, t1 + dt60 + 0.008, 0.008, atEnd: false, fgActive: true);
+            Assert.That(d1c.Slot, Is.EqualTo(MovieFrameSlot.Midpoint));
+            Assert.That(d1c.NeedsMidpointCompute, Is.False);
+            Assert.That(d1c.DisplayKey, Is.EqualTo(d1b.DisplayKey));
+
+            // Last frame (frame 2, atEnd = true): plays prev (1) -> mid (1.5) -> then holds final frame (2)
+            double t2 = 2.0 * period;
+            var d2a = sched.Update(2, fps, t2, dt60, atEnd: true, fgActive: true);
+            Assert.That(d2a.Slot, Is.EqualTo(MovieFrameSlot.Previous));
+            Assert.That(d2a.SourceFrame, Is.EqualTo(1));
+
+            var d2b = sched.Update(2, fps, t2 + dt60, dt60, atEnd: true, fgActive: true);
+            Assert.That(d2b.Slot, Is.EqualTo(MovieFrameSlot.Midpoint));
+            Assert.That(d2b.IsGenerated, Is.True);
+
+            var d2c = sched.Update(2, fps, t2 + period + 0.001, dt60, atEnd: true, fgActive: true);
+            Assert.That(d2c.Slot, Is.EqualTo(MovieFrameSlot.Current));
+            Assert.That(d2c.SourceFrame, Is.EqualTo(2));
+            Assert.That(d2c.ShownMovieTime, Is.EqualTo(2.0 / fps).Within(1e-6));
+            Assert.That(d2c.IsGenerated, Is.False);
+        }
+
+        [Test]
+        public void MidpointScheduleResetsCleanlyOnSeekOrJump()
+        {
+            const double fps = 30000.0 / 1001.0;
+            var sched = new MidpointSchedule();
+            sched.Update(10, fps, 0.0, 0.016, false, true);
+            sched.Update(11, fps, 0.033, 0.016, false, true);
+
+            // Jump to frame 50 (seek): must not interpolate 11 -> 50
+            var jumped = sched.Update(50, fps, 0.066, 0.016, false, true);
+            Assert.That(jumped.Slot, Is.EqualTo(MovieFrameSlot.Current));
+            Assert.That(jumped.IsGenerated, Is.False);
+            Assert.That(jumped.SourceFrame, Is.EqualTo(50));
+            Assert.That(jumped.IsConsecutivePair, Is.False);
+        }
+
+        [Test]
+        public void FallbackRulesDisableAbove1xClassicPausedSeekingAndOverBudget()
+        {
+            // Remastered, Fsr3, 1x, playing, supported -> active
+            Assert.That(MovieFrameGenSettings.ShouldGenerate(false, MovieFrameGenMode.Fsr3, 1.0, false, false, true, false), Is.True);
+
+            // Above 1x (and below 1x): falls back to plain 30 fps
+            Assert.That(MovieFrameGenSettings.ShouldGenerate(false, MovieFrameGenMode.Fsr3, 2.0, false, false, true, false), Is.False);
+            Assert.That(MovieFrameGenSettings.ShouldGenerate(false, MovieFrameGenMode.Fsr3, 4.0, false, false, true, false), Is.False);
+            Assert.That(MovieFrameGenSettings.ShouldGenerate(false, MovieFrameGenMode.Fsr3, 0.5, false, false, true, false), Is.False);
+
+            // Classic look: always Off
+            Assert.That(MovieFrameGenSettings.ShouldGenerate(true, MovieFrameGenMode.Fsr3, 1.0, false, false, true, false), Is.False);
+            Assert.That(MovieFrameGenSettings.EffectiveMode(classicLook: true, savedEnabled: true, cliOverride: MovieFrameGenMode.Fsr3), Is.EqualTo(MovieFrameGenMode.Off));
+
+            // Paused, seeking, unsupported GPU, budget exceeded
+            Assert.That(MovieFrameGenSettings.ShouldGenerate(false, MovieFrameGenMode.Fsr3, 1.0, true, false, true, false), Is.False);
+            Assert.That(MovieFrameGenSettings.ShouldGenerate(false, MovieFrameGenMode.Fsr3, 1.0, false, true, true, false), Is.False);
+            Assert.That(MovieFrameGenSettings.ShouldGenerate(false, MovieFrameGenMode.Fsr3, 1.0, false, false, false, false), Is.False);
+            Assert.That(MovieFrameGenSettings.ShouldGenerate(false, MovieFrameGenMode.Fsr3, 1.0, false, false, true, true), Is.False);
+
+            // Decoder lead matches 1 source frame when active and 0 when off
+            Assert.That(MovieFrameGenSettings.DecoderLeadSeconds(true, 30000.0 / 1001.0), Is.EqualTo(1001.0 / 30000.0).Within(1e-6));
+            Assert.That(MovieFrameGenSettings.DecoderLeadSeconds(false, 30000.0 / 1001.0), Is.EqualTo(0.0));
+
+            // Budget guard trips on sustained slow frames and recovers once fast again
+            var guard = new FrameBudgetGuard();
+            for (int i = 0; i < FrameBudgetGuard.TripCount; i++)
+                guard.Observe(FrameBudgetGuard.OverBudgetMs + 2.0, false);
+            Assert.That(guard.FallbackActive, Is.True);
+            Assert.That(guard.TripEvents, Is.EqualTo(1));
+
+            for (int i = 0; i < FrameBudgetGuard.RecoverCount; i++)
+                guard.Observe(10.0, false);
+            Assert.That(guard.FallbackActive, Is.False);
+        }
+
+        [Test]
+        public void OldSettingsFileDefaultsToOffAndCliOverridesWithoutMutatingSaved()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "ffxu-movie-fg-test-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(dir);
+                // Simulate an older settings.json written before MovieFrameGen existed
+                File.WriteAllText(Path.Combine(dir, "settings.json"), "{\"FrameLimit\":60,\"ClassicLook\":false}");
+
+                var loaded = UserSettings.Load(dir);
+                Assert.That(loaded.MovieFrameGen, Is.False, "old settings file must default 60 fps movies to Off");
+
+                // CLI --movie-fg=fsr3 enables for this run without changing saved object
+                var run = loaded.WithOverrides(k => k == "movie-fg" ? "fsr3" : null, _ => false);
+                Assert.That(run.MovieFrameGen, Is.True);
+                Assert.That(loaded.MovieFrameGen, Is.False);
+
+                // Round-trip save when toggled On
+                loaded.MovieFrameGen = true;
+                loaded.Save(dir);
+                var reloaded = UserSettings.Load(dir);
+                Assert.That(reloaded.MovieFrameGen, Is.True);
+
+                // CLI --movie-fg=off overrides saved On
+                var runOff = reloaded.WithOverrides(k => k == "movie-fg" ? "off" : null, _ => false);
+                Assert.That(runOff.MovieFrameGen, Is.False);
+
+                // Settings label reflects Classic vs Remastered vs CLI
+                LiveLook.ResetForTest(classic: false, pinned: false);
+                MovieFrameGenRuntime.ResetForTest(cliOverride: null, savedEnabled: false);
+                Assert.That(MovieFrameGenRuntime.Label(new UserSettings { MovieFrameGen = false }), Is.EqualTo("Off"));
+                Assert.That(MovieFrameGenRuntime.Label(new UserSettings { MovieFrameGen = true }), Is.EqualTo("On"));
+
+                MovieFrameGenRuntime.ResetForTest(cliOverride: MovieFrameGenMode.Fsr3, savedEnabled: false);
+                Assert.That(MovieFrameGenRuntime.Label(new UserSettings { MovieFrameGen = false }), Is.EqualTo("On (this run)"));
+
+                LiveLook.ResetForTest(classic: true, pinned: false);
+                Assert.That(MovieFrameGenRuntime.Label(new UserSettings { MovieFrameGen = true }), Is.EqualTo("Off (classic look)"));
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        }
+    }
+}
