@@ -537,7 +537,6 @@ namespace FFXU.Runtime.Looks.Foliage
             public readonly bool FoliageBuilt;
             public readonly bool PathDetailBuilt;
             public readonly bool VinesBuilt;
-            public readonly bool StripFlipY;
             public readonly bool High;
             public readonly float Density;
             public readonly float? WaterLevel;
@@ -606,7 +605,6 @@ namespace FFXU.Runtime.Looks.Foliage
                 FoliageBuilt = quality != FoliageQuality.Off;
                 PathDetailBuilt = pathDetailBuilt;
                 VinesBuilt = vinesBuilt;
-                StripFlipY = SystemInfo.graphicsUVStartsAtTop;
                 High = quality == FoliageQuality.High;
                 Density = High ? 120f : 50f;
                 WaterLevel = waterLevel;
@@ -1141,11 +1139,10 @@ namespace FFXU.Runtime.Looks.Foliage
                     if (setup.TexBlitted != null && idx < setup.TexBlitted.Length && !setup.TexBlitted[idx]) continue;
                     var tile = new Color32[ProbeSize * ProbeSize];
                     int xOff = local * ProbeSize;
+                    // Empirical Vulkan/GL check (FoliageSelfTest ProbeReadbackCheck): AsyncGPUReadback of Graphics.Blit
+                    // strips returns v=0 at row 0 on both Vulkan and OpenGL, matching ReadPixels without Y-flip.
                     for (int y = 0; y < ProbeSize; y++)
-                    {
-                        int srcY = setup.StripFlipY ? (ProbeSize - 1 - y) : y;
-                        Array.Copy(strip.Pixels, srcY * stripW + xOff, tile, y * ProbeSize, ProbeSize);
-                    }
+                        Array.Copy(strip.Pixels, y * stripW + xOff, tile, y * ProbeSize, ProbeSize);
                     tileCache[idx] = tile;
                 }
             }

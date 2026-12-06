@@ -76,7 +76,7 @@ Shader "FFXU/Flora/PathMap"
             Tags { "LightMode"="DepthOnly" }
             Cull [_Cull]
             ZTest [_ZTest]
-            ZWrite On
+            ZWrite [_ZWrite]
             ColorMask 0
             AlphaToMask [_AlphaToMask]
             HLSLPROGRAM

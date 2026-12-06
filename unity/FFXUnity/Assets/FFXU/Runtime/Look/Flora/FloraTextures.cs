@@ -440,9 +440,10 @@ namespace FFXU.Runtime.Looks.Flora
                     float u = (dx * ca + dy * sa) / lenPx;
                     if (u < -.03f || u > 1.03f) continue;
                     float v = (-dx * sa + dy * ca) / widPx - curve * u * u;
-                    // Smooth ovate-acuminate tropical leaf silhouette (rounded base, graceful drip tip)
+                    // Smooth ovate-acuminate tropical leaf silhouette with subtle organic edge waviness
                     float uc = u < 0f ? 0f : (u > 1f ? 1f : u);
-                    float edge = MathF.Sin(MathF.Pow(uc, .64f) * MathF.PI) * (1f - .10f * uc);
+                    float serrate = 1f + .05f * MathF.Sin(uc * 26f);
+                    float edge = MathF.Sin(MathF.Pow(uc, .64f) * MathF.PI) * (1f - .10f * uc) * serrate;
                     float av = MathF.Abs(v);
                     if (av > edge + .10f) continue;
                     float alpha = (edge - av) * (1f / .12f);

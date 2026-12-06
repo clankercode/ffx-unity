@@ -45,7 +45,13 @@ namespace FFXU.Runtime.Looks.Flora
             _pathShader = Resources.Load<Shader>("FloraPathMap");
             var bakeShader = Resources.Load<Shader>("PathReliefBake");
             if (bakeShader != null && bakeShader.isSupported && SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null)
+            {
                 _bakeMaterial = new Material(bakeShader) { name = "PathReliefBake", hideFlags = HideFlags.HideAndDontSave };
+                // Warm up the 2-pass bake pipeline once at startup so the first room load avoids a Vulkan compile hitch
+                var warmRt = BakeRelief(Texture2D.linearGrayTexture, 16);
+                if (warmRt != null) { warmRt.Release(); CoreUtils.Destroy(warmRt); }
+                if (_bakeTemp != null) { _bakeTemp.Release(); CoreUtils.Destroy(_bakeTemp); _bakeTemp = null; }
+            }
         }
 
         public IReadOnlyDictionary<Material, PathSurface> Surfaces => _surfaces;
@@ -130,13 +136,21 @@ namespace FFXU.Runtime.Looks.Flora
             Shader.SetGlobalVector(PathParamsId, new Vector4(enabled ? 1f : 0f, 0f, 0f, 0f));
         }
 
-        private RenderTexture? BakeRelief(Texture? src)
+        private RenderTexture? BakeRelief(Texture? src, int forcedSize = 0)
         {
             if (src == null || _bakeMaterial == null || SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
                 return null;
-            int size = Mathf.Clamp(Mathf.Max(src.width, src.height), 128, 512);
-            // Round to power-of-two mip-friendly size (128, 256, or 512)
-            size = size >= 384 ? 512 : (size >= 192 ? 256 : 128);
+            int size;
+            if (forcedSize > 0)
+            {
+                size = forcedSize;
+            }
+            else
+            {
+                size = Mathf.Clamp(Mathf.Max(src.width, src.height), 128, 512);
+                // Round to power-of-two mip-friendly size (128, 256, or 512)
+                size = size >= 384 ? 512 : (size >= 192 ? 256 : 128);
+            }
             if (_bakeTemp == null || _bakeTemp.width != size)
             {
                 if (_bakeTemp != null) { _bakeTemp.Release(); CoreUtils.Destroy(_bakeTemp); }
