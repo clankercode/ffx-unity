@@ -5,6 +5,7 @@ using System.IO;
 using System.Text;
 using FFXU.Api;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.UI.Battle.Overdrive
 {
@@ -23,7 +24,9 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
     /// all the while the bar ran. It only presses keys, as a player would: the game reads them and applies the result.
     /// <c>--overdrive-clip=DIR</c> keeps every drawn frame (60 fps) from the Overdrive's choice to 2 s after the window;
     /// <c>--overdrive-cost</c> logs this screen's own time per frame while it shows. Any step without progress for 5 s
-    /// fails at once and says where.
+    /// fails at once and says where. <c>weapon</c> and <c>armor</c> (lane B28) open Tidus's gear lists and compare
+    /// their rows; then (lane B80) the game's cursor visits the worn piece and another one and the gear comparison pane
+    /// is checked against the view and the game's text at each.
     /// </summary>
     internal sealed class OverdriveSelfTest : MonoBehaviour
     {
@@ -138,6 +141,12 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             };
             _listOnly = _kind == OverdriveWindow.None;
             _gearList = _name is "Weapon" or "Armor";
+            // lane B80: --gear-actor=N runs the gear modes on another party member (3 Kimahri, 4 Wakka...)
+            if (_gearList && GameSettings.Int("gear-actor", -1) is int who and >= 0 and < 7) _actor = who;
+            // --gear-ui-scale=P (80..130): the Options Interface scale for this run, not saved (the pane must still
+            // keep clear of the party panel when the screen is narrower in panel units)
+            if (_gearList && GameSettings.Int("gear-ui-scale", 0) is int pct and >= 80 and <= 130)
+            { UserSettings.Current.UiScale = pct / 100f; _uiScaleWanted = true; }
             _tabsMode = _name == "Tabs";
             _bodyMode = _name is "Target" or "Heal";
             // the check's mouse from the start: events queued on a device added that same frame are lost
@@ -286,10 +295,206 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                 for (int i = 0; i < list.Count; i++) if (!list.Cells[i].Blank && list.Cells[i].Gear >= 0) gear++;
                 if (gear == 0) { Finish(false, $"the {_name} list (window 0x{list.Window:x}) has no gear cell: {names}"); return true; }
             }
-            ScreenCapture.CaptureScreenshot(Path.Combine(Paths.Data, $"overdrive-{_name.Replace(' ', '-').ToLowerInvariant()}-{(Looks.LiveLook.Classic ? "classic" : "remastered")}.png"));
-            Log($"{_name} list open at update {s.Update}: window 0x{list.Window:x}, level {list.Depth}, {list.Count} cell(s) in {list.Columns} column(s), cursor {list.Cursor}: {names}");
-            Log($"{shown} row(s) drawn as the game has them ({greyed} greyed), top {view.Top}, {view.AboveCount} more above, {view.BelowCount} more below");
-            Finish(true, $"{_name}: {_passed} turn(s) passed; {_log}");
+            if (_compareStep < 0)
+            {
+                ScreenCapture.CaptureScreenshot(Path.Combine(Paths.Data, $"overdrive-{_name.Replace(' ', '-').ToLowerInvariant()}-{(Looks.LiveLook.Classic ? "classic" : "remastered")}.png"));
+                Log($"{_name} list open at update {s.Update}: window 0x{list.Window:x}, level {list.Depth}, {list.Count} cell(s) in {list.Columns} column(s), cursor {list.Cursor}: {names}");
+                Log($"{shown} row(s) drawn as the game has them ({greyed} greyed), top {view.Top}, {view.AboveCount} more above, {view.BelowCount} more below");
+            }
+            if (!_gearList) { Finish(true, $"{_name}: {_passed} turn(s) passed; {_log}"); return true; }
+            // lane B80: the comparison pane, over the worn piece and another one
+            Compare(s, data, view, now);
+            return true;
+        }
+
+        // lane B80: the cells visited (the worn piece, another piece), the one now, and when the cursor got there
+        private int _compareStep = -1, _compareCell = -1, _compareSettled;
+        private readonly System.Collections.Generic.List<int> _compareCells = new();
+        private double _compareAt;
+
+        /// <summary>
+        /// Lane B80: with the Weapon or Armor list open, the game's cursor is walked (its own keys) to the piece the
+        /// character wears and to another piece; at each, once the pane has held still, its two columns must name the
+        /// worn piece and the one under the cursor (the game's own gear names) and list their auto-abilities by the
+        /// game's names, marked as the view's records say; on the worn piece it must say so. Each stop is pictured.
+        /// </summary>
+        private void Compare(Snapshot s, BattleData data, BattleMenuView view, double now)
+        {
+            var list = data.View.List;
+            var c = data.View.Compare;
+            var text = data.Text;
+            if (_compareStep < 0)
+            {
+                if (_uiScaleWanted && Ui.Instance is { } ui0) { ui0.SetScale(UserSettings.Current.UiScale); _uiScaleWanted = false; return; }
+                _compareStep = 0; _compareAt = now;
+                int worn = -1;
+                if (!c.Open || !c.HasWorn) { Finish(false, $"the {_name} list is open but the view has no worn piece (compare open {c.Open}, worn {c.HasWorn})"); return; }
+                _compareCells.Clear();
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (list.Cells[i].Blank || list.Cells[i].Gear < 0) continue;
+                    if (list.Cells[i].Id == c.Worn.Id) worn = i;
+                    else _compareCells.Add(i);
+                }
+                if (worn < 0) { Finish(false, $"the worn piece 0x{c.Worn.Id:x4} is not in the {_name} list"); return; }
+                if (_compareCells.Count == 0) { Finish(false, $"the {_name} list has only the worn piece: nothing to compare (pick a battle with more gear)"); return; }
+                // the worn piece first, then every other piece in the list (the review: the first other one alone may
+                // carry no ability, and then the selected column checks nothing)
+                _compareCells.Insert(0, worn);
+                _selectedRows = 0;
+                Log($"compare: worn piece at cell {worn}, others at {string.Join(",", _compareCells.GetRange(1, _compareCells.Count - 1))}");
+            }
+            if (_compareStep >= _compareCells.Count)
+            {
+                // some other piece must have had an ability for the selected column to show (else nothing was checked)
+                if (_selectedRows == 0 && !_selectedNoneLogged)
+                {
+                    _selectedNoneLogged = true;
+                    Log("compare: no other piece in the list has an auto-ability: the selected column's rows were not checked");
+                    if (!GameSettings.Flag("gear-allow-plain")) { Finish(false, "no selected-side ability row was checked (every other piece has none; --gear-allow-plain to accept)"); return; }
+                }
+                if (_gearCost && !GearCost(now)) return;
+                Log($"compare: {_compareCells.Count - 1} other piece(s), {_selectedRows} selected-side ability row(s) and {_statsChecked} stats line(s) checked");
+                Finish(true, $"{_name}: {_passed} turn(s) passed; {_log}");
+                return;
+            }
+            int want = _compareCells[_compareStep];
+            if (now - _compareAt > 15) { Finish(false, $"compare step {_compareStep}: the cursor never reached cell {want} (at {list.Cursor})"); return; }
+            if (list.Cursor != want)
+            {
+                _compareSettled = 0;
+                int key = CommandList.Step(list.Cursor, want, list.Columns, list.Count);
+                if (key != 0 && GameHost.Instance is { } host) Press(host, now, s, key);
+                return;
+            }
+            // the pane draws what the last frame gave it: a few frames still
+            if (_compareCell != want) { _compareCell = want; _compareSettled = 0; }
+            if (++_compareSettled < 12) return;
+            var pane = view.Gear;
+            var m = pane.Model;
+            string look = Looks.LiveLook.Classic ? "classic" : "remastered";
+            string where = $"compare {(_compareStep == 0 ? "on the worn piece" : "on another piece")} (cell {want})";
+            if (!pane.Shown) { CompareFail($"{where}: the pane is not shown (view compare open {c.Open}, selected {c.HasSelected}, worn {c.HasWorn})"); return; }
+            if (text == null) { CompareFail("no game text to check the pane against"); return; }
+            bool onWorn = _compareStep == 0;
+            if (c.OnWorn != onWorn) { CompareFail($"{where}: the view says on-worn {c.OnWorn}"); return; }
+            string wornName = text.GearName(c.Worn.Name);
+            if (wornName.Length == 0 || pane.WornName != wornName) { CompareFail($"{where}: the Equipped column names \"{pane.WornName}\", the game's worn piece is \"{wornName}\""); return; }
+            if (onWorn)
+            {
+                if (pane.OnWornText.Length == 0) { CompareFail($"{where}: the pane doesn't say the cursor is on the piece worn"); return; }
+            }
+            else
+            {
+                string selName = text.GearName(list.Cells[want].Gear);
+                if (selName.Length == 0 || pane.SelectedName != selName) { CompareFail($"{where}: the selected column names \"{pane.SelectedName}\", the cell is \"{selName}\""); return; }
+                if (pane.OnWornText.Length != 0) { CompareFail($"{where}: the pane says \"Equipped\" on another piece"); return; }
+            }
+            // each ability row: the game's name of the view's ability, with the mark worked out here from the two raw
+            // records (not from the pane's model): on the worn piece itself nothing is marked; otherwise an ability the
+            // other piece lacks is + on the selected side and − on the worn side, one both have is plain
+            string Check(GearPiece p, GearPiece? against, bool selectedSide)
+            {
+                for (int i = 0; i < GearCompareModel.Rows; i++)
+                {
+                    string drawn = selectedSide ? pane.SelectedText(i) : pane.WornText(i);
+                    int a = p.Abilities[i];
+                    if (GearPiece.Empty(a))
+                    {
+                        if (drawn.StartsWith("+", StringComparison.Ordinal) || drawn.StartsWith("−", StringComparison.Ordinal)) return $"empty row {i} reads \"{drawn}\"";
+                        continue;
+                    }
+                    string name = text.Kernel(a);
+                    if (name.Length == 0 || name.StartsWith("0x", StringComparison.Ordinal)) return $"ability 0x{a:x4} has no name";
+                    if (!drawn.EndsWith(name, StringComparison.Ordinal)) return $"row {i} reads \"{drawn}\", the ability is \"{name}\"";
+                    bool unique = against != null && !Holds(against, a);
+                    bool plus = drawn.StartsWith("+", StringComparison.Ordinal), minus = drawn.StartsWith("−", StringComparison.Ordinal);
+                    if (plus != (unique && selectedSide) || minus != (unique && !selectedSide))
+                        return $"row {i} \"{drawn}\": the other piece {(against == null ? "isn't compared" : unique ? "lacks it" : "has it too")}";
+                    if (selectedSide) _selectedRows++;
+                }
+                return "";
+            }
+            static bool Holds(GearPiece p, int a) { for (int k = 0; k < GearCompareModel.Rows; k++) if (p.Abilities[k] == a) return true; return false; }
+            string bad = Check(c.Worn, onWorn ? null : c.Selected, false);
+            if (bad.Length > 0) { CompareFail($"{where}: Equipped column: {bad}"); return; }
+            if (!onWorn) { bad = Check(c.Selected, c.Worn, true); if (bad.Length > 0) { CompareFail($"{where}: selected column: {bad}"); return; } }
+            // the stats line from the raw values: a weapon's power and either piece's crit bonus, shown only when they differ
+            bool powerShown = !onWorn && _name == "Weapon" && c.Worn.Power != c.Selected.Power;
+            bool critShown = !onWorn && c.Worn.Crit != c.Selected.Crit;
+            string stats = pane.StatsText;
+            if (powerShown != stats.Contains($"{c.Worn.Power} → {c.Selected.Power}") || critShown != stats.Contains($"{c.Worn.Crit} → {c.Selected.Crit}")
+                || (!powerShown && !critShown && stats.Trim().Length > 0))
+            { CompareFail($"{where}: the stats line reads \"{stats}\" (power {c.Worn.Power} → {c.Selected.Power}, crit {c.Worn.Crit} → {c.Selected.Crit})"); return; }
+            if (powerShown || critShown) _statsChecked++;
+            // the pane must stay clear of the help line, the CTB bar and the party panel, and on screen
+            var box = pane.Root.worldBound;
+            var help = view.HelpBox.worldBound;
+            var panel = view.Panel.worldBound;
+            if (box.Overlaps(help) || box.Overlaps(panel)) { CompareFail($"{where}: the pane {box} overlaps the help line {help} or the window {panel}"); return; }
+            var tree = pane.Root.panel?.visualTree;
+            foreach (var other in new[] { tree?.Q("battle-party"), tree?.Q(className: "ctb-bar") })
+                if (other != null && other.resolvedStyle.display != DisplayStyle.None && box.Overlaps(other.worldBound))
+                { CompareFail($"{where}: the pane {box} overlaps {other.name}{(other.name.Length == 0 ? "the CTB bar" : "")} {other.worldBound}"); return; }
+            var screen = pane.Root.panel?.visualTree.worldBound ?? box;
+            if (box.xMin < screen.xMin || box.xMax > screen.xMax || box.yMin < screen.yMin || box.yMax > screen.yMax) { CompareFail($"{where}: the pane {box} leaves the screen {screen}"); return; }
+            if (_compareStep == 0) _paneSize = box.size;
+            else if ((box.size - _paneSize).sqrMagnitude > 0.25f) { CompareFail($"{where}: the pane changed size from {_paneSize} to {box.size} as the cursor moved"); return; }
+            Log($"compare {(onWorn ? "worn" : "other")} ({pane.Placement}, ui scale {UserSettings.Current.UiScale:0.##}): Equipped \"{pane.WornName}\" [{GearCompareModel.Describe(m.Worn)}], selected \"{pane.SelectedName}\" [{GearCompareModel.Describe(m.Selected)}]{(pane.OnWornText.Length > 0 ? " (on the worn piece)" : "")} {pane.StatsText.Trim()} {pane.FormulaText.Trim()}; pane {box} at {Screen.width}x{Screen.height}");
+            ScreenCapture.CaptureScreenshot(Path.Combine(Paths.Data, $"gear-{_name.ToLowerInvariant()}-{(onWorn ? "worn" : $"cell{want}")}-{look}-{Screen.width}x{Screen.height}{ScaleTag}.png"));
+            _compareStep++; _compareAt = now; _compareSettled = 0;
+        }
+        private Vector2 _paneSize;
+        private bool _uiScaleWanted;
+        private int _selectedRows, _statsChecked;
+        private bool _selectedNoneLogged;
+        private static string ScaleTag => Mathf.Approximately(UserSettings.Current.UiScale, 1f) ? "" : $"-ui{Mathf.RoundToInt(UserSettings.Current.UiScale * 100)}";
+
+        /// <summary>A compare check failed: the screen as it was, then the failure.</summary>
+        private void CompareFail(string message)
+        {
+            ScreenCapture.CaptureScreenshot(Path.Combine(Paths.Data, $"gear-{_name.ToLowerInvariant()}-FAIL-{(Looks.LiveLook.Classic ? "classic" : "remastered")}-{Screen.width}x{Screen.height}.png"));
+            Finish(false, message);
+        }
+
+        // --gear-cost (lane B80): with the list still open on the other piece, 1 s to settle then 4 s with the pane
+        // shown and 4 s with it off: the whole frame's work (main thread less its waits, render thread, GPU; mean and
+        // p95) both ways, and the pane's own code per frame
+        private readonly bool _gearCost = GameSettings.Flag("gear-cost");
+        private FFXU.Runtime.Field.ClickToMove.ClickToMoveSelfTest.WorkRecorders? _work;
+        private readonly FFXU.Runtime.Field.ClickToMove.ClickToMoveSelfTest.FrameWorkSample _workOn = new(), _workOff = new();
+        private double _gearCostAt = -1;
+        private long _paneTicks;
+        private int _paneFrames;
+
+        private bool GearCost(double now)
+        {
+            if (_gearCostAt < 0)
+            {
+                QualitySettings.vSyncCount = 0; Application.targetFrameRate = 60;
+                _work = new FFXU.Runtime.Field.ClickToMove.ClickToMoveSelfTest.WorkRecorders();
+                _gearCostAt = now;
+                return false;
+            }
+            double t = now - _gearCostAt;
+            _progressAt = now;
+            if (t < 1) return false;
+            if (t < 5)
+            {
+                if (!GearComparePane.Measure) { GearComparePane.Measure = true; GearComparePane.Ticks = 0; _paneFrames = 0; }
+                else { _work!.Record(_workOn); _paneFrames++; }
+                return false;
+            }
+            if (!GearComparePane.Off) { _paneTicks = GearComparePane.Ticks; GearComparePane.Measure = false; GearComparePane.Off = true; return false; }
+            if (t < 6) return false;
+            if (t < 10) { _work!.Record(_workOff); return false; }
+            GearComparePane.Off = false;
+            _work!.Dispose(); _work = null;
+            Application.targetFrameRate = -1;
+            double own = _paneTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / Math.Max(1, _paneFrames);
+            Log(FormattableString.Invariant($"COST {_name} list open: pane shown {_workOn.Format()}"));
+            Log(FormattableString.Invariant($"COST {_name} list open: pane off {_workOff.Format()}"));
+            Log(FormattableString.Invariant($"COST the pane's own code {own:F4} ms a frame over {_paneFrames} frames, {GearComparePane.Refreshes} text refresh(es) in the run"));
             return true;
         }
 

@@ -148,7 +148,7 @@ namespace FFXU.Runtime
                 case Phase.KeySaving:
                     _slowestFrame = Math.Max(_slowestFrame, Time.unscaledDeltaTime);
                     if (ui.SaveBusy) break;
-                    if (ui.SaveNotice != "Saved here." || !ui.SaveNoticeShown) { Fail($"the quick save key gave no notice (last: {ui.SaveNotice})"); break; }
+                    if (ui.SaveNotice != "Quick saved: Q-1" || !ui.SaveNoticeShown) { Fail($"the quick save key gave no notice (last: {ui.SaveNotice})"); break; }
                     if (!ui.SaveNoticeHasPicture) { Fail("the quick save's notice has no picture"); break; }
                     if (Quicks().Length != 1) { Fail($"{Quicks().Length} quick saves after the key, not 1"); break; }
                     Debug.Log($"ffx selftest: ok   the quick save key: a notice with the save's picture; slowest frame while saving "
@@ -166,7 +166,7 @@ namespace FFXU.Runtime
                     Next(_phase == Phase.Home ? Phase.Page : _phase == Phase.Home2 ? Phase.Page2 : Phase.BattlePage, now); break;
                 case Phase.Page when page.Listed && elapsed > .7:
                     if (!page.MenuMode || page.ClassicBook == game.AnywhereActive) { Fail("the page did not open on the active book"); break; }
-                    if (page.LastSavedText != "Last saved less than a minute ago (quick save)") { Fail($"the last-saved line: '{page.LastSavedText}'"); break; }
+                    if (page.LastSavedText != "Last saved less than a minute ago (quick save Q-1)") { Fail($"the last-saved line: '{page.LastSavedText}'"); break; }
                     if (!Button(page, 5, "Quick save", true) || !Button(page, 6, "Load the latest quick save", true)) break;
                     Keys(ui, up: true);
                     if (page.ZoneName != "Bar") { Fail($"Up from the first save did not reach the action bar (zone {page.ZoneName})"); break; }
@@ -174,10 +174,10 @@ namespace FFXU.Runtime
                     if (!ui.SaveBusy) { Fail($"the page's Quick save did not start: {page.Status}"); break; }
                     Next(Phase.MenuSaving, now); break;
                 case Phase.MenuSaving when !ui.SaveBusy && page.Listed && elapsed > 1.5:
-                    if (page.ClassicBook || page.QuickCount != 2 || page.Selected is not { Stock: false } made || page.Status != "Saved here.")
-                    { Fail($"after Quick save: classic {page.ClassicBook}, {page.QuickCount} quick saves, selected {page.Selected?.Label}, status '{page.Status}'"); break; }
+                    if (page.ClassicBook || page.QuickCount != 2 || page.Selected is not { Stock: false, sequence: 2 } made || page.Status != "Quick saved: Q-2")
+                    { Fail($"after Quick save: classic {page.ClassicBook}, {page.QuickCount} quick saves, selected {page.Selected?.Label} ({page.Selected?.ShortName}), status '{page.Status}'"); break; }
                     if (Quicks()[0] != made.Id) { Fail("the highlighted row is not the quick save just made"); break; }
-                    if (ui.SaveNotice != "Saved here." || !ui.SaveNoticeShown || !ui.SaveNoticeHasPicture)
+                    if (ui.SaveNotice != "Quick saved: Q-2" || !ui.SaveNoticeShown || !ui.SaveNoticeHasPicture)
                     { Fail($"the page's Quick save showed no toast with its picture (notice '{ui.SaveNotice}', shown {ui.SaveNoticeShown})"); break; }
                     if (!page.PanelBounds.Contains(ui.SaveNoticeBounds.min) || !page.PanelBounds.Contains(ui.SaveNoticeBounds.max))
                     { Fail($"the page's toast {ui.SaveNoticeBounds} is not inside its panel {page.PanelBounds}"); break; }
@@ -193,7 +193,7 @@ namespace FFXU.Runtime
                     Keys(ui, confirm: true);
                     Next(Phase.Keeping, now); break;
                 case Phase.Keeping when page.Listed && elapsed > 1 && page.Selected != null:
-                    if (!Kept(page, 1, _quickId, "Save 1")) break;
+                    if (!Kept(page, 1, _quickId, "Save 1", "Q-2")) break;
                     Shot("saves-menu-kept");
                     Next(Phase.LoadKept, now); break;
                 case Phase.LoadKept when elapsed > .7:
@@ -231,8 +231,8 @@ namespace FFXU.Runtime
                     Next(Phase.Loading2, now); break;
                 case Phase.Loading2 when settled && elapsed > 3 && !ui.Pause.Blocking:
                     var after = ui.SaveLibrary.ReadManagedEntries();
-                    if (after.Count != 3 || after[0].Label != "Before loading Save 1")
-                    { Fail($"after a load with unsaved progress: {after.Count} quick saves, the newest '{(after.Count > 0 ? after[0].Label : "")}'"); break; }
+                    if (after.Count != 3 || after[0].sequence != 3 || after[0].ShortName != "Q-3" || after[0].Label != "Before loading Save 1")
+                    { Fail($"after a load with unsaved progress: {after.Count} quick saves, the newest '{(after.Count > 0 ? $"{after[0].ShortName} {after[0].Label}" : "")}'"); break; }
                     _undoId = after[0].Id;
                     Debug.Log($"ffx selftest: ok   undo a load: the progress was kept as '{after[0].Label}' before the load (map {s.World.Map})");
                     if (!_battle) { Finish(true, FieldSummary); break; }
@@ -274,7 +274,7 @@ namespace FFXU.Runtime
                     Keys(ui, confirm: true);
                     Next(Phase.BattleKeeping, now); break;
                 case Phase.BattleKeeping when page.Listed && elapsed > 1 && page.Selected != null:
-                    if (!Kept(page, 2, _undoId, "Before loading Save 1")) break;
+                    if (!Kept(page, 2, _undoId, "Before loading Save 1", "Q-3")) break;
                     Shot("saves-menu-battle-kept");
                     Next(Phase.BattleRename, now); break;
                 case Phase.BattleRename when elapsed > .7:
@@ -384,10 +384,10 @@ namespace FFXU.Runtime
 
         /// <summary>"Keep as a save" put a quick save in Anywhere slot <paramref name="slot"/>: byte for byte, with its
         /// sidecar and picture, highlighted, the Classic book untouched.</summary>
-        private bool Kept(AnywhereLoadView page, int slot, string quickId, string label)
+        private bool Kept(AnywhereLoadView page, int slot, string quickId, string label, string shortName)
         {
             string id = slot.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            if (page.Selected is not { Stock: true, Classic: false } kept || kept.Id != id || page.Status != $"Kept as Anywhere save {id}.")
+            if (page.Selected is not { Stock: true, Classic: false } kept || kept.Id != id || page.Status != $"Kept {shortName} as Anywhere save {id}.")
                 return Fail($"after Keep as a save: selected {page.Selected?.Label} (stock {page.Selected?.Stock}, classic {page.Selected?.Classic}), status '{page.Status}'");
             if (kept.Label != label) return Fail($"the kept save is labelled '{kept.Label}', not '{label}'");
             string quick = Path.Combine(_anywhere, "quick", quickId), file = Path.Combine(_anywhere, $"ffx_{slot:D3}");
