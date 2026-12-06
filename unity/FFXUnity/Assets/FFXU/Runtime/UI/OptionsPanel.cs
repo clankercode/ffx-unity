@@ -187,9 +187,10 @@ namespace FFXU.Runtime.UI
             Choice(GraphicsPage, "Shadows", () => Looks.ShadowSettings.Label((_run ?? Run()).Shadows, Looks.LiveLook.Classic, GameSettings.Arg("shadows") != null), d =>
             { if (Looks.LiveLook.Classic) return; _prefs.Shadows = Cycle(_prefs.Shadows, d, 3); ApplyGraphics(Run()); },
                 "shadows", enabledWhen: () => !Looks.LiveLook.Classic);
-            // lane R8 / B75: read every frame by the underwater look; greyed and unchangeable while Classic is on
+            // lane R8 / B75 / B93: read every frame by the underwater look (Clear, Atmospheric, Off: the game's);
+            // greyed and unchangeable while Classic is on
             Choice(GraphicsPage, "Underwater", () => Looks.Underwater.UnderwaterRuntime.Label(_prefs),
-                _ => { if (Looks.LiveLook.Classic) return; _prefs.Underwater = _prefs.Underwater == Looks.Underwater.UnderwaterLook.On ? Looks.Underwater.UnderwaterLook.Off : Looks.Underwater.UnderwaterLook.On; },
+                d => { if (Looks.LiveLook.Classic) return; _prefs.Underwater = Looks.Underwater.UnderwaterRuntime.Next(_prefs.Underwater, d); },
                 "underwater", enabledWhen: () => !Looks.LiveLook.Classic);
             // lane R10 / B75: read every frame by the falling-water look; greyed and unchangeable while Classic is on
             Choice(GraphicsPage, "Falling water", () => Looks.FallingWater.FallingWaterRuntime.Label(_prefs), _ =>

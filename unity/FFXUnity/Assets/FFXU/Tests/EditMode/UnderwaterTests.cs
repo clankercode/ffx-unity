@@ -7,7 +7,10 @@ using UnityEngine;
 
 namespace FFXU.Tests.EditMode
 {
-    /// <summary>Lane R8: the underwater look's switch, what counts as the game's overlay, and the swim ripple's tint.</summary>
+    /// <summary>
+    /// Lanes R8 and B93: the underwater look's switch, what counts as the game's overlay (listed, and by kind), the
+    /// clear battle numbers, and the swim ripple's tint.
+    /// </summary>
     public sealed class UnderwaterTests
     {
         [TestCase("off", UnderwaterLook.Off)]
@@ -15,6 +18,8 @@ namespace FFXU.Tests.EditMode
         [TestCase("false", UnderwaterLook.Off)]
         [TestCase("on", UnderwaterLook.On)]
         [TestCase("true", UnderwaterLook.On)]
+        [TestCase("clear", UnderwaterLook.On)]
+        [TestCase("atmospheric", UnderwaterLook.Atmospheric)]
         public void TheFlagParses(string arg, UnderwaterLook expected) => Assert.AreEqual(expected, UnderwaterRuntime.Parse(arg));
 
         [TestCase(null)]
@@ -36,11 +41,100 @@ namespace FFXU.Tests.EditMode
         [TestCase("cdsp00_a-fp0", true)]
         [TestCase("cdsp00_a-fp1", true)]
         [TestCase("bjyt02-fp22", true)]
+        [TestCase("bsil03_a-fp1", true)]
+        [TestCase("mtgz07_a-fp0", true)]
+        [TestCase("stbv00_a-fp4", true)]
+        [TestCase("slik11-fp1", false)] // a field map's: found by kind under the game's flags, never wets a dry room
         [TestCase("bjyt02-fp23", false)] // Baaj's other effects (bubbles, light) stay the game's
         [TestCase("cdsp00_a-fp2", false)]
         [TestCase("magic-0176", false)]  // the Sahagin's own effect
         [TestCase(null, false)]
         public void OnlyTheListedOverlaysAreLeftOut(string id, bool overlay) => Assert.AreEqual(overlay, UnderwaterSense.IsOverlay(id));
+
+        // lane B93: the overlay by what it is
+        [TestCase("slik11-fp1", 0, 1f, true, true)]       // Echuilles' murk: a map effect over the whole view, in a wet battle
+        [TestCase("slik11-fp0", 0, 1f, true, true)]       // and its light
+        [TestCase("lchb08-fp3", 0, .5f, true, true)]      // Luca's Sahagin Chief light sheet, half the view
+        [TestCase("genk09-fp3", 0, 1f, false, false)]     // the same sheet with the flags dry: the game's own
+        [TestCase("slik11-fp1", 1, 1f, true, false)]      // the DTT pass is not the overlay's
+        [TestCase("slik11-fp1", 0, .2f, true, false)]     // a small draw: bubbles, motes
+        [TestCase("magic-0121", 0, 1f, true, false)]      // a spell covering the view is a spell
+        [TestCase(null, 0, 1f, true, false)]
+        public void TheOverlayIsFoundByKind(string id, int pass, float area, bool wet, bool overlay) =>
+            Assert.AreEqual(overlay, UnderwaterSense.ByKind(id, pass, area, wet));
+
+        [TestCase("slik11-fp0", true)]
+        [TestCase("cdsp00_a-fp12", true)]
+        [TestCase("magic-0176", false)]
+        [TestCase("slik11-fpx", false)]
+        [TestCase("-fp1", false)]
+        [TestCase("slik11-fp", false)]
+        public void AMapEffectIdIsLevelFpN(string id, bool map) => Assert.AreEqual(map, UnderwaterSense.IsMapEffect(id));
+
+        [Test]
+        public void AFoundOverlayIsKeptForItsRoomOnly()
+        {
+            var sense = new UnderwaterSense();
+            Assert.IsFalse(sense.Found("/map/slik/slik11/", "slik11-fp1"));
+            sense.Note("/map/slik/slik11/", "slik11-fp1", 1f, 240, "a/12800.dds");
+            Assert.IsTrue(sense.Found("/map/slik/slik11/", "slik11-fp1"), "kept while it fades or turns away");
+            Assert.IsFalse(sense.Found("/map/slik/slik11/", "slik11-fp2"));
+            Assert.IsFalse(sense.Found("/map/bsil/bsil00/", "slik11-fp1"), "a new room forgets it");
+            Assert.IsFalse(sense.Found("/map/slik/slik11/", "slik11-fp1"), "and coming back finds it again");
+        }
+
+        [Test]
+        public void TheSettingCyclesClearAtmosphericOff()
+        {
+            Assert.AreEqual(UnderwaterLook.Atmospheric, UnderwaterRuntime.Next(UnderwaterLook.On, 1));
+            Assert.AreEqual(UnderwaterLook.Off, UnderwaterRuntime.Next(UnderwaterLook.Atmospheric, 1));
+            Assert.AreEqual(UnderwaterLook.On, UnderwaterRuntime.Next(UnderwaterLook.Off, 1));
+            Assert.AreEqual(UnderwaterLook.Off, UnderwaterRuntime.Next(UnderwaterLook.On, -1));
+            Assert.AreEqual("Clear", UnderwaterRuntime.Name(UnderwaterLook.On));
+            Assert.AreEqual("Off (the game's)", UnderwaterRuntime.Name(UnderwaterLook.Off));
+            Assert.AreEqual(UnderwaterPreset.Clear, UnderwaterRuntime.PresetOf(UnderwaterLook.On));
+            Assert.AreEqual(UnderwaterPreset.Atmospheric, UnderwaterRuntime.PresetOf(UnderwaterLook.Atmospheric));
+        }
+
+        [Test]
+        public void AnOldSettingsFileKeepsItsMeaning()
+        {
+            // R8 saved Off as 0 and On as 1: On is now Clear
+            var back = JsonUtility.FromJson<UserSettings>("{\"Underwater\":1}");
+            Assert.AreEqual(UnderwaterLook.On, back.Underwater);
+            var atmos = JsonUtility.FromJson<UserSettings>(JsonUtility.ToJson(new UserSettings { Underwater = UnderwaterLook.Atmospheric }));
+            Assert.AreEqual(UnderwaterLook.Atmospheric, atmos.Underwater);
+        }
+
+        [Test]
+        public void ABattleStaysClear()
+        {
+            foreach (var preset in new[] { UnderwaterPreset.Clear, UnderwaterPreset.Atmospheric })
+            {
+                var p = UnderwaterParams.For(preset, battle: true);
+                // the battle camera sits 15-40 m from the fighters: no fog within 30 m, and never the whole water colour
+                Assert.GreaterOrEqual(p.FogStart, 300f, preset + ": no fog within the battle's distance");
+                Assert.Less(p.FogAmount, 1f, preset + ": the far water never fully takes the picture");
+                Assert.AreEqual(0f, p.WobbleAmplitude, preset + ": a battle is never bent (outlines, numbers, UI)");
+                Assert.Greater(p.Grade.r, .85f, preset + ": a light tint, not a dark wash");
+                Assert.Less(p.ShaftStrength, UnderwaterParams.Default.ShaftStrength, preset + ": subtle shafts");
+                Assert.Less(p.CausticStrength, UnderwaterParams.Default.CausticStrength, preset + ": soft caustics");
+                Assert.Greater(p.FogColour.g + p.FogColour.b, UnderwaterParams.Default.FogColour.g + UnderwaterParams.Default.FogColour.b,
+                    preset + ": a lighter water than R8's");
+            }
+            var r8 = UnderwaterParams.For(UnderwaterPreset.R8, battle: true);
+            Assert.AreEqual(UnderwaterParams.Default.FogStart, r8.FogStart, "R8 is the look as it landed");
+            Assert.AreEqual(UnderwaterParams.Default.WobbleAmplitude, r8.WobbleAmplitude);
+        }
+
+        [Test]
+        public void TheFieldBendsOnlyFarWaterAndOnlyWhenAtmospheric()
+        {
+            Assert.AreEqual(0f, UnderwaterParams.For(UnderwaterPreset.Clear, battle: false).WobbleAmplitude);
+            var a = UnderwaterParams.For(UnderwaterPreset.Atmospheric, battle: false);
+            Assert.Greater(a.WobbleAmplitude, 0f);
+            Assert.GreaterOrEqual(a.WobbleStart, 200f, "the near field (the party, the outlines) is never bent");
+        }
 
         [Test]
         public void TheSwimRippleIsAWhiteGridWithNoAlpha()
