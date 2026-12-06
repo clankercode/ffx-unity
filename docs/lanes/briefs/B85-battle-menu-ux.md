@@ -66,7 +66,14 @@ work that material doesn't:
 - **hidden parts** (`HiddenParts.cs`, lane B22): parts are cut by `_AlphaThreshold` in a property block, so the mask
   draws parts the game hides;
 - alpha-tested textures (hair cards, fringes), and whatever is misaligned on Kimahri (find it: a part, a pose
-  override, or a vertex effect).
+  override, or a vertex effect);
+- **depth** (the owner, 2026-12-06: "the outline of sin's fin goes around the whole model, but the bottom section
+  isn't visible as it's below the water. We should just outline what's above the water / visible."): the mask pass in
+  `Runtime/UI/Resources/TargetOutline.shader` is `ZTest Always`, so parts behind the water surface, the ground or
+  other bodies are outlined too. Outline only what is visible: test the mask against the scene's depth (the camera's
+  depth after the opaque world and the water; check the water writes depth or is drawn before the pass, and that
+  transparent water hides what's under it the way the player sees it). Keep a body in front of another outlined in
+  front.
 
 The fix: the mask is drawn through the same vertex path and alpha cut as the body, for example a mask pass added
 to the classic character shader(s) (the same vertex function, the property block's cloth and threshold, clip on
