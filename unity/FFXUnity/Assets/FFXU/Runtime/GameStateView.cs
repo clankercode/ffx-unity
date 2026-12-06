@@ -433,13 +433,15 @@ public sealed class GameStateView
         _pairedFor = Current;
         ushort map = Current!.World.Map;
         var cur = Current.Actors;
+        if (_skippedKeys.Count > Skipped.Count)
+            _skippedKeys.Clear();
         if (Skipped.Count < 64)
         {
             for (int i = 0; i < cur.Count; i++)
             {
                 var a = cur[i];
                 if (!a.Drawn && a.Hidden == 0 && a.Alpha > 0 && !ZeroSize(a.World)
-                    && _skippedKeys.Add((a.Model, a.Slot, map)))
+                    && _skippedKeys.Add((a.Model ?? "", a.Slot, map)))
                 {
                     Skipped.Add($"{a.Model}#{a.Slot}@{map:x}");
                     if (Skipped.Count >= 64) break;
