@@ -589,8 +589,8 @@ namespace FFXU.Game.Atel.Vm
                 return false;
             }
             M.W8(e + 0xf, 0);
-            // AtelFetchCommandMain(saved & 0x80, pc): the operand when the replaced byte had one
-            uint insnOperand = (saved & 0x80) == 0 ? 0u : M.U16(unchecked(pc + 1));
+            // AtelFetchCommandMain(saved & 0x80, pc): the operand when either byte had the high bit set
+            uint insnOperand = ((M.U8(pc) | saved) & 0x80) == 0 ? 0u : M.U16(unchecked(pc + 1));
             r.Cont = 1;
             op = (byte)(saved & 0x7f);
             if (op > Last)
