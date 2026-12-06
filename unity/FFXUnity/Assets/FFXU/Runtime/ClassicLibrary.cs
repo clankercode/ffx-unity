@@ -26,6 +26,8 @@ namespace FFXU.Runtime
         internal TextureFetcher TextureRequests => _textures;
         /// <summary>The textures this library reads as it loads a model (B8's loading screen lists them). Main thread.</summary>
         internal Setup.LoadLog Log { get; } = new();
+        /// <summary>Optional diagnostics hook for map load stages (null outside self-checks).</summary>
+        internal static Action<string, string, string>? MapTrace;
         public bool Open { get; }
         public (int Ready, int Failed, int Waiting) Counts => (_paths.Count, _errors.Count, _pending.Count);
 
@@ -47,7 +49,11 @@ namespace FFXU.Runtime
                 if (!string.IsNullOrEmpty(d.path))
                 {
                     _paths[key] = d.path;
-                    if (d.kind == "map") Debug.Log($"ffx: classic map {d.name} imported at {Time.realtimeSinceStartupAsDouble:F2}s");
+                    if (d.kind == "map")
+                    {
+                        Debug.Log($"ffx: classic map {d.name} imported at {Time.realtimeSinceStartupAsDouble:F2}s");
+                        MapTrace?.Invoke("imported", d.name, d.path);
+                    }
                 }
                 else
                 {
@@ -62,6 +68,7 @@ namespace FFXU.Runtime
             if (_paths.TryGetValue(key, out var path)) return path;
             if (!Open || _errors.Contains(key) || !_pending.Add(key)) return null;
             if (quiet) _quiet.Add(key);
+            if (kind == "map") MapTrace?.Invoke("import-request", name, "");
             if (!_game.ClassicRequest(kind, name)) { _pending.Remove(key); _errors.Add(key); }
             return null;
         }
@@ -101,6 +108,7 @@ namespace FFXU.Runtime
             // the screen lists Unity's read of the model too (its glTF and pictures), after the native import
             Log.Note(kind, name, "running");
             double began = Time.realtimeSinceStartupAsDouble;
+            if (kind == "map") MapTrace?.Invoke("read-start", name, "");
             try
             {
                 var extras = await Task.Run(() => GltfExtras.Read(path), cancel);
@@ -127,7 +135,11 @@ namespace FFXU.Runtime
                 }
                 Log.Note(kind, name, "done");
                 if (kind == "map")
-                    Debug.Log($"ffx: classic map {name} read in {Time.realtimeSinceStartupAsDouble - began:F2}s ({asset.Textures.Count} textures) at {Time.realtimeSinceStartupAsDouble:F2}s");
+                {
+                    double took = Time.realtimeSinceStartupAsDouble - began;
+                    Debug.Log($"ffx: classic map {name} read in {took:F2}s ({asset.Textures.Count} textures) at {Time.realtimeSinceStartupAsDouble:F2}s");
+                    MapTrace?.Invoke("read-done", name, $"{took:F3}s ({asset.Textures.Count} textures)");
+                }
                 return asset;
             }
             catch (Exception e)

@@ -228,6 +228,7 @@ namespace FFXU.Runtime
                 var model = Result(_loadingMap);
                 if (level == _loadingLevel && model != null)
                 {
+                    ClassicLibrary.MapTrace?.Invoke("instantiate-ready", level, "");
                     // Keep the instance until the characters are ready: dropping it would load it again.
                     if (MayReveal(view, level)) { ShowMap(level, model); _loadingMap = null; }
                 }
@@ -251,6 +252,7 @@ namespace FFXU.Runtime
             if (_loadingMap == null && task?.IsCompleted == true && Result(task) is { } asset)
             {
                 _loadingLevel = level;
+                ClassicLibrary.MapTrace?.Invoke("instantiate-start", level, "");
                 _loadingMap = asset.Instantiate(transform, _cancel.Token);
             }
             else if ((_library.Failed("map", level) || task?.IsCompleted == true && Result(task) == null) && _layers.Ready(level))
@@ -305,6 +307,7 @@ namespace FFXU.Runtime
             _layers.Show(level);
             IndexObjects();
             Debug.Log($"ffx: map {level} shown{(model == null ? " (2D layers only)" : "")} (characters held {RevealHoldMs:F0} ms)");
+            ClassicLibrary.MapTrace?.Invoke("shown", level, $"characters held {RevealHoldMs:F0} ms");
         }
 
         /// <summary>
