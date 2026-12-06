@@ -93,15 +93,37 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>
         /// Render resolution inside a slot's canvas cell. Party/aeon avatars always render at <paramref name="canvasSlotSize"/>
         /// so small CTB rows keep thin features steady; fiends render at 2x their output size (capped to the cell).
+        /// Never exceeds <paramref name="canvasSlotSize"/> even when the output slot exceeds <see cref="MaxCanvasSize"/>.
         /// </summary>
         internal static int RenderSize(int outputSlotPixels, int canvasSlotSize, bool monster)
         {
-            int want = monster ? outputSlotPixels * 2 : canvasSlotSize;
-            return Mathf.Clamp(want, Mathf.Max(1, outputSlotPixels), canvasSlotSize);
+            int maxSlot = Mathf.Max(1, canvasSlotSize);
+            int want = monster ? outputSlotPixels * 2 : maxSlot;
+            return Mathf.Clamp(want, 1, maxSlot);
         }
 
-        /// <summary>True when the canvas-to-output ratio exceeds 2x and needs a 4-tap bilinear box downsample instead of 1-tap.</summary>
-        internal static bool UsesFourTapDownsample(int renderSize, int outputSize) => renderSize > outputSize * 2;
+        /// <summary>
+        /// Half-offset (in slot UV units) for the 4-tap bilinear box downsample: 0 when <paramref name="renderSize"/>
+        /// is at most 2x <paramref name="outputSize"/> (exact 1-tap bilinear), and area-matched to stay strictly inside
+        /// the output pixel footprint for 2x..4x (<c>0.5 / out - 1 / render</c>, capped at <c>0.25 / out</c> above 4x)
+        /// so intermediate ratios like 2.03x (1080p 80% UI scale) or 2.46x (720p) do not blur into neighbouring pixels.
+        /// </summary>
+        internal static float BoxTapOffset(int renderSize, int outputSize)
+        {
+            if (outputSize <= 0 || renderSize <= outputSize * 2) return 0f;
+            float exact = 0.5f / outputSize - 1f / renderSize;
+            float maxHalf = 0.25f / outputSize;
+            return Mathf.Clamp(exact, 0f, maxHalf);
+        }
+
+        /// <summary>True when the canvas-to-output ratio exceeds 2x and uses the 4-tap bilinear box downsample.</summary>
+        internal static bool UsesFourTapDownsample(int renderSize, int outputSize) => BoxTapOffset(renderSize, outputSize) > 0f;
+
+        /// <summary>
+        /// Slot UV clamp pad keeping bilinear taps strictly inside the cleared canvas cell so floating-point rounding
+        /// cannot sample the uncleared gutter between slots.
+        /// </summary>
+        internal static float ClampPad(int renderSize) => renderSize > 0 ? Mathf.Min(0.5f, 0.501f / renderSize) : 0.5f;
 
         /// <summary>Slot clear colour for the offscreen canvas: backdrop RGB with alpha forced to 0 (uncovered).</summary>
         internal static Color BackdropClearColor(Color backdrop) => new Color(backdrop.r, backdrop.g, backdrop.b, 0f);

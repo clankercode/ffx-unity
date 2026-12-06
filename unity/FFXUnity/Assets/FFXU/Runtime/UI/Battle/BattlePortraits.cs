@@ -474,7 +474,7 @@ namespace FFXU.Runtime.UI.Battle
             cmd.SetGlobalVector(FogId, NoFog);
             cmd.SetGlobalVector(AmbientId, StudioAmbient);
             cmd.SetGlobalVectorArray(LightColours, StudioColours);
-            _drawnMask = _outlined = 0;
+            _drawnMask = _outlined = _shrunkMask = 0;
             for (int i = 0; i < Cells; i++)
                 if (InUse(_cells[i]) && DrawCell(cmd, world, i, s, v, now)) DrawnLast++;
             cmd.DisableScissorRect();
@@ -624,6 +624,7 @@ namespace FFXU.Runtime.UI.Battle
                 if (d.Renderer != null && d.Renderer.enabled && d.Renderer.gameObject.activeInHierarchy)
                     cmd.DrawRenderer(d.Renderer, d.Material, d.Submesh, d.Pass);
             }
+            if (c.Shown > c.Size) _shrunkMask |= 1 << cell;
             c.Drawn = now; c.Shown = c.Size;
             Drawn++;
             _drawnMask |= 1 << cell;
@@ -655,7 +656,7 @@ namespace FFXU.Runtime.UI.Battle
             c.Tone = 1;
             int battler = c.Battler;
             var at = CanvasAt(cell);
-            int csize = Mathf.Max(c.Size, c.CanvasSize);
+            int csize = c.CanvasSize > 0 ? c.CanvasSize : Mathf.Min(c.Size, CanvasSlot);
             float cw = _canvas.width, ch = _canvas.height;
             cmd.Blit(_canvas, _probe, new Vector2(csize / cw, csize / ch), new Vector2(at.x / cw, at.y / ch));
             bool byteReadback = _probe.graphicsFormat == GraphicsFormat.R8G8B8A8_UNorm;
@@ -664,8 +665,8 @@ namespace FFXU.Runtime.UI.Battle
         }
         private const int ProbeSize = 32;
 
-        /// <summary>The slots drawn this frame and the subset to outline (a bit each).</summary>
-        private int _drawnMask, _outlined;
+        /// <summary>The slots drawn this frame, the subset to outline, and any that shrank from large to small (a bit each).</summary>
+        private int _drawnMask, _outlined, _shrunkMask;
         private RenderTexture? _canvas, _preCopy;
         private int _canvasMsaa;
         private GraphicsFormat _canvasFormat;
@@ -717,15 +718,15 @@ namespace FFXU.Runtime.UI.Battle
                     if ((_drawnMask & (1 << i)) == 0) continue;
                     ref var c = ref _cells[i];
                     var at = CanvasAt(i);
-                    int csize = Mathf.Max(c.Size, c.CanvasSize);
-                    float fourTap = PortraitOutlineMask.UsesFourTapDownsample(csize, c.Size) ? 1f : 0f;
+                    int csize = c.CanvasSize > 0 ? c.CanvasSize : Mathf.Min(c.Size, CanvasSlot);
+                    float boxOffset = PortraitOutlineMask.BoxTapOffset(csize, c.Size);
                     var props = _outlineProps!;
                     props.Clear();
                     props.SetTexture(PoSource, _canvas);
                     props.SetVector(PoRect, new Vector4(at.x / cw, at.y / ch, csize / cw, csize / ch));
-                    props.SetVector(PoTexel, new Vector4(1f / c.Size, 1f / c.Size, 0, 0.5f / csize));
+                    props.SetVector(PoTexel, new Vector4(1f / c.Size, 1f / c.Size, 0, PortraitOutlineMask.ClampPad(csize)));
                     props.SetVector(PoColour, new Vector4(0, 0, 0, -1));
-                    props.SetVector(PoParams, new Vector4(PortraitOutlineMask.CoverageBoost, PortraitOutlineMask.InsideDivisor, fourTap, 0));
+                    props.SetVector(PoParams, new Vector4(PortraitOutlineMask.CoverageBoost, PortraitOutlineMask.InsideDivisor, boxOffset, 0));
                     cmd.SetViewport(new Rect(c.At.x, c.At.y, c.Size, c.Size));
                     cmd.DrawProcedural(Matrix4x4.identity, _outline, 0, MeshTopology.Triangles, 3, 1, props);
                 }
@@ -738,6 +739,19 @@ namespace FFXU.Runtime.UI.Battle
             // Pass 2: resolve + outline into the single-sampled portrait atlas (keeping undrawn slots intact)
             cmd.SetRenderTarget(Texture, RenderBufferLoadAction.Load, RenderBufferStoreAction.Store,
                 RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
+            if (_shrunkMask != 0)
+            {
+                // Clear stale large-slot pixels when a cell shrinks so bilinear sampling at the small disc rim never bleeds them in.
+                for (int i = 0; i < Cells; i++)
+                {
+                    if ((_shrunkMask & (1 << i)) == 0) continue;
+                    var rect = new Rect(_cells[i].At.x, _cells[i].At.y, _big, _big);
+                    cmd.SetViewport(rect);
+                    cmd.EnableScissorRect(rect);
+                    cmd.ClearRenderTarget(false, true, Backdrop(i));
+                }
+                cmd.DisableScissorRect();
+            }
             cmd.SetViewProjectionMatrices(Matrix4x4.identity, Matrix4x4.identity);
             var colour = OutlineColour.linear;
             colour.a = OutlineColour.a;
@@ -746,17 +760,17 @@ namespace FFXU.Runtime.UI.Battle
                 if ((_drawnMask & (1 << i)) == 0) continue;
                 ref var c = ref _cells[i];
                 var at = CanvasAt(i);
-                int csize = Mathf.Max(c.Size, c.CanvasSize);
+                int csize = c.CanvasSize > 0 ? c.CanvasSize : Mathf.Min(c.Size, CanvasSlot);
                 bool wantOutline = !NoOutline && (_outlined & (1 << i)) != 0;
-                float fourTap = PortraitOutlineMask.UsesFourTapDownsample(csize, c.Size) ? 1f : 0f;
+                float boxOffset = PortraitOutlineMask.BoxTapOffset(csize, c.Size);
                 var props = _outlineProps!;
                 props.Clear();
                 props.SetTexture(PoSource, _canvas);
                 props.SetVector(PoRect, new Vector4(at.x / cw, at.y / ch, csize / cw, csize / ch));
-                props.SetVector(PoTexel, new Vector4(1f / c.Size, 1f / c.Size, Mathf.Max(1, OutlineWidth * c.Size / 52f), 0.5f / csize));
+                props.SetVector(PoTexel, new Vector4(1f / c.Size, 1f / c.Size, Mathf.Max(1, OutlineWidth * c.Size / 52f), PortraitOutlineMask.ClampPad(csize)));
                 props.SetVector(PoBack, Backdrop(i));
                 props.SetVector(PoColour, wantOutline ? (Vector4)colour : Vector4.zero);
-                props.SetVector(PoParams, new Vector4(PortraitOutlineMask.CoverageBoost, PortraitOutlineMask.InsideDivisor, fourTap, 0));
+                props.SetVector(PoParams, new Vector4(PortraitOutlineMask.CoverageBoost, PortraitOutlineMask.InsideDivisor, boxOffset, 0));
                 cmd.SetViewport(new Rect(c.At.x, c.At.y, c.Size, c.Size));
                 cmd.DrawProcedural(Matrix4x4.identity, _outline, 0, MeshTopology.Triangles, 3, 1, props);
             }

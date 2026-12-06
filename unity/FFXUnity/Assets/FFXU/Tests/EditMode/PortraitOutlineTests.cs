@@ -248,5 +248,39 @@ namespace FFXU.Tests
             Assert.That(draws[3].Submesh, Is.EqualTo(1));
             Assert.That(draws[4].Submesh, Is.EqualTo(3));
         }
+
+        [Test]
+        public void RenderSizeNeverOverflowsCanvasSlotAndBoxTapStaysWithinOutputPixel()
+        {
+            // Output slot larger than MaxCanvasSize (e.g. 8K where Pass allows big up to 512): never overflow canvas cell
+            int slot8k = PortraitOutlineMask.CanvasSlotSize(312);
+            Assert.That(slot8k, Is.EqualTo(PortraitOutlineMask.MaxCanvasSize));
+            Assert.That(PortraitOutlineMask.RenderSize(312, slot8k, false), Is.LessThanOrEqualTo(slot8k));
+            Assert.That(PortraitOutlineMask.RenderSize(312, slot8k, true), Is.LessThanOrEqualTo(slot8k));
+            Assert.That(PortraitOutlineMask.RenderSize(512, slot8k, false), Is.EqualTo(slot8k));
+
+            // 1080p at 80% UI scale: big=63, canvas=128 (ratio 2.03x) — box tap must stay inside output pixel footprint (no neighbor blur!)
+            float q203 = PortraitOutlineMask.BoxTapOffset(128, 63);
+            Assert.That(q203, Is.GreaterThan(0f));
+            // Half-footprint in canvas texels: q * renderSize + 1.0 (bilinear reach) must equal renderSize / (2 * outputSize)
+            Assert.That(q203 * 128f + 1f, Is.EqualTo(128f / (2f * 63f)).Within(1e-4f));
+            Assert.That(q203, Is.LessThan(0.25f / 63f), "must not use full 0.25/out offset at 2.03x");
+
+            // 720p at 100% UI scale: big=52, canvas=128 (ratio 2.46x) — exact area match
+            float q246 = PortraitOutlineMask.BoxTapOffset(128, 52);
+            Assert.That(q246 * 128f + 1f, Is.EqualTo(128f / (2f * 52f)).Within(1e-4f));
+
+            // Exact 4x (ratio 4.0): equals 0.25 / out; >4x (720p 80% small 25->128, 5.12x): capped at 0.25 / out
+            Assert.That(PortraitOutlineMask.BoxTapOffset(128, 32), Is.EqualTo(0.25f / 32f).Within(1e-6f));
+            Assert.That(PortraitOutlineMask.BoxTapOffset(128, 25), Is.EqualTo(0.25f / 25f).Within(1e-6f));
+            // <= 2x: 0 (1-tap bilinear)
+            Assert.That(PortraitOutlineMask.BoxTapOffset(156, 78), Is.EqualTo(0f));
+            Assert.That(PortraitOutlineMask.BoxTapOffset(256, 156), Is.EqualTo(0f));
+
+            // Gutter-safe clamp pad stays strictly above 0.5 / renderSize so fp32 rounding cannot sample uncleared gutter
+            float pad = PortraitOutlineMask.ClampPad(152);
+            Assert.That(pad, Is.GreaterThan(0.5f / 152f));
+            Assert.That(pad, Is.LessThan(0.51f / 152f));
+        }
     }
 }
