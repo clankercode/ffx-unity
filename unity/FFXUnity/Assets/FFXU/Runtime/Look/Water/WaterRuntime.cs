@@ -377,9 +377,16 @@ namespace FFXU.Runtime.Looks.Water
             var ssao = Ssao();
             bool ssaoOn = ssao != null && ssao.isActive;
             if (ssaoOn) ssao!.SetActive(false);
-            // (the culling is inverted on the camera's own command stream: BeginCamera and EndCamera)
+            // The culling is inverted around the request itself, set and reset at once: a reset queued in the mirror's
+            // endCameraRendering came after the request's last submit, so the inversion stuck and every later frame of
+            // the main camera lost its one-sided faces (floors, the sea, the sky dome), Classic included.
+            GL.invertCulling = true;
             try { RenderPipeline.SubmitRenderRequest(cam, _request); }
-            finally { if (ssaoOn) ssao!.SetActive(true); }
+            finally
+            {
+                GL.invertCulling = false;
+                if (ssaoOn) ssao!.SetActive(true);
+            }
             Shader.SetGlobalTexture(ReflectionId, _rt);
             MirrorFrame = Time.frameCount;
         }
@@ -423,7 +430,9 @@ namespace FFXU.Runtime.Looks.Water
             if (camera != _mirror && camera != StateView3D.ClassicCamera) return;
             var cmd = CommandBufferPool.Get();
             cmd.SetGlobalFloat(MirrorId, camera == _mirror ? 1 : 0);
-            if (camera == _mirror) cmd.SetInvertCulling(true);
+            // the mirror's culling is inverted by GL.invertCulling around its request (DrawMirror); the main camera
+            // always draws with the normal culling, whatever any earlier request left behind
+            if (camera != _mirror) cmd.SetInvertCulling(false);
             context.ExecuteCommandBuffer(cmd);
             CommandBufferPool.Release(cmd);
         }
@@ -433,7 +442,6 @@ namespace FFXU.Runtime.Looks.Water
             if (camera != _mirror) return;
             var cmd = CommandBufferPool.Get();
             cmd.SetGlobalFloat(MirrorId, 0);
-            cmd.SetInvertCulling(false);
             context.ExecuteCommandBuffer(cmd);
             CommandBufferPool.Release(cmd);
         }
