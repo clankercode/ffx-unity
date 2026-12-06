@@ -25,6 +25,7 @@ namespace FFXU.Runtime.UI.Battle
     /// verifies the game's cursor and confirmed attack hit that battler, and saves screenshots under <c>--multipart-shots=DIR</c>.
     /// Fails within 5 s if game updates stop progressing.
     /// </summary>
+    [DefaultExecutionOrder(120)] // after Ui.LateUpdate (100) refreshes BattleData.Shared and BattleMenuView
     internal sealed class MultipartBattleSelfTest : MonoBehaviour
     {
         private const int Confirm = 0x1c;
@@ -96,7 +97,7 @@ namespace FFXU.Runtime.UI.Battle
                 Finish(false, $"timed out in phase {_phase} (label {_label})");
                 return;
             }
-            if (host.Game == null || host.View.Current is not { } s || BattleHudView.Current is not { } hud) return;
+            if (host.Game == null || host.StartupPackPending || host.View.Current is not { } s || BattleHudView.Current is not { } hud) return;
             _frame++;
             if (s.Update != _lastUpdate) { _lastUpdate = s.Update; _progressAt = now; }
             else if (_progressAt > 0 && now - _progressAt > 5.0)
@@ -210,7 +211,7 @@ namespace FFXU.Runtime.UI.Battle
                     }
                     if (s.Menus.BattleEnd.Open || (data.Available && !data.View.BattleActive))
                         TapAdvance(host, s, now);
-                    else if (now - _phaseAt > 45.0)
+                    if (now - _phaseAt > 45.0)
                         Finish(false, $"--battle-win did not end first battle within 45 s (active={data.View.BattleActive}, endOpen={s.Menus.BattleEnd.Open})");
                     break;
 
@@ -313,14 +314,9 @@ namespace FFXU.Runtime.UI.Battle
                         break;
                     }
                     SetFastForward(host, false);
-                    if (s.Menus.BattleTarget.Open)
-                    {
-                        // Already in target menu; move straight to verification once avatars settle.
-                        if (hud.Bar.Rows > 0 && hud.Bar.Animating == 0 && hud.Portraits.Pending == 0 && hud.Portraits.Toning == 0 && now - _phaseAt > 2.0)
-                            SetPhase(Phase.VerifyTargetList, now);
-                        break;
-                    }
-                    if (!WorldReady(s) || !ui.Battle.PanelOpen || s.Menus.BattleDepth != 0 || hud.Bar.Rows <= 0 || hud.Bar.Animating != 0)
+                    bool alreadyTargeting = s.Menus.BattleTarget.Open;
+                    if (!WorldReady(s) || hud.Bar.Rows <= 0 || hud.Bar.Animating != 0
+                        || (!alreadyTargeting && (!ui.Battle.PanelOpen || s.Menus.BattleDepth != 0)))
                     {
                         if (now - _phaseAt > 45.0)
                             Finish(false, $"battle never reached depth-0 menu with CTB (worldReady={WorldReady(s)}, panelOpen={ui.Battle.PanelOpen}, depth={s.Menus.BattleDepth}, rows={hud.Bar.Rows})");
@@ -339,7 +335,8 @@ namespace FFXU.Runtime.UI.Battle
                         break;
                     }
                     _summary = avatarSummary;
-                    StartCoroutine(CaptureAndCheckPixels($"{_label}-ctb.png", s, data, hud, () => SetPhase(Phase.OpenTarget, Time.realtimeSinceStartupAsDouble)));
+                    var afterCtb = alreadyTargeting ? Phase.VerifyTargetList : Phase.OpenTarget;
+                    StartCoroutine(CaptureAndCheckPixels($"{_label}-ctb.png", s, data, hud, () => SetPhase(afterCtb, Time.realtimeSinceStartupAsDouble)));
                     break;
 
                 case Phase.OpenTarget:
@@ -552,7 +549,11 @@ namespace FFXU.Runtime.UI.Battle
 
         private void AdvanceCutscene(GameHost host, Snapshot s, double now)
         {
-            if (CutsceneSkip.IsTitleOrBootMap(s.World.Map) || s.World.SceneLoading || s.World.MapChange) return;
+            if (s.World.Map == 0 || CutsceneSkip.IsTitleOrBootMap(s.World.Map) || s.World.SceneLoading || s.World.MapChange)
+            {
+                SetFastForward(host, false);
+                return;
+            }
             SetFastForward(host, true);
             if (now - _lastProgressLog >= 10.0)
             {
