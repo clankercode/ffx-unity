@@ -63,9 +63,14 @@ namespace FFXU.Runtime.UI
         /// <summary>The save notice over the game (top right, about 5 s): what the F12 panel's status also shows. A
         /// quick save's notice carries its picture.</summary>
         private Label _saveNoticeLabel;
-        private VisualElement _saveNoticeBox;
+        private VisualElement _noticeLayer, _saveNoticeBox;
         private Image _saveNoticePicture;
+        private LookToast _lookToast;
         internal bool SaveNoticeHasPicture => _saveNoticeUntil > 0 && _saveNoticePicture.image != null;
+        /// <summary>Lane B86: F7 look status toast (for checks).</summary>
+        internal bool LookToastShown => _lookToast != null && _lookToast.Shown;
+        internal string LookToastText => _lookToast != null ? _lookToast.Text : "";
+        internal Rect LookToastBounds => _lookToast != null ? _lookToast.Bounds : default;
 
         // ---- lane B14, addendum 2: the Esc menu's Saves page, the quick save key, "Quick save and quit" ----
         private static readonly bool SelfEnding = Boot.IsSelfEnding(Environment.GetCommandLineArgs());
@@ -238,16 +243,17 @@ namespace FFXU.Runtime.UI
                     Debug.Log($"ffx selftest: save operation: {message}");
             };
             _bootCurtain = root.Q<VisualElement>("opening");
-            // lane B11: save toast sits in a safe-area-clamped layer above _saves (preserving draw order over the Saves page)
-            var noticeLayer = UI.SafeArea.Attach(new VisualElement { name = "save-notice-safe", pickingMode = PickingMode.Ignore }, root);
+            // lane B11 / B86: save toast and F7 look toast sit in a safe-area-clamped layer above _saves (preserving draw order over menus)
+            _noticeLayer = UI.SafeArea.Attach(new VisualElement { name = "save-notice-safe", pickingMode = PickingMode.Ignore }, root);
             _saveNoticeBox = new VisualElement { name = "save-notice", pickingMode = PickingMode.Ignore };
             _saveNoticeBox.AddToClassList("save-notice");
-            noticeLayer.Add(_saveNoticeBox);
+            _noticeLayer.Add(_saveNoticeBox);
             _saveNoticePicture = new Image { scaleMode = ScaleMode.ScaleAndCrop, pickingMode = PickingMode.Ignore };
             _saveNoticePicture.AddToClassList("save-notice-picture");
             _saveNoticeBox.Add(_saveNoticePicture);
             _saveNoticeLabel = Label(_saveNoticeBox, "save-notice-text");
             Show(_saveNoticeBox, false); Show(_saveNoticePicture, false);
+            _lookToast = new LookToast(_noticeLayer);
             _saveController.Repaired += OnRepaired;
             _saveController.GameSaved += e =>
             {
@@ -361,10 +367,12 @@ namespace FFXU.Runtime.UI
         {
             TickCursor();
             FFXU.Runtime.UI.SafeArea.SyncReference(_settings);
+            double uiNow = Time.realtimeSinceStartupAsDouble;
+            _lookToast?.Tick(uiNow);
             // the Saves page shows the toast of its own Quick save; any other notice (one from before the menu opened)
             // gives way to the page, as it does to the save screen, and the page's toast (placed on its panel) closes
             // with the page
-            if (_saveNoticeUntil > 0 && (Time.realtimeSinceStartupAsDouble >= _saveNoticeUntil || _saveScreen != 0
+            if (_saveNoticeUntil > 0 && (uiNow >= _saveNoticeUntil || _saveScreen != 0
                 || _menuSaves != _pageToast))
             {
                 _saveNoticeUntil = 0; _pageToast = false;
@@ -486,7 +494,7 @@ namespace FFXU.Runtime.UI
                 // the glass is too clear to hide it.)
                 if (NameEntry.Open) NameEntry.Layer.BringToFront();
                 if (Pause.Blocking || _menuSaves || _saveScreen != 0)
-                    KeepMenuAbove(Pause.Layer.parent, Pause.Layer, _saves, _saveNoticeBox);
+                    KeepMenuAbove(Pause.Layer.parent, Pause.Layer, _saves, _noticeLayer);
                 if (!wasPause && Pause.Blocking) _pauseThumbnail = _lastFieldThumbnail;
                 if (!Pause.Blocking) _pauseThumbnail = null;
                 for (int i = 0; i < _menus.Count; i++)
@@ -791,6 +799,10 @@ namespace FFXU.Runtime.UI
             if (PictureUp) ShowSaveNotice(message, seconds);
             else { _heldNotice = message; _heldSeconds = seconds; }
         }
+
+        /// <summary>Lane B86: shows the F7 look status message (replaces any visible one, no stack).</summary>
+        internal void ShowLookToast(bool classic, bool pinned) =>
+            _lookToast?.Show(classic, pinned, Time.realtimeSinceStartupAsDouble);
 
         /// <summary>The menu-over check: the save toast up, so its place in the draw order can be pictured.</summary>
         internal void ShowNoticeForTest(string message) => ShowSaveNotice(message, 30);

@@ -60,7 +60,7 @@ done). Map 46 (`ptkl13`) is a short walk from the dock, or use the F12 Room Grap
 - Live on x-left: the map 46 line, Fast and Classic, at ×1 and ×2: the time from the window opening to the
   first press that closes it (logged), and a 60 fps clip of each. A double press 50 ms apart closes one line, not
   two.
-- `tools/unity.sh check`, `tools/unity.sh test`, `tools/xleft.sh sweep 7 15 27` (exact).
+- `tools/unity.sh check`, `tools/unity.sh test EditMode <your test classes>` (RULES: test only what you touched), `tools/xleft.sh sweep 7 15 27` (exact).
 
 ## When done
 
