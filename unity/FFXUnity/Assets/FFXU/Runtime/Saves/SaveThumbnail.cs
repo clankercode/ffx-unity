@@ -32,7 +32,6 @@ namespace FFXU.Runtime.Saves
         private int _frame = -2, _pending, _trackedFrom = int.MaxValue;
         private SceneStamp _capturedScene;
         private bool _disposed;
-        private byte[] _pixels = Array.Empty<byte>();
         internal bool Tracking { get; private set; }
 
         internal SaveThumbnail() => _pass = new CapturePass(this);
@@ -122,32 +121,40 @@ namespace FFXU.Runtime.Saves
             {
                 AsyncGPUReadback.Request(_small, 0, TextureFormat.RGBA32, result =>
                 {
-                    byte[]? png = null;
+                    byte[]? pixels = null;
                     try
                     {
                         if (!result.hasError && !_disposed)
                         {
-                            // The camera picture's alpha isn't coverage: blended layers and glow leave it below 1, and
-                            // the PNG showed those parts see-through (the owner's quicksaves, 2026-12-04). A thumbnail
-                            // is opaque.
-                            // One buffer for every readback (the readback's own array may be read-only): a freeze
-                            // runs each time the field gives way to a menu, not only on a save. Readbacks complete
-                            // on the main thread, one at a time.
                             var data = result.GetData<byte>();
-                            if (_pixels.Length != data.Length) _pixels = new byte[data.Length];
-                            data.CopyTo(_pixels);
-                            Opaque(_pixels);
-                            png = ImageConversion.EncodeArrayToPNG(_pixels,
-                                UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, Width, Height);
+                            pixels = new byte[data.Length];
+                            data.CopyTo(pixels);
                         }
                     }
-                    catch (Exception e) { Debug.LogWarning($"Could not encode save thumbnail: {e.Message}"); }
+                    catch (Exception e) { Debug.LogWarning($"Could not read save thumbnail: {e.Message}"); }
                     finally
                     {
-                        completion.TrySetResult(png);
                         --_pending;
                         if (_disposed) ReleaseTexture();
                     }
+                    if (pixels == null) { completion.TrySetResult(null); return; }
+                    // Lane B129: PNG-encode off the main thread (as BugReports does) so post-open frames never hitch
+                    // inside EarlyUpdate.UpdateAsyncReadbackManager.
+                    _ = Task.Run(() =>
+                    {
+                        byte[]? png = null;
+                        try
+                        {
+                            // The camera picture's alpha isn't coverage: blended layers and glow leave it below 1, and
+                            // the PNG showed those parts see-through (the owner's quicksaves, 2026-12-04). A thumbnail
+                            // is opaque.
+                            Opaque(pixels);
+                            png = ImageConversion.EncodeArrayToPNG(pixels,
+                                UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, Width, Height);
+                        }
+                        catch (Exception e) { Debug.LogWarning($"Could not encode save thumbnail: {e.Message}"); }
+                        completion.TrySetResult(png);
+                    });
                 });
             }
             catch (Exception e)
