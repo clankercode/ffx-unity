@@ -604,12 +604,27 @@ namespace FFXU.Runtime
             internal readonly Asset? OwnerAsset;
             internal readonly bool DrapeCloth;
             internal bool AppliedSmooth;
+            // lane B120 (clear-gaps): far-scenery bottom-rim skirt renderers and owned meshes
+            internal readonly List<Renderer> Skirts = new();
+            internal readonly List<Mesh> SkirtMeshes = new();
+            internal bool SkirtsBuilt;
+            internal Color HorizonFallback = FarScenerySkirt.DefaultFallbackColour;
+            internal FarScenerySkirt.OpaqueSeal HorizonSeal;
             public Instance(GameObject root, Asset? ownerAsset = null, bool drapeCloth = false)
             { Root = root; OwnerAsset = ownerAsset; DrapeCloth = drapeCloth; }
             internal void DisposeCloth() => Effects.ClothView.Unbind(Cloth);
             /// <summary>Lane B116: live-switches this instance between smooth and original hand meshes.</summary>
             internal bool SyncDetailMeshes(bool wantSmooth) =>
                 OwnerAsset == null || OwnerAsset.ApplyInstanceMeshes(this, wantSmooth, DrapeCloth);
+            internal void DisposeSkirts()
+            {
+                for (int i = 0; i < SkirtMeshes.Count; i++)
+                    if (SkirtMeshes[i] != null) CoreUtils.Destroy(SkirtMeshes[i]);
+                SkirtMeshes.Clear();
+                Skirts.Clear();
+                SkirtsBuilt = false;
+                HorizonSeal = default;
+            }
         }
         internal readonly struct Part
         {
