@@ -1,4 +1,4 @@
-ready f9b613b3
+ready ac0f5f89
 
 # Lane B108 `weapon-group` Report
 
@@ -45,7 +45,13 @@ ready f9b613b3
   - Independent code review performed (all must-fix & nice-to-have findings resolved in `ab23e159` and `f9b613b3`).
   - `python3 -I tools/check-privacy.py`: clean.
 
+## Merge with B92 (`ac0f5f89`)
+
+- Merged `ffxu-dev` (`92601fa9`, including B92 `multipart-battle` `e66b331e`) cleanly, resolving the single conflict in `BattlePortraits.cs`: kept B92's `BlockReason` and `+0xdd2`-clear per-part/minion avatar support (also dropping the `Shown: true` gate in `CollectPortraitSlots` and using `PortraitVisible` in `Sides` and `DrawCell` so `+0xdd2`-clear minions also keep animating off-camera) alongside our held-weapon drawing, `HiddenLayer` posing, and `Midpoint` framing.
+- Rebuilt native Linux plugin (`ac0f5f89`), ran `tools/unity.sh check` (`FFXU compile ok`), combined B108+B92 EditMode tests (`WeaponGroupTests|ClickPropsTests|ClickToMoveTests|PortraitOutlineTests|PortraitFramingTests|BattleUiTests|BattlePortrait|CtbBar|TargetList|Multipart`): **152 passed, 0 failed**.
+- Verified live on `x-boss` headless (`--devsave=52 --battle=11,0,0 --party=020305000104ff06`, exit 0): Sinspawn Geneaux (`radius 31.9`) + Tentacle A + Tentacle B each have their own CTB avatar while Auron (`c003+w022`), Kimahri (`c004+w031`), and Lulu (`c006+w052`) show their held weapons with `0.0000` framing shift (`merge-b92/merge-b92-start-after.png`, `merge-b92/merge-b92-start-portraits-after.png`).
+
 ## Leftovers
 
-- Only cited before/after pictures remain under `.scratch/weapon-group/` (`auron/`, `bosses/`, `field13/`, `final-offscreen/`, `geneaux2/`, `oblitzerator/`, `party-final/`) alongside `PROMPT.md`, `ADDENDUM-1.md`, and `REPORT.md`.
+- Only cited before/after pictures remain under `.scratch/weapon-group/` (`auron/`, `bosses/`, `field13/`, `final-offscreen/`, `geneaux2/`, `merge-b92/`, `oblitzerator/`, `party-final/`) alongside `PROMPT.md`, `ADDENDUM-1.md`, `MERGE-B92.md`, and `REPORT.md`.
 - Temporary save 69 copy on `x-left` deleted; `tools/xleft.sh clean --all` and `tools/xleft.sh --host x-boss clean --all` run.
