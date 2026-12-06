@@ -1,7 +1,10 @@
 // FFXU (lane B67, live-look): the one Classic / Remastered look state, switchable while playing (F7, Settings › Graphics).
 #nullable enable
 using System;
+using System.Diagnostics;
+using Unity.Profiling;
 using UnityEngine;
+using Debug = UnityEngine.Debug;
 
 namespace FFXU.Runtime.Looks
 {
@@ -65,21 +68,26 @@ namespace FFXU.Runtime.Looks
         /// Sets the look. False when pinned by the command line (nothing changes); true otherwise, also when it
         /// already was <paramref name="classic"/>. <paramref name="source"/> names the caller for the log.
         /// </summary>
+        private static readonly int SetSlot = LiveLookProfile.Register("FFXU.LiveLook.Set");
+
         public static bool Set(bool classic, string source)
         {
-            Ensure();
-            if (_pinned)
+            using (LiveLookProfile.Enter(SetSlot))
             {
-                Debug.Log($"ffxu look: {source} ignored: --look={(_classic ? "classic" : "remastered")} pins the look for this run");
-                return false;
+                Ensure();
+                if (_pinned)
+                {
+                    Debug.Log($"ffxu look: {source} ignored: --look={(_classic ? "classic" : "remastered")} pins the look for this run");
+                    return false;
+                }
+                if (classic == _classic) return true;
+                _classic = classic;
+                _revision++;
+                _changedFrame = Time.frameCount;
+                Debug.Log($"ffxu look: {(classic ? "Classic" : "Remastered")} ({source}, frame {_changedFrame})");
+                Changed?.Invoke(classic);
+                return true;
             }
-            if (classic == _classic) return true;
-            _classic = classic;
-            _revision++;
-            _changedFrame = Time.frameCount;
-            Debug.Log($"ffxu look: {(classic ? "Classic" : "Remastered")} ({source}, frame {_changedFrame})");
-            Changed?.Invoke(classic);
-            return true;
         }
 
         /// <summary>Switches to the other look (F7). False when pinned.</summary>
@@ -97,6 +105,112 @@ namespace FFXU.Runtime.Looks
         internal static void ForgetForTest() { _ready = false; _revision = 0; _changedFrame = -1; Changed = null; }
     }
 
+    /// <summary>
+    /// Lane B75: per-subscriber timing for <see cref="LiveLook"/> and look features. Always emits a
+    /// <see cref="ProfilerMarker"/> (for Development/Profiler builds and B71 frame-audit); when
+    /// <see cref="Enabled"/> is set (<c>--live-look-markers</c>), also records per-frame Stopwatch ticks and
+    /// managed allocations in a 4-frame ring so non-Development player builds report exact subscriber costs.
+    /// </summary>
+    public static class LiveLookProfile
+    {
+        public static bool Enabled;
+        private const int MaxSlots = 32;
+        private const int Ring = 4;
+
+        private struct Slot
+        {
+            public string Name;
+            public ProfilerMarker Marker;
+            public int[] Frames;
+            public long[] Ticks;
+            public long[] Bytes;
+            public int[] Calls;
+        }
+
+        private static readonly Slot[] Slots = new Slot[MaxSlots];
+        private static int _count;
+
+        public static int SlotCount => _count;
+        public static string SlotName(int id) => id >= 0 && id < _count ? Slots[id].Name : "";
+
+        public static int Register(string name)
+        {
+            for (int i = 0; i < _count; i++)
+                if (string.Equals(Slots[i].Name, name, StringComparison.Ordinal)) return i;
+            if (_count >= MaxSlots) return -1;
+            int id = _count++;
+            Slots[id] = new Slot
+            {
+                Name = name,
+                Marker = new ProfilerMarker(name),
+                Frames = new int[Ring],
+                Ticks = new long[Ring],
+                Bytes = new long[Ring],
+                Calls = new int[Ring],
+            };
+            for (int i = 0; i < Ring; i++) Slots[id].Frames[i] = -1;
+            return id;
+        }
+
+        public static Scope Enter(int id)
+        {
+            if (id < 0 || id >= _count) return default;
+            var auto = Slots[id].Marker.Auto();
+            if (!Enabled) return new Scope(auto, -1, 0, 0);
+            return new Scope(auto, id, Stopwatch.GetTimestamp(), GC.GetAllocatedBytesForCurrentThread());
+        }
+
+        public static void ReadFrame(int id, int frame, out double ms, out long bytes, out int calls)
+        {
+            ms = 0; bytes = 0; calls = 0;
+            if (id < 0 || id >= _count) return;
+            int idx = frame & (Ring - 1);
+            if (Slots[id].Frames[idx] != frame) return;
+            ms = Slots[id].Ticks[idx] * 1000.0 / Stopwatch.Frequency;
+            bytes = Slots[id].Bytes[idx];
+            calls = Slots[id].Calls[idx];
+        }
+
+        public readonly struct Scope : IDisposable
+        {
+            private readonly ProfilerMarker.AutoScope _auto;
+            private readonly int _id;
+            private readonly long _startTicks;
+            private readonly long _startBytes;
+
+            internal Scope(ProfilerMarker.AutoScope auto, int id, long startTicks, long startBytes)
+            {
+                _auto = auto; _id = id; _startTicks = startTicks; _startBytes = startBytes;
+            }
+
+            public void Dispose()
+            {
+                if (_id >= 0)
+                {
+                    long dt = Stopwatch.GetTimestamp() - _startTicks;
+                    long db = GC.GetAllocatedBytesForCurrentThread() - _startBytes;
+                    int frame = Time.frameCount;
+                    int idx = frame & (Ring - 1);
+                    ref var s = ref Slots[_id];
+                    if (s.Frames[idx] != frame)
+                    {
+                        s.Frames[idx] = frame;
+                        s.Ticks[idx] = dt;
+                        s.Bytes[idx] = db > 0 ? db : 0;
+                        s.Calls[idx] = 1;
+                    }
+                    else
+                    {
+                        s.Ticks[idx] += dt;
+                        if (db > 0) s.Bytes[idx] += db;
+                        s.Calls[idx]++;
+                    }
+                }
+                _auto.Dispose();
+            }
+        }
+    }
+
     /// <summary>F7: the look's key, read before every view's update so the frame of the press is the other look.</summary>
     [DefaultExecutionOrder(-200)]
     internal sealed class LiveLookDriver : MonoBehaviour
@@ -108,6 +222,7 @@ namespace FFXU.Runtime.Looks
             var go = new GameObject("FFXU live look") { hideFlags = HideFlags.HideAndDontSave };
             DontDestroyOnLoad(go);
             go.AddComponent<LiveLookDriver>();
+            if (LiveLook.Switchable) go.AddComponent<LiveLookWarmup>();
             if (LiveLookSelfTest.Wanted) go.AddComponent<LiveLookSelfTest>();
             Debug.Log($"ffxu look: {LiveLook.Label}{(LiveLook.Pinned ? " (command line: pinned)" : " (F7 switches)")}");
         }
