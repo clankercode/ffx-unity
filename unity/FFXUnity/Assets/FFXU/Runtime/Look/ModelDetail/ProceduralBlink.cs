@@ -1,0 +1,172 @@
+// FFXU (lane B116, hands-smooth): lightweight procedural eyelid-bone blink for swapped high-detail
+// cutscene models (c101..c106, c108) driven by low-poly c00x motions.
+// Pure C# implementation (MIT OR Apache-2.0).
+#nullable enable
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace FFXU.Runtime.Looks.ModelDetail
+{
+    /// <summary>
+    /// Unlike <c>c00x</c> (which blinks via <c>txAn</c> eye-texture swaps) and <c>c107</c> Rikku (which also carries
+    /// <c>txAn</c>), high-detail cutscene models <c>c101</c>–<c>c106</c> and <c>c108</c> blink via upper-eyelid bones
+    /// rotated around local +X (~34 degrees, verified from <c>c102</c>'s resident blink motion).
+    /// <para>
+    /// Installed only on swapped <c>c00x -&gt; c10x</c> field instances (never on native cutscene <c>c10x</c> actors).
+    /// On Auron (<c>c103</c>) and Lulu (<c>c106</c>), only the single visible eye's upper eyelid bone is driven
+    /// (Auron's left eye is behind sunglasses/hair; Lulu's sweeping bangs cover her right eye).
+    /// </para>
+    /// </summary>
+    internal sealed class ProceduralBlink
+    {
+        private const float CloseSeconds = 0.065f;
+        private const float HoldSeconds = 0.025f;
+        private const float OpenSeconds = 0.105f;
+        private const float BlinkDuration = CloseSeconds + HoldSeconds + OpenSeconds;
+        /// <summary>Real seconds without a game update tick before treating the simulation as paused.</summary>
+        private const float PauseIdleThreshold = 0.15f;
+
+        private readonly struct BlinkSpec
+        {
+            public readonly int[] UpperEyelidElements;
+            public readonly float CloseAngleDeg;
+            public BlinkSpec(int[] elements, float deg) { UpperEyelidElements = elements; CloseAngleDeg = deg; }
+        }
+
+        // Verified upper eyelid SkeletonNode element indices and local +X blink pitch from FFX_Data.vbf c10x rigs.
+        private static readonly Dictionary<string, BlinkSpec> Specs = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["c101"] = new BlinkSpec(new[] { 131, 132 }, 34f), // Tidus
+            ["c102"] = new BlinkSpec(new[] { 128, 130 }, 34f), // Yuna (verified: resident2/0 rotates +34.2 deg around +X)
+            ["c103"] = new BlinkSpec(new[] { 69 }, 34f),       // Auron (single visible right eye)
+            ["c104"] = new BlinkSpec(new[] { 31, 32 }, 30f),   // Kimahri
+            ["c105"] = new BlinkSpec(new[] { 67, 68 }, 34f),   // Wakka
+            ["c106"] = new BlinkSpec(new[] { 232 }, 34f),      // Lulu (visible left eye; right eye covered by bangs)
+            ["c108"] = new BlinkSpec(new[] { 116, 117 }, 34f), // Seymour
+        };
+
+        private readonly Transform[] _lids;
+        private readonly Quaternion[] _restRotations;
+        private readonly float _closeAngleDeg;
+        private double _phase;
+        private double _period;
+        private uint _lastUpdate;
+        private bool _hasUpdate;
+        private float _idleSeconds;
+        private bool _blinking;
+
+        private ProceduralBlink(Transform[] lids, Quaternion[] rest, float closeAngleDeg, int seed)
+        {
+            _lids = lids;
+            _restRotations = rest;
+            _closeAngleDeg = closeAngleDeg;
+            // Deterministic per-character interval (3.2..5.0 s) and starting phase so party members blink naturally.
+            uint h = (uint)(seed * 2654435761u);
+            _period = 3.2 + (h % 1800) / 1000.0;
+            _phase = ((h >> 11) % 3000) / 1000.0;
+        }
+
+        /// <summary>Creates a procedural blink controller for a swapped <c>c10x</c> instance, or null if none applies.</summary>
+        internal static ProceduralBlink? TryCreate(string visualModel, Transform root, int seed)
+        {
+            if (!Specs.TryGetValue(visualModel, out var spec)) return null;
+
+            var found = new List<Transform>(spec.UpperEyelidElements.Length);
+            var rest = new List<Quaternion>(spec.UpperEyelidElements.Length);
+            foreach (var t in root.GetComponentsInChildren<Transform>(true))
+            {
+                const string prefix = "SkeletonNode_";
+                if (!t.name.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                if (!int.TryParse(t.name.AsSpan(prefix.Length), out int elem)) continue;
+                for (int i = 0; i < spec.UpperEyelidElements.Length; i++)
+                {
+                    if (elem == spec.UpperEyelidElements[i])
+                    {
+                        found.Add(t);
+                        rest.Add(t.localRotation);
+                        break;
+                    }
+                }
+            }
+            if (found.Count == 0) return null;
+            return new ProceduralBlink(found.ToArray(), rest.ToArray(), spec.CloseAngleDeg, seed);
+        }
+
+        /// <summary>True if <paramref name="visualModel"/> has a verified procedural eyelid-bone blink profile.</summary>
+        internal static bool Supported(string visualModel) => Specs.ContainsKey(visualModel);
+
+        /// <summary>Computes normalized blink closure in [0, 1] at time <paramref name="t"/> within a blink.</summary>
+        internal static float EvaluateWeight(double t)
+        {
+            if (t <= 0.0 || t >= BlinkDuration) return 0f;
+            if (t < CloseSeconds)
+            {
+                float u = (float)(t / CloseSeconds);
+                return u * u * (3f - 2f * u);
+            }
+            if (t < CloseSeconds + HoldSeconds) return 1f;
+            float openU = (float)((t - CloseSeconds - HoldSeconds) / OpenSeconds);
+            float inv = 1f - openU;
+            return inv * inv * (3f - 2f * inv);
+        }
+
+        /// <summary>
+        /// Advances blink timing at real-time speed across any render framerate (freezing once the game's 30 Hz
+        /// simulation stops advancing for &gt;= 150 ms) and applies eyelid local rotation after <see cref="StateView3D.BoneDriver"/>.
+        /// </summary>
+        internal void Tick(uint gameUpdate, float deltaTime, bool paused = false)
+        {
+            if (paused)
+                return;
+
+            if (!_hasUpdate || gameUpdate != _lastUpdate)
+            {
+                _hasUpdate = true;
+                _lastUpdate = gameUpdate;
+                _idleSeconds = 0f;
+            }
+            else if (deltaTime > 0f)
+            {
+                _idleSeconds = Math.Min(_idleSeconds + deltaTime, 1f);
+            }
+
+            if (_idleSeconds < PauseIdleThreshold && deltaTime > 0f && deltaTime < 0.25f)
+            {
+                _phase += deltaTime;
+                if (_phase >= _period)
+                {
+                    _phase -= _period;
+                    // Slight organic variation in next interval (3.2..5.0 s).
+                    _period = 3.2 + ((_period * 1.6180339) % 1.8);
+                }
+            }
+
+            float w = EvaluateWeight(_phase);
+            if (w <= 1e-4f)
+            {
+                if (_blinking)
+                {
+                    _blinking = false;
+                    for (int i = 0; i < _lids.Length; i++)
+                    {
+                        var lid = _lids[i];
+                        if (lid != null) lid.localRotation = _restRotations[i];
+                    }
+                }
+                return;
+            }
+
+            _blinking = true;
+            Quaternion delta = Quaternion.Euler(_closeAngleDeg * w, 0f, 0f);
+            for (int i = 0; i < _lids.Length; i++)
+            {
+                var lid = _lids[i];
+                if (lid != null) lid.localRotation = _restRotations[i] * delta;
+            }
+        }
+
+        /// <summary>For EditMode tests only: sets phase directly to test open/close/rest transitions.</summary>
+        internal void SetPhaseForTest(double phase) => _phase = phase;
+    }
+}

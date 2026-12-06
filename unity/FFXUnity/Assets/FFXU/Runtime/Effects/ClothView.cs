@@ -199,8 +199,11 @@ namespace FFXU.Runtime.Effects
                 var a = f.Actor;
                 var model = world.ActorModel(a.Slot);
                 // lane R5 / B85: a body posed away from the game's place (a ragdoll, or a reserve party member staged for
-                // its 0xa portrait) is drawn by its skin, not at the game's cloth points (which are in battle world space)
-                if (model != null && model.Cloth.Count != 0 && (world.OverrideOf(a.Slot) is { OwnsRoot: true } || (!f.Shown && world.IsPortraitReserveSlot(a.Slot))))
+                // its 0xa portrait) is drawn by its skin, not at the game's cloth points (which are in battle world space).
+                // lane B116: swapped high-detail field models (c00x -> c10x) have different cloth topology and stay on
+                // static skinning (draped rest pose) without matching c00x PS2 cloth segments or polluting _unmatched.
+                if (model != null && (world.IsModelSwapped(a.Slot)
+                    || (model.Cloth.Count != 0 && (world.OverrideOf(a.Slot) is { OwnsRoot: true } || (!f.Shown && world.IsPortraitReserveSlot(a.Slot))))))
                 {
                     foreach (var item in model.Cloth)
                     {
