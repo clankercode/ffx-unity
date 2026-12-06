@@ -238,6 +238,27 @@ namespace FFXU.Runtime.UI
             int above,
             Vector2 labelSize)
         {
+            sbyte latch = -1;
+            return PlaceNumber(camera, defaultWorld, hasBounds, worldBounds, panelSize, safeRect, ageRise, above, labelSize, ref latch);
+        }
+
+        /// <summary>
+        /// As above, with <paramref name="latch"/> holding the anchor chosen on a number's first frame (-1 not chosen
+        /// yet, 0 its point over the body, 1 its body's screen box), so a number keeps one anchor for its life and never
+        /// jumps between the two as the camera moves or the body animates (lane B84 review).
+        /// </summary>
+        internal static Vector2 PlaceNumber(
+            UnityEngine.Camera camera,
+            Vector3 defaultWorld,
+            bool hasBounds,
+            Bounds worldBounds,
+            Vector2 panelSize,
+            Rect safeRect,
+            float ageRise,
+            int above,
+            Vector2 labelSize,
+            ref sbyte latch)
+        {
             if (panelSize.x <= 0 || panelSize.y <= 0) return Vector2.zero;
             if (safeRect.width <= 0 || safeRect.height <= 0) safeRect = new Rect(0, 0, panelSize.x, panelSize.y);
             float lw = labelSize.x > 0 && float.IsFinite(labelSize.x) ? labelSize.x : 60f;
@@ -253,7 +274,9 @@ namespace FFXU.Runtime.UI
             float anchorX, anchorY;
             bool centerX = false;
 
-            if (hasBounds && (isLarge || defaultOffScreen || defaultFarFromBody))
+            // (chosen only once the body's renderers are known, so a first frame before its model shows doesn't fix it)
+            if (latch < 0 && hasBounds) latch = (sbyte)(isLarge || defaultOffScreen || defaultFarFromBody ? 1 : 0);
+            if (hasBounds && latch == 1)
             {
                 if (ViewportBox(camera, worldBounds, out var vpBox))
                 {
@@ -389,7 +412,7 @@ namespace FFXU.Runtime.UI
                             hasBounds = true;
                         }
                     }
-                    pos = PlaceNumber(Ui.Camera, p.At, hasBounds, bounds, panelSize, safeRect, p.AgeRise, p.Above, labelSize);
+                    pos = PlaceNumber(Ui.Camera, p.At, hasBounds, bounds, panelSize, safeRect, p.AgeRise, p.Above, labelSize, ref p.Anchor);
                 }
                 else
                 {
@@ -576,10 +599,15 @@ namespace FFXU.Runtime.UI
             internal int Battler, Above, Ps2X, Ps2Y;
             internal ushort Slot;
             internal bool HasActor;
-            private int _value = int.MinValue, _word = -1, _digits = -1;
+            /// <summary>The anchor kept for this number's life (<see cref="PlaceNumber(UnityEngine.Camera, Vector3, bool, Bounds, Vector2, Rect, float, int, Vector2, ref sbyte)"/>).</summary>
+            internal sbyte Anchor = -1;
+            private int _value = int.MinValue, _word = -1, _digits = -1, _age = -1;
             internal Pop(Label label) => Label = label;
             internal void Update(Actor a, BattleNumber n, int above)
             {
+                // a pop is reused by list position: another battler, another value or a younger age is a new number
+                if (n.Battler != Battler || n.Value != _value || n.Word != _word || n.Age < _age) Anchor = -1;
+                _age = n.Age;
                 Battler = n.Battler;
                 Above = above;
                 Ps2X = n.X;

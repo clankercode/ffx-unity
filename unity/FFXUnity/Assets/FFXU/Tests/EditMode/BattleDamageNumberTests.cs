@@ -198,6 +198,41 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ANumberKeepsItsAnchorWhileTheCameraPansItsPointOffScreen()
+        {
+            // review: a normal-sized target whose point over the body crosses the screen edge mid-life (the battle
+            // camera pans) must not jump from that point's left anchor to the centre of its body's box
+            var (go, cam, rt) = MakeCamera(Vector3.zero, Quaternion.identity);
+            try
+            {
+                var body = new Vector3(0f, 0f, 100f);
+                var at = body + 14f * Vector3.up;
+                var bounds = new Bounds(body + new Vector3(0f, 8f, 0f), new Vector3(16f, 20f, 16f));
+                sbyte latch = -1;
+                var first = BattleHudView.PlaceNumber(cam, at, true, bounds, Panel, FullSafe, 0f, 0, LabelSize, ref latch);
+                Assert.That(latch, Is.EqualTo((sbyte)0), "on screen and small: the point over the body");
+                var vp0 = cam.WorldToViewportPoint(at);
+                Assert.That(first.x, Is.EqualTo(vp0.x * Panel.x - 20f).Within(1e-3f));
+
+                // the camera turns so that the point is just past the right edge while part of the body still shows
+                float half = Mathf.Atan(Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * cam.aspect) * Mathf.Rad2Deg;
+                cam.transform.rotation = Quaternion.Euler(0f, -half - 0.3f, 0f);
+                var vp1 = cam.WorldToViewportPoint(at);
+                Assert.That(vp1.x, Is.GreaterThan(1f), "sanity: the point is off screen now");
+                var latched = BattleHudView.PlaceNumber(cam, at, true, bounds, Panel, FullSafe, 0f, 0, LabelSize, ref latch);
+                Assert.That(latch, Is.EqualTo((sbyte)0), "the anchor stays the one chosen on the first frame");
+                Assert.That(latched.x, Is.EqualTo(FullSafe.xMax - BattleLayout.Margin - LabelSize.x).Within(0.01f), "clamped at the right edge");
+                AssertInsideSafe(latched, FullSafe, LabelSize, "latched");
+
+                // a new number (latch reset) on the same frame picks the body's box
+                sbyte fresh = -1;
+                BattleHudView.PlaceNumber(cam, at, true, bounds, Panel, FullSafe, 0f, 0, LabelSize, ref fresh);
+                Assert.That(fresh, Is.EqualTo((sbyte)1));
+            }
+            finally { DisposeCamera(go, cam, rt); }
+        }
+
+        [Test]
         public void FallbackWithoutActorMapsPs2CoordinatesIntoSafeArea()
         {
             var safe = new Rect(160f, 0f, 960f, 720f);
