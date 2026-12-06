@@ -497,6 +497,22 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     through a room change: you should keep walking on the other side.
     Result:
 
+71. **Atel breakpoints and a story-progress watch** (lane B73 `atel-breaks`; landed 127f74e1; in the first build
+    after 058). `~` › Atel scripts. Select a line and press B (or F9, pad Select/R3) to set a breakpoint on it: the
+    game pauses before that instruction runs, Step 1 goes on one instruction, Resume carries on. "Break on story
+    change" in the watch bar pauses when story progress changes (or becomes the value you type). F9 and R3 here must
+    not open frame times or the room map. Does it stop where you expect, and does the game carry on normally after
+    you clear the breakpoint?
+    Result:
+
+72. **Click to move and click to talk** (lane B70 `click-to-move`; landed 17e8a56f; in the first build after 058).
+    In the field, left-click (or tap) the ground: the leader walks there around walls and props. Hover a person or a
+    save sphere: it's outlined; click it to walk up and talk. A click over a menu (Esc, `~`, F12, the field menu)
+    doesn't walk, and nothing walks while you type in a text field. Your stick or keys take over at once. Try Besaid
+    village and a 2D room. Known: a click on the lagoon floor walks you into the water (the game takes over); clicking
+    an exit walks you out of the room. Does it go where you clicked, and does it ever talk to the wrong person?
+    Result:
+
 ## Done
 
 (None yet.)

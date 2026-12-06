@@ -1,4 +1,5 @@
 mod abi;
+mod atel_breaks; // lane B73 (atel-breaks): story-progress / storage-0 watch and 0x40 breakpoints
 mod atel_stall;
 mod atel_view; // lane B68 (atel-view): script disassembly and live worker sampling
 mod audio;
@@ -35,6 +36,7 @@ mod sensor; // lane B48 (sensor)
 mod snapshots;
 mod state;
 mod stretch;
+mod talk_targets; // lane B70 (click-to-move)
 mod texanim; // lane B19 (room-animations)
 mod world_skip; // lane N3 (host-cost): the game's unseen world draw skipped
 mod world_audit; // lane N3 (host-cost): the world skip's proof, only with FFXU_AUDIT

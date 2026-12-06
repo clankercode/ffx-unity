@@ -214,7 +214,12 @@ pub fn read_workers<M: Mem>(
                                 }
                             }
                             if is_mapped(row.pc, 1) {
-                                let op: u8 = mem.read(row.pc);
+                                let raw_op: u8 = mem.read(row.pc);
+                                let op = if raw_op == crate::atel_breaks::BP_OPCODE {
+                                    crate::atel_breaks::original_byte_at(row.pc).unwrap_or(raw_op)
+                                } else {
+                                    raw_op
+                                };
                                 let more = if op & 0x80 != 0 && is_mapped(row.pc, 3) {
                                     mem.read::<[u8; 2]>(row.pc + 1)
                                 } else {
@@ -359,6 +364,20 @@ fn natives_for(game_dir: &Path) -> Option<Arc<Natives>> {
         natives: natives.clone(),
     });
     natives
+}
+
+/// Resolves an Atel native function ID to its `symbols/ffx.sym` name (or hex handler address).
+pub(crate) fn resolve_native_name(native_id: u16) -> String {
+    let natives = crate::classic::classic()
+        .game_dir()
+        .and_then(|dir| natives_for(&dir));
+    if let Some(handler) = natives.as_deref().and_then(|n| n.handler(native_id)) {
+        if let Some(&name) = symbol_names().get(&handler) {
+            return name.to_string();
+        }
+        return format!("0x{handler:08x}");
+    }
+    format!("native 0x{native_id:04x}")
 }
 
 /// Human-readable name for a worker type byte (`docs/formats/script.md`, "Worker types").
@@ -574,7 +593,9 @@ fn parse_script_from_arena(arena: &Arena, block: u32, block_len: u32) -> Result<
     let bytes = arena
         .slice(block, block_len)
         .ok_or_else(|| format!("script block {block:#x} ({block_len} bytes) is not mapped"))?;
-    Script::parse(bytes.to_vec()).map_err(|e| format!("parse in-memory script block: {e}"))
+    let mut copy = bytes.to_vec();
+    crate::atel_breaks::mask_breakpoints_in_copy(block, &mut copy);
+    Script::parse(copy).map_err(|e| format!("parse in-memory script block: {e}"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
