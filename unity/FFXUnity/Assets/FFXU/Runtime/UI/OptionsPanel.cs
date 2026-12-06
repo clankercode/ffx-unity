@@ -272,7 +272,7 @@ namespace FFXU.Runtime.UI
                 {
                     if (Looks.LiveLook.Classic || movieFgCli || !Looks.FrameGen.MovieFrameGenResources.HasComputeSupport) return;
                     _prefs.MovieFrameGen = !_prefs.MovieFrameGen;
-                    ApplyGraphics(Run());
+                    Looks.FrameGen.MovieFrameGenRuntime.Apply(Run().MovieFrameGen);
                 }, commandLine: movieFgCli,
                 enabledWhen: () => !Looks.LiveLook.Classic && Looks.FrameGen.MovieFrameGenResources.HasComputeSupport);
             Audio("Master", () => _prefs.Master, () => _prefs.MuteMaster, (v, m) => { _prefs.Master = v; _prefs.MuteMaster = m; }, "master-volume");
