@@ -73,6 +73,7 @@ namespace FFXU.Runtime.UI
         private readonly List<string> _rows = new(), _targetNames = new(), _targetHps = new();
         private readonly List<bool> _enabled = new(), _greyed = new();
         private readonly List<string> _counts = new();
+        private readonly List<int> _rowIcons = new();
         private static readonly string[] Numbers = MakeNumbers();
         private static string[] MakeNumbers()
         {
@@ -369,17 +370,19 @@ namespace FFXU.Runtime.UI
             int lines = (total + columns - 1) / columns, shown = columns > 1 ? MaxGridLines : MaxRows;
             int topLine = ListWindow.Top(_top / columns, cursor < 0 ? -1 : cursor / columns, lines, shown);
             _top = topLine * columns;
-            _rows.Clear(); _enabled.Clear(); _counts.Clear(); _greyed.Clear();
+            _rows.Clear(); _enabled.Clear(); _counts.Clear(); _greyed.Clear(); _rowIcons.Clear();
+            bool anyIcon = false;
             int cells = Math.Min(lines, shown) * columns;
             for (int i = _top; i < _top + cells; i++)
             {
                 // a grid keeps every cell of its last line (blank past the list's end), so the box keeps its size
-                if (i >= total) { _rows.Add(""); _enabled.Add(false); _counts.Add(""); _greyed.Add(false); continue; }
+                if (i >= total) { _rows.Add(""); _enabled.Add(false); _counts.Add(""); _greyed.Add(false); _rowIcons.Add(-1); continue; }
                 int id = StagedIds != null ? StagedIds[2 * i] | StagedIds[2 * i + 1] << 8
                     : known ? list.Cells[i].Id : m.BattleIds[2 * i] | m.BattleIds[2 * i + 1] << 8;
                 bool blank = id == ListCell.Empty || known && list.Cells[i].Blank;
+                bool isGear = known && list.Cells[i].Gear >= 0;
                 // a piece of gear (Weapon, Armor) is named from its equipment record, as the help line names it
-                _rows.Add(blank ? "" : known && list.Cells[i].Gear >= 0 ? text.GearName(list.Cells[i].Gear) : RowName(s, text, id));
+                _rows.Add(blank ? "" : isGear ? text.GearName(list.Cells[i].Gear) : RowName(s, text, id));
                 _enabled.Add(!blank);
                 // battle-ui-3: what the game greys (TOCheckBtlCommandUse below 0: a tutorial's locked command, too
                 // little MP, nothing left to throw)
@@ -389,9 +392,12 @@ namespace FFXU.Runtime.UI
                 string count = !blank && known && list.Cells[i].HasValue ? Number(list.Cells[i].Value) : "";
                 if (!blank && known && count.Length == 0 && list.Window == SpecialsWindow) count = list.Cells[i].Overdrive ? "Overdrive" : "Trigger";
                 _counts.Add(count);
+                int icon = !blank && !isGear && (id >> 12) == 2 ? ItemIcons.IconOf(id) : -1;
+                _rowIcons.Add(icon);
+                if (icon >= 0) anyIcon = true;
             }
             _commands.Base = _top; _commands.Total = total;
-            _commands.Present(_rows, cursor < 0 ? -1 : cursor - _top, m.BattleDepth * 32 + m.BattleCharacter + _top * 4096, _enabled, null, _counts, _greyed);
+            _commands.Present(_rows, cursor < 0 ? -1 : cursor - _top, m.BattleDepth * 32 + m.BattleCharacter + _top * 4096, _enabled, null, _counts, _greyed, anyIcon ? _rowIcons : null);
             // what is above and below the window: entries that show something (the game's grids pad with empty cells)
             int above = 0, below = 0;
             for (int i = 0; i < total; i++)

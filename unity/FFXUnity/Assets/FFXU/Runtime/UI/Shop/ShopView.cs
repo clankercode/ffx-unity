@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using FFXU.Api;
 using FFXU.Interop;
 using UnityEngine;
@@ -47,6 +48,7 @@ namespace FFXU.Runtime.UI.Shop
         private readonly ShopModel _model = new ShopModel();
         private readonly ShopDriver _driver = new ShopDriver();
         private readonly UiTextAdapter _textAdapter = new UiTextAdapter();
+        private readonly List<int> _rowIcons = new List<int>(20);
         private readonly Action<int, bool> _onRowClick;
 
         private byte[] _buffer = Array.Empty<byte>();
@@ -462,12 +464,23 @@ namespace FFXU.Runtime.UI.Shop
             Ui.Show(_moreBelow, _model.BelowCount > 0);
             if (_model.BelowCount > 0) Ui.Text(_moreBelow, $"▼ {_model.BelowCount} more");
 
+            _rowIcons.Clear();
+            bool anyIcon = false;
+            if (!_model.IsWeaponShop)
+            {
+                for (int i = 0; i < _model.RowItemIds.Count; i++)
+                {
+                    int icon = ItemIcons.IconOf(_model.RowItemIds[i]);
+                    _rowIcons.Add(icon);
+                    if (icon >= 0) anyIcon = true;
+                }
+            }
             _rowList.SetColumns(_model.Columns);
             _rowList.Base = _model.WindowBase;
             _rowList.Total = _model.TotalEntries;
             int scope = (_model.IsWeaponShop ? 0x10000 : 0) | (_model.ActiveTab << 12) | _model.WindowBase;
             _rowList.Present(_model.RowLabels, _model.WindowCursor, scope, _model.RowEnabled, _onRowClick,
-                _model.RowCounts, _model.RowGreyed);
+                _model.RowCounts, _model.RowGreyed, anyIcon ? _rowIcons : null);
 
             bool empty = _model.RowLabels.Count == 0;
             Ui.Show(_emptyList, empty);
