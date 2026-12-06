@@ -113,26 +113,31 @@ namespace FFXU.Runtime.Looks.Underwater
             if (Instance == this) Instance = null;
         }
 
+        private static readonly int LateUpdateSlot = LiveLookProfile.Register("FFXU.LiveLook.Underwater");
+
         private void LateUpdate()
         {
-            var host = GameHost.Instance;
-            var s = host?.View?.Current;
-            bool on = ShouldRun;
-            if (s == null || host == null) { Sense.Clear(); Strength = 0; return; }
-            var fx = EffectsRuntime.Instance;
-            Sense.Tick(s, fx, Water(host, s), fx != null && fx.Draw.UnderwaterDraws > 0);
-            bool frozen = s.World.Paused || s.Menus.EscMenu || GameStateView.Frozen;
-            float dt = _clock.Advance(s.Update, host.View.Alpha, frozen);
-            // the ease is on real time (a menu over a paused game still finishes it); a cut (a new room) snaps
-            float target = on && Sense.Under ? 1 : 0;
-            // lane B67: a look switch snaps too (the frame after F7 is already the other look)
-            bool snap = host.View.Cut || LiveLook.ChangedFrame == Time.frameCount;
-            Strength = snap ? target : Mathf.MoveTowards(Strength, target, Time.unscaledDeltaTime / .25f);
-            if (Strength <= 0 || _field == null) return;
-            // the caustics' own clock follows the game's (paused: still; ×2: twice as fast)
-            _field.Advance(dt);
-            Params.Apply(_material!, Sense, Strength, (float)(_clock.Now % 1024.0));
-            _field.Apply(_material!);
+            using (LiveLookProfile.Enter(LateUpdateSlot))
+            {
+                var host = GameHost.Instance;
+                var s = host?.View?.Current;
+                bool on = ShouldRun;
+                if (s == null || host == null) { Sense.Clear(); Strength = 0; return; }
+                var fx = EffectsRuntime.Instance;
+                Sense.Tick(s, fx, Water(host, s), fx != null && fx.Draw.UnderwaterDraws > 0);
+                bool frozen = s.World.Paused || s.Menus.EscMenu || GameStateView.Frozen;
+                float dt = _clock.Advance(s.Update, host.View.Alpha, frozen);
+                // the ease is on real time (a menu over a paused game still finishes it); a cut (a new room) snaps
+                float target = on && Sense.Under ? 1 : 0;
+                // lane B67: a look switch snaps too (the frame after F7 is already the other look)
+                bool snap = host.View.Cut || LiveLook.ChangedFrame == Time.frameCount;
+                Strength = snap ? target : Mathf.MoveTowards(Strength, target, Time.unscaledDeltaTime / .25f);
+                if (Strength <= 0 || _field == null) return;
+                // the caustics' own clock follows the game's (paused: still; ×2: twice as fast)
+                _field.Advance(dt);
+                Params.Apply(_material!, Sense, Strength, (float)(_clock.Now % 1024.0));
+                _field.Apply(_material!);
+            }
         }
 
         private byte[] _view = new byte[4096];
