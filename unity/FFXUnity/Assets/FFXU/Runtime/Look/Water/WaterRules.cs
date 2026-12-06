@@ -234,6 +234,15 @@ namespace FFXU.Runtime.Looks.Water
         /// <summary>How long the mirror takes to fade in when it starts again after being skipped (seconds).</summary>
         public const float FadeIn = .25f;
 
+        /// <summary>
+        /// The timestamp at which the mirror began showing (for <see cref="Fade"/>): <see cref="float.NaN"/> while
+        /// hidden; on the first visible frame after a room load or camera cut (<paramref name="fadeIn"/> false),
+        /// <see cref="float.NegativeInfinity"/> (full strength immediately, kept on subsequent frames); on the first
+        /// visible frame after being hidden (<paramref name="fadeIn"/> true), <paramref name="now"/> (fades in from 0).
+        /// </summary>
+        public static float ShownSince(float current, bool fadeIn, float now) =>
+            float.IsNaN(current) ? (fadeIn ? now : float.NegativeInfinity) : current;
+
         /// <summary>The mirror's strength <paramref name="seconds"/> after it started again (0 to 1, smooth).</summary>
         public static float Fade(float seconds)
         {

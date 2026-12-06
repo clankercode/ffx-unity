@@ -301,6 +301,15 @@ namespace FFXU.Tests
                 Assert.That(WaterRules.Fade(t), Is.GreaterThanOrEqualTo(last));
                 last = WaterRules.Fade(t);
             }
+            // room entry / camera cut: frame 1 and frame 2 both stay at full strength (NegativeInfinity must not re-arm fade)
+            float s1 = WaterRules.ShownSince(float.NaN, false, 10f);
+            Assert.That(WaterRules.Fade(10f - s1), Is.EqualTo(1f));
+            float s2 = WaterRules.ShownSince(s1, true, 10.016f);
+            Assert.That(WaterRules.Fade(10.016f - s2), Is.EqualTo(1f), "frame 2 after room load or cut must not drop to 0");
+            // hidden -> reappearing: fades in from 0 over FadeIn
+            float s3 = WaterRules.ShownSince(float.NaN, true, 20f);
+            Assert.That(WaterRules.Fade(20f - s3), Is.EqualTo(0f));
+            Assert.That(WaterRules.Fade(20f + WaterRules.FadeIn - s3), Is.EqualTo(1f));
         }
 
         [Test]
