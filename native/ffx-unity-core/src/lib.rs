@@ -16,6 +16,7 @@ mod encounters;
 mod esc;
 mod flash;
 mod fmod_trace;
+mod formation; // lane B117 (formation): Triangle-menu Formation page state
 mod fxevents;
 mod fxglow;
 mod fxtopology;
