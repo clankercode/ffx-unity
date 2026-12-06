@@ -81,8 +81,8 @@ namespace FFXU.Runtime
         private bool _sizeCheck;
         private readonly HashSet<string> _sized = new();
         private readonly List<string> _sizeFails = new();
-        private uint _lastUpdate;
-        private double _updateSeen, _nextSize;
+        private double _nextSize;
+        private readonly SelfTestProgress _stall = new("Pose");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -131,12 +131,9 @@ namespace FFXU.Runtime
                 return;
             }
             if (host.Game == null || s == null || StateView3D.Instance is not { } world) return;
-            // lane B22: a size check whose game stops updating fails at once, where it is
-            if (_sizeCheck)
-            {
-                if (s.Update != _lastUpdate || _updateSeen == 0) { _lastUpdate = s.Update; _updateSeen = now; }
-                else if (now - _updateSeen > StallSeconds) { Report(host, s, "stalled"); Finish(false, $"the game stopped at update {s.Update} in {s.World.Level} (phase {_phase})"); return; }
-            }
+            // One stall rule for every pose mode: a game update is motion; the phase is the step.
+            if (_stall.Check(now, _phase, s.Update, "the pose step to advance (game update)"))
+            { Report(host, s, "stalled"); Finish(false, _stall.Message); return; }
             var m = s.Menus;
             Trace(world, s);
             if (_sizeCheck && now >= _nextSize) { _nextSize = now + 2; SizeSweep(world, s); }

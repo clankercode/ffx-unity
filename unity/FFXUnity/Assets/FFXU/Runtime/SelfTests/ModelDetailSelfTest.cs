@@ -34,7 +34,7 @@ namespace FFXU.Runtime
     [DefaultExecutionOrder(210)]
     internal sealed class ModelDetailSelfTest : MonoBehaviour
     {
-        private const double StallSeconds = 5.0;
+        private readonly SelfTestProgress _stall = new("ModelDetail");
 
         private readonly struct RigAnchors
         {
@@ -77,8 +77,6 @@ namespace FFXU.Runtime
         private int _phase;
         private bool _running, _finished;
         private double _started, _readySince = -1;
-        private uint _lastUpdate;
-        private double _updateSeen;
         private readonly List<Behaviour> _hiddenUi = new();
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -130,13 +128,10 @@ namespace FFXU.Runtime
             }
             if (host.Game == null || host.View.Current is not { } s || StateView3D.Instance is not { } world) return;
 
-            if (world.MapLevel.Length == 0 || world.ModelsPending > 0) { _lastUpdate = s.Update; _updateSeen = now; }
-            else if (s.Update != _lastUpdate || _updateSeen == 0) { _lastUpdate = s.Update; _updateSeen = now; }
-            else if (now - _updateSeen > StallSeconds)
-            {
-                Finish(false, $"game stalled at update {s.Update} in {s.World.Level} (phase {_phase})");
-                return;
-            }
+            // A game update is motion; while the room's models load, the frame count is (the old check did not fail a load).
+            long motion = world.MapLevel.Length == 0 || world.ModelsPending > 0 ? Time.frameCount : s.Update;
+            if (_stall.Check(now, _phase, motion, "the model-detail step to advance (game update or room load)"))
+            { Finish(false, _stall.Message); return; }
 
             if (_phase == 0)
             {
