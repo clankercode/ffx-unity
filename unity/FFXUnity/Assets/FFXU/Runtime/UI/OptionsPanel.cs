@@ -147,6 +147,27 @@ namespace FFXU.Runtime.UI
             Choice(0, "In the background", () => BackgroundPolicy.Label(BackgroundPower.FullSpeed),
                 _ => { if (BackgroundPower.CommandLineFullSpeed != null) return; _prefs.BackgroundFullSpeed = !_prefs.BackgroundFullSpeed; },
                 commandLine: BackgroundPower.CommandLineFullSpeed != null);
+            // lane B81 (min-pause): pause game and sound while minimized, and configurable unfocused frame limit (read live)
+            bool pauseMinimizedPinned = BackgroundPower.CommandLinePauseMinimized != null;
+            Choice(DisplayPage, "Pause while minimized", () => OnOff(BackgroundPower.PauseWhileMinimized),
+                _ => { if (BackgroundPower.CommandLinePauseMinimized != null) return; _prefs.PauseWhileMinimized = !_prefs.PauseWhileMinimized; },
+                commandLine: pauseMinimizedPinned);
+            if (pauseMinimizedPinned) _rows[DisplayPage][_rows[DisplayPage].Count - 1].Button.AddToClassList("pc-binding-fixed");
+            SettingNote(DisplayPage, "Pauses the game and its sound while minimized. Unfocused visible windows keep running.");
+            bool unfocusedFpsPinned = BackgroundPower.CommandLineUnfocusedFps != null;
+            Choice(DisplayPage, "Frame limit when unfocused", () => BackgroundPolicy.UnfocusedLabel(BackgroundPower.UnfocusedFps),
+                d =>
+                {
+                    if (BackgroundPower.CommandLineUnfocusedFps != null || BackgroundPower.FullSpeed) return;
+                    _prefs.UnfocusedFrameLimit = BackgroundPolicy.StepUnfocusedCap(_prefs.UnfocusedFrameLimit, d);
+                },
+                commandLine: unfocusedFpsPinned,
+                enabledWhen: unfocusedFpsPinned ? null : () => !BackgroundPower.FullSpeed);
+            if (unfocusedFpsPinned) _rows[DisplayPage][_rows[DisplayPage].Count - 1].Button.AddToClassList("pc-binding-fixed");
+            SettingNote(DisplayPage, "Caps the frame rate while behind another window under Save power; never above Frame limit.");
+            // lane B11 (viewport): how wide a cutscene is drawn on a wider window; past it the strips are dimmed and soft
+            Choice(0, "Cutscene width", () => Viewport.CutsceneWidthNames[Mathf.Clamp(Run().CutsceneWidth, 0, 2)], d =>
+            { _prefs.CutsceneWidth = Cycle(_prefs.CutsceneWidth, d, 3); ApplyGraphics(Run()); }, "cutscene-width");
             // lane B67 (live-look): the whole game's look, as F7; the frame after a step is already the other look
             Choice(GraphicsPage, "Look", () => Looks.LiveLook.Label, _ => Looks.LiveLook.Toggle("Settings"),
                 commandLine: Looks.LiveLook.Pinned);
@@ -170,6 +191,13 @@ namespace FFXU.Runtime.UI
             Choice(GraphicsPage, "Underwater", () => Looks.Underwater.UnderwaterRuntime.Label(_prefs),
                 _ => { if (Looks.LiveLook.Classic) return; _prefs.Underwater = _prefs.Underwater == Looks.Underwater.UnderwaterLook.On ? Looks.Underwater.UnderwaterLook.Off : Looks.Underwater.UnderwaterLook.On; },
                 "underwater", enabledWhen: () => !Looks.LiveLook.Classic);
+            // lane R10 / B75: read every frame by the falling-water look; greyed and unchangeable while Classic is on
+            Choice(GraphicsPage, "Falling water", () => Looks.FallingWater.FallingWaterRuntime.Label(_prefs), _ =>
+            {
+                if (Looks.LiveLook.Classic) return;
+                _prefs.FallingWater = _prefs.FallingWater == Looks.FallingWater.FallingWaterLook.Remastered
+                    ? Looks.FallingWater.FallingWaterLook.Classic : Looks.FallingWater.FallingWaterLook.Remastered;
+            }, "falling-water", enabledWhen: () => !Looks.LiveLook.Classic);
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
             { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });
             // lane B63 / B75 (anti-aliasing): Remastered only; "Off (Classic look)", greyed and unchangeable while Classic is on
@@ -337,6 +365,14 @@ namespace FFXU.Runtime.UI
             header.style.fontSize = 17; header.style.color = new Color(0.675f, 0.878f, 0.831f);
             header.style.marginTop = 8; header.style.marginBottom = 4; header.style.flexShrink = 0;
             _pages[page].Add(header);
+        }
+
+        private void SettingNote(int page, string text)
+        {
+            var note = Ui.Label(_pages[page], "ui-copy", text);
+            note.AddToClassList("pc-binding-note");
+            note.style.marginLeft = 13;
+            note.style.marginBottom = 6;
         }
 
         private void Choice(int page, string name, Func<string> read, Action<int> change, string overrideArg = null, bool commandLine = false, Func<bool> visible = null, bool enabled = true, Func<bool> enabledWhen = null)
@@ -1029,6 +1065,7 @@ namespace FFXU.Runtime.UI
 
         private static void ApplyGraphics(UserSettings s)
         {
+            Viewport.CutsceneSetting = (CutsceneWidth)Mathf.Clamp(s.CutsceneWidth, 0, 2);
             _brightness = s.Brightness;
             Looks.Upscale.UpscalerRuntime.Apply(s.Upscale);
             // Render scale, Shadows, and MSAA apply to a runtime copy of the pipeline asset; post AA and game upscaling run in LookPasses.

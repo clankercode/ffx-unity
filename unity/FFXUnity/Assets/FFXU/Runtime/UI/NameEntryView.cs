@@ -75,7 +75,10 @@ namespace FFXU.Runtime.UI
             _overlay.RegisterCallback<NavigationSubmitEvent>(e => e.StopPropagation(), TrickleDown.TrickleDown);
             _overlay.RegisterCallback<NavigationCancelEvent>(e => e.StopPropagation(), TrickleDown.TrickleDown);
 
-            _panel = Ui.Panel(_overlay, "name-entry-panel", 720);
+            var area = SafeArea.Create(_overlay); // lane B11
+            area.style.justifyContent = Justify.Center;
+            area.style.alignItems = Align.Center;
+            _panel = Ui.Panel(area, "name-entry-panel", 720);
             _panel.style.position = Position.Relative;
             _panel.AddToClassList("name-entry-panel");
 

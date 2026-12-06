@@ -35,7 +35,7 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
 6. **The machine is shared and short on memory.** Every heavy command (cargo, the Unity editor, a
    player, Godot, the game core) runs through `tools/capped.sh` (the shared 18 GB cap, no swap) with
    `nice -n 15` (`tools/unity.sh` and `tools/native.sh` do both; other projects' live tests stop when the
-   machine's load passes 30, 2026-12-04). **Three FFXU builds at a time** (`FFXU_BUILD_SLOTS` in
+   machine's load passes 30, 2026-12-04). **Two FFXU builds at a time** (`FFXU_BUILD_SLOTS` in
    `tools/shared.sh`; the slice still caps them all at 8 cores and 18 GB). Cargo and Unity take a slot
    (`tools/native.sh`, `tools/unity.sh` and `tools/capped.sh cargo|unity`; "Waiting for another FFXU build"
    means every slot is taken). Never bypass it. Never kill a process you did not start, and kill yours by
@@ -210,6 +210,13 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   - The lead removes a finished lane's worktree with `tools/wt.sh rm <lane>` (it refuses while
     anything is uncommitted or unlanded), and runs `tools/clean.sh` (dry run first) for the main
     tree after each progress build.
+- **Lua first where it fits, and grow the Lua API (the owner, 2026-12-06).** The Lua mods (`docs/modding.md`,
+  `Runtime/Modding/`, lane B62) reload live, without a rebuild or a restart. When a lane builds UI, a HUD element,
+  a toast, a rule or a tunable behaviour that doesn't need C#'s speed or engine access, consider writing it as a
+  bundled Lua mod over the API, or making its layout and values readable from Lua. When a lane needs something the
+  API can't do yet, add it to the API (a new `ffxu.*` call or event, documented in `docs/modding.md` under the next
+  API version, sandboxed and budgeted like the rest, with an EditMode test) rather than working around it. Say in
+  your report what you exposed to Lua, or why the work stayed in C#.
 - **Progress builds** are made with `tools/release.sh NNN SLUG`, then `tools/release.sh --publish NNN SLUG`
   (`docs/dev-tools.md`, "Progress builds"), never with a copied script. It reuses native and EditMode results that are
   proven for the same sources, so run `tools/unity.sh test` at a clean HEAD after a landing (its pass is stamped). A

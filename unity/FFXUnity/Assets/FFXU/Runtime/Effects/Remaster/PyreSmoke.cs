@@ -31,8 +31,56 @@ namespace FFXU.Runtime.Effects.Remaster
         public const int Points = 256;
         /// <summary>The body's size when the fiend's model cannot be read (world units).</summary>
         public const float FallbackRadius = 9;
-        public const int MaxVertices = Bursts * (Flies * (PyreFlight.MaxSamples * 2 + 4) + 4);
-        public const int MaxIndices = Bursts * (Flies * ((PyreFlight.MaxSamples - 1) * 6 + 6) + 6);
+        public const int BurstMaxVertices = Bursts * (Flies * (PyreFlight.MaxSamples * 2 + 4) + 4);
+        public const int BurstMaxIndices = Bursts * (Flies * ((PyreFlight.MaxSamples - 1) * 6 + 6) + 6);
+        /// <summary>Maximum individually placed flies active at once (opening scene pyreflies, etc.) and trail points per fly.</summary>
+        public const int MaxPlaced = 128;
+        public const int PlacedMaxSamples = 40;
+        public const int PlacedMaxVertices = MaxPlaced * (PlacedMaxSamples * 2 + 4);
+        public const int PlacedMaxIndices = MaxPlaced * ((PlacedMaxSamples - 1) * 6 + 6);
+        public const int MaxVertices = BurstMaxVertices + PlacedMaxVertices;
+        public const int MaxIndices = BurstMaxIndices + PlacedMaxIndices;
+        /// <summary>Seconds a released placed fly's light fades out over before its remaining smoke trail dissolves.</summary>
+        public const float PlacedReleaseFadeSeconds = 0.25f;
+
+        /// <summary>Opaque generational handle to a placed fly managed by <see cref="PyreSmoke"/>.</summary>
+        public readonly struct PlacedFlyHandle : IEquatable<PlacedFlyHandle>
+        {
+            private readonly int _packed;
+            internal PlacedFlyHandle(int index, int generation) => _packed = (generation << 12) | ((index + 1) & 0xFFF);
+            public bool IsValid => _packed != 0;
+            internal int Index => (_packed & 0xFFF) - 1;
+            internal int Generation => (int)((uint)_packed >> 12);
+            public bool Equals(PlacedFlyHandle other) => _packed == other._packed;
+            public override bool Equals(object obj) => obj is PlacedFlyHandle other && _packed == other._packed;
+            public override int GetHashCode() => _packed;
+            public static bool operator ==(PlacedFlyHandle a, PlacedFlyHandle b) => a._packed == b._packed;
+            public static bool operator !=(PlacedFlyHandle a, PlacedFlyHandle b) => a._packed != b._packed;
+        }
+
+        private struct PlacedSample
+        {
+            public Vector3 Position;
+            public float Age;
+            public float Light;
+        }
+
+        private struct PlacedSlot
+        {
+            public bool Active;
+            public bool Releasing;
+            public int Generation;
+            public int Group;
+            public Vector3 Position, PrevPosition;
+            public float Light, PrevLight;
+            public float Age, PrevAge;
+            public float Scale, TrailScale, DriftScale;
+            public float History, Step;
+            public float Hue, Seed, PhaseY, Size, HeroBoost;
+            public float ReleaseAge, ReleaseStartLight, LightEndAge;
+            public int RingHead, RingCount;
+            public long LastStepIdx;
+        }
 
         private sealed class Burst
         {
@@ -61,10 +109,20 @@ namespace FFXU.Runtime.Effects.Remaster
         private readonly Vector3[] _points = new Vector3[Points];
         private readonly BodySampler _sampler = new();
         private readonly float[] _ages = new float[PyreFlight.MaxSamples];
+        private readonly float[] _lights = new float[PyreFlight.MaxSamples];
         private readonly Vector3[] _trail = new Vector3[PyreFlight.MaxSamples], _side = new Vector3[PyreFlight.MaxSamples];
         private readonly float[] _half = new float[PyreFlight.MaxSamples];
         private readonly Vertex[] _vertices = new Vertex[MaxVertices];
         private readonly ushort[] _indices = new ushort[MaxIndices];
+        private PlacedSlot[] _placed;
+        private PlacedSample[] _placedSamples;
+        private int _placedActiveCount;
+        private bool _meshDirty, _placedDirty, _lastGamma, _hasGamma;
+        private bool _builtValid, _builtGamma;
+        private Camera _builtCam;
+        private Vector3 _builtCamPos;
+        private Quaternion _builtCamRot;
+        private float _builtViewHeight, _builtNear;
         private int _vertexCount, _indexCount;
         private Mesh _mesh;
         private Material _material;
@@ -79,9 +137,10 @@ namespace FFXU.Runtime.Effects.Remaster
         private double _clock;
         /// <summary>For the checks: frames this class's pass drew in, and the most lights drawn in one frame.</summary>
         public long PassFrames { get; private set; }
-        /// <summary>For the checks: the vertices and indices of the mesh built last.</summary>
+        /// <summary>For the checks: the vertices and indices of the mesh built last, and how many times Build ran.</summary>
         internal int Vertices => _vertexCount;
         internal int Indices => _indexCount;
+        internal long Builds { get; private set; }
         public int MostLights { get; private set; }
         /// <summary>The developer's sandbox's camera (<see cref="FxSandbox"/>), drawn for as the game's is; null in a game.</summary>
         internal static Camera SandboxCamera;
@@ -128,8 +187,13 @@ namespace FFXU.Runtime.Effects.Remaster
                 return n;
             }
         }
+        /// <summary>Active placed flies (separate from death bursts so death telemetry stays untouched).</summary>
+        public int PlacedShowing => _placedActiveCount;
+
         public override string Describe() => !_looked ? "not used yet" : !Available ? "the shader is not in this build or does not run here"
-            : $"{Showing} burst(s) of {_started}, {_fromBody} from body points, last at {_lastCentre} flight {_lastRadius:F1}, {_vertexCount} vertices, own pass in {PassFrames} frame(s), at most {MostLights} light(s) at once";
+            : _placedActiveCount == 0
+                ? $"{Showing} burst(s) of {_started}, {_fromBody} from body points, last at {_lastCentre} flight {_lastRadius:F1}, {_vertexCount} vertices, own pass in {PassFrames} frame(s), at most {MostLights} light(s) at once"
+                : $"{Showing} burst(s) of {_started}, {_fromBody} from body points, {_placedActiveCount} placed, last at {_lastCentre} flight {_lastRadius:F1}, {_vertexCount} vertices, own pass in {PassFrames} frame(s), at most {MostLights} light(s) at once";
 
         /// <summary>A fiend's death: the battle's actors from 0x14 on (the party's own deaths are not this effect).</summary>
         public static bool IsFiendDeath(in FxEvent e) => e.Kind == FxEvent.Death && e.BattleActor >= 0x14;
@@ -200,6 +264,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 b.End = Mathf.Max(b.End, PyreFlight.End(b.Flies[i]));
             }
             _started++; _lastCentre = centre; _lastRadius = flight;
+            _builtValid = false;
         }
 
         /// <summary>
@@ -263,9 +328,364 @@ namespace FFXU.Runtime.Effects.Remaster
             return _bursts[pick];
         }
 
+        // ---- placed-fly pool (for non-death world-space pyreflies such as the opening scene) -----------------------
+
+        /// <summary>
+        /// Spawns a single world-space pyrefly rendered with the exact same ribbon and light shader pass as death
+        /// bursts, without affecting death-burst counters (<see cref="Started"/>, <see cref="FromBody"/>, <see cref="Showing"/>).
+        /// </summary>
+        public PlacedFlyHandle SpawnPlaced(
+            Vector3 pos,
+            float light,
+            float scale,
+            uint seed,
+            float trailScale = 0f,
+            float driftScale = 0f,
+            float history = 0.85f,
+            int group = 0,
+            float hueOverride = -1f,
+            float heroBoost = 1f)
+        {
+            if (!Ready) return default;
+            if (_placed == null)
+            {
+                _placed = new PlacedSlot[MaxPlaced];
+                _placedSamples = new PlacedSample[MaxPlaced * PlacedMaxSamples];
+            }
+
+            int idx = -1;
+            int releasePick = -1;
+            float releaseOldest = -1f;
+            int groupPick = -1;
+            float groupOldest = -1f;
+            int anyPick = 0;
+            float anyOldest = -1f;
+            for (int i = 0; i < MaxPlaced; i++)
+            {
+                if (!_placed[i].Active) { idx = i; break; }
+                if (_placed[i].Releasing && _placed[i].ReleaseAge > releaseOldest) { releaseOldest = _placed[i].ReleaseAge; releasePick = i; }
+                if (_placed[i].Group == group && _placed[i].Age > groupOldest) { groupOldest = _placed[i].Age; groupPick = i; }
+                if (_placed[i].Age > anyOldest) { anyOldest = _placed[i].Age; anyPick = i; }
+            }
+            if (idx < 0) idx = releasePick >= 0 ? releasePick : groupPick >= 0 ? groupPick : anyPick;
+
+            ref var s = ref _placed[idx];
+            if (!s.Active) _placedActiveCount++;
+            int gen = (s.Generation + 1) & 0x7FFFF;
+            if (gen == 0) gen = 1;
+
+            float clampedLight = Clamp01Finite(light);
+            float clampedScale = IsFinite(scale) ? Mathf.Max(0.05f, scale) : 0.05f;
+            float clampedHistory = IsFinite(history) ? Mathf.Max(0.1f, history) : 0.85f;
+            float step = clampedHistory / (PlacedMaxSamples - 2);
+
+            s.Active = true;
+            s.Releasing = false;
+            s.Generation = gen;
+            s.Group = group;
+            s.Position = s.PrevPosition = pos;
+            s.Light = s.PrevLight = clampedLight;
+            s.Age = s.PrevAge = 0f;
+            s.Scale = clampedScale;
+            s.TrailScale = IsFinite(trailScale) && trailScale > 0f ? trailScale : Mathf.Clamp(clampedScale * 1.9f, 1.0f, 5.5f);
+            s.DriftScale = IsFinite(driftScale) && driftScale > 0f ? driftScale : Mathf.Clamp(clampedScale * 0.30f, 0.15f, 1.4f);
+            s.History = clampedHistory;
+            s.Step = step;
+            s.Hue = IsFinite(hueOverride) && hueOverride >= 0f ? hueOverride - Mathf.Floor(hueOverride) : PyreFlight.Rand(seed, 0, 7);
+            s.Seed = PyreFlight.Rand(seed, 0, 9);
+            s.PhaseY = PyreFlight.Rand(seed, 0, 11) * (2f * Mathf.PI);
+            s.Size = 0.88f + 0.24f * PyreFlight.Rand(seed, 0, 8);
+            s.HeroBoost = IsFinite(heroBoost) && heroBoost > 0f ? heroBoost : 1f;
+            s.ReleaseAge = 0f;
+            s.ReleaseStartLight = 0f;
+            s.LightEndAge = -1f;
+            s.RingHead = -1;
+            s.RingCount = 0;
+            s.LastStepIdx = 0;
+
+            PushPlacedSample(ref s, idx * PlacedMaxSamples, pos, 0f, clampedLight);
+            _placedDirty = true;
+            _meshDirty = true;
+            return new PlacedFlyHandle(idx, gen);
+        }
+
+        /// <summary>Seeds a newly spawned mid-life placed fly's trail buffer from newest-to-oldest world points.</summary>
+        public void SeedPlacedTrail(PlacedFlyHandle handle, Vector3[] newestToOldest, int count, float headLight, float trailAgeSpan = -1f) =>
+            SeedPlacedTrail(handle, newestToOldest, 0, count, headLight, trailAgeSpan);
+
+        /// <summary>Zero-copy overload for seeding a mid-life placed fly's trail from a slice of a reusable buffer.</summary>
+        public void SeedPlacedTrail(PlacedFlyHandle handle, Vector3[] buffer, int offset, int count, float headLight, float trailAgeSpan = -1f)
+        {
+            if (buffer == null || count < 2 || offset < 0 || offset + count > buffer.Length) return;
+            if (!TryGetPlacedSlot(handle, out int idx)) return;
+            ref var s = ref _placed[idx];
+            float span = IsFinite(trailAgeSpan) && trailAgeSpan > 0f ? Mathf.Clamp(trailAgeSpan, s.Step, s.History) : s.History;
+            long maxStep = (long)Math.Floor(span / s.Step + 1e-4);
+            if (maxStep < 1) maxStep = 1;
+            float clampedLight = Clamp01Finite(headLight);
+            s.Position = s.PrevPosition = buffer[offset];
+            s.Light = s.PrevLight = clampedLight;
+            s.Age = s.PrevAge = span;
+            s.Releasing = false;
+            s.ReleaseAge = 0f;
+            s.LightEndAge = -1f;
+            s.RingHead = -1;
+            s.RingCount = 0;
+            s.LastStepIdx = -1;
+
+            int baseIdx = idx * PlacedMaxSamples;
+            long firstStep = Math.Max(0L, maxStep - (PlacedMaxSamples - 2));
+            for (long k = firstStep; k <= maxStep; k++)
+            {
+                float sampleAge = k * s.Step;
+                float fracFromHead = span > 1e-5f ? Mathf.Clamp01((span - sampleAge) / span) : 0f;
+                float fIdx = fracFromHead * (count - 1);
+                int i0 = Math.Min(count - 1, (int)fIdx);
+                int i1 = Math.Min(count - 1, i0 + 1);
+                float frac = fIdx - i0;
+                Vector3 sp = Vector3.Lerp(buffer[offset + i0], buffer[offset + i1], frac);
+                PushPlacedSample(ref s, baseIdx, sp, sampleAge, clampedLight);
+                s.LastStepIdx = k;
+            }
+            _placedDirty = true;
+            _meshDirty = true;
+        }
+
+        /// <summary>
+        /// Advances a placed fly to <paramref name="pos"/> and <paramref name="light"/> over <paramref name="dt"/>
+        /// game seconds. When <paramref name="dt"/> is 0 (paused), trail age and ring history remain frozen.
+        /// </summary>
+        public void UpdatePlaced(
+            PlacedFlyHandle handle,
+            Vector3 pos,
+            float light,
+            float scale,
+            float dt,
+            bool resetTrail = false,
+            float trailScale = 0f,
+            float hueOverride = -1f,
+            float heroBoost = -1f)
+        {
+            if (!TryGetPlacedSlot(handle, out int idx)) return;
+            ref var s = ref _placed[idx];
+            float clampedLight = Clamp01Finite(light);
+            bool changed = false;
+            if (s.Releasing) { s.Releasing = false; s.ReleaseAge = 0f; s.LightEndAge = -1f; changed = true; }
+            if (IsFinite(scale) && scale > 0f)
+            {
+                float nextScale = Mathf.Max(0.05f, scale);
+                if (nextScale != s.Scale) { s.Scale = nextScale; changed = true; }
+            }
+            if (IsFinite(trailScale) && trailScale > 0f && trailScale != s.TrailScale) { s.TrailScale = trailScale; changed = true; }
+            if (IsFinite(hueOverride) && hueOverride >= 0f)
+            {
+                float nextHue = hueOverride - Mathf.Floor(hueOverride);
+                if (nextHue != s.Hue) { s.Hue = nextHue; changed = true; }
+            }
+            if (IsFinite(heroBoost) && heroBoost > 0f && heroBoost != s.HeroBoost) { s.HeroBoost = heroBoost; changed = true; }
+
+            int baseIdx = idx * PlacedMaxSamples;
+            if (resetTrail)
+            {
+                s.Position = s.PrevPosition = pos;
+                s.Light = s.PrevLight = clampedLight;
+                s.Age = s.PrevAge = 0f;
+                s.LightEndAge = -1f;
+                s.RingHead = -1;
+                s.RingCount = 0;
+                s.LastStepIdx = 0;
+                PushPlacedSample(ref s, baseIdx, pos, 0f, clampedLight);
+                _placedDirty = true;
+                _meshDirty = true;
+                return;
+            }
+            if (!IsFinite(dt) || dt <= 0f)
+            {
+                bool posFinite = IsFinite(pos);
+                bool prevFinite = IsFinite(s.Position);
+                if (posFinite != prevFinite || (posFinite && pos != s.Position)) changed = true;
+                s.Position = pos;
+                if (clampedLight != s.Light) { s.Light = clampedLight; changed = true; }
+                if (s.RingCount == 1 && s.Age == 0f && s.RingHead >= 0)
+                {
+                    _placedSamples[baseIdx + s.RingHead].Position = pos;
+                    _placedSamples[baseIdx + s.RingHead].Light = clampedLight;
+                }
+                if (changed) { _placedDirty = true; _meshDirty = true; }
+                return;
+            }
+
+            Vector3 prevPos = s.Position;
+            float prevLight = s.Light;
+            float prevAge = s.Age;
+            float newAge = prevAge + dt;
+            s.PrevPosition = prevPos;
+            s.PrevLight = prevLight;
+            s.PrevAge = prevAge;
+            s.Position = pos;
+            s.Light = clampedLight;
+            s.Age = newAge;
+
+            long targetStep = (long)Math.Floor(newAge / s.Step + 1e-4);
+            long firstStep = Math.Max(s.LastStepIdx + 1, targetStep - (PlacedMaxSamples - 1));
+            for (long k = firstStep; k <= targetStep; k++)
+            {
+                float tAge = k * s.Step;
+                float u = dt > 1e-6f ? Mathf.Clamp01((tAge - prevAge) / dt) : 1f;
+                Vector3 samplePos = IsFinite(prevPos) ? Vector3.Lerp(prevPos, pos, u) : pos;
+                PushPlacedSample(ref s, baseIdx, samplePos, tAge, Mathf.Lerp(prevLight, clampedLight, u));
+                s.LastStepIdx = k;
+            }
+            _placedDirty = true;
+            _meshDirty = true;
+        }
+
+        /// <summary>Smoothly fades out a placed fly over <see cref="PlacedReleaseFadeSeconds"/> and dissolves its trail.</summary>
+        public void ReleasePlaced(PlacedFlyHandle handle)
+        {
+            if (!TryGetPlacedSlot(handle, out int idx)) return;
+            ref var s = ref _placed[idx];
+            if (s.Releasing) return;
+            s.Releasing = true;
+            s.ReleaseAge = 0f;
+            s.ReleaseStartLight = s.Light;
+            if (s.Light <= 0.005f) { s.Light = 0f; s.LightEndAge = s.Age; }
+            else s.LightEndAge = -1f;
+            _placedDirty = true;
+            _meshDirty = true;
+        }
+
+        /// <summary>Immediately clears placed flies in <paramref name="group"/> (or all placed flies if negative), leaving death bursts untouched.</summary>
+        public void ClearPlaced(int group = -1)
+        {
+            if (_placed == null || _placedActiveCount == 0) return;
+            for (int i = 0; i < MaxPlaced; i++)
+            {
+                if (!_placed[i].Active) continue;
+                if (group >= 0 && _placed[i].Group != group) continue;
+                _placed[i].Active = false;
+                _placed[i].Releasing = false;
+                _placedActiveCount--;
+            }
+            if (HasAnyActive()) { _placedDirty = true; _meshDirty = true; }
+            else { _vertexCount = _indexCount = 0; _meshDirty = false; _placedDirty = false; _builtValid = false; }
+        }
+
+        /// <summary>Records camera gamma state and ensures the render pass hook is installed on the first frame placed flies appear.</summary>
+        public void NotePlacedContext(Camera camera, bool gamma)
+        {
+            _lastGamma = gamma;
+            _hasGamma = true;
+            if (camera != null && _placedActiveCount > 0 && Ready)
+            {
+                Hook();
+                if (_placedDirty || CameraChanged(camera, gamma)) _meshDirty = true;
+            }
+        }
+
+        /// <summary>For EditMode tests (where URP beginCameraRendering does not run): rebuilds the mesh synchronously.</summary>
+        internal void FlushForTest(Camera camera, bool gamma)
+        {
+            if (camera == null || !Ready) return;
+            _lastGamma = gamma;
+            _hasGamma = true;
+            _meshDirty = false;
+            _placedDirty = false;
+            _vertexCount = _indexCount = 0;
+            if (!HasAnyActive()) { _builtValid = false; return; }
+            Hook();
+            Build(camera, gamma);
+        }
+
+        /// <summary>For EditMode tests: invokes the exact beginCameraRendering Enqueue path against <paramref name="camera"/>.</summary>
+        internal void EnqueueForTest(Camera camera) => Enqueue(default, camera);
+
+        /// <summary>For EditMode tests: copies the last built mesh's exact vertex attributes and indices.</summary>
+        internal void SnapshotMeshForTest(System.Collections.Generic.List<Vector3> pos, System.Collections.Generic.List<Vector4> a,
+            System.Collections.Generic.List<Vector4> b, System.Collections.Generic.List<Vector2> c, System.Collections.Generic.List<ushort> idx)
+        {
+            pos.Clear(); a.Clear(); b.Clear(); c.Clear(); idx.Clear();
+            for (int i = 0; i < _vertexCount; i++)
+            {
+                pos.Add(_vertices[i].Position);
+                a.Add(_vertices[i].A);
+                b.Add(_vertices[i].B);
+                c.Add(_vertices[i].C);
+            }
+            for (int i = 0; i < _indexCount; i++) idx.Add(_indices[i]);
+        }
+
+        private bool TryGetPlacedSlot(PlacedFlyHandle handle, out int idx)
+        {
+            if (!handle.IsValid || _placed == null) { idx = -1; return false; }
+            idx = handle.Index;
+            if ((uint)idx >= MaxPlaced) return false;
+            return _placed[idx].Active && _placed[idx].Generation == handle.Generation;
+        }
+
+        private void PushPlacedSample(ref PlacedSlot s, int baseIdx, Vector3 pos, float age, float light)
+        {
+            s.RingHead = (s.RingHead + 1) % PlacedMaxSamples;
+            if (s.RingCount < PlacedMaxSamples) s.RingCount++;
+            _placedSamples[baseIdx + s.RingHead] = new PlacedSample { Position = pos, Age = age, Light = light };
+        }
+
+        private bool HasAnyActive()
+        {
+            if (_placedActiveCount > 0) return true;
+            foreach (var b in _bursts) if (b != null && b.Active) return true;
+            return false;
+        }
+
+        private void AdvanceReleasingPlaced(float dt)
+        {
+            if (dt <= 0f || _placed == null || _placedActiveCount == 0) return;
+            for (int i = 0; i < MaxPlaced; i++)
+            {
+                ref var s = ref _placed[i];
+                if (!s.Active || !s.Releasing) continue;
+                s.ReleaseAge += dt;
+                float prevAge = s.Age;
+                float newAge = prevAge + dt;
+                s.PrevAge = prevAge;
+                s.Age = newAge;
+                if (s.LightEndAge < 0f)
+                {
+                    float prevLight = s.Light;
+                    float f = 1f - Mathf.Clamp01(s.ReleaseAge / PlacedReleaseFadeSeconds);
+                    float newLight = s.ReleaseStartLight * f * f * (3f - 2f * f);
+                    s.PrevLight = prevLight;
+                    s.Light = newLight;
+                    int baseIdx = i * PlacedMaxSamples;
+                    long targetStep = (long)Math.Floor(newAge / s.Step + 1e-4);
+                    long firstStep = Math.Max(s.LastStepIdx + 1, targetStep - (PlacedMaxSamples - 1));
+                    for (long k = firstStep; k <= targetStep; k++)
+                    {
+                        float tAge = k * s.Step;
+                        float u = dt > 1e-6f ? Mathf.Clamp01((tAge - prevAge) / dt) : 1f;
+                        PushPlacedSample(ref s, baseIdx, s.Position, tAge, Mathf.Lerp(prevLight, newLight, u));
+                        s.LastStepIdx = k;
+                    }
+                    if (s.ReleaseAge >= PlacedReleaseFadeSeconds || newLight <= 0.002f)
+                    {
+                        s.Light = 0f;
+                        s.LightEndAge = newAge;
+                    }
+                }
+                else if (newAge >= s.LightEndAge + s.History)
+                {
+                    s.Active = false;
+                    s.Releasing = false;
+                    _placedActiveCount--;
+                }
+            }
+        }
+
         public override void Tick(string id, in EffectContext c)
         {
             _clock += c.Dt;
+            _lastGamma = c.Gamma;
+            _hasGamma = true;
             bool any = false;
             foreach (var b in _bursts)
             {
@@ -274,12 +694,30 @@ namespace FFXU.Runtime.Effects.Remaster
                 if (b.Time >= b.End) { b.Active = false; continue; }
                 any = true;
             }
-            _vertexCount = _indexCount = 0;
-            if (!any) return;
-            var camera = c.Camera;
-            if (camera == null) return;
-            Hook();
-            Build(camera, c.Gamma);
+            if (_placedActiveCount == 0)
+            {
+                _vertexCount = _indexCount = 0;
+                _meshDirty = false;
+                _placedDirty = false;
+                if (!any) { _builtValid = false; return; }
+                var camera = c.Camera;
+                if (camera == null) { _builtValid = false; return; }
+                Hook();
+                Build(camera, c.Gamma);
+                return;
+            }
+            AdvanceReleasingPlaced(c.Dt);
+            if (!any && _placedActiveCount == 0)
+            {
+                _vertexCount = _indexCount = 0;
+                _meshDirty = false;
+                _placedDirty = false;
+                _builtValid = false;
+                return;
+            }
+            if (c.Camera != null && Ready) Hook();
+            if (c.Dt > 0f || _placedDirty || !_builtValid || (c.Camera != null && CameraChanged(c.Camera, c.Gamma)))
+                _meshDirty = true;
         }
 
         private void Hook()
@@ -306,6 +744,8 @@ namespace FFXU.Runtime.Effects.Remaster
         // every burst's smoke, lights and flash into the one mesh
         private void Build(Camera camera, bool gamma)
         {
+            Builds++;
+            RecordBuiltCamera(camera, gamma);
             var eye = camera.transform;
             Vector3 eyeAt = eye.position, forward = eye.forward, right = eye.right, up = eye.up;
             // world units a pixel of a 540-line picture is wide, at distance 1
@@ -342,13 +782,37 @@ namespace FFXU.Runtime.Effects.Remaster
                     lights++;
                 }
             }
+            if (_placed != null && _placedActiveCount > 0)
+            {
+                float minDepth = Mathf.Max(0.1f, camera.nearClipPlane * 0.5f);
+                for (int i = 0; i < MaxPlaced; i++)
+                {
+                    ref readonly var s = ref _placed[i];
+                    if (!s.Active) continue;
+                    BuildPlacedTrail(in s, i, eyeAt, forward, pxPerDist, minDepth);
+                    if (!(s.Light > 0.002f)) continue;
+                    float depth = Vector3.Dot(s.Position - eyeAt, forward);
+                    if (!(depth > minDepth) || !IsFinite(s.Position)) continue;
+                    float px = depth * pxPerDist;
+                    if (!(px > 1e-6f)) continue;
+                    float worldRadius = 0.5f * s.Scale * s.HeroBoost;
+                    float vanillaPx = worldRadius / px;
+                    float quadPx = Mathf.Clamp(vanillaPx * 4.4f * s.Size, 13f, 34f);
+                    float extent = Mathf.Clamp(quadPx / Mathf.Max(0.6f, s.Size), 20f, 32f);
+                    Quad(s.Position, right, up, quadPx * px, new Vector4(0, 0, s.Age, 1), new Vector4(s.Hue, s.Seed, s.Light, extent));
+                    lights++;
+                }
+            }
             MostLights = Math.Max(MostLights, lights);
-            _mesh.SetVertexBufferData(_vertices, 0, 0, _vertexCount, 0, Quiet);
-            _mesh.SetIndexBufferData(_indices, 0, 0, _indexCount, Quiet);
-            // the vertex range by hand: DontRecalculateBounds leaves it 0, and GL draws by it (DistortionView, MapMarkers)
-            _mesh.SetSubMesh(0, new SubMeshDescriptor(0, _indexCount) { firstVertex = 0, vertexCount = _vertexCount }, Quiet);
-            _material.SetFloat(GammaId, gamma ? 1 : 0);
-            _material.SetFloat(TimeId, (float)(_clock % 1000.0));
+            if (_vertexCount > 0 && _indexCount > 0)
+            {
+                _mesh.SetVertexBufferData(_vertices, 0, 0, _vertexCount, 0, Quiet);
+                _mesh.SetIndexBufferData(_indices, 0, 0, _indexCount, Quiet);
+                // the vertex range by hand: DontRecalculateBounds leaves it 0, and GL draws by it (DistortionView, MapMarkers)
+                _mesh.SetSubMesh(0, new SubMeshDescriptor(0, _indexCount) { firstVertex = 0, vertexCount = _vertexCount }, Quiet);
+                _material.SetFloat(GammaId, gamma ? 1 : 0);
+                _material.SetFloat(TimeId, (float)(_clock % 1000.0));
+            }
         }
 
         private void Quad(Vector3 at, Vector3 right, Vector3 up, float half, Vector4 a, Vector4 b)
@@ -370,7 +834,163 @@ namespace FFXU.Runtime.Effects.Remaster
         {
             int n = PyreFlight.TrailAges(age, f.Life, _ages);
             if (n < 2 || _vertexCount + 2 * n > MaxVertices || _indexCount + 6 * (n - 1) > MaxIndices) return;
-            for (int i = 0; i < n; i++) _trail[i] = PyreFlight.Smoke(f, b.Centre, b.Radius, _ages[i], age);
+            for (int i = 0; i < n; i++)
+            {
+                _trail[i] = PyreFlight.Smoke(f, b.Centre, b.Radius, _ages[i], age);
+                _lights[i] = PyreFlight.Light(f, _ages[i]);
+            }
+            EmitRibbon(n, age, PyreFlight.History, b.Radius, f.Hue, f.Seed, eyeAt, forward, pxPerDist, 3f, 7f);
+        }
+
+        private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+
+        private static float Clamp01Finite(float v) => IsFinite(v) ? Mathf.Clamp01(v) : 0f;
+
+        private static bool IsFinite(Vector3 v) =>
+            !float.IsNaN(v.x) && !float.IsInfinity(v.x)
+            && !float.IsNaN(v.y) && !float.IsInfinity(v.y)
+            && !float.IsNaN(v.z) && !float.IsInfinity(v.z);
+
+        private bool CameraChanged(Camera camera, bool gamma)
+        {
+            if (!_builtValid || !ReferenceEquals(camera, _builtCam) || gamma != _builtGamma) return true;
+            var eye = camera.transform;
+            if (eye.position != _builtCamPos || eye.rotation != _builtCamRot) return true;
+            return ViewHeight(camera) != _builtViewHeight || camera.nearClipPlane != _builtNear;
+        }
+
+        private void RecordBuiltCamera(Camera camera, bool gamma)
+        {
+            _builtValid = true;
+            _builtCam = camera;
+            var eye = camera.transform;
+            _builtCamPos = eye.position;
+            _builtCamRot = eye.rotation;
+            _builtViewHeight = ViewHeight(camera);
+            _builtNear = camera.nearClipPlane;
+            _builtGamma = gamma;
+        }
+
+        private static Vector3 ApplyPlacedDrift(Vector3 pos, float madeAge, float curAge, float driftScale, float phaseY)
+        {
+            float since = Mathf.Max(0f, curAge - madeAge);
+            float a = 2.1f * madeAge + phaseY;
+            return pos + driftScale * since * new Vector3(0.12f * Mathf.Sin(a), 0.22f, 0.12f * Mathf.Cos(a));
+        }
+
+        private void BuildPlacedTrail(in PlacedSlot s, int slotIdx, Vector3 eyeAt, Vector3 forward, float pxPerDist, float minDepth)
+        {
+            float newestAge = s.LightEndAge >= 0f ? s.LightEndAge : s.Age;
+            float oldestAge = Mathf.Max(0f, s.Age - s.History);
+            if (newestAge <= oldestAge + 1e-5f || s.RingCount <= 0) return;
+
+            int baseIdx = slotIdx * PlacedMaxSamples;
+            float room = s.Step * 1e-3f;
+            int n = 0;
+
+            Vector3 newerRawPos = s.Position;
+            if (!IsFinite(newerRawPos)) return;
+            float newerAge = newestAge;
+            float newerLight = s.LightEndAge >= 0f ? 0f : s.Light;
+
+            Vector3 p0 = ApplyPlacedDrift(newerRawPos, newerAge, s.Age, s.DriftScale, s.PhaseY);
+            _trail[n] = p0;
+            _ages[n] = newerAge;
+            _lights[n] = newerLight;
+            n++;
+            bool anyInFront = Vector3.Dot(p0 - eyeAt, forward) > minDepth;
+            float maxLight = newerLight;
+
+            bool closedTail = false;
+            int lastValidRingIdx = -1;
+            for (int r = 0; r < s.RingCount; r++)
+            {
+                int ri = (s.RingHead - r + PlacedMaxSamples) % PlacedMaxSamples;
+                ref readonly var smp = ref _placedSamples[baseIdx + ri];
+                if (!IsFinite(smp.Position)) { closedTail = true; break; }
+                if (smp.Age >= newestAge - room) continue;
+                if (smp.Age <= oldestAge + room)
+                {
+                    float denom = newerAge - smp.Age;
+                    float t = denom > 1e-6f ? Mathf.Clamp01((oldestAge - smp.Age) / denom) : 0f;
+                    Vector3 rawTail = Vector3.Lerp(smp.Position, newerRawPos, t);
+                    float tailLight = Mathf.Lerp(smp.Light, newerLight, t);
+                    Vector3 pt = ApplyPlacedDrift(rawTail, oldestAge, s.Age, s.DriftScale, s.PhaseY);
+                    _trail[n] = pt;
+                    _ages[n] = oldestAge;
+                    _lights[n] = tailLight;
+                    n++;
+                    if (Vector3.Dot(pt - eyeAt, forward) > minDepth) anyInFront = true;
+                    if (tailLight > maxLight) maxLight = tailLight;
+                    closedTail = true;
+                    break;
+                }
+                if (n < PlacedMaxSamples - 1)
+                {
+                    Vector3 pt = ApplyPlacedDrift(smp.Position, smp.Age, s.Age, s.DriftScale, s.PhaseY);
+                    _trail[n] = pt;
+                    _ages[n] = smp.Age;
+                    _lights[n] = smp.Light;
+                    n++;
+                    if (Vector3.Dot(pt - eyeAt, forward) > minDepth) anyInFront = true;
+                    if (smp.Light > maxLight) maxLight = smp.Light;
+                    newerRawPos = smp.Position;
+                    newerAge = smp.Age;
+                    newerLight = smp.Light;
+                    lastValidRingIdx = ri;
+                }
+                else
+                {
+                    // Ring reached max samples before oldestAge: close tail at this sample.
+                    Vector3 pt = ApplyPlacedDrift(smp.Position, smp.Age, s.Age, s.DriftScale, s.PhaseY);
+                    _trail[n] = pt;
+                    _ages[n] = smp.Age;
+                    _lights[n] = smp.Light;
+                    n++;
+                    if (Vector3.Dot(pt - eyeAt, forward) > minDepth) anyInFront = true;
+                    if (smp.Light > maxLight) maxLight = smp.Light;
+                    closedTail = true;
+                    break;
+                }
+            }
+
+            if (!closedTail && n < PlacedMaxSamples && s.RingCount > 0)
+            {
+                int oldestRi = (s.RingHead - (s.RingCount - 1) + PlacedMaxSamples) % PlacedMaxSamples;
+                if (oldestRi != lastValidRingIdx)
+                {
+                    ref readonly var smp = ref _placedSamples[baseIdx + oldestRi];
+                    if (smp.Age < _ages[n - 1] - room && IsFinite(smp.Position))
+                    {
+                        Vector3 pt = ApplyPlacedDrift(smp.Position, smp.Age, s.Age, s.DriftScale, s.PhaseY);
+                        _trail[n] = pt;
+                        _ages[n] = smp.Age;
+                        _lights[n] = smp.Light;
+                        n++;
+                        if (Vector3.Dot(pt - eyeAt, forward) > minDepth) anyInFront = true;
+                        if (smp.Light > maxLight) maxLight = smp.Light;
+                    }
+                }
+            }
+
+            if (n < 2 || !anyInFront || !(maxLight > 1e-4f)) return;
+            if (_vertexCount + 2 * n > MaxVertices || _indexCount + 6 * (n - 1) > MaxIndices) return;
+            EmitRibbon(n, s.Age, s.History, s.TrailScale, s.Hue, s.Seed, eyeAt, forward, pxPerDist, 1.6f, 4.2f);
+        }
+
+        private void EmitRibbon(
+            int n,
+            float age,
+            float history,
+            float widthScale,
+            float hue,
+            float seed,
+            Vector3 eyeAt,
+            Vector3 forward,
+            float pxPerDist,
+            float minPxHead,
+            float minPxTail)
+        {
             int first = _vertexCount;
             Vector3 lastSide = Vector3.zero;
             // first each point's side and half-width, then both smoothed along the trail: a half-width that jumps
@@ -387,8 +1007,8 @@ namespace FFXU.Runtime.Effects.Remaster
                 if (lastSide != Vector3.zero && Vector3.Dot(side, lastSide) < 0) side = -side;
                 lastSide = side;
                 _side[i] = side;
-                float since = age - _ages[i], share = Mathf.Clamp01(since / PyreFlight.History);
-                float half = b.Radius * (0.035f + 0.24f * Mathf.Pow(share, 0.75f));
+                float since = age - _ages[i], share = Mathf.Clamp01(since / history);
+                float half = widthScale * (0.035f + 0.24f * Mathf.Pow(share, 0.75f));
                 // no wider than the turn is tight (wider, the inner edge folds back on itself and shows as a fan of spikes)
                 if (i > 0 && i < n - 1)
                 {
@@ -419,17 +1039,17 @@ namespace FFXU.Runtime.Effects.Remaster
             {
                 var p = _trail[i];
                 var view = p - eyeAt;
-                float since = age - _ages[i], share = Mathf.Clamp01(since / PyreFlight.History);
+                float since = age - _ages[i], share = Mathf.Clamp01(since / history);
                 float dist = Mathf.Max(0.5f, Vector3.Dot(view, forward));
                 // never thinner on the screen than a few pixels, more as the smoke spreads (a far fiend's smoke keeps a body)
-                float half = Mathf.Max(_half[i], (3f + 7f * Mathf.Sqrt(share)) * dist * pxPerDist);
+                float half = Mathf.Max(_half[i], (minPxHead + minPxTail * Mathf.Sqrt(share)) * dist * pxPerDist);
                 var side = _side[i];
-                float light = PyreFlight.Light(f, _ages[i]);
+                float light = _lights[i];
                 // across given times the half-width (the shader divides by the interpolated half-width): each piece
                 // of ribbon is a trapezoid, and across interpolated alone kinks at its triangles' diagonal, a saw-tooth
                 // at every trail point
                 var a = new Vector4(-half, share, _ages[i], 0);
-                var bb = new Vector4(f.Hue, f.Seed, light, half);
+                var bb = new Vector4(hue, seed, light, half);
                 // the age the trail spans per world unit here, as the camera sees it (from the neighbouring points,
                 // across the view: a trail running toward the camera packs much more age into a pixel, and its
                 // smoke's detail must give way there or it aliases)
@@ -452,12 +1072,37 @@ namespace FFXU.Runtime.Effects.Remaster
         public override void Kill()
         {
             foreach (var b in _bursts) if (b != null) b.Active = false;
+            if (_placed != null && _placedActiveCount > 0)
+            {
+                for (int i = 0; i < MaxPlaced; i++) { _placed[i].Active = false; _placed[i].Releasing = false; }
+                _placedActiveCount = 0;
+            }
             _vertexCount = _indexCount = 0;
+            _meshDirty = false;
+            _placedDirty = false;
+            _builtValid = false;
         }
 
         private void Enqueue(ScriptableRenderContext context, Camera camera)
         {
-            if (_indexCount == 0 || camera == null || camera != StateView3D.ClassicCamera && camera != SandboxCamera) return;
+            if (camera == null || camera != StateView3D.ClassicCamera && camera != SandboxCamera) return;
+            bool gamma = _hasGamma ? _lastGamma : !camera.allowHDR;
+            if (_meshDirty || (HasAnyActive() && CameraChanged(camera, gamma)))
+            {
+                _meshDirty = false;
+                _placedDirty = false;
+                _vertexCount = _indexCount = 0;
+                if (HasAnyActive())
+                {
+                    Hook();
+                    Build(camera, gamma);
+                }
+                else
+                {
+                    _builtValid = false;
+                }
+            }
+            if (_indexCount == 0) return;
             if (camera != _camera) { _camera = camera; _cameraData = camera.GetUniversalAdditionalCameraData(); }
             if (_cameraData != null) _cameraData.scriptableRenderer?.EnqueuePass(_pass);
         }

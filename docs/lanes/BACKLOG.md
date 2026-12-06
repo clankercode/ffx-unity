@@ -27,7 +27,14 @@ entry, move it into that lane's brief and delete it here.
     - The ~33% floor is ffx-host's one shared `Condvar` (`notify_all` wakes four idle job workers on every signal,
       `crates/ffx-host/src/sync.rs`): per-object waits upstream, or a carried patch. Not FFXU's code.
     - `PMeshInstance_updateBoundsFromSkeleton` (`0x004f96a0`, ~21% of the minimized update): audit as a hidden skip.
-    - Slowing the game's update while minimized would change the game clock's behaviour: the owner's call.
+    - Slowing the game's update while minimized would change the game clock's behaviour: the owner's call. **The
+      owner chose a pause, only while minimized** (lane B81 `min-pause`, landed 69530e3f, owner check 78): Settings
+      › Display › Pause while minimized (Off by default) and Frame limit when unfocused (30). Minimized with Pause
+      on: 88.6% → 5.0% of a core, 0 game updates, 0 underruns, restore +11 ms (agy review: land with follow-ups, 0
+      code fixes). Left: **`Save.PlayTime` still counts while parked** (`Atel_PlayTimeUpdate_0086ca20` on the
+      native vsync thread, `native/ffx-unity-core/src/game.rs:107-131`, as the PC Esc menu does): exclude parked
+      time while minimized-paused; and `MovieView` should also check `host.PauseHolds.Held` so the video stops on
+      the minimize frame (3-4 frames decode first, then a ~100 ms hold on restore).
   - `BackgroundTest`'s render-thread and GPU recorders read 0 (use FrameTimingManager or drop them).
   - Wayland can't see a minimize (x-left's Vulkan runs stay at 30 fps); a reader only if `-force-wayland` ships.
   - Save thumbnails while minimized: 1 frame in 10 is drawn, so `Freeze()` often returns null.
@@ -645,9 +652,15 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
     RenderTexture per animation, freed on room change).
   - Cost: most of the GPU is the firelight pass, a 112-unit cube that covers the screen at the campfire with a depth
     load per pixel. Cheaper if needed: a light radius around 20, or a half-resolution light.
-  - Opening pyreflies density (the owner's call): 3 emitters (`znkd06-fp5` every 3.4 s, `fp6`/`fp17` every 4.6 s,
-    set in the `OpeningPyreflies` constructor), 12 lights a burst, about 58 alive at once. To tone down: intervals
-    about 7 and 9 s, or `fp5` only.
+  - Opening pyreflies density: done by lane B79 `intro-pyreflies` (landed 89d67ac0): one Remastered pyrefly for each
+    of the game's own (4-6 near, 1-2 far, 3-4 after the cut), following the game's cards.
+- **B79 intro-pyreflies follow-ups** (review 84934bee; survey in `Runtime/Effects/README.md`):
+  - The same 1:1 tracking for the other cheap field pyrefly emitters (174 programs across 26 maps: the rest of
+    `znkd06`, Zanarkand ruins and Dome, Farplane, Cavern of the Stolen Fayth, Macalania, Mushroom Rock, Bevelle,
+    Home, Inside Sin). Never match by the bare `14592_` texture stem (it repeats on unrelated fire and smoke).
+  - Mixed field programs (13) and battle overlays (62 `magic-*` and `et_battle.bin` part `0x58`) need per-draw
+    texture-filtered skipping in `EffectDrawView`, not whole-effect skips.
+  - Other looks, not wisps: Macalania's diamond motes, the Farplane's ribbons, the aurora curtains, Guadosalam's orbs.
   - A Settings › Graphics row for the fire (only `--fire=off` today).
 
 - **Strip the underwater screen texture; FFXU's own underwater effect instead** (owner, 2026-12-05). **Landed
@@ -906,9 +919,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   `docs/performance.md`, "Unity's frame at HEAD (lane B71)"). Every scene is bound by the main thread. The frames
   that take a game update carry 7.5-9 ms of work after B71's two fixes; the frames between carry about 3 ms. Ranked by
   gain:
-  1. Effects capture rebuild, about 2 ms of each update frame in effect-heavy rooms
-     (`Effects/EffectDrawView.Rendering.cs`): read and build on a worker or job, upload only on the main thread; merge
-     `Sanitise` into the build loop.
+  1. Effects capture rebuild: **done by B76 `fx-capture-cost`** (fx tick 3.3-3.4 → 1.0 ms of each Besaid update
+     frame; `docs/performance.md`, "The effects capture (lane B76)"). Left: the native plug-in re-encodes the capture
+     on every read (`native/ffx-unity-core/src/abi/classic.rs`, `ffxu_effect_draws_with_topology_held` /
+     `fxglow::encode_with_topology`, 0.27 ms; cache it per update), the decode on a worker (0.26), the upload (0.12).
   2. Character posing, 1-2 ms of each update frame (`StateView3D.cs`, BoneDriver): work out the next update's locals
      on the frames between, or a Burst job over all characters.
   3. Blob shadows, 0.45-0.5 ms of every Classic frame at kami01 (`Look/GroundShadows/GroundShadowView.cs`): keep each
@@ -949,6 +963,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   the Esc menu, the field menu, messages and subtitles, the battle UI, saves, the map and the overlays: type,
   colour, motion, sound and controller focus. Starts after the functional lanes (B7, B8, B10, B12, B13, B14) land,
   as its own lane with a written design and mock-ups for the owner first. Lane B11's safe area is its frame.
+- **B11 viewport follow-ups** (review 07dfd659, landed 7819de01; evidence `.scratch/landed/viewport/REVIEW.md`):
+  - A field-of-view preference (Classic / Wide) was in the B11 brief but not built; only Cutscene width exists.
+  - Portrait 9:16: the Esc card leaves a large empty space below its rows (B7's landscape margins); compact
+    Shift+F12 has no max width, so its `Host memory:` line overlaps F9 when both are open on a portrait window.
+  - 2D rooms in Remastered: on `kami01` R8's `UnderwaterLook` overwrites far-plane pixels where B51's `RoomSideFill`
+    draws (ZWrite Off).
   - **Its look starts from the owner's boss and fiend bars** (owner, 2026-12-04: "maybe we could have an entire UI
     designed with this kind of aesthetic"). The ff33 mod's bars: a name between gold flourish lines, a segmented bar
     with phase ticks, the numbers below, per-boss themes and titles. Effects worth rebuilding with real shaders: the
