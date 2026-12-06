@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using FFXU.Api;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.UI.Battle;
 using FFXU.Runtime.UI.Battle.Overdrive;
 using UnityEngine;
@@ -116,14 +117,16 @@ namespace FFXU.Runtime.UI
             float top = BattleLayout.Margin, room = _safe.layout.height - top - BattleLayout.Margin - 12
                 - (count > 0 ? float.IsNaN(_party.layout.height) ? 150 : _party.layout.height : 0);
             long ticks = 0, bytes = 0;
-            if (Measure) { ticks = System.Diagnostics.Stopwatch.GetTimestamp(); bytes = System.GC.GetAllocatedBytesForCurrentThread(); }
+            if (Measure) { ticks = System.Diagnostics.Stopwatch.GetTimestamp(); bytes = AllocCounter.TotalBytes(); }
             _bar.Place(top, BattleLayout.Margin);
             _bar.Render(s, text, data, battle && BarEnabled, room);
             if (Measure)
             {
                 long took = System.Diagnostics.Stopwatch.GetTimestamp() - ticks;
                 MeasuredTicks += took; RenderTicks += took;
-                MeasuredBytes += System.GC.GetAllocatedBytesForCurrentThread() - bytes;
+                long allocated = AllocCounter.Since(bytes);
+                if (allocated >= 0) { if (MeasuredBytes >= 0) MeasuredBytes += allocated; }
+                else MeasuredBytes = -1;
             }
             _overdrive.Render(text.Game, s);
             _cameras.Render(text.Game, s, BattleCameras.Trace || BattleCameraBar.Enabled);
@@ -376,7 +379,7 @@ namespace FFXU.Runtime.UI
         internal void Place()
         {
             long ticks = 0, bytes = 0;
-            if (Measure) { ticks = System.Diagnostics.Stopwatch.GetTimestamp(); bytes = System.GC.GetAllocatedBytesForCurrentThread(); }
+            if (Measure) { ticks = System.Diagnostics.Stopwatch.GetTimestamp(); bytes = AllocCounter.TotalBytes(); }
             _bar.Tick(Time.unscaledDeltaTime);
             // a full Overdrive gauge breathes (the class swaps twice a second; USS transitions do the fade)
             PulseGauges((int)(Time.realtimeSinceStartup * 2) % 2 == 0);
@@ -389,7 +392,9 @@ namespace FFXU.Runtime.UI
             {
                 long took = System.Diagnostics.Stopwatch.GetTimestamp() - ticks;
                 MeasuredTicks += took; TickTicks += took;
-                MeasuredBytes += System.GC.GetAllocatedBytesForCurrentThread() - bytes;
+                long allocated = AllocCounter.Since(bytes);
+                if (allocated >= 0) { if (MeasuredBytes >= 0) MeasuredBytes += allocated; }
+                else MeasuredBytes = -1;
             }
             _overdrive.Place(GameHost.Instance?.View.Alpha ?? 1f);
             _cameraBar.Place(GameHost.Instance);

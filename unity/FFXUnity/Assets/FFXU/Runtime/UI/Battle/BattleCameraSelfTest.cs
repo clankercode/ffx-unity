@@ -7,6 +7,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using FFXU.Api;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.UI.Battle.Overdrive;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -761,20 +762,9 @@ namespace FFXU.Runtime.UI.Battle
 
         private static string Bytes(long bytes) => bytes < 0 ? "n/a" : bytes.ToString(CultureInfo.InvariantCulture) + " B";
 
-        // Mono's GetAllocatedBytesForCurrentThread reads 0 in the players (it said "0 B" for a read that makes eleven
-        // objects). Boehm's running total of bytes allocated (every thread, never decreases) is exact where the
-        // player's Mono exports it (the Linux player does); -1 elsewhere, as Runtime/Look/LookTest.cs does.
-        private static bool _boehm = Application.platform == RuntimePlatform.LinuxPlayer;
-
-        [DllImport("libmonobdwgc-2.0.so", EntryPoint = "GC_get_total_bytes")]
-        private static extern UIntPtr BoehmTotalBytes();
-
-        private static long Allocated()
-        {
-            if (!_boehm) return -1;
-            try { return (long)BoehmTotalBytes(); }
-            catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { _boehm = false; return -1; }
-        }
+        // The one shared cumulative counter (B133): Boehm's running total in players, the editor's own in the editor;
+        // -1 where a build has no source.
+        private static long Allocated() => AllocCounter.TotalBytes();
 
         /// <summary>One of the frame's counters: the render thread's and the main thread's (Render), or the limiter's sleep (Internal).</summary>
         private static ProfilerRecorder Recorder(string name)

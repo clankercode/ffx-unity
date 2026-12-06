@@ -245,11 +245,19 @@ Lane B71 added:
   frames, only beside them).
 - **Update frames.** `work_update_frames` and `work_between_frames` split the work by whether the frame took a new
   game update (30 a second).
-- **Other fields.** `gc_per_second` and `gc_alloc_kb_per_frame`. `slowest_frames` lists the 8 slowest frames with
+- **Other fields.** `gc_per_second` and `gc_alloc_kb_per_frame` (B133: the shared `AllocCounter`'s cumulative
+  Boehm total in the player, so it is a real number in release players too; `-1` when a build has no source).
+  `slowest_frames` lists the 8 slowest frames with
   every loop system and probe of at least 0.25 ms in them. Each `main_thread_costs` entry has its own `p99_ms`.
 - **BenchProbe.** `BenchProbe.Begin()`/`End(name, t)` (`Runtime/Debug/BenchSamples.cs`) times a named main-thread
   span during a bench (reported as `probe/NAME`). The release player has no per-script profiler markers, so a
   diagnosis wraps the suspects in probes in a scratch build and removes them after.
+
+- **Allocation census (B133).** `--selftest-alloc-counter --no-game --data-dir=DIR` plants a known 8 MiB allocation
+  and logs what each old counter reads (the profiler recorder, the thread counter, Boehm's total, heap growth with
+  the collector off) and the shared `Runtime/Debug/AllocCounter.cs` source. It passes when the shared counter's
+  delta is within 5% of the planted bytes. The helper reports `allocation: not measurable in this build` when a
+  build has no source, never a fake 0.
 
 Lane B76 added:
 - **Battle with effects.** `battle` takes `--battle=F,G,N` (default 3,0,0), and `--bench-auto-battle` lets the
@@ -806,10 +814,10 @@ checks, in order:
    boosters: pass `--mods-battle-stay=S` with it to stop the check S seconds into the battle instead (no cost step).
 
 `--mods-cost=S` then measures S seconds each of mods off, on, off, on in the field with VSync off: the mods' own
-main-thread time and allocations per frame (the thread counter reads 0 on Unity's Mono; the frame's
-"GC Allocated In Frame" beside it), the frame's main-thread work minus present waits, the render thread and
-the GPU (mean, p95, p99), with the frame gap beside them. The lines go to the log and `<data>/mods-cost.txt`. Every
-step fails after 5 s with the game's updates standing still, the battle after 180 s.
+main-thread time and allocations per frame (B133: the shared `AllocCounter`, the same counter as the frame's), the
+frame's main-thread work minus present waits, the render thread and the GPU (mean, p95, p99), with the frame gap
+beside them. The lines go to the log and `<data>/mods-cost.txt`. Every step fails after 5 s with the game's updates
+standing still, the battle after 180 s.
 
 ```
 box=$(tools/test-box.sh (not published) dir)   # host:path of the lane's folder on the box

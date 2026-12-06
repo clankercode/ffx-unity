@@ -327,9 +327,10 @@ Remastered (default preset):
 
 Values are the mean of the two runs. The repeats agree within 1-3%. The exception is Classic Luca r2 (216 vs 239 fps):
 test-box's CPU was at 43% during it, so that row gives r1 only. Per-frame managed allocation (`gc_alloc_kb_per_frame`)
-is unavailable on the release Mono player (`GC.GetAllocatedBytesForCurrentThread()` returns 0 on Mono; the profiler
-counter requires a development player). `GC/s` is Unity's Mono Gen-0/1/2 collections (0.0-0.3/s in steady scenes,
-1.2-3.0/s in Luca and during room changes).
+was unavailable in the release Mono player when these numbers were taken (`GC.GetAllocatedBytesForCurrentThread()`
+returns 0 on Mono; the profiler counter requires a development player). Lane B133 replaced both with the shared
+`AllocCounter` (Boehm's cumulative total in Mono and IL2CPP players), so later runs report a real number. `GC/s`
+is Unity's Mono Gen-0/1/2 collections (0.0-0.3/s in steady scenes, 1.2-3.0/s in Luca and during room changes).
 
 What it says:
 

@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Collections;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.DebugTools;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.Media;
@@ -187,7 +188,7 @@ namespace FFXU.Runtime
             // and the real InputSystem path alone (state + text events, no UI Toolkit event sent by hand).
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
-                long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+                long allocBefore = AllocCounter.TotalBytes();
                 int free = 0;
                 for (int i = 0; i < 10000; i++)
                 {
@@ -195,9 +196,10 @@ namespace FFXU.Runtime
                     if (FfxuKeys.PressedFree(host, FfxuAction.RoomMap)) free++;
                 }
                 sw.Stop();
-                long alloc = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+                long alloc = AllocCounter.Since(allocBefore);
                 Say($"cost: 10000 x (HotkeysFree + PressedFree) with search focused = {sw.Elapsed.TotalMilliseconds:F3} ms " +
-                    $"({sw.Elapsed.TotalMilliseconds * 1000 / 20000:F3} us per call), {alloc} bytes allocated, free={free}");
+                    $"({sw.Elapsed.TotalMilliseconds * 1000 / 20000:F3} us per call), " +
+                    (alloc >= 0 ? $"{alloc} bytes allocated" : AllocCounter.NotMeasurable) + $", free={free}");
             }
             if (GameSettings.Flag("hotkey-real-text"))
             {

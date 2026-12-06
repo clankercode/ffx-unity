@@ -8,6 +8,7 @@ using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime.Field.ClickToMove;
 using FFXU.Runtime.Looks;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.RoomMap;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle.Overdrive;
@@ -987,8 +988,9 @@ namespace FFXU.Runtime.SelfTests
             var wait = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread", 4);
             var rt = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "CPU Render Thread Frame Time", 4);
             var gp = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "GPU Frame Time", 4);
-            var gc = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Memory, "GC Allocated In Frame", 4);
             long gcBytes = 0; int frames = 0, gcFrames = 0;
+            bool gcKnown = AllocCounter.Available;
+            long gcLast = AllocCounter.TotalBytes();
             bool shopOpenAll = true;
             double until = Time.realtimeSinceStartupAsDouble + seconds;
             yield return null;
@@ -999,17 +1001,24 @@ namespace FFXU.Runtime.SelfTests
                 if (main.Valid && main.Count > 0) work.Add(Math.Max(0, main.LastValue - (wait.Valid ? wait.LastValue : 0)) * 1e-6);
                 if (rt.Valid && rt.Count > 0 && rt.LastValue > 0) render.Add(rt.LastValue * 1e-6);
                 if (gp.Valid && gp.Count > 0 && gp.LastValue > 0) gpu.Add(gp.LastValue * 1e-6);
-                if (gc.Valid && gc.Count > 0) { gcBytes += gc.LastValue; if (gc.LastValue > 0) gcFrames++; }
+                if (gcKnown)
+                {
+                    long gcNow = AllocCounter.TotalBytes();
+                    if (gcNow >= gcLast) { gcBytes += gcNow - gcLast; if (gcNow > gcLast) gcFrames++; gcLast = gcNow; }
+                    else gcKnown = false;
+                }
                 shop.Add(shopTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
                 shopTicks = 0;
                 shopOpenAll &= ui.Shop.Open == (label != "shut");
             }
             ShopView.RenderCost = null; ShopView.PumpCost = null;
-            main.Dispose(); wait.Dispose(); rt.Dispose(); gp.Dispose(); gc.Dispose();
+            main.Dispose(); wait.Dispose(); rt.Dispose(); gp.Dispose();
             Application.targetFrameRate = cap; QualitySettings.vSyncCount = vsync;
             Debug.Log($"ffx selftest shop: cost {label} frames={frames} shopAsExpected={shopOpenAll} "
                 + $"main-work {Dist(work)} render {Dist(render)} gpu {Dist(gpu)} shop-view {Dist(shop)} "
-                + $"gc {(frames > 0 ? gcBytes / (double)frames : 0):F0} B/frame ({gcFrames} frames allocating)");
+                + (gcKnown
+                    ? $"gc {(frames > 0 ? gcBytes / (double)frames : 0):F0} B/frame ({gcFrames} frames allocating)"
+                    : AllocCounter.NotMeasurable));
         }
 
         private static string Dist(List<double> v)

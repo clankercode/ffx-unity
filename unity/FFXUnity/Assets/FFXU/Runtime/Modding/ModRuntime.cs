@@ -7,6 +7,7 @@ using System.IO;
 using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
 using UnityEngine;
@@ -105,9 +106,10 @@ namespace FFXU.Modding
         public readonly List<string> Toasts = new List<string>();
         /// <summary>The main-thread time of this component per frame, the last frame (stopwatch ticks), for the cost run.</summary>
         public long LastFrameTicks { get; private set; }
-        /// <summary>Bytes this component allocated on the main thread the last frame (-1 where the runtime can't say).</summary>
+        /// <summary>Bytes allocated while this component ticked the last frame (-1 where the runtime can't say).
+        /// In players the shared counter is the process-wide Boehm total; in the editor it is this thread's.
+        /// </summary>
         public long LastFrameBytes { get; private set; } = -1;
-        private static bool _bytesWork = true;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -152,7 +154,7 @@ namespace FFXU.Modding
             try { Tick(); }
             catch (Exception e) { Debug.LogException(e); }
             LastFrameTicks = Stopwatch.GetTimestamp() - began;
-            LastFrameBytes = bytes < 0 ? -1 : Bytes() - bytes;
+            LastFrameBytes = AllocCounter.Since(bytes);
         }
 
         private void Tick()
@@ -214,12 +216,7 @@ namespace FFXU.Modding
             _windows?.Tick(s, WindowsHidden(s), _state.Battle, mainMenu);
         }
 
-        private static long Bytes()
-        {
-            if (!_bytesWork) return -1;
-            try { return GC.GetAllocatedBytesForCurrentThread(); }
-            catch (Exception e) when (e is NotImplementedException || e is NotSupportedException || e is PlatformNotSupportedException) { _bytesWork = false; return -1; }
-        }
+        private static long Bytes() => AllocCounter.TotalBytes();
 
         private void TurnOn()
         {

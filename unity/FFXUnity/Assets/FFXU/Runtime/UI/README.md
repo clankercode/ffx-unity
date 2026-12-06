@@ -126,10 +126,11 @@ name entry, menus, battles or movies, and Esc or Ctrl+Shift+Right cancels it.
   (`after_open`, reported, not gated: B14's one-time pre-menu save thumbnail
   readback lands there), idles 300 frames, moves on Home 300 frames, cycles
   through Settings 300 frames, then opens warm and idles again. Each window has
-  the Mono heap growth with the GC disabled, Boehm's allocated bytes (Linux),
+  the Mono heap growth with the GC disabled, the shared `AllocCounter`'s allocated bytes,
   the UI Toolkit and GPU times, and the growth per phase. The allocation gate
-  is 0 growth. `GC.GetAllocatedBytesForCurrentThread()` reads 0 on the players'
-  Mono, so it is not used. `--pc-menu-alloc-trace` adds per-system growth and
+  is 0 growth. The counter (B133) reads Boehm's cumulative total in the Mono and IL2CPP players and the editor,
+  never a fake 0; the collector-off window stays because heap growth is a different quantity (live heap,
+  allocations minus reclaimed) from cumulative bytes allocated. `--pc-menu-alloc-trace` adds per-system growth and
   the slow systems around each open, to find allocators.
 
 ### The left rail's map and place (lane B111)
