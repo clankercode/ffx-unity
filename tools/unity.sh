@@ -232,6 +232,44 @@ if missing:
     sys.exit(1)
 PY
 }
+# A full player build does not necessarily regenerate the IDE's csproj files. Check that they actually contain every
+# C# source, not only that their file set and stamp are unchanged: otherwise a new source can be absent from the
+# quick/scripts-only compile while the stamp claims it is covered (the player build itself is still correct).
+project_sources_covered() {
+    python3 -I - "$project" <<'PY'
+import pathlib, sys
+import xml.etree.ElementTree as ET
+root = pathlib.Path(sys.argv[1])
+assets = root / "Assets"
+sources = set()
+if assets.is_dir():
+    for p in assets.rglob("*.cs"):
+        parts = p.relative_to(assets).parts
+        if any(part.startswith(".") or part.endswith("~") for part in parts):
+            continue
+        sources.add(p.relative_to(root).as_posix())
+compiled = set()
+for path in root.glob("*.csproj"):
+    try:
+        tree = ET.parse(path).getroot()
+    except (ET.ParseError, OSError) as e:
+        print(f"{path.name}: {e}")
+        sys.exit(2)
+    for item in tree.iter():
+        if item.tag.rsplit("}", 1)[-1] != "Compile":
+            continue
+        include = item.attrib.get("Include", "").replace("\\", "/")
+        if include:
+            compiled.add(include)
+missing = sorted(sources - compiled)
+if missing:
+    shown = ", ".join(missing[:3])
+    if len(missing) > 3:
+        shown += f" (+{len(missing) - 3} more)"
+    print(shown)
+    sys.exit(1)
+PY
+}
 write_csproj_state() {
     local inputs=${1:-} state tmp
     [[ -n $inputs ]] || inputs=$(project_inputs_hash)
@@ -252,6 +290,7 @@ stamp_project_files() {
     local inputs=${1:-}
     [[ -f $project/FFXU.Runtime.csproj && -f $project/FFXUnity.sln ]] || return 0
     project_asmdefs_covered >/dev/null 2>&1 || return 0
+    project_sources_covered >/dev/null 2>&1 || return 0
     write_csproj_state "$inputs"
 }
 project_files_current() {
@@ -295,6 +334,11 @@ project_files_current() {
     current=$(project_inputs_hash)
     if [[ $current != "$recorded_inputs" ]]; then
         project_stale_reason="source files, asmdefs, packages or project settings changed"
+        return 1
+    fi
+    # The input hash proves the stamp is for this source set; it cannot prove the csproj files actually contain it.
+    if ! current=$(project_sources_covered); then
+        project_stale_reason="the generated projects do not cover every C# source (${current:-unreadable project})"
         return 1
     fi
     return 0

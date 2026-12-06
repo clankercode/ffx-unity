@@ -89,6 +89,10 @@ project_files_current
 printf 'class B {}\n' > "$project/Assets/FFXU/Runtime/B.cs"
 if project_files_current; then echo 'new source file was not detected'; exit 1; fi
 [[ $project_stale_reason == *'source files, asmdefs, packages or project settings changed'* ]]
+# Even a stamp written after B was added must not make a csproj that omits B look current.
+write_csproj_state
+if project_files_current; then echo 'a csproj missing a C# source was not detected'; exit 1; fi
+[[ $project_stale_reason == *'do not cover every C# source'* ]]
 rm "$project/Assets/FFXU/Runtime/B.cs"
 printf '{"name":"FFXU.Runtime"}\n' > "$project/Assets/FFXU/Runtime/FFXU.Runtime.asmdef"
 write_csproj_state
