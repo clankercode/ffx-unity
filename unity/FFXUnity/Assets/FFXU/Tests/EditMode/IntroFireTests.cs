@@ -1338,7 +1338,7 @@ public sealed class IntroFireTests
                 if (PyreSmoke.Available)
                     Assert.That(smoke.PlacedShowing, Is.EqualTo(3), $"cycle {cycle} post-cut clears pre-cut flies with zero pile-up");
 
-                // Map change to Title / First Room calls Kill() on all replacements.
+            // Map change to Title / First Room calls Kill() on all replacements.
                 opening.Kill();
                 Assert.That(opening.ActiveFlyCount, Is.EqualTo(0));
                 Assert.That(smoke.PlacedShowing, Is.EqualTo(0), $"cycle {cycle} map change leaves 0 placed flies");
@@ -1349,6 +1349,461 @@ public sealed class IntroFireTests
         {
             smoke.Dispose();
             Object.DestroyImmediate(camGo);
+        }
+    }
+
+    // ---- Lane B97 (torch-bob): stable anchoring for fixed fires, moving-emitter tracking, FPS-independent smoothing ----
+
+    private static FireObservation MakeTorchObs(Vector3 baseCenter, float minY, float spanY, float radius)
+    {
+        var min = new Vector3(baseCenter.x - radius, minY, baseCenter.z - radius);
+        var max = new Vector3(baseCenter.x + radius, minY + spanY, baseCenter.z + radius);
+        return FireObservation.FromBounds(min, max, 0.12f, radius, Mathf.Clamp(spanY, 4f, 18f));
+    }
+
+    [Test]
+    public void FireAnchorHoldsStillWhenCardBoundsOscillatePerFrame()
+    {
+        // Simulates a Kilika torch whose rising particle AABB climbs +1.4 u over 12 game updates and snaps back
+        // to the torch bowl (37.9 u), with height/radius breathing each frame, tested across 1x, 2x and 4x speeds.
+        var anchor = new FireAnchor();
+        var center = new Vector3(120f, 0f, 45f);
+        const float bowlY = 37.9f;
+
+        // First observation happens at the peak of the sawtooth (+1.3 u above the bowl); settling must find the bowl.
+        float dt = 1f / 60f;
+        for (int f = 0; f < 90; f++)
+        {
+            int phase = (f + 10) % 12;
+            float minY = bowlY + phase * 0.12f;
+            float spanY = 7.4f + (phase % 4) * 0.35f;
+            float radius = 2.2f + (phase % 3) * 0.25f;
+            anchor.Observe(MakeTorchObs(center, minY, spanY, radius));
+            anchor.Step(dt);
+        }
+
+        Assert.That(anchor.State, Is.EqualTo(FireAnchorState.Locked), "fixed torch must lock after settle window");
+        Assert.That(anchor.Base.y, Is.LessThan(bowlY + 1.3f), "settled base sits near the torch bowl, not the rising puff peak");
+
+        // After locking, run 360 frames at 1x, 2x and 4x game-time steps with sawtooth bounds changing every frame.
+        Vector3 lockedBase = anchor.Base;
+        float lockedR = anchor.Radius;
+        float lockedH = anchor.Height;
+        float minBaseY = float.MaxValue, maxBaseY = float.MinValue;
+        double[] speeds = { 1.0, 2.0, 4.0 };
+        for (int s = 0; s < speeds.Length; s++)
+        {
+            float stepDt = (float)(speeds[s] / 60.0);
+            for (int f = 0; f < 120; f++)
+            {
+                int phase = f % 12;
+                float minY = bowlY + phase * 0.13f;
+                float spanY = 6.5f + (phase % 5) * 0.50f;
+                float radius = 2.0f + (phase % 4) * 0.30f;
+                anchor.Observe(MakeTorchObs(center, minY, spanY, radius));
+                anchor.Step(stepDt);
+                if (anchor.Base.y < minBaseY) minBaseY = anchor.Base.y;
+                if (anchor.Base.y > maxBaseY) maxBaseY = anchor.Base.y;
+            }
+        }
+
+        Assert.That(anchor.State, Is.EqualTo(FireAnchorState.Locked));
+        Assert.That(maxBaseY - minBaseY, Is.EqualTo(0f), "locked torch base.y must not bob at any speed");
+        Assert.That(anchor.Base, Is.EqualTo(lockedBase));
+        Assert.That(anchor.Radius, Is.EqualTo(lockedR));
+        Assert.That(anchor.Height, Is.EqualTo(lockedH));
+
+        // Large pulsing brazier (like Kilika temple klyt05-fp9): spanY breathes 10.4..29.4 u around a fixed centre
+        // so raw minY shifts by ~10 u, yet vertical centre stays put — must stay locked with zero bobbing.
+        var brazier = new FireAnchor();
+        var brazierPos = new Vector3(50f, 0f, 125f);
+        for (int f = 0; f < 90; f++)
+        {
+            float halfSpan = (f % 10 < 5) ? 14.5f : 5.4f;
+            brazier.Observe(MakeTorchObs(brazierPos, 62.5f - halfSpan, halfSpan * 2f, 8.0f));
+            brazier.Step(dt);
+        }
+        Assert.That(brazier.State, Is.EqualTo(FireAnchorState.Locked));
+        Vector3 lockedBrazier = brazier.Base;
+        for (int f = 0; f < 180; f++)
+        {
+            float halfSpan = ((f / 8) % 2 == 0) ? 5.2f : 14.7f;
+            brazier.Observe(MakeTorchObs(brazierPos, 62.5f - halfSpan, halfSpan * 2f, 8.0f));
+            brazier.Step(dt * 4f);
+        }
+        Assert.That(brazier.State, Is.EqualTo(FireAnchorState.Locked), "pulsing brazier card around fixed centre must not unlock");
+        Assert.That(brazier.Base, Is.EqualTo(lockedBrazier));
+    }
+
+    [Test]
+    public void FireAnchorFollowsMovedEmitterIgnoresBriefGlitchAndRelocksAtRest()
+    {
+        var anchor = new FireAnchor();
+        var start = new Vector3(10f, 0f, 20f);
+        float dt = 1f / 60f;
+
+        // Settle and lock at start.
+        for (int f = 0; f < 80; f++)
+        {
+            anchor.Observe(MakeTorchObs(start, 35.0f + (f % 8) * 0.12f, 7.5f, 2.5f));
+            anchor.Step(dt);
+        }
+        Assert.That(anchor.State, Is.EqualTo(FireAnchorState.Locked));
+        Vector3 lockedStart = anchor.Base;
+
+        // A brief 2-frame stray-spark outlier (+10 u) must NOT unlock a locked fixed fire.
+        for (int f = 0; f < 2; f++)
+        {
+            anchor.Observe(MakeTorchObs(start + new Vector3(0f, 0f, 0f), 45.0f, 7.5f, 2.5f));
+            anchor.Step(dt);
+        }
+        anchor.Observe(MakeTorchObs(start, 35.0f, 7.5f, 2.5f));
+        anchor.Step(dt);
+        Assert.That(anchor.State, Is.EqualTo(FireAnchorState.Locked), "brief outlier must not unlock fixed fire");
+        Assert.That(anchor.Base, Is.EqualTo(lockedStart));
+
+        // Carry the torch horizontally and vertically to a new location (sustained move).
+        var dest = new Vector3(28f, 0f, 20f);
+        const float destMinY = 42.0f;
+        for (int f = 0; f < 110; f++)
+        {
+            anchor.Observe(MakeTorchObs(dest, destMinY + (f % 8) * 0.10f, 7.5f, 2.5f));
+            anchor.Step(dt);
+        }
+        Assert.That(anchor.Base.x, Is.EqualTo(dest.x).Within(0.15f), "moved emitter pulls anchor horizontally");
+        Assert.That(anchor.Base.y, Is.EqualTo(destMinY + 7.5f * 0.12f).Within(0.25f), "moved emitter pulls anchor vertically");
+        Assert.That(anchor.State, Is.EqualTo(FireAnchorState.Locked), "re-locks once moved emitter comes to rest");
+
+        // Once re-locked at the new resting spot, oscillating bounds stay completely still again.
+        Vector3 relocked = anchor.Base;
+        for (int f = 0; f < 60; f++)
+        {
+            anchor.Observe(MakeTorchObs(dest, destMinY + (f % 10) * 0.14f, 7.2f + (f % 3) * 0.4f, 2.3f + (f % 3) * 0.2f));
+            anchor.Step(dt);
+        }
+        Assert.That(anchor.Base, Is.EqualTo(relocked), "re-locked emitter holds still again");
+
+        // Slow continuous walk (2 u/s horizontally over 3 s) must stay Moving without mid-motion relock stutter, then lock at rest.
+        int midWalkRelocks = 0;
+        for (int f = 0; f < 180; f++)
+        {
+            float x = dest.x + (f + 1) * dt * 2.0f;
+            anchor.Observe(MakeTorchObs(new Vector3(x, 0f, dest.z), destMinY + (f % 8) * 0.12f, 7.5f, 2.5f));
+            anchor.Step(dt);
+            if (f > 90 && anchor.State == FireAnchorState.Locked) midWalkRelocks++;
+        }
+        Assert.That(midWalkRelocks, Is.EqualTo(0), "slow carried torch must not prematurely re-lock mid-walk");
+        var walkEnd = new Vector3(dest.x + 6.0f, 0f, dest.z);
+        Assert.That(anchor.Base.x, Is.EqualTo(walkEnd.x).Within(0.35f), "carried torch tracks smooth horizontal walk");
+        for (int f = 0; f < 110; f++)
+        {
+            anchor.Observe(MakeTorchObs(walkEnd, destMinY + (f % 8) * 0.12f, 7.5f, 2.5f));
+            anchor.Step(dt);
+        }
+        Assert.That(anchor.State, Is.EqualTo(FireAnchorState.Locked), "re-locks cleanly after walk ends");
+        Assert.That(anchor.Base.x, Is.EqualTo(walkEnd.x).Within(0.10f));
+
+        // Smooth vertical lift (+6 u at 4 u/s over 1.5 s) then rest: must track all the way up and lock at true height (never low-Y stuck).
+        const float liftMinY = destMinY + 6.0f;
+        for (int f = 0; f < 90; f++)
+        {
+            float curMinY = destMinY + (f + 1) * dt * 4.0f;
+            anchor.Observe(MakeTorchObs(walkEnd, curMinY + (f % 8) * 0.12f, 7.5f, 2.5f));
+            anchor.Step(dt);
+        }
+        for (int f = 0; f < 110; f++)
+        {
+            anchor.Observe(MakeTorchObs(walkEnd, liftMinY + (f % 8) * 0.12f, 7.5f, 2.5f));
+            anchor.Step(dt);
+        }
+        Assert.That(anchor.Base.y, Is.EqualTo(liftMinY + 7.5f * 0.12f).Within(0.20f), "smooth vertical lift locks at true resting bowl height");
+        Assert.That(anchor.State, Is.EqualTo(FireAnchorState.Locked), "re-locks after vertical lift ends");
+    }
+
+    [Test]
+    public void FireAnchorCampfireModePreservesHeightAndLocksAcrossSpeeds()
+    {
+        // Campfire (latchBottom: false): multi-sprite bounds fluctuate symmetrically around logs (including brief
+        // low sprites below the ground plane). Settling smooths to mean height without sinking, then locks still.
+        var camp = new FireAnchor();
+        var center = new Vector3(-5f, 0f, 22f);
+        float dt = 1f / 60f;
+        for (int f = 0; f < 90; f++)
+        {
+            float minY = (f % 10 == 0) ? -3.6f : -2.2f + (f % 5) * 0.20f;
+            var min = new Vector3(center.x - 4f, minY, center.z - 4f);
+            var max = new Vector3(center.x + 4f, minY + 13.0f, center.z + 4f);
+            camp.Observe(FireObservation.FromBounds(min, max, 0.08f, 2.5f, 6.5f), latchBottom: false);
+            camp.Step(dt);
+        }
+        Assert.That(camp.State, Is.EqualTo(FireAnchorState.Locked));
+        Assert.That(camp.Base.y, Is.GreaterThan(-1.6f), "latchBottom=false must not sink campfire to the lowest transient spark");
+        Vector3 locked = camp.Base;
+        for (int f = 0; f < 120; f++)
+        {
+            float minY = -3.8f + (f % 7) * 0.40f;
+            var min = new Vector3(center.x - 4f, minY, center.z - 4f);
+            var max = new Vector3(center.x + 4f, minY + 13.0f, center.z + 4f);
+            camp.Observe(FireObservation.FromBounds(min, max, 0.08f, 2.5f, 6.5f), latchBottom: false);
+            camp.Step(dt * 4f);
+        }
+        Assert.That(camp.State, Is.EqualTo(FireAnchorState.Locked));
+        Assert.That(camp.Base, Is.EqualTo(locked), "locked campfire holds still at 4x");
+    }
+
+    [Test]
+    public void FireAnchorSmoothingIsIdenticalAt60And240FpsAndFreezesWhenPaused()
+    {
+        var a60 = new FireAnchor();
+        var a240 = new FireAnchor();
+        var origin = new Vector3(0f, 0f, 0f);
+        var moved = new Vector3(15f, 0f, -8f);
+
+        // Compare mid-settle smoothing at t = 0.25s (15 frames @ 60 fps == 60 frames @ 240 fps).
+        a60.Observe(MakeTorchObs(origin, 11.2f, 7f, 2.4f));
+        a240.Observe(MakeTorchObs(origin, 11.2f, 7f, 2.4f));
+        a60.Observe(MakeTorchObs(new Vector3(0.4f, 0f, -0.3f), 10.0f, 7.6f, 2.7f));
+        a240.Observe(MakeTorchObs(new Vector3(0.4f, 0f, -0.3f), 10.0f, 7.6f, 2.7f));
+        for (int i = 0; i < 15; i++) a60.Step(1f / 60f);
+        for (int i = 0; i < 60; i++) a240.Step(1f / 240f);
+        Assert.That(a60.State, Is.EqualTo(FireAnchorState.Settling));
+        Assert.That(a240.State, Is.EqualTo(FireAnchorState.Settling));
+        Assert.That(Vector3.Distance(a60.Base, a240.Base), Is.LessThan(1e-4f), "mid-settle smoothing matches at 60 and 240 fps");
+
+        // Finish locking both identically at origin.
+        for (int i = 0; i < 60; i++) { a60.Observe(MakeTorchObs(origin, 10f, 7f, 2.4f)); a60.Step(1f / 60f); }
+        for (int i = 0; i < 240; i++) { a240.Observe(MakeTorchObs(origin, 10f, 7f, 2.4f)); a240.Step(1f / 240f); }
+        Assert.That(a60.State, Is.EqualTo(FireAnchorState.Locked));
+        Assert.That(a240.State, Is.EqualTo(FireAnchorState.Locked));
+        Assert.That(Vector3.Distance(a60.Base, a240.Base), Is.LessThan(1e-4f));
+
+        // Move emitter and compare mid-flight smoothed position at t = 0.35s (during active exponential smoothing).
+        var targetObs = MakeTorchObs(moved, 18f, 9f, 3.4f);
+        a60.Observe(targetObs);
+        a240.Observe(targetObs);
+        // 0.35s = 21 frames @ 60 fps = 84 frames @ 240 fps.
+        for (int i = 0; i < 21; i++) a60.Step(1f / 60f);
+        for (int i = 0; i < 84; i++) a240.Step(1f / 240f);
+
+        Assert.That(a60.State, Is.EqualTo(FireAnchorState.Moving));
+        Assert.That(a240.State, Is.EqualTo(FireAnchorState.Moving));
+        Assert.That(Vector3.Distance(a60.Base, a240.Base), Is.LessThan(1e-3f),
+            $"smoothing at 60 fps ({a60.Base}) must match 240 fps ({a240.Base})");
+        Assert.That(a60.Radius, Is.EqualTo(a240.Radius).Within(1e-3f));
+        Assert.That(a60.Height, Is.EqualTo(a240.Height).Within(1e-3f));
+
+        // Paused (dt == 0) must not advance smoothing or state.
+        Vector3 pausedBase = a60.Base;
+        for (int i = 0; i < 30; i++) a60.Step(0f);
+        Assert.That(a60.Base, Is.EqualTo(pausedBase), "dt=0 holds anchor frozen while paused");
+    }
+
+    [Test]
+    public void FireRuntimeLocksFifteenKilikaTorchesZeroAllocAndIgnoresDegenerateCampfireSlots()
+    {
+        // 1. MeasureEffect & DetectExtraFires ignore index-degenerate, zero-area collapsed (0,0,0), and unset-colour slots.
+        var campFrame = new EffectDrawView.Frame();
+        int first = campFrame.VertexCount, idxFirst = campFrame.IndexCount;
+        // Valid campfire flame quad around (-5, -2..10, 22)
+        campFrame.Positions[first + 0] = new Vector3(-8f, -2f, 19f);
+        campFrame.Positions[first + 1] = new Vector3(-2f, -2f, 25f);
+        campFrame.Positions[first + 2] = new Vector3(-2f, 10f, 25f);
+        campFrame.Positions[first + 3] = new Vector3(-8f, 10f, 19f);
+        // Culled particle slot sitting at origin with degenerate indices (4,4,4)
+        campFrame.Positions[first + 4] = Vector3.zero;
+        // Culled particle slot collapsed to origin with distinct indices (5,6,7) and zero colour (0,0,0,0)
+        campFrame.Positions[first + 5] = Vector3.zero;
+        campFrame.Positions[first + 6] = Vector3.zero;
+        campFrame.Positions[first + 7] = Vector3.zero;
+        // Unset-colour sentinel triangle far away at (500, 500, 500)
+        campFrame.Positions[first + 8] = new Vector3(500f, 500f, 500f);
+        campFrame.Positions[first + 9] = new Vector3(510f, 500f, 500f);
+        campFrame.Positions[first + 10] = new Vector3(505f, 510f, 500f);
+        for (int k = 0; k < 5; k++) campFrame.Colours[first + k] = new Color(0.8f, 0.3f, 0.05f, 0.5f);
+        for (int k = 5; k < 8; k++) campFrame.Colours[first + k] = Color.clear;
+        for (int k = 8; k < 11; k++) campFrame.Colours[first + k] = new Color(-1f, -1f, -1f, -1f);
+        campFrame.Indices[idxFirst + 0] = 0; campFrame.Indices[idxFirst + 1] = 1; campFrame.Indices[idxFirst + 2] = 2;
+        campFrame.Indices[idxFirst + 3] = 0; campFrame.Indices[idxFirst + 4] = 2; campFrame.Indices[idxFirst + 5] = 3;
+        campFrame.Indices[idxFirst + 6] = 4; campFrame.Indices[idxFirst + 7] = 4; campFrame.Indices[idxFirst + 8] = 4;
+        campFrame.Indices[idxFirst + 9] = 5; campFrame.Indices[idxFirst + 10] = 6; campFrame.Indices[idxFirst + 11] = 7;
+        campFrame.Indices[idxFirst + 12] = 8; campFrame.Indices[idxFirst + 13] = 9; campFrame.Indices[idxFirst + 14] = 10;
+        campFrame.VertexCount += 11;
+        campFrame.IndexCount += 15;
+        campFrame.Draws.Add(new EffectDrawView.Draw
+        {
+            Pass = EffectDrawView.PassMain, Flags = 0xA, First = first, Vertices = 11,
+            IndexFirst = idxFirst, IndexCount = 15, BlendAt = -1
+        });
+        Assert.That(FireDetector.MeasureEffect(campFrame, _ => FireReplacement.CampfireKey, FireReplacement.CampfireKey, out FireObservation campObs), Is.True);
+        Assert.That(campObs.Base.z, Is.EqualTo(22f).Within(0.01f), "degenerate, zero-area, and unset-colour slots must not pull campfire bounds");
+
+        var detOut = new List<FireSource>(FireDetector.MaxDetected);
+        FireDetector.DetectExtraFires(campFrame, _ => "ptkl01-fp99", detOut);
+        Assert.That(detOut, Has.Count.EqualTo(1), "DetectExtraFires keeps valid torch while ignoring collapsed/unset triangles");
+        Assert.That(detOut[0].Base.z, Is.EqualTo(22f).Within(0.01f));
+
+        // 2. Fifteen oscillating Kilika dock torches (ptkl01-fp4..fp18) all fit, lock still, survive a brief
+        //    camera-pitch aspect dip, and allocate zero bytes in steady state.
+        EffectReplacements.Reset();
+        var savedOverride = FireLook.Override;
+        var go = new GameObject("fire runtime b97 test");
+        var camGo = new GameObject("fire cam b97 test");
+        var cam = camGo.AddComponent<Camera>();
+        cam.transform.position = new Vector3(0f, 40f, -50f);
+        cam.transform.LookAt(new Vector3(140f, 35f, 20f));
+        FireRuntime rt = null;
+        try
+        {
+            FireLook.Override = true;
+            rt = go.AddComponent<FireRuntime>();
+            rt.InitForTest();
+
+            var frames = new EffectDrawView.Frame[12];
+            var ids = new List<string>(15);
+            for (int t = 0; t < 15; t++) ids.Add($"ptkl01-fp{t + 4}");
+            System.Func<int, string> idOf = i => ids[i];
+
+            for (int p = 0; p < frames.Length; p++)
+            {
+                var f = new EffectDrawView.Frame();
+                for (int t = 0; t < 15; t++)
+                {
+                    int vf = f.VertexCount, ix = f.IndexCount;
+                    float x = t * 20f;
+                    float minY = 35.0f + ((p + t) % 12) * 0.12f;
+                    float h = 7.5f + ((p + t) % 4) * 0.35f;
+                    f.Positions[vf + 0] = new Vector3(x - 2.5f, minY, 20f);
+                    f.Positions[vf + 1] = new Vector3(x + 2.5f, minY, 20f);
+                    f.Positions[vf + 2] = new Vector3(x + 2.5f, minY + h, 20f);
+                    f.Positions[vf + 3] = new Vector3(x - 2.5f, minY + h, 20f);
+                    for (int k = 0; k < 4; k++) f.Colours[vf + k] = new Color(0.98f, 0.52f, 0.04f, 0.4f);
+                    f.Indices[ix + 0] = 0; f.Indices[ix + 1] = 1; f.Indices[ix + 2] = 2;
+                    f.Indices[ix + 3] = 0; f.Indices[ix + 4] = 2; f.Indices[ix + 5] = 3;
+                    f.VertexCount += 4; f.IndexCount += 6;
+                    f.Draws.Add(new EffectDrawView.Draw
+                    {
+                        Pass = EffectDrawView.PassMain, Flags = 0xA, First = vf, Vertices = 4,
+                        IndexFirst = ix, IndexCount = 6, BlendAt = -1
+                    });
+                }
+                frames[p] = f;
+            }
+
+            var ctx = new EffectContext(1f / 30f, 0.0, null, cam, true, null, Matrix4x4.identity);
+            var buf = new FireSource[1 + FireDetector.MaxDetected];
+
+            // Run 40 captures (~1.33s game time) so all 15 torches settle and lock.
+            for (int rev = 1; rev <= 40; rev++)
+            {
+                rt.StepDetection("/map/ptkl/ptkl01/", "/map/ptkl/ptkl01/", true, frames[rev % frames.Length], idOf, rev);
+                rt.Fire.Tick(null, ctx);
+            }
+
+            Assert.That(rt.HiddenCards, Is.EqualTo(15), "all 15 Kilika dock torches fit without cap churn");
+            int n0 = rt.Fire.CopyActiveSources(buf);
+            Assert.That(n0, Is.EqualTo(15));
+            var lockedYs = new float[15];
+            for (int i = 0; i < 15; i++) lockedYs[i] = buf[i].Base.y;
+
+            // Verify zero bobbing and zero GC allocations across 24 more oscillating captures.
+            int nextRev = 41;
+            Allocations.None("anchored extra fires steady state", () =>
+            {
+                for (int k = 0; k < 24; k++)
+                {
+                    rt.StepDetection("/map/ptkl/ptkl01/", "/map/ptkl/ptkl01/", true, frames[nextRev % frames.Length], idOf, nextRev);
+                    rt.Fire.Tick(null, ctx);
+                    nextRev++;
+                }
+            });
+
+            int n1 = rt.Fire.CopyActiveSources(buf);
+            Assert.That(n1, Is.EqualTo(15));
+            for (int i = 0; i < 15; i++)
+                Assert.That(buf[i].Base.y, Is.EqualTo(lockedYs[i]), $"torch {i} base.y stayed locked still");
+
+            // Steep camera-pitch dip: an already-accepted own card temporarily drops below MinFlameAspect (spanY=3, horiz=5)
+            // — must remain tracked and locked rather than blinking off while its classic card is still hidden.
+            var pitched = new EffectDrawView.Frame();
+            for (int t = 0; t < 15; t++)
+            {
+                int vf = pitched.VertexCount, ix = pitched.IndexCount;
+                float x = t * 20f;
+                float spanY = t == 0 ? 3.0f : 7.5f;
+                float minY = 35.0f + (t == 0 ? 2.25f : 0f);
+                pitched.Positions[vf + 0] = new Vector3(x - 2.5f, minY, 20f);
+                pitched.Positions[vf + 1] = new Vector3(x + 2.5f, minY, 20f);
+                pitched.Positions[vf + 2] = new Vector3(x + 2.5f, minY + spanY, 20f);
+                pitched.Positions[vf + 3] = new Vector3(x - 2.5f, minY + spanY, 20f);
+                for (int k = 0; k < 4; k++) pitched.Colours[vf + k] = new Color(0.98f, 0.52f, 0.04f, 0.4f);
+                pitched.Indices[ix + 0] = 0; pitched.Indices[ix + 1] = 1; pitched.Indices[ix + 2] = 2;
+                pitched.Indices[ix + 3] = 0; pitched.Indices[ix + 4] = 2; pitched.Indices[ix + 5] = 3;
+                pitched.VertexCount += 4; pitched.IndexCount += 6;
+                pitched.Draws.Add(new EffectDrawView.Draw
+                {
+                    Pass = EffectDrawView.PassMain, Flags = 0xA, First = vf, Vertices = 4,
+                    IndexFirst = ix, IndexCount = 6, BlendAt = -1
+                });
+            }
+            for (int k = 0; k < 5; k++)
+            {
+                rt.StepDetection("/map/ptkl/ptkl01/", "/map/ptkl/ptkl01/", true, pitched, idOf, nextRev++);
+                rt.Fire.Tick(null, ctx);
+            }
+            Assert.That(rt.Fire.CopyActiveSources(buf), Is.EqualTo(15), "own torch survives camera-pitch aspect dip without blinking out");
+            Assert.That(buf[0].Base.y, Is.EqualTo(lockedYs[0]), "pitched own torch stays locked at its bowl");
+
+            // F7 LiveLook round-trip on a held frame (dt=0) in the same room preserves exact locked anchors.
+            var heldCtx = new EffectContext(0f, 0.0, null, cam, true, null, Matrix4x4.identity);
+            FireLook.Override = false;
+            rt.StepDetection("/map/ptkl/ptkl01/", "/map/ptkl/ptkl01/", true, frames[5], idOf, nextRev++);
+            rt.Fire.Tick(null, heldCtx);
+            Assert.That(rt.Fire.ActiveFires, Is.EqualTo(0), "Classic look draws no Remastered fires");
+            Assert.That(rt.HiddenCards, Is.EqualTo(0), "Classic look restores game cards");
+            FireLook.Override = true;
+            // Re-enable on a peak-sawtooth frame (different raw minY) with dt=0: locked bowl Y must come back verbatim!
+            rt.StepDetection("/map/ptkl/ptkl01/", "/map/ptkl/ptkl01/", true, frames[11], idOf, nextRev++);
+            rt.Fire.Tick(null, heldCtx);
+            Assert.That(rt.Fire.CopyActiveSources(buf), Is.EqualTo(15));
+            for (int i = 0; i < 15; i++)
+                Assert.That(buf[i].Base.y, Is.EqualTo(lockedYs[i]), $"torch {i} restored exact locked base.y across F7 toggle on dt=0");
+
+            // MissCapturesToDrop grace & cap=16 eviction: fill all 16 slots, then drop fp4 and introduce fp99 in the same capture.
+            var fullIds = new List<string>(16);
+            var fullObs = new List<FireObservation>(16);
+            var fullTemplates = new List<FireSource>(16);
+            for (int i = 0; i < 16; i++)
+            {
+                string fid = $"ptkl01-fp{i + 4}";
+                fullIds.Add(fid);
+                var obs = MakeTorchObs(new Vector3(i * 20f, 0f, 20f), 35f, 7.5f, 2.5f);
+                fullObs.Add(obs);
+                fullTemplates.Add(new FireSource { Base = obs.Base, Radius = obs.Radius, Height = obs.Height, Seed = FireDetector.HashId(fid) });
+            }
+            rt.Fire.ResetAnchors();
+            rt.Fire.UpdateExtraFires(fullIds, fullObs, fullTemplates);
+            Assert.That(rt.Fire.HasTracked("ptkl01-fp4"), Is.True);
+            // Miss fp4 once (still in grace) while adding newcomer fp99 -> fp99 must evict the unseen slot immediately!
+            fullIds[0] = "ptkl01-fp99";
+            fullTemplates[0] = new FireSource { Base = fullObs[0].Base, Radius = 2.5f, Height = 7.5f, Seed = FireDetector.HashId("ptkl01-fp99") };
+            rt.Fire.UpdateExtraFires(fullIds, fullObs, fullTemplates);
+            Assert.That(rt.Fire.HasTracked("ptkl01-fp99"), Is.True, "newly detected fire evicts unseen slot at cap=16 instead of being dropped");
+            // When under cap, a missed fire survives 2 missed captures and drops on the 3rd (MissCapturesToDrop = 3).
+            fullIds.RemoveAt(0); fullObs.RemoveAt(0); fullTemplates.RemoveAt(0);
+            rt.Fire.UpdateExtraFires(fullIds, fullObs, fullTemplates);
+            Assert.That(rt.Fire.HasTracked("ptkl01-fp99"), Is.True, "grace capture 1");
+            rt.Fire.UpdateExtraFires(fullIds, fullObs, fullTemplates);
+            Assert.That(rt.Fire.HasTracked("ptkl01-fp99"), Is.True, "grace capture 2");
+            rt.Fire.UpdateExtraFires(fullIds, fullObs, fullTemplates);
+            Assert.That(rt.Fire.HasTracked("ptkl01-fp99"), Is.False, "dropped after MissCapturesToDrop=3 misses");
+        }
+        finally
+        {
+            FireLook.Override = savedOverride;
+            rt?.DisposeForTest();
+            Object.DestroyImmediate(go);
+            Object.DestroyImmediate(camGo);
+            EffectReplacements.Reset();
         }
     }
 }
