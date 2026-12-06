@@ -44,6 +44,8 @@ namespace FFXU.Runtime
         private double _deadline;
         private bool _done;
         private bool _started;
+        private int _devsaveActive;
+        private readonly SelfTestProgress _stall = new("LoadHold");
 
         // Edge-detection state for tracing
         private int _lastMap = -1;
@@ -153,6 +155,33 @@ namespace FFXU.Runtime
             var s = host.View.Current;
             var world = StateView3D.Instance;
             if (s == null || world == null) return;
+
+            string step;
+            long motion = 0;
+            double limit = 0;
+            string waiting;
+            if (_devsaves.Length > 0)
+            {
+                step = $"load-hold devsave {_devsaveActive}";
+                waiting = "the requested developer save to show its room";
+                limit = SelfTestProgress.BootStallSeconds;
+            }
+            else if (_targetShownAt < 0)
+            {
+                step = "load-hold target load";
+                waiting = $"the target room {_targetLevel} to load and show";
+                limit = 60;
+            }
+            else
+            {
+                step = "load-hold target reveal";
+                motion = s.Update;
+                waiting = "the loading screen to lift and the target to settle";
+            }
+            bool stalled = limit > 0
+                ? _stall.Check(now, step, motion, limit, waiting)
+                : _stall.Check(now, step, motion, waiting);
+            if (stalled) { Finish(false, _stall.Message); return; }
 
             var w = s.World;
             string mapLevel = world.MapLevel;
@@ -326,6 +355,7 @@ namespace FFXU.Runtime
             for (int i = 0; i < _devsaves.Length && !_done; i++)
             {
                 int save = _devsaves[i];
+                _devsaveActive = save;
                 string prevLevel = host.View.Current?.World.Level ?? "";
                 int prevMap = host.View.Current?.World.Map ?? -1;
                 double asked = Time.realtimeSinceStartupAsDouble;

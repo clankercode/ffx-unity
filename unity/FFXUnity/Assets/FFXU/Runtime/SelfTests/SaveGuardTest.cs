@@ -40,6 +40,7 @@ namespace FFXU.Runtime
         private byte[]? _before;
         private FfxGame? _game;
         private GameHost? _host;
+        private readonly SelfTestProgress _stall = new("SaveGuard");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -87,12 +88,16 @@ namespace FFXU.Runtime
             // the start-up repair's notice is up for a few seconds: checked before the first picture of the game
             if (_phase == Phase.Boot)
             {
+                if (_stall.Check(now, (int)_phase, 0, StallLimit(_phase), "the start-up repair"))
+                { Finish(false, _stall.Message); return; }
                 if (ui.Repairs.Count >= 2) { if (RepairedAtStartUp(ui)) Next(Phase.Title, now); }
                 else if (now - _at > 30)
                     Finish(false, $"no repair at start-up ({ui.Repairs.Count} found): run the stop stage on this data folder first");
                 return;
             }
             if (host.View.Current is not { } s) return;
+            if (_stall.Check(now, (int)_phase, 0, StallLimit(_phase), $"the save-guard {_phase} step to finish"))
+            { Finish(false, _stall.Message); return; }
             if (now - _started > GameSettings.Int("selftest-timeout", Limit))
             {
                 var w = s.World;
@@ -270,6 +275,21 @@ namespace FFXU.Runtime
             _keyUntil = now + .25;
         }
         private void Release() { if (_key != 0) { _game?.ScanInput(_key, false); _key = 0; } }
+
+        private double StallLimit(Phase phase) => phase switch
+        {
+            Phase.Field => SelfTestProgress.BootStallSeconds,
+            Phase.Saving => 30,
+            Phase.Load => 60,
+            Phase.Loading => 60,
+            Phase.Boot => 35,
+            Phase.Title => 95,
+            Phase.LoadPage => 35,
+            Phase.DamagedShown => 35,
+            Phase.RestoredShown => 10,
+            Phase.LoadingRestored => 60,
+            _ => 60,
+        };
 
         private void Next(Phase phase, double now)
         {

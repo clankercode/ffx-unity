@@ -62,6 +62,8 @@ namespace FFXU.Runtime.SelfTests
         private FrameClip? _clip;
         private bool _recording;
         private Gamepad? _pad;
+        private int _waitSerial;
+        private readonly SelfTestProgress _stall = new("Shop");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -132,8 +134,11 @@ namespace FFXU.Runtime.SelfTests
             double timeout = GameSettings.Int("selftest-timeout", 180);
             while (GameHost.Instance == null || Ui.Instance == null)
             {
-                if (Time.realtimeSinceStartupAsDouble - _started > 30.0)
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now - _started > 30.0)
                 { Finish(false, "GameHost or Ui never appeared"); yield break; }
+                if (_stall.Check(now, "shop boot", 0, 30, "GameHost and Ui"))
+                { Finish(false, _stall.Message); yield break; }
                 yield return null;
             }
             var host = GameHost.Instance!;
@@ -152,6 +157,8 @@ namespace FFXU.Runtime.SelfTests
                     Finish(false, $"timed out waiting for field control (map={s0?.World.Map}, level={s0?.World.Level}, ctrl={s0?.World.PlayerControl})");
                     yield break;
                 }
+                if (_stall.Check(Time.realtimeSinceStartupAsDouble, "shop field", 0, SelfTestProgress.BootStallSeconds, "field control and the room shown"))
+                { Finish(false, _stall.Message); yield break; }
                 yield return null;
             }
             yield return WaitSeconds(0.45);
@@ -170,6 +177,8 @@ namespace FFXU.Runtime.SelfTests
                 {
                     if (Time.realtimeSinceStartupAsDouble - warpAt > 16.0)
                     { Finish(false, $"warp to map {_warpMap} timed out"); yield break; }
+                    if (_stall.Check(Time.realtimeSinceStartupAsDouble, "shop warp", 0, 16, $"the warp to map {_warpMap}"))
+                    { Finish(false, _stall.Message); yield break; }
                     yield return null;
                 }
                 yield return WaitSeconds(0.5);
@@ -1040,15 +1049,16 @@ namespace FFXU.Runtime.SelfTests
 
         private IEnumerator WaitUntil(Func<bool> predicate, string step)
         {
-            double since = Time.realtimeSinceStartupAsDouble;
+            int serial = ++_waitSerial;
             while (!predicate())
             {
-                if (Time.realtimeSinceStartupAsDouble - since > StallSeconds)
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (_stall.Check(now, step, serial, () =>
                 {
                     var st = Ui.Instance?.Shop.State;
-                    Finish(false, $"stalled >{StallSeconds:F0}s waiting for {step} (open={Ui.Instance?.Shop.Open}, page={st?.Page}, cursor={st?.ListCursor}, qty={st?.Qty}, gil={st?.Gil})");
-                    yield break;
-                }
+                    return $"{step} (open={Ui.Instance?.Shop.Open}, page={st?.Page}, cursor={st?.ListCursor}, qty={st?.Qty}, gil={st?.Gil})";
+                }))
+                { Finish(false, _stall.Message); yield break; }
                 yield return null;
             }
         }

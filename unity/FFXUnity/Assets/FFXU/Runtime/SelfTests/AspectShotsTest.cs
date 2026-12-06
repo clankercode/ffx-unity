@@ -39,6 +39,11 @@ namespace FFXU.Runtime.SelfTests
         private float _costSeconds;
         private readonly List<Vector2Int> _sizes = new();
         private Mouse? _mouse;
+        private readonly SelfTestProgress _stall = new("AspectShots");
+        private string _stage = "aspect start", _stageWait = "the scene";
+        private double _stageLimit = 90;
+        private int _stageVersion;
+        private bool _finished;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -63,8 +68,29 @@ namespace FFXU.Runtime.SelfTests
             _costSeconds = GameSettings.Int("aspect-cost", 0);
         }
 
+        private void Stage(string stage, double limit, string waiting)
+        {
+            _stage = stage;
+            _stageLimit = limit;
+            _stageWait = waiting;
+            _stageVersion++;
+        }
+
+        private IEnumerator Watch()
+        {
+            while (!_finished)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (_stall.Check(now, _stage, _stageVersion, _stageLimit, _stageWait))
+                { Finish(false, _stall.Message); yield break; }
+                yield return null;
+            }
+        }
+
         private IEnumerator Start()
         {
+            StartCoroutine(Watch());
+            Stage("aspect field", 90, "the field with player control");
             double deadline = Time.realtimeSinceStartupAsDouble + 90;
             bool TimedOut() => Time.realtimeSinceStartupAsDouble > deadline;
             // the field with the player's control first (every scene starts from a developer save's field, but a movie)
@@ -75,6 +101,7 @@ namespace FFXU.Runtime.SelfTests
             }
             var host = GameHost.Instance!;
             bool hold = true;
+            Stage($"aspect {_scene} setup", 90, $"the {_scene} scene");
             switch (_scene)
             {
                 case "field":
@@ -85,6 +112,7 @@ namespace FFXU.Runtime.SelfTests
                     if (parts.Length != 3 || !int.TryParse(parts[0], out int f) || !int.TryParse(parts[1], out int g)
                         || !int.TryParse(parts[2], out int n) || host.Game?.RequestBattle(f, g, n) != true)
                     { Finish(false, "the battle couldn't be asked for (use --battle=FIELD,GROUP,FORMATION)"); yield break; }
+                    Stage("aspect battle menu", 90, "the battle command menu");
                     while (!(host.View.Current is { } s && s.World.Battle && s.Menus.BattleIds.Length >= 2
                              && Ui.Instance is { } u && u.Battle.Commands.Cursor >= 0))
                     {
@@ -115,6 +143,7 @@ namespace FFXU.Runtime.SelfTests
                     // faded in first (devsave 7 can still be dark after 1 s; the menu itself then passes the lit check):
                     // lit, and steady between two looks 0.25 s apart (no fade still running)
                     float lastLit = -100;
+                    Stage("aspect esc lit", 90, "the room to be lit and steady");
                     while (true)
                     {
                         yield return new WaitForEndOfFrame();
@@ -127,6 +156,7 @@ namespace FFXU.Runtime.SelfTests
                         yield return new WaitForSeconds(0.25f);
                     }
                     if (Ui.Instance is not { } ui || host.Game is not { } game) { Finish(false, "no UI"); yield break; }
+                    Stage("aspect esc menu", 15, "the Esc menu to open");
                     if (_scene == "settings") ui.Pause.OpenSettings();
                     else ui.Pause.Open(host, game, false);
                     for (int i = 0; i < 30 && !ui.Pause.Blocking; i++) yield return null;
@@ -137,6 +167,7 @@ namespace FFXU.Runtime.SelfTests
                 case "fieldmenu":
                     yield return new WaitForSeconds(1);
                     host.Tap(0x2f, 0.25); // V (triangle): open the field menu
+                    Stage("aspect field menu", 30, "the field menu to open");
                     while (Ui.Instance?.Field.Choices.Shown != true)
                     {
                         if (TimedOut()) { Finish(false, "the field menu didn't open"); yield break; }
@@ -162,6 +193,7 @@ namespace FFXU.Runtime.SelfTests
                     yield return new WaitForSeconds(0.5f);
                     break;
                 case "movie":
+                    Stage("aspect movie", 90, "a movie to play");
                     while (MovieView.Instance is not { IsActive: true })
                     {
                         if (TimedOut()) { Finish(false, "no movie (use a save that plays one, e.g. --devsave=22)"); yield break; }
@@ -171,6 +203,7 @@ namespace FFXU.Runtime.SelfTests
                     hold = false;
                     break;
                 case "cutscene":
+                    Stage("aspect cutscene", 90, "a cutscene to play");
                     while (!(host.View.Current is { } s && !string.IsNullOrEmpty(s.World.Level)
                              && Viewport.IsCutscene(s.World.PlayerControl, s.World.Battle, s.World.MapChange, s.World.SceneLoading)
                              && MovieView.Instance is not { IsActive: true }))
@@ -186,6 +219,7 @@ namespace FFXU.Runtime.SelfTests
             }
             // a scene starts dark (a movie's first seconds, a room's fade-in): wait for a picture before the first size
             deadline = Time.realtimeSinceStartupAsDouble + 90;
+            Stage($"aspect {_scene} picture", 90, "the scene to show a lit picture");
             while (true)
             {
                 yield return new WaitForEndOfFrame();
@@ -202,6 +236,7 @@ namespace FFXU.Runtime.SelfTests
             {
                 foreach (var size in _sizes)
                 {
+                    Stage($"aspect size {size.x}x{size.y}", Math.Max(15, _costSeconds + 15), "the size to settle and its picture");
                     Screen.SetResolution(size.x, size.y, FullScreenMode.Windowed);
                     double since = Time.realtimeSinceStartupAsDouble;
                     bool asked = false;
@@ -377,6 +412,7 @@ namespace FFXU.Runtime.SelfTests
 
         private void Finish(bool ok, string why)
         {
+            _finished = true;
             string line = $"ffx selftest: {(ok ? "PASS" : "FAIL")} (selftest-aspects: {why})";
             if (ok) Debug.Log(line); else Debug.LogError(line);
             Application.Quit(ok ? 0 : 1);
