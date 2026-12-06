@@ -181,6 +181,7 @@ float4 Frag(Varyings i):SV_Target {
     c*=i.colour;
     #else
     c*=_VertexColour;
+    c.rgb*=FfxuMapShadow(c.rgb,i.world,i.normal);
     #endif
     clip(c.a-_AlphaThreshold); return float4(OutputColour(c.rgb),c.a);
 #elif FFX_WATER && FFXU_WATER_CLEAR
