@@ -267,9 +267,31 @@ namespace FFXU.Runtime
 
         private void OnDisable()
         {
+            StopMeasuring();
+            ReleasePendingShots();
             if (!_held && _box == null) return;
             Release();
             _state = State.Idle;
+            _dumpBuilder = null;
+            _dumpIndex = 0;
+        }
+
+        private void OnDestroy()
+        {
+            StopMeasuring();
+            ReleasePendingShots();
+            if (Instance == this) Instance = null;
+        }
+
+        private void ReleasePendingShots()
+        {
+            for (int i = _shots.Count - 1; i >= 0; i--)
+            {
+                var (_, texture, asked, _) = _shots[i];
+                asked.TrySetResult(null);
+                RenderTexture.ReleaseTemporary(texture);
+            }
+            _shots.Clear();
         }
 
         // ---- open ---------------------------------------------------------------------------------------------------------
@@ -675,6 +697,7 @@ namespace FFXU.Runtime
         {
             if (_state != State.Open) return;
             Release();
+            StopMeasuring();
             _state = State.Idle;
             _data = null;
             _dumpBuilder = null;
@@ -838,6 +861,7 @@ namespace FFXU.Runtime
 
         private void StartMeasuring()
         {
+            if (_measuring) StopMeasuring();
             _work.Clear(); _renderTimes.Clear(); _gpuTimes.Clear(); _heavy.Clear(); _stages.Clear();
             _keyFrameMs = -1;
             _keyFrame = Time.frameCount;
