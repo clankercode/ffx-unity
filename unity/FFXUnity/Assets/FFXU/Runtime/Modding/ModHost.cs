@@ -40,6 +40,15 @@ namespace FFXU.Modding
         string BindKey(string modId, string modName, string name, string key, string label);
         /// <summary>Lane B91: the mod's key binds go (it stopped or reloads).</summary>
         void ReleaseKeys(string modId);
+        /// <summary>Lane B134 (API 3): reads a monster record as UTF-8 JSON (null when unavailable).</summary>
+        string ReadMonsterJson(int id);
+        /// <summary>Lane B134 (API 3): registers a live file override for <paramref name="archivePath"/> from a validated
+        /// file inside the mod's folder. Null on success, else error message.</summary>
+        string RegisterFileOverride(string modId, string archivePath, string hostPath);
+        /// <summary>Lane B134 (API 3): clears one live file override owned by <paramref name="modId"/>.</summary>
+        bool ClearFileOverride(string modId, string archivePath);
+        /// <summary>Lane B134 (API 3): clears every live file override owned by <paramref name="modId"/>.</summary>
+        void ClearFileOverrides(string modId);
     }
 
     /// <summary>
@@ -95,6 +104,11 @@ end";
             public bool Enabled;
             /// <summary>Loaded and running (enabled and not failed).</summary>
             public bool Running;
+            /// <summary>Lane B134: number of game archive files under <c>files/</c> (or legacy <c>ffx_ps2/</c>/<c>ffx_data/</c>).</summary>
+            public int FileCount;
+            /// <summary>Lane B134: true when this mod has a Lua entry script (false for pure file mods).</summary>
+            public bool HasScript;
+            public bool HasFiles => FileCount > 0;
             /// <summary>Why it stopped, or "" (cleared by a reload).</summary>
             public string Error = "";
             internal Script Script;
@@ -214,22 +228,49 @@ end";
         {
             var m = new Mod { Id = id, Name = id, Folder = Path.Combine(RootOf(id) ?? Folder, id) };
             m.Bundled = RootOf(id) is string root && root != Folder;
+            m.FileCount = Runtime.FileModDiscovery.CountGameFiles(m.Folder);
             int at = 0;
             while (at < _mods.Count && string.CompareOrdinal(_mods[at].Id, id) < 0) at++;
             _mods.Insert(at, m);
             Version++;
             string manifestPath = Path.Combine(m.Folder, ModManifest.FileName);
-            if (!File.Exists(manifestPath)) { m.Enabled = _choice(id) ?? true; return Fail(m, "no mod.toml in the folder"); }
+            if (!File.Exists(manifestPath))
+            {
+                if (m.HasFiles)
+                {
+                    // File-only mod without mod.toml (ffx-rust / FFX Studio layout): off until enabled on Settings › Mods.
+                    m.Manifest = new ModManifest { Id = id, Name = id, Version = "", Api = 1, Enabled = false };
+                    m.Enabled = _choice(id) ?? false;
+                    m.HasScript = false;
+                    m.Running = m.Enabled;
+                    if (m.Running) _services.Log(id, $"file mod {m.Name} ({m.FileCount} file(s))", false);
+                    return m;
+                }
+                m.Enabled = _choice(id) ?? true;
+                return Fail(m, "no mod.toml in the folder");
+            }
             if (!IsInsideFolder(m.Folder, manifestPath)) { m.Enabled = _choice(id) ?? true; return Fail(m, "mod.toml points outside the mod's folder"); }
             string text;
             try { text = File.ReadAllText(manifestPath); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { m.Enabled = _choice(id) ?? true; return Fail(m, "mod.toml: " + e.Message); }
             m.Manifest = ModManifest.Parse(text, id, out string error);
+            if (m.Manifest == null && m.HasFiles && !File.Exists(Path.Combine(m.Folder, ModManifest.DefaultEntry)))
+                m.Manifest = ModManifest.ParseFileMod(text, id, out error);
             if (m.Manifest == null) { m.Enabled = _choice(id) ?? true; return Fail(m, error); }
             m.Name = m.Manifest.Name;
             m.Version = m.Manifest.Version;
             m.Enabled = _choice(id) ?? m.Manifest.Enabled;
             if (!m.Enabled) return m;
+            string defaultEntryPath = Path.Combine(m.Folder, m.Manifest.Entry.Replace('/', Path.DirectorySeparatorChar));
+            if (m.HasFiles && !m.Manifest.ExplicitEntry && !File.Exists(defaultEntryPath))
+            {
+                // Pure file mod (mod.toml + files/, no main.lua): valid without a Lua script.
+                m.HasScript = false;
+                m.Running = true;
+                _services.Log(id, $"file mod {m.Name} ({m.FileCount} file(s))", false);
+                return m;
+            }
+            m.HasScript = true;
             if (!ReadScript(m, m.Manifest.Entry, out string source, out error)) return Fail(m, error);
             Dictionary<string, object> settings;
             try { settings = Settings(m); }
@@ -455,6 +496,7 @@ end";
             ui.Set("toast", DynValue.NewCallback((c, a) => { if (m.Manifest.Api >= 2) UiCall(m, "toast"); _services.Toast(m.Id, Clip(a.AsType(0, "toast", DataType.String).String, ToastLength), false); return DynValue.Nil; }, "toast"));
             BattlersTables(m); // lanes B91/B92: every mod
             if (m.Manifest.Api >= 2) Api2(m, ffxu, ui); // lane B91
+            if (m.Manifest.Api >= 3) Api3(m, ffxu); // lane B134
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -486,6 +528,9 @@ end";
 
         private DynValue ReadOnly(Mod m, Table data, string what)
         {
+            // review B134: from inside a mod's call (ffxu.data.monster) the call's own budget keeps counting; a Begin/End
+            // here would reset it and then switch it off, so the rest of that call could loop for ever
+            if (m.Budget.Active) return m.Script.Call(m.ReadOnly, DynValue.NewTable(data), DynValue.NewString(what));
             m.Budget.Begin(LoadBudgetMs);
             try { return m.Script.Call(m.ReadOnly, DynValue.NewTable(data), DynValue.NewString(what)); }
             finally { m.Budget.End(); }
@@ -786,6 +831,7 @@ end";
             bool was = m.Running || m.Script != null;
             if (m.Script != null && m.Store != null) KeepStore(m);
             StopApi2(m);
+            StopApi3(m);
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();

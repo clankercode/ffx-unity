@@ -14,6 +14,7 @@ ffx-host = { version = "0.1.0", registry = "ffx-rust", default-features = false 
 ffx-bridge = { version = "0.1.0", registry = "ffx-rust", default-features = false }
 ffx-battle = { version = "0.1.0", registry = "ffx-rust", default-features = false }
 ffx-kernel = { version = "0.1.0", registry = "ffx-rust", default-features = false }
+ffx-monster = { version = "0.1.0", registry = "ffx-rust" }
 ffx-system = { version = "0.1.0", registry = "ffx-rust", default-features = false }
 ffx-menu = { version = "0.1.0", registry = "ffx-rust", default-features = false }
 ffx-script = { version = "0.1.0", registry = "ffx-rust", default-features = false }
