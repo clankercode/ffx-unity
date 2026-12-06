@@ -41,12 +41,14 @@ namespace FFXU.Runtime.RoomMap
         private static readonly int TexId = Shader.PropertyToID("_Tex");
         private readonly List<Entry> _entries = new();
 
-        /// <summary><paramref name="copy"/> draws <paramref name="source"/>'s texture from now on.</summary>
-        internal void Add(Material source, Material copy)
+        /// <summary><paramref name="copy"/> draws <paramref name="source"/>'s texture from now on; returns true when <paramref name="copy"/>'s texture changed.</summary>
+        internal bool Add(Material source, Material copy)
         {
             var texture = source.GetTexture(TexId);
-            copy.SetTexture(TexId, texture);
+            bool changed = !ReferenceEquals(copy.GetTexture(TexId), texture);
+            if (changed) copy.SetTexture(TexId, texture);
             _entries.Add(new Entry(source, copy, texture));
+            return changed;
         }
 
         /// <summary>Gives each copy the texture its source has now; how many changed. One comparison a material, nothing allocated.</summary>
@@ -111,8 +113,8 @@ namespace FFXU.Runtime.RoomMap
         {
             string family = material.shader != null ? material.shader.name : "";
             if (family == "FFXU/Classic/Water") return SurfaceKind.Solid;
-            // lane R6: Remastered plants use FFXU/Foliage/Map; lane R9: Remastered opaque map surfaces use FFXU/Flora/MossMap
-            if (family != "FFXU/Classic/Map" && family != "FFXU/Foliage/Map" && family != "FFXU/Flora/MossMap" || !material.HasProperty("_DstBlend")) return SurfaceKind.None;
+            // lane R6: Remastered plants use FFXU/Foliage/Map; lane R9/R12: Remastered map surfaces use FFXU/Flora/MossMap & FFXU/Flora/PathMap
+            if (family != "FFXU/Classic/Map" && family != "FFXU/Foliage/Map" && family != "FFXU/Flora/MossMap" && family != "FFXU/Flora/PathMap" || !material.HasProperty("_DstBlend")) return SurfaceKind.None;
             return Of((BlendMode)(int)material.GetFloat("_SrcBlend"), (BlendMode)(int)material.GetFloat("_DstBlend"),
                 (BlendOp)(int)material.GetFloat("_BlendOp"), material.GetFloat("_ZWrite") > .5f);
         }
@@ -212,6 +214,9 @@ namespace FFXU.Runtime.RoomMap
         private readonly List<RoomLayer> _layers = new();
         private readonly Dictionary<Material, (Material? Material, bool Layer)> _surfaces = new();
         private readonly SurfaceTextures _textured = new(); // lane B19
+        private readonly List<Material> _matScratch = new(); // lane B129: zero-alloc material rebind
+        private readonly HashSet<Material> _reboundCopies = new();
+        private static readonly int SurfaceTexId = Shader.PropertyToID("_Tex");
         private readonly Dictionary<Texture, bool> _films = new();
         private readonly List<Texture> _pendingFilmTextures = new();
         private readonly HashSet<Texture> _pendingFilmSet = new();
@@ -409,6 +414,51 @@ namespace FFXU.Runtime.RoomMap
         }
         /// <summary>For the checks: how many times one of the map's materials took another texture since the start.</summary>
         internal int TextureChanges { get; private set; }
+
+        /// <summary>
+        /// Lane B129: re-reads each room renderer's current <c>sharedMaterials</c> and rebinds <see cref="_textured"/>
+        /// to those live material instances after a look (F7) or Foliage/Path quality switch in the same room.
+        /// Reuses the existing map material copies (no shader/material creation, no <c>ReadPixels</c>, zero allocations).
+        /// </summary>
+        internal int RebindMaterials()
+        {
+            _textured.Clear();
+            _reboundCopies.Clear();
+            int changed = 0;
+            for (int i = 0; i < _room.Count; i++)
+            {
+                var part = _room[i];
+                if (part.Renderer == null) continue;
+                _matScratch.Clear();
+                part.Renderer.GetSharedMaterials(_matScratch);
+                for (int k = 0; k < part.Materials.Length && k < _matScratch.Count; k++)
+                {
+                    var copy = part.Materials[k];
+                    var src = _matScratch[k];
+                    if (copy == null || src == null || !src.HasProperty(SurfaceTexId) || !_reboundCopies.Add(copy)) continue;
+                    if (_textured.Add(src, copy)) changed++;
+                }
+            }
+            for (int i = 0; i < _layers.Count; i++)
+            {
+                var layer = _layers[i];
+                if (layer.Renderer == null || layer.Material == null) continue;
+                _matScratch.Clear();
+                layer.Renderer.GetSharedMaterials(_matScratch);
+                if (layer.Sub < 0 || layer.Sub >= _matScratch.Count) continue;
+                var src = _matScratch[layer.Sub];
+                if (src == null || !src.HasProperty(SurfaceTexId) || !_reboundCopies.Add(layer.Material)) continue;
+                if (_textured.Add(src, layer.Material)) changed++;
+            }
+            _matScratch.Clear();
+            _reboundCopies.Clear();
+            if (changed > 0)
+            {
+                TextureChanges += changed;
+                _live.HasBase = _still.HasBase = false;
+            }
+            return changed;
+        }
 
         private static bool CanAsyncFilmProbe() =>
             SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null && SystemInfo.supportsAsyncGPUReadback;
