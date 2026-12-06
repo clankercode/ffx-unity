@@ -139,7 +139,12 @@ namespace FFXU.Runtime.UI
                 {
                     if (n.Age < 1 || n.Age >= n.Life) continue;
                     var a = ActorOf(s, n.Battler);
-                    if (_popCount == _pops.Count) _pops.Add(new Pop(Ui.Label(_root, "ui-pop")));
+                    if (_popCount == _pops.Count)
+                    {
+                        var label = Ui.Label(_root, "ui-pop");
+                        UiOrder.PlaceUnderFront(label); // over battle HUD, under Esc menu / toasts / bug report
+                        _pops.Add(new Pop(label));
+                    }
                     // several over one battler (the damage and "Overkill") stack instead of covering each other
                     int above = 0;
                     for (int i = 0; i < _popCount; i++) if (_pops[i].Battler == n.Battler) above++;

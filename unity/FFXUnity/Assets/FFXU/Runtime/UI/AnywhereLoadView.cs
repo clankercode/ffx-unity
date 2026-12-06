@@ -73,6 +73,7 @@ namespace FFXU.Runtime.UI
 
         internal AnywhereLoadView()
         {
+            name = "saves-layer";
             AddToClassList("ui-dimmer");
             var area = SafeArea.Create(this, SafeAreaRole.Menu); // lane B11 / B84
             area.style.justifyContent = Justify.Center;

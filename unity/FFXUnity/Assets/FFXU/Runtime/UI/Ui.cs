@@ -520,7 +520,7 @@ namespace FFXU.Runtime.UI
                 // Keep the menu, the Saves page and the save toast after them. The windows themselves are not moved:
                 // closing the menu shows them again exactly as they were. (The HUD is translated off instead, because
                 // the glass is too clear to hide it.)
-                if (NameEntry.Open) UiOrder.Forward(NameEntry.Layer);
+                if (NameEntry.Open) UiOrder.Settle(NameEntry.Layer);
                 if (Pause.Blocking || _menuSaves || _saveScreen != 0)
                     KeepMenuAbove(Pause.Layer.parent, Pause.Layer, _saves, _noticeLayer);
                 if (!wasPause && Pause.Blocking) _pauseThumbnail = _lastFieldThumbnail;
