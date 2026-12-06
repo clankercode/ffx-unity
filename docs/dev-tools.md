@@ -141,6 +141,8 @@ Real-time shadows in the Remastered look (lane R7, `unity/FFXUnity/Assets/FFXU/R
 
 `--selftest-shadows --devsave=N --assume-focus` holds the game in each room and takes pictures with Off, Low and High at the same update (`shadow-shots/<room>-off|low|high.png` in the data folder), logs the room's light (`ffx selftest shadows: <room> ...: travel ... elevation ... strength ...`), and fails when a room with a strength above 0.05 changes fewer than 200 pixels. `--shadow-rooms=MAP,...` walks on to those map numbers (the room check's walker) and repeats there. `--shadow-walk=S` holds the forward key for S seconds in Third person with the view orbiting, every frame kept as a JPEG at a 60 fps cap (`shadow-shots/walk-<room>/`). `--shadow-cost=S` measures S seconds each of Off, Low, High and Off again, uncapped and held (`ffx shadows: cost` lines, `shadow-shots/cost.txt`): use it on an `--exclusive` GPU run.
 
+`--selftest-underwater --devsave=7 --assume-focus` (lanes R8, B93) checks the underwater look in Besaid's fight: the game's overlay left out (by its id or found by kind), the look at strength, the clock steady; `--underwater=off` and `--look=classic` expect the game's overlay instead (`--underwater-expect=off`). `--battle=F,G,N` starts another fight (Echuilles: dev save 12, `--battle=9,1,0`). `--underwater-dry=MAP` warps to that room and passes only if it stays dry (Kilika's tavern and inn: `--devsave=13 --underwater-dry=151` or `152`). `--underwater-cost=S` measures Off, R8, Clear and Atmospheric for S seconds each (an `--exclusive` run). `--underwater-preset=r8|clear|atmospheric` draws that preset whatever the setting; `--underwater-probe` logs the screen layers and the water bits. More in `Assets/FFXU/Runtime/Look/Underwater/README.md`.
+
 `--shadows-classic-map-only` (dev builds) counts only `FFXU/Classic/Map` materials as map casters, as before lane
 B65, so a planted room's props drop out after Shadows Off then On (`bsvr00`: 6 casters instead of 21). It exists
 for before-and-after pictures.
@@ -607,7 +609,11 @@ rules found. `--foliage-walk=20,41` walks on to those maps first (a picture pair
 the third-person camera for the pictures; `--foliage-clip=S` keeps every frame at a 60 fps cap for S seconds while
 the leader walks (`clip/0000.jpg`..., `ffmpeg -framerate 60`); `--foliage-cost=S` measures the look on against off,
 S seconds a phase, uncapped (use `--exclusive`). Fails when a Besaid room has no plant. See
-`Runtime/Look/Foliage/README.md`. `--flora-seabed-log` (dev builds) prints one `ffx flora seabed:` line per
+`Runtime/Look/Foliage/README.md`. `--foliage-r12` (lane R12) captures `classic`, `before-r12` (R9 Remastered),
+`path-only`, and `after-r12` (full R12) pictures plus `paving` and `vines` views and measures R12's incremental
+`classic` / `before-r12` / `+path-detail` / `+vines` cost (mean, p95, p99); `--foliage-orbit-clip=S` captures S seconds
+at full resolution and 60 fps while orbiting the third-person camera (`orbit-clip/0000.jpg`...); `--vines=on|off` and
+`--path-detail=on|off` override those live Graphics rows for a run. `--flora-seabed-log` (dev builds) prints one `ffx flora seabed:` line per
 seabed candidate part: its bounds, the water level, the normals, and the share of triangles that mirror about the
 water onto land above it (`reflection=True` parts get no sea plants, lane B65).
 
