@@ -619,22 +619,42 @@ namespace FFXU.Runtime.Looks.Foliage
             }
         }
 
+        /// <summary>Lane B75: exposes both classic and foliage/moss materials for progressive look-switch shader warm-up.</summary>
+        internal void CollectWarmMaterials(HashSet<Material> into)
+        {
+            foreach (var kv in _materials)
+            {
+                if (kv.Key != null) into.Add(kv.Key);
+                if (kv.Value.Look != null) into.Add(kv.Value.Look);
+            }
+            foreach (var kv in _mossMaterials)
+            {
+                if (kv.Key != null) into.Add(kv.Key);
+                if (kv.Value != null) into.Add(kv.Value);
+            }
+        }
+
         /// <summary>Where the generated grass stands (world space, a sample of the blades).</summary>
         internal IReadOnlyList<Vector3> GrassPoints => (IReadOnlyList<Vector3>?)_grass?.Samples ?? Array.Empty<Vector3>();
+
+        private static readonly int ApplySlot = LiveLookProfile.Register("FFXU.LiveLook.Foliage");
 
         /// <summary>Shows the foliage look (true) or the game's own materials and meshes (false), in the room as set.</summary>
         public void Apply(bool on)
         {
-            _on = on;
-            foreach (var s in _swaps)
+            using (LiveLookProfile.Enter(ApplySlot))
             {
-                if (s.Renderer == null) continue;
-                s.Renderer.sharedMaterials = !on ? s.Classic : (MossOn ? s.WithMoss : s.Foliage);
-                if (s.HasPlants)
+                _on = on;
+                foreach (var s in _swaps)
                 {
-                    var mesh = on ? s.FoliageMesh : s.ClassicMesh;
-                    if (s.Filter != null) s.Filter.sharedMesh = mesh;
-                    else if (s.Skin != null) s.Skin.sharedMesh = mesh;
+                    if (s.Renderer == null) continue;
+                    s.Renderer.sharedMaterials = !on ? s.Classic : (MossOn ? s.WithMoss : s.Foliage);
+                    if (s.HasPlants)
+                    {
+                        var mesh = on ? s.FoliageMesh : s.ClassicMesh;
+                        if (s.Filter != null) s.Filter.sharedMesh = mesh;
+                        else if (s.Skin != null) s.Skin.sharedMesh = mesh;
+                    }
                 }
             }
         }
