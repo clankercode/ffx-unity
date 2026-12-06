@@ -396,6 +396,39 @@ end)");
         }
 
         [Test]
+        public void SlowNativeCallsCannotHideUnderFreeSteps()
+        {
+            // A mod calling heavy string ops or large UI specs in a short loop (< FreeSteps Lua instructions) must still
+            // count its native work and stop once its time budget expires.
+            Write("rep-loop", "local s = string.rep('a', 400000) ffxu.on('update', function() for i = 1, 2000 do local _ = string.rep('x', 400000) end end)", Toml2("rep-loop"));
+            Write("cat-loop", "local s = string.rep('a', 400000) ffxu.on('update', function() for i = 1, 2000 do local _ = s .. s end end)", Toml2("cat-loop"));
+            Write("up-loop", "local s = string.rep('a', 400000) ffxu.on('update', function() for i = 1, 2000 do local _ = string.upper(s) end end)", Toml2("up-loop"));
+            Write("ui-big", @"
+local rows = {} for i = 1, 64 do rows[i] = 'row ' .. i end
+local items = {} for i = 1, 48 do items[i] = {'list', rows} end
+ffxu.on('update', function() for i = 1, 200 do ffxu.ui.window('w', { items = items }) end end)", Toml2("ui-big"));
+            var host = Load();
+            // Spend warm-up calls so the normal event budget applies (tight budgets keep the test fast).
+            double prevLoad = ModHost.LoadBudgetMs, prevEvent = ModHost.EventBudgetMs;
+            ModHost.LoadBudgetMs = 50;
+            ModHost.EventBudgetMs = 1;
+            try
+            {
+                for (int i = 0; i < ModHost.WarmUpCalls + 1; i++)
+                {
+                    host.BeginFrame();
+                    host.Fire(ModEvent.Update);
+                }
+            }
+            finally { ModHost.LoadBudgetMs = prevLoad; ModHost.EventBudgetMs = prevEvent; }
+            foreach (var id in new[] { "rep-loop", "cat-loop", "up-loop", "ui-big" })
+            {
+                Assert.That(host.Find(id).Running, Is.False, id + " must be stopped by its budget");
+                Assert.That(host.Find(id).Error, Does.Contain("budget"), id + ": " + host.Find(id).Error);
+            }
+        }
+
+        [Test]
         public void NativeCapsStopHugeAllocationsAndPatternDos()
         {
             Write("concat", "local s = string.rep('x', 500000); ffxu.on('update', function() local _ = table.concat({s, s, s}) end)");
@@ -930,6 +963,8 @@ ffxu.log('set ' .. tostring(ffxu.ui.set('nope', 'x', 1)))", Toml2("bad"));
         public void TheUiBudgetStopsAModThatFloodsIt()
         {
             Write("flood", "ffxu.on('update', function() for i = 1, 1000 do pcall(ffxu.ui.window, 'w', {}) end end)", Toml2("flood"));
+            Write("coro-flood", "ffxu.on('update', function() local co = coroutine.create(function() for i = 1, 500 do ffxu.ui.window('w', {}) end end) coroutine.resume(co) end)", Toml2("coro-flood"));
+            Write("toast-flood", "ffxu.on('update', function() for i = 1, 500 do ffxu.ui.toast('x') end end)", Toml2("toast-flood"));
             Write("zz-fine", "ffxu.on('update', function() ffxu.ui.window('w', { items = { {'text', 'ok'} } }) end)", Toml2("zz-fine"));
             var host = Load();
             host.BeginFrame();
@@ -937,6 +972,10 @@ ffxu.log('set ' .. tostring(ffxu.ui.set('nope', 'x', 1)))", Toml2("bad"));
             Assert.That(host.Find("flood").Running, Is.False, "a pcall doesn't catch the UI budget");
             Assert.That(host.Find("flood").Error, Does.Contain("UI budget"));
             Assert.That(host.Find("flood").OpenWindows, Is.Empty, "its windows went with it");
+            Assert.That(host.Find("coro-flood").Running, Is.False, "coroutine.resume must not swallow the UI budget");
+            Assert.That(host.Find("coro-flood").Error, Does.Contain("UI budget"));
+            Assert.That(host.Find("toast-flood").Running, Is.False, "ffxu.ui.toast counts against the API 2 UI budget");
+            Assert.That(host.Find("toast-flood").Error, Does.Contain("UI budget"));
             Assert.That(host.Find("zz-fine").Running, Is.True);
             // the budget is per frame: the next frame starts again
             for (int f = 0; f < 3; f++)

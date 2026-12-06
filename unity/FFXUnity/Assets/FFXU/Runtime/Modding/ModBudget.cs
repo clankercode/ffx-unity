@@ -29,7 +29,7 @@ namespace FFXU.Modding
 
         private static readonly DebuggerAction Run = new DebuggerAction { Action = DebuggerAction.ActionType.Run };
         private static readonly List<DynamicExpression> NoWatches = new List<DynamicExpression>();
-        private long _deadline, _instructions, _limit, _nativeChecks;
+        private long _deadline, _instructions, _limit, _nativeSteps;
         private int _untilClock;
         private bool _active;
 
@@ -37,17 +37,17 @@ namespace FFXU.Modding
         public bool Tripped { get; private set; }
         /// <summary>The budget of the call that runs now, in milliseconds.</summary>
         public double BudgetMs { get; private set; }
-        /// <summary>The work the last call did, in steps: its Lua instructions plus its native helpers' checks
-        /// (<see cref="Check"/>, one per 256 native steps) times 256. A count, so the tests that a runaway call was cut
-        /// off don't depend on the machine's load (lane B91: the wall-clock assertion flaked under load).</summary>
-        public long Steps => _instructions + _nativeChecks * ClockEvery;
+        /// <summary>The work the last call did, in steps: its Lua instructions plus its native work (<see cref="Check"/>,
+        /// one per 256 native steps, and <see cref="Charge"/> for heavy native calls). A count, so the tests that a
+        /// runaway call was cut off don't depend on the machine's load (lane B91: the wall-clock assertion flaked under load).</summary>
+        public long Steps => _instructions + _nativeSteps;
 
         public void Begin(double milliseconds)
         {
             BudgetMs = milliseconds;
             _deadline = Stopwatch.GetTimestamp() + (long)(milliseconds * Stopwatch.Frequency / 1000.0);
             _instructions = 0;
-            _nativeChecks = 0;
+            _nativeSteps = 0;
             _limit = MostInstructions;
             _untilClock = ClockEvery;
             Tripped = false;
@@ -57,11 +57,15 @@ namespace FFXU.Modding
         public void End() => _active = false;
 
         /// <summary>Checks the deadline inside a long-running native helper (pattern matching, table.concat).</summary>
-        public void Check()
+        public void Check() => Charge(ClockEvery);
+
+        /// <summary>Accounts for <paramref name="steps"/> of native work (large strings, window specs, file checks) and
+        /// enforces the deadline once <see cref="FreeSteps"/> is passed, so slow native calls cannot hide behind FreeSteps.</summary>
+        public void Charge(long steps)
         {
-            if (!_active) return;
-            _nativeChecks++;
-            if (!Tripped && (Steps < FreeSteps || Stopwatch.GetTimestamp() < _deadline)) return;
+            if (!_active || steps <= 0) return;
+            _nativeSteps += steps;
+            if (!Tripped && Steps < _limit && (Steps < FreeSteps || Stopwatch.GetTimestamp() < _deadline)) return;
             Tripped = true;
             throw Over();
         }
@@ -73,7 +77,7 @@ namespace FFXU.Modding
             ++_instructions;
             if (--_untilClock > 0 && _instructions < _limit) return false;
             _untilClock = ClockEvery;
-            if (_instructions < _limit && (Steps < FreeSteps || Stopwatch.GetTimestamp() < _deadline)) return false;
+            if (Steps < _limit && (Steps < FreeSteps || Stopwatch.GetTimestamp() < _deadline)) return false;
             Tripped = true;
             throw Over();
         }

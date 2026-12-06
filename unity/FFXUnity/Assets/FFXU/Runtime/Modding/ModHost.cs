@@ -359,7 +359,18 @@ end";
             if (g.Get("string").Table is Table str)
             {
                 str.Remove("dump");
-                str.Set("rep", DynValue.NewCallback(StringRep, "rep"));
+                str.Set("rep", DynValue.NewCallback((c, a) => StringRep(m, c, a), "rep"));
+                GuardStringWork(m, str, "upper");
+                GuardStringWork(m, str, "lower");
+                GuardStringWork(m, str, "reverse");
+                GuardStringWork(m, str, "sub");
+                GuardStringWork(m, str, "format");
+                GuardStringWork(m, str, "gsub");
+                GuardStringWork(m, str, "find");
+                GuardStringWork(m, str, "match");
+                GuardStringWork(m, str, "byte");
+                GuardStringWork(m, str, "unicode");
+                GuardStringWork(m, str, "contains");
             }
             // rawset and mutating table.* helpers would write past a read-only view's __newindex: refused on protected tables
             var rawset = g.Get("rawset");
@@ -378,6 +389,7 @@ end";
                     tbl.Set("sort", DynValue.NewCallback((c, a) =>
                     {
                         DenyReadOnly(a[0], "table.sort");
+                        if (a[0].Type == DataType.Table) m.Budget.Charge(a[0].Table.Length);
                         if (m.SortDepth >= MaxSortDepth)
                             throw new ScriptRuntimeException("table.sort: too deeply nested");
                         m.SortDepth++;
@@ -389,7 +401,7 @@ end";
                 var origUnpack = tbl.Get("unpack");
                 if (!origUnpack.IsNil())
                 {
-                    var safeUnpack = DynValue.NewCallback((c, a) => TableUnpack(origUnpack, c, a), "unpack");
+                    var safeUnpack = DynValue.NewCallback((c, a) => TableUnpack(m, origUnpack, c, a), "unpack");
                     tbl.Set("unpack", safeUnpack);
                     if (!g.Get("unpack").IsNil()) g.Set("unpack", safeUnpack);
                 }
@@ -420,8 +432,8 @@ end";
 
             var ui = new Table(script);
             ui.Set("panel", DynValue.NewCallback((c, a) => Panel(m, a), "panel"));
-            ui.Set("hide_panel", DynValue.NewCallback((c, a) => { _services.SetPanel(m.Id, null, null); return DynValue.Nil; }, "hide_panel"));
-            ui.Set("toast", DynValue.NewCallback((c, a) => { _services.Toast(m.Id, Clip(a.AsType(0, "toast", DataType.String).String, ToastLength), false); return DynValue.Nil; }, "toast"));
+            ui.Set("hide_panel", DynValue.NewCallback((c, a) => { if (m.Manifest.Api >= 2) UiCall(m, "hide_panel"); _services.SetPanel(m.Id, null, null); return DynValue.Nil; }, "hide_panel"));
+            ui.Set("toast", DynValue.NewCallback((c, a) => { if (m.Manifest.Api >= 2) UiCall(m, "toast"); _services.Toast(m.Id, Clip(a.AsType(0, "toast", DataType.String).String, ToastLength), false); return DynValue.Nil; }, "toast"));
             BattlersTables(m); // lanes B91/B92: every mod
             if (m.Manifest.Api >= 2) Api2(m, ffxu, ui); // lane B91
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
@@ -484,7 +496,26 @@ end";
             }
         }
 
-        private static DynValue StringRep(ScriptExecutionContext c, CallbackArguments a)
+        private static void GuardStringWork(Mod m, Table str, string name)
+        {
+            var original = str.Get(name);
+            if (original.Type != DataType.ClrFunction) return;
+            var fn = original.Callback.ClrCallback;
+            str.Set(name, DynValue.NewCallback((c, a) =>
+            {
+                long chars = 0;
+                for (int i = 0; i < a.Count; i++)
+                    if (a[i].Type == DataType.String) chars += a[i].String.Length;
+                if (chars >= 256) m.Budget.Charge(chars >> 4);
+                var res = fn(c, a);
+                if (res.Type == DataType.String && res.String.Length >= 256) m.Budget.Charge(res.String.Length >> 4);
+                else if (res.Type == DataType.Tuple && res.Tuple.Length > 0 && res.Tuple[0].Type == DataType.String && res.Tuple[0].String.Length >= 256)
+                    m.Budget.Charge(res.Tuple[0].String.Length >> 4);
+                return res;
+            }, name));
+        }
+
+        private static DynValue StringRep(Mod m, ScriptExecutionContext c, CallbackArguments a)
         {
             string s = a.AsType(0, "rep", DataType.String).String;
             double n = a.AsType(1, "rep", DataType.Number).Number;
@@ -496,6 +527,7 @@ end";
             double size = n * s.Length + (n - 1) * sep.Length;
             if (!(size <= MaxStringLength)) throw new ScriptRuntimeException("string.rep: the result would be over 1 MiB");
             int count = (int)n;
+            m.Budget.Charge(Math.Max(count, (long)size >> 4));
             var b = new StringBuilder((int)size);
             for (int i = 0; i < count; i++) { if (i != 0) b.Append(sep); b.Append(s); }
             return DynValue.NewString(b.ToString());
@@ -533,13 +565,14 @@ end";
                 long add = (i != start ? (long)sep.Length : 0) + s.Length;
                 if ((long)sb.Length + add > MaxStringLength)
                     throw new ScriptRuntimeException("table.concat: the result would be over 1 MiB");
+                if (add >= 256) m.Budget.Charge(add >> 4);
                 if (i != start) sb.Append(sep);
                 sb.Append(s);
             }
             return DynValue.NewString(sb.ToString());
         }
 
-        private static DynValue TableUnpack(DynValue original, ScriptExecutionContext c, CallbackArguments a)
+        private static DynValue TableUnpack(Mod m, DynValue original, ScriptExecutionContext c, CallbackArguments a)
         {
             DynValue vlist = a.AsType(0, "unpack", DataType.Table, false);
             DynValue vi = a.AsType(1, "unpack", DataType.Number, true);
@@ -551,6 +584,7 @@ end";
             long ij = vj.IsNil() ? TableLength(c, vlist) : (long)vj.Number;
             if (ij >= ii && ij - ii + 1 > MaxUnpack)
                 throw new ScriptRuntimeException($"table.unpack: too many results to unpack (max {MaxUnpack})");
+            if (ij >= ii) m.Budget.Charge(ij - ii + 1);
             return c.GetScript().Call(original, a.GetArray());
         }
 
@@ -608,6 +642,7 @@ end";
 
         private DynValue Panel(Mod m, CallbackArguments a)
         {
+            if (m.Manifest.Api >= 2) UiCall(m, "panel");
             string title = Clip(a.AsType(0, "panel", DataType.String).String, TitleLength);
             var body = a[1];
             _lines.Clear();
@@ -702,6 +737,8 @@ end";
             {
                 m.Script.Call(fn, args);
                 if (m.Budget.Tripped) Fail(m, Describe(m, null, what));
+                else if (m.UiFrame == _frame && m.UiCalls > UiCallsPerFrame)
+                    Fail(m, $"{what}: more than {UiCallsPerFrame} UI calls this frame (its UI budget)");
             }
             catch (InterpreterException e) { Fail(m, Describe(m, e, what)); }
             catch (Exception e) { Fail(m, $"{what}: {e.GetType().Name}: {e.Message}"); }
