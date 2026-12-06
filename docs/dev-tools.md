@@ -802,3 +802,12 @@ The Atel script viewer and live debugger (`~` › **Atel scripts**, dev builds o
 tools/test-box.sh (not published) --host local-box run --headless --timeout 150 -- --selftest-atel-view --devsave=7 --assume-focus --mute --atel-shots=atel-s7
 tools/test-box.sh (not published) --host local-box run --headless --timeout 150 -- --selftest-atel-breaks --devsave=7 --assume-focus --mute --breaks-shots=breaks-s7
 ```
+
+## Shops (lane B102)
+
+Item shops (MainMask `0x2000`, slot `0xd`) and weapon/armour shops (MainMask `0x1000`, slot `0xc`) read live shop state via `ffxu_shop_state` (`"FXSH"` v1, `native/include/ffx_unity_shop.h`), separate state/model/driver (`Runtime/UI/Shop/ShopState.cs`, `ShopModel.cs`, `ShopDriver.cs`) from UI Toolkit drawing (`ShopView.cs`, `Resources/ffxu-shop.uss`), and drive the game's own shop through scan-code inputs only (never mutating gil or inventory directly).
+
+- `--selftest-shop=item --loadpack=PATH --assume-focus [--shop-shots=DIR] [--shop-choice=N[,M]] [--shop-actor=ID|--shop-npc=X,Y,Z] [--shop-via=X,Y,Z]`: opens the merchant's item shop, verifies Remastered & Classic looks, B30 backdrop on/off, 130% UI scale layout bounds, B85 first-click-select / second-click-confirm, buys 1 item by mouse (checking exact gil & held delta), switches to Sell, sells 1 item (checking exact gil & held delta), and closes cleanly via Cancel.
+- `--selftest-shop=weapon [--loadpack=PATH|--devsave=N] [--shop-choice=N[,M]] [--shop-warp=MAP] [--shop-actor=ID|--shop-npc=X,Y,Z] [--shop-via=X,Y,Z] [--shop-shots=DIR] [--shop-no-sell]`: opens a weapon/armour shop, verifies compare pane & both looks, buys 1 affordable weapon (handling `BuyConfirm` + `EquipConfirm` without bleed), checks exact gil & equipment-count delta, checks Sell tab & sells bought gear back, and exits cleanly.
+- `--selftest-shop=clip-mouse` / `--selftest-shop=clip-pad` with `--shop-clip=DIR --frame-limit=60`: records every frame (`FrameClip`) of a full purchase by mouse or by virtual gamepad for 60 fps MP4 encoding.
+- `--selftest-shop=probe`: logs actors, talk choices, and shop stock for merchant discovery. Every wait enforces a 5 s stall fail guard.
