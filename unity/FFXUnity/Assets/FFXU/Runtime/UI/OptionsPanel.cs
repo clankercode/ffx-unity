@@ -146,6 +146,23 @@ namespace FFXU.Runtime.UI
             Choice(0, "In the background", () => BackgroundPolicy.Label(BackgroundPower.FullSpeed),
                 _ => { if (BackgroundPower.CommandLineFullSpeed != null) return; _prefs.BackgroundFullSpeed = !_prefs.BackgroundFullSpeed; },
                 commandLine: BackgroundPower.CommandLineFullSpeed != null);
+            // lane B81 (min-pause): pause game and sound while minimized, and configurable unfocused frame limit (read live)
+            bool pauseMinimizedPinned = BackgroundPower.CommandLinePauseMinimized != null;
+            Choice(DisplayPage, "Pause while minimized", () => OnOff(BackgroundPower.PauseWhileMinimized),
+                _ => { if (BackgroundPower.CommandLinePauseMinimized != null) return; _prefs.PauseWhileMinimized = !_prefs.PauseWhileMinimized; },
+                commandLine: pauseMinimizedPinned);
+            if (pauseMinimizedPinned) _rows[DisplayPage][_rows[DisplayPage].Count - 1].Button.AddToClassList("pc-binding-fixed");
+            SettingNote(DisplayPage, "Pauses the game and its sound while minimized. Unfocused visible windows keep running.");
+            bool unfocusedFpsPinned = BackgroundPower.CommandLineUnfocusedFps != null;
+            Choice(DisplayPage, "Frame limit when unfocused", () => BackgroundPolicy.UnfocusedLabel(BackgroundPower.UnfocusedFps),
+                d =>
+                {
+                    if (BackgroundPower.CommandLineUnfocusedFps != null) return;
+                    _prefs.UnfocusedFrameLimit = BackgroundPolicy.StepUnfocusedCap(_prefs.UnfocusedFrameLimit, d);
+                },
+                commandLine: unfocusedFpsPinned);
+            if (unfocusedFpsPinned) _rows[DisplayPage][_rows[DisplayPage].Count - 1].Button.AddToClassList("pc-binding-fixed");
+            SettingNote(DisplayPage, "Caps the frame rate while behind another window under Save power; never above Frame limit.");
             // lane B67 (live-look): the whole game's look, as F7; the frame after a step is already the other look
             Choice(GraphicsPage, "Look", () => Looks.LiveLook.Label, _ => Looks.LiveLook.Toggle("Settings"),
                 commandLine: Looks.LiveLook.Pinned);
@@ -324,6 +341,14 @@ namespace FFXU.Runtime.UI
             header.style.fontSize = 17; header.style.color = new Color(0.675f, 0.878f, 0.831f);
             header.style.marginTop = 8; header.style.marginBottom = 4; header.style.flexShrink = 0;
             _pages[page].Add(header);
+        }
+
+        private void SettingNote(int page, string text)
+        {
+            var note = Ui.Label(_pages[page], "ui-copy", text);
+            note.AddToClassList("pc-binding-note");
+            note.style.marginLeft = 13;
+            note.style.marginBottom = 6;
         }
 
         private void Choice(int page, string name, Func<string> read, Action<int> change, string overrideArg = null, bool commandLine = false, Func<bool> visible = null, bool enabled = true)
