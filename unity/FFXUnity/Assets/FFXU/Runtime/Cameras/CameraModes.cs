@@ -128,6 +128,8 @@ namespace FFXU.Runtime.Cameras
         private bool _holding, _locked;
         /// <summary>Lane B110: dev flag to keep the game's field-effect camera cull even in own cameras (A/B cost runs).</summary>
         private static readonly bool NoVfxCullBypass = GameSettings.Flag("no-vfx-cull-bypass");
+        /// <summary>Lane B110: self-test toggle to isolate VFX cull bypass cost without changing character culling.</summary>
+        internal static bool ForceNoVfxCullBypass;
         private bool _vfxCullBypass;
         private Vector3 _freePosition, _pivot, _eye;
         // the walls' distance field, cells a side: fine enough (a few units in a room) that the third-person boom stops
@@ -437,7 +439,7 @@ namespace FFXU.Runtime.Cameras
 
         private void SyncVfxCullBypass(CameraMode mode)
         {
-            bool want = CameraMath.BypassVfxCull(mode, GameStateView.GameCameraCull || NoVfxCullBypass);
+            bool want = CameraMath.BypassVfxCull(mode, GameStateView.GameCameraCull || NoVfxCullBypass || ForceNoVfxCullBypass);
             if (want == _vfxCullBypass) return;
             var game = GameHost.Instance?.Game;
             if (want && game == null) return;
