@@ -503,11 +503,24 @@ namespace FFXU.Runtime.RoomMap
 
         // ---- cost --------------------------------------------------------------------------------------------------
 
+        private static ProfilerRecorder TryRecorder(ProfilerCategory category, string name)
+        {
+            try { return ProfilerRecorder.StartNew(category, name, 1); }
+            catch (ArgumentException) { return default; }
+        }
+
         private IEnumerator Bench(MapView map, GameHost host, string file)
         {
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = -1;
-            var gpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time");
+            using var recMain = TryRecorder(ProfilerCategory.Render, "CPU Main Thread Frame Time");
+            using var recMainFallback = TryRecorder(ProfilerCategory.Internal, "Main Thread");
+            using var recWaitPresent = TryRecorder(ProfilerCategory.Render, "CPU Main Thread Present Wait Time");
+            using var recGfxWait = TryRecorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
+            using var recWaitFps = TryRecorder(ProfilerCategory.Internal, "WaitForTargetFPS");
+            using var recRender = TryRecorder(ProfilerCategory.Render, "CPU Render Thread Frame Time");
+            using var gpu = TryRecorder(ProfilerCategory.Render, "GPU Frame Time");
+            var timings = new FrameTiming[1];
             var report = new StringBuilder("{\n");
             report.Append($"  \"gpu\": \"{SystemInfo.graphicsDeviceName}\", \"api\": \"{SystemInfo.graphicsDeviceType}\", \"width\": {Screen.width}, \"height\": {Screen.height},\n");
             report.Append($"  \"room\": \"{map.Summary}\",\n  \"phases\": [\n");
@@ -521,8 +534,12 @@ namespace FFXU.Runtime.RoomMap
                 ("room map", false, 1f, false, false), ("room map, room redrawn every frame", false, 1f, true, true),
                 ("held, no map", true, null, false, false)
             };
-            double[] gpuMs = new double[phases.Length], frameMs = new double[phases.Length];
+            double[] gpuMs = new double[phases.Length];
             double perTick = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            var mainWorkSamples = new List<double>(2048);
+            var renderSamples = new List<double>(2048);
+            var gpuSamples = new List<double>(2048);
+            var gapSamples = new List<double>(2048);
             for (int p = 0; p < phases.Length; p++)
             {
                 var phase = phases[p];
@@ -533,33 +550,60 @@ namespace FFXU.Runtime.RoomMap
                 if (heldBaseline) host.Game!.SetPaused(true);
                 for (float t = 0; t < 1.1f; t += Time.unscaledDeltaTime) yield return null;
                 map.Measure = true; map.Cost = default; map.Parts = default;
-                double sum = 0; int n = 0, frames = 0;
+                mainWorkSamples.Clear(); renderSamples.Clear(); gpuSamples.Clear(); gapSamples.Clear();
+                int frames = 0;
                 double start = Time.realtimeSinceStartupAsDouble;
                 while (Time.realtimeSinceStartupAsDouble - start < seconds)
                 {
                     yield return null;
                     frames++;
-                    if (gpu.Valid && gpu.LastValue > 0) { sum += gpu.LastValue * 1e-6; n++; }
+                    gapSamples.Add(Time.unscaledDeltaTime * 1000.0);
+                    double main = recMain.Valid && recMain.Count > 0 && recMain.LastValue > 0 ? recMain.LastValue * 1e-6
+                        : recMainFallback.Valid && recMainFallback.Count > 0 && recMainFallback.LastValue > 0 ? recMainFallback.LastValue * 1e-6 : -1;
+                    if (main > 0)
+                    {
+                        double waitP = recWaitPresent.Valid && recWaitPresent.Count > 0 && recWaitPresent.LastValue >= 0 ? recWaitPresent.LastValue * 1e-6 : 0.0;
+                        double waitG = recGfxWait.Valid && recGfxWait.Count > 0 && recGfxWait.LastValue >= 0 ? recGfxWait.LastValue * 1e-6 : 0.0;
+                        double waitF = recWaitFps.Valid && recWaitFps.Count > 0 && recWaitFps.LastValue >= 0 ? recWaitFps.LastValue * 1e-6 : 0.0;
+                        mainWorkSamples.Add(Math.Max(0.0, main - (Math.Max(waitP, waitG) + waitF)));
+                    }
+                    if (recRender.Valid && recRender.Count > 0 && recRender.LastValue > 0) renderSamples.Add(recRender.LastValue * 1e-6);
+                    double g = gpu.Valid && gpu.Count > 0 && gpu.LastValue > 0 ? gpu.LastValue * 1e-6 : -1;
+                    if (g <= 0)
+                    {
+                        FrameTimingManager.CaptureFrameTimings();
+                        if (FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].gpuFrameTime > 0)
+                            g = timings[0].gpuFrameTime;
+                    }
+                    if (g > 0) gpuSamples.Add(g);
                 }
-                double elapsed = Time.realtimeSinceStartupAsDouble - start;
                 map.Measure = false;
                 if (heldBaseline) host.Game!.SetPaused(false);
                 var cost = map.Cost;
                 var parts = map.Parts;
                 int ticks = Mathf.Max(cost.Frames, 1);
-                gpuMs[p] = n > 0 ? sum / n : -1; frameMs[p] = elapsed / frames * 1000;
+                Stats(mainWorkSamples, out double mMean, out double mP95, out double mP99);
+                Stats(renderSamples, out double rMean, out double rP95, out double rP99);
+                Stats(gpuSamples, out double gMean, out double gP95, out double gP99);
+                Stats(gapSamples, out double fMean, out double fP95, out double fP99);
+                gpuMs[p] = gMean;
                 double cpu = cost.Frames > 0 ? cost.Ticks * perTick / cost.Frames : 0, bytes = cost.Frames > 0 ? (double)cost.Bytes / cost.Frames : 0;
                 report.Append(string.Format(CultureInfo.InvariantCulture,
-                    "    {{\"phase\": \"{0}\", \"gpu_ms\": {1:F4}, \"frame_ms\": {2:F4}, \"frames\": {3}, \"map_main_thread_ms\": {4:F4}, \"map_bytes_per_frame\": {5:F1}, "
-                    + "\"room_ms\": {6:F4}, \"markers_ms\": {7:F4}, \"picture_ms\": {8:F4}, \"rooms_drawn\": {9}, \"pictures_drawn\": {10} }}{11}\n",
-                    phase.Name, gpuMs[p], frameMs[p], frames, cpu, bytes, parts.Room * perTick / ticks, parts.Mark * perTick / ticks, parts.Picture * perTick / ticks,
-                    parts.Rooms, parts.Pictures, p + 1 < phases.Length ? "," : ""));
+                    "    {{\"phase\": \"{0}\", \"gpu_ms\": {1:F4}, \"gpu_p95_ms\": {11:F4}, \"gpu_p99_ms\": {12:F4}, "
+                    + "\"main_work_ms\": {13:F4}, \"main_work_p95_ms\": {14:F4}, \"main_work_p99_ms\": {15:F4}, "
+                    + "\"render_ms\": {16:F4}, \"render_p95_ms\": {17:F4}, \"render_p99_ms\": {18:F4}, "
+                    + "\"frame_ms\": {2:F4}, \"frame_p95_ms\": {19:F4}, \"frame_p99_ms\": {20:F4}, \"frames\": {3}, \"map_main_thread_ms\": {4:F4}, \"map_bytes_per_frame\": {5:F1}, "
+                    + "\"room_ms\": {6:F4}, \"markers_ms\": {7:F4}, \"picture_ms\": {8:F4}, \"rooms_drawn\": {9}, \"pictures_drawn\": {10} }}{21}\n",
+                    phase.Name, gMean, fMean, frames, cpu, bytes, parts.Room * perTick / ticks, parts.Mark * perTick / ticks, parts.Picture * perTick / ticks,
+                    parts.Rooms, parts.Pictures, gP95, gP99, mMean, mP95, mP99, rMean, rP95, rP99, fP95, fP99, p + 1 < phases.Length ? "," : ""));
                 Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                    "ffx map bench: {0}: GPU {1:F3} ms, frame {2:F3} ms, map main thread {3:F4} ms (room {5:F4}, markers {6:F4}, picture {7:F4}; {8} room and {9} picture draw(s) in {10} frames), {4:F1} B/frame",
-                    phase.Name, gpuMs[p], frameMs[p], cpu, bytes, parts.Room * perTick / ticks, parts.Mark * perTick / ticks, parts.Picture * perTick / ticks, parts.Rooms, parts.Pictures, cost.Frames));
+                    "ffx map bench: {0}: main_work {11:F3}/{12:F3}/{13:F3} ms (mean/p95/p99), render {14:F3}/{15:F3}/{16:F3} ms, "
+                    + "GPU {1:F3}/{17:F3}/{18:F3} ms, frame_gap {2:F3}/{19:F3}/{20:F3} ms, map main thread {3:F4} ms "
+                    + "(room {5:F4}, markers {6:F4}, picture {7:F4}; {8} room and {9} picture draw(s) in {10} frames), {4:F1} B/frame",
+                    phase.Name, gMean, fMean, cpu, bytes, parts.Room * perTick / ticks, parts.Mark * perTick / ticks, parts.Picture * perTick / ticks,
+                    parts.Rooms, parts.Pictures, cost.Frames, mMean, mP95, mP99, rMean, rP95, rP99, gP95, gP99, fP95, fP99));
             }
             map.Moving = false;
-            gpu.Dispose();
             report.Append("  ],\n");
             double running = (gpuMs[0] + gpuMs[4]) / 2;
             report.Append(string.Format(CultureInfo.InvariantCulture,
@@ -570,6 +614,17 @@ namespace FFXU.Runtime.RoomMap
             File.WriteAllText(file, report.ToString());
             bool real = gpuMs[0] > 0 && SystemInfo.graphicsDeviceName.IndexOf("llvmpipe", StringComparison.OrdinalIgnoreCase) < 0;
             Finish(real, $"cost written to {file} ({SystemInfo.graphicsDeviceName})");
+        }
+
+        private static void Stats(List<double> samples, out double mean, out double p95, out double p99)
+        {
+            if (samples.Count == 0) { mean = p95 = p99 = -1; return; }
+            double sum = 0;
+            for (int i = 0; i < samples.Count; i++) sum += samples[i];
+            mean = sum / samples.Count;
+            samples.Sort();
+            p95 = samples[Mathf.Clamp((int)Math.Ceiling(samples.Count * 0.95) - 1, 0, samples.Count - 1)];
+            p99 = samples[Mathf.Clamp((int)Math.Ceiling(samples.Count * 0.99) - 1, 0, samples.Count - 1)];
         }
 
         private void Finish(bool pass, string why)
