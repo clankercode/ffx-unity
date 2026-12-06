@@ -107,9 +107,13 @@ namespace MoonSharp.Interpreter.Interop.LuaStateInterop
 		// FFXU patch (lane B62): enforce optional ScriptOptions.MaxStringLength on LuaLBuffer writes (gsub/format).
 		private static void CheckBuffer(LuaLBuffer b, long add)
 		{
-			int max = b.LuaState.ExecutionContext.GetScript().Options.MaxStringLength;
+			var options = b.LuaState.ExecutionContext.GetScript().Options;
+			int max = options.MaxStringLength;
 			if (max > 0 && (long)b.StringBuilder.Length + add > max)
 				throw new ScriptRuntimeException("{0}: the result would be over 1 MiB", b.LuaState.FunctionName ?? "string");
+			// FFXU patch (lane B91): large buffer writes count toward the step budget (FreeSteps).
+			if (add >= 4096 && options.NativeStepCheck != null)
+				for (long n = add >> 12; n > 0; n--) options.NativeStepCheck();
 		}
 
 		protected static void LuaLAddValue(LuaLBuffer b)
