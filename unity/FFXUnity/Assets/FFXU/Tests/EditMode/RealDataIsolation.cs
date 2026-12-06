@@ -5,6 +5,7 @@
 // it explicitly. A save guard fails loudly if a test still reaches the real settings, and the real data folder is
 // hashed before and after the run (Unity's own TestResults.xml is the test framework's output, not a test's write).
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
@@ -24,15 +25,19 @@ using FFXU.Runtime.UI.Text;
 using FFXU.Tests;
 using NUnit.Framework;
 using NUnit.Framework.Interfaces;
-
-[assembly: FFXU.Tests.RealDataIsolationAction]
+using UnityEngine.TestTools;
 
 /// <summary>
 /// Assembly-wide run-level hooks (outside any namespace so NUnit wraps every fixture in the assembly, including
 /// global-namespace fixtures such as IntroFireTests): hash the real data folder before the run and check it after,
 /// own the temp root the per-test action uses, and guarantee the save guard is turned off when the run ends.
+/// <para>Carries <see cref="RealDataIsolationAction"/> (<see cref="IOuterUnityTestAction"/>) directly on the
+/// <c>[SetUpFixture]</c> because Unity Test Framework walks ancestor <c>TypeInfo</c>s rather than assembly-level
+/// <c>ITestAction</c> attributes, and <c>IOuterUnityTestAction</c> runs outside each fixture's <c>[SetUp]</c> and
+/// <c>[TearDown]</c>.</para>
 /// </summary>
 [SetUpFixture]
+[RealDataIsolationAction]
 public sealed class RealDataIsolation
 {
     private static string _root = "";
@@ -161,15 +166,25 @@ public sealed class RealDataIsolation
 namespace FFXU.Tests
 {
     /// <summary>
-    /// An assembly-level test action: NUnit applies it to every test, including the classes without a namespace (such
-    /// as IntroFireTests). One rule for the whole assembly, rather than a SetUp/TearDown copied into every fixture.
+    /// Per-test isolation hook attached to the global <see cref="RealDataIsolation"/> SetUpFixture. Implements
+    /// <see cref="IOuterUnityTestAction"/> so Unity Test Framework invokes it for every test in the assembly (both
+    /// namespaced and global-namespace fixtures), running <c>BeforeTest</c> before the fixture's <c>[SetUp]</c> and
+    /// <c>AfterTest</c> after its <c>[TearDown]</c>.
     /// </summary>
-    [AttributeUsage(AttributeTargets.Assembly)]
-    public sealed class RealDataIsolationAction : Attribute, ITestAction
+    [AttributeUsage(AttributeTargets.Class)]
+    public sealed class RealDataIsolationAction : Attribute, IOuterUnityTestAction
     {
-        public ActionTargets Targets => ActionTargets.Test;
-        public void BeforeTest(ITest test) => RealDataIsolation.BeforeTest();
-        public void AfterTest(ITest test) => RealDataIsolation.AfterTest();
+        public IEnumerator BeforeTest(ITest test)
+        {
+            RealDataIsolation.BeforeTest();
+            yield break;
+        }
+
+        public IEnumerator AfterTest(ITest test)
+        {
+            RealDataIsolation.AfterTest();
+            yield break;
+        }
     }
 
     /// <summary>
@@ -266,6 +281,9 @@ namespace FFXU.Tests
         {
             Assert.That(Paths.IsTemporary(Paths.Data), Is.True);
             Assert.That(Paths.SameDirectory(Paths.Data, Paths.RealData), Is.False);
+            Assert.That(Paths.IsInside(Paths.Data, RealDataIsolation.RootDirectory), Is.True);
+            Assert.That(Paths.SameDirectory(Paths.Data, RealDataIsolation.RootDirectory), Is.False,
+                "each test gets its own per-test temp subfolder, not the shared root");
             Assert.That(UserSettings.RealDataGuard, Is.True);
             Assert.That(typeof(RealDataIsolation).Namespace, Is.Null,
                 "SetUpFixture must live in the global namespace so OneTimeTearDown runs for global-namespace fixtures too");
