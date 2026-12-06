@@ -212,6 +212,7 @@ namespace FFXU.Runtime.UI
             doc.panelSettings = _settings;
             FfxuKeys.WatchTextFocus(doc);
             var root = doc.rootVisualElement;
+            OverlayRoot = root;
             root.style.flexGrow = 1;
             root.pickingMode = PickingMode.Ignore;
             root.AddToClassList("ui-game");
@@ -924,8 +925,9 @@ namespace FFXU.Runtime.UI
 
         internal void SetScale(float scale) { if (_settings != null) _settings.scale = scale; }
 
-        // ---- lane B111 (pause-info): the Esc menu's left rail ----
-        /// <summary>The panel's root: its size gives the panel's scale (<see cref="PanelScale"/>).</summary>
+        // ---- lane B111 (pause-info): the Esc menu's left rail, and what a bug report uses ----
+        /// <summary>The panel's root: its size gives the panel's scale, and an overlay that belongs to no other view (the bug
+        /// report's box) goes here, on top.</summary>
         internal VisualElement? OverlayRoot { get; private set; }
         /// <summary>Screen pixels per panel unit, the panel's own scale with the UI scale setting in it (as the room map's).</summary>
         internal float PanelScale
@@ -980,6 +982,29 @@ namespace FFXU.Runtime.UI
         }
 
         private Texture? DrawPauseStill(int width, int height) => RoomMap.MapView.Instance?.DrawStill(width, height, PanelScale);
+
+        /// <summary>A notice over the game (top right), like a save's.</summary>
+        internal void Notice(string message) => SetSaveNotice(message, 8);
+
+        /// <summary>
+        /// Lane B111: a quick save for a bug report, the one the quick save key makes (through the locked library), finishing with its
+        /// entry or null. Null, with the reason, where it can't be made: Anywhere saves off, another save or load busy, or the game's
+        /// own refusal for this spot.
+        /// </summary>
+        internal System.Threading.Tasks.Task<SaveEntry?>? QuickSaveForReport(FfxGame game, out string reason)
+        {
+            reason = "";
+            if (!UserSettings.Current.AnywhereSaves) { reason = "Anywhere saves are off"; return null; }
+            if (_saveController.Busy) { reason = "another save or load was in progress"; return null; }
+            if (game.SaveAvailability == 0) { reason = "the game had saved nothing yet"; return null; }
+            string refusal = SaveRules.SaveReason(game.SaveAvailability);
+            if (refusal.Length != 0) { reason = "the game allows no save here (" + refusal + ")"; return null; }
+            var done = new System.Threading.Tasks.TaskCompletionSource<SaveEntry?>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+            void Finished(SaveEntry? entry) { _saveController.QuickSaveDone -= Finished; done.TrySetResult(entry); }
+            _saveController.QuickSaveDone += Finished;
+            if (!StartQuickSave(game)) { _saveController.QuickSaveDone -= Finished; reason = "the save could not start"; return null; }
+            return done.Task;
+        }
 
         internal static UnityEngine.Camera Camera => StateView3D.ClassicCamera;
     }

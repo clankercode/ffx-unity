@@ -228,6 +228,8 @@ namespace FFXU.Runtime
                     audio.Attach(game);
                 }
                 if (GetComponent<StateOverlay>() == null) gameObject.AddComponent<StateOverlay>();
+                // lane B111 (pause-info): the bug report's key and box
+                if (GetComponent<BugReports>() == null) gameObject.AddComponent<BugReports>();
                 UI.OptionsPanel.ApplyStartedGame(game);
                 Debug.Log($"ffx: {(reattached ? "reattached to" : "booting")} the game (native {game.Version.library_version})");
                 return true;

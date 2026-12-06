@@ -349,6 +349,7 @@ namespace FFXU.Runtime.UI
         {
             _host = host; _game = game;
             TickCutsceneSkip(host, game);
+            if (BugReports.Active) return; // lane B111: the bug report's box owns the keys while it is up
             if (!host.Focused) return;
             var k = Keyboard.current;
             var p = Gamepad.current;

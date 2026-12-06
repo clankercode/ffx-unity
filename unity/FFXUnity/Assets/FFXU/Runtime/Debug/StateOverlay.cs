@@ -20,7 +20,7 @@ namespace FFXU.Runtime
         private PanelSettings? _panel;
         private Label? _summary, _body, _status;
         private DropdownField? _snapshotField;
-        private readonly StringBuilder _text = new();
+        private StringBuilder _text = new();
         private readonly Dictionary<Type, FieldInfo[]> _fields = new();
         private string _page = "Actors", _section = "World", _response = "";
         private bool _compact, _full, _held, _request, _battleAsked, _automation;
@@ -36,6 +36,8 @@ namespace FFXU.Runtime
         /// frame, every bone's 16 floats on their own line for every actor). Lists show <see cref="ListPreview"/> records
         /// unless one is picked by index; numeric arrays print on one line; the whole page stops at <see cref="MaxLines"/>.</summary>
         private const int MaxLines = 400, ListPreview = 3, MaxNumbers = 16;
+        // Lane B111: the page's limits (the constants above); a bug report's dump raises them for one call (DumpAll)
+        private int _maxLines = MaxLines, _preview = ListPreview;
         private int _lines, _pick = -1;
         private string _shown = "";
         private IntegerField? _pickField;
@@ -107,7 +109,7 @@ namespace FFXU.Runtime
             {
                 _lines = 0;
                 Dump(typeof(Api.Snapshot).GetField(_section)?.GetValue(s), 0, _pick);
-                if (_lines >= MaxLines) _text.AppendLine($"… cut at {MaxLines} lines: pick one record by its index above.");
+                if (_lines >= _maxLines) _text.AppendLine($"… cut at {_maxLines} lines: pick one record by its index above.");
             }
             // Text layout is the expensive part: only hand the label a page that changed.
             string page = _text.ToString();
@@ -355,9 +357,31 @@ namespace FFXU.Runtime
         /// <summary>Writes a snapshot value as indented text, bounded: numeric arrays on one line (a 4×4 matrix as its
         /// translation), lists as a count plus <see cref="ListPreview"/> records (or record <paramref name="pick"/> in
         /// full, at the top level), and nothing past <see cref="MaxLines"/>.</summary>
+        /// <summary>
+        /// Lane B111 (pause-info): the whole snapshot as text for a bug report: every section, dumped as the Snapshot page
+        /// dumps it, with every record of a list (the page shows the first three) and up to <paramref name="linesPerSection"/>
+        /// lines each. Main thread, in the frame of the report's key: bounded by that line count.
+        /// </summary>
+        internal string DumpAll(Api.Snapshot s, int linesPerSection)
+        {
+            var text = _text;
+            int lines = _lines, max = _maxLines, preview = _preview;
+            _text = new StringBuilder(64 * 1024); _lines = 0; _maxLines = linesPerSection; _preview = int.MaxValue;
+            try
+            {
+                foreach (var field in typeof(Api.Snapshot).GetFields(BindingFlags.Public | BindingFlags.Instance))
+                {
+                    _text.Append("== ").Append(field.Name).AppendLine(" ==");
+                    Dump(field.GetValue(s), 0);
+                }
+                return _text.ToString();
+            }
+            finally { _text = text; _lines = lines; _maxLines = max; _preview = preview; }
+        }
+
         private void Dump(object? value, int depth, int pick = -1)
         {
-            if (_lines >= MaxLines) return;
+            if (_lines >= _maxLines) return;
             if (value == null || value is string || value.GetType().Namespace != "FFXU.Api" && value is not IList)
             { Line(value?.ToString() ?? "null"); return; }
             if (value is IList items)
@@ -370,11 +394,11 @@ namespace FFXU.Runtime
                     Dump(items[pick], depth + 1);
                     return;
                 }
-                int shown = depth == 0 ? Math.Min(items.Count, ListPreview) : 0;
+                int shown = depth == 0 ? Math.Min(items.Count, _preview) : 0;
                 Line(items.Count == 0 ? "(empty)" : shown < items.Count
                     ? $"{items.Count} records" + (shown > 0 ? $" (the first {shown}; pick one by index for the rest)" : "")
                     : $"{items.Count} records");
-                for (int i = 0; i < shown && _lines < MaxLines; i++)
+                for (int i = 0; i < shown && _lines < _maxLines; i++)
                 {
                     _text.Append(' ', (depth + 1) * 2).Append('[').Append(i).Append("] ");
                     Dump(items[i], depth + 2);
@@ -387,7 +411,7 @@ namespace FFXU.Runtime
                 _fields[type] = fields = type.GetFields(BindingFlags.Instance | BindingFlags.Public);
             foreach (var field in fields)
             {
-                if (_lines >= MaxLines) return;
+                if (_lines >= _maxLines) return;
                 _text.Append(' ', depth * 2).Append(field.Name).Append(": ");
                 Dump(field.GetValue(value), depth + 1);
             }
