@@ -73,8 +73,8 @@ namespace FFXU.Runtime.UI.Formation
             return FormationLockReason.None;
         }
 
-        /// <summary>True when a character's HP is in the game's low-HP ("weak") range.</summary>
-        public static bool IsWeakHp(uint hp, uint maxHp) => maxHp > 0 && hp * 2u <= maxHp;
+        /// <summary>True when a character's HP is in the game's low-HP ("weak") range (<c>ms_calc_weak_level</c>: 0 or strictly below 50%).</summary>
+        public static bool IsWeakHp(uint hp, uint maxHp) => maxHp > 0 && (hp == 0 || hp * 2u < maxHp);
 
         /// <summary>True when two rows in <paramref name="state"/> are a valid, unlocked swap pair.</summary>
         public static bool CanSwapPair(FormationState state, int rowA, int rowB)

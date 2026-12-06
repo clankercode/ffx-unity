@@ -166,13 +166,15 @@ namespace FFXU.Runtime.UI.Formation
             if (_sentAny)
             {
                 if (unchecked(state.Update - _lastSentUpdate) < SettleUpdates) return 0;
-                if (_lastWasCommit
-                    && state.CtrlState == _commitCtrl
-                    && state.SwapFrom == _commitFrom
-                    && state.SwapTo == _commitTo
-                    && now - _commitAt < CommitHoldSeconds)
+                if (_lastWasCommit)
                 {
-                    return 0;
+                    bool sameCommitState = state.CtrlState == _commitCtrl
+                        && state.SwapFrom == _commitFrom
+                        && state.SwapTo == _commitTo;
+                    if (sameCommitState && now - _commitAt < CommitHoldSeconds)
+                        return 0;
+                    if (!sameCommitState)
+                        _lastWasCommit = false;
                 }
             }
 

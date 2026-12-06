@@ -172,14 +172,26 @@ namespace FFXU.Runtime.SelfTests
                 Finish(false, $"expected at least 2 rows on Formation page, got {partySize}");
                 yield break;
             }
-            // Panel bounds must fit on screen (16:9 and 21:9).
+            // Panel bounds must fit inside the panel's visual tree (panel coordinates, 16:9 and 21:9).
             Rect bounds = form.PanelBounds;
+            Rect treeBounds = form.BackButton.panel != null
+                ? form.BackButton.panel.visualTree.worldBound
+                : new Rect(0, 0, Screen.width, Screen.height);
             if (bounds.width <= 0 || bounds.height <= 0
-                || bounds.xMin < -1f || bounds.yMin < -1f
-                || bounds.xMax > Screen.width + 1f || bounds.yMax > Screen.height + 1f)
+                || bounds.xMin < treeBounds.xMin - 1f || bounds.yMin < treeBounds.yMin - 1f
+                || bounds.xMax > treeBounds.xMax + 1f || bounds.yMax > treeBounds.yMax + 1f)
             {
-                Finish(false, $"Formation panel out of screen bounds: panel={bounds} screen={Screen.width}x{Screen.height}");
+                Finish(false, $"Formation panel out of bounds: panel={bounds} tree={treeBounds} screen={Screen.width}x{Screen.height}");
                 yield break;
+            }
+            // If any story-locked / absent row is listed, verify clicking it is refused.
+            for (int i = 0; i < partySize; i++)
+            {
+                if (st.IsLocked(i) && form.ClickRowForTest(i))
+                {
+                    Finish(false, $"locked row {i} (chr={st.Players[i]}, flags=0x{st.MemberFlags[i]:x2}) accepted click");
+                    yield break;
+                }
             }
             // Verify MenuUp keeps cursor visible while Formation is open.
             if (!ui.MenuUpForTest)
@@ -203,9 +215,15 @@ namespace FFXU.Runtime.SelfTests
             LiveLook.Set(false, "formation selftest");
             yield return WaitSeconds(0.2);
 
-            // 3. Keyboard swap: swap row 0 with first reserve (if reserve > 0), else with row 1.
-            int kbTargetA = 0;
-            int kbTargetB = reserveCount > 0 ? activeCount : 1;
+            // 3. Keyboard swap: first unlocked active row <-> first unlocked reserve row (or second unlocked active row).
+            int kbTargetA = FirstUnlockedRow(st, 0, activeCount);
+            int kbTargetB = FirstUnlockedRow(st, activeCount, partySize);
+            if (kbTargetB < 0) kbTargetB = FirstUnlockedRow(st, kbTargetA + 1, activeCount);
+            if (kbTargetA < 0 || kbTargetB < 0)
+            {
+                Finish(false, $"fewer than 2 unlocked rows available for keyboard swap ({FormationModel.Describe(st)})");
+                yield break;
+            }
             byte kbChrA = st.Players[kbTargetA];
             byte kbChrB = st.Players[kbTargetB];
 
@@ -229,11 +247,11 @@ namespace FFXU.Runtime.SelfTests
             yield return Capture("04-kb-swapped-remastered.png");
             Debug.Log($"ffx selftest formation: keyboard swap ({kbTargetA}<->{kbTargetB}) OK: {FormationModel.Describe(form.State)}");
 
-            // 4. Mouse click-pair swap: front <-> reserve (when reserve > 0), then front <-> front.
-            if (reserveCount > 0)
+            // 4. Mouse click-pair swap: front <-> reserve (when an unlocked reserve exists), then front <-> front.
+            int mA = LastUnlockedRow(form.State, activeCount, partySize);
+            int mB = LastUnlockedRow(form.State, 0, activeCount);
+            if (mA >= 0 && mB >= 0)
             {
-                int mA = partySize - 1;
-                int mB = activeCount > 1 ? 1 : 0;
                 byte chrA = form.State.Players[mA];
                 byte chrB = form.State.Players[mB];
 
@@ -254,32 +272,35 @@ namespace FFXU.Runtime.SelfTests
                 Debug.Log($"ffx selftest formation: mouse front<->reserve swap ({mA}<->{mB}) OK: {FormationModel.Describe(form.State)}");
             }
 
-            // Swap two front members by mouse (rows 0 and 1).
-            if (activeCount >= 2)
+            // Swap two unlocked front members by mouse.
+            int fRow0 = FirstUnlockedRow(form.State, 0, activeCount);
+            int fRow1 = fRow0 >= 0 ? FirstUnlockedRow(form.State, fRow0 + 1, activeCount) : -1;
+            if (fRow0 >= 0 && fRow1 >= 0)
             {
-                byte f0 = form.State.Players[0];
-                byte f1 = form.State.Players[1];
-                if (!form.ClickRowForTest(0)) { Finish(false, "mouse click front row 0 refused"); yield break; }
-                yield return WaitUntil(() => form.State.PickingSecond && form.State.PendingPick == 0 && form.State.InputReady,
-                    "mouse pick front 0");
+                byte f0 = form.State.Players[fRow0];
+                byte f1 = form.State.Players[fRow1];
+                if (!form.ClickRowForTest(fRow0)) { Finish(false, $"mouse click front row {fRow0} refused"); yield break; }
+                yield return WaitUntil(() => form.State.PickingSecond && form.State.PendingPick == fRow0 && form.State.InputReady,
+                    $"mouse pick front {fRow0}");
                 if (_done) yield break;
-                if (!form.ClickRowForTest(1)) { Finish(false, "mouse click front row 1 refused"); yield break; }
+                if (!form.ClickRowForTest(fRow1)) { Finish(false, $"mouse click front row {fRow1} refused"); yield break; }
                 yield return WaitUntil(() => !form.State.PickingSecond && form.State.InputReady
-                    && form.State.Players[0] == f1 && form.State.Players[1] == f0,
-                    "mouse front swap 0<->1");
+                    && form.State.Players[fRow0] == f1 && form.State.Players[fRow1] == f0,
+                    $"mouse front swap {fRow0}<->{fRow1}");
                 if (_done) yield break;
                 LiveLook.Set(true, "formation selftest");
                 yield return WaitSeconds(0.2);
                 yield return Capture("07-front-swapped-classic.png");
                 LiveLook.Set(false, "formation selftest");
                 yield return WaitSeconds(0.2);
-                Debug.Log($"ffx selftest formation: mouse front<->front swap (0<->1) OK: {FormationModel.Describe(form.State)}");
+                Debug.Log($"ffx selftest formation: mouse front<->front swap ({fRow0}<->{fRow1}) OK: {FormationModel.Describe(form.State)}");
             }
 
             // 5. Cancel pending pick with Back, then measure open cost (optional), then close with Back.
-            if (!form.ClickRowForTest(0)) { Finish(false, "mouse click row 0 for cancel test refused"); yield break; }
-            yield return WaitUntil(() => form.State.PickingSecond && form.State.PendingPick == 0 && form.State.InputReady,
-                "pick row 0 before cancel");
+            int cancelRow = FirstUnlockedRow(form.State, 0, partySize);
+            if (cancelRow < 0 || !form.ClickRowForTest(cancelRow)) { Finish(false, $"mouse click row {cancelRow} for cancel test refused"); yield break; }
+            yield return WaitUntil(() => form.State.PickingSecond && form.State.PendingPick == cancelRow && form.State.InputReady,
+                $"pick row {cancelRow} before cancel");
             if (_done) yield break;
             if (!form.ClickBackForTest()) { Finish(false, "Back click to cancel pick refused"); yield break; }
             yield return WaitUntil(() => form.Open && !form.State.PickingSecond && form.State.InputReady,
@@ -329,6 +350,7 @@ namespace FFXU.Runtime.SelfTests
                 yield return WaitUntil(() => host.View.Current is { } cs && (cs.Menus.MainMask & (1u << 3)) != 0 && !form.Open,
                     "Items section opens unaffected");
                 if (_done) yield break;
+                yield return WaitSeconds(0.45);
                 host.TapUpdates(CancelScan);
                 yield return WaitUntil(() => host.View.Current is { } cs && (cs.Menus.MainMask & (1u << 3)) == 0,
                     "Items section closes");
@@ -534,6 +556,20 @@ namespace FFXU.Runtime.SelfTests
             for (int i = 0; i < arr.Length; i++)
                 if (arr[i] != 0xff) list.Add(arr[i].ToString(CultureInfo.InvariantCulture));
             return string.Join(",", list);
+        }
+
+        private static int FirstUnlockedRow(FormationState s, int start, int end)
+        {
+            for (int i = Math.Max(0, start); i < end && i < s.RowCount; i++)
+                if (!s.IsLocked(i)) return i;
+            return -1;
+        }
+
+        private static int LastUnlockedRow(FormationState s, int start, int end)
+        {
+            for (int i = Math.Min(end, s.RowCount) - 1; i >= Math.Max(0, start); i--)
+                if (!s.IsLocked(i)) return i;
+            return -1;
         }
 
         private static bool ListEquals(List<byte> a, List<byte> b)

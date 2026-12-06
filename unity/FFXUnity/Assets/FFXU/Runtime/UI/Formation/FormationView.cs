@@ -19,7 +19,7 @@ namespace FFXU.Runtime.UI.Formation
     internal sealed class FormationView
     {
         private const int MaxActiveSlots = 3;
-        private const int MaxReserveSlots = 5;
+        private const int MaxReserveSlots = FormationState.MaxRows;
         private const float StickDeadzone = 0.55f;
 
         private readonly VisualElement _layer, _panel, _activeSection, _reserveSection;
@@ -194,6 +194,7 @@ namespace FFXU.Runtime.UI.Formation
         /// </summary>
         internal bool Render(Snapshot s, FfxGame? game, UiText text, bool allowOpen)
         {
+            if (!allowOpen && !_open) return false;
             if (RenderCost == null) return RenderCore(s, game, text, allowOpen);
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             bool open = RenderCore(s, game, text, allowOpen);
@@ -255,6 +256,7 @@ namespace FFXU.Runtime.UI.Formation
         /// <summary>Pumps planned mouse-click scan codes into the game (B29: only while open and not blocked).</summary>
         internal void Pump(GameHost host, Snapshot s, bool blocked, double now)
         {
+            if (!_open && !_driver.Busy) return;
             if (PumpCost == null) { PumpCore(host, s, blocked, now); return; }
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             PumpCore(host, s, blocked, now);

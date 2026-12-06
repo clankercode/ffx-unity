@@ -494,6 +494,11 @@ Button.formation-back-btn:hover {
     border-left-color: #676b8f;
 }
 
+.formation-classic .formation-row-locked:hover {
+    background-color: rgba(34, 38, 62, 0.78);
+    border-color: #6a6f92;
+}
+
 .formation-classic .formation-row-locked.formation-row-selected,
 .formation-classic .formation-row-locked.formation-row-selected:hover {
     border-color: #7c81a6;
