@@ -116,6 +116,26 @@ namespace FFXU.Runtime.Looks
         public static bool Supported => MaskedBlur.Supported && CausticsTexture.Material != null;
 
         /// <summary>
+        /// Lane B129: allocates or resizes the caustics mask texture ahead of time (at boot or after a window resize)
+        /// without drawing or registering <see cref="Pass"/>, so opening a menu or the room map allocates nothing.
+        /// Returns true when a texture was created or resized.
+        /// </summary>
+        public bool Prepare(int width, int height)
+        {
+            if (width <= 0 || height <= 0 || !Supported) return false;
+            var caustics = Look.Caustics;
+            caustics.Aspect = (float)width / height;
+            int lines = Mathf.Clamp(Mathf.RoundToInt(Look.MaskHeight * height / MaskedBlur.ReferenceHeight), 16, Mathf.Max(16, height));
+            int columns = Mathf.Max(16, Mathf.RoundToInt(lines * caustics.Aspect));
+            if (Texture != null && Texture.Width == columns && Texture.Height == lines) return false;
+            Field.Settings = caustics;
+            if (Texture == null) Texture = new CausticsTexture(Field, columns, lines, mips: false, wrap: TextureWrapMode.Mirror);
+            else Texture.Resize(columns, lines);
+            Pass.Mask = Texture.Texture;
+            return true;
+        }
+
+        /// <summary>
         /// Brings the field, its texture and the pass up to date for a picture of this size. Allocates only when
         /// the size changes. <paramref name="animate"/> false leaves the field's clock alone (the caller sets it).
         /// </summary>

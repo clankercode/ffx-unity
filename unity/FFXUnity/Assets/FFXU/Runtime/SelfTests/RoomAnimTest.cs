@@ -102,6 +102,11 @@ namespace FFXU.Runtime
         private string _dir = "";
         private string? _error;
         private bool _started, _walkOnly;
+        private readonly SelfTestProgress _stall = new("RoomAnim");
+        private string _stage = "room-anim start", _stageWait = "the room to settle";
+        private double _stageLimit = 60;
+        private int _stageVersion;
+        private bool _finished;
         /// <summary>Lane B27: why the last walk stopped (null: it arrived).</summary>
         internal string? Error => _error;
         /// <summary>Lane B27: a walker for another check (its <see cref="Walk"/> only; it measures nothing).</summary>
@@ -134,6 +139,25 @@ namespace FFXU.Runtime
             new GameObject("Room animation check").AddComponent<RoomAnimTest>()._dir = Path.GetFullPath(Path.Combine(Paths.Data, dir));
         }
 
+        private void Stage(string stage, double limit, string waiting)
+        {
+            _stage = stage;
+            _stageLimit = limit;
+            _stageWait = waiting;
+            _stageVersion++;
+        }
+
+        private IEnumerator WatchStages()
+        {
+            while (!_finished)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (_stall.Check(now, _stage, _stageVersion, _stageLimit, _stageWait))
+                { Finish(false, _stall.Message); yield break; }
+                yield return null;
+            }
+        }
+
         private void Update()
         {
             if (_walkOnly || _started || GameHost.Instance is not { Started: true } host) return;
@@ -143,6 +167,8 @@ namespace FFXU.Runtime
 
         private IEnumerator Run(GameHost host)
         {
+            StartCoroutine(WatchStages());
+            Stage("room-anim settle", 60, "the field and room to settle");
             double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 420);
             bool Late() => Time.realtimeSinceStartupAsDouble > deadline;
             while (!Late() && !Settled(host)) yield return null;
@@ -153,6 +179,7 @@ namespace FFXU.Runtime
                     if (Number(word, out int map)) targets.Add(map);
                 if (targets.Count == 0) { Finish(false, $"--room-anim-walk: '{step}' is not a map number"); yield break; }
                 if (host.View.Current is { } now && targets.Contains(now.World.Map)) continue;
+                Stage($"room-anim walk {step}", 120, "the walk to its target room");
                 yield return Walk(host, targets, Late);
                 if (_error != null)
                 {
@@ -171,6 +198,7 @@ namespace FFXU.Runtime
             // lane B43: --battle=F,G,N starts that battle where the walk ended and measures in it
             if (GameSettings.Arg("battle") is { } battle)
             {
+                Stage("room-anim battle", 60, "the requested battle");
                 var parts = battle.Split(',');
                 if (parts.Length != 3 || !int.TryParse(parts[0], out int field) || !int.TryParse(parts[1], out int group) || !int.TryParse(parts[2], out int formation))
                 { Finish(false, "use --battle=FIELD,GROUP,FORMATION"); yield break; }
@@ -201,6 +229,7 @@ namespace FFXU.Runtime
             foreach (var overlay in FindObjectsByType<FpsOverlay>(FindObjectsSortMode.None)) overlay.enabled = false;
             Directory.CreateDirectory(_dir);
             float seconds = GameSettings.Int("room-anim-seconds", 5);
+            Stage("room-anim measurements", Math.Max(30, seconds * 8 + 60), "the room animation measurements");
             // a clip: every rendered frame of the last stretch at a 60 fps cap (their pixels are kept until the end)
             int shots = Mathf.Clamp(GameSettings.Int("room-anim-shots", 6), 0, 600);
             var summary = new StringBuilder();
@@ -223,7 +252,11 @@ namespace FFXU.Runtime
             if (speeds[0] > 0) host.Game!.SetSpeed(1);
             string? rateError = AlwaysAtOneRates(summary);
             int expect = GameSettings.Int("room-anim-expect-frames", 0);
-            if (expect > 0 && _animations.Count > 0) yield return Held(host, summary);
+            if (expect > 0 && _animations.Count > 0)
+            {
+                Stage("room-anim held", 30, "the texture animations to hold and resume");
+                yield return Held(host, summary);
+            }
             string why = $"{Where(host)}:{summary} {_meshWarnings} refused mesh upload(s) since the start";
             if (expect > 0 && _mostFrames < expect)
             { Finish(false, $"no texture animation showed {expect} frames (the most was {_mostFrames}); {why}"); yield break; }
@@ -694,6 +727,8 @@ namespace FFXU.Runtime
 
         private void Finish(bool pass, string why)
         {
+            if (_finished) return;
+            _finished = true;
             if (GameHost.Instance is { } host) { Steer(host, Vector3.zero, 1); host.Capture(this, false); }
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} (room-anim: {why})");
             Application.Quit(pass ? 0 : 1);

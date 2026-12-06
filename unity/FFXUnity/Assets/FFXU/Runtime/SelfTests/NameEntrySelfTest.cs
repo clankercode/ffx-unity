@@ -55,12 +55,12 @@ namespace FFXU.Runtime.SelfTests
         private bool _loggedActors;
         private string _defaultName = "";
         private double _started, _phaseAt, _nextTap, _progressAt = -1, _mapEnteredAt = -1;
-        private ulong _lastProgressKey;
         private bool _done, _shotDefaultDone, _shotOverLimitDone, _shotCustomDone, _walking;
         private double _titleReadyAt = -1;
         private string? _walkError;
         private readonly bool[] _arrows = new bool[4];
         private readonly List<Vector3> _npcStops = new();
+        private readonly SelfTestProgress _stall = new("NameEntry");
 
         // Fan clusters on znkd10 in FieldPoint (Unity world) space.
         private static readonly Vector3[] Znkd10FanStops =
@@ -862,21 +862,23 @@ namespace FFXU.Runtime.SelfTests
             // so a stuck dialogue box or idle field state still trips the 5s stall check.
             if (!hasOpenMsg && !s.World.PlayerControl && s.World.Map != PcMenuRouting.TitleMap && s.World.Map != 0)
                 h = (h ^ s.World.EventFrame) * 1099511628211UL;
-            if (_progressAt < 0 || h != _lastProgressKey)
+            bool longLoad = s.World.Map == OpeningView.ProjectLogoMap || s.World.Map == PcMenuRouting.TitleMap || s.World.Map == 0;
+            string step = $"name-entry map {s.World.Map}";
+            Func<string> waiting = () =>
             {
-                _lastProgressKey = h;
-                _progressAt = now;
-                return false;
-            }
-            double limit = s.World.Map == OpeningView.ProjectLogoMap || s.World.Map == PcMenuRouting.TitleMap || s.World.Map == 0 ? 12.0 : StallSeconds;
-            if (now - _progressAt <= limit) return false;
-            var msgInfo = new System.Text.StringBuilder();
-            for (int i = 0; i < s.Messages.Count; i++)
-            {
-                var m = s.Messages[i];
-                if (m.State != 0) msgInfo.Append($"[w{m.Window}:st={m.State},md={m.Mode:x},ch={m.Choice},len={m.Text.Length}]");
-            }
-            Finish(false, $"no progress for {limit:F0}s waiting for name entry (map={s.World.Map}, level={s.World.Level}, story={s.World.Story}, control={s.World.PlayerControl}, fading={s.World.Fading}, mainMask=0x{s.Menus.MainMask:x}, msgs={msgInfo})");
+                var msgInfo = new System.Text.StringBuilder();
+                for (int i = 0; i < s.Messages.Count; i++)
+                {
+                    var m = s.Messages[i];
+                    if (m.State != 0) msgInfo.Append($"[w{m.Window}:st={m.State},md={m.Mode:x},ch={m.Choice},len={m.Text.Length}]");
+                }
+                return $"name entry progress (map={s.World.Map}, level={s.World.Level}, story={s.World.Story}, control={s.World.PlayerControl}, fading={s.World.Fading}, mainMask=0x{s.Menus.MainMask:x}, msgs={msgInfo})";
+            };
+            bool stalled = longLoad
+                ? _stall.Check(now, step, unchecked((long)h), 12, waiting)
+                : _stall.Check(now, step, unchecked((long)h), waiting);
+            if (!stalled) return false;
+            Finish(false, _stall.Message);
             return true;
         }
 

@@ -40,6 +40,7 @@ namespace FFXU.Runtime
         private string _classic = "", _anywhere = "";
         private FfxGame? _game;
         private GameHost? _host;
+        private readonly SelfTestProgress _stall = new("TitleReload");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -72,6 +73,20 @@ namespace FFXU.Runtime
             }
             if (host.Error.Length != 0) { Finish(false, host.Error); return; }
             if (host.View.Current is not { } s) return;
+            double stallLimit = _phase switch
+            {
+                Phase.Field => SelfTestProgress.BootStallSeconds,
+                Phase.Saving or Phase.QuickSaving => 15,
+                Phase.FieldLoad => 30,
+                Phase.FieldLoading => 60,
+                Phase.ToTitle => 30,
+                Phase.Title => 90,
+                Phase.LoadPage => 35,
+                Phase.Loading => 60,
+                _ => 60,
+            };
+            if (_stall.Check(now, (int)_phase, 0, stallLimit, $"the title-reload {_phase} step to finish"))
+            { Finish(false, _stall.Message); return; }
             if (now - _started > GameSettings.Int("selftest-timeout", Limit))
             {
                 var w = s.World;
