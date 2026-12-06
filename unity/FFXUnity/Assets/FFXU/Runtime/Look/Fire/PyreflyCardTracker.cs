@@ -351,7 +351,8 @@ namespace FFXU.Runtime.Looks.Fire
                 for (int i = 0; i < MaxTracked; i++)
                 {
                     if (!_tracked[i].Active) continue;
-                    if (_tracked[i].Handle.IsValid) _retiredHandles[_retiredCount++] = _tracked[i].Handle;
+                    if (_tracked[i].Handle.IsValid && _retiredCount < _retiredHandles.Length)
+                        _retiredHandles[_retiredCount++] = _tracked[i].Handle;
                     _tracked[i].Active = false;
                     _tracked[i].Handle = default;
                 }
@@ -374,25 +375,32 @@ namespace FFXU.Runtime.Looks.Fire
             if (!cut && _activeCount > 0 && obsCount > 0)
             {
                 // Pass 1: exact (ProgIdx, Hi32) match for keyed instances with warp guard.
-                for (int ti = 0; ti < MaxTracked; ti++)
+                // Match currently-live slots (MissingUpdates == 0) before grace slots so a dying grace slot
+                // whose doubled gap widened its warp gate cannot hijack a reused Hi32 from a newly spawned fly.
+                for (int gracePass = 0; gracePass < 2; gracePass++)
                 {
-                    ref var t = ref _tracked[ti];
-                    if (!t.Active || t.Hi32 == 0) continue;
-                    uint gap = ComputeGap(t.LastSeenUpdate, captureUpdate);
-                    float warpGate = Mathf.Min(MaxHi32WarpGate, BaseHi32WarpGate * gap);
-                    float warpGateSq = warpGate * warpGate;
-                    for (int oi = 0; oi < obsCount; oi++)
+                    for (int ti = 0; ti < MaxTracked; ti++)
                     {
-                        if (_obsMatched[oi]) continue;
-                        ref readonly var o = ref _observed[oi];
-                        if (o.ProgIdx != t.ProgIdx || o.Hi32 != t.Hi32) continue;
-                        if ((o.HeadPos - t.CurPos).sqrMagnitude <= warpGateSq)
+                        ref var t = ref _tracked[ti];
+                        if (!t.Active || _trkMatched[ti] || t.Hi32 == 0) continue;
+                        bool isGrace = t.MissingUpdates > 0;
+                        if ((gracePass == 0) == isGrace) continue;
+                        uint gap = ComputeGap(t.LastSeenUpdate, captureUpdate);
+                        float warpGate = Mathf.Min(MaxHi32WarpGate, BaseHi32WarpGate * gap);
+                        float warpGateSq = warpGate * warpGate;
+                        for (int oi = 0; oi < obsCount; oi++)
                         {
-                            ApplyMatch(ref t, in o, captureUpdate);
-                            _trkMatched[ti] = true;
-                            _obsMatched[oi] = true;
+                            if (_obsMatched[oi]) continue;
+                            ref readonly var o = ref _observed[oi];
+                            if (o.ProgIdx != t.ProgIdx || o.Hi32 != t.Hi32) continue;
+                            if ((o.HeadPos - t.CurPos).sqrMagnitude <= warpGateSq)
+                            {
+                                ApplyMatch(ref t, in o, captureUpdate);
+                                _trkMatched[ti] = true;
+                                _obsMatched[oi] = true;
+                            }
+                            break;
                         }
-                        break;
                     }
                 }
 
@@ -440,7 +448,8 @@ namespace FFXU.Runtime.Looks.Fire
                 t.MissingUpdates++;
                 if (t.MissingUpdates >= RetireMissingUpdates)
                 {
-                    if (t.Handle.IsValid) _retiredHandles[_retiredCount++] = t.Handle;
+                    if (t.Handle.IsValid && _retiredCount < _retiredHandles.Length)
+                        _retiredHandles[_retiredCount++] = t.Handle;
                     t.Active = false;
                     t.Handle = default;
                     _activeCount--;
@@ -527,16 +536,20 @@ namespace FFXU.Runtime.Looks.Fire
         {
             int missingPick = -1;
             int maxMissing = 0;
-            int oldestPick = 0;
+            int oldestPick = -1;
             float maxAge = -1f;
+            int fallbackPick = 0;
             for (int i = 0; i < MaxTracked; i++)
             {
                 if (!_tracked[i].Active) return i;
+                if (_tracked[i].JustSpawned) continue;
                 if (_tracked[i].MissingUpdates > maxMissing) { maxMissing = _tracked[i].MissingUpdates; missingPick = i; }
                 if (_tracked[i].Age > maxAge) { maxAge = _tracked[i].Age; oldestPick = i; }
+                fallbackPick = i;
             }
-            int evict = missingPick >= 0 ? missingPick : oldestPick;
-            if (_tracked[evict].Handle.IsValid) _retiredHandles[_retiredCount++] = _tracked[evict].Handle;
+            int evict = missingPick >= 0 ? missingPick : oldestPick >= 0 ? oldestPick : fallbackPick;
+            if (_tracked[evict].Handle.IsValid && _retiredCount < _retiredHandles.Length)
+                _retiredHandles[_retiredCount++] = _tracked[evict].Handle;
             _tracked[evict].Active = false;
             _tracked[evict].Handle = default;
             _activeCount--;
