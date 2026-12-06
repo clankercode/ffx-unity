@@ -23,6 +23,7 @@ namespace FFXU.Runtime.Effects.Remaster
     /// cap the frame rate with <c>--fx-fps=N</c> (0: uncapped), and with <c>--fx-expect-classic</c> check the
     /// opposite: the switches are off and the game's own effect is drawn. <c>--fx-list-frame</c> logs, at each
     /// picture, what the game lays over the frame (its fade, filter and large effect draws).
+    /// <c>--fx-actor-trace</c> logs each monster's <c>Drawn</c>, hide, alpha and motion transitions, for boss deaths.
     /// <c>--fx-clip</c>: the pictures are a clip's frames, one per 60th of a second of effect time: the game runs
     /// at a quarter speed while they are taken and they are written off the main thread, so none comes late.
     /// <c>--fx-cost=N</c> (pyreflies): after the checks, the GPU time and the allocations of N bursts at their
@@ -75,6 +76,8 @@ namespace FFXU.Runtime.Effects.Remaster
         // --fx-kill-times: the frames as the game plays them (no pictures, no slowing, no fps cap) from the fight's
         // start to 4 s after the first death, each frame's wall and GPU time, before and after the death apart
         private readonly bool _killTimes = GameSettings.Flag("fx-kill-times");
+        private readonly bool _actorTrace = GameSettings.Flag("fx-actor-trace");
+        private readonly Dictionary<int, (bool drawn, byte hidden, int alpha, uint motion)> _actorStates = new();
         private readonly List<double> _wallBefore = new List<double>(), _wallAfter = new List<double>(), _gpuBefore = new List<double>(), _gpuAfter = new List<double>();
         private readonly List<double> _workBefore = new List<double>(), _workAfter = new List<double>(), _renderBefore = new List<double>(), _renderAfter = new List<double>();
         private ProfilerRecorder _killGpu, _killAlloc, _killMain, _killRender, _killGc, _killPresent, _killGfxWait, _killFpsWait;
@@ -133,6 +136,7 @@ namespace FFXU.Runtime.Effects.Remaster
             if (_done) return;
             double now = Time.realtimeSinceStartupAsDouble;
             if (now > _deadline) { Finish(false, "timed out: " + Summary()); return; }
+            if (_actorTrace && s.World.Battle) TraceActors(s);
             if (_phase == 0)
             {
                 if (!s.World.PlayerControl || world.ModelsPending != 0 || world.Posed.Models == 0) return;
@@ -548,9 +552,22 @@ namespace FFXU.Runtime.Effects.Remaster
             return false;
         }
 
+        private void TraceActors(Snapshot s)
+        {
+            foreach (var a in s.Actors)
+            {
+                if (a.Kind != 1) continue; // the monsters; party members and their weapons are not this effect
+                int alpha = (int)Math.Round(a.Alpha * 100);
+                if (_actorStates.TryGetValue(a.Slot, out var was) && was.drawn == a.Drawn && was.hidden == a.Hidden
+                    && was.alpha == alpha && was.motion == a.Motion) continue;
+                _actorStates[a.Slot] = (a.Drawn, a.Hidden, alpha, a.Motion);
+                Debug.Log($"ffx selftest {Name}: actor update {s.Update} slot {a.Slot} id 0x{a.Id:x} model {a.Model} drawn {(a.Drawn ? 1 : 0)} hidden 0x{a.Hidden:x2} alpha {a.Alpha:F2} motion 0x{a.Motion:x} frame {a.MotionFrame:F1}");
+            }
+        }
+
         private void Fight(GameHost host, StateView3D world, Snapshot s, double now)
         {
-            if (!s.World.Battle || !world.MapLevel.StartsWith("/btlmap/", StringComparison.Ordinal) || world.Posed.Models < 2) { Why(s, world, "waiting for the battle"); return; }
+            if (!s.World.Battle || world.Posed.Models < 2) { Why(s, world, "waiting for the battle"); return; }
             // Every fighter's model first: on a machine that has not imported them yet a fiend can die before its
             // model is there, and its pyreflies then start from the event's place, not from its body.
             if (world.ModelsPending != 0) { Why(s, world, $"waiting for {world.ModelsPending} model(s)"); return; }
