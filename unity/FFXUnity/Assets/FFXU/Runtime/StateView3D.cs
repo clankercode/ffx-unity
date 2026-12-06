@@ -163,7 +163,7 @@ namespace FFXU.Runtime
             // The new room's characters start loading with the map, hidden, so the reveal is not waiting on them.
             if (MapLevel != s.World.Level) PrepareIncoming(view);
             UpdateMap(s, view);
-            _prefetch.Tick(_library, host.Game, s, MapLevel);
+            _prefetch.Tick(_library, host.Game, s, MapLevel, _parkedLevel);
             // Keep the previous world and its camera until the incoming map is ready.
             if (MapLevel != s.World.Level)
             {
