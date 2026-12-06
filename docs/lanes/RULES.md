@@ -223,9 +223,28 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   waiting release takes the build lock before newly queued lane jobs ("a progress build goes first"); nothing running
   is interrupted.
 
+- **Test only what you touched (the owner, 2026-12-06).** The full EditMode suite (1400+ tests, behind the shared
+  Unity lock) is not a lane's routine check. Run `tools/unity.sh check` (compile) and only the test classes for the
+  code you changed or added: `tools/unity.sh test EditMode <filter>` (a name filter such as `BattleUiTests` or
+  `BattleUiTests|LiveLookTests`). Run the whole suite only when you change shared code many systems use (`GameHost`,
+  `Ui.cs`, `SafeArea`, `UserSettings`, the native seams, the look passes, saves) or the brief asks for it; the lead runs
+  it once after each landing anyway. A **small task** (a colour, a label, a position, one setting row) gets: compile,
+  its own test class if it has one, and one live picture. No sweep, no clip, no review round, no full suite.
+- **Never sit waiting (the owner, 2026-12-06).** "We should really try to avoid them ever waiting for this kind of
+  thing. If an agent is ever waiting, they can spend time on optimizing the build process etc so that there will be
+  less waiting in future." Start every long job (a Unity check, tests, a player build, an x-left run, a box sync) in
+  the background and keep working while it queues or runs: the next step, the next test, the docs, a re-read of your
+  own diff, the report. Never end a turn with "waiting for a build slot". If your lane has nothing left to do until
+  the job ends, spend the wait making waits shorter: measure where your job's time went (lock wait, mirror sync, editor
+  start, compile, domain reload, tests, player build, box sync; the logs have the times) and write one file,
+  `/data/projects/ffx-unity/.scratch/build-waits/<lane>.md` (the one place in the main tree a lane may write), with
+  the numbers and your best idea to cut them. Lane B105 `build-speed` owns `tools/unity.sh`, `tools/shared.sh`,
+  `tools/xleft.sh` and `tools/release.sh` and reads those files; don't change those four scripts in your own lane.
+
 ## Definition of done (a lane's deliverable)
 
-1. It builds and its tests pass through the project's check commands (listed in the brief).
+1. It builds and the tests for the code it touched pass (`tools/unity.sh check`, `tools/unity.sh test EditMode
+   <filter>`; the whole suite only as the rule above says).
 2. The privacy check passes: `python3 -I tools/check-privacy.py` (no home paths, user names or
    e-mail addresses in tracked files).
 3. Its files are committed (path-scoped), with third-party code listed in `THIRD-PARTY-NOTICES.md`.

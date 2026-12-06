@@ -569,6 +569,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     looks: does any character, hair, cape or moving map part look wrong, stutter or freeze?
     Result:
 
+80. **Besaid's waterfalls remastered** (lane R10 `falling-water`; landed 49f36401; in the first build after 062). In
+    Remastered, Besaid's falls (the field by the falls and the Valefor and Garuda battle) are the game's own water
+    strips drawn smoothly at every frame rate and game speed, with soft, wispy mist and foam where they land; no
+    flashing at ×1.5 or ×2. Classic keeps the game's. Settings › Graphics › Falling water (Remastered or the game's).
+    Walk developer save 11 to the falls (or your Besaid save), and fight the Valefor and Garuda battle, at ×1, ×2 and
+    ×4: does the water flow without steps or flashing, and does the mist look soft, not like discs?
+    Result:
+
 ## Done
 
 (None yet.)
