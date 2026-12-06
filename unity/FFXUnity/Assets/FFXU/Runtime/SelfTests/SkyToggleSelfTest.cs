@@ -88,10 +88,10 @@ namespace FFXU.Runtime
             foreach (var r in sky) if (r != null && !r.forceRenderingOff) drawn++;
             var clear = Camera.main != null ? Camera.main.backgroundColor : Color.black;
             if (drawn > 0) { Finish(false, $"{drawn} sky mesh(es) still drawn after the switch"); yield break; }
-            if (clear != SkyToggle.Clear) { Finish(false, $"the camera clears to {clear}, not the toggle's grey"); yield break; }
+            if (clear != SkyToggle.Clear.gamma) { Finish(false, $"the camera clears to {clear}, not the toggle's grey"); yield break; }
             yield return Shot(dir, $"{tag}-sky-off.png");
             if (_finished) yield break;
-            Finish(true, $"{level}: {sky.Count} sky mesh(es) hidden live, clear colour {SkyToggle.Clear}");
+            Finish(true, $"{level}: {sky.Count} sky mesh(es) hidden live, clear colour {SkyToggle.Clear} (shown)");
         }
 
         private IEnumerator WaitFor(double deadline, Func<Api.Snapshot, bool> ready, string what)

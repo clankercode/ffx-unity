@@ -86,7 +86,7 @@ namespace FFXU.Tests
                 Assert.That(SkyToggle.Background(look), Is.EqualTo(look));
                 SkyToggle.Hidden = true;
                 Assert.That(SkyToggle.Version, Is.EqualTo(v + 1));
-                Assert.That(SkyToggle.Background(look), Is.EqualTo(SkyToggle.Clear));
+                Assert.That(SkyToggle.Background(look), Is.EqualTo(SkyToggle.Clear.gamma), "as the look's colour, in gamma");
                 SkyToggle.Hidden = true; // no change, no new version
                 Assert.That(SkyToggle.Version, Is.EqualTo(v + 1));
                 // neutral grey: equal channels, opaque, neither black nor bright
