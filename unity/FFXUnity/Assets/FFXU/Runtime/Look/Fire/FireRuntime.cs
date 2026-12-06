@@ -264,11 +264,26 @@ namespace FFXU.Runtime.Looks.Fire
                         _fpIdCache[e.EntryIndex] = id = $"{levelKey}-fp{e.EntryIndex}";
 
                     if (_hideSet.Add(id)) _hideIds.Add(id);
-                    if (!rule.HideOnly && _detected.Count < FireDetector.MaxDetected)
+                    if (rule.HideOnly || _detected.Count >= FireDetector.MaxDetected) continue;
+
+                    // General mirrored-half rule (e.g. guad03 fireplace fp3/fp4): two active entries of the exact same
+                    // program sitting within 2.5u of each other are two halves of one single fire; hide both cards and
+                    // spawn one Remastered fire instead of doubling.
+                    bool mirroredHalf = false;
+                    for (int p = 0; p < i; p++)
                     {
-                        _detectedIds.Add(id);
-                        _detected.Add(FireCatalogue.BuildSource(in e, in rule, id));
+                        var prev = fpEntries[p];
+                        if (prev.ProgIndex == e.ProgIndex && prev.IsActive
+                            && (prev.Pos - e.Pos).sqrMagnitude < 2.5f * 2.5f)
+                        {
+                            mirroredHalf = true;
+                            break;
+                        }
                     }
+                    if (mirroredHalf) continue;
+
+                    _detectedIds.Add(id);
+                    _detected.Add(FireCatalogue.BuildSource(in e, in rule, id));
                 }
             }
 

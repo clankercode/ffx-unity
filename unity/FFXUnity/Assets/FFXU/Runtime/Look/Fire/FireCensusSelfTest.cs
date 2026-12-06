@@ -310,6 +310,18 @@ namespace FFXU.Runtime.Looks.Fire
                         if (!fe.IsActive) continue;
                         if (!FireCatalogue.TryMatch(levelKey, fe.ProgIndex, out var rule)) continue;
                         if (rule.HideOnly) continue;
+                        bool mirroredHalf = false;
+                        for (int p = 0; p < i; p++)
+                        {
+                            var prev = fpEntries[p];
+                            if (prev.ProgIndex == fe.ProgIndex && prev.IsActive
+                                && (prev.Pos - fe.Pos).sqrMagnitude < 2.5f * 2.5f)
+                            {
+                                mirroredHalf = true;
+                                break;
+                            }
+                        }
+                        if (mirroredHalf) continue;
                         expectedByType[rule.Type] = expectedByType.TryGetValue(rule.Type, out int c) ? c + 1 : 1;
                         expectedIds.Add($"{levelKey}-fp{fe.EntryIndex}");
                     }
@@ -341,14 +353,13 @@ namespace FFXU.Runtime.Looks.Fire
                         if (!present) missing++;
                     }
                     int doubled = Math.Max(0, drawnMax - expectedFires);
-                    // Also detect spatial doubling: two active Remastered fires within < minRadius of each other!
+                    // Also detect spatial doubling: two active Remastered fires sitting on the exact same emitter (< 2.5u).
                     int spatialDoubles = 0;
                     for (int a = 0; a < activeNow; a++)
                     {
                         for (int b = a + 1; b < activeNow; b++)
                         {
-                            float minR = Math.Min(_srcBuf[a].Radius, _srcBuf[b].Radius);
-                            if (Vector3.Distance(_srcBuf[a].Base, _srcBuf[b].Base) < Math.Max(2.0f, minR))
+                            if (Vector3.Distance(_srcBuf[a].Base, _srcBuf[b].Base) < 2.5f)
                                 spatialDoubles++;
                         }
                     }
@@ -472,20 +483,31 @@ namespace FFXU.Runtime.Looks.Fire
                 if (d.Pass != EffectDrawView.PassMain || d.Vertices == 0) continue;
                 string? id = draw.IdOf(i);
                 if (id == null || !wanted.Contains(id)) continue;
-                int end = Math.Min(d.First + d.Vertices, vertLimit);
-                for (int v = d.First; v < end; v++)
+                int idxEnd = Math.Min(d.IndexFirst + d.IndexCount, frame.Indices.Length);
+                for (int k = d.IndexFirst; k + 2 < idxEnd; k += 3)
                 {
-                    var p = frame.Positions[v];
-                    if (!EffectDrawView.ValidPoint(p)) continue;
+                    int i0 = frame.Indices[k], i1 = frame.Indices[k + 1], i2 = frame.Indices[k + 2];
+                    if (i0 == i1 || i1 == i2 || i0 == i2) continue;
+                    if ((uint)i0 >= (uint)d.Vertices || (uint)i1 >= (uint)d.Vertices || (uint)i2 >= (uint)d.Vertices) continue;
+                    int v0 = d.First + i0, v1 = d.First + i1, v2 = d.First + i2;
+                    if ((uint)v0 >= (uint)vertLimit || (uint)v1 >= (uint)vertLimit || (uint)v2 >= (uint)vertLimit) continue;
+                    var p0 = frame.Positions[v0]; var p1 = frame.Positions[v1]; var p2 = frame.Positions[v2];
+                    if (!EffectDrawView.ValidPoint(p0) || !EffectDrawView.ValidPoint(p1) || !EffectDrawView.ValidPoint(p2)) continue;
+                    if (Mathf.Abs(p0.x) > 1e4f || Mathf.Abs(p0.y) > 1e4f || Mathf.Abs(p0.z) > 1e4f) continue;
+                    if (Mathf.Abs(p1.x) > 1e4f || Mathf.Abs(p1.y) > 1e4f || Mathf.Abs(p1.z) > 1e4f) continue;
+                    if (Mathf.Abs(p2.x) > 1e4f || Mathf.Abs(p2.y) > 1e4f || Mathf.Abs(p2.z) > 1e4f) continue;
+                    if (Vector3.Cross(p1 - p0, p2 - p0).sqrMagnitude <= 1e-8f) continue;
+                    var c0 = frame.Colours[v0]; var c1 = frame.Colours[v1]; var c2 = frame.Colours[v2];
+                    if (EffectDrawView.Unset(c0) || EffectDrawView.Unset(c1) || EffectDrawView.Unset(c2)) continue;
                     if (!mins.TryGetValue(id, out var mn))
                     {
-                        mins[id] = p;
-                        maxs[id] = p;
+                        mins[id] = Vector3.Min(p0, Vector3.Min(p1, p2));
+                        maxs[id] = Vector3.Max(p0, Vector3.Max(p1, p2));
                     }
                     else
                     {
-                        mins[id] = Vector3.Min(mn, p);
-                        maxs[id] = Vector3.Max(maxs[id], p);
+                        mins[id] = Vector3.Min(mn, Vector3.Min(p0, Vector3.Min(p1, p2)));
+                        maxs[id] = Vector3.Max(maxs[id], Vector3.Max(p0, Vector3.Max(p1, p2)));
                     }
                 }
             }

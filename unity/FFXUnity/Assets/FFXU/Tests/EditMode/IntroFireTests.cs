@@ -2226,7 +2226,7 @@ public sealed class IntroFireTests
             Assert.That(decoded[0].EntryIndex, Is.EqualTo(7));
             Assert.That(decoded[0].ProgIndex, Is.EqualTo(3));
             Assert.That(decoded[0].IsActive, Is.True);
-            Assert.That(decoded[0].Pos.x, Is.EqualTo(27.3f).Within(1e-4f));
+            Assert.That(decoded[0].Pos.x, Is.EqualTo(-27.3f).Within(1e-4f), "Gd.Space.Point converts Godot X to Unity X");
 
             rt = go.AddComponent<FireRuntime>();
             rt.InitForTest();
