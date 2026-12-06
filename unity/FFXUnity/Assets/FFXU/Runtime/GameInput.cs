@@ -29,12 +29,17 @@ namespace FFXU.Runtime
         private readonly int[] _queued = new int[256];
         private readonly int[] _queuedHold = new int[256];
         private readonly long[] _holdUntil = new long[256];
+        private readonly long[] _holdLastUpdate = new long[256];
         private readonly long[] _upUntil = new long[256];
+        private readonly long[] _upLastUpdate = new long[256];
         // Wall-clock caps on the same: a press that pauses the game (Start, a menu that halts the field) stops the
-        // update number, so the release would never come by updates alone.
-        private readonly double[] _holdDeadline = new double[256];
-        private readonly double[] _upDeadline = new double[256];
-        private const double HoldCapBase = 0.25, HoldCapPerUpdate = 0.05, UpCap = 0.1;
+        // update number, so the release would never come by updates alone. While the game is running (not paused) and
+        // has not stepped an update yet (a load/GC hitch), hold up to HitchHoldCap / HitchUpCap so a hitch cannot
+        // eat a press or collapse the release gap between two queued presses.
+        private readonly double[] _holdLastProgress = new double[256];
+        private readonly double[] _upLastProgress = new double[256];
+        internal const double HoldCapBase = 0.25, UpCap = 0.1;
+        internal const double HitchHoldCap = 2.0, HitchUpCap = 1.0;
 
         // ---- lane B26 (ops-cameras): the operations menu and the camera modes ----
         /// <summary>Presses of each scan code sent to the game so far (the operations check counts the backslash's).</summary>
@@ -138,7 +143,64 @@ namespace FFXU.Runtime
             _taps[scan] = 0;
             _queued[scan] = 0;
             _holdUntil[scan] = 0;
-            _holdDeadline[scan] = 0;
+            _holdLastUpdate[scan] = 0;
+            _holdLastProgress[scan] = 0;
+        }
+
+        /// <summary>
+        /// Steps one update-paced synthetic tap (<see cref="TapUpdates"/>) for <paramref name="scan"/> and returns
+        /// whether the key should be held down on this frame. Pure state transition so EditMode tests can verify
+        /// hitch-safe hold/release pacing without a native game handle.
+        /// </summary>
+        internal bool StepPacedTap(int scan, long update, double now, bool focused, bool paused)
+        {
+            bool paced = false;
+            if (_holdUntil[scan] != 0)
+            {
+                bool holdExpired = false;
+                if (update >= _holdUntil[scan]) holdExpired = true;
+                else if (update != _holdLastUpdate[scan] || now < _holdLastProgress[scan])
+                {
+                    _holdLastUpdate[scan] = update;
+                    _holdLastProgress[scan] = now;
+                }
+                else holdExpired = now - _holdLastProgress[scan] >= (paused ? HoldCapBase : HitchHoldCap);
+
+                if (holdExpired)
+                {
+                    _holdUntil[scan] = 0;
+                    _upUntil[scan] = update + 2;
+                    _upLastUpdate[scan] = update;
+                    _upLastProgress[scan] = now;
+                }
+                else paced = true;
+            }
+            bool upDone;
+            if (_upUntil[scan] == 0 || update >= _upUntil[scan])
+            {
+                _upUntil[scan] = 0;
+                upDone = true;
+            }
+            else if (update != _upLastUpdate[scan] || now < _upLastProgress[scan])
+            {
+                _upLastUpdate[scan] = update;
+                _upLastProgress[scan] = now;
+                upDone = false;
+            }
+            else
+            {
+                upDone = now - _upLastProgress[scan] >= (paused ? UpCap : HitchUpCap);
+                if (upDone) _upUntil[scan] = 0;
+            }
+            if (_holdUntil[scan] == 0 && _queued[scan] > 0 && update >= 0 && upDone && focused)
+            {
+                _queued[scan]--;
+                _holdUntil[scan] = update + _queuedHold[scan];
+                _holdLastUpdate[scan] = update;
+                _holdLastProgress[scan] = now;
+                paced = true;
+            }
+            return focused && paced;
         }
 
         /// <summary>
@@ -273,7 +335,7 @@ namespace FFXU.Runtime
             return KeyNames[control] = name;
         }
 
-        public void Poll(FfxGame game, bool focused, bool captured, long update)
+        public void Poll(FfxGame game, bool focused, bool captured, long update, bool paused = false)
         {
             var keyboard = Keyboard.current;
             if (_blockHeldPending) { _blockHeldPending = false; BlockHeld(); }
@@ -328,27 +390,8 @@ namespace FFXU.Runtime
             for (int i = 1; i < down.Length; i++)
             {
                 // Gameplay views may send their own taps while capturing. The PC menu clears them.
-                bool paced = false;
-                if (_holdUntil[i] != 0)
-                {
-                    // released after its updates, or after the wall-clock cap when the game stopped updating
-                    if (update >= _holdUntil[i] || now >= _holdDeadline[i])
-                    {
-                        _holdUntil[i] = 0;
-                        _upUntil[i] = update + 2;
-                        _upDeadline[i] = now + UpCap;
-                    }
-                    else paced = true;
-                }
-                bool upDone = update >= _upUntil[i] || now >= _upDeadline[i];
-                if (_holdUntil[i] == 0 && _queued[i] > 0 && update >= 0 && upDone && focused)
-                {
-                    _queued[i]--;
-                    _holdUntil[i] = update + _queuedHold[i];
-                    _holdDeadline[i] = now + HoldCapBase + HoldCapPerUpdate * _queuedHold[i];
-                    paced = true;
-                }
-                bool next = down[i] || (focused && (_taps[i] > now || paced));
+                bool paced = StepPacedTap(i, update, now, focused, paused);
+                bool next = down[i] || (focused && _taps[i] > now) || paced;
                 if (next == _sentKeys[i]) continue;
                 if (next) PressesSent[i]++;
                 game.ScanInput(i, _sentKeys[i] = next);
@@ -393,10 +436,12 @@ namespace FFXU.Runtime
             Array.Clear(_taps, 0, _taps.Length);
             Array.Clear(_queued, 0, _queued.Length);
             Array.Clear(_holdUntil, 0, _holdUntil.Length);
+            Array.Clear(_holdLastUpdate, 0, _holdLastUpdate.Length);
             Array.Clear(_upUntil, 0, _upUntil.Length);
-            Array.Clear(_holdDeadline, 0, _holdDeadline.Length);
-            Array.Clear(_upDeadline, 0, _upDeadline.Length);
-            Poll(game, false, false, -1);
+            Array.Clear(_upLastUpdate, 0, _upLastUpdate.Length);
+            Array.Clear(_holdLastProgress, 0, _holdLastProgress.Length);
+            Array.Clear(_upLastProgress, 0, _upLastProgress.Length);
+            Poll(game, false, false, -1, false);
         }
 
         private void MousePoll(FfxGame game, Mouse mouse)
