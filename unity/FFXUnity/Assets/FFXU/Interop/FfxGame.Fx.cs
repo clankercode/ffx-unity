@@ -19,8 +19,11 @@ namespace FFXU.Interop
         private static extern void ffxu_fx_set_cull_bypass(int on);
         [DllImport("ffx_unity_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern ulong ffxu_fx_cull_bypassed();
+        [DllImport("ffx_unity_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_fx_fp_entries(IntPtr g, long update, out NativeMethods.Buffer result);
 
         private bool _noFxCullBypass;
+        private bool _noFxFpEntries;
 
         /// <summary>The newest update whose draw owners are stored, or -1.</summary>
         public long FxOwnedUpdate => ffxu_fx_owned_update();
@@ -63,6 +66,24 @@ namespace FFXU.Interop
                     _noFxCullBypass = true;
                     return 0;
                 }
+            }
+        }
+
+        /// <summary>
+        /// Lane B110: reads the active map's live field-program table (<c>g_FpData</c>) at <paramref name="update"/>
+        /// (or newest stored update when &lt; 0): LE32 count followed by 32-byte records.
+        /// </summary>
+        public int FxFpEntriesInto(long update, ref byte[] buffer)
+        {
+            if (_noFxFpEntries) return 0;
+            try
+            {
+                return CopyInto(ffxu_fx_fp_entries(_game, update, out var b), b, ref buffer);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noFxFpEntries = true;
+                return 0;
             }
         }
     }
