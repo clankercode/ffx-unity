@@ -53,15 +53,25 @@ namespace FFXU.Runtime.Looks.AmbientOcclusion
             }
         }
 
+        private static string? _warnedValue;
+        private static bool _warnedFallback;
+
         /// <summary>Parses <paramref name="value"/> or returns <paramref name="fallback"/> when absent or unknown (an
-        /// unknown value is logged, so a typo is not taken silently; the command line is read once a run).</summary>
+        /// unknown value is logged once per distinct value/fallback so repeated settings reads do not spam the log).</summary>
         public static bool Parse(string? value, bool fallback)
         {
             if (TryParse(value, out bool parsed)) return parsed;
-            if (!string.IsNullOrWhiteSpace(value))
+            if (!string.IsNullOrWhiteSpace(value) && (_warnedValue != value || _warnedFallback != fallback))
+            {
+                _warnedValue = value;
+                _warnedFallback = fallback;
                 UnityEngine.Debug.LogWarning($"ffx: --ao={value} is not on or off; ambient occlusion keeps its setting ({(fallback ? "On" : "Off")})");
+            }
             return fallback;
         }
+
+        /// <summary>Tests: clear the deduplication state for unknown <c>--ao=</c> warnings.</summary>
+        internal static void ResetWarningForTest() => _warnedValue = null;
 
         /// <summary>Command-line override for this run (<c>--ao=</c> or <c>--ssao=</c>), or null when unset.</summary>
         public static bool? CommandLineOverride() =>
