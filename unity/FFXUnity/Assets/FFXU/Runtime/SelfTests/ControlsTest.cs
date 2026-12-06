@@ -1,5 +1,6 @@
 // FFXU (lane B54, controls-extra): FFXU's own keys rebind on the Controls page and take effect in play.
 #nullable enable
+using System;
 using System.Collections;
 using System.IO;
 using FFXU.Runtime.UI;
@@ -22,6 +23,8 @@ namespace FFXU.Runtime
         private const double StepLimit = 5;
         private readonly SelfTestInput _input = new SelfTestInput();
         private bool _finish;
+        private int _waitSerial;
+        private readonly SelfTestProgress _stall = new("Controls");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -38,6 +41,17 @@ namespace FFXU.Runtime
         private static bool Ready() =>
             GameHost.Instance is { Started: true } host && !host.StartupPackPending && host.View.Current is { } s
             && s.World.PlayerControl && !s.World.Battle && !s.World.MapChange && Ui.Instance is { Pause: { Warm: true } };
+
+        private IEnumerator WaitUntil(Func<bool> condition, string step)
+        {
+            int serial = ++_waitSerial;
+            while (!condition())
+            {
+                if (_stall.Check(Time.realtimeSinceStartupAsDouble, step, serial, $"{step} to complete"))
+                { Finish(false, _stall.Message); yield break; }
+                yield return null;
+            }
+        }
 
         /// <summary>Taps <paramref name="key"/> and waits; true when the FPS display's wish flipped.</summary>
         private IEnumerator Tap(Key key, bool[] flipped)
@@ -58,6 +72,8 @@ namespace FFXU.Runtime
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (now > deadline) { Finish(false, "the field with the player's control never came"); yield break; }
                 if (GameHost.Instance is { Error: { Length: > 0 } error }) { Finish(false, $"the game failed: {error}"); yield break; }
+                if (_stall.Check(now, "controls boot", 0, 60, "the field with player control"))
+                { Finish(false, _stall.Message); yield break; }
                 if (Ready()) { if (readySince < 0) readySince = now; } else readySince = -1;
                 if (readySince >= 0 && now - readySince > 1.5) break;
                 yield return null;
@@ -74,7 +90,9 @@ namespace FFXU.Runtime
             string? shotDir = GameSettings.Arg("controls-shot");
             bool fromArg = GameSettings.Arg("bind") != null;
             // F10 opens Settings: the table's key, through the player's path
-            yield return _input.TapAndWait(FfxuKeys.KeyOf(FfxuAction.Settings), () => ui.Pause.Screen == "Options", StepLimit);
+            yield return _input.Tap(FfxuKeys.KeyOf(FfxuAction.Settings));
+            yield return WaitUntil(() => ui.Pause.Screen == "Options", "Settings to open");
+            if (_finish) yield break;
             if (ui.Pause.Screen != "Options") { Finish(false, $"Settings did not open (screen '{ui.Pause.Screen}')"); yield break; }
             ui.Pause.SetCategoryForTest(OptionsPanel.ControlsPage);
             for (int i = 0; i < 20; i++) yield return null;
@@ -110,7 +128,8 @@ namespace FFXU.Runtime
                 for (int i = 0; i < 3; i++) yield return null;
             }
             ui.Pause.BackForTest(); ui.Pause.BackForTest(); ui.Pause.Resume();
-            yield return _input.WaitUntil(() => !ui.Pause.Blocking, StepLimit);
+            yield return WaitUntil(() => !ui.Pause.Blocking, "the Esc menu to close");
+            if (_finish) yield break;
             if (ui.Pause.Blocking) { Finish(false, "the Esc menu did not close"); yield break; }
             yield return _input.WaitSeconds(0.35);
 
