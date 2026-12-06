@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
@@ -40,12 +41,14 @@ namespace FFXU.Runtime.RoomMap
         private static readonly int TexId = Shader.PropertyToID("_Tex");
         private readonly List<Entry> _entries = new();
 
-        /// <summary><paramref name="copy"/> draws <paramref name="source"/>'s texture from now on.</summary>
-        internal void Add(Material source, Material copy)
+        /// <summary><paramref name="copy"/> draws <paramref name="source"/>'s texture from now on; returns true when <paramref name="copy"/>'s texture changed.</summary>
+        internal bool Add(Material source, Material copy)
         {
             var texture = source.GetTexture(TexId);
-            copy.SetTexture(TexId, texture);
+            bool changed = !ReferenceEquals(copy.GetTexture(TexId), texture);
+            if (changed) copy.SetTexture(TexId, texture);
             _entries.Add(new Entry(source, copy, texture));
+            return changed;
         }
 
         /// <summary>Gives each copy the texture its source has now; how many changed. One comparison a material, nothing allocated.</summary>
@@ -110,8 +113,8 @@ namespace FFXU.Runtime.RoomMap
         {
             string family = material.shader != null ? material.shader.name : "";
             if (family == "FFXU/Classic/Water") return SurfaceKind.Solid;
-            // lane R6: Remastered plants use FFXU/Foliage/Map; lane R9: Remastered opaque map surfaces use FFXU/Flora/MossMap
-            if (family != "FFXU/Classic/Map" && family != "FFXU/Foliage/Map" && family != "FFXU/Flora/MossMap" || !material.HasProperty("_DstBlend")) return SurfaceKind.None;
+            // lane R6: Remastered plants use FFXU/Foliage/Map; lane R9/R12: Remastered map surfaces use FFXU/Flora/MossMap & FFXU/Flora/PathMap
+            if (family != "FFXU/Classic/Map" && family != "FFXU/Foliage/Map" && family != "FFXU/Flora/MossMap" && family != "FFXU/Flora/PathMap" || !material.HasProperty("_DstBlend")) return SurfaceKind.None;
             return Of((BlendMode)(int)material.GetFloat("_SrcBlend"), (BlendMode)(int)material.GetFloat("_DstBlend"),
                 (BlendOp)(int)material.GetFloat("_BlendOp"), material.GetFloat("_ZWrite") > .5f);
         }
@@ -188,8 +191,19 @@ namespace FFXU.Runtime.RoomMap
         {
             public readonly Renderer Renderer;
             public readonly Material Material;
+            public readonly Texture? SourceTex;
             public readonly int Sub, Queue, Index;
-            public RoomLayer(Renderer renderer, Material material, int sub, int queue, int index) { Renderer = renderer; Material = material; Sub = sub; Queue = queue; Index = index; }
+            public RoomLayer(Renderer renderer, Material material, Texture? sourceTex, int sub, int queue, int index)
+            {
+                Renderer = renderer; Material = material; SourceTex = sourceTex; Sub = sub; Queue = queue; Index = index;
+            }
+        }
+
+        private sealed class FilmStrip
+        {
+            public int Frame, Gen;
+            public RenderTexture? Rt;
+            public Texture[] Textures = Array.Empty<Texture>();
         }
 
         private readonly CommandBuffer _cmd = new() { name = "FFXU map" };
@@ -200,9 +214,19 @@ namespace FFXU.Runtime.RoomMap
         private readonly List<RoomLayer> _layers = new();
         private readonly Dictionary<Material, (Material? Material, bool Layer)> _surfaces = new();
         private readonly SurfaceTextures _textured = new(); // lane B19
+        private readonly List<Material> _matScratch = new(); // lane B129: zero-alloc material rebind
+        private readonly HashSet<Material> _reboundCopies = new();
+        private static readonly int SurfaceTexId = Shader.PropertyToID("_Tex");
         private readonly Dictionary<Texture, bool> _films = new();
+        private readonly List<Texture> _pendingFilmTextures = new();
+        private readonly HashSet<Texture> _pendingFilmSet = new();
+        private readonly List<FilmStrip> _filmStrips = new();
+        private int _filmGen, _filmInFlight;
+        private bool _filmChanged, _disposed;
         private Texture2D? _probe;
         private const int ProbeSize = 64;
+        /// <summary>Lane B129: true while blended-layer textures are awaiting deferred async film classification.</summary>
+        internal bool FilmProbesPending => _filmStrips.Count > 0 || _filmInFlight > 0;
         private readonly RenderTargetIdentifier[] _targets = new RenderTargetIdentifier[2];
         /// The minimap's and the room map's targets, and (lane B111) the pause menu's still's: each its own, so a still
         /// never resizes what the minimap draws into.
@@ -223,8 +247,12 @@ namespace FFXU.Runtime.RoomMap
             public RenderTexture? Scene, Aux, Base, Final;
             public bool HasBase, HasPicture;
             public Matrix4x4 BaseViewProjection;
-            public float BasePlane;
+            public MapPose BasePose;
+            public float BasePlane, BaseExtent;
             public int BaseWidth, BaseHeight;
+            /// <summary>Lane B129 (the still's cache): <see cref="TextureChanges"/> and <see cref="SceneSignature"/> when the
+            /// base was drawn (the minimap may have taken a texture change first; a room part may have moved or been hidden).</summary>
+            public int BaseTextures = -1, BaseScene;
             public void Dispose()
             {
                 Release(ref Scene); Release(ref Aux); Release(ref Base); Release(ref Final);
@@ -300,6 +328,7 @@ namespace FFXU.Runtime.RoomMap
             _surfaces.Clear();
             _textured.Clear();
             _films.Clear();
+            CancelFilmProbes();
             _live.HasBase = _still.HasBase = _still.HasPicture = false;
             RoomShell = null;
             RoomParts = 0;
@@ -319,7 +348,11 @@ namespace FFXU.Runtime.RoomMap
                     var (material, layer) = Surface(sources[i]);
                     if (material == null) continue;
                     any = true;
-                    if (layer) _layers.Add(new RoomLayer(renderer, material, i, sources[i].renderQueue, _layers.Count));
+                    if (layer)
+                    {
+                        var sourceTex = sources[i].HasProperty("_Tex") ? sources[i].GetTexture("_Tex") : null;
+                        _layers.Add(new RoomLayer(renderer, material, sourceTex, i, sources[i].renderQueue, _layers.Count));
+                    }
                     else { materials[i] = material; solid = true; }
                 }
                 if (!any) continue;
@@ -332,6 +365,7 @@ namespace FFXU.Runtime.RoomMap
             }
             // the game's own order: its render queue, then the order the room lists them in
             _layers.Sort(static (a, b) => a.Queue != b.Queue ? a.Queue.CompareTo(b.Queue) : a.Index.CompareTo(b.Index));
+            if (_pendingFilmTextures.Count > 0) BlitFilmStrips();
         }
 
         /// <summary>
@@ -343,7 +377,16 @@ namespace FFXU.Runtime.RoomMap
             if (_surfaces.TryGetValue(source, out var known)) return known;
             Material? m = null;
             var kind = MapSurfaces.Of(source);
-            if (kind == SurfaceKind.Layer && source.HasProperty("_Tex") && IsFilm(source.GetTexture("_Tex"))) kind = SurfaceKind.None;
+            if (kind == SurfaceKind.Layer && source.HasProperty("_Tex"))
+            {
+                var tex = source.GetTexture("_Tex");
+                if (tex != null)
+                {
+                    if (_films.TryGetValue(tex, out bool isFilm)) { if (isFilm) kind = SurfaceKind.None; }
+                    else if (!CanAsyncFilmProbe()) { if (IsFilmSync(tex)) kind = SurfaceKind.None; }
+                    else if (_pendingFilmSet.Add(tex)) _pendingFilmTextures.Add(tex);
+                }
+            }
             if (kind != SurfaceKind.None)
             {
                 bool water = source.shader.name == "FFXU/Classic/Water";
@@ -376,11 +419,186 @@ namespace FFXU.Runtime.RoomMap
         internal int TextureChanges { get; private set; }
 
         /// <summary>
-        /// Whether a blended material's texture is a film (<see cref="MapSurfaces.Film"/>). The game's textures are
-        /// not readable, so the mip nearest <see cref="ProbeSize"/> pixels is drawn into a small target and read
-        /// back: once per texture, when the room is set.
+        /// Lane B129: re-reads each room renderer's current <c>sharedMaterials</c> and rebinds <see cref="_textured"/>
+        /// to those live material instances after a look (F7) or Foliage/Path quality switch in the same room.
+        /// Reuses the existing map material copies (no shader/material creation, no <c>ReadPixels</c>, zero allocations).
         /// </summary>
-        private bool IsFilm(Texture? texture)
+        internal int RebindMaterials()
+        {
+            _textured.Clear();
+            _reboundCopies.Clear();
+            int changed = 0;
+            for (int i = 0; i < _room.Count; i++)
+            {
+                var part = _room[i];
+                if (part.Renderer == null) continue;
+                _matScratch.Clear();
+                part.Renderer.GetSharedMaterials(_matScratch);
+                for (int k = 0; k < part.Materials.Length && k < _matScratch.Count; k++)
+                {
+                    var copy = part.Materials[k];
+                    var src = _matScratch[k];
+                    if (copy == null || src == null || !src.HasProperty(SurfaceTexId) || !_reboundCopies.Add(copy)) continue;
+                    if (_textured.Add(src, copy)) changed++;
+                }
+            }
+            for (int i = 0; i < _layers.Count; i++)
+            {
+                var layer = _layers[i];
+                if (layer.Renderer == null || layer.Material == null) continue;
+                _matScratch.Clear();
+                layer.Renderer.GetSharedMaterials(_matScratch);
+                if (layer.Sub < 0 || layer.Sub >= _matScratch.Count) continue;
+                var src = _matScratch[layer.Sub];
+                if (src == null || !src.HasProperty(SurfaceTexId) || !_reboundCopies.Add(layer.Material)) continue;
+                if (_textured.Add(src, layer.Material)) changed++;
+            }
+            _matScratch.Clear();
+            _reboundCopies.Clear();
+            if (changed > 0)
+            {
+                TextureChanges += changed;
+                _live.HasBase = _still.HasBase = false;
+            }
+            return changed;
+        }
+
+        private static bool CanAsyncFilmProbe() =>
+            SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null && SystemInfo.supportsAsyncGPUReadback;
+
+        private void CancelFilmProbes()
+        {
+            _filmGen++;
+            _filmInFlight = 0;
+            _filmChanged = false;
+            _pendingFilmTextures.Clear();
+            _pendingFilmSet.Clear();
+            for (int i = 0; i < _filmStrips.Count; i++)
+            {
+                var rt = _filmStrips[i].Rt;
+                _filmStrips[i].Rt = null;
+                Release(ref rt);
+            }
+            _filmStrips.Clear();
+        }
+
+        /// <summary>
+        /// Lane B129: blits every unclassified blended-layer texture into 1D probe strip(s) in this frame; read-back is
+        /// requested on a later frame (<see cref="TickFilmProbes"/>), eliminating synchronous <c>ReadPixels</c> stalls
+        /// during room load.
+        /// </summary>
+        private void BlitFilmStrips()
+        {
+            int count = _pendingFilmTextures.Count;
+            if (count == 0) return;
+            int cap = Math.Min(64, Math.Max(1, SystemInfo.maxTextureSize / ProbeSize));
+            int gen = _filmGen;
+            var cmd = _cmd;
+            for (int start = 0; start < count; start += cap)
+            {
+                int batch = Math.Min(cap, count - start);
+                var rt = Target("Map tone probe strip", batch * ProbeSize, ProbeSize, GraphicsFormat.R8G8B8A8_UNorm, false, FilterMode.Point);
+                var textures = new Texture[batch];
+                cmd.Clear();
+                cmd.SetRenderTarget(rt, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
+                for (int i = 0; i < batch; i++)
+                {
+                    var texture = _pendingFilmTextures[start + i];
+                    textures[i] = texture;
+                    cmd.SetViewport(new Rect(i * ProbeSize, 0, ProbeSize, ProbeSize));
+                    cmd.SetGlobalTexture(ProbeTex, texture);
+                    cmd.SetGlobalFloat(ProbeLod, Mathf.Max(0, Mathf.Log(Mathf.Max(texture.width, texture.height) / (float)ProbeSize, 2)));
+                    cmd.DrawProcedural(Matrix4x4.identity, _composite, 4, MeshTopology.Triangles, 3);
+                }
+                Graphics.ExecuteCommandBuffer(cmd);
+                cmd.Clear();
+                _filmStrips.Add(new FilmStrip { Frame = Time.frameCount, Gen = gen, Rt = rt, Textures = textures });
+            }
+            _pendingFilmTextures.Clear();
+            _pendingFilmSet.Clear();
+        }
+
+        /// <summary>
+        /// Lane B129: submits deferred async read-backs for film probe strips drawn on an earlier frame. Returns true
+        /// once a room's blended layers finish classifying so the caller redraws the room base.
+        /// </summary>
+        internal bool TickFilmProbes()
+        {
+            int now = Time.frameCount;
+            for (int i = _filmStrips.Count - 1; i >= 0; i--)
+            {
+                var strip = _filmStrips[i];
+                if (now <= strip.Frame) continue;
+                _filmStrips.RemoveAt(i);
+                var rt = strip.Rt;
+                strip.Rt = null;
+                if (rt == null || strip.Gen != _filmGen || _disposed) { Release(ref rt); continue; }
+                int gen = strip.Gen;
+                var textures = strip.Textures;
+                _filmInFlight++;
+                AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, req =>
+                {
+                    Release(ref rt);
+                    if (_disposed || gen != _filmGen) return;
+                    _filmInFlight = Math.Max(0, _filmInFlight - 1);
+                    if (req.hasError)
+                    {
+                        for (int k = 0; k < textures.Length; k++) _films[textures[k]] = false;
+                    }
+                    else
+                    {
+                        var pixels = req.GetData<Color32>();
+                        int stripW = textures.Length * ProbeSize;
+                        for (int k = 0; k < textures.Length; k++)
+                            _films[textures[k]] = ClassifyFilmTile(pixels, stripW, k * ProbeSize, ProbeSize);
+                    }
+                    if (_filmInFlight == 0 && _filmStrips.Count == 0)
+                    {
+                        PruneFilmLayers();
+                        _live.HasBase = _still.HasBase = false;
+                        _filmChanged = true;
+                    }
+                });
+            }
+            if (!_filmChanged) return false;
+            _filmChanged = false;
+            return true;
+        }
+
+        private void PruneFilmLayers()
+        {
+            for (int i = _layers.Count - 1; i >= 0; i--)
+            {
+                var tex = _layers[i].SourceTex;
+                if (tex != null && _films.TryGetValue(tex, out bool isFilm) && isFilm) _layers.RemoveAt(i);
+            }
+        }
+
+        /// <summary>Classifies one <paramref name="size"/>×<paramref name="size"/> tile inside a horizontal strip read-back.</summary>
+        internal static bool ClassifyFilmTile(NativeArray<Color32> pixels, int stripWidth, int offsetX, int size)
+        {
+            if (stripWidth <= 0 || size <= 0 || pixels.Length < stripWidth * size) return false;
+            int r0 = 255, g0 = 255, b0 = 255, a0 = 255, r1 = 0, g1 = 0, b1 = 0, a1 = 0;
+            long light = 0;
+            for (int y = 0; y < size; y++)
+            {
+                int row = y * stripWidth + offsetX;
+                for (int x = 0; x < size; x++)
+                {
+                    var c = pixels[row + x];
+                    if (c.r < r0) r0 = c.r; if (c.r > r1) r1 = c.r;
+                    if (c.g < g0) g0 = c.g; if (c.g > g1) g1 = c.g;
+                    if (c.b < b0) b0 = c.b; if (c.b > b1) b1 = c.b;
+                    if (c.a < a0) a0 = c.a; if (c.a > a1) a1 = c.a;
+                    light += c.r * 299 + c.g * 587 + c.b * 114;
+                }
+            }
+            int count = size * size;
+            return MapSurfaces.Film(light / (255000f * count), Mathf.Max(r1 - r0, Mathf.Max(g1 - g0, b1 - b0)) / 255f, (a1 - a0) / 255f);
+        }
+
+        /// <summary>Synchronous fallback when <see cref="AsyncGPUReadback"/> is unavailable (EditMode / null device).</summary>
+        private bool IsFilmSync(Texture? texture)
         {
             if (texture == null) return false;
             if (_films.TryGetValue(texture, out bool known)) return known;
@@ -400,18 +618,7 @@ namespace FFXU.Runtime.RoomMap
             RenderTexture.active = active;
             RenderTexture.ReleaseTemporary(target);
             var pixels = _probe.GetPixelData<Color32>(0);
-            int r0 = 255, g0 = 255, b0 = 255, a0 = 255, r1 = 0, g1 = 0, b1 = 0, a1 = 0;
-            long light = 0;
-            for (int i = 0; i < pixels.Length; i++)
-            {
-                var c = pixels[i];
-                if (c.r < r0) r0 = c.r; if (c.r > r1) r1 = c.r;
-                if (c.g < g0) g0 = c.g; if (c.g > g1) g1 = c.g;
-                if (c.b < b0) b0 = c.b; if (c.b > b1) b1 = c.b;
-                if (c.a < a0) a0 = c.a; if (c.a > a1) a1 = c.a;
-                light += c.r * 299 + c.g * 587 + c.b * 114;
-            }
-            bool film = MapSurfaces.Film(light / (255000f * pixels.Length), Mathf.Max(r1 - r0, Mathf.Max(g1 - g0, b1 - b0)) / 255f, (a1 - a0) / 255f);
+            bool film = ClassifyFilmTile(pixels, ProbeSize, 0, ProbeSize);
             return _films[texture] = film;
         }
 
@@ -483,19 +690,67 @@ namespace FFXU.Runtime.RoomMap
             }
         }
 
+        /// <summary>Lane B129: whether <see cref="_still"/>'s cached room base matches <paramref name="f"/>.</summary>
+        internal static bool SameStillBase(bool hasBase, int baseWidth, int baseHeight, in MapPose basePose, float baseExtent, in MapFrame f) =>
+            hasBase && baseWidth == f.BaseWidth && baseHeight == f.BaseHeight && Math.Abs(baseExtent - f.Extent) <= 1e-3f
+            && (basePose.Target - f.Pose.Target).sqrMagnitude < 1e-4f
+            && Mathf.Abs(Mathf.DeltaAngle(basePose.Yaw, f.Pose.Yaw)) < 1e-2f
+            && Mathf.Abs(basePose.Pitch - f.Pose.Pitch) < 1e-2f
+            && Mathf.Abs(basePose.Distance - f.Pose.Distance) < 1e-2f
+            && Mathf.Abs(basePose.Fov - f.Pose.Fov) < 1e-2f;
+
         /// <summary>
         /// Lane B111 (pause-info): the pause menu's still of the room map, drawn into the still's own targets (the
         /// minimap's are left as they are): the room's picture for this pose, then the frame's picture with the markers
         /// the caller filled into <see cref="Markers"/> first. Null when the shaders did not load.
+        /// Lane B129: reuses the cached room base when targets, pose and room textures are unchanged, so opening the
+        /// Esc menu redraws only markers and the composite quad.
         /// </summary>
         public RenderTexture? DrawStill(in MapFrame f)
         {
             if (!Ready) return null;
             Ensure(_still, f.BaseWidth, f.BaseHeight, f.Width, f.Height);
-            DrawRoom(_still, f);
+            // (the textures counted, not just this call's changes: the minimap's own refresh may have taken one since the
+            // base was drawn; and a room part that moved, opened or was shown or hidden since makes it stale too)
+            RefreshTextures();
+            int scene = SceneSignature();
+            if (TextureChanges != _still.BaseTextures || scene != _still.BaseScene
+                || !SameStillBase(_still.HasBase, _still.BaseWidth, _still.BaseHeight, _still.BasePose, _still.BaseExtent, f))
+            {
+                DrawRoom(_still, f);
+                _still.BaseTextures = TextureChanges;
+                _still.BaseScene = scene;
+            }
             Markers.Upload();
             DrawPicture(_still, f);
             return _still.Final;
+        }
+
+        /// <summary>
+        /// Lane B129 (the still's cache): what of the room the base was drawn from beyond its pose and textures: each room
+        /// part's and blended layer's shown state and place (a door that opened, a lift that moved, a chest's lid, a part
+        /// the game hid). Reads the renderers only; nothing allocated.
+        /// </summary>
+        private int SceneSignature()
+        {
+            unchecked
+            {
+                int h = 17;
+                for (int i = 0; i < _room.Count; i++) h = h * 31 + PartSignature(_room[i].Renderer);
+                for (int i = 0; i < _layers.Count; i++) h = h * 31 + PartSignature(_layers[i].Renderer);
+                return h;
+            }
+        }
+
+        internal static int PartSignature(Renderer? r)
+        {
+            if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) return 0;
+            unchecked
+            {
+                var t = r.transform;
+                t.GetPositionAndRotation(out var p, out var q);
+                return (p.GetHashCode() * 31 + q.GetHashCode()) * 31 + t.lossyScale.GetHashCode() | 1;
+            }
         }
 
         private static RenderTexture Target(string name, int width, int height, GraphicsFormat format, bool depth, FilterMode filter)
@@ -577,6 +832,7 @@ namespace FFXU.Runtime.RoomMap
             {
                 var layer = _layers[i];
                 if (layer.Renderer == null || !layer.Renderer.enabled || !layer.Renderer.gameObject.activeInHierarchy) continue;
+                if (layer.SourceTex != null && (!_films.TryGetValue(layer.SourceTex, out bool isFilm) || isFilm)) continue;
                 cmd.DrawRenderer(layer.Renderer, layer.Material, layer.Sub, 1);
             }
 
@@ -594,7 +850,9 @@ namespace FFXU.Runtime.RoomMap
             Graphics.ExecuteCommandBuffer(cmd);
 
             t.BaseViewProjection = projection * view;
+            t.BasePose = f.Pose;
             t.BasePlane = f.Pose.Target.y;
+            t.BaseExtent = f.Extent;
             t.BaseWidth = w; t.BaseHeight = h;
             t.HasBase = true;
         }
@@ -703,6 +961,7 @@ namespace FFXU.Runtime.RoomMap
 
         public void Dispose()
         {
+            _disposed = true;
             SetRoom(null);
             SetWalk(null);
             _live.Dispose(); _still.Dispose();
