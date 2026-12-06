@@ -55,18 +55,12 @@ namespace FFXU.Runtime.Looks.Underwater
             foreach (var (colour, subtract) in fx.Filter.Shown)
                 if (colour.a > 0) _text.Append(FormattableString.Invariant($" [{colour.r:F2},{colour.g:F2},{colour.b:F2},{colour.a:F2}{(subtract ? " sub" : "")}]"));
             int big = 0;
+            Matrix4x4 vp = camera.projectionMatrix * camera.worldToCameraMatrix;
             for (int i = 0; i < c.Draws.Count; i++)
             {
                 var d = c.Draws[i];
                 if (d.Vertices == 0 || d.Pass > EffectDrawView.PassAfterPost) continue;
-                float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f; int front = 0;
-                for (int k = d.First; k < d.First + d.Vertices; k++)
-                {
-                    var v = camera.WorldToViewportPoint(c.Positions[k]);
-                    if (!(v.z > 0)) continue;
-                    front++; x0 = Mathf.Min(x0, v.x); x1 = Mathf.Max(x1, v.x); y0 = Mathf.Min(y0, v.y); y1 = Mathf.Max(y1, v.y);
-                }
-                float area = front == 0 ? 0 : Mathf.Max(0, Mathf.Min(x1, 1) - Mathf.Max(x0, 0)) * Mathf.Max(0, Mathf.Min(y1, 1) - Mathf.Max(y0, 0));
+                float area = EffectDrawView.ViewShare(c, d, vp);
                 if (area < .25f) continue;
                 big++;
                 string tex = d.Texture ?? ""; tex = tex.Substring(tex.LastIndexOf('/') + 1);
