@@ -1,0 +1,108 @@
+#nullable enable
+using System;
+using System.Globalization;
+using FFXU.Runtime.UI.Battle;
+using UnityEngine;
+
+namespace FFXU.Runtime
+{
+    /// <summary>
+    /// Development-only CLI shortcut (lane B92): <c>--battle-win</c> (or <c>--battle-win=N</c>) wins up to <c>N</c>
+    /// active battles (default 1) cleanly through the game's own end-of-battle path
+    /// (<see cref="Interop.FfxGame.RequestBattleWin"/>, <c>Native_7034_BtlSetEndForced(2)</c>), never by editing HP.
+    /// Waits for each battle to reach active combat (<see cref="BattleView.BattleActive"/> and either an open command
+    /// window or a brief settle window) before queueing the win, then waits for the battle to end before counting the
+    /// next one. Inactive in release builds (<see cref="BuildFlavor.IsDev"/>).
+    /// </summary>
+    [DefaultExecutionOrder(120)] // after Ui.LateUpdate (100) refreshes BattleData.Shared
+    internal sealed class BattleWinShortcut : MonoBehaviour
+    {
+        private int _remaining, _won, _battleUpdates;
+        private bool _inBattle, _sent;
+        private uint _lastUpdate;
+        private double _sentAt;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (!BuildFlavor.IsDev) return;
+            int count = ParseCount(GameSettings.Flag("battle-win"), GameSettings.Arg("battle-win"));
+            if (count <= 0) return;
+            var go = new GameObject("Battle win shortcut");
+            DontDestroyOnLoad(go);
+            go.AddComponent<BattleWinShortcut>()._remaining = count;
+        }
+
+        /// <summary>
+        /// Parses <c>--battle-win</c> (1) or <c>--battle-win=N</c> (<c>N</c>, clamped to 0..1000); 0 when absent or invalid.
+        /// </summary>
+        internal static int ParseCount(bool flag, string? value)
+        {
+            if (value != null)
+                return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) && n > 0 ? Math.Min(n, 1000) : 0;
+            return flag ? 1 : 0;
+        }
+
+        private void LateUpdate()
+        {
+            if (_remaining <= 0) { Destroy(gameObject); return; }
+            if (GameHost.Instance is not { Game: { } game, View: { Current: { } s } }) return;
+            var data = BattleData.Shared;
+            bool inBattle = s.World.Battle;
+            if (!inBattle)
+            {
+                if (_inBattle && _sent)
+                {
+                    _won++;
+                    _remaining--;
+                    Debug.Log($"ffx battle-win: battle {_won} ended cleanly at update {s.Update} map {s.World.Map} ({_remaining} left)");
+                }
+                _inBattle = false;
+                _sent = false;
+                _battleUpdates = 0;
+                return;
+            }
+            if (!_inBattle)
+            {
+                _inBattle = true;
+                _sent = false;
+                _battleUpdates = 0;
+                _lastUpdate = s.Update;
+            }
+            else if (s.Update != _lastUpdate)
+            {
+                _lastUpdate = s.Update;
+                _battleUpdates++;
+            }
+            if (_sent)
+            {
+                if (!StateOverlay.FullOpen)
+                {
+                    foreach (string res in game.RequestResults())
+                    {
+                        Debug.Log($"ffx battle-win: result: {res}");
+                        if (res.StartsWith("err", StringComparison.Ordinal))
+                            _sent = false;
+                    }
+                }
+                if (!_sent) return;
+                // If the battle stayed active for 3 s (e.g. queued right before STATUS reached 1), try once more.
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (data.Available && data.View.BattleActive && now - _sentAt > 3.0)
+                {
+                    _sentAt = now;
+                    if (game.RequestBattleWin())
+                        Debug.Log($"ffx battle-win: retried win request at update {s.Update} map {s.World.Map}");
+                }
+                return;
+            }
+            bool active = data.Available ? data.View.BattleActive : true;
+            bool settled = s.Menus.BattleWindow != 0 || _battleUpdates >= 45;
+            if (!active || !settled) return;
+            if (!game.RequestBattleWin()) return;
+            _sent = true;
+            _sentAt = Time.realtimeSinceStartupAsDouble;
+            Debug.Log($"ffx battle-win: requested win ({_won + 1}/{_won + _remaining}) at update {s.Update} map {s.World.Map}");
+        }
+    }
+}

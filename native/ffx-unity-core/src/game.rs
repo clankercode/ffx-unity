@@ -24,6 +24,9 @@ enum Job {
     /// The self-check's full Overdrive gauge for this actor, at the battle's
     /// first turn menu (`crate::battle::fill_gauge_for_self_check`).
     FullGauge(u32, u32),
+    /// Developer shortcut (lane B92): ends the active battle as a win through
+    /// the game's own end-of-battle path (`crate::battle::win_battle`).
+    WinBattle,
 }
 
 type Inbox = Arc<Mutex<Vec<Job>>>;
@@ -418,6 +421,7 @@ impl Game {
         crate::abi::name_entry::reset();
         crate::cloister::reset();
         crate::map_jump::reset();
+        crate::msg_skip::reset();
         crate::hidden::reset();
         crate::vfx_cull::reset();
         crate::shop::reset();
@@ -705,6 +709,12 @@ impl Game {
         }
         self.enqueue(Job::FullGauge(actor, 0))
     }
+
+    /// Developer shortcut (lane B92): queues winning the active battle through
+    /// the game's own end-of-battle path (`crate::battle::win_battle`).
+    pub(crate) fn request_battle_win(&mut self) -> bool {
+        self.enqueue(Job::WinBattle)
+    }
 }
 
 /// A self-check that may fill an Overdrive gauge runs: the battle UI's (lane
@@ -798,6 +808,19 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results) {
                         v.push("battle party updated".into());
                     }
                 }
+                Job::WinBattle => {
+                    let mut mem = ffx_host::arena::ArenaMem {
+                        arena: Arc::clone(shared.arena()),
+                    };
+                    let line = match crate::battle::win_battle(&mut mem) {
+                        Ok(ok) => ok,
+                        Err(e) => format!("err {e}"),
+                    };
+                    eprintln!("ffx: {line}");
+                    if let Ok(mut v) = results.lock() {
+                        v.push(line);
+                    }
+                }
                 Job::Request(request) => {
                     if matches!(request, Request::DevSave(_)) {
                         crate::atel_breaks::note_devsave_request();
@@ -852,6 +875,7 @@ fn run_game(
     crate::dream::register(&mut table); // lane B23: the flashback filter's quads
     crate::shatter::register(&mut table); // lane B23: the battle-entry transition's pieces
     crate::abi::pickups::register(&mut table);
+    crate::msg_skip::register(&mut table); // lane B98: message lock diagnostics and fast dismiss
     crate::host_cost::register(&mut table); // lane N3: only with FFXU_HOST_COST=1
     crate::world_skip::register(&mut table); // lane N3: the game's world draw, which FFXU never shows
     crate::vfx_cull::register(&mut table); // lane B110: field-effect camera cull bypass for own cameras

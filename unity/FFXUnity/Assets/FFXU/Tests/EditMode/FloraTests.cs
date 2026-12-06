@@ -188,14 +188,150 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void MossWetnessGatesOnNaturalVegetationNotWaterAlone()
         {
-            // Luca harbor (water + 2 potted plant parts / 598 tris) and Luca stadium lobby (8 potted parts / 636 tris) stay clean
+            // Luca harbor (water + 2 potted plant parts / 598 tris), Luca Port 3 (1 mat / 1624 tris),
+            // Port Kilika boardwalk town rooms (ptkl13: 2 mats / 1084 tris, ptkl02: 6 mats / 1844 tris,
+            // ptkl16: 2 mats / 2004 tris), and Kilika Temple exterior (klyt03: 11 mats / 1470 tris) stay clean
             Assert.That(FloraMoss.RoomWetness(hasWater: true, plantParts: 2, plantTriangles: 598, groundParts: 0), Is.EqualTo(0f));
             Assert.That(FloraMoss.RoomWetness(hasWater: false, plantParts: 8, plantTriangles: 636, groundParts: 0), Is.EqualTo(0f));
             Assert.That(FloraMoss.RoomWetness(hasWater: false, plantParts: 0, plantTriangles: 0, groundParts: 0), Is.EqualTo(0f));
-            // Besaid & Kilika outdoor vegetated rooms keep moss
+            Assert.That(FloraMoss.RoomWetness(hasWater: true, plantParts: 2, plantTriangles: 1084, groundParts: 0), Is.EqualTo(0f), "ptkl13 residential boardwalk");
+            Assert.That(FloraMoss.RoomWetness(hasWater: true, plantParts: 6, plantTriangles: 1844, groundParts: 0), Is.EqualTo(0f), "ptkl02 dock");
+            Assert.That(FloraMoss.RoomWetness(hasWater: true, plantParts: 2, plantTriangles: 2004, groundParts: 0), Is.EqualTo(0f), "ptkl16 residential boardwalk");
+            Assert.That(FloraMoss.RoomWetness(hasWater: false, plantParts: 11, plantTriangles: 1470, groundParts: 0), Is.EqualTo(0f), "klyt03 temple plaza");
+            Assert.That(FloraMoss.IsNaturalRoom(plantParts: 2, plantTriangles: 1084, groundParts: 0), Is.False, "Kilika town room");
+            Assert.That(FloraMoss.IsNaturalRoom(plantParts: 2, plantTriangles: 5803, groundParts: 1), Is.False, "Luca Square plaza with one manicured planter");
+            // Besaid, Kilika Woods & Mi'ihen outdoor vegetated rooms keep moss and bushes
             Assert.That(FloraMoss.RoomWetness(hasWater: true, plantParts: 15, plantTriangles: 7471, groundParts: 1), Is.EqualTo(1f));
             Assert.That(FloraMoss.RoomWetness(hasWater: false, plantParts: 8, plantTriangles: 3756, groundParts: 9), Is.GreaterThan(.7f));
             Assert.That(FloraMoss.RoomWetness(hasWater: true, plantParts: 17, plantTriangles: 14223, groundParts: 1), Is.EqualTo(1f));
+            Assert.That(FloraMoss.IsNaturalRoom(plantParts: 17, plantTriangles: 14223, groundParts: 1), Is.True, "Kilika woods");
+        }
+
+        [Test]
+        public void GroundSupportAcceptsSolidUpwardGroundAndRejectsAirWaterBlendedAndWalls()
+        {
+            var support = new FloraGroundSupport();
+            var verts = new[]
+            {
+                // solid flat floor at y = 20 (x: 0..40, z: 0..40)
+                new Vector3(0, 20, 0), new Vector3(0, 20, 40), new Vector3(40, 20, 0), new Vector3(40, 20, 40),
+                // vertical wall at x = 60 (normal along x)
+                new Vector3(60, 0, 0), new Vector3(60, 40, 0), new Vector3(60, 0, 40),
+                // solid flat floor submerged below water at y = 2 (x: 80..120, z: 0..40)
+                new Vector3(80, 2, 0), new Vector3(80, 2, 40), new Vector3(120, 2, 0),
+            };
+            var norms = new[]
+            {
+                Vector3.up, Vector3.up, Vector3.up, Vector3.up,
+                Vector3.right, Vector3.right, Vector3.right,
+                Vector3.up, Vector3.up, Vector3.up,
+            };
+            var tris = new[] { 0, 1, 2, 2, 1, 3, 4, 5, 6, 7, 8, 9 };
+            support.AddTriangles(verts, norms, tris, Matrix4x4.identity);
+            var waterArea = Rect.MinMaxRect(-100, -100, 200, 200);
+
+            // plant sitting 0.3 m above solid ground -> accepted and returns ground height
+            Assert.IsTrue(support.TryFindGround(new Vector3(20, 23, 20), 4f, waterArea, out float gy));
+            Assert.That(gy, Is.EqualTo(20f).Within(1e-3f));
+
+            // plant floating 2 m above solid ground -> rejected (> maxDrop 0.6 m)
+            Assert.IsFalse(support.TryFindGround(new Vector3(20, 40, 20), 4f, waterArea, out _), "mid-air vine/canopy rejected");
+
+            // plant over open water / air with no surface under it -> rejected
+            Assert.IsFalse(support.TryFindGround(new Vector3(-30, 20, 20), 4f, waterArea, out _), "nothing under plant");
+
+            // plant beside a vertical wall with no upward-facing floor -> rejected
+            Assert.IsFalse(support.TryFindGround(new Vector3(60, 20, 20), 4f, waterArea, out _), "wall is not ground");
+
+            // plant over a solid surface below water level -> rejected
+            Assert.IsFalse(support.TryFindGround(new Vector3(90, 4, 10), 4f, waterArea, out _), "submerged surface rejected");
+        }
+
+        [Test]
+        public void GroundSupportRejectsWaterBlendedAlphaCutFoliageAndHiddenParts()
+        {
+            var mapShader = Resources.Load<Shader>("ClassicMap");
+            var waterShader = Resources.Load<Shader>("ClassicWater");
+            var foliageShader = Resources.Load<Shader>("FoliageMap");
+            Assert.That(mapShader, Is.Not.Null);
+            Assert.That(waterShader, Is.Not.Null);
+            Assert.That(foliageShader, Is.Not.Null);
+
+            var solidMat = new Material(mapShader);
+            solidMat.SetFloat("_DstBlend", 0f);
+            solidMat.SetFloat("_ZWrite", 1f);
+
+            var blendedMat = new Material(mapShader);
+            blendedMat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            blendedMat.SetFloat("_ZWrite", 1f);
+
+            var alphaCutMat = new Material(mapShader);
+            alphaCutMat.SetFloat("_DstBlend", 0f);
+            alphaCutMat.SetFloat("_ZWrite", 1f);
+            alphaCutMat.EnableKeyword("FFX_ALPHA_TEST");
+
+            var noDepthMat = new Material(mapShader);
+            noDepthMat.SetFloat("_DstBlend", 0f);
+            noDepthMat.SetFloat("_ZWrite", 0f);
+
+            var waterMat = new Material(waterShader);
+            var foliageMat = new Material(foliageShader);
+
+            var mesh = new Mesh();
+            mesh.SetVertices(new[] { new Vector3(0, 20, 0), new Vector3(0, 20, 40), new Vector3(40, 20, 0) });
+            mesh.SetNormals(new[] { Vector3.up, Vector3.up, Vector3.up });
+            mesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+            var go = new GameObject("HiddenFloor");
+            var r = go.AddComponent<MeshRenderer>();
+            r.sharedMaterial = solidMat;
+            r.enabled = false;
+            try
+            {
+                Assert.IsTrue(FloraGroundSupport.IsSupportingMaterial(solidMat), "opaque map surface supports plants");
+                Assert.IsFalse(FloraGroundSupport.IsSupportingMaterial(blendedMat), "blended layer never supports plants");
+                Assert.IsFalse(FloraGroundSupport.IsSupportingMaterial(alphaCutMat), "alpha-cut card never supports plants");
+                Assert.IsFalse(FloraGroundSupport.IsSupportingMaterial(noDepthMat), "non-ZWrite decal never supports plants");
+                Assert.IsFalse(FloraGroundSupport.IsSupportingMaterial(waterMat), "water never supports land plants");
+                Assert.IsFalse(FloraGroundSupport.IsSupportingMaterial(foliageMat), "foliage card never supports plants");
+
+                var hiddenSupport = new FloraGroundSupport();
+                hiddenSupport.AddParts(new[] { new FFXU.Runtime.ClassicLibrary.Part(r, mesh, default, 0, 0) });
+                Assert.That(hiddenSupport.TriangleCount, Is.EqualTo(0), "disabled renderer never supports plants");
+
+                r.enabled = true;
+                var visibleSupport = new FloraGroundSupport();
+                visibleSupport.AddParts(new[] { new FFXU.Runtime.ClassicLibrary.Part(r, mesh, default, 0, 0) });
+                Assert.That(visibleSupport.TriangleCount, Is.EqualTo(1), "visible solid renderer supports plants");
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(solidMat);
+                Object.DestroyImmediate(blendedMat);
+                Object.DestroyImmediate(alphaCutMat);
+                Object.DestroyImmediate(noDepthMat);
+                Object.DestroyImmediate(waterMat);
+                Object.DestroyImmediate(foliageMat);
+            }
+        }
+
+        [Test]
+        public void FloraBushesRejectFrondsAndUnsupportedIslands()
+        {
+            using var bushes = new FloraBushes();
+            var islands = new List<FoliageRules.PlantIsland>
+            {
+                // thatch/palm frond over boardwalk: must be rejected even if ground exists
+                new FoliageRules.PlantIsland { Anchor = new Vector3(10, 22, 10), WidthWorld = 10, HeightWorld = 10, Triangles = 14, Kind = FoliageKind.Frond, Colour = Vector4.one },
+                // floating leaf card over open water (no groundHeight)
+                new FoliageRules.PlantIsland { Anchor = new Vector3(50, 22, 50), WidthWorld = 10, HeightWorld = 10, Triangles = 12, Kind = FoliageKind.Leaf, Colour = Vector4.one },
+                // grounded leaf bush
+                new FoliageRules.PlantIsland { Anchor = new Vector3(10, 22, 10), WidthWorld = 15, HeightWorld = 12, Triangles = 24, Kind = FoliageKind.Leaf, Colour = Vector4.one },
+            };
+            bushes.Build(islands, highQuality: true, onGround: null, groundHeight: p => p.x < 30f ? (float?)20f : null);
+            Assert.That(bushes.BushCount, Is.EqualTo(1), "only the grounded leaf bush is placed");
+            Assert.That(bushes.FernCount, Is.EqualTo(0), "frond and floating leaf are rejected");
         }
 
         [Test]

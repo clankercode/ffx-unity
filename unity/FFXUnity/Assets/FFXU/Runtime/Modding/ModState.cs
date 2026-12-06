@@ -10,6 +10,14 @@ namespace FFXU.Modding
         public string Name;
     }
 
+    /// <summary>One battle actor as <c>ffxu.state.battlers[i]</c> shows it (lane B92).</summary>
+    public struct ModBattler
+    {
+        public int Index;
+        public string Name, Letter;
+        public bool Enemy, Dead, Targetable;
+    }
+
     /// <summary>
     /// The game's state as mods see it (<c>ffxu.state</c>, docs/modding.md), filled by <see cref="ModRuntime"/> from
     /// the snapshot FFXU already decodes and copied into each mod's read-only tables only where a value changed.
@@ -24,6 +32,7 @@ namespace FFXU.Modding
         public double GameTime, Speed = 1;
         public bool Paused, Battle, Movie, Menu, Control;
         public readonly List<ModPartyMember> Party = new List<ModPartyMember>();
+        public readonly List<ModBattler> Battlers = new List<ModBattler>();
         public bool HasLeader;
         public float LeaderX, LeaderY, LeaderZ;
     }

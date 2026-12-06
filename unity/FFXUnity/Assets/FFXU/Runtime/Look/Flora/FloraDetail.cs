@@ -412,7 +412,7 @@ namespace FFXU.Runtime.Looks.Flora
             {
                 if (output.Count >= maxLeaves) break;
                 var r = p.Renderer;
-                if (r == null || p.Mesh == null || !p.Mesh.isReadable) continue;
+                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy || p.Mesh == null || !p.Mesh.isReadable) continue;
                 var shared = r.sharedMaterials;
                 Vector3[]? verts = null, norms = null;
                 Color[]? cols = null;
