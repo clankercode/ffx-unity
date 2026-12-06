@@ -620,14 +620,6 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     gently above it (×1.12 at 2580×1343). Open F12, Shift+F12 and F9 at your usual window size: right size, sharp text?
     (Known: the long "Host memory" line can run past the F12 panel's edge; noted for a fix.)
     Result:
-89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
-    try. FFXU can now build an IL2CPP player (C# compiled ahead of time) besides the usual Mono one. On the test box
-    the same commit ran Classic Besaid at 357 fps with IL2CPP against 332 with Mono (main-thread work 2.55 against
-    2.75 ms, p99 3.87 against 4.42 ms). Costs: the first IL2CPP build takes about 13 minutes (later ones about 33 s,
-    Mono 52 s), the player is 251 MB instead of 171, and a 1.8 GB symbols folder is made beside it (never shipped).
-    Lua mods passed their self-test under IL2CPP. Answer "switch" or "stay on Mono"; the steps to switch are in
-    `docs/lanes/BACKLOG.md` (IL2CPP entry).
-    Result:
 90. **The room map shows all of Kilika and Besaid again** (lane B96 `minimap-kilika`; landed 7be9d705; next build).
     In Remastered, the room map dropped most docks, huts, stairs and the woods' path to Pilgrimage Road (the moss
     look swapped their materials). Open the room map in Kilika's dock and woods and in Besaid's village, both looks:
@@ -639,7 +631,40 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     on their bowls at every speed. Walk Kilika's dock at ×1, ×2 and ×4: do the flames stay on their torches, and does
     F7 to Classic and back leave them in place?
     Result:
+92. **Third person: a bigger see-through window round you, and a size setting** (lane B104 `see-through-size`; landed
+    e39c7fc6; next build). In Third person, scenery between the camera and Tidus now fades in an oval round him on
+    screen instead of a small cone, the floor under him stays whole, and other characters never fade. Operations
+    menu (`\` twice) › Camera › "See-through size": Small (20% of the view), Half (default) or Large (75%). Walk
+    Besaid village and Kilika's houses in Third person at each size: right size? Does anything underfoot vanish?
+    Result:
+93. **Clicking a worker's hammer talks to the worker** (lane B99 `click-props`; landed 8be0328b; next build). In
+    Kilika, clicking a hammer (or any prop a person holds) walked you to an odd spot. Now a held prop belongs to its
+    holder: hover outlines them both, and a click walks you to the person and talks to them. Try Kilika's workers by
+    the houses (your save 79), both looks.
+    Result:
+94. **Kilika woods: still air, vines, and stone paths with relief** (lane R12 `kilika-woods`; landed 6e47a0f5; next
+    build). Remastered. The woods' plants no longer sway in a sea breeze (the trees shelter them; Besaid's wind is
+    unchanged). Vines hang from branches and climb trunks where there is headroom over the path. The paved path
+    has stone relief from the game's own path texture, with small plants in its joints. Settings › Graphics ›
+    "Vines" and "Path detail" turn each off. Walk the woods (your save 86): does it read as a still jungle? Vines in
+    the way? Known: Djose highroad's smooth rock floor also gets the paving relief; say if that's unwanted there.
+    Result:
+95. **Underwater: Kilika's inn and tavern dry, and a choice of looks** (lane B93 `underwater-2`; landed c654fe64;
+    next build). Kilika's inn and tavern no longer look underwater. In real underwater rooms and battles (Besaid's
+    lagoon fight, Sinspawn Echuilles), Remastered hides the game's own underwater overlays and draws its own:
+    Settings › Graphics › Underwater: Clear (default: far fog, gentle blue-green, soft caustics), Atmospheric (deeper,
+    nearer fog) or Off. Classic is unchanged. Pick a look in the gallery
+    (http://xsm:10435/ffxu/underwater-2/index.html) or here.
+    Result:
 
 ## Done
 
-(None yet.)
+89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
+    try. FFXU can now build an IL2CPP player (C# compiled ahead of time) besides the usual Mono one. On the test box
+    the same commit ran Classic Besaid at 357 fps with IL2CPP against 332 with Mono (main-thread work 2.55 against
+    2.75 ms, p99 3.87 against 4.42 ms). Costs: the first IL2CPP build takes about 13 minutes (later ones about 33 s,
+    Mono 52 s), the player is 251 MB instead of 171, and a 1.8 GB symbols folder is made beside it (never shipped).
+    Lua mods passed their self-test under IL2CPP. Answer "switch" or "stay on Mono"; the steps to switch are in
+    `docs/lanes/BACKLOG.md` (IL2CPP entry).
+    Result: decided (the owner, 2026-12-06): builds made often (the hourly progress builds, lanes' players)
+    use the fastest build, Mono; IL2CPP is for production/release builds. Progress builds stay Mono.

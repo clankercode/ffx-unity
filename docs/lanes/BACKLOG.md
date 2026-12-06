@@ -120,16 +120,17 @@ entry, move it into that lane's brief and delete it here.
     then passed; by 12:00 it had failed four times that day, always passing on a rerun. Count steps or instructions
     instead of time, or widen the budget.
 
-- **IL2CPP: switch the progress builds over (the owner decides)** (lane B78 `il2cpp`, landed 45fafb49, 2026-12-06).
-  `FFXU_BACKEND=il2cpp tools/unity.sh build linux64` builds an IL2CPP player; the project and every other build stay
-  Mono. At HEAD, Classic Besaid on x-left: IL2CPP 357 fps vs Mono 332 (+8%), work mean 2.55 vs 2.75 ms, p99 3.87 vs 4.42
-  ms (−12%); render thread and GPU flat (`.scratch/landed/il2cpp/REVIEW.md`). The release.sh switch is written out in
-  that REVIEW ("the exact release.sh switch"): build with `FFXU_BACKEND=il2cpp`, exclude
-  `*_BackUpThisFolder_ButDontShipItWithYourGame` from the publish rsync and widen the post-publish check to
-  `*DontShip*`, add the Lua mods self-test (MoonSharp is most at risk under AOT), and keep the release tree's
-  `Library/Bee` (cold compile 14 min, warm about a minute). Also: `tools/xleft.sh` dates the player by
-  `FFXU.Runtime.dll`, which an IL2CPP player lacks (fall back to `GameAssembly.so`); a failed IL2CPP build leaves the
-  1.8 GB symbols folder in `linux64/`. B105 build-speed owns release.sh and xleft.sh. Windows IL2CPP not tried.
+- **IL2CPP for production builds only (the owner, 2026-12-06)** (lane B78 `il2cpp`, landed 45fafb49). The owner:
+  "Any builds we have to do often should use the fastest build method. We can use the IL2CPP backend for
+  production/release builds." So the hourly progress builds and lanes' players stay Mono (52 s warm; B105's
+  scripts-only path 24 s), and IL2CPP (`FFXU_BACKEND=il2cpp tools/unity.sh build linux64`; 13-minute first compile per
+  build tree, about 33 s warm) is for a production build. Gain at HEAD, Classic Besaid on x-left: 357 vs 332 fps
+  (+8%), work 2.55 vs 2.75 ms, p99 3.87 vs 4.42 ms (`.scratch/landed/il2cpp/REVIEW.md`). Before the first production
+  build, from that REVIEW: a `tools/release.sh` backend switch that excludes
+  `*_BackUpThisFolder_ButDontShipItWithYourGame` from the publish rsync and widens the post-publish check to `*DontShip*`, the Lua mods self-test in its checks
+  (MoonSharp is most at risk under AOT), a kept `Library/Bee`, and `tools/xleft.sh` dating an IL2CPP player by
+  `GameAssembly.so` (it has no `FFXU.Runtime.dll`). A Mono-only build won't catch an AOT break (RULES, "IL2CPP-safe
+  code"), so an occasional IL2CPP smoke build is worth keeping. Windows IL2CPP needs a Windows build machine.
 
 ## Battle UI
 
@@ -251,6 +252,20 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## UI polish
 
+- **Autosave copy picked a slot the owner had just used** (lead, 2026-12-06, from the owner's log on 065). `ffx: saves:
+  autosave copy failed: The file '.../ffx_091' already exists.` The owner saved to slot 91 at 19:04 in Kilika; the
+  autosave keeper (`Runtime/Saves/AutosaveKeeper.cs`, F12 "autosave copies") then tried to copy into slot 91 too and
+  failed, so that autosave was not kept (the owner's save was not harmed). The next free slot must be taken at copy
+  time, never from a list read earlier, and a clash must retry the next one. EditMode test: a save written between
+  the pick and the copy. Small; group with B111 (saves and reports) or the next saves lane.
+- **The Formation page of the Triangle (field) menu** (owner, 2026-12-06: "implement the formation menu (in triangle
+  menu)"). FFXU draws the field menu (`Runtime/UI/FieldMenuView.cs`); its Formation section (bit 5) only lists the
+  party members today, with no way to change the order. Build it as the game's own: the active three and the
+  reserve, pick one then another to swap them, the game's inputs doing the change while its menu is up (B29's rule:
+  FFXU never writes the party itself), mouse (click one, click the other; hover never swaps), pad and keyboard, Back
+  as the game does. Check every party size and a member who can't be moved (story locks), both looks. Waiting to be
+  grouped with other field-menu work (owner, 2026-12-06: group related issues; only game-breaking ones go out at
+  once). Next free lane: B112.
 - **Room map: animated textures stop after F7 or a Foliage change in the same room** (B96 review follow-up,
   2026-12-06). `MapRenderer._textured` keeps the material instances `FloraMoss`/`FoliageRuntime` swapped in when the
   room loaded, so after F7 to Classic (or a Foliage Quality change) without a room change, animated textures on those

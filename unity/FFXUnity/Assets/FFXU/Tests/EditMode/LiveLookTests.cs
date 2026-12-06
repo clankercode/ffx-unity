@@ -536,7 +536,7 @@ namespace FFXU.Tests
                 Assert.That(pickEn, Is.False);
                 Assert.That(pickGrey, Is.True);
 
-                foreach (var gfxRow in new[] { "Pyreflies", "Foliage", "Shadows", "Underwater", "Anti-aliasing" })
+                foreach (var gfxRow in new[] { "Pyreflies", "Foliage", "Vines", "Path detail", "Shadows", "Underwater", "Anti-aliasing" })
                 {
                     Assert.That(options.TryRowEnabledForTest(OptionsPanel.GraphicsPage, gfxRow, out bool gEn, out bool gGrey), Is.True, gfxRow);
                     Assert.That(gEn, Is.False, $"{gfxRow} disabled in Classic");

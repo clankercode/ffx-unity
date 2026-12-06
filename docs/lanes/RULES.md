@@ -224,6 +224,12 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   waiting release takes the build lock before newly queued lane jobs ("a progress build goes first"); nothing running
   is interrupted.
 
+- **IL2CPP-safe code (the owner, 2026-12-06).** Builds made often (progress builds, your players) are Mono, the
+  fastest build; production builds are IL2CPP, which compiles C# ahead of time. Keep code working under both: a
+  delegate handed to native code is a static method marked `[AOT.MonoPInvokeCallback]` (see `FfxGame.WithProgress`),
+  no `System.Reflection.Emit` or other runtime code generation, and a type found only by reflection goes in
+  `Assets/link.xml`. A Mono run won't show a break here (`docs/dev-tools.md`, "An IL2CPP player").
+
 - **Test only what you touched (the owner, 2026-12-06).** The full EditMode suite (1400+ tests, behind the shared
   Unity lock) is not a lane's routine check. Run `tools/unity.sh check` (compile) and only the test classes for the
   code you changed or added: `tools/unity.sh test EditMode <filter>` (a name filter such as `BattleUiTests` or
