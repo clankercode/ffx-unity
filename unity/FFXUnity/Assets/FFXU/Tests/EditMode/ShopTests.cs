@@ -325,11 +325,13 @@ namespace FFXU.Tests
             Assert.That(model.CanConfirmSelected, Is.False);
             Assert.That(model.SelectedWarning, Does.Contain("99"));
 
-            // 2-col sell list trims trailing completely-empty rows.
+            // 2-col sell list trims trailing completely-empty rows and does not count blank slots in BelowCount.
             var sell = SampleItemShop(ShopPage.SellList, activeTab: 1);
             model.Build(sell, text);
             Assert.That(model.Columns, Is.EqualTo(2));
             Assert.That(model.Rows.Count, Is.EqualTo(2), "2 non-empty slots in row 0, 18 trailing empty slots trimmed");
+            Assert.That(model.AboveCount, Is.EqualTo(0));
+            Assert.That(model.BelowCount, Is.EqualTo(0));
             Assert.That(model.RowLabels[0], Is.EqualTo("Potion"));
             Assert.That(model.RowLabels[1], Is.EqualTo("Phoenix Down"));
 

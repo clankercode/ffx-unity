@@ -363,8 +363,19 @@ namespace FFXU.Runtime.UI.Shop
 
             WindowBase = start;
             WindowCursor = (ListFocused && cursor >= start && cursor < end) ? (cursor - start) : -1;
-            AboveCount = start;
-            BelowCount = Math.Max(0, source.Count - end);
+            if (cols == 2 && sellTab)
+            {
+                int above = 0, below = 0;
+                for (int i = 0; i < start; i++) if (!source[i].IsEmpty) above++;
+                for (int i = end; i < source.Count; i++) if (!source[i].IsEmpty) below++;
+                AboveCount = above;
+                BelowCount = below;
+            }
+            else
+            {
+                AboveCount = start;
+                BelowCount = Math.Max(0, source.Count - end);
+            }
 
             for (int i = start; i < end; i++)
             {
