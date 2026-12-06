@@ -36,6 +36,8 @@ namespace FFXU.Runtime.UI.Battle
         private readonly List<Entry> _entries = new();
         private readonly Stack<Entry> _free = new();
         private readonly Action<int, bool> _pick;
+        private readonly Action<int>? _hover;
+        private int _hoveredActor = -1;
         private int _portraitsVersion = -1, _namesVersion = -1, _animating;
         private float _height = -1;
         private bool _shown;
@@ -46,9 +48,9 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>Rows still sliding (for the checks).</summary>
         internal int Animating => _animating;
 
-        internal CtbBar(VisualElement parent, BattlePortraits portraits, Action<int, bool> pick)
+        internal CtbBar(VisualElement parent, BattlePortraits portraits, Action<int, bool> pick, Action<int>? hover = null)
         {
-            _portraits = portraits; _pick = pick;
+            _portraits = portraits; _pick = pick; _hover = hover;
             _root = new VisualElement { name = "ctb-bar", pickingMode = PickingMode.Ignore };
             _root.AddToClassList("ctb-bar");
             parent.Add(_root);
@@ -78,6 +80,7 @@ namespace FFXU.Runtime.UI.Battle
             show &= data.Available && v.InBattle && !v.CtbHidden;
             var target = s.Menus.BattleTarget;
             bool choosing = show && v.BattleActive && target.Open && !s.Boosters.AutoBattle;
+            if (!choosing && _hoveredActor >= 0) { _hoveredActor = -1; _hover?.Invoke(-1); }
             uint aimed = !show ? 0 : choosing ? target.Mask : v.ActingActor != BattleView.NoActor ? v.ActingTargets : 0;
             _model.Build(v, aimed, show ? Fit(room) : 0);
             show &= _model.Count > 0;
@@ -198,7 +201,15 @@ namespace FFXU.Runtime.UI.Battle
                 var made = e;
                 e.Root.RegisterCallback<PointerEnterEvent>(evt =>
                 {
-                    if (made.Pick && evt.pointerType == UnityEngine.UIElements.PointerType.mouse) _pick(made.Actor, false);
+                    if (!made.Pick || evt.pointerType != UnityEngine.UIElements.PointerType.mouse) return;
+                    _hoveredActor = made.Actor;
+                    _hover?.Invoke(made.Actor);
+                });
+                e.Root.RegisterCallback<PointerLeaveEvent>(evt =>
+                {
+                    if (evt.pointerType != UnityEngine.UIElements.PointerType.mouse || _hoveredActor != made.Actor) return;
+                    _hoveredActor = -1;
+                    _hover?.Invoke(-1);
                 });
                 e.Root.RegisterCallback<ClickEvent>(evt =>
                 {

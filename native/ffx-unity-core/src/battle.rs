@@ -92,6 +92,17 @@ pub const WATER_BATTLE: u8 = 1;
 pub const WATER_FIELD: u8 = 2;
 pub const WATER_EVENT: u8 = 4;
 pub const WATER_MAP: u8 = 8;
+/// Party swap availability for the choosing actor (lane B85, header byte 51:
+/// `0x80 | code`), read from `MsGetSaveChrSummon` and `TOCheckBtlCommandUse(actor, 0x3002)`
+/// (the game's `TOBtlGetMainPad` / `TOBtlGetSidePad` check).
+pub const SWAP_ALLOWED: u8 = 0;
+pub const SWAP_NO_RESERVE: u8 = 1;
+pub const SWAP_FORBIDDEN: u8 = 2;
+pub const SWAP_AEON_ACTIVE: u8 = 3;
+pub const SWAP_UNAVAILABLE: u8 = 4;
+/// Most reserve party members (characters 0..8) and statuses kept per reserve member.
+pub const MAX_RESERVE: usize = 8;
+pub const MAX_RESERVE_STATUSES: usize = 8;
 /// The command window's level (`g_BtlActionDepth`, `i8`: -1 none) and its
 /// records (`0x0133c950`, 0xf0 bytes each; ffx-rust's `tolib`
 /// `to_btl_set_window_layout`, `dpad_move`, `cmdwin`): `+2` the kind byte
@@ -449,6 +460,25 @@ pub struct List {
     pub compare: Option<Compare>,
 }
 
+/// A reserve party member eligible to be swapped in (`MsGetSaveWindow(actor, 0xa)`:
+/// character `0..8` with `+0x10 != 0 && +0xdc8 == 0 && +0xdcd == 0`; lane B85).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReserveMember {
+    pub index: u8,
+    /// Bit 0 KO (`+0xdcc`), 1 petrified (`+0x606 & 4`), 2 hasted (`+0x613`), 3 slowed (`+0x614`).
+    pub flags: u8,
+    pub limit: u8,
+    pub limit_max: u8,
+    /// Field character slot in `g_ChrArray` (`-1` none), for live portraits.
+    pub slot: i16,
+    pub hp: i32,
+    pub max_hp: i32,
+    pub mp: i32,
+    pub max_mp: i32,
+    /// Active status labels in raw FFX text encoding (`MsMenuGetText(1, id, 1)`).
+    pub statuses: Vec<Vec<u8>>,
+}
+
 /// What the battle UI shows of one update.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct View {
@@ -496,6 +526,12 @@ pub struct View {
     /// with Down back, 2 Left/Right walk it (Right back), 3 Left back; the
     /// other pair swaps the side.
     pub cursor_type: u8,
+    /// Lane B85: party swap availability ([`SWAP_ALLOWED`]..=[`SWAP_UNAVAILABLE`])
+    /// for the choosing actor.
+    pub swap_status: u8,
+    /// Lane B85: reserve party members in the Change window's order, with live
+    /// HP, MP, Overdrive gauge, and active status strings.
+    pub reserve: Vec<ReserveMember>,
     /// Lane B107: pending gear spoil model ids (`0x4000 | n`, up to 8) from
     /// `g_BtlCountsBattle` (`0x02310ea0`, populated as monsters die during the
     /// battle so 3D models can pre-import before the results screen opens).
@@ -536,6 +572,8 @@ impl Default for View {
             targets: None,
             water: 0,
             cursor_type: 0,
+            swap_status: SWAP_UNAVAILABLE,
+            reserve: Vec::new(),
             spoil_models: Vec::new(),
         }
     }
@@ -823,6 +861,93 @@ fn cell_value(mem: &mut impl Mem, part: u8, actor: u32, id: u32) -> Option<u32> 
     }
 }
 
+/// Whether actor `actor` can open the party swap window (`0xa`) right now,
+/// using the game's own rules (`TOBtlGetMainPad` / `TOBtlGetSidePad`:
+/// `MsGetSaveChrSummon(actor) == 0 && TOCheckBtlCommandUse(actor, 0x3002) >= 0`).
+fn swap_status(mem: &mut impl Mem, actor: u32) -> u8 {
+    if actor >= FIRST_MONSTER {
+        return SWAP_UNAVAILABLE;
+    }
+    if ffx_battle::save::bridge::ms_get_save_chr_summon(mem, actor) != 0 {
+        return SWAP_AEON_ACTIVE;
+    }
+    // Without loaded command tables (synthetic fixtures without kernel tables)
+    // command_use cannot classify 0x3002 meaningfully.
+    if ffx_battle::stat::bridge::ms_get_com_data(mem, 0x3002, 0) == 0 {
+        return SWAP_UNAVAILABLE;
+    }
+    match command_use(mem, actor, 0x3002) {
+        r if r >= 0 => SWAP_ALLOWED,
+        -3 | -4 => SWAP_NO_RESERVE,
+        -1 | -2 => SWAP_FORBIDDEN,
+        _ => SWAP_UNAVAILABLE,
+    }
+}
+
+/// Reserve party members in the game's Change window (`0xa`) order
+/// (`MsGetSaveWindow(actor, 0xa)`: `PARTY_EXTRA` order first, then `0..8`,
+/// matching `+0x10 != 0 && +0xdc8 == 0 && +0xdcd == 0`), with their live
+/// battle HP, MP, Overdrive gauge, field character slot, and active statuses.
+fn reserve_members(mem: &impl Mem) -> Vec<ReserveMember> {
+    let chars: u32 = mem.read(CHR_ARRAY);
+    let count = mem.read::<i32>(CHR_COUNT).clamp(0, 256).cast_unsigned();
+    let extra = ffx_battle::ability::bridge::PARTY_EXTRA.get(mem);
+    let mut order = Vec::with_capacity(MAX_RESERVE);
+    let mut seen = 0u16;
+    for &c in extra.iter().take(MAX_RESERVE) {
+        let i = u32::from(c);
+        if i < 8 && (seen & (1 << i)) == 0 {
+            seen |= 1 << i;
+            order.push(i);
+        }
+    }
+    for i in 0..8u32 {
+        if (seen & (1 << i)) == 0 {
+            order.push(i);
+        }
+    }
+    let mut out = Vec::new();
+    for i in order {
+        let a = ms_get_chr(mem, i);
+        let b = |o: u32| mem.read::<u8>(a.wrapping_add(o));
+        if b(0x10) == 0 || b(0xdc8) != 0 || b(0xdcd) != 0 {
+            continue;
+        }
+        let dead = b(0xdcc) != 0;
+        let stone = b(0x606) & 4 != 0;
+        let mut flags = u8::from(dead);
+        flags |= u8::from(stone) << 1;
+        flags |= u8::from(b(0x613) != 0) << 2;
+        flags |= u8::from(b(0x614) != 0) << 3;
+        let chara: u32 = mem.read(a);
+        let slot = if chars != 0 && chara >= chars && (chara - chars).is_multiple_of(CHR_SIZE) {
+            let n = (chara - chars) / CHR_SIZE;
+            if n < count {
+                i16::try_from(n).unwrap_or(-1)
+            } else {
+                -1
+            }
+        } else {
+            -1
+        };
+        let mut statuses = crate::sensor::read_active_statuses(mem, i);
+        statuses.truncate(MAX_RESERVE_STATUSES);
+        out.push(ReserveMember {
+            index: i.to_le_bytes()[0],
+            flags,
+            limit: b(0x5bc),
+            limit_max: b(0x5bd),
+            slot,
+            hp: ffx_battle::actor::bridge::ms_get_ram_chr_hp(mem, i).cast_signed(),
+            max_hp: ffx_battle::actor::bridge::ms_get_ram_chr_hp_max(mem, i).cast_signed(),
+            mp: ffx_battle::actor::bridge::ms_get_ram_chr_mp(mem, i).cast_signed(),
+            max_mp: ffx_battle::actor::bridge::ms_get_ram_chr_mp_max(mem, i).cast_signed(),
+            statuses,
+        });
+    }
+    out
+}
+
 /// The open command list, `None` at level -1 or with none.
 fn command_list(mem: &mut impl Mem) -> Option<List> {
     let depth = mem.read::<i8>(BTL_ACTION_DEPTH);
@@ -976,6 +1101,15 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
     let list_started = profile::start();
     let command_list = if battle_active { command_list(&mut Overlay::new(source)) } else { None };
     let targets = if battle_active { target_lists(&mem) } else { None };
+    let swap_actor = command_list
+        .as_ref()
+        .map_or(0xff, |l| u32::from(l.actor));
+    let swap = if battle_active && swap_actor < FIRST_MONSTER {
+        swap_status(&mut Overlay::new(source), swap_actor)
+    } else {
+        SWAP_UNAVAILABLE
+    };
+    let reserve = if battle_active { reserve_members(&mem) } else { Vec::new() };
     profile::add(profile::LIST, list_started);
     // the order as it stands: the port without the menu command
     MENU_COMMAND_SET.set(&mut mem, 0);
@@ -1012,6 +1146,8 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
         targets,
         water: water(&mem, true),
         cursor_type,
+        swap_status: swap,
+        reserve,
         spoil_models: spoil_models(&mem),
     }
 }
@@ -1056,7 +1192,7 @@ fn water<M: Mem>(mem: &M, battle: bool) -> u8 {
 }
 
 pub const MAGIC: u32 = u32::from_le_bytes(*b"FXBV");
-pub const VERSION: u16 = 5;
+pub const VERSION: u16 = 6;
 const HEADER: usize = 76;
 const BATTLER: usize = 72;
 const GEAR: usize = 8;
@@ -1108,9 +1244,14 @@ pub fn encode(v: &View) -> Vec<u8> {
     b.push(u8::from(v.kana));
     b.push(GEAR as u8);
     b.extend(v.window_targets.to_le_bytes());
-    // byte 49 (lane B49): 0x80 | the target window's key layout; byte 50 (lane R8): 0x80 | the water bits
-    // (0 from an older library: not known)
-    b.extend([WINDOW_ROWS as u8, 0x80 | (v.cursor_type & 3), 0x80 | v.water, 0]);
+    // byte 49 (lane B49): 0x80 | the target window's key layout; byte 50 (lane R8): 0x80 | the water bits;
+    // byte 51 (lane B85): 0x80 | party swap availability (0 from an older library: not known)
+    b.extend([
+        WINDOW_ROWS as u8,
+        0x80 | (v.cursor_type & 3),
+        0x80 | v.water,
+        0x80 | (v.swap_status & 0x7f),
+    ]);
     let empty = List::default();
     let list = v.list.as_ref().unwrap_or(&empty);
     b.extend([
@@ -1127,8 +1268,10 @@ pub fn encode(v: &View) -> Vec<u8> {
     b.extend(list.cursor.to_le_bytes());
     b.extend(u16::try_from(list.cells.len()).unwrap_or(0).to_le_bytes());
     b.extend([CELL as u8, list.page]);
-    // version 4 (lane B80): the gear comparison block after the cells, when the list has one
-    b.extend([u8::from(list.compare.is_some()), COMPARE as u8, PIECE as u8, 0]);
+    // version 4 (lane B80): gear comparison block after the cells; byte 71 (version 6, lane B85): reserve member count
+    let reserve_count = v.reserve.len().min(MAX_RESERVE);
+    #[allow(clippy::cast_possible_truncation)] // clamped to MAX_RESERVE
+    b.extend([u8::from(list.compare.is_some()), COMPARE as u8, PIECE as u8, reserve_count as u8]);
     // version 5 (lane B92): the game's live target lists and active-battle bit
     let (p_count, m_count, t_mode, t_flags) = match &v.targets {
         Some(t) => (
@@ -1195,12 +1338,31 @@ pub fn encode(v: &View) -> Vec<u8> {
             }
         }
     }
+    // version 5 (lane B92): live target masks follow gear comparison
     if let Some(t) = &v.targets {
         for &mask in t.party.iter().take(MAX_PARTY_TARGETS) {
             b.extend(mask.to_le_bytes());
         }
         for &mask in t.monsters.iter().take(MAX_MONSTER_TARGETS) {
             b.extend(mask.to_le_bytes());
+        }
+    }
+    // version 6 (lane B85): reserve party member records follow target masks (last)
+    for r in v.reserve.iter().take(reserve_count) {
+        let status_count = r.statuses.len().min(MAX_RESERVE_STATUSES);
+        b.extend([r.index, r.flags, r.limit, r.limit_max]);
+        b.extend(r.slot.to_le_bytes());
+        #[allow(clippy::cast_possible_truncation)] // clamped to MAX_RESERVE_STATUSES
+        b.extend([status_count as u8, 0]);
+        b.extend(r.hp.to_le_bytes());
+        b.extend(r.max_hp.to_le_bytes());
+        b.extend(r.mp.to_le_bytes());
+        b.extend(r.max_mp.to_le_bytes());
+        for st in r.statuses.iter().take(status_count) {
+            let n = st.len().min(u8::MAX as usize);
+            #[allow(clippy::cast_possible_truncation)]
+            b.push(n as u8);
+            b.extend_from_slice(&st[..n]);
         }
     }
     b
@@ -1980,6 +2142,84 @@ mod tests {
     }
 
     #[test]
+    fn party_swap_status_and_reserve_members_follow_the_games_rules() {
+        let m = battle();
+        kernel_table(&m, 0x0112_a92c, 0x2100_0000); // command table
+        kernel_table(&m, 0x0112_a940, 0x2200_0000); // item/command table
+        kernel_table(&m, 0x0112_a938, 0x2300_0000); // ply_rom table (KERNEL_PLY_ROM for MsGetSaveChrSummon)
+        // Configure command 0x3002 (Change) as item-like window 0xa (+0x16 = 0x10, +0x17 = 0xa)
+        let cmd_change = ffx_battle::stat::bridge::ms_get_com_data(&mut Overlay::new(&m), 0x3002, 0);
+        assert_ne!(cmd_change, 0);
+        m.put(cmd_change + 0x16, &[0x10, 0x0a]);
+        // Open top-level command list for actor 0
+        m.put(BTL_ACTION_DEPTH, &[0]);
+        m.put(BTL_LEVELS + 8, &0u16.to_le_bytes());
+        // With no reserve members (+0x10 = 0 on actors 2..7), swap reports SWAP_NO_RESERVE
+        let v = read(&m, 1, &mut Overkills::default());
+        assert_eq!(v.swap_status, SWAP_NO_RESERVE);
+        assert!(v.reserve.is_empty());
+        assert_eq!(encode(&v)[51], 0x80 | SWAP_NO_RESERVE);
+        assert_eq!(encode(&v)[71], 0);
+
+        // Add reserve member 3 (Kimahri): joined (+0x10=1), not on field (+0xdc8=0, +0xdcd=0), HP 644/844, MP 78/118, OD 50/100
+        let k = TOP + 3 * SIZE;
+        m.put(k + 0x10, &[1]);
+        m.u32(k + 0x5d0, 644);
+        m.u32(k + 0x594, 844);
+        m.u32(k + 0x5d4, 78);
+        m.u32(k + 0x598, 118);
+        m.put(k + 0x5bc, &[50, 100]);
+        m.put(k + 0x613, &[2]); // hasted
+        // Put Kimahri in PARTY_EXTRA[0]
+        m.put(0x0112_c8a3, &[3, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
+        let before = m.0.borrow().clone();
+        let v = read(&m, 2, &mut Overkills::default());
+        assert_eq!(*m.0.borrow(), before, "read must not mutate game memory");
+        assert_eq!(v.swap_status, SWAP_ALLOWED);
+        assert_eq!(v.reserve.len(), 1);
+        let r = &v.reserve[0];
+        assert_eq!((r.index, r.flags, r.limit, r.limit_max), (3, 4, 50, 100));
+        assert_eq!((r.hp, r.max_hp, r.mp, r.max_mp), (644, 844, 78, 118));
+        let wire = encode(&v);
+        assert_eq!(u16::from_le_bytes([wire[4], wire[5]]), VERSION);
+        assert_eq!(wire[51], 0x80 | SWAP_ALLOWED);
+        assert_eq!(wire[71], 1);
+        let tail = wire.len() - 24;
+        assert_eq!(&wire[tail..tail + 4], &[3, 4, 50, 100]);
+        assert_eq!(i32::from_le_bytes(wire[tail + 8..tail + 12].try_into().unwrap()), 644);
+        assert_eq!(i32::from_le_bytes(wire[tail + 12..tail + 16].try_into().unwrap()), 844);
+        assert_eq!(i32::from_le_bytes(wire[tail + 16..tail + 20].try_into().unwrap()), 78);
+        assert_eq!(i32::from_le_bytes(wire[tail + 20..tail + 24].try_into().unwrap()), 118);
+
+        // When target lists (B92) AND reserve members (B85) are both present in v6, reserve sits AFTER target masks.
+        m.put(BTL_ACTION_DEPTH, &[1]);
+        m.put(BTL_LEVELS + BTL_LEVEL + 2, &[1]);
+        m.put(TARGET_PARTY_COUNT, &1u16.to_le_bytes());
+        m.u32(TARGET_PARTY_LIST, 1 << 0);
+        m.put(TARGET_MONSTER_COUNT, &1u16.to_le_bytes());
+        m.u32(TARGET_MONSTER_LIST, 1 << 20);
+        let both = encode(&read(&m, 5, &mut Overkills::default()));
+        assert_eq!((both[71], both[72], both[73]), (1, 1, 1));
+        let r_at = both.len() - 24;
+        let t_at = r_at - 8;
+        assert_eq!(u32::from_le_bytes(both[t_at..t_at + 4].try_into().unwrap()), 1 << 0);
+        assert_eq!(u32::from_le_bytes(both[t_at + 4..t_at + 8].try_into().unwrap()), 1 << 20);
+        assert_eq!(&both[r_at..r_at + 4], &[3, 4, 50, 100]);
+        m.put(BTL_ACTION_DEPTH, &[0]);
+
+        // Battle forbids Change (actor 0 bit 2 of +0x690 -> MsGetCommandUse(0, 0x3002) == 1)
+        m.put(TOP + 0x690, &(1u16 << 2).to_le_bytes());
+        assert_eq!(read(&m, 3, &mut Overkills::default()).swap_status, SWAP_FORBIDDEN);
+        m.put(TOP + 0x690, &[0, 0]);
+
+        // Aeon active: actor 8 has ply_rom +0x10 bit 2 set
+        let ply8 = ffx_kernel::bridge::ms_get_excel_data(&mut Overlay::new(&m), 8, 0x2300_0000, 0);
+        m.put(ply8 + 0x10, &[4]);
+        m.put(BTL_LEVELS + 8, &8u16.to_le_bytes());
+        assert_eq!(read(&m, 4, &mut Overkills::default()).swap_status, SWAP_AEON_ACTIVE);
+    }
+
+    #[test]
     fn pending_spoil_models_are_read_and_encoded() {
         use ffx_battle::reward::bridge::{GEAR_RECORD, GEAR_RECORDS, SPOILS};
         let m = battle();
@@ -2070,7 +2310,7 @@ mod tests {
         let b = encode(&v);
         assert_eq!(u16::from_le_bytes([b[4], b[5]]), VERSION);
         assert_eq!(u16::from_le_bytes([b[6], b[7]]) as usize, HEADER);
-        assert_eq!((b[72], b[73], b[74], b[75]), (2, 2, 0, 3));
+        assert_eq!((b[71], b[72], b[73], b[74], b[75]), (0, 2, 2, 0, 3));
         let tail = &b[b.len() - 16..];
         let words: Vec<u32> = tail
             .as_chunks::<4>()
@@ -2087,6 +2327,6 @@ mod tests {
         assert!(ending.in_battle && !ending.battle_active);
         assert!(ending.list.is_none() && ending.targets.is_none());
         let eb = encode(&ending);
-        assert_eq!((eb[72], eb[73], eb[74], eb[75]), (0, 0, 0, 0));
+        assert_eq!((eb[71], eb[72], eb[73], eb[74], eb[75]), (0, 0, 0, 0, 0));
     }
 }
