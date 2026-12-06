@@ -9,12 +9,152 @@ using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
 using FFXU.Runtime;
+using FFXU.Runtime.Battle.Ragdolls;
+using FFXU.Runtime.Cameras;
+using FFXU.Runtime.Field.ClickToMove;
 using FFXU.Runtime.Looks;
+using FFXU.Runtime.Looks.AntiAliasing;
+using FFXU.Runtime.Looks.Fire;
+using FFXU.Runtime.Looks.FrameGen;
+using FFXU.Runtime.Looks.Upscale;
+using FFXU.Runtime.Saves;
+using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Text;
 using FFXU.Tests;
 using NUnit.Framework;
 using NUnit.Framework.Interfaces;
 
 [assembly: FFXU.Tests.RealDataIsolationAction]
+
+/// <summary>
+/// Assembly-wide run-level hooks (outside any namespace so NUnit wraps every fixture in the assembly, including
+/// global-namespace fixtures such as IntroFireTests): hash the real data folder before the run and check it after,
+/// own the temp root the per-test action uses, and guarantee the save guard is turned off when the run ends.
+/// </summary>
+[SetUpFixture]
+public sealed class RealDataIsolation
+{
+    private static string _root = "";
+    private static string _testDir = "";
+    private static Dictionary<string, string> _settingsBefore = new();
+
+    /// <summary>The real data folder as it was before the run (Unity's own files excluded).</summary>
+    internal static Dictionary<string, string> Baseline { get; private set; } = new();
+    internal static string RootDirectory => _root;
+
+    [OneTimeSetUp]
+    public void OneTimeSetUp() => EnsureRun();
+
+    internal static void BeforeTest()
+    {
+        EnsureRun();
+        string dir = Path.Combine(_root, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        _testDir = dir;
+        Paths.SetDataForTest(dir);
+        ResetRuntime();
+        _settingsBefore = RealDataSnapshot.Settings();
+    }
+
+    internal static void AfterTest()
+    {
+        Dictionary<string, string> after = null;
+        string testDir = _testDir;
+        _testDir = "";
+        try
+        {
+            after = RealDataSnapshot.Settings();
+        }
+        finally
+        {
+            try { ResetRuntime(); }
+            finally
+            {
+                Paths.SetDataForTest(_root.Length != 0 ? _root : null);
+                DeleteQuietly(testDir);
+            }
+        }
+        Assert.That(RealDataSnapshot.Lines(after), Is.EqualTo(RealDataSnapshot.Lines(_settingsBefore)),
+            "a test changed the machine's real settings files");
+    }
+
+    [OneTimeTearDown]
+    public void OneTimeTearDown()
+    {
+        Dictionary<string, string> after = null;
+        string root = _root;
+        string testDir = _testDir;
+        try
+        {
+            after = RealDataSnapshot.All();
+        }
+        finally
+        {
+            try { ResetRuntime(); }
+            finally
+            {
+                Paths.SetDataForTest(null);
+                UserSettings.RealDataGuard = false;
+                _testDir = "";
+                _root = "";
+                DeleteQuietly(testDir);
+                DeleteQuietly(root);
+            }
+        }
+        Assert.That(RealDataSnapshot.Lines(after), Is.EqualTo(RealDataSnapshot.Lines(Baseline)),
+            "the EditMode run changed the machine's real data folder");
+    }
+
+    private static void EnsureRun()
+    {
+        if (_root.Length != 0) return;
+        Baseline = RealDataSnapshot.All();
+        _root = Path.Combine(Path.GetTempPath(), "ffxu-editmode-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_root);
+        Paths.SetDataForTest(_root);
+        UserSettings.RealDataGuard = true;
+        ResetRuntime();
+    }
+
+    private static void DeleteQuietly(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return;
+        try { if (Directory.Exists(path)) Directory.Delete(path, true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* temp folder; OS reclaims */ }
+    }
+
+    private static void ResetRuntime()
+    {
+        UserSettings.ResetForTest();
+        LiveLook.ResetForTest(classic: false, pinned: false);
+        FfxuKeys.ResetForTest();
+        ModKeys.ClearForTest();
+        AlwaysAtOne.Forced = null;
+        FireLook.Override = null;
+        MovieFrameGenRuntime.ResetForTest(null, false);
+        MovieFrameGenResources.SetSupportedForTest(null);
+        UpscalerRuntime.SetOverride(null);
+        UpscalerRuntime.Apply(new UpscaleSettings());
+        UpscalerRuntime.MovieTargetOverride = default;
+        AntiAliasingRuntime.SetOverride(null);
+        AntiAliasingRuntime.Apply(new UserSettings { AntiAliasing = (int)AntiAliasingMode.Off }, null);
+        Viewport.CutsceneSetting = CutsceneWidth.Sixteen9;
+        SafeArea.SetLayout(UiLayout.FullWidth);
+        SkipFmvButton.ForcedEnabled = null;
+        OptionsPanel.SkipFmvArgForTest = null;
+        OptionsPanel.MessageSkipArgForTest = null;
+        BackgroundPower.TestUnityFocus = null;
+        BackgroundPower.TestProbe = null;
+        BackgroundPower.TestCommandLineFullSpeed = null;
+        BackgroundPower.TestCommandLinePauseMinimized = null;
+        BackgroundPower.TestCommandLineUnfocusedFps = null;
+        CameraModes.ForcedTurn = null;
+        ClickToMoveController.Forced = null;
+        RagdollDirector.Forced = null;
+        SaveLibrary.StepForTest = null;
+        ButtonGlyphs.UseForTest(PromptDevice.Keyboard);
+    }
+}
 
 namespace FFXU.Tests
 {
@@ -28,74 +168,6 @@ namespace FFXU.Tests
         public ActionTargets Targets => ActionTargets.Test;
         public void BeforeTest(ITest test) => RealDataIsolation.BeforeTest();
         public void AfterTest(ITest test) => RealDataIsolation.AfterTest();
-    }
-
-    /// <summary>
-    /// The run-level hooks (a SetUpFixture may only carry OneTimeSetUp/OneTimeTearDown in Unity's NUnit): hash the real
-    /// data folder before the run and check it after, and own the temp root the per-test action uses.
-    /// </summary>
-    [SetUpFixture]
-    public sealed class RealDataIsolation
-    {
-        private static string _root = "";
-        private static Dictionary<string, string> _settingsBefore = new();
-
-        /// <summary>The real data folder as it was before the run (TestResults.xml and player logs excluded).</summary>
-        internal static Dictionary<string, string> Baseline { get; private set; } = new();
-
-        [OneTimeSetUp]
-        public void OneTimeSetUp() => EnsureRun();
-
-        internal static void BeforeTest()
-        {
-            EnsureRun();
-            string dir = Path.Combine(_root, Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(dir);
-            Paths.SetDataForTest(dir);
-            ResetRuntime();
-            _settingsBefore = RealDataSnapshot.Settings();
-        }
-
-        internal static void AfterTest()
-        {
-            var after = RealDataSnapshot.Settings();
-            ResetRuntime();
-            Paths.SetDataForTest(_root);
-            Assert.That(RealDataSnapshot.Lines(after), Is.EqualTo(RealDataSnapshot.Lines(_settingsBefore)),
-                "a test changed the machine's real settings files");
-        }
-
-        [OneTimeTearDown]
-        public void OneTimeTearDown()
-        {
-            var after = RealDataSnapshot.All();
-            ResetRuntime();
-            Paths.SetDataForTest(null);
-            UserSettings.RealDataGuard = false;
-            try { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
-            catch (IOException) { /* a temp folder; leave it for the OS */ }
-            Assert.That(RealDataSnapshot.Lines(after), Is.EqualTo(RealDataSnapshot.Lines(Baseline)),
-                "the EditMode run changed the machine's real data folder");
-        }
-
-        private static void EnsureRun()
-        {
-            if (_root.Length != 0) return;
-            Baseline = RealDataSnapshot.All();
-            _root = Path.Combine(Path.GetTempPath(), "ffxu-editmode-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(_root);
-            Paths.SetDataForTest(_root);
-            UserSettings.RealDataGuard = true;
-            ResetRuntime();
-        }
-
-        private static void ResetRuntime()
-        {
-            UserSettings.ResetForTest();
-            LiveLook.ResetForTest(classic: false, pinned: false);
-            FfxuKeys.ResetForTest();
-            AlwaysAtOne.Forced = null;
-        }
     }
 
     /// <summary>Hashes of the machine's real data folder, for the run-level and per-test guards.</summary>
@@ -173,6 +245,10 @@ namespace FFXU.Tests
             Assert.That(Paths.IsTemporary(Paths.Data), Is.True);
             Assert.That(Paths.SameDirectory(Paths.Data, Paths.RealData), Is.False);
             Assert.That(UserSettings.RealDataGuard, Is.True);
+            Assert.That(typeof(RealDataIsolation).Namespace, Is.Null,
+                "SetUpFixture must live in the global namespace so OneTimeTearDown runs for global-namespace fixtures too");
+            Assert.That(Directory.GetDirectories(RealDataIsolation.RootDirectory).Length, Is.EqualTo(1),
+                "prior tests' temp folders are deleted in AfterTest");
         }
 
         [Test]
