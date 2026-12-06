@@ -46,6 +46,28 @@ namespace FFXU.Runtime.UI
             _place = Line("pc-info-place");
             _info = Line("");
             rail.Add(_block);
+            _block.RegisterCallback<GeometryChangedEvent>(e => Resized?.Invoke()); // a resized window, another UI scale
+        }
+
+        /// <summary>The rail's block changed its size (not while the menu is open: <see cref="PauseView"/> sees to that).</summary>
+        internal event Action? Resized;
+
+        /// <summary>
+        /// The still's pixel size for the frame as laid out now: the frame's own when it is shown; else the shape it will
+        /// have (the block's width, five wide for three tall), so that a still can be made for it before the first open.
+        /// (0, 0) before the rail is laid out.
+        /// </summary>
+        internal (int Width, int Height) StillSize()
+        {
+            var box = _frame.resolvedStyle.display != DisplayStyle.None ? _frame.layout : Rect.zero;
+            if (box.width < 8 || box.height < 8)
+            {
+                float width = _block.layout.width;
+                if (float.IsNaN(width) || width < 8) return (0, 0);
+                box = new Rect(0, 0, width, Mathf.Max(width / MapAspect, 24));
+            }
+            float scale = Ui.Instance?.PanelScale ?? 1f;
+            return (Even(box.width * scale), Even(box.height * scale));
         }
 
         /// <summary>A line under the map: the rail's own style, and the one that tells the lines apart.</summary>

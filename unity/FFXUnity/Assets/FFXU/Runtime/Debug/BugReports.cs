@@ -61,7 +61,7 @@ namespace FFXU.Runtime
         private State _state;
         private int _shieldUntil = -1, _showAt;
         private bool _held, _shown;
-        private string _folder = "";
+        private bool _mapAsked, _warmed;
         private BugReportData? _data;
         private Task<SaveEntry?>? _quick;
         private Task<(string File, string Thumbnail, string Text)?>? _lastSave;
@@ -154,6 +154,7 @@ namespace FFXU.Runtime
                 if (_selfTest != 0 && _testStage != 0) Fail("the game stopped");
                 return;
             }
+            if (!_warmed) { _warmed = true; Warm(game); }
             if (_state == State.Idle)
             {
                 if (!SelfEnding && ReadKey(host)) Begin(host, game);
@@ -161,6 +162,16 @@ namespace FFXU.Runtime
                 return;
             }
             if (_state != State.Open) return;
+            // the room's map with the box up, not in the key's frame: its first draw at a size is that size's one-time
+            // cost. A battle has no room map, as in the Esc menu.
+            if (!_mapAsked && Time.frameCount >= _keyFrame + 3)
+            {
+                _mapAsked = true;
+                Stage("map");
+                long h = Stopwatch.GetTimestamp();
+                if (host.View.Current is not { World: { Battle: true } }) _map = MapPicture();
+                _stillMs = Ms(Stopwatch.GetTimestamp() - h);
+            }
             if (Time.frameCount < _showAt) return;
             if (!_shown) { Show(); return; } // the frame the box came up in: still the keys pressed before
             if (_selfTest != 0) { SelfTestOpen(); return; }
@@ -185,7 +196,11 @@ namespace FFXU.Runtime
 
         // ---- open ---------------------------------------------------------------------------------------------------------
 
-        /// <summary>The key: everything the report knows is read now, in this frame; the game is held; the box comes up in the next frame.</summary>
+        /// <summary>
+        /// The key: everything the report knows is read now, in this frame; the game is held; the box comes up in the next
+        /// frame. Nothing else waits for the key: the folder's name is chosen and the files written on a worker, and the
+        /// room's map is drawn in the third frame after (<see cref="Update"/>).
+        /// </summary>
         private void Begin(GameHost host, FfxGame game)
         {
             long t0 = Stopwatch.GetTimestamp(), began = t0;
@@ -193,9 +208,8 @@ namespace FFXU.Runtime
             _data = Gather(host, game, GetComponent<StateOverlay>());
             _gatherMs = Ms(Stopwatch.GetTimestamp() - t0);
             _quick = null;
-            try { _folder = BugReportFiles.NewFolder(Paths.Data, _data.Time, _data.Level); }
-            catch (IOException) { _folder = ""; }
-            catch (UnauthorizedAccessException) { _folder = ""; }
+            _map = null;
+            _mapAsked = false;
             // the game as it is drawn in this frame: the picture is taken at the frame's end and the box comes up in the
             // next one, so it is not in it
             _shot = Capture();
@@ -206,34 +220,25 @@ namespace FFXU.Runtime
             _state = State.Open;
             _showAt = Time.frameCount + 1;
             _shown = false;
-            h = Stopwatch.GetTimestamp();
-            _map = host.View.Current is { World: { Battle: true } } ? null : MapPicture(); // a battle has no room map, as in the Esc menu
-            _stillMs = Ms(Stopwatch.GetTimestamp() - h);
+            _stillMs = 0;
             var ui = UI.Ui.Instance;
             _lastSave = ui != null ? Task.Run(() => NewestSave(ui.SaveLibrary)) : null;
             StartMeasuring();
             _beginMs = Ms(Stopwatch.GetTimestamp() - began);
             Debug.Log($"ffx: report: opened from {_data!.Mode} ({_gatherMs:F2} ms of main-thread work: the place's name {_placeMs:F2}, " +
-                $"the actors {_actorsMs:F2}, the snapshot dump {_dumpMs:F2}; the hold {_holdMs:F2}, the room's map {_stillMs:F2})");
+                $"the actors {_actorsMs:F2}, the snapshot dump {_dumpMs:F2}; the hold {_holdMs:F2})");
         }
+
+        /// <summary>Once the game is up: the report's settings lines are made once, in the game's first frames (which are
+        /// long anyway), so the key's frame does not compile them (<see cref="Describe"/>).</summary>
+        private static void Warm(FfxGame game) => _ = Describe(game);
 
         /// <summary>Everything but the text and the saves: where, who, the camera, the battle, the settings and the snapshot.</summary>
         private BugReportData Gather(GameHost host, FfxGame game, StateOverlay? overlay)
         {
             _placeMs = _actorsMs = _dumpMs = 0;
             var ui = UI.Ui.Instance;
-            var prefs = UserSettings.Current;
-            bool classic = Looks.LiveLook.Classic;
-            var d = new BugReportData { Time = DateTime.Now, Build = BuildInfo.Describe(), Look = classic ? "Classic" : "Remastered" };
-            d.Speed = game.Speed.ToString("G", CultureInfo.InvariantCulture) + "×";
-            d.Settings.Add($"look {(classic ? "Classic" : "Remastered")}; text language {(prefs.TextLanguage.Length == 0 ? "the game's default" : prefs.TextLanguage)}, " +
-                $"voice language {(prefs.VoiceLanguage.Length == 0 ? "the game's default" : prefs.VoiceLanguage)}");
-            d.Settings.Add($"UI scale {prefs.UiScale.ToString("0.00", CultureInfo.InvariantCulture)}, render scale {prefs.RenderScale.ToString("0.00", CultureInfo.InvariantCulture)}, " +
-                $"upscaler {prefs.Upscaler}, anti-aliasing {prefs.AntiAliasingVersion}; window {Screen.width}×{Screen.height}, {Screen.fullScreenMode}");
-            d.Settings.Add($"camera mode {Cameras.CameraModes.Asked}; click to move {(prefs.ClickToMove ? "on" : "off")}");
-            d.Settings.Add($"anywhere saves {(prefs.AnywhereSaves ? "on" : "off")} ({prefs.QuickSlots} quick slots); Lua mods {(prefs.Mods ? "on" : "off")}" +
-                (prefs.EnabledMods.Length != 0 ? ": " + string.Join(", ", prefs.EnabledMods) : ""));
-            d.Settings.Add($"{SystemInfo.graphicsDeviceName}; Unity {Application.unityVersion}; {Application.platform}");
+            var d = Describe(game);
             if (host.View.Current is not { } s)
             {
                 d.Mode = "no game state yet";
@@ -241,7 +246,7 @@ namespace FFXU.Runtime
                 return d;
             }
             var w = s.World;
-            var minimap = prefs.Minimap;
+            var minimap = UserSettings.Current.Minimap;
             bool battle = w.Battle;
             long n0 = Stopwatch.GetTimestamp();
             string place = ui?.PlaceNow(game, s) ?? "";
@@ -285,6 +290,26 @@ namespace FFXU.Runtime
                 d.Snapshot = overlay.DumpAll(s, SnapshotLines);
                 _dumpMs = Ms(Stopwatch.GetTimestamp() - t);
             }
+            return d;
+        }
+
+        /// <summary>A report with its build, its look, the game speed and the settings it names. It is made once more when
+        /// the game is up (<see cref="Warm"/>): Mono compiles all of this at the first call (8 ms on the test machine),
+        /// and that is not to be the key's frame's.</summary>
+        private static BugReportData Describe(FfxGame game)
+        {
+            var prefs = UserSettings.Current;
+            bool classic = Looks.LiveLook.Classic;
+            var d = new BugReportData { Time = DateTime.Now, Build = BuildInfo.Describe(), Look = classic ? "Classic" : "Remastered" };
+            d.Speed = game.Speed.ToString("G", CultureInfo.InvariantCulture) + "×";
+            d.Settings.Add($"look {(classic ? "Classic" : "Remastered")}; text language {(prefs.TextLanguage.Length == 0 ? "the game's default" : prefs.TextLanguage)}, " +
+                $"voice language {(prefs.VoiceLanguage.Length == 0 ? "the game's default" : prefs.VoiceLanguage)}");
+            d.Settings.Add($"UI scale {prefs.UiScale.ToString("0.00", CultureInfo.InvariantCulture)}, render scale {prefs.RenderScale.ToString("0.00", CultureInfo.InvariantCulture)}, " +
+                $"upscaler {prefs.Upscaler}, anti-aliasing {prefs.AntiAliasingVersion}; window {Screen.width}×{Screen.height}, {Screen.fullScreenMode}");
+            d.Settings.Add($"camera mode {Cameras.CameraModes.Asked}; click to move {(prefs.ClickToMove ? "on" : "off")}");
+            d.Settings.Add($"anywhere saves {(prefs.AnywhereSaves ? "on" : "off")} ({prefs.QuickSlots} quick slots); Lua mods {(prefs.Mods ? "on" : "off")}" +
+                (prefs.EnabledMods.Length != 0 ? ": " + string.Join(", ", prefs.EnabledMods) : ""));
+            d.Settings.Add($"{SystemInfo.graphicsDeviceName}; Unity {Application.unityVersion}; {Application.platform}");
             return d;
         }
 
@@ -514,7 +539,7 @@ namespace FFXU.Runtime
         {
             var d = _data;
             if (d == null) return;
-            string folder = _folder;
+            string folder = await Task.Run(() => NewFolder(d)); // nothing is made until the report is written
             string? error = null;
             try
             {
@@ -551,6 +576,14 @@ namespace FFXU.Runtime
             }
             catch (Exception exception) { error = exception.Message; }
             Done(folder, error);
+        }
+
+        /// <summary>The report's folder under the data folder; "" when its name could not be chosen.</summary>
+        private static string NewFolder(BugReportData d)
+        {
+            try { return BugReportFiles.NewFolder(Paths.Data, d.Time, d.Level); }
+            catch (IOException) { return ""; }
+            catch (UnauthorizedAccessException) { return ""; }
         }
 
         private void Done(string folder, string? error)
@@ -671,7 +704,7 @@ namespace FFXU.Runtime
             LastCosts = new Costs(_gatherMs, _dumpMs, Math.Max(_keyFrameMs, 0), _boxMs, _submitMs, _doneMs,
                 _work, _renderTimes, _gpuTimes, (Time.realtimeSinceStartupAsDouble - _beganAt) * 1000, _beginMs,
                 string.Join(", ", _heavy), string.Join(", ", _stages),
-                string.Format(CultureInfo.InvariantCulture, "the place's name {0:F2}, the actors {1:F2}, the snapshot dump {2:F2}, the hold {3:F2}, the room's map {4:F2}",
+                string.Format(CultureInfo.InvariantCulture, "the place's name {0:F2}, the actors {1:F2}, the snapshot dump {2:F2}, the hold {3:F2}; the room's map, drawn three frames after the key, {4:F2}",
                     _placeMs, _actorsMs, _dumpMs, _holdMs, _stillMs));
         }
 

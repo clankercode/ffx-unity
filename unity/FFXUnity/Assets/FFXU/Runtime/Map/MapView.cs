@@ -590,16 +590,29 @@ namespace FFXU.Runtime.RoomMap
         }
 
         /// <summary>
-        /// Lane B111 (pause-info): the first still a session draws costs its one-time set-up on the main thread (about 19 ms
-        /// on the test box: the still's targets, the shaders' first use). It is drawn once, small, two frames after the first
-        /// room with a map is in, where the room's own loading still settles, so the Esc menu's first open finds it warm.
+        /// Lane B111 (pause-info): the pixel size the Esc menu's rail shows its still at (<see cref="PauseView.StillSize"/> is
+        /// behind it); null, or (0, 0), when that is not known.
+        /// </summary>
+        internal static Func<(int Width, int Height)>? StillSize;
+
+        /// <summary>
+        /// Lane B111 (pause-info): a still's first draw at a size is that size's one-time cost on the main thread (its
+        /// targets, the graphics API's first use of them: 4 ms on the test boxes, 7 on test-box). The first room with a map
+        /// has one drawn two frames after it is in, where its own loading still settles, at the size the Esc menu's rail
+        /// shows stills: the menu's first open finds it made, and draws in about 1 ms.
         /// </summary>
         private void WarmStill()
         {
             if (_stillWarm || !_roomReady || Time.frameCount < _roomReadyAt + 2) return;
             _stillWarm = true;
-            DrawStill(WarmWidth, WarmWidth * 3 / 5, 1f);
+            var (width, height) = StillSize?.Invoke() ?? (0, 0);
+            if (width < 8 || height < 8) (width, height) = (WarmWidth, WarmWidth * 3 / 5);
+            DrawStill(width, height, 1f);
         }
+
+        /// <summary>The rail changed its size (a resized window, another UI scale): its still is made again for the new size,
+        /// before the next open.</summary>
+        internal void WarmStillAgain() => _stillWarm = false;
         private const int WarmWidth = 160;
 
         // ---- the cameras ----------------------------------------------------------------------------------------------
