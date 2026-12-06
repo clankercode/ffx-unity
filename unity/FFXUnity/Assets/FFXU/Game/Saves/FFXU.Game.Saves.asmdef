@@ -1,0 +1,7 @@
+{
+    "name": "FFXU.Game.Saves",
+    "rootNamespace": "FFXU.Game.Saves",
+    "references": [],
+    "autoReferenced": false,
+    "noEngineReferences": true
+}
