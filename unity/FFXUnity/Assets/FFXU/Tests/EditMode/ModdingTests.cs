@@ -722,5 +722,50 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
             var set = new HashSet<string>(flags.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries));
             Assert.That(UserSettings.ModsForRun(saved, _ => null, set.Contains, automated), Is.EqualTo(on));
         }
+
+        [Test]
+        public void BattlersStateExposesFoesWithLettersAndIsReadOnly()
+        {
+            _state.Battle = true;
+            _state.Battlers.Add(new ModBattler { Index = 0, Name = "Tidus", Letter = "", Enemy = false, Dead = false, Targetable = false });
+            _state.Battlers.Add(new ModBattler { Index = 20, Name = "Sinspawn Echuilles", Letter = "", Enemy = true, Dead = false, Targetable = true });
+            _state.Battlers.Add(new ModBattler { Index = 21, Name = "Sinscale A", Letter = "A", Enemy = true, Dead = false, Targetable = true });
+            _state.Battlers.Add(new ModBattler { Index = 22, Name = "Sinscale B", Letter = "B", Enemy = true, Dead = true, Targetable = false });
+
+            Write("bview", @"
+local function dump(tag)
+  local parts = { tag .. ':' .. tostring(#ffxu.state.battlers) }
+  for _, b in ipairs(ffxu.state.battlers) do
+    parts[#parts + 1] = string.format('%d=%s[%s]:e=%s,d=%s,t=%s', b.index, b.name, b.letter, tostring(b.enemy), tostring(b.dead), tostring(b.targetable))
+  end
+  ffxu.log(table.concat(parts, '|'))
+end
+dump('init')
+local ro1 = pcall(function() ffxu.state.battlers[1].name = 'hack' end)
+local ro2 = pcall(function() rawset(ffxu.state.battlers, 99, {}) end)
+local ro3 = pcall(function() table.insert(ffxu.state.battlers, {}) end)
+ffxu.log('ro=' .. tostring(ro1) .. ',' .. tostring(ro2) .. ',' .. tostring(ro3))
+ffxu.on('update', function() dump('upd') end)");
+
+            var host = Load();
+            Assert.That(host.Find("bview").Running, Is.True, host.Find("bview").Error);
+            var logs = _services.Logs("bview");
+            Assert.That(logs, Does.Contain("init:4|0=Tidus[]:e=false,d=false,t=false|20=Sinspawn Echuilles[]:e=true,d=false,t=true|21=Sinscale A[A]:e=true,d=false,t=true|22=Sinscale B[B]:e=true,d=true,t=false"));
+            Assert.That(logs, Does.Contain("ro=false,false,false"));
+
+            // Mid-battle change: Sinscale B revives, Sinscale C spawns.
+            _state.Battlers[3] = new ModBattler { Index = 22, Name = "Sinscale B", Letter = "B", Enemy = true, Dead = false, Targetable = true };
+            _state.Battlers.Add(new ModBattler { Index = 23, Name = "Sinscale C", Letter = "C", Enemy = true, Dead = false, Targetable = true });
+            host.Fire(ModEvent.Update);
+            logs = _services.Logs("bview");
+            Assert.That(logs, Does.Contain("upd:5|0=Tidus[]:e=false,d=false,t=false|20=Sinspawn Echuilles[]:e=true,d=false,t=true|21=Sinscale A[A]:e=true,d=false,t=true|22=Sinscale B[B]:e=true,d=false,t=true|23=Sinscale C[C]:e=true,d=false,t=true"));
+
+            // Battle ends: battlers table shrinks back to 0.
+            _state.Battle = false;
+            _state.Battlers.Clear();
+            host.Fire(ModEvent.Update);
+            logs = _services.Logs("bview");
+            Assert.That(logs, Does.Contain("upd:0"));
+        }
     }
 }

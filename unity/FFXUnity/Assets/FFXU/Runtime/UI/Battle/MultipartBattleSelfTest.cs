@@ -1,0 +1,578 @@
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using FFXU.Api;
+using UnityEngine;
+
+namespace FFXU.Runtime.UI.Battle
+{
+    /// <summary>
+    /// Lane B92 player check (<c>--selftest-multipart</c>): verifies multi-part and spawning battles (Sinspawn
+    /// Echuilles with Sinscales A-D, Sin's Fin, Sinspawn Geneaux, Tros, Klikk).
+    /// <list type="bullet">
+    /// <item>With <c>--devsave=N --battle=F,G,N</c>: requests that battle once the field settles.</item>
+    /// <item>With <c>--loadpack=SAVE [--multipart-win-first]</c>: advances dialogue/cutscenes into the first battle;
+    /// with <c>--multipart-win-first</c>, checks the first battle, wins it cleanly via <see cref="Interop.FfxGame.RequestBattleWin"/>,
+    /// confirms through results/cutscene into the next battle (Sin's Fin -&gt; Sinspawn Echuilles), and checks that battle.</item>
+    /// </list>
+    /// In the checked battle: waits for the command menu and every CTB bar avatar to finish loading (failing if any row
+    /// stays on its initial fallback), opens Attack › Target, checks that the UI target list matches the game's FXBV v4
+    /// target list 1:1 in exact cursor order (with name and letter), aims at a listed minion/part from the list and
+    /// verifies the game's cursor and confirmed attack hit that battler, and saves screenshots under <c>--multipart-shots=DIR</c>.
+    /// Fails within 5 s if game updates stop progressing.
+    /// </summary>
+    internal sealed class MultipartBattleSelfTest : MonoBehaviour
+    {
+        private const int Confirm = 0x1c;
+        private enum Phase
+        {
+            Enter,
+            WaitFirstBattle,
+            WinFirstBattle,
+            AdvanceToSecondBattle,
+            WaitReady,
+            OpenTarget,
+            VerifyTargetList,
+            AimRow,
+            ConfirmRow,
+            WaitActing,
+            Done,
+        }
+
+        private Phase _phase = Phase.Enter;
+        private int _frame, _minFoes, _aimRow = -1, _aimActor = -1, _winRequests;
+        private bool _finish, _winFirst, _loadpack, _shotBusy, _verifiedFirst, _checkedBattleWinResult, _leftFirstBattle;
+        private string _dir = "", _label = "";
+        private double _started, _phaseAt, _readySince = -1, _nextTap, _progressAt;
+        private uint _lastUpdate, _lastTapUpdate;
+        private string _summary = "";
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (!BuildFlavor.IsDev || !GameSettings.Flag("selftest-multipart")) return;
+            var go = new GameObject("Multipart battle check");
+            DontDestroyOnLoad(go);
+            go.AddComponent<MultipartBattleSelfTest>();
+        }
+
+        private void Awake()
+        {
+            string dir = GameSettings.Arg("multipart-shots") ?? "multipart-shots";
+            _dir = Path.IsPathRooted(dir) ? dir : Path.Combine(Paths.Data, dir);
+            Directory.CreateDirectory(_dir);
+            _loadpack = GameSettings.Arg("loadpack") != null;
+            _winFirst = GameSettings.Flag("multipart-win-first");
+            _minFoes = GameSettings.Int("multipart-min-foes", 2);
+            _label = GameSettings.Arg("multipart-label")
+                ?? (GameSettings.Arg("battle") is { Length: > 0 } b ? b.Replace(',', '-') : "loadpack");
+            _started = _phaseAt = Time.realtimeSinceStartupAsDouble;
+        }
+
+        private void SetPhase(Phase next, double now)
+        {
+            _phase = next;
+            _phaseAt = now;
+            Debug.Log($"ffx multipart: phase -> {next}");
+        }
+
+        private void LateUpdate()
+        {
+            if (_finish || _shotBusy || Ui.Instance is not { } ui || GameHost.Instance is not { } host) return;
+            if (host.Error.Length != 0) { Finish(false, host.Error); return; }
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (now - _started > GameSettings.Int("selftest-timeout", 240))
+            {
+                Finish(false, $"timed out in phase {_phase} (label {_label})");
+                return;
+            }
+            if (host.Game == null || host.View.Current is not { } s || BattleHudView.Current is not { } hud) return;
+            _frame++;
+            if (s.Update != _lastUpdate) { _lastUpdate = s.Update; _progressAt = now; }
+            else if (_progressAt > 0 && now - _progressAt > 5.0)
+            {
+                Finish(false, $"game updates stalled at {s.Update} in phase {_phase}");
+                return;
+            }
+            var data = BattleData.Shared;
+
+            switch (_phase)
+            {
+                case Phase.Enter:
+                    if (_loadpack || GameSettings.Arg("battle") == "here")
+                    {
+                        SetPhase(_winFirst ? Phase.WaitFirstBattle : Phase.WaitReady, now);
+                        break;
+                    }
+                    if (!FieldReady(s, now) || _frame <= 30)
+                    {
+                        if (now - _phaseAt > 45.0)
+                            Finish(false, $"field never settled in Enter (map={s.World.Map}, ctrl={s.World.PlayerControl}, battle={s.World.Battle})");
+                        break;
+                    }
+                    string[] parts = (GameSettings.Arg("battle") ?? "9,1,0").Split(',');
+                    if (parts.Length != 3 || !int.TryParse(parts[0], out int field)
+                        || !int.TryParse(parts[1], out int group) || !int.TryParse(parts[2], out int formation))
+                    {
+                        Finish(false, "use --battle=FIELD,GROUP,FORMATION");
+                        break;
+                    }
+                    if (GameSettings.Arg("party") is { Length: 16 } party)
+                    {
+                        var bytes = new byte[8];
+                        for (int i = 0; i < 8; i++) bytes[i] = Convert.ToByte(party.Substring(2 * i, 2), 16);
+                        if (!host.Game.SetBattleParty(bytes)) { Finish(false, "--party not written"); break; }
+                    }
+                    if (!host.Game.RequestBattle(field, group, formation))
+                    {
+                        Finish(false, "cannot queue battle: " + host.Game.LastError);
+                        break;
+                    }
+                    Debug.Log($"ffx multipart: requested battle {field},{group},{formation}");
+                    SetPhase(Phase.WaitReady, now);
+                    break;
+
+                case Phase.WaitFirstBattle:
+                    if (!s.World.Battle)
+                    {
+                        if (now - _phaseAt > 60.0)
+                        {
+                            Finish(false, $"never entered first battle (map={s.World.Map}, level={s.World.Level}, ctrl={s.World.PlayerControl})");
+                            break;
+                        }
+                        TapAdvance(host, s, now);
+                        break;
+                    }
+                    if (WorldReady(s) && ui.Battle.PanelOpen && s.Menus.BattleDepth == 0 && hud.Bar.Rows > 0
+                        && hud.Bar.Animating == 0 && now - _phaseAt > 2.5
+                        && (hud.Portraits.Pending == 0 && hud.Portraits.Toning == 0 || now - _phaseAt > 18))
+                    {
+                        if (!_verifiedFirst)
+                        {
+                            _verifiedFirst = true;
+                            LogBattleState("first-battle", s, data, ui, hud);
+                            if (hud.Portraits.Pending != 0)
+                            {
+                                Finish(false, $"first battle portrait(s) pending: {hud.Portraits.Describe()}");
+                                break;
+                            }
+                            StartCoroutine(CaptureThen($"{_label}-first-ctb.png", null, () => SetPhase(Phase.WinFirstBattle, Time.realtimeSinceStartupAsDouble)));
+                        }
+                    }
+                    else if (now - _phaseAt > 60.0)
+                    {
+                        Finish(false, $"first battle never reached ready command menu (panelOpen={ui.Battle.PanelOpen}, depth={s.Menus.BattleDepth}, rows={hud.Bar.Rows})");
+                    }
+                    break;
+
+                case Phase.WinFirstBattle:
+                    if (_winRequests == 0)
+                    {
+                        if (!host.Game.RequestBattleWin())
+                        {
+                            Finish(false, "RequestBattleWin failed: " + host.Game.LastError);
+                            break;
+                        }
+                        _winRequests++;
+                        Debug.Log($"ffx multipart: requested clean win of first battle at update {s.Update} map {s.World.Map}");
+                        break;
+                    }
+                    foreach (string res in host.Game.RequestResults())
+                    {
+                        Debug.Log($"ffx multipart: win result: {res}");
+                        if (res.StartsWith("err", StringComparison.Ordinal))
+                        {
+                            Finish(false, $"first battle win refused: {res}");
+                            return;
+                        }
+                        _checkedBattleWinResult = true;
+                    }
+                    if (!s.World.Battle || (_checkedBattleWinResult && data.Available && !data.View.BattleActive))
+                    {
+                        Debug.Log($"ffx multipart: first battle ending cleanly (inBattle={s.World.Battle}, active={data.View.BattleActive}, panelOpen={ui.Battle.PanelOpen})");
+                        SetPhase(Phase.AdvanceToSecondBattle, now);
+                    }
+                    else if (now - _phaseAt > 10.0)
+                    {
+                        Finish(false, $"first battle did not end after RequestBattleWin (inBattle={s.World.Battle}, active={data.View.BattleActive})");
+                    }
+                    break;
+
+                case Phase.AdvanceToSecondBattle:
+                    // Confirm through results screen and inter-battle cutscene until the second battle starts.
+                    if (!s.World.Battle) _leftFirstBattle = true;
+                    if (_leftFirstBattle && s.World.Battle && data.Available && data.View.BattleActive && ui.Battle.PanelOpen && s.Menus.BattleDepth == 0)
+                    {
+                        Debug.Log($"ffx multipart: entered second battle map {s.World.Map} level {s.World.Level} at update {s.Update}");
+                        SetPhase(Phase.WaitReady, now);
+                        break;
+                    }
+                    if (now - _phaseAt > 90.0)
+                    {
+                        Finish(false, $"never entered second battle after winning first (leftFirst={_leftFirstBattle}, map={s.World.Map}, level={s.World.Level}, inBattle={s.World.Battle})");
+                        break;
+                    }
+                    TapAdvance(host, s, now);
+                    break;
+
+                case Phase.WaitReady:
+                    if (!s.World.Battle)
+                    {
+                        if (now - _phaseAt > 60.0)
+                        {
+                            Finish(false, $"never entered target battle (map={s.World.Map}, level={s.World.Level}, ctrl={s.World.PlayerControl})");
+                            break;
+                        }
+                        if (_loadpack) TapAdvance(host, s, now);
+                        break;
+                    }
+                    if (s.Menus.BattleTarget.Open)
+                    {
+                        // Already in target menu; move straight to verification once avatars settle.
+                        if (hud.Bar.Rows > 0 && hud.Bar.Animating == 0 && hud.Portraits.Pending == 0 && hud.Portraits.Toning == 0 && now - _phaseAt > 2.0)
+                            SetPhase(Phase.VerifyTargetList, now);
+                        break;
+                    }
+                    if (!WorldReady(s) || !ui.Battle.PanelOpen || s.Menus.BattleDepth != 0 || hud.Bar.Rows <= 0 || hud.Bar.Animating != 0)
+                    {
+                        if (now - _phaseAt > 45.0)
+                            Finish(false, $"battle never reached depth-0 menu with CTB (worldReady={WorldReady(s)}, panelOpen={ui.Battle.PanelOpen}, depth={s.Menus.BattleDepth}, rows={hud.Bar.Rows})");
+                        break;
+                    }
+                    if (now - _phaseAt < 2.5) break;
+                    if (hud.Portraits.Pending > 0 || hud.Portraits.Toning > 0)
+                    {
+                        if (now - _phaseAt > 18.0)
+                            Finish(false, $"CTB avatars stuck pending/toning after 18 s: {hud.Portraits.Describe()}");
+                        break;
+                    }
+                    if (!CheckAvatars(s, data, hud, out string avatarErr, out string avatarSummary))
+                    {
+                        Finish(false, avatarErr);
+                        break;
+                    }
+                    _summary = avatarSummary;
+                    StartCoroutine(CaptureAndCheckPixels($"{_label}-ctb.png", s, data, hud, () => SetPhase(Phase.OpenTarget, Time.realtimeSinceStartupAsDouble)));
+                    break;
+
+                case Phase.OpenTarget:
+                    if (s.Menus.BattleTarget.Open && data.View.HasTargetLists && now - _phaseAt > 0.35)
+                    {
+                        SetPhase(Phase.VerifyTargetList, now);
+                        break;
+                    }
+                    if (now - _phaseAt > 10.0)
+                    {
+                        Finish(false, $"Attack did not open target window (targetOpen={s.Menus.BattleTarget.Open}, hasLists={data.View.HasTargetLists}, depth={s.Menus.BattleDepth}, cursor={s.Menus.BattleCursor})");
+                        break;
+                    }
+                    if (!s.Menus.BattleTarget.Open && now >= _nextTap && unchecked(s.Update - _lastTapUpdate) >= 8)
+                    {
+                        host.TapUpdates(Confirm, 2);
+                        _nextTap = now + 0.6;
+                        _lastTapUpdate = s.Update;
+                    }
+                    break;
+
+                case Phase.VerifyTargetList:
+                    if (!s.Menus.BattleTarget.Open)
+                    {
+                        if (now - _phaseAt > 5.0) Finish(false, "target window closed before verification");
+                        break;
+                    }
+                    if (now - _phaseAt < 0.35) break;
+                    LogBattleState("target-list", s, data, ui, hud);
+                    if (!VerifyTargets(s, data, ui, out int pickRow, out int pickActor, out string targetErr, out string targetSummary))
+                    {
+                        Finish(false, targetErr);
+                        break;
+                    }
+                    _aimRow = pickRow;
+                    _aimActor = pickActor;
+                    _summary += "; " + targetSummary;
+                    StartCoroutine(CaptureThen($"{_label}-target-list.png", null, () =>
+                    {
+                        if (GameSettings.Flag("multipart-no-aim") || _aimRow < 0)
+                            Finish(true, _summary);
+                        else
+                            SetPhase(Phase.AimRow, Time.realtimeSinceStartupAsDouble);
+                    }));
+                    break;
+
+                case Phase.AimRow:
+                    if (!s.Menus.BattleTarget.Open) { Finish(false, "target window closed during aim"); break; }
+                    if (s.Menus.BattleTarget.Character == _aimActor)
+                    {
+                        Debug.Log($"ffx multipart: aimed row {_aimRow} -> actor {_aimActor} ({BattleHudView.Name(s, data.Text!, _aimActor)})");
+                        StartCoroutine(CaptureThen($"{_label}-aimed.png", null, () => SetPhase(Phase.ConfirmRow, Time.realtimeSinceStartupAsDouble)));
+                        break;
+                    }
+                    if (now - _phaseAt > 10.0)
+                    {
+                        Finish(false, $"aiming row {_aimRow} (actor {_aimActor}) never moved cursor (stuck on {s.Menus.BattleTarget.Character}, side {s.Menus.BattleTarget.Side}, layout {data.View.CursorType})");
+                        break;
+                    }
+                    if (now >= _nextTap)
+                    {
+                        ui.Battle.Targets.Select(_aimRow, false);
+                        _nextTap = now + 0.5;
+                    }
+                    break;
+
+                case Phase.ConfirmRow:
+                    if (!s.Menus.BattleTarget.Open)
+                    {
+                        SetPhase(Phase.WaitActing, now);
+                        break;
+                    }
+                    if (now - _phaseAt > 8.0)
+                    {
+                        Finish(false, $"confirming row {_aimRow} (actor {_aimActor}) never closed target window");
+                        break;
+                    }
+                    if (now >= _nextTap)
+                    {
+                        ui.Battle.Targets.Select(_aimRow, true);
+                        _nextTap = now + 0.8;
+                    }
+                    break;
+
+                case Phase.WaitActing:
+                    uint wantBit = 1u << _aimActor;
+                    if (data.View.ActingActor != BattleView.NoActor && (data.View.ActingTargets & wantBit) != 0)
+                    {
+                        Debug.Log($"ffx multipart: acting actor {data.View.ActingActor} targeting 0x{data.View.ActingTargets:x} (confirmed actor {_aimActor})");
+                        _summary += $"; confirmed hit on actor {_aimActor}";
+                        StartCoroutine(CaptureThen($"{_label}-acting.png", null, () => Finish(true, _summary)));
+                        break;
+                    }
+                    if (now - _phaseAt > 10.0)
+                    {
+                        Finish(false, $"never observed ActingTargets containing actor {_aimActor} (acting={data.View.ActingActor}, mask=0x{data.View.ActingTargets:x})");
+                    }
+                    break;
+            }
+        }
+
+        private void TapAdvance(GameHost host, Snapshot s, double now)
+        {
+            if (now < _nextTap || unchecked(s.Update - _lastTapUpdate) < 6) return;
+            host.TapUpdates(Confirm, 2);
+            _nextTap = now + 0.45;
+            _lastTapUpdate = s.Update;
+        }
+
+        private static bool CheckAvatars(Snapshot s, BattleData data, BattleHudView hud, out string error, out string summary)
+        {
+            error = "";
+            summary = "";
+            var portraits = hud.Portraits;
+            Debug.Log($"ffx multipart: portraits: {portraits.Describe()}");
+            if (portraits.Texture == null) { error = "no portrait texture"; return false; }
+            var seen = new HashSet<int>();
+            int checkedCount = 0, hiddenExistFlagCount = 0;
+            var names = new List<string>();
+            for (int k = 0; k < hud.Bar.Model.Count; k++)
+            {
+                int actor = hud.Bar.Model.Rows[k].Actor;
+                if (!seen.Add(actor)) continue;
+                var b = data.View.Find(actor);
+                if (b == null) continue;
+                int cell = portraits.CellOf(actor);
+                string name = data.Text != null ? data.Name(s, data.Text, actor) : actor.ToString();
+                if (cell < 0 || !portraits.Ready(cell))
+                {
+                    error = $"CTB row battler {actor} ({name}, shown={b.Shown}, slot={b.Slot}) has no live avatar: {portraits.Describe()}";
+                    return false;
+                }
+                checkedCount++;
+                if (!b.Shown) hiddenExistFlagCount++;
+                names.Add($"{name}(#{actor},shown={b.Shown})");
+            }
+            if (checkedCount == 0) { error = "no CTB rows checked"; return false; }
+            summary = $"{checkedCount} CTB avatars ready ({hiddenExistFlagCount} with +0xdd2=0): {string.Join(", ", names)}";
+            Debug.Log($"ffx multipart: {summary}");
+            return true;
+        }
+
+        private bool VerifyTargets(Snapshot s, BattleData data, Ui ui, out int pickRow, out int pickActor, out string error, out string summary)
+        {
+            pickRow = -1; pickActor = -1; error = ""; summary = "";
+            var v = data.View;
+            var t = s.Menus.BattleTarget;
+            if (!v.HasTargetLists) { error = "FXBV v4 target lists not available (HasTargetLists=false)"; return false; }
+
+            var expected = new List<int>();
+            var masks = t.Side == 1 ? v.MonsterTargets : v.PartyTargets;
+            int count = t.Side == 1 ? v.MonsterTargetCount : v.PartyTargetCount;
+            for (int k = 0; k < count; k++)
+                for (int bit = 0; bit < TargetList.MaxTargetActors; bit++)
+                    if ((masks[k] & (1u << bit)) != 0 && !expected.Contains(bit)) expected.Add(bit);
+
+            var actualIds = ui.Battle.TargetIds;
+            var actualNames = ui.Battle.TargetNames;
+            if (actualIds.Count != expected.Count)
+            {
+                error = $"target list count mismatch: UI has {actualIds.Count} [{string.Join(",", actualIds)}] vs game {expected.Count} [{string.Join(",", expected)}]";
+                return false;
+            }
+            for (int i = 0; i < expected.Count; i++)
+            {
+                if (actualIds[i] != expected[i])
+                {
+                    error = $"target list order mismatch at row {i}: UI has actor {actualIds[i]} vs game {expected[i]}";
+                    return false;
+                }
+            }
+            if (t.Side == 1 && actualIds.Count < _minFoes)
+            {
+                error = $"expected at least {_minFoes} foes in target list, got {actualIds.Count}: [{string.Join(", ", actualNames)}]";
+                return false;
+            }
+
+            // Pick a row to aim & hit: prefer a non-initial foe with +0xdd2==0 (e.g. Sinscale), else any non-initial foe.
+            int fallbackRow = -1;
+            for (int i = 0; i < actualIds.Count; i++)
+            {
+                int actor = actualIds[i];
+                if (actor == t.Character) continue;
+                if (fallbackRow < 0) fallbackRow = i;
+                if (v.Find(actor) is { Shown: false }) { pickRow = i; pickActor = actor; break; }
+            }
+            if (pickRow < 0 && fallbackRow >= 0) { pickRow = fallbackRow; pickActor = actualIds[fallbackRow]; }
+            if (pickRow < 0 && actualIds.Count > 0) { pickRow = 0; pickActor = actualIds[0]; }
+
+            var rows = new List<string>();
+            for (int i = 0; i < actualIds.Count; i++)
+                rows.Add($"{i}:{actualNames[i]}(#{actualIds[i]})");
+            summary = $"target list ({actualIds.Count} rows, mode={v.TargetMode}, cursor={t.Character}): {string.Join(", ", rows)}";
+            Debug.Log($"ffx multipart: {summary}");
+            return true;
+        }
+
+        private static void LogBattleState(string tag, Snapshot s, BattleData data, Ui ui, BattleHudView hud)
+        {
+            var sb = new StringBuilder();
+            sb.Append($"ffx multipart [{tag}]: map={s.World.Map} ({s.World.Level}) upd={s.Update} battleActive={data.View.BattleActive} ");
+            sb.Append($"targetOpen={s.Menus.BattleTarget.Open} side={s.Menus.BattleTarget.Side} char={s.Menus.BattleTarget.Character} mask=0x{s.Menus.BattleTarget.Mask:x} ");
+            sb.Append($"hasLists={data.View.HasTargetLists} mode={data.View.TargetMode} P={data.View.PartyTargetCount} M={data.View.MonsterTargetCount} ");
+            sb.Append("battlers=[");
+            for (int i = 0; i < data.View.BattlerCount; i++)
+            {
+                var b = data.View.Battlers[i];
+                if (i > 0) sb.Append(", ");
+                string name = data.Text != null ? data.Name(s, data.Text, b.Index) : "?";
+                sb.Append($"{b.Index}:{name}(shown={b.Shown},dead={b.Dead},inOrder={b.InOrder},slot={b.Slot})");
+            }
+            sb.Append("] uiTargets=[");
+            for (int i = 0; i < ui.Battle.TargetIds.Count; i++)
+            {
+                if (i > 0) sb.Append(", ");
+                sb.Append($"{ui.Battle.TargetIds[i]}:{ui.Battle.TargetNames[i]}");
+            }
+            sb.Append("] ctbRows=").Append(hud.Bar.Rows).Append(" pending=").Append(hud.Portraits.Pending);
+            Debug.Log(sb.ToString());
+        }
+
+        private IEnumerator CaptureAndCheckPixels(string fileName, Snapshot s, BattleData data, BattleHudView hud, Action next)
+        {
+            _shotBusy = true;
+            yield return new WaitForEndOfFrame();
+            var portraits = hud.Portraits;
+            if (portraits.Texture == null) { _shotBusy = false; Finish(false, "no portrait texture at frame end"); yield break; }
+            string path = Path.Combine(_dir, fileName);
+            ScreenCapture.CaptureScreenshot(path);
+            Debug.Log($"ffx multipart: saved {path}");
+            string texPath = Path.Combine(_dir, $"{_label}-portraits.png");
+            portraits.Save(texPath);
+            Debug.Log($"ffx multipart: saved {texPath}");
+
+            // Measure rendered pixels in every CTB battler's disc so blank/unrendered avatars cannot pass.
+            var seen = new HashSet<int>();
+            var activeRt = RenderTexture.active;
+            int w = portraits.Width, h = portraits.Height;
+            var fills = new List<string>();
+            string? blankErr = null;
+            try
+            {
+                RenderTexture.active = portraits.Texture;
+                for (int k = 0; k < hud.Bar.Model.Count; k++)
+                {
+                    int actor = hud.Bar.Model.Rows[k].Actor;
+                    if (!seen.Add(actor)) continue;
+                    int cell = portraits.CellOf(actor);
+                    if (cell < 0 || !portraits.Ready(cell)) { blankErr = $"actor {actor} lost ready state before readback"; break; }
+                    var uv = portraits.Uv(cell);
+                    int size = portraits.Size(cell);
+                    if (size <= 0) { blankErr = $"actor {actor} has invalid portrait size {size}"; break; }
+                    int x0 = Mathf.RoundToInt(uv.x * w), y0 = Mathf.RoundToInt(uv.y * h);
+                    var copy = new Texture2D(size, size, TextureFormat.RGBAFloat, false, true);
+                    PortraitSelfTest.Fill fill;
+                    try
+                    {
+                        copy.ReadPixels(new Rect(x0, y0, size, size), 0, 0);
+                        fill = PortraitSelfTest.Measure(copy.GetPixels(), size, portraits.Backdrop(cell));
+                    }
+                    finally { Destroy(copy); }
+                    string name = data.Text != null ? data.Name(s, data.Text, actor) : actor.ToString();
+                    fills.Add($"{name}={fill.Share:P0}");
+                    if (fill.Share < 0.02f) { blankErr = $"CTB avatar for {name} (#{actor}) rendered blank ({fill.Share:P1} fill)"; break; }
+                }
+            }
+            finally { RenderTexture.active = activeRt; }
+            Debug.Log($"ffx multipart: avatar pixel fill: {string.Join(", ", fills)}");
+            yield return null;
+            _shotBusy = false;
+            if (blankErr != null) { Finish(false, blankErr); yield break; }
+            next();
+        }
+
+        private IEnumerator CaptureThen(string fileName, BattlePortraits? portraits, Action next)
+        {
+            _shotBusy = true;
+            yield return new WaitForEndOfFrame();
+            string path = Path.Combine(_dir, fileName);
+            ScreenCapture.CaptureScreenshot(path);
+            Debug.Log($"ffx multipart: saved {path}");
+            if (portraits != null)
+            {
+                string texPath = Path.Combine(_dir, $"{_label}-portraits.png");
+                portraits.Save(texPath);
+                Debug.Log($"ffx multipart: saved {texPath}");
+            }
+            yield return null;
+            _shotBusy = false;
+            next();
+        }
+
+        private bool FieldReady(Snapshot s, double now)
+        {
+            bool ready = s.World.PlayerControl && !s.World.Battle && WorldReady(s);
+            if (!ready) { _readySince = -1; return false; }
+            if (_readySince < 0) _readySince = now;
+            return now - _readySince > 1.4;
+        }
+
+        private static bool WorldReady(Snapshot s) =>
+            StateView3D.Instance is { } world && world.MapLevel == s.World.Level && world.Posed.Models > 0;
+
+        private void Finish(bool pass, string why)
+        {
+            if (_finish) return;
+            _finish = true;
+            _phase = Phase.Done;
+            Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} ({why})");
+            StartCoroutine(QuitSoon(pass));
+        }
+
+        private IEnumerator QuitSoon(bool pass)
+        {
+            yield return new WaitForEndOfFrame();
+            yield return null;
+            Application.Quit(pass ? 0 : 1);
+        }
+    }
+}
