@@ -590,7 +590,7 @@ try_scripts_only_build() {
         printf 'Scripts-only build: no FFXU.Runtime.dll in the dotnet output\n' >&2
         return 1
     fi
-    for dll in "$out"/FFXU.*.dll; do
+    for dll in "$out"/*.dll; do
         [[ -f $dll ]] || continue
         if grep -aq 'UnityEditor' "$dll"; then
             printf 'Scripts-only build: %s still references UnityEditor; refusing to patch the player\n' "${dll##*/}" >&2
