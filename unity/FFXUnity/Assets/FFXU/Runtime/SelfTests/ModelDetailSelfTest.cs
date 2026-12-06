@@ -130,7 +130,8 @@ namespace FFXU.Runtime
             }
             if (host.Game == null || host.View.Current is not { } s || StateView3D.Instance is not { } world) return;
 
-            if (s.Update != _lastUpdate || _updateSeen == 0) { _lastUpdate = s.Update; _updateSeen = now; }
+            if (world.MapLevel.Length == 0 || world.ModelsPending > 0) { _lastUpdate = s.Update; _updateSeen = now; }
+            else if (s.Update != _lastUpdate || _updateSeen == 0) { _lastUpdate = s.Update; _updateSeen = now; }
             else if (now - _updateSeen > StallSeconds)
             {
                 Finish(false, $"game stalled at update {s.Update} in {s.World.Level} (phase {_phase})");
@@ -306,9 +307,9 @@ namespace FFXU.Runtime
 
         private IEnumerator RoomLeakSequence(GameHost host, StateView3D world, int changes)
         {
-            // Alternate between two fast Besaid field rooms (map 67 = bsil0600 Besaid Valley, map 69 = bsvr0000 Besaid Village).
-            int[] maps = { 67, 69 };
-            int[] entrances = { 0, 0 };
+            // Alternate between two known-valid Besaid field rooms: map 67 (0x43 bsil06, ent 3) and map 70 (0x46 bsil00, ent 2).
+            int[] maps = { 67, 70 };
+            int[] entrances = { 3, 2 };
             int baseMeshes = -1;
             long baseManagedKb = -1;
             int maxMeshes = 0;
@@ -331,9 +332,18 @@ namespace FFXU.Runtime
                     yield return null;
                 }
 
-                if (host.Game == null || !host.Game.RequestMapJump(targetMap, targetEnt))
+                bool jumped = false;
+                double jumpDeadline = Time.realtimeSinceStartupAsDouble + 5.0;
+                while (Time.realtimeSinceStartupAsDouble < jumpDeadline)
                 {
-                    Finish(false, $"RequestMapJump({targetMap}) failed on step {step}");
+                    if (host.Game != null && host.Game.RequestMapJump(targetMap, targetEnt))
+                    { jumped = true; break; }
+                    yield return new WaitForSecondsRealtime(0.2f);
+                }
+                if (!jumped)
+                {
+                    string? why = host.Game?.MapJumpRefusal(targetMap, targetEnt);
+                    Finish(false, $"RequestMapJump({targetMap},{targetEnt}) failed on step {step} ({why ?? "unknown"})");
                     yield break;
                 }
 
