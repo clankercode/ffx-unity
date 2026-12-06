@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using FFXU.Api;
+using FFXU.Interop;
+using FFXU.Runtime.UI.Formation;
 using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.UI
@@ -9,7 +11,7 @@ namespace FFXU.Runtime.UI
     {
         private static readonly (int Bit, string Title)[] Sections =
         {
-            (3,"Items"), (2,"Abilities"), (4,"Equipment"), (5,"Formation"), (6,"Status"),
+            (3,"Items"), (2,"Abilities"), (4,"Equipment"), (6,"Status"),
             (10,"Configuration"), (11,"Help"), (19,"Sphere Grid"), (21,"Overdrive")
         };
         private readonly VisualElement _party, _detail, _menu;
@@ -18,10 +20,13 @@ namespace FFXU.Runtime.UI
         private readonly List<string> _names = new(), _values = new(), _members = new();
         private readonly List<bool> _enabled = new();
         private readonly SphereGridView _grid;
+        private readonly FormationView _formation;
         private uint _mask;
         private bool _main;
         private int _section;
         internal MenuList Choices => _choices;
+        internal FormationView Formation => _formation;
+        internal bool FormationOpen => _formation.Open;
 
         internal FieldMenuView(VisualElement root, Ui ui)
         {
@@ -37,16 +42,23 @@ namespace FFXU.Runtime.UI
             Ui.Center(_detail); _detailTitle = Ui.Label(_detail, "ui-title");
             _detailText = Ui.Label(_detail); _rows = ui.Menu(_detail, "field-detail-rows");
             _grid = new SphereGridView(root);
+            _formation = new FormationView(root);
             Ui.Show(_detail, false); Ui.Show(_menu, false); Ui.Show(_party, false);
             // lane B29: a row drives the game only while the game's own menu is up (its mask), not whenever drawn
             _choices.GameMenuOpen = () => _main;
             _rows.GameMenuOpen = () => _section != 0;
         }
 
-        internal void Render(Snapshot s, UiText text)
+        internal void SyncLook() => _formation.SyncLook();
+
+        internal void Pump(GameHost host, Snapshot s, bool blocked, double now) =>
+            _formation.Pump(host, s, blocked, now);
+
+        internal void Render(Snapshot s, FfxGame game, UiText text)
         {
             _mask = s.Menus.MainMask;
-            bool field = s.Save.Valid && !s.World.Battle && s.Menus.SaveState == 0 && !s.Menus.EscMenu;
+            bool field = s.Save.Valid && !s.World.Battle && !s.World.MapLoading && !s.World.MapChange
+                && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState) && !s.Menus.EscMenu;
             bool main = field && (_mask & 2) != 0;
             int bit = 0;
             string title = "";
@@ -54,11 +66,13 @@ namespace FFXU.Runtime.UI
                 foreach (var section in Sections)
                     if ((_mask & (1u << section.Bit)) != 0) { bit = section.Bit; title = section.Title; break; }
             _grid.Render(s, text, bit == 19);
-            Ui.Show(_party, main && bit == 0); Ui.Show(_menu, main && bit == 0);
+            bool formationOpen = _formation.Render(s, game, text, main && bit == 0);
+            Ui.Show(_party, main && bit == 0 && !formationOpen);
+            Ui.Show(_menu, main && bit == 0 && !formationOpen);
             Ui.Show(_detail, bit != 0 && bit != 19);
-            _main = main && bit == 0;
+            _main = main && bit == 0 && !formationOpen;
             _section = bit != 19 ? bit : 0;
-            if (!main && bit == 0 || bit == 19) return;
+            if (!main && bit == 0 || bit == 19 || formationOpen) return;
             _members.Clear();
             Span<bool> seen = stackalloc bool[256]; seen.Clear();
             foreach (byte id in s.Save.Frontline) AddMember(s, text, seen, id);
@@ -131,7 +145,6 @@ namespace FFXU.Runtime.UI
                         _values.Add($"AP {m.Ap}    S.Lv {m.SphereLevels}    Overdrive {m.LimitCharge}/{m.LimitChargeMax}");
                     }
                 }
-                if (bit == 5) _values.AddRange(_members);
             }
             _rows.Present(_values, active, bit * 512 + first, _enabled.Count == _values.Count ? _enabled : null);
         }

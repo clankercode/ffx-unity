@@ -7,7 +7,6 @@ using FFXU.Runtime.Cameras;
 using FFXU.Runtime.Operations;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.UIElements;
 
 namespace FFXU.Runtime
@@ -24,7 +23,7 @@ namespace FFXU.Runtime
     internal sealed class OpsLayoutTest : MonoBehaviour
     {
         private const string Name = "selftest-operations-layout";
-        private Keyboard? _keys;
+        private readonly SelfTestInput _input = new SelfTestInput();
         private bool _finish, _failed;
         private string _where = "starting";
         private double _progress;
@@ -39,14 +38,15 @@ namespace FFXU.Runtime
 
         private void Start()
         {
-            QualitySettings.vSyncCount = 0;
-            Application.targetFrameRate = 60;
+            SelfTestInput.ApplyFrameCap(60);
             string dir = GameSettings.Arg("ops-layout-dir") ?? "ops-layout";
             _dir = Path.IsPathRooted(dir) ? dir : Path.Combine(Paths.Data, dir);
             Directory.CreateDirectory(_dir);
             StartCoroutine(Run());
             StartCoroutine(Watch());
         }
+
+        private void OnDestroy() => _input.Dispose();
 
         private void Progress(string where) { _where = where; _progress = Time.realtimeSinceStartupAsDouble; }
 
@@ -60,26 +60,7 @@ namespace FFXU.Runtime
             }
         }
 
-        private void Press(params Key[] keys)
-        {
-            if (_keys == null)
-            {
-                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
-                _keys = InputSystem.AddDevice<Keyboard>();
-            }
-            _keys.MakeCurrent();
-            InputSystem.QueueStateEvent(_keys, new KeyboardState(keys));
-        }
-
         private static IEnumerator Frames(int n) { for (int i = 0; i < n; i++) yield return null; }
-
-        private IEnumerator Tap(Key key)
-        {
-            Press(key);
-            yield return Frames(3);
-            Press();
-            yield return Frames(2);
-        }
 
         private void Verdict(bool ok, string what)
         {
@@ -106,10 +87,8 @@ namespace FFXU.Runtime
             Progress("in the field");
             Debug.Log($"ffx selftest operations-layout: {Screen.width}x{Screen.height}, look {(Looks.LiveLook.Classic ? "Classic" : "Remastered")}");
             CameraModes.Instance!.Ask(CameraMode.Third);
-            yield return Frames(10);
-            yield return Tap(Key.Backslash);
-            yield return Tap(Key.Backslash);
-            yield return Frames(4);
+            yield return _input.WaitUntil(() => !string.IsNullOrEmpty(OperationRows.Said), 2.0, () => Progress("waiting for Third person line"));
+            yield return _input.DoubleTapAndWait(Key.Backslash, () => OperationsMenu.Open, 5.0, onFrame: () => Progress("opening operations menu"));
             Verdict(OperationsMenu.Open, "a double tap of \\ opened the menu");
             if (!OperationsMenu.Open) { Finish(false, "the menu did not open"); yield break; }
             Progress("menu open");
@@ -128,7 +107,10 @@ namespace FFXU.Runtime
                 int guard = rows + 2;
                 while (menu.Cursor != row && guard-- > 0)
                 {
-                    yield return Tap(menu.Cursor < row ? Key.DownArrow : Key.UpArrow);
+                    int before = menu.Cursor;
+                    yield return _input.TapAndWait(menu.Cursor < row ? Key.DownArrow : Key.UpArrow,
+                        () => menu.Cursor != before, 1.0,
+                        onFrame: () => Progress($"moving the cursor to {tag} (row {row}, at {menu.Cursor})"));
                     Progress($"moving the cursor to {tag} (row {row}, at {menu.Cursor})");
                 }
                 Verdict(menu.Cursor == row, $"{tag}: the cursor reached row {row} ({menu.Cursor})");
@@ -212,7 +194,7 @@ namespace FFXU.Runtime
             if (_finish) return;
             _finish = true;
             CameraModes.Instance?.Ask(CameraMode.Game);
-            if (_keys != null) InputSystem.QueueStateEvent(_keys, new KeyboardState());
+            _input.Dispose();
             string line = $"ffx selftest: {(pass ? "PASS" : "FAIL")} ({Name}: {why})";
             if (pass) Debug.Log(line); else Debug.LogError(line);
             StartCoroutine(Exit(pass));
