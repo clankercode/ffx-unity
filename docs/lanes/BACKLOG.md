@@ -1003,6 +1003,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Step 3 (not merged): channel 9 message Ready, kind 7: `0x07` + duel id u32 LE, 5 bytes (vector `0701000700` = id
   458753; vectors sha 9dedac64369d0113). A duel starts only after both players press Fight on the preview card,
   then a 3 s countdown; either can Back out at any point (Decline 5).
+  **Merged** on the desktop mod's main 1f5360d (2026-12-06; their notice `notes/mp-pvpbuild/notice-ports-draft.md`,
+  spec `design.md` §3.18, vectors sha 9dedac64…4986). A client without duels needs only: never advertise Pose
+  capability 0x40; a Start with rules bit 5 (0x20) is answered with battle Dropped A=10 and that battle is sat out;
+  a channel 9 Challenge is declined with reason 4. Ready (kind 7), Decline 5/8, RECORDS_V2, the opponent block,
+  Pose 0x80 and Dropped 10/11 matter only for a client that plays duels.
 - **Shared display rules, UX fix batch B** (ffx-multiplayer, 2026-12-06, mod main d49184e; no wire change; their
   `docs/design.md` §5). Player colours: in join order, a later member whose pick is already shown takes the next free
   colour after it (Sky, Amber, Orchid, Leaf, Rose, Lemon, Teal, Coral; all taken keeps the pick); earlier members
