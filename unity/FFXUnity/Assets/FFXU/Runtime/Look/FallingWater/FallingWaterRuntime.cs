@@ -416,7 +416,7 @@ namespace FFXU.Runtime.Looks.FallingWater
                     foreach (int i in o.Triangles)
                         if (o.Positions[i].y <= f.Bottom + f.Height * .08f) _low.Add(o.Positions[i]);
                 if (_low.Count == 0) _low.Add(new Vector3(f.Centre.x, f.Bottom, f.Centre.y));
-                float w = Mathf.Clamp(f.Width, 40, 260);
+                float w = Mathf.Clamp(f.Width, 40, 220);
                 int n = 0;
                 void Add(float kind, int count, float size)
                 {
@@ -436,7 +436,7 @@ namespace FFXU.Runtime.Looks.FallingWater
                         _t.Add(first); _t.Add(first + 2); _t.Add(first + 3);
                     }
                 }
-                Add(Mist, mist, w * .35f);
+                Add(Mist, mist, w * .30f);
                 Add(Foam, foam, w * .18f);
             }
             Particles = _p.Count / 4;
