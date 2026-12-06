@@ -258,6 +258,50 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void PathDetailSharesSourceWithoutCrossContaminatingScalesAndClearsCleanly()
+        {
+            var shader = Resources.Load<Shader>("FloraPathMap");
+            Assert.That(shader, Is.Not.Null);
+            var tex = new Texture2D(64, 64, TextureFormat.RGBA32, false, true);
+            var matPaved = new Material(shader);
+            var matOvergrown = new Material(shader);
+            FloraPathDetail? detail = null;
+            try
+            {
+                var px = MakeSyntheticPavingTexture(64, withMossyEdges: false);
+                tex.SetPixels32(px);
+                tex.Apply(false, false);
+                matPaved.SetTexture("_Tex", tex);
+                matOvergrown.SetTexture("_Tex", tex);
+                var relief = PathRelief.Analyze(px, 64);
+
+                detail = new FloraPathDetail();
+                var surfPaved = detail.GetOrCreate(matPaved, PathKind.PavedStone, relief, triangles: 120, indoorFactor: 0f);
+                var surfOver = detail.GetOrCreate(matOvergrown, PathKind.OvergrownPath, relief, triangles: 120, indoorFactor: 0f);
+                Assert.That(surfPaved, Is.Not.Null);
+                Assert.That(surfOver, Is.Not.Null);
+                Assert.That(surfPaved!.PathMat, Is.Not.SameAs(surfOver!.PathMat));
+                Assert.That(surfPaved.PathMat.GetVector("_PathReliefScale").x,
+                    Is.GreaterThan(surfOver.PathMat.GetVector("_PathReliefScale").x + .1f),
+                    "two materials sharing one source texture keep distinct per-material relief scales");
+                Assert.That(detail.MaterialCount, Is.EqualTo(2));
+
+                detail.Clear();
+                Assert.That(detail.MaterialCount, Is.EqualTo(0));
+                Assert.That(detail.UniqueBakedCount, Is.EqualTo(0));
+                Assert.That(detail.MeanNormalScale, Is.EqualTo(0f));
+                Assert.That(detail.MaxNormalScale, Is.EqualTo(0f));
+            }
+            finally
+            {
+                detail?.Dispose();
+                Object.DestroyImmediate(matPaved);
+                Object.DestroyImmediate(matOvergrown);
+                Object.DestroyImmediate(tex);
+            }
+        }
+
+        [Test]
         public void JointFinderPlacesTuftsOnlyInJointsNeverOnStoneTops()
         {
             var px = MakeSyntheticPavingTexture(64, withMossyEdges: false);
