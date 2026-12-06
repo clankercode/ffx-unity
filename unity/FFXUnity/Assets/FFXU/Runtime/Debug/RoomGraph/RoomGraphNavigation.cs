@@ -220,19 +220,24 @@ namespace FFXU.Runtime.DebugTools
         }
 
         /// <summary>Bottom hint line for the current graph input state and last-used input device.</summary>
-        internal static string HintText(RoomGraphInputState state, PromptDevice device, bool hasEntrancePicker = false)
+        internal static string HintText(RoomGraphInputState state, PromptDevice device, bool hasEntrancePicker = false) =>
+            HintText(state, device, hasEntrancePicker, is3D: false);
+
+        /// <summary>Bottom hint line for the current graph input state, last-used input device, and 3D/2D view mode.</summary>
+        internal static string HintText(RoomGraphInputState state, PromptDevice device, bool hasEntrancePicker, bool is3D)
         {
             if (device == PromptDevice.Keyboard)
             {
                 return state switch
                 {
                     RoomGraphInputState.Card => hasEntrancePicker
-                        ? "↑↓: rows    ←→: entrance    Enter: apply    Esc: back"
-                        : "↑↓: rows    Enter: apply    Esc: back",
+                        ? "↑↓: rows    ←→: entrance    Enter: apply    Tab: " + (is3D ? "2D" : "3D") + "    Esc: back"
+                        : "↑↓: rows    Enter: apply    Tab: " + (is3D ? "2D" : "3D") + "    Esc: back",
                     RoomGraphInputState.Search =>
                         "Type to filter    ↑↓: matches    Enter: jump    Esc: cancel",
-                    _ =>
-                        "↑↓←→/WASD: select    Enter: card    /: search    PgUp/PgDn: zoom    F: fit    C: current    Esc: close",
+                    _ => is3D
+                        ? "↑↓←→/WASD: select    Drag/Q/E: orbit    R-drag: pan    Wheel/PgUp/PgDn: zoom    Enter: card    /: search    F: fit    C: current    Tab: 2D    Esc: close"
+                        : "↑↓←→/WASD: select    Enter: card    /: search    PgUp/PgDn: zoom    F: fit    C: current    Tab: 3D    Esc: close",
                 };
             }
 
@@ -241,6 +246,7 @@ namespace FFXU.Runtime.DebugTools
             string east = ButtonGlyphs.PadName(0x2000, ps);
             string west = ButtonGlyphs.PadName(0x4000, ps);
             string north = ButtonGlyphs.PadName(0x8000, ps);
+            string lb = ButtonGlyphs.PadName(0x100, ps);
             string rb = ButtonGlyphs.PadName(0x200, ps);
             string l2 = ButtonGlyphs.Label(GameButton.L2, device);
             string r2 = ButtonGlyphs.Label(GameButton.R2, device);
@@ -252,8 +258,9 @@ namespace FFXU.Runtime.DebugTools
                     : $"↑↓: rows    {south}: apply    {east}: back",
                 RoomGraphInputState.Search =>
                     $"D-pad/L-stick: matches    {south}: jump    {east}: cancel",
-                _ =>
-                    $"L-stick/D-pad: select    R-stick: pan    {l2}/{r2}: zoom    {south}: card    {north}: search    {west}: fit    {rb}: current    {east}: close",
+                _ => is3D
+                    ? $"L-stick/D-pad: select    R-stick: orbit    {l2}/{r2}: zoom    {south}: card    {north}: search    {west}: fit    {rb}: current    {lb}: 2D    {east}: close"
+                    : $"L-stick/D-pad: select    R-stick: pan    {l2}/{r2}: zoom    {south}: card    {north}: search    {west}: fit    {rb}: current    {lb}: 3D    {east}: close",
             };
         }
     }
