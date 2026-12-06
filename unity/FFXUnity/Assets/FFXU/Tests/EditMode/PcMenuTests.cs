@@ -359,5 +359,32 @@ namespace FFXU.Tests
             Assert.That(Allocations.Least(() => { route = PcMenuRouting.Route(s, false); }), Is.EqualTo(0));
             Assert.That(route, NUnit.Framework.Is.EqualTo(EscapeRoute.OpenMenu));
         }
+
+        [Test]
+        public void InterfacePageHasShowRoomNumberRowThatTogglesPersistedSetting()
+        {
+            int saved = UserSettings.Current.Minimap.RoomNumber;
+            try
+            {
+                UserSettings.Current.Minimap.RoomNumber = -1;
+                Build();
+                var options = _view.Options;
+                options.Show(null, null);
+                Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "Show room number", out string before), Is.True);
+                Assert.That(before, Does.Contain(BuildFlavor.IsDev ? "On" : "Off"));
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Show room number", 1), Is.True);
+                Assert.That(UserSettings.Current.Minimap.RoomNumber, Is.EqualTo(BuildFlavor.IsDev ? 0 : 1));
+                Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "Show room number", out string after), Is.True);
+                Assert.That(after, Does.Contain(BuildFlavor.IsDev ? "Off" : "On"));
+                // Step back so settings.json is not left mutated from the initial state.
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Show room number", 1), Is.True);
+            }
+            finally
+            {
+                UserSettings.Current.Minimap.RoomNumber = saved;
+                try { UserSettings.Current.Save(Paths.Data); }
+                catch (System.IO.IOException) { }
+            }
+        }
     }
 }
