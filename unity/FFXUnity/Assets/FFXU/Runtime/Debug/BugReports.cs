@@ -59,6 +59,21 @@ namespace FFXU.Runtime
         internal string LastFolder { get; private set; } = "";
         internal string LastError { get; private set; } = "";
         internal Costs LastCosts { get; private set; }
+        internal bool Busy => _state != State.Idle;
+        internal bool BenchMapReady => _state == State.Open && _shown && _mapAsked && !_mapRead.HasValue;
+        internal double LastStillMs => _stillMs;
+        internal bool StartBenchReport(GameHost host, FfxGame game)
+        {
+            if (_state != State.Idle || host == null || game == null) return false;
+            Begin(host, game);
+            return true;
+        }
+        internal void SubmitBenchReport(string text)
+        {
+            if (_state != State.Open) return;
+            _input?.SetValueWithoutNotify(text);
+            Submit();
+        }
 
         private State _state;
         private int _shieldUntil = -1, _showAt;
@@ -81,6 +96,11 @@ namespace FFXU.Runtime
         private Task<SaveEntry?>? _quick;
         private Task<(string File, string Thumbnail, string Text)?>? _lastSave;
         private Task<byte[]?>? _map;
+        // Lane B129: map still read-back deferred to the frame after DrawStill (as ReadShots does), avoiding same-frame GPU flushes.
+        private (int Frame, RenderTexture Texture, TaskCompletionSource<byte[]?> Done)? _mapRead;
+        internal static bool MapReadPending => Instance != null && Instance._mapRead.HasValue;
+        /// <summary>Lane B129: an asynchronous GPU read-back is requested only on a frame after the target was drawn.</summary>
+        internal static bool ReadyForReadback(int drawnFrame, int nowFrame) => nowFrame > drawnFrame;
         // pictures of the screen: each asked for in one frame (into a render texture) and read back in the next
         private readonly List<(int Frame, RenderTexture Texture, TaskCompletionSource<byte[]?> Asked, bool Before)> _shots = new(2);
         private Task<byte[]?>? _shot, _boxShot;
@@ -127,7 +147,8 @@ namespace FFXU.Runtime
         {
             if (UI.PcMenuMeasurements.Current?.SlowSystems("report " + what) is { } line) Debug.Log(line);
         }
-        private double _gatherMs, _dumpMs, _boxMs, _submitMs, _doneMs, _keyFrameMs = -1;
+        private double _gatherMs, _dumpMs, _boxMs, _submitMs, _doneMs, _keyFrameMs = -1, _longestMs;
+        private int _longestAt;
 
         private const string SelfTestText = "Self-check of the bug report: nothing is wrong here. The dock flickers when the camera turns.";
         private const int TimeoutSeconds = 120;
@@ -135,7 +156,8 @@ namespace FFXU.Runtime
         /// <summary>What filing the last report cost, in ms of work (not the gaps between frames).</summary>
         internal readonly struct Costs
         {
-            internal readonly double Gather, Dump, KeyFrame, Box, Submit, Done, Longest, Mean, P95, RenderLongest, GpuLongest, Wall;
+            internal readonly double Gather, Dump, KeyFrame, Box, Submit, Done, Longest, Mean, P95, P99,
+                RenderMean, RenderP95, RenderP99, RenderLongest, GpuMean, GpuP95, GpuP99, GpuLongest, Wall;
             /// <summary>The key's own work in its frame (gathering, the hold, the picture asked for), and what else was heavy: the
             /// frames over 20 ms of work and where the report's stages fell, counted in frames after the key.</summary>
             internal readonly double Begin;
@@ -147,22 +169,32 @@ namespace FFXU.Runtime
             {
                 Gather = gather; Dump = dump; KeyFrame = keyFrame; Box = box; Submit = submit; Done = done; Wall = wall;
                 Begin = begin; Heavy = heavy; Stages = stages; Detail = detail;
-                Frames = work.Count; Longest = 0; Mean = 0; P95 = 0; RenderLongest = 0; GpuLongest = 0;
-                if (work.Count == 0) return;
-                work.Sort();
-                foreach (double w in work) Mean += w;
-                Mean /= work.Count;
-                Longest = work[work.Count - 1];
-                P95 = work[Math.Min(work.Count - 1, (int)(.95 * work.Count))];
-                foreach (double r in render) if (r > RenderLongest) RenderLongest = r;
-                foreach (double g in gpu) if (g > GpuLongest) GpuLongest = g;
+                Frames = work.Count;
+                Percentiles(work, out Mean, out P95, out P99, out Longest);
+                Percentiles(render, out RenderMean, out RenderP95, out RenderP99, out RenderLongest);
+                Percentiles(gpu, out GpuMean, out GpuP95, out GpuP99, out GpuLongest);
+            }
+
+            internal static void Percentiles(List<double> values, out double mean, out double p95, out double p99, out double max)
+            {
+                mean = p95 = p99 = max = 0;
+                if (values == null || values.Count == 0) return;
+                values.Sort();
+                for (int i = 0; i < values.Count; i++) mean += values[i];
+                mean /= values.Count;
+                int n = values.Count;
+                max = values[n - 1];
+                p95 = values[Math.Min(n - 1, (int)(.95 * n))];
+                p99 = values[Math.Min(n - 1, (int)(.99 * n))];
             }
 
             internal string Line() => string.Format(CultureInfo.InvariantCulture,
                 "main-thread work: the key's frame {0:F2} ms (gathering {1:F2}, the snapshot dump {2:F2}), the box's first frame {3:F2} ms, " +
                 "the submit frame {4:F2} ms, the toast's frame {5:F2} ms; over the {6} frames from the key to the toast: longest {7:F2} ms, " +
-                "mean {8:F3}, p95 {9:F3}; render thread longest {10:F2} ms, GPU longest {11:F2} ms; {12:F0} ms from the key to the toast",
-                KeyFrame, Gather, Dump, Box, Submit, Done, Frames, Math.Max(Longest, Done), Mean, P95, RenderLongest, GpuLongest, Wall)
+                "mean {8:F3}, p95 {9:F3}, p99 {10:F3}; render thread mean {11:F3}, p95 {12:F3}, p99 {13:F3}, longest {14:F2} ms; " +
+                "GPU mean {15:F3}, p95 {16:F3}, p99 {17:F3}, longest {18:F2} ms; {19:F0} ms from the key to the toast",
+                KeyFrame, Gather, Dump, Box, Submit, Done, Frames, Math.Max(Longest, Done), Mean, P95, P99,
+                RenderMean, RenderP95, RenderP99, RenderLongest, GpuMean, GpuP95, GpuP99, GpuLongest, Wall)
                 + string.Format(CultureInfo.InvariantCulture,
                     "; the key's own work in its frame {0:F2} ms ({3}); the stages, in frames after the key: {1}; frames over 20 ms of work (frame: ms): {2}",
                     Begin, Stages.Length == 0 ? "-" : Stages, Heavy.Length == 0 ? "none" : Heavy, Detail);
@@ -183,6 +215,7 @@ namespace FFXU.Runtime
             if (_measuring) Sample();
             if (_warmUntil >= 0 && Time.frameCount >= _warmUntil) EndWarm();
             if (_shots.Count != 0) ReadShots();
+            if (_mapRead.HasValue) ReadMap();
             var host = GameHost.Instance;
             if (host == null || host.Game is not { } game)
             {
@@ -292,6 +325,14 @@ namespace FFXU.Runtime
                 RenderTexture.ReleaseTemporary(texture);
             }
             _shots.Clear();
+            DropMapRead();
+        }
+
+        private void DropMapRead()
+        {
+            if (!_mapRead.HasValue) return;
+            _mapRead.Value.Done.TrySetResult(null);
+            _mapRead = null;
         }
 
         // ---- open ---------------------------------------------------------------------------------------------------------
@@ -518,26 +559,16 @@ namespace FFXU.Runtime
                     if (result.hasError) { if (current) _shotRead = true; asked.TrySetResult(null); return; }
                     var data = result.GetData<byte>();
                     if (current) { _shotBlank = Blank(data); _shotRead = true; }
-                    var pixels = new byte[data.Length];
-                    data.CopyTo(pixels);
+                    // Lane B129: copy into unmanaged NativeArray so a 1920x1080 capture (~8.3 MB) never allocates on
+                    // the managed Boehm GC heap on the main thread (which could trigger a 15-25 ms stop-the-world pause).
+                    var copy = new NativeArray<byte>(data.Length, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+                    NativeArray<byte>.Copy(data, copy);
                     _ = Task.Run(() =>
                     {
                         byte[]? png = null;
-                        try
-                        {
-                            // CaptureScreenshotIntoRenderTexture writes top-down when graphicsUVStartsAtTop is true (Vulkan, D3D)
-                            // and bottom-up on OpenGL; EncodeArrayToPNG expects bottom-up. The frame's alpha is not coverage.
-                            byte[] encode = pixels;
-                            if (flip)
-                            {
-                                int row = width * 4;
-                                encode = new byte[pixels.Length];
-                                for (int y = 0; y < height; y++) Buffer.BlockCopy(pixels, (height - 1 - y) * row, encode, y * row, row);
-                            }
-                            for (int j = 3; j < encode.Length; j += 4) encode[j] = 255;
-                            png = ImageConversion.EncodeArrayToPNG(encode, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, (uint)width, (uint)height);
-                        }
+                        try { png = PrepareAndEncodePng(copy, width, height, flip); }
                         catch (Exception error) { Debug.LogWarning($"ffx: report: a picture was not encoded ({error.Message})"); }
+                        finally { copy.Dispose(); }
                         asked.TrySetResult(png);
                     });
                 });
@@ -588,8 +619,8 @@ namespace FFXU.Runtime
         private static double Ms(long ticks) => ticks * 1000d / Stopwatch.Frequency;
 
         /// <summary>
-        /// The room map still, read back and encoded as PNG on a worker; null (the task, and its result) when the room has
-        /// no map (a 2D room, a battle).
+        /// The room map still, drawn now and queued for asynchronous GPU read-back on the next frame (<see cref="ReadMap"/>),
+        /// then encoded as PNG on a worker; null (the task, and its result) when the room has no map (a 2D room, a battle).
         /// </summary>
         private Task<byte[]?>? MapPicture()
         {
@@ -600,26 +631,67 @@ namespace FFXU.Runtime
             var map = RoomMap.MapView.Instance?.DrawStill(across, down, UI.Ui.Instance?.PanelScale ?? 1f);
             if (map == null) return null;
             var done = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!SystemInfo.supportsAsyncGPUReadback) { done.SetResult(null); return done.Task; }
+            DropMapRead();
+            _mapRead = (Time.frameCount, map, done);
+            return done.Task;
+        }
+
+        /// <summary>Lane B129: the frame after <see cref="MapPicture"/> drew the room map still, requests its GPU read-back.</summary>
+        private void ReadMap()
+        {
+            if (!_mapRead.HasValue) return;
+            var (frame, map, done) = _mapRead.Value;
+            if (!ReadyForReadback(frame, Time.frameCount)) return;
+            _mapRead = null;
+            if (done.Task.IsCompleted || map == null || !map.IsCreated())
+            {
+                done.TrySetResult(null);
+                return;
+            }
             int width = map.width, height = map.height;
             AsyncGPUReadback.Request(map, 0, TextureFormat.RGBA32, result =>
             {
                 if (result.hasError) { done.TrySetResult(null); return; }
-                var pixels = new byte[result.GetData<byte>().Length];
-                result.GetData<byte>().CopyTo(pixels);
+                var data = result.GetData<byte>();
+                var copy = new NativeArray<byte>(data.Length, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+                NativeArray<byte>.Copy(data, copy);
                 _ = Task.Run(() =>
                 {
                     byte[]? png = null;
-                    try
-                    {
-                        // the still's alpha is not coverage (the frame's corners): the picture is opaque
-                        for (int i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
-                        png = ImageConversion.EncodeArrayToPNG(pixels, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, (uint)width, (uint)height);
-                    }
+                    try { png = PrepareAndEncodePng(copy, width, height, flip: false); }
                     catch (Exception error) { Debug.LogWarning($"ffx: report: the room map was not encoded ({error.Message})"); }
+                    finally { copy.Dispose(); }
                     done.TrySetResult(png);
                 });
             });
-            return done.Task;
+        }
+
+        /// <summary>
+        /// Lane B129: flips rows in-place when <paramref name="flip"/> is true (Vulkan/D3D top-down capture vs PNG
+        /// bottom-up), forces opaque alpha, and PNG-encodes from unmanaged memory on a worker thread without touching
+        /// the managed GC heap for the full RGBA frame buffer.
+        /// </summary>
+        internal static byte[] PrepareAndEncodePng(NativeArray<byte> pixels, int width, int height, bool flip)
+        {
+            if (flip && height > 1)
+            {
+                int row = width * 4;
+                var scratch = new byte[row];
+                int half = height / 2;
+                for (int y = 0; y < half; y++)
+                {
+                    int top = y * row;
+                    int bottom = (height - 1 - y) * row;
+                    NativeArray<byte>.Copy(pixels, top, scratch, 0, row);
+                    NativeArray<byte>.Copy(pixels, bottom, pixels, top, row);
+                    NativeArray<byte>.Copy(scratch, 0, pixels, bottom, row);
+                }
+            }
+            for (int j = 3; j < pixels.Length; j += 4) pixels[j] = 255;
+            using var encoded = ImageConversion.EncodeNativeArrayToPNG(
+                pixels, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, (uint)width, (uint)height);
+            return encoded.ToArray();
         }
 
         private void Show()
@@ -710,6 +782,7 @@ namespace FFXU.Runtime
             _dumpIndex = 0;
             if (_selfTest != 0) { Fail("the box was cancelled"); return; }
             DropShot(); // the folder is made only when the report is written: nothing is on disk yet
+            DropMapRead();
             Debug.Log("ffx: report: cancelled; nothing is kept");
         }
 
@@ -876,7 +949,7 @@ namespace FFXU.Runtime
         {
             if (_measuring) StopMeasuring();
             _work.Clear(); _renderTimes.Clear(); _gpuTimes.Clear(); _heavy.Clear(); _stages.Clear();
-            _keyFrameMs = -1;
+            _keyFrameMs = -1; _longestMs = 0; _longestAt = 0;
             _keyFrame = Time.frameCount;
             _main = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread");
             _present = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
@@ -896,6 +969,7 @@ namespace FFXU.Runtime
                 if (_fps.Valid && _fps.LastValue > 0) work -= _fps.LastValue * 1e-6;
                 work = Math.Max(0, work);
                 _work.Add(work);
+                if (work > _longestMs) { _longestMs = work; _longestAt = Time.frameCount - 1 - _keyFrame; }
                 if (work > HeavyMs) _heavy.Add("+" + (Time.frameCount - 1 - _keyFrame) + ": " + work.ToString("F0", CultureInfo.InvariantCulture));
                 if (_keyFrameMs < 0) _keyFrameMs = work;
             }
@@ -911,8 +985,8 @@ namespace FFXU.Runtime
             LastCosts = new Costs(_gatherMs, _dumpMs, Math.Max(_keyFrameMs, 0), _boxMs, _submitMs, _doneMs,
                 _work, _renderTimes, _gpuTimes, (Time.realtimeSinceStartupAsDouble - _beganAt) * 1000, _beginMs,
                 string.Join(", ", _heavy), string.Join(", ", _stages),
-                string.Format(CultureInfo.InvariantCulture, "the place's name {0:F2}, the actors {1:F2}, the snapshot dump {2:F2}, the hold {3:F2}; the room's map, drawn once the box is up, {4:F2}",
-                    _placeMs, _actorsMs, _dumpMs, _holdMs, _stillMs));
+                string.Format(CultureInfo.InvariantCulture, "the place's name {0:F2}, the actors {1:F2}, the snapshot dump {2:F2}, the hold {3:F2}; the room's map, drawn once the box is up, {4:F2}; the longest frame +{5} ({6:F2} ms)",
+                    _placeMs, _actorsMs, _dumpMs, _holdMs, _stillMs, _longestAt, _longestMs));
         }
 
         // ---- the self-check -----------------------------------------------------------------------------------------------
