@@ -906,9 +906,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   `docs/performance.md`, "Unity's frame at HEAD (lane B71)"). Every scene is bound by the main thread. The frames
   that take a game update carry 7.5-9 ms of work after B71's two fixes; the frames between carry about 3 ms. Ranked by
   gain:
-  1. Effects capture rebuild, about 2 ms of each update frame in effect-heavy rooms
-     (`Effects/EffectDrawView.Rendering.cs`): read and build on a worker or job, upload only on the main thread; merge
-     `Sanitise` into the build loop.
+  1. Effects capture rebuild: **done by B76 `fx-capture-cost`** (fx tick 3.3-3.4 → 1.0 ms of each Besaid update
+     frame; `docs/performance.md`, "The effects capture (lane B76)"). Left: the native plug-in re-encodes the capture
+     on every read (`native/ffx-unity-core/src/abi/classic.rs`, `ffxu_effect_draws_with_topology_held` /
+     `fxglow::encode_with_topology`, 0.27 ms; cache it per update), the decode on a worker (0.26), the upload (0.12).
   2. Character posing, 1-2 ms of each update frame (`StateView3D.cs`, BoneDriver): work out the next update's locals
      on the frames between, or a Burst job over all characters.
   3. Blob shadows, 0.45-0.5 ms of every Classic frame at kami01 (`Look/GroundShadows/GroundShadowView.cs`): keep each
