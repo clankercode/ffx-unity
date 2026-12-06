@@ -40,7 +40,7 @@ namespace FFXU.Runtime.Field.ClickToMove
         private float _costSeconds;
         private bool _started;
         private Mouse? _mouse;
-        private Keyboard? _keyboard;
+        private readonly SelfTestInput _input = new SelfTestInput("FFXU virtual click-move keyboard", "FFXU virtual click-move pad");
         private readonly List<Vector3> _scratchWay = new List<Vector3>(32);
         private bool _relaxActors;
         private readonly List<Renderer> _scratchRenderers = new List<Renderer>(16);
@@ -73,12 +73,7 @@ namespace FFXU.Runtime.Field.ClickToMove
                 InputSystem.RemoveDevice(_mouse);
                 _mouse = null;
             }
-            if (_keyboard != null)
-            {
-                InputSystem.QueueStateEvent(_keyboard, new KeyboardState());
-                InputSystem.RemoveDevice(_keyboard);
-                _keyboard = null;
-            }
+            _input.Dispose();
         }
 
         private void Update()
@@ -101,7 +96,7 @@ namespace FFXU.Runtime.Field.ClickToMove
 
             Directory.CreateDirectory(_dir);
             _mouse = InputSystem.AddDevice<Mouse>("FFXU virtual click-move mouse");
-            _keyboard = InputSystem.AddDevice<Keyboard>("FFXU virtual click-move keyboard");
+            _input.EnsureKeyboard();
             // Park pointer outside screen first so idle check sees a stationary pointer.
             MoveMouse(new Vector2(8f, 8f));
             yield return WaitFrames(6);
@@ -251,15 +246,15 @@ namespace FFXU.Runtime.Field.ClickToMove
                 // F12's developer panel, opened with its key as a player would
                 if (host.GetComponent<StateOverlay>() != null)
                 {
-                    yield return PressKey(Key.F12);
+                    yield return _input.TapAndWait(Key.F12, () => StateOverlay.FullOpen, 2.0);
                     if (StateOverlay.FullOpen)
                     {
                         yield return ClickUnder("F12 panel", uiScreen, ctrl, false, e => uiErr = e);
                         yield return CaptureShot("r3-click-under-f12-panel.png");
                     }
                     else uiErr = "review C: F12 didn't open the developer panel";
-                    yield return PressKey(Key.F12);
-                    yield return WaitFrames(10);
+                    yield return _input.TapAndWait(Key.F12, () => !StateOverlay.FullOpen, 2.0);
+                    yield return _input.WaitSeconds(0.15);
                     if (uiErr != null) { Finish(false, uiErr); yield break; }
                 }
                 // the game's own field menu (Triangle): no walk, and the game must still get the mouse button
@@ -466,12 +461,7 @@ namespace FFXU.Runtime.Field.ClickToMove
             if (!ctrl.IsWalking) { Finish(false, $"stage 3: walk ended before key press ({ctrl.LastStopReason})"); yield break; }
 
             // Press a real arrow key via virtual keyboard.
-            _keyboard!.MakeCurrent();
-            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.LeftArrow));
-            yield return WaitFrames(4);
-            _keyboard.MakeCurrent();
-            InputSystem.QueueStateEvent(_keyboard, new KeyboardState());
-            yield return WaitFrames(3);
+            yield return _input.TapAndWait(Key.LeftArrow, () => !ctrl.IsWalking, 1.0);
 
             if (ctrl.IsWalking || ctrl.LastStopReason != WalkCancelReason.KeyInput || ctrl.MarkerVisible)
             {
@@ -484,8 +474,8 @@ namespace FFXU.Runtime.Field.ClickToMove
             // ---- Review stage D: a pad in slot 0: the walk is merged into it, and its stick cancels the walk ---------
             if (GameSettings.Flag("click-move-pad"))
             {
-                var pad = InputSystem.AddDevice<Gamepad>("FFXU virtual click-move pad");
-                yield return WaitFrames(10);
+                _input.EnsurePad();
+                yield return _input.WaitSeconds(0.15);
                 cam = StateView3D.ClassicCamera!;
                 if (!FindVisibleFloorTarget(host, cam, ctrl, ctrl.Nav, PlayerPos(host), 28f, 180f, requireDetour: false, maxDeltaY: 12f, out Vector2 padScreen, out _, out _))
                     FindVisibleFloorTarget(host, cam, ctrl, ctrl.Nav, PlayerPos(host), 14f, 180f, requireDetour: false, maxDeltaY: 30f, out padScreen, out _, out _);
@@ -497,15 +487,15 @@ namespace FFXU.Runtime.Field.ClickToMove
                 string? padErr = moved < 6f ? $"review D: with a pad in slot 0 the walk didn't move the player ({moved:F1}u, walking={ctrl.IsWalking}, stop={ctrl.LastStopReason})" : null;
                 if (padErr == null && ctrl.IsWalking)
                 {
-                    InputSystem.QueueStateEvent(pad, new GamepadState { leftStick = new Vector2(-0.9f, 0f) });
-                    yield return WaitFrames(4);
-                    InputSystem.QueueStateEvent(pad, new GamepadState());
-                    yield return WaitFrames(3);
+                    _input.SendPad(new GamepadState { leftStick = new Vector2(-0.9f, 0f) });
+                    yield return _input.WaitSeconds(SelfTestInput.DefaultHoldSeconds);
+                    _input.ReleasePad();
+                    yield return _input.WaitUntil(() => !ctrl.IsWalking, 1.0);
                     if (ctrl.IsWalking || ctrl.LastStopReason != WalkCancelReason.StickInput)
                         padErr = $"review D: the pad's stick didn't cancel the walk (walking={ctrl.IsWalking}, stop={ctrl.LastStopReason})";
                 }
-                InputSystem.RemoveDevice(pad);
-                yield return WaitFrames(6);
+                _input.RemovePad();
+                yield return _input.WaitSeconds(0.1);
                 if (padErr != null) { ctrl.StopWalk(WalkCancelReason.KeyInput); Finish(false, padErr); yield break; }
                 Debug.Log(FormattableString.Invariant($"ffx click-move review: pad in slot 0: walk merged (moved {moved:F1}u), its stick cancelled it (StickInput)"));
             }
@@ -763,17 +753,6 @@ namespace FFXU.Runtime.Field.ClickToMove
             }
             if (gameGetsIt && sent == 0) { onError($"review C: the click under the {what} didn't reach the game"); yield break; }
             Debug.Log($"ffx click-move review: click under the {what}: no walk, presses to the game {sent}");
-        }
-
-        private IEnumerator PressKey(Key key)
-        {
-            if (_keyboard == null) yield break;
-            _keyboard.MakeCurrent();
-            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(key));
-            yield return WaitFrames(2);
-            _keyboard.MakeCurrent();
-            InputSystem.QueueStateEvent(_keyboard, new KeyboardState());
-            yield return WaitFrames(4);
         }
 
         private static IEnumerator WaitFrames(int n)
