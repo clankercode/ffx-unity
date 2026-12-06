@@ -9,6 +9,7 @@ using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
+using FFXU.Runtime.Allocation;
 
 namespace FFXU.Runtime.Looks
 {
@@ -292,18 +293,9 @@ namespace FFXU.Runtime.Looks
             Pass($"{count} picture(s)");
         }
 
-        // Mono's GetAllocatedBytesForCurrentThread reads 0 in the players, and the profiler's per-frame GC counter
-        // is not there either. Boehm's running total of bytes allocated (every thread, never decreases) is exact
-        // where the player's Mono exports it (the Linux player does); -1 elsewhere.
-        private static bool _boehm = Application.platform == RuntimePlatform.LinuxPlayer;
-        [System.Runtime.InteropServices.DllImport("libmonobdwgc-2.0.so", EntryPoint = "GC_get_total_bytes")]
-        private static extern UIntPtr BoehmTotalBytes();
-        private static long Allocated()
-        {
-            if (!_boehm) return -1;
-            try { return (long)BoehmTotalBytes(); }
-            catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { _boehm = false; return -1; }
-        }
+        // The one shared cumulative counter (B133): Boehm's running total in players, the editor's own in the editor;
+        // -1 where a build has no source, so the bench prints n/a instead of a fake 0.
+        private static long Allocated() => AllocCounter.TotalBytes();
 
         private sealed class Phase
         {

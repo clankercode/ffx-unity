@@ -14,6 +14,7 @@ using Unity.Profiling.LowLevel.Unsafe;
 using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime.UI.Battle;
+using FFXU.Runtime.Allocation;
 using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -47,7 +48,7 @@ namespace FFXU.Runtime
         private BenchSamples? _samples;
         private int _gc0, _gc1, _gc2, _mainCount, _drawCount, _gpuCount;
         private double _mainSum, _drawSum, _gpuSum;
-        private ProfilerRecorder _main, _draws, _gpu, _render, _gcAlloc, _presentWait;
+        private ProfilerRecorder _main, _draws, _gpu, _render, _presentWait;
         private double _loadStart;
         private PlayerLoopSystem _originalLoop;
         private bool _loopInstalled;
@@ -58,7 +59,7 @@ namespace FFXU.Runtime
         private readonly BenchSeries _work = new(BenchSamples.Capacity), _workLessPresent = new(BenchSamples.Capacity),
             _presentWaits = new(BenchSamples.Capacity), _renderMs = new(BenchSamples.Capacity), _gpuMs = new(BenchSamples.Capacity),
             _unityMain = new(BenchSamples.Capacity);
-        private double _gcAllocSum; private int _gcAllocCount; private long _allocStart;
+        private long _allocStart;
         private readonly FrameTiming[] _timingsBuffer = new FrameTiming[1];
         private readonly BenchSeries _workUpdate = new(BenchSamples.Capacity), _workBetween = new(BenchSamples.Capacity);
         private long _decodedSeen = -1;
@@ -233,7 +234,6 @@ namespace FFXU.Runtime
             _draws = Recorder(ProfilerCategory.Render, "Draw Calls Count");
             _gpu = Recorder(ProfilerCategory.Render, "GPU Frame Time");
             _render = Recorder(ProfilerCategory.Render, "CPU Render Thread Frame Time");
-            _gcAlloc = Recorder(ProfilerCategory.Memory, "GC Allocated In Frame");
             _presentWait = Recorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
             _originalLoop = PlayerLoop.GetCurrentPlayerLoop();
             PlayerLoop.SetPlayerLoop(InstrumentLoop(_originalLoop, true));
@@ -249,7 +249,7 @@ namespace FFXU.Runtime
                 if (recorder.Valid) _timings.Add(new Timing { Name = desc.Name, Recorder = recorder });
             }
             Debug.Log($"ffx bench: {_scene}, {SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType}), " +
-                $"recorders main {_main.Valid}, render {_render.Valid}, gpu {_gpu.Valid}, gc {_gcAlloc.Valid}, present wait {_presentWait.Valid}, " +
+                $"recorders main {_main.Valid}, render {_render.Valid}, gpu {_gpu.Valid}, present wait {_presentWait.Valid}, " +
                 $"frame timing stats {FrameTimingManager.IsFeatureEnabled()}");
         }
 
@@ -325,7 +325,7 @@ namespace FFXU.Runtime
                 BenchProbe.ClearSamples();
                 BenchProbe.On = true;
                 _gc0 = GC.CollectionCount(0); _gc1 = GC.CollectionCount(1); _gc2 = GC.CollectionCount(2);
-                _allocStart = GC.GetAllocatedBytesForCurrentThread();
+                _allocStart = AllocCounter.TotalBytes();
                 _decodedSeen = host.View.Decoded;
                 Debug.Log($"ffx bench: window starts in {state.World.Level} (map {state.World.Map}) at update {state.Update}");
                 if (_scene == "besaid-walk")
@@ -342,7 +342,6 @@ namespace FFXU.Runtime
             Read(_draws, ref _drawSum, ref _drawCount);
             Read(_gpu, ref _gpuSum, ref _gpuCount);
             if (_main.Valid && _main.Count > 0 && _main.LastValue > 0) _unityMain.Add(_main.LastValue * 1e-6);
-            if (_gcAlloc.Valid && _gcAlloc.Count > 0) { _gcAllocSum += _gcAlloc.LastValue; _gcAllocCount++; }
             // the render thread and the GPU: the profiler counters, else the frame timing manager (a few frames behind)
             double render = _render.Valid && _render.Count > 0 && _render.LastValue > 0 ? _render.LastValue * 1e-6 : -1;
             double gpu = _gpu.Valid && _gpu.Count > 0 && _gpu.LastValue > 0 ? _gpu.LastValue * 1e-6 : -1;
@@ -503,15 +502,11 @@ namespace FFXU.Runtime
             if (_gpuCount > 0) report.gpu_ms = _gpuSum / _gpuCount * 1e-6;
             else if (_gpuMs.Count > 0) report.gpu_ms = _gpuMs.Dist().mean;
             if (_drawCount > 0) report.draw_calls = _drawSum / _drawCount;
-            // the main thread's managed allocations over the window (the profiler's per-frame counter needs a development player;
-            // Mono stubs GetAllocatedBytesForCurrentThread() to 0, so leave -1 unavailable rather than reporting a fake 0 KB)
-            if (_gcAllocCount > 0) report.gc_alloc_kb_per_frame = _gcAllocSum / _gcAllocCount / 1024;
-            else if (report.frames > 0)
-            {
-                long allocEnd = GC.GetAllocatedBytesForCurrentThread();
-                if (_allocStart > 0 || allocEnd > 0)
-                    report.gc_alloc_kb_per_frame = Math.Max(0L, allocEnd - _allocStart) / 1024.0 / report.frames;
-            }
+            // The shared cumulative counter (B133): Boehm in the player, the editor's own in the editor. -1 where
+            // this build cannot count, so the report says so instead of a fake 0 KB.
+            long allocated = AllocCounter.Since(_allocStart);
+            if (allocated >= 0 && report.frames > 0)
+                report.gc_alloc_kb_per_frame = allocated / 1024.0 / report.frames;
             report.frame_gap = new BenchDist { samples = report.frames, mean = report.mean_ms, p50 = report.p50_ms, p99 = report.p99_ms, max = report.max_ms };
             report.main_work = _work.Dist();
             report.main_work_minus_present_wait = _workLessPresent.Dist();
@@ -535,10 +530,13 @@ namespace FFXU.Runtime
                 _done = true;
                 Debug.Log(string.Format(CultureInfo.InvariantCulture,
                     "ffx bench: PASS ({0:F1} fps, p99 {1:F2} ms; work {2:F2}/{3:F2}/{4:F2} ms, render {5:F2}/{6:F2}/{7:F2}, " +
-                    "gpu {8:F2}/{9:F2}/{10:F2} (mean/p95/p99); {11:F0} draws, {12:F1} KB GC a frame) {13}x{14} {15}",
+                    "gpu {8:F2}/{9:F2}/{10:F2} (mean/p95/p99); {11:F0} draws, {12}) {13}x{14} {15}",
                     report.fps, report.p99_ms, report.main_work_minus_present_wait.mean, report.main_work_minus_present_wait.p95,
                     report.main_work_minus_present_wait.p99, report.render_thread.mean, report.render_thread.p95, report.render_thread.p99,
-                    report.gpu_frame.mean, report.gpu_frame.p95, report.gpu_frame.p99, report.draw_calls, report.gc_alloc_kb_per_frame,
+                    report.gpu_frame.mean, report.gpu_frame.p95, report.gpu_frame.p99, report.draw_calls,
+                    report.gc_alloc_kb_per_frame >= 0
+                        ? string.Format(CultureInfo.InvariantCulture, "{0:F1} KB GC a frame", report.gc_alloc_kb_per_frame)
+                        : AllocCounter.NotMeasurable,
                     report.width, report.height, report.look));
                 Application.Quit(0);
             }
@@ -561,7 +559,7 @@ namespace FFXU.Runtime
             BenchProbe.On = false;
             BenchProbe.Reset();
             if (_loopInstalled) PlayerLoop.SetPlayerLoop(_originalLoop);
-            _main.Dispose(); _draws.Dispose(); _gpu.Dispose(); _render.Dispose(); _gcAlloc.Dispose(); _presentWait.Dispose();
+            _main.Dispose(); _draws.Dispose(); _gpu.Dispose(); _render.Dispose(); _presentWait.Dispose();
             foreach (var timing in _timings) timing.Recorder.Dispose();
         }
     }

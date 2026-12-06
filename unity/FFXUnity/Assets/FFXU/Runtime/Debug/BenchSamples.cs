@@ -23,6 +23,8 @@ namespace FFXU.Runtime
         // render thread is behind). render_thread and gpu: Unity's frame timing counters (a few frames behind).
         public BenchDist frame_gap = new(), main_work = new(), main_work_minus_present_wait = new(), main_present_wait = new(),
             render_thread = new(), gpu_frame = new(), unity_main_thread = new();
+        // B133: bytes allocated in the window / frames / 1024, from the shared AllocCounter (Boehm's process-wide
+        // total in players); -1 when the build has no source, never a fake 0.
         public double gc_alloc_kb_per_frame = -1;
         // lane B71: the work on frames that took a new game update (a snapshot decoded: the game runs 30 updates a
         // second, so these carry the per-update costs) and on the frames between, which only interpolate
