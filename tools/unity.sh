@@ -579,7 +579,8 @@ main() {
                 sync_mirror
                 pre_editor_inputs=$(project_inputs_hash)
             fi
-            if [[ $2 == linux64 ]]; then
+            if [[ $2 == linux64 && -n $pre_editor_inputs ]]; then
+                # A mirror is re-synced from the same source before the next build, so stamp the source as synced.
                 pre_player_full=$(player_full_inputs_hash)
                 pre_player_scripts=$(source_cs_hash)
             fi
@@ -591,6 +592,13 @@ main() {
                 linux64)
                     run_method BuildLinux64 'build linux64: Succeeded'
                     stamp_project_files "$pre_editor_inputs"
+                    if [[ -z $pre_editor_inputs ]]; then
+                        # The live project may be re-saved by Unity (settings assets, ProjectSettings). Stamp what
+                        # the next build will see, not the pre-editor bytes, or every build would look like an
+                        # asset change and fall back to a full player.
+                        pre_player_full=$(player_full_inputs_hash)
+                        pre_player_scripts=$(source_cs_hash)
+                    fi
                     write_player_build_state "$pre_player_full" "$pre_player_scripts"
                     ;;
             esac
