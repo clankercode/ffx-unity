@@ -73,28 +73,19 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void BattleViewParsesTrailingPendingSpoilModelsAndDeduplicates()
+        public void CollectPendingDeduplicatesAndSkipsNonEquipmentIds()
         {
-            // Minimal valid FXBV v4 packet with header byte 71 = 3 trailing u16 spoil model ids.
-            var bytes = new byte[72 + 6];
-            bytes[0] = (byte)'F'; bytes[1] = (byte)'X'; bytes[2] = (byte)'B'; bytes[3] = (byte)'V';
-            bytes[4] = 4; bytes[5] = 0;   // version 4
-            bytes[6] = 72; bytes[7] = 0;  // header size 72
-            bytes[12] = 1;                // in battle
-            bytes[40] = 72;               // battler size
-            bytes[43] = 8;                // gear size
-            bytes[71] = 3;                // 3 pending spoil models
-            // w001 (0x4001), w066 (0x4042), duplicate w001 (0x4001)
-            bytes[72] = 0x01; bytes[73] = 0x40;
-            bytes[74] = 0x42; bytes[75] = 0x40;
-            bytes[76] = 0x01; bytes[77] = 0x40;
-
             var view = new BattleView();
-            Assert.That(view.Parse(bytes, bytes.Length), Is.True);
-            Assert.That(view.SpoilModelCount, Is.EqualTo(3));
+            // w001 (0x4001), w066 (0x4042), duplicate w001, a non-equipment id, then w007
+            ushort[] ids = { 0x4001, 0x4042, 0x4001, 0x1001, 0x4007 };
+            Array.Copy(ids, view.SpoilModels, ids.Length);
+            view.SpoilModelCount = ids.Length;
             var pending = new List<string>();
-            Assert.That(SpoilsModelResolver.CollectPending(view, pending), Is.EqualTo(2));
-            Assert.That(pending, Is.EqualTo(new[] { "w001", "w066" }));
+            Assert.That(SpoilsModelResolver.CollectPending(view, pending), Is.EqualTo(3));
+            Assert.That(pending, Is.EqualTo(new[] { "w001", "w066", "w007" }));
+            view.Clear();
+            Assert.That(view.SpoilModelCount, Is.EqualTo(0));
+            Assert.That(SpoilsModelResolver.CollectPending(view, pending), Is.EqualTo(0));
         }
 
         [Test]
@@ -196,25 +187,26 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void BattleViewParsesSpoilModelsAfterCompareBlock()
+        public void BattleViewBytesNeverCarrySpoilModels()
         {
+            // Review (B92/B85 merge): header byte 71 and the bytes after the compare block belong to other lanes
+            // (B85's reserve count and records, B92's v5 target masks). A packet with byte 71 set and a tail after
+            // the compare block must parse as before and give no spoil models: those come from
+            // ffxu_battle_spoil_models only.
             const int compareSize = 44, pieceSize = 20;
             var bytes = new byte[72 + compareSize + 4];
             bytes[0] = (byte)'F'; bytes[1] = (byte)'X'; bytes[2] = (byte)'B'; bytes[3] = (byte)'V';
             bytes[4] = 4; bytes[6] = 72; bytes[12] = 1; bytes[40] = 72; bytes[43] = 8;
             bytes[68] = 1; bytes[69] = compareSize; bytes[70] = pieceSize;
-            bytes[71] = 2; // 2 spoil models after the 44-byte compare block
+            bytes[71] = 2;
             int tail = 72 + compareSize;
-            bytes[tail] = 0x07; bytes[tail + 1] = 0x40;     // w007
-            bytes[tail + 2] = 0x46; bytes[tail + 3] = 0x40; // w070
+            bytes[tail] = 0x07; bytes[tail + 1] = 0x40;
+            bytes[tail + 2] = 0x46; bytes[tail + 3] = 0x40;
 
             var view = new BattleView();
             Assert.That(view.Parse(bytes, bytes.Length), Is.True);
             Assert.That(view.Compare.Open, Is.True);
-            Assert.That(view.SpoilModelCount, Is.EqualTo(2));
-            var pending = new List<string>();
-            Assert.That(SpoilsModelResolver.CollectPending(view, pending), Is.EqualTo(2));
-            Assert.That(pending, Is.EqualTo(new[] { "w007", "w070" }));
+            Assert.That(view.SpoilModelCount, Is.EqualTo(0));
         }
 
         [Test]
