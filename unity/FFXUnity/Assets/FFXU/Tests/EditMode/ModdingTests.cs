@@ -1593,6 +1593,29 @@ ffxu.on('update', function() show('upd') end)");
         }
 
         [Test]
+        public void Api3MonsterReadsAreChargedToTheBudget()
+        {
+            // review B134: each read parses the monster file and kernel tables natively; a loop of reads must use up the
+            // budget in steps (not only by the clock), so it is stopped however fast the box is
+            _services.MonsterJson[1] = "{\"id\":1,\"code\":\"m001\",\"values\":{\"name\":\"Raldo\",\"stats.hp\":240}}";
+            Write("monster-loop", "for i = 1, 100000 do ffxu.data.monster(1) end\nffxu.log('done')", Toml("monster-loop", api: 3));
+            var host = Load();
+            var m = host.Find("monster-loop");
+            Assert.That(m.Running, Is.False, "an endless loop of native reads is stopped");
+            Assert.That(m.Error, Does.Contain("budget"));
+            Assert.That(_services.Logs("monster-loop"), Does.Not.Contain("done"));
+            Assert.That(m.BudgetSteps, Is.GreaterThanOrEqualTo(ModHost.MonsterReadSteps));
+
+            // one read must not switch the budget off for the rest of the call (its read-only tables are made inside it)
+            Write("read-then-loop", "ffxu.on('update', function() ffxu.data.monster(1); while true do end end)", Toml("read-then-loop", api: 3));
+            host = Load();
+            host.Fire(ModEvent.Update);
+            var loop = host.Find("read-then-loop");
+            Assert.That(loop.Running, Is.False, "a loop after a monster read is still stopped");
+            Assert.That(loop.Error, Does.Contain("budget"));
+        }
+
+        [Test]
         public void FileModManifestRejectsScriptEntryAndFutureApiAndSupportsDottedIds()
         {
             string dotted = Path.Combine(_dir, "dotted-folder");

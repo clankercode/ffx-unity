@@ -528,6 +528,9 @@ end";
 
         private DynValue ReadOnly(Mod m, Table data, string what)
         {
+            // review B134: from inside a mod's call (ffxu.data.monster) the call's own budget keeps counting; a Begin/End
+            // here would reset it and then switch it off, so the rest of that call could loop for ever
+            if (m.Budget.Active) return m.Script.Call(m.ReadOnly, DynValue.NewTable(data), DynValue.NewString(what));
             m.Budget.Begin(LoadBudgetMs);
             try { return m.Script.Call(m.ReadOnly, DynValue.NewTable(data), DynValue.NewString(what)); }
             finally { m.Budget.End(); }
