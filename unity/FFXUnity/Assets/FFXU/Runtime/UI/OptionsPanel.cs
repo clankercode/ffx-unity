@@ -211,6 +211,17 @@ namespace FFXU.Runtime.UI
                 _prefs.FallingWater = _prefs.FallingWater == Looks.FallingWater.FallingWaterLook.Remastered
                     ? Looks.FallingWater.FallingWaterLook.Classic : Looks.FallingWater.FallingWaterLook.Remastered;
             }, "falling-water", enabledWhen: () => !Looks.LiveLook.Classic);
+            // lane R11: the water (read every frame by Looks.Water.WaterRuntime); greyed and unchangeable while Classic is on
+            Choice(GraphicsPage, "Water", () => Looks.Water.WaterRuntime.Label(_prefs), d =>
+            {
+                if (Looks.LiveLook.Classic || Looks.Water.WaterRuntime.Forced.HasValue) return;
+                _prefs.Water = Looks.Water.WaterRules.Next(_prefs.Water, d);
+            }, "water", enabledWhen: () => !Looks.LiveLook.Classic);
+            Choice(GraphicsPage, "Reflection quality", () => Looks.Water.WaterRuntime.QualityLabel(_prefs), _ =>
+            {
+                if (Looks.LiveLook.Classic || Looks.Water.WaterRuntime.ForcedQuality.HasValue) return;
+                _prefs.WaterQuality = _prefs.WaterQuality == 0 ? 1 : 0;
+            }, "water-quality", enabledWhen: () => !Looks.LiveLook.Classic);
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
             { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });
             // lane B63 / B75 (anti-aliasing): Remastered only; "Off (Classic look)", greyed and unchangeable while Classic is on
@@ -325,6 +336,11 @@ namespace FFXU.Runtime.UI
                 int modes = Looks.MenuBackgroundSettings.ModeNames.Length;
                 PcMenuBackdrop.Settings.Mode = (Looks.MenuBackground)(((int)PcMenuBackdrop.Settings.Mode + d + modes) % modes);
             }, "menu-background");
+            // lane B107 (drops-3d): turning 3D models for dropped equipment on the battle results screen (Remastered)
+            bool spoils3dCli = Battle.SpoilsModelRules.CliOverride().HasValue;
+            Choice(InterfacePage, "3D spoils", () => Battle.SpoilsModelRules.Label(_prefs),
+                _ => { if (Looks.LiveLook.Classic || spoils3dCli) return; _prefs.Spoils3D = !_prefs.Spoils3D; },
+                overrideArg: null, commandLine: spoils3dCli, enabledWhen: () => !Looks.LiveLook.Classic);
             // lane B96: map number beside the room map's place name (default on with F12 dev tools, off in release)
             bool? roomNumberArg = RoomMap.MapSettings.ParseSwitch(GameSettings.Arg("minimap-room-number"));
             Choice(InterfacePage, "Show room number",

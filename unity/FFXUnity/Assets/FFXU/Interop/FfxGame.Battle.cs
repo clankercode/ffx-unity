@@ -10,7 +10,10 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_battle_view(IntPtr g, out NativeMethods.Buffer view);
 
-        private bool _noBattleView;
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_battle_spoil_models(IntPtr g, [Out] ushort[] buffer, uint cap);
+
+        private bool _noBattleView, _noSpoilModels;
 
         /// <summary>
         /// Copies the battle view of the newest update ("FXBV": the turn order, the battlers' names, who acts) into
@@ -27,6 +30,25 @@ namespace FFXU.Interop
             catch (EntryPointNotFoundException)
             {
                 _noBattleView = true;
+                return 0;
+            }
+        }
+
+        /// <summary>
+        /// Lane B107: the newest update's pending gear spoil model ids (<c>0x4000 | n</c>) into
+        /// <paramref name="buffer"/> (at least 8 long). Returns how many, 0 outside a battle or with a native library
+        /// from before this call existed.
+        /// </summary>
+        public int BattleSpoilModels(ushort[] buffer)
+        {
+            if (_game == IntPtr.Zero || _noSpoilModels || buffer.Length < 8) return 0;
+            try
+            {
+                return Math.Max(0, ffxu_battle_spoil_models(_game, buffer, (uint)buffer.Length));
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noSpoilModels = true;
                 return 0;
             }
         }
