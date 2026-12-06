@@ -1,0 +1,701 @@
+#nullable enable
+using System;
+using FFXU.Api;
+using FFXU.Interop;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.UIElements;
+
+namespace FFXU.Runtime.UI.Shop
+{
+    /// <summary>
+    /// UI Toolkit view for FFX's item shops and weapon/armour shops (lane B102).
+    /// <para>
+    /// Presentation logic lives in <see cref="ShopModel"/> and input planning in <see cref="ShopDriver"/>;
+    /// this class is a thin view over them so a future Lua UI mod (B91) can replace drawing while reusing
+    /// the same state reader and model.
+    /// </para>
+    /// </summary>
+    internal sealed class ShopView
+    {
+        private const uint ShopMask = 0x3000u; // slot 0xc weapon shop (0x1000) | slot 0xd item shop (0x2000)
+        private const float StickDeadzone = 0.55f;
+
+        private readonly VisualElement _layer, _panel, _listHost, _detailTop, _compareBox;
+        private readonly VisualElement _modalScrim, _qtyCard, _dialogCard;
+        private readonly Label _title, _ratioBadge, _equipSlots, _gil;
+        private readonly Label _colLeft, _colRight, _moreAbove, _moreBelow, _emptyList;
+        private readonly Label _selTitle, _selMeta, _selWarn, _hint, _help;
+        private readonly Label _cmpOwner, _cmpNote;
+        private readonly Label _wornName, _wornStats, _wornFormula;
+        private readonly Label _selGearName, _selGearStats, _selGearFormula;
+        private readonly Label[] _wornAbilities = new Label[ShopGearCompare.MaxSlots];
+        private readonly Label[] _selAbilities = new Label[ShopGearCompare.MaxSlots];
+        private readonly Button[] _tabButtons = new Button[3];
+        private readonly Button _actionBtn;
+        private readonly MenuList _rowList;
+
+        // Quantity modal controls.
+        private readonly Label _qtyTitle, _qtyUnit, _qtyValue, _qtyHeld, _qtyTotal, _qtyGilAfter;
+        private readonly Button _qtyMinus10, _qtyMinus1, _qtyPlus1, _qtyPlus10, _qtyConfirm, _qtyCancel;
+
+        // Confirm / Notice modal controls.
+        private readonly Label _dialogPrompt, _dialogSummary;
+        private readonly Button _dialogYes, _dialogNo;
+
+        private readonly ShopState _state = new ShopState();
+        private readonly ShopModel _model = new ShopModel();
+        private readonly ShopDriver _driver = new ShopDriver();
+        private readonly UiTextAdapter _textAdapter = new UiTextAdapter();
+        private readonly Action<int, bool> _onRowClick;
+
+        private byte[] _buffer = Array.Empty<byte>();
+        private bool _open;
+        private bool _wasOpenLogged;
+        private ulong _lastChangeKey;
+        private double _lastWheelAt;
+
+        internal bool Open => _open;
+        internal ShopState State => _state;
+        internal ShopModel Model => _model;
+        internal ShopDriver Driver => _driver;
+        internal MenuList RowList => _rowList;
+        internal Rect PanelBounds => _panel.worldBound;
+        internal bool ClassicClassActive => _layer.ClassListContains("shop-classic");
+        internal Button TabElement(int index) => _tabButtons[index];
+        internal Button ActionButton => _actionBtn;
+        internal Button DialogButton(bool yes) => yes ? _dialogYes : _dialogNo;
+
+        internal Button? QtyButton(string kind) => kind switch
+        {
+            "-10" => _qtyMinus10,
+            "-1" => _qtyMinus1,
+            "+1" => _qtyPlus1,
+            "+10" => _qtyPlus10,
+            "confirm" => _qtyConfirm,
+            "cancel" => _qtyCancel,
+            _ => null,
+        };
+
+        internal ShopView(VisualElement root, Ui? ui)
+        {
+            var safe = Ui.Safe(root);
+            _layer = new VisualElement { name = "shop-layer", pickingMode = PickingMode.Ignore };
+            _layer.AddToClassList("shop-layer");
+            var sheet = Resources.Load<StyleSheet>("ffxu-shop");
+            if (sheet != null) _layer.styleSheets.Add(sheet);
+            safe.Add(_layer);
+
+            // Prevent UI Toolkit's built-in navigation from colliding with FFX's direct keyboard/pad shop controls.
+            _layer.RegisterCallback<NavigationMoveEvent>(e => e.StopPropagation(), TrickleDown.TrickleDown);
+            _layer.RegisterCallback<NavigationSubmitEvent>(e => e.StopPropagation(), TrickleDown.TrickleDown);
+            _layer.RegisterCallback<NavigationCancelEvent>(e => e.StopPropagation(), TrickleDown.TrickleDown);
+
+            _panel = Ui.Panel(_layer, "shop-panel");
+            _panel.pickingMode = PickingMode.Position;
+            _panel.AddToClassList("shop-panel");
+
+            // ---- Top Header ----
+            var header = new VisualElement { name = "shop-header" };
+            header.AddToClassList("shop-header");
+            _panel.Add(header);
+
+            var titleGroup = new VisualElement();
+            titleGroup.AddToClassList("shop-title-group");
+            header.Add(titleGroup);
+            _title = Ui.Label(titleGroup, "shop-title", "Shop");
+            _ratioBadge = Ui.Label(titleGroup, "shop-ratio-badge", "");
+            Ui.Show(_ratioBadge, false);
+
+            var tabs = new VisualElement { name = "shop-tabs" };
+            tabs.AddToClassList("shop-tabs");
+            header.Add(tabs);
+            string[] tabDefaults = { "Buy", "Sell", "Exit" };
+            for (int i = 0; i < 3; i++)
+            {
+                int tabIndex = i;
+                var btn = new Button(() => OnTabClick(tabIndex))
+                {
+                    name = "shop-tab-" + i,
+                    text = tabDefaults[i],
+                    focusable = false,
+                };
+                btn.AddToClassList("shop-tab");
+                tabs.Add(btn);
+                _tabButtons[i] = btn;
+            }
+
+            var wallet = new VisualElement();
+            wallet.AddToClassList("shop-wallet");
+            header.Add(wallet);
+            _equipSlots = Ui.Label(wallet, "shop-equip-slots", "");
+            Ui.Show(_equipSlots, false);
+            _gil = Ui.Label(wallet, "shop-gil", "0 Gil");
+
+            // ---- Main Body (List Left | Detail/Compare Right) ----
+            var body = new VisualElement { name = "shop-body" };
+            body.AddToClassList("shop-body");
+            _panel.Add(body);
+
+            var listPane = new VisualElement { name = "shop-list-pane" };
+            listPane.AddToClassList("shop-list-pane");
+            body.Add(listPane);
+
+            var colHead = new VisualElement();
+            colHead.AddToClassList("shop-col-head");
+            listPane.Add(colHead);
+            _colLeft = Ui.Label(colHead, "shop-col-label", "Item");
+            _colRight = Ui.Label(colHead, "shop-col-label", "Price");
+
+            _moreAbove = Ui.Label(listPane, "shop-more", "");
+            Ui.Show(_moreAbove, false);
+
+            _listHost = new VisualElement { name = "shop-list-host" };
+            _listHost.AddToClassList("shop-list-host");
+            _listHost.RegisterCallback<WheelEvent>(OnListWheel);
+            listPane.Add(_listHost);
+
+            _rowList = ui != null
+                ? ui.Menu(_listHost, "shop-rows")
+                : new MenuList(_listHost, "shop-rows", false);
+            // B70/B85 rule: hover highlights visually only (CSS :hover); first click selects, second confirms.
+            _rowList.HoverSelects = false;
+            _rowList.GameMenuOpen = () => _open && _state.Open && _state.Ready;
+            _onRowClick = OnRowClick;
+
+            _emptyList = Ui.Label(_listHost, "shop-empty", "");
+            Ui.Show(_emptyList, false);
+
+            _moreBelow = Ui.Label(listPane, "shop-more", "");
+            Ui.Show(_moreBelow, false);
+
+            var detailPane = new VisualElement { name = "shop-detail-pane" };
+            detailPane.AddToClassList("shop-detail-pane");
+            body.Add(detailPane);
+
+            _detailTop = new VisualElement();
+            _detailTop.AddToClassList("shop-detail-top");
+            detailPane.Add(_detailTop);
+
+            _selTitle = Ui.Label(_detailTop, "shop-sel-title", "");
+            _selMeta = Ui.Label(_detailTop, "shop-sel-meta", "");
+            _selWarn = Ui.Label(_detailTop, "shop-sel-warn", "");
+            Ui.Show(_selWarn, false);
+
+            // Equipment comparison pane (weapon/armour shop).
+            _compareBox = new VisualElement { name = "shop-compare" };
+            _compareBox.AddToClassList("shop-compare");
+            _detailTop.Add(_compareBox);
+
+            var cmpHead = new VisualElement();
+            cmpHead.AddToClassList("shop-compare-head");
+            _compareBox.Add(cmpHead);
+            _cmpOwner = Ui.Label(cmpHead, "shop-compare-owner", "");
+            _cmpNote = Ui.Label(cmpHead, "shop-compare-note", "");
+            Ui.Show(_cmpNote, false);
+
+            var cmpCols = new VisualElement();
+            cmpCols.AddToClassList("shop-compare-cols");
+            _compareBox.Add(cmpCols);
+
+            BuildCompareColumn(cmpCols, "shop-compare-col-left", "Currently Worn",
+                out _wornName, out _wornStats, out _wornFormula, _wornAbilities);
+            BuildCompareColumn(cmpCols, "shop-compare-col-right", "Selected",
+                out _selGearName, out _selGearStats, out _selGearFormula, _selAbilities);
+            Ui.Show(_compareBox, false);
+
+            var detailBottom = new VisualElement();
+            detailBottom.AddToClassList("shop-detail-bottom");
+            detailPane.Add(detailBottom);
+
+            var actionRow = new VisualElement();
+            actionRow.AddToClassList("shop-action-row");
+            detailBottom.Add(actionRow);
+            _actionBtn = new Button(OnActionClick) { name = "shop-action-btn", text = "Buy", focusable = false };
+            _actionBtn.AddToClassList("shop-action-btn");
+            actionRow.Add(_actionBtn);
+
+            _hint = Ui.Label(detailBottom, "shop-hint", "Click to select  ·  Click again or Enter to confirm  ·  Esc back");
+
+            // ---- Footer Help Line ----
+            var footer = new VisualElement { name = "shop-footer" };
+            footer.AddToClassList("shop-footer");
+            _panel.Add(footer);
+            _help = Ui.Label(footer, "shop-help", "");
+
+            // ---- Modal Scrim (Qty Picker & Yes/No/Notice Dialog) ----
+            _modalScrim = new VisualElement { name = "shop-modal-scrim", pickingMode = PickingMode.Position };
+            _modalScrim.AddToClassList("shop-modal-scrim");
+            _modalScrim.RegisterCallback<WheelEvent>(OnModalWheel);
+            _layer.Add(_modalScrim);
+
+            // Quantity Picker Card.
+            _qtyCard = Ui.Panel(_modalScrim, "shop-qty-card");
+            _qtyCard.pickingMode = PickingMode.Position;
+            _qtyCard.AddToClassList("shop-modal-card");
+            _qtyTitle = Ui.Label(_qtyCard, "shop-modal-title", "Buy Item");
+            _qtyUnit = Ui.Label(_qtyCard, "shop-modal-sub", "");
+
+            var qtyRow = new VisualElement();
+            qtyRow.AddToClassList("shop-qty-row");
+            _qtyCard.Add(qtyRow);
+            _qtyMinus10 = MakeQtyButton(qtyRow, "shop-qty-m10", "-10", ShopDriver.ScanDown);
+            _qtyMinus1 = MakeQtyButton(qtyRow, "shop-qty-m1", "-1", ShopDriver.ScanLeft);
+            _qtyValue = Ui.Label(qtyRow, "shop-qty-value", "×1");
+            _qtyPlus1 = MakeQtyButton(qtyRow, "shop-qty-p1", "+1", ShopDriver.ScanRight);
+            _qtyPlus10 = MakeQtyButton(qtyRow, "shop-qty-p10", "+10", ShopDriver.ScanUp);
+
+            var qtySummary = new VisualElement();
+            qtySummary.AddToClassList("shop-qty-summary");
+            _qtyCard.Add(qtySummary);
+            _qtyHeld = Ui.Label(qtySummary, "shop-qty-line", "");
+            _qtyTotal = Ui.Label(qtySummary, "shop-qty-line", "");
+            _qtyTotal.AddToClassList("shop-qty-total");
+            _qtyGilAfter = Ui.Label(qtySummary, "shop-qty-line", "");
+
+            var qtyButtons = new VisualElement();
+            qtyButtons.AddToClassList("shop-modal-buttons");
+            _qtyCard.Add(qtyButtons);
+            _qtyCancel = MakeModalButton(qtyButtons, "shop-qty-cancel", "Cancel", () => OnQtyTap(ShopDriver.ScanCancel));
+            _qtyConfirm = MakeModalButton(qtyButtons, "shop-qty-confirm", "Confirm", () => OnQtyTap(ShopDriver.ScanConfirm));
+            _qtyConfirm.AddToClassList("shop-modal-btn-selected");
+            Ui.Label(_qtyCard, "shop-modal-hint", "←/→ ±1  ·  ↑/↓ ±10  ·  Enter Confirm  ·  Esc Cancel");
+
+            // Confirm / Notice Card.
+            _dialogCard = Ui.Panel(_modalScrim, "shop-dialog-card");
+            _dialogCard.pickingMode = PickingMode.Position;
+            _dialogCard.AddToClassList("shop-modal-card");
+            _dialogPrompt = Ui.Label(_dialogCard, "shop-modal-title", "");
+            _dialogSummary = Ui.Label(_dialogCard, "shop-modal-sub", "");
+
+            var dlgButtons = new VisualElement();
+            dlgButtons.AddToClassList("shop-modal-buttons");
+            _dialogCard.Add(dlgButtons);
+            _dialogNo = MakeModalButton(dlgButtons, "shop-dialog-no", "No", () => OnDialogClick(false));
+            _dialogYes = MakeModalButton(dlgButtons, "shop-dialog-yes", "Yes", () => OnDialogClick(true));
+
+            Ui.Show(_qtyCard, false);
+            Ui.Show(_dialogCard, false);
+            Ui.Show(_modalScrim, false);
+            Ui.Show(_layer, false);
+            SyncLook();
+        }
+
+        private static void BuildCompareColumn(
+            VisualElement parent,
+            string sideClass,
+            string tag,
+            out Label name,
+            out Label stats,
+            out Label formula,
+            Label[] abilities)
+        {
+            var col = new VisualElement();
+            col.AddToClassList("shop-compare-col");
+            col.AddToClassList(sideClass);
+            parent.Add(col);
+            Ui.Label(col, "shop-compare-tag", tag);
+            name = Ui.Label(col, "shop-compare-name", "");
+            stats = Ui.Label(col, "shop-compare-stats", "");
+            formula = Ui.Label(col, "shop-compare-formula", "");
+            var list = new VisualElement();
+            list.AddToClassList("shop-ability-list");
+            col.Add(list);
+            for (int i = 0; i < ShopGearCompare.MaxSlots; i++)
+                abilities[i] = Ui.Label(list, "shop-ability", "");
+        }
+
+        private Button MakeQtyButton(VisualElement parent, string name, string label, int scan)
+        {
+            var btn = new Button(() => OnQtyTap(scan)) { name = name, text = label, focusable = false };
+            btn.AddToClassList("shop-qty-btn");
+            parent.Add(btn);
+            return btn;
+        }
+
+        private static Button MakeModalButton(VisualElement parent, string name, string label, Action onClick)
+        {
+            var btn = new Button(onClick) { name = name, text = label, focusable = false };
+            btn.AddToClassList("shop-modal-btn");
+            parent.Add(btn);
+            return btn;
+        }
+
+        internal void SyncLook() => _layer.EnableInClassList("shop-classic", Looks.LiveLook.Classic);
+
+        /// <summary>Updates view state on a new decoded game snapshot.</summary>
+        internal void Render(Snapshot s, FfxGame game, UiText text)
+        {
+            SyncLook();
+            bool shopMaskUp = s.Save.Valid && !s.World.Battle && s.Menus.SaveState == 0 && !s.Menus.EscMenu
+                && (s.Menus.MainMask & ShopMask) != 0;
+            if (!shopMaskUp)
+            {
+                Hide(s.Save.Valid ? s.Save.Gil : _state.Gil);
+                return;
+            }
+
+            int len = game.ShopState(ref _buffer);
+            if (len <= 0 || !_state.Parse(_buffer, len) || !_state.Open || !_state.Ready || _state.Page == ShopPage.Closed)
+            {
+                Hide(s.Save.Gil);
+                return;
+            }
+
+            _textAdapter.Bind(text, s);
+            _model.Build(_state, _textAdapter);
+            if (!_model.Visible)
+            {
+                Hide(_state.Gil);
+                return;
+            }
+
+            ApplyModel(_textAdapter);
+        }
+
+        /// <summary>EditMode / self-test hook: renders a pre-populated <see cref="ShopState"/> without a live game.</summary>
+        internal void RenderStagedForTest(ShopState state, IShopTextResolver text, bool classic)
+        {
+            _layer.EnableInClassList("shop-classic", classic);
+            _state.CopyFrom(state);
+            _model.Build(_state, text);
+            if (!_model.Visible)
+            {
+                _open = false;
+                Ui.Show(_layer, false);
+                return;
+            }
+            ApplyModel(text, log: false);
+        }
+
+        /// <summary>Pumps planned mouse-click scan codes into the game (B29: only while open and not blocked).</summary>
+        internal void Pump(GameHost host, Snapshot s, bool blocked, double now)
+        {
+            bool shopMaskUp = _open && s.Save.Valid && !s.World.Battle && s.Menus.SaveState == 0
+                && !s.Menus.EscMenu && (s.Menus.MainMask & ShopMask) != 0;
+            bool playerActed = !blocked && PlayerActedThisFrame();
+            int scan = _driver.NextScan(_state, shopMaskUp, blocked || host.Captured, playerActed, now);
+            if (scan != 0) host.TapUpdates(scan);
+        }
+
+        private void Hide(uint gil)
+        {
+            if (_open)
+            {
+                _open = false;
+                _driver.Clear();
+                Ui.Show(_modalScrim, false);
+                Ui.Show(_layer, false);
+                if (_wasOpenLogged)
+                {
+                    _wasOpenLogged = false;
+                    _lastChangeKey = 0;
+                    Debug.Log($"ffx: shop: closed gil={gil}");
+                }
+            }
+        }
+
+        private void ApplyModel(IShopTextResolver text, bool log = true)
+        {
+            _open = true;
+            Ui.Show(_layer, true);
+
+            if (log)
+            {
+                ulong key = ShopModel.ChangeKey(_state);
+                if (!_wasOpenLogged || key != _lastChangeKey)
+                {
+                    _wasOpenLogged = true;
+                    _lastChangeKey = key;
+                    Debug.Log($"ffx: shop: {ShopModel.DescribeChange(_state, text)}");
+                }
+            }
+
+            Ui.Text(_title, _model.Title);
+            bool hasRatio = _model.RatioBadge.Length > 0;
+            Ui.Show(_ratioBadge, hasRatio);
+            if (hasRatio) Ui.Text(_ratioBadge, _model.RatioBadge);
+
+            for (int i = 0; i < 3; i++)
+            {
+                if (_tabButtons[i].text != _model.TabLabels[i]) _tabButtons[i].text = _model.TabLabels[i];
+                bool active = i == _model.ActiveTab && (_model.ListFocused || _model.CommandFocused);
+                bool focused = _model.CommandFocused && i == _model.CommandCursor;
+                _tabButtons[i].EnableInClassList("shop-tab-active", active);
+                _tabButtons[i].EnableInClassList("shop-tab-focused", focused);
+            }
+
+            bool hasEquipSlots = _model.EquipSlotsText.Length > 0;
+            Ui.Show(_equipSlots, hasEquipSlots);
+            if (hasEquipSlots) Ui.Text(_equipSlots, _model.EquipSlotsText);
+            Ui.Text(_gil, _model.GilText);
+
+            Ui.Text(_colLeft, _model.ColumnHeaderLeft);
+            Ui.Text(_colRight, _model.ColumnHeaderRight);
+
+            Ui.Show(_moreAbove, _model.AboveCount > 0);
+            if (_model.AboveCount > 0) Ui.Text(_moreAbove, $"▲ {_model.AboveCount} more");
+            Ui.Show(_moreBelow, _model.BelowCount > 0);
+            if (_model.BelowCount > 0) Ui.Text(_moreBelow, $"▼ {_model.BelowCount} more");
+
+            _rowList.SetColumns(_model.Columns);
+            _rowList.Base = _model.WindowBase;
+            _rowList.Total = _model.TotalEntries;
+            int scope = (_model.IsWeaponShop ? 0x10000 : 0) | (_model.ActiveTab << 12) | _model.WindowBase;
+            _rowList.Present(_model.RowLabels, _model.WindowCursor, scope, _model.RowEnabled, _onRowClick,
+                _model.RowCounts, _model.RowGreyed);
+
+            bool empty = _model.RowLabels.Count == 0;
+            Ui.Show(_emptyList, empty);
+            if (empty) Ui.Text(_emptyList, _model.EmptyListText);
+
+            // Selection detail pane.
+            Ui.Show(_detailTop, _model.HasSelection);
+            if (_model.HasSelection)
+            {
+                Ui.Text(_selTitle, _model.SelectedTitle);
+                Ui.Text(_selMeta, _model.SelectedMeta);
+                bool hasWarn = _model.SelectedWarning.Length > 0;
+                Ui.Show(_selWarn, hasWarn);
+                if (hasWarn) Ui.Text(_selWarn, _model.SelectedWarning);
+                ApplyCompare(_model.Compare);
+            }
+            else
+            {
+                Ui.Show(_compareBox, false);
+            }
+
+            if (_actionBtn.text != _model.ActionButtonLabel) _actionBtn.text = _model.ActionButtonLabel;
+            _actionBtn.SetEnabled(_model.CanConfirmSelected);
+
+            string help = _model.HelpText.Length > 0
+                ? _model.HelpText
+                : (_model.CommandFocused ? "Choose Buy, Sell, or Exit." : "Select an item to inspect or confirm.");
+            Ui.Text(_help, help);
+
+            // Modals.
+            bool anyModal = _model.QtyModalOpen || _model.DialogModalOpen;
+            Ui.Show(_modalScrim, anyModal);
+            Ui.Show(_qtyCard, _model.QtyModalOpen);
+            Ui.Show(_dialogCard, !_model.QtyModalOpen && _model.DialogModalOpen);
+
+            if (_model.QtyModalOpen)
+            {
+                Ui.Text(_qtyTitle, _model.QtyTitle);
+                Ui.Text(_qtyUnit, _model.QtyUnitText);
+                Ui.Text(_qtyValue, _model.QtyValueText);
+                Ui.Text(_qtyHeld, _model.QtyHeldText);
+                Ui.Text(_qtyTotal, _model.QtyTotalText);
+                Ui.Text(_qtyGilAfter, _model.QtyGilAfterText);
+                _qtyMinus10.SetEnabled(_model.CanDecreaseQty);
+                _qtyMinus1.SetEnabled(_model.CanDecreaseQty);
+                _qtyPlus1.SetEnabled(_model.CanIncreaseQty);
+                _qtyPlus10.SetEnabled(_model.CanIncreaseQty);
+            }
+            else if (_model.DialogModalOpen)
+            {
+                Ui.Text(_dialogPrompt, _model.DialogPrompt);
+                bool hasSummary = _model.DialogSummary.Length > 0;
+                Ui.Show(_dialogSummary, hasSummary);
+                if (hasSummary) Ui.Text(_dialogSummary, _model.DialogSummary);
+
+                if (_model.DialogIsYesNo)
+                {
+                    Ui.Show(_dialogNo, true);
+                    if (_dialogYes.text != _model.DialogYesLabel) _dialogYes.text = _model.DialogYesLabel;
+                    if (_dialogNo.text != _model.DialogNoLabel) _dialogNo.text = _model.DialogNoLabel;
+                    _dialogYes.EnableInClassList("shop-modal-btn-selected", _model.DialogCursor == 0);
+                    _dialogNo.EnableInClassList("shop-modal-btn-selected", _model.DialogCursor != 0);
+                }
+                else
+                {
+                    Ui.Show(_dialogNo, false);
+                    if (_dialogYes.text != "OK") _dialogYes.text = "OK";
+                    _dialogYes.EnableInClassList("shop-modal-btn-selected", true);
+                }
+            }
+        }
+
+        private void ApplyCompare(ShopGearCompare cmp)
+        {
+            Ui.Show(_compareBox, cmp.Valid);
+            if (!cmp.Valid) return;
+
+            string kind = cmp.IsArmor ? "Armour" : "Weapon";
+            string ownerText = cmp.OwnerName.Length > 0 ? $"Compare ({cmp.OwnerName} · {kind})" : $"Compare ({kind})";
+            Ui.Text(_cmpOwner, ownerText);
+
+            string note = cmp.OnWorn
+                ? "Currently equipped"
+                : (!cmp.OwnerInParty ? "Not in party yet" : "");
+            Ui.Show(_cmpNote, note.Length > 0);
+            if (note.Length > 0) Ui.Text(_cmpNote, note);
+
+            Ui.Text(_wornName, cmp.WornName);
+            Ui.Text(_selGearName, cmp.SelectedName);
+
+            bool showWeaponStats = !cmp.IsArmor;
+            Ui.Show(_wornStats, showWeaponStats && cmp.HasWorn);
+            if (showWeaponStats && cmp.HasWorn)
+                Ui.Text(_wornStats, $"Pow {cmp.WornPower}  ·  Crit {cmp.WornCrit}%");
+
+            Ui.Show(_selGearStats, showWeaponStats);
+            if (showWeaponStats)
+            {
+                string powDelta = cmp.HasWorn && !cmp.OnWorn && cmp.SelectedPower != cmp.WornPower
+                    ? $" ({(cmp.SelectedPower > cmp.WornPower ? "+" : "")}{cmp.SelectedPower - cmp.WornPower})"
+                    : "";
+                string critDelta = cmp.HasWorn && !cmp.OnWorn && cmp.SelectedCrit != cmp.WornCrit
+                    ? $" ({(cmp.SelectedCrit > cmp.WornCrit ? "+" : "")}{cmp.SelectedCrit - cmp.WornCrit}%)"
+                    : "";
+                Ui.Text(_selGearStats, $"Pow {cmp.SelectedPower}{powDelta}  ·  Crit {cmp.SelectedCrit}%{critDelta}");
+            }
+
+            bool hasWornFormula = showWeaponStats && !string.IsNullOrEmpty(cmp.WornFormulaText);
+            Ui.Show(_wornFormula, hasWornFormula);
+            if (hasWornFormula) Ui.Text(_wornFormula, cmp.WornFormulaText!);
+
+            bool hasSelFormula = showWeaponStats && !string.IsNullOrEmpty(cmp.SelectedFormulaText);
+            Ui.Show(_selGearFormula, hasSelFormula);
+            if (hasSelFormula) Ui.Text(_selGearFormula, cmp.SelectedFormulaText!);
+
+            for (int i = 0; i < ShopGearCompare.MaxSlots; i++)
+            {
+                ApplyAbilityCell(_wornAbilities[i], cmp.WornCells[i]);
+                ApplyAbilityCell(_selAbilities[i], cmp.SelectedCells[i]);
+            }
+        }
+
+        private static void ApplyAbilityCell(Label label, in ShopAbilityCell cell)
+        {
+            bool show = cell.Mark != ShopAbilityMark.NoSlot;
+            Ui.Show(label, show);
+            if (!show) return;
+
+            string prefix = cell.Mark switch
+            {
+                ShopAbilityMark.Added => "+ ",
+                ShopAbilityMark.Dropped => "− ",
+                _ => "· ",
+            };
+            Ui.Text(label, cell.Mark == ShopAbilityMark.EmptySlot ? cell.Name : prefix + cell.Name);
+            label.EnableInClassList("shop-ability-empty", cell.Mark == ShopAbilityMark.EmptySlot);
+            label.EnableInClassList("shop-ability-added", cell.Mark == ShopAbilityMark.Added);
+            label.EnableInClassList("shop-ability-dropped", cell.Mark == ShopAbilityMark.Dropped);
+        }
+
+        // ---- UI Event Handlers ----
+        private void OnTabClick(int tab)
+        {
+            if (!_open) return;
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (tab == 2) _driver.ExitShop(_state, now);
+            else _driver.SwitchTab(tab, _state, now);
+        }
+
+        private void OnRowClick(int localRow, bool allowConfirm)
+        {
+            if (!_open || _model.QtyModalOpen || _model.DialogModalOpen) return;
+            int gameIndex = _model.WindowBase + localRow;
+            _driver.ClickRow(gameIndex, allowConfirm, _state, Time.realtimeSinceStartupAsDouble);
+        }
+
+        private void OnActionClick()
+        {
+            if (!_open || !_model.CanConfirmSelected) return;
+            _driver.ConfirmSelected(_state, Time.realtimeSinceStartupAsDouble);
+        }
+
+        private void OnQtyTap(int scan)
+        {
+            if (!_open || !_model.QtyModalOpen) return;
+            _driver.TapOnPage(scan, _state, Time.realtimeSinceStartupAsDouble);
+        }
+
+        private void OnDialogClick(bool yes)
+        {
+            if (!_open || !_model.DialogModalOpen) return;
+            _driver.AnswerDialog(yes, _state, Time.realtimeSinceStartupAsDouble);
+        }
+
+        private void OnListWheel(WheelEvent e)
+        {
+            if (!_open || _model.QtyModalOpen || _model.DialogModalOpen) return;
+            if (_state.Page != ShopPage.BuyList && _state.Page != ShopPage.SellList) return;
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (now - _lastWheelAt < 0.08) return;
+            _lastWheelAt = now;
+            if (e.delta.y > 0.01f) { _driver.TapOnPage(ShopDriver.ScanDown, _state, now); e.StopPropagation(); }
+            else if (e.delta.y < -0.01f) { _driver.TapOnPage(ShopDriver.ScanUp, _state, now); e.StopPropagation(); }
+        }
+
+        private void OnModalWheel(WheelEvent e)
+        {
+            if (!_open || !_model.QtyModalOpen) return;
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (now - _lastWheelAt < 0.08) return;
+            _lastWheelAt = now;
+            if (e.delta.y < -0.01f && _model.CanIncreaseQty)
+            {
+                _driver.TapOnPage(ShopDriver.ScanRight, _state, now);
+                e.StopPropagation();
+            }
+            else if (e.delta.y > 0.01f && _model.CanDecreaseQty)
+            {
+                _driver.TapOnPage(ShopDriver.ScanLeft, _state, now);
+                e.StopPropagation();
+            }
+        }
+
+        private static bool PlayerActedThisFrame()
+        {
+            if (PcMenuRouting.MouseBack) return true;
+            var kb = Keyboard.current;
+            if (kb != null && (kb.upArrowKey.wasPressedThisFrame || kb.downArrowKey.wasPressedThisFrame
+                || kb.leftArrowKey.wasPressedThisFrame || kb.rightArrowKey.wasPressedThisFrame
+                || kb.wKey.wasPressedThisFrame || kb.aKey.wasPressedThisFrame
+                || kb.sKey.wasPressedThisFrame || kb.dKey.wasPressedThisFrame
+                || kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame
+                || kb.cKey.wasPressedThisFrame || kb.xKey.wasPressedThisFrame
+                || kb.escapeKey.wasPressedThisFrame))
+                return true;
+            var pad = Gamepad.current;
+            if (pad != null && (pad.dpad.up.wasPressedThisFrame || pad.dpad.down.wasPressedThisFrame
+                || pad.dpad.left.wasPressedThisFrame || pad.dpad.right.wasPressedThisFrame
+                || pad.buttonSouth.wasPressedThisFrame || pad.buttonEast.wasPressedThisFrame
+                || pad.buttonWest.wasPressedThisFrame || pad.buttonNorth.wasPressedThisFrame
+                || pad.leftShoulder.wasPressedThisFrame || pad.rightShoulder.wasPressedThisFrame
+                || pad.leftStick.ReadValue().sqrMagnitude > StickDeadzone * StickDeadzone))
+                return true;
+            return false;
+        }
+
+        // ---- Self-test helpers (direct click triggers matching real pointer callbacks) ----
+        internal void ClickTabForTest(int tab) => OnTabClick(tab);
+        internal void ClickRowForTest(int localRow)
+        {
+            bool greyed = localRow >= 0 && localRow < _model.RowGreyed.Count && _model.RowGreyed[localRow];
+            OnRowClick(localRow, !greyed);
+        }
+        internal void ClickActionForTest() => OnActionClick();
+        internal void ClickQtyForTest(int scan) => OnQtyTap(scan);
+        internal void ClickDialogForTest(bool yes) => OnDialogClick(yes);
+
+        private sealed class UiTextAdapter : IShopTextResolver
+        {
+            private UiText? _text;
+            private Snapshot? _snapshot;
+
+            internal void Bind(UiText text, Snapshot snapshot)
+            {
+                _text = text;
+                _snapshot = snapshot;
+            }
+
+            public string Kernel(int id) => _text != null ? _text.Kernel(id) : "";
+            public string GearName(long record) => _text != null ? _text.GearName(record) : "";
+            public string Member(int index) => _text != null && _snapshot != null ? _text.Member(_snapshot, index) : $"#{index}";
+            public string Raw(byte[] bytes) => _text != null ? _text.Raw(bytes) : "";
+        }
+    }
+}
