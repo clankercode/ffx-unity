@@ -421,16 +421,17 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
   and "Back" its Cancel, and each button names the key bound to it
   (`GameInput.BindingName`).
 - **3D spoils** (lane B107, `Battle/SpoilsModel.cs`, `Battle/SpoilsModelStage.cs`):
-  in the Remastered look (controlled by Settings › Interface › "3D spoils" and
-  `--spoils-3d=on|off`; off in Classic), dropped equipment in "Equipment won"
-  renders as small, slowly turning 3D models (all 41 party weapon models
-  `w001..w065` and 33 party armour models `w066..w098`, resolved at run time
-  from `w_name.bin` via `ffxu_weapon_model`) in a tray strictly below the gear
-  text rows. Pending drops are pre-imported during the battle victory sequence
-  via `BattleView.SpoilModels` (`ffxu_battle_spoil_models`, a call of its own so
-  the `ffxu_battle_view` bytes stay as other lanes extend them), loaded
-  and instantiated asynchronously through `ClassicLibrary`, and drawn into one
-  shared 4× MSAA render-texture atlas by a `CommandBuffer` on
+  on by default in the Remastered look (Settings › Interface › "3D spoils";
+  `--spoils-3d=on|off` wins in both looks, and `on` shows them in Classic too),
+  dropped equipment in "Equipment won" renders as small, slowly turning 3D
+  models (all 41 party weapon models `w001..w065` and 33 party armour models
+  `w066..w098`, resolved at run time from `w_name.bin` via `ffxu_weapon_model`)
+  in a tray strictly below the gear text rows. Pending drops are pre-imported
+  during the battle victory sequence via `BattleView.SpoilModels`
+  (`ffxu_battle_spoil_models`, a call of its own so the `ffxu_battle_view`
+  bytes stay as other lanes extend them), loaded and instantiated
+  asynchronously through `ClassicLibrary`, and drawn into one shared 4× MSAA
+  render-texture atlas by a `CommandBuffer` on
   `RenderPipelineManager.beginContextRendering` (studio lighting matching
   `LoadingView` and `BattlePortraits`). Closing the results screen, toggling
   the setting off, or switching to Classic releases every render texture,
