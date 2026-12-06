@@ -277,22 +277,15 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   added first-call or per-open work (Saves page, pause info, results/backdrop captures, Lua windows are suspects).
   Bisect with the bench on x-left (`--exclusive`, short), fix the cause for every FFXU panel that opens the same
   way (RULES: the class, not the instance), and add the bench to the release checks so it can't drift again.
-  Start after B111 lands (it changes the menu's open path).
+  Lane B123 `menu-open` (brief `docs/lanes/briefs/B123-menu-open.md`), now that B111 has landed.
+- **B111 `pause-info` follow-ups** (landed 6c3f6456, owner check 115; review `.scratch/landed/pause-info/REVIEW.md`):
+  (1) filing a report's longest frame is 16.3 ms on Vulkan (31.7 ms on OpenGL) because the map's GPU read-back is
+  asked for in the frame that draws it: ask on the next frame, as `ReadShots` does; (2) not run on IL2CPP yet
+  (P/Invokes in `SaveLocks`); (3) the cold Esc open (18.7-19.3 ms, plus 7.6 ms for the map still the first time) is
+  lane B123 `menu-open`.
 - **"Light.shadowResolution is compatible only with the Built-In Render Pipeline"** logged about 1,300 times per
   20 s run (`ShadowView.Light()`, every call): B114 `char-shadows` removed the line (landed 29aead62); check the
   next build's log is quiet.
-- **Every autosave copied twice, and "ffx_091 already exists"** (owner, 2026-12-06: "autosaves being copied twice to
-  a new save each time when enabled in f12 menu"). Cause (lead, from the owner's two logs): two FFXU games were
-  running at once (build 062 from 14:57 and build 065 from 18:15, same save folder), both with F12 "Copy every new
-  autosave to a new slot" on (the option is one file, `dev-autosave-copies.json`, shared by every running copy). Each
-  game's `AutosaveKeeper` (`Runtime/Saves/AutosaveKeeper.cs`) saw the same new `ffx_000` and copied it: slots 88/89
-  and 92/93 are byte-identical pairs, and slot 91 was a race the 065 game lost (`File.Move` onto the 062 game's
-  copy). `SaveLibrary.KeepAsSave`'s `lock (_gate)` only guards one process. Fix: (1) one copy per autosave write
-  across processes: take an exclusive lock file in the book's folder for the copy, and record the copied autosave's
-  stamp (write time + size, or a hash) beside it, so a second game skips a write that is already kept; (2) a slot
-  clash retries the next free slot instead of failing; (3) EditMode tests: two keepers on one folder copy one
-  autosave once; a save written between the pick and the move. Also worth a startup note when another FFXU game is
-  already running on the same save folder. Small; group with B111 (saves and reports) or the next saves lane.
 - **Shop follow-ups** (review of B102 `shop`, landed ca760ab0, 2026-12-06): (1) the shop self-test's talk harness
   (`ShopSelfTest.OpenShop`) can pick the wrong choice row under load (a queued greeting Confirm reaches the choice
   menu); wait for the choice menu to settle before tapping; (2) Wantz (devsave 91) and Rin (devsave 56) not rerun in
@@ -509,12 +502,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## World and movies
 
-- **Kilika's dark-blue band across the sea** (map 46 `ptkl13`; found by B115's review, 2026-12-07; also on 067 and
-  ffxu-dev, in both looks and with every Water setting). A solid RGB(26, 34, 114) band is the camera's clear colour
-  showing through a gap between the straight far edge of the harbour water sheet (mesh 42, flat at y = 0.4,
-  x -171..189, z -11..109) and the curved rim of the scenery behind it. Find what the game draws there (sky dome, a
-  far sea mesh, or its own clear colour per room) and fix it for every room with such a gap, then run a census of
-  rooms whose clear colour shows. Pictures: `.scratch/landed/see-through-circle/review/kilika-blue-band.png`.
+- **Kilika's dark-blue band: done by B120 `clear-gaps`** (landed a8d5e2bf, owner check 118; review
+  `.scratch/landed/clear-gaps/REVIEW.md`). Far scenery gets a bottom-rim skirt and a below-horizon fill, for every
+  room (87 skirted rooms, 154 skirts; 32 sealed rooms skip the fill). Follow-ups: (1) rooms with no sky above the
+  horizon whose clear colour differs from the fog (`mcyt00`) show a horizontal line at the horizon when looking
+  off-stage: blend across it; (2) `genk00`: the sky cylinder sits inside the distant terrain; spot-check Mushroom
+  Rock Aftermath in Free or Third camera; (3) battle stages get the rule only in Free camera: spot-check once.
 - **Click to move and click to talk** (lane B70 `click-to-move`, agy; brief `docs/lanes/briefs/B70-click-to-move.md`).
   **Landed 17e8a56f** (owner check 72; Opus-high review fixed 1: a click-talk now presses Confirm only when the
   game's own talk check picks the clicked worker, else it stops with TalkRefused; after merging B74, every click,
@@ -528,6 +521,19 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   - A refused talk could step closer or turn harder before giving up.
   - Clicking an exit walks out of the room: document it, or refuse those clicks.
   - A live touch-tap self-test; multi-finger and pad-cursor walking.
+
+- **B119 `movie-fsr3` follow-ups** (landed cc86c4de, owner check 116; review
+  `.scratch/landed/movie-fsr3/REVIEW.md`): (1) the owner's pick in the gallery
+  `http://xsm:10435/ffxu/movie-fsr3/index.html` (live FSR 3, an offline RIFE cache, both or neither) decides whether
+  it stays experimental or becomes the default; (2) once the owner's silent AV1 movies go through the replacement
+  path, try one 640×480 and one 1280×720 movie with `--movie-fg=fsr3`.
+
+- **B116 `hands-smooth` follow-ups** (landed 8796b7e1, owner check 117; review
+  `.scratch/landed/hands-smooth/REVIEW.md`): (1) Kimahri `c004->c104` fingers: `ModelRetarget.TryMapFingers` finds
+  0 fingers on `c104`; broaden the wrist-descendant search so his fingers animate; (2) spring cloth for the swapped
+  `c10x` models' wide sleeves and skirts (they stay in bind pose; `HighDetailClothDrape` covers strips and straps
+  only); (3) `--md-room-leak`: take the baseline after one warm F7 cycle, so High-detail On does not count the
+  one-time `c001..c007` asset loads (+21 meshes) as drift.
 
 - **Zanarkand sky, FFXU's own name entry, Ctrl+Shift+Right skip** (owner, 2026-12-04): given to ffx-unity-agy1 as
   lanes `znkd-sky`, `name-entry` and `cutscene-skip` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`).
@@ -1132,6 +1138,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     game's own vertex normals; or SSAO `Source: Depth` with depth after opaques), keeping Classic untouched, with a
     Settings row and the cost; or turn the feature off and save its cost;
   - general, not one room: one fix for every shader, checked in every room the sweep reaches.
+- **B122 `fire-sizes` landed c39a08e9** (owner check 119; review `.scratch/landed/fire-sizes/REVIEW.md`): every
+  catalogued fire is sized from its own Classic draws (no hand `scaleMul`/`offsetYMul`), `Fp_End` read, a native test
+  over every `mapout.vpa` table. Follow-ups: (1) the Al Bhed Home and Bikanel wreckage fires are much brighter than
+  Classic's faint smoky wisps: a softer `WreckageFire` look; (2) `bsyt05` program 1 (`fp2`) is a flat ring: decide
+  hide-only or drop it from the catalogue; (3) warm-textured programs not in the catalogue to triage: `sins06` p0/8,
+  `bika04` p13, `klyt09` p2, `klyt10` p13/14/28.
 - **Fires, after B110 `kilika-road` landed 665d66dc** (owner check 106; agy review: land with follow-ups, 5 fixes;
   `.scratch/landed/kilika-road/REVIEW.md`). Fires now follow the game's own fire table (`g_FpData`) one for one, but
   the catalogue is a hand-typed list: 78 rules in 41 rooms, 68 with their own `scaleMul` and 50 with their own

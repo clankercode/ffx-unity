@@ -133,6 +133,13 @@ namespace FFXU.Runtime
         public Looks.Water.WaterLook Water = Looks.Water.WaterLook.ClearReflections;
         public int WaterQuality = 1;
 
+        // Lane B116 (hands-smooth): "Smooth hands: On / Off" (default On) and "High-detail field models (experimental)"
+        // (default Off) on the Graphics page. Remastered only (--look=classic keeps the game's meshes); live-switchable.
+        // High-detail field models applies to field rooms only; battle always uses the normal battle models.
+        // Command line: --smooth-hands=on|off, --high-detail-field-models=on|off.
+        public bool SmoothHands = true;
+        public bool HighDetailFieldModels;
+
         // lane B14 (save-anywhere): Anywhere saves on or off (off: a pure run; hides Quick save, Keep as a save and the
         // quick save key, never the save list or Load), and how many quick saves rotate
         public bool AnywhereSaves = true;
@@ -214,6 +221,11 @@ namespace FFXU.Runtime
         // Command line: --spoils-3d=on|off.
         public bool Spoils3D = true;
 
+        // lane B119 (movie-fsr3): Settings › Graphics › Movies › "60 fps movies (experimental)". False (Off) by
+        // default; Remastered only (Classic always plays the game's 30 fps exactly). Live AMD FSR 3 optical flow +
+        // frame interpolation at 720p before FSR 1 upscaling. Command line: --movie-fg=off|fsr3.
+        public bool MovieFrameGen;
+
         /// <remarks>The opening plays by default in every build (the owner, 2026-12-04); a saved value still wins.</remarks>
         public static UserSettings Load(string directory)
         {
@@ -279,6 +291,12 @@ namespace FFXU.Runtime
             run.Ragdolls = Switch(arg("ragdolls"), Ragdolls);
             run.Shadows = (int)Looks.ShadowRule.Parse(arg("shadows"), (Looks.ShadowLevel)Shadows);
             run.AmbientOcclusion = Looks.AmbientOcclusion.AmbientOcclusionSettings.Parse(arg("ao") ?? arg("ssao"), AmbientOcclusion);
+            run.SmoothHands = Looks.ModelDetail.ModelDetailSettings.ParseSwitch(arg("smooth-hands"))
+                ?? Looks.ModelDetail.ModelDetailSettings.ParseSmoothModeSwitch(arg("model-smooth"))
+                ?? SmoothHands;
+            run.HighDetailFieldModels = Looks.ModelDetail.ModelDetailSettings.ParseSwitch(arg("high-detail-field-models"))
+                ?? Looks.ModelDetail.ModelDetailSettings.ParseSwitch(arg("high-poly-models"))
+                ?? (flag("high-detail-field-models") || flag("high-poly-models") ? true : HighDetailFieldModels);
             run.AntiAliasing = (int)Looks.AntiAliasing.AntiAliasingSettings.Parse(
                 arg("aa"), (Looks.AntiAliasing.AntiAliasingMode)Looks.AntiAliasing.AntiAliasingSettings.Clamp(AntiAliasing));
             run.CloisterSkipAsk = UI.Cloister.CloisterRules.ParseSetting(arg("cloister-skip")) ?? CloisterSkipAsk;
@@ -293,6 +311,8 @@ namespace FFXU.Runtime
             run.BattleCameras = Switch(arg("battle-cameras"), BattleCameras);
             run.ClickToMove = Switch(arg("click-to-move"), ClickToMove);
             run.Spoils3D = Switch(arg("spoils-3d"), Spoils3D);
+            if (Looks.FrameGen.MovieFrameGenSettings.ParseOverride(arg("movie-fg")) is { } movieFg)
+                run.MovieFrameGen = movieFg != Looks.FrameGen.MovieFrameGenMode.Off;
             run.MenuBackground = MenuBackground.WithOverrides(arg);
             run.Upscale = (Upscale ?? new Looks.Upscale.UpscaleSettings()).WithOverrides(arg, flag);
             if (Viewport.ParseCutsceneWidth(arg("cutscene-width")) is { } cap) run.CutsceneWidth = (int)cap;

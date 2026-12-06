@@ -521,15 +521,18 @@ namespace FFXU.Runtime
             // the first sample (Unity's own DSP buffer is the same throughout); a seek's jump or a restart are left in
             if (video.frame >= 0 && video.frameRate > 0)
             {
-                double shown = video.frame / video.frameRate;
+                var mv = MovieView.Instance;
+                double shown = mv != null && mv.PictureVisible && mv.ShownMovieTime > 0
+                    ? mv.ShownMovieTime
+                    : video.frame / video.frameRate;
                 if (double.IsNaN(_lip0)) (_lip0, _lipShown0) = (heard, shown);
                 else
                 {
                     _lipSync.Add((now, (heard - _lip0) - (shown - _lipShown0)));
                     _movieRan.Add(game.RunningSpeed);
                     if (_lipTrace.Count < 4000)
-                        _lipTrace.Add((now, ((heard - _lip0) - (shown - _lipShown0)) * 1000, video.playbackSpeed, Time.unscaledDeltaTime * 1000, video.frame, MovieView.Instance?.HoldingForTest == true,
-                            MovieView.Instance?.TargetTime ?? 0, MovieView.Instance?.HeardForTest ?? 0, MovieView.Instance?.HeardRateForTest ?? 0));
+                        _lipTrace.Add((now, ((heard - _lip0) - (shown - _lipShown0)) * 1000, video.playbackSpeed, Time.unscaledDeltaTime * 1000, video.frame, mv?.HoldingForTest == true,
+                            mv?.TargetTime ?? 0, mv?.HeardForTest ?? 0, mv?.HeardRateForTest ?? 0));
                 }
             }
             if (_syncUpdates0 < 0) { _syncUpdates0 = s.Updates; _syncFrame0 = frame; _syncHeard0 = heard; }

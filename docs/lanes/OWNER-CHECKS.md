@@ -799,6 +799,42 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     village and temple, Kilika port and woods and the Mi'ihen road in Game and Third person, Shadows High and Low:
     are the shadows visible and grounded, with no flicker as you cross lit and dim areas?
     Result:
+115. **The Esc menu's map and a bug report key** (lane B111 `pause-info`; landed 6c3f6456; next build). You asked for
+    the room's map and where you are in the Esc menu's empty left panel, and an in-game bug report. Open Esc in a 3D
+    room, a 2D room and a battle: the left panel shows the room's map (3D rooms), the place, your play time and the
+    last save. Then press Insert anywhere (field, battle, a menu, a cutscene), type what went wrong and press
+    Ctrl+Enter: a toast says where it went (`reports/` in the data folder, one folder per report with a screenshot,
+    the map, a quick save, your last save, the game state and the log). Esc in the box throws it away. Does the
+    panel read well at your UI scale, and does anything you type reach the game? The Esc menu's first open is still
+    slow (lane B123).
+    Result:
+116. **60 fps movies, live FSR 3 (experimental)** (lane B119 `movie-fsr3`; landed cc86c4de; next build). You picked
+    "(b) a live FSR 3 trial". Settings › Graphics › Movies › "60 fps movies (experimental)", Remastered only, default
+    Off. Turn it on and watch two or three movies with talking (the opening, Wakka and Lulu at Besaid, a Sin attack):
+    is motion smoother with no smearing at cuts or on faces, and do the lips stay in time? It falls back to 30 fps
+    above ×1 speed. The gallery with matched clips is http://xsm:10435/ffxu/movie-fsr3/index.html.
+    Result:
+
+117. **Smooth hands, and High-detail field models (experimental)** (lane B116 `hands-smooth`; landed 8796b7e1;
+    next build). Your 22:05 answers: smooth hands by default, high-detail models as an experiment, never in battle.
+    (1) Settings › Graphics › "Smooth hands", Remastered only, default On: look at Tidus's and Yuna's hands up close
+    (the Besaid temple or the airship bridge). Are the blocky fingers gone, with no seams at the wrist? (2) Settings ›
+    Graphics › "High-detail field models (experimental)", default Off: turn it on in the airship bridge or Kilika and
+    look at the party's faces, hair and clothes. Wide sleeves and skirts stay stiff, and Kimahri's fingers don't move
+    yet (both noted in the setting's help line). Battles always use the usual models. F7 switches back to Classic.
+    Result:
+
+118. **No more blue band across Kilika's sea** (lane B120 `clear-gaps`; landed a8d5e2bf; next build). In Port Kilika
+    (the harbour, map 46) look out to sea in Third person: the dark-blue band between the water and the scenery
+    behind it should be gone, in both looks. The fix is one rule for every room, so any other place where you saw the
+    background colour through a gap at the horizon should be closed too.
+    Result:
+
+119. **Fires sized from the game's own** (lane B122 `fire-sizes`; landed c39a08e9; next build). Every Remastered fire
+    now takes its size and height from the game's own fire in that spot, instead of hand-set numbers per room. Look
+    at a few: Kilika's road and temple braziers, Besaid, and if you are there, Home and the Bikanel wreckage (these
+    last two are brighter than the game's faint smoke; a softer look is a follow-up). Too big, too small, or right?
+    Result:
 
 ## Done
 

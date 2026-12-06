@@ -62,7 +62,18 @@ namespace FFXU.Runtime.RoomMap
         private MapData? _data;
         private WalkGeometry? _walk;
         private Bounds _bounds;
-        private bool _roomReady;
+        private bool _roomReady, _roomWanted;
+        /// <summary>Lane B111: the pixel size of the last still drawn (<see cref="DrawStill"/>), (-1, -1) before any.</summary>
+        private (int Width, int Height) _stillSize = (-1, -1);
+        /// <summary>
+        /// Lane B111 (<see cref="KeepStill"/>): whether the still has the rail's own size; the window and the UI scale it was last
+        /// compared under; and the frames left of a comparison after they changed.
+        /// </summary>
+        private bool _stillFits;
+        private int _stillWindowWidth = -1, _stillWindowHeight = -1, _stillChecks;
+        private float _stillScale = -1f;
+        private const int StillChecks = 3;
+        private int _roomReadyAt = -1;
         private readonly List<Renderer> _found = new();
         private readonly List<long?> _foundKinds = new();
 
@@ -191,8 +202,17 @@ namespace FFXU.Runtime.RoomMap
 
         private void Tick()
         {
-            if (_automated || GameHost.Instance is not { Started: true, Game: { } game } host || host.Error.Length != 0) { _backdrop?.Off(); return; }
-            if (host.View.Current is not { } s || !BuildUi()) { _backdrop?.Off(); return; }
+            if (GameHost.Instance is not { Started: true, Game: { } game } host || host.Error.Length != 0) { _backdrop?.Off(); return; }
+            if (host.View.Current is not { } s) { _backdrop?.Off(); return; }
+            if (_automated)
+            {
+                // lane B111 (pause-info): an automated run shows no minimap, but the Esc menu's still of the room needs the
+                // room read: from the menu's first open on it is, and nothing else of the map runs
+                if (_roomWanted) LoadRoom(game, s);
+                KeepStill();
+                return;
+            }
+            if (!BuildUi()) { _backdrop?.Off(); return; }
             _renderer ??= new MapRenderer();
             if (!_renderer.Ready) { _backdrop?.Off(); return; }
             _backdrop ??= new MapBackdrop();
@@ -203,6 +223,7 @@ namespace FFXU.Runtime.RoomMap
             bool menu = ui != null && ui.Pause.Blocking || s.Menus.EscMenu;
 
             LoadRoom(game, s);
+            KeepStill(); // lane B111
             Place(game, s);
             UpdateRoomId();
             bool field = _roomReady && MapPrefetch.IsMapLevel(s.World.Level) && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
@@ -418,6 +439,7 @@ namespace FFXU.Runtime.RoomMap
                 ? WalkGeometry.Outline(hull, walls ? _renderer.RoomShell : null, walls ? WalkGeometry.Reach(_bounds) * .6f : 0, walls ? 50 : 0)
                 : Array.Empty<Vector3>();
             _roomReady = _walk != null || _renderer.RoomParts > 0;
+            _roomReadyAt = Time.frameCount;
             _snap = true;
             Name();
             Debug.Log($"ffx: map: {level}: {_renderer.RoomParts} room part(s) with {_renderer.RoomLayers} blended layer(s), {_renderer.FloorTriangles} floor triangle(s), {_data?.Exits.Length ?? 0} exit(s)");
@@ -458,7 +480,6 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>The room's name and its exits' labels: the destinations' names, where the game has them.</summary>
         private void Name()
         {
-            if (_title == null) return;
             // the catalogue's name for the room: used only where the game itself has no place for the spot
             _places.TryGetValue(_map, out var here);
             _fallbackName = here ?? "";
@@ -535,6 +556,91 @@ namespace FFXU.Runtime.RoomMap
             _placeName = string.IsNullOrEmpty(name) ? _fallbackName : name!;
             _title.text = _placeName;
             _captionText!.text = _placeName;
+        }
+
+        /// <summary>
+        /// Lane B111: the Esc menu's still of the room is wanted. A player's run reads the room from the start; an automated
+        /// run shows no minimap and reads it from the first call on (its checks' pictures stay as they were).
+        /// </summary>
+        internal void WantRoom() => _roomWanted = true;
+        /// <summary>Lane B111: the map catalogue's name of the current room ("Kilika - Pilgrimage Road"), "" without one.</summary>
+        internal string CatalogueName => _places.TryGetValue(_map, out var name) ? name : "";
+
+        /// <summary>
+        /// Lane B111 (pause-info): a still of the room for the Esc menu's left rail or a bug report: the room framed as the
+        /// room map frames it (turned so its long side lies across the picture), the leader with facing, the exits and the
+        /// other markers as the player has them, and none of the panel's chrome. Drawn into the renderer's still targets,
+        /// which belong to it (the minimap's are not touched); the picture stays until the next call. Null when the room's
+        /// map is not in. <paramref name="scale"/>: screen pixels per panel unit (the markers' size, as the room map's).
+        /// </summary>
+        internal RenderTexture? DrawStill(int width, int height, float scale)
+        {
+            if (!_roomReady || _renderer == null || !_renderer.Ready || width < 8 || height < 8) return null;
+            float aspect = (float)width / height;
+            float yaw = _walk is { Hull: { Length: >= 3 } floor } ? MapPose.YawToFill(floor, RoomPitch, aspect, _yaw) : _yaw;
+            MapPose fit;
+            if (_outline.Length >= 3)
+                fit = MapPose.FrameRoom(_walk!.Hull, _outline, _bounds.center, yaw, RoomPitch, Fov, aspect, new Rect(-.92f, -.92f, 1.84f, 1.84f));
+            else
+            {
+                var b = _bounds;
+                b.Expand(new Vector3(10, 0, 10));
+                fit = new MapPose(_bounds.center, yaw, RoomPitch, MapPose.DistanceToFrame(b, yaw, RoomPitch, Fov, aspect, .9f), Fov);
+            }
+            int w = Even(width), h = Even(height), bw = Mathf.Min(Even(w * 1.25f), 1600), bh = Even(bw * (float)h / w);
+            var frame = new MapFrame
+            {
+                Pose = fit, Width = w, Height = h, BaseWidth = bw, BaseHeight = bh, Overscan = 1,
+                Extent = Mathf.Max(_bounds.size.x, _bounds.size.z),
+                Corner = 8 * scale, Ring = 1.5f * scale, RingStrength = 1, Vignette = .25f
+            };
+            var actors = GameHost.Instance?.View.Actors();
+            Mark(actors is { Count: > 0 } seen ? seen : GameStateView.ActorFrameList.Empty, frame, Settings, scale, 1f, still: true);
+            var texture = _renderer.DrawStill(frame);
+            _stillSize = (w, h); // once per size, made or not (the menu's own open asks again, with its retries)
+            return texture;
+        }
+
+        /// <summary>
+        /// Lane B111 (pause-info): the pixel size the Esc menu's rail shows its still at (<see cref="PauseView.StillSize"/> is
+        /// behind it); null, or (0, 0), when that is not known.
+        /// </summary>
+        internal static Func<(int Width, int Height)>? StillSize;
+
+        /// <summary>
+        /// Lane B111 (pause-info): the UI scale the Esc menu's rail shows its still at (screen pixels per panel unit), for
+        /// <see cref="KeepStill"/>; 1 when it is not known.
+        /// </summary>
+        internal static Func<float>? StillScale;
+
+        /// <summary>
+        /// Lane B111 (pause-info): a still's first draw at a size is that size's one-time cost on the main thread (its
+        /// targets, the graphics API's first use of them: 4 ms on the test boxes, 7 on x-left). So from two frames after a
+        /// room is in, the size of the last still drawn (<see cref="_stillSize"/>) is compared with the size the Esc menu's
+        /// rail shows stills at (<see cref="StillSize"/>): where they differ (the first room with a map, a rail that was not
+        /// laid out yet, a resized window, another UI scale), the still is drawn there. That is spent where the room's own
+        /// loading still settles, or in a frame of play after a resize, not at the menu's open: the open finds it made and
+        /// draws in about 1 ms. The rail's size follows the window and the UI scale alone, so the rail's layout is read only
+        /// until the still has its size and, for <see cref="StillChecks"/> frames, after the window or the scale changed (the
+        /// layout follows the window a frame later). While the menu is shut and neither changed, this is three compares.
+        /// </summary>
+        private void KeepStill()
+        {
+            if (!_roomReady || StillSize == null) return;
+            int width = Screen.width, height = Screen.height;
+            float scale = StillScale?.Invoke() ?? 1f;
+            if (_stillChecks == 0)
+            {
+                if (_stillFits && width == _stillWindowWidth && height == _stillWindowHeight && scale == _stillScale) return;
+                _stillChecks = StillChecks;
+            }
+            if (Time.frameCount < _roomReadyAt + 2) return;
+            var size = StillSize();
+            if (size.Width < 8 || size.Height < 8) return; // the rail is not laid out yet: asked again next frame
+            if (size != _stillSize && DrawStill(size.Width, size.Height, 1f) == null) return; // the room's map is not in yet
+            if (--_stillChecks != 0) return;
+            _stillFits = true;
+            _stillWindowWidth = width; _stillWindowHeight = height; _stillScale = scale;
         }
 
         // ---- the cameras ----------------------------------------------------------------------------------------------
@@ -728,13 +834,13 @@ namespace FFXU.Runtime.RoomMap
             }
         }
 
-        private void Mark(IReadOnlyList<GameStateView.ActorFrame> actors, in MapFrame frame, MapSettings settings, float scale, float e)
+        private void Mark(IReadOnlyList<GameStateView.ActorFrame> actors, in MapFrame frame, MapSettings settings, float scale, float e, bool still = false)
         {
             var mesh = _renderer!.Markers;
             mesh.Clear();
             Array.Clear(_counts, 0, _counts.Length);
             _list.Clear();
-            _own.Data = _data; _own.ExitNames = _exitNames; _own.Actors = actors; _own.All = settings.Markers;
+            _own.Data = _data; _own.ExitNames = _exitNames; _own.Actors = actors; _own.All = settings.Markers || still;
             _own.Collect(_list);
             if (settings.Markers)
             {
@@ -744,7 +850,7 @@ namespace FFXU.Runtime.RoomMap
             var projector = new MapProjector(frame.Pose, new Vector2(frame.Width, frame.Height), frame.Extent);
             float size = scale * Mathf.Lerp(1, 1.5f, e), radius = frame.Width * .5f;
             bool round = e <= 0;
-            float legend = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.78f, 1, e)); // as the room map's frame comes in
+            float legend = still ? 0 : Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.78f, 1, e)); // as the room map's frame comes in
             var panel = new Vector2(frame.Width, frame.Height) / scale;
             var head = legend > 0 ? HeadSize() : default;
             // where each one goes on the screen
