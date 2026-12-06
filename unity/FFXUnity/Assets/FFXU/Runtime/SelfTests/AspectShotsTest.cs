@@ -9,6 +9,9 @@ using FFXU.Runtime.Media;
 using FFXU.Runtime.UI;
 using Unity.Profiling;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.SelfTests
 {
@@ -34,6 +37,7 @@ namespace FFXU.Runtime.SelfTests
         private string _scene = "field", _dir = "aspect-shots";
         private float _costSeconds;
         private readonly List<Vector2Int> _sizes = new();
+        private Mouse? _mouse;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -116,6 +120,16 @@ namespace FFXU.Runtime.SelfTests
                     Ui.Instance?.ShowNoticeForTest("Saved here.");
                     yield return new WaitForSeconds(0.5f);
                     break;
+                case "devpanel":
+                    yield return new WaitForSeconds(1);
+                    FindFirstObjectByType<StateOverlay>()?.ShowFull(true);
+                    yield return new WaitForSeconds(0.5f);
+                    break;
+                case "devpanel-compact":
+                    yield return new WaitForSeconds(1);
+                    FindFirstObjectByType<StateOverlay>()?.ShowCompact(true);
+                    yield return new WaitForSeconds(0.5f);
+                    break;
                 case "movie":
                     while (MovieView.Instance is not { IsActive: true })
                     {
@@ -152,7 +166,7 @@ namespace FFXU.Runtime.SelfTests
                 yield return new WaitForSeconds(0.5f);
             }
             if (hold) host.HoldPause(this, true);
-            int black = 0, missed = 0;
+            int black = 0, missed = 0, devErrors = 0;
             try
             {
                 foreach (var size in _sizes)
@@ -191,14 +205,77 @@ namespace FFXU.Runtime.SelfTests
                         "ffx aspects: {0} {1}x{2}{3} aspect {4:F3} scaleY {5:F3} cap {6:F3} capShown {7:F2} safe ({8:F0},{9:F0} {10:F0}x{11:F0}) mean {12:F1} -> {13}",
                         _scene, Screen.width, Screen.height, reached ? "" : $" (asked {size.x}x{size.y})", frame.WindowAspect, frame.ScaleY,
                         frame.CapWidth, CutsceneCap.Shown, safe.x, safe.y, safe.width, safe.height, mean, file));
+                    if (_scene is "devpanel" or "devpanel-compact" or "overlays")
+                        yield return CheckDevPanel(e => { devErrors++; Debug.LogError($"ffx aspects: devpanel check failed at {Screen.width}x{Screen.height}: {e}"); });
                     if (_costSeconds > 0) yield return Cost();
                 }
             }
             finally
             {
+                if (_mouse != null) { InputSystem.RemoveDevice(_mouse); _mouse = null; }
                 if (hold) host.HoldPause(this, false);
             }
-            Finish(black == 0 && missed == 0, $"{_sizes.Count} pictures of {_scene} in {_dir}; {missed} size(s) not reached, {black} black");
+            Finish(black == 0 && missed == 0 && devErrors == 0,
+                $"{_sizes.Count} pictures of {_scene} in {_dir}; {missed} size(s) not reached, {black} black, {devErrors} devpanel error(s)");
+        }
+
+        /// <summary>Lane B101: logs the developer panel's scale and physical card size, checks B11 safe-area containment,
+        /// and on <c>devpanel</c> clicks Snapshot and Actors through a virtual mouse at scaled screen coordinates.</summary>
+        private IEnumerator CheckDevPanel(Action<string> fail)
+        {
+            var overlay = FindFirstObjectByType<StateOverlay>();
+            if (overlay == null || overlay.PanelRoot is not { } root) { fail("StateOverlay panel not open"); yield break; }
+            float scale = overlay.PanelScale;
+            var safe = root.Q(UI.SafeArea.Name);
+            var card = safe != null && safe.childCount > 0 ? safe[0] : null;
+            if (safe == null || card == null) { fail("missing safe area or card"); yield break; }
+            var sb = safe.worldBound;
+            var cb = card.worldBound;
+            bool inside = cb.xMin >= sb.xMin - 1f && cb.yMin >= sb.yMin - 1f && cb.xMax <= sb.xMax + 1f && cb.yMax <= sb.yMax + 1f;
+            Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                "ffx aspects: devpanel {0}x{1} scale {2:F3} card ({3:F0}x{4:F0} panel, {5:F0}x{6:F0} px) safe ({7:F0},{8:F0} {9:F0}x{10:F0}) inside={11}",
+                Screen.width, Screen.height, scale, cb.width, cb.height, cb.width * scale, cb.height * scale, sb.x, sb.y, sb.width, sb.height, inside));
+            if (!inside) fail($"card {cb} outside safe area {sb}");
+            if (_scene != "devpanel") yield break;
+
+            Button? snap = null, actors = null;
+            root.Query<Button>().ForEach(b =>
+            {
+                if (b.text == "Snapshot") snap = b;
+                else if (b.text == "Actors") actors = b;
+            });
+            if (snap == null || actors == null) { fail("missing Actors/Snapshot buttons"); yield break; }
+            var picked = root.panel?.Pick(snap.worldBound.center);
+            if (picked == null || (picked != snap && !snap.Contains(picked)))
+                fail($"panel.Pick missed Snapshot button (got {picked?.name ?? "null"})");
+
+            if (_mouse == null)
+            {
+                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+                _mouse = InputSystem.AddDevice<Mouse>();
+            }
+            yield return ClickButton(snap, scale);
+            if (overlay.CurrentPage != "Snapshot") fail($"virtual mouse click on Snapshot left page on '{overlay.CurrentPage}'");
+            yield return ClickButton(actors, scale);
+            if (overlay.CurrentPage != "Actors") fail($"virtual mouse click on Actors left page on '{overlay.CurrentPage}'");
+        }
+
+        private IEnumerator ClickButton(VisualElement button, float scale)
+        {
+            if (_mouse == null) yield break;
+            var center = button.worldBound.center;
+            var screen = new Vector2(center.x * scale, Screen.height - center.y * scale);
+            _mouse.MakeCurrent();
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = screen });
+            yield return null;
+            yield return null;
+            _mouse.MakeCurrent();
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = screen, buttons = 1 });
+            for (int i = 0; i < 4; i++) yield return null;
+            _mouse.MakeCurrent();
+            InputSystem.QueueStateEvent(_mouse, new MouseState { position = screen });
+            yield return null;
+            yield return null;
         }
 
         /// <summary>The cost at the current size (main-thread work minus waits, render thread, GPU; and the frame gap).</summary>
