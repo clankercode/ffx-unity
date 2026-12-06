@@ -44,10 +44,14 @@ float4 FoliageFrag(FoliageVaryings v) : SV_Target
     Varyings c;
     c.clip = v.clip; c.uv = v.uv; c.world = v.world; c.normal = v.normal; c.tangent = v.tangent; c.colour = v.colour;
     float4 colour = Frag(c);
+#if FFXU_DEPTH_NORMALS
+    return colour;
+#else
     // attenuate leaf shading by the classic map's own fog factor so distant fogged trees don't glow through fog
     float depth = -TransformWorldToView(v.world).z;
     float fogT = saturate((depth - _ffx_fog.x) / max(_ffx_fog.y - _ffx_fog.x, .01));
     float fogVis = 1 - min(pow(fogT, max(_ffx_fog.z, .001)), _ffx_fog.w) * _FogEffect;
     colour.rgb = FoliageShade(colour.rgb, v.world, v.normal, v.foliage.x, v.foliage.y, v.foliage.z, _FoliageLook.y * fogVis, _FoliageLook.z * fogVis);
     return colour;
+#endif
 }

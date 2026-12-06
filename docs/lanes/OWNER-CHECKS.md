@@ -843,6 +843,28 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     right ones, crisp, and lined up with their rows?
     Result:
 
+121. **The Esc menu opens without a stutter** (lane B123 `menu-open`; landed 3c165417; next build). Since build 025,
+    anything added after the Esc menu moved the whole menu layer to the front, so every page was rebuilt in the frame
+    it opened (14-33 ms of the menu's own work). Now the menu's first open costs about 2-4 ms, and the release checks
+    it every build. Open Esc several times in a 3D room, in battle and on the title, with toasts, Insert's bug report
+    and the Saves page over it: does it open smoothly, and does everything that should be on top stay on top?
+    Result:
+
+122. **No grass in paving indoors, or on towns, ships, snow and ruins** (lane B126 `indoor-tufts`; landed 13c06381;
+    next build). The tufts, moss cushions and ferns that grew in path joints now follow one rule: only open natural
+    rooms keep them (13 of 224 rooms: Besaid, Kilika's woods and road, Mi'ihen, Luca's park, Mushroom Rock's edge).
+    Look at the Besaid temple, the Kilika cloister, Luca, Mt. Gagazet and Mushroom Rock Road (`kino07`): no plants in
+    the paving there; and Besaid's or Kilika's paths still green. Does any place now look too bare, or still wrong?
+    Result:
+
+123. **Ambient occlusion that works** (lane B124 `ssao-normals`; landed 5dccfb80; next build). Remastered's ambient
+    occlusion (soft shading where walls meet floors, under furniture, around characters' feet) drew nothing before:
+    none of FFXU's shaders gave it depth and normals. Now it does, with a row in Settings › Graphics › "Ambient
+    occlusion" (On by default in Remastered; Classic is untouched). Look at a dark interior (the Besaid temple), a
+    bright outdoor room and a battle, with it on and off: grounded and softer corners, no dark halos at edges, no dark
+    rim against the sky? Too strong anywhere? It costs about 0.1 ms of GPU time.
+    Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

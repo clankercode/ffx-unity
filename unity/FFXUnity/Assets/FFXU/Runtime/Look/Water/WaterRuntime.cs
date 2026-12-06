@@ -146,8 +146,7 @@ namespace FFXU.Runtime.Looks.Water
         private static readonly int ClarityId = Shader.PropertyToID("_WaterClarity"),
             ReflectionId = Shader.PropertyToID("_FfxuWaterReflection"), PlaneId = Shader.PropertyToID("_FfxuWaterPlane"),
             ReflectId = Shader.PropertyToID("_FfxuWaterReflect"), ClearId = Shader.PropertyToID("_FfxuWaterClear"),
-            MirrorId = Shader.PropertyToID("_FfxuWaterMirror"), ShadowId = Shader.PropertyToID("_FfxuShadow"),
-            DepthId = Shader.PropertyToID("_FfxuWaterDepth"), DepthSrcId = Shader.PropertyToID("_FfxuWaterDepthSrc");
+            MirrorId = Shader.PropertyToID("_FfxuWaterMirror"), ShadowId = Shader.PropertyToID("_FfxuShadow");
         internal const string Keyword = "FFXU_WATER_CLEAR";
 
         private readonly List<Material> _materials = new();
@@ -168,8 +167,9 @@ namespace FFXU.Runtime.Looks.Water
         private UniversalAdditionalCameraData? _mirrorData;
         private RenderTexture? _rt;
         private UniversalRenderPipeline.SingleCameraRequest? _request;
-        private Material? _depthMat;
-        private DepthCopyPass? _depthPass;
+        private Camera? _mainCam;
+        private UniversalAdditionalCameraData? _mainCamData;
+        private bool _mainDepthRequested;
         // lane B127: the visibility test (is the water seen at all?), its read-back and the mirror's fade-in
         private Material? _visMat;
         private VisibilityPass? _visPass;
@@ -213,13 +213,6 @@ namespace FFXU.Runtime.Looks.Water
             LiveLook.Changed += _lookChanged;
             Shader.SetGlobalFloat(MirrorId, 0);
             Shader.SetGlobalTexture(ReflectionId, Texture2D.blackTexture);
-            Shader.SetGlobalTexture(DepthId, EmptyDepthTexture());
-            var depthShader = Resources.Load<Shader>("WaterDepthCopy");
-            if (depthShader != null)
-            {
-                _depthMat = CoreUtils.CreateEngineMaterial(depthShader);
-                _depthPass = new DepthCopyPass(_depthMat);
-            }
             var visShader = Resources.Load<Shader>("WaterVisibility");
             if (visShader != null && SystemInfo.supportsAsyncGPUReadback)
             {
@@ -229,31 +222,49 @@ namespace FFXU.Runtime.Looks.Water
             SetGlobals(false, false);
         }
 
-        private static Texture2D EmptyDepthTexture() =>
-            SystemInfo.usesReversedZBuffer ? Texture2D.blackTexture : Texture2D.whiteTexture;
-
         private void OnDestroy()
         {
             Application.onBeforeRender -= _beforeRender;
             RenderPipelineManager.beginCameraRendering -= _beginCamera;
             RenderPipelineManager.endCameraRendering -= _endCamera;
             LiveLook.Changed -= _lookChanged;
+            SyncCameraDepth(false);
             ClearRoom();
             if (_mirror != null) Destroy(_mirror.gameObject);
             if (_rt != null) { _rt.Release(); Destroy(_rt); }
-            CoreUtils.Destroy(_depthMat);
-            _depthMat = null;
-            _depthPass = null;
             CoreUtils.Destroy(_visMat);
             _visMat = null;
             _visPass?.Dispose();
             _visPass = null;
             Shader.SetGlobalFloat(MirrorId, 0);
             Shader.SetGlobalTexture(ReflectionId, Texture2D.blackTexture);
-            Shader.SetGlobalTexture(DepthId, EmptyDepthTexture());
-            Shader.SetGlobalTexture(DepthSrcId, EmptyDepthTexture());
             SetGlobals(false, false);
             if (Instance == this) Instance = null;
+        }
+
+        /// <summary>
+        /// Lane B124: requests URP's shared <c>_CameraDepthTexture</c> copy (AfterSkybox, 1x resolved, including
+        /// AfterRenderingOpaques underwater flora) on <see cref="StateView3D.ClassicCamera"/> only while Remastered
+        /// water is active in the room. Shared with SSAO (Source: Depth) with zero duplicate copy pass, and off in
+        /// Classic or dry rooms.
+        /// </summary>
+        private void SyncCameraDepth(bool needDepth)
+        {
+            var cam = StateView3D.ClassicCamera;
+            if (cam == null) return;
+            if (cam != _mainCam)
+            {
+                _mainCam = cam;
+                _mainCamData = cam.GetUniversalAdditionalCameraData();
+                _mainDepthRequested = false;
+            }
+            if (_mainCamData == null) return;
+            var opt = needDepth ? CameraOverrideOption.On : CameraOverrideOption.Off;
+            if (_mainCamData.requiresDepthOption != opt || _mainDepthRequested != needDepth)
+            {
+                _mainCamData.requiresDepthOption = opt;
+                _mainDepthRequested = needDepth;
+            }
         }
 
         // ---- the room ---------------------------------------------------------------------------------------------------
@@ -410,6 +421,7 @@ namespace FFXU.Runtime.Looks.Water
             if (world == null || string.IsNullOrEmpty(world.MapLevel))
             {
                 if (_level.Length > 0) ClearRoom();
+                SyncCameraDepth(false);
                 SetGlobals(false, false);
                 return;
             }
@@ -423,6 +435,9 @@ namespace FFXU.Runtime.Looks.Water
                 && _plane != null && !underwater && !MirrorHeld;
             if (planar && !_mirroredScanned) ScanMirrored(world);
             if (planar) HideMirrored(); else ShowMirrored();
+            bool needDepth = !LiveLook.Classic && look != WaterLook.Classic && _materials.Count > 0
+                && Media.MovieView.Instance is not { PictureVisible: true };
+            SyncCameraDepth(needDepth);
             SetGlobals(look != WaterLook.Classic, look == WaterLook.ClearReflections && !underwater);
         }
 
@@ -681,8 +696,7 @@ namespace FFXU.Runtime.Looks.Water
         }
 
         // the mirror view leaves the water and the 2D layers out (ClassicSurface.hlsl): set in order with its draws,
-        // ensure every other camera sees normal culling and MirrorId = 0, and copy opaque scene depth before
-        // transparents on the main camera whenever Remastered water is active in the room
+        // and ensure every other camera sees normal culling and MirrorId = 0
         private void BeginCamera(ScriptableRenderContext context, Camera camera)
         {
             bool isMirror = _mirror != null && camera == _mirror;
@@ -693,11 +707,6 @@ namespace FFXU.Runtime.Looks.Water
                 if (!isMirror) cmd.SetInvertCulling(false);
                 context.ExecuteCommandBuffer(cmd);
                 CommandBufferPool.Release(cmd);
-            }
-            if (!isMirror && camera == StateView3D.ClassicCamera && !LiveLook.Classic && Look != WaterLook.Classic
-                && _materials.Count > 0 && _depthPass != null && Media.MovieView.Instance is not { PictureVisible: true })
-            {
-                camera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(_depthPass);
             }
             // lane B127: the visibility test, with the world camera, while the mirror is wanted this frame
             if (!isMirror && _visWanted && _visPass != null && camera == StateView3D.ClassicCamera && _plane is { } plane
@@ -714,66 +723,6 @@ namespace FFXU.Runtime.Looks.Water
             if (_visPass == null || !_visPass.TakeDrawn(out int generation)) return;
             _visPending++;
             _visPass.Request(generation, _visDone);
-        }
-
-        /// <summary>
-        /// Copies <c>activeDepthTexture</c> into a 1× <c>R32_SFloat</c> texture (<c>_FfxuWaterDepth</c>) right before
-        /// transparents so Clear water and screen-space reflections read real opaque scene depth (including wading
-        /// characters and underwater flora). Needed because <c>PC_Renderer</c>'s SSAO triggers a DepthNormals prepass
-        /// that FFXU's classic shaders do not implement, leaving URP's <c>_CameraDepthTexture</c> empty.
-        /// </summary>
-        private sealed class DepthCopyPass : ScriptableRenderPass
-        {
-            private readonly Material _material;
-
-            internal DepthCopyPass(Material material)
-            {
-                _material = material;
-                renderPassEvent = RenderPassEvent.BeforeRenderingTransparents;
-                requiresIntermediateTexture = true;
-            }
-
-            private sealed class Data
-            {
-                public Material Material = null!;
-                public TextureHandle Source;
-                public int PassIndex;
-            }
-
-            public override void RecordRenderGraph(RenderGraph graph, ContextContainer frame)
-            {
-                var resources = frame.Get<UniversalResourceData>();
-                var depth = resources.activeDepthTexture;
-                if (!depth.IsValid()) return;
-                var srcDesc = graph.GetTextureDesc(depth);
-                var copy = graph.CreateTexture(new TextureDesc(srcDesc.width, srcDesc.height)
-                {
-                    name = "FFXU water depth",
-                    format = GraphicsFormat.R32_SFloat,
-                    msaaSamples = MSAASamples.None,
-                    bindTextureMS = false,
-                    clearBuffer = false,
-                    filterMode = FilterMode.Point,
-                    wrapMode = TextureWrapMode.Clamp,
-                });
-                int passIndex = !srcDesc.bindTextureMS ? 0
-                    : srcDesc.msaaSamples == MSAASamples.MSAA2x ? 1
-                    : srcDesc.msaaSamples == MSAASamples.MSAA4x ? 2
-                    : srcDesc.msaaSamples == MSAASamples.MSAA8x ? 3 : 0;
-                using var builder = graph.AddRasterRenderPass<Data>("FFXU water depth", out var pass);
-                pass.Material = _material;
-                pass.Source = depth;
-                pass.PassIndex = passIndex;
-                builder.SetRenderAttachment(copy, 0, AccessFlags.WriteAll);
-                builder.UseTexture(depth, AccessFlags.Read);
-                builder.SetGlobalTextureAfterPass(copy, DepthId);
-                builder.AllowGlobalStateModification(true);
-                builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) =>
-                {
-                    ctx.cmd.SetGlobalTexture(DepthSrcId, p.Source);
-                    ctx.cmd.DrawProcedural(Matrix4x4.identity, p.Material, p.PassIndex, MeshTopology.Triangles, 3, 1);
-                });
-            }
         }
 
         /// <summary>

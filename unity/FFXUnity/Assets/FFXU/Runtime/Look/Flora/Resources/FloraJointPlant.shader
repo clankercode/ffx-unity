@@ -91,6 +91,15 @@ Shader "Hidden/FFXU/Look/FloraJointPlant"
         }
         return 0;
     }
+    float4 JointDepthNormalsFrag(JointVaryings i) : SV_Target
+    {
+        if (i.colour.a > .5)
+        {
+            float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
+            clip(t.a - .42);
+        }
+        return FfxuEncodeDepthNormal(i.world, float3(0, 0, 0));
+    }
     ENDHLSL
 
     SubShader
@@ -120,6 +129,20 @@ Shader "Hidden/FFXU/Look/FloraJointPlant"
             #pragma vertex JointVert
             #pragma fragment JointDepthFrag
             #pragma target 4.5
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "DepthNormals"
+            Tags { "LightMode"="DepthNormals" }
+            Cull Off
+            ZWrite On
+            AlphaToMask [_AlphaToMask]
+            HLSLPROGRAM
+            #pragma vertex JointVert
+            #pragma fragment JointDepthNormalsFrag
+            #pragma target 4.5
+            #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
             ENDHLSL
         }
     }
