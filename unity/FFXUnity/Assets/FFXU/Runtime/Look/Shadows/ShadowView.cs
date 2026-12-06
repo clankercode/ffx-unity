@@ -107,10 +107,10 @@ namespace FFXU.Runtime.Looks
         private static readonly GlobalKeyword Keyword = GlobalKeyword.Create("FFXU_SHADOWS");
         private static readonly int ShadowId = Shader.PropertyToID("_FfxuShadow"), ToLightId = Shader.PropertyToID("_FfxuShadowToLight");
         private static Light? _light;
+        private static Light? _cachedLight;
         private static UniversalAdditionalLightData? _lightData;
         private static Camera? _cachedCam;
         private static UniversalAdditionalCameraData? _camData;
-        private static bool _lightConfigured;
         private static string _level = "";
         private static Vector3 _travel = Vector3.down;
         private static float _strength, _fallbackPending;
@@ -206,14 +206,14 @@ namespace FFXU.Runtime.Looks
 
         private static UniversalAdditionalLightData LightData(Light light)
         {
-            if (_light != light || _lightData == null) _lightData = light.GetUniversalAdditionalLightData();
+            if (_cachedLight != light || _lightData == null) { _cachedLight = light; _lightData = light.GetUniversalAdditionalLightData(); }
             return _lightData;
         }
 
         private static Light? ExistingLight()
         {
             if (_light != null) return _light;
-            _lightConfigured = false;
+            _cachedLight = null;
             _lightData = null;
             foreach (var l in Object.FindObjectsByType<Light>(FindObjectsSortMode.None))
                 if (l.type == LightType.Directional) { _light = l; break; }
@@ -228,17 +228,14 @@ namespace FFXU.Runtime.Looks
                 Object.DontDestroyOnLoad(go);
                 _light = go.AddComponent<Light>();
                 _light.type = LightType.Directional;
-                _lightConfigured = false;
+                _cachedLight = null;
                 _lightData = null;
             }
-            if (!_lightConfigured)
-            {
-                _lightConfigured = true;
-                _light!.shadowResolution = LightShadowResolution.FromQualitySettings;
-                var data = LightData(_light);
-                if (!data.usePipelineSettings) data.usePipelineSettings = true;
-                if (RenderSettings.sun != _light) RenderSettings.sun = _light;
-            }
+            if (_light!.shadowResolution != LightShadowResolution.FromQualitySettings)
+                _light.shadowResolution = LightShadowResolution.FromQualitySettings;
+            var data = LightData(_light);
+            if (!data.usePipelineSettings) data.usePipelineSettings = true;
+            if (RenderSettings.sun != _light) RenderSettings.sun = _light;
             return _light;
         }
     }
