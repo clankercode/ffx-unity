@@ -28,6 +28,14 @@ namespace FFXU.Interop
             try { return ffxu_weapon_model(_game, record); }
             catch (EntryPointNotFoundException) { return 0; }
         }
+        private static bool _itemIconMissing;
+        /// <summary>Lane B121: an item's 2D menu icon index (sheet 0x3dc0) from <c>item.bin</c> byte +0x14; -1 if unavailable or not an item.</summary>
+        public int ItemIcon(int id)
+        {
+            if (_itemIconMissing || (id >> 12) != 2) return -1;
+            try { return ffxu_item_icon(_game, id); }
+            catch (EntryPointNotFoundException) { _itemIconMissing = true; return -1; }
+        }
         public string LocText(int index, string language) => ReadText((b, n) => ffxu_loc_text(_game, index, language, b, n));
         public string LocTextUtf8(int index, string language) => ReadText((b, n) => ffxu_loc_text_utf8(_game, index, language, b, n));
         public string LocalizedText(uint index, string language, bool flash) =>
