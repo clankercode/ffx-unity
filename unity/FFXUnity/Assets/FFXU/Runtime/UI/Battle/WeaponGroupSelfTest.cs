@@ -131,17 +131,30 @@ namespace FFXU.Runtime.UI.Battle
             bool battleRequested = false;
             string battleArg = GameSettings.Arg("battle") ?? "3,0,0";
             int settleFrames = 0;
+            double inBattleSince = -1;
+            double nextIntroTap = 0;
             while (CheckAlive())
             {
                 var s = host.View.Current;
                 if (s != null && s.World.Battle && BattleHudView.Current is { } hud && Ui.Instance is { } ui && BattleData.Shared.View.InBattle)
                 {
+                    if (inBattleSince < 0) inBattleSince = Time.realtimeSinceStartupAsDouble;
                     if (ui.Battle.Commands.Cursor >= 0 && hud.Bar.Rows > 0 && hud.Bar.Animating == 0
                         && hud.Portraits.InUseCount > 0 && hud.Portraits.Pending == 0)
                     {
                         if (++settleFrames >= 30) break;
                     }
-                    else settleFrames = 0;
+                    else
+                    {
+                        settleFrames = 0;
+                        // Advance battle-start dialogue (e.g. Sinspawn Echuilles intro) once in battle > 3s.
+                        double nowT = Time.realtimeSinceStartupAsDouble;
+                        if (nowT - inBattleSince > 3.0 && nowT >= nextIntroTap)
+                        {
+                            host.TapUpdates(Confirm, 2);
+                            nextIntroTap = nowT + 1.2;
+                        }
+                    }
                 }
                 else if (s != null && !s.World.Battle && !battleRequested && battleArg != "here"
                     && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
@@ -306,8 +319,10 @@ namespace FFXU.Runtime.UI.Battle
                 Finish(false, "target picker did not open after Confirm on Attack");
                 yield break;
             }
-            // Wait a few frames so BattleMenuView.Render populates _targetIds and _otherIds before AimWalk runs.
-            yield return WaitFrames(6);
+            // Wait 1.0s (as AimAxesCheck does) so FFX finishes opening the target picker and accepts D-pad side swap.
+            double settleTarget = Time.realtimeSinceStartupAsDouble + 1.0;
+            while (CheckAlive() && Time.realtimeSinceStartupAsDouble < settleTarget) yield return null;
+            if (_finish) yield break;
 
             // Aim at chosen party member (swaps side to party automatically via AimWalk)
             BattleData.Shared.PickTarget?.Invoke(chosen.Battler, false);
@@ -754,17 +769,30 @@ namespace FFXU.Runtime.UI.Battle
             string prefix = GameSettings.Arg("wg-prefix") ?? ("boss-" + battleArg.Replace(',', '-'));
             bool openGeneaux = GameSettings.Flag("wg-geneaux-open");
             int settleFrames = 0;
+            double inBattleSince = -1;
+            double nextIntroTap = 0;
             while (CheckAlive())
             {
                 var s = host.View.Current;
                 if (s != null && s.World.Battle && BattleHudView.Current is { } hud && Ui.Instance is { } ui && BattleData.Shared.View.InBattle)
                 {
+                    if (inBattleSince < 0) inBattleSince = Time.realtimeSinceStartupAsDouble;
                     if (ui.Battle.Commands.Cursor >= 0 && hud.Bar.Rows > 0 && hud.Bar.Animating == 0
                         && hud.Portraits.InUseCount > 0 && hud.Portraits.Pending == 0)
                     {
                         if (++settleFrames >= 30) break;
                     }
-                    else settleFrames = 0;
+                    else
+                    {
+                        settleFrames = 0;
+                        // Advance battle-start dialogue (e.g. Sinspawn Echuilles intro) once in battle > 3s.
+                        double nowT = Time.realtimeSinceStartupAsDouble;
+                        if (nowT - inBattleSince > 3.0 && nowT >= nextIntroTap)
+                        {
+                            host.TapUpdates(Confirm, 2);
+                            nextIntroTap = nowT + 1.2;
+                        }
+                    }
                 }
                 else if (s != null && !s.World.Battle && !battleRequested && battleArg != "here"
                     && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
@@ -901,17 +929,30 @@ namespace FFXU.Runtime.UI.Battle
             bool battleRequested = false;
             string battleArg = GameSettings.Arg("battle") ?? "3,0,0";
             int settleFrames = 0;
+            double inBattleSince = -1;
+            double nextIntroTap = 0;
             while (CheckAlive())
             {
                 var s = host.View.Current;
                 if (s != null && s.World.Battle && BattleHudView.Current is { } hud && Ui.Instance is { } ui && BattleData.Shared.View.InBattle)
                 {
+                    if (inBattleSince < 0) inBattleSince = Time.realtimeSinceStartupAsDouble;
                     if (ui.Battle.Commands.Cursor >= 0 && hud.Bar.Rows > 0 && hud.Bar.Animating == 0
                         && hud.Portraits.InUseCount > 0 && hud.Portraits.Pending == 0)
                     {
                         if (++settleFrames >= 30) break;
                     }
-                    else settleFrames = 0;
+                    else
+                    {
+                        settleFrames = 0;
+                        // Advance battle-start dialogue (e.g. Sinspawn Echuilles intro) once in battle > 3s.
+                        double nowT = Time.realtimeSinceStartupAsDouble;
+                        if (nowT - inBattleSince > 3.0 && nowT >= nextIntroTap)
+                        {
+                            host.TapUpdates(Confirm, 2);
+                            nextIntroTap = nowT + 1.2;
+                        }
+                    }
                 }
                 else if (s != null && !s.World.Battle && !battleRequested && battleArg != "here"
                     && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
@@ -940,7 +981,8 @@ namespace FFXU.Runtime.UI.Battle
             double openWait = Time.realtimeSinceStartupAsDouble + 4.0;
             while (CheckAlive() && Time.realtimeSinceStartupAsDouble < openWait && host.View.Current?.Menus.BattleTarget is not { Open: true })
                 yield return null;
-            yield return WaitFrames(15);
+            double settleOpen = Time.realtimeSinceStartupAsDouble + 1.0;
+            while (CheckAlive() && Time.realtimeSinceStartupAsDouble < settleOpen) yield return null;
 
             // Check a party member off-camera first (while camera looks at enemies)
             int offParty = FindOffscreenBattler(host.View.Current!, view, wantMonster: false, out bool partyCulled, out bool partySkinVisible);
@@ -1004,7 +1046,8 @@ namespace FFXU.Runtime.UI.Battle
                 {
                     if (a.Slot != b.Slot) continue;
                     bool vis = IsAnySkinVisible((ushort)a.Slot);
-                    Debug.Log($"ffx weapon-group offscreen state: battler {b.Index} ({a.Model}) monster={b.Monster} drawn={a.Drawn} hidden=0x{a.Hidden:x} flags=0x{a.Flags:x} culled={GameStateView.CulledByGameCamera(a, snapNow.Effects.Magic)} skinVisible={vis}");
+                    bool bCam = GameStateView.HiddenByBattleCamera(a, snapNow.Effects.Magic);
+                    Debug.Log($"ffx weapon-group offscreen state: battler {b.Index} ({a.Model}) monster={b.Monster} drawn={a.Drawn} hidden=0x{a.Hidden:x} flags=0x{a.Flags:x} culled={GameStateView.CulledByGameCamera(a, snapNow.Effects.Magic)} battleCamHidden={bCam} skinVisible={vis}");
                     break;
                 }
             }
@@ -1043,6 +1086,36 @@ namespace FFXU.Runtime.UI.Battle
 
             Debug.Log(FormattableString.Invariant(
                 $"ffx weapon-group offscreen motion battler {offEnemy} (culledByGame={enemyCulledByGame}, skinVisible={enemySkinVisible}, culledDrawnLast={portraits.CulledDrawnLast}): before diff={diffBefore:F5}, after diff={diffAfter:F5}"));
+
+            // Also run one attack turn so we observe any MsSetChrVisibleCamera (hidden=0x12) frames in live battle.
+            if (host.View.Current?.Menus.BattleTarget is { Open: true })
+            {
+                BattlePortraits.OffscreenFreeze = false;
+                BattleData.Shared.PickTarget?.Invoke(offEnemy, true);
+                double actEnd = Time.realtimeSinceStartupAsDouble + 6.0;
+                int camHiddenFrames = 0, culledDrawnTotal = 0;
+                while (CheckAlive() && Time.realtimeSinceStartupAsDouble < actEnd)
+                {
+                    var curS = host.View.Current;
+                    if (curS != null)
+                    {
+                        bool anyHidden = false;
+                        for (int i = 0; i < view.BattlerCount; i++)
+                        {
+                            var b = view.Battlers[i];
+                            if (b.Slot < 0 || !b.Shown || b.Dead) continue;
+                            foreach (var a in curS.Actors)
+                                if (a.Slot == b.Slot && (GameStateView.HiddenByBattleCamera(a, curS.Effects.Magic) || GameStateView.CulledByGameCamera(a, curS.Effects.Magic)))
+                                { anyHidden = true; break; }
+                            if (anyHidden) break;
+                        }
+                        if (anyHidden) camHiddenFrames++;
+                        culledDrawnTotal += portraits.CulledDrawnLast;
+                    }
+                    yield return null;
+                }
+                Debug.Log($"ffx weapon-group offscreen action probe: camHiddenFrames={camHiddenFrames}, culledDrawnTotal={culledDrawnTotal}");
+            }
 
             if (_costSeconds > 0)
             {
@@ -1084,7 +1157,7 @@ namespace FFXU.Runtime.UI.Battle
                 foreach (var a in cur.Actors)
                 {
                     if (a.Slot != b.Slot) continue;
-                    bool culled = GameStateView.CulledByGameCamera(a, cur.Effects.Magic);
+                    bool culled = GameStateView.CulledByGameCamera(a, cur.Effects.Magic) || GameStateView.HiddenByBattleCamera(a, cur.Effects.Magic);
                     bool sVis = IsAnySkinVisible(a.Slot);
                     bool offFrustum = planes != null && !GeometryUtility.TestPlanesAABB(planes, new Bounds(GameStateView.FieldPoint(a.Position) + Vector3.up * 5f, Vector3.one * 8f));
                     if (culled) { culledByGame = true; skinVisible = sVis; return b.Index; }

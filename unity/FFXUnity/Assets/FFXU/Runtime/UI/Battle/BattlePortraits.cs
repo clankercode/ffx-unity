@@ -224,7 +224,7 @@ namespace FFXU.Runtime.UI.Battle
                     for (int i = 0; i < Cells; i++)
                     {
                         if (!InUse(_cells[i])) continue;
-                        if (v.Find(_cells[i].Battler) is not { Slot: >= 0, Shown: true } b) continue;
+                        if (v.Find(_cells[i].Battler) is not { Slot: >= 0, Shown: true, Dead: false } b) continue;
                         _portraitSlots.Add((ushort)b.Slot);
                         if (!ActorGroup.Disabled) ActorGroup.CollectHeldSlots(s.Actors, b.Slot, _portraitSlots);
                     }
@@ -234,11 +234,13 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         /// <summary>
-        /// Lane B108: whether an actor is visible for CTB avatar rendering — either drawn normally by the game or
-        /// culled only by the game's camera (its animation and bones stay live in the snapshot).
+        /// Lane B108: whether an actor is visible for CTB avatar rendering — either drawn normally by the game,
+        /// culled only by <c>Ch_CullByDistance</c>, or hidden only by the battle camera (<c>MsSetChrVisibleCamera</c>,
+        /// <c>HIDE_BATTLE | HIDE_EFFECT</c>) while its bones stay live in the snapshot.
         /// </summary>
         internal static bool PortraitVisible(Actor actor, int magic) =>
-            GameStateView.Drawn(actor) || (!OffscreenFreeze && GameStateView.CulledByGameCamera(actor, magic));
+            GameStateView.Drawn(actor)
+            || (!OffscreenFreeze && (GameStateView.CulledByGameCamera(actor, magic) || GameStateView.HiddenByBattleCamera(actor, magic)));
 
         private void BeforeRendering(ScriptableRenderContext context, List<UnityEngine.Camera> cameras)
         {
