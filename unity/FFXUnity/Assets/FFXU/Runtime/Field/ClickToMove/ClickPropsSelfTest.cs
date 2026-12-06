@@ -111,7 +111,7 @@ namespace FFXU.Runtime.Field.ClickToMove
             GameStateView.ActorFrame? prop = null, holder = null;
             Vector2 propScreen = default;
             int holderWorker = -1;
-            for (int approach = 0; approach < 3; approach++)
+            for (int approach = 0; approach < 4; approach++)
             {
                 // View.Actors() refills one shared list: copy it before nesting loops over it
                 var now = new List<GameStateView.ActorFrame>(host.View.Actors());
@@ -143,6 +143,18 @@ namespace FFXU.Runtime.Field.ClickToMove
                     Vector3 p = PlayerPos(host);
                     if (Flat(p - last) > 1.2f) { last = p; moved = Time.realtimeSinceStartupAsDouble; }
                     else if (Time.realtimeSinceStartupAsDouble - moved > StallSeconds) { ctrl.StopWalk(WalkCancelReason.Stuck); break; }
+                }
+                // the walk can cross one of the room's own scene triggers (save 79: Datto calls out on the way to the
+                // workers): confirm through its lines until the player has control again
+                double talkEnd = Time.realtimeSinceStartupAsDouble + 25.0;
+                int confirms = 0;
+                while (!Late() && Time.realtimeSinceStartupAsDouble < talkEnd && host.View.Current is { } cs
+                       && (cs.Messages.Count > 0 || !cs.World.PlayerControl))
+                {
+                    if (confirms++ == 0) Debug.Log("ffx click-props: a scene took control on the way; confirming through it");
+                    host.TapUpdates(GameInput.ConfirmAction, 2);
+                    double next = Time.realtimeSinceStartupAsDouble + 0.6;
+                    while (Time.realtimeSinceStartupAsDouble < next) yield return null;
                 }
                 // the game's camera follows a while after the walk
                 double still = Time.realtimeSinceStartupAsDouble + 2.5;
@@ -185,6 +197,22 @@ namespace FFXU.Runtime.Field.ClickToMove
         private IEnumerator HoverAndClick(GameHost host, ClickToMoveController ctrl, Camera cam, GameStateView.ActorFrame pf,
             GameStateView.ActorFrame hfr, Vector2 propScreen, int holderWorker, Func<bool> Late)
         {
+            // 0. what a click on the holder's body and on the floor beside them would pick (rays only, no click)
+            var world3 = StateView3D.Instance!;
+            if (TryCenter(world3, hfr.Actor.Slot, out Vector3 bodyC))
+            {
+                Vector3 bs = cam.WorldToScreenPoint(bodyC);
+                bool bp = ctrl.PickTalkForTest(cam.ScreenPointToRay(bs), out TalkTargetInfo bt);
+                Debug.Log(FormattableString.Invariant(
+                    $"ffx click-props: the holder's body at screen ({bs.x:F0},{bs.y:F0}) picks {(bp ? $"worker {bt.WorkerId} slot {bt.ActorSlot}" : "no talk target")}"));
+                Vector3 fs = cam.WorldToScreenPoint(hfr.Root.Origin + cam.transform.right * 14f);
+                Ray fr = cam.ScreenPointToRay(fs);
+                bool fp = ctrl.PickTalkForTest(fr, out TalkTargetInfo ft);
+                bool floor = ctrl.Nav != null && ctrl.Nav.Raycast(fr, out WalkRayHit fh, WalkMeshNav.DefaultSnapRadius) && !fh.Snapped;
+                Debug.Log(FormattableString.Invariant(
+                    $"ffx click-props: the floor beside them at screen ({fs.x:F0},{fs.y:F0}) picks {(fp ? $"worker {ft.WorkerId} slot {ft.ActorSlot}" : "no talk target")}, open floor under it {floor}"));
+            }
+
             // 1. hover the prop
             Move(propScreen - new Vector2(5f, 5f));
             yield return Frames(2);
