@@ -1,7 +1,6 @@
 // FFXU (lane B62, lua-mods): the mod loader, its sandbox and API version 1, without the game.
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using FFXU.Modding;
@@ -38,6 +37,18 @@ namespace FFXU.Tests
             public string RequestSpeed(double speed) { Calls.Add("speed " + speed); return SpeedRefusal; }
             public string RequestPause(object owner, bool on) { Calls.Add("pause " + on); return PauseRefusal; }
             public string RequestQuickSave() { Calls.Add("save"); return "no saving here"; }
+            public readonly Dictionary<string, string> Keys = new Dictionary<string, string>();
+            public string BindKey(string modId, string modName, string name, string key, string label)
+            {
+                if (key == "F7") return "FFXU (reserved)";
+                foreach (var kv in Keys) if (kv.Value == key && kv.Key != modId + "/" + name) return "held by " + kv.Key;
+                Keys[modId + "/" + name] = key;
+                return null;
+            }
+            public void ReleaseKeys(string modId)
+            {
+                foreach (var k in new List<string>(Keys.Keys)) if (k.StartsWith(modId + "/", StringComparison.Ordinal)) Keys.Remove(k);
+            }
 
             public List<string> Logs(string modId)
             {
@@ -145,7 +156,7 @@ namespace FFXU.Tests
         [TestCase("id = \"m\"\nversion = \"1\"\napi = 1\n", "name")]
         [TestCase("id = \"m\"\nname = \"x\"\napi = 1\n", "version")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\n", "api")]
-        [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 2\n", "API 2")]
+        [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 3\n", "API 3")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 0\n", "api")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = \"1\"\n", "api")]
         [TestCase("id = \"other\"\nname = \"x\"\nversion = \"1\"\napi = 1\n", "folder")]
@@ -308,16 +319,16 @@ ffxu.log('map ' .. ffxu.state.map .. ' ' .. ffxu.state.map_name .. ' ' .. ffxu.s
             Write("pcall-loop", "ffxu.on('update', function() while true do pcall(function() while true do end end) end end)");
             Write("zz-fine", "ffxu.on('update', function() ffxu.log('still here') end)");
             var host = Load();
-            var clock = Stopwatch.StartNew();
             host.Fire(ModEvent.Update);
-            double ms = clock.Elapsed.TotalMilliseconds;
             Assert.That(host.Find("loop").Running, Is.False);
             Assert.That(host.Find("loop").Error, Does.Contain("budget"));
             Assert.That(host.Find("pcall-loop").Running, Is.False, "a pcall doesn't catch the budget");
             Assert.That(host.Find("pcall-loop").Error, Does.Contain("budget"));
             Assert.That(host.Find("zz-fine").Running, Is.True);
             Assert.That(_services.Logs("zz-fine"), Does.Contain("still here"));
-            Assert.That(ms, Is.LessThan(2 * ModHost.EventBudgetMs + 50), "both loops stopped near their 4 ms budgets");
+            // lane B91: counted in steps, not wall-clock time (a loaded machine stretched the clock and failed it)
+            Assert.That(host.Find("loop").BudgetSteps, Is.LessThan(ModBudget.MostInstructions), "stopped by its time budget, before the hard cap");
+            Assert.That(host.Find("pcall-loop").BudgetSteps, Is.LessThan(ModBudget.MostInstructions));
         }
 
         [Test]
@@ -341,6 +352,83 @@ ffxu.log('map ' .. ffxu.state.map .. ' ' .. ffxu.state.map_name .. ' ' .. ffxu.s
         }
 
         [Test]
+        public void WarmUpCallsGetTheLoadBudgetThenTheEventBudget()
+        {
+            // lane B91: a mod's first calls after loading also pay one-time warm-up; they get the load budget, then 4 ms
+            Write("slowish", @"
+local n = 0
+ffxu.on('update', function()
+  n = n + 1
+  local t, i = os.clock(), 0
+  -- 20 ms and real work (past ModBudget.FreeSteps): over an event's budget, under the load budget
+  while os.clock() - t < 0.02 or i < 30000 do i = i + 1 end
+  ffxu.log('call ' .. n)
+end)");
+            // a roomy load budget: a loaded test box can take over 100 ms for the 30,000 steps; the switch is the check
+            double loadBudget = ModHost.LoadBudgetMs;
+            ModHost.LoadBudgetMs = 2000;
+            try
+            {
+                var host = Load();
+                for (int i = 0; i < ModHost.WarmUpCalls; i++) host.Fire(ModEvent.Update);
+                Assert.That(host.Find("slowish").Running, Is.True, host.Find("slowish").Error);
+                Assert.That(_services.Logs("slowish"), Does.Contain("call " + ModHost.WarmUpCalls));
+                host.Fire(ModEvent.Update);
+                Assert.That(host.Find("slowish").Running, Is.False, "past the warm-up the event budget applies");
+                Assert.That(host.Find("slowish").Error, Does.Contain("budget"));
+            }
+            finally { ModHost.LoadBudgetMs = loadBudget; }
+        }
+
+        [Test]
+        public void AHostPauseAloneDoesNotStopACall()
+        {
+            // lane B91: a call whose time ran out while it had done little work was held up by the host (a GC pause, a
+            // loaded CPU), not by itself: it is not stopped; past FreeSteps of work the clock is the budget again
+            var budget = new ModBudget();
+            budget.Begin(0); // the deadline has already passed
+            long n = 0;
+            while (n < ModBudget.FreeSteps - ModBudget.ClockEvery) { Assert.That(budget.IsPauseRequested(), Is.False); n++; }
+            Assert.That(budget.Tripped, Is.False, "a little work over the clock is let through");
+            Assert.Throws<MoonSharp.Interpreter.ScriptRuntimeException>(() => { for (int i = 0; i < 2 * ModBudget.ClockEvery; i++) budget.IsPauseRequested(); });
+            Assert.That(budget.Tripped, Is.True, "past FreeSteps the budget's clock stops it");
+            budget.End();
+        }
+
+        [Test]
+        public void SlowNativeCallsCannotHideUnderFreeSteps()
+        {
+            // A mod calling heavy string ops or large UI specs in a short loop (< FreeSteps Lua instructions) must still
+            // count its native work and stop once its time budget expires.
+            Write("rep-loop", "local s = string.rep('a', 400000) ffxu.on('update', function() for i = 1, 2000 do local _ = string.rep('x', 400000) end end)", Toml2("rep-loop"));
+            Write("cat-loop", "local s = string.rep('a', 400000) ffxu.on('update', function() for i = 1, 2000 do local _ = s .. s end end)", Toml2("cat-loop"));
+            Write("up-loop", "local s = string.rep('a', 400000) ffxu.on('update', function() for i = 1, 2000 do local _ = string.upper(s) end end)", Toml2("up-loop"));
+            Write("ui-big", @"
+local rows = {} for i = 1, 64 do rows[i] = 'row ' .. i end
+local items = {} for i = 1, 48 do items[i] = {'list', rows} end
+ffxu.on('update', function() for i = 1, 200 do ffxu.ui.window('w', { items = items }) end end)", Toml2("ui-big"));
+            var host = Load();
+            // Spend warm-up calls so the normal event budget applies (tight budgets keep the test fast).
+            double prevLoad = ModHost.LoadBudgetMs, prevEvent = ModHost.EventBudgetMs;
+            ModHost.LoadBudgetMs = 50;
+            ModHost.EventBudgetMs = 1;
+            try
+            {
+                for (int i = 0; i < ModHost.WarmUpCalls + 1; i++)
+                {
+                    host.BeginFrame();
+                    host.Fire(ModEvent.Update);
+                }
+            }
+            finally { ModHost.LoadBudgetMs = prevLoad; ModHost.EventBudgetMs = prevEvent; }
+            foreach (var id in new[] { "rep-loop", "cat-loop", "up-loop", "ui-big" })
+            {
+                Assert.That(host.Find(id).Running, Is.False, id + " must be stopped by its budget");
+                Assert.That(host.Find(id).Error, Does.Contain("budget"), id + ": " + host.Find(id).Error);
+            }
+        }
+
+        [Test]
         public void NativeCapsStopHugeAllocationsAndPatternDos()
         {
             Write("concat", "local s = string.rep('x', 500000); ffxu.on('update', function() local _ = table.concat({s, s, s}) end)");
@@ -352,9 +440,7 @@ ffxu.log('map ' .. ffxu.state.map .. ' ' .. ffxu.state.map_name .. ' ' .. ffxu.s
             Write("coro", "ffxu.on('update', function() local co = coroutine.create(function() while true do end end); coroutine.resume(co) end)");
             Write("zz-ok", "ffxu.on('update', function() ffxu.log('still alive') end)");
             var host = Load();
-            var clock = Stopwatch.StartNew();
             host.Fire(ModEvent.Update);
-            double ms = clock.Elapsed.TotalMilliseconds;
             Assert.That(host.Find("concat").Running, Is.False);
             Assert.That(host.Find("concat").Error, Does.Contain("1 MiB"));
             Assert.That(host.Find("unpack").Running, Is.False);
@@ -370,7 +456,10 @@ ffxu.log('map ' .. ffxu.state.map .. ' ' .. ffxu.state.map_name .. ' ' .. ffxu.s
             Assert.That(host.Find("coro").Error, Does.Contain("budget"));
             Assert.That(host.Find("zz-ok").Running, Is.True);
             Assert.That(_services.Logs("zz-ok"), Does.Contain("still alive"));
-            Assert.That(ms, Is.LessThan(100), "all native/budget probes cut off quickly without hanging");
+            // lane B91: the work each runaway did, counted in steps (Lua instructions + native checks × 256), not wall-clock
+            // time, so a loaded machine can't fail it: the pattern stops within its budget's steps, far under the hard cap
+            foreach (var id in new[] { "pattern", "coro", "recurse" })
+                Assert.That(host.Find(id).BudgetSteps, Is.LessThan(ModBudget.MostInstructions), id + " ran to the hard cap: never cut off");
         }
 
         [Test]
@@ -439,8 +528,19 @@ ffxu.on('update', function()
   ffxu.log(table.concat(t, ',') .. ':' .. s)
 end)");
 
-            var host = Load();
-            host.Fire(ModEvent.Update);
+            // the caps under test are depth caps: on a busy machine the 100 ms load budget and the 4 ms event budget
+            // must not trip first (coro-nest's 35 coroutines tripped each once under load); the budgets have their own
+            // tests, which count steps
+            double loadBudget = ModHost.LoadBudgetMs, eventBudget = ModHost.EventBudgetMs;
+            ModHost.LoadBudgetMs = 2000;
+            ModHost.EventBudgetMs = 2000;
+            ModHost host;
+            try
+            {
+                host = Load();
+                host.Fire(ModEvent.Update);
+            }
+            finally { ModHost.LoadBudgetMs = loadBudget; ModHost.EventBudgetMs = eventBudget; }
 
             Assert.That(host.Find("sort-cmp").Running, Is.False);
             Assert.That(host.Find("sort-cmp").Error, Does.Contain("too deeply nested"));
@@ -608,7 +708,7 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
         public void AnErrorStopsOnlyItsMod()
         {
             Write("a-bad", "ffxu.on('update', function() error('boom') end) ffxu.ui.panel('Bad', 'x') ffxu.request.pause(true)");
-            Write("b-api2", "", Toml("b-api2", 2));
+            Write("b-api2", "", Toml("b-api2", 3));
             Write("c-syntax", "this is not lua");
             Write("d-good", "ffxu.on('update', function() ffxu.log('ok') end)");
             Write("e-nomain", null);
@@ -619,7 +719,7 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
             Assert.That(host.Find("a-bad").Error, Does.Contain("boom"));
             Assert.That(_services.Panels.ContainsKey("a-bad"), Is.False, "its panel went");
             Assert.That(_services.Calls, Does.Contain("pause False"), "its pause was let go");
-            Assert.That(host.Find("b-api2").Error, Does.Contain("API 2"));
+            Assert.That(host.Find("b-api2").Error, Does.Contain("API 3"));
             Assert.That(host.Find("c-syntax").Running, Is.False);
             Assert.That(host.Find("e-nomain").Error, Does.Contain("main.lua"));
             Assert.That(host.Find("d-good").Running, Is.True);
@@ -706,6 +806,591 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
             Assert.That(_services.Panels, Is.Empty);
             Assert.That(host.Mods, Is.Empty);
             Assert.That(host.Handles(ModEvent.Update), Is.False);
+        }
+
+        // ---- API version 2 (lane B91) -------------------------------------------------------------------------------
+
+        private static string Toml2(string id, string extra = "") => Toml(id, 2, extra);
+
+        private ModWindow Window(ModHost host, string mod, string id)
+        {
+            foreach (var w in host.Find(mod).OpenWindows) if (w.Id == id) return w;
+            return null;
+        }
+
+        [Test]
+        public void AnApi1ModKeepsApi1()
+        {
+            Write("old", "ffxu.log(tostring(ffxu.ui.window) .. ' ' .. tostring(ffxu.store) .. ' ' .. tostring(ffxu.keys) .. ' ' .. tostring(ffxu.state.story) .. ' ' .. tostring(ffxu.state.enemies) .. ' ' .. type(ffxu.state.battlers))" +
+                " ffxu.log(tostring(pcall(ffxu.on, 'turn', print)))" +
+                " ffxu.on('battle_end', function(...) ffxu.log('end ' .. select('#', ...) .. ' ' .. tostring(select(1, ...))) end)" +
+                " ffxu.ui.panel('Old', {'still here'})");
+            var host = Load();
+            Assert.That(host.Find("old").Running, Is.True, host.Find("old").Error);
+            host.Fire(ModEvent.BattleEnd, 9.5, "won");
+            var logs = _services.Logs("old");
+            // API 2's calls and fields (including enemies) are not there; ffxu.state.battlers is (lane B92 gave it to API 1)
+            Assert.That(logs[0], Is.EqualTo("nil nil nil nil nil table"));
+            Assert.That(logs[1], Is.EqualTo("false"), "an API 1 mod can't take API 2 events");
+            Assert.That(logs, Does.Contain("end 1 9.5"), "API 1 battle_end receives only seconds");
+            Assert.That(_services.Panels["old"], Is.EqualTo("Old|still here"));
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void AWindowHoldsEveryKindOfElement()
+        {
+            Write("ui", @"
+ffxu.ui.window('main', {
+  title = 'Encounters', anchor = 'top_left', x = 10, y = 20, width = 240, show = {'field', 'battle'},
+  items = {
+    {'text', 'Hello', size = 18, color = 'gold', bold = true, align = 'center'},
+    {'row', 'Battles', '3', id = 'count'},
+    {'bar', 0.5, label = 'HP', value = '260/520', color = '#ff8800'},
+    {'button', 'Reset', on_click = function() ffxu.log('clicked') end},
+    {'list', {'one', 'two', 'three'}, selected = 2, on_select = function(i) ffxu.log('picked ' .. i) end},
+    {'space', 6},
+  },
+})", Toml2("ui"));
+            var host = Load();
+            Assert.That(host.Find("ui").Running, Is.True, host.Find("ui").Error);
+            var w = Window(host, "ui", "main");
+            Assert.That(w, Is.Not.Null);
+            Assert.That(w.Title, Is.EqualTo("Encounters"));
+            Assert.That(w.Anchor, Is.EqualTo(ModAnchor.TopLeft));
+            Assert.That((w.X, w.Y, w.Width), Is.EqualTo((10f, 20f, 240f)));
+            Assert.That(w.Show, Is.EqualTo(ModShow.Field | ModShow.Battle));
+            Assert.That(w.Count, Is.EqualTo(6));
+            Assert.That(w.Interactive, Is.True);
+            Assert.That(w.Items[0].Kind, Is.EqualTo(ModItemKind.Text));
+            Assert.That((w.Items[0].Size, w.Items[0].Bold, w.Items[0].Align, w.Items[0].Color), Is.EqualTo((18, true, 1, 0xffe1aaffu)));
+            Assert.That((w.Items[1].Text, w.Items[1].Value, w.Items[1].Id), Is.EqualTo(("Battles", "3", "count")));
+            Assert.That((w.Items[2].Number, w.Items[2].Value, w.Items[2].Color), Is.EqualTo((0.5, "260/520", 0xff8800ffu)));
+            Assert.That(w.Items[4].Rows, Is.EqualTo(new[] { "one", "two", "three" }));
+            Assert.That(w.Items[4].Selected, Is.EqualTo(2));
+            Assert.That(w.Items[5].Number, Is.EqualTo(6));
+            host.Click(w, 3);
+            host.Click(w, 4, 3);
+            Assert.That(_services.Logs("ui"), Does.Contain("clicked"));
+            Assert.That(_services.Logs("ui"), Does.Contain("picked 3"));
+            Assert.That(w.Items[4].Selected, Is.EqualTo(3), "a click selects the row");
+            host.Click(w, 4, 9); // no such row: nothing
+            Assert.That(_services.Logs("ui").FindAll(l => l.StartsWith("picked", StringComparison.Ordinal)).Count, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void OnlyChangedElementsAreMarked()
+        {
+            Write("diff", @"
+local n = 0
+local function draw()
+  ffxu.ui.window('w', { items = { {'text', 'Title'}, {'row', 'Count', tostring(n), id = 'n'} } })
+end
+draw()
+ffxu.on('update', function() draw() end)
+ffxu.on('battle_start', function() n = n + 1 draw() end)
+ffxu.on('map_loaded', function() ffxu.ui.set('w', 'n', 'set ' .. n) end)", Toml2("diff"));
+            var host = Load();
+            var w = Window(host, "diff", "w");
+            // the view drew it: clear the marks as ModWindows does
+            w.LayoutDirty = w.Dirty = false;
+            foreach (var it in w.Items) it.Dirty = false;
+            host.Fire(ModEvent.Update);
+            Assert.That(w.Dirty || w.LayoutDirty || w.Items[0].Dirty || w.Items[1].Dirty, Is.False, "the same spec changes nothing");
+            host.Fire(ModEvent.BattleStart);
+            Assert.That(w.Dirty, Is.True);
+            Assert.That(w.LayoutDirty, Is.False, "same kinds: no relayout");
+            Assert.That(w.Items[0].Dirty, Is.False);
+            Assert.That(w.Items[1].Dirty, Is.True);
+            Assert.That(w.Items[1].Value, Is.EqualTo("1"));
+            w.Dirty = false; w.Items[1].Dirty = false;
+            host.Fire(ModEvent.MapLoaded, 7, "Besaid");
+            Assert.That(w.Items[1].Value, Is.EqualTo("set 1"));
+            Assert.That(w.Items[1].Dirty, Is.True);
+            // Calling SetItemValue with the same value leaves the item clean and allocates 0 B on the C# side.
+            w.Dirty = false; w.Items[1].Dirty = false;
+            var mod = host.Find("diff");
+            var same = MoonSharp.Interpreter.DynValue.NewString("set 1");
+            Allocations.None("ModHost.SetItemValue unchanged", () => host.SetItemValue(mod, "w", "n", same));
+            Assert.That(w.Dirty || w.Items[1].Dirty, Is.False, "unchanged set leaves window clean");
+        }
+
+        [Test]
+        public void WindowSpecsAreChecked()
+        {
+            Write("bad", @"
+local function try(f) local ok, e = pcall(f) ffxu.log(tostring(ok) .. ' ' .. tostring(e)) end
+try(function() ffxu.ui.window('a', { anchor = 'middle' }) end)
+try(function() ffxu.ui.window('a', { items = { {'blink', 'x'} } }) end)
+try(function() ffxu.ui.window('a', { items = { {'text', 'x', color = 'plaid'} } }) end)
+try(function() ffxu.ui.window('a', { show = 'cutscenes' }) end)
+try(function() ffxu.ui.window('a', { items = { {'image', '../../etc/x.png'} } }) end)
+try(function() ffxu.ui.window('a', { items = { {'image', 'missing.png'} } }) end)
+try(function() ffxu.ui.window('a', { items = { {'image', 'notes.txt'} } }) end)
+local items = {} for i = 1, 49 do items[i] = {'text', 'x'} end
+try(function() ffxu.ui.window('a', { items = items }) end)
+for i = 1, 16 do ffxu.ui.window('w' .. i, {}) end
+try(function() ffxu.ui.window('w17', {}) end)
+ffxu.log('close ' .. tostring(ffxu.ui.close('w1')) .. ' ' .. tostring(ffxu.ui.close('w1')))
+ffxu.log('set ' .. tostring(ffxu.ui.set('nope', 'x', 1)))", Toml2("bad"));
+            var host = Load();
+            Assert.That(host.Find("bad").Running, Is.True, host.Find("bad").Error);
+            var logs = _services.Logs("bad");
+            string[] want = { "anchor must be", "no kind 'blink'", "color must be", "show must be", "not a .png file inside", "missing.png is missing",
+                "not a .png file inside", "48 items at most", "16 windows at most" };
+            for (int i = 0; i < want.Length; i++)
+            {
+                Assert.That(logs[i], Does.StartWith("false"), logs[i]);
+                Assert.That(logs[i], Does.Contain(want[i]), logs[i]);
+            }
+            Assert.That(logs, Does.Contain("close true false"));
+            Assert.That(logs, Does.Contain("set false"));
+            Assert.That(host.Find("bad").OpenWindows.Count, Is.EqualTo(15));
+        }
+
+        private static byte[] PngHeader(int width, int height) => new byte[]
+        {
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+            0x00, 0x00, 0x00, 0x0d, (byte)'I', (byte)'H', (byte)'D', (byte)'R',
+            (byte)(width >> 24), (byte)(width >> 16), (byte)(width >> 8), (byte)width,
+            (byte)(height >> 24), (byte)(height >> 16), (byte)(height >> 8), (byte)height,
+        };
+
+        [Test]
+        public void AnImageMustStayInsideTheModsFolder()
+        {
+            if (Path.DirectorySeparatorChar != '/') Assert.Ignore("Unix symlink test");
+            string outside = Path.Combine(Path.GetTempPath(), "ffxu-mod-png-" + Guid.NewGuid().ToString("N") + ".png");
+            File.WriteAllBytes(outside, PngHeader(16, 16));
+            try
+            {
+                Write("pic", "ffxu.log(tostring(pcall(ffxu.ui.window, 'a', { items = { {'image', 'leak.png'} } })))" +
+                    " ffxu.log(tostring(pcall(ffxu.ui.window, 'c', { items = { {'image', 'junk.png'} } })))" +
+                    " ffxu.log(tostring(pcall(ffxu.ui.window, 'd', { items = { {'image', 'bomb.png'} } })))" +
+                    " ffxu.ui.window('b', { items = { {'image', 'icon.png'} } })", Toml2("pic"));
+                File.WriteAllBytes(Path.Combine(_dir, "pic", "icon.png"), PngHeader(32, 32));
+                File.WriteAllBytes(Path.Combine(_dir, "pic", "junk.png"), new byte[] { 0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0 });
+                File.WriteAllBytes(Path.Combine(_dir, "pic", "bomb.png"), PngHeader(4096, 4096));
+                Assert.That(UnixSymlink(outside, Path.Combine(_dir, "pic", "leak.png")), Is.EqualTo(0));
+                var host = Load();
+                Assert.That(host.Find("pic").Running, Is.True, host.Find("pic").Error);
+                var logs = _services.Logs("pic");
+                Assert.That(logs.GetRange(0, 3), Is.EqualTo(new[] { "false", "false", "false" }), "symlink, non-PNG and >1024 px bomb refused");
+                Assert.That(Window(host, "pic", "b").Items[0].ImagePath, Is.EqualTo(Path.Combine(_dir, "pic", "icon.png")));
+            }
+            finally { File.Delete(outside); }
+        }
+
+        [Test]
+        public void TheUiBudgetStopsAModThatFloodsIt()
+        {
+            Write("flood", "ffxu.on('update', function() for i = 1, 1000 do pcall(ffxu.ui.window, 'w', {}) end end)", Toml2("flood"));
+            Write("coro-flood", "ffxu.on('update', function() local co = coroutine.create(function() for i = 1, 500 do ffxu.ui.window('w', {}) end end) coroutine.resume(co) end)", Toml2("coro-flood"));
+            Write("toast-flood", "ffxu.on('update', function() for i = 1, 500 do ffxu.ui.toast('x') end end)", Toml2("toast-flood"));
+            Write("zz-fine", "ffxu.on('update', function() ffxu.ui.window('w', { items = { {'text', 'ok'} } }) end)", Toml2("zz-fine"));
+            var host = Load();
+            host.BeginFrame();
+            host.Fire(ModEvent.Update);
+            Assert.That(host.Find("flood").Running, Is.False, "a pcall doesn't catch the UI budget");
+            Assert.That(host.Find("flood").Error, Does.Contain("UI budget"));
+            Assert.That(host.Find("flood").OpenWindows, Is.Empty, "its windows went with it");
+            Assert.That(host.Find("coro-flood").Running, Is.False, "coroutine.resume must not swallow the UI budget");
+            Assert.That(host.Find("coro-flood").Error, Does.Contain("UI budget"));
+            Assert.That(host.Find("toast-flood").Running, Is.False, "ffxu.ui.toast counts against the API 2 UI budget");
+            Assert.That(host.Find("toast-flood").Error, Does.Contain("UI budget"));
+            Assert.That(host.Find("zz-fine").Running, Is.True);
+            // the budget is per frame: the next frame starts again
+            for (int f = 0; f < 3; f++)
+            {
+                host.BeginFrame();
+                for (int i = 0; i < 100; i++) host.Fire(ModEvent.Update);
+                Assert.That(host.Find("zz-fine").Running, Is.True, host.Find("zz-fine").Error);
+            }
+        }
+
+        [Test]
+        public void TheStoreSurvivesReloadsAndBrokenScripts()
+        {
+            Write("keep", @"
+ffxu.store.count = (ffxu.store.count or 0) + 1
+ffxu.store.best = ffxu.store.best or { name = 'Tidus', list = {1, 2, 3} }
+ffxu.store.fn = function() end
+ffxu.log('count ' .. ffxu.store.count .. ' ' .. ffxu.store.best.name .. ' ' .. #ffxu.store.best.list .. ' ' .. tostring(ffxu.store.fn ~= nil))",
+                Toml2("keep"));
+            var host = Load();
+            host.Reload("keep");
+            host.Reload("keep");
+            var logs = _services.Logs("keep").FindAll(l => l.StartsWith("count", StringComparison.Ordinal));
+            Assert.That(logs, Is.EqualTo(new[] { "count 1 Tidus 3 true", "count 2 Tidus 3 true", "count 3 Tidus 3 true" }));
+            // a broken script keeps the store for the fixed one
+            File.WriteAllText(Path.Combine(_dir, "keep", "main.lua"), "this is not lua");
+            host.Reload("keep");
+            File.WriteAllText(Path.Combine(_dir, "keep", "main.lua"), "ffxu.log('after ' .. ffxu.store.count)");
+            host.Reload("keep");
+            Assert.That(_services.Logs("keep"), Does.Contain("after 3"));
+        }
+
+        [Test]
+        public void TheStoreHasACapAndCanBeSavedAcrossARestart()
+        {
+            string stores = Path.Combine(_dir, ".stores");
+            Write("big", "ffxu.store.n = (ffxu.store.n or 0) + 1 ffxu.log('n ' .. ffxu.store.n)" +
+                " if ffxu.store.n == 2 then for i = 1, 5000 do ffxu.store['k' .. i] = string.rep('x', 20) end end", Toml2("big"));
+            Write("saved", "ffxu.store.runs = (ffxu.store.runs or 0) + 1 ffxu.store.name = 'Yuna \"the summoner\"'" +
+                " ffxu.log('runs ' .. ffxu.store.runs .. ' ' .. ffxu.store.name)", Toml2("saved", "keep_store = true\n"));
+            var host = new ModHost(_services, _state, null, () => 0) { StoreFolder = stores };
+            host.LoadAll(_dir);
+            host.Reload("big");   // n 2, then over the cap
+            host.Reload("big");   // the oversized store wasn't kept: n starts again
+            Assert.That(_services.Logs("big").FindAll(l => l.StartsWith("n ", StringComparison.Ordinal)), Is.EqualTo(new[] { "n 1", "n 2", "n 1" }));
+            Assert.That(_services.Errors.Exists(e => e.Contains("ffxu.store not kept")), Is.True);
+            host.UnloadAll();
+            Assert.That(File.Exists(Path.Combine(stores, "saved" + ModHost.StoreFileSuffix)), Is.True);
+            Assert.That(File.Exists(Path.Combine(stores, "big" + ModHost.StoreFileSuffix)), Is.False, "only keep_store mods write a file");
+            // a new host is a restart: the saved store comes back from the file
+            var again = new ModHost(_services, _state, null, () => 0) { StoreFolder = stores };
+            again.LoadAll(_dir);
+            Assert.That(_services.Logs("saved"), Does.Contain("runs 2 Yuna \"the summoner\""));
+        }
+
+        [Test]
+        public void TheStoreRefusesCyclesDeepNestingAndCorruptFiles()
+        {
+            string stores = Path.Combine(_dir, ".stores");
+            Directory.CreateDirectory(stores);
+            // 1. Cycle + metatable __pairs on ffxu.store (raw pairs only; cycle hits depth cap, keep_store starts empty on reload)
+            Write("cyc", @"
+ffxu.store.runs = (ffxu.store.runs or 0) + 1
+ffxu.log('runs ' .. ffxu.store.runs)
+setmetatable(ffxu.store, { __pairs = function() while true do end end })
+if ffxu.store.runs == 2 then ffxu.store.loop = ffxu.store end", Toml2("cyc", "keep_store = true\n"));
+            // 2. Corrupt / hostile store files on disk: n:NaN, over entry cap, too deep, trailing garbage
+            Write("nan-file", "ffxu.log('nan ' .. tostring(ffxu.store.ok))", Toml2("nan-file", "keep_store = true\n"));
+            File.WriteAllText(Path.Combine(stores, "nan-file" + ModHost.StoreFileSuffix), "{\"n:NaN\":1,\"s:ok\":true}");
+            Write("many-file", "ffxu.log('many ' .. tostring(ffxu.store[1]))", Toml2("many-file", "keep_store = true\n"));
+            var sb = new System.Text.StringBuilder("{");
+            for (int i = 1; i <= ModHost.StoreEntries + 5; i++) { if (i > 1) sb.Append(','); sb.Append("\"n:").Append(i).Append("\":1"); }
+            sb.Append('}');
+            File.WriteAllText(Path.Combine(stores, "many-file" + ModHost.StoreFileSuffix), sb.ToString());
+            Write("deep-file", "ffxu.log('deep ' .. tostring(ffxu.store.a))", Toml2("deep-file", "keep_store = true\n"));
+            File.WriteAllText(Path.Combine(stores, "deep-file" + ModHost.StoreFileSuffix),
+                "{\"s:a\":{\"s:a\":{\"s:a\":{\"s:a\":{\"s:a\":{\"s:a\":{\"s:a\":{\"s:a\":{\"s:a\":1}}}}}}}}}");
+
+            var host = new ModHost(_services, _state, null, () => 0) { StoreFolder = stores };
+            host.LoadAll(_dir);
+            Assert.That(host.Find("nan-file").Running, Is.True, "n:NaN key ignored without crashing Load");
+            Assert.That(_services.Logs("nan-file"), Does.Contain("nan true"));
+            Assert.That(host.Find("many-file").Running, Is.True);
+            Assert.That(_services.Logs("many-file"), Does.Contain("many nil"), "over-cap store file refused cleanly");
+            Assert.That(host.Find("deep-file").Running, Is.True);
+            Assert.That(_services.Logs("deep-file"), Does.Contain("deep nil"), "over-depth store file refused cleanly");
+
+            host.Reload("cyc"); // runs 1 -> saved to disk -> runs 2 sets cycle
+            host.Reload("cyc"); // cycle refused -> starts empty (does not re-read old disk file)
+            Assert.That(_services.Logs("cyc").FindAll(l => l.StartsWith("runs ", StringComparison.Ordinal)),
+                Is.EqualTo(new[] { "runs 1", "runs 2", "runs 1" }));
+            // Standard JSON escapes round-trip cleanly too.
+            int at = 0;
+            var esc = (Dictionary<object, object>)ModHost.ReadJson("{\"s:x\":\"a\\nb\\tc\\/d\"}", ref at, 0);
+            Assert.That(esc["x"], Is.EqualTo("a\nb\tc/d"));
+        }
+
+        [Test]
+        public void KeyBindsGoThroughFfxuAndGoWithTheMod()
+        {
+            Write("keys", @"
+ffxu.log(tostring(ffxu.keys.bind('toggle', 'H', 'Show the counter')))
+ffxu.log(table.concat({tostring(ffxu.keys.bind('look', 'F7'))}, ' '))
+local ok, why = ffxu.keys.bind('look', 'F7') ffxu.log(tostring(ok) .. ' ' .. why)
+ffxu.log(tostring(pcall(ffxu.keys.bind, 'Bad Name', 'J')))
+ffxu.on('key', function(name) ffxu.log('key ' .. name) end)", Toml2("keys", "[settings.keys]\nmoved = \"K\"\n"));
+            var host = Load();
+            Assert.That(host.Find("keys").Running, Is.True, host.Find("keys").Error);
+            Assert.That(_services.Keys["keys/toggle"], Is.EqualTo("H"));
+            var logs = _services.Logs("keys");
+            Assert.That(logs[0], Is.EqualTo("true"));
+            Assert.That(logs[2], Is.EqualTo("false FFXU (reserved)"));
+            Assert.That(logs[3], Is.EqualTo("false"));
+            host.BoundKey("keys", "toggle");
+            Assert.That(_services.Logs("keys"), Does.Contain("key toggle"));
+            host.SetEnabled("keys", false);
+            Assert.That(_services.Keys.ContainsKey("keys/toggle"), Is.False, "a stopped mod's keys go");
+        }
+
+        [Test]
+        public void ThePlayersOwnKeyComesFromSettings()
+        {
+            Write("mine", "ffxu.keys.bind('toggle', 'H') ffxu.keys.bind('other', 'K')",
+                Toml2("mine", "[settings.keys]\ntoggle = \"J\"\nother = \"L\"\n"));
+            File.WriteAllText(Path.Combine(_dir, "mine", ModHost.SettingsFile), "[keys]\ntoggle = \"O\"\n");
+            Load();
+            Assert.That(_services.Keys["mine/toggle"], Is.EqualTo("O"), "settings.toml [keys] overrides mod.toml");
+            Assert.That(_services.Keys["mine/other"], Is.EqualTo("L"), "deep merge keeps sibling keys from mod.toml");
+        }
+
+        [Test]
+        public void TheBattlersAreReadOnlyAndHideUnscannedEnemies()
+        {
+            Write("bt", @"
+ffxu.on('update', function()
+  local s = ffxu.state
+  local parts = { tostring(s.turn), #s.battlers, #s.enemies, s.look, s.story, s.gil, s.play_time, s.room_code, s.entrance }
+  for _, b in ipairs(s.battlers) do
+    parts[#parts + 1] = b.name .. ':' .. tostring(b.hp) .. ':' .. tostring(b.revealed) .. ':' .. tostring(b.acting) .. ':' .. tostring(b.x)
+  end
+  ffxu.log(table.concat(parts, ' '))
+  ffxu.log(tostring(pcall(function() s.battlers[1].hp = 1 end)) .. ' ' .. tostring(pcall(table.insert, s.enemies, {})))
+end)", Toml2("bt"));
+            var host = Load();
+            _state.Story = 120; _state.Gil = 950; _state.PlayTime = 61; _state.RoomCode = "bs/bsil0300"; _state.Entrance = 2; _state.Classic = true;
+            _state.Battle = true; _state.Turn = 0;
+            _state.Battlers.Add(new ModBattler { Index = 0, Name = "Tidus", Hp = 400, MaxHp = 520, Acting = true, OnScreen = true, X = 0.25f, Y = 0.5f });
+            _state.Battlers.Add(new ModBattler { Index = 20, Name = "Condor", Hp = 100, MaxHp = 100, Enemy = true });
+            _state.Battlers.Add(new ModBattler { Index = 21, Name = "Dingo", Hp = 80, MaxHp = 125, Enemy = true, Revealed = true });
+            _state.Update = 2;
+            host.Fire(ModEvent.Update);
+            var logs = _services.Logs("bt");
+            Assert.That(logs[0], Does.StartWith("loaded"));
+            Assert.That(logs[1], Is.EqualTo("0 3 2 classic 120 950 61 bs/bsil0300 2 Tidus:400:true:true:0.25 Condor:nil:false:false:nil Dingo:80:true:false:nil"));
+            Assert.That(logs[2], Is.EqualTo("false false"));
+            _state.Battlers.RemoveAt(1);
+            _state.Battle = false; _state.Turn = -1;
+            _state.Battlers.Clear();
+            host.Fire(ModEvent.Update);
+            Assert.That(_services.Logs("bt")[3], Does.StartWith("nil 0 0 classic"));
+        }
+
+        [Test]
+        public void Api2EventsPassTheirArguments()
+        {
+            Write("ev", @"
+ffxu.on('battle_end', function(sec, result) ffxu.log('end ' .. sec .. ' ' .. tostring(result)) end)
+ffxu.on('turn', function(i, name) ffxu.log('turn ' .. i .. ' ' .. name) end)
+ffxu.on('damage', function(i, amount, kind) ffxu.log('damage ' .. i .. ' ' .. amount .. ' ' .. kind) end)
+ffxu.on('room_enter', function(map, entrance, name) ffxu.log('room ' .. map .. ' ' .. entrance .. ' ' .. name) end)
+ffxu.on('look_changed', function(look) ffxu.log('look ' .. look) end)
+ffxu.on('menu_open', function(w) ffxu.log('open ' .. w) end)
+ffxu.on('menu_close', function(w) ffxu.log('close ' .. w) end)
+ffxu.on('item_got', function(name, count, kind) ffxu.log('item ' .. name .. ' ' .. count .. ' ' .. kind) end)", Toml2("ev"));
+            var host = Load();
+            host.Fire(ModEvent.BattleEnd, 12.5, "won");
+            host.Fire(ModEvent.Turn, 1, "Yuna");
+            host.Fire(ModEvent.Damage, 20, 133, "hp");
+            host.Fire(ModEvent.RoomEnter, 17, 2, "Besaid Village");
+            host.Fire(ModEvent.LookChanged, "classic");
+            host.Fire(ModEvent.MenuOpen, "main");
+            host.Fire(ModEvent.MenuClose, "main");
+            host.Fire(ModEvent.ItemGot, "Potion ×2", 2, "item");
+            Assert.That(_services.Logs("ev").GetRange(1, 8), Is.EqualTo(new[]
+            {
+                "end 12.5 won", "turn 1 Yuna", "damage 20 133 hp", "room 17 2 Besaid Village", "look classic", "open main",
+                "close main", "item Potion ×2 2 item",
+            }));
+        }
+
+        [Test]
+        public void BattleOutcomeReadsWonFledAndLost()
+        {
+            var o = new BattleOutcome();
+            // won: the last monster falls and leaves the battlers before the battle ends (as a dying monster does)
+            o.Battler(0, false, false); o.Battler(20, true, false); o.Battler(21, true, false); o.EndUpdate(false);
+            o.Battler(0, false, false); o.Battler(20, true, true); o.Battler(21, true, false); o.EndUpdate(false);
+            o.Battler(0, false, false); o.Battler(21, true, true); o.EndUpdate(false);
+            o.Battler(0, false, false); o.EndUpdate(false);
+            o.EndUpdate(false); // the list empties as the battle tears down
+            Assert.That(o.Take(), Is.EqualTo("won"));
+            // won: the killed monsters leave the list while still listed standing (a death pattern)
+            o.Battler(0, false, false); o.Battler(20, true, false); o.Battler(21, true, false); o.EndUpdate(false);
+            o.Battler(0, false, false); o.Battler(21, true, false); o.EndUpdate(false);
+            o.Battler(0, false, false); o.EndUpdate(false);
+            o.EndUpdate(false);
+            Assert.That(o.Take(), Is.EqualTo("won"));
+            // fled: the battle ends with the monsters still listed standing; the list then empties at once
+            o.Battler(0, false, false); o.Battler(20, true, false); o.EndUpdate(false);
+            o.Battler(0, false, false); o.Battler(20, true, false); o.EndUpdate(false);
+            o.EndUpdate(false);
+            Assert.That(o.Take(), Is.EqualTo("fled"));
+            // a monster raised again after it fell has not fallen
+            o.Battler(0, false, false); o.Battler(20, true, true); o.EndUpdate(false);
+            o.Battler(0, false, false); o.Battler(20, true, false); o.EndUpdate(false);
+            Assert.That(o.Take(), Is.EqualTo("fled"));
+            // lost: the whole party down, kept through the empty tear-down update
+            o.Battler(0, false, true); o.Battler(1, false, true); o.Battler(20, true, false); o.EndUpdate(false);
+            o.EndUpdate(false);
+            Assert.That(o.Take(), Is.EqualTo("lost"));
+            // won by the results screen, whatever the list says (even if party is already cleared)
+            o.Battler(0, false, false); o.Battler(20, true, false); o.EndUpdate(true);
+            Assert.That(o.Take(), Is.EqualTo("won"));
+            // fled: party escapes one by one and leaves the list while enemies are still listed standing (must not read "lost")
+            o.Battler(0, false, false); o.Battler(1, false, false); o.Battler(20, true, false); o.EndUpdate(false);
+            o.Battler(1, false, false); o.Battler(20, true, false); o.EndUpdate(false);
+            o.Battler(20, true, false); o.EndUpdate(false); // all allies fled, enemy still listed
+            o.EndUpdate(false);
+            Assert.That(o.Take(), Is.EqualTo("fled"));
+            // won with a results screen even if party fell on tear-down
+            o.Battler(0, false, true); o.Battler(20, true, true); o.EndUpdate(true);
+            Assert.That(o.Take(), Is.EqualTo("won"));
+            // nothing seen: fled (Take started each one clean)
+            Assert.That(o.Take(), Is.EqualTo("fled"));
+        }
+
+        [Test]
+        public void MenuTrackerFiresOpenAndCloseForPcEscAndMain()
+        {
+            Write("m", @"
+ffxu.on('menu_open', function(w) ffxu.log('open ' .. w) end)
+ffxu.on('menu_close', function(w) ffxu.log('close ' .. w) end)", Toml2("m"));
+            var host = Load();
+            var tracker = new ModMenuTracker();
+            tracker.Seed(false, false, false);
+            tracker.Update(true, false, false, host);  // PC menu opens (even while updates pause)
+            tracker.Update(true, false, false, host);  // steady: no repeat
+            tracker.Update(false, false, false, host); // PC menu closes
+            tracker.Update(false, false, true, host);  // main menu opens
+            tracker.Update(true, false, true, host);   // PC menu opens over main
+            tracker.Update(false, false, true, host);  // PC menu closes back to main
+            tracker.Update(false, false, false, host); // main closes
+            tracker.Update(false, true, false, host);  // esc opens
+            tracker.Update(false, false, false, host); // esc closes
+            Assert.That(_services.Logs("m").GetRange(1, 8), Is.EqualTo(new[]
+            {
+                "open pc", "close pc", "open main", "open pc", "close pc", "close main", "open esc", "close esc",
+            }));
+        }
+
+        [Test]
+        public void DamageTrackerSpotsDuplicateHitsAndHighSpeedNumbers()
+        {
+            var d = new ModDamageTracker();
+            // Seed empty frame
+            d.BeginUpdate(); d.EndUpdate();
+            // First 9999 hit at age 0
+            d.BeginUpdate();
+            Assert.That(d.Observe(20, 9999, 0, 0, 0, 1), Is.True, "first hit fires");
+            d.EndUpdate();
+            // Next update: first hit ages to 1 (does not refire)
+            d.BeginUpdate();
+            Assert.That(d.Observe(20, 9999, 0, 0, 1, 1), Is.False, "continuing hit does not refire");
+            d.EndUpdate();
+            // Multi-hit: first hit ages to 3, second identical 9999 hit appears at age 0
+            d.BeginUpdate();
+            Assert.That(d.Observe(20, 9999, 0, 0, 3, 2), Is.False, "first hit continues");
+            Assert.That(d.Observe(20, 9999, 0, 0, 0, 2), Is.True, "second identical hit fires");
+            d.EndUpdate();
+            // High-speed (x8): 8 updates passed in one Unity frame, new hit first seen at age 6
+            d.BeginUpdate();
+            Assert.That(d.Observe(21, 500, 0, 0, 6, 8), Is.True, "high-speed new hit fires");
+            d.EndUpdate();
+        }
+
+        [Test]
+        public void ABundledModLoadsAndThePlayersOwnWins()
+        {
+            string bundled = Path.Combine(_dir, ".bundled");
+            Directory.CreateDirectory(Path.Combine(bundled, "shipped"));
+            File.WriteAllText(Path.Combine(bundled, "shipped", "mod.toml"), Toml2("shipped"));
+            File.WriteAllText(Path.Combine(bundled, "shipped", "main.lua"), "ffxu.log('bundled')");
+            Directory.CreateDirectory(Path.Combine(bundled, "both"));
+            File.WriteAllText(Path.Combine(bundled, "both", "mod.toml"), Toml2("both"));
+            File.WriteAllText(Path.Combine(bundled, "both", "main.lua"), "ffxu.log('the bundled one')");
+            Write("both", "ffxu.log('the players one')");
+            var host = new ModHost(_services, _state, null, () => 0);
+            host.LoadAll(_dir, bundled);
+            Assert.That(host.Find("shipped").Running, Is.True, host.Find("shipped").Error);
+            Assert.That(host.Find("shipped").Bundled, Is.True);
+            Assert.That(host.Find("both").Bundled, Is.False);
+            Assert.That(_services.Logs("both"), Does.Contain("the players one"));
+            Assert.That(_services.Logs("both"), Does.Not.Contain("the bundled one"));
+            File.WriteAllText(Path.Combine(bundled, "shipped", "main.lua"), "ffxu.log('bundled, edited')");
+            Assert.That(host.Reload("shipped").Running, Is.True);
+            Assert.That(_services.Logs("shipped"), Does.Contain("bundled, edited"));
+        }
+
+        [Test]
+        public void BundledEncountersCountsMultiTickBattleGilAndIgnoresFledChestGil()
+        {
+            string bundledRoot = Path.Combine(UnityEngine.Application.streamingAssetsPath, "mods");
+            if (!Directory.Exists(Path.Combine(bundledRoot, "encounters"))) Assert.Ignore("StreamingAssets/mods/encounters not present");
+            var host = new ModHost(_services, _state, id => id == "encounters" ? true : (bool?)null, () => 0);
+            _state.Gil = 665;
+            host.LoadAll(_dir, bundledRoot);
+            Assert.That(host.Find("encounters").Running, Is.True, host.Find("encounters").Error);
+            // Won battle: results screen opens (raising menu_open "main") and ramps gil 665 -> 670 across updates
+            _state.Battle = true; _state.GameTime = 10; host.Fire(ModEvent.BattleStart);
+            _state.Battle = false; _state.GameTime = 25; host.Fire(ModEvent.BattleEnd, 15.0, "won");
+            host.Fire(ModEvent.MenuOpen, "main");
+            foreach (long g in new[] { 666L, 667L, 668L, 669L, 670L })
+            {
+                _state.Gil = g; _state.GameTime += 0.05; host.Fire(ModEvent.Update);
+            }
+            host.Fire(ModEvent.MenuClose, "main");
+            var w = Window(host, "encounters", "counter");
+            Assert.That(w.Items[2].Value, Is.EqualTo("5"), "counts the whole results gil ramp (not just the first +1)");
+            // After ramp settles (>1 s), field gil gain is ignored
+            _state.GameTime += 2.0; host.Fire(ModEvent.Update);
+            _state.Gil = 1670; _state.GameTime += 0.1; host.Fire(ModEvent.Update);
+            Assert.That(w.Items[2].Value, Is.EqualTo("5"), "post-results chest gil is not counted as battle gil");
+            // Fled battle followed by field gil gain is also ignored
+            _state.Battle = true; _state.GameTime += 1.0; host.Fire(ModEvent.BattleStart);
+            _state.Battle = false; _state.GameTime += 3.0; host.Fire(ModEvent.BattleEnd, 3.0, "fled");
+            _state.Gil = 2000; _state.GameTime += 0.1; host.Fire(ModEvent.Update);
+            Assert.That(w.Items[2].Value, Is.EqualTo("5"), "fled battle never counts later gil");
+        }
+
+        [Test]
+        public void TheStoreFileRoundTrips()
+        {
+            var tree = new Dictionary<object, object> { ["a"] = "x\"y\\z\n", ["n"] = 1.5, [2.0] = true, ["t"] = new Dictionary<object, object> { ["k"] = -3.0 } };
+            string json = ModHost.WriteJson(tree);
+            int at = 0;
+            var back = (Dictionary<object, object>)ModHost.ReadJson(json, ref at, 0);
+            Assert.That(back["a"], Is.EqualTo("x\"y\\z\n"));
+            Assert.That(back["n"], Is.EqualTo(1.5));
+            Assert.That(back[2.0], Is.EqualTo(true));
+            Assert.That(((Dictionary<object, object>)back["t"])["k"], Is.EqualTo(-3.0));
+            Assert.That(ModColors.TryParse("#abc", out uint c) && c == 0xaabbccffu, Is.True);
+            Assert.That(ModColors.TryParse("#11223344", out c) && c == 0x11223344u, Is.True);
+            Assert.That(ModColors.TryParse("#12", out _), Is.False);
+        }
+
+        [Test]
+        public void ModKeysRefuseKeysFfxuOrTheGameUse()
+        {
+            ModKeys.ClearForTest();
+            try
+            {
+                var prefs = new UserSettings();
+                Assert.That(ModKeys.Bind(prefs, "a", "Mod A", "go", "H", "Go"), Is.Null);
+                Assert.That(ModKeys.Bind(prefs, "b", "Mod B", "go", "H", "Go"), Does.Contain("mod Mod A"));
+                Assert.That(ModKeys.Bind(prefs, "b", "Mod B", "go", "F12", "Go"), Does.Contain("FFXU"));
+                Assert.That(ModKeys.Bind(prefs, "b", "Mod B", "go", "Minus", "Go"), Does.Contain("FFXU: FPS display"));
+                Assert.That(ModKeys.Bind(prefs, "b", "Mod B", "go", "C", "Go"), Does.Contain("Gameplay: Confirm"));
+                Assert.That(ModKeys.Bind(prefs, "b", "Mod B", "go", "W", "Go"), Does.Contain("FFXU"), "a camera key, in any mode");
+                Assert.That(ModKeys.Bind(prefs, "b", "Mod B", "go", "LeftShift", "Go"), Does.Contain("modifier"));
+                Assert.That(ModKeys.Bind(prefs, "b", "Mod B", "go", "Wibble", "Go"), Does.Contain("not a key name"));
+                Assert.That(ModKeys.Bind(prefs, "b", "Mod B", "go", "IMESelected", "Go"), Does.Contain("not a key name"));
+                Assert.That(ModKeys.Bind(prefs, "b", "Mod B", "go", "10", "Go"), Does.Contain("not a key name"));
+                Assert.That(ModKeys.Bind(prefs, "b", "Mod B", "go", "OEM1", "Go"), Does.Contain("not a key name"));
+                Assert.That(ModKeys.Bind(prefs, "b", "Mod B", "go", "J", "Go"), Is.Null);
+                // bound mod keys are withheld from the game (GameInput.OwnKey)
+                Assert.That(GameInput.OwnKey(UnityEngine.InputSystem.Key.H), Is.True, "mod key H must never reach the game");
+                Assert.That(GameInput.OwnKey(UnityEngine.InputSystem.Key.J), Is.True);
+                // and FFXU's own rebinds refuse a mod's key
+                Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.FpsHud, UnityEngine.InputSystem.Key.H), Does.Contain("mod Mod A"));
+                ModKeys.Release("a");
+                Assert.That(ModKeys.Entries.Count, Is.EqualTo(1));
+                Assert.That(GameInput.OwnKey(UnityEngine.InputSystem.Key.H), Is.False, "released mod key is free again");
+                Assert.That(FfxuKeys.Conflict(prefs, FfxuAction.FpsHud, UnityEngine.InputSystem.Key.H), Is.Null.Or.Not.Contain("mod"));
+
+                // Clash after Controls Reset: rebind FPS off Minus -> mod claims Minus -> FfxuKeys.Reset drops Minus, keeps J
+                Assert.That(FfxuKeys.Bind(prefs, FfxuAction.FpsHud, UnityEngine.InputSystem.Key.K, out _), Is.True);
+                Assert.That(ModKeys.Bind(prefs, "c", "Mod C", "dash", "Minus", "Dash"), Is.Null);
+                Assert.That(ModKeys.IsBound(UnityEngine.InputSystem.Key.Minus), Is.True);
+                FfxuKeys.Reset(prefs);
+                Assert.That(ModKeys.IsBound(UnityEngine.InputSystem.Key.Minus), Is.False, "reset drops clashing mod key");
+                Assert.That(ModKeys.IsBound(UnityEngine.InputSystem.Key.J), Is.True, "reset keeps non-clashing mod key");
+            }
+            finally { ModKeys.ClearForTest(); }
         }
 
         // ---- the off switch ------------------------------------------------------------------------------------------

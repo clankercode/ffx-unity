@@ -147,6 +147,8 @@ Real-time shadows in the Remastered look (lane R7, `unity/FFXUnity/Assets/FFXU/R
 
 `--selftest-underwater --devsave=7 --assume-focus` (lanes R8, B93) checks the underwater look in Besaid's fight: the game's overlay left out (by its id or found by kind), the look at strength, the clock steady; `--underwater=off` and `--look=classic` expect the game's overlay instead (`--underwater-expect=off`). `--battle=F,G,N` starts another fight (Echuilles: dev save 12, `--battle=9,1,0`). `--underwater-dry=MAP` warps to that room and passes only if it stays dry (Kilika's tavern and inn: `--devsave=13 --underwater-dry=151` or `152`). `--underwater-cost=S` measures Off, R8, Clear and Atmospheric for S seconds each (an `--exclusive` run). `--underwater-preset=r8|clear|atmospheric` draws that preset whatever the setting; `--underwater-probe` logs the screen layers and the water bits. More in `Assets/FFXU/Runtime/Look/Underwater/README.md`.
 
+`--selftest-water --look=remastered --assume-focus` (lane R11) checks the Remastered water in the room the save opens (or `--loadpack=` a save): the room's water and mirror plane are found; Classic leaves the game's material as it was; Clear turns on the clear-water keyword; Clear with reflections draws the mirror on every frame at ×1, ×2 and ×4 and hides the game's own mirrored land; F7 gives everything back. `--water-shots=DIR` keeps a still per option (Classic, Clear, clearer, planar High/Low, screen-space), `--water-clip=S` adds S seconds of 60 fps frames, `--water-cost=S` measures each option (an `--exclusive` run), `--water-warp=MAP` jumps to another room first, by map number or room code (Luca's harbour: `--devsave=7 --water-warp=lchb02`) and `--water-cam=fx,fy,fz,ax,ay,az` places the camera (several, separated by `;`). It also fails when Classic looks different after the mirror drew than before it (a picture taken while no mirror had ever been drawn, compared block by block at one held moment). Run flags: `--water=classic|clear|reflections`, `--water-quality=low|high`, `--water-reflect=planar|ssr`, `--water-clarity=default|clearer`, `--water-debug=floor|reflection`, `--water-f0=F`. More in `Assets/FFXU/Runtime/Look/Water/README.md`.
+
 `--shadows-classic-map-only` (dev builds) counts only `FFXU/Classic/Map` materials as map casters, as before lane
 B65, so a planted room's props drop out after Shadows Off then On (`bsvr00`: 6 casters instead of 21). It exists
 for before-and-after pictures.
@@ -762,16 +764,26 @@ Mods are documented in `docs/modding.md`. The run flags:
   `--mods` or `--selftest-mods`: a mod in a data folder never changes a test.
 - `--mods-dir=PATH` loads the mods of PATH instead of `<data>/mods`.
 
-`--selftest-mods=SAMPLES --devsave=7 [--battle=3,0,0] [--mods-cost=S]` checks the two samples on the game. SAMPLES is
-a folder holding `hello-ffxu` and `battle-log` (the repo's `samples/mods`, copied to the box). The check copies them
-into the run's own `<data>/selftest-mods` and loads that folder. It then checks, in order:
+`--selftest-mods=SAMPLES --devsave=7 [--battle=3,0,0] [--mods-battle-stay=S] [--mods-cost=S]` checks the samples and
+FFXU's own Lua mod on the game. SAMPLES is a folder holding `hello-ffxu`, `battle-log` and `widgets` (the repo's
+`samples/mods`, copied to the box). The check copies them into the run's own `<data>/selftest-mods`, copies the
+player's bundled `encounters` (StreamingAssets/mods) into `<data>/selftest-bundled-mods` with `enabled = true`, keeps
+stores in a fresh `<data>/selftest-mod-stores`, and loads those folders. Pictures go to `<data>/mods-shots`. It then
+checks, in order:
 
-1. both samples load and run;
+1. the four mods load and run (`encounters` as a bundled mod);
 2. `hello-ffxu`'s panel shows the place, the party's HP, the speed and the update, and changes across two updates;
 3. an edit of its `main.lua` on disk shows in the panel within 1 s, and `battle-log` is not reloaded;
-4. the battle (default 3,0,0) gives `battle-log`'s start toast, and its end (the game's own boosters fight it,
-   Enter through the results) the end toast with the battle's length. Not 8,0,4 (Valefor and Garuda): it is Yuna's
-   summon tutorial and never ends under the boosters (its start toast does show).
+4. API 2 in the field (lane B91): `widgets`' and the counter's windows are drawn (`field.png`); a virtual mouse
+   clicks `widgets`' button and its list's second row, and both reach Lua (`field-clicked.png`); `H`, the counter's
+   bound key, hides it; an edit of the counter's `main.lua` reloads it still hidden (its `ffxu.store` kept), and `H`
+   shows it with the edited title (`field-edited.png`). The log line gives the clock times of the write, the
+   reload and the shown edit;
+5. the battle (default 3,0,0) gives `battle-log`'s start toast; a `widgets` window follows a party member
+   (`battle.png`, `battle-later.png` 12 s in); its end (the game's own boosters fight it, Enter through the results)
+   gives the end toast with the battle's length, `widgets`' turn events, and back in the field the counter's one
+   battle (`field-after-battle.png`). 8,0,4 (Valefor and Garuda, Yuna's summon tutorial) never ends under the
+   boosters: pass `--mods-battle-stay=S` with it to stop the check S seconds into the battle instead (no cost step).
 
 `--mods-cost=S` then measures S seconds each of mods off, on, off, on in the field with VSync off: the mods' own
 main-thread time and allocations per frame (the thread counter reads 0 on Unity's Mono; the frame's
@@ -784,6 +796,8 @@ box=$(tools/test-box.sh (not published) dir)   # host:path of the lane's folder 
 rsync -a samples/mods/ "$box/samples-mods/"
 tools/test-box.sh (not published) run --timeout 400 -- --devsave=7 --language=en --assume-focus --mute \
   --selftest-mods="${box#*:}/samples-mods" --mods-cost=10
+tools/test-box.sh (not published) run --timeout 300 -- --devsave=7 --language=en --assume-focus --mute \
+  --selftest-mods="${box#*:}/samples-mods" --battle=8,0,4 --mods-battle-stay=25
 ```
 
 ## Atel scripts viewer & live debugger
