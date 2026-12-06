@@ -6,6 +6,7 @@ namespace FFXU.Runtime
     internal sealed class BootSelfTest
     {
         private readonly bool _devsave;
+        private readonly SelfTestProgress _stall = new("Boot");
         private readonly double _deadline = Time.realtimeSinceStartupAsDouble + 30;
         private double _sampleAt;
         private uint _firstUpdate;
@@ -20,6 +21,11 @@ namespace FFXU.Runtime
             double now = Time.realtimeSinceStartupAsDouble;
             if (now >= _deadline) { Finish(false, _devsave ? "Besaid beach was not reached within 30 s" : "no advancing snapshots within 30 s"); return; }
             if (host.View.Current is not { } snapshot) return;
+            string stallStep = _devsave ? "boot devsave" : _sampling ? "boot sampling" : "boot snapshots";
+            bool stalled = _devsave
+                ? _stall.Check(now, stallStep, snapshot.Update, 30, "developer save 7 on Besaid beach")
+                : _stall.Check(now, stallStep, snapshot.Update, "advancing snapshots and audio");
+            if (stalled) { Finish(false, _stall.Message); return; }
             if (_devsave)
             {
                 string level = snapshot.World.Level;

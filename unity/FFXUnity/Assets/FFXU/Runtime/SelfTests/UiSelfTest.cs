@@ -27,11 +27,10 @@ namespace FFXU.Runtime.UI
         private UnityEngine.InputSystem.LowLevel.KeyboardState _keysNone, _keysEscape, _keysB;
         private int _parameterStep;
         private bool _pageShot;
-        // The UX check's step (phase, settings page, parameter step) and when it last changed (RULES.md: a self-check
-        // that is stuck for about 5 s fails at once and says where).
+        // UX state (the old bespoke stall fields are gone: the step tuple and what it waits for go to SelfTestProgress).
         private (int Phase, int Page, int Parameter) _step = (-1, 0, 0);
         private double _stepSince, _wrongMapSince = -1;
-        private const double StallSeconds = 5;
+        private readonly SelfTestProgress _stall = new("UiSelfTest");
 
         private void Awake()
         {
@@ -66,10 +65,12 @@ namespace FFXU.Runtime.UI
             {
                 case Check.Menu: Menu(ui, host, snap, now); break;
                 case Check.Battle: Battle(ui, host, snap, now); break;
-                case Check.Ux: if (!UxStalled(ui, snap, now)) Ux(ui, host, snap, now); break;
+                case Check.Ux: Ux(ui, host, snap, now); break;
                 case Check.Title: Title(ui, snap, now); break;
                 case Check.Speed: Speed(ui, host, snap, now); break;
             }
+            if (_finish) return;
+            WatchProgress(ui, snap, now);
             Passive(ui, snap, now);
         }
 
@@ -148,27 +149,98 @@ namespace FFXU.Runtime.UI
             _nextBattleInput = now + 0.58;
         }
 
-        /// <summary>
-        /// The UX check's stall rule. Phase 0 waits for the developer save to load (the overall timeout covers it), but
-        /// fails after 5 s of free control on a map other than Besaid's beach. From phase 1 on the game is running and
-        /// every step takes well under a second, so a step that hasn't changed for 5 s fails with what it waited for.
-        /// </summary>
-        private bool UxStalled(Ui ui, Snapshot s, double now)
+        private void WatchProgress(Ui ui, Snapshot s, double now)
         {
-            if (_finish) return true;
-            var step = (_phase, _settingsPage, _parameterStep);
-            if (step != _step) { _step = step; _stepSince = now; return false; }
-            if (_phase == 0)
+            string step;
+            string waiting;
+            double limit = 0; // 0 = the configured default (5 s unless --selftest-stall=S)
+            long motion = 0;
+            bool ux = _check == Check.Ux;
+
+            if (ux)
             {
-                if (!s.World.PlayerControl || s.World.Map == 70) { _wrongMapSince = -1; return false; }
-                if (_wrongMapSince < 0) _wrongMapSince = now;
-                if (now - _wrongMapSince <= StallSeconds) return false;
-                Finish(false, $"Ux: free control on map {s.World.Map} for 5 s, not Besaid's beach (70): use --devsave=7");
-                return true;
+                if (_phase == 0 && !(s.World.PlayerControl && s.World.Map != 70))
+                {
+                    step = "Ux: developer save / field ready";
+                    waiting = "developer save 7 on Besaid beach with player control (use --devsave=7)";
+                    limit = 60; // a developer save and its room load are the documented long wait
+                }
+                else if (_phase == 0)
+                {
+                    step = "Ux: wrong map";
+                    waiting = $"Besaid's beach (70), not map {s.World.Map}: use --devsave=7";
+                }
+                else
+                {
+                    step = $"Ux phase {_phase}, settings page {_settingsPage}, parameter step {_parameterStep}";
+                    waiting = "the UX step condition";
+                    // Steps with their own explicit 5 s timeout get a little longer here so their more specific
+                    // failure is the one reported first.
+                    if (_phase is 4 or 13 or 14) limit = 6;
+                }
+
+                bool stalled = limit > 0
+                    ? _stall.Check(now, step, motion, limit, () => UxWaiting(ui, s))
+                    : _stall.Check(now, step, motion, () => UxWaiting(ui, s));
+                if (stalled) Finish(false, _stall.Message);
+                return;
             }
-            if (now - _stepSince <= StallSeconds) return false;
-            Finish(false, $"Ux stalled for 5 s in phase {_phase}: {UxWaiting(ui, s)}");
-            return true;
+
+            switch (_check)
+            {
+                case Check.Menu:
+                    step = $"menu phase {_phase}";
+                    waiting = _phase switch
+                    {
+                        0 => "the field with player control on Besaid beach (use --devsave=7)",
+                        1 => "the field menu to open",
+                        2 => "the Items row to be selected",
+                        _ => "the item screen and its items",
+                    };
+                    if (_phase == 0) limit = 60;
+                    break;
+                case Check.Battle:
+                    step = $"battle phase {_phase}";
+                    waiting = _phase switch
+                    {
+                        0 => "the field with player control on Besaid beach (use --devsave=7)",
+                        1 => "the battle, its command menu and two enemies",
+                        2 => "the target selection",
+                        _ => "damage numbers after the battle command",
+                    };
+                    if (_phase == 0) limit = 60;
+                    else if (_phase == 1) limit = 30;
+                    else limit = 20; // battle animations
+                    break;
+                case Check.Title:
+                    step = $"title phase {_phase}";
+                    waiting = _phase switch
+                    {
+                        0 => "the title's native cursor",
+                        1 => "the new-game choice to open by touch",
+                        _ => "the new-game choice and its text",
+                    };
+                    if (_phase == 0) limit = 60;
+                    break;
+                case Check.Speed:
+                    step = $"speed phase {_phase}";
+                    waiting = _phase switch
+                    {
+                        0 => "the field and a warm PC menu",
+                        20 => "the speed step to apply, save and show its notice",
+                        21 => "the speed setting to be saved",
+                        _ => "the speed to return and the notice to hide",
+                    };
+                    if (_phase < 20) limit = 60;
+                    break;
+                default:
+                    return;
+            }
+
+            bool stalledNow = limit > 0
+                ? _stall.Check(now, step, motion, limit, waiting)
+                : _stall.Check(now, step, motion, waiting);
+            if (stalledNow) Finish(false, _stall.Message);
         }
 
         /// <summary>The conditions the UX check's steps wait on, as they stand (for a stall's report).</summary>
