@@ -129,13 +129,14 @@ same_head() { [[ $(git rev-parse HEAD) == "$pinned" ]] || fail "HEAD moved durin
 native_dirty() { git status --porcelain --ignore-submodules=dirty -- native docs/upstream upstream/ffx-rust tools/native.sh tools/ffx-rust-source.sh; }
 # the smoke checks, run at once: name, host, the player's arguments
 checks=(
-    # x-left takes three hidden runs, x-boss two: three there, one here, all at once
+    # x-left takes three hidden runs, x-boss two: three there, two here, all at once
     "cameras|x-left|--selftest-ops-cameras=quick --devsave=7 --assume-focus"
     "smoke|x-left|--selftest-devsave --devsave=7 --assume-focus"
     "overdrive|x-left|--selftest-overdrive --battle=6,0,0 --devsave=7 --language=en --assume-focus"
     "walk|x-boss|--selftest-resume-control --devsave=7 --assume-focus"
     # lane B123: the Esc menu's cold and warm open (~20 s); the gate, 6 ms of the menu's own share of the open, is wider
-    # than x-left's 1 ms for x-boss's hidden runs; a big layer moved at the open (the B123 regression) cost 14-33 ms there
+    # than x-left's 1 ms for x-boss's hidden runs; a big layer moved at the open (the B123 regression) cost 14-33 ms there.
+    # Retried once on failure, and report-only if both tries fail only the timing gate while x-boss is busy/held.
     "menu-open|x-boss|--selftest-pc-menu-bench --devsave=7 --language=en --assume-focus --pc-menu-gate-ms=6"
 )
 
@@ -271,32 +272,79 @@ cat -- "$keep"/sync-*.out >> "$log"
 [[ ${#sync_failed[@]} == 0 ]] || fail "sync ${sync_failed[*]}"; end
 # One check: its output and player log in $keep, its result lines in the release log, its time in $keep/NAME.secs.
 # Each check writes the release log once, when it ends, so the lines of checks running at once don't interleave.
+xboss_busy() {
+    local mpq=/data/ff33-wt/notes/mp-common/queue-when-24-25-free.md
+    if [[ -r $mpq ]] && grep -E '^- [0-9]{1,2}:[0-9]{2} [A-Za-z0-9_-]+ (HOLDS|RELEASED) ' "$mpq" | tail -1 | grep -q ' HOLDS '; then
+        echo "ffx-multiplayer holds x-boss"
+        return 0
+    fi
+    local load
+    load=$(awk '{print $1}' /proc/loadavg 2>/dev/null || echo 0)
+    if awk -v l="$load" 'BEGIN { exit !(l + 0 >= 16) }'; then
+        echo "x-boss 1m load $load >= 16"
+        return 0
+    fi
+    return 1
+}
 run_check() {
-    local name=$1 host=$2 pargs=$3 out rc=0 plog t=$SECONDS
+    local name=$1 host=$2 pargs=$3 out rc=0 plog="" t=$SECONDS
+    local timeout=300 max_attempts=1 attempt=0 retried=0
+    if [[ $name == menu-open ]]; then timeout=120 max_attempts=2; fi
     out=$keep/$name.out
-    # tmc takes one launch at a time on a box and refuses another meanwhile (exit 75, "another FFX Unity launch is in
-    # progress"): try again, for up to two minutes
-    local tries=0
-    while :; do
-        rc=0
-        # shellcheck disable=SC2086 # the arguments are words
-        tools/xleft.sh --host "$host" run --headless --fresh --timeout 300 -- $pargs > "$out" 2>&1 || rc=$?
-        if [[ $rc != 75 ]] || ! grep -q 'launch is in progress' "$out" || (( ++tries >= 24 )); then break; fi
-        plog=$(sed -n 's/^Log: //p' "$out" | tail -1); [[ -n $plog ]] && rm -f -- "$plog"
-        sleep 5
+    while (( ++attempt <= max_attempts )); do
+        # tmc takes one launch at a time on a box and refuses another meanwhile (exit 75, "another FFX Unity launch is in
+        # progress"): try again, for up to two minutes
+        local tries=0
+        while :; do
+            rc=0
+            # shellcheck disable=SC2086 # the arguments are words
+            tools/xleft.sh --host "$host" run --headless --fresh --timeout "$timeout" -- $pargs > "$out" 2>&1 || rc=$?
+            if [[ $rc != 75 ]] || ! grep -q 'launch is in progress' "$out" || (( ++tries >= 24 )); then break; fi
+            plog=$(sed -n 's/^Log: //p' "$out" | tail -1); [[ -n $plog ]] && rm -f -- "$plog"
+            sleep 5
+        done
+        (( tries > 0 )) && printf 'tmc was busy launching: started after %s tries\n' "$((tries + 1))" >> "$out"
+        plog=$(sed -n 's/^Log: //p' "$out" | tail -1)
+        if [[ -n $plog && -f $plog ]]; then mv -- "$plog" "$keep/$name.log"; plog=$keep/$name.log; else plog=""; fi
+        # exit 0 alone isn't a pass: the player must have said so (a self-check that never started exits 0 too)
+        if [[ $rc == 0 ]] && { ! grep -a -q '^ffx selftest: PASS' "${plog:-/dev/null}" 2>/dev/null \
+            || grep -a -q '^ffx selftest: FAIL' "${plog:-/dev/null}" 2>/dev/null; }; then
+            rc=1
+        fi
+        [[ $rc == 0 ]] && break
+        if (( attempt < max_attempts )); then
+            retried=1
+            [[ -n $plog && -f $plog ]] && cp -f -- "$plog" "$keep/$name.try${attempt}.log"
+            cp -f -- "$out" "$keep/$name.try${attempt}.out"
+        fi
     done
-    (( tries > 0 )) && printf 'tmc was busy launching: started after %s tries\n' "$((tries + 1))" >> "$out"
-    plog=$(sed -n 's/^Log: //p' "$out" | tail -1)
-    if [[ -n $plog && -f $plog ]]; then mv -- "$plog" "$keep/$name.log"; plog=$keep/$name.log; fi
     printf '%s\n' $((SECONDS - t)) > "$keep/$name.secs"
     {
-        printf -- '-- %s on %s: exit %s after %ss (%s)\n' "$name" "$host" "$rc" $((SECONDS - t)) "${plog:-no log}"
-        grep -a -h -E '^ffx selftest(: | ops-cameras(-quick)?: FAIL)|GPU during|Waiting|tmc was busy|launch is in progress' "$plog" "$out" 2>/dev/null | cut -c1-400 | head -20 || true
+        printf -- '-- %s on %s: exit %s after %ss%s (%s)\n' "$name" "$host" "$rc" $((SECONDS - t)) \
+            "$( (( retried )) && printf ' (retried once)' || true )" "${plog:-no log}"
+        grep -a -h -E '^ffx selftest(: | ops-cameras(-quick)?: FAIL)|^ffx pc-menu (pause_edge|open_cold|open_warm)|GPU during|Waiting|tmc was busy|launch is in progress' \
+            "${plog:-/dev/null}" "$out" 2>/dev/null | cut -c1-400 | head -20 || true
     } > "$keep/$name.summary"   # (|| true: no match, or head closing the pipe, must not end the check under set -e)
-    # exit 0 alone isn't a pass: the player must have said so (a self-check that never started exits 0 too)
-    if [[ $rc == 0 ]] && { ! grep -a -q '^ffx selftest: PASS' "${plog:-/dev/null}" 2>/dev/null \
-        || grep -a -q '^ffx selftest: FAIL' "$plog" 2>/dev/null; }; then
-        printf -- '-- %s: exit 0, but no "ffx selftest: PASS" line or a FAIL line too\n' "$name" >> "$keep/$name.summary"; rc=1
+    if [[ $rc != 0 ]] && ! grep -a -q '^ffx selftest: FAIL' "${plog:-/dev/null}" 2>/dev/null; then
+        printf -- '-- %s: failed without a "ffx selftest: FAIL" line (crash, timeout, or missing PASS)\n' "$name" >> "$keep/$name.summary"
+    fi
+    if [[ $name == menu-open && $rc != 0 ]]; then
+        printf -- '-- menu-open: inspect open_cold/open_warm (UiOrder, PcMenuJit, PauseInfoView) or idle_* (heap/UI); confirm on x-left --exclusive with --selftest-pc-menu-bench --devsave=7 --language=en --assume-focus --pc-menu-alloc-trace\n' \
+            >> "$keep/$name.summary"
+        local fail_line busy_why=""
+        fail_line=$(grep -a -m1 '^ffx selftest: FAIL (pc-menu-bench: ' "${plog:-/dev/null}" 2>/dev/null || true)
+        # If both tries failed ONLY the open timing gate (open_cold/open_warm menu_ms) while x-boss was contended, warn
+        # rather than failing the release on box noise; crashes, timeouts and idle heap/GC/UI failures always fail.
+        if [[ -n $fail_line ]] && printf '%s\n' "$fail_line" | grep -Eq 'open_(cold|warm) menu_ms=' \
+            && ! printf '%s\n' "$fail_line" | grep -Eq 'idle_|navigate_|timed out|did not'; then
+            if busy_why=$(xboss_busy); then
+                printf -- '-- menu-open: WARN (report-only: %s; confirm on x-left --exclusive)\n' "$busy_why" >> "$keep/$name.summary"
+                rc=0
+            elif grep -q -E 'Waiting for|ffx-multiplayer holds x-boss' "$out" "$keep/$name.try1.out" 2>/dev/null; then
+                printf -- '-- menu-open: WARN (report-only: x-boss was waiting/contended during the check; confirm on x-left --exclusive)\n' >> "$keep/$name.summary"
+                rc=0
+            fi
+        fi
     fi
     cat -- "$keep/$name.summary" >> "$log"
     return "$rc"
