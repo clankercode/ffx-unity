@@ -254,9 +254,9 @@ namespace FFXU.Runtime.UI.Battle
                 yield break;
             }
 
-            // Choose preferred character for target & hover outline (prefer Auron=5, Kimahri=3, Lulu=4, Yuna=1, Tidus=0)
+            // Choose preferred character for target & hover outline (prefer Auron=2, Kimahri=3, Lulu=5, Yuna=1, Tidus=0)
             var chosen = partyWithWeapons[0];
-            int[] priority = { 5, 3, 4, 1, 0, 2, 6 };
+            int[] priority = { 2, 3, 5, 1, 0, 4, 6 };
             foreach (int want in priority)
             {
                 for (int i = 0; i < partyWithWeapons.Count; i++)
@@ -306,6 +306,8 @@ namespace FFXU.Runtime.UI.Battle
                 Finish(false, "target picker did not open after Confirm on Attack");
                 yield break;
             }
+            // Wait a few frames so BattleMenuView.Render populates _targetIds and _otherIds before AimWalk runs.
+            yield return WaitFrames(6);
 
             // Aim at chosen party member (swaps side to party automatically via AimWalk)
             BattleData.Shared.PickTarget?.Invoke(chosen.Battler, false);
@@ -794,9 +796,11 @@ namespace FFXU.Runtime.UI.Battle
 
             if (openGeneaux)
             {
-                // Kill both tentacles (battler indices > 20) so Sinspawn Geneaux opens its shell, then capture again.
-                double fightDeadline = Time.realtimeSinceStartupAsDouble + 90.0;
+                // Kill both tentacles (battler indices > 20), then wait for Geneaux's turn to open its shell and capture again.
+                double fightDeadline = Time.realtimeSinceStartupAsDouble + 120.0;
                 double nextAction = 0;
+                bool tentaclesDead = false;
+                bool sawGeneauxAct = false;
                 while (CheckAlive() && Time.realtimeSinceStartupAsDouble < fightDeadline)
                 {
                     var v = BattleData.Shared.View;
@@ -811,14 +815,30 @@ namespace FFXU.Runtime.UI.Battle
                     }
                     if (aliveTentacles == 0)
                     {
-                        // Wait for Geneaux's open animation and next command window to settle.
-                        if (Ui.Instance is { } ui2 && ui2.Battle.Commands.Cursor >= 0 && portraits.Pending == 0)
+                        tentaclesDead = true;
+                        if (v.ActingActor == 20) sawGeneauxAct = true;
+                        // Pass party turns (Defend = 0x16 / 'u' / Triangle or attack Geneaux once) until Geneaux acts and opens.
+                        if (sawGeneauxAct && v.ActingActor == BattleView.NoActor && Ui.Instance is { } ui2 && ui2.Battle.Commands.Cursor >= 0 && portraits.Pending == 0)
                         {
-                            yield return WaitFrames(60);
+                            yield return WaitFrames(45);
                             break;
                         }
+                        if (!sawGeneauxAct && Time.realtimeSinceStartupAsDouble >= nextAction)
+                        {
+                            var curS = host.View.Current;
+                            if (curS?.Menus.BattleTarget is { Open: true })
+                            {
+                                BattleData.Shared.PickTarget?.Invoke(20, true);
+                                nextAction = Time.realtimeSinceStartupAsDouble + 1.0;
+                            }
+                            else if (Ui.Instance is { } ui2 && ui2.Battle.Commands.Cursor >= 0)
+                            {
+                                host.TapUpdates(Confirm, 2);
+                                nextAction = Time.realtimeSinceStartupAsDouble + 0.6;
+                            }
+                        }
                     }
-                    else if (Time.realtimeSinceStartupAsDouble >= nextAction)
+                    else if (!tentaclesDead && Time.realtimeSinceStartupAsDouble >= nextAction)
                     {
                         var curS = host.View.Current;
                         if (curS?.Menus.BattleTarget is { Open: true })
@@ -923,13 +943,13 @@ namespace FFXU.Runtime.UI.Battle
             yield return WaitFrames(15);
 
             // Check a party member off-camera first (while camera looks at enemies)
-            int offParty = FindOffscreenBattler(host.View.Current!, view, wantMonster: false, out bool partyCulled);
+            int offParty = FindOffscreenBattler(host.View.Current!, view, wantMonster: false, out bool partyCulled, out bool partySkinVisible);
             if (offParty >= 0 && portraits.CellOf(offParty) is var pCell and >= 0)
             {
                 BattlePortraits.OffscreenFreeze = true;
                 yield return WaitFrames(6);
                 var pBefA = ReadCellPixels(portraits, pCell);
-                double pw1 = Time.realtimeSinceStartupAsDouble + 0.5;
+                double pw1 = Time.realtimeSinceStartupAsDouble + 0.6;
                 while (Time.realtimeSinceStartupAsDouble < pw1) yield return null;
                 var pBefB = ReadCellPixels(portraits, pCell);
                 float pDiffBefore = MeanRgbDiff(pBefA, pBefB);
@@ -937,54 +957,44 @@ namespace FFXU.Runtime.UI.Battle
                 BattlePortraits.OffscreenFreeze = false;
                 yield return WaitFrames(6);
                 var pAftA = ReadCellPixels(portraits, pCell);
-                double pw2 = Time.realtimeSinceStartupAsDouble + 0.5;
+                double pw2 = Time.realtimeSinceStartupAsDouble + 0.6;
                 while (Time.realtimeSinceStartupAsDouble < pw2) yield return null;
                 var pAftB = ReadCellPixels(portraits, pCell);
                 float pDiffAfter = MeanRgbDiff(pAftA, pAftB);
                 Debug.Log(FormattableString.Invariant(
-                    $"ffx weapon-group offscreen PARTY motion battler {offParty} (culledByGame={partyCulled}): before diff={pDiffBefore:F5}, after diff={pDiffAfter:F5}"));
+                    $"ffx weapon-group offscreen PARTY motion battler {offParty} (culledByGame={partyCulled}, skinVisible={partySkinVisible}): before diff={pDiffBefore:F5}, after diff={pDiffAfter:F5}"));
             }
 
             // Now aim at a party member so the battle camera turns to the party (putting enemies off-camera).
             int firstParty = -1;
             for (int i = 0; i < view.BattlerCount; i++)
                 if (!view.Battlers[i].Monster && view.Battlers[i].Shown && !view.Battlers[i].Dead) { firstParty = view.Battlers[i].Index; break; }
-            if (firstParty >= 0) BattleData.Shared.PickTarget?.Invoke(firstParty, false);
+            if (firstParty >= 0)
+            {
+                BattleData.Shared.PickTarget?.Invoke(firstParty, false);
+                double swapWait = Time.realtimeSinceStartupAsDouble + 4.0;
+                while (CheckAlive() && Time.realtimeSinceStartupAsDouble < swapWait)
+                {
+                    if (host.View.Current?.Menus.BattleTarget is { Open: true, Side: 0 }) break;
+                    yield return null;
+                }
+                yield return WaitFrames(15);
+            }
 
-            // Wait up to 8 s for any enemy to be off-camera (CulledByGameCamera or outside camera frustum)
+            // Wait up to 8 s for any enemy to be off-camera (CulledByGameCamera or !skin.isVisible / outside frustum)
             int offEnemy = -1;
             bool enemyCulledByGame = false;
+            bool enemySkinVisible = true;
             double scanEnd = Time.realtimeSinceStartupAsDouble + 8.0;
             while (CheckAlive() && Time.realtimeSinceStartupAsDouble < scanEnd)
             {
-                var cur = host.View.Current!;
-                var cam = StateView3D.ClassicCamera;
-                var planes = cam != null ? GeometryUtility.CalculateFrustumPlanes(cam) : null;
-                for (int i = 0; i < view.BattlerCount; i++)
-                {
-                    var b = view.Battlers[i];
-                    if (!b.Monster || b.Slot < 0 || !b.Shown || b.Dead) continue;
-                    foreach (var a in cur.Actors)
-                    {
-                        if (a.Slot != b.Slot) continue;
-                        bool culled = GameStateView.CulledByGameCamera(a, cur.Effects.Magic);
-                        bool offFrustum = planes != null && !GeometryUtility.TestPlanesAABB(planes, new Bounds(GameStateView.FieldPoint(a.Position) + Vector3.up * 5f, Vector3.one * 8f));
-                        if (culled || offFrustum)
-                        {
-                            offEnemy = b.Index;
-                            enemyCulledByGame = culled;
-                            Debug.Log($"ffx weapon-group offscreen: enemy battler {b.Index} slot {a.Slot} ({a.Model}) drawn={a.Drawn} hidden=0x{a.Hidden:x} flags=0x{a.Flags:x} culledByGame={culled} offFrustum={offFrustum}");
-                            break;
-                        }
-                    }
-                    if (offEnemy >= 0) break;
-                }
-                if (offEnemy >= 0 && enemyCulledByGame) break;
+                offEnemy = FindOffscreenBattler(host.View.Current!, view, wantMonster: true, out enemyCulledByGame, out enemySkinVisible);
+                if (offEnemy >= 0 && (enemyCulledByGame || !enemySkinVisible)) break;
                 yield return WaitFrames(5);
             }
             if (_finish) yield break;
 
-            // Log all battlers' cull states
+            // Log all battlers' cull & skin.isVisible states
             var snapNow = host.View.Current!;
             for (int i = 0; i < view.BattlerCount; i++)
             {
@@ -993,7 +1003,8 @@ namespace FFXU.Runtime.UI.Battle
                 foreach (var a in snapNow.Actors)
                 {
                     if (a.Slot != b.Slot) continue;
-                    Debug.Log($"ffx weapon-group offscreen state: battler {b.Index} ({a.Model}) monster={b.Monster} drawn={a.Drawn} hidden=0x{a.Hidden:x} flags=0x{a.Flags:x} culled={GameStateView.CulledByGameCamera(a, snapNow.Effects.Magic)}");
+                    bool vis = IsAnySkinVisible((ushort)a.Slot);
+                    Debug.Log($"ffx weapon-group offscreen state: battler {b.Index} ({a.Model}) monster={b.Monster} drawn={a.Drawn} hidden=0x{a.Hidden:x} flags=0x{a.Flags:x} culled={GameStateView.CulledByGameCamera(a, snapNow.Effects.Magic)} skinVisible={vis}");
                     break;
                 }
             }
@@ -1031,7 +1042,7 @@ namespace FFXU.Runtime.UI.Battle
             float diffAfter = MeanRgbDiff(aftA, aftB);
 
             Debug.Log(FormattableString.Invariant(
-                $"ffx weapon-group offscreen motion battler {offEnemy} (culledByGame={enemyCulledByGame}, culledDrawnLast={portraits.CulledDrawnLast}): before diff={diffBefore:F5}, after diff={diffAfter:F5}"));
+                $"ffx weapon-group offscreen motion battler {offEnemy} (culledByGame={enemyCulledByGame}, skinVisible={enemySkinVisible}, culledDrawnLast={portraits.CulledDrawnLast}): before diff={diffBefore:F5}, after diff={diffAfter:F5}"));
 
             if (_costSeconds > 0)
             {
@@ -1042,20 +1053,30 @@ namespace FFXU.Runtime.UI.Battle
             }
 
             BattlePortraits.OffscreenFreeze = false;
-            if (enemyCulledByGame && diffAfter <= 0.0002f)
+            if ((enemyCulledByGame || !enemySkinVisible) && diffAfter <= 0.0002f)
             {
                 Finish(false, $"off-camera enemy battler {offEnemy} did not animate (diffAfter={diffAfter:F5})");
                 yield break;
             }
-            Finish(true, $"offscreen check passed (battler {offEnemy}, culled={enemyCulledByGame}, before={diffBefore:F5}, after={diffAfter:F5})");
+            Finish(true, $"offscreen check passed (battler {offEnemy}, culled={enemyCulledByGame}, skinVisible={enemySkinVisible}, before={diffBefore:F5}, after={diffAfter:F5})");
         }
 
-        private static int FindOffscreenBattler(Snapshot cur, BattleView view, bool wantMonster, out bool culledByGame)
+        private static bool IsAnySkinVisible(ushort slot)
+        {
+            if (StateView3D.Instance?.ActorModel(slot) is not { } model) return false;
+            for (int i = 0; i < model.Parts.Count; i++)
+                if (model.Parts[i].Renderer is SkinnedMeshRenderer skin && skin.isVisible) return true;
+            return false;
+        }
+
+        private static int FindOffscreenBattler(Snapshot cur, BattleView view, bool wantMonster, out bool culledByGame, out bool skinVisible)
         {
             culledByGame = false;
+            skinVisible = true;
             var cam = StateView3D.ClassicCamera;
             var planes = cam != null ? GeometryUtility.CalculateFrustumPlanes(cam) : null;
             int fallback = -1;
+            bool fallbackSkinVis = true;
             for (int i = 0; i < view.BattlerCount; i++)
             {
                 var b = view.Battlers[i];
@@ -1064,12 +1085,15 @@ namespace FFXU.Runtime.UI.Battle
                 {
                     if (a.Slot != b.Slot) continue;
                     bool culled = GameStateView.CulledByGameCamera(a, cur.Effects.Magic);
+                    bool sVis = IsAnySkinVisible(a.Slot);
                     bool offFrustum = planes != null && !GeometryUtility.TestPlanesAABB(planes, new Bounds(GameStateView.FieldPoint(a.Position) + Vector3.up * 5f, Vector3.one * 8f));
-                    if (culled) { culledByGame = true; return b.Index; }
-                    if (offFrustum && fallback < 0) fallback = b.Index;
+                    if (culled) { culledByGame = true; skinVisible = sVis; return b.Index; }
+                    if (!sVis) { skinVisible = false; return b.Index; }
+                    if (offFrustum && fallback < 0) { fallback = b.Index; fallbackSkinVis = sVis; }
                     break;
                 }
             }
+            skinVisible = fallbackSkinVis;
             return fallback;
         }
 
