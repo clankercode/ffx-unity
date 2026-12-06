@@ -301,7 +301,11 @@ namespace FFXU.Runtime
             _clearGapsApplied = state;
             if (_map != null) FarScenerySkirt.ApplyVisibility(_map.Skirts, active);
             if (active && _horizonFill == null) _horizonFill = HorizonFillPass.Create();
-            _horizonFill?.Sync(active, _map != null ? _map.HorizonFallback : FarScenerySkirt.DefaultFallbackColour);
+            _horizonFill?.Sync(
+                active,
+                _map != null ? _map.HorizonFallback : FarScenerySkirt.DefaultFallbackColour,
+                _map?.Root != null ? _map.Root.transform : null,
+                _map != null ? _map.HorizonSeal : default);
         }
 
         private void TickLoadHold(GameHost host, Snapshot s, GameStateView view)
