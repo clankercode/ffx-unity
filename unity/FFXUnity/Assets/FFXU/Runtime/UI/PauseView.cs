@@ -69,6 +69,10 @@ namespace FFXU.Runtime.UI
         /// <summary>Lane B111: the rail's lines for where the player is now, and the room map's still as a picture of the
         /// given pixel size (null when the room has none yet). Ui sets both.</summary>
         internal Func<PlaceText> ReadInfo;
+        /// <summary>Lane B129 review: the same lines read while the menu is shut (no room read is asked for).</summary>
+        internal Func<PlaceText>? ReadClosedInfo;
+        /// <summary>Lane B129 review: changes whenever the shut rail was laid out with new lines.</summary>
+        internal int InfoLayout => _info.LayoutRevision;
         internal Func<int, int, Texture?>? DrawStill;
         /// <summary>Lane B111: the pixel size of the rail's map frame as laid out now ((0, 0) before the first layout).</summary>
         internal (int Width, int Height) StillSize => _info.StillSize();
@@ -599,7 +603,7 @@ namespace FFXU.Runtime.UI
             {
                 if (_audioHeld) ReleaseAudio(); // a close that never reached Resume's release
                 if (_presentHome && Time.frameCount > _closedAt) { _presentHome = false; PresentClosedHome(); }
-                _info.SyncClosedLayout(); // lane B129: keep rail & still frame laid out on window/UI-scale changes while shut
+                _info.SyncClosedLayout(ReadClosedInfo); // lane B129: keep rail & still frame laid out on window/UI-scale changes while shut
                 Shown(_dim, s.World.Paused || s.Menus.EscMenu);
                 Shown(_pause, s.World.Paused && !s.Menus.EscMenu);
                 return;

@@ -234,10 +234,12 @@ namespace FFXU.Runtime.UI
             UiOrder.MarkFront(Pause.Layer);
             // lane B111 (pause-info): the rail's lines and its room map still
             Pause.ReadInfo = ReadPauseInfo;
+            Pause.ReadClosedInfo = () => ReadPauseInfo(false);
             Pause.DrawStill = DrawPauseStill;
             // the still a room's loading keeps for the menu has the rail's own size, so the first open finds its targets made
             RoomMap.MapView.StillSize = () => Pause.StillSize;
             RoomMap.MapView.StillScale = () => PanelScale;
+            RoomMap.MapView.StillLayout = () => Pause.InfoLayout;
             root.Add(UiOrder.MarkFront(_saves = new AnywhereLoadView()));
             _saveController = new SaveController(Paths.Data);
             _autosaves = new AutosaveKeeper(_saveController.Library, Paths.Data);
@@ -991,14 +993,17 @@ namespace FFXU.Runtime.UI
         internal string PlaceNow(FfxGame game, Snapshot s) => PlaceNow(game, s, out _);
         internal string PlaceName(FfxGame game, int index, string language) => PlaceName(game, index, language, out _);
 
-        private PlaceText ReadPauseInfo()
+        private PlaceText ReadPauseInfo() => ReadPauseInfo(true);
+
+        /// <param name="wantRoom">false while the menu is shut: an automated run is not made to read the room for it.</param>
+        private PlaceText ReadPauseInfo(bool wantRoom)
         {
             var host = GameHost.Instance;
             var s = host?.View.Current;
             bool pending = false;
             string place = s != null && host!.Game is { } game ? PlaceNow(game, s, out pending) : "";
             var map = RoomMap.MapView.Instance;
-            map?.WantRoom(); // an automated run reads the room for the rail's still from the first open on
+            if (wantRoom) map?.WantRoom(); // an automated run reads the room for the rail's still from the first open on
             if (place.Length == 0) place = map?.CatalogueName ?? "";
             return PauseInfo.Describe(place, s?.World.Map ?? -1, s?.World.Level, s != null && s.Camera.Scene3d,
                 s?.World.Battle == true, _progress.Play, LastSavedLine, pending);

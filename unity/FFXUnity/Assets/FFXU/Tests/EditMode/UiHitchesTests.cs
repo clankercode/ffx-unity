@@ -128,6 +128,25 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ShutRailIsLaidOutWithTheRealLinesAndTheKeptStillFollowsIt()
+        {
+            // at UI scale 1.25 the place line wraps: a shut rail laid out with one blank line kept a 320x160 still and the
+            // cold open drew 320x124 on its own frame
+            string info = File.ReadAllText(RuntimeFile(Path.Combine("UI", "PauseInfoView.cs")));
+            int start = info.IndexOf("internal void SyncClosedLayout(", StringComparison.Ordinal);
+            Assert.That(start, Is.GreaterThan(0));
+            string sync = info.Substring(start, info.IndexOf("private void Lines(", start, StringComparison.Ordinal) - start);
+            Assert.That(sync, Does.Contain("Lines(info)"), "the shut rail takes the lines an open would show");
+            Assert.That(sync, Does.Contain("LayoutRevision++"), "a new layout tells the room map to measure its still again");
+            Assert.That(sync, Does.Contain("_nextClosedRead"), "the lines are read at most once a second while shut");
+            string map = File.ReadAllText(RuntimeFile(Path.Combine("Map", "MapView.cs")));
+            Assert.That(map, Does.Contain("layout != _stillLayout"), "KeepStill re-measures when the shut rail's lines change");
+            string ui = File.ReadAllText(RuntimeFile(Path.Combine("UI", "Ui.cs")));
+            Assert.That(ui, Does.Contain("ReadClosedInfo = () => ReadPauseInfo(false)"),
+                "the shut read does not make an automated run read the room");
+        }
+
+        [Test]
         public void BackdropPrepareSlotAllowsAtMostOneTargetPerFrame()
         {
             int last = -1;
@@ -141,7 +160,7 @@ namespace FFXU.Tests.EditMode
         public void PauseViewSyncsClosedInfoLayoutAndMapViewKeepsStillPerRoom()
         {
             string pauseSrc = File.ReadAllText(RuntimeFile(Path.Combine("UI", "PauseView.cs")));
-            Assert.That(pauseSrc, Does.Contain("_info.SyncClosedLayout()"), "closed PauseView must keep PauseInfoView laid out across window/UI-scale changes");
+            Assert.That(pauseSrc, Does.Contain("_info.SyncClosedLayout(ReadClosedInfo)"), "closed PauseView must keep PauseInfoView laid out across window/UI-scale changes");
             string mapSrc = File.ReadAllText(RuntimeFile(Path.Combine("Map", "MapView.cs")));
             Assert.That(mapSrc, Does.Contain("_stillLevel"), "KeepStill must track the room so a room change warms its still off the open frame");
         }
