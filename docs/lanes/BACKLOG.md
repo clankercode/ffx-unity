@@ -1049,6 +1049,20 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Items 3, 4 and 6 (blob shadows, the 61 ms foliage room set-up, `Actors()`) went to lane B83 `frame-leftovers`
   (agy, 2026-12-06 12:20).
 
+- **SSAO likely draws nothing: no FFXU shader has a DepthNormals pass** (found by R11 `water`'s review, 2026-12-06
+  23:30). `Settings/PC_Renderer.asset` runs URP's `ScreenSpaceAmbientOcclusion` with `AfterOpaque: 0` and
+  `Source: 1` (DepthNormals), so URP draws a DepthNormals prepass into `_CameraDepthTexture` and skips its
+  CopyDepth. FFXU's 17 forward shaders (Classic map, character, cloth, water; flora and foliage) have `DepthOnly` and
+  `ShadowCaster` passes but no `DepthNormals` pass, so the prepass draws nothing: depth reads as sky everywhere
+  (R11 saw 0 of 477,689 water pixels with depth) and SSAO has no normals to work with. The likely result: the prepass
+  and SSAO's blur cost GPU time in both looks and darken nothing. Water got its own copy (`WaterRuntime.DepthCopyPass`
+  → `_FfxuWaterDepth`); blob shadows, footprints and Remastered fire copy their own depth too. Left:
+  - confirm on x-left: SSAO on vs off pictures in a few rooms, and the GPU time of the prepass plus SSAO;
+  - then either make it work in Remastered (a `DepthNormals` pass in the Classic and flora shaders, normals from the
+    game's own vertex normals; or SSAO `Source: Depth` with depth after opaques), keeping Classic untouched, with a
+    Settings row and the cost; or turn the feature off and save its cost;
+  - general, not one room: one fix for every shader, checked in every room the sweep reaches.
+
 ## C-track (the C# game)
 
 - **C1 shadow harness** (`docs/lanes/briefs/C1-shadow-harness.md`). **Landed b4279e36** (085dfab4; agy review: land
