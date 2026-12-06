@@ -915,14 +915,40 @@ namespace FFXU.Runtime.UI.Battle
             var portraits = BattleHudView.Current!.Portraits;
             var view = BattleData.Shared.View;
 
-            // Open target picker and aim at a party member so the battle camera turns to the party (putting enemies off-camera).
-            int firstParty = -1;
-            for (int i = 0; i < view.BattlerCount; i++)
-                if (!view.Battlers[i].Monster && view.Battlers[i].Shown && !view.Battlers[i].Dead) { firstParty = view.Battlers[i].Index; break; }
+            // Open target picker (defaults to enemy side, which frequently puts party members off-camera)
             host.TapUpdates(Confirm, 2);
             double openWait = Time.realtimeSinceStartupAsDouble + 4.0;
             while (CheckAlive() && Time.realtimeSinceStartupAsDouble < openWait && host.View.Current?.Menus.BattleTarget is not { Open: true })
                 yield return null;
+            yield return WaitFrames(15);
+
+            // Check a party member off-camera first (while camera looks at enemies)
+            int offParty = FindOffscreenBattler(host.View.Current!, view, wantMonster: false, out bool partyCulled);
+            if (offParty >= 0 && portraits.CellOf(offParty) is var pCell and >= 0)
+            {
+                BattlePortraits.OffscreenFreeze = true;
+                yield return WaitFrames(6);
+                var pBefA = ReadCellPixels(portraits, pCell);
+                double pw1 = Time.realtimeSinceStartupAsDouble + 0.5;
+                while (Time.realtimeSinceStartupAsDouble < pw1) yield return null;
+                var pBefB = ReadCellPixels(portraits, pCell);
+                float pDiffBefore = MeanRgbDiff(pBefA, pBefB);
+
+                BattlePortraits.OffscreenFreeze = false;
+                yield return WaitFrames(6);
+                var pAftA = ReadCellPixels(portraits, pCell);
+                double pw2 = Time.realtimeSinceStartupAsDouble + 0.5;
+                while (Time.realtimeSinceStartupAsDouble < pw2) yield return null;
+                var pAftB = ReadCellPixels(portraits, pCell);
+                float pDiffAfter = MeanRgbDiff(pAftA, pAftB);
+                Debug.Log(FormattableString.Invariant(
+                    $"ffx weapon-group offscreen PARTY motion battler {offParty} (culledByGame={partyCulled}): before diff={pDiffBefore:F5}, after diff={pDiffAfter:F5}"));
+            }
+
+            // Now aim at a party member so the battle camera turns to the party (putting enemies off-camera).
+            int firstParty = -1;
+            for (int i = 0; i < view.BattlerCount; i++)
+                if (!view.Battlers[i].Monster && view.Battlers[i].Shown && !view.Battlers[i].Dead) { firstParty = view.Battlers[i].Index; break; }
             if (firstParty >= 0) BattleData.Shared.PickTarget?.Invoke(firstParty, false);
 
             // Wait up to 8 s for any enemy to be off-camera (CulledByGameCamera or outside camera frustum)
@@ -1022,6 +1048,29 @@ namespace FFXU.Runtime.UI.Battle
                 yield break;
             }
             Finish(true, $"offscreen check passed (battler {offEnemy}, culled={enemyCulledByGame}, before={diffBefore:F5}, after={diffAfter:F5})");
+        }
+
+        private static int FindOffscreenBattler(Snapshot cur, BattleView view, bool wantMonster, out bool culledByGame)
+        {
+            culledByGame = false;
+            var cam = StateView3D.ClassicCamera;
+            var planes = cam != null ? GeometryUtility.CalculateFrustumPlanes(cam) : null;
+            int fallback = -1;
+            for (int i = 0; i < view.BattlerCount; i++)
+            {
+                var b = view.Battlers[i];
+                if (b.Monster != wantMonster || b.Slot < 0 || !b.Shown || b.Dead) continue;
+                foreach (var a in cur.Actors)
+                {
+                    if (a.Slot != b.Slot) continue;
+                    bool culled = GameStateView.CulledByGameCamera(a, cur.Effects.Magic);
+                    bool offFrustum = planes != null && !GeometryUtility.TestPlanesAABB(planes, new Bounds(GameStateView.FieldPoint(a.Position) + Vector3.up * 5f, Vector3.one * 8f));
+                    if (culled) { culledByGame = true; return b.Index; }
+                    if (offFrustum && fallback < 0) fallback = b.Index;
+                    break;
+                }
+            }
+            return fallback;
         }
 
         private static Color[] ReadCellPixels(BattlePortraits portraits, int cell)
