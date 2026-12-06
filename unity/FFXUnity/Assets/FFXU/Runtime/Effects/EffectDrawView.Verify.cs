@@ -22,10 +22,10 @@ namespace FFXU.Runtime.Effects
         internal static long VerifiedStarts { get; private set; }
 
         private Frame _verifyFrame;
-        private int[] _verifyIndices = new int[1024];
-        private Vector3[] _verifyPositions = new Vector3[1024];
-        private Vector3[] _verifyStartPositions = new Vector3[1024];
-        private Vector4[] _verifyStartColours = new Vector4[1024];
+        private int[] _verifyIndices = Array.Empty<int>();
+        private Vector3[] _verifyPositions = Array.Empty<Vector3>();
+        private Vector3[] _verifyStartPositions = Array.Empty<Vector3>();
+        private Vector4[] _verifyStartColours = Array.Empty<Vector4>();
 
         private static void VerifyFail(string what)
         {
@@ -60,11 +60,25 @@ namespace FFXU.Runtime.Effects
                     || a.AddressV != b.AddressV || a.BlendAt != b.BlendAt)
                 { VerifyFail($"capture {c.Update}: draw {i} differs"); return; }
             }
+            for (int i = 0; i < c.Events.Count; i++)
+            {
+                var a = c.Events[i]; var b = r.Events[i];
+                if (a.Kind != b.Kind || a.Word0 != b.Word0 || a.Word1 != b.Word1)
+                { VerifyFail($"capture {c.Update}: event {i} differs"); return; }
+            }
             if (!SameBits(c.Positions, r.Positions, c.VertexCount)) VerifyFail($"capture {c.Update}: positions differ");
             if (!SameBits(c.Colours, r.Colours, c.VertexCount)) VerifyFail($"capture {c.Update}: colours differ");
             if (!SameBits(c.Uvs, r.Uvs, c.VertexCount)) VerifyFail($"capture {c.Update}: uvs differ");
             if (!SameBits(c.Indices, r.Indices, c.IndexCount)) VerifyFail($"capture {c.Update}: indices differ");
             if (!SameBits(c.Blends, r.Blends, c.BlendCount)) VerifyFail($"capture {c.Update}: blend states differ");
+            if (c.DistortionVertices > 0)
+            {
+                if (!SameBits(c.DistortionPositions, r.DistortionPositions, c.DistortionVertices)) VerifyFail($"capture {c.Update}: distortion positions differ");
+                if (!SameBits(c.DistortionUvs, r.DistortionUvs, c.DistortionVertices)) VerifyFail($"capture {c.Update}: distortion uvs differ");
+                if (!SameBits(c.DistortionColours, r.DistortionColours, c.DistortionVertices)) VerifyFail($"capture {c.Update}: distortion colours differ");
+            }
+            if (c.DistortionIndices > 0 && !SameBits(c.DistortionTriangles, r.DistortionTriangles, c.DistortionIndices))
+                VerifyFail($"capture {c.Update}: distortion triangles differ");
             var flags = c.VertexFlags();
             for (int i = 0; i < c.VertexCount; i++)
             {

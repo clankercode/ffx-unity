@@ -207,7 +207,6 @@ namespace FFXU.Runtime.Effects
                     d.Vertices = (int)v; d.IndexCount = (int)n; d.First = VertexCount; d.IndexFirst = IndexCount;
                     VertexCount += (int)v; IndexCount += (int)n;
                     Grow(ref Positions, VertexCount); Grow(ref Colours, VertexCount); Grow(ref Uvs, VertexCount); Grow(ref Indices, IndexCount);
-                    Grow(ref _flags, VertexCount);
                     if (reference)
                     {
                         // before lane B76 (kept for the checks)
@@ -219,6 +218,7 @@ namespace FFXU.Runtime.Effects
                         Draws.Add(d);
                         continue;
                     }
+                    Grow(ref _flags, VertexCount);
                     // lane B76: block copies, then one pass over the draw's vertices: the X mirror
                     // (Gd.Space.Point: -x, y, z) and what each vertex is (see VertexFlags)
                     MemoryMarshal.Cast<byte, Vector3>(b.Slice(at, 12 * (int)v)).CopyTo(Positions.AsSpan(d.First)); at += 12 * (int)v;
@@ -248,7 +248,7 @@ namespace FFXU.Runtime.Effects
                     else for (int k = 0; k < n; ++k, at += 2) Indices[d.IndexFirst + k] = U16(b, at);
                     Draws.Add(d);
                 }
-                _flagsKnown = true;
+                _flagsKnown = !reference;
                 if (version == 1) return at == b.Length;
                 if (b.Length - at < 16) return false;
                 DistortionFlags = U32(b, at); Blur = BitConverter.Int32BitsToSingle((int)U32(b, at + 4));
