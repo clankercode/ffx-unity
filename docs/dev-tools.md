@@ -609,6 +609,27 @@ tools/xleft.sh --host x-boss run --headless --timeout 240 -- --devsave=7 --langu
   --selftest-battle-ui --battle=8,0,0 --battle-ui-aim-axes --battle-ui-stop-after-aim --aim-trace
 ```
 
+## Gear comparison in battle (lane B80)
+
+While the battle's Weapon or Armor list is open (the command window's right page), a small pane beside the window
+compares the piece under the cursor with the one the choosing character wears of that kind: both names (the game's own
+gear names), their auto-abilities row by row (the game's `a_ability` names; `+` the selected piece adds it, `−` it drops
+it, plain both have it; empty slots read "empty slot"), and for weapons the power and crit bonus when they differ and a
+damage formula other than the usual one in plain words (FFXU's English labels, from ffx-rust's `formula_damage`). On the
+worn piece itself it says "Equipped". The pane keeps one size while the cursor moves and is redrawn only when the
+comparison changes.
+
+The data is the battle view's version 4 block (`native/include/ffx_unity_battle.h`): both pieces' `g_Equipment` records,
+read through ffx-rust's `MsGetSaveWeapon`, the worn one from `ply_save` `+0x2d`/`+0x2e`; `ffxu_kernel_name` names
+`0x8000 +` an `a_ability` id. `--selftest-overdrive=weapon|armor [--gear-actor=N]` (N a party member, Tidus by default) checks it live after the list check: it walks the
+game's cursor to the worn piece and to another one and compares the pane's columns with the view and the game's text,
+its size, and its overlap with the help line, the window, the CTB bar and the party panel; pictures
+`gear-<kind>-<worn|other>-<look>-<W>x<H>.png` go to the data folder.
+
+```
+tools/xleft.sh run --timeout 240 -- --devsave=7 --language=en --assume-focus --selftest-overdrive=weapon --battle=8,0,4
+```
+
 ## Lua mods (lane B62)
 
 Mods are documented in `docs/modding.md`. The run flags:
