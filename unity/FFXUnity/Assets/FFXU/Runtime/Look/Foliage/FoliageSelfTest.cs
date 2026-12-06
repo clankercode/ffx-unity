@@ -90,13 +90,20 @@ namespace FFXU.Runtime.Looks.Foliage
             // matching MapSelfTest's --map-jump so checks can reach any room (cloisters, temples, squares) cleanly.
             if (GameSettings.Arg("foliage-jump") is { Length: > 0 } jumpSpec)
             {
-                while (!Late() && !Settled(host)) yield return null;
+                while (!Late() && (!Settled(host) || !foliage.Ready)) yield return null;
                 if (Late()) { Finish(false, $"timed out before jump ({Where(host)})"); yield break; }
+                // Wait for RoomLoadHold to release and the room's first field updates to run so the jump isn't dropped
+                long u0 = host.View.Current?.Update ?? 0;
+                while (!Late() && (host.View.Current?.Update ?? 0) < u0 + 6) yield return null;
                 var jParts = jumpSpec.Split(',');
                 int targetMap = 0, entrance = 0;
                 bool okMap = ParseMapNum(jParts[0], out targetMap);
                 bool okEnt = jParts.Length < 2 || ParseMapNum(jParts[1], out entrance);
                 if (!okMap || !okEnt) { Finish(false, "--foliage-jump takes MAP[,ENTRANCE]"); yield break; }
+                double jumpReadyLimit = Time.realtimeSinceStartupAsDouble + 12.0;
+                while (!Late() && Time.realtimeSinceStartupAsDouble < jumpReadyLimit
+                    && host.Game!.MapJumpRefusal(targetMap, entrance) != null)
+                    yield return null;
                 if (!host.Game!.RequestMapJump(targetMap, entrance))
                 { Finish(false, $"jump to map 0x{targetMap:x} refused: {host.Game.LastError}"); yield break; }
                 while (!Late() && host.View.Current?.World.Map != targetMap) yield return null;
@@ -1102,8 +1109,8 @@ namespace FFXU.Runtime.Looks.Foliage
             _report.AppendLine(FormattableString.Invariant(
                 $"  steady alloc ({allocFrames}f): path-off={allocOff} B/f, path-on={allocOn} B/f, delta={allocOn - allocOff:+#;-#;0} B/f"));
 
-            // 3. N room jumps cycling klyt10 (108), bsyt00 (42), klyt01 (65), startMap
-            int[] cycle = { 108, 42, 65, startMap };
+            // 3. N room jumps cycling klyt10 (108), bsyt00 (42), luca01 (104), startMap
+            int[] cycle = { 108, 42, 104, startMap };
             int baseJump = Math.Min(cycle.Length, jumps);
             int baseTotalRt = 0;
             long baseNativeMem = 0, baseManagedMem = 0;
@@ -1112,6 +1119,10 @@ namespace FFXU.Runtime.Looks.Foliage
             for (int j = 1; j <= jumps; j++)
             {
                 int target = cycle[(j - 1) % cycle.Length];
+                double readyLimit = Time.realtimeSinceStartupAsDouble + 12.0;
+                while (!late() && Time.realtimeSinceStartupAsDouble < readyLimit
+                    && host.Game!.MapJumpRefusal(target, 0) != null)
+                    yield return null;
                 if (!host.Game!.RequestMapJump(target, 0))
                 {
                     ok = false;
@@ -1130,6 +1141,9 @@ namespace FFXU.Runtime.Looks.Foliage
                     break;
                 }
                 for (int f = 0; f < 3; f++) yield return null;
+                long ju0 = host.View.Current?.Update ?? 0;
+                while (!late() && Time.realtimeSinceStartupAsDouble < stepLimit && (host.View.Current?.Update ?? 0) < ju0 + 4)
+                    yield return null;
                 CountPathRenderTextures(out int totRt, out int pRt, out int tRt);
                 if (pRt != foliage.PathUniqueBaked || tRt > 1)
                 {
@@ -1168,6 +1182,10 @@ namespace FFXU.Runtime.Looks.Foliage
             // 4. Disable PathDetail and jump once -> verify 0 path RTs and 0 PathReliefTemp remain
             foliage.PathDetailOverride = false;
             int offTarget = host.View.Current?.World.Map == 108 ? startMap : 108;
+            double offReady = Time.realtimeSinceStartupAsDouble + 12.0;
+            while (!late() && Time.realtimeSinceStartupAsDouble < offReady
+                && host.Game!.MapJumpRefusal(offTarget, 0) != null)
+                yield return null;
             if (host.Game!.RequestMapJump(offTarget, 0))
             {
                 double offLimit = Time.realtimeSinceStartupAsDouble + 30.0;
