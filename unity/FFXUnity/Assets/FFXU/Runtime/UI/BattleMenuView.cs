@@ -61,6 +61,8 @@ namespace FFXU.Runtime.UI
         internal BattleStatusLine Status => _status;
         internal SensorView Sensor => _sensor;
         internal MenuList Targets => _targets;
+        internal IReadOnlyList<int> TargetIds => _targetIds;
+        internal IReadOnlyList<string> TargetNames => _targetNames;
         private int _handsOpen, _top, _aboveKey = -1, _belowKey = -1;
         private readonly Label _above, _below;
         /// <summary>The rows of commands shown at once: the game's longer lists (items, magic) scroll under the cursor.</summary>
@@ -196,8 +198,9 @@ namespace FFXU.Runtime.UI
             var target = m.BattleTarget;
             bool targeting = target.Open && !s.Boosters.AutoBattle;
             bool open = s.World.Battle && !m.EscMenu && !m.BattleEnd.Open && (targeting || m.BattleWindow != 0 && m.BattleDepth >= 0 && m.BattleIds.Length >= 2);
-            // while a command runs the game's windows are shut (its target record stays set until the next turn)
-            if (BattleData.Shared.View.ActingActor != BattleView.NoActor) open = false;
+            // while a command runs or the battle is ending the game's windows are shut (its target record stays set until the next turn)
+            if (BattleData.Shared.View.ActingActor != BattleView.NoActor
+                || BattleData.Shared.Available && !BattleData.Shared.View.BattleActive) open = false;
             PanelOpen = open;
             _shown = s; _targeting = open && targeting; _side = target.Side; _aimMask = target.Mask;
             if (AimTrace && s.World.Battle && (BattleData.Shared.View.CursorType != _tracedLayout || target.Open != _tracedOpen))
@@ -301,16 +304,13 @@ namespace FFXU.Runtime.UI
             }
             PlaceHelp();
             if (!targeting) return;
-            _targetNames.Clear(); _targetIds.Clear(); _targetHps.Clear(); _otherIds.Clear();
-            int active = -1;
-            foreach (var b in s.Battlers)
+            _targetNames.Clear(); _targetHps.Clear();
+            int active = TargetList.Build(BattleData.Shared.View, target, s.Battlers, _targetIds, _otherIds);
+            for (int i = 0; i < _targetIds.Count; i++)
             {
-                if (!b.Exists || b.Dead) continue;
-                if ((b.Index >= BattleHudView.FirstMonster) != (target.Side == 1)) { if (target.Switchable) _otherIds.Add(b.Index); continue; }
-                if (b.Index == target.Character) active = _targetNames.Count;
-                _targetIds.Add(b.Index);
-                _targetNames.Add(BattleHudView.Name(s, text, b.Index));
-                _targetHps.Add(SensorModel.TargetHpText(sensor, b.Index));
+                int id = _targetIds[i];
+                _targetNames.Add(BattleHudView.Name(s, text, id));
+                _targetHps.Add(SensorModel.TargetHpText(sensor, id));
             }
             // a row aims by the game's own cursor walk (Aim), not by the list's own Up/Down: which of the game's keys
             // walk the side and which swap it is the battle's (lane B49, AimWalk.Keys)
