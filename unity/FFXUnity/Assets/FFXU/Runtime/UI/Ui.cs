@@ -118,6 +118,7 @@ namespace FFXU.Runtime.UI
         internal SaveThumbnail SaveCapture { get; } = new();
         private System.Threading.Tasks.Task<byte[]?> _sphereThumbnail, _pauseThumbnail, _lastFieldThumbnail;
         private string _thumbnailLevel;
+        private int _placeAsked = -1; // lane B111: the place whose name was last asked for (-1: none)
         private bool _ownSaves, _closingSave, _saveThumbnailTracking;
         private int _saveScreen;
         private double _closeDeadline;
@@ -481,7 +482,11 @@ namespace FFXU.Runtime.UI
                 // screen reservation. Freeze the last playable frame at that first edge.
                 bool field = s.World.PlayerControl && !s.World.Paused && !s.World.Battle &&
                     !s.World.MapLoading && s.Menus.MainMask == 0 && !s.Menus.EscMenu && !Pause.Blocking && game.SaveScreen == 0;
-                if (_thumbnailLevel != s.World.Level) PlaceNow(game, s); // lane B111: the new room's name, read on a worker
+                // lane B111: a place's name is read on a worker as soon as the game names the place, a few frames into a room. Asked for
+                // only at the Esc menu's first open, the read ran in that frame: its first call opens the game's macro dictionary under
+                // the lock the text calls take, and the open's frame waited for it (8 ms on test-box)
+                int place = game.SavePlace;
+                if (_placeAsked != place) { _placeAsked = place; if (place > 0) PlaceNow(game, s); }
                 if (_thumbnailLevel != s.World.Level || field) _lastFieldThumbnail = null;
                 if (!field && _saveThumbnailTracking && _thumbnailLevel == s.World.Level)
                     _lastFieldThumbnail = SaveCapture.Freeze();
