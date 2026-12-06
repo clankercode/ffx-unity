@@ -109,6 +109,11 @@ and config source files):
 - **AMD FidelityFX Super Resolution 1 (FSR 1, v1.20210629)** — EASU and RCAS via
   `ffx_a.hlsl` and `ffx_fsr1.hlsl` bundled in Unity's `com.unity.render-pipelines.core`,
   copyright (c) 2021 Advanced Micro Devices, Inc., MIT License.
+- **AMD FidelityFX SDK v2.4.0 (FSR 3 Optical Flow v5 and Frame Interpolation)** —
+  `unity/FFXUnity/Assets/FFXU/Runtime/Look/FrameGen/Resources/FfxuFsr3OpticalFlow.compute`
+  and `FfxuFsr3Interpolate.compute` ported from `Kits/FidelityFX/framegeneration/fsr3/include/gpu/`
+  ([GPUOpen-LibrariesAndSDKs/FidelityFX-SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK)),
+  copyright (C) 2026 Advanced Micro Devices, Inc., MIT License.
 - **NVIDIA Image Scaling SDK (NIS, v1.0.3)** — `FfxuUpscaleNis.compute` and
   `NisConfig.cs` ported from `NIS_Scaler.h` and `NIS_Config.h`
   ([NVIDIAGameWorks/NVIDIAImageScaling](https://github.com/NVIDIAGameWorks/NVIDIAImageScaling)),

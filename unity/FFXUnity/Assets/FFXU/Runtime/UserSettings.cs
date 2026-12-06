@@ -209,6 +209,11 @@ namespace FFXU.Runtime
         // Classic. Command line: --spoils-3d=on|off (wins in both looks).
         public bool Spoils3D = true;
 
+        // lane B119 (movie-fsr3): Settings › Graphics › Movies › "60 fps movies (experimental)". False (Off) by
+        // default; Remastered only (Classic always plays the game's 30 fps exactly). Live AMD FSR 3 optical flow +
+        // frame interpolation at 720p before FSR 1 upscaling. Command line: --movie-fg=off|fsr3.
+        public bool MovieFrameGen;
+
         /// <remarks>The opening plays by default in every build (the owner, 2026-12-04); a saved value still wins.</remarks>
         public static UserSettings Load(string directory)
         {
@@ -287,6 +292,8 @@ namespace FFXU.Runtime
             run.BattleCameras = Switch(arg("battle-cameras"), BattleCameras);
             run.ClickToMove = Switch(arg("click-to-move"), ClickToMove);
             run.Spoils3D = Switch(arg("spoils-3d"), Spoils3D);
+            if (Looks.FrameGen.MovieFrameGenSettings.ParseOverride(arg("movie-fg")) is { } movieFg)
+                run.MovieFrameGen = movieFg != Looks.FrameGen.MovieFrameGenMode.Off;
             run.MenuBackground = MenuBackground.WithOverrides(arg);
             run.Upscale = (Upscale ?? new Looks.Upscale.UpscaleSettings()).WithOverrides(arg, flag);
             if (Viewport.ParseCutsceneWidth(arg("cutscene-width")) is { } cap) run.CutsceneWidth = (int)cap;
