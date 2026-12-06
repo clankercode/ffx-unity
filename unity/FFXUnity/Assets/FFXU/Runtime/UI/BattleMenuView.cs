@@ -546,6 +546,7 @@ namespace FFXU.Runtime.UI
             double now = Time.realtimeSinceStartupAsDouble;
             if (now - _backClicked < 0.35) return;
             _backClicked = now;
+            _aim.Cancel();
             BackClicks++;
             GameHost.Instance?.TapUpdates(CancelKey, 2);
         }
@@ -1000,7 +1001,7 @@ namespace FFXU.Runtime.UI
             double now = Time.realtimeSinceStartupAsDouble;
             if (now - _sideConfirmed < .4) return;
             _sideConfirmed = now;
-            _aim.LockConfirm(now);
+            _aim.LockConfirm(now, _shown?.Update ?? 0);
             SideConfirms++;
             GameHost.Instance?.TapUpdates(CommandList.Confirm, 2);
         }
@@ -1218,14 +1219,14 @@ namespace FFXU.Runtime.UI
             var host = GameHost.Instance;
             if (host == null) return;
             if (UnityEngine.InputSystem.Keyboard.current?.anyKey.wasPressedThisFrame == true
-                || UnityEngine.InputSystem.Gamepad.current is { } pad && GameInput.PressedPad(pad) != 0)
+                || UnityEngine.InputSystem.Gamepad.current is { } pad && GameInput.PressedPad(pad) != 0
+                || UnityEngine.InputSystem.Mouse.current?.backButton.wasPressedThisFrame == true)
             { _aim.Cancel(); return; }
-            if (_aim.Want < 0) return;
             var s = _shown;
             var t = s?.Menus.BattleTarget;
             int wanted = _aim.Want;
             int key = _aim.Tick(_targeting && s != null && t != null, t?.Character ?? -1, t?.Count ?? 0, t?.Side ?? 0,
-                t?.Mask ?? 0, t?.Switchable ?? false, _targetIds.Contains(_aim.Want) || _otherIds.Contains(_aim.Want),
+                t?.Mask ?? 0, t?.Switchable ?? false, wanted >= 0 && (_targetIds.Contains(wanted) || _otherIds.Contains(wanted)),
                 BattleData.Shared.View.CursorType, s?.Update ?? 0, Time.realtimeSinceStartupAsDouble);
             if (AimTrace && key == 0 && _aim.Want < 0 && wanted >= 0)
                 Debug.Log(t?.Character == wanted ? $"ffx aim: arrived at {wanted}" : $"ffx aim: walk to {wanted} dropped (cursor {t?.Character} side {t?.Side} listed {_targetIds.Contains(wanted) || _otherIds.Contains(wanted)})");

@@ -1627,10 +1627,18 @@ namespace FFXU.Tests
             Assert.That(w.Want, Is.EqualTo(20));
 
             // Whole-side ConfirmSide lock likewise blocks aims until PickClosed.
-            w.LockConfirm(4.0);
+            w.LockConfirm(4.0, 200);
             Assert.That(w.ConfirmLocked, Is.True);
             w.Aim(0, true, 6.0);
             Assert.That(w.Want, Is.EqualTo(-1));
+            // Stays locked if the game is paused (updates did not advance) or before ConfirmLockGiveUp.
+            Assert.That(w.Tick(true, 0, 2, 0, 1u, true, true, 2, 200, 10.0), Is.EqualTo(0));
+            Assert.That(w.ConfirmLocked, Is.True, "paused game does not prematurely release confirm lock");
+            Assert.That(w.Tick(true, 0, 2, 0, 1u, true, true, 2, 200 + AimWalk.ConfirmLockUpdates, 4.5), Is.EqualTo(0));
+            Assert.That(w.ConfirmLocked, Is.True, "stays locked before ConfirmLockGiveUp elapses");
+            // If the game refuses/drops Confirm and the pick stays open past both time and update bounds, the lock releases.
+            Assert.That(w.Tick(true, 0, 2, 0, 1u, true, true, 2, 200 + AimWalk.ConfirmLockUpdates, 4.0 + AimWalk.ConfirmLockGiveUp + 0.1), Is.EqualTo(0));
+            Assert.That(w.ConfirmLocked, Is.False, "refused/dropped confirm releases lock instead of sticking forever");
             w.PickClosed();
             Assert.That(w.ConfirmLocked, Is.False);
 
