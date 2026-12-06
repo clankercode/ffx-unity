@@ -238,9 +238,11 @@ namespace FFXU.Runtime.UI
                     Debug.Log($"ffx selftest: save operation: {message}");
             };
             _bootCurtain = root.Q<VisualElement>("opening");
+            // lane B11: save toast sits in a safe-area-clamped layer above _saves (preserving draw order over the Saves page)
+            var noticeLayer = UI.SafeArea.Attach(new VisualElement { name = "save-notice-safe", pickingMode = PickingMode.Ignore }, root);
             _saveNoticeBox = new VisualElement { name = "save-notice", pickingMode = PickingMode.Ignore };
             _saveNoticeBox.AddToClassList("save-notice");
-            root.Add(_saveNoticeBox);
+            noticeLayer.Add(_saveNoticeBox);
             _saveNoticePicture = new Image { scaleMode = ScaleMode.ScaleAndCrop, pickingMode = PickingMode.Ignore };
             _saveNoticePicture.AddToClassList("save-notice-picture");
             _saveNoticeBox.Add(_saveNoticePicture);
@@ -358,11 +360,7 @@ namespace FFXU.Runtime.UI
         private void LateUpdate()
         {
             TickCursor();
-            if (_settings.scaleMode == PanelScaleMode.ScaleWithScreenSize)
-            {
-                var reference = FFXU.Runtime.UI.SafeArea.Reference(Screen.width, Screen.height);
-                if (_settings.referenceResolution != reference) _settings.referenceResolution = reference;
-            }
+            FFXU.Runtime.UI.SafeArea.SyncReference(_settings);
             // the Saves page shows the toast of its own Quick save; any other notice (one from before the menu opened)
             // gives way to the page, as it does to the save screen, and the page's toast (placed on its panel) closes
             // with the page
