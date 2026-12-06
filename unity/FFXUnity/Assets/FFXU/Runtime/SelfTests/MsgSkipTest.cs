@@ -1,4 +1,5 @@
-// FFXU (lane B98, msg-skip): live probe and verification for unvoiced message dismiss timing.
+// FFXU (lane B98, msg-skip): live probe and verification for unvoiced message dismiss timing,
+// 60 fps clip capture, and 50 ms double-press safety across two consecutive lines.
 #nullable enable
 using System;
 using System.Collections;
@@ -14,29 +15,36 @@ namespace FFXU.Runtime.SelfTests
 {
     /// <summary>
     /// <c>--selftest-msg-skip --language=en --assume-focus [--msg-skip-warp=MAP,ENT] --msg-skip-worker=W
-    /// [--msg-skip-talks=N] [--msg-skip-first-ms=MS] [--msg-skip-press-ms=MS] [--msg-skip-clip=DIR]</c>:
+    /// [--msg-skip-talks=N] [--msg-skip-first-ms=MS] [--msg-skip-press-ms=MS] [--msg-skip-hold-ms=MS]
+    /// [--msg-skip-double-ms=MS] [--msg-skip-double-talk=K] [--msg-skip-clip=DIR]</c>:
     /// boots a save, optionally warps to <c>MAP,ENT</c>, triggers talk on worker <c>W</c>, taps Confirm at the
-    /// configured cadence, and logs exact open-to-close wall time and game updates for each line.
+    /// configured cadence, and logs exact open-to-close wall time and game updates for each line. When
+    /// <c>--msg-skip-double-ms=50</c> is set for talk <c>K</c> (a talk opening two consecutive lines, e.g.
+    /// Besaid Beach worker 7 talk 2), sends two Confirm presses 50 ms apart once Line 1 is dismissable and asserts
+    /// that Line 1 closes while Line 2 stays open for at least 0.6 s before a third press closes it cleanly.
     /// </summary>
     internal sealed class MsgSkipTest : MonoBehaviour
     {
         private const int ConfirmScan = 0x1c;
         private const double StallSeconds = 12.0;
         private const double DialogueMaxSeconds = 25.0;
+        private const double DoubleHoldCheckSeconds = 0.60;
         private const int ClipFps = 60, MaxClipFrames = 900;
 
-        private enum Phase { WaitReady, WaitWarp, TriggerTalk, WaitOpen, InDialogue, PostClose, Done }
+        private enum Phase { WaitReady, WaitWarp, TriggerTalk, WaitOpen, InDialogue, DoubleVerify, PostClose, Done }
         private Phase _phase = Phase.WaitReady;
 
         private int _warpMap = -1, _warpEntrance;
         private int _worker = -1, _talks = 1, _talkIndex;
-        private double _firstPressMs = 100.0, _pressIntervalMs = 120.0;
+        private double _firstPressMs = 50.0, _pressIntervalMs = 50.0;
         private double _doubleGapMs = -1.0;
+        private int _doubleTalk = 1;
         private double _holdSeconds = 0.025;
-        private double _phaseAt, _openAt, _nextPressAt, _closeAt, _bootDeadline;
+        private double _phaseAt, _openAt, _nextPressAt, _closeAt, _bootDeadline, _secondPressAt;
         private uint _openUpdate, _closeUpdate, _lastUpdate;
         private int _presses, _closedWindows;
-        private string _openPreview = "";
+        private bool _loggedPreview, _sawLine2Open, _sentLine2Close;
+        private byte[] _line1Raw = Array.Empty<byte>();
         private string? _clipDir;
         private int _clipFrame, _clipPending;
         private bool _clipActive;
@@ -60,9 +68,10 @@ namespace FFXU.Runtime.SelfTests
             }
             _worker = GameSettings.Int("msg-skip-worker", -1);
             _talks = Math.Max(1, GameSettings.Int("msg-skip-talks", 1));
-            _firstPressMs = ParseDouble("msg-skip-first-ms", 100.0);
-            _pressIntervalMs = ParseDouble("msg-skip-press-ms", 120.0);
+            _firstPressMs = ParseDouble("msg-skip-first-ms", 50.0);
+            _pressIntervalMs = ParseDouble("msg-skip-press-ms", 50.0);
             _doubleGapMs = ParseDouble("msg-skip-double-ms", -1.0);
+            _doubleTalk = Math.Max(1, GameSettings.Int("msg-skip-double-talk", 1));
             _holdSeconds = Math.Clamp(ParseDouble("msg-skip-hold-ms", 25.0) / 1000.0, 0.010, 0.100);
             if (GameSettings.Arg("msg-skip-clip") is { Length: > 0 } dir)
             {
@@ -76,15 +85,16 @@ namespace FFXU.Runtime.SelfTests
             _bootDeadline = now + 150.0;
             _phaseAt = now;
             Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                "ffx msg-skip-test: start warp={0},{1} worker={2} talks={3} firstMs={4:F0} pressMs={5:F0} doubleMs={6:F0} clip={7}",
-                _warpMap, _warpEntrance, _worker, _talks, _firstPressMs, _pressIntervalMs, _doubleGapMs, _clipDir ?? "none"));
+                "ffx msg-skip-test: start warp={0},{1} worker={2} talks={3} firstMs={4:F0} pressMs={5:F0} holdMs={6:F0} doubleMs={7:F0} doubleTalk={8} mode={9} clip={10}",
+                _warpMap, _warpEntrance, _worker, _talks, _firstPressMs, _pressIntervalMs, _holdSeconds * 1000.0,
+                _doubleGapMs, _doubleTalk, MessageSkip.Label(MessageSkip.Active), _clipDir ?? "none"));
         }
 
         private static double ParseDouble(string name, double fallback) =>
             GameSettings.Arg(name) is { } s && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double v)
                 ? v : fallback;
 
-        private static bool HasOpenMessage(Snapshot s, out Message found)
+        private static bool HasOpenMessage(Snapshot s, out Message? found)
         {
             for (int i = 0; i < s.Messages.Count; i++)
             {
@@ -95,9 +105,19 @@ namespace FFXU.Runtime.SelfTests
                     return true;
                 }
             }
-            found = default;
+            found = null;
             return false;
         }
+
+        private static bool SameText(byte[] a, byte[] b) => a.AsSpan().SequenceEqual(b.AsSpan());
+
+        private static string CleanPreview(string raw)
+        {
+            string s = raw.Replace('\n', ' ').Replace('\r', ' ');
+            return s.Length > 90 ? s.Substring(0, 90) : s;
+        }
+
+        private bool IsDoubleTalkActive => _doubleGapMs >= 0.0 && (_talkIndex + 1) == _doubleTalk;
 
         private void LateUpdate()
         {
@@ -128,7 +148,7 @@ namespace FFXU.Runtime.SelfTests
                         _phaseAt = now;
                         return;
                     }
-                    Debug.Log($"ffx msg-skip-test: ready map={s.World.Map} ({s.World.Level}) story={s.World.Story} upd={s.Update} speed={game.Speed:F2}");
+                    Debug.Log($"ffx msg-skip-test: ready map={s.World.Map} ({s.World.Level}) story={s.World.Story} upd={s.Update} speed={game.Speed:F2} mode={MessageSkip.Label(MessageSkip.Active)}");
                     _phase = Phase.TriggerTalk;
                     _phaseAt = now;
                     return;
@@ -136,7 +156,7 @@ namespace FFXU.Runtime.SelfTests
                 case Phase.WaitWarp:
                     if (now - _phaseAt > 30.0) { Finish(false, $"warp to {_warpMap} timed out (at map={s.World.Map})"); return; }
                     if (s.World.Map != _warpMap || !s.World.PlayerControl || s.World.Fading) return;
-                    Debug.Log($"ffx msg-skip-test: arrived map={s.World.Map} ({s.World.Level}) story={s.World.Story} upd={s.Update} speed={game.Speed:F2}");
+                    Debug.Log($"ffx msg-skip-test: arrived map={s.World.Map} ({s.World.Level}) story={s.World.Story} upd={s.Update} speed={game.Speed:F2} mode={MessageSkip.Label(MessageSkip.Active)}");
                     _phase = Phase.TriggerTalk;
                     _phaseAt = now;
                     return;
@@ -144,9 +164,9 @@ namespace FFXU.Runtime.SelfTests
                 case Phase.TriggerTalk:
                     if (now - _phaseAt > StallSeconds) { Finish(false, $"stalled waiting to trigger talk {_talkIndex + 1}"); return; }
                     if (!s.World.PlayerControl || s.World.Fading || HasOpenMessage(s, out _)) return;
+                    if (_clipDir != null && now - _phaseAt >= 0.15) _clipActive = true;
                     if (now - _phaseAt < 0.35) return; // settle briefly on the map / between talks
                     if (_worker < 0) { Finish(false, "missing --msg-skip-worker=W"); return; }
-                    _clipActive = _clipDir != null;
                     if (!game.PickupTestTalk(_worker))
                     {
                         Finish(false, $"PickupTestTalk({_worker}) failed");
@@ -159,24 +179,54 @@ namespace FFXU.Runtime.SelfTests
 
                 case Phase.WaitOpen:
                     if (now - _phaseAt > StallSeconds) { Finish(false, $"message did not open after talk {_talkIndex + 1} (worker={_worker})"); return; }
-                    if (!HasOpenMessage(s, out var opened)) return;
+                    if (!HasOpenMessage(s, out var opened) || opened == null) return;
                     _openAt = now;
                     _openUpdate = s.Update;
                     _presses = 0;
+                    _loggedPreview = false;
+                    _sawLine2Open = false;
+                    _sentLine2Close = false;
+                    _line1Raw = (byte[])opened.Text.Clone();
                     _nextPressAt = now + _firstPressMs / 1000.0;
-                    var raw = Ui.Instance?.Messages.Body ?? "";
-                    _openPreview = raw.Replace('\n', ' ');
-                    if (_openPreview.Length > 70) _openPreview = _openPreview.Substring(0, 70);
                     Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                        "ffx msg-skip-test: OPEN talk={0} w={1} st={2} mode=0x{3:x} flags=0x{4:x} upd={5} t={6:F4} text=\"{7}\"",
-                        _talkIndex + 1, opened.Window, opened.State, opened.Mode, opened.Flags, s.Update, now, _openPreview));
+                        "ffx msg-skip-test: OPEN talk={0} w={1} st={2} mode=0x{3:x} flags=0x{4:x} upd={5} t={6:F4}",
+                        _talkIndex + 1, opened.Window, opened.State, opened.Mode, opened.Flags, s.Update, now));
                     _phase = Phase.InDialogue;
                     _phaseAt = now;
                     return;
 
                 case Phase.InDialogue:
                     if (now - _openAt > DialogueMaxSeconds) { Finish(false, $"dialogue talk={_talkIndex + 1} never closed after {DialogueMaxSeconds:F0}s"); return; }
-                    if (!HasOpenMessage(s, out var cur))
+                    if (!_loggedPreview && Ui.Instance?.Messages.Body is { Length: > 0 } body)
+                    {
+                        _loggedPreview = true;
+                        Debug.Log($"ffx msg-skip-test: PREVIEW talk={_talkIndex + 1} text=\"{CleanPreview(body)}\"");
+                    }
+                    if (IsDoubleTalkActive)
+                    {
+                        if (_presses == 0 && now >= _nextPressAt)
+                        {
+                            _presses = 1;
+                            host.Tap(ConfirmScan, _holdSeconds);
+                            _nextPressAt = now + _doubleGapMs / 1000.0;
+                            Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                                "ffx msg-skip-test: DOUBLE_PRESS 1 at +{0:F1}ms upd={1}",
+                                (now - _openAt) * 1000.0, s.Update));
+                        }
+                        else if (_presses == 1 && now >= _nextPressAt)
+                        {
+                            _presses = 2;
+                            _secondPressAt = now;
+                            host.Tap(ConfirmScan, _holdSeconds);
+                            Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                                "ffx msg-skip-test: DOUBLE_PRESS 2 at +{0:F1}ms (gap={1:F1}ms) upd={2}",
+                                (now - _openAt) * 1000.0, _doubleGapMs, s.Update));
+                            _phase = Phase.DoubleVerify;
+                            _phaseAt = now;
+                        }
+                        return;
+                    }
+                    if (!HasOpenMessage(s, out var cur) || cur == null)
                     {
                         _closeAt = now;
                         _closeUpdate = s.Update;
@@ -184,34 +234,13 @@ namespace FFXU.Runtime.SelfTests
                         double elapsedMs = (_closeAt - _openAt) * 1000.0;
                         uint elapsedUpd = unchecked(_closeUpdate - _openUpdate);
                         Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                            "ffx msg-skip-test: CLOSED talk={0} openUpd={1} closeUpd={2} deltaUpd={3} elapsedMs={4:F1} presses={5} speed={6:F2}",
-                            _talkIndex + 1, _openUpdate, _closeUpdate, elapsedUpd, elapsedMs, _presses, game.Speed));
+                            "ffx msg-skip-test: CLOSED talk={0} openUpd={1} closeUpd={2} deltaUpd={3} elapsedMs={4:F1} presses={5} speed={6:F2} mode={7}",
+                            _talkIndex + 1, _openUpdate, _closeUpdate, elapsedUpd, elapsedMs, _presses, game.Speed, MessageSkip.Label(MessageSkip.Active)));
                         _phase = Phase.PostClose;
                         _phaseAt = now;
                         return;
                     }
-                    if (_doubleGapMs >= 0.0)
-                    {
-                        // Send two presses separated by _doubleGapMs once first-ms has elapsed, then stop tapping.
-                        if (_presses == 0 && now >= _nextPressAt)
-                        {
-                            _presses = 1;
-                            host.Tap(ConfirmScan, _holdSeconds);
-                            _nextPressAt = now + _doubleGapMs / 1000.0;
-                            Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                                "ffx msg-skip-test: DOUBLE_PRESS 1 at +{0:F1}ms upd={1} st={2}",
-                                (now - _openAt) * 1000.0, s.Update, cur.State));
-                        }
-                        else if (_presses == 1 && now >= _nextPressAt)
-                        {
-                            _presses = 2;
-                            host.Tap(ConfirmScan, _holdSeconds);
-                            Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                                "ffx msg-skip-test: DOUBLE_PRESS 2 at +{0:F1}ms upd={1} st={2}",
-                                (now - _openAt) * 1000.0, s.Update, cur.State));
-                        }
-                    }
-                    else if (now >= _nextPressAt)
+                    if (now >= _nextPressAt)
                     {
                         _presses++;
                         host.Tap(ConfirmScan, _holdSeconds);
@@ -222,8 +251,62 @@ namespace FFXU.Runtime.SelfTests
                     }
                     return;
 
+                case Phase.DoubleVerify:
+                    if (now - _secondPressAt > DialogueMaxSeconds) { Finish(false, "double-press verification timed out"); return; }
+                    bool hasMsg = HasOpenMessage(s, out var curMsg) && curMsg != null;
+                    if (!_sawLine2Open)
+                    {
+                        // Wait for Line 1 to close and Line 2 (different text) to appear.
+                        if (hasMsg && !SameText(curMsg!.Text, _line1Raw))
+                        {
+                            _sawLine2Open = true;
+                            string p2 = Ui.Instance?.Messages.Body is { Length: > 0 } b2 ? CleanPreview(b2) : "";
+                            Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                                "ffx msg-skip-test: DOUBLE_LINE2_OPEN at +{0:F1}ms after press 2 upd={1} text=\"{2}\"",
+                                (now - _secondPressAt) * 1000.0, s.Update, p2));
+                        }
+                        else if (now - _secondPressAt > 2.0)
+                        {
+                            Finish(false, $"double-press failed: Line 2 never appeared (hasMsg={hasMsg}, sameAsLine1={(hasMsg && SameText(curMsg!.Text, _line1Raw))})");
+                            return;
+                        }
+                        return;
+                    }
+                    if (!_sentLine2Close)
+                    {
+                        if (!hasMsg)
+                        {
+                            Finish(false, $"double-press failed: Line 2 closed prematurely at +{(now - _secondPressAt) * 1000.0:F1}ms after the 50 ms second press");
+                            return;
+                        }
+                        if (now - _secondPressAt >= DoubleHoldCheckSeconds)
+                        {
+                            _sentLine2Close = true;
+                            _nextPressAt = now;
+                            Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                                "ffx msg-skip-test: DOUBLE_PRESS_HELD Line 2 stayed open for {0:F0}ms after +50ms press; dismissing Line 2",
+                                (now - _secondPressAt) * 1000.0));
+                        }
+                        return;
+                    }
+                    if (!hasMsg)
+                    {
+                        _closedWindows++;
+                        Debug.Log($"ffx msg-skip-test: DOUBLE_LINE2_CLOSED cleanly at upd={s.Update}");
+                        _phase = Phase.PostClose;
+                        _phaseAt = now;
+                        return;
+                    }
+                    if (now >= _nextPressAt)
+                    {
+                        _presses++;
+                        host.Tap(ConfirmScan, _holdSeconds);
+                        _nextPressAt = now + 0.10;
+                    }
+                    return;
+
                 case Phase.PostClose:
-                    if (now - _phaseAt < 0.5) return;
+                    if (now - _phaseAt < 0.55) return;
                     _talkIndex++;
                     if (_talkIndex < _talks)
                     {
