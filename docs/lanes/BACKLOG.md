@@ -724,6 +724,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
     texture-filtered skipping in `EffectDrawView`, not whole-effect skips.
   - Other looks, not wisps: Macalania's diamond motes, the Farplane's ribbons, the aurora curtains, Guadosalam's orbs.
   - A Settings › Graphics row for the fire (only `--fire=off` today).
+- **B109 pyrefly-count follow-ups** (landed 77d3168e; review on `lane/pyrefly-count`, owner check 111):
+  - Optional CPU polish: Burst-compile `PyreSmoke.Build`/`EmitRibbon`. At the 192-fly cap the main thread is
+    8.67 ms mean but 10.68 / 12.48 ms p95/p99 on Mono.
+  - `FxSelfTest._gpuMeasured` collects samples from every memory-clock segment, not only the clock-filtered ones
+    `Tally()` uses.
 
 - **Strip the underwater screen texture; FFXU's own underwater effect instead** (owner, 2026-12-05). **Landed
   2e032c8** (review: land with follow-ups, 7afd9e1). Remastered hides the overlay in the Besaid fight and at Baaj and

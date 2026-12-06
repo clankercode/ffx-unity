@@ -769,6 +769,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     walls and pillars (Kilika's houses, Besaid's village and lodge) with each size, at 16:9 and a wide window: is the
     circle round, and is Normal the right default size?
     Result:
+111. **Pyreflies sized to the fiend, and Geneaux's death** (lane B109 `pyrefly-count`; landed 77d3168e; next build).
+    Remastered: a fiend's death releases pyreflies by its body size (a small fiend 12, Lord Ochu 64, at most 192 at
+    once), each with a smoke trail. Sinspawn Geneaux's body now fades over 16 updates and plays FFXU's pyreflies
+    instead of the game's own; Classic keeps the game's death. Cost on x-left: one big death +1.4 ms GPU, three big
+    deaths at the cap +3.5 ms GPU (main thread 8.7 ms mean, 12.5 ms p99). Kill a few small fiends, Lord Ochu and
+    Geneaux: do big fiends look right with more pyreflies, and does Geneaux's death look finished?
+    Result:
 
 ## Done
 
