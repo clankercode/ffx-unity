@@ -150,10 +150,12 @@ namespace FFXU.Runtime.Looks.Flora
         internal static void MarkCeilingTriangles(Vector3[] vertices, int[] triangles, Matrix4x4 toWorld,
             Dictionary<(int, int), float> walkCells, HashSet<(int, int)> covered)
         {
-            if (walkCells.Count == 0 || vertices == null || triangles == null) return;
+            if (walkCells.Count == 0 || covered.Count >= walkCells.Count || vertices == null || triangles == null) return;
             float invCell = 1f / CeilingCellSize;
+            float edgeMargin = CeilingCellSize * .10f; // 2 world units (0.2 m) scale-invariant hairline tolerance
             for (int t = 0; t + 2 < triangles.Length; t += 3)
             {
+                if (covered.Count >= walkCells.Count) return;
                 var va = toWorld.MultiplyPoint3x4(vertices[triangles[t]]);
                 var vb = toWorld.MultiplyPoint3x4(vertices[triangles[t + 1]]);
                 var vc = toWorld.MultiplyPoint3x4(vertices[triangles[t + 2]]);
@@ -161,7 +163,8 @@ namespace FFXU.Runtime.Looks.Flora
                 float mag = cross.magnitude;
                 if (mag < 1e-4f || Mathf.Abs(cross.y) / mag < MinCeilingNormalY) continue;
 
-                float avgY = (va.y + vb.y + vc.y) * (1f / 3f);
+                float minY = Mathf.Min(va.y, Mathf.Min(vb.y, vc.y));
+                float maxY = Mathf.Max(va.y, Mathf.Max(vb.y, vc.y));
                 float minX = Mathf.Min(va.x, Mathf.Min(vb.x, vc.x));
                 float maxX = Mathf.Max(va.x, Mathf.Max(vb.x, vc.x));
                 float minZ = Mathf.Min(va.z, Mathf.Min(vb.z, vc.z));
@@ -175,41 +178,62 @@ namespace FFXU.Runtime.Looks.Flora
                 if (x0 == x1 && z0 == z1)
                 {
                     var key = (x0, z0);
+                    float avgY = (va.y + vb.y + vc.y) * (1f / 3f);
                     if (!covered.Contains(key) && walkCells.TryGetValue(key, out float fy)
                         && avgY >= fy + MinCeilingAboveFloor && avgY <= fy + MaxCeilingAboveFloor)
                         covered.Add(key);
                     continue;
                 }
 
-                // Cap gigantic backdrop slabs to avoid scanning thousands of cells
-                if (x1 - x0 > 16) { int c = (x0 + x1) >> 1; x0 = c - 8; x1 = c + 8; }
-                if (z1 - z0 > 16) { int c = (z0 + z1) >> 1; z0 = c - 8; z1 = c + 8; }
-
-                // Exact 2D XZ point-in-triangle check for each covered cell centre
+                // Exact 2D XZ point-in-triangle check with edge-length-scaled tolerance and plane height Y(px, pz)
                 float e0x = vb.x - va.x, e0z = vb.z - va.z;
                 float e1x = vc.x - vb.x, e1z = vc.z - vb.z;
                 float e2x = va.x - vc.x, e2z = va.z - vc.z;
                 float area2 = e0x * (vc.z - va.z) - e0z * (vc.x - va.x);
                 if (Mathf.Abs(area2) < 1e-3f) continue;
                 float sign = area2 > 0f ? 1f : -1f;
+                float tol0 = -Mathf.Sqrt(e0x * e0x + e0z * e0z) * edgeMargin;
+                float tol1 = -Mathf.Sqrt(e1x * e1x + e1z * e1z) * edgeMargin;
+                float tol2 = -Mathf.Sqrt(e2x * e2x + e2z * e2z) * edgeMargin;
+                float invCy = 1f / cross.y;
 
-                for (int cx = x0; cx <= x1; cx++)
+                long bboxCells = (long)(x1 - x0 + 1) * (z1 - z0 + 1);
+                if (bboxCells <= walkCells.Count)
                 {
-                    float px = (cx + .5f) * CeilingCellSize;
-                    for (int cz = z0; cz <= z1; cz++)
+                    for (int cx = x0; cx <= x1; cx++)
                     {
-                        var key = (cx, cz);
-                        if (covered.Contains(key)) continue;
-                        if (!walkCells.TryGetValue(key, out float fy)) continue;
-                        if (avgY < fy + MinCeilingAboveFloor || avgY > fy + MaxCeilingAboveFloor) continue;
+                        float px = (cx + .5f) * CeilingCellSize;
+                        for (int cz = z0; cz <= z1; cz++)
+                        {
+                            var key = (cx, cz);
+                            if (covered.Contains(key) || !walkCells.TryGetValue(key, out float fy)) continue;
+                            float pz = (cz + .5f) * CeilingCellSize;
+                            if ((e0x * (pz - va.z) - e0z * (px - va.x)) * sign < tol0) continue;
+                            if ((e1x * (pz - vb.z) - e1z * (px - vb.x)) * sign < tol1) continue;
+                            if ((e2x * (pz - vc.z) - e2z * (px - vc.x)) * sign < tol2) continue;
+                            float triY = Mathf.Clamp(va.y - (cross.x * (px - va.x) + cross.z * (pz - va.z)) * invCy, minY, maxY);
+                            if (triY >= fy + MinCeilingAboveFloor && triY <= fy + MaxCeilingAboveFloor)
+                                covered.Add(key);
+                        }
+                    }
+                }
+                else
+                {
+                    // Large ceiling slab: iterate walk cells directly so wide/off-center roofs never truncate coverage
+                    foreach (var kv in walkCells)
+                    {
+                        var key = kv.Key;
+                        int cx = key.Item1, cz = key.Item2;
+                        if (cx < x0 || cx > x1 || cz < z0 || cz > z1 || covered.Contains(key)) continue;
+                        float px = (cx + .5f) * CeilingCellSize;
                         float pz = (cz + .5f) * CeilingCellSize;
-                        float s0 = (e0x * (pz - va.z) - e0z * (px - va.x)) * sign;
-                        if (s0 < -CeilingCellSize * .5f) continue;
-                        float s1 = (e1x * (pz - vb.z) - e1z * (px - vb.x)) * sign;
-                        if (s1 < -CeilingCellSize * .5f) continue;
-                        float s2 = (e2x * (pz - vc.z) - e2z * (px - vc.x)) * sign;
-                        if (s2 < -CeilingCellSize * .5f) continue;
-                        covered.Add(key);
+                        if ((e0x * (pz - va.z) - e0z * (px - va.x)) * sign < tol0) continue;
+                        if ((e1x * (pz - vb.z) - e1z * (px - vb.x)) * sign < tol1) continue;
+                        if ((e2x * (pz - vc.z) - e2z * (px - vc.x)) * sign < tol2) continue;
+                        float triY = Mathf.Clamp(va.y - (cross.x * (px - va.x) + cross.z * (pz - va.z)) * invCy, minY, maxY);
+                        float fy = kv.Value;
+                        if (triY >= fy + MinCeilingAboveFloor && triY <= fy + MaxCeilingAboveFloor)
+                            covered.Add(key);
                     }
                 }
             }

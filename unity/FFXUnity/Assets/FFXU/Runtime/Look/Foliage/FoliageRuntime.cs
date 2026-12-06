@@ -1276,7 +1276,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     if (walkCells.Count > 0)
                     {
                         var covered = new HashSet<(int, int)>();
-                        for (int pi = 0; pi < setup.Parts.Count; pi++)
+                        for (int pi = 0; pi < setup.Parts.Count && covered.Count < walkCells.Count; pi++)
                         {
                             ct.ThrowIfCancellationRequested();
                             var p = setup.Parts[pi];
@@ -1284,7 +1284,7 @@ namespace FFXU.Runtime.Looks.Foliage
                             if (p.MaxY - p.MinY > FloraVines.MaxSkyPartHeight) continue;
                             var md = p.MeshData;
                             int limit = Math.Min(md.SubmeshTris.Length, p.MatIndices.Length);
-                            for (int s = 0; s < limit; s++)
+                            for (int s = 0; s < limit && covered.Count < walkCells.Count; s++)
                             {
                                 int mi = p.MatIndices[s];
                                 if (mi < 0) continue;
