@@ -42,6 +42,10 @@ namespace FFXU.Runtime.UI.Battle
         private double _limit;
         private uint _lastUpdate;
         private bool _finish, _cost, _costStarted, _clipActive, _clipDone;
+        private UnityEngine.Camera? _restingCam;
+        private bool _restingCamWas;
+        private long _fallbackBefore;
+        private int _fallbackFrames;
         private string? _shotDir, _surveyDir, _clipDir;
         private FrameClip? _clip;
         private double _firstOpenMs, _firstOpenSpoilsMs;
@@ -82,10 +86,20 @@ namespace FFXU.Runtime.UI.Battle
 
         private void OnDestroy()
         {
+            RestoreRestingCamera();
             SpoilsModelStage.SuppressRender = false;
             _procItems?.Dispose();
             _procItems = null;
             _clip?.Close();
+        }
+
+        private void RestoreRestingCamera()
+        {
+            if (_restingCam != null)
+            {
+                _restingCam.enabled = _restingCamWas;
+                _restingCam = null;
+            }
         }
 
         private void LateUpdate()
@@ -158,7 +172,7 @@ namespace FFXU.Runtime.UI.Battle
                     Tap(host, now, _leakTarget > 0 ? 0.15 : 0.30);
                     break;
 
-                // Phase 2: settle AP/gil counts to state 0x1a and wait for 3D models to render in Remastered.
+                // Phase 2: settle AP/gil counts to state 0x1a and wait for 3D models and 2D item icons to be ready.
                 case 2:
                 {
                     if (!end.Open && !s.World.Battle) { Finish(false, "results closed before inspection"); break; }
@@ -167,12 +181,15 @@ namespace FFXU.Runtime.UI.Battle
                     bool models3d = SpoilsModelRules.Active();
                     bool modelsReady = !models3d || view.SpoilModelCount == 0
                         || (view.ModelsStage.ReadyCount > 0 && view.ModelsStage.AtlasDraws >= 2);
-                    if (settled && (modelsReady || now - _entered > 8.0))
+                    bool iconsReady = end.Items.Count == 0 || ItemIcons.Ready || StateView3D.Instance?.Library is not { Open: true };
+                    if (settled && ((modelsReady && iconsReady) || now - _entered > 8.0))
                     {
                         if (models3d && view.SpoilModelCount > 0 && view.ModelsStage.ReadyCount == 0)
                         { Finish(false, $"3D spoil model did not render within 8 s (models={view.SpoilModelCount})"); break; }
                         if (!models3d && (view.ModelsShown || view.ModelsStage.HasRenderTarget))
                         { Finish(false, $"3D spoils are off (classic={classic}) but shown or an RT is allocated"); break; }
+                        if (end.Items.Count > 0 && StateView3D.Instance?.Library is { Open: true } && !ItemIcons.Ready)
+                        { Finish(false, "2D item icon atlas did not decode within 8 s"); break; }
                         if (!view.SpoilsFit || !view.SpoilTilesClearText)
                         { Finish(false, $"spoil layout failed (fit={view.SpoilsFit}, clear={view.SpoilTilesClearText})"); break; }
 
@@ -203,17 +220,49 @@ namespace FFXU.Runtime.UI.Battle
                     Shot(_shotDir!, $"real-drop-{look}-{aspect}");
                     _shotFrame = _frame;
                     Debug.Log($"ffx drops-3d: shot real-drop-{look}-{aspect} (ready={view.ModelsStage.ReadyCount}, "
-                        + $"draws={view.ModelsStage.AtlasDraws}, fallback={view.ModelsStage.FallbackDraws}, fit={view.SpoilsFit}, "
+                        + $"draws={view.ModelsStage.AtlasDraws}, fallback={view.ModelsStage.FallbackDraws}, "
+                        + $"itemIconsReady={ItemIcons.Ready}, fit={view.SpoilsFit}, "
                         + $"clear={view.SpoilTilesClearText}, " + Geometry(view) + $", menuBackground={PcMenuBackdrop.Settings.Mode})");
                     _phase = 4;
                     break;
                 }
 
-                // Phase 4: confirm to close live results screen, then verify cleanup.
+                // Phase 4: exercise the resting-camera fallback once (as under Blur/Dim backdrop), then close results.
                 case 4 when _frame > _shotFrame + 2:
+                    if (SpoilsModelRules.Active() && view.ModelsStage.ReadyCount > 0
+                        && StateView3D.ClassicCamera is { enabled: true } cam)
+                    {
+                        _restingCam = cam;
+                        _restingCamWas = cam.enabled;
+                        _fallbackBefore = view.ModelsStage.FallbackDraws;
+                        _fallbackFrames = 0;
+                        cam.enabled = false;
+                        _phase = 42;
+                        _entered = now;
+                        break;
+                    }
                     Tap(host, now, 0.4);
                     _phase = 6;
                     _entered = now;
+                    break;
+
+                // Phase 42: hold ClassicCamera resting for a few frames and verify FallbackDraws increments.
+                case 42:
+                    _fallbackFrames++;
+                    if (view.ModelsStage.FallbackDraws > _fallbackBefore)
+                    {
+                        RestoreRestingCamera();
+                        Debug.Log($"ffx drops-3d: resting-camera fallback verified (fallback={view.ModelsStage.FallbackDraws}, "
+                            + $"draws={view.ModelsStage.AtlasDraws}, frames={_fallbackFrames})");
+                        Tap(host, now, 0.4);
+                        _phase = 6;
+                        _entered = now;
+                    }
+                    else if (_fallbackFrames >= 12)
+                    {
+                        RestoreRestingCamera();
+                        Finish(false, $"resting-camera fallback did not draw after {_fallbackFrames} frames (fallback={view.ModelsStage.FallbackDraws})");
+                    }
                     break;
 
                 // Phase 5: hold ~2.5 s on live results for 60 fps rotation clip, then close.
@@ -817,6 +866,7 @@ namespace FFXU.Runtime.UI.Battle
         {
             if (_finish) return;
             _finish = true;
+            RestoreRestingCamera();
             SpoilsModelStage.SuppressRender = false;
             _procItems?.Dispose();
             _procItems = null;
