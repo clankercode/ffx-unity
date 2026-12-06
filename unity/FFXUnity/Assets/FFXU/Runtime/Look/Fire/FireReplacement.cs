@@ -155,10 +155,14 @@ namespace FFXU.Runtime.Looks.Fire
         /// <summary>
         /// Stops drawing extra fires without wiping their settled room anchors (used when toggling Classic/Remastered
         /// via F7 in the same room so toggling back restores the exact locked bases even on a held update).
+        /// Primes parked slots to expire on the first miss upon resume so fires that went out during Classic do not
+        /// reappear as ghost flames.
         /// </summary>
         internal void SuspendExtraFires()
         {
             _extraFires.Clear();
+            for (int i = 0; i < _tracked.Length; i++)
+                if (_tracked[i].Active) _tracked[i].MissedCaptures = MissCapturesToDrop - 1;
             _sourceCount = 0;
             _vertexCount = _indexCount = 0;
         }
