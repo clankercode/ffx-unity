@@ -181,24 +181,136 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void ScreenPointToRayMatchesTheProjectionUnderVertMinus()
+        public void ScreenPointToRayMatchesIndependentProjectionAtEveryAspect()
         {
-            // B70's click-to-move picks through Camera.ScreenPointToRay: the camera's own matrix is the one drawn
+            // B70's click-to-move picks through Camera.ScreenPointToRay: prove the ray from an independently projected
+            // screen pixel passes through the 3D world point at every aspect (including 21:9 and 1:2), with a rotated/
+            // translated camera, non-zero shift, and both 3D and squeezed 2D frustums.
+            var cases = new (string Name, int W, int H, float Squeeze, Vector2 Shift, float OffsetY)[]
+            {
+                ("4:3", 1440, 1080, 1f, new Vector2(0.02f, -0.01f), 0f),
+                ("16:9", 1920, 1080, 1f, new Vector2(0.03f, 0.02f), 0f),
+                ("21:9", 1920, 822, 1f, new Vector2(-0.04f, 0.015f), 0f),
+                ("32:9", 1920, 540, 1f, Vector2.zero, 0f),
+                ("9:16", 608, 1080, 1f, new Vector2(0.02f, -0.03f), 0f),
+                ("1:2 3D", 540, 1080, 1f, new Vector2(0.03f, -0.02f), 0f),
+                ("1:2 2D squeezed", 540, 1080, 4f / 3f, new Vector2(0.04f, 0.018f), -0.2567f),
+                ("21:9 2D squeezed", 1920, 822, 4f / 3f, new Vector2(-0.03f, -0.02f), -0.2567f),
+            };
             var go = new GameObject("viewport test camera");
             try
             {
+                go.transform.SetPositionAndRotation(new Vector3(12f, 4.5f, -8f), Quaternion.Euler(14f, -32f, 0f));
                 var cam = go.AddComponent<Camera>();
                 cam.nearClipPlane = Near; cam.farClipPlane = Far;
-                cam.pixelRect = new Rect(0, 0, 500, 1000);
-                var f = Viewport.For(0.5f);
-                cam.projectionMatrix = Viewport.Projection(f, Fov, 1, Vector2.zero, 0, Near, Far);
-                var world = new Vector3(0.3f, -0.4f, 5f); // a Unity camera looks along +z in the world
-                var screen = cam.WorldToScreenPoint(world);
-                var ray = cam.ScreenPointToRay(screen);
-                var toWorld = (world - ray.origin).normalized;
-                Assert.That(Vector3.Dot(ray.direction.normalized, toWorld), Is.GreaterThan(0.99999f));
+                foreach (var (name, w, h, squeeze, shift, offsetY) in cases)
+                {
+                    var rt = new RenderTexture(w, h, 0);
+                    try
+                    {
+                        cam.targetTexture = rt;
+                        Assert.That(cam.pixelWidth, Is.EqualTo(w), $"{name}: pixelWidth");
+                        Assert.That(cam.pixelHeight, Is.EqualTo(h), $"{name}: pixelHeight");
+                        float aspect = cam.aspect;
+                        var proj = Viewport.Projection(Viewport.For(aspect), Fov, squeeze, shift, offsetY, Near, Far);
+                        cam.projectionMatrix = proj;
+                        // pick a world point comfortably in front of the rotated camera (view space z = -12)
+                        var viewPoint = new Vector3(1.1f, -0.7f, -12f);
+                        var world = cam.cameraToWorldMatrix.MultiplyPoint3x4(viewPoint);
+                        // project independently with proj * worldToCameraMatrix (not cam.WorldToScreenPoint)
+                        var clip = proj * (cam.worldToCameraMatrix * new Vector4(world.x, world.y, world.z, 1f));
+                        var ndc = new Vector2(clip.x / clip.w, clip.y / clip.w);
+                        var pixel = new Vector3((ndc.x * 0.5f + 0.5f) * w, (ndc.y * 0.5f + 0.5f) * h, 0f);
+                        var ray = cam.ScreenPointToRay(pixel);
+                        float along = Vector3.Dot(world - ray.origin, ray.direction.normalized);
+                        Assert.That(along, Is.GreaterThan(0f), $"{name}: world point ahead of ray");
+                        float dist = Vector3.Distance(world, ray.origin + ray.direction.normalized * along);
+                        Assert.That(dist, Is.LessThan(1e-3f), $"{name}: ray miss distance");
+                    }
+                    finally
+                    {
+                        cam.targetTexture = null;
+                        rt.Release();
+                        Object.DestroyImmediate(rt);
+                    }
+                }
             }
             finally { Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void SafeAreaFitClampsLandscapePortraitAndSquare()
+        {
+            // 16:9 across 720p..8K: full panel, exact identity
+            foreach (var (w, h) in new[] { (1280f, 720f), (1920f, 1080f), (3840f, 2160f), (7680f, 4320f) })
+            {
+                var r = FFXU.Runtime.UI.SafeArea.Fit(w, h);
+                Assert.That(r, Is.EqualTo(new Rect(0, 0, w, h)), $"{w}x{h}");
+            }
+            // 4:3 and 21:9 edges: full panel
+            Assert.That(FFXU.Runtime.UI.SafeArea.Fit(1280f, 960f), Is.EqualTo(new Rect(0, 0, 1280f, 960f)));
+            Assert.That(FFXU.Runtime.UI.SafeArea.Fit(2100f, 900f), Is.EqualTo(new Rect(0, 0, 2100f, 900f)));
+            // 32:9 ultrawide: clamped to 21:9, full height, centred horizontally
+            var wide = FFXU.Runtime.UI.SafeArea.Fit(2560f, 720f);
+            Assert.That(wide.height, Is.EqualTo(720f).Within(1e-3f));
+            Assert.That(wide.width, Is.EqualTo(720f * (21f / 9f)).Within(1e-3f));
+            Assert.That(wide.x, Is.EqualTo((2560f - wide.width) / 2f).Within(1e-3f));
+            Assert.That(wide.y, Is.EqualTo(0f).Within(1e-3f));
+            // 5:4 narrow landscape (between 1:1 and 4:3): square-ish rule keeps full panel
+            var sq = FFXU.Runtime.UI.SafeArea.Fit(1000f, 1000f);
+            Assert.That(sq, Is.EqualTo(new Rect(0, 0, 1000f, 1000f)));
+            var fiveFour = FFXU.Runtime.UI.SafeArea.Fit(1250f, 1000f);
+            Assert.That(fiveFour, Is.EqualTo(new Rect(0, 0, 1250f, 1000f)));
+            // 9:16 and 3:4 portrait edges: full panel
+            var nine16 = FFXU.Runtime.UI.SafeArea.Fit(960f, 960f * 16f / 9f);
+            Assert.That(nine16.x, Is.EqualTo(0f).Within(1e-3f));
+            Assert.That(nine16.y, Is.EqualTo(0f).Within(1e-3f));
+            Assert.That(nine16.width, Is.EqualTo(960f).Within(1e-3f));
+            Assert.That(FFXU.Runtime.UI.SafeArea.Fit(960f, 1280f), Is.EqualTo(new Rect(0, 0, 960f, 1280f)));
+            // 1:2 portrait (taller than 9:16): clamped to 9:16 height, full width, centred vertically
+            var tall = FFXU.Runtime.UI.SafeArea.Fit(960f, 1920f);
+            Assert.That(tall.width, Is.EqualTo(960f).Within(1e-3f));
+            Assert.That(tall.height, Is.EqualTo(960f / (9f / 16f)).Within(1e-2f));
+            Assert.That(tall.x, Is.EqualTo(0f).Within(1e-3f));
+            Assert.That(tall.y, Is.EqualTo((1920f - tall.height) / 2f).Within(1e-2f));
+            // Invalid sizes: non-negative, finite
+            var zero = FFXU.Runtime.UI.SafeArea.Fit(0f, 720f);
+            Assert.That(zero.width, Is.EqualTo(0f));
+            Assert.That(zero.height, Is.EqualTo(720f));
+            var neg = FFXU.Runtime.UI.SafeArea.Fit(-10f, -20f);
+            Assert.That(neg.width, Is.EqualTo(0f));
+            Assert.That(neg.height, Is.EqualTo(0f));
+        }
+
+        [Test]
+        public void TwoDRoomVerticalFillBoundsFollowVertMinus()
+        {
+            var identity = new FFXU.Gd.Transform3D(new FFXU.Gd.Basis(Quaternion.identity), Vector3.zero);
+            var unsqueezed = new GameStateView.CameraFrame(identity, Fov, Far, 16f / 9f, false, Vector2.zero, 0f, 0f);
+            var squeezed = new GameStateView.CameraFrame(identity, Fov, Far, 4f / 3f, true, new Vector2(0.02f, -0.01f), 0.165f, 0.33333337f - 2f * 0.165f);
+            // At 16:9 and 4:3: neither side fill nor vertical fill is needed
+            Assert.That(MapLayers.NeedsFill(16f / 9f, MapLayers.LayerWindow(unsqueezed, 16f / 9f)), Is.False);
+            Assert.That(MapLayers.NeedsFill(4f / 3f, MapLayers.LayerWindow(unsqueezed, 4f / 3f)), Is.False);
+            // At 32:9: side fill is needed, vertical bounds cover [-1, 1]
+            var w32 = MapLayers.LayerWindow(unsqueezed, 32f / 9f);
+            Assert.That(MapLayers.NeedsFill(32f / 9f, w32), Is.True);
+            var (b32, t32) = MapLayers.PaintingVerticalBoundsNdc(w32);
+            Assert.That(b32, Is.LessThanOrEqualTo(-1f + 1e-5f));
+            Assert.That(t32, Is.GreaterThanOrEqualTo(1f - 1e-5f));
+            // At 1:2 and 9:16: vertical fill is needed and bounds match LayerToNdc edges
+            foreach (float aspect in new[] { 0.5f, 9f / 16f })
+            {
+                foreach (var cam in new[] { unsqueezed, squeezed })
+                {
+                    var w = MapLayers.LayerWindow(cam, aspect);
+                    Assert.That(MapLayers.NeedsFill(aspect, w), Is.True, $"aspect {aspect}");
+                    var (bottomY, topY) = MapLayers.PaintingVerticalBoundsNdc(w);
+                    Assert.That(bottomY, Is.GreaterThan(-1f), $"aspect {aspect} bottom");
+                    Assert.That(topY, Is.LessThan(1f), $"aspect {aspect} top");
+                    Assert.That(bottomY, Is.EqualTo(MapLayers.LayerToNdc(256f, 448f, cam, aspect).y).Within(1e-5f));
+                    Assert.That(topY, Is.EqualTo(MapLayers.LayerToNdc(256f, 0f, cam, aspect).y).Within(1e-5f));
+                }
+            }
         }
 
         [Test]

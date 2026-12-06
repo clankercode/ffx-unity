@@ -89,13 +89,32 @@ namespace FFXU.Runtime.SelfTests
                     yield return new WaitForSeconds(1);
                     break;
                 case "esc":
+                case "settings":
                     yield return new WaitForSeconds(1);
                     if (Ui.Instance is not { } ui || host.Game is not { } game) { Finish(false, "no UI"); yield break; }
-                    ui.Pause.Open(host, game, false);
+                    if (_scene == "settings") ui.Pause.OpenSettings();
+                    else ui.Pause.Open(host, game, false);
                     for (int i = 0; i < 30 && !ui.Pause.Blocking; i++) yield return null;
                     if (!ui.Pause.Blocking) { Finish(false, "the Esc menu didn't open"); yield break; }
                     yield return new WaitForSeconds(1);
                     hold = false; // the menu holds the game itself
+                    break;
+                case "fieldmenu":
+                    yield return new WaitForSeconds(1);
+                    host.Tap(0x2f, 0.25); // V (triangle): open the field menu
+                    while (Ui.Instance?.Field.Choices.Shown != true)
+                    {
+                        if (TimedOut()) { Finish(false, "the field menu didn't open"); yield break; }
+                        yield return null;
+                    }
+                    yield return new WaitForSeconds(1);
+                    break;
+                case "overlays":
+                    yield return new WaitForSeconds(1);
+                    FindFirstObjectByType<FpsOverlay>()?.ToggleFrameTimes();
+                    FindFirstObjectByType<StateOverlay>()?.ShowCompact(true);
+                    Ui.Instance?.ShowNoticeForTest("Saved here.");
+                    yield return new WaitForSeconds(0.5f);
                     break;
                 case "movie":
                     while (MovieView.Instance is not { IsActive: true })
