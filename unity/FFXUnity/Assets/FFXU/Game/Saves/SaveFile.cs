@@ -43,6 +43,8 @@ namespace FFXU.Game.Saves
         public ReadOnlySpan<byte> State => _bytes.AsSpan(StateOffset, StateSize);
         public ReadOnlySpan<byte> ScriptStorage => State[ScriptStorageOffset..];
         public ReadOnlySpan<byte> Tail => State[^TailLength..];
+        /// <summary>The state block's named fields (<see cref="SaveState"/>).</summary>
+        public SaveState Fields => new(State);
         public uint Counter => U32(0);
         public ReadOnlySpan<byte> PartyPreview => Header.Slice(5, 7);
         public byte Language => Header[0x0c];
