@@ -7,7 +7,7 @@ using UnityEngine;
 namespace FFXU.Runtime
 {
     /// <summary>
-    /// Lane B88 (<c>sky-toggle</c>): <c>--selftest-sky --devsave=N [--sky-jump=MAP,ENTRANCE] [--battle=F,G,N]
+    /// Lane B88 (<c>sky-toggle</c>): <c>--selftest-sky --devsave=N [--sky-jump=MAP,ENTRANCE] [--sky-walk=MAP,...] [--battle=F,G,N]
     /// [--sky-shots=DIR] [--sky-tag=NAME]</c>. Waits for the field (and jumps to MAP, or starts the battle), then takes
     /// <c>NAME-sky-on.png</c>, turns <see cref="SkyToggle.Hidden"/> on live (as F12's toggle does) and takes
     /// <c>NAME-sky-off.png</c>. It passes when the room has sky meshes, they stop drawing and the camera clears to the
@@ -46,6 +46,21 @@ namespace FFXU.Runtime
                 if (!game.RequestMapJump(map, entrance)) { Finish(false, $"the game refused the jump to map {map}: {game.LastError}"); yield break; }
                 yield return WaitFor(deadline, s => s.World.Map == map && s.World.PlayerControl && !s.World.MapChange, $"map {map}");
                 if (_finished) yield break;
+            }
+            // the room check's walker (lane B19): MAP,... with / between alternatives (Besaid's falls: 20,21/22,22)
+            if (GameSettings.Arg("sky-walk") is { } walk)
+            {
+                var walker = RoomAnimTest.Walker(gameObject);
+                foreach (var step in walk.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var targets = new System.Collections.Generic.List<int>();
+                    foreach (var w in step.Split('/')) if (int.TryParse(w, out int m)) targets.Add(m);
+                    if (host.View.Current is { } now && targets.Contains(now.World.Map)) continue;
+                    yield return walker.Walk(host, targets, () => Time.realtimeSinceStartupAsDouble > deadline);
+                    if (walker.Error != null) { Finish(false, "walk: " + walker.Error); yield break; }
+                    yield return WaitFor(deadline, s => s.World.PlayerControl && !s.World.MapChange, $"control after the walk to {step}");
+                    if (_finished) yield break;
+                }
             }
             if (GameSettings.Arg("battle") is { } battle)
             {
