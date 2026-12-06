@@ -775,7 +775,6 @@ namespace FFXU.Runtime.Looks.Water
                 _owner = owner;
                 _material = material;
                 renderPassEvent = RenderPassEvent.BeforeRenderingTransparents;
-                requiresIntermediateTexture = true;
                 _grid = new RenderTexture(new RenderTextureDescriptor(Width, Height, GraphicsFormat.R8_UNorm, GraphicsFormat.None))
                     { name = "FFXU water visibility", filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
                 _grid.Create();
@@ -834,7 +833,9 @@ namespace FFXU.Runtime.Looks.Water
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frame)
             {
                 var resources = frame.Get<UniversalResourceData>();
-                var depth = resources.activeDepthTexture;
+                // Prefer URP's 1x resolved _CameraDepthTexture (copied AfterOpaques for Remastered water & SSAO) so we
+                // do not break activeDepthTexture out of depth-attachment layout before transparents.
+                var depth = resources.cameraDepthTexture.IsValid() ? resources.cameraDepthTexture : resources.activeDepthTexture;
                 if (!depth.IsValid()) return;
                 if (!_grid.IsCreated() && !_grid.Create()) return;
                 var desc = graph.GetTextureDesc(depth);
