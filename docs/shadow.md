@@ -64,6 +64,13 @@ Not compared (no native counterpart at that phase, or not in the snapshot): the 
 rewrites it), Atel storage-0 fields other than story progress, the message table and index (a window holds the
 expanded bytes, not where they came from), battle scripts (B68 reads them from memory only).
 
+## What it has found
+
+The first run with messages found a C0 bug that the .NET tests could not show. `Charset` wrote control codes as
+`$"{{{b:x2}:{arg:x2}}}"`, and Unity's Mono reads `x2}}` as the format and prints `{09:x2}`, where .NET Core prints
+`{09:30}`. C0 now builds such strings without composite formatting, and an EditMode test runs them under Unity's
+runtime. Don't write a format specifier directly before `}}` in C0 code.
+
 ## Extension point (C2)
 
 A checkpoint implements `FFXU.Shadow.IShadowCheckpoint`:
