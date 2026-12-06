@@ -47,6 +47,11 @@ namespace FFXU.Runtime.SelfTests
         private long _xTotal;
         private volatile string? _xShotWanted;
         private int _uPending;
+        private readonly SelfTestProgress _stall = new("Resize");
+        private string _stage = "resize field", _stageWait = "the field with player control";
+        private double _stageLimit = 60;
+        private int _stageVersion;
+        private bool _finished;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -66,8 +71,29 @@ namespace FFXU.Runtime.SelfTests
             _uFrames = new int[_count]; _uBlack = new int[_count];
         }
 
+        private void Stage(string stage, double limit, string waiting)
+        {
+            _stage = stage;
+            _stageLimit = limit;
+            _stageWait = waiting;
+            _stageVersion++;
+        }
+
+        private IEnumerator Watch()
+        {
+            while (!_finished)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (_stall.Check(now, _stage, _stageVersion, _stageLimit, _stageWait))
+                { Finish(false, _stall.Message); yield break; }
+                yield return null;
+            }
+        }
+
         private IEnumerator Start()
         {
+            StartCoroutine(Watch());
+            Stage("resize field", 60, "the field with player control (use --devsave=7)");
             double deadline = Time.realtimeSinceStartupAsDouble + 120;
             while (GameHost.Instance is not { Started: true } host || host.View.Current is not { } s || !s.World.PlayerControl)
             {
@@ -76,6 +102,7 @@ namespace FFXU.Runtime.SelfTests
             }
             GameHost.Instance!.HoldPause(this, true);
             // the scene must be bright, or black can't be told from the picture
+            Stage("resize brightness", 25, "the scene to become bright");
             float mean = 0;
             for (double since = Time.realtimeSinceStartupAsDouble; Time.realtimeSinceStartupAsDouble - since < 20;)
             {
@@ -115,6 +142,7 @@ namespace FFXU.Runtime.SelfTests
             {
                 for (int i = 0; i < _count; i++)
                 {
+                    Stage($"resize {i}", 5, "the window to take the requested size");
                     var want = _drag
                         ? new Vector2Int(start + (int)(160 * Mathf.Sin(i * 0.35f)), startH + (int)(90 * Mathf.Sin(i * 0.23f)))
                         : Jumps[i % Jumps.Length];
@@ -137,6 +165,7 @@ namespace FFXU.Runtime.SelfTests
                     w = want;
                 }
                 _current = -1;
+                Stage("resize drain", 5, "the last readbacks to arrive");
                 for (double since = Time.realtimeSinceStartupAsDouble; Volatile.Read(ref _uPending) > 0 && Time.realtimeSinceStartupAsDouble - since < 2;)
                     yield return null;
             }
@@ -263,6 +292,7 @@ namespace FFXU.Runtime.SelfTests
 
         private void Finish(bool ok, string why)
         {
+            _finished = true;
             _stop = true;
             string line = $"ffx selftest: {(ok ? "PASS" : "FAIL")} (selftest-resize: {why})";
             if (ok) Debug.Log(line); else Debug.LogError(line);

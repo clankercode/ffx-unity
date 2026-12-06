@@ -48,6 +48,7 @@
   - `--selftest-operations-layout --devsave=7 --assume-focus [--look=classic] [--ops-layout-dir=DIR]` (lane ops-help, `OpsLayoutTest`) opens the operations menu with Third person asked (its long line under the rows) and puts the cursor on Camera Mode, Load and the last row. At each stop it checks that the line covers no row, the heading, the X or the hints, that the cursor's row is in the scrolled view, and that the line kept its place and height. It saves a picture of each stop (DIR, default `ops-layout` in the data folder); a hidden run's blank read-backs are retried. Same 5 s stall rule.
 - `--selftest-resume-control` (with `--loadpack=SAVE` or `--devsave=N`, and `--assume-focus` on a hidden run) waits for the field with the player's control and the game's camera, holds the up arrow for 1 s through a virtual keyboard and fails if the leader walked under 2 units. Each step logs what holds the input (`GameHost.InputState`: focus, captors, pause holds, `GameInput`'s captured, HoldAll, Turn, blocked keys). `--resume-cycle` retries a stuck walk after the camera modes are cycled (Free, Third, Game). Lane B42: `GameInput.Turn` started every session as the zero vector (it was set from `TurnIdentity` before that was initialised), which turned every arrow into nothing in the game's camera until a camera mode's change.
 - `--selftest-movie-close` (with a save that reaches a movie: `--loadpack=SAVE --pose-watch=S --pose-tap`, e.g. the Wakka and Lulu movie `ILL_us` from just before it, at `--speed=4`) watches FFXU's movie view against the game's own movie and fails when the view stands more than 3 s after the game's movie went; it passes once the view closed and the game ran 10 updates on. `--movie-unfocus=S` takes the window's focus for S seconds a few seconds in (`GameHost.ForceFocusForTest`, which works under `--assume-focus`). `--movie-trace` logs the view's and the game's movie state every 2 s. Lane B42: the view now also lets its movie go when the game names another movie or none for 1 s, or stops it before its picture came up (`MovieView.GoneFromGame`): before, either left the black backdrop over the game for good.
+- **Self-test stall rule and `--selftest-stall=S`** (lane B128, `Runtime/SelfTests/SelfTestProgress.cs`): every self-test reports its step and what moves in it (a game update, a position, a counter, a frame count) to `SelfTestProgress`. A step or motion change restarts the window; 5 s of neither fails the test with the step and what it waited for. Long waits (room loads, movies, imports, measurements) pass an explicit per-step limit; `--selftest-stall=S` changes the default, and the overall `--selftest-timeout` remains the last resort. `--selftest-plant-stall` is the hidden live proof: a check that never moves and must fail in the configured window. The self-ending run prefixes live once in `Boot.SelfEndingFlags` and are read through `Boot.IsSelfEndingArg` by `FpsHud`, `SetupDiscovery` and `GameHost`; GameHost alone skips `--selftest-firstrun`, which deliberately drives the real setup flow.
 - **Self-test input timing and `--fps-cap=N`** (lane B118, `Runtime/SelfTests/SelfTestInput.cs`): self-tests that drive virtual keyboard or gamepad input share `SelfTestInput`, which times holds and releases in real seconds (`DefaultHoldSeconds` 0.05 s, `DefaultReleaseSeconds` 0.04 s, `GameHoldSeconds` 0.12 s for keys sampled by the 30 Hz native core) instead of frame counts, and waits for effects (`TapAndWait`, `DoubleTapAndWait`, `WaitUntil`) with real-time timeouts. A double tap of `\` therefore lands inside `DoubleTap.DefaultWindow` (0.35 s) across both slow 15 fps boxes (~267 ms) and fast 300 fps boxes (~97 ms). `--fps-cap=N` (1..1000, enforced by `SelfTestFpsCap` with VSync off; self-tests only — warns and is ignored on normal runs, benchmarks, cost runs, background-power checks, or invalid values) caps a self-test run to `N` fps to reproduce slow-box timing (e.g. `--selftest-ops-cameras=quick --devsave=7 --assume-focus --fps-cap=15`).
 - **Host memory.** The F12 panel shows what the host has used of the game's memory (`ffxu_host_memory`): how far its 512 MB heap reaches (`heap_used`: the high-water mark, since the pinned host never gives heap space back; with the host patch of the write-up below it is the heap's own figure and can fall, and `heap_from` says which), the address space, and how many cloth set-ups the game built without vertices. The log warns once when the heap passes 85% (`ffx: host memory is filling up`) and once when it is full; past that point loads fail and the game thread ends ([docs/upstream/ffx-host-resource-leak.md](upstream/ffx-host-resource-leak.md)). A cloth set-up the game builds with a piece without vertices is noted with the vertex buffer's create and map answers (`ffxu cloth:`).
 
@@ -679,12 +680,38 @@ with what will be skipped and why, without building; `--full` runs every step. T
   retries once on failure, prints the open/thread lines and what to inspect, and warns instead of blocking the release
   when both tries fail only the open timing gate while local-box is busy or held by ffx-multiplayer). The release fails if
   any other check fails (or if `menu-open` crashes, times out, fails an idle heap/GC/UI gate, or fails twice on a quiet
-  local-box); each one's result line ends the log, and its output and player log are kept
+  local-box), or if a check's player log repeats an exception (see "Log scan" below); each one's result line ends the
+  log, and its output and player log are kept
   in `.scratch/release-NNN/`. The boxes' run folder is `<runs>/release-NNN`
   (`FFXU_RELEASE_BOX_DIR`), removed after a pass.
 - **Publish** needs `.scratch/release-NNN.ok` for the built commit (a passing build), refuses an existing folder,
   copies `linux64/` without `*_BurstDebugInformation_DoNotShip` or `.scratch`, the newest earlier build's `ffx.sh`
   (or `FFXU_RELEASE_FFX_SH`), fills the README and CHANGES.md (in place too), and checks the result.
+
+## Log scan (lane B130)
+
+`tools/log-scan.py LOG...` counts every exception and error in a player log by kind: the exception's type, its message
+(numbers blanked) and its first frame in FFXU's code (with the engine frame that threw, e.g. `@
+FFXU.Runtime.UI.Battle.BattlePortraits.DrawCell (in UnityEngine.Rendering.CommandBuffer.DrawRenderer)`), and `Error:`
+lines. A log **fails when one kind repeats more than 10 times** (`--max N`); it prints a table, worst first
+(`--quiet`: only the repeats). It reads a 1 MB log in about 0.05 s.
+
+- **Where it runs.** Every release check: a check whose self-test passed still fails on a repeat, and the scan's lines
+  go into its summary (`.scratch/release-NNN/NAME.scan`). Every `tools/test-box.sh (not published) run`: it prints the verdict after the
+  log line and warns by default; `FFXU_LOG_SCAN=fail` turns a repeat into a failed run (exit 1), `=off` skips it.
+- **Why 10, and why fail.** Ordinary runs print a native line at most 3 times and no C# exception at all (a census of
+  47 kept run logs from 2026-12-06/07); the fault it was made for printed 120-308 a battle, once a frame. Ten catches
+  any once-a-frame fault within a fraction of a second and leaves room for a rare one-off. A release fails rather than
+  warns because a warning in a long log is what let that fault ship in 078 and 079 with every check green.
+- **Allowed lines** (counted and listed, never a failure), in `ALLOWED` at the top of the script with a reason each:
+  the game core's own messages printed through the native library (`VIRTUOS ERROR: Unable to get open reader
+  stream ...` for the battle font pages the PC data lacks, twice per battle map; `[Fmod Error] ...` for a missing
+  language bank or a slow command sync), `SteamAPI_Init() failed` (runs set `FFX_NO_STEAM=1`), GTK's criticals on a
+  headless display, and Unity probing `UnityPlayer.so` as a plug-in. No C# exception is allowed: fix its cause.
+- **Cached Unity objects** (the fault it found, `Runtime/CachedDraws.cs`): a draw list kept across frames is checked
+  where it draws, not only where it was built. A list holding a destroyed material or renderer (an `ActorFader` clone
+  destroyed when a fade ends, a look switch, a model swap) is built again at once and counted
+  (`ffx cached-draws: OWNER: ... built again`). The battle avatars and the loading screen's showcase use it.
 
 ## An IL2CPP player (lane B78, a trial)
 
@@ -870,17 +897,19 @@ Each report is one folder under the data folder (`--data-dir`, else `FFXU_DATA_D
 - `quick-save/`: a quick save made with the report where the game allows one; elsewhere `report.md` says why not (a battle, a cutscene, a menu; Anywhere saves off).
 - `last-save/`: a copy of the save file written last (an autosave, a numbered slot or a quick save of either book), found before the report's own quick save.
 
-The main thread reads the state in the frame of the key and writes no file: the picture is taken into a render texture at the end of that frame and read back in the next (Unity's own `CaptureScreenshot` has the main thread wait for it: 30 ms at 1920×1080 on test-box); the box waits for that read-back, two or three frames after the key, so it is not in the picture, and one that comes back all dark (a hidden display's read-backs do at times) is taken again with the box still down, three times at most (then `report.md` says the picture is dark); the PNGs are encoded and everything else is done on workers (the folder's name is chosen there; the files are written under the saves lock while a save is copied), the room's map is drawn with the box up, in a frame of its own after the box's first, and the toast "Report saved: reports/…" comes when the last file is there. The game's place name is read on a worker when the room changes (`Ui.PlaceNow`, the Esc menu's rail uses it too).
+The main thread reads the state in the frame of the key and writes no file: the picture is taken into a render texture at the end of that frame and read back in the next (Unity's own `CaptureScreenshot` has the main thread wait for it: 30 ms at 1920×1080 on test-box); the box waits for that read-back, two or three frames after the key, so it is not in the picture, and one that comes back all dark (a hidden display's read-backs do at times) is taken again with the box still down, three times at most (then `report.md` says the picture is dark); the PNGs are encoded and everything else is done on workers (the folder's name is chosen there; the files are written under the saves lock while a save is copied), the room's map is drawn with the box up, in a frame of its own after the box's first, and read back asynchronously on the following frame (lane B129), and the toast "Report saved: reports/…" comes when the last file is there. The game's place name is read on a worker when the room changes (`Ui.PlaceNow`, the Esc menu's rail uses it too).
 
 The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not listed before, each with its `report.md` header (the place, the mode, the build, the look and the text), and remembers them in `reports/.seen`. `--all` lists them again, `--dry` lists without remembering, `--new` prints the new folder names only, `--full` adds each whole report, `--saves` the copied saves' sizes, and folder names list those whatever their age. `--data` defaults to `$FFXU_DATA_DIR`.
 
 - `--selftest-pc-menu-bench --devsave=7 --language=en --assume-focus`: the Esc menu's own cost (lane B7, gated again by
-  B123). Opens it cold (the first Escape after boot) and warm, and gates each open on the menu's own share of its two
+  B123, extended by B129). Opens it cold (the first Escape after boot), warm, and after a live UI-scale change
+  (`open_scaled`), then files an in-game bug report (`bug_report`). Gates each open on the menu's own share of its two
   frames (`menu_ms`: the worse frame less the 60-frame median baseline before the press and the 5-sample median pause
-  edge, the rail's map still left out) at 1 ms, or `--pc-menu-gate-ms=N`; the idle windows gate heap growth and UI time.
-  Each open logs `ffx pc-menu open_cold|open_warm: ...` and
-  `..._threads: work0_ms work1_ms render0_ms render1_ms gpu0_ms gpu1_ms still=WxH` (the main thread less its waits, the
-  render thread and the GPU, from the profiler, plus the kept still's size), and the run ends with
+  edge, the rail's map still left out) at 1 ms (or `--pc-menu-gate-ms=N`), on `still_ms` (≤ max(3, gate) ms), and on
+  `bug_report` longest frame (≤ max(15, 3 × gate) ms); the idle windows gate heap growth and UI time.
+  Each open logs `ffx pc-menu open_cold|open_warm|open_scaled: ...` and
+  `..._threads: work0_ms work1_ms render0_ms render1_ms gpu0_ms gpu1_ms still=WxH`, and `bug_report` logs main-thread,
+  render-thread and GPU mean/p95/p99 and longest frame. The run ends with
   `ffx selftest: PASS|FAIL (pc-menu-bench: ...)` naming any failing gates. `--pc-menu-alloc-trace` names the
   player-loop systems over 0.5 ms in each open frame (`ffx pc-menu slow:`). `--pc-menu-ui-scale=S` or
   `--pc-menu-window=WxH` changes the UI scale or the window before the cold open, which is then the first open after

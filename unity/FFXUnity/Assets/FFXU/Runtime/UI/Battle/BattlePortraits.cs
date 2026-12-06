@@ -872,7 +872,7 @@ namespace FFXU.Runtime.UI.Battle
                         for (int i = 0; i < heldDraws.Count; i++)
                         {
                             var hd = heldDraws[i];
-                            if (hd.Renderer == null || !hd.Renderer.enabled || !hd.Renderer.gameObject.activeInHierarchy) continue;
+                            if (CachedDraws.Gone(hd.Renderer, hd.Material) || !hd.Renderer.enabled || !hd.Renderer.gameObject.activeInHierarchy) continue;
                             _cellDraws.Add(hd);
                             heldDrawCount++;
                         }
@@ -888,7 +888,7 @@ namespace FFXU.Runtime.UI.Battle
             for (int i = 0; i < draws.Count; i++)
             {
                 var d = draws[i];
-                if (d.Renderer == null || !d.Renderer.enabled || !d.Renderer.gameObject.activeInHierarchy) continue;
+                if (CachedDraws.Gone(d.Renderer, d.Material) || !d.Renderer.enabled || !d.Renderer.gameObject.activeInHierarchy) continue;
                 // lane B108: actors posed on HiddenLayer (culled/hidden by the game camera) are excluded from every
                 // Unity Camera's cullingMask, so force skinning matrix recalculation for them here; normally-drawn
                 // off-frustum skins already update via updateWhenOffscreen = true without per-draw recalculation.
@@ -1145,8 +1145,13 @@ namespace FFXU.Runtime.UI.Battle
                 }
                 _lists.Add(list = new DrawList { Model = model, Built = -100, First = now });
             }
-            // materials may be replaced under us (other looks): look again now and then
-            if (now - list.Built < 2) return list;
+            // materials may be replaced under us (other looks): look again now and then, and at once when one of the
+            // kept materials or renderers was destroyed meanwhile (a fade's clone, a look switch: lane B130, CachedDraws)
+            if (now - list.Built < 2)
+            {
+                if (!CachedDraws.Stale(list.Draws, DrawRendererOf, DrawMaterialOf)) return list;
+                CachedDraws.CountRebuild("battle portraits");
+            }
             list.Built = now;
             list.Draws.Clear();
             foreach (var part in model.Parts)
@@ -1171,6 +1176,10 @@ namespace FFXU.Runtime.UI.Battle
             _materials.Clear();
             return list;
         }
+        private static readonly System.Func<Draw, Renderer?> DrawRendererOf = d => d.Renderer;
+        private static readonly System.Func<Draw, Material?> DrawMaterialOf = d => d.Material;
+        /// <summary>For the checks: the kept draw list of <paramref name="model"/> as <see cref="DrawCell"/> would use it.</summary>
+        internal IReadOnlyList<Draw> DrawsFor(ClassicLibrary.Instance model, double now) => ListOf(model, now).Draws;
 
         /// <summary>
         /// Stable insertion sort by <see cref="Draw.Queue"/> so opaque submeshes (2000) always draw into the canvas

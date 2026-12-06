@@ -36,6 +36,7 @@ namespace FFXU.Runtime
         private const double SettleSeconds = 4;
         private double _windowSeconds = 10;
         private string _scene = "", _level = "";
+        private readonly SelfTestProgress _stall = new("Bench");
         private double _start, _ready = -1, _window = -1, _previous;
         private bool _battleRequested, _walking, _done;
         private int _benchMap = -1, _warpMap = -1, _warpEntrance;
@@ -266,6 +267,8 @@ namespace FFXU.Runtime
             if (host == null || host.Error.Length != 0) { Fail(host?.Error ?? "game host lost"); return; }
             if (_window < 0 && now - _start > (_scene == "summon" ? 200 : 100)) { Fail($"scene did not become ready: {host.View.Current?.World.Level}"); return; }
             if (host.Game is not { } game || host.View.Current is not { } state || StateView3D.Instance is not { } world) return;
+            if (_stall.Check(now, _scene, state.Update, 30, "the benchmark scene to keep updating"))
+            { Fail(_stall.Message); return; }
             bool battle = _scene is "battle" or "summon";
             if (battle && AutoBattle && state.World.Battle) Fight(host, state, now);
             int wantMap = _scene switch { "luca" => 267, "field" or "summon" => _benchMap, _ => 70 };

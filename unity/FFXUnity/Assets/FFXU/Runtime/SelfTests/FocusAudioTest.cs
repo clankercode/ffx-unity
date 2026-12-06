@@ -31,6 +31,7 @@ namespace FFXU.Runtime.SelfTests
         private int _focusEvents;
         private AudioClip? _silent, _tone;
         private string _failures = "";
+        private readonly SelfTestProgress _stall = new("FocusAudio");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -47,7 +48,10 @@ namespace FFXU.Runtime.SelfTests
             while (GameHost.Instance is not { Started: true } host || !host.TryGetComponent<GameAudio>(out _) || host.AudioFrames == 0
                    || host.View.Current is not { } s || !s.World.PlayerControl)
             {
-                if (Time.realtimeSinceStartupAsDouble > deadline) { Finish(false, "no field with GameAudio pulling (use --devsave=7, --audio, no --mute)"); yield break; }
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now > deadline) { Finish(false, "no field with GameAudio pulling (use --devsave=7, --audio, no --mute)"); yield break; }
+                if (_stall.Check(now, "focus-audio field", 0, SelfTestProgress.BootStallSeconds, "the field with GameAudio pulling"))
+                { Finish(false, _stall.Message); yield break; }
                 yield return null;
             }
             var gameHost = GameHost.Instance!;
@@ -113,6 +117,8 @@ namespace FFXU.Runtime.SelfTests
                         double end = Time.realtimeSinceStartupAsDouble + Window;
                         while (Time.realtimeSinceStartupAsDouble < end)
                         {
+                            if (_stall.Check(Time.realtimeSinceStartupAsDouble, $"focus-audio {background:0.###} {(focused ? "focused" : "unfocused")} source {k}", outN, "the audio sample window"))
+                            { Finish(false, _stall.Message); yield break; }
                             AudioListener.GetOutputData(_out, 0);
                             double sum = 0;
                             for (int i = 0; i < _out.Length; i++) sum += _out[i] * _out[i];

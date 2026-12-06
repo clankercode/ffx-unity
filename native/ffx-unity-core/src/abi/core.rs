@@ -454,6 +454,25 @@ pub unsafe extern "C" fn ffxu_set_hidden(g: *mut Game, on: i32) -> i32 {
     }
 }
 
+/// Lane B129: non-blocking restore readiness (1 when fresh post-restore effects
+/// are published or no restore is pending, 0 while the first shown frame is still
+/// running on the game thread). Never sleeps.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_hidden_restore_ready(g: *mut Game) -> i32 {
+    unsafe {
+        if g.is_null() {
+            return 1;
+        }
+        with_game(g, |g| {
+            if !g.running() || g.is_pause_held() || crate::hidden::restore_ready() {
+                1
+            } else {
+                0
+            }
+        })
+    }
+}
+
 /// Lane B69: what the hidden flag did so far, as JSON (`asked`, `frame`:
 /// whether the frame running now is hidden, `frames` run hidden, and the
 /// calls skipped: `fills`, `meshes`, `shadows`).

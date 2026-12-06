@@ -30,6 +30,7 @@ namespace FFXU.Runtime
         private InputSettings.BackgroundBehavior _prevBackground;
         private bool _savedBackground;
         private bool _done;
+        private readonly SelfTestProgress _stall = new("SkipFmv");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -58,6 +59,8 @@ namespace FFXU.Runtime
             {
                 if (GameHost.Instance is { Error: { Length: > 0 } } bad) { Finish(false, bad.Error); yield break; }
                 if (Time.realtimeSinceStartupAsDouble - started > timeout) { Finish(false, "timed out waiting for field"); yield break; }
+                if (_stall.Check(Time.realtimeSinceStartupAsDouble, "skip-fmv settings field", 0, SelfTestProgress.BootStallSeconds, "the field and warm settings"))
+                { Finish(false, _stall.Message); yield break; }
                 yield return null;
             }
             var ui = Ui.Instance!;
@@ -87,8 +90,6 @@ namespace FFXU.Runtime
 
             // Wait for a movie to open and draw at least a second of frames so the picture is past any opening fade.
             MovieView? movie = null;
-            double lastMovieProgress = started;
-            long lastFrame = -1;
             while (true)
             {
                 double now = Time.realtimeSinceStartupAsDouble;
@@ -96,13 +97,18 @@ namespace FFXU.Runtime
                 movie = MovieView.Instance;
                 if (movie != null && movie.IsActive && movie.PictureVisible && movie.Playback.playing && !movie.Playback.ended)
                 {
-                    if (movie.Playback.frame != lastFrame) { lastFrame = movie.Playback.frame; lastMovieProgress = now; }
+                    if (_stall.Check(now, "skip-fmv movie frames", movie.Playback.frame, "the movie frame to advance"))
+                    { Finish(false, _stall.Message); yield break; }
                     if (movie.Playback.frame >= 45) break;
-                    if (now - lastMovieProgress > StallSeconds)
-                    { Finish(false, $"movie frame stalled at {movie.Playback.frame} for {StallSeconds:F0}s"); yield break; }
                 }
-                else if (now - started > Math.Min(MovieStartLimitSeconds, timeout))
-                { Finish(false, $"no movie picture within {MovieStartLimitSeconds:F0}s (look={look})"); yield break; }
+                else
+                {
+                    double startLimit = Math.Min(MovieStartLimitSeconds, timeout);
+                    if (_stall.Check(now, "skip-fmv movie start", 0, startLimit, "a movie picture"))
+                    { Finish(false, _stall.Message); yield break; }
+                    if (now - started > startLimit)
+                    { Finish(false, $"no movie picture within {MovieStartLimitSeconds:F0}s (look={look})"); yield break; }
+                }
                 yield return null;
             }
 

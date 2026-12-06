@@ -24,9 +24,16 @@ namespace FFXU.Runtime.UI
         private readonly Func<int, int, Texture?>? _draw;
         private bool _pending, _waiting, _hidden;
         private int _retries, _drawnWidth, _drawnHeight;
-        private float _drawnScale;
+        private int _placedWindowW = -1, _placedWindowH = -1, _placeChecks;
+        private float _drawnScale, _placedScale = -1f;
         private string _level = "", _drawnIn = "\0";
-        private double _nextTry;
+        private double _nextTry, _nextClosedRead;
+        /// <summary>Lane B129 review: the lines the shut rail is laid out with (place, and the info line's length).</summary>
+        private string _closedPlace = "\0";
+        private int _closedInfoLength = -1;
+        /// <summary>Lane B129 review: bumped whenever the shut rail's lines were laid out anew, so the room map re-measures
+        /// the still it keeps (<see cref="RoomMap.MapView.StillLayout"/>).</summary>
+        internal int LayoutRevision { get; private set; }
         /// <summary>For the checks: the last still's own main-thread time, in ms.</summary>
         internal double DrawMs { get; private set; }
         /// <summary>For the checks: the still drawn at the last open (its pixel size), or null.</summary>
@@ -46,6 +53,10 @@ namespace FFXU.Runtime.UI
             _block.Add(_frame);
             _place = Line("pc-info-place");
             _info = Line("");
+            // Lane B129: reserve each label's single-line height before the first open so StillSize() matches the
+            // flex-shrunk frame size at high UI scales (e.g. 1.25x) even before Show() populates the text.
+            _place.text = Kept.ToString();
+            _info.text = Kept.ToString();
             rail.Add(_block);
         }
 
@@ -99,8 +110,54 @@ namespace FFXU.Runtime.UI
             if (!info.HasMap || info.Level != _drawnIn || _picture.image == null)
                 _picture.image = null; // in the same room the last still stays until this open's is drawn: no empty frame
             _hidden = options;
-            if (!options) Place();
+            if (!options)
+            {
+                Place();
+                _placedWindowW = Screen.width; _placedWindowH = Screen.height;
+                _placedScale = Ui.Instance?.PanelScale ?? 1f;
+                _placeChecks = 0;
+            }
             OptionsPanel.Move(_block, !options);
+        }
+
+        /// <summary>
+        /// Lane B129: keeps the off-screen rail block and map frame laid out whenever the window size or UI scale
+        /// changes while the Esc menu is closed, so <see cref="StillSize"/> reflects the real flex-shrunk frame size
+        /// before the next open and <see cref="Show"/> makes no layout changes on the open frame. Three compares when
+        /// unchanged (zero allocations).
+        /// </summary>
+        internal void SyncClosedLayout(Func<PlaceText>? read = null)
+        {
+            int w = Screen.width, h = Screen.height;
+            float scale = Ui.Instance?.PanelScale ?? 1f;
+            bool changed = w != _placedWindowW || h != _placedWindowH || Mathf.Abs(scale - _placedScale) >= 1e-4f;
+            double now = Time.realtimeSinceStartupAsDouble;
+            // Lane B129 review: the shut rail is laid out with the lines an open would show (read at most once a second),
+            // not one blank line each: at UI scale 1.25 the place line wraps, the frame is shorter, and a still kept for
+            // the blank layout was the wrong size at the cold open (320x160 kept, 320x124 drawn on the open frame).
+            if (read != null && (changed || now >= _nextClosedRead))
+            {
+                _nextClosedRead = now + 1;
+                var info = read();
+                // the play time ticks every second: only a new place or an info line of another length is laid out again
+                if (changed || info.Place != _closedPlace || info.Info.Length != _closedInfoLength)
+                {
+                    _closedPlace = info.Place; _closedInfoLength = info.Info.Length;
+                    Lines(info);
+                    _waiting = false; // only an open reads the name again at each frame
+                    _placeChecks = 3;
+                    LayoutRevision++;
+                }
+            }
+            if (changed)
+            {
+                _placedWindowW = w; _placedWindowH = h; _placedScale = scale;
+                _placeChecks = 3;
+            }
+            if (_placeChecks <= 0) return;
+            Ui.Show(_frame, true);
+            Place();
+            _placeChecks--;
         }
 
         /// <summary>The two lines of an open; <see cref="Waiting"/> while the place's name is still being read.</summary>
