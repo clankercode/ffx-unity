@@ -40,7 +40,7 @@ namespace FFXU.Runtime.Effects.Remaster
     /// <summary>
     /// <c>--fx-trace</c>: the native side prints every draw's key, unit, effect and owner, and every event
     /// (the same as <c>FFXU_FX_TRACE=1</c> in the environment, for a run whose environment cannot be set).
-    /// </summary>
+    /// <c>--fx-death-trace</c> prints only the death-effect calls (<c>FFXU_FX_DEATH_TRACE=1</c>).
     internal static class FxTrace
     {
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -48,6 +48,7 @@ namespace FFXU.Runtime.Effects.Remaster
         {
             // before the game is started: the native side reads it once, at its first event or draw
             if (GameSettings.Flag("fx-trace")) Environment.SetEnvironmentVariable("FFXU_FX_TRACE", "1");
+            if (GameSettings.Flag("fx-death-trace")) Environment.SetEnvironmentVariable("FFXU_FX_DEATH_TRACE", "1");
         }
     }
 
@@ -57,7 +58,7 @@ namespace FFXU.Runtime.Effects.Remaster
         private readonly RemasterRuntime _runtime;
         private readonly bool _pyreflies = GameSettings.Flag("selftest-fx-pyreflies"), _expectClassic = GameSettings.Flag("fx-expect-classic");
         private readonly string _dir = GameSettings.Arg("shot-dir"), _tag = GameSettings.Arg("shot-tag");
-        private readonly int _shots = Mathf.Clamp(GameSettings.Int("shots", 8), 0, 400);
+        private readonly int _shots = Mathf.Clamp(GameSettings.Int("shots", 8), 0, 1200);
         private readonly bool _clip = GameSettings.Flag("fx-clip");
         private readonly int _cost = Mathf.Clamp(GameSettings.Int("fx-cost", 0), 0, PyreSmoke.Bursts);
         // the segments of the cost check (with and without in turns); the cost is the median of each kind's
@@ -78,6 +79,7 @@ namespace FFXU.Runtime.Effects.Remaster
         private readonly bool _killTimes = GameSettings.Flag("fx-kill-times");
         private readonly bool _actorTrace = GameSettings.Flag("fx-actor-trace");
         private readonly Dictionary<int, (bool drawn, byte hidden, int alpha, uint motion)> _actorStates = new();
+        private readonly Dictionary<int, (bool exists, bool dead, int hp, int max)> _battlerStates = new();
         private readonly List<double> _wallBefore = new List<double>(), _wallAfter = new List<double>(), _gpuBefore = new List<double>(), _gpuAfter = new List<double>();
         private readonly List<double> _workBefore = new List<double>(), _workAfter = new List<double>(), _renderBefore = new List<double>(), _renderAfter = new List<double>();
         private ProfilerRecorder _killGpu, _killAlloc, _killMain, _killRender, _killGc, _killPresent, _killGfxWait, _killFpsWait;
@@ -136,7 +138,7 @@ namespace FFXU.Runtime.Effects.Remaster
             if (_done) return;
             double now = Time.realtimeSinceStartupAsDouble;
             if (now > _deadline) { Finish(false, "timed out: " + Summary()); return; }
-            if (_actorTrace && s.World.Battle) TraceActors(s);
+            if (_actorTrace && (s.World.Battle || _actorStates.Count > 0)) { TraceActors(s); TraceBattlers(s); }
             if (_phase == 0)
             {
                 if (!s.World.PlayerControl || world.ModelsPending != 0 || world.Posed.Models == 0) return;
@@ -562,6 +564,18 @@ namespace FFXU.Runtime.Effects.Remaster
                     && was.alpha == alpha && was.motion == a.Motion) continue;
                 _actorStates[a.Slot] = (a.Drawn, a.Hidden, alpha, a.Motion);
                 Debug.Log($"ffx selftest {Name}: actor update {s.Update} slot {a.Slot} id 0x{a.Id:x} model {a.Model} drawn {(a.Drawn ? 1 : 0)} hidden 0x{a.Hidden:x2} alpha {a.Alpha:F2} motion 0x{a.Motion:x} frame {a.MotionFrame:F1}");
+            }
+        }
+
+        private void TraceBattlers(Snapshot s)
+        {
+            foreach (var b in s.Battlers)
+            {
+                if (b.Index < 20) continue; // the monsters
+                var state = (b.Exists, b.Dead, b.Hp, b.MaxHp);
+                if (_battlerStates.TryGetValue(b.Index, out var was) && was == state) continue;
+                _battlerStates[b.Index] = state;
+                Debug.Log($"ffx selftest {Name}: battler update {s.Update} index 0x{b.Index:x} exists {(b.Exists ? 1 : 0)} dead {(b.Dead ? 1 : 0)} hp {b.Hp}/{b.MaxHp}");
             }
         }
 

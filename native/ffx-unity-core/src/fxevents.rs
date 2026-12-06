@@ -500,6 +500,12 @@ fn trace() -> bool {
     *T.get_or_init(|| std::env::var_os("FFXU_FX_TRACE").is_some())
 }
 
+/// The death-effect argument trace on its own: a run that needs the calls but not every draw.
+fn death_trace() -> bool {
+    static T: OnceLock<bool> = OnceLock::new();
+    *T.get_or_init(|| std::env::var_os("FFXU_FX_DEATH_TRACE").is_some())
+}
+
 fn on_kick_foot(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let (kind, party, kick, variation) = (arg(args, 0), arg(args, 1), arg(args, 2), arg(args, 3));
     if kind != NO_SOUND && party <= 0xf {
@@ -578,6 +584,16 @@ fn on_unit(e: &mut Exec, args: &Args, next: Next) -> Ret {
 fn on_death(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let (oef, group, part, id) = (arg(args, 0), arg(args, 1), arg(args, 2), arg(args, 3));
     let arena = Arc::clone(e.arena());
+    if trace() || death_trace() {
+        let m = Live(&arena);
+        eprintln!(
+            "fx-trace op_et_eff update={} oef={oef:#010x} owner={:#010x} group={group:#x} part={part:#x} id={id:#010x} actor={:#x} id_group={:#x}",
+            e.shared().clock.frame(),
+            m.u32(BTL_EFFECT_OWNER),
+            id & 0xff,
+            (id >> 8) & 0xff,
+        );
+    }
     let death = {
         let m = Live(&arena);
         death_of(m.u32(BTL_EFFECT_OWNER), oef, group, part, id)
