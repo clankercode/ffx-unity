@@ -451,7 +451,13 @@ ffxu.on('update', function()
   ffxu.log(table.concat(t, ',') .. ':' .. s)
 end)");
 
-            var host = Load();
+            // the caps under test are depth caps: loading these 9 mods on a busy machine must not trip the 100 ms
+            // load budget first (coro-nest's 35 coroutine.create calls did, once, under load)
+            double loadBudget = ModHost.LoadBudgetMs;
+            ModHost.LoadBudgetMs = 2000;
+            ModHost host;
+            try { host = Load(); }
+            finally { ModHost.LoadBudgetMs = loadBudget; }
             host.Fire(ModEvent.Update);
 
             Assert.That(host.Find("sort-cmp").Running, Is.False);
