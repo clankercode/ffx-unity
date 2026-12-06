@@ -54,7 +54,8 @@ namespace FFXU.Runtime.Looks
             Directory.CreateDirectory(_dir);
             _deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 240);
             Say($"look {LiveLook.Label}, {(LiveLook.Pinned ? "pinned by --look" : "switchable")}; pictures in {_dir}");
-            if (GameSettings.Flag("live-look-awkward")) StartCoroutine(Awkward());
+            if (GameSettings.Flag("live-look-toast")) StartCoroutine(ToastCheck());
+            else if (GameSettings.Flag("live-look-awkward")) StartCoroutine(Awkward());
             else if (CostPresses > 0 || SteadySeconds > 0) StartCoroutine(Cost(CostPresses));
             else BesaidTest.BeforeCapture = Proof;
         }
@@ -513,6 +514,98 @@ namespace FFXU.Runtime.Looks
             $"objects: GameObjects {FindObjectsByType<GameObject>(FindObjectsSortMode.None).Length}, " +
             $"Materials {Resources.FindObjectsOfTypeAll<Material>().Length}, " +
             $"Meshes {Resources.FindObjectsOfTypeAll<Mesh>().Length}, LookPasses {LookPasses.Count}";
+
+        // ---- toast check (lane B86) ---------------------------------------------------------------------------------
+
+        private IEnumerator ToastCheck()
+        {
+            var problems = new List<string>();
+            var shots = new Dictionary<string, Texture2D>();
+            try
+            {
+                bool battle = GameSettings.Arg("battle") != null;
+                if (battle)
+                {
+                    while (!Late() && !(FieldReady() && GameHost.Instance?.View.Current is { World: { PlayerControl: true } })) yield return null;
+                    if (Late()) { Finish(false, "field never gave control for battle"); yield break; }
+                    var bp = GameSettings.Arg("battle")!.Split(',');
+                    int f = int.Parse(bp[0], System.Globalization.CultureInfo.InvariantCulture);
+                    int g = bp.Length > 1 ? int.Parse(bp[1], System.Globalization.CultureInfo.InvariantCulture) : 0;
+                    int fm = bp.Length > 2 ? int.Parse(bp[2], System.Globalization.CultureInfo.InvariantCulture) : 0;
+                    if (GameHost.Instance?.Game?.RequestBattle(f, g, fm) != true) { Finish(false, $"battle {GameSettings.Arg("battle")} refused"); yield break; }
+                    while (!Late() && !(GameHost.Instance is { Started: true } h && h.View.Current is { World: { Battle: true } }
+                        && UI.Ui.Instance is { BattleHudShown: true } uiWait && uiWait.Battle is { PanelOpen: true })) yield return null;
+                    if (Late()) { Finish(false, "battle command window never opened"); yield break; }
+                }
+                else
+                {
+                    while (!Late() && !(FieldReady() && GameHost.Instance?.View.Current is { World: { PlayerControl: true } })) yield return null;
+                    if (Late()) { Finish(false, "field never became ready"); yield break; }
+                }
+                double settle = Time.realtimeSinceStartupAsDouble + 1.0;
+                while (Time.realtimeSinceStartupAsDouble < settle) yield return null;
+
+                var ui = UI.Ui.Instance;
+                if (ui == null) { Finish(false, "Ui.Instance is null"); yield break; }
+                string tag = (battle ? "battle" : "field") + $"-{Screen.width}x{Screen.height}";
+                bool pinned = LiveLook.Pinned;
+
+                // First F7 press
+                Press(Key.F7); yield return null; Press();
+                for (int k = 0; k < 3; k++) yield return null;
+                string expect1 = UI.LookToast.Message(LiveLook.Classic, pinned);
+                if (!ui.LookToastShown) problems.Add($"{tag} press 1: toast not shown");
+                if (ui.LookToastText != expect1) problems.Add($"{tag} press 1: text '{ui.LookToastText}', expected '{expect1}'");
+                var toastRect = ui.LookToastBounds;
+                var safeRect = ui.SafeArea.worldBound;
+                var fpsRect = new Rect(safeRect.x + 8, safeRect.y + 8, 107, 32);
+                Say($"{tag} press 1: '{ui.LookToastText}' toast={toastRect} safe={safeRect} fps={fpsRect}");
+                if (toastRect.Overlaps(fpsRect)) problems.Add($"{tag}: toast {toastRect} overlaps FPS counter {fpsRect}");
+                if (battle && ui.Battle is { PanelOpen: true })
+                {
+                    var cmdRect = ui.Battle.Panel.worldBound;
+                    Say($"{tag} battle-command={cmdRect}");
+                    if (toastRect.Overlaps(cmdRect)) problems.Add($"{tag}: toast {toastRect} overlaps battle command {cmdRect}");
+                }
+                string name1 = pinned ? $"{tag}-pinned-{(LiveLook.Classic ? "classic" : "remastered")}" : $"{tag}-{(LiveLook.Classic ? "classic" : "remastered")}";
+                yield return Shot(name1, shots);
+
+                // Second F7 press while still showing: replaces text (and flips look if unpinned)
+                if (!pinned)
+                {
+                    Press(Key.F7); yield return null; Press();
+                    for (int k = 0; k < 3; k++) yield return null;
+                    string expect2 = UI.LookToast.Message(LiveLook.Classic, false);
+                    if (!ui.LookToastShown) problems.Add($"{tag} press 2: toast not shown");
+                    if (ui.LookToastText != expect2) problems.Add($"{tag} press 2: text '{ui.LookToastText}', expected '{expect2}'");
+                    var toastRect2 = ui.LookToastBounds;
+                    Say($"{tag} press 2: '{ui.LookToastText}' toast={toastRect2}");
+                    if (toastRect2.Overlaps(fpsRect)) problems.Add($"{tag} press 2: toast {toastRect2} overlaps FPS counter {fpsRect}");
+                    if (battle && ui.Battle is { PanelOpen: true } && toastRect2.Overlaps(ui.Battle.Panel.worldBound))
+                        problems.Add($"{tag} press 2: toast overlaps battle command");
+                    yield return Shot($"{tag}-{(LiveLook.Classic ? "classic" : "remastered")}", shots);
+                }
+
+                // Check save-notice non-overlap (after clean shots are captured)
+                ui.ShowNoticeForTest("Saved here.");
+                for (int k = 0; k < 3; k++) yield return null;
+                var saveRect = ui.SaveNoticeBounds;
+                var toastWithSave = ui.LookToastBounds;
+                Say($"{tag} save-notice={saveRect} toast={toastWithSave}");
+                if (ui.LookToastShown && toastWithSave.Overlaps(saveRect))
+                    problems.Add($"{tag}: toast {toastWithSave} overlaps save notice {saveRect}");
+
+                // Wait for auto-hide (~2 s)
+                double expire = Time.realtimeSinceStartupAsDouble + UI.LookToast.DurationSeconds + 0.4;
+                while (Time.realtimeSinceStartupAsDouble < expire) yield return null;
+                if (ui.LookToastShown) problems.Add($"{tag}: toast still shown after {UI.LookToast.DurationSeconds + 0.4:F1} s");
+            }
+            finally
+            {
+                foreach (var t in shots.Values) if (t != null) Destroy(t);
+            }
+            Finish(problems.Count == 0, problems.Count == 0 ? "toast check ok" : string.Join("; ", problems));
+        }
 
         // ---- awkward moments (review) --------------------------------------------------------------------------------
 
