@@ -41,8 +41,7 @@ namespace FFXU.Runtime.DebugTools
         private const int SecondRegionMapDefault = 104; // luca0100 (Luca - Square; safe with control from devsave 7)
         private const int RefusedCrashMap = 3;   // empty name in eventid.bin
 
-        private Keyboard? _keys;
-        private Gamepad? _pad;
+        private readonly SelfTestInput _input = new SelfTestInput();
         private bool _finished;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -58,53 +57,15 @@ namespace FFXU.Runtime.DebugTools
 
         private static void Say(string what) => Debug.Log($"ffx selftest room-warp: {what}");
 
-        private void Press(params Key[] keys)
-        {
-            if (_keys == null)
-            {
-                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
-                _keys = InputSystem.AddDevice<Keyboard>();
-            }
-            _keys.MakeCurrent();
-            InputSystem.QueueStateEvent(_keys, new KeyboardState(keys));
-        }
+        private void Press(params Key[] keys) => _input.Press(keys);
 
-        private IEnumerator Tap(Key key)
-        {
-            Press(key);
-            for (int i = 0; i < 3; i++) yield return null;
-            Press();
-            for (int i = 0; i < 3; i++) yield return null;
-        }
+        private IEnumerator Tap(Key key, double holdSeconds = SelfTestInput.DefaultHoldSeconds) => _input.Tap(key, holdSeconds);
 
-        private void SendPad(GamepadState state)
-        {
-            if (_pad == null)
-            {
-                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
-                _pad = InputSystem.AddDevice<Gamepad>();
-            }
-            _pad.MakeCurrent();
-            InputSystem.QueueStateEvent(_pad, state);
-        }
+        private void SendPad(GamepadState state) => _input.SendPad(state);
 
-        private IEnumerator TapPad(GamepadButton button)
-        {
-            SendPad(new GamepadState().WithButton(button));
-            for (int i = 0; i < 3; i++) yield return null;
-            SendPad(new GamepadState());
-            for (int i = 0; i < 3; i++) yield return null;
-        }
+        private IEnumerator TapPad(GamepadButton button) => _input.TapPad(button);
 
-        private void RemoveVirtualPad()
-        {
-            if (_pad != null)
-            {
-                InputSystem.QueueStateEvent(_pad, new GamepadState());
-                InputSystem.RemoveDevice(_pad);
-                _pad = null;
-            }
-        }
+        private void RemoveVirtualPad() => _input.Dispose();
 
         private static bool Ready() =>
             GameHost.Instance is { Started: true } host && !host.StartupPackPending && host.View.Current is { } s
@@ -552,7 +513,7 @@ namespace FFXU.Runtime.DebugTools
             var game = host.Game!;
 
             // 1. The field menu (V, the game's triangle) open on the beach.
-            yield return Tap(Key.V);
+            yield return Tap(Key.V, SelfTestInput.GameHoldSeconds);
             double began = Time.realtimeSinceStartupAsDouble;
             while (game.MapJumpRefusal(BesaidVillageMap, 0) is not { } why || !why.Contains("field menu"))
             {
@@ -563,8 +524,8 @@ namespace FFXU.Runtime.DebugTools
             if (_finished) yield break;
             for (int i = 0; i < 4 && game.MapJumpRefusal(BesaidVillageMap, 0) is { } m && m.Contains("field menu"); i++)
             {
-                yield return Tap(Key.X);
-                for (int f = 0; f < 20; f++) yield return null;
+                yield return Tap(Key.X, SelfTestInput.GameHoldSeconds);
+                yield return _input.WaitUntil(() => !(game.MapJumpRefusal(BesaidVillageMap, 0)?.Contains("field menu") ?? false), 0.35);
             }
             yield return WaitForField(deadline, 70);
             if (_finished) yield break;

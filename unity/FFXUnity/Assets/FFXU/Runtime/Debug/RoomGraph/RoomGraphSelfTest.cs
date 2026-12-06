@@ -29,8 +29,7 @@ namespace FFXU.Runtime.DebugTools
         private const double LoadLimit = 25.0;
         private const int PanMeasureFrames = 90;
 
-        private Keyboard? _keys;
-        private Gamepad? _pad;
+        private readonly SelfTestInput _input = new SelfTestInput();
         private bool _finished;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -46,53 +45,15 @@ namespace FFXU.Runtime.DebugTools
 
         private static void Say(string what) => Debug.Log($"ffx selftest room-graph: {what}");
 
-        private void Press(params Key[] keys)
-        {
-            if (_keys == null)
-            {
-                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
-                _keys = InputSystem.AddDevice<Keyboard>();
-            }
-            _keys.MakeCurrent();
-            InputSystem.QueueStateEvent(_keys, new KeyboardState(keys));
-        }
+        private void Press(params Key[] keys) => _input.Press(keys);
 
-        private IEnumerator Tap(Key key)
-        {
-            Press(key);
-            for (int i = 0; i < 3; i++) yield return null;
-            Press();
-            for (int i = 0; i < 3; i++) yield return null;
-        }
+        private IEnumerator Tap(Key key) => _input.Tap(key);
 
-        private void SendPad(GamepadState state)
-        {
-            if (_pad == null)
-            {
-                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
-                _pad = InputSystem.AddDevice<Gamepad>();
-            }
-            _pad.MakeCurrent();
-            InputSystem.QueueStateEvent(_pad, state);
-        }
+        private void SendPad(GamepadState state) => _input.SendPad(state);
 
-        private IEnumerator TapPad(GamepadButton button)
-        {
-            SendPad(new GamepadState().WithButton(button));
-            for (int i = 0; i < 3; i++) yield return null;
-            SendPad(new GamepadState());
-            for (int i = 0; i < 3; i++) yield return null;
-        }
+        private IEnumerator TapPad(GamepadButton button) => _input.TapPad(button);
 
-        private void RemoveVirtualPad()
-        {
-            if (_pad != null)
-            {
-                InputSystem.QueueStateEvent(_pad, new GamepadState());
-                InputSystem.RemoveDevice(_pad);
-                _pad = null;
-            }
-        }
+        private void RemoveVirtualPad() => _input.Dispose();
 
         private static bool Ready() =>
             GameHost.Instance is { Started: true } host && !host.StartupPackPending && host.View.Current is { } s
