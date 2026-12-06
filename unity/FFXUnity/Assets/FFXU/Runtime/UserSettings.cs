@@ -292,7 +292,7 @@ namespace FFXU.Runtime
             if (!Paths.IsTemporary(Paths.Data))
                 throw new InvalidOperationException(
                     "ffx: a test tried to save settings while Paths.Data is not a temp folder (" + Paths.Data + ")");
-            if (Paths.SameDirectory(directory, Paths.RealData))
+            if (!string.IsNullOrWhiteSpace(directory) && Paths.IsInside(directory, Paths.RealData))
                 throw new InvalidOperationException(
                     "ffx: a test tried to write the machine's real data folder (" + Paths.RealData + ")");
             if (!Paths.IsTemporary(directory))

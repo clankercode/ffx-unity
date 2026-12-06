@@ -180,6 +180,16 @@ namespace FFXU.Tests
         {
             var e = Assert.Throws<InvalidOperationException>(() => new UserSettings().Save(Paths.RealData));
             Assert.That(e.Message, Does.Contain("real data folder"));
+            var nested = Assert.Throws<InvalidOperationException>(
+                () => new UserSettings().Save(Path.Combine(Paths.RealData, "nested")));
+            Assert.That(nested.Message, Does.Contain("real data folder"));
+            var nonTemp = Assert.Throws<InvalidOperationException>(
+                () => new UserSettings().Save(Directory.GetCurrentDirectory()));
+            Assert.That(nonTemp.Message, Does.Contain("outside a temp folder"));
+            Assert.That(Paths.IsTemporary(""), Is.False);
+            Assert.That(Paths.IsTemporary(null), Is.False);
+            Assert.That(Paths.IsTemporary(Paths.RealData), Is.False);
+            Assert.That(Paths.IsTemporary(Path.Combine(Paths.RealData, "nested")), Is.False);
         }
 
         [Test]
@@ -194,6 +204,42 @@ namespace FFXU.Tests
             finally
             {
                 if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+
+            string cache = UnityEngine.Application.temporaryCachePath;
+            if (!string.IsNullOrWhiteSpace(cache) && !Paths.IsInside(cache, Paths.RealData))
+            {
+                string cacheDir = Path.Combine(cache, "ffxu-save-guard-" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    Assert.That(Paths.IsTemporary(cacheDir), Is.True);
+                    new UserSettings().Save(cacheDir);
+                    Assert.That(File.Exists(Path.Combine(cacheDir, "settings.json")), Is.True);
+                }
+                finally
+                {
+                    if (Directory.Exists(cacheDir)) Directory.Delete(cacheDir, true);
+                }
+            }
+        }
+
+        [Test]
+        public void ATestThatSetsItsOwnTempDataFolderWorks()
+        {
+            string custom = Path.Combine(Path.GetTempPath(), "ffxu-custom-data-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(custom);
+            try
+            {
+                Paths.SetDataForTest(custom);
+                UserSettings.ResetForTest();
+                UserSettings.Current.Speed = 2;
+                UserSettings.Current.Save(Paths.Data);
+                Assert.That(File.Exists(Path.Combine(custom, "settings.json")), Is.True);
+                Assert.That(UserSettings.Load(custom).Speed, Is.EqualTo(2));
+            }
+            finally
+            {
+                if (Directory.Exists(custom)) Directory.Delete(custom, true);
             }
         }
 
