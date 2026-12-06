@@ -110,7 +110,8 @@ float4 FfxuEncodeDepthNormal(float3 world, float3 normal)
 {
     float3 n = normal;
 #if FFX_LAYER
-    n = normalize(-UNITY_MATRIX_V[2].xyz);
+    // a 2D layer faces the camera: the view's +z row in world space (GetViewForwardDir() is -V[2], into the scene)
+    n = normalize(UNITY_MATRIX_V[2].xyz);
 #else
     float nLenSq = dot(n, n);
     if (nLenSq > 1e-6)
