@@ -1,4 +1,5 @@
 #nullable enable
+using System;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -90,33 +91,75 @@ namespace FFXU.Runtime.UI.Battle
         /// Shows the comparison <paramref name="c"/> beside the command window <paramref name="panel"/> (both in the
         /// battle's safe area, the window at its bottom-left corner).
         /// </summary>
-        internal void Render(GearCompare c, UiText text, VisualElement panel, bool classic)
+        internal void Render(GearCompare c, UiText text, VisualElement panel, VisualElement help, bool classic)
         {
             if (Off) { Hide(); return; }
-            if (!Measure) { Draw(c, text, panel, classic); return; }
+            if (!Measure) { Draw(c, text, panel, help, classic); return; }
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            Draw(c, text, panel, classic);
+            Draw(c, text, panel, help, classic);
             Ticks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
         }
 
-        private void Draw(GearCompare c, UiText text, VisualElement panel, bool classic)
+        private void Draw(GearCompare c, UiText text, VisualElement panel, VisualElement help, bool classic)
         {
             bool changed = _model.From(c);
             if (classic != _classic) { _classic = classic; _root.EnableInClassList("gc-classic", classic); }
             if (!_model.Shown) { Hide(); return; }
             if (changed || !ReferenceEquals(_language, text.Language)) Fill(text);
-            Place(panel);
+            // not shown until it has a place (the window laid out): never a frame at the corner
+            if (!Place(panel, help)) return;
             if (!_shown) { _shown = true; Ui.Show(_root, true); }
         }
 
-        /// <summary>To the right of the command window, bottom edges level.</summary>
-        private void Place(VisualElement panel)
+        /// <summary>How the pane was last placed, for the checks: beside the window, above the help box, or shrunk.</summary>
+        internal string Placement { get; private set; } = "";
+        private VisualElement? _party;
+
+        /// <summary>
+        /// To the right of the command window, bottom edges level, when it fits left of the party panel (its left edge,
+        /// less a gap). A larger Interface scale narrows the screen in panel units: then above the help box, left edges
+        /// level with the window; with no room there either, beside the window, shrunk to the space left.
+        /// </summary>
+        private bool Place(VisualElement panel, VisualElement help)
         {
-            float width = panel.resolvedStyle.width;
-            if (float.IsNaN(width) || width <= 0) return;
-            float left = BattleLayout.Margin + width + Gap;
+            var safe = _root.parent;
+            float width = panel.resolvedStyle.width, safeWidth = safe?.resolvedStyle.width ?? float.NaN;
+            if (float.IsNaN(width) || width <= 0 || float.IsNaN(safeWidth) || safeWidth <= 0) return false;
+            _party ??= safe!.Q("battle-party");
+            float beside = BattleLayout.Margin + width + Gap;
+            // the room up to the party panel (its own place in the safe area), else up to the safe area's margin
+            float limit = safeWidth - BattleLayout.Margin;
+            if (_party != null && _party.resolvedStyle.display != DisplayStyle.None)
+            {
+                float partyLeft = _party.layout.xMin;
+                if (!float.IsNaN(partyLeft) && partyLeft > 0) limit = partyLeft - Gap;
+            }
+            float left, bottom, scale = 1;
+            string where;
+            if (limit - beside >= Width) { left = beside; bottom = BattleLayout.Margin; where = "beside"; }
+            else
+            {
+                float helpTop = help.layout.yMin, safeHeight = safe!.resolvedStyle.height, height = _root.resolvedStyle.height;
+                float aboveBottom = float.IsNaN(helpTop) || float.IsNaN(safeHeight) ? float.NaN : safeHeight - helpTop + Gap;
+                bool fitsAbove = !float.IsNaN(aboveBottom) && !float.IsNaN(height) && height > 0
+                    && aboveBottom + height <= safeHeight - BattleLayout.Margin;
+                if (fitsAbove) { left = BattleLayout.Margin; bottom = aboveBottom; where = "above"; }
+                else
+                {
+                    left = beside; bottom = BattleLayout.Margin; where = "shrunk";
+                    scale = Mathf.Clamp((limit - beside) / Width, 0.5f, 1f);
+                }
+            }
             if (_root.style.left.value.value != left) _root.style.left = left;
-            if (_root.style.bottom.value.value != BattleLayout.Margin) _root.style.bottom = BattleLayout.Margin;
+            if (_root.style.bottom.value.value != bottom) _root.style.bottom = bottom;
+            var want = new Scale(new Vector3(scale, scale, 1));
+            if (_root.style.scale.value.value != want.value)
+            {
+                _root.style.transformOrigin = new TransformOrigin(0, Length.Percent(100));
+                _root.style.scale = want;
+            }
+            Placement = where;
+            return true;
         }
 
         private void Fill(UiText text)
@@ -140,9 +183,8 @@ namespace FFXU.Runtime.UI.Battle
             if (m.CritDiffers) stats += (stats.Length > 0 ? "     " : "") + $"Crit  {m.WornCrit} → {m.SelectedCrit}";
             Ui.Text(_stats, stats.Length > 0 ? stats : " ");
             _stats.style.visibility = stats.Length > 0 ? Visibility.Visible : Visibility.Hidden;
-            _stats.EnableInClassList("gc-up", m.PowerDiffers ? m.SelectedPower > m.WornPower : m.SelectedCrit > m.WornCrit);
-            string formula = m.UnusualFormula != 0 ? GearCompareModel.FormulaWords(m.UnusualFormula) ?? ""
-                : m.LostFormula != 0 ? "Loses: " + GearCompareModel.FormulaWords(m.LostFormula) : "";
+            _stats.EnableInClassList("gc-up", m.StatsUp);
+            string formula = m.FormulaLine;
             Ui.Text(_formula, formula.Length > 0 ? formula : " ");
             _formula.style.visibility = formula.Length > 0 ? Visibility.Visible : Visibility.Hidden;
         }

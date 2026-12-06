@@ -290,7 +290,7 @@ namespace FFXU.Runtime.UI
             Ui.Show(_target, targeting); Ui.Show(_targets.Root, targeting);
             // lane B80: the worn piece against the one under the cursor, while the game's open level is a gear list
             var compare = BattleData.Shared.View.Compare;
-            if (!targeting && known && compare.Open) _gear.Render(compare, text, _panel, Looks.LiveLook.Classic);
+            if (!targeting && known && compare.Open) _gear.Render(compare, text, _panel, _helpBox, Looks.LiveLook.Classic);
             else _gear.Hide();
             // the game's help line for the command under its cursor (empty while the game shows none). While aiming,
             // Sensor (or a previously Scanned fiend) supplies the targeted fiend's affinities, statuses and help text.

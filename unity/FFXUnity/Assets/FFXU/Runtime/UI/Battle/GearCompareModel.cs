@@ -43,6 +43,30 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>The worn piece's formula differs from the selected one's and is unusual itself (it would be lost).</summary>
         public int LostFormula;
 
+        /// <summary>The stats line is "better": something shown goes up and nothing shown goes down.</summary>
+        public bool StatsUp
+        {
+            get
+            {
+                int power = PowerDiffers ? Math.Sign(SelectedPower - WornPower) : 0, crit = CritDiffers ? Math.Sign(SelectedCrit - WornCrit) : 0;
+                return power >= 0 && crit >= 0 && power + crit > 0;
+            }
+        }
+
+        /// <summary>
+        /// The formula line: the selected piece's unusual formula, and the worn one's as lost when it differs and is
+        /// unusual too (both when both are); empty for the usual one.
+        /// </summary>
+        public string FormulaLine
+        {
+            get
+            {
+                string gained = UnusualFormula != 0 ? FormulaWords(UnusualFormula) ?? "" : "";
+                string lost = LostFormula != 0 ? "Loses: " + FormulaWords(LostFormula) : "";
+                return gained.Length > 0 && lost.Length > 0 ? gained + " · " + lost : gained.Length > 0 ? gained : lost;
+            }
+        }
+
         /// <summary>Fills the model from the view's comparison. False when nothing changed since the last call.</summary>
         public bool From(GearCompare c)
         {
