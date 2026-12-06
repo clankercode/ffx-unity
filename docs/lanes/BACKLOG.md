@@ -1161,6 +1161,14 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     game's own vertex normals; or SSAO `Source: Depth` with depth after opaques), keeping Classic untouched, with a
     Settings row and the cost; or turn the feature off and save its cost;
   - general, not one room: one fix for every shader, checked in every room the sweep reaches.
+  **Done by B124 `ssao-normals`, landed 5dccfb80** (owner check 123; Opus-high review: land with follow-ups, 2
+  fixes: the 2D layer's depth-normal faced away from the camera, and the battle target pick now asks for depth under
+  MSAA). `DepthNormals` in all 16 shaders; SSAO `Source: Depth`, after opaques, intensity 0.55, radius 3.5; Settings
+  › Graphics › Ambient occlusion (On in Remastered, off in Classic); water reads URP's shared depth only while
+  Remastered water is on (`WaterDepthCopy` deleted). +0.108 ms GPU, main flat; the sweep 3/3; EditMode 1897/0/7.
+  Left, from `.scratch/landed/ssao-normals/REVIEW.md`: (1) `BattlePortraits.DrawCell` logs a null-material
+  exception in battles (older than B124); (2) `SsaoSelfTest` uses reflection, check it under IL2CPP; (3)
+  `--ao=low|high` both mean On; (4) `ClassicMap` gains 64 shader variants (build time only).
 - **B122 `fire-sizes` landed c39a08e9** (owner check 119; review `.scratch/landed/fire-sizes/REVIEW.md`): every
   catalogued fire is sized from its own Classic draws (no hand `scaleMul`/`offsetYMul`), `Fp_End` read, a native test
   over every `mapout.vpa` table. Follow-ups: (1) the Al Bhed Home and Bikanel wreckage fires are much brighter than

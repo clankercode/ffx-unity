@@ -857,6 +857,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     the paving there; and Besaid's or Kilika's paths still green. Does any place now look too bare, or still wrong?
     Result:
 
+123. **Ambient occlusion that works** (lane B124 `ssao-normals`; landed 5dccfb80; next build). Remastered's ambient
+    occlusion (soft shading where walls meet floors, under furniture, around characters' feet) drew nothing before:
+    none of FFXU's shaders gave it depth and normals. Now it does, with a row in Settings › Graphics › "Ambient
+    occlusion" (On by default in Remastered; Classic is untouched). Look at a dark interior (the Besaid temple), a
+    bright outdoor room and a battle, with it on and off: grounded and softer corners, no dark halos at edges, no dark
+    rim against the sky? Too strong anywhere? It costs about 0.1 ms of GPU time.
+    Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
