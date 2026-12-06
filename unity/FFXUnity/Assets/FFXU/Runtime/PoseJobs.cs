@@ -35,9 +35,10 @@ namespace FFXU.Runtime
         public static NativePose FromColumns(float3 x, float3 y, float3 z, float3 position)
         {
             float det = math.dot(math.cross(x, y), z);
-            bool solid = math.isfinite(det) && math.abs(det) > 1e-10f;
             float sign = det < 0f ? -1f : 1f;
             float3 scale = new float3(math.length(x), math.length(y), math.length(z)) * sign;
+            bool solid = math.isfinite(det) && math.abs(det) > 1e-10f
+                && math.all(math.isfinite(position)) && math.all(math.isfinite(scale));
             quaternion rot = solid ? quaternion.LookRotationSafe(z * sign, y * sign) : quaternion.identity;
             return new NativePose
             {
@@ -52,6 +53,7 @@ namespace FFXU.Runtime
         {
             if (a.Solid != 0 && b.Solid != 0)
             {
+                t = math.saturate(t);
                 return new NativePose
                 {
                     Position = math.lerp(a.Position, b.Position, t),
