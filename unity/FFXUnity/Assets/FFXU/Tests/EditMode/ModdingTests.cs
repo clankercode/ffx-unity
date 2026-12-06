@@ -767,5 +767,74 @@ ffxu.on('update', function() dump('upd') end)");
             logs = _services.Logs("bview");
             Assert.That(logs, Does.Contain("upd:0"));
         }
+
+        [Test]
+        public void RoomStateExposesIdLevelKeyAndNameReadOnly()
+        {
+            // Pre-game / title state before a room loads: id -1, empty level/key/name.
+            _state.Map = -1;
+            _state.MapName = "";
+            _state.Level = "";
+            Write("room-probe", @"
+local function show(tag)
+  local r = ffxu.state.room
+  ffxu.log(tag .. ':' .. r.id .. '|' .. r.level .. '|' .. r.key .. '|' .. r.name)
+end
+show('empty')
+ffxu.log('ro0=' .. tostring(pcall(function() ffxu.state.room = {} end)))
+ffxu.log('ro1=' .. tostring(pcall(function() ffxu.state.room.id = 99 end)))
+ffxu.log('ro2=' .. tostring(pcall(function() ffxu.state.room.level = '/x/' end)))
+ffxu.log('ro3=' .. tostring(pcall(rawset, ffxu.state.room, 'key', 'hack')))
+ffxu.log('ro4=' .. tostring(pcall(table.insert, ffxu.state.room, 'x')))
+ffxu.on('update', function() show('upd') end)");
+            var host = Load();
+            Assert.That(host.Find("room-probe").Running, Is.True, host.Find("room-probe").Error);
+
+            _state.Map = 43;
+            _state.MapName = "Kilika - Dock";
+            _state.Level = "/map/ptkl/ptkl01/";
+            _state.Update = 1;
+            host.Fire(ModEvent.Update);
+
+            _state.Map = 53;
+            _state.MapName = "Kilika - Ruined Square";
+            _state.Level = "/map/ptkl/ptkl10/";
+            _state.Update = 2;
+            host.Fire(ModEvent.Update);
+
+            // Title return / cleared room state: empty level/key/name.
+            _state.Map = -1;
+            _state.MapName = "";
+            _state.Level = "";
+            _state.Update = 3;
+            host.Fire(ModEvent.Update);
+
+            var logs = _services.Logs("room-probe");
+            Assert.That(logs, Does.Contain("empty:-1|||"));
+            Assert.That(logs, Does.Contain("ro0=false"));
+            Assert.That(logs, Does.Contain("ro1=false"));
+            Assert.That(logs, Does.Contain("ro2=false"));
+            Assert.That(logs, Does.Contain("ro3=false"));
+            Assert.That(logs, Does.Contain("ro4=false"));
+            Assert.That(logs, Does.Contain("upd:43|/map/ptkl/ptkl01/|ptkl01|Kilika - Dock"));
+            Assert.That(logs, Does.Contain("upd:53|/map/ptkl/ptkl10/|ptkl10|Kilika - Ruined Square"));
+            Assert.That(logs, Does.Contain("upd:-1|||"));
+        }
+
+        [Test]
+        public void RoomStateAllocatesNothingPerFrameWhenNoModReadsIt()
+        {
+            _state.Map = 43;
+            _state.MapName = "Kilika - Dock";
+            _state.Level = "/map/ptkl/ptkl01/";
+            Write("room-idle", "ffxu.on('map_loaded', function() end)");
+            var host = Load();
+            Assert.That(host.Find("room-idle").Running, Is.True, host.Find("room-idle").Error);
+            Assert.That(Allocations.Least(() =>
+            {
+                if (host.Handles(ModEvent.Frame)) host.Fire(ModEvent.Frame, 0.016);
+                host.Fire(ModEvent.Update);
+            }), Is.EqualTo(0));
+        }
     }
 }

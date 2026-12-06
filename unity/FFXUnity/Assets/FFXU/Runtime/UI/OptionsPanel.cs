@@ -308,6 +308,15 @@ namespace FFXU.Runtime.UI
                 int modes = Looks.MenuBackgroundSettings.ModeNames.Length;
                 PcMenuBackdrop.Settings.Mode = (Looks.MenuBackground)(((int)PcMenuBackdrop.Settings.Mode + d + modes) % modes);
             }, "menu-background");
+            // lane B96: map number beside the room map's place name (default on with F12 dev tools, off in release)
+            bool? roomNumberArg = RoomMap.MapSettings.ParseSwitch(GameSettings.Arg("minimap-room-number"));
+            Choice(InterfacePage, "Show room number",
+                () => OnOff(roomNumberArg ?? _prefs.Minimap.ShowsRoomNumber(BuildFlavor.IsDev)),
+                _ =>
+                {
+                    if (roomNumberArg.HasValue) return;
+                    _prefs.Minimap.RoomNumber = _prefs.Minimap.ShowsRoomNumber(BuildFlavor.IsDev) ? 0 : 1;
+                }, overrideArg: null, commandLine: roomNumberArg.HasValue);
             BuildModsPage(); // lane B62
             if (DeveloperPageIndex >= 0)
             {
