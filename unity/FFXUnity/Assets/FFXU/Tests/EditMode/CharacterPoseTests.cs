@@ -357,5 +357,249 @@ namespace FFXU.Tests.EditMode
                 Object.DestroyImmediate(refInst.Parts[0].Mesh);
             }
         }
+
+        private static float[] GameElementScaled(Vector3 position, Quaternion rotation, Vector3 scale, float shearXY = 0f)
+        {
+            var m = Matrix4x4.TRS(position, rotation, scale);
+            m.m01 += shearXY;
+            return new[]
+            {
+                m.m00, m.m10, m.m20, 0f,
+                m.m01, m.m11, m.m21, 0f,
+                m.m02, m.m12, m.m22, 0f,
+                m.m03, m.m13, m.m23, 1f
+            };
+        }
+
+        private static (ClassicLibrary.Instance Inst, Transform[] Bones) RichSkeleton(string name)
+        {
+            // 7-bone tree with branching, non-uniform rest, unnumbered intermediate node (Element == -1), and deep children.
+            var rootGo = new GameObject(name);
+            var mesh = new Mesh();
+            var b0 = new GameObject("SkeletonNode_0").transform;
+            b0.SetParent(rootGo.transform, false);
+            b0.localPosition = new Vector3(0f, 1.2f, 0f);
+            b0.localRotation = Quaternion.Euler(5f, -10f, 3f);
+
+            var helper = new GameObject("HelperPivot").transform; // Element == -1
+            helper.SetParent(b0, false);
+            helper.localPosition = new Vector3(0.2f, 0.4f, -0.1f);
+            helper.localRotation = Quaternion.Euler(0f, 15f, 0f);
+
+            var b1 = new GameObject("SkeletonNode_1").transform;
+            b1.SetParent(helper, false);
+            b1.localPosition = new Vector3(0.5f, 0.3f, -0.4f);
+
+            var b2 = new GameObject("SkeletonNode_2").transform;
+            b2.SetParent(b1, false);
+            b2.localPosition = new Vector3(-0.3f, 0.6f, 0.2f);
+            b2.localScale = new Vector3(1.1f, 0.9f, 1.05f);
+
+            var b3 = new GameObject("SkeletonNode_3").transform;
+            b3.SetParent(b0, false);
+            b3.localPosition = new Vector3(-0.6f, 0.2f, 0.5f);
+
+            var b4 = new GameObject("SkeletonNode_4").transform;
+            b4.SetParent(b3, false);
+            b4.localPosition = new Vector3(0.1f, -0.5f, 0.3f);
+
+            var b5 = new GameObject("SkeletonNode_99").transform; // out-of-range element
+            b5.SetParent(b4, false);
+            b5.localPosition = new Vector3(0.15f, 0.25f, -0.2f);
+
+            var bones = new[] { b0, helper, b1, b2, b3, b4, b5 };
+            var skin = rootGo.AddComponent<SkinnedMeshRenderer>();
+            skin.bones = bones;
+            var inst = new ClassicLibrary.Instance(rootGo);
+            inst.Parts.Add(new ClassicLibrary.Part(skin, mesh, default, 0, 0));
+            return (inst, bones);
+        }
+
+        private static Actor RichActor(ushort slot, float[] e0, float[] e1, float[] e2, float[] e3, float[] e4, bool extra = false)
+        {
+            var bones = new List<Bone>
+            {
+                new Bone { Matrix = e0 },
+                new Bone { Matrix = e1 },
+                new Bone { Matrix = e2 },
+                new Bone { Matrix = e3 },
+                new Bone { Matrix = e4 },
+            };
+            if (extra) bones.Add(new Bone { Matrix = GameElement(Vector3.zero, Quaternion.identity) });
+            return new Actor
+            {
+                Slot = slot,
+                Id = (ushort)(0x0100 + slot),
+                Kind = 0,
+                Model = "c001",
+                Drawn = true,
+                Alpha = 1f,
+                World = Root(Quaternion.identity, 1f, Vector3.zero),
+                Bones = bones,
+            };
+        }
+
+        [Test]
+        public void BurstPoseBatchMatchesCSharpBoneDriverAcrossRecordedAndEdgeCasePoses()
+        {
+            // Lane B77: verify PoseBatch (ComputeLocalsJob + ApplyBonesJob under Burst) matches StateView3D.BoneDriver's
+            // C# path within float rounding across multiple characters, reflections, shear, hidden zero-matrix bones
+            // with children, unposed identity bones, reuse, cuts, overrides (Direct and mix), and roster changes.
+            var (jobInstA, jobBonesA) = RichSkeleton("job-A");
+            var (refInstA, refBonesA) = RichSkeleton("ref-A");
+            var (jobInstB, jobBonesB) = RichSkeleton("job-B");
+            var (refInstB, refBonesB) = RichSkeleton("ref-B");
+            var batch = new PoseBatch();
+            try
+            {
+                var jobA = new StateView3D.BoneDriver(jobInstA);
+                var refA = new StateView3D.BoneDriver(refInstA);
+                var jobB = new StateView3D.BoneDriver(jobInstB);
+                var refB = new StateView3D.BoneDriver(refInstB);
+
+                var id = new float[] { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+                var zeroAt = new float[] { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2.5f, -1.5f, 3.0f, 1 };
+
+                // Frame 1: normal + reflected (negative scale) + slight shear + zero hidden bone with child + identity bone
+                var a1 = RichActor(1,
+                    GameElementScaled(new Vector3(1.2f, 2.4f, -0.8f), Quaternion.Euler(20f, 45f, -15f), new Vector3(1f, 1f, 1f)),
+                    GameElementScaled(new Vector3(2.1f, 3.8f, 0.5f), Quaternion.Euler(-35f, 110f, 25f), new Vector3(-1f, 1f, 1f), shearXY: 0.03f),
+                    GameElementScaled(new Vector3(2.8f, 4.9f, 1.1f), Quaternion.Euler(50f, -70f, 40f), new Vector3(1.2f, 0.85f, 1.1f)),
+                    zeroAt, // hidden bone: shrinks to HiddenScale with child e4 under it
+                    GameElementScaled(new Vector3(2.6f, -1.2f, 3.1f), Quaternion.Euler(10f, 20f, 30f), Vector3.one));
+
+                var b1 = RichActor(2,
+                    GameElementScaled(new Vector3(-3f, 1f, 4f), Quaternion.Euler(-15f, 175f, 10f), new Vector3(2f, 2f, 2f)),
+                    id, // unposed identity
+                    GameElementScaled(new Vector3(-2.5f, 2.5f, 3.8f), Quaternion.Euler(85f, -30f, -60f), Vector3.one),
+                    GameElementScaled(new Vector3(-3.4f, 0.7f, 4.2f), Quaternion.Euler(5f, 12f, 18f), new Vector3(-1f, -1f, -1f)),
+                    id);
+
+                // Frame 2: moved poses, some bones switching between posed/unposed/hidden
+                var a2 = RichActor(1,
+                    GameElementScaled(new Vector3(1.5f, 2.6f, -0.4f), Quaternion.Euler(30f, 65f, -5f), Vector3.one),
+                    GameElementScaled(new Vector3(2.4f, 4.0f, 0.9f), Quaternion.Euler(-15f, 130f, 10f), new Vector3(1f, 1f, 1f)),
+                    id, // became unposed -> must return to rest
+                    GameElementScaled(new Vector3(0.4f, 1.8f, 0.7f), Quaternion.Euler(-45f, 30f, 15f), Vector3.one),
+                    GameElementScaled(new Vector3(0.6f, 1.1f, 1.2f), Quaternion.Euler(25f, -50f, 60f), new Vector3(0.7f, 1.3f, 0.9f)));
+
+                var b2 = RichActor(2,
+                    GameElementScaled(new Vector3(-2.6f, 1.4f, 3.7f), Quaternion.Euler(15f, -165f, -12f), new Vector3(2f, 2f, 2f)),
+                    GameElementScaled(new Vector3(-2.0f, 2.0f, 3.5f), Quaternion.Euler(40f, 80f, -20f), Vector3.one),
+                    zeroAt,
+                    GameElementScaled(new Vector3(-3.0f, 1.0f, 4.0f), Quaternion.Euler(-20f, 45f, 70f), Vector3.one),
+                    GameElementScaled(new Vector3(-2.9f, 0.4f, 4.3f), Quaternion.Euler(0f, 90f, 0f), Vector3.one));
+
+                var a3 = RichActor(1,
+                    GameElementScaled(new Vector3(-1f, 3f, 2f), Quaternion.Euler(-40f, 15f, 35f), Vector3.one),
+                    GameElementScaled(new Vector3(-0.5f, 4.2f, 2.4f), Quaternion.Euler(12f, -80f, 5f), Vector3.one),
+                    GameElementScaled(new Vector3(0.1f, 5.0f, 2.9f), Quaternion.Euler(65f, 15f, -45f), Vector3.one),
+                    GameElementScaled(new Vector3(-1.4f, 2.5f, 2.1f), Quaternion.Euler(30f, 60f, 90f), Vector3.one),
+                    GameElementScaled(new Vector3(-1.2f, 1.9f, 2.6f), Quaternion.Euler(-10f, -20f, -30f), Vector3.one),
+                    extra: true);
+
+                void AssertClose(Transform[] actual, Transform[] expected, string label)
+                {
+                    for (int i = 0; i < actual.Length; i++)
+                    {
+                        float posTol = 1e-4f * Mathf.Max(1f, expected[i].localPosition.magnitude);
+                        float scaleTol = 1e-4f * Mathf.Max(1f, expected[i].localScale.magnitude);
+                        Assert.That(Vector3.Distance(actual[i].localPosition, expected[i].localPosition), Is.LessThan(posTol),
+                            $"{label} bone {i} localPos act={actual[i].localPosition:F6} exp={expected[i].localPosition:F6}");
+                        Assert.That(Quaternion.Angle(actual[i].localRotation, expected[i].localRotation), Is.LessThan(1e-2f),
+                            $"{label} bone {i} localRot act={actual[i].localRotation:F6} exp={expected[i].localRotation:F6}");
+                        Assert.That(Vector3.Distance(actual[i].localScale, expected[i].localScale), Is.LessThan(scaleTol),
+                            $"{label} bone {i} localScale act={actual[i].localScale:F6} exp={expected[i].localScale:F6}");
+                        float worldPosTol = 1e-4f * Mathf.Max(1f, expected[i].position.magnitude);
+                        Assert.That(Vector3.Distance(actual[i].position, expected[i].position), Is.LessThan(worldPosTol),
+                            $"{label} bone {i} worldPos act={actual[i].position:F6} exp={expected[i].position:F6}");
+                        var ls = expected[i].lossyScale;
+                        if (Mathf.Abs(ls.x * ls.y * ls.z) > 1e-6f)
+                            Assert.That(Quaternion.Angle(actual[i].rotation, expected[i].rotation), Is.LessThan(1e-2f),
+                                $"{label} bone {i} worldRot act={actual[i].rotation:F6} exp={expected[i].rotation:F6}");
+                    }
+                }
+
+                void StepBoth(
+                    Actor curA, Actor prevA, StateView3D.BodyOverride overA,
+                    Actor curB, Actor prevB, StateView3D.BodyOverride overB,
+                    long decoded, float alpha, string label)
+                {
+                    batch.BeginFrame();
+                    if (curA != null) batch.Enqueue(jobA, curA, prevA, decoded, alpha, overA);
+                    if (curB != null) batch.Enqueue(jobB, curB, prevB, decoded, alpha, overB);
+                    int jobPosed = batch.Execute();
+
+                    int refPosed = 0;
+                    if (curA != null) refPosed += refA.Tick(curA, prevA, decoded, alpha, overA);
+                    if (curB != null) refPosed += refB.Tick(curB, prevB, decoded, alpha, overB);
+
+                    Assert.That(jobPosed, Is.EqualTo(refPosed), $"{label}: posed count");
+                    if (curA != null)
+                    {
+                        Assert.That(jobA.LastReusedPast, Is.EqualTo(refA.LastReusedPast), $"{label}: A reuse");
+                        AssertClose(jobBonesA, refBonesA, $"{label} A");
+                    }
+                    if (curB != null)
+                    {
+                        Assert.That(jobB.LastReusedPast, Is.EqualTo(refB.LastReusedPast), $"{label}: B reuse");
+                        AssertClose(jobBonesB, refBonesB, $"{label} B");
+                    }
+                }
+
+                // 1. Initial decode (both actors, no prev).
+                StepBoth(a1, null, null, b1, null, null, 1, 1f, "init");
+                // 2. Consecutive decode (past reused) at multiple alphas.
+                StepBoth(a2, a1, null, b2, b1, null, 2, 0.25f, "blend-0.25");
+                StepBoth(a2, a1, null, b2, b1, null, 2, 0.75f, "blend-0.75");
+                StepBoth(a2, a1, null, b2, b1, null, 2, 1.0f, "blend-1.0");
+                // 3. Mix BodyOverride on A (including unposed bone 2 and helper node).
+                var mixOver = new StateView3D.BodyOverride
+                {
+                    Weight = 0.4f,
+                    Position = new Vector3[7],
+                    Rotation = new Quaternion[7],
+                    Scale = new Vector3[7],
+                };
+                for (int i = 0; i < 7; i++)
+                {
+                    mixOver.Position[i] = new Vector3(0.1f * i, -0.2f * i, 0.3f);
+                    mixOver.Rotation[i] = Quaternion.Euler(10f * i, -15f * i, 5f * i);
+                    mixOver.Scale[i] = new Vector3(1f + 0.05f * i, 1f, 0.95f);
+                }
+                StepBoth(a1, a2, mixOver, b1, b2, null, 3, 0.6f, "mix-override");
+                // 4. Direct BodyOverride on A: transforms must remain where caller left them, while Locals still updates Present().
+                var directOver = new StateView3D.BodyOverride { Direct = true };
+                var frozenPos = jobBonesA[0].localPosition = refBonesA[0].localPosition = new Vector3(9f, 8f, 7f);
+                StepBoth(a2, a1, directOver, b2, b1, null, 4, 0.5f, "direct-override");
+                Assert.That(Vector3.Distance(jobBonesA[0].localPosition, frozenPos), Is.LessThan(1e-6f), "direct leaves transform untouched");
+                var jp = new Vector3[7]; var jr = new Quaternion[7]; var js = new Vector3[7];
+                var rp = new Vector3[7]; var rr = new Quaternion[7]; var rs = new Vector3[7];
+                jobA.Present(jp, jr, js);
+                refA.Present(rp, rr, rs);
+                for (int i = 0; i < 7; i++)
+                {
+                    Assert.That(Vector3.Distance(jp[i], rp[i]), Is.LessThan(1e-4f), $"Present pos {i}");
+                    Assert.That(Quaternion.Angle(jr[i], rr[i]), Is.LessThan(1e-2f), $"Present rot {i}");
+                    Assert.That(Vector3.Distance(js[i], rs[i]), Is.LessThan(1e-4f), $"Present scale {i}");
+                }
+                // 5. After Direct override ends, consecutive decode still reuses past and updates transforms.
+                StepBoth(a1, a2, null, b1, b2, null, 5, 0.4f, "after-direct");
+                // 6. Roster shrink (B hidden for a frame) then re-added after a skipped decode.
+                StepBoth(a2, a1, null, null, null, null, 6, 0.5f, "roster-shrink");
+                StepBoth(a3, a2, null, b2, b1, null, 7, 0.3f, "roster-grow-and-bone-count-change");
+                // 7. Invalidate (pool) and cut.
+                jobA.Invalidate(); refA.Invalidate();
+                StepBoth(a1, null, null, b1, null, null, 8, 1f, "after-invalidate-cut");
+            }
+            finally
+            {
+                batch.Dispose();
+                Object.DestroyImmediate(jobInstA.Root); Object.DestroyImmediate(jobInstA.Parts[0].Mesh);
+                Object.DestroyImmediate(refInstA.Root); Object.DestroyImmediate(refInstA.Parts[0].Mesh);
+                Object.DestroyImmediate(jobInstB.Root); Object.DestroyImmediate(jobInstB.Parts[0].Mesh);
+                Object.DestroyImmediate(refInstB.Root); Object.DestroyImmediate(refInstB.Parts[0].Mesh);
+            }
+        }
     }
 }

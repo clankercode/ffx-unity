@@ -41,6 +41,7 @@ namespace FFXU.Runtime
         private readonly List<ushort> _missing = new();
         private readonly HashSet<ushort> _liveSlots = new();
         private readonly List<(string Name, ActorNode Node)> _actorPool = new();
+        private readonly PoseBatch _poseBatch = new(); // lane B77: Burst character posing batch
         private readonly HiddenParts _hidden = new(); // lane B22
         /// <summary>Lane B22, for before/after pictures: <c>--no-hidden-parts</c> draws every part, as before.</summary>
         private readonly bool _noHiddenParts = GameSettings.Flag("no-hidden-parts");
@@ -740,8 +741,11 @@ namespace FFXU.Runtime
         private static Pose ObjectMatrix(float[] m) => new(Gd.Space.Matrix(new Basis(new Vector3(m[3], m[7], m[11]),
             new Vector3(m[0], m[1], m[2]), new Vector3(m[4], m[5], m[6]))
             .ToMatrix(new Vector3(m[8], m[9], m[10]) * GameStateView.Scale)));
-        private static Matrix4x4 RowMajor(float[] m) => Gd.Space.Matrix(new Matrix4x4(new Vector4(m[0],m[1],m[2],0),
-            new Vector4(m[4],m[5],m[6],0), new Vector4(m[8],m[9],m[10],0), new Vector4(m[12],m[13],m[14],1)));
+        private static Matrix4x4 RowMajor(float[] m) => new Matrix4x4(
+            new Vector4( m[0], -m[1], -m[2], 0),
+            new Vector4(-m[4],  m[5],  m[6], 0),
+            new Vector4(-m[8],  m[9],  m[10], 0),
+            new Vector4(-m[12], m[13], m[14], 1));
         public static Matrix4x4 SplitPose(Matrix4x4 parent, Matrix4x4 global) => parent.inverse * global;
         private static void SetLocal(Transform t, Pose p) { t.SetLocalPositionAndRotation(p.Position, p.Rotation); t.localScale = p.Scale; }
         private readonly struct Pose
@@ -797,13 +801,16 @@ namespace FFXU.Runtime
             int models = 0, posed = 0, pending = 0, attaches = 0;
             // The hold parked these off the live slots. Put them on now, and pool the picture that just ended.
             InstallClaims();
+            var actors = view.Actors();
             // Hand models the new room does not use back first, so its party takes them instead of loading copies.
-            RetireUnseen(view);
+            RetireUnseen(actors);
             DrainSpareLoads();
             foreach (var n in _actors.Values) n.Seen = false;
             // lane B22: the parts the game hides, for the update drawn
             if (GameHost.Instance?.Game is { } game && view.Current is { } drawnState) _hidden.Read(game, view.Decoded, drawnState.Update);
-            foreach (var f in view.Actors())
+            _poseBatch.BeginFrame();
+            float actorAlpha = view.Cut ? 1 : view.Alpha;
+            foreach (var f in actors)
             {
                 var a = f.Actor;
                 if (_actors.TryGetValue(a.Slot, out var n) && n.Model == a.Model && n.Instance != null && n.Id != a.Id)
@@ -861,10 +868,22 @@ namespace FFXU.Runtime
                 n.Root.transform.localScale = size;
                 models++;
                 if (!_noHiddenParts) n.HiddenApplied = _hidden.Apply(n.Instance, _hidden.Mask(a.Slot), n.HiddenApplied);
-                long tBones = BenchProbe.Begin();
-                posed += n.Bones!.Tick(a, f.Previous, view.Decoded, view.Cut ? 1 : view.Alpha, over);
-                BenchProbe.End("pose/bones_total", tBones);
+                var bones = n.Bones!;
+                if (bones.BoneCount > 0)
+                    _poseBatch.Enqueue(bones, a, f.Previous, view.Decoded, actorAlpha, over);
+                if (bones.RigidCount > 0)
+                {
+                    long tRigid = BenchProbe.Begin();
+                    posed += bones.TickRigid(a, f.Previous, actorAlpha, over);
+                    if (tRigid != 0)
+                    {
+                        long ticks = System.Diagnostics.Stopwatch.GetTimestamp() - tRigid;
+                        BenchProbe.AddTicks("pose/rigid", ticks);
+                        BenchProbe.AddTicks("pose/bones_total", ticks);
+                    }
+                }
             }
+            posed += _poseBatch.Execute();
             // lane B19: a room whose 2D layers are not shown yet, or whose animations' frame textures are still
             // read, is not complete either (a held picture taken before shows the room without its layers, or the
             // materials' own textures, by load timing). Unseen actors were already pooled at the start of this
@@ -900,10 +919,10 @@ namespace FFXU.Runtime
         }
 
         /// <summary>Actors the snapshot no longer has go back to the pool before the new room rents.</summary>
-        private void RetireUnseen(GameStateView view)
+        private void RetireUnseen(List<GameStateView.ActorFrame> actors)
         {
             _liveSlots.Clear();
-            foreach (var f in view.Actors()) _liveSlots.Add(f.Actor.Slot);
+            foreach (var f in actors) _liveSlots.Add(f.Actor.Slot);
             _missing.Clear();
             foreach (var pair in _actors)
                 if (!_liveSlots.Contains(pair.Key)) _missing.Add(pair.Key);
@@ -1172,8 +1191,27 @@ namespace FFXU.Runtime
             private long _decoded = -1;
             // the character _present was worked out from (lane B71): the next update's past when it is the same one
             private Actor? _presentOf;
+            // lane B77: batch-facing descriptors and saved poses (no unmanaged resources live on BoneDriver)
+            private readonly NativeBoneDesc[] _descs;
+            private readonly NativePose[] _savedPresent, _savedPast;
+            private PoseBatch? _batch;
+            internal int BoneCount => _bones.Length;
+            internal int RigidCount => _rigid.Length;
+            internal bool IsAlive => _bones.Length > 0 && _bones[0].Target != null;
+            internal Transform BoneTransform(int i) => _bones[i].Target;
+            internal NativeBoneDesc[] Descs => _descs;
+            internal NativePose[] SavedPresent => _savedPresent;
+            internal NativePose[] SavedPast => _savedPast;
+            internal bool PresentInBuf1;
+            internal bool HasBatchPose;
+            internal int PresentSolidCount, PastSolidCount;
+            internal long Decoded { get => _decoded; set => _decoded = value; }
+            internal Actor? PresentOf { get => _presentOf; set => _presentOf = value; }
+            internal int BatchOffset { get; private set; }
+            internal void AttachBatch(PoseBatch batch, int offset) { _batch = batch; BatchOffset = offset; HasBatchPose = true; }
+            internal void DetachBatch() { _batch = null; BatchOffset = 0; }
             /// <summary>For the tests: whether the last decode swapped <c>_present</c> into <c>_past</c> instead of recomputing.</summary>
-            internal bool LastReusedPast { get; private set; }
+            internal bool LastReusedPast { get; set; }
             public BoneDriver(ClassicLibrary.Instance instance)
             {
                 var root = instance.Root.transform;
@@ -1196,7 +1234,21 @@ namespace FFXU.Runtime
                 _bones = bones.ToArray();
                 _globals = new Matrix4x4[_bones.Length]; _present = new Pose[_bones.Length]; _past = new Pose[_bones.Length];
                 _rest = new Pose[_bones.Length];
-                for (int i = 0; i < _bones.Length; i++) _rest[i] = new Pose(_bones[i].RestMatrix);
+                _descs = new NativeBoneDesc[_bones.Length];
+                _savedPresent = new NativePose[_bones.Length];
+                _savedPast = new NativePose[_bones.Length];
+                for (int i = 0; i < _bones.Length; i++)
+                {
+                    var rm = _bones[i].RestMatrix;
+                    _rest[i] = new Pose(rm);
+                    _descs[i] = new NativeBoneDesc
+                    {
+                        Parent = _bones[i].Parent,
+                        Element = _bones[i].Element,
+                        RestMatrix = rm,
+                        RestPose = NativePose.FromMatrix(rm),
+                    };
+                }
                 _rigid = _bones.Length == 0 ? BuildRigid(root, instance.Parts) : Array.Empty<(Transform, int, Matrix4x4)>();
             }
             /// <summary>
@@ -1230,7 +1282,21 @@ namespace FFXU.Runtime
                 }
                 return rigid.ToArray();
             }
-            public void Invalidate() => _decoded = -1;
+            public void Invalidate() { _decoded = -1; _presentOf = null; }
+            private Pose CurrentPose(int i)
+            {
+                if (_batch != null)
+                {
+                    var p = _batch.ReadPresent(BatchOffset + i, PresentInBuf1);
+                    return p.Solid != 0 ? new Pose(p.Position, p.Scale, p.Rotation) : default;
+                }
+                if (HasBatchPose)
+                {
+                    var p = _savedPresent[i];
+                    return p.Solid != 0 ? new Pose(p.Position, p.Scale, p.Rotation) : default;
+                }
+                return _present[i];
+            }
             /// <summary>The game's spread of the driven bones against the drawn one (<see cref="StateView3D.MeasureSize"/>).</summary>
             public Size? MeasureSize(Actor a, Actor? prev = null, float alpha = 1)
             {
@@ -1286,7 +1352,7 @@ namespace FFXU.Runtime
                     if (_decoded < 0) return null;
                     for (int i = 0; i < _bones.Length; i++)
                     {
-                        if (!_present[i].Solid) continue;
+                        if (!CurrentPose(i).Solid) continue;
                         // lane B22: a bone the game hides (a zero matrix) is posed too, shrunk to a point: not a reference
                         int e = _bones[i].Element;
                         if (e < 0 || e >= a.Bones.Count || !new Pose(RowMajor(a.Bones[e].Matrix)).Solid) continue;
@@ -1311,14 +1377,15 @@ namespace FFXU.Runtime
             public void Rest()
             {
                 for (int i = 0; i < _bones.Length; i++)
-                    if (!_present[i].Solid || _decoded < 0) SetLocal(_bones[i].Target, new Pose(_bones[i].RestMatrix));
+                    if (!CurrentPose(i).Solid || _decoded < 0) SetLocal(_bones[i].Target, _rest[i]);
             }
             /// <summary>The game's pose of the newest update, bone by bone in its parent's space (rest where the game has none).</summary>
             public void Present(Vector3[] position, Quaternion[] rotation, Vector3[] scale)
             {
                 for (int i = 0; i < _bones.Length && i < position.Length; i++)
                 {
-                    var p = _present[i].Solid ? _present[i] : new Pose(_bones[i].RestMatrix);
+                    var cur = CurrentPose(i);
+                    var p = cur.Solid ? cur : _rest[i];
                     position[i] = p.Position; rotation[i] = p.Rotation; scale[i] = p.Scale;
                 }
             }
@@ -1458,25 +1525,34 @@ namespace FFXU.Runtime
                 if (_rigid.Length != 0)
                 {
                     long tRigid = BenchProbe.Begin();
-                    foreach (var (t,id,inv) in _rigid)
-                    {
-                        if (id >= a.Models.Count || a.Models[id].Skinned) continue;
-                        int i = a.Models[id].Base;
-                        if (i >= a.Bones.Count) continue;
-                        var m = new Pose(inv * RowMajor(a.Bones[i].Matrix));
-                        if (blend) m = Pose.Interpolate(new Pose(inv * RowMajor(prev!.Bones[i].Matrix)),m,alpha);
-                        if (m.Solid) SetLocal(t,m);
-                        // the game hides a part with a zero matrix: gd-ffx's Solid, a tiny scale at its place
-                        else { t.localPosition = m.Position; t.localScale = Vector3.one * 1e-4f; }
-                        posed++;
-                    }
+                    posed += TickRigid(a, prev, alpha, over);
                     BenchProbe.End("pose/rigid", tRigid);
+                }
+                return posed;
+            }
+            internal int TickRigid(Actor a, Actor? prev, float alpha, BodyOverride? over = null)
+            {
+                if (_rigid.Length == 0 || over is { Direct: true }) return 0;
+                bool blend = prev != null && prev.Bones.Count == a.Bones.Count;
+                int posed = 0;
+                foreach (var (t, id, inv) in _rigid)
+                {
+                    if (id >= a.Models.Count || a.Models[id].Skinned) continue;
+                    int i = a.Models[id].Base;
+                    if (i >= a.Bones.Count) continue;
+                    var m = new Pose(inv * RowMajor(a.Bones[i].Matrix));
+                    if (blend) m = Pose.Interpolate(new Pose(inv * RowMajor(prev!.Bones[i].Matrix)), m, alpha);
+                    if (m.Solid) SetLocal(t, m);
+                    // the game hides a part with a zero matrix: gd-ffx's Solid, a tiny scale at its place
+                    else { t.localPosition = m.Position; t.localScale = Vector3.one * 1e-4f; }
+                    posed++;
                 }
                 return posed;
             }
         }
         private void OnDestroy()
         {
+            _poseBatch.Dispose();
             foreach (var actor in _actors.Values) actor.Instance?.DisposeCloth();
             foreach (var actor in _actorPool) actor.Node.Instance?.DisposeCloth();
             _mapAnimations?.Dispose(); _layers.Dispose(); // lane B19: the frames' textures
