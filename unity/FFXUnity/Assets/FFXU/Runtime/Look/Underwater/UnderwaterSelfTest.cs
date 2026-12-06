@@ -12,7 +12,8 @@ namespace FFXU.Runtime.Looks.Underwater
     /// <summary>
     /// Lane R8: <c>--selftest-underwater</c>, the live check of the underwater look.
     /// <list type="bullet">
-    /// <item><c>--devsave=7</c>: starts Besaid's underwater fight (formation 3, 0, 0) and checks it there.</item>
+    /// <item><c>--devsave=N</c>: starts an underwater fight from the field (Besaid's, 3,0,0, from developer save 7; lane
+    /// B93: <c>--battle=F,G,N</c> another, e.g. Sinspawn Echuilles, 9,1,0, from developer save 12) and checks it there.</item>
     /// <item><c>--loadpack=SAVE</c> (the owner's save 30): walks forward into Baaj's water (<c>--underwater-walk=MS</c>,
     /// 16 s by default) and checks it there.</item>
     /// </list>
@@ -26,11 +27,16 @@ namespace FFXU.Runtime.Looks.Underwater
     /// not drawn (<c>--underwater-expect=off</c>);</item>
     /// <item>while the game is paused (half a second, at the end), the look's clock holds still.</item>
     /// </list>
+    /// Lane B93: <c>--underwater-dry=MAP</c> (with <c>--devsave=N</c>) warps to a room that must stay dry (Kilika's inn,
+    /// map 152, and tavern, 151, whose field flags read wet with nothing of the game's under water drawn) and checks over
+    /// <c>--underwater-seconds</c> that the look stays at 0 and no overlay is left out; pictures as below.
     /// <c>--shot-dir=DIR</c> writes <c>--shots=N</c> pictures (default 3) a second apart; <c>--underwater-clip=N</c>
     /// writes N pictures, one per frame at a 60 fps cap (encode them at 60 fps); writing a picture a frame stalls the
     /// frames, so the jump check is reported but not judged then (use <c>--selftest-game-frames</c> for a clip). Stuck for 5 s anywhere: it fails and
-    /// says where. <c>--underwater-cost=S</c> then measures the look's cost: S seconds a phase, Off/On/Off/On, uncapped,
-    /// the GPU and frame time (mean and p95) of each (run it with <c>--exclusive</c>). Exits 0 on PASS.
+    /// says where. <c>--underwater-cost=S</c> then measures the look's cost: S seconds a phase, uncapped, Off, R8's look,
+    /// the Clear look, Atmospheric, twice over (lane B93), each phase's work (RULES: the main thread less its waits,
+    /// the render thread and the GPU, mean, p95 and p99), with the time between frames beside it (run it with
+    /// <c>--exclusive</c>). Exits 0 on PASS.
     /// </summary>
     internal sealed class UnderwaterSelfTest : MonoBehaviour
     {
@@ -45,7 +51,21 @@ namespace FFXU.Runtime.Looks.Underwater
         private readonly string? _dir = GameSettings.Arg("shot-dir");
         private readonly int _shots = Mathf.Clamp(GameSettings.Int("shots", 3), 0, 60);
         private readonly int _clip = Mathf.Clamp(GameSettings.Int("underwater-clip", 0), 0, 1200);
-        private readonly bool _battle = GameSettings.Int("devsave", 0) > 0;
+        // lane B93: a dry room to warp to (map id), checked for no look at all
+        private readonly int _dry = GameSettings.Int("underwater-dry", 0);
+        private readonly bool _battle = GameSettings.Int("devsave", 0) > 0 && GameSettings.Int("underwater-dry", 0) <= 0;
+        private int _dryFrames, _dryLookFrames, _dryHiddenFrames;
+        private string _dryWhy = "";
+        // lane B93: the fight to start (field, group, formation); Besaid's by default, on map 70
+        private readonly int[]? _battleArg = ParseBattle(GameSettings.Arg("battle"));
+        private static int[]? ParseBattle(string? arg)
+        {
+            var parts = arg?.Split(',');
+            if (parts == null || parts.Length != 3) return null;
+            var v = new int[3];
+            for (int i = 0; i < 3; i++) if (!int.TryParse(parts[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out v[i])) return null;
+            return v;
+        }
         private readonly int _cost = Mathf.Clamp(GameSettings.Int("underwater-cost", 0), 0, 60);
         private string _costLine = "";
 
@@ -60,6 +80,7 @@ namespace FFXU.Runtime.Looks.Underwater
 
         private void Start()
         {
+            if (_dry > 0) { Debug.Log($"ffx selftest underwater: the dry room {_dry}, expecting no look"); return; }
             if (_clip > 0) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = 60; }
             Debug.Log($"ffx selftest underwater: {(_battle ? "the underwater fight" : "the field walk")}, expecting the look {(_expectOff ? "off" : "on")}");
         }
@@ -78,13 +99,23 @@ namespace FFXU.Runtime.Looks.Underwater
             else if (_phase < 3 && now - _lastProgressAt > 5) { Finish(false, $"stuck at update {s.Update} in phase {_phase} (map {s.World.Map}, level {s.World.Level})"); return; }
             var fx = EffectsRuntime.Instance;
             int overlay = fx?.Draw.UnderwaterDraws ?? 0;
+            if (_dry > 0) { Dry(host, s, fx, runtime, overlay, now); return; }
             switch (_phase)
             {
                 case 0: // get under water
                     if (_battle)
                     {
-                        if (s.World.Map != 70 || !s.World.PlayerControl) return;
-                        if (!s.World.Battle) { if (now - _lastInput > 1) { _lastInput = now; host.Game.RequestBattle(3, 0, 0); } return; }
+                        if ((_battleArg == null && s.World.Map != 70) || (!s.World.Battle && !s.World.PlayerControl)) return;
+                        if (!s.World.Battle)
+                        {
+                            if (now - _lastInput > 1)
+                            {
+                                _lastInput = now;
+                                var b = _battleArg ?? new[] { 3, 0, 0 };
+                                host.Game.RequestBattle(b[0], b[1], b[2]);
+                            }
+                            return;
+                        }
                         // keep the fight from ending while it is measured: the game's own power-up only, no auto-battle
                         if (!s.Boosters.Powerup && now - _lastInput > .6) { _lastInput = now; host.TapUpdates(F2, 3); }
                     }
@@ -127,6 +158,43 @@ namespace FFXU.Runtime.Looks.Underwater
 
         private void Next(double now) { _phase++; _phaseAt = now; }
 
+        /// <summary>
+        /// Lane B93: the dry room. Phase 0 warps there once the developer save gives the player control; phase 1 waits
+        /// for the room and settles; phase 2 measures: the look never drawn, no overlay left out, the sense never wet.
+        /// </summary>
+        private void Dry(GameHost host, FFXU.Api.Snapshot s, EffectsRuntime? fx, UnderwaterRuntime? runtime, int overlay, double now)
+        {
+            switch (_phase)
+            {
+                case 0:
+                    if (!s.World.PlayerControl || now - _lastInput < 1) return;
+                    _lastInput = now;
+                    if (s.World.Map == _dry) { Next(now); return; }
+                    string? refusal = host.Game!.MapJumpRefusal(_dry, 0);
+                    if (refusal != null && refusal != FFXU.Interop.FfxGame.MapJumpChecking) { Finish(false, $"the jump to {_dry} was refused: {refusal}"); return; }
+                    host.Game.RequestMapJump(_dry, 0);
+                    return;
+                case 1:
+                    if (s.World.Map != _dry || !s.World.PlayerControl) { _phaseAt = now; return; }
+                    if (now - _phaseAt < _settle) return;
+                    Debug.Log($"ffx selftest underwater: in the dry room {_dry} at update {s.Update} (level {s.World.Level}, water bits {runtime?.Sense.Water ?? -1}, 2D layers only {StateView3D.Instance?.LayersOnly})");
+                    Next(now);
+                    if (_dir != null && _shots > 0) StartCoroutine(Pictures());
+                    return;
+                case 2:
+                    _dryFrames++;
+                    if (runtime != null && runtime.Strength > 0) _dryLookFrames++;
+                    if (overlay > 0 && UnderwaterRuntime.Replaces) _dryHiddenFrames++;
+                    if (runtime != null && runtime.Sense.Why.Length > 0) _dryWhy = runtime.Sense.Why;
+                    if (now - _phaseAt < _seconds || (_dir != null && _taken < _shots)) return;
+                    string counts = FormattableString.Invariant(
+                        $"{_dryFrames} frame(s) in map {s.World.Map} ({s.World.Level}): look drawn in {_dryLookFrames}, overlay left out in {_dryHiddenFrames}; water bits {runtime?.Sense.Water ?? -1}, sense \"{_dryWhy}\", 2D layers only {StateView3D.Instance?.LayersOnly}");
+                    Finish(_dryFrames >= 30 && _dryLookFrames == 0 && _dryHiddenFrames == 0 && _dryWhy.Length == 0,
+                        (_dryFrames < 30 ? "too few frames: " : _dryLookFrames > 0 || _dryWhy.Length > 0 ? "the look in a dry room: " : "dry: ") + counts);
+                    return;
+            }
+        }
+
         private void Measure(FFXU.Api.Snapshot s, EffectsRuntime? fx, UnderwaterRuntime? runtime, int overlay)
         {
             _frames++;
@@ -166,46 +234,85 @@ namespace FFXU.Runtime.Looks.Underwater
             Finish(on, "FFXU's look in place of the overlay: " + counts);
         }
 
+        private static ProfilerRecorder Recorder(ProfilerCategory category, string name)
+        {
+            try { return ProfilerRecorder.StartNew(category, name); }
+            catch (ArgumentException) { return default; }
+        }
+
+        private static double Last(ProfilerRecorder r) => r.Valid && r.Count > 0 && r.LastValue > 0 ? r.LastValue * 1e-6 : -1;
+
+        /// <summary>
+        /// Lane B93: the cost, as RULES asks: the work, not the gap. Per phase (Off, R8's look, Clear, Atmospheric, twice
+        /// over), uncapped: the main thread's frame time less its waits (present, the frame limiter), the render
+        /// thread's and the GPU's, each mean, p95 and p99; the time between frames beside them, labelled.
+        /// </summary>
         private IEnumerator Cost(UnderwaterRuntime runtime)
         {
             int was = Application.targetFrameRate, vsync = QualitySettings.vSyncCount;
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = -1;
-            ProfilerRecorder gpu = default;
-            try { gpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time"); } catch (ArgumentException) { }
+            var main = Recorder(ProfilerCategory.Render, "CPU Main Thread Frame Time");
+            var present = Recorder(ProfilerCategory.Render, "CPU Main Thread Present Wait Time");
+            var gfxWait = Recorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
+            var limiter = Recorder(ProfilerCategory.Internal, "WaitForTargetFPS");
+            var render = Recorder(ProfilerCategory.Render, "CPU Render Thread Frame Time");
+            var gpu = Recorder(ProfilerCategory.Render, "GPU Frame Time");
             var timings = new FrameTiming[1];
-            var frames = new[] { new System.Collections.Generic.List<double>(), new System.Collections.Generic.List<double>() };
-            var gpus = new[] { new System.Collections.Generic.List<double>(), new System.Collections.Generic.List<double>() };
-            for (int phase = 0; phase < 4; phase++)
+            var phases = new (string Name, UnderwaterLook Look, UnderwaterPreset? Preset)[]
             {
-                int k = phase % 2;
-                runtime.Override = k == 1 ? UnderwaterLook.On : UnderwaterLook.Off;
-                // the ease (a quarter second) and a settle, then S seconds
-                double from = Time.realtimeSinceStartupAsDouble + .6, until = from + _cost;
-                while (Time.realtimeSinceStartupAsDouble < until)
-                {
-                    yield return null;
-                    if (Time.realtimeSinceStartupAsDouble < from) continue;
-                    double g = gpu.Valid && gpu.LastValue > 0 ? gpu.LastValue * 1e-6 : 0;
-                    if (g <= 0) { FrameTimingManager.CaptureFrameTimings(); if (FrameTimingManager.GetLatestTimings(1, timings) > 0) g = timings[0].gpuFrameTime; }
-                    frames[k].Add(Time.unscaledDeltaTime * 1000); if (g > 0) gpus[k].Add(g);
-                }
-            }
-            runtime.Override = null;
-            gpu.Dispose();
-            Application.targetFrameRate = was; QualitySettings.vSyncCount = vsync;
-            static (double mean, double p95) Stats(System.Collections.Generic.List<double> v)
+                ("off", UnderwaterLook.Off, null), ("r8", UnderwaterLook.On, UnderwaterPreset.R8),
+                ("clear", UnderwaterLook.On, UnderwaterPreset.Clear), ("atmospheric", UnderwaterLook.Atmospheric, UnderwaterPreset.Atmospheric),
+            };
+            var series = new System.Collections.Generic.Dictionary<string, (BenchSeries Work, BenchSeries Render, BenchSeries Gpu, BenchSeries Gap)>();
+            foreach (var p in phases)
+                series[p.Name] = (new BenchSeries(65536), new BenchSeries(65536), new BenchSeries(65536), new BenchSeries(65536));
+            try
             {
-                if (v.Count == 0) return (0, 0);
-                double sum = 0; foreach (var x in v) sum += x;
-                v.Sort();
-                return (sum / v.Count, v[Math.Min(v.Count - 1, (int)(v.Count * .95))]);
+                for (int round = 0; round < 2; round++)
+                    foreach (var p in phases)
+                    {
+                        runtime.Override = p.Look; runtime.PresetOverride = p.Preset;
+                        // the ease (a quarter second) and a settle, then S seconds
+                        double from = Time.realtimeSinceStartupAsDouble + .6, until = from + _cost;
+                        var (work, rend, g, gap) = series[p.Name];
+                        while (Time.realtimeSinceStartupAsDouble < until)
+                        {
+                            yield return null;
+                            if (Time.realtimeSinceStartupAsDouble < from) continue;
+                            gap.Add(Time.unscaledDeltaTime * 1000);
+                            double m = Last(main);
+                            double waits = Math.Max(Math.Max(Last(present), 0), Math.Max(Last(gfxWait), 0)) + Math.Max(Last(limiter), 0);
+                            if (m > 0) work.Add(Math.Max(0, m - waits));
+                            double r = Last(render); if (r > 0) rend.Add(r);
+                            double gp = Last(gpu);
+                            if (gp <= 0) { FrameTimingManager.CaptureFrameTimings(); if (FrameTimingManager.GetLatestTimings(1, timings) > 0) gp = timings[0].gpuFrameTime; }
+                            if (gp > 0) g.Add(gp);
+                        }
+                    }
             }
-            var (f0, f0p) = Stats(frames[0]); var (f1, f1p) = Stats(frames[1]);
-            var (g0, g0p) = Stats(gpus[0]); var (g1, g1p) = Stats(gpus[1]);
-            _costLine = FormattableString.Invariant(
-                $"; cost ({_cost} s a phase, uncapped, {Screen.width}x{Screen.height}, {frames[0].Count}/{frames[1].Count} frames): GPU mean {g0:F3} -> {g1:F3} ms (+{g1 - g0:F3}), p95 {g0p:F3} -> {g1p:F3}; frame mean {f0:F3} -> {f1:F3} ms (+{f1 - f0:F3}), p95 {f0p:F3} -> {f1p:F3}");
-            Debug.Log("ffx selftest underwater: cost" + _costLine);
+            finally
+            {
+                runtime.Override = null; runtime.PresetOverride = null;
+                main.Dispose(); present.Dispose(); gfxWait.Dispose(); limiter.Dispose(); render.Dispose(); gpu.Dispose();
+                Application.targetFrameRate = was; QualitySettings.vSyncCount = vsync;
+            }
+            static string D(BenchSeries v)
+            {
+                var d = v.Dist();
+                return d.samples == 0 ? "n/a" : FormattableString.Invariant($"{d.mean:F3}/{d.p95:F3}/{d.p99:F3}");
+            }
+            var text = new System.Text.StringBuilder();
+            text.Append(FormattableString.Invariant($"; cost ({_cost} s a phase twice, uncapped, {Screen.width}x{Screen.height}, {SystemInfo.graphicsDeviceType}; mean/p95/p99 ms)"));
+            foreach (var p in phases)
+            {
+                var (work, rend, g, gap) = series[p.Name];
+                string line = FormattableString.Invariant(
+                    $"{p.Name}: main work {D(work)}, render thread {D(rend)}, GPU {D(g)} ({g.Count} frames); time between frames {D(gap)}");
+                Debug.Log("ffx selftest underwater: cost " + line);
+                text.Append("; ").Append(line);
+            }
+            _costLine = text.ToString();
             Verdict();
         }
 
@@ -213,7 +320,7 @@ namespace FFXU.Runtime.Looks.Underwater
         {
             string dir = Path.GetFullPath(_dir!);
             Directory.CreateDirectory(dir);
-            string tag = GameSettings.Arg("shot-tag") ?? (_battle ? "fight" : "baaj");
+            string tag = GameSettings.Arg("shot-tag") ?? (_dry > 0 ? "dry" + _dry : _battle ? "fight" : "baaj");
             int count = _clip > 0 ? _clip : _shots;
             for (int i = 0; i < count && !_done; i++)
             {

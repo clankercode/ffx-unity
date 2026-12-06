@@ -97,13 +97,19 @@ namespace FFXU.Runtime
         // says. Command line: --foliage=off|low|high (on = high).
         public Looks.Foliage.FoliageQuality Foliage = Looks.Foliage.FoliageQuality.High;
 
+        // Lane R12 (kilika-woods): "Vines: Off / On" and "Path detail: Off / On" on the Graphics page. Remastered only
+        // (--look=classic keeps both off); live-switchable (B67). Command line: --vines=on|off, --path-detail=on|off.
+        public bool Vines = true;
+        public bool PathDetail = true;
+
         // Lane R7 (shadows): "Shadows: Off / Low / High" on the Graphics page (0, 1, 2). Remastered only (--look=classic
         // draws none whatever this says). Command line: --shadows=off|low|high.
         public int Shadows = 2;
 
-        // Lane R8 (underwater): "Underwater: Off / On" on the Graphics page. On (the default): under water the Remastered
-        // look leaves out the game's full-screen underwater overlay and draws FFXU's own (Looks.Underwater); Off keeps the
-        // game's overlay. --look=classic keeps the game's overlay whatever this says. Command line: --underwater=off|on.
+        // Lanes R8 and B93 (underwater): "Underwater: Clear / Atmospheric / Off" on the Graphics page. Clear (On, the
+        // default): under water the Remastered look leaves out the game's underwater overlay and draws FFXU's own, clear
+        // in battle (Looks.Underwater); Atmospheric: a moodier one; Off keeps the game's overlay. --look=classic keeps the
+        // game's overlay whatever this says. Command line: --underwater=off|clear|atmospheric (on = clear).
         public Looks.Underwater.UnderwaterLook Underwater = Looks.Underwater.UnderwaterLook.On;
 
         // Lane R10 (falling-water): "Falling water: Classic / Remastered" on the Graphics page. Remastered (the default):
@@ -305,6 +311,8 @@ namespace FFXU.Runtime
             DeveloperPanelScale = DevPanelScale.ClampMultiplier(DeveloperPanelScale);
             QuickSlots = Mathf.Clamp(QuickSlots, 1, 99);
             Shadows = Mathf.Clamp(Shadows, 0, 2);
+            if (Underwater < Looks.Underwater.UnderwaterLook.Off || Underwater > Looks.Underwater.UnderwaterLook.Atmospheric)
+                Underwater = Looks.Underwater.UnderwaterLook.On;
             CutsceneWidth = Mathf.Clamp(CutsceneWidth, 0, 2);
             TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);
             VoiceLanguage = LanguageOverride(VoiceLanguage, "", VoiceLanguages);
