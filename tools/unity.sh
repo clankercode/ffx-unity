@@ -7,6 +7,7 @@ scratch="$root/.scratch"
 . "$root/tools/shared.sh"   # $shared: the main tree (the machine-wide Unity lock lives there)
 usage() {
     printf 'Usage: %s check|build win64|build linux64|test|test PlayMode|csproj|quickbuild|settings|configure-splash|open\n' "$0" >&2
+    printf '       FFXU_BACKEND=il2cpp %s build linux64   (an IL2CPP player; the project stays Mono)\n' "$0" >&2
     exit 2
 }
 editor() {
@@ -119,9 +120,27 @@ case ${1:-} in
     build)
         [[ $# == 2 ]] || usage
         export FFXU_RELEASE="${FFXU_RELEASE:-0}"
+        # FFXU_BACKEND=il2cpp (lane B78): this build only uses IL2CPP (BuildChecks.BackendForThisBuild); the project,
+        # every other build and tools/release.sh stay on Mono. Linux only: the Windows IL2CPP module isn't installed.
+        backend=${FFXU_BACKEND:-mono}
+        case $backend in
+            mono) ;;
+            il2cpp) [[ $2 == linux64 ]] || { printf 'FFXU_BACKEND=il2cpp: linux64 only.\n' >&2; exit 2; } ;;
+            *) printf 'FFXU_BACKEND=%s: use mono or il2cpp.\n' "$backend" >&2; exit 2 ;;
+        esac
+        export FFXU_BACKEND=$backend
         case $2 in
             win64) run_method BuildWindows64 'build win64: Succeeded' ;;
-            linux64) run_method BuildLinux64 'build linux64: Succeeded' ;;
+            linux64)
+                run_method BuildLinux64 'build linux64: Succeeded'
+                # IL2CPP leaves its generated C++ and symbols beside the player (hundreds of MB, not for shipping):
+                # move them out of the player folder, so `tools/xleft.sh sync` copies only the player.
+                for kept in "$FFXU_PLAYER_DIR"/linux64/*_BackUpThisFolder_ButDontShipItWithYourGame; do
+                    [[ -d $kept ]] || continue
+                    rm -rf "$FFXU_PLAYER_DIR/linux64-il2cpp-symbols"
+                    mv "$kept" "$FFXU_PLAYER_DIR/linux64-il2cpp-symbols"
+                    printf 'IL2CPP symbols and generated C++: %s\n' "$FFXU_PLAYER_DIR/linux64-il2cpp-symbols"
+                done ;;
             *) usage ;;
         esac ;;
     test)
