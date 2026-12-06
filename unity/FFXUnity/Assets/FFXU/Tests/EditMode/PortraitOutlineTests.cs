@@ -186,5 +186,45 @@ namespace FFXU.Tests
                 portraits.Dispose();
             }
         }
+
+        [Test]
+        public void FormatAndMsaaFallbacksStepDownCleanlyWhenFloatOr4xUnavailable()
+        {
+            // Canvas format: R16G16B16A16_SFloat -> R16G16B16A16_UNorm -> R8G8B8A8_UNorm (all with alpha, linear)
+            Assert.That(PortraitOutlineMask.ResolveCanvasFormat((_, _) => true),
+                Is.EqualTo(GraphicsFormat.R16G16B16A16_SFloat));
+            Assert.That(PortraitOutlineMask.ResolveCanvasFormat((f, _) => f != GraphicsFormat.R16G16B16A16_SFloat),
+                Is.EqualTo(GraphicsFormat.R16G16B16A16_UNorm));
+            // Missing Blend on SFloat must fall back too (needed for FFX_CHAR_GLASS)
+            Assert.That(PortraitOutlineMask.ResolveCanvasFormat((f, u) =>
+                    !(f == GraphicsFormat.R16G16B16A16_SFloat && u == GraphicsFormatUsage.Blend)),
+                Is.EqualTo(GraphicsFormat.R16G16B16A16_UNorm));
+            Assert.That(PortraitOutlineMask.ResolveCanvasFormat((_, _) => false),
+                Is.EqualTo(GraphicsFormat.R8G8B8A8_UNorm));
+
+            // Atlas format: B10G11R11 -> R16G16B16A16_SFloat -> R8G8B8A8_UNorm
+            Assert.That(PortraitOutlineMask.ResolveAtlasFormat((_, _) => true),
+                Is.EqualTo(GraphicsFormat.B10G11R11_UFloatPack32));
+            Assert.That(PortraitOutlineMask.ResolveAtlasFormat((f, _) => f != GraphicsFormat.B10G11R11_UFloatPack32),
+                Is.EqualTo(GraphicsFormat.R16G16B16A16_SFloat));
+            Assert.That(PortraitOutlineMask.ResolveAtlasFormat((_, _) => false),
+                Is.EqualTo(GraphicsFormat.R8G8B8A8_UNorm));
+
+            // Depth format: D24_S8 -> D32_S8 -> D24 -> D16
+            Assert.That(PortraitOutlineMask.ResolveDepthFormat((_, _) => true),
+                Is.EqualTo(GraphicsFormat.D24_UNorm_S8_UInt));
+            Assert.That(PortraitOutlineMask.ResolveDepthFormat((f, _) => f != GraphicsFormat.D24_UNorm_S8_UInt),
+                Is.EqualTo(GraphicsFormat.D32_SFloat_S8_UInt));
+            Assert.That(PortraitOutlineMask.ResolveDepthFormat((_, _) => false),
+                Is.EqualTo(GraphicsFormat.D16_UNorm));
+
+            // MSAA step-down (always power-of-two, never exceeds target or supported)
+            Assert.That(PortraitOutlineMask.ResolveMsaa(0), Is.EqualTo(1));
+            Assert.That(PortraitOutlineMask.ResolveMsaa(1), Is.EqualTo(1));
+            Assert.That(PortraitOutlineMask.ResolveMsaa(2), Is.EqualTo(2));
+            Assert.That(PortraitOutlineMask.ResolveMsaa(3), Is.EqualTo(2));
+            Assert.That(PortraitOutlineMask.ResolveMsaa(4), Is.EqualTo(4));
+            Assert.That(PortraitOutlineMask.ResolveMsaa(8), Is.EqualTo(4));
+        }
     }
 }

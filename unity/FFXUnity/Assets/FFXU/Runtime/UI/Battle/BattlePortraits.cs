@@ -147,6 +147,7 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>For the cost check: skips the avatars' render while keeping their texture displayed in the bar.</summary>
         internal static bool SkipRender;
         internal int ActiveMsaa => _canvasMsaa;
+        internal GraphicsFormat ActiveCanvasFormat => _canvasFormat;
         internal int CanvasWidth => _canvas != null ? _canvas.width : 0;
         internal int CanvasHeight => _canvas != null ? _canvas.height : 0;
         /// <summary>For the checks: whether any portrait render target is currently allocated.</summary>
@@ -239,6 +240,7 @@ namespace FFXU.Runtime.UI.Battle
             if (_canvas != null) { _canvas.Release(); DestroyObject(_canvas); _canvas = null; }
             if (_preCopy != null) { _preCopy.Release(); DestroyObject(_preCopy); _preCopy = null; }
             _canvasMsaa = 0;
+            _canvasFormat = GraphicsFormat.None;
         }
 
         private void Release()
@@ -496,7 +498,7 @@ namespace FFXU.Runtime.UI.Battle
             if (Texture == null)
             {
                 // single-sampled opaque atlas for UI Toolkit; models draw into the supersampled MSAA _canvas and resolve here
-                Texture = new RenderTexture(Width, Height, 0, PortraitOutlineMask.AtlasFormat)
+                Texture = new RenderTexture(Width, Height, 0, PortraitOutlineMask.ResolveAtlasFormat())
                 { name = "FFXU battle portraits", antiAliasing = 1, useMipMap = false, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
                 if (Texture.Create())
                 {
@@ -517,18 +519,21 @@ namespace FFXU.Runtime.UI.Battle
             int ch = (Cells + Columns - 1) / Columns * stride;
             if (_canvas != null && _canvas.width == cw && _canvas.height == ch) return;
             ReleaseCanvas();
-            var desc = new RenderTextureDescriptor(cw, ch, PortraitOutlineMask.CanvasFormat, GraphicsFormat.D24_UNorm_S8_UInt)
+            _canvasFormat = PortraitOutlineMask.ResolveCanvasFormat();
+            var depthFormat = PortraitOutlineMask.ResolveDepthFormat();
+            var desc = new RenderTextureDescriptor(cw, ch, _canvasFormat, depthFormat)
             {
                 msaaSamples = PortraitOutlineMask.TargetMsaa,
                 bindMS = false,
                 useMipMap = false,
                 autoGenerateMips = false,
             };
-            _canvasMsaa = Mathf.Clamp(SystemInfo.GetRenderTextureSupportedMSAASampleCount(desc), 1, PortraitOutlineMask.TargetMsaa);
-            desc.msaaSamples = _canvasMsaa;
+            int supportedMsaa = SystemInfo.GetRenderTextureSupportedMSAASampleCount(desc);
+            desc.msaaSamples = PortraitOutlineMask.ResolveMsaa(supportedMsaa, PortraitOutlineMask.TargetMsaa);
             _canvas = new RenderTexture(desc)
             { name = "FFXU battle portraits (canvas)", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
             _canvas.Create();
+            _canvasMsaa = Mathf.Max(1, _canvas.antiAliasing);
         }
 
         /// <summary>Where the party and the fiends stand (the middle of each side's standing battlers).</summary>
@@ -642,7 +647,8 @@ namespace FFXU.Runtime.UI.Battle
             ref var c = ref _cells[cell];
             if (_probe == null)
             {
-                _probe = new RenderTexture(ProbeSize, ProbeSize, 0, GraphicsFormat.R16G16B16A16_SFloat)
+                var fmt = _canvasFormat != GraphicsFormat.None ? _canvasFormat : PortraitOutlineMask.ResolveCanvasFormat();
+                _probe = new RenderTexture(ProbeSize, ProbeSize, 0, fmt)
                 { name = "FFXU portrait colours", filterMode = FilterMode.Bilinear, hideFlags = HideFlags.HideAndDontSave };
                 _probe.Create();
             }
@@ -652,7 +658,9 @@ namespace FFXU.Runtime.UI.Battle
             int csize = Mathf.Max(c.Size, c.CanvasSize);
             float cw = _canvas.width, ch = _canvas.height;
             cmd.Blit(_canvas, _probe, new Vector2(csize / cw, csize / ch), new Vector2(at.x / cw, at.y / ch));
-            cmd.RequestAsyncReadback(_probe, 0, GraphicsFormat.R32G32B32A32_SFloat, r => Read(r, cell, battler));
+            bool byteReadback = _probe.graphicsFormat == GraphicsFormat.R8G8B8A8_UNorm;
+            var readFormat = byteReadback ? GraphicsFormat.R8G8B8A8_UNorm : GraphicsFormat.R32G32B32A32_SFloat;
+            cmd.RequestAsyncReadback(_probe, 0, readFormat, r => Read(r, cell, battler, byteReadback));
         }
         private const int ProbeSize = 32;
 
@@ -660,6 +668,7 @@ namespace FFXU.Runtime.UI.Battle
         private int _drawnMask, _outlined;
         private RenderTexture? _canvas, _preCopy;
         private int _canvasMsaa;
+        private GraphicsFormat _canvasFormat;
         private Material? _outline;
         private MaterialPropertyBlock? _outlineProps;
         private static readonly int PoSource = Shader.PropertyToID("_PoSource"), PoRect = Shader.PropertyToID("_PoRect"),
@@ -695,7 +704,8 @@ namespace FFXU.Runtime.UI.Battle
                 if (_preCopy == null || _preCopy.width != Width || _preCopy.height != Height)
                 {
                     if (_preCopy != null) { _preCopy.Release(); DestroyObject(_preCopy); }
-                    _preCopy = new RenderTexture(Width, Height, 0, GraphicsFormat.R16G16B16A16_SFloat)
+                    var diagFormat = _canvasFormat != GraphicsFormat.None ? _canvasFormat : PortraitOutlineMask.ResolveCanvasFormat();
+                    _preCopy = new RenderTexture(Width, Height, 0, diagFormat)
                     { name = "FFXU portraits (pre-outline diag)", antiAliasing = 1, filterMode = FilterMode.Point, hideFlags = HideFlags.HideAndDontSave };
                     _preCopy.Create();
                 }
@@ -769,25 +779,41 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         /// <summary>A fiend's slot read back: the mean of its disc's drawn pixels (coverage alpha) gives its contrast.</summary>
-        private void Read(AsyncGPUReadbackRequest r, int cell, int battler)
+        private void Read(AsyncGPUReadbackRequest r, int cell, int battler, bool byteReadback)
         {
             ref var c = ref _cells[cell];
             if (c.Battler != battler || c.Tone != 1) return;
             const int size = ProbeSize;
             if (r.hasError || r.width != size) { c.Tone = 0; c.ToneAt = _now; return; }
-            var pixels = r.GetData<Color>();
             float half = size * .5f;
             Color sum = default;
             int n = 0;
-            for (int y = 0; y < size; y++)
-                for (int x = 0; x < size; x++)
-                {
-                    float dx = x + .5f - half, dy = y + .5f - half;
-                    if (dx * dx + dy * dy > half * half) continue;
-                    var p = pixels[y * size + x];
-                    if (p.a < .25f) continue;
-                    sum += p; n++;
-                }
+            if (byteReadback)
+            {
+                var pixels = r.GetData<Color32>();
+                for (int y = 0; y < size; y++)
+                    for (int x = 0; x < size; x++)
+                    {
+                        float dx = x + .5f - half, dy = y + .5f - half;
+                        if (dx * dx + dy * dy > half * half) continue;
+                        var p = pixels[y * size + x];
+                        if (p.a < 64) continue;
+                        sum += new Color(p.r / 255f, p.g / 255f, p.b / 255f, p.a / 255f); n++;
+                    }
+            }
+            else
+            {
+                var pixels = r.GetData<Color>();
+                for (int y = 0; y < size; y++)
+                    for (int x = 0; x < size; x++)
+                    {
+                        float dx = x + .5f - half, dy = y + .5f - half;
+                        if (dx * dx + dy * dy > half * half) continue;
+                        var p = pixels[y * size + x];
+                        if (p.a < .25f) continue;
+                        sum += p; n++;
+                    }
+            }
             c.Tone = 2;
             c.BackTo = n == 0 ? FoeBack : Contrast(sum / n);
             ToneLog?.Invoke($"ffx portraits: battler {battler}'s colours {(n == 0 ? "none" : (sum / n).gamma.ToString("F2"))} over {n} px, backdrop {c.BackTo.gamma:F2}");
