@@ -374,11 +374,7 @@ namespace FFXU.Runtime.UI
             if (Measure) { ticks = System.Diagnostics.Stopwatch.GetTimestamp(); bytes = System.GC.GetAllocatedBytesForCurrentThread(); }
             _bar.Tick(Time.unscaledDeltaTime);
             // a full Overdrive gauge breathes (the class swaps twice a second; USS transitions do the fade)
-            if (Shown && _gaugeActors.Count > 0)
-            {
-                bool bright = (int)(Time.realtimeSinceStartup * 2) % 2 == 0;
-                for (int i = 0; i < _gaugeActors.Count && i < _gauges.Count; i++) _gauges[i].Pulse(bright);
-            }
+            PulseGauges((int)(Time.realtimeSinceStartup * 2) % 2 == 0);
             if ((_bar.Rows > 0 || BattleData.Shared.View.List.Window == BattleMenuView.ChangeWindow)
                 && GameHost.Instance?.View.Current is { } s)
                 _portraits.Request(s, BattleData.Shared.View, Time.realtimeSinceStartupAsDouble);
@@ -436,6 +432,23 @@ namespace FFXU.Runtime.UI
         /// order, gauges and command window in <see cref="BattleLayout"/>) and the damage numbers, which draw above
         /// the menu, are moved off screen and hidden. A translate, as the menu's own layers: no restyle or rebuild.
         /// </summary>
+        internal void PulseGauges(bool bright)
+        {
+            if (!Shown || _gaugeActors.Count == 0) return;
+            for (int i = 0; i < _gaugeActors.Count && i < _gauges.Count; i++) _gauges[i].Pulse(bright);
+        }
+
+        internal bool GaugeBrightForTest(int index) =>
+            (uint)index < (uint)_gauges.Count && _gauges[index].LimitBright;
+
+        internal void ShowGaugeForTest(string name, Battler b, BattlerInfo info)
+        {
+            if (_gauges.Count == 0) _gauges.Add(new Gauge(_party));
+            _gaugeActors.Clear();
+            _gaugeActors.Add(b.Index);
+            _gauges[0].Show(name, b, false, info);
+        }
+
         internal bool Shown => _safe.style.translate.value.x.value == 0;
         internal void Cover(bool covered)
         {
@@ -518,6 +531,7 @@ namespace FFXU.Runtime.UI
             /// <summary>The gauge as drawn (for the checks): its fill in 0..1 and whether it glows.</summary>
             internal float LimitShown { get; private set; }
             internal bool LimitGlows => _full;
+            internal bool LimitBright => _bright;
             internal HpState HpStateShown => _hpState;
             internal bool HasHpLowClass => _hpStat.ClassListContains(HpLowClass);
             internal bool HasHpCriticalClass => _hpStat.ClassListContains(HpCriticalClass);

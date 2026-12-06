@@ -171,8 +171,16 @@ namespace FFXU.Interop
         private static readonly byte[] KAge = Encoding.ASCII.GetBytes("\"age\":");
         private static readonly byte[] KInterval = Encoding.ASCII.GetBytes("\"interval\":");
 
-        internal static bool TryParseTiming(ReadOnlySpan<byte> json, SnapshotTiming into)
+        public static bool TryParseTiming(
+            ReadOnlySpan<byte> json,
+            out long update,
+            out long previousUpdate,
+            out long timestampUsec,
+            out double age,
+            out double interval)
         {
+            update = previousUpdate = timestampUsec = 0;
+            age = interval = 0;
             while (json.Length > 0 && IsJsonSpace(json[0])) json = json.Slice(1);
             while (json.Length > 0 && IsJsonSpace(json[json.Length - 1])) json = json.Slice(0, json.Length - 1);
             if (json.Length < 2 || json[0] != (byte)'{' || json[json.Length - 1] != (byte)'}')
@@ -180,8 +188,20 @@ namespace FFXU.Interop
             if (!TryFieldInt64(json, KUpdate, out long u)
                 || !TryFieldInt64(json, KPrevUpdate, out long pu)
                 || !TryFieldInt64(json, KTimestamp, out long ts)
-                || !TryFieldDouble(json, KAge, out double age)
-                || !TryFieldDouble(json, KInterval, out double interval))
+                || !TryFieldDouble(json, KAge, out double a)
+                || !TryFieldDouble(json, KInterval, out double iv))
+                return false;
+            update = u;
+            previousUpdate = pu;
+            timestampUsec = ts;
+            age = a;
+            interval = iv;
+            return true;
+        }
+
+        private static bool TryParseTiming(ReadOnlySpan<byte> json, SnapshotTiming into)
+        {
+            if (!TryParseTiming(json, out long u, out long pu, out long ts, out double age, out double interval))
                 return false;
             into.update = u;
             into.previous_update = pu;
