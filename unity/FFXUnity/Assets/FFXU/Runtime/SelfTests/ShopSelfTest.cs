@@ -54,6 +54,7 @@ namespace FFXU.Runtime.SelfTests
         private Vector3? _viaPoint;
         private bool _skipSell;
         private bool _scaleShot;
+        private double _costSeconds;
 
         private bool _done;
         private double _started;
@@ -79,6 +80,7 @@ namespace FFXU.Runtime.SelfTests
             _actorId = GameSettings.Int("shop-actor", -1);
             _skipSell = GameSettings.Flag("shop-no-sell");
             _scaleShot = GameSettings.Flag("shop-scale-shot");
+            _costSeconds = Math.Min(30, Math.Max(0, GameSettings.Int("shop-cost", 0)));
             _npcPoint = ParseVec3(GameSettings.Arg("shop-npc"));
             _viaPoint = ParseVec3(GameSettings.Arg("shop-via"));
             _started = Time.realtimeSinceStartupAsDouble;
@@ -217,6 +219,8 @@ namespace FFXU.Runtime.SelfTests
 
         private IEnumerator RunItemShopCheck(GameHost host, Ui ui, double timeout)
         {
+            // Review: --shop-cost=S measures S seconds at the merchant with the shop shut, then S seconds open.
+            if (_costSeconds > 0) yield return MeasureCost("shut", ui, _costSeconds);
             yield return OpenShop(host, ui, timeout);
             if (_done) yield break;
 
@@ -242,6 +246,7 @@ namespace FFXU.Runtime.SelfTests
 
             if (_shotsDir != null)
                 yield return CaptureShot(Path.Combine(_shotsDir, "item-buy-remastered.png"));
+            if (_costSeconds > 0) yield return MeasureCost("open", ui, _costSeconds);
 
             // Switch to Classic look: backdrop must turn off, class must flip.
             LiveLook.Set(true, "shop selftest");
@@ -304,18 +309,34 @@ namespace FFXU.Runtime.SelfTests
             ushort buyItemId = buyEntry.Id;
             string buyName = shop.Model.SelectedTitle;
 
+            // A double click on the selected row: the second click comes once the first's Confirm is sent and the
+            // snapshot still shows the list. One Confirm reaches the game (review), else the second buys in the
+            // amount window the first opens.
+            shop.ClickRowForTest(buyIdx);
+            yield return WaitUntil(() => !shop.Driver.Busy, "first click's Confirm sent");
+            if (_done) yield break;
             shop.ClickRowForTest(buyIdx);
             yield return WaitUntil(() => shop.State.Page == ShopPage.BuyQty && shop.State.InputReady, "open BuyQty modal");
             if (_done) yield break;
             yield return WaitSeconds(0.2);
 
+            yield return WaitSeconds(0.4);
+            if (shop.State.Page != ShopPage.BuyQty || shop.State.Gil != gilBeforeBuy)
+            { Finish(false, $"double click on the row went past the amount window (page={shop.State.Page}, gil {gilBeforeBuy}->{shop.State.Gil})"); yield break; }
             if (_shotsDir != null)
                 yield return CaptureShot(Path.Combine(_shotsDir, "item-qty-modal.png"));
 
-            // Confirm buying 1 item.
+            // Confirm buying 1 item: a double click on Confirm (review: the second must not buy again).
+            shop.ClickQtyForTest(ShopDriver.ScanConfirm);
+            yield return WaitUntil(() => !shop.Driver.Busy, "amount Confirm sent");
+            if (_done) yield break;
             shop.ClickQtyForTest(ShopDriver.ScanConfirm);
             yield return WaitUntil(() => shop.State.Page == ShopPage.BuyList && shop.State.Gil != gilBeforeBuy, "complete item purchase");
             if (_done) yield break;
+            // the second click's Confirm would land about 5 updates later: give it time, then count again
+            yield return WaitSeconds(0.6);
+            if (shop.State.Page != ShopPage.BuyList)
+            { Finish(false, $"double click left the shop on {shop.State.Page} (a second Confirm reached the game)"); yield break; }
 
             uint gilAfterBuy = shop.State.Gil;
             byte heldAfterBuy = shop.State.Buy[buyIdx].Held;
@@ -937,6 +958,62 @@ namespace FFXU.Runtime.SelfTests
         }
 
         private static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0, v.z);
+
+        /// <summary>
+        /// Review: the frame's work for <paramref name="seconds"/>: main thread from the end of the frame-limit/present
+        /// wait (TimeUpdate) to the end of the frame less <c>Gfx.WaitForPresentOnGfxThread</c>, the render thread and
+        /// the GPU (profiler counters), GC bytes, and the shop's own Render/Pump (Stopwatch seam). Uncapped while it
+        /// runs; mean/p95/p99 in one log line.
+        /// </summary>
+        private IEnumerator MeasureCost(string label, Ui ui, double seconds)
+        {
+            int cap = Application.targetFrameRate, vsync = QualitySettings.vSyncCount;
+            Application.targetFrameRate = -1;
+            QualitySettings.vSyncCount = 0;
+            yield return WaitSeconds(1.0);
+            var work = new List<double>(8192); var render = new List<double>(8192); var gpu = new List<double>(8192);
+            var shop = new List<double>(8192);
+            long shopTicks = 0;
+            ShopView.RenderCost = t => shopTicks += t;
+            ShopView.PumpCost = t => shopTicks += t;
+            var main = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Internal, "Main Thread", 4);
+            var wait = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread", 4);
+            var rt = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "CPU Render Thread Frame Time", 4);
+            var gp = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "GPU Frame Time", 4);
+            var gc = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Memory, "GC Allocated In Frame", 4);
+            long gcBytes = 0; int frames = 0, gcFrames = 0;
+            bool shopOpenAll = true;
+            double until = Time.realtimeSinceStartupAsDouble + seconds;
+            yield return null;
+            while (Time.realtimeSinceStartupAsDouble < until && !_done)
+            {
+                yield return null;
+                frames++;
+                if (main.Valid && main.Count > 0) work.Add(Math.Max(0, main.LastValue - (wait.Valid ? wait.LastValue : 0)) * 1e-6);
+                if (rt.Valid && rt.Count > 0 && rt.LastValue > 0) render.Add(rt.LastValue * 1e-6);
+                if (gp.Valid && gp.Count > 0 && gp.LastValue > 0) gpu.Add(gp.LastValue * 1e-6);
+                if (gc.Valid && gc.Count > 0) { gcBytes += gc.LastValue; if (gc.LastValue > 0) gcFrames++; }
+                shop.Add(shopTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                shopTicks = 0;
+                shopOpenAll &= ui.Shop.Open == (label != "shut");
+            }
+            ShopView.RenderCost = null; ShopView.PumpCost = null;
+            main.Dispose(); wait.Dispose(); rt.Dispose(); gp.Dispose(); gc.Dispose();
+            Application.targetFrameRate = cap; QualitySettings.vSyncCount = vsync;
+            Debug.Log($"ffx selftest shop: cost {label} frames={frames} shopAsExpected={shopOpenAll} "
+                + $"main-work {Dist(work)} render {Dist(render)} gpu {Dist(gpu)} shop-view {Dist(shop)} "
+                + $"gc {(frames > 0 ? gcBytes / (double)frames : 0):F0} B/frame ({gcFrames} frames allocating)");
+        }
+
+        private static string Dist(List<double> v)
+        {
+            if (v.Count == 0) return "n/a";
+            v.Sort();
+            double sum = 0; foreach (var x in v) sum += x;
+            double At(double r) => v[Math.Max(0, (int)Math.Ceiling(r * v.Count) - 1)];
+            return string.Format(CultureInfo.InvariantCulture, "mean {0:F3} p95 {1:F3} p99 {2:F3} ms (n={3})",
+                sum / v.Count, At(.95), At(.99), v.Count);
+        }
 
         private static int CountHeldItem(ShopState s, ushort itemId)
         {

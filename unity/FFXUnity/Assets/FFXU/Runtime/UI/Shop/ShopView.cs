@@ -324,8 +324,22 @@ namespace FFXU.Runtime.UI.Shop
 
         internal void SyncLook() => _layer.EnableInClassList("shop-classic", Looks.LiveLook.Classic);
 
+        /// <summary>
+        /// The self-check's cost seam (review): Stopwatch ticks of each <see cref="Render"/> and <see cref="Pump"/>,
+        /// null in play (one branch). <c>--selftest-shop=cost</c> sets it.
+        /// </summary>
+        internal static Action<long>? RenderCost, PumpCost;
+
         /// <summary>Updates view state on a new decoded game snapshot.</summary>
         internal void Render(Snapshot s, FfxGame game, UiText text)
+        {
+            if (RenderCost == null) { RenderCore(s, game, text); return; }
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            RenderCore(s, game, text);
+            RenderCost(System.Diagnostics.Stopwatch.GetTimestamp() - began);
+        }
+
+        private void RenderCore(Snapshot s, FfxGame game, UiText text)
         {
             bool shopMaskUp = s.Save.Valid && !s.World.Battle && s.Menus.SaveState == 0 && !s.Menus.EscMenu
                 && (s.Menus.MainMask & ShopMask) != 0;
@@ -371,6 +385,14 @@ namespace FFXU.Runtime.UI.Shop
 
         /// <summary>Pumps planned mouse-click scan codes into the game (B29: only while open and not blocked).</summary>
         internal void Pump(GameHost host, Snapshot s, bool blocked, double now)
+        {
+            if (PumpCost == null) { PumpCore(host, s, blocked, now); return; }
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            PumpCore(host, s, blocked, now);
+            PumpCost(System.Diagnostics.Stopwatch.GetTimestamp() - began);
+        }
+
+        private void PumpCore(GameHost host, Snapshot s, bool blocked, double now)
         {
             if (!_open && !_driver.Busy) return;
             bool shopMaskUp = _open && s.Save.Valid && !s.World.Battle && s.Menus.SaveState == 0
