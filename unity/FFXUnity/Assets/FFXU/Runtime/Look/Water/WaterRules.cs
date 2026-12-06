@@ -163,5 +163,92 @@ namespace FFXU.Runtime.Looks.Water
         /// </summary>
         public static Vector2Int ReflectionSize(int width, int height, float scale) =>
             new Vector2Int(Mathf.Max(64, Mathf.RoundToInt(width * scale)), Mathf.Max(64, Mathf.RoundToInt(height * scale)));
+
+        /// <summary>Transforms a local-space bounding box into a tight world-space axis-aligned bounding box.</summary>
+        public static Bounds TransformBounds(Bounds local, Matrix4x4 localToWorld)
+        {
+            var center = localToWorld.MultiplyPoint3x4(local.center);
+            var e = local.extents;
+            var x = localToWorld.GetColumn(0);
+            var y = localToWorld.GetColumn(1);
+            var z = localToWorld.GetColumn(2);
+            var extents = new Vector3(
+                Mathf.Abs(x.x) * e.x + Mathf.Abs(y.x) * e.y + Mathf.Abs(z.x) * e.z,
+                Mathf.Abs(x.y) * e.x + Mathf.Abs(y.y) * e.y + Mathf.Abs(z.y) * e.z,
+                Mathf.Abs(x.z) * e.x + Mathf.Abs(y.z) * e.y + Mathf.Abs(z.z) * e.z);
+            return new Bounds(center, extents * 2f);
+        }
+
+        /// <summary>Minimum unoccluded screen share below which the planar mirror is skipped (0.2% of the viewport).</summary>
+        public const float MinScreenCoverage = .002f;
+
+        /// <summary>
+        /// Unoccluded fraction (0..1) of the viewport covered by the horizontal rectangle <paramref name="area"/> at
+        /// world height <paramref name="height"/> under <paramref name="viewProjection"/>. Clips the 4 corners in
+        /// homogeneous clip space against all 6 frustum planes before perspective divide, so sheets extending behind
+        /// the camera are exact. Pass reusable length-16 scratch arrays for zero per-frame allocation.
+        /// </summary>
+        public static float ScreenCoverage(Matrix4x4 viewProjection, Rect area, float height,
+            Vector4[]? scratchA = null, Vector4[]? scratchB = null)
+        {
+            if (area.width <= 0 || area.height <= 0) return 0;
+            var a = scratchA != null && scratchA.Length >= 16 ? scratchA : new Vector4[16];
+            var b = scratchB != null && scratchB.Length >= 16 ? scratchB : new Vector4[16];
+            a[0] = viewProjection * new Vector4(area.xMin, height, area.yMin, 1);
+            a[1] = viewProjection * new Vector4(area.xMax, height, area.yMin, 1);
+            a[2] = viewProjection * new Vector4(area.xMax, height, area.yMax, 1);
+            a[3] = viewProjection * new Vector4(area.xMin, height, area.yMax, 1);
+            int n = 4;
+            for (int plane = 0; plane < 6; plane++)
+            {
+                n = ClipPlane(a, n, b, plane);
+                if (n < 3) return 0;
+                var tmp = a; a = b; b = tmp;
+            }
+            float twice = 0;
+            for (int i = 0; i < n; i++)
+            {
+                var p = a[i];
+                var q = a[(i + 1) % n];
+                if (p.w <= 1e-6f || q.w <= 1e-6f) return 0;
+                float px = p.x / p.w, py = p.y / p.w;
+                float qx = q.x / q.w, qy = q.y / q.w;
+                twice += px * qy - qx * py;
+            }
+            // NDC spans [-1, 1] x [-1, 1] (area 4); |twice| is 2 * NDC area
+            return Mathf.Clamp01(Mathf.Abs(twice) * .125f);
+        }
+
+        private static int ClipPlane(Vector4[] src, int count, Vector4[] dst, int plane)
+        {
+            int outCount = 0;
+            var prev = src[count - 1];
+            float prevD = ClipDist(prev, plane);
+            for (int i = 0; i < count; i++)
+            {
+                var curr = src[i];
+                float currD = ClipDist(curr, plane);
+                bool prevIn = prevD >= 0, currIn = currD >= 0;
+                if (prevIn != currIn)
+                {
+                    float t = prevD / (prevD - currD);
+                    if (outCount < dst.Length) dst[outCount++] = prev + (curr - prev) * t;
+                }
+                if (currIn && outCount < dst.Length) dst[outCount++] = curr;
+                prev = curr;
+                prevD = currD;
+            }
+            return outCount;
+        }
+
+        private static float ClipDist(in Vector4 v, int plane) => plane switch
+        {
+            0 => v.x + v.w, // left
+            1 => v.w - v.x, // right
+            2 => v.y + v.w, // bottom
+            3 => v.w - v.y, // top
+            4 => v.z + v.w, // near
+            _ => v.w - v.z, // far
+        };
     }
 }

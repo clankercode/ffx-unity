@@ -126,6 +126,7 @@ namespace FFXU.Runtime.Looks.Water
         private readonly List<Renderer> _mirrored = new();
         private readonly List<Renderer> _hiddenMirrored = new();
         private readonly List<WaterRules.Surface> _surfaces = new();
+        private readonly List<Rect> _planeAreas = new();
         private WaterRules.Plane? _plane;
         private string _level = "";
         private int _parts = -1;
@@ -137,7 +138,7 @@ namespace FFXU.Runtime.Looks.Water
         private UniversalAdditionalCameraData? _mirrorData;
         private RenderTexture? _rt;
         private UniversalRenderPipeline.SingleCameraRequest? _request;
-        private readonly UnityEngine.Plane[] _frustum = new UnityEngine.Plane[6];
+        private readonly Vector4[] _clipA = new Vector4[16], _clipB = new Vector4[16];
         private readonly UnityEngine.Rendering.ProfilingSampler _sampler = new UnityEngine.Rendering.ProfilingSampler("FFXU water mirror");
         private UnityEngine.Events.UnityAction _beforeRender = null!;
         private Action<ScriptableRenderContext, Camera> _beginCamera = null!;
@@ -189,6 +190,7 @@ namespace FFXU.Runtime.Looks.Water
             _materials.Clear();
             _mirrored.Clear();
             _surfaces.Clear();
+            _planeAreas.Clear();
             _plane = null;
             _level = "";
             _parts = -1;
@@ -209,16 +211,48 @@ namespace FFXU.Runtime.Looks.Water
             foreach (var p in parts)
             {
                 if (p.Renderer == null) continue;
-                bool water = false;
-                foreach (var m in p.Renderer.sharedMaterials)
+                var shared = p.Renderer.sharedMaterials;
+                bool water = false, nonWater = false;
+                for (int s = 0; s < shared.Length; s++)
                 {
-                    if (m == null || m.shader == null || m.shader.name != "FFXU/Classic/Water") continue;
-                    water = true;
-                    if (seen.Add(m)) _materials.Add(m);
+                    var m = shared[s];
+                    if (m != null && m.shader != null && m.shader.name == "FFXU/Classic/Water")
+                    {
+                        water = true;
+                        if (seen.Add(m)) _materials.Add(m);
+                    }
+                    else nonWater = true;
                 }
-                if (water) _surfaces.Add(new WaterRules.Surface(p.Renderer.bounds));
+                if (!water) continue;
+                // mixed meshes (water + taller walls/props on one renderer, e.g. bvyt09) use each water submesh's bounds
+                if (nonWater && p.Mesh != null)
+                {
+                    int added = 0, count = Mathf.Min(p.Mesh.subMeshCount, shared.Length);
+                    var toWorld = p.Renderer.localToWorldMatrix;
+                    for (int s = 0; s < count; s++)
+                    {
+                        var m = shared[s];
+                        if (m == null || m.shader == null || m.shader.name != "FFXU/Classic/Water") continue;
+                        var sub = p.Mesh.GetSubMesh(s);
+                        if (sub.indexCount <= 0) continue;
+                        _surfaces.Add(new WaterRules.Surface(WaterRules.TransformBounds(sub.bounds, toWorld)));
+                        added++;
+                    }
+                    if (added == 0) _surfaces.Add(new WaterRules.Surface(p.Renderer.bounds));
+                }
+                else _surfaces.Add(new WaterRules.Surface(p.Renderer.bounds));
             }
             _plane = WaterRules.FindPlane(_surfaces);
+            if (_plane is { } plane)
+            {
+                for (int i = 0; i < _surfaces.Count; i++)
+                {
+                    var s = _surfaces[i];
+                    if (!s.Level || !plane.Holds(s.Bounds)) continue;
+                    var b = s.Bounds;
+                    _planeAreas.Add(Rect.MinMaxRect(b.min.x, b.min.z, b.max.x, b.max.z));
+                }
+            }
         }
 
         /// <summary>
@@ -353,14 +387,18 @@ namespace FFXU.Runtime.Looks.Water
             if (rendered) Shader.SetGlobalVector(PlaneId, new Vector4(plane.Height, 1, PlaneReach, 1));
         }
 
-        /// <summary>Whether the mirror is worth drawing: the eye above the water and the water's area in view.</summary>
+        /// <summary>Whether the mirror is worth drawing: the eye above the water and a visible share of the plane in view.</summary>
         private bool Wanted(Camera main, WaterRules.Plane plane)
         {
             if (main.transform.position.y <= plane.Height + .5f) return false;
-            GeometryUtility.CalculateFrustumPlanes(main.projectionMatrix * main.worldToCameraMatrix, _frustum);
-            var a = plane.Area;
-            var bounds = new Bounds(new Vector3(a.center.x, plane.Height, a.center.y), new Vector3(a.width, 1, a.height));
-            return GeometryUtility.TestPlanesAABB(_frustum, bounds);
+            var vp = main.projectionMatrix * main.worldToCameraMatrix;
+            float coverage = 0;
+            for (int i = 0; i < _planeAreas.Count; i++)
+            {
+                coverage += WaterRules.ScreenCoverage(vp, _planeAreas[i], plane.Height, _clipA, _clipB);
+                if (coverage >= WaterRules.MinScreenCoverage) return true;
+            }
+            return false;
         }
 
         private bool RenderMirror(Camera main, WaterRules.Plane plane)
