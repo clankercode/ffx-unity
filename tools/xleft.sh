@@ -126,6 +126,13 @@ case ${1:-} in
         # the same arguments as tmc --exe-arg=... options (a hidden run on a GPU box goes through tmc)
         tmc_args=$(for a in -screen-width "${size%x*}" -screen-height "${size#*x}" -screen-fullscreen 0 --mute "$@"; do
             printf '%q ' "--exe-arg=$a"; done)
+        # Grow tmc's virtual display when --size needs more than its default 1920x1080 (with room for kwin's title bar).
+        tmc_display=""
+        if (( ${size%x*} > 1920 || ${size#*x} + 64 > 1080 )); then
+            dw=$(( ${size%x*} > 1920 ? ${size%x*} : 1920 ))
+            dh=$(( ${size#*x} + 64 > 1080 ? ${size#*x} + 64 : 1080 ))
+            tmc_display="--display-size ${dw}x${dh}"
+        fi
         lane_name=$(basename -- "$remote")
         # the GPU-use logger the GPU runs use (below)
         [[ $gpu == 1 ]] && rsync -a --rsync-path="mkdir -p '$remote/tools' && rsync" "$root/tools/gpu-others.sh" \
@@ -153,7 +160,7 @@ if [[ \$headless == 1 && \$gpu == 1 && -x \$tmc ]]; then
     while (( \$(awk '/^MemAvailable:/ {print \$2}' /proc/meminfo) < 10 * 1024 * 1024 )); do
         echo 'Waiting for 10 GB of free memory on the box...' >&2; sleep 15
     done
-    "\$tmc" launch --game ffxu --exe "\$PWD/player/FFXUnity.x86_64" --exe-arg=-force-vulkan \
+    "\$tmc" launch --game ffxu $tmc_display --exe "\$PWD/player/FFXUnity.x86_64" --exe-arg=-force-vulkan \
         --exe-arg=-logFile --exe-arg="\$PWD/\$run/player.log" --exe-arg=--data-dir="\$PWD/\$run/data" \
         $tmc_args --holder "$lane_name" --note "tools/xleft.sh run --headless" --timeout "\$timeout" --wait-exit \
         || status=\$?
