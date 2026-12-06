@@ -879,15 +879,19 @@ namespace FFXU.Modding
             {
                 var mod = m;
                 string id = m.Id;
+                // review B134: a mod's game files are mounted once at boot (FileModDiscovery), so the switch says when its
+                // files differ from what the game reads now; the texts are made once per page, not per frame
+                bool mounted = Runtime.FileModDiscovery.MountedAtBoot(id);
+                string onFiles = mounted ? $"On · {m.FileCount} files" : $"On · {m.FileCount} files next start";
+                string offFiles = mounted ? $"Off · {m.FileCount} files until restart" : $"Off ({m.FileCount} files)";
                 rows.Add(new ModsPage.Row
                 {
                     Name = string.IsNullOrEmpty(m.Version) ? m.Name : $"{m.Name}  {m.Version}",
                     Read = () =>
                     {
                         if (mod.Error.Length != 0) return "Error";
-                        if (!mod.Enabled) return mod.HasFiles ? $"Off ({mod.FileCount} files)" : "Off";
-                        if (mod.HasFiles && !mod.HasScript) return $"On · {mod.FileCount} files";
-                        if (mod.HasFiles) return mod.Running ? $"On · {mod.FileCount} files" : "On · next start";
+                        if (!mod.Enabled) return mod.HasFiles ? offFiles : "Off";
+                        if (mod.HasFiles && (!mod.HasScript || mod.Running)) return onFiles;
                         return mod.Running ? "On" : "On · next start";
                     },
                     Change = _ => Toggle(id),
