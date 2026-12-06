@@ -292,6 +292,43 @@ dotnet_build_projects() {
     (( status == 0 )) || return "$status"
     printf 'FFXU compile ok (dotnet: %s projects, %ss)\n' "$count" "$((SECONDS - start))"
 }
+# Compile a player's managed assemblies with the exact defines Unity used for the full player (Library/Bee's
+# player input, saved beside the build state). The generated editor csprojs define UNITY_EDITOR; compiling them
+# unchanged produces a Runtime.dll that references UnityEditor.CoreModule and fails in a player.
+dotnet_build_player_assemblies() {
+    local managed=$1 out=$2 obj=$3 defines_file=$4 dll base name file defs count=0 status=0 start=$SECONDS
+    rm -rf -- "$out" "$obj"
+    mkdir -p -- "$out" "$obj"
+    for dll in "$managed"/*.dll; do
+        [[ -f $dll ]] || continue
+        base=${dll##*/}
+        name=${base%.dll}
+        file=$project/$name.csproj
+        [[ -f $file ]] || continue
+        defs=$(python3 -I - "$defines_file" "$name" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    defines = json.load(f)
+print(";".join(defines.get(sys.argv[2], [])))
+PY
+)
+        if [[ -z $defs ]]; then
+            printf 'No player compilation defines recorded for %s; a full build is required.\n' "$name" >&2
+            return 75
+        fi
+        count=$((count + 1))
+        "$root/tools/capped.sh" nice -n 15 dotnet build "$file" --nologo --verbosity quiet \
+            --disable-build-servers -maxcpucount:1 -p:LangVersion=9.0 -p:DefineConstants="${defs//;/%3B}" \
+            -p:OutputPath="$out/" -p:IntermediateOutputPath="$obj/$name/" -p:BaseIntermediateOutputPath="$obj/$name/" \
+            || { status=$?; break; }
+    done
+    if (( count == 0 )); then
+        printf 'No player managed assemblies matched the generated projects.\n' >&2
+        return 75
+    fi
+    (( status == 0 )) || return "$status"
+    printf 'FFXU compile ok (player dotnet: %s assemblies, %ss)\n' "$count" "$((SECONDS - start))"
+}
 # 0 = compiled, 1 = a real compiler error (do not fall back), 75 = the quick path is unavailable/stale.
 quick_check() {
     local log status
@@ -319,6 +356,27 @@ quick_check() {
 # changed managed DLLs are copied into the existing Mono player. Any other change takes the full Unity build.
 player_state_file() {
     printf '%s/player-builds/%s.state\n' "$scratch" "$(printf '%s' "${FFXU_PLAYER_DIR}/linux64" | sha256sum | cut -c1-20)"
+}
+player_defines_file() { printf '%s.defines.json\n' "$(player_state_file)"; }
+# The player's compiler defines are not the editor's: an editor-generated csproj defines UNITY_EDITOR and includes
+# test assemblies. Unity records the exact player compilation in Library/Bee/*P-inputdata.json during a full build;
+# keep it beside the build state so a scripts-only rebuild uses the same defines.
+write_player_defines() {
+    python3 -I - "$project" "$(player_defines_file)" <<'PY'
+import glob, json, os, sys
+project, out = sys.argv[1:3]
+files = glob.glob(os.path.join(project, "Library", "Bee", "*P-inputdata.json"))
+if not files:
+    sys.exit(1)
+path = max(files, key=os.path.getmtime)
+with open(path) as f:
+    data = json.load(f)["ScriptCompilationBuildProgram.Data.ScriptCompilationData"]
+defines = {a["Name"]: a.get("Defines", []) for a in data["Assemblies"] if a.get("Name")}
+if "FFXU.Runtime" not in defines:
+    sys.exit(2)
+with open(out, "w") as f:
+    json.dump(defines, f)
+PY
 }
 source_cs_hash() {
     (cd -- "$project" && find Assets -type f -name '*.cs' -print0 2>/dev/null | LC_ALL=C sort -z | xargs -0 -r sha256sum) | sha256sum | cut -c1-40
@@ -365,6 +423,7 @@ write_player_build_state() {
         printf 'full %s\n' "$full"
         printf 'scripts %s\n' "$scripts"
     } > "$tmp" && mv -f -- "$tmp" "$state"
+    write_player_defines || rm -f -- "$(player_defines_file)"
 }
 # 0 = the player was updated (or already was current), 1 = a compiler error, 75 = use the full Unity build.
 # The caller holds the quick lock and has synced the mirror when it uses one.
@@ -429,28 +488,36 @@ try_scripts_only_build() {
         scripts_only_reason=".NET SDK not found"
         return 75
     fi
+    if [[ ! -f $(player_defines_file) ]]; then
+        scripts_only_reason="no player compiler defines are recorded; a full build is required"
+        return 75
+    fi
     printf 'Scripts-only build: compiling the changed C# and patching the existing Mono player\n'
     log=$(mktemp "$scratch/unity-scripts-only.XXXXXXXX.log")
+    managed=${FFXU_PLAYER_DIR}/linux64/FFXUnity_Data/Managed
+    out=$project/Temp/player-bin
     set -o pipefail
-    dotnet_build_projects 2>&1 | tee "$log"
+    dotnet_build_player_assemblies "$managed" "$out" "$project/Temp/player-obj" "$(player_defines_file)" 2>&1 | tee "$log"
     status=${PIPESTATUS[0]}
     if (( status != 0 )); then
         if grep -qE 'error (CS|MSB)[0-9]+' "$log"; then
             printf 'Scripts-only build found compiler errors; see %s\n' "$log" >&2
             return 1
         fi
-        scripts_only_reason="dotnet could not build the generated projects"
+        scripts_only_reason="dotnet could not build the player assemblies"
         return 75
     fi
-    out=$project/Temp/bin/Debug
     if [[ ! -f $out/FFXU.Runtime.dll ]]; then
-        out=$(dirname -- "$(find "$project/Temp" -type f -name FFXU.Runtime.dll -print -quit 2>/dev/null)")
-    fi
-    if [[ ! -f ${out:-}/FFXU.Runtime.dll ]]; then
         printf 'Scripts-only build: no FFXU.Runtime.dll in the dotnet output\n' >&2
         return 1
     fi
-    managed=${FFXU_PLAYER_DIR}/linux64/FFXUnity_Data/Managed
+    for dll in "$out"/FFXU.*.dll; do
+        [[ -f $dll ]] || continue
+        if grep -aq 'UnityEditor.CoreModule' "$dll"; then
+            printf 'Scripts-only build: %s still references UnityEditor.CoreModule; refusing to patch the player\n' "${dll##*/}" >&2
+            return 1
+        fi
+    done
     # Every FFXU assembly the full player has must come out of the quick build. A missing one means the generated
     # solution did not cover the source (e.g. a stale csproj), and patching the others would ship a mixed player.
     for dll in "$managed"/FFXU.*.dll "$managed"/MoonSharp.Interpreter.dll; do
