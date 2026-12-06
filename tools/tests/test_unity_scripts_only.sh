@@ -95,10 +95,10 @@ after=$(sha256sum "$FFXU_PLAYER_DIR/linux64/FFXUnity_Data/Managed/FFXU.Runtime.d
 [[ $before == "$after" ]]
 grep -q 'refusing to patch the player' "$tmp/editor-ref.out"
 
-# The real player compiler gives each top-level assembly private, per-project bin/obj paths. Global MSBuild
+# The real player compiler builds in dependency order with BuildProjectReferences=false. Global MSBuild
 # properties reach ProjectReferences too: sharing one intermediate path makes ResolveProjectReferences circular,
-# and sharing one output lets a reference overwrite another assembly. A fake dotnet also checks that each
-# top-level assembly gets its own player defines, not the editor csproj's defines.
+# and building references would let another assembly overwrite a DLL or compile it with the wrong defines. The
+# fake dotnet checks the flag, per-project obj, exact player defines, and that Runtime does not overwrite Api.
 (
     root=$tmp/player-build-root
     project=$tmp/player-project
@@ -110,8 +110,9 @@ grep -q 'refusing to patch the player' "$tmp/editor-ref.out"
     mkdir -p "$root/tools" "$project" "$managed"
     printf 'old api\n' > "$managed/FFXU.Api.dll"
     printf 'old runtime\n' > "$managed/FFXU.Runtime.dll"
-    : > "$project/FFXU.Api.csproj"
-    : > "$project/FFXU.Runtime.csproj"
+    printf '<Project></Project>\n' > "$project/FFXU.Api.csproj"
+    printf '<Project><ItemGroup><ProjectReference Include="FFXU.Api.csproj" /></ItemGroup></Project>\n' \
+        > "$project/FFXU.Runtime.csproj"
     cat > "$defs" <<'JSON'
 {"FFXU.Api":["API_ONE","API_TWO"],"FFXU.Runtime":["RUNTIME_ONE","RUNTIME_TWO"]}
 JSON
@@ -121,40 +122,46 @@ set -euo pipefail
 printf '%s\n' "$*" >> "$CALLS"
 file=
 out=
+build_refs=true
 for arg in "$@"; do
     case $arg in
         *.csproj) file=$arg ;;
         -p:OutputPath=*) out=${arg#-p:OutputPath=} ;;
+        -p:BuildProjectReferences=false) build_refs=false ;;
     esac
 done
 name=${file##*/}
 name=${name%.csproj}
-literal='$(MSBuildProjectName)'
-out=${out//"$literal"/$name}
 mkdir -p -- "$out"
 printf 'compiled %s\n' "$name" > "$out/$name.dll"
 printf 'symbols %s\n' "$name" > "$out/$name.pdb"
-# Simulate MSBuild also producing the referenced FFXU assemblies in this top-level build's output.
-for other in FFXU.Api FFXU.Runtime; do
-    [[ $other == "$name" ]] || printf 'reference %s built by %s\n' "$other" "$name" > "$out/$other.dll"
-done
+# With project-reference builds enabled MSBuild also replaces referenced outputs; it must stay disabled.
+if [[ $build_refs == true ]]; then
+    for other in FFXU.Api FFXU.Runtime; do
+        [[ $other == "$name" ]] || printf 'reference %s built by %s\n' "$other" "$name" > "$out/$other.dll"
+    done
+fi
 SH
     chmod +x "$root/tools/capped.sh"
     export CALLS="$calls"
     real_dotnet_build_player_assemblies "$managed" "$out" "$obj" "$defs" > "$tmp/player-compiler.out"
     api_call=$(grep 'FFXU.Api.csproj' "$calls")
     runtime_call=$(grep 'FFXU.Runtime.csproj' "$calls")
+    [[ $api_call == *'-p:BuildProjectReferences=false'* ]]
+    [[ $runtime_call == *'-p:BuildProjectReferences=false'* ]]
     [[ $api_call == *"-p:DefineConstants=API_ONE%3BAPI_TWO"* ]]
     [[ $runtime_call == *"-p:DefineConstants=RUNTIME_ONE%3BRUNTIME_TWO"* ]]
     [[ $api_call != *'RUNTIME_ONE'* && $runtime_call != *'API_ONE'* ]]
-    [[ $api_call == *"-p:OutputPath="*"/FFXU.Api/bin/\$(MSBuildProjectName)/"* ]]
-    [[ $api_call == *"-p:IntermediateOutputPath="*"/FFXU.Api/obj/\$(MSBuildProjectName)/"* ]]
-    [[ $api_call == *"-p:BaseIntermediateOutputPath="*"/FFXU.Api/obj/\$(MSBuildProjectName)/"* ]]
+    [[ $api_call == *"-p:IntermediateOutputPath=$obj/FFXU.Api/"* ]]
+    [[ $runtime_call == *"-p:IntermediateOutputPath=$obj/FFXU.Runtime/"* ]]
+    mapfile -t built_projects < <(grep -o '[^ ]*\.csproj' "$calls")
+    [[ ${#built_projects[@]} == 2 ]]
+    [[ ${built_projects[0]##*/} == FFXU.Api.csproj ]]
+    [[ ${built_projects[1]##*/} == FFXU.Runtime.csproj ]]
     grep -qx 'compiled FFXU.Api' "$out/FFXU.Api.dll"
     grep -qx 'compiled FFXU.Runtime' "$out/FFXU.Runtime.dll"
     grep -qx 'symbols FFXU.Api' "$out/FFXU.Api.pdb"
     grep -qx 'symbols FFXU.Runtime' "$out/FFXU.Runtime.pdb"
-    [[ ! -e $out/FFXU.Api.defines && ! -e $out/FFXU.Runtime.defines ]]
 )
 
 # The defines snapshot must come from the newest player input and preserve each assembly's own list.

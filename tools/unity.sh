@@ -329,16 +329,56 @@ dotnet_build_projects() {
 # player input, saved beside the build state). The generated editor csprojs define UNITY_EDITOR; compiling them
 # unchanged produces a Runtime.dll that references UnityEditor.CoreModule and fails in a player.
 dotnet_build_player_assemblies() {
-    local managed=$1 out=$2 obj=$3 defines_file=$4 dll base name file defs count=0 status=0 start=$SECONDS
-    local assembly_dir assembly_out target
+    local managed=$1 out=$2 obj=$3 defines_file=$4 name file defs count=0 status=0 start=$SECONDS
+    local plan
     rm -rf -- "$out" "$obj"
     mkdir -p -- "$out" "$obj"
-    for dll in "$managed"/*.dll; do
-        [[ -f $dll ]] || continue
-        base=${dll##*/}
-        name=${base%.dll}
+    # A generated csproj is an editor project: it has UNITY_EDITOR defines and its ProjectReferences form a graph.
+    # Compile only the player's assemblies, in dependency order, with BuildProjectReferences=false. That keeps
+    # each assembly's own defines and obj directory from propagating to its references, and avoids the circular
+    # ResolveProjectReferences graph MSBuild reports when a top-level project and its references share one obj.
+    plan=$obj/build-order.txt
+    if ! python3 -I - "$managed" "$project" > "$plan" <<'PY'
+import glob, os, sys
+import xml.etree.ElementTree as ET
+managed, project = sys.argv[1:3]
+targets = {}
+for dll in glob.glob(os.path.join(managed, "*.dll")):
+    name = os.path.splitext(os.path.basename(dll))[0]
+    file = os.path.join(project, name + ".csproj")
+    if os.path.isfile(file):
+        targets[name] = file
+refs = {name: set() for name in targets}
+for name, file in targets.items():
+    try:
+        root = ET.parse(file).getroot()
+    except (ET.ParseError, OSError) as e:
+        print(f"{file}: {e}", file=sys.stderr)
+        sys.exit(2)
+    for item in root.iter():
+        if item.tag.rsplit('}', 1)[-1] != "ProjectReference":
+            continue
+        include = item.attrib.get("Include", "").replace("\\", "/")
+        ref = os.path.splitext(os.path.basename(include))[0]
+        if ref in targets:
+            refs[name].add(ref)
+while targets:
+    for name in sorted(targets):
+        if refs[name].isdisjoint(targets):
+            print(name)
+            del targets[name]
+            break
+    else:
+        print("circular player assembly references: " + ", ".join(sorted(targets)), file=sys.stderr)
+        sys.exit(3)
+PY
+    then
+        printf 'Could not determine the player assembly build order.\n' >&2
+        return 75
+    fi
+    while read -r name; do
+        [[ -n $name ]] || continue
         file=$project/$name.csproj
-        [[ -f $file ]] || continue
         defs=$(python3 -I - "$defines_file" "$name" <<'PY'
 import json, sys
 with open(sys.argv[1]) as f:
@@ -351,29 +391,16 @@ PY
             return 75
         fi
         count=$((count + 1))
-        # ProjectReferences receive global properties. A fixed IntermediateOutputPath for one top-level assembly
-        # therefore makes every referenced project share its obj directory, which MSBuild reports as a circular
-        # ResolveProjectReferences graph. Let MSBuild append its own project name instead, and give each top-level
-        # build a private bin/obj root. Only that top-level assembly is copied to out, so references cannot overwrite
-        # another assembly's output or leave it built with the wrong defines.
-        assembly_dir=$obj/$name
-        assembly_out=$assembly_dir/bin
         "$root/tools/capped.sh" nice -n 15 dotnet build "$file" --nologo --verbosity quiet \
-            --disable-build-servers -maxcpucount:1 -p:LangVersion=9.0 -p:DefineConstants="${defs//;/%3B}" \
-            -p:OutputPath="$assembly_out/\$(MSBuildProjectName)/" \
-            -p:BaseIntermediateOutputPath="$assembly_dir/obj/\$(MSBuildProjectName)/" \
-            -p:IntermediateOutputPath="$assembly_dir/obj/\$(MSBuildProjectName)/" \
+            --disable-build-servers -maxcpucount:1 -p:LangVersion=9.0 -p:BuildProjectReferences=false \
+            -p:DefineConstants="${defs//;/%3B}" -p:OutputPath="$out/" \
+            -p:BaseIntermediateOutputPath="$obj/$name/" -p:IntermediateOutputPath="$obj/$name/" \
             || { status=$?; break; }
-        target=$assembly_out/$name/$name.dll
-        if [[ ! -f $target ]]; then
-            printf 'Player dotnet build did not produce %s.\n' "$target" >&2
+        if [[ ! -f $out/$name.dll ]]; then
+            printf 'Player dotnet build did not produce %s.\n' "$out/$name.dll" >&2
             return 1
         fi
-        cp -f -- "$target" "$out/$name.dll" || return 1
-        if [[ -f $assembly_out/$name/$name.pdb ]]; then
-            cp -f -- "$assembly_out/$name/$name.pdb" "$out/$name.pdb" || return 1
-        fi
-    done
+    done < "$plan"
     if (( count == 0 )); then
         printf 'No player managed assemblies matched the generated projects.\n' >&2
         return 75
