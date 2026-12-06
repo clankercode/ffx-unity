@@ -487,9 +487,9 @@ pub fn read<S: Source>(source: &S, update: u32, language: u8) -> ShopState {
         s.cmd_cursor = mem.read::<i16>(sub_cmd.wrapping_add(0x48));
         s.cmd_answer = mem.read::<i8>(sub_cmd.wrapping_add(0x45));
         let n = usize::from(mem.read::<u16>(sub_cmd.wrapping_add(0x30))).min(3);
-        for k in 0..n {
+        for (k, slot) in s.cmd_labels.iter_mut().enumerate().take(n) {
             let text_ptr = mem.read::<u32>(sub_cmd.wrapping_add(0x58 + (k as u32) * 12));
-            s.cmd_labels[k] = read_plain_text(&mem, text_ptr);
+            *slot = read_plain_text(&mem, text_ptr);
         }
     }
 
@@ -566,18 +566,25 @@ fn read_item_shop<S: Source>(
                 && mem.read::<u32>(buy_win.wrapping_add(0x28)) == 2
                 && mem.read::<u16>(buy_win.wrapping_add(0x46)) == 0,
         ),
-        0xd..=0xe => (
-            PAGE_NOTICE,
-            0,
-            true,
-            (s.flags & FLAG_DIALOG_OPEN) != 0 && matches!(yn_state, 1..=2),
-        ),
-        0xf..=0x12 => (
-            PAGE_BUY_QTY,
-            0,
-            true,
-            buy_qty_win != 0 && mem.read::<u32>(buy_qty_win.wrapping_add(0x28)) == 3,
-        ),
+        0xd..=0xe => {
+            if (s.flags & FLAG_DIALOG_OPEN) != 0 {
+                (PAGE_NOTICE, 0, true, matches!(yn_state, 1..=2))
+            } else {
+                (PAGE_BUY_LIST, 0, true, false)
+            }
+        }
+        0xf..=0x12 => {
+            if buy_qty_win != 0 {
+                (
+                    PAGE_BUY_QTY,
+                    0,
+                    true,
+                    mem.read::<u32>(buy_qty_win.wrapping_add(0x28)) == 3,
+                )
+            } else {
+                (PAGE_BUY_LIST, 0, true, false)
+            }
+        }
         0x13..=0x17 => (
             PAGE_SELL_LIST,
             1,
@@ -586,12 +593,18 @@ fn read_item_shop<S: Source>(
                 && matches!(mem.read::<u32>(sell_win.wrapping_add(0x28)), 2 | 3)
                 && mem.read::<u16>(sell_win.wrapping_add(0x46)) == 0,
         ),
-        0x1a..=0x1d => (
-            PAGE_SELL_QTY,
-            1,
-            true,
-            sell_qty_win != 0 && mem.read::<u32>(sell_qty_win.wrapping_add(0x28)) == 3,
-        ),
+        0x1a..=0x1d => {
+            if sell_qty_win != 0 {
+                (
+                    PAGE_SELL_QTY,
+                    1,
+                    true,
+                    mem.read::<u32>(sell_qty_win.wrapping_add(0x28)) == 3,
+                )
+            } else {
+                (PAGE_SELL_LIST, 1, true, false)
+            }
+        }
         _ => (PAGE_CLOSED, 0, false, false),
     };
     s.page = page;
@@ -749,24 +762,27 @@ fn read_weapon_shop<S: Source>(
                 && mem.read::<u32>(buy_win.wrapping_add(0x28)) == 2
                 && mem.read::<u16>(buy_win.wrapping_add(0x46)) == 0,
         ),
-        0xf..=0x10 => (
-            PAGE_NOTICE,
-            0,
-            true,
-            (s.flags & FLAG_DIALOG_OPEN) != 0 && matches!(yn_state, 1..=2),
-        ),
-        0x11..=0x14 => (
-            PAGE_BUY_CONFIRM,
-            0,
-            true,
-            (s.flags & FLAG_DIALOG_OPEN) != 0 && yn_state == 1,
-        ),
-        0x15..=0x16 => (
-            PAGE_EQUIP_CONFIRM,
-            0,
-            true,
-            (s.flags & FLAG_DIALOG_OPEN) != 0 && yn_state == 1,
-        ),
+        0xf..=0x10 => {
+            if (s.flags & FLAG_DIALOG_OPEN) != 0 {
+                (PAGE_NOTICE, 0, true, matches!(yn_state, 1..=2))
+            } else {
+                (PAGE_BUY_LIST, 0, true, false)
+            }
+        }
+        0x11..=0x14 => {
+            if (s.flags & FLAG_DIALOG_OPEN) != 0 {
+                (PAGE_BUY_CONFIRM, 0, true, yn_state == 1)
+            } else {
+                (PAGE_BUY_LIST, 0, true, false)
+            }
+        }
+        0x15..=0x16 => {
+            if (s.flags & FLAG_DIALOG_OPEN) != 0 {
+                (PAGE_EQUIP_CONFIRM, 0, true, yn_state == 1)
+            } else {
+                (PAGE_BUY_LIST, 0, true, false)
+            }
+        }
         0x17..=0x1b => (
             PAGE_SELL_LIST,
             1,
@@ -775,18 +791,20 @@ fn read_weapon_shop<S: Source>(
                 && mem.read::<u32>(sell_win.wrapping_add(0x28)) == 2
                 && mem.read::<u16>(sell_win.wrapping_add(0x46)) == 0,
         ),
-        0x1c..=0x1d => (
-            PAGE_NOTICE,
-            1,
-            true,
-            (s.flags & FLAG_DIALOG_OPEN) != 0 && matches!(yn_state, 1..=2),
-        ),
-        0x1e..=0x21 => (
-            PAGE_SELL_CONFIRM,
-            1,
-            true,
-            (s.flags & FLAG_DIALOG_OPEN) != 0 && yn_state == 1,
-        ),
+        0x1c..=0x1d => {
+            if (s.flags & FLAG_DIALOG_OPEN) != 0 {
+                (PAGE_NOTICE, 1, true, matches!(yn_state, 1..=2))
+            } else {
+                (PAGE_SELL_LIST, 1, true, false)
+            }
+        }
+        0x1e..=0x21 => {
+            if (s.flags & FLAG_DIALOG_OPEN) != 0 {
+                (PAGE_SELL_CONFIRM, 1, true, yn_state == 1)
+            } else {
+                (PAGE_SELL_LIST, 1, true, false)
+            }
+        }
         _ => (PAGE_CLOSED, 0, false, false),
     };
     s.page = page;
@@ -1230,7 +1248,10 @@ mod tests {
         // Gil = 500, O'aka 70% discount.
         f.u32(0x0113_07d8, 500);
         f.i32(ATEL_SHOP_RATIO, 70);
-        // Inventory: slot 0 = Potion (0x2000) x 3, slot 1 = Phoenix Down (0x2006) x 99.
+        // Inventory: zero full ITEM_IDS (112 x u16) + ITEM_COUNTS (112 x u8) + USE_ITEM (0xff) so Fake::read succeeds.
+        f.put(0x0113_095c, &[0u8; 224]);
+        f.put(0x0113_0b5c, &[0u8; 112]);
+        f.u16(0x0112_c948, 0xff);
         f.u16(0x0113_095c, 0x2000);
         f.u16(0x0113_095c + 2, 0x2006);
         f.u8(0x0113_0b5c, 3);
