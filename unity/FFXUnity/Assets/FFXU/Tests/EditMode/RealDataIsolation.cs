@@ -16,6 +16,7 @@ using FFXU.Runtime.Looks;
 using FFXU.Runtime.Looks.AntiAliasing;
 using FFXU.Runtime.Looks.Fire;
 using FFXU.Runtime.Looks.FrameGen;
+using FFXU.Runtime.Looks.ModelDetail;
 using FFXU.Runtime.Looks.Upscale;
 using FFXU.Runtime.Saves;
 using FFXU.Runtime.UI;
@@ -133,6 +134,7 @@ public sealed class RealDataIsolation
         FireLook.Override = null;
         MovieFrameGenRuntime.ResetForTest(null, false);
         MovieFrameGenResources.SetSupportedForTest(null);
+        ModelDetailSettings.ResetForTest();
         UpscalerRuntime.SetOverride(null);
         UpscalerRuntime.Apply(new UpscaleSettings());
         UpscalerRuntime.MovieTargetOverride = default;
