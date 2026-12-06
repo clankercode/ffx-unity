@@ -17,6 +17,8 @@ namespace FFXU.Runtime
     [DefaultExecutionOrder(1113)]
     internal sealed class SkyToggleSelfTest : MonoBehaviour
     {
+        private readonly SelfTestProgress _stall = new("SkyToggle");
+        private int _waitSerial;
         private bool _finished;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -96,7 +98,7 @@ namespace FFXU.Runtime
 
         private IEnumerator WaitFor(double deadline, Func<Api.Snapshot, bool> ready, string what)
         {
-            long last = -1; double lastAt = Time.realtimeSinceStartupAsDouble;
+            int serial = ++_waitSerial;
             while (true)
             {
                 double now = Time.realtimeSinceStartupAsDouble;
@@ -104,8 +106,8 @@ namespace FFXU.Runtime
                 if (GameHost.Instance is { Error: { Length: > 0 } error }) { Finish(false, $"the game failed: {error}"); yield break; }
                 if (GameHost.Instance?.View.Current is { } s)
                 {
-                    if (s.Update != last) { last = s.Update; lastAt = now; }
-                    else if (now - lastAt > 5) { Finish(false, $"waiting for {what}: no game update for 5 s (update {last})"); yield break; }
+                    if (_stall.Check(now, what, serial, $"{what}: a game update"))
+                    { Finish(false, _stall.Message); yield break; }
                     if (ready(s)) yield break;
                 }
                 yield return null;

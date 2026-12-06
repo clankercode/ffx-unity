@@ -24,7 +24,11 @@ namespace FFXU.Runtime.Looks.AmbientOcclusion
         public static string Label(bool setting, bool classic, bool commandLine) =>
             classic ? "Off (Classic look)" : (setting ? "On" : "Off") + (commandLine ? " (this run)" : "");
 
-        /// <summary>Parses a <c>--ao=</c> or <c>--ssao=</c> token; returns false when null, empty, or unknown.</summary>
+        /// <summary>
+        /// Parses a <c>--ao=</c> or <c>--ssao=</c> token; returns false when null, empty, or unknown. The setting is
+        /// on or off: there are no quality levels, so <c>low</c> and <c>high</c> are unknown (lane B130: both used to
+        /// mean On, which promised a choice that did not exist).
+        /// </summary>
         public static bool TryParse(string? value, out bool enabled)
         {
             enabled = false;
@@ -35,8 +39,6 @@ namespace FFXU.Runtime.Looks.AmbientOcclusion
                 case "1":
                 case "true":
                 case "yes":
-                case "high":
-                case "low":
                     enabled = true;
                     return true;
                 case "off":
@@ -51,9 +53,25 @@ namespace FFXU.Runtime.Looks.AmbientOcclusion
             }
         }
 
-        /// <summary>Parses <paramref name="value"/> or returns <paramref name="fallback"/> when absent or unknown.</summary>
-        public static bool Parse(string? value, bool fallback) =>
-            TryParse(value, out bool parsed) ? parsed : fallback;
+        private static string? _warnedValue;
+        private static bool _warnedFallback;
+
+        /// <summary>Parses <paramref name="value"/> or returns <paramref name="fallback"/> when absent or unknown (an
+        /// unknown value is logged once per distinct value/fallback so repeated settings reads do not spam the log).</summary>
+        public static bool Parse(string? value, bool fallback)
+        {
+            if (TryParse(value, out bool parsed)) return parsed;
+            if (!string.IsNullOrWhiteSpace(value) && (_warnedValue != value || _warnedFallback != fallback))
+            {
+                _warnedValue = value;
+                _warnedFallback = fallback;
+                UnityEngine.Debug.LogWarning($"ffx: --ao={value} is not on or off; ambient occlusion keeps its setting ({(fallback ? "On" : "Off")})");
+            }
+            return fallback;
+        }
+
+        /// <summary>Tests: clear the deduplication state for unknown <c>--ao=</c> warnings.</summary>
+        internal static void ResetWarningForTest() => _warnedValue = null;
 
         /// <summary>Command-line override for this run (<c>--ao=</c> or <c>--ssao=</c>), or null when unset.</summary>
         public static bool? CommandLineOverride() =>

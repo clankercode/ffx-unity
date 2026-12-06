@@ -873,6 +873,23 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Turn the camera at Luca's docks and Besaid: does the reflection ever pop in late, flicker, or go black?
     Result:
 
+125. **Fewer hitches: bug reports, the Esc menu, restoring from minimized** (lane B129 `ui-hitches`; landed 015138f9;
+     next build). Filing a bug report (Insert, then Ctrl+Enter) no longer stalls on its pictures; the first Esc open
+     in a room and the first open after a UI-scale or window-size change no longer make their map still and
+     backdrops on the open frame; restoring the window from minimized no longer waits up to 50 ms for fresh effects.
+     The room map and minimap keep their animated water and fire after F7 or a Foliage change. Try: file a report,
+     open Esc right after loading a save, change Settings › Display › UI scale then press Esc, minimize and restore.
+     Any stutter left? One known: the quick save's notice picture still decodes on the main thread (about 12 ms).
+     Result:
+
+126. **Battles without repeated errors; the 3D spoils and loading models after a fade** (lane B130
+     `log-exceptions`; landed 268083f3; next build). Every battle used to log about 300 copies of one error from the
+     CTB portraits after the first fiend faded (unseen, but it cost work each frame); now none. The loading screen's
+     model and the results screen's 3D spoils rebuild their draw lists when a material goes away, instead of
+     throwing. Try: a few battles with fiends dying, then the results screen; anything drawn wrong or missing in the
+     CTB portraits, the spoils or a loading screen? (Release checks now fail on a repeated exception in a log.)
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

@@ -1,7 +1,8 @@
 <!--
   Managed code stripping (IL2CPP builds, lane B78: FFXU_BACKEND=il2cpp tools/unity.sh build linux64).
   These assemblies reach their own types by reflection: MoonSharp's interop and modules (Lua mods), Newtonsoft.Json
-  (JSON rows), StateOverlay's snapshot dump, PcMenuJit's method lookups, the settings code. Keep them whole so a
+  (JSON rows), StateOverlay's snapshot dump, PcMenuJit's method lookups, the settings code, SsaoSelfTest's tune grid
+  (URP's SSAO settings, lane B130). Keep them whole so a
   stricter stripping level can't remove what only reflection uses. Mono builds don't strip and ignore this file.
 -->
 <linker>
@@ -12,4 +13,9 @@
   <assembly fullname="FFXU.Modding" preserve="all"/>
   <assembly fullname="MoonSharp.Interpreter" preserve="all"/>
   <assembly fullname="Newtonsoft.Json" preserve="all"/>
+  <!-- lane B130: SsaoSelfTest's tune grid sets URP's private SSAO settings (m_Settings and its fields) by reflection -->
+  <assembly fullname="Unity.RenderPipelines.Universal.Runtime">
+    <type fullname="UnityEngine.Rendering.Universal.ScreenSpaceAmbientOcclusion" preserve="all"/>
+    <type fullname="UnityEngine.Rendering.Universal.ScreenSpaceAmbientOcclusionSettings" preserve="all"/>
+  </assembly>
 </linker>

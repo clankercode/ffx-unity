@@ -48,16 +48,19 @@
 //! (unless `FFXU_HIDDEN_KEEP_DRAW=1`), `ffx_host::vfx` is disabled at the
 //! boundary so `PhyreScene_DrawMostVFX` does not waste CPU reading cleared
 //! dynamic vertex buffers or push empty particle draws into `vfx`. When
-//! `ffxu_set_hidden(g, 0)` clears the flag on restore, it waits briefly (at
-//! most 50 ms) for the first shown frame to run `FILL_KICK` and publish its
-//! fresh `DrawMostVFX` capture so the first restored picture never draws
-//! missing effects.
+//! `ffxu_set_hidden(g, 0)` clears the flag on restore, it returns immediately
+//! without sleeping on Unity's main thread (lane B129) and records a pending
+//! restore marker cleared once the first shown frame runs `FILL_KICK` and
+//! publishes its fresh `DrawMostVFX` capture (or after 2 shown boundaries /
+//! 100 ms fallback). Unity's `EffectDrawView` polls `ffxu_hidden_restore_ready`
+//! and holds its last valid effects (or skips drawing in a new room) until ready.
 //!
 //! `FFXU_HIDDEN_KEEP_DRAW=1` (Unity's `--hidden-keep-draw`) keeps every
 //! skipped call while hidden (an A/B).
 
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use ffx_host::exec::{Exec, Next};
 use ffx_host::table::{Args, Link, Ret, Table};
@@ -73,8 +76,9 @@ pub const RENDER_SHADOW: u32 = 0x0065_3600;
 /// `PhyreScene_DrawMostVFX(scene)` (thiscall): counts fresh shown captures.
 pub const DRAW_MOST_VFX: u32 = crate::world_skip::DRAW_MOST_VFX;
 
-/// Maximum time a restore waits for one shown frame to publish fresh effects.
-const RESTORE_WAIT: Duration = Duration::from_millis(50);
+/// Safety cap (ms) after which a pending restore marks itself ready even if
+/// the game thread is paused or on a screen that never runs `DrawMostVFX`.
+const RESTORE_TIMEOUT_MS: u64 = 100;
 
 /// What Unity asked for (`ffxu_set_hidden`), at any time.
 static ASKED: AtomicBool = AtomicBool::new(false);
@@ -90,6 +94,16 @@ static SKIPPED_MESHES: AtomicU64 = AtomicU64::new(0);
 static SKIPPED_SHADOWS: AtomicU64 = AtomicU64::new(0);
 static FRESH_VFX_FRAMES: AtomicU64 = AtomicU64::new(0);
 static SHOWN_BOUNDARIES: AtomicU64 = AtomicU64::new(0);
+static RESTORE_PENDING: AtomicBool = AtomicBool::new(false);
+static RESTORE_VFX0: AtomicU64 = AtomicU64::new(0);
+static RESTORE_SHOWN0: AtomicU64 = AtomicU64::new(0);
+static RESTORE_SINCE_MS: AtomicU64 = AtomicU64::new(0);
+static EPOCH: OnceLock<Instant> = OnceLock::new();
+
+fn now_ms() -> u64 {
+    let start = EPOCH.get_or_init(Instant::now);
+    u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
 
 /// Hooks the boundary and the skipped calls (before the boot).
 pub fn register(table: &mut Table) {
@@ -118,40 +132,62 @@ pub fn keeps_draw(v: Option<&std::ffi::OsStr>) -> bool {
     v.is_some_and(|v| v == "1")
 }
 
-/// Clears the asked and latched hidden flags (on boot and game stop so the
-/// process-wide atomics can never stick across runs).
+/// Clears the asked, latched and restore-pending flags (on boot and game stop
+/// so the process-wide atomics can never stick across runs).
 pub fn reset() {
     ASKED.store(false, Ordering::Release);
     FRAME_HIDDEN.store(false, Ordering::Release);
+    RESTORE_PENDING.store(false, Ordering::Release);
 }
 
 /// Unity's word: the window is minimized (true) or shown again (false).
 /// Takes effect at the next frame boundary.
 pub fn set_hidden(on: bool) {
     ASKED.store(on, Ordering::Release);
+    if on {
+        RESTORE_PENDING.store(false, Ordering::Release);
+    }
 }
 
-/// Sets the hidden flag; when restoring from a hidden frame while the game is
-/// running and unpaused, waits up to [`RESTORE_WAIT`] for the first shown
-/// frame to publish its effect capture so the first restored picture never
-/// draws missing particle effects.
+/// Sets the hidden flag without ever blocking Unity's main thread (lane B129).
+/// When restoring from a hidden frame while the game is running and unpaused,
+/// arms [`restore_ready`] so `EffectDrawView` holds its last valid capture (or
+/// skips stale draws) until the first shown frame publishes fresh effects.
 pub fn set_hidden_wait(on: bool, can_wait: bool) {
     let vfx0 = FRESH_VFX_FRAMES.load(Ordering::Acquire);
     let shown0 = SHOWN_BOUNDARIES.load(Ordering::Acquire);
     let was_frame = FRAME_HIDDEN.load(Ordering::Acquire);
     let was = ASKED.swap(on, Ordering::AcqRel);
     if on || !was || !was_frame || !can_wait || KEEP_DRAW.load(Ordering::Relaxed) {
+        RESTORE_PENDING.store(false, Ordering::Release);
         return;
     }
-    let deadline = Instant::now() + RESTORE_WAIT;
-    while Instant::now() < deadline {
-        if FRESH_VFX_FRAMES.load(Ordering::Acquire) > vfx0
-            || SHOWN_BOUNDARIES.load(Ordering::Acquire) >= shown0.saturating_add(2)
-        {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(1));
+    RESTORE_VFX0.store(vfx0, Ordering::Release);
+    RESTORE_SHOWN0.store(shown0, Ordering::Release);
+    RESTORE_SINCE_MS.store(now_ms(), Ordering::Release);
+    RESTORE_PENDING.store(true, Ordering::Release);
+}
+
+/// True once the first shown frame after a restore has published its fresh
+/// effect capture (or 2 shown boundaries / [`RESTORE_TIMEOUT_MS`] have elapsed,
+/// or no restore is pending). Lock-free and non-blocking.
+#[must_use]
+pub fn restore_ready() -> bool {
+    if !RESTORE_PENDING.load(Ordering::Acquire) {
+        return true;
     }
+    if ASKED.load(Ordering::Acquire) {
+        RESTORE_PENDING.store(false, Ordering::Release);
+        return true;
+    }
+    let done = FRESH_VFX_FRAMES.load(Ordering::Acquire) > RESTORE_VFX0.load(Ordering::Acquire)
+        || SHOWN_BOUNDARIES.load(Ordering::Acquire)
+            >= RESTORE_SHOWN0.load(Ordering::Acquire).saturating_add(2)
+        || now_ms().saturating_sub(RESTORE_SINCE_MS.load(Ordering::Acquire)) >= RESTORE_TIMEOUT_MS;
+    if done {
+        RESTORE_PENDING.store(false, Ordering::Release);
+    }
+    done
 }
 
 /// What Unity last asked for.
@@ -326,6 +362,50 @@ mod tests {
         assert!(vfx_enabled_for(true, true, true));
         assert!(!vfx_enabled_for(false, false, false));
         assert!(!vfx_enabled_for(false, true, true));
+    }
+
+    #[test]
+    fn restore_never_blocks_and_tracks_fresh_vfx_or_two_shown_boundaries() {
+        let _t = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        reset();
+        KEEP_DRAW.store(false, Ordering::Relaxed);
+        assert!(restore_ready());
+
+        // Enter hidden frame, then restore with can_wait = true: must return immediately without sleeping.
+        set_hidden_wait(true, true);
+        latch();
+        let t0 = Instant::now();
+        set_hidden_wait(false, true);
+        assert!(
+            t0.elapsed().as_millis() < 10,
+            "restore must not sleep on the caller thread"
+        );
+        assert!(!restore_ready(), "pending until fresh VFX or 2 shown boundaries");
+
+        // 1 shown boundary without VFX is still pending.
+        latch();
+        assert!(!restore_ready());
+
+        // Fresh VFX capture resolves restore immediately.
+        FRESH_VFX_FRAMES.fetch_add(1, Ordering::Release);
+        assert!(restore_ready());
+
+        // Two shown boundaries (Title / FMV / Esc menu with no DrawMostVFX) also resolve restore.
+        set_hidden_wait(true, true);
+        latch();
+        set_hidden_wait(false, true);
+        assert!(!restore_ready());
+        latch();
+        assert!(!restore_ready());
+        latch();
+        assert!(restore_ready());
+
+        // Restoring while paused (can_wait = false) is immediately ready.
+        set_hidden_wait(true, true);
+        latch();
+        set_hidden_wait(false, false);
+        assert!(restore_ready());
+        reset();
     }
 
     #[test]

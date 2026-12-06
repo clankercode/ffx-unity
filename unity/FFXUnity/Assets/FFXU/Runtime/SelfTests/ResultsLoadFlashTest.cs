@@ -48,6 +48,7 @@ namespace FFXU.Runtime.SelfTests
         private bool _started, _finished;
         private int _totalShownFrames, _totalFlashEvents;
         private float _overallMaxAlpha;
+        private readonly SelfTestProgress _stall = new("ResultsLoadFlash");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -108,7 +109,13 @@ namespace FFXU.Runtime.SelfTests
             _csv = new StreamWriter(_logPath) { AutoFlush = true };
             _csv.WriteLine("battle_idx,speed,always1x,frame,real_time_s,dt_ms,update,world_level,map_level,battle,map_change,scene_loading,map_loading,chars_loading,player_control,fading,results_open,results_state,view_open,backdrop_open,waiting,shown,alpha");
 
-            while (!Late() && !CleanField(host)) yield return null;
+            while (!Late() && !CleanField(host))
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (_stall.Check(now, "rlf initial field", 0, SelfTestProgress.BootStallSeconds, "a clean field with player control"))
+                { Finish(false, _stall.Message); yield break; }
+                yield return null;
+            }
             if (Late()) { Finish(false, "initial field never settled"); yield break; }
             // Let showcase spare stage so any flash shows the full loading screen (black + rotating item).
             var screen = LoadingScreen.Instance;
@@ -138,9 +145,6 @@ namespace FFXU.Runtime.SelfTests
                 { Finish(false, $"battle #{b + 1} refused: {host.Game.LastError}"); yield break; }
 
                 // Wait for battle to start and battle arena to draw cleanly.
-                double battleStartWait = Time.realtimeSinceStartupAsDouble;
-                uint lastUpdate = host.View.Current.Update;
-                double progressAt = battleStartWait;
                 bool sawBattle = false, sawCleanBattle = false;
                 string battleLevel = "";
                 double cleanBattleAt = -1;
@@ -165,10 +169,8 @@ namespace FFXU.Runtime.SelfTests
                     var ui = Ui.Instance;
                     if (s == null || world == null) continue;
                     double now = Time.realtimeSinceStartupAsDouble;
-
-                    if (s.Update != lastUpdate) { lastUpdate = s.Update; progressAt = now; }
-                    else if (now - progressAt > 12.0)
-                    { Finish(false, $"battle #{b + 1} stalled at update {s.Update} (level={s.World.Level}, map={world.MapLevel}, battle={s.World.Battle})"); yield break; }
+                    if (_stall.Check(now, $"rlf battle {b + 1}", s.Update, 12, "the battle to keep updating (battle animation)"))
+                    { Finish(false, _stall.Message); yield break; }
 
                     bool battle = s.World.Battle;
                     var end = s.Menus.BattleEnd;
@@ -391,6 +393,8 @@ namespace FFXU.Runtime.SelfTests
                 var world = StateView3D.Instance;
                 if (s == null || world == null) continue;
                 double now = Time.realtimeSinceStartupAsDouble;
+                if (_stall.Check(now, "rlf room change", s.Update, 30, "the destination room to load"))
+                { Finish(false, _stall.Message); yield break; }
                 if (s.World.Level != fromLevel && MapPrefetch.IsMapLevel(s.World.Level))
                 {
                     if (!leftOld) { leftOld = true; began = now; toLevel = s.World.Level; }

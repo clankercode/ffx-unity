@@ -1,6 +1,9 @@
 // FFXU (lane B29, message-text): the game's first button prompt, drawn for the keyboard and for each pad.
 #nullable enable
+using System;
 using System.IO;
+using FFXU.Api;
+using FFXU.Interop;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Text;
 using UnityEngine;
@@ -20,13 +23,12 @@ namespace FFXU.Runtime.SelfTests
     /// </summary>
     internal sealed class ButtonPromptTest : MonoBehaviour
     {
-        private const double StallSeconds = 10, LimitSeconds = 400;
+        private const double LimitSeconds = 400;
         private static readonly PromptDevice[] Devices = { PromptDevice.Keyboard, PromptDevice.Xbox, PromptDevice.PlayStation };
-        private double _started, _progress, _nextPress, _nextTap;
-        private uint _lastUpdate;
+        private readonly SelfTestProgress _stall = new("ButtonPrompt");
+        private double _started, _nextPress, _nextTap;
         private int _shot = -1, _wait, _presses;
-        private double _titleAt, _nextLog, _walkAt;
-        private Vector3 _walkFrom;
+        private double _titleAt, _nextLog;
         private string _dir = "", _line = "";
         private string? _inject;
         private bool _pressed, _done;
@@ -39,7 +41,7 @@ namespace FFXU.Runtime.SelfTests
 
         private void Start()
         {
-            _started = _progress = Time.realtimeSinceStartupAsDouble + 120; // the boot
+            _started = Time.realtimeSinceStartupAsDouble + 120; // the boot
             string arg = GameSettings.Arg("prompt-shots") ?? "button-prompt";
             _dir = Path.GetFullPath(Path.IsPathRooted(arg) ? arg : Path.Combine(Paths.Data, arg));
             Directory.CreateDirectory(_dir);
@@ -50,11 +52,11 @@ namespace FFXU.Runtime.SelfTests
         {
             if (_done) return;
             double now = Time.realtimeSinceStartupAsDouble;
-            if (now - _progress > StallSeconds) { Finish(false, $"stuck {StallSeconds:F0} s"); return; }
             if (now - _started > LimitSeconds) { Finish(false, $"no button prompt in {LimitSeconds:F0} s"); return; }
             if (GameHost.Instance is not { Started: true, Game: not null } host || Ui.Instance is not { } ui) return;
             if (host.View.Current is not { } s) return;
-            if (s.Update != _lastUpdate) { _lastUpdate = s.Update; _progress = now; }
+            Watch(host, ui, s, now);
+            if (_done) return;
             if (_shot >= 0) { Shoot(ui, now); return; }
             // _titleAt: the last frame the title was not up (so the title has stood still since then)
             if (ui.Messages.TitleChoices.Cursor < 0 || s.World.Fading || StateView3D.Instance?.MapLevel != s.World.Level) _titleAt = now;
@@ -71,7 +73,6 @@ namespace FFXU.Runtime.SelfTests
             if (!_pressed)
             {
                 if (ui.Messages.TitleChoices.Cursor < 0 || s.World.Fading || StateView3D.Instance?.MapLevel != s.World.Level) return;
-                _progress = now;
                 // a touch on New Game (as the fade check does), again every 1.5 s until the title has gone
                 if (now - _titleAt < 1 || now < _nextPress || !MessageFadeTest.PressRow(ui.Messages.TitleChoices, 0)) return;
                 _nextPress = now + 1.5;
@@ -82,7 +83,6 @@ namespace FFXU.Runtime.SelfTests
             if (Media.MovieView.Instance is { IsActive: true } movie)
             {
                 if (now >= _nextTap) { movie.Skip(); _nextTap = now + 1; }
-                _progress = now;
                 return;
             }
             foreach (var m in s.Messages)
@@ -105,13 +105,9 @@ namespace FFXU.Runtime.SelfTests
             // has not moved the player for 5 s is stuck (the game still updating is not progress then)
             if (s.World.PlayerControl && s.Messages.Count == 0)
             {
-                var at = s.Actors.Find(a => a.Player)?.Position;
-                if (at is { } p && (_walkAt == 0 || (p - _walkFrom).sqrMagnitude > 1e-4f)) { _walkFrom = p; _walkAt = now; }
-                if (_walkAt > 0 && now - _walkAt > 5) { Finish(false, $"the walk has not moved for 5 s on map {s.World.Map} at {_walkFrom}"); return; }
                 host.Tap(0xc8, 0.2);
                 return;
             }
-            _walkAt = 0;
             // the choices (first row) and the talking, as a player taps through them
             if (now >= _nextTap && s.Messages.Exists(m => m.State == 2 && ((m.Mode & 0x10) != 0 || m.Choice >= 0)))
             {
@@ -120,13 +116,80 @@ namespace FFXU.Runtime.SelfTests
             }
         }
 
+        /// <summary>
+        /// One stall rule for every stage: the stage and what moves in it. The overall 400 s limit stays as the last
+        /// resort. A title load, a movie and the opening's scene transitions are long-wait steps with their own limits.
+        /// </summary>
+        private void Watch(GameHost host, Ui ui, Snapshot s, double now)
+        {
+            string step;
+            string waiting;
+            long motion = 0;
+            double limit = 0;
+            bool titleReady = ui.Messages.TitleChoices.Cursor >= 0 && !s.World.Fading
+                && StateView3D.Instance?.MapLevel == s.World.Level;
+
+            if (_shot >= 0)
+            {
+                step = $"button-prompt picture {_shot}";
+                waiting = $"the {Devices[Math.Min(_shot, Devices.Length - 1)]} button labels to be drawn";
+                motion = _wait;
+            }
+            else if (!_pressed)
+            {
+                if (!titleReady)
+                {
+                    step = "button-prompt title load";
+                    waiting = "the title and its native cursor";
+                    limit = SelfTestProgress.BootStallSeconds;
+                }
+                else
+                {
+                    step = "button-prompt New Game";
+                    waiting = "New Game to leave the title after a touch";
+                    limit = 15; // one touch every 1.5 s; a broken press fails here, not at 400 s
+                }
+            }
+            else if (Media.MovieView.Instance is { IsActive: true })
+            {
+                step = "button-prompt movie";
+                waiting = "the movie to skip";
+                limit = 30;
+            }
+            else if (s.World.PlayerControl && s.Messages.Count == 0)
+            {
+                step = $"button-prompt walk on map {s.World.Map}";
+                waiting = "the player to move or a button prompt to open";
+                var at = s.Actors.Find(a => a.Player)?.Position;
+                if (at is { } p)
+                    motion = SelfTestProgress.Combine(
+                        SelfTestProgress.Combine(Mathf.RoundToInt(p.x * 100), Mathf.RoundToInt(p.y * 100)),
+                        Mathf.RoundToInt(p.z * 100));
+            }
+            else
+            {
+                step = $"button-prompt scene on map {s.World.Map}";
+                waiting = "a button prompt in a message window";
+                long state = s.Messages.Count;
+                foreach (var m in s.Messages)
+                    state = SelfTestProgress.Combine(state,
+                        SelfTestProgress.Combine(m.Window, m.State + 257 * m.Mode + 65537 * m.Choice));
+                motion = state;
+                limit = 30;
+            }
+
+            bool stalled = limit > 0
+                ? _stall.Check(now, step, motion, limit, waiting)
+                : _stall.Check(now, step, motion, waiting);
+            if (stalled) Finish(false, _stall.Message);
+        }
+
         /// <summary>One device a few frames: set it, let the window draw, take the picture, check the drawn text.</summary>
         private void Shoot(Ui ui, double now)
         {
             if (_shot >= Devices.Length) { Finish(true, $"\"{MessageView.Clean(_line)}\" named on {Devices.Length} devices"); return; }
             var device = Devices[_shot];
             if (_wait == 0) ButtonGlyphs.UseForTest(device);
-            _progress = now;
             if (++_wait < 6) return; // the next render takes the new labels; the frame after shows them
             string drawn = _inject != null ? "(the check's window)" : ui.Messages.Body.Replace('\n', ' ');
             string plain = MessageView.Clean(_line).Replace('\n', ' ');

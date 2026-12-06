@@ -158,17 +158,20 @@ targets.
 
 The first open is as warm as the rest of the menu's: the warm-up shows the
 rail's lines with their sample text (their glyphs and font sizes are made
-then, not at the first open), and `MapView.KeepStill` keeps a still at the
-rail's own size: drawn when the first room with a map is in, and again when
-the rail changes size (a still's first draw at a size is that size's one-time
-cost: paid there, not at an open). The game's place name is read
+then, not at the first open), `PauseInfoView.SyncClosedLayout` keeps the
+off-screen rail block and map frame laid out when the window or UI scale
+changes while closed, and `MapView.KeepStill` pre-warms the room's still off
+the open frame (lane B129; all `PcMenuBackdrop`, `MapBackdrop`, and
+`ResultsBackdropCapture` targets also stagger-prepare and resize off the open
+frame, at most one target per frame). The game's place name is read
 on a worker as soon as the game names the place, a few frames into a room
 (`Ui.PlaceNow`: the game's first read opens its macro dictionary, which is not
 a frame's work, under the lock the text calls take: asked for only at an open, it
 held that open's frame for 8 ms on x-left); if it is still being read at an open,
 the rail takes its lines again when it has come (`PauseInfoView.Refresh`).
 The PC menu bench's open gate (the menu's own share ≤ 1 ms) leaves the still's
-time out of frame +1 and reports it as `still_ms` (about 1 ms warm).
+time out of frame +1 and gates `still_ms` separately (≤ max(3, gate) ms) across
+cold, warm and post-UI-scale opens.
 
 The **bug report** box (`Runtime/Debug/BugReports.cs` (`FFXU.Runtime.BugReports`, the Insert key) is the
 Esc menu's neighbour: `docs/dev-tools.md`, "In-game bug report".

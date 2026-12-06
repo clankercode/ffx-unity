@@ -52,7 +52,9 @@ namespace FFXU.Runtime
         private int _costSeconds;
         private bool _finish;
         private string _where = "starting";
-        private double _progress;
+        private int _progressVersion;
+        private bool _progressSeen;
+        private readonly SelfTestProgress _stall = new("OpsCameras");
         private readonly StringBuilder _report = new StringBuilder();
         private ClipWriter? _clip;
 
@@ -80,15 +82,18 @@ namespace FFXU.Runtime
 
         private void OnDestroy() => _input.Dispose();
 
-        private void Progress(string where) { _where = where; _progress = Time.realtimeSinceStartupAsDouble; }
+        private void Progress(string where) { _where = where; _progressVersion++; _progressSeen = true; }
 
-        /// <summary>The stall rule: no progress for <see cref="StallSeconds"/> fails the check where it stands.</summary>
+        /// <summary>The stall rule: no progress for the configured limit fails the check where it stands.</summary>
         private IEnumerator Watch()
         {
-            _progress = Time.realtimeSinceStartupAsDouble + 120; // the boot and the developer save get two minutes
             while (!_finish)
             {
-                if (Time.realtimeSinceStartupAsDouble - _progress > StallSeconds) { Finish(false, $"stuck {StallSeconds:F0} s at: {_where}"); yield break; }
+                double now = Time.realtimeSinceStartupAsDouble;
+                bool stalled = _progressSeen
+                    ? _stall.Check(now, _where, _progressVersion, "the operations/camera step to advance")
+                    : _stall.Check(now, "boot", 0, SelfTestProgress.BootStallSeconds, "the developer save and the field");
+                if (stalled) { Finish(false, _stall.Message); yield break; }
                 yield return null;
             }
         }

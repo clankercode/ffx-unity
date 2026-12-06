@@ -36,6 +36,7 @@ namespace FFXU.Runtime
         private Phase _phase;
         private FfxGame? _game;
         private GameHost? _host;
+        private readonly SelfTestProgress _stall = new("Save");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -106,6 +107,15 @@ namespace FFXU.Runtime
             if (now - _started > 85 || _host.Error.Length != 0)
             { Finish(false, $"{_phase}: {_host.View.Current?.World.Level} {_host.Error}"); return; }
             if (_host.View.Current is not { } s || Ui.Instance?.Flash is not { } flash) return;
+            double stallLimit = _phase switch
+            {
+                Phase.Boot => SelfTestProgress.BootStallSeconds, // the overall 85 s still ends it
+                Phase.Title => 30,
+                Phase.Loaded => 15,
+                _ => 10,
+            };
+            if (_stall.Check(now, (int)_phase, 0, stallLimit, $"the save {_phase} step to finish"))
+            { Finish(false, _stall.Message); return; }
             double elapsed = now - _at;
             var ui = Ui.Instance!;
             bool legacy = GameSettings.Flag("selftest-legacy-save-screen");

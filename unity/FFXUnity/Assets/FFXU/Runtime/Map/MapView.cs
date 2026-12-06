@@ -64,17 +64,20 @@ namespace FFXU.Runtime.RoomMap
         private WalkGeometry? _walk;
         private Bounds _bounds;
         private bool _roomReady, _roomWanted;
-        /// <summary>Lane B111: the pixel size of the last still drawn (<see cref="DrawStill"/>), (-1, -1) before any.</summary>
+        /// <summary>Lane B111/B129: the pixel size and room of the last still drawn (<see cref="DrawStill"/>).</summary>
         private (int Width, int Height) _stillSize = (-1, -1);
+        private string _stillLevel = "";
+        private int _stillMap = -1;
         /// <summary>
-        /// Lane B111 (<see cref="KeepStill"/>): whether the still has the rail's own size; the window and the UI scale it was last
-        /// compared under; and the frames left of a comparison after they changed.
+        /// Lane B111/B129 (<see cref="KeepStill"/>): whether the still has the rail's own size for the current room;
+        /// the window and UI scale it was last compared under; and frames remaining for layout to settle after a change.
         /// </summary>
         private bool _stillFits;
         private int _stillWindowWidth = -1, _stillWindowHeight = -1, _stillChecks;
         private float _stillScale = -1f;
-        private const int StillChecks = 3;
-        private int _roomReadyAt = -1;
+        private int _stillLayout = int.MinValue;
+        private const int StillChecks = 4;
+        private int _roomReadyAt = -1, _lookRevision = -1, _foliageRevision = -1;
         private readonly List<Renderer> _found = new();
         private readonly List<long?> _foundKinds = new();
 
@@ -212,6 +215,8 @@ namespace FFXU.Runtime.RoomMap
                 // lane B111 (pause-info): an automated run shows no minimap, but the Esc menu's still of the room needs the
                 // room read: from the menu's first open on it is, and nothing else of the map runs
                 if (_roomWanted) LoadRoom(game, s);
+                SyncRoomMaterials();
+                _renderer?.TickFilmProbes();
                 KeepStill();
                 return;
             }
@@ -226,6 +231,8 @@ namespace FFXU.Runtime.RoomMap
             bool menu = ui != null && ui.Pause.Blocking || s.Menus.EscMenu;
 
             LoadRoom(game, s);
+            SyncRoomMaterials();
+            _renderer.TickFilmProbes();
             KeepStill(); // lane B111
             Place(game, s);
             UpdateRoomId();
@@ -282,8 +289,13 @@ namespace FFXU.Runtime.RoomMap
             float overscan = e <= 0 ? 1.3f : 1f, super = Mathf.Lerp(1.5f, 1.25f, e);
             int bw = Mathf.Min(Even(pw * overscan * super), 2560), bh = Even(bw * (float)ph / pw);
             int fullW = Even(room.width * scale), fullH = Even(room.height * scale);
-            if (_state.Active) _renderer.EnsureTargets(Mathf.Min(Even(fullW * 1.25f), 2560), Even(Mathf.Min(Even(fullW * 1.25f), 2560) * (float)fullH / fullW), fullW, fullH);
-            else _renderer.EnsureTargets(bw, bh, pw, ph);
+            // Lane B129: size _live targets for the full room map up front and never shrink them back on M close,
+            // so opening or closing the room map allocates zero render targets (DrawRoom/DrawPicture draw centred).
+            int targetW = fullW >= 8 && fullH >= 8 ? Math.Max(fullW, pw) : pw;
+            int targetH = fullW >= 8 && fullH >= 8 ? Math.Max(fullH, ph) : ph;
+            int targetBaseW = fullW >= 8 && fullH >= 8 ? Math.Max(Mathf.Min(Even(fullW * 1.25f), 2560), bw) : bw;
+            int targetBaseH = fullW >= 8 && fullH >= 8 ? Math.Max(Even(Mathf.Min(Even(fullW * 1.25f), 2560) * (float)fullH / fullW), bh) : bh;
+            _renderer.EnsureTargets(targetBaseW, targetBaseH, targetW, targetH);
             float extent = Mathf.Max(_bounds.size.x, _bounds.size.z);
             var frame = new MapFrame
             {
@@ -443,6 +455,8 @@ namespace FFXU.Runtime.RoomMap
                 : Array.Empty<Vector3>();
             _roomReady = _walk != null || _renderer.RoomParts > 0;
             _roomReadyAt = Time.frameCount;
+            _lookRevision = Looks.LiveLook.Revision;
+            _foliageRevision = Looks.Foliage.FoliageRuntime.MaterialRevision;
             _snap = true;
             Name();
             Debug.Log($"ffx: map: {level}: {_renderer.RoomParts} room part(s) with {_renderer.RoomLayers} blended layer(s), {_renderer.FloorTriangles} floor triangle(s), {_data?.Exits.Length ?? 0} exit(s)");
@@ -474,6 +488,7 @@ namespace FFXU.Runtime.RoomMap
         {
             _place = int.MinValue; _fallbackName = ""; _outline = Array.Empty<Vector3>();
             _level = ""; _map = -1; _data = null; _walk = null; _roomReady = false; _labelCount = 0; _exitNames = Array.Empty<string?>();
+            _stillFits = false; _stillLevel = ""; _stillMap = -1; _stillChecks = 0;
             _renderer?.SetRoom(null);
             _renderer?.SetWalk(null);
             _backdrop?.Off();
@@ -576,9 +591,25 @@ namespace FFXU.Runtime.RoomMap
         /// which belong to it (the minimap's are not touched); the picture stays until the next call. Null when the room's
         /// map is not in. <paramref name="scale"/>: screen pixels per panel unit (the markers' size, as the room map's).
         /// </summary>
+        /// <summary>
+        /// Lane B129: when F7 (<see cref="Looks.LiveLook.Revision"/>) or Foliage/Path quality
+        /// (<see cref="Looks.Foliage.FoliageRuntime.MaterialRevision"/>) swaps the room's material instances in place,
+        /// rebinds <see cref="MapRenderer"/>'s texture tracker to the live materials so animated textures keep running.
+        /// </summary>
+        private void SyncRoomMaterials()
+        {
+            if (!_roomReady || _renderer == null) return;
+            int look = Looks.LiveLook.Revision, foliage = Looks.Foliage.FoliageRuntime.MaterialRevision;
+            if (look == _lookRevision && foliage == _foliageRevision) return;
+            _lookRevision = look;
+            _foliageRevision = foliage;
+            _renderer.RebindMaterials();
+        }
+
         internal RenderTexture? DrawStill(int width, int height, float scale)
         {
             if (!_roomReady || _renderer == null || !_renderer.Ready || width < 8 || height < 8) return null;
+            SyncRoomMaterials();
             float aspect = (float)width / height;
             float yaw = _walk is { Hull: { Length: >= 3 } floor } ? MapPose.YawToFill(floor, RoomPitch, aspect, _yaw) : _yaw;
             MapPose fit;
@@ -616,38 +647,49 @@ namespace FFXU.Runtime.RoomMap
         /// </summary>
         internal static Func<float>? StillScale;
 
+        /// <summary>Lane B129 review: the Esc rail's layout revision while shut (its lines were laid out anew): the still
+        /// kept is measured again when it changes.</summary>
+        internal static Func<int>? StillLayout;
+
         /// <summary>
-        /// Lane B111 (pause-info): a still's first draw at a size is that size's one-time cost on the main thread (its
-        /// targets, the graphics API's first use of them: 4 ms on the test boxes, 7 on x-left). So from two frames after a
-        /// room is in, the size of the last still drawn (<see cref="_stillSize"/>) is compared with the size the Esc menu's
-        /// rail shows stills at (<see cref="StillSize"/>): where they differ (the first room with a map, a rail that was not
-        /// laid out yet, a resized window, another UI scale), the still is drawn there. That is spent where the room's own
-        /// loading still settles, or in a frame of play after a resize, not at the menu's open: the open finds it made and
-        /// draws in about 1 ms. The rail's size follows the window and the UI scale alone, so the rail's layout is read only
-        /// until the still has its size and, for <see cref="StillChecks"/> frames, after the window or the scale changed (the
-        /// layout follows the window a frame later). While the menu is shut and neither changed, this is three compares.
+        /// Lane B111/B129 (pause-info): pre-allocates and warms the Esc menu's still off the open frame — once per room
+        /// (after film probes finish and two frames after room load) and once after any window-size or UI-scale change
+        /// (waiting <see cref="StillChecks"/> frames so <see cref="UI.PauseInfoView.SyncClosedLayout"/> and Yoga finish
+        /// laying out the rail first). While the room, window and scale are unchanged, this is four compares.
         /// </summary>
         private void KeepStill()
         {
-            if (!_roomReady || StillSize == null) return;
+            if (!_roomReady || StillSize == null || BugReports.MapReadPending) return;
+            if (_renderer != null && _renderer.FilmProbesPending) return;
             int width = Screen.width, height = Screen.height;
             float scale = StillScale?.Invoke() ?? 1f;
-            if (_stillChecks == 0)
+            int layout = StillLayout?.Invoke() ?? 0;
+            bool layoutChanged = width != _stillWindowWidth || height != _stillWindowHeight || Mathf.Abs(scale - _stillScale) >= 1e-4f
+                || layout != _stillLayout;
+            bool roomChanged = _stillLevel != _level || _stillMap != _map;
+            if (layoutChanged)
             {
-                if (_stillFits && width == _stillWindowWidth && height == _stillWindowHeight && scale == _stillScale) return;
+                _stillWindowWidth = width; _stillWindowHeight = height; _stillScale = scale; _stillLayout = layout;
+                _stillFits = false;
                 _stillChecks = StillChecks;
             }
+            else if (_stillChecks == 0)
+            {
+                if (_stillFits && !roomChanged) return;
+                _stillChecks = 1;
+            }
             if (Time.frameCount < _roomReadyAt + 2) return;
+            if (_stillChecks > 1) { _stillChecks--; return; }
             var size = StillSize();
             if (size.Width < 8 || size.Height < 8) return; // the rail is not laid out yet: asked again next frame
-            if (size != _stillSize)
+            if (size != _stillSize || roomChanged)
             {
-                if (DrawStill(size.Width, size.Height, 1f) == null) return; // the room's map is not in yet
-                Debug.Log($"ffx map: the Esc menu's still kept at {size.Width}x{size.Height}"); // lane B123: once per size
+                if (DrawStill(size.Width, size.Height, scale) == null) return; // the room's map is not in yet
+                _stillLevel = _level; _stillMap = _map;
+                Debug.Log($"ffx map: the Esc menu's still kept at {size.Width}x{size.Height} ({_level})");
             }
-            if (--_stillChecks != 0) return;
+            _stillChecks = 0;
             _stillFits = true;
-            _stillWindowWidth = width; _stillWindowHeight = height; _stillScale = scale;
         }
 
         // ---- the cameras ----------------------------------------------------------------------------------------------
