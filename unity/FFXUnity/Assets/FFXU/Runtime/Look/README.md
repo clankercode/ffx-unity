@@ -13,6 +13,7 @@ look data).
 | Test view | `LookTest.cs` | `--look-test=...`: pictures and costs (dev builds) |
 | Live look | `LiveLook/` | The one Classic / Remastered state: F7, Settings › Graphics › Look, `--look=` (lane B67) |
 | Water | `Water/` | The game's water, clear by depth and with real (planar mirror) reflections, Remastered only (lane R11) |
+| Model detail | `ModelDetail/` | Smooth hands (Loop subdivision, default On) and experimental high-detail field models (`c10x`) (lanes B90, B116) |
 
 ## Caustics
 

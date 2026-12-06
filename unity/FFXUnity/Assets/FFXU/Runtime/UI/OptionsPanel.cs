@@ -222,6 +222,23 @@ namespace FFXU.Runtime.UI
                 if (Looks.LiveLook.Classic || Looks.Water.WaterRuntime.ForcedQuality.HasValue) return;
                 _prefs.WaterQuality = _prefs.WaterQuality == 0 ? 1 : 0;
             }, "water-quality", enabledWhen: () => !Looks.LiveLook.Classic);
+            // lane B116 (hands-smooth): load-time hand subdivision (Remastered default On, live-switchable)
+            // and experimental cutscene models in field rooms only (default Off, battle always normal).
+            bool smoothHandsPinned = Looks.ModelDetail.ModelDetailSettings.SmoothHandsCommandLine;
+            Choice(GraphicsPage, "Smooth hands", () => Looks.ModelDetail.ModelDetailSettings.SmoothHandsLabel(_prefs), _ =>
+            {
+                if (Looks.LiveLook.Classic || smoothHandsPinned) return;
+                _prefs.SmoothHands = !_prefs.SmoothHands;
+                Looks.ModelDetail.ModelDetailSettings.NotifyChanged();
+            }, commandLine: smoothHandsPinned, enabledWhen: () => !Looks.LiveLook.Classic);
+            bool highDetailPinned = Looks.ModelDetail.ModelDetailSettings.HighDetailCommandLine;
+            Choice(GraphicsPage, "High-detail field models (experimental)", () => Looks.ModelDetail.ModelDetailSettings.HighDetailFieldLabel(_prefs), _ =>
+            {
+                if (Looks.LiveLook.Classic || highDetailPinned) return;
+                _prefs.HighDetailFieldModels = !_prefs.HighDetailFieldModels;
+                Looks.ModelDetail.ModelDetailSettings.NotifyChanged();
+            }, commandLine: highDetailPinned, enabledWhen: () => !Looks.LiveLook.Classic);
+            SettingNote(GraphicsPage, "Uses cutscene party models in field rooms (battle keeps normal models). Cloth is static (sleeves/skirts stay rigid) and Kimahri's fingers stay in rest pose.");
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
             { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });
             // lane B63 / B75 (anti-aliasing): Remastered only; "Off (Classic look)", greyed and unchangeable while Classic is on
