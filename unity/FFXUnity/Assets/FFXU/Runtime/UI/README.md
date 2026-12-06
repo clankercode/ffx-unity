@@ -162,8 +162,15 @@ page. While a save or load from the page is on its way the menu stays open
   rotate among themselves (the newest 3), so loading again and again never
   pushes out a quick save the player made, and the rotation never removes the
   save being loaded.
-- **Rotation** goes by the order quick saves were made (`SaveEntry.sequence`),
-  never by the clock, and never removes the save just written.
+- **Short names and rotation** (lane B103): every quick save (including "Before
+  loading …" undo saves) gets a monotonic short name `Q-<sequence>` from
+  `SaveEntry.sequence`, persisted atomically in `anywhere/quick/counter.txt` so
+  numbers never repeat across rotations or deletions while existing saves keep
+  their numbers. `Q-N` is shown in the load list (`Q-23  ·  <label or place>`),
+  the quick-save toast (`Quick saved: Q-24`), the details pane, and the Load /
+  Keep / Rename / Pin / Delete dialogs and statuses; numbered game saves keep
+  "Save N". Rotation goes by `SaveEntry.sequence`, never by the clock, and never
+  removes the save just written.
 - **Controls** are the save screen's: arrows or the d-pad move, C / Enter / pad
   South choose, Left and Right switch the book (and pick Cancel or the action
   in a confirmation), X / Esc / pad East go back one step. Up from the first
