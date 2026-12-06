@@ -59,9 +59,13 @@ namespace FFXU.Runtime.Looks
         {
             if (_keyword || Shader.IsKeywordEnabled(Keyword)) { Shader.SetKeyword(Keyword, false); _keyword = false; }
             Shader.SetGlobalVector(ShadowId, Vector4.zero);
-            if (world != null) world.GetUniversalAdditionalCameraData().renderShadows = false;
+            if (world != null)
+            {
+                var camData = CameraData(world);
+                if (camData.renderShadows) camData.renderShadows = false;
+            }
             var light = ExistingLight();
-            if (light != null) light.shadows = LightShadows.None;
+            if (light != null && light.shadows != LightShadows.None) light.shadows = LightShadows.None;
             FallbackActive = false;
             _layersOnly = false;
             _fallbackPending = 0;
@@ -103,6 +107,10 @@ namespace FFXU.Runtime.Looks
         private static readonly GlobalKeyword Keyword = GlobalKeyword.Create("FFXU_SHADOWS");
         private static readonly int ShadowId = Shader.PropertyToID("_FfxuShadow"), ToLightId = Shader.PropertyToID("_FfxuShadowToLight");
         private static Light? _light;
+        private static Light? _cachedLight;
+        private static UniversalAdditionalLightData? _lightData;
+        private static Camera? _cachedCam;
+        private static UniversalAdditionalCameraData? _camData;
         private static string _level = "";
         private static Vector3 _travel = Vector3.down;
         private static float _strength, _fallbackPending;
@@ -177,10 +185,12 @@ namespace FFXU.Runtime.Looks
             }
             bool cast = !fallback && _strength > .001f;
             if (cast != _keyword) { Shader.SetKeyword(Keyword, cast); _keyword = cast; }
-            world!.GetUniversalAdditionalCameraData().renderShadows = cast;
-            light.shadows = cast ? LightShadows.Soft : LightShadows.None;
-            light.shadowStrength = 1;
-            var data = light.GetUniversalAdditionalLightData();
+            var camData = CameraData(world!);
+            if (camData.renderShadows != cast) camData.renderShadows = cast;
+            var wantShadows = cast ? LightShadows.Soft : LightShadows.None;
+            if (light.shadows != wantShadows) light.shadows = wantShadows;
+            if (light.shadowStrength != 1f) light.shadowStrength = 1f;
+            var data = LightData(light);
             if (data.softShadowQuality != ShadowSettings.Soft) data.softShadowQuality = ShadowSettings.Soft;
             light.transform.rotation = Quaternion.LookRotation(_travel, Mathf.Abs(_travel.y) > .99f ? Vector3.forward : Vector3.up);
             // the classic shaders light themselves: the light only casts (its colour reaches no FFXU shader)
@@ -188,9 +198,23 @@ namespace FFXU.Runtime.Looks
             Shader.SetGlobalVector(ToLightId, -_travel);
         }
 
+        private static UniversalAdditionalCameraData CameraData(Camera cam)
+        {
+            if (_cachedCam != cam || _camData == null) { _cachedCam = cam; _camData = cam.GetUniversalAdditionalCameraData(); }
+            return _camData;
+        }
+
+        private static UniversalAdditionalLightData LightData(Light light)
+        {
+            if (_cachedLight != light || _lightData == null) { _cachedLight = light; _lightData = light.GetUniversalAdditionalLightData(); }
+            return _lightData;
+        }
+
         private static Light? ExistingLight()
         {
             if (_light != null) return _light;
+            _cachedLight = null;
+            _lightData = null;
             foreach (var l in Object.FindObjectsByType<Light>(FindObjectsSortMode.None))
                 if (l.type == LightType.Directional) { _light = l; break; }
             return _light;
@@ -204,8 +228,12 @@ namespace FFXU.Runtime.Looks
                 Object.DontDestroyOnLoad(go);
                 _light = go.AddComponent<Light>();
                 _light.type = LightType.Directional;
+                _cachedLight = null;
+                _lightData = null;
             }
-            var data = _light!.GetUniversalAdditionalLightData();
+            if (_light!.shadowResolution != LightShadowResolution.FromQualitySettings)
+                _light.shadowResolution = LightShadowResolution.FromQualitySettings;
+            var data = LightData(_light);
             if (!data.usePipelineSettings) data.usePipelineSettings = true;
             if (RenderSettings.sun != _light) RenderSettings.sun = _light;
             return _light;

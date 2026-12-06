@@ -13,6 +13,9 @@ entry, move it into that lane's brief and delete it here.
   another static loaded from the real settings without pinning it, and pin it (a `[SetUp]`/`[TearDown]` like
   `LiveLookTests`); (2) find which test writes the editor's real `settings.json` during a run (it changed at 02:57
   during a filtered run) and point it at a temp folder.
+  **Done by B125 `test-isolation`, landed 0b1f84ff**: every EditMode test runs on a temporary data folder with the
+  live look, settings, keys and overrides reset; a run fails if the real data folder changed. B121's review found
+  the test that wrote `settings.json` (`Spoils3DTests`, fixed 4adcf562).
 - **Far less CPU and GPU while minimized or in the background** (owner, 2026-12-06 02:20: "i have a minimized
   version of FFXU atm and it is using 75% of a core and i think still rendering at 90fps. When minimized, the game
   client should use significantly fewer resources. It can lower fps, render at lower resolution, etc."). Cause:
@@ -859,6 +862,16 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
      self-test.
   4. The layout test is a hand model of the panel (`Spoils3DTests.cs:116-191`) and missed the tray-over-rows bug:
      test the real panel.
+  **Done by B121 `spoils-classic`, landed e072f91c** (owner check 120; agy Gemini 4 Neon review: land with
+  follow-ups, 7 fixes). Items 1-3 done (results screen ~1.37 KB → 161 B per frame; captions dropped under 64 px;
+  the fallback ran live). Left, from `.scratch/landed/spoils-classic/REVIEW.md`:
+  1. The results screen still allocates about 161 B per frame (about 96 B `SaveController.Tick`, about 64 B from
+     `pause-info`, `char-shadows` and `weapon-group`), plus about 48 B in Classic with spoils on.
+  2. `FfxGame._snapshotResult` and `ReadSnapshots` are dead since `SnapshotsHeld` moved to `ReadSnapshotTiming`.
+- **B125 test-isolation, landed 0b1f84ff** (agy Gemini 4 Neon review: land, 5 fixes). EditMode runs use a temporary
+  data folder per test, and a check fails the run if the real data folder changed. Until every open lane merges
+  `ffxu-dev`, a pre-B125 EditMode run (or a live player on the default data folder) that writes `settings.json` can
+  still trip the check on a shared machine.
 - **B117 formation** (ed6bf998), from its agy review (`.scratch/landed/formation/REVIEW.md`, 4 fixes):
   1. A read-only `ffxu.state.formation` table for Lua mods (open, active and reserve rows, cursor, pending pick) in
      the next mod API version.

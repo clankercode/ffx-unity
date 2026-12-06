@@ -836,6 +836,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     last two are brighter than the game's faint smoke; a softer look is a follow-up). Too big, too small, or right?
     Result:
 
+120. **3D spoils in Classic, and the game's item icons** (lane B121 `spoils-classic`; landed e072f91c; next build).
+    Win a battle in Classic: the turning 3D spoils now show there too (Settings › Interface › "3D spoils" works in
+    both looks). Item rows now carry the game's own small 2D item icons: battle results, the battle Item/Use/Mix lists,
+    Field Menu › Items, the item shop's Buy and Sell tabs, and the sphere grid's Use Sphere panel. Are the icons the
+    right ones, crisp, and lined up with their rows?
+    Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
