@@ -30,8 +30,8 @@ namespace FFXU.Runtime.Saves
             root.Add(panel);
             panel.Present(new[]
             {
-                new SaveEntry { label = "Quick save", saved = "2026-12-03T10:02:00Z", metadata = "{\"place\":26,\"playSeconds\":2602}" },
-                new SaveEntry { label = "Before the temple at the end of the coastal trail", kept = true, saved = "2026-12-03T09:10:00Z", metadata = "{\"place\":26,\"playSeconds\":2040}" },
+                new SaveEntry { label = "Quick save", sequence = 24, saved = "2026-12-03T10:02:00Z", metadata = "{\"place\":26,\"playSeconds\":2602}" },
+                new SaveEntry { label = "Before the temple at the end of the coastal trail", kept = true, sequence = 23, saved = "2026-12-03T09:10:00Z", metadata = "{\"place\":26,\"playSeconds\":2040}" },
                 new SaveEntry { label = "Autosave", Classic = true, Stock = true, saved = "2026-12-03T09:00:00Z" },
                 new SaveEntry { label = "Save 1", Classic = true, Stock = true, saved = "2026-12-03T08:30:00Z" },
             }, thumbnail: entry => entry.Stock ? null : Landscape());
