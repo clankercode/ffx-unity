@@ -51,6 +51,10 @@ namespace FFXU.Runtime
         private readonly bool _noMorph = GameSettings.Flag("no-morph");
         /// <summary><c>--no-hold</c>: show the map the moment it is ready, as before (the pop-in check's before clip).</summary>
         private readonly bool _noHold = GameSettings.Flag("no-hold");
+        // lane B88: the shown map's sky renderers, the look's own clear colour, and the SkyToggle state applied
+        private readonly List<Renderer> _sky = new();
+        private Color _lookBackground = Color.black;
+        private int _skyApplied = -1;
         private readonly Dictionary<string, List<Task<ClassicLibrary.Instance?>>> _staging = new();
         private readonly List<(string Name, ActorNode Node)> _ready = new();
         private readonly List<ActorNode> _spareLoads = new();
@@ -68,6 +72,15 @@ namespace FFXU.Runtime
         public string MapLevel { get; private set; } = "";
         /// <summary>Lane B26: the drawn room's parts (none while no room is drawn), for the third-person camera's
         /// view past the scenery.</summary>
+        /// <summary>Lane B88: the shown map's sky renderers (<see cref="SkyToggle"/>), for the check.</summary>
+        internal IReadOnlyList<Renderer> SkyRenderers => _sky;
+        /// <summary>Lane B88: the shown map's sky meshes by name, for the log.</summary>
+        internal string SkyNames()
+        {
+            var names = new List<string>(_sky.Count);
+            foreach (var r in _sky) if (r != null) names.Add(r.name);
+            return string.Join(", ", names);
+        }
         internal IReadOnlyList<ClassicLibrary.Part> MapParts => _map != null ? _map.Parts : (IReadOnlyList<ClassicLibrary.Part>)System.Array.Empty<ClassicLibrary.Part>();
         /// <summary>The classic library (B8's loading showcase reads what it already holds).</summary>
         internal ClassicLibrary? Library => _library;
@@ -187,10 +200,21 @@ namespace FFXU.Runtime
             {
                 _decoded = view.Decoded;
                 ClassicMaterials.SetLook(s.Look);
-                if (s.Look.Valid && _camera != null) _camera.backgroundColor = new Color(s.Look.Background.x, s.Look.Background.y, s.Look.Background.z).gamma;
+                if (s.Look.Valid && _camera != null)
+                {
+                    _lookBackground = new Color(s.Look.Background.x, s.Look.Background.y, s.Look.Background.z).gamma;
+                    _camera.backgroundColor = SkyToggle.Background(_lookBackground);
+                }
                 _previousObjects.Clear();
                 if (view.Previous is { } prev && prev.World.Level == s.World.Level)
                     foreach (var obj in prev.Objects) _previousObjects.TryAdd(obj.Id, obj);
+            }
+            // lane B88: the sky toggle, live (F12 or --no-sky): the shown map's sky and the clear colour
+            if (_skyApplied != SkyToggle.Version && _camera != null)
+            {
+                _skyApplied = SkyToggle.Version;
+                SkyToggle.Apply(_sky);
+                _camera.backgroundColor = SkyToggle.Background(_lookBackground);
             }
             if (!s.Menus.EscMenu || _globalTime < 0) _globalTime = ClassicMaterials.SetTime(view.Previous, s, view.Alpha);
             // lane B19: the layers' and the map's texture animations take the frames the game shows
@@ -293,6 +317,11 @@ namespace FFXU.Runtime
             _parked = _map; _parkedLevel = MapLevel;
             _parked?.Root.SetActive(false);
             _map = model; MapLevel = level;
+            // lane B88: the map left draws its sky again (a parked map may come back); the new one's sky is found once
+            foreach (var r in _sky) if (r != null) r.forceRenderingOff = false;
+            _sky.Clear();
+            if (model != null) SkyToggle.FindSky(model.Parts, _sky);
+            _skyApplied = -1;
             if (model != null)
             {
                 model.Root.transform.localScale = Vector3.one * ClassicLibrary.MapScale;
@@ -305,6 +334,7 @@ namespace FFXU.Runtime
             _layers.Show(level);
             IndexObjects();
             Debug.Log($"ffx: map {level} shown{(model == null ? " (2D layers only)" : "")} (characters held {RevealHoldMs:F0} ms)");
+            if (_sky.Count > 0) Debug.Log($"ffx: sky: {level}: {_sky.Count} sky mesh(es) (hidden while F12's sky toggle or --no-sky is on)");
         }
 
         /// <summary>
