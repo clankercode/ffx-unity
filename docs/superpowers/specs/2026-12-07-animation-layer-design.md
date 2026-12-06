@@ -187,8 +187,14 @@ unless noted, 10 s each. Work is main-thread work less the present wait, all in 
 |---|---|---|---|---|---|
 | Luca `lchb02` (`--bench=luca`) | 399 | 2.35/3.60/4.09 | 0.53/0.70/0.77 | 1.18/1.27/1.28 | 214 |
 | Luca, Remastered | 313 | 2.88/4.11/4.74 | 0.73/0.97/1.05 | 2.20/3.21/3.57 | 263 |
-| `kami01`, save 52 (busy field) | 341 | 2.82/5.28/5.53 | 0.46/0.59/0.64 | 0.85/0.87/0.88 | 203 |
+| `kami01`, save 52 (busy field) | 341 | 2.82/5.28/5.53 | 0.46/0.59/0.64 | 0.85/0.87/0.87 | 203 |
 | battle `bsil05_a`, Garuda (8,0,4) | 394 | 2.31/3.06/3.48 | 0.65/0.85/0.98 | 1.21/1.24/1.25 | 240 |
+
+GPU environment (`GPU during the run`, all four exclusive runs clean):
+- Luca Classic: others 0.0% avg, 0.5% max; GPU busy 40%; shader 800-805 MHz, mem 100-875 MHz; CPU 22% avg, 29% max.
+- Luca Remastered: others 0.0% avg, 0.7% max; GPU busy 62%; shader 800-2020 MHz, mem 100-875 MHz; CPU 21% avg, 28% max.
+- `kami01`: others 0.1% avg, 0.5% max; GPU busy 22%; shader 800-805 MHz, mem 100-875 MHz; CPU 22% avg, 28% max.
+- Garuda battle: others 0.1% avg, 0.7% max; GPU busy 35%; shader 800-800 MHz, mem 100-875 MHz; CPU 22% avg, 33% max.
 
 The pose probes from the same runs, in ms (mean/p95/p99). An update frame is a frame on which a new game update
 arrived (30 a second). Between frames only blend.
@@ -202,12 +208,16 @@ arrived (30 a second). Between frames only blend.
 
 `UpdateAllSkinnedMeshes` (Unity's skinning) adds 0.11-0.27 ms a frame.
 
-The self-tests count characters (`--selftest-pose --pose-size`, hidden on x-boss):
-- Besaid field, save 7: 14 characters, 12 models posed, 390 bones, 0.192 ms on the update frame.
-- Echuilles battle, save 9: 10 characters, 369 bones, 0.148 ms.
+The self-tests count characters (`--selftest-pose --pose-size`, hidden on x-boss; note per `RULES.md` that x-boss
+hidden times are rough local checks rather than cited x-left frame times, and the save 7 and save 22 runs hit their
+150 s timeout after logging the field census, while save 9 finished):
+- Besaid field, save 7 (timed out in its later stage): 14 characters, 12 models posed, 390 bones (~0.192 ms on the
+  update frame on x-boss).
+- Echuilles battle, save 9 (passed): 10 characters, 369 bones (~0.148 ms on x-boss).
 
-So the pose step costs about 0.015 ms per visible character on an update frame today. Tidus drives 81 of his 136
-bones (the rest stay at rest, B22). An Echuilles drives 146 of 168, a small m115 21 of 26.
+That puts the pose step at roughly 0.015 ms per visible character on an update frame (confirming the scale of the
+x-left baseline above). Tidus drives 81 of his 136 bones (the rest stay at rest, B22). An Echuilles drives 146 of 168,
+a small m115 21 of 26.
 
 The battle bench on save 9 (Echuilles) did not reach its scene (`ffx bench: FAIL (scene did not become ready)`), so
 the battle row is the Garuda bench. That failure goes to the lead, not into this design.
@@ -485,7 +495,10 @@ Checks in the same run:
 What it means at 100 fps (10 ms a frame):
 - **Worst case:** 20 retargeted characters of about 200 bones each. B frame is about 20 × 6.5 µs = 0.13 ms single
   threaded. As an `IJobParallelFor` over characters on 4 or more workers it is about 0.04 ms plus scheduling. Burst's
-  SIMD maths is expected to match the scalar Rust or beat it; lane 4 measures it.
+  SIMD maths is expected to match the scalar Rust or beat it (and the prototype is slightly conservative on unmapped
+  bones, splitting `rest_local` each frame instead of caching a quaternion), while omitting main-thread matrix packing
+  (`pose/locals.pack` is ~0.13 ms on Luca update frames today) and optional cloth/additive passes; lane 4 measures the
+  full Unity cost.
 - **Per update:** B update is cheaper than today's A update (1.0-3.5 µs against 4.3-12.7 µs per character).
 - **Writing transforms** stays `ApplyBonesJob`, today 0.05-0.09 ms a frame for a whole scene.
 
