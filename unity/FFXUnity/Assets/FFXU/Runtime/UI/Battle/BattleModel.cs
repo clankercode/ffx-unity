@@ -221,7 +221,7 @@ namespace FFXU.Runtime.UI.Battle
     /// </summary>
     public sealed class BattleView
     {
-        public const int MaxBattlers = 31, MaxTurns = 32, MaxCharacters = 18, MaxGear = 200, MaxWindow = 16, NoActor = 0xff;
+        public const int MaxBattlers = 31, MaxTurns = 32, MaxCharacters = 18, MaxGear = 200, MaxWindow = 16, MaxSpoilModels = 8, NoActor = 0xff;
         public uint Update, PreviewTargets, ActingTargets, WindowTargets, OverkillAp;
         public bool InBattle, HasPreview, CtbHidden;
         public int PreviewActor = NoActor, PreviewRank, PreviewCommand = 0xffff;
@@ -251,6 +251,9 @@ namespace FFXU.Runtime.UI.Battle
         public readonly CommandList List = new();
         /// <summary>Lane B80: the gear comparison while a Weapon or Armor list is open (version 4 on).</summary>
         public readonly GearCompare Compare = new();
+        /// <summary>Lane B107: pending gear spoil model ids (<c>0x4000 | n</c>) populated as monsters die in battle.</summary>
+        public int SpoilModelCount;
+        public readonly ushort[] SpoilModels = new ushort[MaxSpoilModels];
 
         public BattleView()
         {
@@ -262,7 +265,7 @@ namespace FFXU.Runtime.UI.Battle
             InBattle = HasPreview = CtbHidden = false;
             PreviewActor = ActingActor = NoActor;
             PreviewCommand = ActingCommand = 0xffff;
-            BattlerCount = TurnCount = Overkills = GearCount = WindowCount = 0;
+            BattlerCount = TurnCount = Overkills = GearCount = WindowCount = SpoilModelCount = 0;
             GearKana = false;
             Water = -1;
             CursorType = -1;
@@ -394,6 +397,16 @@ namespace FFXU.Runtime.UI.Battle
                 g.HasSelected = (b[at + 1] & 1) != 0; g.HasWorn = (b[at + 1] & 2) != 0; g.OnWorn = (b[at + 1] & 4) != 0;
                 Piece(b, at + 4, g.Selected);
                 Piece(b, at + 4 + pieceSize, g.Worn);
+                at += compareSize;
+            }
+            if (version >= 4 && header >= 72)
+            {
+                int spoils = Math.Min((int)b[71], MaxSpoilModels);
+                if (spoils > 0 && length >= at + 2 * spoils)
+                {
+                    SpoilModelCount = spoils;
+                    for (int k = 0; k < spoils; k++) SpoilModels[k] = (ushort)U16(b, at + 2 * k);
+                }
             }
             return true;
         }
