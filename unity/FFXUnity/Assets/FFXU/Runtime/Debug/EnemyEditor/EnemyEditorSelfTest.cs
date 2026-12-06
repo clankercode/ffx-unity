@@ -259,17 +259,37 @@ namespace FFXU.Runtime.DebugTools
                 Finish(false, $"after Save, expected MaxHp={newHp} in battle {testField},0,0, saw: {dump}");
                 yield break;
             }
-            // Let the battle shatter intro finish so the screenshot shows the live battle cleanly.
-            for (int i = 0; i < 36; i++) yield return null;
+            // Wait until the battle shatter finishes and the command window opens (battle status = active)
+            // before capturing the screenshot and calling RequestBattleWin.
+            double menuDeadline = Time.realtimeSinceStartupAsDouble + 15.0;
+            while (Time.realtimeSinceStartupAsDouble < menuDeadline)
+            {
+                if (host.View.Current is { Menus: { BattleWindow: > 0 } }) break;
+                yield return null;
+            }
+            for (int i = 0; i < 10; i++) yield return null;
             yield return Shot(shotsDir, "04-battle-edited.png");
 
-            // 6. Win battle cleanly and wait for field return + settle
+            // 6. Win battle cleanly and confirm through the results screen back to the field
             if (!host.Game!.RequestBattleWin()) { Finish(false, "RequestBattleWin failed"); yield break; }
-            double winDeadline = Time.realtimeSinceStartupAsDouble + 35.0;
+            double winSentAt = Time.realtimeSinceStartupAsDouble;
+            double nextTapAt = winSentAt + 0.5;
+            double winDeadline = winSentAt + 35.0;
             while (!FieldReady() && Time.realtimeSinceStartupAsDouble < winDeadline)
             {
-                yield return _input.Tap(Key.Enter);
-                for (int i = 0; i < 12; i++) yield return null;
+                double now = Time.realtimeSinceStartupAsDouble;
+                var cur = host.View.Current;
+                if (cur != null && cur.World.Battle && cur.Menus.BattleWindow != 0 && now - winSentAt > 3.0)
+                {
+                    host.Game.RequestBattleWin();
+                    winSentAt = now;
+                }
+                else if (now >= nextTapAt)
+                {
+                    host.TapUpdates(0x1c, 2);
+                    nextTapAt = now + 0.25;
+                }
+                yield return null;
             }
             if (!FieldReady()) { Finish(false, "timed out returning to field after battle win"); yield break; }
 
