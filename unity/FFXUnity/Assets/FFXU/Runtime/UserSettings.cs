@@ -332,6 +332,9 @@ namespace FFXU.Runtime
             Shadows = Mathf.Clamp(Shadows, 0, 2);
             if (Underwater < Looks.Underwater.UnderwaterLook.Off || Underwater > Looks.Underwater.UnderwaterLook.Atmospheric)
                 Underwater = Looks.Underwater.UnderwaterLook.On;
+            if (Water < Looks.Water.WaterLook.Classic || Water > Looks.Water.WaterLook.ClearReflections)
+                Water = Looks.Water.WaterLook.ClearReflections;
+            WaterQuality = Mathf.Clamp(WaterQuality, 0, 1);
             CutsceneWidth = Mathf.Clamp(CutsceneWidth, 0, 2);
             UiLayout = Mathf.Clamp(UiLayout, 0, UI.SafeArea.LayoutNames.Length - 1);
             TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);

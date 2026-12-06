@@ -214,12 +214,12 @@ namespace FFXU.Runtime.UI
             // lane R11: the water (read every frame by Looks.Water.WaterRuntime); greyed and unchangeable while Classic is on
             Choice(GraphicsPage, "Water", () => Looks.Water.WaterRuntime.Label(_prefs), d =>
             {
-                if (Looks.LiveLook.Classic) return;
+                if (Looks.LiveLook.Classic || Looks.Water.WaterRuntime.Forced.HasValue) return;
                 _prefs.Water = Looks.Water.WaterRules.Next(_prefs.Water, d);
             }, "water", enabledWhen: () => !Looks.LiveLook.Classic);
             Choice(GraphicsPage, "Reflection quality", () => Looks.Water.WaterRuntime.QualityLabel(_prefs), _ =>
             {
-                if (Looks.LiveLook.Classic) return;
+                if (Looks.LiveLook.Classic || Looks.Water.WaterRuntime.ForcedQuality.HasValue) return;
                 _prefs.WaterQuality = _prefs.WaterQuality == 0 ? 1 : 0;
             }, "water-quality", enabledWhen: () => !Looks.LiveLook.Classic);
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
