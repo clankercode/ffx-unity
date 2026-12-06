@@ -127,6 +127,11 @@ namespace FFXU.Runtime.UI.Battle
             }
         }
         internal long AtlasDraws { get; private set; }
+        /// <summary>
+        /// Of those, the draws made straight from <see cref="Tick"/> because <c>beginContextRendering</c> gave no
+        /// camera on the previous frame (the world camera rests under a Blur or Dim backdrop).
+        /// </summary>
+        internal long FallbackDraws { get; private set; }
         /// <summary>For the cost check: disables 3D spoils rendering without changing the saved setting.</summary>
         internal static bool SuppressRender;
 
@@ -246,6 +251,7 @@ namespace FFXU.Runtime.UI.Battle
                     Graphics.ExecuteCommandBuffer(_commands!);
                     RenderTexture.active = prev;
                     MarkDrawn();
+                    FallbackDraws++;
                 }
             }
 
