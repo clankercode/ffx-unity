@@ -859,10 +859,14 @@ namespace FFXU.Runtime.UI
             _saveAt = Time.realtimeSinceStartupAsDouble + (now ? 0 : SaveDelay);
             if (now) FlushSave();
         }
+        /// <summary>EditMode tests: suppress writing <c>Paths.Data/settings.json</c> when stepping rows.</summary>
+        internal bool SuppressSaveForTest;
+
         private void FlushSave()
         {
             if (!_dirtySave) return;
             _dirtySave = false;
+            if (SuppressSaveForTest) return;
             try
             {
                 _prefs.Save(Paths.Data);
