@@ -88,6 +88,7 @@ namespace FFXU.Runtime.Looks
             private Mesh? _box;
             private Pass? _pass;
             private bool _registered;
+            private bool _warmedSkeleton;
 
             private int _count;
             private string _level = "";
@@ -101,6 +102,25 @@ namespace FFXU.Runtime.Looks
                 _material = new Material(shader) { name = "FFXU ground shadow", hideFlags = HideFlags.HideAndDontSave };
                 _box = CreateBoxMesh();
                 _pass = new Pass(this);
+                WarmRule();
+            }
+
+            /// <summary>Lane B75: JIT-warms GroundShadowRule at startup so the first switch to Classic doesn't stall.</summary>
+            private void WarmRule()
+            {
+                _bonePositions.Clear();
+                _bonePositions.Add(Vector3.zero);
+                _bonePositions.Add(new Vector3(-1f, 0.5f, 0f));
+                _bonePositions.Add(new Vector3(1f, 0.5f, 0f));
+                _bonePositions.Add(new Vector3(0f, 9f, 0f));
+                _bonePositions.Add(new Vector3(0f, 14f, 0f));
+                _bonePositions.Add(new Vector3(0f, 18f, 0f));
+                GroundShadowRule.ShouldCast(0, true, 1f, 0, -1, "warm");
+                GroundShadowRule.DistanceFade(100f);
+                var shape = GroundShadowRule.BuildShape(Vector3.zero, Vector3.right, _bonePositions, null);
+                GroundShadowRule.BuildBox(shape, _travel);
+                GroundShadowRule.RoomStrengths(new ShadowLight(_travel, _strength), out _, out _);
+                _bonePositions.Clear();
             }
 
             private void OnDestroy()
@@ -123,7 +143,14 @@ namespace FFXU.Runtime.Looks
                 _registered = want;
             }
 
+            private static readonly int LateUpdateSlot = LiveLookProfile.Register("FFXU.LiveLook.GroundShadows");
+
             private void LateUpdate()
+            {
+                using (LiveLookProfile.Enter(LateUpdateSlot)) LateUpdateBody();
+            }
+
+            private void LateUpdateBody()
             {
                 if (_material == null || _box == null || _pass == null) { Active = false; CasterCount = 0; return; }
 
@@ -137,6 +164,33 @@ namespace FFXU.Runtime.Looks
                 if (!shouldDraw || host == null || !host.Started || world == null || camera == null
                     || host.View.Current is not { } snap || string.IsNullOrEmpty(world.MapLevel))
                 {
+                    if (!_warmedSkeleton && !LiveLook.ClassicOnly && host is { Started: true } && world != null
+                        && host.View.Current != null && !string.IsNullOrEmpty(world.MapLevel))
+                    {
+                        var warmActors = host.View.Actors();
+                        for (int i = 0; i < warmActors.Count; i++)
+                        {
+                            var wa = warmActors[i].Actor;
+                            if (!GroundShadowRule.ShouldCast(wa.Kind, warmActors[i].Shown, wa.Alpha, wa.Hidden, wa.Parent, wa.Model)) continue;
+                            var warmRoot = world.ActorRoot(wa.Slot);
+                            if (warmRoot == null) continue;
+                            _bonePositions.Clear();
+                            if (world.Skeleton(wa.Slot, _bones, _parents, _elements, _rests))
+                            {
+                                for (int b = 0; b < _bones.Count; b++)
+                                    if (_bones[b] != null) _bonePositions.Add(_bones[b].position);
+                            }
+                            _renderers.Clear();
+                            world.Renderers(wa.Slot, _renderers);
+                            var warmShape = GroundShadowRule.BuildShape(warmRoot.position, warmRoot.right, _bonePositions, null);
+                            GroundShadowRule.BuildBox(warmShape, _travel);
+                            LookPasses.Add(_pass);
+                            LookPasses.Remove(_pass);
+                            _bones.Clear(); _parents.Clear(); _elements.Clear(); _rests.Clear(); _bonePositions.Clear(); _renderers.Clear();
+                            _warmedSkeleton = true;
+                            break;
+                        }
+                    }
                     _count = 0;
                     Active = false;
                     CasterCount = 0;

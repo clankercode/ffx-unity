@@ -1,0 +1,7 @@
+{
+    "name": "FFXU.Game.Atel",
+    "rootNamespace": "FFXU.Game.Atel",
+    "references": ["FFXU.Game.Archive"],
+    "autoReferenced": false,
+    "noEngineReferences": true
+}
