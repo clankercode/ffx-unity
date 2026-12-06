@@ -127,5 +127,63 @@ namespace FFXU.Tests.EditMode
             string src = File.ReadAllText(hiddenRs);
             Assert.That(src, Does.Not.Contain("thread::sleep"), "hidden.rs must never sleep on Unity's main thread");
         }
+
+        [Test]
+        public void MapRendererRebindMaterialsResumesAnimatedTexturesAfterLookOrFoliageSwap()
+        {
+            var classicShader = Resources.Load<Shader>("ClassicMap");
+            var mossShader = Resources.Load<Shader>("FloraMossMap");
+            var pathShader = Resources.Load<Shader>("FloraPathMap");
+            Assert.That(classicShader, Is.Not.Null);
+            Assert.That(mossShader, Is.Not.Null);
+            Assert.That(pathShader, Is.Not.Null);
+
+            var mossMat = new Material(mossShader);
+            var classicMat = new Material(classicShader);
+            var pathMat = new Material(pathShader);
+            var texA = new Texture2D(2, 2);
+            var texB = new Texture2D(2, 2);
+            var texC = new Texture2D(2, 2);
+            var go = new GameObject("map-rebind-test");
+            var mesh = new Mesh();
+            mesh.SetVertices(new[] { Vector3.zero, Vector3.right * 10f, Vector3.forward * 10f });
+            mesh.SetIndices(new[] { 0, 1, 2 }, MeshTopology.Triangles, 0);
+            mesh.RecalculateBounds();
+            try
+            {
+                mossMat.SetFloat("_DstBlend", 0); mossMat.SetFloat("_ZWrite", 1); mossMat.SetTexture("_Tex", texA);
+                classicMat.SetFloat("_DstBlend", 0); classicMat.SetFloat("_ZWrite", 1); classicMat.SetTexture("_Tex", texA);
+                pathMat.SetFloat("_DstBlend", 0); pathMat.SetFloat("_ZWrite", 1); pathMat.SetTexture("_Tex", texA);
+                Assert.That(MapSurfaces.Of(pathMat), Is.EqualTo(SurfaceKind.Solid), "FloraPathMap must be drawn on the map");
+
+                go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var mr = go.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = mossMat;
+
+                using var renderer = new MapRenderer();
+                renderer.SetRoom(new Renderer[] { mr });
+                Assert.That(renderer.RoomParts, Is.EqualTo(1));
+
+                // Simulate F7 to Classic (or Foliage Off): renderer swaps back to Classic/Map, and TextureAnimations updates Classic/Map._Tex.
+                mr.sharedMaterial = classicMat;
+                classicMat.SetTexture("_Tex", texB);
+                Assert.That(renderer.RefreshTextures(), Is.EqualTo(0), "before RebindMaterials, _textured still watches the old MossMap instance");
+
+                Assert.That(renderer.RebindMaterials(), Is.EqualTo(1), "RebindMaterials rebinds to the live Classic/Map material and picks up texB");
+                classicMat.SetTexture("_Tex", texC);
+                Assert.That(renderer.RefreshTextures(), Is.EqualTo(1), "subsequent animated frames on Classic/Map propagate to the map");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+                UnityEngine.Object.DestroyImmediate(mesh);
+                UnityEngine.Object.DestroyImmediate(mossMat);
+                UnityEngine.Object.DestroyImmediate(classicMat);
+                UnityEngine.Object.DestroyImmediate(pathMat);
+                UnityEngine.Object.DestroyImmediate(texA);
+                UnityEngine.Object.DestroyImmediate(texB);
+                UnityEngine.Object.DestroyImmediate(texC);
+            }
+        }
     }
 }

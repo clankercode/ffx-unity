@@ -75,7 +75,7 @@ namespace FFXU.Runtime.RoomMap
         private int _stillWindowWidth = -1, _stillWindowHeight = -1, _stillChecks;
         private float _stillScale = -1f;
         private const int StillChecks = 4;
-        private int _roomReadyAt = -1;
+        private int _roomReadyAt = -1, _lookRevision = -1, _foliageRevision = -1;
         private readonly List<Renderer> _found = new();
         private readonly List<long?> _foundKinds = new();
 
@@ -211,6 +211,7 @@ namespace FFXU.Runtime.RoomMap
                 // lane B111 (pause-info): an automated run shows no minimap, but the Esc menu's still of the room needs the
                 // room read: from the menu's first open on it is, and nothing else of the map runs
                 if (_roomWanted) LoadRoom(game, s);
+                SyncRoomMaterials();
                 _renderer?.TickFilmProbes();
                 KeepStill();
                 return;
@@ -226,6 +227,7 @@ namespace FFXU.Runtime.RoomMap
             bool menu = ui != null && ui.Pause.Blocking || s.Menus.EscMenu;
 
             LoadRoom(game, s);
+            SyncRoomMaterials();
             _renderer.TickFilmProbes();
             KeepStill(); // lane B111
             Place(game, s);
@@ -449,6 +451,8 @@ namespace FFXU.Runtime.RoomMap
                 : Array.Empty<Vector3>();
             _roomReady = _walk != null || _renderer.RoomParts > 0;
             _roomReadyAt = Time.frameCount;
+            _lookRevision = Looks.LiveLook.Revision;
+            _foliageRevision = Looks.Foliage.FoliageRuntime.MaterialRevision;
             _snap = true;
             Name();
             Debug.Log($"ffx: map: {level}: {_renderer.RoomParts} room part(s) with {_renderer.RoomLayers} blended layer(s), {_renderer.FloorTriangles} floor triangle(s), {_data?.Exits.Length ?? 0} exit(s)");
@@ -583,9 +587,25 @@ namespace FFXU.Runtime.RoomMap
         /// which belong to it (the minimap's are not touched); the picture stays until the next call. Null when the room's
         /// map is not in. <paramref name="scale"/>: screen pixels per panel unit (the markers' size, as the room map's).
         /// </summary>
+        /// <summary>
+        /// Lane B129: when F7 (<see cref="Looks.LiveLook.Revision"/>) or Foliage/Path quality
+        /// (<see cref="Looks.Foliage.FoliageRuntime.MaterialRevision"/>) swaps the room's material instances in place,
+        /// rebinds <see cref="MapRenderer"/>'s texture tracker to the live materials so animated textures keep running.
+        /// </summary>
+        private void SyncRoomMaterials()
+        {
+            if (!_roomReady || _renderer == null) return;
+            int look = Looks.LiveLook.Revision, foliage = Looks.Foliage.FoliageRuntime.MaterialRevision;
+            if (look == _lookRevision && foliage == _foliageRevision) return;
+            _lookRevision = look;
+            _foliageRevision = foliage;
+            _renderer.RebindMaterials();
+        }
+
         internal RenderTexture? DrawStill(int width, int height, float scale)
         {
             if (!_roomReady || _renderer == null || !_renderer.Ready || width < 8 || height < 8) return null;
+            SyncRoomMaterials();
             float aspect = (float)width / height;
             float yaw = _walk is { Hull: { Length: >= 3 } floor } ? MapPose.YawToFill(floor, RoomPitch, aspect, _yaw) : _yaw;
             MapPose fit;

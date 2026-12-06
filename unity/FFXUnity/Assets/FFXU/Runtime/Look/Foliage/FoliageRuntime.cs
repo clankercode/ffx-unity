@@ -253,6 +253,9 @@ namespace FFXU.Runtime.Looks.Foliage
             if (Instance == this) Instance = null;
         }
 
+        /// <summary>Lane B129: incremented whenever <see cref="Apply(bool, bool, bool)"/> swaps room renderer materials (F7, Foliage Quality, Path detail, or async room reveal).</summary>
+        public static int MaterialRevision { get; private set; }
+
         /// <summary>The quality the run asks for now (a check may override it).</summary>
         public FoliageQuality? Override;
         /// <summary>Runtime overrides for Vines and Path detail (used by self-checks for before/after pictures &amp; cost).</summary>
@@ -2121,6 +2124,7 @@ namespace FFXU.Runtime.Looks.Foliage
                         else if (s.Skin != null) s.Skin.sharedMesh = mesh;
                     }
                 }
+                if (_swaps.Count > 0) MaterialRevision++;
             }
         }
 
