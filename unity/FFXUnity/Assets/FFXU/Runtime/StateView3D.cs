@@ -1021,6 +1021,8 @@ namespace FFXU.Runtime
             foreach (var n in _actors.Values) n.Seen = false;
             // lane B22: the parts the game hides, for the update drawn
             if (GameHost.Instance?.Game is { } game && view.Current is { } drawnState) _hidden.Read(game, view.Decoded, drawnState.Update);
+            int magic = view.Current?.Effects.Magic ?? 0;
+            if (view.Current is { World: { Battle: false } } && _portraitSlots.Count > 0) _portraitSlots.Clear();
             _poseBatch.BeginFrame();
             float actorAlpha = view.Cut ? 1 : view.Alpha;
             foreach (var f in actors)
@@ -1067,12 +1069,24 @@ namespace FFXU.Runtime
                     if (asset != null) n.Loading = asset.Instantiate(n.Root.transform, _cancel.Token);
                 }
                 if (n.Instance == null && a.Model.Length != 0 && !_library!.Failed("chr", a.Model) && f.Shown) pending++;
-                // lane R5: a body someone else poses (a ragdoll) may stay drawn while the game hides it, at its own place
+                // lane R5: a body someone else poses (a ragdoll) may stay drawn while the game hides it, at its own place.
+                // lane B108: a battler (or its held weapon) culled only by the game's camera stays posed on HiddenLayer
+                // while the CTB bar shows its avatar, so off-camera enemy/party avatars keep animating without drawing
+                // into the main camera, shadows, outlines, or cloth.
                 var over = n.Override;
                 bool shown = f.Shown || over is { KeepShown: true };
-                n.Root.SetActive(shown && n.Instance != null && !HideCharacters);
-                if (n.Instance != null && shown && n.Root.layer != 0) SetLayer(n.Root, 0);
-                if (!shown || n.Instance == null) continue;
+                bool portraitOnly = !shown && !UI.Battle.BattlePortraits.OffscreenFreeze
+                    && n.Instance != null && !HideCharacters
+                    && _portraitSlots.Contains(a.Slot)
+                    && GameStateView.CulledByGameCamera(a, magic);
+                bool active = (shown || portraitOnly) && n.Instance != null && !HideCharacters;
+                if (n.Instance != null)
+                {
+                    if (shown && n.Root.layer != 0) SetLayer(n.Root, 0);
+                    else if (portraitOnly && n.Root.layer != HiddenLayer) SetLayer(n.Root, HiddenLayer);
+                }
+                n.Root.SetActive(active);
+                if (!active) continue;
                 if (over is { OwnsRoot: true }) n.Root.transform.SetPositionAndRotation(over.RootPosition, over.RootRotation);
                 else n.Root.transform.SetPositionAndRotation(f.Root.Origin, f.Root.Rotation);
                 // the size the game gives the character in its root matrix (an aeon's: Valefor's is 4)
@@ -1277,14 +1291,29 @@ namespace FFXU.Runtime
         }
 
         private readonly List<ushort> _groupSlots = new(8);
+        private readonly HashSet<ushort> _portraitSlots = new();
+
+        /// <summary>
+        /// Lane B108: registers the actor slots (battlers and their held weapons) whose CTB avatars are currently in
+        /// use, so actors culled only by the game's camera keep posing on <see cref="HiddenLayer"/> for their avatars.
+        /// </summary>
+        internal void SetPortraitSlots(IReadOnlyList<ushort> slots)
+        {
+            _portraitSlots.Clear();
+            for (int i = 0; i < slots.Count; i++) _portraitSlots.Add(slots[i]);
+        }
+
+        internal void ClearPortraitSlots() => _portraitSlots.Clear();
 
         /// <summary>
         /// Lane B28: the renderers drawing the model in <paramref name="slot"/>'s actor (enabled and shown ones), added
-        /// to <paramref name="into"/>. False when no model is attached there.
+        /// to <paramref name="into"/>. False when no model is attached there or it is posed on <see cref="HiddenLayer"/>
+        /// for CTB avatars only.
         /// </summary>
         internal bool Renderers(ushort slot, List<Renderer> into)
         {
-            if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || n.Root == null || !n.Root.activeInHierarchy) return false;
+            if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || n.Root == null
+                || !n.Root.activeInHierarchy || n.Root.layer == HiddenLayer) return false;
             int before = into.Count;
             foreach (var p in n.Instance.Parts)
                 if (p.Renderer != null && p.Renderer.enabled && p.Renderer.gameObject.activeInHierarchy) into.Add(p.Renderer);

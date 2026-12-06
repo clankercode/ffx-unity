@@ -107,6 +107,7 @@ namespace FFXU.Runtime.UI.Battle
         private readonly List<DrawList> _lists = new();
         private readonly List<Material> _materials = new();
         private readonly List<ushort> _heldSlots = new(8);
+        private readonly List<ushort> _portraitSlots = new(24);
         private readonly List<Draw> _cellDraws = new(32);
         // skinned battlers the main camera does not see are still posed, so that their avatars are not stale
         private readonly List<SkinnedMeshRenderer> _offscreen = new();
@@ -148,6 +149,12 @@ namespace FFXU.Runtime.UI.Battle
         internal static bool KeepDiagnostics;
         /// <summary>For the cost check: skips the avatars' render while keeping their texture displayed in the bar.</summary>
         internal static bool SkipRender;
+        /// <summary>
+        /// Lane B108, for before/after checks (<c>--no-offscreen-portraits</c>): disables posing/drawing CTB battlers
+        /// that are culled by the game's camera (restoring the old off-camera freeze).
+        /// </summary>
+        internal static bool OffscreenFreeze = GameSettings.Flag("no-offscreen-portraits");
+        internal int CulledDrawnLast { get; private set; }
         internal int ActiveMsaa => _canvasMsaa;
         internal GraphicsFormat ActiveCanvasFormat => _canvasFormat;
         internal int CanvasWidth => _canvas != null ? _canvas.width : 0;
@@ -197,6 +204,7 @@ namespace FFXU.Runtime.UI.Battle
             RenderPipelineManager.beginContextRendering -= BeforeRendering;
             Application.quitting -= Quit;
             _request = null; _requestView = null;
+            StateView3D.Instance?.ClearPortraitSlots();
             Release();
         }
 
@@ -204,7 +212,33 @@ namespace FFXU.Runtime.UI.Battle
         internal void Request(Snapshot s, BattleView v, double now)
         {
             _request = s; _requestView = v; _requestAt = now;
+            if (StateView3D.Instance is { } world)
+            {
+                if (OffscreenFreeze || SkipRender || !v.InBattle)
+                {
+                    world.ClearPortraitSlots();
+                }
+                else
+                {
+                    _portraitSlots.Clear();
+                    for (int i = 0; i < Cells; i++)
+                    {
+                        if (!InUse(_cells[i])) continue;
+                        if (v.Find(_cells[i].Battler) is not { Slot: >= 0, Shown: true } b) continue;
+                        _portraitSlots.Add((ushort)b.Slot);
+                        if (!ActorGroup.Disabled) ActorGroup.CollectHeldSlots(s.Actors, b.Slot, _portraitSlots);
+                    }
+                    world.SetPortraitSlots(_portraitSlots);
+                }
+            }
         }
+
+        /// <summary>
+        /// Lane B108: whether an actor is visible for CTB avatar rendering — either drawn normally by the game or
+        /// culled only by the game's camera (its animation and bones stay live in the snapshot).
+        /// </summary>
+        internal static bool PortraitVisible(Actor actor, int magic) =>
+            GameStateView.Drawn(actor) || (!OffscreenFreeze && GameStateView.CulledByGameCamera(actor, magic));
 
         private void BeforeRendering(ScriptableRenderContext context, List<UnityEngine.Camera> cameras)
         {
@@ -322,6 +356,7 @@ namespace FFXU.Runtime.UI.Battle
                 _cells[i].Battler = -1; _cells[i].Ready = _cells[i].Framed = false;
             }
             _request = null; _requestView = null;
+            StateView3D.Instance?.ClearPortraitSlots();
             Release();
             _lists.Clear();
             for (int i = 0; i < _offscreen.Count; i++)
@@ -466,7 +501,7 @@ namespace FFXU.Runtime.UI.Battle
         private void Render(ScriptableRenderContext context, Snapshot s, BattleView v, double now)
         {
             _now = now;
-            InUseCount = DrawnLast = 0;
+            InUseCount = DrawnLast = CulledDrawnLast = 0;
             // the world shows the battle once its map is up: until then the models stand where they last were
             if (_big == 0 || !v.InBattle || StateView3D.Instance is not { } world || world.MapLevel != s.World.Level) return;
             for (int i = 0; i < Cells; i++) if (InUse(_cells[i])) InUseCount++;
@@ -587,7 +622,9 @@ namespace FFXU.Runtime.UI.Battle
             Actor? actor = null;
             foreach (var a in s.Actors) if (a.Slot == b.Slot) { actor = a; break; }
             if (actor == null) return Skip(ref c, "no actor");
-            if (!GameStateView.Drawn(actor)) return Skip(ref c, "hidden");
+            int magic = s.Effects.Magic;
+            if (!PortraitVisible(actor, magic)) return Skip(ref c, "hidden");
+            bool culled = !GameStateView.Drawn(actor);
             var list = ListOf(model, now);
             // a model is skinned when a camera first draws it: its first frames have nothing to show
             if (list.Draws.Count == 0) return Skip(ref c, "nothing to draw");
@@ -676,6 +713,7 @@ namespace FFXU.Runtime.UI.Battle
             if (c.Shown > c.Size) _shrunkMask |= 1 << cell;
             c.Drawn = now; c.Shown = c.Size;
             Drawn++;
+            if (culled) CulledDrawnLast++;
             _drawnMask |= 1 << cell;
             // lane B37: the party and the aeons too (the owner: "add outlines for the characters in CTB too")
             if (b.Monster || !NoPartyOutline) _outlined |= 1 << cell;
