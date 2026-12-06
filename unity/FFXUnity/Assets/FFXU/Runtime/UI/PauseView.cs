@@ -280,6 +280,9 @@ namespace FFXU.Runtime.UI
             }
             else
             {
+                // Layout has now run for the compact Home shell restored in the previous step: place the rail block so
+                // MapView.KeepStill warms the still at the compact Home rail size rather than the wider Settings rail.
+                _info.Place();
                 _background.WarmResting(false);
                 Shown(_box, false); Shown(_dim, false);
                 _dim.style.opacity = 1;
@@ -613,7 +616,8 @@ namespace FFXU.Runtime.UI
                 }
             }
             if (_info.Waiting) _info.Refresh(ReadInfo?.Invoke() ?? PlaceText.Sample); // lane B111: the place's name, once read
-            _info.Tick(Time.frameCount > _openedAt); // lane B111: the room's map, once the frame it goes into has its size
+            if (_page != Page.Options && _page != Page.Saves)
+                _info.Tick(Time.frameCount > _openedAt); // lane B111: the room's map, once the frame it goes into has its size
             TickOpen(s, game.IsPaused && PcMenuCore.ParametersEnabled(game));
             if (tickBegan != 0) _firstTickTicks = System.Diagnostics.Stopwatch.GetTimestamp() - tickBegan;
         }

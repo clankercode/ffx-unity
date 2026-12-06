@@ -22,8 +22,9 @@ namespace FFXU.Runtime.UI
         private readonly Label _wordmark, _place, _info;
         private readonly Image _picture;
         private readonly Func<int, int, Texture?>? _draw;
-        private bool _pending, _waiting;
+        private bool _pending, _waiting, _hidden;
         private int _retries, _drawnWidth, _drawnHeight;
+        private float _drawnScale;
         private string _level = "", _drawnIn = "\0";
         private double _nextTry;
         /// <summary>For the checks: the last still's own main-thread time, in ms.</summary>
@@ -95,9 +96,10 @@ namespace FFXU.Runtime.UI
             _pending = info.HasMap;
             _level = info.Level;
             _retries = 0; _nextTry = 0;
-            if (!info.HasMap || info.Level != _drawnIn)
+            if (!info.HasMap || info.Level != _drawnIn || _picture.image == null)
                 _picture.image = null; // in the same room the last still stays until this open's is drawn: no empty frame
-            Place();
+            _hidden = options;
+            if (!options) Place();
             OptionsPanel.Move(_block, !options);
         }
 
@@ -118,11 +120,11 @@ namespace FFXU.Runtime.UI
         internal void Refresh(PlaceText info) => Lines(info);
 
         /// <summary>The block stands aside (off screen) while the Settings categories are in the rail.</summary>
-        internal void OnPage(bool options) => OptionsPanel.Move(_block, !options);
+        internal void OnPage(bool options) { _hidden = options; OptionsPanel.Move(_block, !options); }
 
         /// <summary>The block under the wordmark, across the rail's content, down to its bottom; the map keeps its shape
         /// of the width and shrinks when the lines need the room.</summary>
-        private void Place()
+        internal void Place()
         {
             var rail = _rail.resolvedStyle;
             float word = _wordmark.resolvedStyle.height;
@@ -147,6 +149,7 @@ namespace FFXU.Runtime.UI
         /// half a second apart, a dozen times at most.</summary>
         internal void Tick(bool laidOut)
         {
+            if (_hidden) return;
             Place();
             if (!_pending && !laidOut) return;
             var box = _frame.layout;
@@ -155,7 +158,7 @@ namespace FFXU.Runtime.UI
             int width = Even(box.width * scale), height = Even(box.height * scale);
             if (!_pending)
             {
-                if (Mathf.Abs(width - _drawnWidth) <= 2 && Mathf.Abs(height - _drawnHeight) <= 2) return;
+                if (Mathf.Abs(width - _drawnWidth) <= 2 && Mathf.Abs(height - _drawnHeight) <= 2 && Mathf.Abs(scale - _drawnScale) < 0.01f) return;
                 _pending = true; _retries = 0; _nextTry = 0;
             }
             if (!laidOut || Time.realtimeSinceStartupAsDouble < _nextTry) return;
@@ -171,7 +174,7 @@ namespace FFXU.Runtime.UI
             }
             _pending = false;
             Map = texture;
-            _drawnIn = _level; _drawnWidth = width; _drawnHeight = height;
+            _drawnIn = _level; _drawnWidth = width; _drawnHeight = height; _drawnScale = scale;
             _picture.image = texture;
         }
 
