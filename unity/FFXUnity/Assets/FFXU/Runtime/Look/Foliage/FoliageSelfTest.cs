@@ -61,6 +61,13 @@ namespace FFXU.Runtime.Looks.Foliage
             _deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 420);
             foreach (var overlay in FindObjectsByType<StateOverlay>(FindObjectsSortMode.None)) overlay.enabled = false;
             foreach (var overlay in FindObjectsByType<FpsOverlay>(FindObjectsSortMode.None)) overlay.enabled = false;
+            if (GameSettings.Int("foliage-room-clip", 0) is int roomClip && roomClip > 0)
+            {
+                bool clipOk = false;
+                yield return RoomChangeClip(host, foliage, roomClip, Late, r => clipOk = r);
+                Finish(clipOk, clipOk ? "room-change clip taken" : "see the report");
+                yield break;
+            }
             bool ok = true;
             // a step may name several maps (/) when the story picks the room: 17/83 from the lodge
             var rooms = new List<List<int>>();
@@ -78,6 +85,8 @@ namespace FFXU.Runtime.Looks.Foliage
                 while (!Late() && !Settled(host)) yield return null;
                 if (Late()) { Finish(false, $"timed out before the room settled ({Where(host)})"); yield break; }
                 // the room's people and props, and the foliage's set-up
+                while (!Late() && !foliage.Ready) yield return null;
+                if (Late()) { Finish(false, $"timed out waiting for foliage ready ({Where(host)})"); yield break; }
                 double settle = Time.realtimeSinceStartupAsDouble + 3;
                 while (Time.realtimeSinceStartupAsDouble < settle) yield return null;
                 string room = StateView3D.Instance!.MapLevel.Trim('/').Replace('/', '-');
@@ -393,6 +402,151 @@ namespace FFXU.Runtime.Looks.Foliage
             foreach (var actor in host.View.Actors())
                 if (actor.Actor.Player) return actor.Root.Origin;
             return null;
+        }
+
+        /// <summary>
+        /// Lane B83 (<c>--foliage-room-clip=S</c>): walks out of Besaid beach (<c>bsil00</c>) into the next room
+        /// (<c>bsil02</c>) using the same Down+Left walk as <c>--bench=besaid-walk</c>, capturing every rendered frame
+        /// at a 60 fps cap and logging the exact frame and wall time when the room changes, plants arrive, and grass arrives.
+        /// </summary>
+        private IEnumerator RoomChangeClip(GameHost host, FoliageRuntime foliage, int seconds, Func<bool> late, Action<bool> verdict)
+        {
+            while (!late() && !Settled(host)) yield return null;
+            if (late()) { _report.AppendLine("FAIL: timed out before initial room settled"); verdict(false); yield break; }
+            double settle = Time.realtimeSinceStartupAsDouble + 2.0;
+            while (Time.realtimeSinceStartupAsDouble < settle) yield return null;
+
+            string startRoom = StateView3D.Instance!.MapLevel;
+            string dir = Path.Combine(_dir, "room-change");
+            Directory.CreateDirectory(dir);
+            _stopWriter = false;
+            int was = Application.targetFrameRate, vsync = QualitySettings.vSyncCount;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = 60;
+
+            var writer = new Thread(() =>
+            {
+                while (true)
+                {
+                    while (_pictures.TryDequeue(out var p))
+                    {
+                        var bytes = ImageConversion.EncodeArrayToJPG(p.Data, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, (uint)p.W, (uint)p.H, 0, 90);
+                        File.WriteAllBytes(p.Path, bytes);
+                        Interlocked.Decrement(ref _pending);
+                    }
+                    if (_stopWriter) break;
+                    Thread.Sleep(5);
+                }
+            }) { IsBackground = true };
+            writer.Start();
+
+            var game = host.Game;
+            int down = ScanCode.Of(UnityEngine.InputSystem.Key.DownArrow)!.Value;
+            int left = ScanCode.Of(UnityEngine.InputSystem.Key.LeftArrow)!.Value;
+            host.Capture(this, true);
+            bool holding = true;
+            game?.ScanInput(down, true);
+            game?.ScanInput(left, true);
+
+            RenderTexture? rt = null;
+            int kept = 0;
+            bool changed = false;
+            string newRoom = "";
+            int changeFrame = -1, plantsFrame = -1, grassFrame = -1;
+            double start = Time.realtimeSinceStartupAsDouble, lastMove = start;
+            double changeTime = 0, plantsTime = 0, grassTime = 0;
+            double maxChangeDtMs = 0;
+            Vector3? lastAt = null;
+            bool ok = true;
+
+            while (Time.realtimeSinceStartupAsDouble - start < seconds && !late())
+            {
+                yield return new WaitForEndOfFrame();
+                double now = Time.realtimeSinceStartupAsDouble;
+                double dtMs = Time.unscaledDeltaTime * 1000.0;
+                string curRoom = StateView3D.Instance?.MapLevel ?? "";
+
+                if (!changed && curRoom.Length > 0 && curRoom != startRoom && curRoom.StartsWith("/map/", StringComparison.Ordinal))
+                {
+                    changed = true;
+                    newRoom = curRoom;
+                    changeFrame = kept;
+                    changeTime = now;
+                }
+
+                if (changed)
+                {
+                    if (now - changeTime <= 1.5 && dtMs > maxChangeDtMs) maxChangeDtMs = dtMs;
+                    if (holding && now - changeTime >= 0.35)
+                    {
+                        holding = false;
+                        game?.ScanInput(down, false);
+                        game?.ScanInput(left, false);
+                    }
+                    if (plantsFrame < 0 && foliage.Plants > 0) { plantsFrame = kept; plantsTime = now; }
+                    if (grassFrame < 0 && (foliage.Blades > 0 || foliage.CoverCount > 0)) { grassFrame = kept; grassTime = now; }
+                }
+
+                int w = Screen.width, h = Screen.height;
+                if (rt == null || rt.width != w || rt.height != h)
+                {
+                    if (rt != null) { rt.Release(); Destroy(rt); }
+                    rt = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32);
+                }
+                ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
+                string path = Path.Combine(dir, $"{kept:0000}.jpg");
+                int rw = rt.width, rh = rt.height;
+                Interlocked.Increment(ref _pending);
+                AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, r =>
+                {
+                    if (r.hasError) { Interlocked.Decrement(ref _pending); return; }
+                    var data = r.GetData<byte>().ToArray();
+                    if (SystemInfo.graphicsUVStartsAtTop) FlipRows(data, rw * 4, rh);
+                    _pictures.Enqueue((path, data, rw, rh));
+                });
+                kept++;
+
+                if (changed && now - changeTime >= 2.5) break;
+
+                if (!changed && Player(host) is { } at)
+                {
+                    if (lastAt == null || (at - lastAt.Value).sqrMagnitude > .25f) { lastAt = at; lastMove = now; }
+                    else if (now - lastMove > 5.0)
+                    {
+                        _report.AppendLine($"FAIL: room-change clip leader stood still for 5 s at {at}");
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+
+            if (holding)
+            {
+                game?.ScanInput(down, false);
+                game?.ScanInput(left, false);
+            }
+            host.Capture(this, false);
+            double waitUntil = Time.realtimeSinceStartupAsDouble + 20;
+            while (Volatile.Read(ref _pending) > 0 && Time.realtimeSinceStartupAsDouble < waitUntil) yield return null;
+            _stopWriter = true;
+            writer.Join(5000);
+            if (rt != null) { rt.Release(); Destroy(rt); }
+            Application.targetFrameRate = was;
+            QualitySettings.vSyncCount = vsync;
+
+            if (!changed)
+            {
+                _report.AppendLine($"FAIL: room never changed from {startRoom} in {seconds} s");
+                ok = false;
+            }
+            else
+            {
+                double plantsMs = plantsFrame >= 0 ? (plantsTime - changeTime) * 1000.0 : -1;
+                double grassMs = grassFrame >= 0 ? (grassTime - changeTime) * 1000.0 : -1;
+                _report.AppendLine(FormattableString.Invariant(
+                    $"room-change {startRoom} -> {newRoom}: {kept} frames at 60 fps cap in {dir}; changeFrame={changeFrame}, plantsFrame={plantsFrame} (+{(plantsFrame >= 0 ? plantsFrame - changeFrame : -1)}f, {plantsMs:F1} ms), grassFrame={grassFrame} (+{(grassFrame >= 0 ? grassFrame - changeFrame : -1)}f, {grassMs:F1} ms), maxChangeDt={maxChangeDtMs:F1} ms, plants={foliage.Plants}, blades={foliage.Blades}, cover={foliage.CoverCount}, setupMs={foliage.SetupMs:F1}"));
+            }
+            verdict(ok);
         }
 
         private IEnumerator AuditView(FoliageRuntime foliage, string shot, Texture2D offTex)
