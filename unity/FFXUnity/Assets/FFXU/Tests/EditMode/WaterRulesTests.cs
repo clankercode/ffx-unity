@@ -171,5 +171,42 @@ namespace FFXU.Tests
             }
             finally { Object.DestroyImmediate(m); }
         }
+
+        [Test]
+        public void TransformBoundsKeepsFlatWaterSubmeshLevel()
+        {
+            var local = new Bounds(new Vector3(10, -0.5f, 20), new Vector3(100, 0.2f, 150));
+            var matrix = Matrix4x4.TRS(new Vector3(5, 10, -5), Quaternion.identity, new Vector3(10, 10, 10));
+            var world = WaterRules.TransformBounds(local, matrix);
+            Assert.That(world.center.y, Is.EqualTo(5f).Within(1e-3f));
+            Assert.That(world.size.y, Is.EqualTo(2f).Within(1e-3f));
+            Assert.That(world.size.x, Is.EqualTo(1000f).Within(1e-2f));
+            Assert.That(new WaterRules.Surface(world).Level, Is.True);
+        }
+
+        [Test]
+        public void ScreenCoverageMeasuresVisibleWaterAndSkipsTinyOrOffscreen()
+        {
+            // camera at (0, 10, 0) looking straight along +Z (right-handed view space: forward is -Z_view)
+            var view = Matrix4x4.Scale(new Vector3(1, 1, -1)) * Matrix4x4.TRS(new Vector3(0, 10, 0), Quaternion.identity, Vector3.one).inverse;
+            var proj = Matrix4x4.Perspective(90f, 1f, 0.5f, 5000f);
+            var vp = proj * view;
+
+            // huge plane extending behind the camera fills the lower half of the viewport (~50%)
+            float sea = WaterRules.ScreenCoverage(vp, Rect.MinMaxRect(-5000, -5000, 5000, 5000), 0f);
+            Assert.That(sea, Is.EqualTo(0.5f).Within(0.02f));
+
+            // sheet completely behind the camera has zero coverage
+            float behind = WaterRules.ScreenCoverage(vp, Rect.MinMaxRect(-100, -500, 100, -10), 0f);
+            Assert.That(behind, Is.EqualTo(0f));
+
+            // tiny far puddle is below MinScreenCoverage
+            float tiny = WaterRules.ScreenCoverage(vp, Rect.MinMaxRect(-2, 1000, 2, 1004), 0f);
+            Assert.That(tiny, Is.LessThan(WaterRules.MinScreenCoverage));
+
+            // camera looking straight up at the sky sees zero coverage of the water below
+            var upView = Matrix4x4.Scale(new Vector3(1, 1, -1)) * Matrix4x4.TRS(new Vector3(0, 10, 0), Quaternion.Euler(-70, 0, 0), Vector3.one).inverse;
+            Assert.That(WaterRules.ScreenCoverage(proj * upView, Rect.MinMaxRect(-5000, -5000, 5000, 5000), 0f), Is.EqualTo(0f));
+        }
     }
 }
