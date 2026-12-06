@@ -763,6 +763,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     +0.19 ms GPU, +0.11 ms render. Try a few battles with the mouse (Besaid, Sin's fin, Echuilles under water): does
     the outline sit on the body, and does every click do what you meant?
     Result:
+110. **A round see-through window** (lane B115 `see-through-circle`; landed ba04cc05; next build). In Third person,
+    the window that shows the leader through walls is now a true circle at every window shape, sized by the
+    leader's height: operations menu › Camera › See-through, Small, Normal (the default) or Large. Walk behind a few
+    walls and pillars (Kilika's houses, Besaid's village and lodge) with each size, at 16:9 and a wide window: is the
+    circle round, and is Normal the right default size?
+    Result:
 
 ## Done
 
