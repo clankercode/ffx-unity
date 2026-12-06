@@ -139,8 +139,9 @@ coupling the owner wants gone.
 
 This census is a throwaway. The scripts are `.scratch/anim-layer-spec/tools/census.py`, `label.py` and `points.py`.
 They ran over the `chr/` folder extracted from the player's own archive into `.scratch` (deleted afterwards; nothing
-of it is in git). It covers 856 models with a skeleton, which have 283 distinct parent lists. 204 models have motions
-of their own and 473 play another character's.
+of it is in git). It covers 856 models with a skeleton (of 859 `.chr` models; 3 `skl` files have 0 bones), which have
+283 distinct parent lists. 204 of those 856 models have motions of their own (207 including the 3 boneless `skl` files)
+and 473 play another character's.
 
 | Kind | Models | Bones min | max | median | Notes |
 |---|---|---|---|---|---|
@@ -148,7 +149,7 @@ of their own and 473 play another character's.
 | NPC `n` | 224 | 68 | 205 | 78 | most borrow a `k` family's motions |
 | monster `m` | 341 | 1 | 481 | 115 | |
 | aeon `s` | 29 | 5 | 332 | 104 | |
-| skeleton family `k` | 40 | 35 | 244 | 84 | `k004` lends its motions to 55 models, `k014` to 43 |
+| skeleton family `k` | 40 | 35 | 244 | 84 | 3 without a skeleton; `k004` lends to 55 models, `k014` to 43 |
 | weapon `w` | 79 | 2 | 32 | 4 | bound by `Parent`/`ParentBone` |
 | object `f` | 111 | 1 | 121 | 5 | |
 
@@ -164,7 +165,8 @@ the live bindings:
 
 - 0x1 and 0x9: head; 0x9 is the neck turn (`Ch_Neck`). All people; 326 of 341 monsters have 0x1.
 - 0xd: jaw (`Ch_Mouth`). All people.
-- 0x2, 0x3, 0x10, 0x11: upper body and chest. All people; monsters 324-326 (0x2, 0x3) and 323 (0x10, 0x11).
+- 0x2, 0x3: upper body and chest. All people; monsters 324 (0x2) and 326 (0x3). 0x10, 0x11: chest points on 9 of 35
+  party models, 0 NPCs and 323 monsters.
 - 0x6: hips. All people; 326 monsters.
 - 0x4, 0x5: left hand, right hand. All people; 34 and 36 monsters.
 - 0xe, 0xf: right-hand and left-hand item points. Usually the hand's own element (243 of 248 and 228 of 245
@@ -173,8 +175,8 @@ the live bindings:
 - 0x13, 0x14: right and left shoulder. 25 of 35 party models.
 - 0x0: root. 25 party models, 327 monsters.
 
-"People all" means 224 of 224 NPCs and 25 of 35 party models. The other 10 party models (the `c90x` and `c92x`
-copies and `c999`) carry no points.
+"People all" means 224 of 224 NPCs and 25 of 35 party models. The other 10 party models (`c051`, the `c90x` and `c92x`
+copies, and `c999`) carry no points.
 
 ### 2.5 Today's cost (baseline)
 
@@ -275,14 +277,15 @@ The prototype labeller (`.scratch/anim-layer-spec/tools/label.py`) ran this over
 
 - NPCs: 220 of 224. Not labelled: `n199` and `n200` (a hand held at the body in the bind pose fails the mirror
   test); `n240` and `n248` (arms too short for the segment test).
-- Party: 21 of 35. Not labelled: 9 with no points (`c902`-`c907`, `c921`, `c922`, `c999`); `c003` and `c045` (Wakka:
-  the bind pose holds the left hand at the body); `c043` and `c121` (segment test); `c051`.
+- Party: 21 of 35. Not labelled: 10 with no points (`c051`, `c902`-`c907`, `c921`, `c922`, `c999`); `c003` and `c045`
+  (Wakka: the bind pose holds the left hand at the body); `c043` and `c121` (segment test).
 - Monsters: 4 of 341 label as people (`m124`, `m248`-`m250`). The rest are creatures, labelled from their points as
   above.
 
 With step 4, 250 of the 259 people get a map. `c902`-`c907` and `c922` share a parent list with a labelled model, and
 `n199`/`n200` share `n066`'s. Then:
-- an **override file** names the bones for `c043`, `c051`, `c121`/`c921`, `c999`, `n240` and `n248`;
+- an **override file** names the bones for `c043`, `c051`, `c121` (which `c921` inherits via its matching parent list),
+  `c999`, `n240` and `n248` (6 entries covering 7 models);
 - **Wakka's** two models (`c003`, `c045`) need only a looser mirror test for the hands (the bind pose is asymmetric,
   the skeleton is not).
 
