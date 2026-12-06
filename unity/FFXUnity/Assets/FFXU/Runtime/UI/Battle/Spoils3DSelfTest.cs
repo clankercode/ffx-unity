@@ -300,7 +300,9 @@ namespace FFXU.Runtime.UI.Battle
                 case 30 when now - _entered > 1.0 && view.ModelsStage.ReadyCount >= 3 && view.ModelsStage.AtlasDraws >= 4:
                     if (!view.SpoilsFit || !view.SpoilTilesClearText)
                     { Finish(false, $"survey opt A layout failed (fit={view.SpoilsFit}, clear={view.SpoilTilesClearText})"); break; }
-                    Shot(_surveyDir!, "survey-opt-a-nothing");
+                    Shot(_surveyDir!, Stress ? "stress-remastered" : "survey-opt-a-nothing");
+                    Debug.Log($"ffx drops-3d: staged drop (stress={Stress}): tiles={view.VisibleSpoilTiles} of {view.SpoilModelCount}, "
+                        + $"shown={view.ModelsShown}, fit={view.SpoilsFit}, clear={view.SpoilTilesClearText}, rows={view.Staged?.Rows.Count}");
                     _shotFrame = _frame;
                     _phase = 31;
                     break;
@@ -342,7 +344,9 @@ namespace FFXU.Runtime.UI.Battle
                 case 36 when now - _entered > 0.9 && view.ModelsStage.ReadyCount >= 2:
                     if (!view.ExchangeOpen || !view.SpoilsFit || !view.SpoilTilesClearText)
                     { Finish(false, $"staged exchange failed (open={view.ExchangeOpen}, fit={view.SpoilsFit}, clear={view.SpoilTilesClearText})"); break; }
-                    Shot(_surveyDir!, "staged-exchange-remastered");
+                    Shot(_surveyDir!, Stress ? "stress-exchange" : "staged-exchange-remastered");
+                    Debug.Log($"ffx drops-3d: staged exchange (stress={Stress}): tiles={view.VisibleSpoilTiles} of {view.SpoilModelCount}, "
+                        + $"shown={view.ModelsShown}, fit={view.SpoilsFit}, clear={view.SpoilTilesClearText}");
                     _shotFrame = _frame;
                     _phase = 37;
                     break;
@@ -397,6 +401,7 @@ namespace FFXU.Runtime.UI.Battle
             var render = Recorder(ProfilerCategory.Internal, "CPU Render Thread Frame Time");
             var presentWait = Recorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
             var targetWait = Recorder(ProfilerCategory.Internal, "WaitForTargetFPS");
+            var gc = Recorder(ProfilerCategory.Memory, "GC Allocated In Frame");
 
             const int rounds = 3;
             const double seconds = 4.0;
@@ -404,6 +409,8 @@ namespace FFXU.Runtime.UI.Battle
             var renderWork = new[] { new List<double>(), new List<double>() };
             var gpuWork = new[] { new List<double>(), new List<double>() };
             var frameGap = new[] { new List<double>(), new List<double>() };
+            var gcBytes = new double[2];
+            var gcFrames = new int[2];
 
             long[] drawsDelta = new long[2];
             for (int round = 0; round < rounds; round++)
@@ -436,6 +443,8 @@ namespace FFXU.Runtime.UI.Battle
                     {
                         yield return null;
                         frameGap[p].Add(Time.unscaledDeltaTime * 1000.0);
+                        // whole frames while the results are open with the spoils off vs on (managed + native allocs)
+                        if (gc.Valid && gc.Count > 0 && gc.LastValue > 0) { gcBytes[p] += gc.LastValue; gcFrames[p]++; }
                         if (main.Valid && main.Count > 0 && main.LastValue > 0)
                         {
                             double m = main.LastValue * 1e-6;
@@ -464,6 +473,7 @@ namespace FFXU.Runtime.UI.Battle
             if (render.Valid) render.Dispose();
             if (presentWait.Valid) presentWait.Dispose();
             if (targetWait.Valid) targetWait.Dispose();
+            if (gc.Valid) gc.Dispose();
 
             string[] names = { "off", "on" };
             var mStats = new (double Mean, double P95, double P99)[2];
@@ -477,18 +487,32 @@ namespace FFXU.Runtime.UI.Battle
                 gStats[p] = Stats(gpuWork[p]);
                 fStats[p] = Stats(frameGap[p]);
                 Debug.Log($"ffx drops-3d: cost {names[p]} ({Screen.width}x{Screen.height}, {SystemInfo.graphicsDeviceName}, {SystemInfo.graphicsDeviceType}, models={view.SpoilModelCount}, tiles={view.VisibleSpoilTiles}, atlasDraws={drawsDelta[p]}): "
-                    + $"main-work {Fmt(mStats[p])} ms, render {Fmt(rStats[p])} ms, gpu {Fmt(gStats[p])} ms, frame-gap {Fmt(fStats[p])} ms ({frameGap[p].Count} frames)");
+                    + $"main-work {Fmt(mStats[p])} ms, render {Fmt(rStats[p])} ms, gpu {Fmt(gStats[p])} ms, frame-gap {Fmt(fStats[p])} ms ({frameGap[p].Count} frames); "
+                    + $"GC {F(gcFrames[p] > 0 ? gcBytes[p] / gcFrames[p] : 0)} B/frame over {gcFrames[p]} frame(s) with any ({F(gcBytes[p] / Math.Max(1, frameGap[p].Count))} B averaged over all frames)");
             }
             _costSummary = $"cost {Screen.width}x{Screen.height} (firstOpen {F(_firstOpenMs)} ms): "
                 + $"main-work delta {F(mStats[1].Mean - mStats[0].Mean)} ms (off {Fmt(mStats[0])} -> on {Fmt(mStats[1])}), "
                 + $"render delta {F(rStats[1].Mean - rStats[0].Mean)} ms (off {Fmt(rStats[0])} -> on {Fmt(rStats[1])}), "
-                + $"gpu delta {F(gStats[1].Mean - gStats[0].Mean)} ms (off {Fmt(gStats[0])} -> on {Fmt(gStats[1])})";
+                + $"gpu delta {F(gStats[1].Mean - gStats[0].Mean)} ms (off {Fmt(gStats[0])} -> on {Fmt(gStats[1])}); "
+                + $"GC {F(gcBytes[0] / Math.Max(1, frameGap[0].Count))} -> {F(gcBytes[1] / Math.Max(1, frameGap[1].Count))} B/frame";
             Debug.Log("ffx drops-3d: " + _costSummary);
             Finish(true, $"{BuildSummary(classic)}; {_costSummary}");
         }
 
+        /// <summary>
+        /// <c>--drops-3d-stress</c> (review, lane B107): with <c>--drops-3d-survey</c>, the staged screens take every joined
+        /// member (the 7-member rows), 8 items and 8 pieces of gear (6 tiles at most, so the "+N more" line), and the
+        /// gear-full exchange with 6; without it the three survey screens are staged as before.
+        /// </summary>
+        private static bool Stress => GameSettings.Flag("drops-3d-stress");
+        private static readonly (ushort Name, byte Character)[] StressGear =
+        {
+            (0x5001, 0), (0x504d, 0), (0x504a, 1), (0x504a, 0), (0x5001, 0), (0x504d, 0), (0x504a, 1), (0x504a, 0),
+        };
+
         private static void StageSurveyDrop(Snapshot s, BattleEndView view)
         {
+            bool stress = Stress;
             var data = BattleData.Shared;
             var e = new BattleEnd
             {
@@ -499,17 +523,25 @@ namespace FFXU.Runtime.UI.Battle
             Array.Copy(data.View.Growth, v.Growth, v.Growth.Length);
             foreach (var m in s.Save.Members)
             {
-                if (!m.Joined || m.Index >= 7 || e.Rows.Count >= 3) continue;
+                if (!m.Joined || m.Index >= 7 || (!stress && e.Rows.Count >= 3)) continue;
                 e.Rows.Add(new BattleEndRow { Character = m.Index, Kind = 2, InParty = true });
             }
             // Items: Potion (0x2000), Power Sphere (0x2046), Phoenix Down (0x2006)
             e.Items.Add(new ItemStack { Slot = 0, Id = 0x2000, Count = 2 });
             e.Items.Add(new ItemStack { Slot = 1, Id = 0x2046, Count = 1 });
             e.Items.Add(new ItemStack { Slot = 2, Id = 0x2006, Count = 1 });
+            for (int i = e.Items.Count; stress && i < 8; i++)
+                e.Items.Add(new ItemStack { Slot = (byte)i, Id = (ushort)(i % 2 == 0 ? 0x2000 : 0x2046), Count = (byte)(1 + i) });
             // Equipment won: Tidus Brotherhood (weapon w001), Tidus Buckler/Crystal Shield (armour w068), Yuna Solomon Ring (armour w075)
             e.GearSpoils.Add(new GearSpoil { Id = 0xb000, Used = true, NameId = 0x5001, Character = 0 });
             e.GearSpoils.Add(new GearSpoil { Id = 0xb001, Used = true, NameId = 0x504d, Character = 0 });
             e.GearSpoils.Add(new GearSpoil { Id = 0xb002, Used = true, NameId = 0x504a, Character = 1 });
+            if (stress)
+            {
+                e.GearSpoils.Clear();
+                for (int i = 0; i < StressGear.Length; i++)
+                    e.GearSpoils.Add(new GearSpoil { Id = (ushort)(0xb000 + i), Used = true, NameId = StressGear[i].Name, Character = StressGear[i].Character });
+            }
             view.Staged = e;
             view.StagedView = v;
         }
@@ -527,8 +559,8 @@ namespace FFXU.Runtime.UI.Battle
             foreach (var m in s.Save.Members)
             {
                 if (!m.Joined || !m.WeaponGear.Used || m.Index >= 7) continue;
-                if (e.Rows.Count < 4)
-                    e.Rows.Add(new BattleEndRow { Character = m.Index, Kind = 2, InParty = e.Rows.Count < 3 });
+                if (e.Rows.Count < (Stress ? 7 : 4))
+                    e.Rows.Add(new BattleEndRow { Character = m.Index, Kind = 2, InParty = e.Rows.Count < (Stress ? 7 : 3) });
                 for (int copy = 0; copy < 5 && v.GearCount < 24; copy++)
                     v.Gear[v.GearCount++] = new GearInfo
                     {
@@ -538,6 +570,12 @@ namespace FFXU.Runtime.UI.Battle
             }
             e.GearSpoils.Add(new GearSpoil { Id = 0xb000, Used = true, NameId = 0x5001, Character = 0 });
             e.GearSpoils.Add(new GearSpoil { Id = 0xb001, Used = true, NameId = 0x504d, Character = 0 });
+            if (Stress)
+            {
+                e.GearSpoils.Clear();
+                for (int i = 0; i < 6; i++)
+                    e.GearSpoils.Add(new GearSpoil { Id = (ushort)(0xb000 + i), Used = true, NameId = StressGear[i].Name, Character = StressGear[i].Character });
+            }
             e.GearList = v.GearCount;
             e.Top = Math.Max(0, Math.Min(3, v.GearCount - 6));
             view.Staged = e;
