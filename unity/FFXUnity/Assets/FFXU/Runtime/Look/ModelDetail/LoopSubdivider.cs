@@ -6,6 +6,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Threading;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -272,8 +273,9 @@ namespace FFXU.Runtime.Looks.ModelDetail
         /// Cloth submeshes are locked 100% untouched; transition edges use crack-free Red-Green refinement.
         /// Returns <see cref="SubdividedMeshData.Modified"/> = false if no hand triangles exist.
         /// </summary>
-        internal static SubdividedMeshData SubdivideHandsData(MeshSnapshot src)
+        internal static SubdividedMeshData SubdivideHandsData(MeshSnapshot src, CancellationToken cancel = default)
         {
+            cancel.ThrowIfCancellationRequested();
             long t0 = Stopwatch.GetTimestamp();
             var srcVerts = src.Vertices;
             var srcNorms = src.Normals;
@@ -282,6 +284,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
             var srcWeights = src.BoneWeights;
             var srcBinds = src.Bindposes;
             int vCount = srcVerts.Length;
+            int boneCount = srcBinds.Length;
             int subCount = src.SubmeshIndices.Length;
 
             int origTris = 0;
@@ -300,6 +303,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
 
             // Weld positions into seam-bridging topological clusters (keeping double-sided cards separate).
             var vertToCluster = NormalSmoother.BuildClusters(srcVerts, srcNorms, out int clusterCount, out int uniquePos, out int splitNormPos);
+            cancel.ThrowIfCancellationRequested();
             var clusterPos = new Vector3[clusterCount];
             var clusterCountSum = new int[clusterCount];
             for (int i = 0; i < vCount; i++)
@@ -465,6 +469,8 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 newClusterPos[c] = (1f - valence * beta) * clusterPos[c] + beta * sum;
             }
 
+            cancel.ThrowIfCancellationRequested();
+
             // Output vertex buffers (all original vertices remain at 0..vCount-1 so cloth indices stay identical).
             int estCap = vCount + selectedCount * 2;
             var outVerts = new List<Vector3>(estCap);
@@ -483,7 +489,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 outNorms.Add(i < srcNorms.Length ? srcNorms[i] : Vector3.up);
                 if (outTangents != null) outTangents.Add(srcTangents[i]);
                 if (outColors != null) outColors.Add(srcColors[i]);
-                outWeights.Add(SanitizeBoneWeight(srcWeights[i]));
+                outWeights.Add(SanitizeBoneWeight(srcWeights[i], boneCount));
                 for (int ch = 0; ch < 8; ch++)
                     if (outUvs[ch] != null) outUvs[ch]!.Add(src.Uvs[ch]![i]);
             }
@@ -523,7 +529,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
                         (byte)((ca32.b + cb32.b) >> 1),
                         (byte)((ca32.a + cb32.a) >> 1)));
                 }
-                outWeights.Add(BlendBoneWeights(srcWeights[va], srcWeights[vb]));
+                outWeights.Add(BlendBoneWeights(srcWeights[va], srcWeights[vb], boneCount));
                 for (int ch = 0; ch < 8; ch++)
                     if (outUvs[ch] != null) outUvs[ch]!.Add(0.5f * (src.Uvs[ch]![va] + src.Uvs[ch]![vb]));
 
@@ -620,10 +626,14 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 subIdxArr[s] = outSubIndices[s].ToArray();
                 outTris += subIdxArr[s].Length / 3;
             }
+            cancel.ThrowIfCancellationRequested();
             var smoothNormals = NormalSmoother.ComputeWeldedSmoothNormals(outVertArr, outNormArr, subIdxArr, out _, out _);
             var finalNormals = new Vector3[outVertArr.Length];
             for (int i = 0; i < vCount; i++)
-                finalNormals[i] = splitClusters.Contains(vertToCluster[i]) ? smoothNormals[i] : outNormArr[i];
+            {
+                int c = vertToCluster[i];
+                finalNormals[i] = splitClusters.Contains(c) && !clothClusters.Contains(c) ? smoothNormals[i] : outNormArr[i];
+            }
             for (int i = vCount; i < outVertArr.Length; i++)
                 finalNormals[i] = smoothNormals[i];
 
@@ -750,34 +760,42 @@ namespace FFXU.Runtime.Looks.ModelDetail
 
         private static float SafeWeight(float w) => float.IsNaN(w) || float.IsInfinity(w) || w <= 0f ? 0f : w;
 
-        private static BoneWeight SanitizeBoneWeight(BoneWeight bw)
+        private static bool IsValidBoneIndex(int bi, int boneCount) => bi >= 0 && (boneCount <= 0 || bi < boneCount);
+
+        private static int SafeBoneIndex(int bi, int boneCount) => IsValidBoneIndex(bi, boneCount) ? bi : 0;
+
+        internal static BoneWeight SanitizeBoneWeight(BoneWeight bw, int boneCount = 0)
         {
-            float w0 = SafeWeight(bw.weight0), w1 = SafeWeight(bw.weight1), w2 = SafeWeight(bw.weight2), w3 = SafeWeight(bw.weight3);
+            float w0 = IsValidBoneIndex(bw.boneIndex0, boneCount) ? SafeWeight(bw.weight0) : 0f;
+            float w1 = IsValidBoneIndex(bw.boneIndex1, boneCount) ? SafeWeight(bw.weight1) : 0f;
+            float w2 = IsValidBoneIndex(bw.boneIndex2, boneCount) ? SafeWeight(bw.weight2) : 0f;
+            float w3 = IsValidBoneIndex(bw.boneIndex3, boneCount) ? SafeWeight(bw.weight3) : 0f;
             float sum = w0 + w1 + w2 + w3;
             if (sum <= 1e-6f)
-                return new BoneWeight { boneIndex0 = Math.Max(0, bw.boneIndex0), weight0 = 1f };
+                return new BoneWeight { boneIndex0 = SafeBoneIndex(bw.boneIndex0, boneCount), weight0 = 1f };
             float inv = 1f / sum;
             return new BoneWeight
             {
-                boneIndex0 = bw.boneIndex0, weight0 = w0 * inv,
-                boneIndex1 = bw.boneIndex1, weight1 = w1 * inv,
-                boneIndex2 = bw.boneIndex2, weight2 = w2 * inv,
-                boneIndex3 = bw.boneIndex3, weight3 = w3 * inv,
+                boneIndex0 = SafeBoneIndex(bw.boneIndex0, boneCount), weight0 = w0 * inv,
+                boneIndex1 = SafeBoneIndex(bw.boneIndex1, boneCount), weight1 = w1 * inv,
+                boneIndex2 = SafeBoneIndex(bw.boneIndex2, boneCount), weight2 = w2 * inv,
+                boneIndex3 = SafeBoneIndex(bw.boneIndex3, boneCount), weight3 = w3 * inv,
             };
         }
 
         /// <summary>
-        /// Blends two 4-bone skin weights 50/50, merges duplicate bone indices, keeps the top 4 finite weights,
-        /// and renormalizes them to sum to 1.0 (never produces NaN or Infinity).
+        /// Blends two 4-bone skin weights 50/50, merges duplicate bone indices, keeps the top 4 finite in-range
+        /// weights, and renormalizes them to sum to 1.0 (never produces NaN, Infinity, or out-of-range indices).
         /// </summary>
-        internal static BoneWeight BlendBoneWeights(BoneWeight a, BoneWeight b)
+        internal static BoneWeight BlendBoneWeights(BoneWeight a, BoneWeight b, int boneCount = 0)
         {
             Span<int> idx = stackalloc int[8];
             Span<float> w = stackalloc float[8];
             int count = 0;
 
-            static void Add(Span<int> indices, Span<float> weights, ref int cnt, int bi, float wt)
+            static void Add(Span<int> indices, Span<float> weights, ref int cnt, int bi, float wt, int maxBones)
             {
+                if (!IsValidBoneIndex(bi, maxBones)) return;
                 wt = SafeWeight(wt);
                 if (wt <= 1e-6f) return;
                 for (int k = 0; k < cnt; k++)
@@ -787,17 +805,17 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 if (cnt < 8) { indices[cnt] = bi; weights[cnt] = wt; cnt++; }
             }
 
-            Add(idx, w, ref count, a.boneIndex0, SafeWeight(a.weight0) * 0.5f);
-            Add(idx, w, ref count, a.boneIndex1, SafeWeight(a.weight1) * 0.5f);
-            Add(idx, w, ref count, a.boneIndex2, SafeWeight(a.weight2) * 0.5f);
-            Add(idx, w, ref count, a.boneIndex3, SafeWeight(a.weight3) * 0.5f);
-            Add(idx, w, ref count, b.boneIndex0, SafeWeight(b.weight0) * 0.5f);
-            Add(idx, w, ref count, b.boneIndex1, SafeWeight(b.weight1) * 0.5f);
-            Add(idx, w, ref count, b.boneIndex2, SafeWeight(b.weight2) * 0.5f);
-            Add(idx, w, ref count, b.boneIndex3, SafeWeight(b.weight3) * 0.5f);
+            Add(idx, w, ref count, a.boneIndex0, SafeWeight(a.weight0) * 0.5f, boneCount);
+            Add(idx, w, ref count, a.boneIndex1, SafeWeight(a.weight1) * 0.5f, boneCount);
+            Add(idx, w, ref count, a.boneIndex2, SafeWeight(a.weight2) * 0.5f, boneCount);
+            Add(idx, w, ref count, a.boneIndex3, SafeWeight(a.weight3) * 0.5f, boneCount);
+            Add(idx, w, ref count, b.boneIndex0, SafeWeight(b.weight0) * 0.5f, boneCount);
+            Add(idx, w, ref count, b.boneIndex1, SafeWeight(b.weight1) * 0.5f, boneCount);
+            Add(idx, w, ref count, b.boneIndex2, SafeWeight(b.weight2) * 0.5f, boneCount);
+            Add(idx, w, ref count, b.boneIndex3, SafeWeight(b.weight3) * 0.5f, boneCount);
 
             if (count == 0)
-                return new BoneWeight { boneIndex0 = Math.Max(0, a.boneIndex0), weight0 = 1f };
+                return new BoneWeight { boneIndex0 = SafeBoneIndex(a.boneIndex0, boneCount), weight0 = 1f };
 
             for (int i = 0; i < count; i++)
             {
@@ -829,11 +847,12 @@ namespace FFXU.Runtime.Looks.ModelDetail
         /// by finding lateral distal limb clusters relative to the skeleton's median X symmetry plane (handles both
         /// symmetric T/A-pose rigs like <c>c001..c008</c> and asymmetric poses like Auron <c>c103</c>).
         /// </summary>
-        internal static HashSet<int> DetectHandBoneIndices(SkinnedMeshRenderer skin)
+        internal static HashSet<int> DetectHandBoneIndices(SkinnedMeshRenderer skin, Mesh? sourceMesh = null)
         {
             var result = new HashSet<int>();
             var bones = skin.bones;
-            var binds = skin.sharedMesh != null ? skin.sharedMesh.bindposes : Array.Empty<Matrix4x4>();
+            var mesh = sourceMesh != null ? sourceMesh : skin.sharedMesh;
+            var binds = mesh != null ? mesh.bindposes : Array.Empty<Matrix4x4>();
             if (bones == null || bones.Length == 0 || binds.Length != bones.Length) return result;
 
             var pos = new Vector3[bones.Length];
