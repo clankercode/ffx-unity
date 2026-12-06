@@ -42,7 +42,7 @@ namespace FFXU.Runtime.SelfTests
         private double _holdSeconds = 0.025;
         private double _phaseAt, _openAt, _nextPressAt, _closeAt, _bootDeadline, _secondPressAt;
         private uint _openUpdate, _closeUpdate, _lastUpdate;
-        private int _presses, _closedWindows;
+        private int _presses, _closedWindows, _pressesSentBeforeDouble;
         private bool _loggedPreview, _sawLine2Open, _sentLine2Close;
         private byte[] _line1Raw = Array.Empty<byte>();
         private string? _clipDir;
@@ -207,11 +207,12 @@ namespace FFXU.Runtime.SelfTests
                         if (_presses == 0 && now >= _nextPressAt)
                         {
                             _presses = 1;
+                            _pressesSentBeforeDouble = GameInput.PressesSent[ConfirmScan];
                             host.Tap(ConfirmScan, _holdSeconds);
                             _nextPressAt = now + _doubleGapMs / 1000.0;
                             Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                                "ffx msg-skip-test: DOUBLE_PRESS 1 at +{0:F1}ms upd={1}",
-                                (now - _openAt) * 1000.0, s.Update));
+                                "ffx msg-skip-test: DOUBLE_PRESS 1 at +{0:F1}ms upd={1} sent={2}",
+                                (now - _openAt) * 1000.0, s.Update, _pressesSentBeforeDouble));
                         }
                         else if (_presses == 1 && now >= _nextPressAt)
                         {
@@ -219,8 +220,8 @@ namespace FFXU.Runtime.SelfTests
                             _secondPressAt = now;
                             host.Tap(ConfirmScan, _holdSeconds);
                             Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                                "ffx msg-skip-test: DOUBLE_PRESS 2 at +{0:F1}ms (gap={1:F1}ms) upd={2}",
-                                (now - _openAt) * 1000.0, _doubleGapMs, s.Update));
+                                "ffx msg-skip-test: DOUBLE_PRESS 2 at +{0:F1}ms (gap={1:F1}ms) upd={2} sent={3}",
+                                (now - _openAt) * 1000.0, _doubleGapMs, s.Update, GameInput.PressesSent[ConfirmScan]));
                             _phase = Phase.DoubleVerify;
                             _phaseAt = now;
                         }
@@ -281,11 +282,17 @@ namespace FFXU.Runtime.SelfTests
                         }
                         if (now - _secondPressAt >= DoubleHoldCheckSeconds)
                         {
+                            int sentDelta = GameInput.PressesSent[ConfirmScan] - _pressesSentBeforeDouble;
+                            if (sentDelta < 2)
+                            {
+                                Finish(false, $"double-press failed: only {sentDelta} distinct Confirm rising edge(s) reached the game (expected >= 2)");
+                                return;
+                            }
                             _sentLine2Close = true;
                             _nextPressAt = now;
                             Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                                "ffx msg-skip-test: DOUBLE_PRESS_HELD Line 2 stayed open for {0:F0}ms after +50ms press; dismissing Line 2",
-                                (now - _secondPressAt) * 1000.0));
+                                "ffx msg-skip-test: DOUBLE_PRESS_HELD Line 2 stayed open for {0:F0}ms after +50ms press ({1} distinct Confirm edges sent); dismissing Line 2",
+                                (now - _secondPressAt) * 1000.0, sentDelta));
                         }
                         return;
                     }
@@ -326,13 +333,13 @@ namespace FFXU.Runtime.SelfTests
             while (_phase != Phase.Done)
             {
                 yield return end;
-                if (!_clipActive || _clipFrame >= MaxClipFrames || _clipPending > 24) continue;
+                if (!_clipActive || _clipFrame >= MaxClipFrames || System.Threading.Volatile.Read(ref _clipPending) > 24) continue;
                 int frame = _clipFrame++;
                 var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
                 ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
                 string file = Path.Combine(_clipDir!, $"{frame:0000}.jpg");
                 int w = rt.width, h = rt.height;
-                _clipPending++;
+                System.Threading.Interlocked.Increment(ref _clipPending);
                 AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, request =>
                 {
                     RenderTexture.ReleaseTemporary(rt);
@@ -340,15 +347,16 @@ namespace FFXU.Runtime.SelfTests
                     var data = new NativeArray<byte>(request.GetData<byte>(), Allocator.Persistent);
                     System.Threading.Tasks.Task.Run(() =>
                     {
+                        NativeArray<byte> jpg = default;
                         try
                         {
-                            var jpg = ImageConversion.EncodeNativeArrayToJPG(
+                            jpg = ImageConversion.EncodeNativeArrayToJPG(
                                 data, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB, (uint)w, (uint)h, 0, 88);
                             File.WriteAllBytes(file, jpg.ToArray());
-                            jpg.Dispose();
                         }
                         finally
                         {
+                            if (jpg.IsCreated) jpg.Dispose();
                             data.Dispose();
                             System.Threading.Interlocked.Decrement(ref _clipPending);
                         }
@@ -367,9 +375,12 @@ namespace FFXU.Runtime.SelfTests
             StartCoroutine(QuitSoon(ok));
         }
 
-        private static IEnumerator QuitSoon(bool ok)
+        private IEnumerator QuitSoon(bool ok)
         {
-            yield return new WaitForSecondsRealtime(1.0f);
+            double deadline = Time.realtimeSinceStartupAsDouble + 5.0;
+            while (System.Threading.Volatile.Read(ref _clipPending) > 0 && Time.realtimeSinceStartupAsDouble < deadline)
+                yield return null;
+            yield return new WaitForSecondsRealtime(0.5f);
             Application.Quit(ok ? 0 : 1);
         }
     }

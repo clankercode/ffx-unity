@@ -200,6 +200,7 @@ namespace FFXU.Runtime
                     NativeOpening = _startupPack == null && devsave <= 0 && GameSettings.Int("devsave", 0) <= 0 && !GameSettings.Flag("skip-opening")
                         && (GameSettings.Flag("selftest-firstrun") || (WantNativeOpening?.Invoke() ?? false));
                     Game.SetNativeOpening(NativeOpening);
+                    Game.SetMessageSkip(UI.MessageSkip.Active);
                     if (BuildFlavor.IsDev && GameSettings.Flag("atel-stall")) FfxGame.EnableAtelStallCheck();
                     if (!Game.Start(gameDir, Paths.Documents)) return Fail(Game.LastError);
                     Game.SetSpeed(preferences.Speed);
