@@ -17,9 +17,18 @@ namespace FFXU.Runtime.Effects
         private int[] _triangles = new int[384];
         private int _capacity, _indexCapacity;
         internal DistortionView() { Grid.MarkDynamic(); Grid.subMeshCount = 1; }
+        /// <summary>Lane B93: whether <paramref name="frame"/> carries a valid distortion grid (usable before Tick).</summary>
+        internal static bool HasGrid(EffectDrawView.Frame frame)
+        {
+            int n = frame.DistortionVertices, ni = frame.DistortionIndices;
+            if ((frame.DistortionFlags & 3) != 1 || n < 3 || ni < 3 || ni % 3 != 0) return false;
+            for (int i = 0; i < ni; i++) if (frame.DistortionTriangles[i] >= n) return false;
+            return true;
+        }
         internal void Tick(EffectDrawView.Frame frame)
         {
             Visible = false;
+            Untinted = false;
             int n = frame.DistortionVertices, ni = frame.DistortionIndices;
             if ((frame.DistortionFlags & 3) != 1 || n < 3 || ni < 3 || ni % 3 != 0) return;
             EffectDrawView.Grow(ref _vertices, n);

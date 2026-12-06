@@ -37,8 +37,10 @@ namespace FFXU.Runtime.Effects
         private bool FxOwned => _fxOwnersLength >= 4 && U32(_fxOwners, 0) == Capture.Draws.Count;
         /// <summary>Lane R1, for the checks: the stable effect id of a draw of the capture, or null.</summary>
         internal string IdOf(int draw) => _owners.IdAt(draw, _level);
-        /// <summary>Lane R8: the shown capture's draws of the game's underwater overlay (drawn or left out).</summary>
+        /// <summary>Lane R8/B93: the shown capture's draws of the game's underwater overlay (listed + found by kind).</summary>
         internal int UnderwaterDraws { get; private set; }
+        /// <summary>Lane B93: the shown capture's draws matched by the static list (<see cref="Looks.Underwater.UnderwaterSense.Overlays"/>) only.</summary>
+        internal int ListedUnderwaterDraws { get; private set; }
         private bool _underwaterReplaces, _underwaterWet;
         internal uint FxOwner(int draw) => _fxOwnersLength >= 8 + 4 * draw && U32(_fxOwners, 0) == Capture.Draws.Count ? U32(_fxOwners, 4 + 4 * draw) : 0;
         private static int _frameBufferLogged;
@@ -190,8 +192,10 @@ namespace FFXU.Runtime.Effects
             if (!blend && _blend.Stop()) _pending = true;
             // lane R8: rebuild the shown capture when Underwater flips (Settings live preview while paused, or frame 0)
             if (UnderwaterDraws > 0 && _underwaterReplaces != Looks.Underwater.UnderwaterRuntime.Replaces) _pending = true;
-            // lane B93: and when the game's flags turn wet or dry (the overlay found by kind counts only while wet)
-            bool wet = Looks.Underwater.UnderwaterRuntime.Instance?.Sense.WetByFlags ?? false;
+            // lane B93: refresh wet flags for the current room/capture before checking whether wet state flipped
+            var uw = Looks.Underwater.UnderwaterRuntime.Instance;
+            if (uw != null && !levelChanged) uw.PrepareWet(GameHost.Instance, state, StateView3D.Instance, DistortionView.HasGrid(Capture));
+            bool wet = uw?.Sense.WetByFlags ?? false;
             if (wet != _underwaterWet) { _underwaterWet = wet; _pending = true; }
             // lane B67: a look switch decides again which draws a recreated effect stands in for (a paused game too)
             bool lookChanged = _lookRevision != Looks.LiveLook.Revision;
@@ -240,6 +244,12 @@ namespace FFXU.Runtime.Effects
                 probe = BenchProbe.Begin();
                 if (valid) _blend.Begin(Capture, blend, WarpDistance * Mathf.Max(span, 1)); else _blend.Reset();
                 BenchProbe.End("fx.blend-begin", probe);
+                // lane B93: refresh wet flags against the newly decoded capture (and new room) before Build runs
+                if (uw != null)
+                {
+                    uw.PrepareWet(GameHost.Instance, state, StateView3D.Instance, valid && DistortionView.HasGrid(Capture));
+                    _underwaterWet = uw.Sense.WetByFlags;
+                }
             }
             else if (!_pending)
             {
@@ -313,7 +323,7 @@ namespace FFXU.Runtime.Effects
         private void Build(uint update, TextureFetcher fetch, float alpha = 1)
         {
             _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); Array.Clear(NeedsCopy, 0, NeedsCopy.Length); _pending = false;
-            UnderwaterDraws = 0; // lane R8
+            UnderwaterDraws = 0; ListedUnderwaterDraws = 0; // lane R8/B93
             _underwaterReplaces = Looks.Underwater.UnderwaterRuntime.Replaces;
             // lane R10: the game's falls go to FFXU's look (their shapes), not drawn here
             _fallsHidden = Looks.FallingWater.FallingWaterRuntime.Hides;
@@ -340,7 +350,12 @@ namespace FFXU.Runtime.Effects
                 if (AtOneSkips(id)) continue;
                 // lanes R8 and B93: the game's underwater overlay, listed or found by kind; FFXU's underwater look stands
                 // in for it (Remastered, setting On)
-                if (IsUnderwaterOverlay(id, d)) { UnderwaterDraws++; if (Looks.Underwater.UnderwaterRuntime.Replaces) continue; }
+                if (IsUnderwaterOverlay(id, d, out bool listedOverlay))
+                {
+                    UnderwaterDraws++;
+                    if (listedOverlay) ListedUnderwaterDraws++;
+                    if (Looks.Underwater.UnderwaterRuntime.Replaces) continue;
+                }
                 if (Remaster.EffectReplacements.Skips(id, fxOwner))
                 {
                     Remaster.EffectReplacements.NoteSkipped(id, Capture.Positions, d.First, d.Vertices);
@@ -394,13 +409,14 @@ namespace FFXU.Runtime.Effects
         /// kept for the room; <see cref="Looks.Underwater.UnderwaterSense.ByKind"/>). Without the runtime (Classic) only
         /// the list counts, for <see cref="UnderwaterDraws"/>; nothing is hidden then.
         /// </summary>
-        private bool IsUnderwaterOverlay(string id, Draw d)
+        private bool IsUnderwaterOverlay(string id, Draw d, out bool listed)
         {
-            if (Looks.Underwater.UnderwaterSense.IsOverlay(id)) return true;
+            if (Looks.Underwater.UnderwaterSense.IsOverlay(id)) { listed = true; return true; }
+            listed = false;
             var sense = Looks.Underwater.UnderwaterRuntime.Instance?.Sense;
-            // only while the game's flags say under water (with the sense's short hold): a room whose flags go dry gives
+            // only while the game's flags say under water for this exact room: a room whose flags go dry gives
             // its overlay back, and a found overlay never keeps the look on by itself
-            if (sense == null || id == null || _level == null || !sense.WetByFlags) return false;
+            if (sense == null || id == null || _level == null || !sense.WetByFlags || sense.WetLevel != _level) return false;
             if (sense.Found(_level, id)) return true;
             if (d.Pass != PassMain || d.Vertices > 4096 || !Looks.Underwater.UnderwaterSense.IsMapEffect(id)) return false;
             float area = ViewShare(Capture, d);
