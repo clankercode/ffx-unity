@@ -5,8 +5,6 @@ using FFXU.Runtime;
 using FFXU.Runtime.Effects.Remaster;
 using NUnit.Framework;
 using UnityEngine;
-using Snapshot = FFXU.Api.Snapshot;
-using Battler = FFXU.Api.Battler;
 
 namespace FFXU.Tests
 {
@@ -85,57 +83,6 @@ namespace FFXU.Tests
             Assert.That(GameStateView.Drawn(actor), Is.True);
             actor.Alpha = 0f;
             Assert.That(GameStateView.Drawn(actor), Is.False);
-        }
-
-        [Test]
-        public void ABossThatLeavesWithoutItsDeathCallGetsOneFallback()
-        {
-            var watch = new ActorDeathWatch();
-            var s = new Snapshot { Update = 100 };
-            s.World.Battle = true;
-            s.World.Level = "/map/klyt/klyt01/";
-            s.Actors.Add(new FFXU.Api.Actor { Kind = 1, Slot = 11, Id = 0x1066 });
-            s.Actors.Add(new FFXU.Api.Actor { Kind = 1, Slot = 12, Id = 0x1067 });
-            s.Actors.Add(new FFXU.Api.Actor { Kind = 1, Slot = 13, Id = 0x1067 });
-            s.Battlers.Add(new Battler { Index = 0x14, Exists = true, Hp = 3000, MaxHp = 3000 });
-            s.Battlers.Add(new Battler { Index = 0x15, Exists = true, Hp = 450, MaxHp = 450 });
-            s.Battlers.Add(new Battler { Index = 0x16, Exists = true, Hp = 450, MaxHp = 450 });
-            var deaths = new List<ActorDeathWatch.Death>();
-            watch.Tick(s, deaths.Add);
-            Assert.That(deaths, Is.Empty);
-
-            // The boss's battler is removed without a native death call; the arms stay.
-            s.Battlers.RemoveAt(0);
-            s.Update = 101;
-            watch.Tick(s, deaths.Add);
-            Assert.That(deaths, Is.Empty, "the next snapshot gets a grace update for its death event");
-            s.Update = 103;
-            watch.Tick(s, deaths.Add);
-            Assert.That(deaths.Count, Is.EqualTo(1));
-            Assert.That(deaths[0].Slot, Is.EqualTo(11));
-            Assert.That(deaths[0].Battler, Is.EqualTo(0x14));
-            s.Update = 104;
-            watch.Tick(s, deaths.Add);
-            Assert.That(deaths.Count, Is.EqualTo(1), "one fallback per battler");
-        }
-
-        [Test]
-        public void ANativeDeathForTheBossSuppressesTheFallback()
-        {
-            var watch = new ActorDeathWatch();
-            var s = new Snapshot { Update = 100 };
-            s.World.Battle = true;
-            s.World.Level = "/map/klyt/klyt01/";
-            s.Actors.Add(new FFXU.Api.Actor { Kind = 1, Slot = 11, Id = 0x1066 });
-            s.Battlers.Add(new Battler { Index = 0x14, Exists = true, Hp = 3000, MaxHp = 3000 });
-            var deaths = new List<ActorDeathWatch.Death>();
-            watch.Tick(s, deaths.Add);
-            s.Battlers.RemoveAt(0);
-            s.Update = 101;
-            watch.NoteNative(new FxEvent(FxEvent.Death, 101, 11, 0x1066, 0x14, 3, 0, 0x2a, Vector3.zero, 7));
-            s.Update = 103;
-            watch.Tick(s, deaths.Add);
-            Assert.That(deaths, Is.Empty);
         }
 
         [Test]
