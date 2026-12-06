@@ -77,8 +77,9 @@ namespace FFXU.Runtime.UI.Battle
         private RTHandle? _idHandle;
         private byte[] _idPixels = Array.Empty<byte>();
         private int _idWidth, _idHeight;
-        private bool _idValid, _readbackInFlight;
-        private int _idReads;
+        private bool _idValid, _readbackInFlight, _hasCamPose;
+        private int _idReads, _idGeneration, _inFlightGeneration;
+        private Vector3 _lastCamPos, _lastCamFwd;
         private Vector4 _lastWobble;
         private float _lastWobbleTime;
 
@@ -131,6 +132,7 @@ namespace FFXU.Runtime.UI.Battle
                 _idRt = null;
             }
             _idValid = false;
+            _idGeneration++;
             _idWidth = _idHeight = 0;
         }
 
@@ -162,6 +164,8 @@ namespace FFXU.Runtime.UI.Battle
             _hasHover = false;
             Outlined = 0;
             _idValid = false;
+            _idGeneration++;
+            _hasCamPose = false;
         }
 
         /// <summary>
@@ -188,7 +192,12 @@ namespace FFXU.Runtime.UI.Battle
             Outlined = 0;
             if (!open)
             {
-                _idValid = false;
+                if (_idValid || _readbackInFlight || _hasCamPose)
+                {
+                    _idValid = false;
+                    _idGeneration++;
+                    _hasCamPose = false;
+                }
                 if (Measure) Ticks += Stopwatch.GetTimestamp() - start;
                 return;
             }
@@ -234,7 +243,7 @@ namespace FFXU.Runtime.UI.Battle
         {
             _readbackInFlight = false;
             if (_disposed || req.hasError || req.width <= 0 || req.height <= 0) return;
-            if (_pickCount == 0 && _aimed == 0) { _idValid = false; return; }
+            if (_inFlightGeneration != _idGeneration || (_pickCount == 0 && _aimed == 0)) { _idValid = false; return; }
             var data = req.GetData<byte>();
             if (!data.IsCreated || data.Length != req.width * req.height) return;
             if (_idPixels.Length != data.Length) _idPixels = new byte[data.Length];
@@ -269,7 +278,7 @@ namespace FFXU.Runtime.UI.Battle
             // Match UnderwaterLook.shader's SV_POSITION pixel coordinate space: top-down on Vulkan/D3D, bottom-up on GL.
             float px = pointerBottomLeft.x;
             float py = topDownBuffer ? (screenH - pointerBottomLeft.y) : pointerBottomLeft.y;
-            if (wobble.w > 0.0001f)
+            if (wobble.w > 0.0001f && wobble.x > 0.0001f)
             {
                 float t = wobbleTime * wobble.z;
                 float k = 6.2831853f * wobble.y / screenH;
@@ -387,14 +396,35 @@ namespace FFXU.Runtime.UI.Battle
                 var uw = UnderwaterRuntime.Instance;
                 Vector4 wobble = Vector4.zero;
                 float wobbleTime = 0f;
+                // Lane B93: only full-screen wobble (WobbleAmplitude > 0 && WobbleStart <= 0, i.e. R8 preset) bends fighters.
                 if (uw != null && uw.Strength > 0.0001f)
                 {
                     var wp = uw.Params;
-                    wobble = new Vector4(wp.WobbleAmplitude, wp.WobbleWaves, wp.WobbleSpeed, uw.Strength);
-                    wobbleTime = (float)(uw.Clock % 1024.0);
+                    if (wp.WobbleAmplitude > 0.0001f && wp.WobbleStart <= 0f)
+                    {
+                        wobble = new Vector4(wp.WobbleAmplitude, wp.WobbleWaves, wp.WobbleSpeed, uw.Strength);
+                        wobbleTime = (float)(uw.Clock % 1024.0);
+                    }
                 }
                 o._lastWobble = wobble;
                 o._lastWobbleTime = wobbleTime;
+
+                if (StateView3D.ClassicCamera is { } cam)
+                {
+                    var t = cam.transform;
+                    var pos = t.position;
+                    var fwd = t.forward;
+                    bool cut = GameHost.Instance?.View.Cut == true
+                        || (o._hasCamPose && ((pos - o._lastCamPos).sqrMagnitude > 100f || Vector3.Dot(fwd, o._lastCamFwd) < 0.85f));
+                    if (cut)
+                    {
+                        o._idValid = false;
+                        o._idGeneration++;
+                    }
+                    o._lastCamPos = pos;
+                    o._lastCamFwd = fwd;
+                    o._hasCamPose = true;
+                }
 
                 if (o._aimed > 0)
                 {
@@ -562,6 +592,7 @@ namespace FFXU.Runtime.UI.Battle
                                 var own = p.Owner;
                                 if (own._readbackInFlight || own._disposed || own._idRt == null) return;
                                 own._readbackInFlight = true;
+                                own._inFlightGeneration = own._idGeneration;
                                 var cmd = CommandBufferHelpers.GetNativeCommandBuffer(ctx.cmd);
                                 cmd.RequestAsyncReadback(own._idRt, 0, GraphicsFormat.R8_UNorm, own._onReadback);
                             });

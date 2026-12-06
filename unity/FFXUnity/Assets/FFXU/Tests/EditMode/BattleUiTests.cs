@@ -1138,6 +1138,9 @@ namespace FFXU.Tests
             // Bottom-up buffer (OpenGL): pointer (45, 35) from bottom-left -> idY=3, idX=4 -> actor 20
             Assert.That(BattleTargetOutline.SampleIdBuffer(pixels, idW, idH, new UnityEngine.Vector2(45, 35),
                 scrW, scrH, topDownBuffer: false, UnityEngine.Vector4.zero, 0f), Is.EqualTo(20));
+            // Zero-amplitude wobble (B93 Clear/Atmospheric battles) leaves coordinates unbent even when strength is 1
+            Assert.That(BattleTargetOutline.SampleIdBuffer(pixels, idW, idH, new UnityEngine.Vector2(45, 65),
+                scrW, scrH, topDownBuffer: true, new UnityEngine.Vector4(0f, 2.2f, 1.1f, 1f), 12.3f), Is.EqualTo(20));
             // Fallback ID pass exists on TargetOutline shader
             var outline = UnityEngine.Resources.Load<UnityEngine.Shader>("TargetOutline");
             Assert.That(outline, Is.Not.Null);

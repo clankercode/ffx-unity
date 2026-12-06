@@ -1176,7 +1176,8 @@ namespace FFXU.Runtime.UI
             int outlineHover = _aim.ConfirmLocked ? -1 : _ctbHovered >= 0 ? _ctbHovered : _listHovered >= 0 ? _listHovered : hovered;
             if (outlineHover >= 0 && !_targetIds.Contains(outlineHover) && !_otherIds.Contains(outlineHover)) outlineHover = -1;
             HoveredTarget = outlineHover;
-            if (s != null) _outline.Update(s, _targeting, _side, _aimMask, outlineHover, _targeting ? _pickActors : null);
+            bool needPick = _targeting && !_aim.ConfirmLocked && mouse != null && input;
+            if (s != null) _outline.Update(s, _targeting, _side, _aimMask, outlineHover, needPick ? _pickActors : null);
         }
 
         private int PickBodyAt(Vector2 screenPos, Rect panel, out bool overUi)

@@ -98,7 +98,7 @@ Shader "Hidden/FFXU/UI/TargetOutline"
             float2 MaskRG(float2 uv) { return SAMPLE_TEXTURE2D_LOD(_ToMask, sampler_LinearClamp, uv, 0).rg; }
             float2 WobbleUV(float2 uv, float2 pixel)
             {
-                if (_ToWobble.w <= 0.0001) return uv;
+                if (_ToWobble.w <= 0.0001 || _ToWobble.x <= 0.0001) return uv;
                 float2 size = _ScaledScreenParams.xy;
                 float t = _ToWobbleTime * _ToWobble.z;
                 float k = 6.2831853 * _ToWobble.y / size.y;
@@ -112,6 +112,7 @@ Shader "Hidden/FFXU/UI/TargetOutline"
                 float2 uv = WobbleUV(i.uv, i.positionCS.xy);
                 float2 inside = MaskRG(uv);
                 float aimIn = inside.r, hovIn = inside.g;
+                if (aimIn > .99 && _ToHoverColour.a <= .005) discard;
                 if (aimIn > .99 && hovIn > .99)
                 {
                     if (_ToHoverFill.a <= .005) discard;
