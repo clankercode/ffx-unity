@@ -737,6 +737,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     does anything still float, flicker or vanish? Fire sizes are still set by hand per room; making them follow each
     fire's own size is the next fire lane.
     Result:
+107. **The Formation page in the Triangle menu** (lane B117 `formation`; landed ed6bf998; next build). FFXU now
+    draws the game's Formation page in both looks: the active three on top, the reserve below, with HP, MP, a low-HP
+    tint and a SWAP mark on the member you picked. Locked members (the story's fixed ones) and absent members are
+    greyed and can't be swapped. Pick one, then another, to swap them with the keyboard, pad or mouse; Back cancels a
+    pick, then closes the page. It works at 16:9 and 21:9. Cost on x-left: nothing while it's shut, about +0.6 ms GPU
+    while it's open. Open it in a few places (early with two members, later with seven): do the swaps land where you
+    expect, and does the page read well in both looks? One known quirk is the game's own: the keyboard can still swap
+    a locked member where the mouse refuses.
+    Result:
 
 ## Done
 

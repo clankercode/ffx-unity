@@ -289,7 +289,8 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   the held time across any pause (the Esc menu too), giving one update a 9-tick span in effect blending; (3) the
   loading screen's texture names assume in-order loads (at worst mislabelled); (4) cap the parallel PNG decode near
   the core count for small machines; (5) re-measure cold room-change worst frames with x-left alone.
-- **The Formation page of the Triangle (field) menu** (owner, 2026-12-06: "implement the formation menu (in triangle
+- **The Formation page of the Triangle (field) menu**: done by B117 `formation`, landed ed6bf998 (owner check 107).
+  Was (owner, 2026-12-06: "implement the formation menu (in triangle
   menu)"). FFXU draws the field menu (`Runtime/UI/FieldMenuView.cs`); its Formation section (bit 5) only lists the
   party members today, with no way to change the order. Build it as the game's own: the active three and the
   reserve, pick one then another to swap them, the game's inputs doing the change while its menu is up (B29's rule:
@@ -822,7 +823,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
      self-test.
   4. The layout test is a hand model of the panel (`Spoils3DTests.cs:116-191`) and missed the tray-over-rows bug:
      test the real panel.
-- **Formation page in the Triangle menu**: lane B117 `formation` (`docs/lanes/briefs/B117-formation.md`), from 23:25.
+- **B117 formation** (ed6bf998), from its agy review (`.scratch/landed/formation/REVIEW.md`, 4 fixes):
+  1. A read-only `ffxu.state.formation` table for Lua mods (open, active and reserve rows, cursor, pending pick) in
+     the next mod API version.
+  2. The game's own keyboard quirk: the mouse refuses a locked (`PlyFix`) member, but the keyboard and pad go straight
+     to the game, which swaps it anyway. Leave it unless a story save shows a visible mismatch.
 - **B91 lua-api-2** (1bf846c4), from its agy review (`.scratch/landed/lua-api-2/REVIEW.md`, 6 fixes):
   1. `ModWindows._images` keeps a mod's textures until the file changes or the host closes: evict them when a mod is
      unloaded or stops using an image.
