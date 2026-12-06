@@ -125,7 +125,7 @@ namespace FFXU.Runtime.UI
         {
             if (seconds < 0) return "";
             var t = TimeSpan.FromSeconds(seconds);
-            return t.Hours > 0
+            return seconds >= 3600
                 ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}"
                 : $"{t.Minutes:00}:{t.Seconds:00}";
         }

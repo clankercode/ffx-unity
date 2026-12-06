@@ -60,6 +60,9 @@ namespace FFXU.Tests.EditMode
             Assert.That(PauseInfo.RoomCode(4, null), Is.EqualTo("map 4"));
             Assert.That(PauseInfo.Clock(59), Is.EqualTo("00:59"));
             Assert.That(PauseInfo.Clock(3600), Is.EqualTo("1:00:00"));
+            Assert.That(PauseInfo.Clock(24 * 3600), Is.EqualTo("24:00:00"), "24h exact must not drop the hours");
+            Assert.That(PauseInfo.Clock(24 * 3600 + 312), Is.EqualTo("24:05:12"), "24h-25h must keep hours when TimeSpan.Hours is 0");
+            Assert.That(PauseInfo.Clock(48 * 3600 + 5), Is.EqualTo("48:00:05"));
         }
 
         [Test]
@@ -113,6 +116,11 @@ namespace FFXU.Tests.EditMode
             Assert.That(BugReportFiles.NewFolder(_root, d.Time, "/map/klyt/klyt01/"), Is.EqualTo(Path.Combine(_root, "reports", "2026-12-06_1912_klyt01_2")),
                 "a second report of the same minute gets its own folder");
             Assert.That(BugReportFiles.RoomKey("/2d/Some Room"), Is.EqualTo("someroom"));
+            Assert.That(BugReportFiles.RoomKey("../../etc/passwd"), Is.EqualTo("passwd"));
+            Assert.That(BugReportFiles.RoomKey("../../../.."), Is.EqualTo("room"));
+            Assert.That(BugReportFiles.RoomKey(".."), Is.EqualTo("room"));
+            string escaped = BugReportFiles.NewFolder(_root, d.Time, "../../../../outside");
+            Assert.That(Path.GetFullPath(escaped), Does.StartWith(Path.GetFullPath(Path.Combine(_root, "reports")) + Path.DirectorySeparatorChar));
             var copies = new List<(string Subfolder, string Path)> { ("last-save", save), ("last-save", save + ".json"), ("last-save", save + ".png") };
             var shot = new byte[] { 137, 80, 78, 71, 13 };
             Assert.That(BugReportFiles.Write(folder, d, copies, shot, null, new byte[] { 137, 80, 78, 71 }), Is.Null);
