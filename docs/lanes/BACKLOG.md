@@ -13,6 +13,9 @@ entry, move it into that lane's brief and delete it here.
   another static loaded from the real settings without pinning it, and pin it (a `[SetUp]`/`[TearDown]` like
   `LiveLookTests`); (2) find which test writes the editor's real `settings.json` during a run (it changed at 02:57
   during a filtered run) and point it at a temp folder.
+  **Done by B125 `test-isolation`, landed 0b1f84ff**: every EditMode test runs on a temporary data folder with the
+  live look, settings, keys and overrides reset; a run fails if the real data folder changed. B121's review found
+  the test that wrote `settings.json` (`Spoils3DTests`, fixed 4adcf562).
 - **Far less CPU and GPU while minimized or in the background** (owner, 2026-12-06 02:20: "i have a minimized
   version of FFXU atm and it is using 75% of a core and i think still rendering at 90fps. When minimized, the game
   client should use significantly fewer resources. It can lower fps, render at lower resolution, etc."). Cause:
