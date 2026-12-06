@@ -180,7 +180,7 @@ namespace FFXU.Runtime.UI.Battle
             {
                 if (a.Kind != 3) continue;
                 for (int i = 0; i < data.View.BattlerCount; i++)
-                    if (data.View.Battlers[i].Slot == a.Slot && data.View.Battlers[i].Shown) return data.View.Battlers[i].Index;
+                    if (data.View.Battlers[i].Slot == a.Slot && GameStateView.Drawn(a)) return data.View.Battlers[i].Index;
             }
             return -1;
         }
@@ -209,7 +209,7 @@ namespace FFXU.Runtime.UI.Battle
             for (int i = 0; i < v.BattlerCount; i++)
             {
                 var b = v.Battlers[i];
-                if (!b.Shown || b.Dead) continue;
+                if (b.Dead || b.Slot < 0 || (!b.Shown && !b.InOrder && portraits.CellOf(b.Index) < 0)) continue;
                 string name = text != null ? data.Name(s, text, b.Index) : b.Index.ToString();
                 int cell = portraits.CellOf(b.Index);
                 if (cell < 0 || !portraits.Ready(cell)) { missing++; line.Append($"; {name} ({b.Index}): no picture"); continue; }
