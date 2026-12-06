@@ -40,7 +40,9 @@ namespace FFXU.Shadow
                 c.Report.MissingSample(at, "workers", "no native game");
                 return true;
             }
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             var archive = AtelScriptData.ParseJson(c.Native.AtelDisasm(""));
+            double nativeMs = sw.Elapsed.TotalMilliseconds;
             if (archive is not { Ready: true } || !archive.Source.StartsWith(Game.Atel.GameData.EventPrefix, StringComparison.Ordinal))
             {
                 if (c.Update - _since < ReadyLimit) return false;
@@ -51,14 +53,23 @@ namespace FFXU.Shadow
             Done(c, key);
             at = new ShadowSample(c.Update, Id, archive.Source);
             ScriptFile file;
+            sw.Restart();
             try { file = ScriptFile.Parse(c.Sources.Read(archive.Source)); }
             catch (Exception e)
             {
                 c.Report.Compare(at, "parse", "parsed", e.GetType().Name + ": " + e.Message);
                 return true;
             }
+            double readMs = sw.Elapsed.TotalMilliseconds;
+            sw.Restart();
             CompareWorkers(c.Report, at, "archive.", file.Script, archive);
+            double compareMs = sw.Elapsed.TotalMilliseconds;
+            sw.Restart();
             var memory = AtelScriptData.ParseJson(c.Native.AtelDisasm("ctrl:0"));
+            double memoryMs = sw.Elapsed.TotalMilliseconds;
+            c.Report.Note(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "roomScript {0}: native disassembly {1:0.#} ms + controller 0 {2:0.#} ms, C# read and parse {3:0.#} ms, compare {4:0.#} ms",
+                archive.Source, nativeMs, memoryMs, readMs, compareMs));
             if (memory is { Ready: true })
                 CompareWorkers(c.Report, at, "memory.", file.Script, memory);
             else
