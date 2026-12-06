@@ -168,6 +168,11 @@ namespace FFXU.Runtime.UI
             // lane B11 (viewport): how wide a cutscene is drawn on a wider window; past it the strips are dimmed and soft
             Choice(0, "Cutscene width", () => Viewport.CutsceneWidthNames[Mathf.Clamp(Run().CutsceneWidth, 0, 2)], d =>
             { _prefs.CutsceneWidth = Cycle(_prefs.CutsceneWidth, d, 3); ApplyGraphics(Run()); }, "cutscene-width");
+            // lane B84 (battle-hud): how wide the UI lays out on landscape widescreen (live on change; portrait/below 4:3 stay B11)
+            bool uiLayoutPinned = SafeArea.ParseLayout(GameSettings.Arg("ui-layout") ?? GameSettings.Arg("ui-width")) != null;
+            Choice(0, "UI layout", () => SafeArea.LayoutNames[Mathf.Clamp(Run().UiLayout, 0, SafeArea.LayoutNames.Length - 1)], d =>
+            { if (uiLayoutPinned) return; _prefs.UiLayout = Cycle(_prefs.UiLayout, d, SafeArea.LayoutNames.Length); ApplyGraphics(Run()); },
+                commandLine: uiLayoutPinned);
             // lane B67 (live-look): the whole game's look, as F7; the frame after a step is already the other look
             Choice(GraphicsPage, "Look", () => Looks.LiveLook.Label, _ => Looks.LiveLook.Toggle("Settings"),
                 commandLine: Looks.LiveLook.Pinned);
@@ -1066,6 +1071,7 @@ namespace FFXU.Runtime.UI
         private static void ApplyGraphics(UserSettings s)
         {
             Viewport.CutsceneSetting = (CutsceneWidth)Mathf.Clamp(s.CutsceneWidth, 0, 2);
+            SafeArea.SetLayout((UiLayout)Mathf.Clamp(s.UiLayout, 0, SafeArea.LayoutNames.Length - 1));
             _brightness = s.Brightness;
             Looks.Upscale.UpscalerRuntime.Apply(s.Upscale);
             // Render scale, Shadows, and MSAA apply to a runtime copy of the pipeline asset; post AA and game upscaling run in LookPasses.
