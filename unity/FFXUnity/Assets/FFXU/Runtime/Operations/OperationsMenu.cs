@@ -43,7 +43,8 @@ namespace FFXU.Runtime.Operations
         private MenuList? _list;
         private Label? _status, _help;
         private Button? _close;
-        private int _cursor, _version = -1, _saidSeq = -1;
+        private ScrollView? _scroll;
+        private int _cursor, _version = -1, _saidSeq = -1, _shownCursor = -1;
         private double _nextRefresh, _repeatAt;
         private int _repeatDir;
         private readonly List<string> _names = new List<string>(), _values = new List<string>();
@@ -192,12 +193,21 @@ namespace FFXU.Runtime.Operations
             _close.AddToClassList("ops-close");
             _close.tooltip = "Close (Esc)";
             box.Add(_close);
-            _list = ui != null ? ui.Menu(content, "operations-rows") : new MenuList(content, "operations-rows", false);
-            _status = Ui.Label(content, "ui-copy");
-            _status.style.color = (Color)new Color32(0xac, 0xe0, 0xd4, 255);
+            // the rows scroll when the box can't hold them (the owner, 2026-12-06: the line under them drew over the last
+            // rows), the cursor's row kept in view; the line below keeps a fixed area of its own outside the scroll, so
+            // it never covers a row and nothing moves when it changes
+            _scroll = new ScrollView(ScrollViewMode.Vertical) { name = "operations-scroll" };
+            _scroll.AddToClassList("ops-scroll");
+            _scroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            _scroll.RegisterCallback<GeometryChangedEvent>(_ => _shownCursor = -1);
+            content.Add(_scroll);
+            _list = ui != null ? ui.Menu(_scroll, "operations-rows") : new MenuList(_scroll, "operations-rows", false);
+            _status = Ui.Label(content, "ops-said");
+            _status.name = "operations-said";
             // two lines: the panel is narrow, and one line clipped its last hint
             _help = Ui.Label(box, "pc-help", "[↑↓] Select    [←→] Change    [Enter] Apply\n[\\ \\] or [Esc] Close");
             _help.style.whiteSpace = WhiteSpace.Normal;
+            _help.style.flexShrink = 0;
             Ui.Show(_layer, false);
             _built = true;
             return true;
@@ -271,6 +281,26 @@ namespace FFXU.Runtime.Operations
             }
             _list.Present(_names, _cursor, 0, null, _local, _values, null);
             if (_status != null) Ui.Text(_status, OperationRows.Said);
+            // the cursor's row in view (again after a layout change: the first one after opening, a window resized)
+            if (_scroll?.panel != null && _cursor != _shownCursor && _cursor < _list.Root.childCount)
+            {
+                _shownCursor = _cursor;
+                _scroll.ScrollTo(_list.Root[_cursor]);
+            }
         }
+
+        /// <summary>Moves the cursor to <paramref name="row"/> without changing it (the layout self-check).</summary>
+        internal void Select(int row)
+        {
+            if ((uint)row >= (uint)OperationRows.Rows.Count) return;
+            _cursor = row;
+            Present();
+        }
+
+        /// <summary>The parts of the box, for the layout check: the rows' scroll view, the line under it, the hints.</summary>
+        internal ScrollView? RowsScroll => _scroll;
+        internal Label? SaidLine => _status;
+        internal Label? HelpLine => _help;
+        internal VisualElement? RowsRoot => _list?.Root;
     }
 }

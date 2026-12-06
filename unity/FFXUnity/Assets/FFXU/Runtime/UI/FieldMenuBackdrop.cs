@@ -77,17 +77,22 @@ namespace FFXU.Runtime.UI
             if (_layer.style.translate.value.x.value != at.x.value) _layer.style.translate = at;
         }
 
+        private static readonly int TickSlot = Looks.LiveLookProfile.Register("FFXU.LiveLook.FieldBackdrop");
+
         /// <summary>Opens or closes the backdrop; <paramref name="show"/> is <see cref="Shows"/> for this frame.
         /// <paramref name="instant"/> hands over to another menu's backdrop (the Esc menu): no glass of its own
         /// eases out over it.</summary>
         internal void Tick(bool show, bool instant = false)
         {
-            if (show == _open) { if (show) _backdrop.Tick(true, false); return; }
-            _open = show;
-            if (!show) { if (instant) _backdrop.StopImmediate(); else _backdrop.Stop(); Show(false); return; }
-            Show(true);
-            _backdrop.Start();
-            _backdrop.Tick(true, false);
+            using (Looks.LiveLookProfile.Enter(TickSlot))
+            {
+                if (show == _open) { if (show) _backdrop.Tick(true, false); return; }
+                _open = show;
+                if (!show) { if (instant) _backdrop.StopImmediate(); else _backdrop.Stop(); Show(false); return; }
+                Show(true);
+                _backdrop.Start();
+                _backdrop.Tick(true, false);
+            }
         }
 
         public void Dispose()
