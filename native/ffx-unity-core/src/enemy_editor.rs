@@ -338,9 +338,24 @@ fn write_editor_file(
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("creating {}: {e}", parent.display()))?;
     }
-    std::fs::write(&dest, bytes).map_err(|e| format!("writing {}: {e}", dest.display()))?;
+    write_atomically(&dest, bytes)?;
     let _ = file_mods::set_editor_override(archive_rel, dest.clone());
     Ok(dest)
+}
+
+/// Writes `bytes` to a temporary file beside `dest` and renames it over `dest`. The game's file
+/// thread may open or size `dest` through the live overlay at any moment: an in-place write
+/// (truncate, then write) would let it read an empty or half-written file, while a rename swaps
+/// the whole file at once (a handle already open keeps the old file).
+fn write_atomically(dest: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut tmp_name = dest.file_name().unwrap_or_default().to_os_string();
+    tmp_name.push(".ffxu-tmp");
+    let tmp = dest.with_file_name(tmp_name);
+    std::fs::write(&tmp, bytes).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, dest).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("replacing {}: {e}", dest.display())
+    })
 }
 
 fn remove_editor_file(cache: &EditorCache, mods_dir: &Path, archive_rel: &str) -> Result<bool, String> {
@@ -1438,6 +1453,25 @@ mod tests {
         let after = get_monster(&game_dir, &mods_dir, "en", 1).unwrap();
         assert_eq!(after["values"]["stats.hp"].as_u64(), Some(240));
         assert_eq!(after["modified"], false);
+
+        // review B134: an HP edit changes only the HP bytes (stats section and its copy), the
+        // file stays the archive's size, and saving the original value back leaves no mod file
+        let orig_bytes = with_cache(&game_dir, "en", |c| c.original(&archive_path(1))).unwrap();
+        save_monster(&game_dir, &mods_dir, "en", 1, &json!({"stats.hp": 241})).unwrap();
+        let saved = std::fs::read(editor_files_dir(&mods_dir).join(archive_path(1))).unwrap();
+        assert_eq!(saved.len(), orig_bytes.len());
+        let diffs: Vec<usize> = (0..saved.len()).filter(|&i| saved[i] != orig_bytes[i]).collect();
+        assert_eq!(diffs.len(), 2, "only the low HP byte of both stat copies: {diffs:x?}");
+        assert!(diffs.iter().all(|&i| saved[i] == 241 && orig_bytes[i] == 240));
+        assert!(
+            !editor_files_dir(&mods_dir)
+                .join(archive_path(1))
+                .with_file_name("m001.bin.ffxu-tmp")
+                .exists(),
+            "no temporary file left behind"
+        );
+        save_monster(&game_dir, &mods_dir, "en", 1, &json!({"stats.hp": 240})).unwrap();
+        assert!(!editor_files_dir(&mods_dir).join(archive_path(1)).is_file());
 
         // Formations & encounters: field 3 (Besaid)
         let fields = list_fields(&game_dir, &mods_dir, "en", -1).unwrap();
