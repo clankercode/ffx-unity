@@ -658,8 +658,12 @@ namespace FFXU.Runtime.UI
             _aim.Cancel();
         }
 
-        /// <summary>The outline's pass unhooked and its material freed (the UI's teardown).</summary>
-        internal void Dispose() => _outline.Dispose();
+        /// <summary>The outline's pass and results screen's GPU resources freed (the UI's teardown).</summary>
+        internal void Dispose()
+        {
+            _outline.Dispose();
+            _end.Dispose();
+        }
 
         internal void Place()
         {
