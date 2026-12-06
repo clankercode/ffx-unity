@@ -19,11 +19,23 @@ namespace FFXU.Runtime.Looks.Flora
             public PathKind Kind;
             public RenderTexture? ReliefRt;
             public Texture? LastSourceTex;
+            public uint LastSourceUpdateCount;
             public PathReliefMap? ReliefMap;
+            public Vector4 ReliefScale;
             public int Triangles;
         }
 
+        private struct CachedBake
+        {
+            public RenderTexture Rt;
+            public int Width;
+            public int Height;
+            public TextureWrapMode Wrap;
+            public uint UpdateCount;
+        }
+
         private static readonly int TexId = Shader.PropertyToID("_Tex");
+        private static readonly int MainTexId = Shader.PropertyToID("_MainTex");
         private static readonly int ReliefId = Shader.PropertyToID("_PathRelief");
         private static readonly int ReliefScaleId = Shader.PropertyToID("_PathReliefScale");
         private static readonly int PathParamsId = Shader.PropertyToID("_FloraPathParams");
@@ -31,12 +43,17 @@ namespace FFXU.Runtime.Looks.Flora
         private readonly Shader? _pathShader;
         private readonly Material? _bakeMaterial;
         private readonly Dictionary<Material, PathSurface> _surfaces = new Dictionary<Material, PathSurface>();
+        // Lane B113: cache baked relief RTs by source texture so shared floor textures bake once per room
+        private readonly Dictionary<Texture, CachedBake> _bakedBySource = new Dictionary<Texture, CachedBake>();
         private RenderTexture? _bakeTemp;
 
         public int MaterialCount => _surfaces.Count;
         public int PavedStoneCount { get; private set; }
         public int OvergrownPathCount { get; private set; }
+        public int UniqueBakedCount => _bakedBySource.Count;
         public double BakeMs { get; private set; }
+        public float MeanNormalScale { get; private set; }
+        public float MaxNormalScale { get; private set; }
 
         public bool Supported => _pathShader != null && _pathShader.isSupported;
 
@@ -60,17 +77,19 @@ namespace FFXU.Runtime.Looks.Flora
         /// Creates a path-relief material copy for <paramref name="classic"/>, bakes its normal/height/joint RT on the
         /// GPU, and stores the CPU relief map derived from the 64x64 probe texels.
         /// </summary>
-        public PathSurface? GetOrCreate(Material classic, PathKind kind, Color32[]? probeTexels, int probeSize, int triangles)
+        public PathSurface? GetOrCreate(Material classic, PathKind kind, Color32[]? probeTexels, int probeSize,
+            int triangles, float indoorFactor = 0f)
         {
             PathReliefMap? reliefMap = probeTexels != null && probeSize >= 8 ? PathRelief.Analyze(probeTexels, probeSize) : null;
-            return GetOrCreate(classic, kind, reliefMap, triangles);
+            return GetOrCreate(classic, kind, reliefMap, triangles, indoorFactor);
         }
 
         /// <summary>
-        /// Lane B83/R12: creates a path-relief material copy using a <see cref="PathReliefMap"/> precomputed on the
-        /// foliage worker thread so main-thread setup only runs the lightweight GPU relief blit.
+        /// Lane B83/R12/B113: creates a path-relief material copy using a <see cref="PathReliefMap"/> precomputed on the
+        /// foliage worker thread so main-thread setup only runs the lightweight GPU relief blit (cached per source texture).
         /// </summary>
-        public PathSurface? GetOrCreate(Material classic, PathKind kind, PathReliefMap? reliefMap, int triangles)
+        public PathSurface? GetOrCreate(Material classic, PathKind kind, PathReliefMap? reliefMap, int triangles,
+            float indoorFactor = 0f)
         {
             if (_pathShader == null || kind == PathKind.None) return null;
             if (_surfaces.TryGetValue(classic, out var existing)) return existing;
@@ -82,14 +101,12 @@ namespace FFXU.Runtime.Looks.Flora
             copy.renderQueue = classic.renderQueue;
             copy.SetShaderPassEnabled("ShadowCaster", classic.GetShaderPassEnabled("ShadowCaster"));
 
-            // Paved stone gets strong crisp bevels + parallax + crevice AO; overgrown trails get gentler organic relief
-            var scale = kind == PathKind.PavedStone
-                ? new Vector4(1.45f, .012f, .28f, .12f)
-                : new Vector4(.95f, .006f, .18f, .04f);
+            // Lane B113: per-material relief strength from structural contrast and geometric indoor enclosure
+            var scale = PathPavingRules.ComputeReliefScale(kind, reliefMap, indoorFactor);
             copy.SetVector(ReliefScaleId, scale);
 
             var srcTex = classic.HasProperty(TexId) ? classic.GetTexture(TexId) : null;
-            var rt = BakeRelief(srcTex);
+            var rt = GetOrBakeRelief(srcTex);
             copy.SetTexture(ReliefId, rt != null ? (Texture)rt : Texture2D.linearGrayTexture);
 
             var surface = new PathSurface
@@ -99,17 +116,20 @@ namespace FFXU.Runtime.Looks.Flora
                 Kind = kind,
                 ReliefRt = rt,
                 LastSourceTex = srcTex,
+                LastSourceUpdateCount = srcTex != null ? srcTex.updateCount : 0u,
                 ReliefMap = reliefMap,
+                ReliefScale = scale,
                 Triangles = triangles,
             };
             _surfaces[classic] = surface;
             if (kind == PathKind.PavedStone) PavedStoneCount++;
             else OvergrownPathCount++;
+            UpdateScaleStats();
             BakeMs += sw.Elapsed.TotalMilliseconds;
             return surface;
         }
 
-        /// <summary>Updates path materials if the game's texture animation changed <c>_Tex</c>.</summary>
+        /// <summary>Updates path materials if the game's texture animation changed <c>_Tex</c> or a texture updated in place.</summary>
         public void FollowTextures()
         {
             foreach (var kv in _surfaces)
@@ -117,16 +137,14 @@ namespace FFXU.Runtime.Looks.Flora
                 var s = kv.Value;
                 if (s.Classic == null || s.PathMat == null) continue;
                 var t = s.Classic.HasProperty(TexId) ? s.Classic.GetTexture(TexId) : null;
-                if (s.PathMat.GetTexture(TexId) != t)
+                uint upd = t != null ? t.updateCount : 0u;
+                if (s.PathMat.GetTexture(TexId) != t || t != s.LastSourceTex || upd != s.LastSourceUpdateCount)
                 {
                     s.PathMat.SetTexture(TexId, t);
-                    if (t != s.LastSourceTex)
-                    {
-                        s.LastSourceTex = t;
-                        if (s.ReliefRt != null) { s.ReliefRt.Release(); CoreUtils.Destroy(s.ReliefRt); }
-                        s.ReliefRt = BakeRelief(t);
-                        s.PathMat.SetTexture(ReliefId, s.ReliefRt != null ? (Texture)s.ReliefRt : Texture2D.linearGrayTexture);
-                    }
+                    s.LastSourceTex = t;
+                    s.LastSourceUpdateCount = upd;
+                    s.ReliefRt = GetOrBakeRelief(t);
+                    s.PathMat.SetTexture(ReliefId, s.ReliefRt != null ? (Texture)s.ReliefRt : Texture2D.linearGrayTexture);
                 }
             }
         }
@@ -134,6 +152,49 @@ namespace FFXU.Runtime.Looks.Flora
         public void UpdateGlobals(bool enabled)
         {
             Shader.SetGlobalVector(PathParamsId, new Vector4(enabled ? 1f : 0f, 0f, 0f, 0f));
+        }
+
+        private RenderTexture? GetOrBakeRelief(Texture? src)
+        {
+            if (src == null) return null;
+            int w = src.width, h = src.height;
+            var wrap = src.wrapMode;
+            uint upd = src.updateCount;
+            if (_bakedBySource.TryGetValue(src, out var cached))
+            {
+                if (cached.Rt != null && cached.Rt.IsCreated()
+                    && cached.Width == w && cached.Height == h && cached.Wrap == wrap && cached.UpdateCount == upd)
+                    return cached.Rt;
+                if (cached.Rt != null) { cached.Rt.Release(); CoreUtils.Destroy(cached.Rt); }
+                _bakedBySource.Remove(src);
+            }
+            var rt = BakeRelief(src);
+            if (rt != null)
+            {
+                _bakedBySource[src] = new CachedBake
+                {
+                    Rt = rt,
+                    Width = w,
+                    Height = h,
+                    Wrap = wrap,
+                    UpdateCount = upd,
+                };
+            }
+            return rt;
+        }
+
+        private void UpdateScaleStats()
+        {
+            if (_surfaces.Count == 0) { MeanNormalScale = MaxNormalScale = 0f; return; }
+            float sum = 0f, max = 0f;
+            foreach (var s in _surfaces.Values)
+            {
+                float x = s.ReliefScale.x;
+                sum += x;
+                if (x > max) max = x;
+            }
+            MeanNormalScale = sum / _surfaces.Count;
+            MaxNormalScale = max;
         }
 
         private RenderTexture? BakeRelief(Texture? src, int forcedSize = 0)
@@ -179,6 +240,7 @@ namespace FFXU.Runtime.Looks.Flora
             Graphics.Blit(_bakeTemp, rt, _bakeMaterial, 1);
             rt.GenerateMips();
             RenderTexture.active = prev;
+            _bakeMaterial.SetTexture(MainTexId, null);
             return rt;
         }
 
@@ -187,10 +249,17 @@ namespace FFXU.Runtime.Looks.Flora
             foreach (var s in _surfaces.Values)
             {
                 if (s.PathMat != null) CoreUtils.Destroy(s.PathMat);
-                if (s.ReliefRt != null) { s.ReliefRt.Release(); CoreUtils.Destroy(s.ReliefRt); }
             }
             _surfaces.Clear();
+            foreach (var entry in _bakedBySource.Values)
+            {
+                if (entry.Rt != null) { entry.Rt.Release(); CoreUtils.Destroy(entry.Rt); }
+            }
+            _bakedBySource.Clear();
+            if (_bakeTemp != null) { _bakeTemp.Release(); CoreUtils.Destroy(_bakeTemp); _bakeTemp = null; }
+            if (_bakeMaterial != null) _bakeMaterial.SetTexture(MainTexId, null);
             PavedStoneCount = OvergrownPathCount = 0;
+            MeanNormalScale = MaxNormalScale = 0f;
             BakeMs = 0;
         }
 
