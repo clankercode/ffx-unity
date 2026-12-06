@@ -82,6 +82,37 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void StripedRugOrStallMatIsNotGrassGround()
+        {
+            // lane B100: Kilika merchant's stall rug (ptkl02 #64) and striped green awnings/mats have strong horizontal/vertical
+            // border bands (AxisStructure >= 0.42), whereas organic soil/grass noise stays low (<= 0.35).
+            const int size = 32;
+            var rug = new Color32[size * size];
+            var soil = new Color32[size * size];
+            uint rng = 12345u;
+            for (int y = 0; y < size; y++)
+            {
+                bool band = y < 6 || y >= size - 6 || y == 14 || y == 15;
+                for (int x = 0; x < size; x++)
+                {
+                    rug[y * size + x] = band ? new Color32(165, 175, 110, 255) : new Color32(55, 110, 42, 255);
+                    rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+                    byte v = (byte)(70 + (rng & 63));
+                    soil[y * size + x] = new Color32((byte)(v * .65f), (byte)Mathf.Min(255, v * 1.15f), (byte)(v * .38f), 255);
+                }
+            }
+            var rugM = new FoliageMeasures { Cut = false, UprightShare = .05f, Triangles = 96 };
+            FoliageRules.MeasureTexture(rug, size, .5f, ref rugM);
+            Assert.That(rugM.AxisStructure, Is.GreaterThanOrEqualTo(FoliageRules.GroundMaxAxisStructure), "striped rug has high axis structure");
+            Assert.AreEqual(FoliageKind.None, FoliageRules.Classify(rugM), "green rug/mat is never grassy ground");
+
+            var soilM = new FoliageMeasures { Cut = false, UprightShare = .05f, Triangles = 96 };
+            FoliageRules.MeasureTexture(soil, size, .5f, ref soilM);
+            Assert.That(soilM.AxisStructure, Is.LessThan(FoliageRules.GroundMaxAxisStructure), "organic grass noise has low axis structure");
+            Assert.AreEqual(FoliageKind.Ground, FoliageRules.Classify(soilM), "organic green soil remains grassy ground");
+        }
+
+        [Test]
         public void WaterIsNeverFoliage()
         {
             var m = Leafy(); m.Water = true;
