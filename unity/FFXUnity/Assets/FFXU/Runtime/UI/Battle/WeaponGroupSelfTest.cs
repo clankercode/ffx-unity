@@ -831,7 +831,7 @@ namespace FFXU.Runtime.UI.Battle
                                 BattleData.Shared.PickTarget?.Invoke(20, true);
                                 nextAction = Time.realtimeSinceStartupAsDouble + 1.0;
                             }
-                            else if (Ui.Instance is { } ui2 && ui2.Battle.Commands.Cursor >= 0)
+                            else if (Ui.Instance is { } ui3 && ui3.Battle.Commands.Cursor >= 0)
                             {
                                 host.TapUpdates(Confirm, 2);
                                 nextAction = Time.realtimeSinceStartupAsDouble + 0.6;
