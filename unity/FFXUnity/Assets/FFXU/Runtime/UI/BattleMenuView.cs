@@ -1292,12 +1292,13 @@ namespace FFXU.Runtime.UI
             CloseReserve();
         }
 
-        /// <summary>The outline's pass unhooked and its material freed (the UI's teardown).</summary>
+        /// <summary>The outline's pass and results screen's GPU resources freed (the UI's teardown).</summary>
         internal void Dispose()
         {
             UnityEngine.InputSystem.InputSystem.onEvent -= OnInputEvent;
             CloseReserve();
             _outline.Dispose();
+            _end.Dispose();
         }
 
         internal void Place()

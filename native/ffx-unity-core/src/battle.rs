@@ -532,6 +532,10 @@ pub struct View {
     /// Lane B85: reserve party members in the Change window's order, with live
     /// HP, MP, Overdrive gauge, and active status strings.
     pub reserve: Vec<ReserveMember>,
+    /// Lane B107: pending gear spoil model ids (`0x4000 | n`, up to 8) from
+    /// `g_BtlCountsBattle` (`0x02310ea0`, populated as monsters die during the
+    /// battle so 3D models can pre-import before the results screen opens).
+    pub spoil_models: Vec<u16>,
 }
 
 /// The game's live target lists (`TOBtlMakeTargetTargetBit`, lane B92).
@@ -570,6 +574,7 @@ impl Default for View {
             cursor_type: 0,
             swap_status: SWAP_UNAVAILABLE,
             reserve: Vec::new(),
+            spoil_models: Vec::new(),
         }
     }
 }
@@ -1143,7 +1148,28 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
         cursor_type,
         swap_status: swap,
         reserve,
+        spoil_models: spoil_models(&mem),
     }
+}
+
+/// Lane B107: pending battle gear spoil model ids from `g_BtlCountsBattle`
+/// (`ffx_battle::reward::bridge::SPOILS`, count at `+0xd2`, up to 8 22-byte
+/// records from `+0xfe`, `in_use` at `+2`, `model` u16 at `+0xc`).
+fn spoil_models<M: Mem>(mem: &M) -> Vec<u16> {
+    use ffx_battle::reward::bridge::{GEAR_RECORD, GEAR_RECORDS, SPOILS};
+    let n = i32::from(mem.read::<i8>(SPOILS.wrapping_add(0xd2))).clamp(0, 8).cast_unsigned();
+    let mut out = Vec::with_capacity(n as usize);
+    for i in 0..n {
+        let at = SPOILS.wrapping_add(GEAR_RECORDS).wrapping_add(i * GEAR_RECORD);
+        if mem.read::<u8>(at.wrapping_add(2)) == 0 {
+            continue;
+        }
+        let model = mem.read::<u16>(at.wrapping_add(0xc));
+        if model != 0 {
+            out.push(model);
+        }
+    }
+    out
 }
 
 /// [`View::water`]: the battle's flag counts only while a battle runs (it stays
@@ -1340,6 +1366,24 @@ pub fn encode(v: &View) -> Vec<u8> {
         }
     }
     b
+}
+
+/// Lane B107: the most pending gear spoil model ids [`spoil_models_into`] hands out
+/// (`g_BtlCountsBattle` keeps eight gear records).
+pub const MAX_SPOIL_MODELS: usize = 8;
+
+/// Lane B107: [`View::spoil_models`] for `ffxu_battle_spoil_models`, kept out of the
+/// "FXBV" bytes so no other lane's header byte or tail is shared: at most
+/// [`MAX_SPOIL_MODELS`] ids (`0x4000 | n`, little-endian) into `out`, nothing outside a
+/// battle. Returns how many were written; allocates nothing (it runs each battle update).
+#[must_use]
+pub fn spoil_models_into(v: &View, out: &mut [u16; MAX_SPOIL_MODELS]) -> usize {
+    let mut n = 0;
+    for &model in v.spoil_models.iter().take(MAX_SPOIL_MODELS) {
+        out[n] = model.to_le();
+        n += 1;
+    }
+    n
 }
 
 fn newest() -> &'static Mutex<Arc<View>> {
@@ -2173,6 +2217,53 @@ mod tests {
         m.put(ply8 + 0x10, &[4]);
         m.put(BTL_LEVELS + 8, &8u16.to_le_bytes());
         assert_eq!(read(&m, 4, &mut Overkills::default()).swap_status, SWAP_AEON_ACTIVE);
+    }
+
+    #[test]
+    fn pending_spoil_models_are_read_and_encoded() {
+        use ffx_battle::reward::bridge::{GEAR_RECORD, GEAR_RECORDS, SPOILS};
+        let m = battle();
+        m.put(SPOILS + 0xd2, &[2]);
+        // slot 0: in use, Brotherhood (w001 = 0x4001)
+        m.put(SPOILS + GEAR_RECORDS + 2, &[1]);
+        m.put(SPOILS + GEAR_RECORDS + 0xc, &0x4001u16.to_le_bytes());
+        // slot 1: in use, Buckler (w066 = 0x4042)
+        m.put(SPOILS + GEAR_RECORDS + GEAR_RECORD + 2, &[1]);
+        m.put(SPOILS + GEAR_RECORDS + GEAR_RECORD + 0xc, &0x4042u16.to_le_bytes());
+        let v = read(&m, 0, &mut Overkills::default());
+        assert_eq!(v.spoil_models, vec![0x4001, 0x4042]);
+        // the battle view's bytes stay as they were (byte 71 spare, nothing after the cells)
+        let b = encode(&v);
+        assert_eq!(b[71], 0);
+        assert_eq!(b, encode(&View { spoil_models: Vec::new(), ..v.clone() }));
+        let mut out = [0u16; MAX_SPOIL_MODELS];
+        assert_eq!(spoil_models_into(&v, &mut out), 2);
+        assert_eq!(&out[..2], &[0x4001, 0x4042]);
+    }
+
+    #[test]
+    fn spoil_models_skip_free_records_and_zero_models_and_cap_at_eight() {
+        use ffx_battle::reward::bridge::{GEAR_RECORD, GEAR_RECORDS, SPOILS};
+        let m = battle();
+        // a count past the game's eight records is clamped
+        m.put(SPOILS + 0xd2, &[10]);
+        for i in 0..10u32 {
+            let at = SPOILS + GEAR_RECORDS + i * GEAR_RECORD;
+            // record 1 is free, record 2 has no model; the rest are 0x4001 + i
+            m.put(at + 2, &[u8::from(i != 1)]);
+            let model = if i == 2 { 0 } else { 0x4001 + u16::try_from(i).unwrap() };
+            m.put(at + 0xc, &model.to_le_bytes());
+        }
+        let v = read(&m, 0, &mut Overkills::default());
+        assert_eq!(v.spoil_models, vec![0x4001, 0x4004, 0x4005, 0x4006, 0x4007, 0x4008]);
+        // a negative count (the game's i8) is none
+        m.put(SPOILS + 0xd2, &[0xff]);
+        assert!(read(&m, 0, &mut Overkills::default()).spoil_models.is_empty());
+        let many = View { spoil_models: (0..12).map(|i| 0x4001 + i).collect(), ..View::default() };
+        let mut out = [0xffffu16; MAX_SPOIL_MODELS];
+        assert_eq!(spoil_models_into(&many, &mut out), MAX_SPOIL_MODELS);
+        assert_eq!(out, [0x4001, 0x4002, 0x4003, 0x4004, 0x4005, 0x4006, 0x4007, 0x4008]);
+        assert_eq!(spoil_models_into(&View::default(), &mut out), 0, "nothing outside a battle");
     }
 
     #[test]
