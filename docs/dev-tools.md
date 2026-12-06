@@ -580,6 +580,27 @@ with what will be skipped and why, without building; `--full` runs every step. T
   copies `linux64/` without `*_BurstDebugInformation_DoNotShip` or `.scratch`, the newest earlier build's `ffx.sh`
   (or `FFXU_RELEASE_FFX_SH`), fills the README and CHANGES.md (in place too), and checks the result.
 
+## An IL2CPP player (lane B78, a trial)
+
+`FFXU_BACKEND=il2cpp tools/unity.sh build linux64` builds that one Linux player with IL2CPP (Release C++, Minimal
+managed stripping). The project stays Mono: `BuildChecks` sets the backend for the build and puts it back after, so
+other builds and `tools/release.sh` are unchanged. Set `FFXU_PLAYER_DIR` to keep it apart from the Mono player.
+
+- **Needs** the Linux IL2CPP module (`unity --non-interactive install-modules --editor-version 6000.3.29f1 -m
+  linux-il2cpp`). Unity's sysroot packages aren't needed (they want a Hub sign-in): `Il2CppHostToolchain.cs` answers
+  the editor's toolchain check, and IL2CPP's build downloads its pinned LLVM and glibc 2.35 sysroot from Unity's public
+  artifact server into `~/.local/share/unity3d/cache/sysroots` on the first build. `unity.sh` adds a `libxml2.so.2`
+  link for that LLVM's `ld.lld` when the distribution has only a newer libxml2.
+- **Time.** The first build compiles the C++ for about 13 minutes; a rebuild with few changes takes under a minute.
+- **Out:** `GameAssembly.so` beside the player (needs glibc 2.34 or newer), and the symbols folder Unity writes
+  (`*_BackUpThisFolder_ButDontShipItWithYourGame`, 1.8 GB) moved to `$FFXU_PLAYER_DIR/linux64-il2cpp-symbols` so a sync
+  doesn't copy it.
+- **Run it** like any player: `FFXU_PLAYER_DIR=... tools/xleft.sh sync`, with `FFXU_XLEFT_DIR` naming another box
+  folder when a Mono player of the same checkout is synced too.
+- **Code that must stay IL2CPP-safe:** a delegate passed to native code is a static method marked
+  `[AOT.MonoPInvokeCallback]` (see `FfxGame.WithProgress`); `Assets/link.xml` keeps the assemblies that use reflection
+  (MoonSharp, Newtonsoft.Json, the FFXU assemblies) whole.
+
 ## GPU upscalers
 
 Settings › Graphics › Upscalers chooses a live GPU upscaler for full-screen movies and, when "Apply to" is set to "Movies and the game", for the game picture whenever Render scale is under 100% (UI always stays at full resolution). Kept upscalers: Off (bilinear), Lanczos, AMD FSR 1 (EASU + RCAS, default for movies at 80% sharpness), NVIDIA NIS, and Anime4K (Fast S / Quality M). Command-line overrides for one run: `--upscaler=off|bilinear|lanczos|fsr1|nis|anime4k|anime4k-s|anime4k-m`, `--upscaler-sharpness=0..1`, `--upscaler-variant=fast|quality`, and `--upscale-game` (or `--upscale-game=on|off`).
