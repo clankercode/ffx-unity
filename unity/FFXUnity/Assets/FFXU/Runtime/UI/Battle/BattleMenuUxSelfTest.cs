@@ -51,6 +51,10 @@ namespace FFXU.Runtime.UI.Battle
         private double _lockClickAt, _lockLogAt;
         private Vector2 _lockWantPt;
         private readonly List<Vector2> _lockSweepPts = new();
+        // Part 3 Back tab state
+        private int _p3Stage, _p3Sub;
+        private float _p3BaseTabsH;
+        private bool _p3BaseRecorded;
         private FrameClip? _clip;
         private bool _clipOn;
         private int _clipTail = -1;
@@ -142,7 +146,7 @@ namespace FFXU.Runtime.UI.Battle
 
             if (_mode == "before-69" || _mode == "before-52" || _mode == "outlines"
                 || _mode == "part1-click" || _mode == "part1-sin-fin" || _mode == "part1-lock" || _mode == "part1-cost"
-                || _mode == "part2-swap" || _mode == "part2-disabled")
+                || _mode == "part2-swap" || _mode == "part2-disabled" || _mode == "part3-back")
                 TickBefore(host, ui, s, now);
             else
                 Finish(false, "unknown --selftest-battle-ux mode: " + _mode);
@@ -172,6 +176,7 @@ namespace FFXU.Runtime.UI.Battle
                         if (_mode == "part1-lock") { _lockSub = 0; Go(70, now); return; }
                         if (_mode == "part2-swap") { _shotSub = 0; Go(40, now); return; }
                         if (_mode == "part2-disabled") { _shotSub = 0; Go(50, now); return; }
+                        if (_mode == "part3-back") { _p3Stage = 0; _p3Sub = 0; _p3BaseRecorded = false; Go(80, now); return; }
                         Go(1, now);
                     }
                     return;
@@ -241,6 +246,7 @@ namespace FFXU.Runtime.UI.Battle
             if (_mode == "part1-cost") return;
             if (_mode == "part2-swap") { TickPart2Swap(host, ui, s, data, now); return; }
             if (_mode == "part2-disabled") { TickPart2Disabled(host, ui, s, data, now); return; }
+            if (_mode == "part3-back") { TickPart3Back(host, ui, s, data, now); return; }
 
             // Phase 2: walk to each target in _targets, capture Remastered + Classic stills
             if (_phase == 2)
@@ -1291,6 +1297,166 @@ namespace FFXU.Runtime.UI.Battle
                     Debug.Log($"ffx battle-ux: part1-lock Attack {_lockAttackEnemy} landed on enemy {_lockWantActor} (mask=0x{mask:x}, locked={_lockConfirmedSeen}, drift={_lockUsedDrift})");
                 }
                 Go(70, now);
+            }
+        }
+
+        // ---- Part 3: '< Back' tab in every submenu Cancel backs out of ----
+
+        private void TickPart3Back(GameHost host, Ui ui, Snapshot s, BattleData data, double now)
+        {
+            var view = ui.Battle;
+            var m = s.Menus;
+            var t = m.BattleTarget;
+            var list = data.View.List;
+            int wantActor = GameSettings.Int("back-actor", 5); // Lulu on devsave 52 has Item, Blk Magic, Attack, Party, Equip->Weapon
+
+            // Phase 80: wait for wantActor's turn at depth 0, verify Back hidden at depth 0, then open each stage's submenu.
+            if (_phase == 80)
+            {
+                if (data.View.ActingActor != BattleView.NoActor) { _phaseAt = now; return; }
+                if (_p3Stage == 2 && t.Open && view.TargetOpen) { _p3Sub = 0; Go(81, now); return; }
+                if (m.BattleWindow == 0 || m.BattleIds.Length < 2) return;
+                if (now - _phaseAt < 1.2) return;
+
+                if (m.BattleCharacter != wantActor)
+                {
+                    // Pass non-target turns with Defend (Triangle) until Lulu's turn.
+                    if (m.BattleDepth > 0 || t.Open) Tap(host, s, Cancel, now, 0.4);
+                    else Tap(host, s, Defend, now, 0.5);
+                    return;
+                }
+
+                if (!_p3BaseRecorded)
+                {
+                    if (m.BattleDepth != 0 || t.Open) { Tap(host, s, Cancel, now, 0.4); return; }
+                    if (view.BackTabShown) { Finish(false, "part3-back: Back tab should be hidden at depth 0"); return; }
+                    _p3BaseTabsH = view.TabsElement.worldBound.height;
+                    _p3BaseRecorded = true;
+                    Debug.Log($"ffx battle-ux: part3-back depth=0 baseline tabsHeight={_p3BaseTabsH:F1}px chooser={m.BattleCharacter}");
+                }
+
+                // Stage 0: Items, Stage 1: Blk Magic, Stage 2: Target (Attack), Stage 3: Party (0xa), Stage 4: Equip (0xd) -> Weapon (depth 2)
+                if (_p3Stage == 0)
+                {
+                    if (m.BattleDepth == 1 && !t.Open) { _p3Sub = 0; Go(81, now); return; }
+                    int row = FindCommandRow(s, data, list, "Item", out _);
+                    if (row < 0) { if (now - _phaseAt > Stall) Finish(false, "part3-back: Item row not found"); return; }
+                    int cur = list.Open && list.Depth == 0 ? list.Cursor : m.BattleCursor;
+                    if (cur != row) Tap(host, s, cur < row ? CommandList.Down : CommandList.Up, now, 0.3);
+                    else Tap(host, s, Confirm, now, 0.5);
+                    return;
+                }
+                if (_p3Stage == 1)
+                {
+                    if (m.BattleDepth == 1 && !t.Open) { _p3Sub = 0; Go(81, now); return; }
+                    int row = FindCommandRow(s, data, list, "Blk Magic", out _);
+                    if (row < 0) row = FindCommandRow(s, data, list, "Black Magic", out _);
+                    if (row < 0) { if (now - _phaseAt > Stall) Finish(false, "part3-back: Blk Magic row not found"); return; }
+                    int cur = list.Open && list.Depth == 0 ? list.Cursor : m.BattleCursor;
+                    if (cur != row) Tap(host, s, cur < row ? CommandList.Down : CommandList.Up, now, 0.3);
+                    else Tap(host, s, Confirm, now, 0.5);
+                    return;
+                }
+                if (_p3Stage == 2)
+                {
+                    if (t.Open && view.TargetOpen) { _p3Sub = 0; Go(81, now); return; }
+                    int cur = list.Open && list.Depth == 0 ? list.Cursor : m.BattleCursor;
+                    if (cur != 0) Tap(host, s, CommandList.Up, now, 0.3);
+                    else Tap(host, s, Confirm, now, 0.5);
+                    return;
+                }
+                if (_p3Stage == 3)
+                {
+                    if (view.ReserveOpen && list.Window == BattleMenuView.ChangeWindow) { _p3Sub = 0; Go(81, now); return; }
+                    if (now >= _nextTap)
+                    {
+                        _mouse!.Click(view, view.PartyButton.worldBound.center);
+                        _nextTap = now + 1.2;
+                    }
+                    if (now - _phaseAt > Stall) Finish(false, "part3-back: clicking Party button did not open 0xa");
+                    return;
+                }
+                if (_p3Stage == 4)
+                {
+                    // Open Equip (0xd, depth 1) -> assert Back hidden -> open Weapon (depth 2) -> go to Phase 81
+                    if (m.BattleDepth == 2 && !t.Open) { _p3Sub = 0; Go(81, now); return; }
+                    if (m.BattleDepth == 0)
+                    {
+                        if (now >= _nextTap)
+                        {
+                            _mouse!.Click(view, view.TabOf(BattleMenuView.PageTab.Right).worldBound.center);
+                            _nextTap = now + 1.2;
+                        }
+                    }
+                    else if (m.BattleDepth == 1 && list.Open && list.Window == BattleMenuView.RightWindow)
+                    {
+                        if (view.BackTabShown) { Finish(false, "part3-back: Back tab should be hidden on depth-1 Equip side page (0xd)"); return; }
+                        int cur = list.Cursor;
+                        if (cur != 0) Tap(host, s, CommandList.Up, now, 0.3);
+                        else Tap(host, s, Confirm, now, 0.5);
+                    }
+                    if (now - _phaseAt > 12) Finish(false, $"part3-back: stuck opening Weapon depth 2 (depth={m.BattleDepth}, win=0x{list.Window:x})");
+                    return;
+                }
+                Finish(true, $"part3-back: Back tab verified on Items, Blk Magic, Target, Party (0xa), and Weapon (depth 2); hidden at depth 0 & 0xd (tabs height steady {_p3BaseTabsH:F1}px)");
+                return;
+            }
+
+            // Phase 81: verify Back tab shown & tab row height steady, capture Remastered + Classic stills, then click '< Back'
+            if (_phase == 81)
+            {
+                if (now - _phaseAt < 0.6) return;
+                string stageName = _p3Stage switch { 0 => "items", 1 => "magic", 2 => "target", 3 => "party", _ => "weapon" };
+                if (!view.BackTabShown)
+                {
+                    if (now - _phaseAt > Stall) Finish(false, $"part3-back ({stageName}): Back tab not shown (depth={m.BattleDepth}, win=0x{list.Window:x}, target={t.Open})");
+                    return;
+                }
+                float h = view.TabsElement.worldBound.height;
+                if (Mathf.Abs(h - _p3BaseTabsH) > 0.5f)
+                {
+                    Finish(false, $"part3-back ({stageName}): tab row height jumped from {_p3BaseTabsH:F1}px to {h:F1}px");
+                    return;
+                }
+                if (_p3Sub == 0)
+                {
+                    LiveLook.Set(false, "selftest-battle-ux");
+                    _pendingShot = $"part3-back-{stageName}-remastered";
+                    _captureWait = 10; _p3Sub = 1; return;
+                }
+                if (_p3Sub == 1)
+                {
+                    LiveLook.Set(true, "selftest-battle-ux");
+                    _pendingShot = $"part3-back-{stageName}-classic";
+                    _captureWait = 10; _p3Sub = 2; return;
+                }
+                if (_p3Sub == 2)
+                {
+                    LiveLook.Set(false, "selftest-battle-ux");
+                    _captureWait = 6; _p3Sub = 3; return;
+                }
+                var pt = view.BackTab.worldBound.center;
+                Debug.Log($"ffx battle-ux: part3-back ({stageName}) clicking Back tab at {pt:F1} (tabsH={h:F1}px, depth={m.BattleDepth}, win=0x{list.Window:x})");
+                _mouse!.Click(view, pt);
+                Go(82, now);
+                return;
+            }
+
+            // Phase 82: verify clicking '< Back' went back exactly one level and hid Back (at depth 0 or 0xd)
+            if (_phase == 82)
+            {
+                string stageName = _p3Stage switch { 0 => "items", 1 => "magic", 2 => "target", 3 => "party", _ => "weapon" };
+                int wantDepth = _p3Stage == 4 ? 1 : 0;
+                bool backed = !t.Open && !view.ReserveOpen && m.BattleDepth == wantDepth && !view.BackTabShown;
+                if (backed)
+                {
+                    Debug.Log($"ffx battle-ux: part3-back ({stageName}) backed out cleanly to depth={m.BattleDepth} (BackShown={view.BackTabShown})");
+                    _p3Stage++;
+                    Go(80, now);
+                    return;
+                }
+                if (now - _phaseAt > Stall)
+                    Finish(false, $"part3-back ({stageName}): clicking Back did not return to depth {wantDepth} (depth={m.BattleDepth}, target={t.Open}, reserve={view.ReserveOpen}, backShown={view.BackTabShown}, clicks={BattleMenuView.BackClicks})");
             }
         }
 

@@ -55,8 +55,16 @@ namespace FFXU.Runtime.UI
         /// when it lists a command. The one lit is the page the game's own window record is on.
         /// </summary>
         private readonly VisualElement _tabs;
+        private readonly Label _backTab;
         private readonly Label[] _tab = new Label[3];
         private int _tabsKey = -1;
+        // lane B85 (part 3): '< Back' tab at left of tab row wherever Cancel (0x2d) backs out one level
+        internal const int CancelKey = 0x2d;
+        private double _backClicked = -1;
+        internal static int BackClicks;
+        internal VisualElement TabsElement => _tabs;
+        internal Label BackTab => _backTab;
+        internal bool BackTabShown { get; private set; }
         /// <summary>For the checks: the tab lit, and the tabs shown (bits by <see cref="PageTab"/>).</summary>
         internal PageTab TabLit { get; private set; } = PageTab.None;
         internal int TabsShown { get; private set; }
@@ -167,6 +175,19 @@ namespace FFXU.Runtime.UI
             _tabs.AddToClassList("battle-tabs");
             _tabs.EnableInClassList("battle-tabs-classic", Looks.LiveLook.Classic);
             _panel.Add(_tabs);
+            _backTab = Ui.Label(_tabs, "battle-tab");
+            _backTab.name = "battle-tab-back";
+            _backTab.AddToClassList("battle-tab-back");
+            _backTab.AddToClassList("battle-tab-live");
+            _backTab.pickingMode = PickingMode.Position;
+            Ui.Text(_backTab, "‹ Back");
+            _backTab.RegisterCallback<ClickEvent>(e =>
+            {
+                if (e.button != 0) return;
+                ClickBack();
+                e.StopPropagation();
+            });
+            Ui.Show(_backTab, false);
             for (int i = 0; i < 3; i++)
             {
                 var tab = Ui.Label(_tabs, "battle-tab");
@@ -509,6 +530,26 @@ namespace FFXU.Runtime.UI
         }
         private int ClickKey(PageTab to) => _tabTargeting ? 0 : TabKey(TabLit, _tabDepth, to, _tabLeftOpens, _tabRightOpens);
 
+        /// <summary>
+        /// Lane B85 (part 3): whether the <c>‹ Back</c> tab shows in the tab row. Matches every submenu where the
+        /// game's own Cancel (0x2d) backs out one level: the target window, the Party list (0xa), Items, Skill,
+        /// Special, Black/White Magic, Summon, and depth-2+ Weapon/Armor/Overdrive/Trigger lists. Hidden at depth 0
+        /// (main command list) and depth-1 side pages 0xc/0xd, where the game ignores Cancel.
+        /// </summary>
+        internal static bool ShowsBackTab(bool targeting, int depth, int window) =>
+            targeting || (depth >= 1 && !(depth == 1 && (window == SpecialsWindow || window == RightWindow)));
+
+        /// <summary>A click on the <c>‹ Back</c> tab: sends the game's own Cancel (0x2d) once to back out one level.</summary>
+        internal void ClickBack()
+        {
+            if (!BackTabShown) return;
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (now - _backClicked < 0.35) return;
+            _backClicked = now;
+            BackClicks++;
+            GameHost.Instance?.TapUpdates(CancelKey, 2);
+        }
+
         private void RenderTabs(Menus m, bool targeting)
         {
             var view = BattleData.Shared.View;
@@ -517,16 +558,21 @@ namespace FFXU.Runtime.UI
             // the page from the game's window records: level 1's kind (the list's page byte) at the open level; while
             // the record isn't the open level's (a target pick, a frame between levels) the tab stays as it was
             var lit = !targeting && list.Open && list.Depth == depth ? TabFor(depth, list.Page) : TabLit == PageTab.None ? PageTab.Main : TabLit;
+            bool showBack = targeting || (list.Open && list.Depth == depth
+                ? ShowsBackTab(false, depth, list.Window)
+                : depth <= 0 ? false : depth >= 2 ? true : BackTabShown);
+            BackTabShown = showBack;
             // MsCheckLeftWindow and the right page's count for the one choosing (what Left and Right on the main page ask)
             int bits = view.Find(m.BattleCharacter) is { } chooser ? chooser.Left : 0;
             bool leftOpens = (bits & 3) != 0, rightOpens = (bits & 4) != 0;
             TabLit = lit; _tabDepth = depth; _tabLeftOpens = leftOpens; _tabRightOpens = rightOpens; _tabTargeting = targeting;
             // a page that is open shows its tab even when the game would not open it again now
             int shown = 1 << (int)PageTab.Main | (leftOpens || lit == PageTab.Left ? 1 << (int)PageTab.Left : 0) | (rightOpens || lit == PageTab.Right ? 1 << (int)PageTab.Right : 0);
-            int key = (int)lit + 1 | shown << 2 | (bits & 3) << 5 | Math.Clamp(depth, 0, 3) << 7 | (targeting ? 1 << 9 : 0);
+            int key = (int)lit + 1 | shown << 2 | (bits & 3) << 5 | Math.Clamp(depth, 0, 3) << 7 | (targeting ? 1 << 9 : 0) | (showBack ? 1 << 10 : 0);
             if (key == _tabsKey) return;
             _tabsKey = key;
             TabsShown = shown;
+            Ui.Show(_backTab, showBack);
             int left = bits & 3;
             Specials = left == 3 ? "Overdrive · Trigger" : left == 2 ? "Overdrive" : left == 1 ? "Trigger" : "";
             Ui.Text(_tab[(int)PageTab.Left], "◂  " + (Specials.Length > 0 ? Specials : "Overdrive · Trigger"));

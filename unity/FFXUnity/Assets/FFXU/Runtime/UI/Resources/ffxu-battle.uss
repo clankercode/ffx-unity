@@ -110,10 +110,14 @@
 /* ---- the command window ---- */
 /* lane B28: the pages as a row of short tabs on the window's top edge (battle-ui-3 had the left page's alone):
    the left page (Overdrive, Trigger Commands), the main page, the right page (Weapon, Armor, Escape...) */
-.battle-tabs { flex-direction: row; align-items: flex-end; margin: -2px 0 6px 0; }
-.battle-tab { margin: 0 4px 0 0; padding: 1px 8px; font-size: 13px; border-radius: 3px 3px 0 0;
+.battle-tabs { flex-direction: row; align-items: flex-end; height: 24px; flex-wrap: nowrap; overflow: hidden; margin: -2px 0 6px 0; }
+.battle-tab { height: 22px; margin: 0 3px 0 0; padding: 1px 6px; font-size: 13px; border-radius: 3px 3px 0 0;
     color: #8fb3ad; background-color: rgba(20, 52, 58, 0.75); border-width: 1px 1px 2px 1px;
-    border-color: rgba(96, 140, 136, 0.55); border-bottom-color: rgba(96, 140, 136, 0.35); -unity-font-style: normal; }
+    border-color: rgba(96, 140, 136, 0.55); border-bottom-color: rgba(96, 140, 136, 0.35); -unity-font-style: normal;
+    white-space: nowrap; flex-shrink: 0; -unity-text-align: middle-center; }
+.battle-tab-left { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.battle-tab-back { color: #e2f5ee; background-color: rgba(28, 72, 76, 0.88); border-color: #6ea8a0; border-bottom-color: #84c8ba; }
+.battle-tab-back.battle-tab-live:hover { color: #ffffff; background-color: rgba(64, 140, 118, 0.95); border-color: #a8e2d6; }
 .battle-tab-on { color: #fff6e0; background-color: rgba(48, 110, 92, 0.95); border-color: #84c8ba; border-bottom-color: #f3c787;
     -unity-font-style: bold; }
 .battle-tab-live:hover { color: #e6fbf4; background-color: rgba(64, 140, 118, 0.9); }
@@ -129,6 +133,8 @@
 .battle-tabs-classic .battle-tab-live:hover { color: #ffffff; background-color: rgba(48, 58, 128, 0.95); }
 .battle-tabs-classic .battle-tab-overdrive { color: #ffd27a; }
 .battle-tabs-classic .battle-tab-overdrive.battle-tab-on { color: #2a1a04; background-color: #e8c060; border-color: #fff1c8; }
+.battle-tabs-classic .battle-tab-back { color: #e6e9ff; background-color: rgba(22, 30, 76, 0.92); border-color: #9ea4cf; border-bottom-color: #c9cde8; }
+.battle-tabs-classic .battle-tab-back.battle-tab-live:hover { color: #ffffff; background-color: rgba(48, 58, 128, 0.96); border-color: #ffffff; }
 /* lane B85: greyed tab/control (Party button when swap is disallowed) */
 .battle-tab-disabled { color: rgba(143, 179, 173, 0.55); background-color: rgba(14, 34, 40, 0.55); border-color: rgba(74, 108, 106, 0.38); border-bottom-color: rgba(74, 108, 106, 0.38); }
 .battle-tabs-classic .battle-tab-disabled { color: rgba(154, 160, 200, 0.52); background-color: rgba(8, 12, 34, 0.65); border-color: rgba(90, 95, 136, 0.45); border-bottom-color: rgba(90, 95, 136, 0.45); }
