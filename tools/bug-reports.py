@@ -135,7 +135,8 @@ def main(argv):
             print(f"===== {name}/report.md =====")
             with open(os.path.join(path, "report.md"), encoding="utf-8") as handle:
                 print(handle.read())
-    print(f"{len(chosen)} report(s){'' if args.all or args.names else ' (now listed; --all shows them again)'}")
+    note = "" if args.all or args.names else " (dry run; not marked seen)" if args.dry else " (now listed; --all shows them again)"
+    print(f"{len(chosen)} report(s){note}")
     return 0
 
 
