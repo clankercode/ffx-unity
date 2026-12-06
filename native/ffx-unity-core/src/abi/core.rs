@@ -217,6 +217,12 @@ pub unsafe extern "C" fn ffxu_set_battle_party(g: *mut Game, party: *const u8, l
 pub unsafe extern "C" fn ffxu_selfcheck_full_gauge(g: *mut Game, actor: u32) -> i32 {
     unsafe { with_game(g, |g| i32::from(g.fill_gauge_for_self_check(actor))) }
 }
+/// Developer shortcut (lane B92): ends the active battle as a victory through
+/// the game's own end-of-battle path (`Native_7034_BtlSetEndForced(2)`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_request_battle_win(g: *mut Game) -> i32 {
+    unsafe { with_game(g, |g| i32::from(g.request_battle_win())) }
+}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_request_devsave(g: *mut Game, n: i64) -> i32 {
     unsafe {

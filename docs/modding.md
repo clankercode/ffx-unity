@@ -127,10 +127,11 @@ read the update. They never run during a reload or while another mod runs.
 | `paused`, `battle`, `movie` | 1 | true while the game is held, in a battle, or a movie plays |
 | `menu`, `control` | 1 | true while a menu is open, or the player has the control |
 | `party[i]` | 1 | the front line in order: `name`, `index`, `hp`, `max_hp`, `mp`, `max_mp` |
+| `battlers[i]` | 1 | active battle actors (empty outside battle): `index`, `name` (with letter suffix for same-named foes), `letter` (`"A"`.. or `""`), `enemy`, `dead`, `targetable` (while picking a target in active combat, matches the game's live target list for the open command) |
 | `leader.x`, `.y`, `.z` | 1 | the leader's position in the field (nil when there is none) |
 
 A party member's `index` is the character (0 Tidus, 1 Yuna, ...); in a battle its HP and MP are the live values.
-`#ffxu.state.party`, `ipairs` and `pairs` work on the read-only tables as on plain ones.
+`#ffxu.state.party`, `#ffxu.state.battlers`, `ipairs` and `pairs` work on the read-only tables as on plain ones.
 
 ### The panel
 
