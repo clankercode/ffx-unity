@@ -53,6 +53,10 @@ namespace FFXU.Runtime
         // lane B11 (viewport): Settings › Display › Cutscene width, the widest picture a cutscene shows on an ultrawide
         // window (0 16:9, 1 21:9, 2 Full; Viewport.CutsceneWidth). Command line: --cutscene-width=16:9|21:9|full.
         public int CutsceneWidth;
+        // lane B84 (battle-hud): Settings › Display › UI layout, how wide the UI lays out on widescreen
+        // (0 Full width = corners like build 060, 1 Wide HUD / 21:9 menus, 2 21:9 box, 3 16:9 box; UI.UiLayout).
+        // Command line: --ui-layout=full|wide-hud|21:9|16:9 (alias --ui-width).
+        public int UiLayout;
         public bool VSync, Glow = true, SkipIntro, AutoHideCursor = true, ShowFps;
         public float RenderScale = 1f, Brightness = 1f, Master = 1f, Music = 1f, Effects = 1f, Voice = 1f, UiScale = 1f;
         // The audio page: Movies scales a replacement movie's own soundtrack; Background is the share of the volume
@@ -97,13 +101,19 @@ namespace FFXU.Runtime
         // says. Command line: --foliage=off|low|high (on = high).
         public Looks.Foliage.FoliageQuality Foliage = Looks.Foliage.FoliageQuality.High;
 
+        // Lane R12 (kilika-woods): "Vines: Off / On" and "Path detail: Off / On" on the Graphics page. Remastered only
+        // (--look=classic keeps both off); live-switchable (B67). Command line: --vines=on|off, --path-detail=on|off.
+        public bool Vines = true;
+        public bool PathDetail = true;
+
         // Lane R7 (shadows): "Shadows: Off / Low / High" on the Graphics page (0, 1, 2). Remastered only (--look=classic
         // draws none whatever this says). Command line: --shadows=off|low|high.
         public int Shadows = 2;
 
-        // Lane R8 (underwater): "Underwater: Off / On" on the Graphics page. On (the default): under water the Remastered
-        // look leaves out the game's full-screen underwater overlay and draws FFXU's own (Looks.Underwater); Off keeps the
-        // game's overlay. --look=classic keeps the game's overlay whatever this says. Command line: --underwater=off|on.
+        // Lanes R8 and B93 (underwater): "Underwater: Clear / Atmospheric / Off" on the Graphics page. Clear (On, the
+        // default): under water the Remastered look leaves out the game's underwater overlay and draws FFXU's own, clear
+        // in battle (Looks.Underwater); Atmospheric: a moodier one; Off keeps the game's overlay. --look=classic keeps the
+        // game's overlay whatever this says. Command line: --underwater=off|clear|atmospheric (on = clear).
         public Looks.Underwater.UnderwaterLook Underwater = Looks.Underwater.UnderwaterLook.On;
 
         // Lane R10 (falling-water): "Falling water: Classic / Remastered" on the Graphics page. Remastered (the default):
@@ -119,6 +129,11 @@ namespace FFXU.Runtime
         // lane B16 (pickup-toasts): "Item pickups: Toast / Classic message" on the Game page. False (the default): what a
         // chest gives shows as a toast and the game's window is closed at once; true: the game's own window and wait.
         public bool ClassicPickups;
+
+        // lane B98 (msg-skip): "Message skip: Fast (1/10) / Classic" on the Game page. False (the default, "Fast (1/10)"):
+        // unvoiced field dialogue lines can be dismissed after 1/10 of the game's lock in game ticks with a 0.15 s
+        // real-time floor; true ("Classic"): the game's own lock. Command line: --message-skip=fast|classic.
+        public bool ClassicMessageSkip;
 
         // lane B33 (cloister-skip): "Cloister of Trials: Ask / Off" on the Game page. True (the default, "Ask"):
         // entering an unfinished Cloister of Trials offers to skip it; false ("Off"): no panel.
@@ -248,6 +263,7 @@ namespace FFXU.Runtime
             run.AntiAliasing = (int)Looks.AntiAliasing.AntiAliasingSettings.Parse(
                 arg("aa"), (Looks.AntiAliasing.AntiAliasingMode)Looks.AntiAliasing.AntiAliasingSettings.Clamp(AntiAliasing));
             run.CloisterSkipAsk = UI.Cloister.CloisterRules.ParseSetting(arg("cloister-skip")) ?? CloisterSkipAsk;
+            run.ClassicMessageSkip = UI.MessageSkip.ParseClassic(arg("message-skip")) ?? ClassicMessageSkip;
             run.MusicAtGameSpeed = BusSpeed(arg("music-speed"), MusicAtGameSpeed);
             run.AmbienceAtGameSpeed = BusSpeed(arg("ambience-speed"), AmbienceAtGameSpeed);
             run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), automated || SkipIntro);
@@ -260,6 +276,7 @@ namespace FFXU.Runtime
             run.MenuBackground = MenuBackground.WithOverrides(arg);
             run.Upscale = (Upscale ?? new Looks.Upscale.UpscaleSettings()).WithOverrides(arg, flag);
             if (Viewport.ParseCutsceneWidth(arg("cutscene-width")) is { } cap) run.CutsceneWidth = (int)cap;
+            if (UI.SafeArea.ParseLayout(arg("ui-layout") ?? arg("ui-width")) is { } uiLayout) run.UiLayout = (int)uiLayout;
             if (DevPanelScale.ParseMultiplier(arg("dev-panel-scale")) is { } devScale) run.DeveloperPanelScale = devScale;
             run.Clamp();
             return run;
@@ -305,7 +322,10 @@ namespace FFXU.Runtime
             DeveloperPanelScale = DevPanelScale.ClampMultiplier(DeveloperPanelScale);
             QuickSlots = Mathf.Clamp(QuickSlots, 1, 99);
             Shadows = Mathf.Clamp(Shadows, 0, 2);
+            if (Underwater < Looks.Underwater.UnderwaterLook.Off || Underwater > Looks.Underwater.UnderwaterLook.Atmospheric)
+                Underwater = Looks.Underwater.UnderwaterLook.On;
             CutsceneWidth = Mathf.Clamp(CutsceneWidth, 0, 2);
+            UiLayout = Mathf.Clamp(UiLayout, 0, UI.SafeArea.LayoutNames.Length - 1);
             TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);
             VoiceLanguage = LanguageOverride(VoiceLanguage, "", VoiceLanguages);
             Keys ??= Array.Empty<int>();

@@ -441,13 +441,27 @@ pub struct DisasmMeta {
 }
 
 /// Builds the structured disassembly JSON for `script`, annotating native function calls via
-/// `natives` and `symbols/ffx.sym`.
+/// `natives` and `symbols/ffx.sym` (the full form of [`disasm_script_json_as`]).
+#[cfg(test)]
 pub fn disasm_script_json(
     script: &Script,
     meta: &DisasmMeta,
     natives: Option<&Natives>,
 ) -> Result<String, String> {
-    let names = symbol_names();
+    disasm_script_json_as(script, meta, natives, false)
+}
+
+/// The structured disassembly JSON for `script`, annotating native function calls via `natives`
+/// and `symbols/ffx.sym`; with `summary` each worker's `instructionCount` in place of its
+/// `instructions` (no text, no native names): the shadow's `roomScript` check (lane C2), which
+/// compares counts, entries and labels only.
+pub fn disasm_script_json_as(
+    script: &Script,
+    meta: &DisasmMeta,
+    natives: Option<&Natives>,
+    summary: bool,
+) -> Result<String, String> {
+    let names = if summary { None } else { Some(symbol_names()) };
     let bytes = script.bytes();
     let camera_worker = if meta.is_battle_or_monster {
         None
@@ -473,6 +487,24 @@ pub fn disasm_script_json(
             .enumerate()
             .map(|(i, &off)| json!({"index": i, "offset": off}))
             .collect();
+        let is_actor = w_idx < usize::from(actor_count);
+        let is_camera = camera_worker.is_some_and(|c| usize::from(c) == w_idx);
+        if summary {
+            workers_json.push(json!({
+                "index": w_idx,
+                "kind": w.kind,
+                "kindName": worker_kind_name(w.kind, meta.is_battle_or_monster),
+                "isActor": is_actor,
+                "isCamera": is_camera,
+                "entries": entries,
+                "labels": labels,
+                "instructionCount": decoded.len(),
+            }));
+            continue;
+        }
+        let Some(names) = names.as_ref() else {
+            continue;
+        };
         let mut insns = Vec::with_capacity(decoded.len());
         for insn in &decoded {
             let op = &OPCODES[usize::from(insn.opcode)];
@@ -491,8 +523,6 @@ pub fn disasm_script_json(
             }
             insns.push(Value::Object(obj));
         }
-        let is_actor = w_idx < usize::from(actor_count);
-        let is_camera = camera_worker.is_some_and(|c| usize::from(c) == w_idx);
         workers_json.push(json!({
             "index": w_idx,
             "kind": w.kind,
@@ -691,6 +721,11 @@ fn resolve_named_archive_script(
 /// `70`, `map:70`, `m001`, `ctrl:N`, or archive path), caching per script and dropping the cache on
 /// room changes.
 pub(crate) fn disasm_for_game(shared: Option<&Arc<Shared>>, which: &str) -> String {
+    // `summary:` before any of the forms: counts in place of instructions (disasm_script_json_as)
+    let (summary, which) = match which.trim().strip_prefix("summary:") {
+        Some(rest) => (true, rest),
+        None => (false, which),
+    };
     let which_trimmed = which.trim();
     let (map, battle, event, ctrls) = match shared {
         Some(s) => {
@@ -737,7 +772,11 @@ pub(crate) fn disasm_for_game(shared: Option<&Arc<Shared>>, which: &str) -> Stri
     };
 
     let cache_key = DisasmKey {
-        which: which_trimmed.to_string(),
+        which: if summary {
+            format!("summary:{which_trimmed}")
+        } else {
+            which_trimmed.to_string()
+        },
         block: target_ctrl.map_or(0, |c| c.block),
         block_len: target_ctrl.map_or(0, |c| c.block_len),
     };
@@ -753,9 +792,13 @@ pub(crate) fn disasm_for_game(shared: Option<&Arc<Shared>>, which: &str) -> Stri
         }
     }
 
-    let natives = crate::classic::classic()
-        .game_dir()
-        .and_then(|dir| natives_for(&dir));
+    let natives = if summary {
+        None
+    } else {
+        crate::classic::classic()
+            .game_dir()
+            .and_then(|dir| natives_for(&dir))
+    };
 
     let built = build_disasm(
         shared,
@@ -766,6 +809,7 @@ pub(crate) fn disasm_for_game(shared: Option<&Arc<Shared>>, which: &str) -> Stri
         &ctrls,
         target_ctrl,
         natives.as_deref(),
+        summary,
     );
 
     // Cache successful disassemblies (and stable named lookups); room change drops the cache.
@@ -788,6 +832,7 @@ fn build_disasm(
     ctrls: &[ControllerSummary],
     target_ctrl: Option<&ControllerSummary>,
     natives: Option<&Natives>,
+    summary: bool,
 ) -> String {
     // Explicit live controller request: "ctrl:N"
     if let Some(rest) = which.strip_prefix("ctrl:") {
@@ -823,7 +868,7 @@ fn build_disasm(
                     is_battle_or_monster: battle && id != 0,
                     controllers: ctrls.to_vec(),
                 };
-                disasm_script_json(&script, &meta, natives)
+                disasm_script_json_as(&script, &meta, natives, summary)
                     .unwrap_or_else(|e| not_ready(battle, map, event, &e, ctrls))
             }
             Err(e) => not_ready(battle, map, event, &e, ctrls),
@@ -864,7 +909,7 @@ fn build_disasm(
             is_battle_or_monster: is_battle,
             controllers: ctrls.to_vec(),
         };
-        return disasm_script_json(&container.script, &meta, natives)
+        return disasm_script_json_as(&container.script, &meta, natives, summary)
             .unwrap_or_else(|e| not_ready(battle, map, event, &e, ctrls));
     }
 
@@ -888,7 +933,7 @@ fn build_disasm(
                     is_battle_or_monster: true,
                     controllers: ctrls.to_vec(),
                 };
-                if let Ok(json) = disasm_script_json(&script, &meta, natives) {
+                if let Ok(json) = disasm_script_json_as(&script, &meta, natives, summary) {
                     return json;
                 }
             }
@@ -919,7 +964,7 @@ fn build_disasm(
             is_battle_or_monster: false,
             controllers: ctrls.to_vec(),
         };
-        return disasm_script_json(&container.script, &meta, natives)
+        return disasm_script_json_as(&container.script, &meta, natives, summary)
             .unwrap_or_else(|e| not_ready(false, map, event, &e, ctrls));
     }
 
@@ -938,7 +983,7 @@ fn build_disasm(
             is_battle_or_monster: false,
             controllers: ctrls.to_vec(),
         };
-        return disasm_script_json(&script, &meta, natives)
+        return disasm_script_json_as(&script, &meta, natives, summary)
             .unwrap_or_else(|e| not_ready(false, map, event, &e, ctrls));
     }
 
@@ -1226,6 +1271,26 @@ mod tests {
             named_natives > 20,
             "expected Besaid beach disassembly to annotate native function names, got {named_natives}"
         );
+
+        // lane C2: the summary has the same workers, entries and labels, and each worker's count
+        let t = std::time::Instant::now();
+        let summary_text = disasm_script_json_as(&container.script, &meta, None, true).expect("summary JSON");
+        let summary_ms = t.elapsed().as_secs_f64() * 1e3;
+        let summary: Value = serde_json::from_str(&summary_text).expect("valid JSON");
+        let sw = summary["workers"].as_array().expect("workers array");
+        assert_eq!(sw.len(), workers.len());
+        for (s, f) in sw.iter().zip(workers) {
+            assert_eq!(s["entries"], f["entries"]);
+            assert_eq!(s["labels"], f["labels"]);
+            assert_eq!(s["kind"], f["kind"]);
+            assert_eq!(
+                s["instructionCount"].as_u64(),
+                f["instructions"].as_array().map(|a| a.len() as u64)
+            );
+            assert!(s.get("instructions").is_none());
+        }
+        assert!(summary_text.len() * 4 < json_text.len(), "summary {} vs full {}", summary_text.len(), json_text.len());
+        eprintln!("summary disassembly: {summary_ms:.2} ms, {} bytes (full {} bytes)", summary_text.len(), json_text.len());
     }
 
     #[test]

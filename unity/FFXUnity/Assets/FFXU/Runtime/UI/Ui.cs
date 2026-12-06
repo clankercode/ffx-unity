@@ -26,6 +26,7 @@ namespace FFXU.Runtime.UI
         internal PauseView Pause { get; private set; }
         internal Cloister.CloisterView Cloister { get; private set; }
         internal NameEntryView NameEntry { get; private set; }
+        internal Shop.ShopView Shop { get; private set; }
         internal FieldMenuView Field => _field;
         /// <summary>Lane B11: the panel's safe area (<see cref="UI.SafeArea"/>), the parent of every placed window.</summary>
         internal VisualElement SafeArea { get; private set; }
@@ -125,6 +126,7 @@ namespace FFXU.Runtime.UI
         private PickupFeed _pickups;
         internal PickupFeed Pickups => _pickups;
         private bool? _pickupToasts;
+        private bool? _messageSkipFast;
         private long _decoded = -1;
         private int _lookRevision = Looks.LiveLook.Revision;
         private bool _reportedFailure, _startup;
@@ -216,11 +218,13 @@ namespace FFXU.Runtime.UI
             InstallFonts(root);
             // lane B30: under the field menu's windows (and Ui.SafeArea), over the world
             _fieldBackdrop = new FieldMenuBackdrop(root);
-            // lane B11: the safe area every screen places its windows in (clamped 4:3..21:9, 9:16..3:4 portrait)
+            // lane B11 / B84: the safe area every screen places its windows in (landscape width follows Settings › Display › UI layout)
+            UI.SafeArea.SetLayout((UI.UiLayout)UserSettings.Effective().UiLayout);
             SafeArea = UI.SafeArea.Create(root);
             Flash = new FlashScreens();
             _hud = new BattleHudView(root);
             _field = new FieldMenuView(root, this);
+            Shop = new Shop.ShopView(root, this);
             Battle = new BattleMenuView(root, this);
             _legacySaves = new SaveLoadView(root, this);
             Messages = new MessageView(root, this);
@@ -342,6 +346,7 @@ namespace FFXU.Runtime.UI
             var why = new System.Text.StringBuilder();
             if (Pause is { Blocking: true }) why.Append("Esc menu; ");
             if (NameEntry is { Open: true }) why.Append("name entry; ");
+            if (Shop is { Open: true }) why.Append("shop; ");
             if (_saveScreen != 0) why.Append($"save screen {_saveScreen}; ");
             if (_menuSaves) why.Append("Saves page; ");
             if (RoomMap.MapView.Active) why.Append("map; ");
@@ -355,7 +360,7 @@ namespace FFXU.Runtime.UI
         }
         private bool MenuUp()
         {
-            if (Pause is { Blocking: true } || NameEntry is { Open: true } || _saveScreen != 0 || _menuSaves || RoomMap.MapView.Active || StateOverlay.FullOpen) return true;
+            if (Pause is { Blocking: true } || NameEntry is { Open: true } || Shop is { Open: true } || _saveScreen != 0 || _menuSaves || RoomMap.MapView.Active || StateOverlay.FullOpen) return true;
             if (GameHost.Instance is not { Started: true } host || host.Captured) return true;
             if (Battle?.End is { Open: true }) return true;
             for (int i = 0; i < _menus.Count; i++)
@@ -387,6 +392,9 @@ namespace FFXU.Runtime.UI
             }
             // First and on its own: a claimed pickup window is hidden, so its close must never wait on the rest.
             TickPickups(host, game);
+            // lane B98 (msg-skip): push the Fast/Classic setting into the native core on startup and live changes.
+            bool msgSkipFast = MessageSkip.Active;
+            if (_messageSkipFast != msgSkipFast) { _messageSkipFast = msgSkipFast; game.SetMessageSkip(msgSkipFast); }
             try
             {
                 if (!_startup)
@@ -427,6 +435,7 @@ namespace FFXU.Runtime.UI
                     _lookRevision = Looks.LiveLook.Revision;
                     _hud.Render(s, _text);
                     _field.Render(s, _text);
+                    Shop.Render(s, game, _text);
                     Battle.Render(s, _text);
                     long renderBegan = MessageCost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                     Messages.Render(s, _text, PickupToasts.Active ? game.PickupHidden(s.Update) : 0);
@@ -437,6 +446,7 @@ namespace FFXU.Runtime.UI
                     // lane B67: F7 while paused/held updates battle UI look classes on the press frame
                     _lookRevision = Looks.LiveLook.Revision;
                     _hud.Render(s, _text);
+                    Shop.SyncLook();
                     Battle.Render(s, _text);
                 }
                 long tickBegan = MessageCost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
@@ -499,6 +509,7 @@ namespace FFXU.Runtime.UI
                 if (!Pause.Blocking) _pauseThumbnail = null;
                 for (int i = 0; i < _menus.Count; i++)
                     if (!saveBlocking) _menus[i].Pump(host, now, Pause.Blocking);
+                Shop.Pump(host, s, Pause.Blocking || saveBlocking || NameEntry.Open, now);
             }
             catch (Exception e)
             {

@@ -222,8 +222,18 @@ namespace FFXU.Runtime.UI.Battle
     public sealed class BattleView
     {
         public const int MaxBattlers = 31, MaxTurns = 32, MaxCharacters = 18, MaxGear = 200, MaxWindow = 16, NoActor = 0xff;
+        public const int MaxPartyTargets = 20, MaxMonsterTargets = 8;
         public uint Update, PreviewTargets, ActingTargets, WindowTargets, OverkillAp;
         public bool InBattle, HasPreview, CtbHidden;
+        /// <summary>Lane B92 (version 5): true while battle status is active (1), false while ending or outside battle.</summary>
+        public bool BattleActive;
+        /// <summary>Lane B92 (version 5): true when <see cref="PartyTargets"/>/<see cref="MonsterTargets"/> hold the game's live target lists.</summary>
+        public bool HasTargetLists;
+        /// <summary>Lane B92 (version 5): the game's target group mode (<c>0x0133d0e0</c>: 0 single/ordered, 1 group, 2 whole side, 3 self).</summary>
+        public int TargetMode;
+        public int PartyTargetCount, MonsterTargetCount;
+        public readonly uint[] PartyTargets = new uint[MaxPartyTargets];
+        public readonly uint[] MonsterTargets = new uint[MaxMonsterTargets];
         public int PreviewActor = NoActor, PreviewRank, PreviewCommand = 0xffff;
         public int ActingActor = NoActor, ActingCommand = 0xffff, Overkills;
         public int BattlerCount, TurnCount, CharacterCount;
@@ -259,7 +269,8 @@ namespace FFXU.Runtime.UI.Battle
 
         public void Clear()
         {
-            InBattle = HasPreview = CtbHidden = false;
+            InBattle = HasPreview = CtbHidden = BattleActive = HasTargetLists = false;
+            TargetMode = PartyTargetCount = MonsterTargetCount = 0;
             PreviewActor = ActingActor = NoActor;
             PreviewCommand = ActingCommand = 0xffff;
             BattlerCount = TurnCount = Overkills = GearCount = WindowCount = 0;
@@ -269,6 +280,17 @@ namespace FFXU.Runtime.UI.Battle
             PreviewTargets = ActingTargets = WindowTargets = OverkillAp = 0;
             List.Clear();
             Compare.Clear();
+        }
+
+        /// <summary>Bitmask of all battlers listed by the game for <paramref name="side"/> (0 party, 1 monsters); 0 without live lists.</summary>
+        public uint SideTargetMask(int side)
+        {
+            if (!HasTargetLists) return 0;
+            var masks = side == 1 ? MonsterTargets : PartyTargets;
+            int count = side == 1 ? MonsterTargetCount : PartyTargetCount;
+            uint combined = 0;
+            for (int i = 0; i < count; i++) combined |= masks[i];
+            return combined;
         }
 
         public BattlerInfo? Find(int index)
@@ -302,12 +324,13 @@ namespace FFXU.Runtime.UI.Battle
             if (length < 48 || U32(b, 0) != 0x56425846) return false;
             // version 1 has no gear rows (bytes 34, 42 and 43 are 0 there) and none of the game's window
             int version = U16(b, 4);
-            if (version < 1 || version > 4) return false;
+            if (version < 1 || version > 5) return false;
             int header = U16(b, 6), battlers = b[30], turns = b[31], size = b[40], characters = b[41];
+            if (header < 48 || length < header || size < 12) return false;
             int gear = version < 2 ? 0 : U16(b, 34), gearSize = version < 2 ? 0 : b[43];
             int window = version < 2 || header < 49 ? 0 : b[48];
-            if (header < 48 || size < 12 || gear > 0 && gearSize < 8) return false;
-            // version 3: the open command list (header bytes 52..67), its cells last
+            if (gear > 0 && gearSize < 8) return false;
+            // version 3: the open command list (header bytes 52..67), its cells after gear
             bool hasList = version >= 3 && header >= 68;
             int cells = hasList ? U16(b, 64) : 0, cellSize = hasList ? b[66] : 0;
             if (cells > 0 && cellSize < 8) return false;
@@ -315,7 +338,11 @@ namespace FFXU.Runtime.UI.Battle
             bool hasCompare = version >= 4 && header >= 72 && b[68] != 0;
             int compareSize = hasCompare ? b[69] : 0, pieceSize = hasCompare ? b[70] : 0;
             if (hasCompare && (pieceSize < 20 || compareSize < 4 + 2 * pieceSize)) return false;
-            if (length < header + battlers * size + 8 * turns + 12 * characters + 4 * window + gear * gearSize + cells * cellSize + compareSize) return false;
+            // version 5 (lane B92): the game's target lists (header bytes 72..75), target masks last
+            bool hasTargetsHeader = version >= 5 && header >= 76;
+            int partyTargets = hasTargetsHeader ? b[72] : 0, monsterTargets = hasTargetsHeader ? b[73] : 0;
+            if (partyTargets > MaxPartyTargets || monsterTargets > MaxMonsterTargets) return false;
+            if (length < header + battlers * size + 8 * turns + 12 * characters + 4 * window + gear * gearSize + cells * cellSize + compareSize + 4 * (partyTargets + monsterTargets)) return false;
             Update = U32(b, 8);
             InBattle = b[12] != 0; HasPreview = b[13] != 0; PreviewActor = b[14]; PreviewRank = b[15];
             PreviewTargets = U32(b, 16); PreviewCommand = U16(b, 20); ActingActor = b[22]; CtbHidden = b[23] != 0;
@@ -394,7 +421,16 @@ namespace FFXU.Runtime.UI.Battle
                 g.HasSelected = (b[at + 1] & 1) != 0; g.HasWorn = (b[at + 1] & 2) != 0; g.OnWorn = (b[at + 1] & 4) != 0;
                 Piece(b, at + 4, g.Selected);
                 Piece(b, at + 4 + pieceSize, g.Worn);
+                at += compareSize;
             }
+            BattleActive = hasTargetsHeader ? (b[75] & 2) != 0 : InBattle;
+            HasTargetLists = hasTargetsHeader && (b[75] & 1) != 0;
+            TargetMode = hasTargetsHeader ? b[74] : 0;
+            PartyTargetCount = partyTargets;
+            for (int k = 0; k < partyTargets; k++) PartyTargets[k] = U32(b, at + 4 * k);
+            at += 4 * partyTargets;
+            MonsterTargetCount = monsterTargets;
+            for (int k = 0; k < monsterTargets; k++) MonsterTargets[k] = U32(b, at + 4 * k);
             return true;
         }
 
@@ -405,6 +441,142 @@ namespace FFXU.Runtime.UI.Battle
             p.Name = (record & 0x8000_0000u) != 0 ? record & 0x1ff_ffff : -1;
             p.Power = b[o + 8]; p.Crit = b[o + 9]; p.Slots = b[o + 10];
             for (int i = 0; i < 4; i++) p.Abilities[i] = U16(b, o + 12 + 2 * i);
+        }
+    }
+
+    /// <summary>
+    /// Lane B92: builds the target list for the open command directly from the game's own target arrays
+    /// (<c>TOBtlMakeTargetTargetBit</c>: party masks <c>0x0133d180</c>, monster masks <c>0x0133d1d4</c>, in cursor
+    /// order), never filtering monsters by <see cref="Battler.Exists"/> (<c>+0xdd2</c>, <c>STAT_EXIST_FLAG</c>),
+    /// which scripts clear on respawning/minion parts such as Sinspawn Echuilles's Sinscales.
+    /// </summary>
+    public static class TargetList
+    {
+        public const int MaxTargetActors = 28;
+
+        /// <summary>
+        /// Checks only (<c>--selftest-revive-targets --revive-fallback</c>): build the lists as with an older native
+        /// library that has no FXBV v5 target lists, so a live run reaches that path too.
+        /// </summary>
+        internal static bool ForceFallback;
+
+        /// <summary>
+        /// Fills <paramref name="ids"/> with the current side's targetable battler indices (in the game's cursor order)
+        /// and <paramref name="otherIds"/> with the other side's when <see cref="BattleTarget.Switchable"/> is set.
+        /// Returns the active row index in <paramref name="ids"/>, or -1 for whole-side / no single selection.
+        /// </summary>
+        public static int Build(BattleView view, BattleTarget target, System.Collections.Generic.IReadOnlyList<Battler> battlers,
+            System.Collections.Generic.List<int> ids, System.Collections.Generic.List<int> otherIds)
+        {
+            ids.Clear();
+            otherIds.Clear();
+            if (view.HasTargetLists && !ForceFallback)
+            {
+                bool monsters = target.Side == 1;
+                AppendMasks(monsters ? view.MonsterTargets : view.PartyTargets,
+                    monsters ? view.MonsterTargetCount : view.PartyTargetCount, ids);
+                if (target.Switchable)
+                    AppendMasks(monsters ? view.PartyTargets : view.MonsterTargets,
+                        monsters ? view.PartyTargetCount : view.MonsterTargetCount, otherIds);
+            }
+            else
+            {
+                // Older native library (FXBV < 5): fall back to snapshot battlers without dropping monsters that
+                // cleared +0xdd2 (STAT_EXIST_FLAG).
+                bool deadOk = DeadAimed(target, battlers);
+                for (int i = 0; i < battlers.Count; i++)
+                {
+                    var b = battlers[i];
+                    if (b.Index >= MaxTargetActors) continue;
+                    bool targeted = (target.Mask & (1u << b.Index)) != 0;
+                    if (b.Dead && !targeted && !deadOk) continue;
+                    if (b.Index < BattlerInfo.FirstMonster && !b.Exists && !targeted) continue;
+                    bool onSide = (b.Index >= BattlerInfo.FirstMonster) == (target.Side == 1);
+                    if (onSide) ids.Add(b.Index);
+                    else if (target.Switchable) otherIds.Add(b.Index);
+                }
+            }
+            int aimed = PopCount(target.Mask);
+            if (aimed > 1) return -1;
+            if (target.Character < MaxTargetActors)
+            {
+                int row = ids.IndexOf(target.Character);
+                if (row >= 0) return row;
+            }
+            if (aimed == 1)
+            {
+                for (int bit = 0; bit < MaxTargetActors; bit++)
+                    if ((target.Mask & (1u << bit)) != 0) return ids.IndexOf(bit);
+            }
+            return -1;
+        }
+
+        /// <summary>Whether <paramref name="actor"/> is a legal target for the currently open target pick.</summary>
+        public static bool IsTargetable(BattleView view, BattleTarget target, System.Collections.Generic.IReadOnlyList<Battler> battlers, int actor)
+        {
+            if (!target.Open || actor < 0 || actor >= MaxTargetActors) return false;
+            if (view.HasTargetLists && !ForceFallback)
+            {
+                uint bit = 1u << actor;
+                if ((view.SideTargetMask(target.Side) & bit) != 0) return true;
+                return target.Switchable && (view.SideTargetMask(target.Side ^ 1) & bit) != 0;
+            }
+            bool onSide = (actor >= BattlerInfo.FirstMonster) == (target.Side == 1);
+            if (!onSide && !target.Switchable) return false;
+            for (int i = 0; i < battlers.Count; i++)
+            {
+                var b = battlers[i];
+                if (b.Index != actor) continue;
+                bool targeted = (target.Mask & (1u << actor)) != 0;
+                if (b.Dead && !targeted && !DeadAimed(target, battlers)) return false;
+                return b.Index >= BattlerInfo.FirstMonster || b.Exists || targeted;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Without the game's target lists (FXBV &lt; 5): whether this pick takes KO'd battlers. The game's dead mask
+        /// (<c>0x0133d168</c>) is all ones only for a command with flag 0x40 in its record's <c>+0x1a</c> (Phoenix Down,
+        /// Life, Revive: <c>TOBtlMakeTargetCommandBit</c>); otherwise only the living get a bit
+        /// (<c>TOBtlMakeTargetChrStatusBit</c>). Two signs of it, both the game's own: a KO'd battler under the cursor,
+        /// where <c>TOBtlSetNextAction</c> starts such a pick, and the game's list for the cursor's side
+        /// (<c>target.Count</c>, <c>TOBtlMakeTargetTargetBit</c>) holding more entries than the side has living
+        /// battlers. The second keeps the KO'd rows listed once the cursor moves onto a living ally (a revive item
+        /// takes the living too). Then every KO'd battler of the side is a target, not only the one the cursor is on.
+        /// </summary>
+        private static bool DeadAimed(BattleTarget target, System.Collections.Generic.IReadOnlyList<Battler> battlers)
+        {
+            if (target.Mask == 0) return false;
+            int living = 0;
+            bool koOnSide = false;
+            for (int i = 0; i < battlers.Count; i++)
+            {
+                var b = battlers[i];
+                if (b.Index >= MaxTargetActors) continue;
+                if (b.Dead && (target.Mask & (1u << b.Index)) != 0) return true;
+                bool monster = b.Index >= BattlerInfo.FirstMonster;
+                if (monster != (target.Side == 1) || (!monster && !b.Exists)) continue;
+                if (b.Dead) koOnSide = true; else living++;
+            }
+            return koOnSide && target.Count > living;
+        }
+
+        private static void AppendMasks(uint[] masks, int count, System.Collections.Generic.List<int> dst)
+        {
+            for (int k = 0; k < count; k++)
+            {
+                uint mask = masks[k];
+                if (mask == 0) continue;
+                for (int bit = 0; bit < MaxTargetActors; bit++)
+                    if ((mask & (1u << bit)) != 0 && !dst.Contains(bit)) dst.Add(bit);
+            }
+        }
+
+        private static int PopCount(uint mask)
+        {
+            int n = 0;
+            for (; mask != 0; mask &= mask - 1) n++;
+            return n;
         }
     }
 

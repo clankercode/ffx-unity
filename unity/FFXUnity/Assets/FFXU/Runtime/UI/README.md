@@ -11,16 +11,29 @@ Change parameters calls the game's debug functions only at the held boundary;
 the special features use its F-key path on resume. Save rows and prompts come
 from the game's Flash calls, not from files in Steam's save directory.
 
-**Safe area (lane B11).** Screens lay out in `Ui.SafeArea` (`SafeArea.cs`, an
-element named `ui-safe`), not in the panel's root. It is a centred box whose
-aspect is clamped: 4:3 to 21:9 on landscape windows, 9:16 to 3:4 on portrait
-ones, and the window's own shape between 3:4 and 4:3. At 16:9 it is the whole
-panel, so nothing moves there. Full-window layers stay on the root: dimmers,
-the menus' blurred backdrop, curtains, the movie and its bars, and the sphere
-grid. `Ui.Safe(root)` finds the box for code that is handed the root. Full-
-screen dialogs (the PC menu, Saves) make their own box inside their dimmer with
-`SafeArea.Create`. World-anchored marks (damage numbers, target hands) stay on
-the root, because they follow the 3D picture.
+**Safe area & UI layout (lanes B11, B84).** Screens lay out in `Ui.SafeArea`
+(`SafeArea.cs`, an element named `ui-safe`), not in the panel's root. Landscape
+width follows **Settings › Display › UI layout** (live on change; command-line
+override `--ui-layout=full|wide-hud|21:9|16:9`, alias `--ui-width`):
+- **Full width** (default, build 060): full window width across every landscape
+  aspect (4:3..32:9+), keeping edge-anchored UI (battle HUD, field menu, toasts,
+  overlays) in the window corners and centred panels centred;
+- **Wide HUD, 21:9 menus**: full window width for HUD, battle UI and overlays,
+  with full-screen modal/PC dialogs (Esc, Settings, Saves, Welcome, Name entry)
+  kept in a centred 21:9 box;
+- **21:9 box** (lane B11): every screen capped at a centred 21:9 box;
+- **16:9 box**: every screen capped at a centred 16:9 box.
+
+Under every option, portrait windows (`< 1:1`, clamped 9:16..3:4 with vertical
+margins on windows taller than 9:16) and windows between 3:4 and 4:3 keep B11's
+behaviour. Full-window layers stay on the root: dimmers, the menus' blurred
+backdrop, curtains, the movie and its bars, and the sphere grid. `Ui.Safe(root)`
+finds the box for code that is handed the root. Full-screen dialogs make their
+own menu-role box inside their dimmer with `SafeArea.Create(parent, SafeAreaRole.Menu)`.
+World-anchored marks (damage numbers, target hands) stay on the root, because
+they follow the 3D picture; damage numbers on large/far targets (lane B84) place
+on the visible portion of the target's renderer screen box and clamp off-screen
+or behind-camera targets into the safe area's margins rather than hiding them.
 
 Use Esc or pad View for the PC menu, F10 to go directly to Settings, V for
 the field menu, and B / Start for the separate cutscene pause. Arrow keys
@@ -418,7 +431,8 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
   gone, and theirs came right after a softlock that lane N2 has since fixed.
 - **Layout.** Everything anchored to the screen sits in
   `Battle/BattleLayout.Container` (an element named `battle-safe`), which fills
-  the UI safe area (below).
+  the UI safe area (`Full width` in landscape by default, or the player's chosen
+  `UI layout` in Settings › Display; portrait and below 4:3 keep B11's margins).
 
 Player check: `--selftest-battle-ui --devsave=7 [--battle=F,G,N]` fights a
 battle to its end and checks the bar, the names and the results;
@@ -456,3 +470,24 @@ Player check: `--selftest-name-entry` (with `--devsave=N` or `--loadpack=PATH`, 
 `=newgame` from the title) drives to a naming moment, checks the default name and live
 rules, captures `--name-entry-shots=DIR`, submits a custom name (default `Blitz`,
 override with `--name-entry-value=NAME`), and verifies `Save.Members[target].Name`.
+
+### Fast unvoiced message skip (`MessageSkip`, lane B98)
+
+Long unvoiced field dialogue lines are locked by the game's `TOTextScrollStep` text
+crawl (2 chars/tick) compounded by `{01}` page breaks that `MessageView` already shows
+in one box from tick 0. **Settings › Game › Message skip** (`UserSettings.ClassicMessageSkip`,
+default **Fast (1/10)**; command line `--message-skip=fast|classic`) pushes the mode
+live to the native core (`ffxu_set_message_skip` in `native/ffx-unity-core/src/msg_skip.rs`).
+In **Fast (1/10)** mode, eligible unvoiced field dialogue (`0x3002` / `0x7002`, outside
+battle/menus/tutorials, with no active voice, choices, or number entry) can be dismissed
+after `ceil(N / 10)` game ticks (scaling with game speed) with a 0.15 s real-time floor
+so an instant double press cannot skip two consecutive lines; a Confirm press inside the
+lock finishes the current page's crawl without closing early. **Classic**, voiced lines
+(`Native_SoundWait` `0x00d8`/`0x00d9`), timed auto-close captions (`0x7043`/`0x70a9`,
+`0x2002`), choices, number entry, tutorials, battle messages, and runs with no Confirm
+press are left untouched.
+
+Player check: `--selftest-msg-skip --msg-skip-worker=W [--msg-skip-warp=MAP,ENT]
+[--msg-skip-talks=N] [--msg-skip-first-ms=MS] [--msg-skip-press-ms=MS]
+[--msg-skip-double-ms=50 --msg-skip-double-talk=K] [--msg-skip-clip=DIR]
+[--message-skip=fast|classic] [--msg-trace]`.

@@ -12,13 +12,16 @@ namespace FFXU.Shadow
     /// names an archive script), parses that file with C0's <see cref="ScriptFile"/> and compares its workers (count,
     /// kind, entry and label offsets, instruction count) with two native answers: B68's parse of the same file
     /// (<c>archive</c>: parser against parser) and controller 0's block in the game's memory (<c>memory</c>: what the
-    /// game loaded and runs).
+    /// game loaded and runs). Both are asked as <c>summary:</c> (counts, entries and labels only): the full
+    /// disassembly, with every instruction's text, took 128-349 ms a room (C1's measure).
     /// </summary>
     public sealed class RoomScriptCheckpoint : IShadowCheckpoint
     {
         public const string Id = "roomScript";
         /// <summary>Updates a settled room may wait for B68 to name its script before it counts as missing.</summary>
         public const int ReadyLimit = 90;
+        /// <summary>The native disassembly's prefix for counts in place of instructions.</summary>
+        public const string Summary = "summary:";
 
         private string _done = "";
         private string _doneSource = "";
@@ -42,7 +45,8 @@ namespace FFXU.Shadow
                 return true;
             }
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var archive = AtelScriptData.ParseJson(c.Native.AtelDisasm(""));
+            // summary: counts, entries and labels only (no instruction text or native names; lane C2's cost fix)
+            var archive = AtelScriptData.ParseJson(c.Native.AtelDisasm(Summary));
             double nativeMs = sw.Elapsed.TotalMilliseconds;
             bool ready = archive is { Ready: true, Battle: false }
                 && archive.Source.StartsWith(Game.Atel.GameData.EventPrefix, StringComparison.Ordinal);
@@ -78,7 +82,7 @@ namespace FFXU.Shadow
             CompareWorkers(c.Report, at, "archive.", file.Script, archive);
             double compareMs = sw.Elapsed.TotalMilliseconds;
             sw.Restart();
-            var memory = AtelScriptData.ParseJson(c.Native.AtelDisasm("ctrl:0"));
+            var memory = AtelScriptData.ParseJson(c.Native.AtelDisasm(Summary + "ctrl:0"));
             double memoryMs = sw.Elapsed.TotalMilliseconds;
             c.Report.Note(string.Format(System.Globalization.CultureInfo.InvariantCulture,
                 "roomScript {0}: native disassembly {1:0.#} ms + controller 0 {2:0.#} ms, C# read and parse {3:0.#} ms, compare {4:0.#} ms",
@@ -141,7 +145,7 @@ namespace FFXU.Shadow
                 int count;
                 try { count = cs.Decode(a).Count; }
                 catch (ScriptFormatException) { count = -1; }
-                r.Compare(at, side + "worker.instructions", count, b.Instructions.Length, path + ".instructions");
+                r.Compare(at, side + "worker.instructions", count, b.InstructionCount, path + ".instructions");
             }
         }
 

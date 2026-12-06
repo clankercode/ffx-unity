@@ -413,11 +413,11 @@ impl Importer {
             .map_err(|_| Error::Model(format!("{path}: not a character table")))
     }
 
-    /// The name of the battle command, item or monster ability `id` (the
-    /// battle menu's ids: `id >> 12` 2 an item, 3 a command, 4 and 6 a
+    /// The name of the battle command, item, monster ability or auto-ability
+    /// `id` (the menus' ids: `id >> 12` 2 an item, 3 a command, 4 and 6 a
     /// monster's, 8 an auto-ability (equipment's `0x8000 + a_ability` ID,
-    /// lane B80); the low 12 bits the record) in `language`, encoded (the
-    /// kernel tables' first string; docs/formats/kernel.md in ffx-rust);
+    /// lanes B80/B102); the low 12 bits the record) in `language`, encoded
+    /// (the kernel tables' first string; docs/formats/kernel.md in ffx-rust);
     /// `None` for an id of another kind or without a record.
     #[must_use]
     pub fn kernel_name(&self, language: &str, id: u16) -> Option<Vec<u8>> {
@@ -727,17 +727,12 @@ impl Importer {
         let bytes = self.read(path)?;
         let model =
             ffx_phyre::Model::parse(&bytes).map_err(|e| Error::Model(format!("{path}: {e}")))?;
-        let mut pngs: HashMap<String, Option<Vec<u8>>> = HashMap::new();
+        let mut pngs = self.encode_model_textures(&model);
         let glb = model.to_glb_with(
             false,
             |t| {
                 pngs.entry(t.archive_path())
-                    .or_insert_with_key(|p| {
-                        let entry = self.archive.find(p)?;
-                        let texture =
-                            ffx_phyre::Texture::parse(self.archive.read(entry).ok()?).ok()?;
-                        Some(texture.to_png())
-                    })
+                    .or_insert_with_key(|p| self.encode_texture_png(p))
                     .clone()
             },
             animations,
@@ -767,6 +762,124 @@ impl Importer {
             add_ids(&model, &part_ids, doc);
         })
         .ok_or_else(|| Error::Model(format!("{path}: bad glTF from the export")))
+    }
+
+    fn encode_texture_png(&self, archive_path: &str) -> Option<Vec<u8>> {
+        let entry = self.archive.find(archive_path)?;
+        let texture = ffx_phyre::Texture::parse(self.archive.read(entry).ok()?).ok()?;
+        Some(texture.to_png())
+    }
+
+    /// Lane B95: decode and PNG-encode a model's unique textures in parallel (up to 4 threads total
+    /// including the caller, bounded globally so concurrent character+map imports never oversubscribe)
+    /// before `Model::to_glb_with` writes the `.glb`, producing byte-for-byte identical output.
+    fn encode_model_textures(
+        &self,
+        model: &ffx_phyre::Model,
+    ) -> HashMap<String, Option<Vec<u8>>> {
+        use std::collections::HashSet;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        const MAX_GLOBAL_HELPERS: usize = 3;
+        static ACTIVE_HELPERS: AtomicUsize = AtomicUsize::new(0);
+
+        struct HelperGuard(usize);
+        impl Drop for HelperGuard {
+            fn drop(&mut self) {
+                if self.0 > 0 {
+                    ACTIVE_HELPERS.fetch_sub(self.0, Ordering::Release);
+                }
+            }
+        }
+
+        let mut unique: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut add = |t: &ffx_phyre::MaterialTexture| {
+            let p = t.archive_path();
+            if seen.insert(p.clone()) {
+                unique.push(p);
+            }
+        };
+        for m in &model.materials {
+            if let Some(t) = m.base_color() {
+                add(t);
+            }
+            if let Some(t) = m.texture("NormalMapSampler") {
+                add(t);
+            }
+            if let Some(t) = m.texture("EmissionMapSampler") {
+                add(t);
+            }
+        }
+        if unique.len() < 4 {
+            return unique
+                .into_iter()
+                .map(|p| {
+                    let png = self.encode_texture_png(&p);
+                    (p, png)
+                })
+                .collect();
+        }
+        let desired_helpers = std::thread::available_parallelism()
+            .map_or(1, std::num::NonZeroUsize::get)
+            .clamp(1, 4)
+            - 1;
+        let mut helpers = 0;
+        for _ in 0..desired_helpers {
+            let mut cur = ACTIVE_HELPERS.load(Ordering::Acquire);
+            while cur < MAX_GLOBAL_HELPERS {
+                match ACTIVE_HELPERS.compare_exchange_weak(
+                    cur,
+                    cur + 1,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                ) {
+                    Ok(_) => {
+                        helpers += 1;
+                        break;
+                    }
+                    Err(actual) => cur = actual,
+                }
+            }
+            if cur >= MAX_GLOBAL_HELPERS {
+                break;
+            }
+        }
+        let _guard = HelperGuard(helpers);
+        if helpers == 0 {
+            return unique
+                .into_iter()
+                .map(|p| {
+                    let png = self.encode_texture_png(&p);
+                    (p, png)
+                })
+                .collect();
+        }
+        let next = AtomicUsize::new(0);
+        let run_worker = || {
+            let mut local = Vec::new();
+            loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(p) = unique.get(i) else { break };
+                local.push((i, self.encode_texture_png(p)));
+            }
+            local
+        };
+        let mut out: HashMap<String, Option<Vec<u8>>> = HashMap::with_capacity(unique.len());
+        std::thread::scope(|s| {
+            let handles: Vec<_> = (0..helpers).map(|_| s.spawn(run_worker)).collect();
+            for (i, png) in run_worker() {
+                out.insert(unique[i].clone(), png);
+            }
+            for handle in handles {
+                if let Ok(entries) = handle.join() {
+                    for (i, png) in entries {
+                        out.insert(unique[i].clone(), png);
+                    }
+                }
+            }
+        });
+        out
     }
 
     /// Adds to the export's JSON what gd-ffx draws the model with:
@@ -2261,6 +2374,9 @@ mod tests {
         // the first battle command is Attack
         let attack = imp.kernel_name("us", 0x3000).unwrap();
         assert_eq!(cs.decode(&attack), "Attack");
+        // auto-abilities (0x8000 + a_ability ID) have names; 0xff (empty slot) none
+        assert!(!cs.decode(&imp.kernel_name("us", 0x8000).unwrap()).is_empty());
+        assert_eq!(imp.kernel_name("us", 0x00ff), None);
         // gear names (MsWeaponName): w_name record 0 is each character's
         // strongest weapon; string k is character k's
         let w = |name, chr| cs.decode(&imp.weapon_name("us", name, chr, false).unwrap());

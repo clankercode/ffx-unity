@@ -642,6 +642,66 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     holder: hover outlines them both, and a click walks you to the person and talks to them. Try Kilika's workers by
     the houses (your save 79), both looks.
     Result:
+94. **Kilika woods: still air, vines, and stone paths with relief** (lane R12 `kilika-woods`; landed 6e47a0f5; next
+    build). Remastered. The woods' plants no longer sway in a sea breeze (the trees shelter them; Besaid's wind is
+    unchanged). Vines hang from branches and climb trunks where there is headroom over the path. The paved path
+    has stone relief from the game's own path texture, with small plants in its joints. Settings › Graphics ›
+    "Vines" and "Path detail" turn each off. Walk the woods (your save 86): does it read as a still jungle? Vines in
+    the way? Known: Djose highroad's smooth rock floor also gets the paving relief; say if that's unwanted there.
+    Result:
+95. **Underwater: Kilika's inn and tavern dry, and a choice of looks** (lane B93 `underwater-2`; landed c654fe64;
+    next build). Kilika's inn and tavern no longer look underwater. In real underwater rooms and battles (Besaid's
+    lagoon fight, Sinspawn Echuilles), Remastered hides the game's own underwater overlays and draws its own:
+    Settings › Graphics › Underwater: Clear (default: far fog, gentle blue-green, soft caustics), Atmospheric (deeper,
+    nearer fog) or Off. Classic is unchanged. Pick a look in the gallery
+    (http://xsm:10435/ffxu/underwater-2/index.html) or here.
+    Result:
+96. **Damage numbers on Sin's Fin, and a UI width choice for wide screens** (lane B84 `battle-hud`; landed
+    9bf27aaf; next build). On very large or displaced targets (Sin's Fin, your save 69) the damage numbers were
+    buried off the bottom of the screen; now they sit on the visible body, and hits off screen or behind the camera
+    are pulled inside the edges. Settings › Display › "UI layout": Full width (default, as now), Wide HUD with 21:9
+    menus, a 21:9 box, or a 16:9 box. Try save 69 (Wakka's Attack, Lulu's Thunder) in both looks, and each layout
+    on your wide screen.
+    Result:
+97. **Kilika dock: the cutscene starts in view, not behind "Preparing the next area"** (lane B95 `load-hold`; landed
+    95a39a1f; next build). Arriving at Kilika (your saves 71 and 72), the dock cutscene used to play its first ~2.7 s
+    (camera pan, voices) behind the loading screen. Now the game waits for the room before it starts, and nearby rooms
+    are loaded ahead of time, so the room shows at the cutscene's first frames (save 71: 7.6 s → 0.4 s after the
+    room change; save 72: 5.3 s → 2.1 s). Try saves 71 and 72 and a few room changes: do cutscenes start in view? Any
+    new pause or stutter at a room change? Known: on a preloaded room the game may run a few frames (with sound)
+    behind the old room's picture.
+    Result:
+98. **Shops: an FFXU shop window you can click** (lane B102 `shop`; landed ca760ab0; next build). Item and weapon
+    shops now open in FFXU's own window (Remastered and Classic): Buy / Sell tabs, rows with price and how many you
+    hold, the amount window, the compare pane for gear, and "Equip it now?". Click a row to buy or sell; the game
+    still does every buy and sell itself (FFXU never writes gil or items), and keyboard and pad work as before. Try
+    the Kilika weapon shop (your quick save 23), O'aka, and Rin: does it read well, and does any click do something
+    you didn't ask for? Known: not yet tried at Wantz.
+    Result:
+99. **No loading screen flashing up at a battle's end** (lane B106 `results-load-flash`; landed d21c7d6f; next build).
+    After a battle, "Preparing the next area" used to flash up over the results screen or on the way back to the
+    room (5 of 10 battles). Now it stays hidden while the results cover the screen and for half a second on the way
+    back; a slower return (a first visit, ×4) still shows it after about a second instead of a frozen battle picture.
+    Fight a few battles at ×1 and ×4, win and flee, both looks: any flash left? Known: a story battle that ends in
+    another room and a game over were checked in tests only.
+    Result:
+100. **Many-part bosses and Phoenix Down on KO'd allies** (lane B92 `multipart-battle`; landed e66b331e; next
+    build). Bosses made of several parts (Sinspawn Echuilles, Geneaux) now get an order-bar picture and a target
+    row per part, from the game's own lists. Phoenix Down and other revive items now list every KO'd ally (your
+    bug: Lulu was missing once the cursor left the KO'd ally). Try Echuilles and Geneaux, and a revive with two
+    allies down: are all the parts and all the KO'd allies there, and nothing that can't be targeted?
+    Result:
+101. **Faster message skip** (lane B98 `msg-skip`; landed 20f994da; next build). Pressing Confirm on a field line
+    that the game holds for a while (no choice, no voice) now closes it much sooner: a Besaid line went from 3.9 s to
+    0.43 s at ×1. The first press still only finishes the text crawl; choices and voiced lines are untouched. Talk
+    through a few people in Besaid and Kilika: does skipping feel right, and does any line close before you read it?
+    Result:
+102. **No plants on floors, plinths and stalls in towns** (lane B100 `kilika-flora`; landed 37ac64f7; next build).
+    Grass, ferns and moss no longer grow on made floors (rugs, paving, stall boards) or in towns. The plants on the
+    statue plinths in the Kilika temple square (your save 92) are gone, and so are the floating bush islands at the
+    Kilika woods entrance. Natural ground (Besaid island, Mi'ihen) keeps its grass. Walk Kilika and Luca in both
+    looks: any plant left where it shouldn't be, or bare ground that should be green?
+    Result:
 
 ## Done
 

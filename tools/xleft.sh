@@ -86,7 +86,12 @@ case ${1:-} in
         player=${2:-${FFXU_PLAYER_DIR:-$root/.build/player}/linux64}
         [[ -x $player/FFXUnity.x86_64 ]] || { printf 'No player at %s; run tools/unity.sh build linux64.\n' "$player" >&2; exit 2; }
         ssh -o BatchMode=yes "$host" "mkdir -p '$remote/player' '$remote/.scratch'"
-        rsync -a --delete "$player/" "$host:$remote/player/"
+        # -a's default quick check is size+mtime: a rebuilt but identical native plug-in would be copied again. --checksum
+        # compares content, so a rebuild sends only the files that really changed (and the native
+        # plug-in only when its hash changed). Over ssh rsync still uses its delta algorithm for the changed files.
+        # --partial alone would leave a cut-short file in place of the good one (an interrupted sync = a broken player
+        # that player.synced still calls the old build). Keep partial files aside and swap them all in at the end.
+        rsync -a --delete-after --checksum --partial-dir=.rsync-partial --delay-updates --info=stats1 "$player/" "$host:$remote/player/"
         # which build this is, so a run can say so (and warn when a newer build is still only here)
         stamp_line="$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown) $(stat -c %Y "$player/FFXUnity_Data/Managed/FFXU.Runtime.dll" 2>/dev/null || echo 0)"
         ssh -o BatchMode=yes "$host" "printf '%s\n' '$stamp_line' > '$remote/player.synced'"
@@ -123,6 +128,13 @@ case ${1:-} in
         # the same arguments as tmc --exe-arg=... options (a hidden run on a GPU box goes through tmc)
         tmc_args=$(for a in -screen-width "${size%x*}" -screen-height "${size#*x}" -screen-fullscreen 0 --mute "$@"; do
             printf '%q ' "--exe-arg=$a"; done)
+        # Grow tmc's virtual display when --size needs more than its default 1920x1080 (with room for kwin's title bar).
+        tmc_display=""
+        if (( ${size%x*} > 1920 || ${size#*x} + 64 > 1080 )); then
+            dw=$(( ${size%x*} > 1920 ? ${size%x*} : 1920 ))
+            dh=$(( ${size#*x} + 64 > 1080 ? ${size#*x} + 64 : 1080 ))
+            tmc_display="--display-size ${dw}x${dh}"
+        fi
         lane_name=$(basename -- "$remote")
         # the GPU-use logger the GPU runs use (below)
         [[ $gpu == 1 ]] && rsync -a --rsync-path="mkdir -p '$remote/tools' && rsync" "$root/tools/gpu-others.sh" \
@@ -144,13 +156,42 @@ if [[ \$link_cache == 1 ]]; then mkdir -p "\$run/data"; ln -sfn "\$PWD/classic" 
 export XDG_RUNTIME_DIR=/run/user/\$(id -u) FFX_NO_STEAM=1 FFX_GAME_DIR="\$game"
 status=0
 tmc=\$HOME/src/tm-ci-lease/tmc
+tmc_launch_retry() {
+    local tmc=\$1 tries=0 status=0
+    shift
+    while :; do
+        status=0
+        "\$tmc" "\$@" || status=\$?
+        if [[ \$status != 75 ]] || (( tries >= 24 )); then return \$status; fi
+        tries=\$((tries + 1))
+        echo "tmc is launching another FFX Unity run; retry \$tries/24 in 5 s..." >&2
+        sleep 5
+    done
+}
 if [[ \$headless == 1 && \$gpu == 1 && -x \$tmc ]]; then
     # tmc's own slots (the same ~/.ffxu-headless-N.lock files) and the GPU lock held shared; its scope sets the
     # memory and CPU limits; never wrapped in our own flock (tmc would wait for it forever)
     while (( \$(awk '/^MemAvailable:/ {print \$2}' /proc/meminfo) < 10 * 1024 * 1024 )); do
         echo 'Waiting for 10 GB of free memory on the box...' >&2; sleep 15
     done
-    "\$tmc" launch --game ffxu --exe "\$PWD/player/FFXUnity.x86_64" --exe-arg=-force-vulkan \
+    # ffx-multiplayer's live runs on x-boss (agreed 2026-12-06): while the newest HOLDS/RELEASED line of their queue
+    # file is a HOLDS, at most one FFXU player here. Every player holds ~/.ffxu-mp-hold.lock (fd 7, until it exits):
+    # shared normally, alone while a HOLDS is open (so it also waits for players that started before the hold)
+    if [[ \$(hostname -s) == x-boss ]]; then
+        mpq=/data/ff33-wt/notes/mp-common/queue-when-24-25-free.md
+        mp_holds() { [[ -r \$mpq ]] && grep -E '^- [0-9]{1,2}:[0-9]{2} [A-Za-z0-9_-]+ (HOLDS|RELEASED) ' "\$mpq" | tail -1 | grep -q ' HOLDS '; }
+        exec 7>"\$HOME/.ffxu-mp-hold.lock"
+        alone=0
+        if mp_holds; then
+            while :; do
+                if flock -n -x 7; then alone=1; break; fi
+                mp_holds || break
+                echo 'ffx-multiplayer holds x-boss: one FFXU player at a time; waiting for the other...' >&2; sleep 10
+            done
+        fi
+        (( alone )) || flock -s 7
+    fi
+    tmc_launch_retry "\$tmc" launch --game ffxu $tmc_display --exe "\$PWD/player/FFXUnity.x86_64" --exe-arg=-force-vulkan \
         --exe-arg=-logFile --exe-arg="\$PWD/\$run/player.log" --exe-arg=--data-dir="\$PWD/\$run/data" \
         $tmc_args --holder "$lane_name" --note "tools/xleft.sh run --headless" --timeout "\$timeout" --wait-exit \
         || status=\$?
@@ -281,7 +322,11 @@ set -euo pipefail
 remote=$1 all=$2
 case $remote in */ffxu-runs/?*) ;; *) echo "Not a lane folder: $remote" >&2; exit 2 ;; esac
 [[ -d $remote ]] || { echo "Nothing on the box at $remote"; exit 0; }
-if pgrep -f -- "$remote/player/FFXUnity.x86_64" >/dev/null; then echo "A player from $remote is running; not cleaning." >&2; exit 3; fi
+running=0
+for pid in $(pgrep -x FFXUnity.x86_64 2>/dev/null || true); do
+    if tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | grep -qxF -- "$remote/player/FFXUnity.x86_64"; then running=1; break; fi
+done
+if (( running )); then echo "A player from $remote is running; not cleaning." >&2; exit 3; fi
 size=$(du -sh "$remote" | cut -f1)
 if [[ $all == 1 ]]; then rm -rf -- "$remote"; echo "Removed $remote ($size)"
 else rm -rf -- "$remote/.scratch"; mkdir -p "$remote/.scratch"; echo "Emptied $remote/.scratch (the folder was $size)"; fi
