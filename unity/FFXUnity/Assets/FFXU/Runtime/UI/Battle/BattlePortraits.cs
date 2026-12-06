@@ -149,6 +149,10 @@ namespace FFXU.Runtime.UI.Battle
         internal int ActiveMsaa => _canvasMsaa;
         internal int CanvasWidth => _canvas != null ? _canvas.width : 0;
         internal int CanvasHeight => _canvas != null ? _canvas.height : 0;
+        /// <summary>For the checks: whether any portrait render target is currently allocated.</summary>
+        internal bool HasRenderTargets => Texture != null || _canvas != null || _probe != null || _preCopy != null;
+        /// <summary>For the checks: the offscreen supersampled canvas render target.</summary>
+        internal RenderTexture? CanvasForTest => _canvas;
 
         private int CanvasSlot => PortraitOutlineMask.CanvasSlotSize(_big);
         private Vector2Int CanvasAt(int cell)
@@ -182,9 +186,14 @@ namespace FFXU.Runtime.UI.Battle
             Application.quitting += Quit;
         }
 
-        private void Quit()
+        private void Quit() => Dispose();
+
+        /// <summary>Releases all GPU resources and unsubscribes from render callbacks.</summary>
+        internal void Dispose()
         {
             RenderPipelineManager.beginContextRendering -= BeforeRendering;
+            Application.quitting -= Quit;
+            _request = null; _requestView = null;
             Release();
         }
 
@@ -218,18 +227,26 @@ namespace FFXU.Runtime.UI.Battle
                 _cells[i].At = new Vector2Int(i % Columns * (big + Gutter), i / Columns * (big + Gutter));
         }
 
+        private static void DestroyObject(Object? obj)
+        {
+            if (obj == null) return;
+            if (Application.isPlaying) Object.Destroy(obj);
+            else Object.DestroyImmediate(obj);
+        }
+
         private void ReleaseCanvas()
         {
-            if (_canvas != null) { _canvas.Release(); Object.Destroy(_canvas); _canvas = null; }
-            if (_preCopy != null) { _preCopy.Release(); Object.Destroy(_preCopy); _preCopy = null; }
+            if (_canvas != null) { _canvas.Release(); DestroyObject(_canvas); _canvas = null; }
+            if (_preCopy != null) { _preCopy.Release(); DestroyObject(_preCopy); _preCopy = null; }
             _canvasMsaa = 0;
         }
 
         private void Release()
         {
-            if (Texture != null) { Texture.Release(); Object.Destroy(Texture); Texture = null; }
+            if (Texture != null) { Texture.Release(); DestroyObject(Texture); Texture = null; }
             ReleaseCanvas();
-            if (_probe != null) { _probe.Release(); Object.Destroy(_probe); _probe = null; }
+            if (_probe != null) { _probe.Release(); DestroyObject(_probe); _probe = null; }
+            if (_outline != null) { DestroyObject(_outline); _outline = null; _outlineProps = null; }
             _probeCell = -1;
             for (int i = 0; i < Cells; i++) if (_cells[i].Tone == 1) _cells[i].Tone = 0;
             _commands?.Release(); _commands = null;
@@ -278,15 +295,17 @@ namespace FFXU.Runtime.UI.Battle
             return new Rect(c.At.x / (float)Width, c.At.y / (float)Height, c.Size / (float)Width, c.Size / (float)Height);
         }
 
-        /// <summary>Forgets every picture (the battle is over).</summary>
+        /// <summary>Forgets every picture and releases GPU render targets (battle end or title return).</summary>
         internal void Clear()
         {
-            bool any = false;
+            bool any = HasRenderTargets;
             for (int i = 0; i < Cells; i++)
             {
                 any |= _cells[i].Battler >= 0;
                 _cells[i].Battler = -1; _cells[i].Ready = _cells[i].Framed = false;
             }
+            _request = null; _requestView = null;
+            Release();
             _lists.Clear();
             for (int i = 0; i < _offscreen.Count; i++)
                 if (_offscreen[i] != null) _offscreen[i].updateWhenOffscreen = false;
@@ -435,19 +454,7 @@ namespace FFXU.Runtime.UI.Battle
             if (_big == 0 || !v.InBattle || StateView3D.Instance is not { } world || world.MapLevel != s.World.Level) return;
             for (int i = 0; i < Cells; i++) if (InUse(_cells[i])) InUseCount++;
             if (InUseCount == 0) return;
-            if (Texture == null)
-            {
-                // single-sampled opaque atlas for UI Toolkit; models draw into the supersampled MSAA _canvas and resolve here
-                Texture = new RenderTexture(Width, Height, 0, PortraitOutlineMask.AtlasFormat)
-                { name = "FFXU battle portraits", antiAliasing = 1, useMipMap = false, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
-                Texture.Create();
-                _commands ??= new CommandBuffer { name = "FFXU battle portraits" };
-                var all = RenderTexture.active;
-                RenderTexture.active = Texture;
-                GL.Clear(false, true, Color.black);
-                RenderTexture.active = all;
-            }
-            EnsureCanvas();
+            EnsureTargets();
             Sides(s, v);
             var cmd = _commands!;
             cmd.Clear();
@@ -481,6 +488,26 @@ namespace FFXU.Runtime.UI.Battle
             // the context copies the buffer and runs it ahead of the cameras' own commands
             context.ExecuteCommandBuffer(cmd);
             if (Measure) ExecuteTicks += System.Diagnostics.Stopwatch.GetTimestamp() - at;
+        }
+
+        internal void EnsureTargets()
+        {
+            if (_big <= 0) return;
+            if (Texture == null)
+            {
+                // single-sampled opaque atlas for UI Toolkit; models draw into the supersampled MSAA _canvas and resolve here
+                Texture = new RenderTexture(Width, Height, 0, PortraitOutlineMask.AtlasFormat)
+                { name = "FFXU battle portraits", antiAliasing = 1, useMipMap = false, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
+                if (Texture.Create())
+                {
+                    var all = RenderTexture.active;
+                    RenderTexture.active = Texture;
+                    GL.Clear(false, true, Color.black);
+                    RenderTexture.active = all;
+                }
+                _commands ??= new CommandBuffer { name = "FFXU battle portraits" };
+            }
+            EnsureCanvas();
         }
 
         private void EnsureCanvas()
@@ -657,7 +684,7 @@ namespace FFXU.Runtime.UI.Battle
             if (_outline == null)
             {
                 var shader = Resources.Load<Shader>("PortraitOutline");
-                if (shader == null) { NoOutline = true; return; }
+                if (shader == null || !shader.isSupported) { NoOutline = true; return; }
                 _outline = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
                 _outlineProps = new MaterialPropertyBlock();
             }
@@ -667,7 +694,7 @@ namespace FFXU.Runtime.UI.Battle
             {
                 if (_preCopy == null || _preCopy.width != Width || _preCopy.height != Height)
                 {
-                    if (_preCopy != null) { _preCopy.Release(); Object.Destroy(_preCopy); }
+                    if (_preCopy != null) { _preCopy.Release(); DestroyObject(_preCopy); }
                     _preCopy = new RenderTexture(Width, Height, 0, GraphicsFormat.R16G16B16A16_SFloat)
                     { name = "FFXU portraits (pre-outline diag)", antiAliasing = 1, filterMode = FilterMode.Point, hideFlags = HideFlags.HideAndDontSave };
                     _preCopy.Create();
@@ -692,6 +719,10 @@ namespace FFXU.Runtime.UI.Battle
                     cmd.SetViewport(new Rect(c.At.x, c.At.y, c.Size, c.Size));
                     cmd.DrawProcedural(Matrix4x4.identity, _outline, 0, MeshTopology.Triangles, 3, 1, props);
                 }
+            }
+            else if (_preCopy != null)
+            {
+                _preCopy.Release(); DestroyObject(_preCopy); _preCopy = null;
             }
 
             // Pass 2: resolve + outline into the single-sampled portrait atlas (keeping undrawn slots intact)

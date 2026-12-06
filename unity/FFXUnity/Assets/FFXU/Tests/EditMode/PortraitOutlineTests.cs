@@ -125,5 +125,66 @@ namespace FFXU.Tests
             Assert.That(source, Does.Not.Contain("step(.004"), "old colour-key threshold must be removed");
             Assert.That(source, Does.Contain("src.a"), "shader must read draw-coverage alpha");
         }
+
+        [Test]
+        public void RenderTargetsReuseWithinBattleAndReleaseAcrossTwentyBattlesAndResizes()
+        {
+            var portraits = new BattlePortraits();
+            try
+            {
+                int liveBefore = Resources.FindObjectsOfTypeAll<RenderTexture>().Length;
+                // 20 battles: each creates RTs once, reuses across frames, and releases them on battle end / title return
+                for (int battle = 0; battle < 20; battle++)
+                {
+                    portraits.Pass(0, -1, 78, 46);
+                    portraits.EnsureTargets();
+                    var tex = portraits.Texture;
+                    var canvas = portraits.CanvasForTest;
+                    Assert.That(tex, Is.Not.Null, $"battle {battle}: atlas created");
+                    Assert.That(canvas, Is.Not.Null, $"battle {battle}: canvas created");
+                    Assert.That(portraits.HasRenderTargets, Is.True);
+
+                    // Second frame at same size reuses the exact same RT instances
+                    portraits.Pass(0, 20, 78, 46);
+                    portraits.EnsureTargets();
+                    Assert.That(portraits.Texture, Is.SameAs(tex), $"battle {battle}: atlas reused");
+                    Assert.That(portraits.CanvasForTest, Is.SameAs(canvas), $"battle {battle}: canvas reused");
+
+                    // Battle end / title return releases all RTs
+                    portraits.Clear();
+                    Assert.That(portraits.HasRenderTargets, Is.False, $"battle {battle}: RTs released on Clear");
+                    Assert.That(portraits.Texture, Is.Null);
+                    Assert.That(portraits.CanvasForTest, Is.Null);
+                }
+
+                // Resolution change (1080p -> 720p -> 2160p) and UI-scale change (80% -> 130%) release old RTs immediately
+                portraits.Pass(0, -1, 78, 46);
+                portraits.EnsureTargets();
+                var rt1080 = portraits.CanvasForTest;
+                Assert.That(rt1080, Is.Not.Null);
+
+                // UI scale 130% at 1080p (big=102, small=60)
+                portraits.Pass(0, -1, 102, 60);
+                Assert.That(portraits.HasRenderTargets, Is.False, "UI-scale change releases previous RTs");
+                portraits.EnsureTargets();
+                Assert.That(portraits.CanvasForTest, Is.Not.Null);
+                Assert.That(portraits.CanvasForTest, Is.Not.SameAs(rt1080));
+
+                // Resolution change to 2160p (big=156, small=92)
+                portraits.Pass(0, -1, 156, 92);
+                Assert.That(portraits.HasRenderTargets, Is.False, "resolution change releases previous RTs");
+                portraits.EnsureTargets();
+                Assert.That(portraits.CanvasWidth, Is.EqualTo(BattlePortraits.Columns * (PortraitOutlineMask.MaxCanvasSize + 2)));
+
+                portraits.Clear();
+                Assert.That(portraits.HasRenderTargets, Is.False);
+                int liveAfter = Resources.FindObjectsOfTypeAll<RenderTexture>().Length;
+                Assert.That(liveAfter, Is.LessThanOrEqualTo(liveBefore), "no RenderTexture leaked across 20 battles and resizes");
+            }
+            finally
+            {
+                portraits.Dispose();
+            }
+        }
     }
 }
