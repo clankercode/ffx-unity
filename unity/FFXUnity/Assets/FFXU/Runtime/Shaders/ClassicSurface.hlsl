@@ -31,6 +31,13 @@ float _ffx_cloth_alpha, _ffx_cloth_debug;
 float3 _ffx_colour_scale, _ffx_fog_colour, _ffx_ambient;
 float4 _ffx_fog, _ffx_light_dirs[3], _ffx_light_colours[3], _ffx_layer_window;
 float _ffx_time, _ffx_linear_out, _ffx_layer_far, _ffx_layer_scale_x;
+#if FFXU_TARGET_MASK || FFXU_TARGET_ID
+float4 _ffx_target_mask_value;
+#endif
+#if FFXU_TARGET_ID
+TEXTURE2D_X_FLOAT(_ffx_target_scene_depth);
+float4 _ffx_target_id_scale; // xy: full-res / id-res, zw: full-res - 1
+#endif
 struct Attributes { float3 p:POSITION; float3 n:NORMAL; float4 tangent:TANGENT; float2 uv:TEXCOORD0; float2 uv1:TEXCOORD1; float2 colourRG:TEXCOORD2; float2 colourBA:TEXCOORD3; float4 colour:COLOR;
 #if FFX_CLOTH
     float2 uv4:TEXCOORD4; float2 uv5:TEXCOORD5; float2 uv6:TEXCOORD6; float2 uv7:TEXCOORD7;
@@ -93,7 +100,7 @@ Varyings Vert(Attributes i) {
     return o;
 }
 float4 Frag(Varyings i):SV_Target {
-#if !FFX_LAYER && !FFX_PROJECTEDLAYER && !FFXU_SHADOW_CASTER
+#if !FFX_LAYER && !FFX_PROJECTEDLAYER && !FFXU_SHADOW_CASTER && !FFXU_TARGET_MASK && !FFXU_TARGET_ID
     // lane B41: scenery between the third-person camera and the leader (the colour and depth passes alike, so the depth
     // pass matches what is drawn; never the shadow caster, whose light sees the whole wall)
     SeeThroughClip(i.world,i.clip);
@@ -102,6 +109,23 @@ float4 Frag(Varyings i):SV_Target {
     float2 uv=i.uv.xy;
 #if FFX_UV_ANIM
     uv+=Scroll(_Scroll.xy);
+#endif
+#if FFXU_TARGET_MASK || FFXU_TARGET_ID
+    // lane B85: battle target outline mask and pixel-ID pick share the body's exact vertex path (including FFX_CLOTH),
+    // alpha-tested texture cut and HiddenParts _AlphaThreshold cut (CutAll = 2).
+    #if FFX_ALPHA_TEST || FFX_CHARACTER
+    clip(SAMPLE_TEXTURE2D(_Tex,sampler_Tex,uv).a-_AlphaThreshold);
+    #else
+    clip(1.0-_AlphaThreshold);
+    #endif
+    #if FFXU_TARGET_ID
+    int2 fullPx=clamp(int2(i.clip.xy*_ffx_target_id_scale.xy),int2(0,0),int2(_ffx_target_id_scale.zw));
+    float sceneRaw=LOAD_TEXTURE2D_X(_ffx_target_scene_depth,fullPx).r;
+    float sceneEye=LinearEyeDepth(sceneRaw,_ZBufferParams);
+    float fragEye=LinearEyeDepth(i.clip.z,_ZBufferParams);
+    clip(sceneEye+1.5-fragEye);
+    #endif
+    return _ffx_target_mask_value;
 #endif
 #if FFXU_SHADOW_CASTER
     #if FFX_ALPHA_TEST || FFX_CHARACTER
