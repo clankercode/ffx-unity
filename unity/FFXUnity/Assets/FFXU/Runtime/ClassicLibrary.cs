@@ -206,6 +206,30 @@ namespace FFXU.Runtime
                 inst.MeshAdded += (go, node, name, mesh, joints, jointRoot, weights, number) => {
                     var r = go.GetComponent<Renderer>();
                     var meta = _extras.Meshes[mesh.meshIndex];
+                    // lane B110: stray Maya primitives and shadow-only blockers with no COLOR_0 vertex stream under
+                    // D3D11 alpha-to-coverage draw 0 pixels in the game; suppress them in both looks and keep them out
+                    // of Parts so colliders, foliage and shadows do not see them.
+                    if (_kind == "map" && mesh.materialIndices.Length > 0 && mesh.mesh != null
+                        && !mesh.mesh.HasVertexAttribute(VertexAttribute.Color))
+                    {
+                        bool allInvisible = true;
+                        for (int i = 0; i < mesh.materialIndices.Length; i++)
+                        {
+                            int mi = mesh.materialIndices[i];
+                            if (mi < 0 || mi >= _extras.Materials.Length
+                                || !ClassicMaterials.IsUncoloredAlphaToCoverage(false, _extras.Materials[mi]))
+                            {
+                                allInvisible = false;
+                                break;
+                            }
+                        }
+                        if (allInvisible)
+                        {
+                            r.forceRenderingOff = true;
+                            r.shadowCastingMode = ShadowCastingMode.Off;
+                            return;
+                        }
+                    }
                     var mats = new Material[mesh.materialIndices.Length];
                     long order = ClassicMaterials.EffectiveRenderOrder(meta.RenderOrder ?? 0, meta.DobjKind ?? 0);
                     for (int i = 0; i < mats.Length; i++) mats[i] = MaterialFor(mesh.materialIndices[i], order);

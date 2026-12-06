@@ -135,5 +135,23 @@ namespace FFXU.Tests
             var local = StateView3D.SplitPose(parent, global);
             Assert.That(Vector3.Distance(local.GetColumn(3), new Vector3(2, 0, 0)), Is.LessThan(1e-5f));
         }
+
+        [Test]
+        public void UncoloredAlphaToCoverageMapMeshIsDetectedAsInvisible()
+        {
+            // lane B110: klyt03's stray Maya pConeShape1 (and mcyt00/sins06/slik02 pCircle1Shape) has no COLOR_0
+            // vertex stream, no TEXTURE_ENABLED, reads COLOR0, and sets alpha_to_coverage=true on Opaque.
+            var extras = GltfExtras.Parse(
+                "{\"materials\":[{\"extras\":{\"ffx_effect\":\"PS3Data/Shaders/PhyreDefaultLitShader.fx#904A77BCF1E430E3640539623A0B2DA5\","
+                + "\"ffx_colors\":{\"COLOR0\":0},\"ffx_switches\":{\"CASTS_SHADOWS\":\"1\",\"RECEIVE_SHADOWS\":\"1\"},"
+                + "\"ffx_passes\":[{\"pass\":\"Opaque\",\"alpha_to_coverage\":true,\"depth_write\":true},{\"pass\":\"OpaqueNoMSAA\",\"alpha_to_coverage\":false,\"depth_write\":true}]}},"
+                + "{\"extras\":{\"ffx_effect\":\"PS3Data/Shaders/PhyreDefaultLitShader.fx#92118EA3040D5A2282BCACBA0446A5A4\","
+                + "\"ffx_colors\":{\"COLOR0\":0},\"ffx_switches\":{\"TEXTURE_ENABLED\":\"1\",\"VERTEX_COLOR_ENABLED\":\"1\"},"
+                + "\"ffx_passes\":[{\"pass\":\"Opaque\",\"alpha_to_coverage\":false,\"depth_write\":true}]}}]}");
+            Assert.That(extras.Materials[0].Passes[0].AlphaToCoverage, Is.True);
+            Assert.That(ClassicMaterials.IsUncoloredAlphaToCoverage(false, extras.Materials[0]), Is.True);
+            Assert.That(ClassicMaterials.IsUncoloredAlphaToCoverage(true, extras.Materials[0]), Is.False, "meshes with COLOR_0 still draw");
+            Assert.That(ClassicMaterials.IsUncoloredAlphaToCoverage(false, extras.Materials[1]), Is.False, "textured map meshes still draw");
+        }
     }
 }

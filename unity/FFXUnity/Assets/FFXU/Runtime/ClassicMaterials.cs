@@ -70,6 +70,28 @@ namespace FFXU.Runtime
         /// </summary>
         internal static bool IsCharacterGlass(MaterialExtras x) =>
             x.Switches.Contains("ALPHA_ENABLED") && x.Switches.Contains("SPECULAR_SUGIMOTO") && MapPass(x)?.Blend != null;
+
+        /// <summary>
+        /// Lane B110: a map mesh segment whose D3D11 shader reads <c>COLOR0</c> into <c>alpha</c> under
+        /// <c>alpha_to_coverage</c> (<c>Opaque</c> pass, unblended, untextured) while the mesh has no vertex colour
+        /// stream. D3D11 defaults an unbound <c>COLOR0</c> to (0,0,0,0) so hardware alpha-to-coverage discards every
+        /// sample (0 pixels drawn); Unity instead defaults missing <c>COLOR</c> to (1,1,1,1), turning stray Maya
+        /// primitives (klyt03's <c>pConeShape1</c>, mcyt00/sins06/slik02's <c>pCircle1Shape</c>, and shadow-only
+        /// floor blockers in guad07/klyt05/klyt11) into solid white geometry.
+        /// </summary>
+        internal static bool IsUncoloredAlphaToCoverage(bool hasVertexColor, MaterialExtras x)
+        {
+            if (hasVertexColor || x.Switches.Contains("TEXTURE_ENABLED") || !x.Colors.ContainsKey("COLOR0"))
+                return false;
+            if (x.Passes == null) return false;
+            for (int i = 0; i < x.Passes.Length; i++)
+            {
+                var p = x.Passes[i];
+                if (p.Name == "Opaque" && p.AlphaToCoverage == true && p.Blend == null)
+                    return true;
+            }
+            return false;
+        }
         internal static bool IsWater(MaterialExtras x) => Contains(x, "water") || Contains(x, "wave");
         private static bool Contains(MaterialExtras m, string text) => m.Effect?.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0;
         private static float Value(MaterialExtras m, string name, float fallback = 0) =>
