@@ -97,22 +97,77 @@ namespace FFXU.Tests
             Assert.That(PcMenuJit.CompileType(null, null), Is.EqualTo(0));
         }
 
+        [Test]
+        public void NameEntryStaysUnderMenuAndDoesNotPingPongWhenPaused()
+        {
+            var root = new VisualElement();
+            var safe = Named("safe-area");
+            var nameEntry = Named("name-entry-layer");
+            var menu = UiOrder.MarkFront(Named("pause-layer"));
+            var saves = UiOrder.MarkFront(Named("saves-layer"));
+            var toast = UiOrder.MarkFront(Named("save-notice-safe"));
+            var report = UiOrder.MarkFront(Named("pc-report-layer"));
+            root.Add(safe); root.Add(nameEntry); root.Add(menu); root.Add(saves); root.Add(toast); root.Add(report);
+            var late = Named("ui-pop"); root.Add(late);
+
+            // NameEntry settles any latecomers behind itself without ever moving over front layers
+            Assert.That(UiOrder.Settle(nameEntry), Is.EqualTo(1));
+            Assert.That(root.IndexOf(late), Is.LessThan(root.IndexOf(nameEntry)));
+            Assert.That(root.IndexOf(nameEntry), Is.LessThan(root.IndexOf(menu)));
+            Assert.That(root.IndexOf(menu), Is.LessThan(root.IndexOf(toast)));
+            Assert.That(root.IndexOf(toast), Is.LessThan(root.IndexOf(report)));
+
+            // Opening Esc while NameEntry is up settles nothing and moves nothing on subsequent frames
+            Ui.KeepMenuAbove(root, menu, saves, toast);
+            Assert.That(UiOrder.Settle(nameEntry), Is.EqualTo(0));
+            Assert.That(UiOrder.Settle(menu), Is.EqualTo(0));
+            Assert.That(root.IndexOf(nameEntry), Is.LessThan(root.IndexOf(menu)));
+        }
+
+        [Test]
+        public void BattleOverlaysGoOverBattleAndUnderFrontTierImmediately()
+        {
+            var root = new VisualElement();
+            var safe = Named("safe-area");
+            var menu = Named("pause-layer");       // recognized by UiOrder.FrontNames even before MarkFront
+            var toast = Named("save-notice-safe");
+            var report = Named("pc-report-layer");
+            root.Add(safe); root.Add(menu); root.Add(toast); root.Add(report);
+
+            var mark = UiOrder.AddUnderFront(root, Named("target-mark"));
+            var pop = Named("ui-pop"); root.Add(pop);
+            Assert.That(UiOrder.PlaceUnderFront(pop), Is.True);
+            Assert.That(UiOrder.PlaceUnderFront(pop), Is.False, "already under front: no second move");
+
+            Assert.That(root.IndexOf(safe), Is.LessThan(root.IndexOf(mark)), "target marks draw over battle HUD");
+            Assert.That(root.IndexOf(safe), Is.LessThan(root.IndexOf(pop)), "battle pops draw over battle HUD");
+            Assert.That(root.IndexOf(mark), Is.LessThan(root.IndexOf(menu)), "under Esc menu");
+            Assert.That(root.IndexOf(pop), Is.LessThan(root.IndexOf(toast)), "under toasts even before Esc opens");
+            Assert.That(root.IndexOf(pop), Is.LessThan(root.IndexOf(report)), "under BugReports in battle");
+            Assert.That(UiOrder.Settle(menu), Is.EqualTo(0));
+        }
+
         /// <summary>
         /// The class of the bug: a big layer moved to the front unconditionally (every frame, or at each open). Every
-        /// <c>BringToFront()</c> or <c>SendToBack()</c> in the runtime UI code goes through <see cref="UiOrder"/> (which moves
-        /// nothing when the order is right) or names its reason on the line (<c>order:</c>).
+        /// <c>BringToFront</c>, <c>SendToBack</c>, <c>PlaceInFront</c> or <c>PlaceBehind</c> call in the runtime UI code goes
+        /// through <see cref="UiOrder"/> (which moves nothing when the order is right) or names its reason on the line (<c>order:</c>).
         /// </summary>
         [Test]
         public void NoRuntimeCodeMovesALayerUnconditionally()
         {
             var offenders = Directory.GetFiles("Assets/FFXU/Runtime", "*.cs", SearchOption.AllDirectories)
-                .Where(f => !f.EndsWith("UiOrder.cs"))
+                .Where(f => Path.GetFileName(f) != "UiOrder.cs")
                 .SelectMany(f => File.ReadAllLines(f).Select((line, i) => (f, i, line)))
-                .Where(x => Regex.IsMatch(x.line, @"\.(BringToFront|SendToBack)\(\)") && !x.line.Contains("order:")
-                    && !x.line.TrimStart().StartsWith("//"))
+                .Where(x =>
+                {
+                    if (x.line.Contains("order:")) return false;
+                    int comment = x.line.IndexOf("//");
+                    string code = comment >= 0 ? x.line.Substring(0, comment) : x.line;
+                    return Regex.IsMatch(code, @"\b(BringToFront|SendToBack|PlaceInFront|PlaceBehind)\s*\(");
+                })
                 .Select(x => $"{x.f}:{x.i + 1}: {x.line.Trim()}")
                 .ToArray();
-            Assert.That(offenders, Is.Empty, "use UiOrder.Forward / UiOrder.Settle, or say why on the line with 'order:'");
+            Assert.That(offenders, Is.Empty, "use UiOrder.Forward / UiOrder.Settle / UiOrder.AddUnderFront, or say why on the line with 'order:'");
         }
     }
 }

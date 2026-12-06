@@ -626,6 +626,7 @@ namespace FFXU.Runtime
         {
             long t0 = Stopwatch.GetTimestamp();
             if (_box == null && !Build()) { Cancel(); return; }
+            if (UI.Ui.Instance?.Pause?.Layer is { } menu) UI.UiOrder.Settle(menu);
             _shown = true;
             _boxAt = Time.frameCount;
             Stage("box");
