@@ -918,7 +918,7 @@ namespace FFXU.Runtime.RoomMap
                 var style = _chrome.style;
                 style.left = room.x; style.top = room.y; style.width = room.width; style.height = room.height;
                 // Keep the title block (place name + optional room number pill) clear of the top-right badge & compass.
-                if (_head != null) _head.style.maxWidth = Mathf.Max(200f, room.width - 168f);
+                if (_head != null) _head.style.maxWidth = HeadMaxWidth(room.width);
             }
             if (e < .9f) { _chromeKey = 0; return; }
             // what a label and its line must not touch: the player's arrow, its tag, the markers, and what was placed before
@@ -1019,6 +1019,9 @@ namespace FFXU.Runtime.RoomMap
 
         /// <summary>The badge and the compass together.</summary>
         public static Rect CornerBox(Vector2 panel) => Rect.MinMaxRect(panel.x * .5f - 28 - 110, -panel.y * .5f + 22, panel.x * .5f - 20, -panel.y * .5f + 124);
+
+        /// <summary>Maximum width of the title block so a long place name + room number stays clear of the top-right badge.</summary>
+        internal static float HeadMaxWidth(float roomWidth) => Mathf.Max(120f, roomWidth - 172f);
 
         /// <summary>The kicker and the title, as large as they were laid out (<paramref name="head"/>).</summary>
         public static Rect HeadBox(Vector2 panel, Vector2 head) => new Rect(-panel.x * .5f + 16, -panel.y * .5f + 12, head.x + 4, head.y + 4);

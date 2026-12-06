@@ -1317,6 +1317,25 @@ namespace FFXU.Tests.EditMode
             Assert.That(upgraded.Minimap.ShowsRoomNumber(devTools: false), Is.False);
         }
 
+        [Test]
+        public void RoomTitleClearsBadgeAndShrinksAtNarrowAspects()
+        {
+            // 16:9 (1280x720 -> room 1087x632), 4:3 (960x720 -> room 848x632), and 4:3 at 130% UI scale (738x554 -> room 626x466).
+            foreach (var panel in new[] { new Vector2(1087f, 632f), new Vector2(848f, 632f), new Vector2(626f, 466f) })
+            {
+                float maxW = MapView.HeadMaxWidth(panel.x);
+                var head = MapView.HeadBox(panel, new Vector2(maxW, 56f));
+                var corner = MapView.CornerBox(panel);
+                Assert.That(head.Overlaps(corner), Is.False, $"title block must clear the GAME HELD badge/compass at panel {panel}");
+                Assert.That(corner.xMin - head.xMax, Is.GreaterThanOrEqualTo(12f), $"title block keeps a clean gap from the badge at panel {panel}");
+            }
+
+            string uss = System.IO.File.ReadAllText("Assets/FFXU/Runtime/Map/Resources/ffxu-map.uss");
+            Assert.That(uss, Does.Contain(".map-title-row { flex-direction: row; align-items: flex-end; margin: 2px 0 0 0; min-width: 0; max-width: 100%; }"));
+            Assert.That(uss, Does.Contain("flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"));
+            Assert.That(uss, Does.Contain("white-space: nowrap; flex-shrink: 0;"));
+        }
+
         // ---- room map blurred backdrop (lane B96) -----------------------------------------------------------------
 
         [Test]
