@@ -141,7 +141,6 @@ namespace FFXU.Tests.EditMode
             Assert.That(AmbientOcclusionSettings.TryParse("on", out bool v) && v, Is.True);
             Assert.That(AmbientOcclusionSettings.TryParse("1", out v) && v, Is.True);
             Assert.That(AmbientOcclusionSettings.TryParse("TRUE", out v) && v, Is.True);
-            Assert.That(AmbientOcclusionSettings.TryParse("high", out v) && v, Is.True);
             Assert.That(AmbientOcclusionSettings.TryParse("off", out v) && !v, Is.True);
             Assert.That(AmbientOcclusionSettings.TryParse("0", out v) && !v, Is.True);
             Assert.That(AmbientOcclusionSettings.TryParse("none", out v) && !v, Is.True);
@@ -150,8 +149,13 @@ namespace FFXU.Tests.EditMode
             Assert.That(AmbientOcclusionSettings.TryParse(null, out _), Is.False);
             Assert.That(AmbientOcclusionSettings.TryParse("", out _), Is.False);
             Assert.That(AmbientOcclusionSettings.TryParse("bogus", out _), Is.False);
+            // lane B130: no quality levels; low/high are unknown, not On
+            Assert.That(AmbientOcclusionSettings.TryParse("low", out _), Is.False);
+            Assert.That(AmbientOcclusionSettings.TryParse("high", out _), Is.False);
 
+            UnityEngine.TestTools.LogAssert.Expect(UnityEngine.LogType.Warning, new System.Text.RegularExpressions.Regex("--ao=unknown is not on or off"));
             Assert.That(AmbientOcclusionSettings.Parse("unknown", true), Is.True);
+            UnityEngine.TestTools.LogAssert.Expect(UnityEngine.LogType.Warning, new System.Text.RegularExpressions.Regex("--ao=unknown is not on or off"));
             Assert.That(AmbientOcclusionSettings.Parse("unknown", false), Is.False);
             Assert.That(AmbientOcclusionSettings.Parse("off", true), Is.False);
             Assert.That(AmbientOcclusionSettings.Parse("on", false), Is.True);
@@ -254,6 +258,24 @@ namespace FFXU.Tests.EditMode
             {
                 Directory.Delete(dir, true);
             }
+        }
+
+        [Test]
+        public void TuneGridFindsUrpsSsaoSettingsAndLinkXmlKeepsThem()
+        {
+            // lane B130: the self-test's tune grid reaches URP's private SSAO settings by reflection; a URP update that
+            // renames them must fail here, not skip the grid quietly. IL2CPP keeps them through Assets/link.xml.
+            var ssao = ScriptableObject.CreateInstance<ScreenSpaceAmbientOcclusion>();
+            try
+            {
+                Assert.That(SsaoSelfTest.TuneSettings(ssao, out string why), Is.Not.Null, why);
+                Assert.That(SsaoSelfTest.TuneSettings(null, out why), Is.Null);
+                Assert.That(why, Is.EqualTo("no SSAO feature"));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(ssao); }
+            string link = File.ReadAllText(Path.Combine(Application.dataPath, "link.xml"));
+            Assert.That(link, Does.Contain("UnityEngine.Rendering.Universal.ScreenSpaceAmbientOcclusion\""));
+            Assert.That(link, Does.Contain("UnityEngine.Rendering.Universal.ScreenSpaceAmbientOcclusionSettings\""));
         }
     }
 }
