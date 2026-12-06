@@ -15,6 +15,7 @@ namespace FFXU.Runtime
     internal sealed class SelfTestProgress
     {
         public const double DefaultStallSeconds = 5.0;
+
         private const double MinimumStallSeconds = 0.001;
 
         private readonly string _check;
@@ -46,6 +47,40 @@ namespace FFXU.Runtime
         public string Message { get; private set; } = "";
 
         public bool Stalled => Message.Length != 0;
+
+        /// <summary>
+        /// The most real time one still stretch may be excused by <see cref="Held"/>: four of lane B95's 15 s room-load
+        /// holds, enough for a cold room import on a busy box, short of every test's overall timeout.
+        /// </summary>
+        public const double MaxHeldSeconds = 60.0;
+
+        /// <summary>
+        /// Whether the game is legitimately still right now, so a still step and motion are not a stall. By default, a
+        /// room loading: lane B95's room-load hold (it parks the game update, and so every test whose motion is a game
+        /// update, for up to <see cref="RoomLoadHold.DefaultLimitSeconds"/>), the game's map not drawn yet, or its
+        /// characters still importing. A stall window that runs out during a load starts again, for at most
+        /// <see cref="MaxHeldSeconds"/> of one still stretch, so a load that never ends still fails. Tests replace it.
+        /// </summary>
+        internal Func<bool> Held = RoomLoading;
+
+        private double _heldFrom = -1;
+
+        private static bool RoomLoading()
+        {
+            if (StateView3D.Instance is not { } world) return false;
+            if (world.LoadHolding || world.ModelsPending > 0) return true;
+            string level = GameHost.Instance?.View.Current?.World.Level ?? "";
+            return MapPrefetch.IsMapLevel(level) && world.MapLevel != level;
+        }
+
+        // The window ran out: a room load restarts it instead of failing, within MaxHeldSeconds of this still stretch.
+        private bool Excused(double now, double limit)
+        {
+            if (_heldFrom < 0) _heldFrom = _since;
+            if (now - _heldFrom >= MaxHeldSeconds + limit || !Held()) return false;
+            _since = now;
+            return true;
+        }
 
         /// <summary>The configured default stall limit: <c>--selftest-stall=S</c>, or 5 s.</summary>
         public static double ConfiguredStallSeconds() => ParseStallSeconds(GameSettings.Arg("selftest-stall"));
@@ -91,6 +126,7 @@ namespace FFXU.Runtime
                 _step = step;
                 _motion = motion;
                 _since = now;
+                _heldFrom = -1;
                 _limit = limit;
                 Waiting = "";
                 Message = "";
@@ -101,6 +137,7 @@ namespace FFXU.Runtime
             _limit = limit;
             if (Message.Length != 0) return true;
             if (now - _since < _limit) return false;
+            if (Excused(now, _limit)) return false;
 
             Waiting = waiting;
             string limitText = _limit.ToString("0.###", CultureInfo.InvariantCulture);
@@ -126,6 +163,7 @@ namespace FFXU.Runtime
                 return Check(now, step, motion, limitSeconds, "");
             if (Message.Length != 0) return true;
             if (now - _since < ValidLimit(limitSeconds, _defaultLimit)) return false;
+            if (Excused(now, ValidLimit(limitSeconds, _defaultLimit))) return false;
             return Check(now, step, motion, limitSeconds, waiting != null ? waiting() : "");
         }
         /// <summary>
@@ -188,7 +226,8 @@ namespace FFXU.Runtime
     /// </summary>
     internal sealed class PlantedStallSelfTest : MonoBehaviour
     {
-        private readonly SelfTestProgress _progress = new("PlantedStall");
+        // Its stall is planted, not the game's: a room loading at boot does not excuse it (it must fail in the limit).
+        private readonly SelfTestProgress _progress = new("PlantedStall") { Held = () => false };
         private bool _done;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
