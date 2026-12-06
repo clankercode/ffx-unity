@@ -958,7 +958,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   **Landed 1458816** (owner check 50). Left from its review: R6's foliage and grass shaders don't mirror
   `FFXU_SHADOWS` yet (lane R9 `flora` owns those files now); `luca06`'s shadow wasn't pictured (no player control
   there); the Kilika walk self-check failed at (0,0,0) while the room shot passed; OpenGL Core cost wasn't measured.
-  **B114 `char-shadows` follow-ups** (landed 29aead62, owner check 114; review `.scratch/landed/char-shadows/REVIEW.md`):
+  **B114 `char-shadows` follow-ups** (landed 29aead62, owner check 114; review
+  `.scratch/landed/char-shadows/REVIEW.md`):
   - Rooms whose walkable floor is only screen-space `ClassicLayer` cards (`swin04`, `slik04`, `hiku00`) have no 3D
     receiver under the leader and don't set `LayersOnly`: detect a missing 3D floor receiver and fall back to B57.
   - `ClassicProjectedLayer.shader` is unused by `ClassicMaterials.cs`, and `ClassicSurface.hlsl:156` applies
