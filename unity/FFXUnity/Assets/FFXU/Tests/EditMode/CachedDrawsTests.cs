@@ -2,9 +2,11 @@
 #nullable enable
 using System.Collections.Generic;
 using FFXU.Runtime;
+using FFXU.Runtime.Setup;
 using FFXU.Runtime.UI.Battle;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests.EditMode
 {
@@ -17,6 +19,8 @@ namespace FFXU.Tests.EditMode
     {
         private readonly List<Object> _created = new();
         private BattlePortraits? _portraits;
+        private LoadingView? _loading;
+        private SpoilsModelStage? _spoils;
 
         [SetUp]
         public void SetUp() => CachedDraws.ResetForTest();
@@ -26,6 +30,10 @@ namespace FFXU.Tests.EditMode
         {
             _portraits?.Dispose();
             _portraits = null;
+            _loading?.Dispose();
+            _loading = null;
+            _spoils?.Dispose();
+            _spoils = null;
             for (int i = _created.Count - 1; i >= 0; i--)
                 if (_created[i] != null) Object.DestroyImmediate(_created[i]);
             _created.Clear();
@@ -141,6 +149,82 @@ namespace FFXU.Tests.EditMode
             Assert.That(CachedDraws.Stale(list, d => d.R, d => d.M), Is.False);
             Object.DestroyImmediate(gone);
             Assert.That(CachedDraws.Stale(list, d => d.R, d => d.M), Is.True);
+        }
+
+        [Test]
+        public void ADestroyedMaterialLeftOnARendererDoesNotRebuildEveryFrame()
+        {
+            // A material destroyed without first replacing sharedMaterials leaves a destroyed Unity Object in the slot.
+            // Every kept-draw collector must use Unity == null (never C# pattern matching `is not { }`) so the rebuild
+            // drops the gone entry once and subsequent frames stay valid.
+            var keep = NewMaterial("keep");
+            var gone = NewMaterial("gone");
+            var model = NewModel(keep, gone);
+            _portraits = new BattlePortraits();
+            Assert.That(_portraits.DrawsFor(model, 1.0).Count, Is.EqualTo(2));
+
+            Object.DestroyImmediate(gone);
+            var rebuilt = _portraits.DrawsFor(model, 1.1);
+            Assert.That(AnyGone(rebuilt), Is.False);
+            Assert.That(rebuilt.Count, Is.EqualTo(1));
+            Assert.That(rebuilt[0].Material, Is.SameAs(keep));
+            Assert.That(CachedDraws.Rebuilds, Is.EqualTo(1));
+
+            // Subsequent frames inside the 2 s window must NOT trigger another rebuild.
+            _portraits.DrawsFor(model, 1.2);
+            _portraits.DrawsFor(model, 1.3);
+            Assert.That(CachedDraws.Rebuilds, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void LoadingViewDropsDestroyedMaterialsAndDoesNotRebuildEveryFrame()
+        {
+            var own = NewMaterial("own");
+            var gone = NewMaterial("gone");
+            var model = NewModel(own, gone);
+            _loading = new LoadingView(new VisualElement());
+            var first = _loading.DrawsForTest(model);
+            Assert.That(first.Count, Is.EqualTo(2));
+
+            // Destroyed while still referenced in sharedMaterials: CollectDraws must drop it via Unity == null.
+            Object.DestroyImmediate(gone);
+            var rebuilt = _loading.DrawsForTest(model);
+            Assert.That(rebuilt.Count, Is.EqualTo(1));
+            Assert.That(rebuilt[0].Material, Is.SameAs(own));
+            Assert.That(CachedDraws.Rebuilds, Is.EqualTo(1));
+
+            // Calling again must stay clean with zero further rebuilds.
+            _loading.DrawsForTest(model);
+            _loading.DrawsForTest(model);
+            Assert.That(CachedDraws.Rebuilds, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void SpoilsModelStageRebuildsStaleDrawsAndDropsDestroyedMaterials()
+        {
+            var own = NewMaterial("own");
+            var clone = NewMaterial("clone");
+            var model = NewModel(clone);
+            _spoils = new SpoilsModelStage();
+            var first = _spoils.DrawsForTest(model);
+            Assert.That(first.Count, Is.EqualTo(1));
+            Assert.That(first[0].Material, Is.SameAs(clone));
+
+            // Replaced and destroyed: rebuilds at once with the new material.
+            model.Parts[0].Renderer.sharedMaterials = new[] { own };
+            Object.DestroyImmediate(clone);
+            var swapped = _spoils.DrawsForTest(model);
+            Assert.That(swapped.Count, Is.EqualTo(1));
+            Assert.That(swapped[0].Material, Is.SameAs(own));
+            Assert.That(CachedDraws.Rebuilds, Is.EqualTo(1));
+
+            // Destroyed while still in sharedMaterials: drops cleanly and never loops rebuilds.
+            Object.DestroyImmediate(own);
+            var dropped = _spoils.DrawsForTest(model);
+            Assert.That(dropped.Count, Is.EqualTo(0));
+            Assert.That(CachedDraws.Rebuilds, Is.EqualTo(2));
+            _spoils.DrawsForTest(model);
+            Assert.That(CachedDraws.Rebuilds, Is.EqualTo(2));
         }
     }
 }
