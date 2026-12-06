@@ -22,6 +22,9 @@ namespace FFXU.Runtime
         private Material?[][] _faded = System.Array.Empty<Material?[]>();
         private bool _shown;
 
+        /// <summary>Live cloned fade materials currently owned by this fader (for lifecycle checks).</summary>
+        internal int CloneCount { get; private set; }
+
         /// <summary>
         /// The opacity the game asks for this frame. With a paired previous actor, interpolate its alpha to the
         /// current one; a cut or a new actor uses the current alpha directly.
@@ -34,19 +37,19 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
-        /// Draw <paramref name="model"/> at <paramref name="opacity"/>. At 1 its own materials are restored.
-        /// While below 1 only its character materials are cloned, switched to alpha-over, and kept out of the
-        /// opaque depth write. Non-character renderers are left alone.
+        /// Draw <paramref name="model"/> at <paramref name="opacity"/>. At 1 its own materials are restored and fade
+        /// clones are destroyed immediately. While below 1 only its character materials are cloned, switched to
+        /// alpha-over, and kept out of the opaque depth write. Non-character renderers are left alone.
         /// </summary>
         internal void Apply(ClassicLibrary.Instance model, float opacity)
         {
-            if (_root != model.Root) Reset();
-            _root = model.Root;
+            if (_root != model.Root) Dispose();
             if (opacity >= .999f)
             {
-                Restore();
+                Dispose();
                 return;
             }
+            _root = model.Root;
             if (_original.Length == 0) Capture();
             if (_original.Length == 0) return;
             if (!_shown)
@@ -65,13 +68,14 @@ namespace FFXU.Runtime
                     if (_faded[i][j] is { } m) m.SetFloat(ActorAlphaId, opacity);
         }
 
-        /// <summary>Restores the model's own materials and drops the fade clones.</summary>
+        /// <summary>Restores the model's own materials and destroys all fade clones.</summary>
         internal void Dispose()
         {
             Restore();
             for (int i = 0; i < _faded.Length; i++)
                 for (int j = 0; j < _faded[i].Length; j++)
-                    if (_faded[i][j] is { } m) UnityEngine.Object.Destroy(m);
+                    if (_faded[i][j] is { } m) CoreUtils.Destroy(m);
+            CloneCount = 0;
             Reset();
         }
 
@@ -120,6 +124,7 @@ namespace FFXU.Runtime
                     }
                     copy.SetFloat(ActorAlphaId, 1f);
                     copies[j] = copy;
+                    CloneCount++;
                     any = true;
                 }
                 _faded[i] = copies;
