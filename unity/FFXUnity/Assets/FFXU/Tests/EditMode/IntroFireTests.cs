@@ -2687,4 +2687,217 @@ public sealed class IntroFireTests
             EffectReplacements.Reset();
         }
     }
+
+    [Test]
+    public void FireLookMeasurementExtractsLuminanceOpacityWarmthSmokeFlickerAndAspect()
+    {
+        var pos = new Vector3(10f, 5f, 20f);
+        EffectDrawView.Frame MakeFrame(Color flameCol, Color? smokeCol, float width, float height, int flameQuads = 4, int smokeQuads = 0)
+        {
+            var f = new EffectDrawView.Frame(512, 1024);
+            void AddDraw(Color col, uint flags, int quads, float w, float h)
+            {
+                int first = f.VertexCount;
+                int idxFirst = f.IndexCount;
+                for (int q = 0; q < quads; q++)
+                {
+                    int v = first + q * 4;
+                    int ix = idxFirst + q * 6;
+                    float ox = (q - quads * 0.5f) * 0.1f;
+                    f.Positions[v + 0] = new Vector3(pos.x - w * 0.5f + ox, pos.y, pos.z);
+                    f.Positions[v + 1] = new Vector3(pos.x + w * 0.5f + ox, pos.y, pos.z);
+                    f.Positions[v + 2] = new Vector3(pos.x + w * 0.5f + ox, pos.y + h, pos.z);
+                    f.Positions[v + 3] = new Vector3(pos.x - w * 0.5f + ox, pos.y + h, pos.z);
+                    for (int k = 0; k < 4; k++) f.Colours[v + k] = col;
+                    f.Indices[ix + 0] = q * 4 + 0; f.Indices[ix + 1] = q * 4 + 1; f.Indices[ix + 2] = q * 4 + 2;
+                    f.Indices[ix + 3] = q * 4 + 0; f.Indices[ix + 4] = q * 4 + 2; f.Indices[ix + 5] = q * 4 + 3;
+                }
+                f.VertexCount += quads * 4;
+                f.IndexCount += quads * 6;
+                f.Draws.Add(new EffectDrawView.Draw
+                {
+                    Pass = EffectDrawView.PassMain, Flags = flags, First = first, Vertices = quads * 4,
+                    IndexFirst = idxFirst, IndexCount = quads * 6, BlendAt = -1,
+                });
+            }
+            AddDraw(flameCol, flags: 0xA, quads: flameQuads, w: width, h: height);
+            if (smokeCol.HasValue && smokeQuads > 0)
+                AddDraw(smokeCol.Value, flags: 0x8, quads: smokeQuads, w: width * 1.1f, h: height * 1.2f);
+            return f;
+        }
+
+        // 1. MeasureEffect & MeasureCataloguedFire distinguish bright clean flames from faint smoky wisps.
+        var bright = MakeFrame(new Color(0.50f, 0.36f, 0.04f, 0.45f), null, width: 10f, height: 18f, flameQuads: 6);
+        var faintSmoky = MakeFrame(new Color(0.50f, 0.24f, 0.12f, 0.12f), new Color(0.14f, 0.14f, 0.14f, 0.22f),
+            width: 12f, height: 16f, flameQuads: 4, smokeQuads: 4);
+
+        Assert.That(FireDetector.MeasureEffect(bright, _ => "znkd06-fp0", "znkd06-fp0", out FireObservation brightObs), Is.True);
+        Assert.That(brightObs.HasLook, Is.True);
+        Assert.That(brightObs.Look.MeanLum, Is.GreaterThan(0.55f));
+        Assert.That(brightObs.Look.Opacity, Is.EqualTo(0.90f).Within(0.02f));
+        Assert.That(brightObs.Look.Warmth, Is.GreaterThan(0.85f));
+        Assert.That(brightObs.Look.SmokeShare, Is.EqualTo(0f));
+        Assert.That(brightObs.Look.Aspect, Is.EqualTo(1.8f).Within(0.15f));
+
+        Assert.That(FireDetector.MeasureCataloguedFire(faintSmoky, _ => "azit03-fp3", "azit03-fp3", pos, out var mFaint), Is.True);
+        Assert.That(mFaint.HasLook, Is.True);
+        Assert.That(mFaint.Look.MeanLum, Is.LessThan(0.25f));
+        Assert.That(mFaint.Look.Opacity, Is.EqualTo(0.24f).Within(0.02f));
+        Assert.That(mFaint.Look.SmokeShare, Is.EqualTo(0.50f).Within(0.05f));
+        Assert.That(mFaint.Look.SmokeQuads, Is.EqualTo(4));
+
+        // 2. Temporal flicker across settled captures in FireRuntime: flickering fire > steady fire.
+        var go = new GameObject("fire-flicker-test");
+        var camGo = new GameObject("fire-flicker-cam");
+        var cam = camGo.AddComponent<Camera>();
+        FireRuntime? rt = null;
+        bool? savedOverride = FireLook.Override;
+        bool savedLegacy = FireDetector.LegacyDetection;
+        try
+        {
+            EffectReplacements.Reset();
+            FireDetector.LegacyDetection = false;
+            FireLook.Override = true;
+            EffectReplacements.SetEnabled(FireLook.Setting, true);
+            rt = go.AddComponent<FireRuntime>();
+            rt.InitForTest();
+
+            var entries = new List<FpEntry>
+            {
+                new FpEntry { EntryIndex = 0, ProgIndex = 0, StateFlags = FpEntry.FlagActive, Pos = pos, Scale = Vector3.one },
+            };
+            var steadyFrame = MakeFrame(new Color(0.50f, 0.30f, 0.05f, 0.30f), null, 10f, 15f);
+            var hiFrame = MakeFrame(new Color(0.50f, 0.30f, 0.05f, 0.45f), null, 10f, 15f);
+            var loFrame = MakeFrame(new Color(0.50f, 0.30f, 0.05f, 0.15f), null, 10f, 15f);
+
+            int rev = 1;
+            for (int i = 0; i < FireRuntime.MeasuredSettleSamples; i++)
+            {
+                var f = (i & 1) == 0 ? hiFrame : loFrame;
+                rt.StepDetection("/map/klyt/klyt05/", "/map/klyt/klyt05/", true, f, _ => "klyt05-fp0", rev++, assumeMaster: true, fpEntries: entries);
+            }
+            Assert.That(rt.TryGetMeasuredSize(0, out var mFlicker, out int samples), Is.True);
+            Assert.That(samples, Is.EqualTo(FireRuntime.MeasuredSettleSamples));
+            Assert.That(mFlicker.Look.Flicker, Is.GreaterThan(0.35f), "oscillating Classic alpha produces measurable flicker");
+
+            // Reset room and verify steady fire has ~0 flicker.
+            rt.StepDetection("/map/klyt/klyt03/", "/map/klyt/klyt03/", true, steadyFrame, _ => "klyt03-fp0", rev++, assumeMaster: true, fpEntries: entries);
+            for (int i = 1; i < FireRuntime.MeasuredSettleSamples; i++)
+                rt.StepDetection("/map/klyt/klyt03/", "/map/klyt/klyt03/", true, steadyFrame, _ => "klyt03-fp0", rev++, assumeMaster: true, fpEntries: entries);
+            Assert.That(rt.TryGetMeasuredSize(0, out var mSteady, out _), Is.True);
+            Assert.That(mSteady.Look.Flicker, Is.LessThan(0.01f), "constant Classic alpha produces ~0 flicker");
+        }
+        finally
+        {
+            FireDetector.LegacyDetection = savedLegacy;
+            FireLook.Override = savedOverride;
+            rt?.DisposeForTest();
+            Object.DestroyImmediate(go);
+            Object.DestroyImmediate(camGo);
+            EffectReplacements.Reset();
+        }
+    }
+
+    [Test]
+    public void FireStrengthRuleScalesIntensityAlphaSmokeEmbersAndLightFromClassicDraws()
+    {
+        var entry = new FpEntry { EntryIndex = 1, ProgIndex = 0, StateFlags = FpEntry.FlagActive, Pos = Vector3.zero, Scale = Vector3.one };
+        var brazierRule = new FireRule("klyt05", 0, FireType.TempleBrazier, expectedCount: 8);
+        var candleRule = new FireRule("bsyt04", 0, FireType.Candle, expectedCount: 5);
+
+        // Same archetype (TempleBrazier), faint smoky Classic fire vs strong bright Classic fire:
+        // strength must follow measured Classic values, never hand-set archetype strength.
+        var faintMeasured = new FireMeasuredSize
+        {
+            Radius = 5f, Height = 15f, OffsetY = 0f, RawHoriz = 16f, RawSpanY = 23f,
+            HasLook = true,
+            Look = new FireLookMetrics
+            {
+                MeanLum = 0.17f, PeakLum = 0.42f, Opacity = 0.29f,
+                ColorR = 1.0f, ColorG = 0.48f, ColorB = 0.25f,
+                Warmth = 0.75f, SmokeShare = 0.0f, Flicker = 0.08f, Aspect = 1.44f, FlameQuads = 64,
+            },
+        };
+        var strongMeasured = new FireMeasuredSize
+        {
+            Radius = 5f, Height = 15f, OffsetY = 0f, RawHoriz = 16f, RawSpanY = 23f,
+            HasLook = true,
+            Look = new FireLookMetrics
+            {
+                MeanLum = 0.55f, PeakLum = 0.95f, Opacity = 0.80f,
+                ColorR = 1.0f, ColorG = 0.75f, ColorB = 0.15f,
+                Warmth = 0.85f, SmokeShare = 0.0f, Flicker = 0.14f, Aspect = 1.44f, FlameQuads = 24,
+            },
+        };
+
+        var faintSrc = FireCatalogue.BuildSource(in entry, in brazierRule, "test-faint", in faintMeasured, hasMeasured: true);
+        var strongSrc = FireCatalogue.BuildSource(in entry, in brazierRule, "test-strong", in strongMeasured, hasMeasured: true);
+
+        Assert.That(faintSrc.HasLookStyle, Is.True);
+        Assert.That(strongSrc.HasLookStyle, Is.True);
+        Assert.That(faintSrc.Intensity, Is.LessThan(strongSrc.Intensity * 0.65f));
+        Assert.That(faintSrc.Alpha, Is.LessThan(strongSrc.Alpha * 0.65f));
+        Assert.That(faintSrc.TempScale, Is.LessThan(strongSrc.TempScale * 0.75f));
+        Assert.That(faintSrc.LightPower, Is.LessThan(strongSrc.LightPower * 0.65f));
+        Assert.That(faintSrc.EmberCount, Is.LessThan(strongSrc.EmberCount));
+        Assert.That(faintSrc.SmokeShare, Is.GreaterThan(0.05f), "faint diffuse multi-quad wisp produces smoke wisps");
+        Assert.That(strongSrc.SmokeShare, Is.EqualTo(0f), "strong bright brazier emits zero smoke");
+
+        // Remastered measurement matches the ordering: faint fire stays faint & warm orange, strong fire stays bright.
+        var rmFaint = FireReplacement.MeasureRemasteredFire(in faintSrc);
+        var rmStrong = FireReplacement.MeasureRemasteredFire(in strongSrc);
+        Assert.That(rmFaint.MeanLum, Is.LessThan(0.25f));
+        Assert.That(rmFaint.PeakLum, Is.LessThan(0.50f));
+        Assert.That(rmFaint.Warmth, Is.GreaterThan(0.80f));
+        Assert.That(rmStrong.MeanLum, Is.GreaterThan(rmFaint.MeanLum * 2.0f));
+        Assert.That(rmStrong.PeakLum, Is.GreaterThan(0.85f));
+
+        // Style-only recipe check: Candle emits 0 embers even at high measured brightness, while flame strength still tracks Classic.
+        var candleSrc = FireCatalogue.BuildSource(in entry, in candleRule, "test-candle", in strongMeasured, hasMeasured: true);
+        Assert.That(candleSrc.EmberCount, Is.EqualTo(0));
+        Assert.That(candleSrc.Intensity, Is.EqualTo(strongSrc.Intensity).Within(0.001f), "strength comes from Classic draws, not FireType");
+
+        // Mesh emission check: smoky fire emits Pass 2 smoke mesh quads; clean fire emits 0 smoke quads.
+        var camGo = new GameObject("fire-strength-cam");
+        var cam = camGo.AddComponent<Camera>();
+        camGo.transform.position = new Vector3(0f, 5f, -20f);
+        var fire = new FireReplacement();
+        try
+        {
+            fire.BuildForTest(faintSrc, cam, 1f / 60f, gamma: true);
+            Assert.That(fire.SmokeVertices, Is.GreaterThan(0), "smoky fire emits Pass 2 smoke mesh");
+            Assert.That(fire.SmokeIndices, Is.GreaterThan(0));
+            int faintVerts = fire.Vertices;
+
+            fire.BuildForTest(strongSrc, cam, 1f / 60f, gamma: true);
+            Assert.That(fire.SmokeVertices, Is.EqualTo(0), "clean strong fire emits 0 smoke vertices");
+            Assert.That(fire.Vertices, Is.GreaterThan(faintVerts), "strong fire emits more flame layers & embers");
+        }
+        finally
+        {
+            fire.Dispose();
+            Object.DestroyImmediate(camGo);
+        }
+    }
+
+    [Test]
+    public void FireCatalogueDropsBsyt05RingAndExcludesTriagedNonFirePrograms()
+    {
+        // bsyt05 p0 foreground braziers remain catalogued; p1/p2/p3 room-wide 184u sconce ring is dropped.
+        Assert.That(FireCatalogue.TryMatch("bsyt05", 0, out var bsyt05P0), Is.True);
+        Assert.That(bsyt05P0.Type, Is.EqualTo(FireType.TempleBrazier));
+        Assert.That(bsyt05P0.HideOnly, Is.False);
+        Assert.That(FireCatalogue.TryMatch("bsyt05", 1, out _), Is.False);
+        Assert.That(FireCatalogue.TryMatch("bsyt05", 2, out _), Is.False);
+        Assert.That(FireCatalogue.TryMatch("bsyt05", 3, out _), Is.False);
+
+        // Triaged non-fire / non-orange / cutscene / puzzle programs remain excluded.
+        Assert.That(FireCatalogue.TryMatch("sins06", 0, out _), Is.False);
+        Assert.That(FireCatalogue.TryMatch("sins06", 8, out _), Is.False);
+        Assert.That(FireCatalogue.TryMatch("bika04", 13, out _), Is.False);
+        Assert.That(FireCatalogue.TryMatch("klyt09", 2, out _), Is.False);
+        Assert.That(FireCatalogue.TryMatch("klyt10", 13, out _), Is.False);
+        Assert.That(FireCatalogue.TryMatch("klyt10", 14, out _), Is.False);
+        Assert.That(FireCatalogue.TryMatch("klyt10", 28, out _), Is.False);
+    }
 }
