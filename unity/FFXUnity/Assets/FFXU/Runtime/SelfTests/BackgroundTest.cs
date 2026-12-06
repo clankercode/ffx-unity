@@ -56,6 +56,11 @@ namespace FFXU.Runtime.SelfTests
         private double _renderSum, _gpuSum;
         private int _renderN, _gpuN;
         private bool _sampling;
+        private readonly SelfTestProgress _stall = new("Background");
+        private string _stage = "boot", _stageWait = "the field with player control";
+        private double _stageLimit = 60;
+        private int _stageVersion;
+        private bool _finished;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -102,6 +107,25 @@ namespace FFXU.Runtime.SelfTests
             _mainRec.Dispose(); _waitFpsRec.Dispose(); _waitPresentRec.Dispose(); _renderRec.Dispose(); _gpuRec.Dispose();
         }
 
+        private void Stage(string stage, double limit, string waiting)
+        {
+            _stage = stage;
+            _stageLimit = limit;
+            _stageWait = waiting;
+            _stageVersion++;
+        }
+
+        private IEnumerator Watch()
+        {
+            while (!_finished)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (_stall.Check(now, _stage, _stageVersion, _stageLimit, _stageWait))
+                { Finish(false, _stall.Message); yield break; }
+                yield return null;
+            }
+        }
+
         private void Update()
         {
             bool prevDrawn = _prevDrawn;
@@ -132,6 +156,8 @@ namespace FFXU.Runtime.SelfTests
 
         private IEnumerator Start()
         {
+            StartCoroutine(Watch());
+            Stage("boot", 60, "the field with player control (use --devsave=7)");
             double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 280);
             while (GameHost.Instance is not { Started: true } host || host.View.Current is not { } s || !s.World.PlayerControl)
             {
@@ -200,6 +226,7 @@ namespace FFXU.Runtime.SelfTests
             long pausedPulled = gameHost.AudioFrames;
 
             // 4. restore: the window mapped and activated again (or the simulation ended), then the first frames
+            Stage("restore", 30, "the window to restore");
             int restoreFrame = Time.frameCount;
             double restoreAt = Time.realtimeSinceStartupAsDouble;
             if (how.StartsWith("real", StringComparison.Ordinal)) power.Restore();
@@ -222,6 +249,7 @@ namespace FFXU.Runtime.SelfTests
             int changedFrame = BackgroundPower.ChangedFrame;
             var applied = BackgroundPower.Applied;
             long rendered = BackgroundPower.RenderedFrames;
+            Stage("restore frames", 10, "the first frame and audio after restore");
             bool pauseReleasedOnChange = !BackgroundPower.GamePausedSent && !gameHost.Game!.IsPaused
                 && !AudioPause.Held && !AudioListener.pause;
             if (pauseMinimized && !pauseReleasedOnChange)
@@ -308,6 +336,7 @@ namespace FFXU.Runtime.SelfTests
 
         private IEnumerator WaitState(WindowState want, Action<bool>? done = null)
         {
+            Stage($"wait {want}", StateWait + 1, $"the window state {want}");
             double until = Time.realtimeSinceStartupAsDouble + StateWait;
             while (BackgroundPower.State != want && Time.realtimeSinceStartupAsDouble < until) yield return null;
             done?.Invoke(BackgroundPower.State == want);
@@ -332,6 +361,7 @@ namespace FFXU.Runtime.SelfTests
         {
             for (int attempt = 0; ; attempt++)
             {
+                Stage($"{p.Name} attempt {attempt}", Math.Max(30, _seconds * 3 + 30), $"the {p.Name} measurement");
                 var want = BackgroundPower.State;
                 int changed = BackgroundPower.ChangedFrame;
                 yield return MeasureOnce(p, host, seconds);
@@ -581,6 +611,7 @@ namespace FFXU.Runtime.SelfTests
 
         private void Finish(bool ok, string why)
         {
+            _finished = true;
             BackgroundPower.TestUnityFocus = null;
             BackgroundPower.TestProbe = null;
             string line = $"ffx selftest: {(ok ? "PASS" : "FAIL")} (selftest-background: {why})";

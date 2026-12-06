@@ -23,6 +23,7 @@ namespace FFXU.Runtime.SelfTests
         private int _shotFrames, _wantW, _wantH;
         private bool _want, _resize;
         private string _shot = "";
+        private readonly SelfTestProgress _stall = new("Display");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -73,6 +74,13 @@ namespace FFXU.Runtime.SelfTests
         {
             if (_phase == Phase.Done) return;
             double now = Time.realtimeSinceStartupAsDouble;
+            if (_phase == Phase.Settle)
+            {
+                if (_stall.Check(now, (int)_phase, 0, 15, "the display size to settle"))
+                { Finish(false, _stall.Message); return; }
+            }
+            else if (_stall.Check(now, (int)_phase, Time.frameCount, "the display screenshot frames"))
+            { Finish(false, _stall.Message); return; }
             if (_phase == Phase.Settle && _resize)
             {
                 var saved = UserSettings.Load(Paths.Data);

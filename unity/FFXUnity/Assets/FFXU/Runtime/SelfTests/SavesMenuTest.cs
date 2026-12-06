@@ -54,7 +54,7 @@ namespace FFXU.Runtime
             Phase.BattleWait => 45,                     // the battle's map and its commands
             Phase.Prompt2 or Phase.BattleRenameAccept => 56,  // a 50 s picture hold, then the press
             Phase.QuitAsked => 135,                     // the save, then the quit (its own 130 s check)
-            _ => 6,
+            _ => 5,
         };
         private Phase _phase;
         private bool _done, _quit, _battle;
@@ -65,6 +65,7 @@ namespace FFXU.Runtime
         private FfxGame? _game;
         private GameHost? _host;
         private Ui? _ui;
+        private readonly SelfTestProgress _stall = new("SavesMenu");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -114,13 +115,17 @@ namespace FFXU.Runtime
                     + $"selected {page.Selected?.Label}, status '{page.Status}', notice '{ui.SaveNotice}'");
                 return;
             }
-            if (now - _at > StepLimit(_phase))
+            double stepLimit = StepLimit(_phase);
+            if (_stall.CheckElapsed(now - _at, (int)_phase, stepLimit, () =>
             {
                 var w = s.World;
-                Finish(false, $"stuck in {_phase} for {now - _at:F0} s: map {w.Map:x}, control {w.PlayerControl}, battle {w.Battle}, "
+                return $"the saves-menu {_phase} step to finish (map {w.Map:x}, control {w.PlayerControl}, battle {w.Battle}, "
                     + $"loading {w.MapLoading}, save {game.SaveAvailability}, load {game.LoadAvailability}, busy {ui.SaveBusy}, "
                     + $"menu {ui.Pause.Screen}, page listed {page.Listed} zone {page.ZoneName}, selected {page.Selected?.Label}, "
-                    + $"status '{page.Status}', notice '{ui.SaveNotice}'");
+                    + $"status '{page.Status}', notice '{ui.SaveNotice}')";
+            }))
+            {
+                Finish(false, _stall.Message);
                 return;
             }
             if (ui.SaveNoticeSeq != _notices)

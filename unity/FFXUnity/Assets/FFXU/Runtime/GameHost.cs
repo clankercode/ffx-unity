@@ -96,16 +96,21 @@ namespace FFXU.Runtime
 
         internal static bool UsesSetup => !Boot.QuitAfterBoot() && !IsToolRun() && !GameSettings.Flag("no-game");
 
-        private static bool IsToolRun()
+        /// <summary>
+        /// The command-line half of the tool-run rule, from Boot's one self-ending list. --selftest-firstrun is the one
+        /// exception: it is a self-test, but it must enter the real setup flow rather than bypass it.
+        /// </summary>
+        internal static bool IsToolRun(string[] args)
         {
-            foreach (var arg in Environment.GetCommandLineArgs())
+            foreach (var arg in args)
                 if (!arg.StartsWith("--selftest-firstrun", StringComparison.Ordinal)
-                    && (arg.StartsWith("--selftest", StringComparison.Ordinal) || arg.StartsWith("--bench", StringComparison.Ordinal)
-                        || arg.StartsWith("--shot", StringComparison.Ordinal) || arg.StartsWith("--ux-shots", StringComparison.Ordinal)
-                        || arg.StartsWith("--world-frame-times", StringComparison.Ordinal))) return true;
-            return GameSettings.Int("devsave", 0) != 0 || GameSettings.Flag("skip-opening")
-                || GameSettings.Arg("loadpack") != null;
+                    && Boot.IsSelfEndingArg(arg)) return true;
+            return false;
         }
+
+        private static bool IsToolRun() =>
+            IsToolRun(Environment.GetCommandLineArgs()) || GameSettings.Int("devsave", 0) != 0 || GameSettings.Flag("skip-opening")
+            || GameSettings.Arg("loadpack") != null;
 
         internal bool StartPrepared(string gameDir) => StartGame(gameDir, 0, true);
 
