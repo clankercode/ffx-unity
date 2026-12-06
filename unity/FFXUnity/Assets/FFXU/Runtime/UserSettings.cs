@@ -53,6 +53,10 @@ namespace FFXU.Runtime
         // lane B11 (viewport): Settings › Display › Cutscene width, the widest picture a cutscene shows on an ultrawide
         // window (0 16:9, 1 21:9, 2 Full; Viewport.CutsceneWidth). Command line: --cutscene-width=16:9|21:9|full.
         public int CutsceneWidth;
+        // lane B84 (battle-hud): Settings › Display › UI layout, how wide the UI lays out on widescreen
+        // (0 Full width = corners like build 060, 1 Wide HUD / 21:9 menus, 2 21:9 box, 3 16:9 box; UI.UiLayout).
+        // Command line: --ui-layout=full|wide-hud|21:9|16:9 (alias --ui-width).
+        public int UiLayout;
         public bool VSync, Glow = true, SkipIntro, AutoHideCursor = true, ShowFps;
         public float RenderScale = 1f, Brightness = 1f, Master = 1f, Music = 1f, Effects = 1f, Voice = 1f, UiScale = 1f;
         // The audio page: Movies scales a replacement movie's own soundtrack; Background is the share of the volume
@@ -274,6 +278,7 @@ namespace FFXU.Runtime
             run.MenuBackground = MenuBackground.WithOverrides(arg);
             run.Upscale = (Upscale ?? new Looks.Upscale.UpscaleSettings()).WithOverrides(arg, flag);
             if (Viewport.ParseCutsceneWidth(arg("cutscene-width")) is { } cap) run.CutsceneWidth = (int)cap;
+            if (UI.SafeArea.ParseLayout(arg("ui-layout") ?? arg("ui-width")) is { } uiLayout) run.UiLayout = (int)uiLayout;
             if (DevPanelScale.ParseMultiplier(arg("dev-panel-scale")) is { } devScale) run.DeveloperPanelScale = devScale;
             run.Clamp();
             return run;
@@ -322,6 +327,7 @@ namespace FFXU.Runtime
             if (Underwater < Looks.Underwater.UnderwaterLook.Off || Underwater > Looks.Underwater.UnderwaterLook.Atmospheric)
                 Underwater = Looks.Underwater.UnderwaterLook.On;
             CutsceneWidth = Mathf.Clamp(CutsceneWidth, 0, 2);
+            UiLayout = Mathf.Clamp(UiLayout, 0, UI.SafeArea.LayoutNames.Length - 1);
             TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);
             VoiceLanguage = LanguageOverride(VoiceLanguage, "", VoiceLanguages);
             Keys ??= Array.Empty<int>();

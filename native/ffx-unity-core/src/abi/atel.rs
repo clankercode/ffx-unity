@@ -229,3 +229,30 @@ pub unsafe extern "C" fn ffxu_atel_block_checksum(
     }))
     .unwrap_or(0)
 }
+
+// ---- Lane C2 (atel-vm): the record the C# Atel VM replays -----------------------------------------
+
+/// Records `Script_Run` and `AtelDecodeSignal` from the next boot on (before `ffxu_start`; `--shadow`).
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_enable_atel_shadow() {
+    crate::atel_shadow::enable();
+}
+
+/// The Atel record of the update that ended at the boundary whose snapshot counts `update`
+/// (`native/include/ffx_unity_atel.h`), held until the next call. 1 when kept, 0 otherwise (`out`
+/// cleared; the record is off, or the update is older than the last eight).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_atel_shadow_log(update: u32, out: *mut Buf) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: the caller supplies a writable ffxu_buf or null.
+        let Some(out_ref) = (unsafe { out.as_mut() }) else {
+            return 0;
+        };
+        *out_ref = Buf::default();
+        let found = crate::atel_shadow::copy_log(update, |log| {
+            *out_ref = Buf::from_slice(log);
+        });
+        i32::from(found)
+    }))
+    .unwrap_or(0)
+}
