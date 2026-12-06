@@ -70,6 +70,12 @@ namespace FFXU.Runtime.UI
         /// given pixel size (null when the room has none yet). Ui sets both.</summary>
         internal Func<PlaceText> ReadInfo;
         internal Func<int, int, Texture?>? DrawStill;
+        /// <summary>Lane B111: the pixel size of the rail's map frame as laid out now ((0, 0) before the first layout).</summary>
+        internal (int Width, int Height) StillSize => _info.StillSize();
+        /// <summary>Lane B111: set by Ui; run when the rail's size changed while the menu was shut, so that the room's still
+        /// is made again for the new size before the next open.</summary>
+        internal Action? StillResized;
+        private void InfoResized() { if (!_open) StillResized?.Invoke(); }
         private readonly OptionsPanel _options;
         private readonly PcMenuBackdrop _background;
         private readonly string[][] _rows = { HomeLabels, null, new string[4], new string[3], new string[2], QuitRows, Array.Empty<string>() };
@@ -155,6 +161,7 @@ namespace FFXU.Runtime.UI
             var body = new VisualElement(); body.AddToClassList("pc-body"); _box.Add(body);
             _rail = new VisualElement(); _rail.AddToClassList("pc-rail"); body.Add(_rail);
             _info = new PauseInfoView(_rail, Ui.Label(_rail, "pc-wordmark", "FFX Unity"), (w, h) => DrawStill?.Invoke(w, h));
+            _info.Resized += InfoResized;
             _categories = ui.Menu(_rail, "pc-categories");
             _categories.Present(OptionsPanel.Categories, 0, local: _category);
             var content = new VisualElement(); content.AddToClassList("pc-content"); body.Add(content);
