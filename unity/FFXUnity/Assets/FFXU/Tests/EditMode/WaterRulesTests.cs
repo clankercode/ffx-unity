@@ -232,5 +232,135 @@ namespace FFXU.Tests
             }
             finally { System.IO.Directory.Delete(dir, true); }
         }
+
+        // ---- lane B127: the mirror only where the water shows ---------------------------------------------------------
+
+        private static WaterRules.Visibility Run(WaterRules.Visibility v, float share, int times)
+        {
+            for (int i = 0; i < times; i++) v = WaterRules.NextVisibility(v, share);
+            return v;
+        }
+
+        [Test]
+        public void HiddenWaterStopsTheMirrorAfterARunOfResults()
+        {
+            var v = WaterRules.Visibility.Unknown;
+            Assert.That(v.Shown, Is.True, "with no result yet the mirror draws (never a missing one)");
+            v = Run(v, 0, WaterRules.HideAfter - 1);
+            Assert.That(v.Shown, Is.True, "one result short of the run: still drawn (no flicker from a single frame)");
+            v = WaterRules.NextVisibility(v, 0);
+            Assert.That(v.Shown, Is.False, "a run of hidden results stops it");
+            v = Run(v, 0, 100);
+            Assert.That(v.Shown, Is.False);
+        }
+
+        [Test]
+        public void WaterThatReappearsBringsTheMirrorBackAtOnce()
+        {
+            var v = Run(WaterRules.Visibility.Unknown, 0, WaterRules.HideAfter * 2);
+            Assert.That(v.Shown, Is.False);
+            v = WaterRules.NextVisibility(v, WaterRules.MinScreenCoverage);
+            Assert.That(v.Shown, Is.True, "one result that sees the water is enough");
+            Assert.That(v.HiddenRun, Is.EqualTo(0));
+            Assert.That(WaterRules.NextVisibility(v, float.NaN).Shown, Is.True, "no reading: drawn");
+        }
+
+        [Test]
+        public void PartlyHiddenWaterKeepsTheMirrorAndASliverKeepsTheState()
+        {
+            // a deck over most of the water, the rest still in view: drawn
+            var v = Run(WaterRules.Visibility.Unknown, .05f, 50);
+            Assert.That(v.Shown, Is.True);
+            // a sliver between the two thresholds keeps whatever the state was: no switching on a deck's edge
+            float sliver = WaterRules.MinScreenCoverage * .75f;
+            Assert.That(Run(v, sliver, 50).Shown, Is.True, "shown stays shown");
+            var hidden = Run(WaterRules.Visibility.Unknown, 0, WaterRules.HideAfter);
+            Assert.That(hidden.Shown, Is.False);
+            Assert.That(Run(hidden, sliver, 50).Shown, Is.False, "hidden stays hidden");
+            // alternating hidden and sliver results never complete a hidden run
+            var flicker = WaterRules.Visibility.Unknown;
+            for (int i = 0; i < 50; i++) flicker = WaterRules.NextVisibility(flicker, i % 2 == 0 ? 0 : sliver);
+            Assert.That(flicker.Shown, Is.True);
+        }
+
+        [Test]
+        public void ACameraCutStartsOverAndTheMirrorFadesIn()
+        {
+            Assert.That(WaterRules.CameraCut(Vector3.zero, Vector3.forward, new Vector3(0, 0, 1), Vector3.forward), Is.False,
+                "walking: no cut");
+            Assert.That(WaterRules.CameraCut(Vector3.zero, Vector3.forward, new Vector3(100, 0, 0), Vector3.forward), Is.True,
+                "a jump of 10 m");
+            Assert.That(WaterRules.CameraCut(Vector3.zero, Vector3.forward, Vector3.zero, Vector3.right), Is.True, "a 90° turn");
+            Assert.That(WaterRules.CameraCut(Vector3.zero, Vector3.forward, Vector3.zero,
+                Quaternion.Euler(0, 5, 0) * Vector3.forward), Is.False, "a slow pan");
+            Assert.That(WaterRules.Fade(0), Is.EqualTo(0));
+            Assert.That(WaterRules.Fade(WaterRules.FadeIn * .5f), Is.EqualTo(.5f).Within(1e-4f));
+            Assert.That(WaterRules.Fade(WaterRules.FadeIn), Is.EqualTo(1));
+            Assert.That(WaterRules.Fade(float.PositiveInfinity), Is.EqualTo(1), "first frame in a room: full at once");
+            float last = 0;
+            for (float t = 0; t <= WaterRules.FadeIn; t += .01f)
+            {
+                Assert.That(WaterRules.Fade(t), Is.GreaterThanOrEqualTo(last));
+                last = WaterRules.Fade(t);
+            }
+        }
+
+        [Test]
+        public void WaterIsSeenOnlyWhereTheRayMeetsItBeforeTheScene()
+        {
+            var areas = new List<Rect> { Rect.MinMaxRect(-100, -100, 100, 100) };
+            var eye = new Vector3(0, 50, -150);
+            // the floor under the water, beyond the surface: water seen
+            Assert.That(WaterRules.WaterSeen(eye, new Vector3(0, -20, 50), false, 0, areas), Is.True);
+            // a deck above the water in front of it (Luca's Number 5 Dock): hidden
+            Assert.That(WaterRules.WaterSeen(eye, new Vector3(0, 10, -50), false, 0, areas), Is.False);
+            // the water's own surface counts as water
+            Assert.That(WaterRules.WaterSeen(eye, new Vector3(0, .5f, 50), false, 0, areas), Is.True);
+            // the sky beyond, looking down past the sheet: hit outside every sheet
+            Assert.That(WaterRules.WaterSeen(eye, new Vector3(0, -20, 5000), true, 0, areas), Is.False);
+            // the sky beyond a sheet the ray crosses: seen
+            Assert.That(WaterRules.WaterSeen(eye, new Vector3(0, -1, 100), true, 0, areas), Is.True);
+            // looking up, or the eye under the plane: never
+            Assert.That(WaterRules.WaterSeen(eye, new Vector3(0, 80, 50), true, 0, areas), Is.False);
+            Assert.That(WaterRules.WaterSeen(new Vector3(0, -5, 0), new Vector3(0, -20, 50), false, 0, areas), Is.False);
+        }
+
+        [Test]
+        public void TheMirrorIsCulledToTheWatersPartOfTheView()
+        {
+            var view = Matrix4x4.Scale(new Vector3(1, 1, -1)) * Matrix4x4.TRS(new Vector3(0, 10, 0), Quaternion.identity, Vector3.one).inverse;
+            var proj = Matrix4x4.Perspective(90f, 1f, 0.5f, 5000f);
+            var vp = proj * view;
+            var rect = WaterRules.EmptyRect;
+            Assert.That(WaterRules.ScreenRect(vp, Rect.MinMaxRect(-5000, -5000, 5000, 5000), 0, ref rect), Is.True);
+            Assert.That(rect.x, Is.EqualTo(-1).Within(1e-3f));
+            Assert.That(rect.z, Is.EqualTo(1).Within(1e-3f));
+            Assert.That(rect.y, Is.EqualTo(-1).Within(1e-3f), "the sea fills the lower half");
+            Assert.That(rect.w, Is.EqualTo(0).Within(.01f), "up to the horizon");
+            // the culling keeps the lower half (with the ripple's margin): a point high in the sky is out of it
+            var cull = WaterRules.CullingFor(rect, proj) * view;
+            var sky = cull * new Vector4(0, 900, 1000, 1);
+            Assert.That(sky.y / sky.w, Is.GreaterThan(1), "the sky above the water's rectangle is culled");
+            var sea = cull * new Vector4(0, 0, 100, 1);
+            Assert.That(Mathf.Abs(sea.y / sea.w), Is.LessThanOrEqualTo(1), "what lies over the water stays");
+            // no water in view: no rectangle
+            var none = WaterRules.EmptyRect;
+            Assert.That(WaterRules.ScreenRect(vp, Rect.MinMaxRect(-100, -500, 100, -10), 0, ref none), Is.False);
+            // an empty rectangle leaves the projection as it is
+            Assert.That(WaterRules.CullingFor(WaterRules.EmptyRect, proj), Is.EqualTo(proj));
+        }
+
+        [Test]
+        public void LowLeavesSmallAndSunkenPartsOutOfTheMirror()
+        {
+            var eye = new Vector3(0, 30, 0);
+            float ppu = 270 / (2 * Mathf.Tan(30 * Mathf.Deg2Rad)); // a quarter-size mirror of 1080p, 60° view
+            Assert.That(WaterRules.MirrorSkips(new Vector3(0, -20, 50), 5, eye, 0, ppu, 0), Is.True,
+                "wholly under the water: never in the mirror (both qualities)");
+            Assert.That(WaterRules.MirrorSkips(new Vector3(0, -2, 50), 5, eye, 0, ppu, 0), Is.False, "breaks the surface: kept");
+            Assert.That(WaterRules.MirrorSkips(new Vector3(0, 5, 3000), 1, eye, 0, ppu, 4), Is.True, "a far pebble: left out");
+            Assert.That(WaterRules.MirrorSkips(new Vector3(0, 20, 100), 30, eye, 0, ppu, 4), Is.False, "a near hut: kept");
+            Assert.That(WaterRules.MirrorSkips(new Vector3(0, 5, 3000), 1, eye, 0, ppu, 0), Is.False, "High keeps everything above");
+        }
     }
 }

@@ -76,6 +76,11 @@ namespace FFXU.Runtime.Looks.Water
             // the physical reflectance (0.04) is faint from the game's high cameras: a stronger step for the owner to judge
             new Option("reflections-planar-strong", WaterLook.ClearReflections, f0: .15f),
         };
+        /// <summary>Lane B127, cost runs only: the mirror with nothing in it, and High with the visibility test off.</summary>
+        private static readonly Option ProbeEmpty = new Option("probe-empty-mirror", WaterLook.ClearReflections);
+        private static readonly Option HighNoVis = new Option("reflections-planar-high-novis", WaterLook.ClearReflections);
+        private static readonly bool GateDefault = GameSettings.Arg("water-vis")?.ToLowerInvariant() is not ("off" or "0");
+
         private static readonly Option[] Views =
         {
             new Option("view-floor-share", WaterLook.ClearReflections, debug: 1),
@@ -175,6 +180,17 @@ namespace FFXU.Runtime.Looks.Water
             {
                 var at = eye.transform.position + eye.transform.forward * 30;
                 Log(FormattableString.Invariant($"camera: at {eye.transform.position:F1}, looking at {at:F1}; plane centre ({plane?.Area.center.x:F1}, {plane?.Height:F1}, {plane?.Area.center.y:F1})"));
+            }
+            // lane B127: --water-census=S: the mirror over one camera path with the visibility test off, then on
+            int census = GameSettings.Int("water-census", 0);
+            if (census > 0)
+            {
+                if (plane == null || StateView3D.ClassicCamera == null) { Finish(true, "census: no mirror plane, no mirror (0 frames either way)"); yield break; }
+                if (_dir != null) HideUi();
+                WaterRuntime.MirrorHeld = false;
+                yield return Census(runtime, world, census);
+                Finish(true, "census");
+                yield break;
             }
             // --water-cam takes one camera, or several separated by ';': the first gives the stills of every option, each
             // further one only the game's water and the planar mirror (to look for a view)
@@ -278,6 +294,16 @@ namespace FFXU.Runtime.Looks.Water
                 host.Game!.SetSpeed(1);
             }
 
+            // ---- lane B127: the mirror only where the water shows ------------------------------------------------------
+            bool visChecked = false;
+            if (plane != null && MirrorWanted(world) && runtime.VisibilityGate && _dir == null)
+            {
+                string? fail = null;
+                yield return Visibility(runtime, world, e => fail = e);
+                if (fail != null) { Finish(false, "visibility: " + fail); yield break; }
+                visChecked = true;
+            }
+
             // ---- pictures and clips -------------------------------------------------------------------------------------
             int clip = GameSettings.Int("water-clip", 0);
             if (_dir != null)
@@ -308,7 +334,169 @@ namespace FFXU.Runtime.Looks.Water
             // ---- the cost ---------------------------------------------------------------------------------------------
             int cost = GameSettings.Int("water-cost", 0);
             if (cost > 0) yield return Cost(runtime, cost);
-            Finish(true, "water: switch" + (f7Checked ? ", F7" : "") + ", x1/x2/x4" + (_dir != null ? ", pictures" : "") + (cost > 0 ? ", cost" : ""));
+            Finish(true, "water: switch" + (f7Checked ? ", F7" : "") + ", x1/x2/x4" + (visChecked ? ", visibility" : "")
+                + (_dir != null ? ", pictures" : "") + (cost > 0 ? ", cost" : ""));
+        }
+
+        // ---- lane B127: the visibility test, live --------------------------------------------------------------------
+
+        private GameObject? _occluder;
+
+        /// <summary>
+        /// An opaque card right in front of the camera, over the whole view (<paramref name="cover"/> 1), the left half
+        /// (2), the right half (3), or none (0): it writes depth like any wall, so the water behind it is hidden.
+        /// </summary>
+        private void Cover(int cover)
+        {
+            var cam = StateView3D.ClassicCamera;
+            if (cover == 0 || cam == null) { if (_occluder != null) _occluder.SetActive(false); return; }
+            if (_occluder == null)
+            {
+                _occluder = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                _occluder.name = "FFXU water check: occluder";
+                if (_occluder.TryGetComponent<Collider>(out var col)) Destroy(col);
+                var shader = Shader.Find("FFXU/Classic/Map");
+                if (shader != null) _occluder.GetComponent<Renderer>().sharedMaterial = new Material(shader);
+            }
+            _occluder.SetActive(true);
+            float d = cam.nearClipPlane * 4;
+            float h = 2 * d * Mathf.Tan(cam.fieldOfView * .5f * Mathf.Deg2Rad) * 1.2f, w = h * cam.aspect * 1.2f;
+            var t = _occluder.transform;
+            float side = cover == 2 ? -.25f : cover == 3 ? .25f : 0;
+            t.SetPositionAndRotation(cam.transform.position + cam.transform.forward * d + cam.transform.right * (side * w),
+                cam.transform.rotation);
+            t.localScale = new Vector3(cover == 1 ? w : w * .5f, h, 1);
+        }
+
+        /// <summary>
+        /// The visibility test live: the water hidden (the mirror stops within a few frames), partly hidden (it keeps
+        /// drawing while the water still shows) and back (it draws again within a few frames, fading in, never stale).
+        /// </summary>
+        private IEnumerator Visibility(WaterRuntime r, StateView3D world, Action<string> fail)
+        {
+            Use(r, Options[3]);
+            Cover(0);
+            yield return Frames(10, "vis-open");
+            float open = r.VisibleShare;
+            Log(FormattableString.Invariant($"visibility: open view, water in {open:P1} of the view, {r.VisibilityResults} results"));
+            if (r.VisibilityResults == 0) { fail("no visibility results came back"); yield break; }
+            if (!r.VisibilityState.Shown || r.MirrorFrame < Time.frameCount - 1) { fail("the water shows but the mirror did not draw"); yield break; }
+
+            // hidden: the whole view behind a card
+            Cover(1);
+            int frames = 0, stopAt = -1;
+            while (frames < 60)
+            {
+                yield return null;
+                frames++;
+                Progress("vis-hidden");
+                if (r.HiddenFrame >= Time.frameCount - 1) { stopAt = frames; break; }
+            }
+            if (stopAt < 0) { fail(FormattableString.Invariant($"hidden: the mirror still drew after {frames} frames (water share {r.VisibleShare:P1})")); yield break; }
+            int hiddenDrawn = 0;
+            for (int i = 0; i < 30; i++)
+            {
+                yield return null;
+                Progress("vis-hidden-hold");
+                if (r.MirrorFrame >= Time.frameCount - 1) hiddenDrawn++;
+            }
+            Log(FormattableString.Invariant($"visibility: hidden: the mirror stopped after {stopAt} frames, then drew in {hiddenDrawn} of 30 (share {r.VisibleShare:P1})"));
+            if (hiddenDrawn > 0) { fail($"hidden: the mirror drew in {hiddenDrawn} of 30 frames"); yield break; }
+
+            // partly hidden: half the view behind the card; where water still shows, the mirror must draw every frame
+            bool partChecked = false;
+            foreach (int half in new[] { 2, 3 })
+            {
+                Cover(half);
+                yield return Frames(12, "vis-part");
+                int drawn = 0, wanted = 0;
+                for (int i = 0; i < 30; i++)
+                {
+                    yield return null;
+                    Progress("vis-part");
+                    if (r.VisibleShare >= WaterRules.MinScreenCoverage) wanted++;
+                    if (r.MirrorFrame >= Time.frameCount - 1) drawn++;
+                }
+                string which = half == 2 ? "left" : "right";
+                Log(FormattableString.Invariant($"visibility: {which} half hidden: water in {r.VisibleShare:P1}, the mirror drew in {drawn} of 30"));
+                if (wanted == 30)
+                {
+                    if (drawn < 30) { fail($"partly hidden ({which}): the water shows but the mirror drew in {drawn} of 30"); yield break; }
+                    partChecked = true;
+                }
+            }
+            if (!partChecked) Log("visibility: neither half left enough water in view to check the partial case");
+
+            // back: hide it again, then take the card away
+            Cover(1);
+            yield return Frames(40, "vis-rehide");
+            if (r.HiddenFrame < Time.frameCount - 1) { fail("hidden again: the mirror did not stop"); yield break; }
+            Cover(0);
+            int back = -1;
+            float first = -1;
+            for (int i = 1; i <= 20; i++)
+            {
+                yield return null;
+                Progress("vis-back");
+                if (r.MirrorFrame >= Time.frameCount - 1 && back < 0)
+                {
+                    back = i;
+                    first = r.MirrorStrength;
+                    // never a stale picture: the water may read the mirror only on a frame it was drawn
+                    if (r.MirrorFrame != Time.frameCount) { fail("back: the mirror read on a frame it was not drawn"); yield break; }
+                }
+            }
+            if (back < 0) { fail("back: the mirror did not draw again within 20 frames"); yield break; }
+            yield return Seconds(WaterRules.FadeIn + .1, "vis-fade");
+            float full = r.MirrorStrength;
+            Log(FormattableString.Invariant($"visibility: back: the mirror drew again after {back} frame(s), strength {first:F2} then {full:F2}"));
+            if (first >= .99f) { fail("back: the mirror came back at full strength at once (no fade)"); yield break; }
+            if (full < .99f) { fail(FormattableString.Invariant($"back: the fade did not finish ({full:F2})")); yield break; }
+        }
+
+        /// <summary>
+        /// Lane B127: <c>--water-census=S</c>. The same camera path twice (a full turn about the room's own camera over S
+        /// seconds, its pitch kept), first with the visibility test off, then on: frames, mirror frames, frames the test
+        /// skipped, and the mirror's own main-thread work per frame (<c>ffx water census:</c> lines).
+        /// </summary>
+        private IEnumerator Census(WaterRuntime r, StateView3D world, int seconds)
+        {
+            var cam = StateView3D.ClassicCamera!;
+            var from = cam.transform.position;
+            var fwd = cam.transform.forward;
+            float pitch = Mathf.Asin(Mathf.Clamp(fwd.y, -1, 1));
+            float yaw0 = Mathf.Atan2(fwd.x, fwd.z);
+            Use(r, Options[3]);
+            Log(FormattableString.Invariant($"census: {world.MapLevel}, camera {from:F1}, pitch {pitch * Mathf.Rad2Deg:F0} deg, {seconds} s per pass"));
+            foreach (bool gate in new[] { false, true })
+            {
+                r.VisibilityGate = gate;
+                world.CloseUp = (from, from + fwd * 30);
+                yield return Seconds(1, "census-settle");
+                int frames = 0, drawn = 0, hidden = 0, wanted = 0;
+                double ms = 0;
+                double start = Time.realtimeSinceStartupAsDouble;
+                while (true)
+                {
+                    double t = (Time.realtimeSinceStartupAsDouble - start) / seconds;
+                    if (t >= 1) break;
+                    float yaw = yaw0 + (float)t * 2 * Mathf.PI;
+                    var dir = new Vector3(Mathf.Sin(yaw) * Mathf.Cos(pitch), Mathf.Sin(pitch), Mathf.Cos(yaw) * Mathf.Cos(pitch));
+                    world.CloseUp = (from, from + dir * 30);
+                    yield return null;
+                    frames++;
+                    Progress("census");
+                    if (r.MirrorFrame >= Time.frameCount - 1) { drawn++; ms += r.MirrorMs; }
+                    if (r.HiddenFrame >= Time.frameCount - 1) hidden++;
+                    if (r.VisibleShare >= WaterRules.MinScreenCoverage) wanted++;
+                }
+                string line = FormattableString.Invariant(
+                    $"{(gate ? "after" : "before")}: {frames} frames, mirror in {drawn}, skipped as hidden {hidden}, water seen in {wanted}; mirror work {ms / Math.Max(1, frames):F3} ms per frame ({ms / Math.Max(1, drawn):F3} per mirror)");
+                Debug.Log("ffx water census: " + world.MapLevel.Trim('/').Replace('/', '-') + " " + line);
+                _report.AppendLine("census " + line);
+            }
+            r.VisibilityGate = GateDefault;
+            world.CloseUp = null;
         }
 
         /// <summary>
@@ -480,17 +668,21 @@ namespace FFXU.Runtime.Looks.Water
             var gpu = Recorder(ProfilerCategory.Render, "GPU Frame Time");
             var timings = new FrameTiming[1];
             var lines = new List<string>();
-            // classic first and last: the drift of the box over the run shows against the two
-            var order = new List<Option>(Options) { Options[0] };
+            // classic first and last: the drift of the box over the run shows against the two. Lane B127: also the mirror
+            // with nothing in it (its camera's fixed cost) and High with the visibility test off (what it costs to run)
+            var order = new List<Option>(Options) { ProbeEmpty, HighNoVis, Options[0] };
             try
             {
                 foreach (var o in order)
                 {
                     Use(runtime, o);
+                    runtime.Probe = o.Name == ProbeEmpty.Name ? 1 : 0;
+                    runtime.VisibilityGate = o.Name != HighNoVis.Name && GateDefault;
                     yield return Seconds(1.5, "cost-" + o.Name + "-warm");
                     var work = new List<double>(8192); var renderMs = new List<double>(8192);
                     var gpuMs = new List<double>(8192); var gap = new List<double>(8192);
-                    int mirror = 0;
+                    int mirror = 0, hidden = 0, culled = 0;
+                    double mirrorMs = 0;
                     double end = Time.realtimeSinceStartupAsDouble + seconds;
                     while (Time.realtimeSinceStartupAsDouble < end)
                     {
@@ -508,11 +700,13 @@ namespace FFXU.Runtime.Looks.Water
                             if (FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].gpuFrameTime > 0) g = timings[0].gpuFrameTime;
                         }
                         if (g > 0) gpuMs.Add(g);
-                        if (runtime.MirrorFrame >= Time.frameCount - 1) mirror++;
+                        if (runtime.MirrorFrame >= Time.frameCount - 1) { mirror++; mirrorMs += runtime.MirrorMs; culled += runtime.LowCulled; }
+                        if (runtime.HiddenFrame >= Time.frameCount - 1) hidden++;
                         Progress("cost-" + o.Name);
                     }
                     string line = FormattableString.Invariant(
-                        $"{o.Name} ({gap.Count} frames, mirror in {mirror}): main work {Stat(work)}; render {Stat(renderMs)}; gpu {Stat(gpuMs)}; gap {Stat(gap)} ({Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType})");
+                        $"{o.Name} ({gap.Count} frames, mirror in {mirror}): main work {Stat(work)}; render {Stat(renderMs)}; gpu {Stat(gpuMs)}; gap {Stat(gap)} ({Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType})")
+                        + FormattableString.Invariant($"; hidden {hidden}; mirror call {(mirror > 0 ? mirrorMs / mirror : 0):F3} ms; parts left out {(mirror > 0 ? (double)culled / mirror : 0):F0}");
                     lines.Add(line);
                     Debug.Log("ffx water cost: " + line);
                     _report.AppendLine("cost " + line);
@@ -520,6 +714,8 @@ namespace FFXU.Runtime.Looks.Water
             }
             finally
             {
+                runtime.Probe = 0;
+                runtime.VisibilityGate = GateDefault;
                 foreach (var r in new[] { main, present, gfxWait, fpsWait, render, gpu }) if (r.Valid) r.Dispose();
                 Application.targetFrameRate = was;
                 QualitySettings.vSyncCount = vsync;
@@ -652,11 +848,13 @@ namespace FFXU.Runtime.Looks.Water
             StopAllCoroutines();
             _host?.Game?.SetSpeed(1);
             if (StateView3D.Instance is { } w) w.CloseUp = null;
+            if (_occluder != null) Destroy(_occluder);
             WaterRuntime.MirrorHeld = false;
             GameStateView.Frozen = false;
             if (WaterRuntime.Instance is { } r)
             {
                 r.Override = null; r.MethodOverride = null; r.QualityOverride = null; r.ClarityOverride = null; r.DebugView = 0; r.F0Override = null;
+                r.Probe = 0; r.VisibilityGate = GateDefault;
             }
             if (_dir != null) File.WriteAllText(Path.Combine(_dir, "report.txt"), _report.ToString());
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} (water: {why})");

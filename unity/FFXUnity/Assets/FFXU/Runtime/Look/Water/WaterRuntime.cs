@@ -66,6 +66,19 @@ namespace FFXU.Runtime.Looks.Water
         public WaterRules.Clarity? ClarityOverride;
         /// <summary>A check may force the reflectance looking straight down (null: <see cref="F0"/>).</summary>
         public float? F0Override;
+        /// <summary>
+        /// Lane B127: skip the mirror while the visibility test finds the water hidden (a deck, a floor, a wall in front of
+        /// it). <c>--water-vis=off</c> turns it off for the run (the census's "before"); a check may set it.
+        /// </summary>
+        public bool VisibilityGate = GameSettings.Arg("water-vis")?.ToLowerInvariant() is not ("off" or "0");
+        /// <summary>Lane B127, for the cost runs: 1 draws the mirror with nothing in it (the camera's fixed cost alone).</summary>
+        internal int Probe;
+        /// <summary>
+        /// Lane B127: Low's coarser cull: the mirror leaves out map parts smaller than this many pixels of its own picture
+        /// (<c>--water-low-cull=PX</c>; 0 keeps everything). High keeps everything.
+        /// </summary>
+        internal static readonly float LowCullPixels = GameSettings.Arg("water-low-cull") is { } lc && float.TryParse(lc,
+            System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float lcv) ? Mathf.Max(0, lcv) : 4;
         /// <summary>For the checks: 0 normal, 1 the floor's share, 2 the reflection's share (grey).</summary>
         public int DebugView = GameSettings.Arg("water-debug")?.ToLowerInvariant() switch
         {
@@ -103,6 +116,19 @@ namespace FFXU.Runtime.Looks.Water
         /// </summary>
         internal static bool MirrorHeld;
         internal Vector2Int MirrorSize => _rt != null ? new Vector2Int(_rt.width, _rt.height) : Vector2Int.zero;
+        /// <summary>Lane B127: the last frame the visibility test kept the mirror from drawing (the water is hidden).</summary>
+        internal int HiddenFrame { get; private set; } = -1;
+        /// <summary>Lane B127: the last visibility result (the share of the view where water shows; -1 none yet).</summary>
+        internal float VisibleShare { get; private set; } = -1;
+        /// <summary>Lane B127: the visibility test's state (shown, and hidden results in a row).</summary>
+        internal WaterRules.Visibility VisibilityState => _vis;
+        /// <summary>Lane B127: the mirror's strength this frame (its fade-in after the water reappears).</summary>
+        internal float MirrorStrength { get; private set; } = 1;
+        /// <summary>Lane B127: main-thread work of the last mirror drawn (ms) and the map parts Low's cull left out.</summary>
+        internal double MirrorMs { get; private set; }
+        internal int LowCulled { get; private set; }
+        /// <summary>Lane B127: visibility results received (for the checks: the test runs).</summary>
+        internal int VisibilityResults { get; private set; }
         internal string Room => _level;
 
         /// <summary>The share of a part's seabed triangles mirrored onto the land at which it is the game's reflection.</summary>
@@ -127,6 +153,8 @@ namespace FFXU.Runtime.Looks.Water
         private readonly List<Material> _materials = new();
         private readonly List<Renderer> _mirrored = new();
         private readonly List<Renderer> _hiddenMirrored = new();
+        // lane B127: parts that are only water (the mirror leaves them out in the shader: skipped before submission)
+        private readonly HashSet<Renderer> _waterOnly = new();
         private readonly List<WaterRules.Surface> _surfaces = new();
         private readonly List<Rect> _planeAreas = new();
         private WaterRules.Plane? _plane;
@@ -142,10 +170,24 @@ namespace FFXU.Runtime.Looks.Water
         private UniversalRenderPipeline.SingleCameraRequest? _request;
         private Material? _depthMat;
         private DepthCopyPass? _depthPass;
+        // lane B127: the visibility test (is the water seen at all?), its read-back and the mirror's fade-in
+        private Material? _visMat;
+        private VisibilityPass? _visPass;
+        private WaterRules.Visibility _vis = WaterRules.Visibility.Unknown;
+        private int _visGeneration, _visPending;
+        private bool _visWanted;
+        private Vector3 _lastEye, _lastFwd;
+        private bool _hadEye;
+        private float _shownSince = -1;
+        private bool _fadeIn;
+        private readonly Vector4[] _visAreas = new Vector4[VisibilityPass.MaxAreas];
+        private int _visAreaCount;
+        private Action<AsyncGPUReadbackRequest> _visDone = null!;
+        private Vector4 _rect;
         private readonly Vector4[] _clipA = new Vector4[16], _clipB = new Vector4[16];
         private readonly UnityEngine.Rendering.ProfilingSampler _sampler = new UnityEngine.Rendering.ProfilingSampler("FFXU water mirror");
         private UnityEngine.Events.UnityAction _beforeRender = null!;
-        private Action<ScriptableRenderContext, Camera> _beginCamera = null!;
+        private Action<ScriptableRenderContext, Camera> _beginCamera = null!, _endCamera = null!;
         private Action<bool> _lookChanged = null!;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -162,9 +204,12 @@ namespace FFXU.Runtime.Looks.Water
             Instance = this;
             _beforeRender = BeforeRender;
             _beginCamera = BeginCamera;
+            _endCamera = (_, camera) => { if (camera == StateView3D.ClassicCamera) RequestVisibility(); };
             _lookChanged = OnLookChanged;
+            _visDone = OnVisibility;
             Application.onBeforeRender += _beforeRender;
             RenderPipelineManager.beginCameraRendering += _beginCamera;
+            RenderPipelineManager.endCameraRendering += _endCamera;
             LiveLook.Changed += _lookChanged;
             Shader.SetGlobalFloat(MirrorId, 0);
             Shader.SetGlobalTexture(ReflectionId, Texture2D.blackTexture);
@@ -174,6 +219,12 @@ namespace FFXU.Runtime.Looks.Water
             {
                 _depthMat = CoreUtils.CreateEngineMaterial(depthShader);
                 _depthPass = new DepthCopyPass(_depthMat);
+            }
+            var visShader = Resources.Load<Shader>("WaterVisibility");
+            if (visShader != null && SystemInfo.supportsAsyncGPUReadback)
+            {
+                _visMat = CoreUtils.CreateEngineMaterial(visShader);
+                _visPass = new VisibilityPass(this, _visMat);
             }
             SetGlobals(false, false);
         }
@@ -185,6 +236,7 @@ namespace FFXU.Runtime.Looks.Water
         {
             Application.onBeforeRender -= _beforeRender;
             RenderPipelineManager.beginCameraRendering -= _beginCamera;
+            RenderPipelineManager.endCameraRendering -= _endCamera;
             LiveLook.Changed -= _lookChanged;
             ClearRoom();
             if (_mirror != null) Destroy(_mirror.gameObject);
@@ -192,6 +244,10 @@ namespace FFXU.Runtime.Looks.Water
             CoreUtils.Destroy(_depthMat);
             _depthMat = null;
             _depthPass = null;
+            CoreUtils.Destroy(_visMat);
+            _visMat = null;
+            _visPass?.Dispose();
+            _visPass = null;
             Shader.SetGlobalFloat(MirrorId, 0);
             Shader.SetGlobalTexture(ReflectionId, Texture2D.blackTexture);
             Shader.SetGlobalTexture(DepthId, EmptyDepthTexture());
@@ -208,6 +264,7 @@ namespace FFXU.Runtime.Looks.Water
             foreach (var m in _materials) if (m != null) m.DisableKeyword(Keyword);
             _materials.Clear();
             _mirrored.Clear();
+            _waterOnly.Clear();
             _surfaces.Clear();
             _planeAreas.Clear();
             _plane = null;
@@ -216,6 +273,7 @@ namespace FFXU.Runtime.Looks.Water
             _partsRef = null;
             _mirroredScanned = false;
             _applied = ((WaterLook)(-1), default, -1);
+            ResetVisibility();
         }
 
         /// <summary>Finds the room's water materials and its mirror plane (once per room; the parts list is built then).</summary>
@@ -243,6 +301,7 @@ namespace FFXU.Runtime.Looks.Water
                     else nonWater = true;
                 }
                 if (!water) continue;
+                if (!nonWater) _waterOnly.Add(p.Renderer);
                 // mixed meshes (water + taller walls/props on one renderer, e.g. bvyt09) use each water submesh's bounds
                 if (nonWater && p.Mesh != null)
                 {
@@ -270,6 +329,23 @@ namespace FFXU.Runtime.Looks.Water
                     if (!s.Level || !plane.Holds(s.Bounds)) continue;
                     var b = s.Bounds;
                     _planeAreas.Add(Rect.MinMaxRect(b.min.x, b.min.z, b.max.x, b.max.z));
+                }
+                _visAreaCount = 0;
+                for (int i = 0; i < _planeAreas.Count && _visAreaCount < _visAreas.Length; i++)
+                {
+                    var a = _planeAreas[i];
+                    _visAreas[_visAreaCount++] = new Vector4(a.xMin, a.yMin, a.xMax, a.yMax);
+                }
+                // more sheets than the shader takes: one rectangle around the rest (never hides water that is there)
+                if (_planeAreas.Count > _visAreas.Length)
+                {
+                    var u = _visAreas[_visAreas.Length - 1];
+                    for (int i = _visAreas.Length; i < _planeAreas.Count; i++)
+                    {
+                        var a = _planeAreas[i];
+                        u = new Vector4(Mathf.Min(u.x, a.xMin), Mathf.Min(u.y, a.yMin), Mathf.Max(u.z, a.xMax), Mathf.Max(u.w, a.yMax));
+                    }
+                    _visAreas[_visAreas.Length - 1] = u;
                 }
             }
         }
@@ -393,17 +469,64 @@ namespace FFXU.Runtime.Looks.Water
             if (_renderingMirror || MirrorFrame == Time.frameCount) return;
             // re-sync in case F7 or a UI Toolkit click changed the setting after LateUpdate
             Sync();
+            _visWanted = false;
             if (!OnDemandRendering.willCurrentFrameRender) return;
             if (Media.MovieView.Instance is { PictureVisible: true } || IsUnderwater) return;
             var main = StateView3D.ClassicCamera;
             if (_plane is not { } plane || Look != WaterLook.ClearReflections || Method != WaterReflectionMethod.Planar
                 || main == null || !main.isActiveAndEnabled || main.pixelWidth <= 0 || main.pixelHeight <= 0 || MirrorHeld) return;
-            if (!Wanted(main, plane)) return;
+            if (!Wanted(main, plane)) { _visWanted = false; return; }
+            // lane B127: the visibility test runs with the world camera this frame; its result comes back a frame or two
+            // late. A camera cut starts over (drawn), so a new view's first frame has its mirror.
+            _visWanted = _visPass != null && VisibilityGate;
+            var eye = main.transform.position;
+            var fwd = main.transform.forward;
+            if (_hadEye && WaterRules.CameraCut(_lastEye, _lastFwd, eye, fwd)) ResetVisibility();
+            _lastEye = eye; _lastFwd = fwd; _hadEye = true;
+            if (VisibilityGate && !_vis.Shown)
+            {
+                HiddenFrame = Time.frameCount;
+                _shownSince = -1;
+                return;
+            }
+            // back after being hidden: fade in from the game's own look (never a stale or black mirror)
+            if (_shownSince < 0) _shownSince = _fadeIn ? Time.unscaledTime : float.NegativeInfinity;
+            _fadeIn = true;
+            MirrorStrength = WaterRules.Fade(Time.unscaledTime - _shownSince);
             bool rendered;
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
             using (new ProfilingScope(_sampler))
                 rendered = RenderMirror(main, plane);
+            MirrorMs = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             // the water may read it this frame only if the mirror actually drew
-            if (rendered) Shader.SetGlobalVector(PlaneId, new Vector4(plane.Height, 1, PlaneReach, 1));
+            if (rendered) Shader.SetGlobalVector(PlaneId, new Vector4(plane.Height, 1, PlaneReach, MirrorStrength));
+            else MirrorStrength = 1;
+        }
+
+        /// <summary>Lane B127: the visibility test starts over (a new room, a camera cut): the mirror draws at once.</summary>
+        private void ResetVisibility()
+        {
+            _vis = WaterRules.Visibility.Unknown;
+            _visGeneration++;
+            _shownSince = -1;
+            _fadeIn = false;
+            MirrorStrength = 1;
+            VisibleShare = -1;
+        }
+
+        /// <summary>Lane B127: one read-back of the visibility grid (a frame or two late; dropped after a cut or room change).</summary>
+        private void OnVisibility(AsyncGPUReadbackRequest request)
+        {
+            _visPending = Math.Max(0, _visPending - 1);
+            int generation = _visPass?.Completed() ?? -1;
+            if (request.hasError || _visPass == null || request.layerDataSize <= 0 || generation != _visGeneration) return;
+            var data = request.GetData<byte>();
+            int seen = 0;
+            for (int i = 0; i < data.Length; i++) if (data[i] > 127) seen++;
+            float share = data.Length > 0 ? (float)seen / data.Length : float.NaN;
+            VisibleShare = share;
+            VisibilityResults++;
+            _vis = WaterRules.NextVisibility(_vis, share);
         }
 
         /// <summary>Whether the mirror is worth drawing: the eye above the water and a visible share of the plane in view.</summary>
@@ -412,12 +535,14 @@ namespace FFXU.Runtime.Looks.Water
             if (main.transform.position.y <= plane.Height + .5f) return false;
             var vp = main.projectionMatrix * main.worldToCameraMatrix;
             float coverage = 0;
+            // lane B127: and the part of the view the water covers, which the mirror's culling keeps to
+            _rect = WaterRules.EmptyRect;
             for (int i = 0; i < _planeAreas.Count; i++)
             {
                 coverage += WaterRules.ScreenCoverage(vp, _planeAreas[i], plane.Height, _clipA, _clipB);
-                if (coverage >= WaterRules.MinScreenCoverage) return true;
+                WaterRules.ScreenRect(vp, _planeAreas[i], plane.Height, ref _rect, _clipA, _clipB);
             }
-            return false;
+            return coverage >= WaterRules.MinScreenCoverage;
         }
 
         private bool RenderMirror(Camera main, WaterRules.Plane plane)
@@ -433,7 +558,7 @@ namespace FFXU.Runtime.Looks.Water
                 _request = null;
             }
             var cam = MirrorCamera();
-            cam.cullingMask = main.cullingMask;
+            cam.cullingMask = Probe == 1 ? 0 : main.cullingMask;
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = main.backgroundColor;
             cam.nearClipPlane = main.nearClipPlane;
@@ -453,7 +578,8 @@ namespace FFXU.Runtime.Looks.Water
             var cpos = view.MultiplyPoint(new Vector3(0, plane.Height, 0));
             var cnormal = view.MultiplyVector(Vector3.up).normalized;
             cam.projectionMatrix = cam.CalculateObliqueMatrix(new Vector4(cnormal.x, cnormal.y, cnormal.z, -Vector3.Dot(cpos, cnormal)));
-            cam.cullingMatrix = proj * view;
+            // lane B127: cull to the part of the view the water covers (what can show in it, with the ripple's margin)
+            cam.cullingMatrix = WaterRules.CullingFor(_rect, proj) * view;
             _request ??= new UniversalRenderPipeline.SingleCameraRequest { destination = _rt };
             if (!RenderPipeline.SupportsRenderRequest(cam, _request)) return false;
             // the mirror flips the view's handedness, so the other faces are culled; no SSAO and no shadows in the
@@ -469,9 +595,14 @@ namespace FFXU.Runtime.Looks.Water
             Shader.SetGlobalVector(ShadowId, Vector4.zero);
             Shader.SetGlobalFloat(MirrorId, 1);
             GL.invertCulling = true;
+            // lane B127: Low leaves the small map parts out of the mirror (a coarser cull: fewer draws to submit)
+            // (both qualities leave out the parts wholly under the water, which the mirror's near plane hides anyway)
+            LowCulled = Probe == 1 ? 0 : CullSmall(main, plane, size.y, Quality == 0 ? LowCullPixels : 0);
             try { RenderPipeline.SubmitRenderRequest(cam, _request); }
             finally
             {
+                for (int i = 0; i < _culled.Count; i++) if (_culled[i] != null) _culled[i].forceRenderingOff = false;
+                _culled.Clear();
                 GL.invertCulling = savedInvert;
                 Shader.SetGlobalFloat(MirrorId, 0);
                 Shader.SetGlobalVector(ShadowId, savedShadow);
@@ -481,6 +612,35 @@ namespace FFXU.Runtime.Looks.Water
             Shader.SetGlobalTexture(ReflectionId, _rt);
             MirrorFrame = Time.frameCount;
             return true;
+        }
+
+        private readonly List<Renderer> _culled = new();
+
+        /// <summary>
+        /// Lane B127: the mirror's own cull. Map parts wholly under the water, and on Low those smaller than
+        /// <paramref name="minPixels"/> in the mirror's picture (<paramref name="mirrorHeight"/> pixels high), are kept
+        /// from drawing for the mirror only, then shown again; parts something else hid stay as they were.
+        /// </summary>
+        private int CullSmall(Camera main, WaterRules.Plane plane, int mirrorHeight, float minPixels)
+        {
+            var world = StateView3D.Instance;
+            if (world == null) return 0;
+            var parts = world.MapParts;
+            var eye = main.transform.position;
+            float pixelsPerUnit = mirrorHeight / (2 * Mathf.Tan(main.fieldOfView * .5f * Mathf.Deg2Rad));
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var r = parts[i].Renderer;
+                if (r == null || r.forceRenderingOff || !r.enabled) continue;
+                if (_waterOnly.Contains(r)) { r.forceRenderingOff = true; _culled.Add(r); continue; }
+                var b = r.bounds;
+                if (WaterRules.MirrorSkips(b.center, b.extents.magnitude, eye, plane.Height, pixelsPerUnit, minPixels))
+                {
+                    r.forceRenderingOff = true;
+                    _culled.Add(r);
+                }
+            }
+            return _culled.Count;
         }
 
         private ScriptableRendererFeature? _ssao;
@@ -539,6 +699,21 @@ namespace FFXU.Runtime.Looks.Water
             {
                 camera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(_depthPass);
             }
+            // lane B127: the visibility test, with the world camera, while the mirror is wanted this frame
+            if (!isMirror && _visWanted && _visPass != null && camera == StateView3D.ClassicCamera && _plane is { } plane
+                && _visPending < 3)
+            {
+                _visPass.Prepare(plane.Height, _visAreas, _visAreaCount, _visGeneration);
+                camera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(_visPass);
+            }
+        }
+
+        /// <summary>Lane B127: after the frame's world camera drew the grid, ask for it back (read on a later frame).</summary>
+        private void RequestVisibility()
+        {
+            if (_visPass == null || !_visPass.TakeDrawn(out int generation)) return;
+            _visPending++;
+            _visPass.Request(generation, _visDone);
         }
 
         /// <summary>
@@ -598,6 +773,105 @@ namespace FFXU.Runtime.Looks.Water
                     ctx.cmd.SetGlobalTexture(DepthSrcId, p.Source);
                     ctx.cmd.DrawProcedural(Matrix4x4.identity, p.Material, p.PassIndex, MeshTopology.Triangles, 3, 1);
                 });
+            }
+        }
+
+        /// <summary>
+        /// Lane B127: the visibility test. After the opaque scene (with the world camera), a coarse grid of the view
+        /// (<see cref="Width"/> × <see cref="Height"/> cells, R8) marks where the water plane lies in front of the scene's
+        /// depth inside one of the room's level water sheets (<c>Resources/WaterVisibility.shader</c>; the rule per ray is
+        /// <see cref="WaterRules.WaterSeen"/>). The grid is read back after the camera has drawn, a frame or two late, and
+        /// <see cref="WaterRules.NextVisibility"/> keeps the mirror from drawing while the water is hidden.
+        /// </summary>
+        private sealed class VisibilityPass : ScriptableRenderPass, IDisposable
+        {
+            internal const int Width = 128, Height = 72, MaxAreas = 32;
+            private static readonly int AreasId = Shader.PropertyToID("_FfxuVisAreas"),
+                ParamsId = Shader.PropertyToID("_FfxuVisParams"), GridId = Shader.PropertyToID("_FfxuVisGrid"),
+                DepthId = Shader.PropertyToID("_FfxuVisDepth");
+            private readonly WaterRuntime _owner;
+            private readonly Material _material;
+            private readonly RenderTexture _grid;
+            private readonly RTHandle _handle;
+            private readonly Queue<int> _requested = new();
+            private int _generation, _drawnGeneration = -1;
+
+            internal VisibilityPass(WaterRuntime owner, Material material)
+            {
+                _owner = owner;
+                _material = material;
+                renderPassEvent = RenderPassEvent.BeforeRenderingTransparents;
+                requiresIntermediateTexture = true;
+                _grid = new RenderTexture(new RenderTextureDescriptor(Width, Height, GraphicsFormat.R8_UNorm, GraphicsFormat.None))
+                    { name = "FFXU water visibility", filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+                _grid.Create();
+                _handle = RTHandles.Alloc(_grid);
+            }
+
+            internal void Prepare(float height, Vector4[] areas, int count, int generation)
+            {
+                _material.SetVectorArray(AreasId, areas);
+                _material.SetVector(ParamsId, new Vector4(height, count, 1, 0));
+                _material.SetVector(GridId, new Vector4(Width, Height, 0, 0));
+                _generation = generation;
+            }
+
+            /// <summary>The grid was drawn this frame (and for which generation of the state); clears the mark.</summary>
+            internal bool TakeDrawn(out int generation)
+            {
+                generation = _drawnGeneration;
+                _drawnGeneration = -1;
+                return generation >= 0;
+            }
+
+            internal void Request(int generation, Action<AsyncGPUReadbackRequest> done)
+            {
+                _requested.Enqueue(generation);
+                AsyncGPUReadback.Request(_grid, 0, TextureFormat.R8, done);
+            }
+
+            /// <summary>The generation of the oldest read-back still out (read-backs complete in order).</summary>
+            internal int Completed() => _requested.Count > 0 ? _requested.Dequeue() : -1;
+
+            private sealed class Data
+            {
+                public Material Material = null!;
+                public TextureHandle Depth;
+                public int PassIndex;
+            }
+
+            public override void RecordRenderGraph(RenderGraph graph, ContextContainer frame)
+            {
+                var resources = frame.Get<UniversalResourceData>();
+                var depth = resources.activeDepthTexture;
+                if (!depth.IsValid()) return;
+                var desc = graph.GetTextureDesc(depth);
+                int passIndex = !desc.bindTextureMS ? 0
+                    : desc.msaaSamples == MSAASamples.MSAA2x ? 1
+                    : desc.msaaSamples == MSAASamples.MSAA4x ? 2
+                    : desc.msaaSamples == MSAASamples.MSAA8x ? 3 : 0;
+                var target = graph.ImportTexture(_handle);
+                using var builder = graph.AddRasterRenderPass<Data>("FFXU water visibility", out var pass);
+                pass.Material = _material;
+                pass.Depth = depth;
+                pass.PassIndex = passIndex;
+                builder.SetRenderAttachment(target, 0, AccessFlags.WriteAll);
+                builder.UseTexture(depth, AccessFlags.Read);
+                builder.AllowPassCulling(false);
+                builder.AllowGlobalStateModification(true);
+                builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) =>
+                {
+                    ctx.cmd.SetGlobalTexture(DepthId, p.Depth);
+                    ctx.cmd.DrawProcedural(Matrix4x4.identity, p.Material, p.PassIndex, MeshTopology.Triangles, 3, 1);
+                });
+                _drawnGeneration = _generation;
+            }
+
+            public void Dispose()
+            {
+                _handle.Release();
+                _grid.Release();
+                UnityEngine.Object.Destroy(_grid);
             }
         }
     }
