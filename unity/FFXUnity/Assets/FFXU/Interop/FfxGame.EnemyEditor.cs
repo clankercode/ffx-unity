@@ -209,12 +209,27 @@ namespace FFXU.Interop
         private static string CallEditor(TextResult call)
         {
             if (_noEditorAbi) throw new InvalidOperationException("native plugin lacks enemy editor support");
-            try { return ReadText(call); }
+            var pool = ArrayPool<byte>.Shared;
+            var buffer = pool.Rent(65536);
+            try
+            {
+                while (true)
+                {
+                    buffer[0] = 0;
+                    int length = call(buffer, (uint)buffer.Length);
+                    if (length < 0) throw new InvalidOperationException(ErrorText(buffer, "native editor call failed"));
+                    if (length < buffer.Length) return Encoding.UTF8.GetString(buffer, 0, length);
+                    var larger = pool.Rent(checked(length + 1));
+                    pool.Return(buffer);
+                    buffer = larger;
+                }
+            }
             catch (EntryPointNotFoundException)
             {
                 _noEditorAbi = true;
                 throw new InvalidOperationException("native plugin lacks enemy editor support");
             }
+            finally { pool.Return(buffer); }
         }
 
         public static string EditorMonstersList(string gameDir, string modsDir, string language = "en") =>

@@ -16,7 +16,7 @@
 //!   apply on the next map or battle load without a restart; files read once at boot (`btl.bin`,
 //!   kernel tables) still require a restart.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, RwLock};
@@ -89,7 +89,10 @@ impl LiveSlot {
 
 static BOOT_CONFIG: LazyLock<Mutex<BootConfig>> = LazyLock::new(|| Mutex::new(BootConfig::default()));
 static BOOT_SUMMARY: LazyLock<Mutex<BootSummary>> = LazyLock::new(|| Mutex::new(BootSummary::default()));
+static LIVE_OVERLAY_HOOKED: AtomicBool = AtomicBool::new(false);
 static HAS_LIVE_ENTRIES: AtomicBool = AtomicBool::new(false);
+static BOOT_EDITOR_FILES: LazyLock<RwLock<HashSet<String>>> =
+    LazyLock::new(|| RwLock::new(HashSet::new()));
 static LIVE_OVERRIDES: LazyLock<RwLock<HashMap<String, LiveSlot>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
@@ -145,6 +148,15 @@ pub fn resolve_file_mods(roots: &[PathBuf], enabled_ids: &[String]) -> (Vec<Stri
 /// Installs boot-time file mods through `ffx_host::mods::setup`, plus the dynamic live-override
 /// hook when `allow_live_overlay` is set. Called once from `game::run_game` before `boot_opts`.
 pub fn setup_at_boot(table: &mut Table) -> BootSummary {
+    // Reset per-boot dynamic overlay state so stale entries never carry across reboots.
+    if let Ok(mut map) = LIVE_OVERRIDES.write() {
+        map.clear();
+    }
+    if let Ok(mut boot_ed) = BOOT_EDITOR_FILES.write() {
+        boot_ed.clear();
+    }
+    HAS_LIVE_ENTRIES.store(false, Ordering::Release);
+
     let cfg = BOOT_CONFIG
         .lock()
         .map(|c| c.clone())
@@ -155,6 +167,29 @@ pub fn setup_at_boot(table: &mut Table) -> BootSummary {
     let mut total_files = 0usize;
 
     if !file_ids.is_empty() {
+        // Track which archive keys were supplied by `ffxu-editor` at boot so reverting them later
+        // restores the VBF size only for keys `ffxu-editor` actually owned (not other boot mods).
+        let found = discover(&cfg.roots);
+        let selected_mods: Vec<Mod> = file_ids
+            .iter()
+            .filter_map(|id| found.iter().find(|m| &m.id == id).cloned())
+            .collect();
+        let combined = FileIndex::build(&selected_mods);
+        if let Some(ed_mod) = selected_mods.iter().find(|m| m.id == crate::enemy_editor::EDITOR_MOD_ID) {
+            let ed_index = FileIndex::build(std::slice::from_ref(ed_mod));
+            if let Ok(mut boot_ed) = BOOT_EDITOR_FILES.write() {
+                for key in walk_mod_keys(ed_mod) {
+                    if ed_index.get(&key).is_some()
+                        && combined
+                            .get(&key)
+                            .is_some_and(|mf| mf.owner == crate::enemy_editor::EDITOR_MOD_ID)
+                    {
+                        boot_ed.insert(key);
+                    }
+                }
+            }
+        }
+
         let selection = Selection::Only(file_ids);
         let loaded = ffx_host::mods::setup(table, &cfg.roots, None, &selection);
         total_files = loaded.files;
@@ -171,6 +206,7 @@ pub fn setup_at_boot(table: &mut Table) -> BootSummary {
         );
     }
 
+    LIVE_OVERLAY_HOOKED.store(cfg.allow_live_overlay, Ordering::Release);
     if cfg.allow_live_overlay {
         register_live_overlay(table);
     }
@@ -185,6 +221,28 @@ pub fn setup_at_boot(table: &mut Table) -> BootSummary {
         *slot = summary.clone();
     }
     summary
+}
+
+fn walk_mod_keys(m: &Mod) -> Vec<String> {
+    fn walk(base: &Path, dir: &Path, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(base, &p, out);
+            } else if let Ok(rel) = p.strip_prefix(base) {
+                out.push(normalize(&rel.to_string_lossy()));
+            }
+        }
+    }
+    let Some(root) = m.content() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    walk(&root, &root, &mut out);
+    out
 }
 
 /// Chains the dynamic live-override hooks in front of any boot-time `ffx_host::mods` hooks.
@@ -228,26 +286,44 @@ pub fn set_editor_override(archive_path: &str, host_path: PathBuf) -> Result<(),
     Ok(())
 }
 
-/// Clears an editor override and optionally records the original archive byte size so `CDfileSize_PC`
-/// returns the original size even if `ffx_host::mods` indexed the file at boot.
+/// Clears an editor override and records the original archive byte size only if `ffxu-editor`
+/// owned that archive path at boot (so other boot mods keep their own `CDfileSize`, and
+/// reverting a non-boot file cleanly removes the map entry and resets `HAS_LIVE_ENTRIES`).
 pub fn revert_editor_override(archive_path: &str, original_size: Option<u64>) {
     let Ok(key) = safe_archive_path(archive_path) else {
         return;
     };
+    let owned_at_boot = BOOT_EDITOR_FILES
+        .read()
+        .map(|s| s.contains(&key))
+        .unwrap_or(false);
     let mut map = LIVE_OVERRIDES
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let slot = map.entry(key.clone()).or_default();
-    slot.editor = None;
-    slot.reverted_size = original_size;
-    if slot.is_empty() {
-        map.remove(&key);
+    if let Some(slot) = map.get_mut(&key) {
+        slot.editor = None;
+        slot.reverted_size = owned_at_boot.then_some(original_size).flatten();
+        if slot.is_empty() {
+            map.remove(&key);
+        }
+    } else if owned_at_boot && let Some(sz) = original_size {
+        map.insert(
+            key,
+            LiveSlot {
+                editor: None,
+                lua: Vec::new(),
+                reverted_size: Some(sz),
+            },
+        );
     }
     HAS_LIVE_ENTRIES.store(!map.is_empty(), Ordering::Release);
 }
 
 /// Registers a live file override owned by a Lua mod (`owner`).
 pub fn set_lua_override(owner: &str, archive_path: &str, host_path: PathBuf) -> Result<(), String> {
+    if !LIVE_OVERLAY_HOOKED.load(Ordering::Acquire) {
+        return Err("live file overlay is not active; restart with mods enabled".into());
+    }
     if owner.is_empty() {
         return Err("owner id is empty".into());
     }
@@ -522,6 +598,7 @@ mod tests {
 
     #[test]
     fn live_override_precedence_and_owner_cleanup() {
+        LIVE_OVERLAY_HOOKED.store(true, Ordering::Release);
         let dir = std::env::temp_dir().join(format!("ffxu-live-ov-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let a = dir.join("a.bin");

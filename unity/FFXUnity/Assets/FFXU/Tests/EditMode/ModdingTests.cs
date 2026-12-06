@@ -1552,19 +1552,25 @@ ffxu.on('update', function() show('upd') end)");
                 "\"name\":\"Raldo\",\"scan\":\"Hard shell\",\"stats.hp\":240," +
                 "\"elements.weak\":1,\"statuses.poison\":20,\"spoils.gil\":42}}";
             string modDir = Path.Combine(_dir, "pack-api3");
-            Directory.CreateDirectory(Path.Combine(modDir, "overrides"));
-            File.WriteAllBytes(Path.Combine(modDir, "overrides", "m001.bin"), new byte[] { 1, 2, 3, 4 });
+            Directory.CreateDirectory(Path.Combine(modDir, "Overrides"));
+            File.WriteAllBytes(Path.Combine(modDir, "Overrides", "M001.bin"), new byte[] { 1, 2, 3, 4 });
             Write("pack-api3",
                 "local m = ffxu.data.monster(1)\n" +
                 "ffxu.log('mon:' .. m.code .. ':' .. m.name .. ':' .. m.stats.hp .. ':' .. m.elements.weak .. ':' .. m.statuses.poison .. ':' .. m.spoils.gil)\n" +
                 "local ok_ro = pcall(function() m.stats.hp = 999 end)\n" +
                 "ffxu.log('ro:' .. tostring(ok_ro))\n" +
-                "local ok1, err1 = ffxu.data.override_file('ffx_ps2/ffx/master/jppc/battle/mon/_m001/m001.bin', 'overrides/m001.bin')\n" +
+                "local ok1, err1 = ffxu.data.override_file('ffx_ps2/ffx/master/jppc/battle/mon/_m001/m001.bin', 'Overrides/M001.bin')\n" +
                 "ffxu.log('ov1:' .. tostring(ok1))\n" +
-                "local ok2, err2 = ffxu.data.override_file('../escape.bin', 'overrides/m001.bin')\n" +
+                "local ok2, err2 = ffxu.data.override_file('../escape.bin', 'Overrides/M001.bin')\n" +
                 "ffxu.log('ov_bad_arc:' .. tostring(ok2))\n" +
                 "local ok3, err3 = ffxu.data.override_file('ffx_ps2/a.bin', '../outside.bin')\n" +
-                "ffxu.log('ov_bad_rel:' .. tostring(ok3))\n",
+                "ffxu.log('ov_bad_rel:' .. tostring(ok3))\n" +
+                "local ok4 = ffxu.data.override_file('ffx_ps2/a.bin', '/etc/passwd')\n" +
+                "ffxu.log('ov_abs_rel:' .. tostring(ok4))\n" +
+                "local ok5 = ffxu.data.override_file('ffx_ps2/a\\0b.bin', 'Overrides/M001.bin')\n" +
+                "ffxu.log('ov_nul_arc:' .. tostring(ok5))\n" +
+                "local ok6 = ffxu.data.override_file('ffx_ps2/a.bin', 'Overrides/M001\\0.bin')\n" +
+                "ffxu.log('ov_nul_rel:' .. tostring(ok6))\n",
                 Toml("pack-api3", api: 3));
 
             var host = Load();
@@ -1576,11 +1582,50 @@ ffxu.on('update', function() show('upd') end)");
             Assert.That(logs, Does.Contain("ov1:true"));
             Assert.That(logs, Does.Contain("ov_bad_arc:false"));
             Assert.That(logs, Does.Contain("ov_bad_rel:false"));
+            Assert.That(logs, Does.Contain("ov_abs_rel:false"));
+            Assert.That(logs, Does.Contain("ov_nul_arc:false"));
+            Assert.That(logs, Does.Contain("ov_nul_rel:false"));
             Assert.That(_services.FileOverrides.ContainsKey("pack-api3|ffx_ps2/ffx/master/jppc/battle/mon/_m001/m001.bin"), Is.True);
 
             // Unloading / stopping automatically clears the mod's file overrides
             host.SetEnabled("pack-api3", false);
             Assert.That(_services.FileOverrides.Count, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void FileModManifestRejectsScriptEntryAndFutureApiAndSupportsDottedIds()
+        {
+            string dotted = Path.Combine(_dir, "dotted-folder");
+            Directory.CreateDirectory(Path.Combine(dotted, "files", "ffx_ps2"));
+            File.WriteAllText(Path.Combine(dotted, "mod.toml"), "id = \"com.example.hp-mod\"\nname = \"Dotted\"\nversion = \"1.0\"\n");
+            File.WriteAllBytes(Path.Combine(dotted, "files", "ffx_ps2", "m001.bin"), new byte[] { 1 });
+
+            string futureApi = Path.Combine(_dir, "future-api-file");
+            Directory.CreateDirectory(Path.Combine(futureApi, "files", "ffx_ps2"));
+            File.WriteAllText(Path.Combine(futureApi, "mod.toml"), "id = \"future-api-file\"\nname = \"Future\"\nversion = \"1.0\"\napi = 99\n");
+            File.WriteAllBytes(Path.Combine(futureApi, "files", "ffx_ps2", "m001.bin"), new byte[] { 1 });
+
+            string scriptEntry = Path.Combine(_dir, "missing-script-file");
+            Directory.CreateDirectory(Path.Combine(scriptEntry, "files", "ffx_ps2"));
+            File.WriteAllText(Path.Combine(scriptEntry, "mod.toml"), "id = \"missing-script-file\"\nname = \"Missing\"\nversion = \"1.0\"\napi = 2\nentry = \"main.lua\"\n");
+            File.WriteAllBytes(Path.Combine(scriptEntry, "files", "ffx_ps2", "m001.bin"), new byte[] { 1 });
+
+            var host = Load();
+            var dm = host.Find("dotted-folder");
+            Assert.That(dm, Is.Not.Null);
+            Assert.That(dm.Running, Is.True, dm.Error);
+            Assert.That(dm.HasFiles, Is.True);
+            Assert.That(dm.Manifest.Id, Is.EqualTo("com.example.hp-mod"));
+
+            var fm = host.Find("future-api-file");
+            Assert.That(fm, Is.Not.Null);
+            Assert.That(fm.Running, Is.False);
+            Assert.That(fm.Error, Does.Contain("API 99"));
+
+            var sm = host.Find("missing-script-file");
+            Assert.That(sm, Is.Not.Null);
+            Assert.That(sm.Running, Is.False);
+            Assert.That(sm.Error, Does.Contain("entry").Or.Contain("main.lua"));
         }
 
         [Test]

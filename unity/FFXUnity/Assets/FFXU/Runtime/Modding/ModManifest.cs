@@ -79,10 +79,21 @@ namespace FFXU.Modding
             Dictionary<string, object> toml;
             try { toml = MiniToml.Parse(text); }
             catch (MiniToml.ParseError e) { error = "mod.toml " + e.Message; return null; }
+            if (toml.ContainsKey("entry"))
+            {
+                error = "mod.toml: declares 'entry' but failed standard manifest validation";
+                return null;
+            }
+            if (toml.TryGetValue("api", out var apiObj))
+            {
+                if (apiObj is not long apiNumber) { error = "mod.toml: 'api' must be a whole number"; return null; }
+                if (apiNumber > CurrentApi) { error = $"mod.toml: the mod needs mod API {apiNumber}; this FFXU runs API {CurrentApi}"; return null; }
+                if (apiNumber < 1) { error = $"mod.toml: api {apiNumber} is not a mod API (the first is 1)"; return null; }
+            }
             var m = new ModManifest { Id = folderName ?? "", Name = folderName ?? "", Version = "", Api = 1, Enabled = true };
             if (toml.TryGetValue("id", out var idObj))
             {
-                if (idObj is not string idText || !ValidId(idText.Trim()))
+                if (idObj is not string idText || idText.Trim().Length == 0 || idText.IndexOfAny(new[] { '/', '\\', '\0' }) >= 0)
                 { error = "mod.toml: invalid 'id'"; return null; }
                 m.Id = idText.Trim();
             }

@@ -21,8 +21,9 @@ namespace FFXU.Runtime.DebugTools
     /// <item><c>--selftest-enemy-editor --devsave=7 --assume-focus --mute [--enemy-editor-shots=DIR]</c>:
     /// verifies the ~ launcher opens Enemies editor, captures pictures of monster list + record + 3D model preview,
     /// formations tab, and edited record with original beside edited value; saves an HP edit to <c>ffxu-editor</c>,
-    /// fights battle <c>3,0,0</c> via "Fight it" and proves the live enemy HP changed; wins the battle, deletes the
-    /// mod via Revert Whole Mod, fights <c>3,0,0</c> again and proves the enemy HP is back to original.</item>
+    /// fights battle <c>8,0,0</c> (Besaid Beach, current map of devsave 7) via "Fight it" and proves the live enemy
+    /// HP changed; wins the battle, deletes the mod via Revert Whole Mod, fights <c>8,0,0</c> again and proves the
+    /// enemy HP is back to original.</item>
     /// </list>
     /// </summary>
     [DefaultExecutionOrder(1114)]
@@ -189,19 +190,20 @@ namespace FFXU.Runtime.DebugTools
             if (ed.State.Monsters.Count < 300) { Finish(false, $"expected >= 300 monsters, got {ed.State.Monsters.Count}"); yield break; }
             if (ed.State.Fields.Count < 20) { Finish(false, $"expected >= 20 battle fields, got {ed.State.Fields.Count}"); yield break; }
 
-            // 3. Inspect field 3 (Besaid, battle 3,0,0) to pick its first monster
+            // 3. Inspect field 8 (bsil05_00 — Besaid Beach, devsave 7's current map) to pick its first monster
+            const int testField = 8;
             ed.SetModeForTest(formations: true);
-            ed.SelectFieldById(3);
+            ed.SelectFieldById(testField);
             for (int i = 0; i < 6; i++) yield return null;
-            var field3 = ed.State.CurrentField;
-            if (field3 == null || field3.Groups.Count == 0 || field3.Groups[0].Formations.Count == 0)
-            { Finish(false, "field 3 formation data missing"); yield break; }
+            var field = ed.State.CurrentField;
+            if (field == null || field.Groups.Count == 0 || field.Groups[0].Formations.Count == 0)
+            { Finish(false, $"field {testField} formation data missing"); yield break; }
 
             // Screenshot: Formations & Encounters tab
             yield return Shot(shotsDir, "03-formations.png");
 
             int targetMonsterId = 1;
-            foreach (var slot in field3.Groups[0].Formations[0].Monsters)
+            foreach (var slot in field.Groups[0].Formations[0].Monsters)
             {
                 if (slot.Id.HasValue && slot.Id.Value >= 0x1000)
                 {
@@ -209,14 +211,15 @@ namespace FFXU.Runtime.DebugTools
                     break;
                 }
             }
-            Say($"battle 3,0,0 first monster: m{targetMonsterId:000}");
+            Say($"battle {testField},0,0 first monster: m{targetMonsterId:000}");
 
             // 4. Switch to Enemies tab, select that monster, wait for 3D preview to draw
             ed.SetModeForTest(formations: false);
             ed.SelectMonsterById(targetMonsterId);
             t0 = Time.realtimeSinceStartupAsDouble;
             while (!ed.PreviewReady && Time.realtimeSinceStartupAsDouble - t0 < 8.0) yield return null;
-            Say($"monster m{targetMonsterId:000} previewReady={ed.PreviewReady}");
+            bool previewWasReady = ed.PreviewReady;
+            Say($"monster m{targetMonsterId:000} previewReady={previewWasReady}");
 
             // Screenshot: Monster list + original record + turning 3D model preview
             yield return Shot(shotsDir, "01-monster-record.png");
@@ -225,10 +228,6 @@ namespace FFXU.Runtime.DebugTools
             if (rec == null) { Finish(false, "CurrentMonster is null"); yield break; }
             long origHp = rec.GetOriginalLong("stats.hp");
             long newHp = origHp + 555;
-            rec.SetDraft("stats.hp", newHp);
-            // Force UI rebuild to display edited + original value side-by-side
-            ed.SelectMonsterById(targetMonsterId);
-            rec = ed.State.CurrentMonster!;
             rec.SetDraft("stats.hp", newHp);
             // Save writes <data>/mods/ffxu-editor/files/... and activates live overlay
             if (!ed.SaveCurrentMonster()) { Finish(false, "SaveCurrentMonster failed: " + ed.StatusText); yield break; }
@@ -240,8 +239,8 @@ namespace FFXU.Runtime.DebugTools
             string modToml = Path.Combine(FileModDiscovery.ResolveModsFolder(GameSettings.Arg), "ffxu-editor", "mod.toml");
             if (!File.Exists(modToml)) { Finish(false, "ffxu-editor/mod.toml was not created on save"); yield break; }
 
-            // 5. Fight it (battle 3,0,0) and verify the edited HP appears in battle!
-            if (!ed.FightBattle(3, 0, 0, $"edited m{targetMonsterId:000}"))
+            // 5. Fight it (battle 8,0,0) and verify the edited HP appears in battle!
+            if (!ed.FightBattle(testField, 0, 0, $"edited m{targetMonsterId:000}"))
             { Finish(false, "FightBattle (edited) failed: " + ed.StatusText); yield break; }
 
             List<(int Index, int Hp, int MaxHp)> enemies = new List<(int, int, int)>();
@@ -257,12 +256,14 @@ namespace FFXU.Runtime.DebugTools
             if (!sawEdited)
             {
                 string dump = string.Join(", ", enemies.ConvertAll(e => $"#{e.Index}={e.MaxHp}"));
-                Finish(false, $"after Save, expected MaxHp={newHp} in battle 3,0,0, saw: {dump}");
+                Finish(false, $"after Save, expected MaxHp={newHp} in battle {testField},0,0, saw: {dump}");
                 yield break;
             }
+            // Let the battle shatter intro finish so the screenshot shows the live battle cleanly.
+            for (int i = 0; i < 36; i++) yield return null;
             yield return Shot(shotsDir, "04-battle-edited.png");
 
-            // 6. Win battle cleanly and wait for field return
+            // 6. Win battle cleanly and wait for field return + settle
             if (!host.Game!.RequestBattleWin()) { Finish(false, "RequestBattleWin failed"); yield break; }
             double winDeadline = Time.realtimeSinceStartupAsDouble + 35.0;
             while (!FieldReady() && Time.realtimeSinceStartupAsDouble < winDeadline)
@@ -272,13 +273,23 @@ namespace FFXU.Runtime.DebugTools
             }
             if (!FieldReady()) { Finish(false, "timed out returning to field after battle win"); yield break; }
 
+            ulong settledStart = host.View.Current?.Update ?? 0;
+            double settleDeadline = Time.realtimeSinceStartupAsDouble + 10.0;
+            while (Time.realtimeSinceStartupAsDouble < settleDeadline)
+            {
+                var cur = host.View.Current;
+                bool loadHolding = StateView3D.Instance != null && StateView3D.Instance.LoadHolding;
+                if (FieldReady() && !loadHolding && cur != null && cur.Update >= settledStart + 30) break;
+                yield return null;
+            }
+
             // 7. Re-open editor, Revert Whole Mod, verify folder deleted, Fight it again -> original HP restored!
             ed.Show(host);
             for (int i = 0; i < 4; i++) yield return null;
             if (!ed.RevertWholeMod()) { Finish(false, "RevertWholeMod failed: " + ed.StatusText); yield break; }
             if (File.Exists(modToml)) { Finish(false, "ffxu-editor/mod.toml still exists after RevertWholeMod"); yield break; }
 
-            if (!ed.FightBattle(3, 0, 0, $"reverted m{targetMonsterId:000}"))
+            if (!ed.FightBattle(testField, 0, 0, $"reverted m{targetMonsterId:000}"))
             { Finish(false, "FightBattle (reverted) failed: " + ed.StatusText); yield break; }
 
             enemies.Clear();
@@ -294,11 +305,11 @@ namespace FFXU.Runtime.DebugTools
             if (!sawOrig)
             {
                 string dump = string.Join(", ", enemies.ConvertAll(e => $"#{e.Index}={e.MaxHp}"));
-                Finish(false, $"after RevertWholeMod, expected MaxHp={origHp} in battle 3,0,0, saw: {dump}");
+                Finish(false, $"after RevertWholeMod, expected MaxHp={origHp} in battle {testField},0,0, saw: {dump}");
                 yield break;
             }
 
-            Finish(true, $"m{targetMonsterId:000} HP {origHp} -> {newHp} (saved+Fight it) -> {origHp} (reverted+Fight it); previewReady={ed.PreviewReady}");
+            Finish(true, $"m{targetMonsterId:000} HP {origHp} -> {newHp} (saved+Fight it) -> {origHp} (reverted+Fight it); previewReady={previewWasReady}");
         }
     }
 }

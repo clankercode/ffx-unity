@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, OnceLock};
 
 use ffx_battle::{ENCOUNTER_TABLE, EncounterTable, FormationFile, formation_path};
 use ffx_kernel::record::hex;
@@ -82,8 +82,8 @@ struct EditorCache {
     language: Language,
     archive: Archive,
     charset: Charset,
-    /// Reverse index from monster id (0..=360) to battles containing it (from original archive).
-    battles_by_monster: HashMap<u16, Vec<BattleRef>>,
+    /// Lazily built reverse index from monster id (0..=360) to battles containing it.
+    battles_by_monster: OnceLock<HashMap<u16, Vec<BattleRef>>>,
     /// Cached item options `[(0x2000 + id, name)]`.
     items: Vec<(u64, String)>,
 }
@@ -121,16 +121,20 @@ impl EditorCache {
         let archive = Archive::open(&vbf).map_err(|e| format!("opening archive: {e}"))?;
         let table = read_archive(&archive, &language.charset_path())?;
         let charset = Charset::from_table(&table, language).map_err(|e| format!("charset: {e}"))?;
-        let battles_by_monster = build_battle_index(&archive);
         let items = load_item_options(&archive, &charset, language);
         Ok(Self {
             game_dir: game_dir.to_path_buf(),
             language,
             archive,
             charset,
-            battles_by_monster,
+            battles_by_monster: OnceLock::new(),
             items,
         })
+    }
+
+    fn battles(&self) -> &HashMap<u16, Vec<BattleRef>> {
+        self.battles_by_monster
+            .get_or_init(|| build_battle_index(&self.archive))
     }
 
     /// Reads an archive file, taking the editor mod's file if present, else the original archive.
@@ -289,13 +293,25 @@ pub fn editor_files_dir(mods_dir: &Path) -> PathBuf {
     editor_mod_dir(mods_dir).join("files")
 }
 
+fn canonical_or_ancestor(path: &Path) -> PathBuf {
+    if let Ok(c) = path.canonicalize() {
+        return c;
+    }
+    if let Some(anc) = path.ancestors().find(|p| p.exists())
+        && let Ok(canon) = anc.canonicalize()
+        && let Ok(rest) = path.strip_prefix(anc)
+    {
+        return canon.join(rest);
+    }
+    path.to_path_buf()
+}
+
 /// Ensures `<mods_dir>/ffxu-editor/mod.toml` exists on first save, never touching the game folder.
 fn ensure_editor_mod(mods_dir: &Path, game_dir: &Path) -> Result<PathBuf, String> {
     let mod_dir = editor_mod_dir(mods_dir);
-    let canon_game = game_dir
-        .canonicalize()
-        .unwrap_or_else(|_| game_dir.to_path_buf());
-    if mod_dir.starts_with(&canon_game) {
+    let canon_game = canonical_or_ancestor(game_dir);
+    let canon_mod = canonical_or_ancestor(&mod_dir);
+    if canon_mod.starts_with(&canon_game) {
         return Err("refusing to write editor mod inside the game folder".into());
     }
     let files_dir = mod_dir.join("files");
@@ -477,24 +493,7 @@ fn extract_monster_values(
 }
 
 fn monster_schema_fields() -> Vec<Value> {
-    let mut fields = vec![
-        json!({
-            "key": "name",
-            "label": "Name",
-            "doc": "Shown in battle and Scan (kernel table; takes effect on next start)",
-            "group": "Text",
-            "kind": "text",
-            "requires_restart": true,
-        }),
-        json!({
-            "key": "scan",
-            "label": "Scan text",
-            "doc": "Description shown by Scan (kernel table; takes effect on next start)",
-            "group": "Text",
-            "kind": "textarea",
-            "requires_restart": true,
-        }),
-    ];
+    let mut fields = Vec::new();
     for f in MONSTER_FIELDS {
         let max: u64 = match f.kind {
             Kind::U8 => 0xff,
@@ -583,6 +582,22 @@ fn monster_schema_fields() -> Vec<Value> {
             "requires_restart": false,
         }));
     }
+    fields.push(json!({
+        "key": "name",
+        "label": "Name",
+        "doc": "Shown in battle and Scan (kernel table; takes effect on next start)",
+        "group": "Text",
+        "kind": "text",
+        "requires_restart": true,
+    }));
+    fields.push(json!({
+        "key": "scan",
+        "label": "Scan text",
+        "doc": "Description shown by Scan (kernel table; takes effect on next start)",
+        "group": "Text",
+        "kind": "textarea",
+        "requires_restart": true,
+    }));
     fields
 }
 
@@ -627,8 +642,8 @@ pub fn list_monsters(game_dir: &Path, mods_dir: &Path, language: &str) -> Result
                 };
                 let modified_text = cur_table.string(id, 0) != orig_table.string(id, 0)
                     || cur_table.string(id, 3) != orig_table.string(id, 3);
-                let battles: Vec<Value> = cache
-                    .battles_by_monster
+                let battles_map = cache.battles();
+                let battles: Vec<Value> = battles_map
                     .get(&id)
                     .map(|list| {
                         list.iter()
@@ -646,8 +661,7 @@ pub fn list_monsters(game_dir: &Path, mods_dir: &Path, language: &str) -> Result
                             .collect()
                     })
                     .unwrap_or_default();
-                let total_battles = cache
-                    .battles_by_monster
+                let total_battles = battles_map
                     .get(&id)
                     .map_or(0, Vec::len);
                 rows.push(json!({
@@ -700,7 +714,7 @@ pub fn get_monster(
             .collect();
 
         let battles: Vec<Value> = cache
-            .battles_by_monster
+            .battles()
             .get(&id)
             .map(|list| {
                 list.iter()
@@ -1003,6 +1017,14 @@ pub fn list_fields(
         let btl_bytes = cache.read(overlay, ENCOUNTER_TABLE)?;
         let btl_modified = files_dir.join(ENCOUNTER_TABLE).is_file();
         let table = EncounterTable::parse(&btl_bytes).map_err(|e| format!("btl.bin: {e}"))?;
+        let orig_table = btl_modified
+            .then(|| {
+                cache
+                    .original(ENCOUNTER_TABLE)
+                    .ok()
+                    .and_then(|b| EncounterTable::parse(&b).ok())
+            })
+            .flatten();
 
         let mut current_fields = Vec::new();
         let mut rows = Vec::new();
@@ -1027,6 +1049,10 @@ pub fn list_fields(
                         .is_some_and(|file| files_dir.join(formation_path(&file)).is_file())
                 })
             });
+            let group_mod = orig_table
+                .as_ref()
+                .and_then(|ot| ot.fields.get(i).map(|of| &ot.blocks[of.block] != groups))
+                .unwrap_or(false);
             rows.push(json!({
                 "id": i,
                 "name": f.name(),
@@ -1036,7 +1062,7 @@ pub fn list_fields(
                 "random": random,
                 "shared_with": shared.unwrap_or_default(),
                 "is_current_map": is_current,
-                "modified": any_form_mod,
+                "modified": any_form_mod || group_mod,
             }));
         }
         Ok(json!({

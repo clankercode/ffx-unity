@@ -372,7 +372,7 @@ namespace FFXU.Runtime.DebugTools
             for (int d = 0; d < _draws.Count; d++)
             {
                 var draw = _draws[d];
-                if (draw.Renderer != null && draw.Material != null && draw.Renderer.enabled && draw.Renderer.gameObject.activeInHierarchy)
+                if (!CachedDraws.Gone(draw.Renderer, draw.Material) && draw.Renderer.enabled && draw.Renderer.gameObject.activeInHierarchy)
                     cmd.DrawRenderer(draw.Renderer, draw.Material, draw.Submesh, draw.Pass);
             }
 
