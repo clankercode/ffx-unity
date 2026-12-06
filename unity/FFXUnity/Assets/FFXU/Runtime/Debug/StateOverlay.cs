@@ -209,6 +209,12 @@ namespace FFXU.Runtime
                     && int.TryParse(parts[2], out int form)) Request(g => g.RequestBattle(field, group, form), battle: true);
                 else _status!.text = "Enter three integers: field, group, formation.";
             });
+            if (BuildFlavor.IsDev)
+            {
+                var winRow = new VisualElement(); winRow.style.flexDirection = FlexDirection.Row;
+                winRow.Add(new Button(() => Request(g => g.RequestBattleWin(), battle: true)) { text = "Win this battle" });
+                actions.Add(winRow);
+            }
             var speed = new FloatField("Core speed (0.25–8×)") { value = (float)(GameHost.Instance?.Game?.Speed ?? 1) };
             AttachAction(actions, speed, "Apply", () =>
             {
