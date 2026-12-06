@@ -457,4 +457,22 @@ public sealed class AtelVmTests
         Assert.NotNull(t.Vm.Planted);
         Assert.Equal(-1, t.Vm.PlantAt);
     }
+
+    [Fact]
+    public void APlantedCompareTurnsTheJumpThatReadsIt()
+    {
+        var t = new World();
+        t.M.W32(World.Header + HeaderLayout.Labels, 0x600);
+        t.M.W32(World.Block + 0x600 + 4, 0x40);
+        t.Var(0, VarLayout.I32, 0);
+        // 2 == 3 is false, so the jump-if-true (0x56) to label 1 is not taken and 9 is stored; the planted flip makes
+        // the compare true, the jump is taken and label 1 stores 5
+        t.Vm.PlantAt = 0;
+        t.Program(0, Cat(PushI(2), PushI(3), 0x06, Op(0x56, 1), PushI(9), Op(0x20, 0), 0x3c));
+        t.M.WriteBytes(World.Code + 0x40, Cat(PushI(5), Op(0x20, 0), 0x3c));
+        t.Run();
+        Assert.Equal(5u, t.M.U32(World.W0 + WorkerLayout.Storage5));
+        Assert.Contains("op 06", t.Vm.Planted);
+        Assert.Equal(-1, t.Vm.PlantAt);
+    }
 }

@@ -22,7 +22,7 @@ namespace FFXU.Shadow
     /// <para>The C# VM keeps its own memory across calls and updates and takes from the record only what external
     /// calls and the engine changed (<see cref="AtelLogReplay"/>); the run totals say how many bytes it computed itself
     /// and how many it took, per update. <c>--shadow-reseed</c> (debug only) re-seeds at every call and external call
-    /// instead. <c>--shadow-plant=N</c> flips the first integer add from instruction N on (the planted mismatch, in a
+    /// instead. <c>--shadow-plant=N</c> flips the first integer result (arithmetic, logic, compare) from instruction N on (the planted mismatch, in a
     /// value the interpreter computes).</para>
     /// </summary>
     public sealed class AtelVmCheckpoint : IShadowCheckpoint
