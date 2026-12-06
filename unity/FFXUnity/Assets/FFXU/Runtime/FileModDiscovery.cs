@@ -82,7 +82,7 @@ namespace FFXU.Runtime
                     if (string.IsNullOrEmpty(folder) || folder.StartsWith(".", StringComparison.Ordinal)) continue;
                     var (id, name, defaultEnabled) = ReadManifestMeta(dir, folder);
                     if (!seen.Add(id)) continue;
-                    bool on = IsEnabled(id, defaultEnabled, settings.EnabledMods, settings.DisabledMods);
+                    bool on = IsEnabled(id, folder, defaultEnabled, settings.EnabledMods, settings.DisabledMods);
                     if (!on) continue;
                     int files = CountGameFiles(dir);
                     if (files > 0) entries.Add(new FileModEntry { Id = id, Name = name, FileCount = files });
@@ -136,10 +136,10 @@ namespace FFXU.Runtime
             return count;
         }
 
-        private static bool IsEnabled(string id, bool defaultEnabled, string[]? enabledMods, string[]? disabledMods)
+        private static bool IsEnabled(string id, string folder, bool defaultEnabled, string[]? enabledMods, string[]? disabledMods)
         {
-            if (disabledMods != null && Array.IndexOf(disabledMods, id) >= 0) return false;
-            if (enabledMods != null && Array.IndexOf(enabledMods, id) >= 0) return true;
+            if (disabledMods != null && (Array.IndexOf(disabledMods, id) >= 0 || (folder != id && Array.IndexOf(disabledMods, folder) >= 0))) return false;
+            if (enabledMods != null && (Array.IndexOf(enabledMods, id) >= 0 || (folder != id && Array.IndexOf(enabledMods, folder) >= 0))) return true;
             return defaultEnabled;
         }
 

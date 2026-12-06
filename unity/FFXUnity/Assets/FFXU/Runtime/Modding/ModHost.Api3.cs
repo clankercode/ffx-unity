@@ -104,11 +104,11 @@ namespace FFXU.Modding
             string archivePath = a.AsType(0, "override_file", DataType.String).String;
             string relativePath = a.AsType(1, "override_file", DataType.String).String;
 
-            string normArchive = NormalizeSafeRelative(archivePath, 260);
+            string normArchive = NormalizeSafeRelative(archivePath, 260, lowercase: true, allowLeadingSlash: true);
             if (normArchive == null)
                 return Answer("archive path must be a plain relative path (no '..' or drive letter)");
 
-            string normRel = NormalizeSafeRelative(relativePath, 200);
+            string normRel = NormalizeSafeRelative(relativePath, 200, lowercase: false, allowLeadingSlash: false);
             if (normRel == null)
                 return Answer("file path must be a relative path inside the mod's folder");
 
@@ -131,23 +131,27 @@ namespace FFXU.Modding
         {
             m.Budget.Charge(16);
             string archivePath = a.AsType(0, "clear_override", DataType.String).String;
-            string normArchive = NormalizeSafeRelative(archivePath, 260);
+            string normArchive = NormalizeSafeRelative(archivePath, 260, lowercase: true, allowLeadingSlash: true);
             if (normArchive == null) return DynValue.False;
             bool removed = m.FileOverrides.Remove(normArchive);
             bool cleared = _services.ClearFileOverride(m.Id, normArchive);
             return DynValue.NewBoolean(removed || cleared);
         }
 
-        internal static string NormalizeSafeRelative(string path, int maxLen)
+        internal static string NormalizeSafeRelative(string path, int maxLen, bool lowercase, bool allowLeadingSlash)
         {
             if (string.IsNullOrWhiteSpace(path)) return null;
-            string trimmed = path.Trim().Replace('\\', '/').TrimStart('/');
-            if (trimmed.Length == 0 || trimmed.Length > maxLen || trimmed.Contains(":")) return null;
-            if (Path.IsPathRooted(path.Trim())) return null;
+            if (path.IndexOf('\0') >= 0) return null;
+            string raw = path.Trim();
+            if (raw.Length == 0 || raw.Contains(":") || Path.IsPathRooted(raw)) return null;
+            if (!allowLeadingSlash && (raw[0] == '/' || raw[0] == '\\')) return null;
+            string trimmed = raw.Replace('\\', '/');
+            if (allowLeadingSlash) trimmed = trimmed.TrimStart('/');
+            if (trimmed.Length == 0 || trimmed.Length > maxLen) return null;
             var parts = trimmed.Split('/');
             for (int i = 0; i < parts.Length; i++)
                 if (parts[i].Length == 0 || parts[i] == "." || parts[i] == "..") return null;
-            return trimmed.ToLowerInvariant();
+            return lowercase ? trimmed.ToLowerInvariant() : trimmed;
         }
     }
 }
