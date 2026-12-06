@@ -5,7 +5,7 @@
  * snapshot does not carry, read at each update's boundary on the game thread.
  *
  * ffxu_battle_view: held bytes (copy before the next call), little-endian:
- *   header (68 bytes)
+ *   header (72 bytes; 68 before lane B85)
  *      0 u32 magic "FXBV"        4 u16 version (3)       6 u16 header bytes
  *      8 u32 update             12 u8 in battle         13 u8 preview set
  *     14 u8 preview actor       15 u8 preview CTB rank  16 u32 preview targets
@@ -21,6 +21,8 @@
  *        battles: 1 the battle is under water (MsBattleWater), 2 the field's flag
  *        (g_AtelInWater: the map's, or the camera below the water level), 4 the save event's
  *        "in water" byte (+0x28), 8 the save event's map flag (+0x29)
+ *     51 u8 party swap status (lane B85; 0 from an older library): 0x80 | code for the choosing
+ *        actor: 0 allowed, 1 no reserve, 2 forbidden by battle, 3 aeon active, 4 unavailable
  *   version 3 on (lane B21), the open command list (g_BtlActionDepth's record):
  *     52 u8 list open           53 i8 level             54 u8 kind (1 target)  55 u8 window kind
  *     56 u8 actor               57 u8 columns (Down moves this many entries, Right one)
@@ -28,6 +30,7 @@
  *     60 i16 first entry shown  62 i16 cursor           64 u16 cells L         66 u8 cell bytes (12)
  *     67 u8 the page the list is under (lane B28): level 1's window kind (0xc the left page,
  *        0xd the right one, another a main page command's list), 0 at the main page
+ *     68 u8 reserve members R (lane B85; present when header >= 72)   69..71 reserved (0)
  *   B battlers (72 bytes; a reader takes byte 40's size, so the fields after 54 are optional)
  *      0 u8 index (0..0x13 party and aeons, 0x14.. monsters)
  *      1 u8 flags: 1 in the order, 2 KO, 4 haste, 8 slow, 0x10 shown, 0x20 stone
@@ -54,11 +57,17 @@
  *      0 u16 id (0x5000 + slot)  2 u16 name record      4 u8 in use (0: a free slot)
  *      5 u8 flags                6 u8 owner             7 u8 worn by (0xff nobody)
  *   A row's name: ffxu_weapon_name(name record | owner << 16 | kana << 24).
- *   L cells of the open list (12 bytes; a reader takes byte 66's size, 8 before lane B28), last:
+ *   L cells of the open list (12 bytes; a reader takes byte 66's size, 8 before lane B28):
  *      0 u16 id (0xff an empty cell)  2 i8 TOCheckBtlCommandUse (below 0 greyed, -4 not drawn)
  *      3 u8 1 has a number, 2 costs Overdrive gauge  4 u32 the number the game draws at the cell's right
  *      8 u32 a piece of gear's name record (the Weapon and Armor lists' 0x5000 + slot): name record |
  *        owner << 16 | kana << 24 | 1 << 31, for ffxu_weapon_name without bit 31; 0 for any other cell
+ *   R reserve party members (lane B85, present when header >= 72), each 24 bytes + statuses:
+ *      0 u8 actor (0..7)         1 u8 flags (1 KO, 2 stone, 4 haste, 8 slow)
+ *      2 u8 Overdrive gauge      3 u8 Overdrive max
+ *      4 i16 field character slot (-1 none)  6 u8 status count S   7 u8 pad (0)
+ *      8 i32 hp                 12 i32 max_hp           16 i32 mp             20 i32 max_mp
+ *     24 S status entries of [u8 len, bytes[len]] in raw FFX text encoding (ffxu_decode_text)
  * Actors are 0xff and commands 0xffff when there is none.
  * Returns 1 with bytes, 0 without a game. */
 int32_t ffxu_battle_view(ffxu_game *g, ffxu_buf *out);
