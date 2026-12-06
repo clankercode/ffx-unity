@@ -35,7 +35,8 @@ namespace FFXU.Modding
 
         public bool Same(in ModBattler o) =>
             Index == o.Index && Hp == o.Hp && MaxHp == o.MaxHp && Mp == o.Mp && MaxMp == o.MaxMp && Ctb == o.Ctb
-            && ReferenceEquals(Name, o.Name) && ReferenceEquals(Letter, o.Letter) && Targetable == o.Targetable && Enemy == o.Enemy && Revealed == o.Revealed && Dead == o.Dead
+            && string.Equals(Name, o.Name, System.StringComparison.Ordinal) && string.Equals(Letter, o.Letter, System.StringComparison.Ordinal)
+            && Targetable == o.Targetable && Enemy == o.Enemy && Revealed == o.Revealed && Dead == o.Dead
             && Haste == o.Haste && Slow == o.Slow && Acting == o.Acting && OnScreen == o.OnScreen && X == o.X && Y == o.Y;
     }
 

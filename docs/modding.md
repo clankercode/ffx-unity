@@ -138,7 +138,7 @@ read the update. They never run during a reload or while another mod runs.
 | `paused`, `battle`, `movie` | 1 | true while the game is held, in a battle, or a movie plays |
 | `menu`, `control` | 1 | true while a menu is open, or the player has the control |
 | `party[i]` | 1 | the front line in order: `name`, `index`, `hp`, `max_hp`, `mp`, `max_mp` |
-| `battlers[i]`, `enemies[i]` | 1 | the battle's battlers (empty outside battle): see [`ffxu.state.battlers`](#ffxustatebattlers) |
+| `battlers[i]` | 1 | the battle's battlers (empty outside battle): see [`ffxu.state.battlers`](#ffxustatebattlers) |
 | `leader.x`, `.y`, `.z` | 1 | the leader's position in the field (nil when there is none) |
 
 A party member's `index` is the character (0 Tidus, 1 Yuna, ...); in a battle its HP and MP are the live values.
@@ -164,7 +164,7 @@ windows, its keys and its pause.
 | `ffxu.ui.close(id)` | removes a window; false if it wasn't open |
 | `ffxu.keys.bind(name, key, label)` | binds a key nobody uses to the mod's action `name`; the `key` event gets `name` |
 | `ffxu.store` | a plain table kept across live reloads (and restarts with `keep_store = true`) |
-| `ffxu.state.turn` | whose turn it is (a battler index, nil when none; `battlers` is API 1, below) |
+| `ffxu.state.enemies`, `.turn` | the battle's enemies alone (`enemies[i]`), and whose turn it is (a battler index, nil when none; `battlers` is API 1, below) |
 | `ffxu.state.story`, `.gil`, `.play_time` | the story progress, the party's gil, the play time in seconds |
 | `ffxu.state.entrance`, `.room_code` | the entrance the room was entered by, the running event's name (`"bs/bsil0300"`) |
 | `ffxu.state.look` | `"remastered"` or `"classic"` (F7) |
@@ -245,7 +245,7 @@ ffxu.store.battles = (ffxu.store.battles or 0) + 1   -- counts on across every r
 
 Every mod (API 1 and 2) has it. In a battle, each battler taking part: the active party (an aeon during a summon, the
 swapped-in member after a swap) and every enemy, minions that the game keeps out of its own "exists" flag (Sinscales)
-included. Out of battle the list is empty. `ffxu.state.enemies` lists the same tables, enemies only.
+included. Out of battle the list is empty. `ffxu.state.enemies` (API 2) lists the same tables, enemies only.
 
 | Field | What |
 | --- | --- |
@@ -263,7 +263,7 @@ included. Out of battle the list is empty. `ffxu.state.enemies` lists the same t
 
 | Event | Arguments | When |
 | --- | --- | --- |
-| `battle_end` | seconds, `"won"`, `"fled"` or `"lost"` | API 1's event gains the result (an API 1 handler ignores it): won when the results showed or every enemy seen fell (dead, at 0 HP, or gone from the battle before it ended), lost when the whole party fell, else fled |
+| `battle_end` | seconds, `"won"`, `"fled"` or `"lost"` | API 2's event adds the result (API 1 handlers still get seconds alone): won when the results showed or every enemy seen fell (dead, at 0 HP, or gone from the battle before it ended), lost when the whole party fell, else fled |
 | `turn` | battler index, name | a battler's turn begins (its command window, or its action) |
 | `damage` | battler index, amount, kind | a damage number appears: `"hp"`, `"heal"`, `"mp"`, `"miss"`, `"immune"`, `"overkill"` (once per number shown) |
 | `room_enter` | map id, entrance, place name | a room has loaded (with `map_loaded`) |
@@ -302,11 +302,12 @@ between frames.
 
 ## Examples
 
-The repo's `samples/mods/` holds two; they are not shipped into the data folder. Copy a folder into `<data>/mods/`
+The repo's `samples/mods/` holds three; they are not shipped into the data folder. Copy a folder into `<data>/mods/`
 to try it.
 
-- `hello-ffxu`: a panel with the map's name, each party member's HP and the game speed, redrawn when it changes.
-- `battle-log`: a toast at each battle's start and end, the end with its length and the party's HP.
+- `hello-ffxu`: a panel with the map's name, each party member's HP and the game speed, redrawn when it changes (API 1).
+- `battle-log`: a toast at each battle's start and end, the end with its length and the party's HP (API 1).
+- `widgets`: a window with every API 2 element, plus HP bars following each party member in battle (API 2).
 
 ```lua
 -- the whole of a mod that plays battles at x1 and puts the speed back after

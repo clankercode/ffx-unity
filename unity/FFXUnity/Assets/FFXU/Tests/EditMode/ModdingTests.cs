@@ -821,15 +821,18 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
         [Test]
         public void AnApi1ModKeepsApi1()
         {
-            Write("old", "ffxu.log(tostring(ffxu.ui.window) .. ' ' .. tostring(ffxu.store) .. ' ' .. tostring(ffxu.keys) .. ' ' .. tostring(ffxu.state.story) .. ' ' .. type(ffxu.state.battlers))" +
+            Write("old", "ffxu.log(tostring(ffxu.ui.window) .. ' ' .. tostring(ffxu.store) .. ' ' .. tostring(ffxu.keys) .. ' ' .. tostring(ffxu.state.story) .. ' ' .. tostring(ffxu.state.enemies) .. ' ' .. type(ffxu.state.battlers))" +
                 " ffxu.log(tostring(pcall(ffxu.on, 'turn', print)))" +
+                " ffxu.on('battle_end', function(...) ffxu.log('end ' .. select('#', ...) .. ' ' .. tostring(select(1, ...))) end)" +
                 " ffxu.ui.panel('Old', {'still here'})");
             var host = Load();
             Assert.That(host.Find("old").Running, Is.True, host.Find("old").Error);
+            host.Fire(ModEvent.BattleEnd, 9.5, "won");
             var logs = _services.Logs("old");
-            // API 2's calls and fields are not there; ffxu.state.battlers is (lane B92 gave it to API 1)
-            Assert.That(logs[0], Is.EqualTo("nil nil nil nil table"));
+            // API 2's calls and fields (including enemies) are not there; ffxu.state.battlers is (lane B92 gave it to API 1)
+            Assert.That(logs[0], Is.EqualTo("nil nil nil nil nil table"));
             Assert.That(logs[1], Is.EqualTo("false"), "an API 1 mod can't take API 2 events");
+            Assert.That(logs, Does.Contain("end 1 9.5"), "API 1 battle_end receives only seconds");
             Assert.That(_services.Panels["old"], Is.EqualTo("Old|still here"));
             Assert.That(ModManifest.CurrentApi, Is.EqualTo(2));
         }
@@ -904,6 +907,12 @@ ffxu.on('map_loaded', function() ffxu.ui.set('w', 'n', 'set ' .. n) end)", Toml2
             host.Fire(ModEvent.MapLoaded, 7, "Besaid");
             Assert.That(w.Items[1].Value, Is.EqualTo("set 1"));
             Assert.That(w.Items[1].Dirty, Is.True);
+            // Calling SetItemValue with the same value leaves the item clean and allocates 0 B on the C# side.
+            w.Dirty = false; w.Items[1].Dirty = false;
+            var mod = host.Find("diff");
+            var same = MoonSharp.Interpreter.DynValue.NewString("set 1");
+            Allocations.None("ModHost.SetItemValue unchanged", () => host.SetItemValue(mod, "w", "n", same));
+            Assert.That(w.Dirty || w.Items[1].Dirty, Is.False, "unchanged set leaves window clean");
         }
 
         [Test]
