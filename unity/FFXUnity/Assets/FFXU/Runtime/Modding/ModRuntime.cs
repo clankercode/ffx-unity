@@ -207,16 +207,19 @@ namespace FFXU.Modding
         private void Read(FfxGame game, Snapshot s, double now)
         {
             var w = s.World;
+            string level = w.Level ?? "";
+            bool roomChanged = w.Map != _state.Map || !string.Equals(_state.Level, level, StringComparison.Ordinal);
             _state.Update = s.Update;
             _state.GameTime = s.GameTime;
             _state.Map = w.Map;
-            _state.Level = w.Level ?? "";
+            _state.Level = level;
             _state.Speed = game.Speed;
             _state.Paused = game.IsPaused || w.Paused;
             _state.Battle = w.Battle;
             _state.Control = w.PlayerControl;
             _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
             _state.Menu = s.Menus.MainMask != 0 || s.Menus.EscMenu || Ui.Instance is { Pause: { Blocking: true } };
+            if (roomChanged) _nextPlace = 0;
             MapName(game, w, now);
             Party(game, s);
             _state.HasLeader = false;
