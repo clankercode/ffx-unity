@@ -10,6 +10,13 @@ namespace FFXU.Runtime.UI
     /// pause the game, take the input or start the backdrop). Mono compiles a method on its first call; measured cold,
     /// those first calls cost about 1 ms on the open frame. <see cref="RuntimeMethodHandle.GetFunctionPointer"/>
     /// makes Mono compile the method (and, for a P/Invoke, its native wrapper) now, at boot.
+    /// <para>
+    /// Lane B123: it compiles only the method named, not what that calls, so a callee added later (B81's sound hold,
+    /// the backdrop's glass hand-over) was compiled on the first Escape again: the first open's own call and first tick
+    /// took 0.7-1.0 and 0.4-0.5 ms against 0.3 and 0.02 warm. The open path's small types are now listed whole
+    /// (<c>null</c>: every method they declare, nested types included), so code added to them is covered; only the big
+    /// types (<see cref="GameHost"/>, <see cref="GameInput"/>, <see cref="FfxGame"/>) still name their methods.
+    /// </para>
     /// </summary>
     internal static class PcMenuJit
     {
@@ -21,8 +28,14 @@ namespace FFXU.Runtime.UI
             (typeof(GameInput), new[] { "SetPcCapture", "ReleaseHeld" }),
             (typeof(FfxGame), new[] { "SetPaused", "SetAudioPaused" }),
             (typeof(FfxGame).Assembly.GetType("FFXU.Interop.NativeMethods"), new[] { "ffxu_set_paused" }),
-            (typeof(PcMenuCore), new[] { "Pause" }),
-            (typeof(PcMenuBackdrop), new[] { "Start", "Stop", "Recapture" }),
+            (typeof(FfxuKeys), new[] { "BlockHeld" }),
+            (typeof(PcMenuCore), null),
+            (typeof(PcMenuBackdrop), null),
+            (typeof(RoomMap.MapBackdrop), null),
+            (typeof(AudioPause), null),
+            (typeof(AudioPauseHolds), null),
+            (typeof(PauseHolds), null),
+            (typeof(PauseInfoView), null),
             // B14's pre-menu save thumbnail is taken on the open edge (Ui.LateUpdate): compiled here, not changed.
             (typeof(Saves.SaveThumbnail), new[] { "Freeze" }),
         };
@@ -33,16 +46,29 @@ namespace FFXU.Runtime.UI
         {
             if (_done) return;
             _done = true;
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
             int compiled = 0;
             foreach (var (type, names) in OpenPath)
-            {
-                if (type == null) continue;
-                foreach (var method in type.GetMethods(Any))
-                    if (Array.IndexOf(names, method.Name) >= 0 && !method.IsAbstract && !method.ContainsGenericParameters)
-                        compiled += Compile(method) ? 1 : 0;
-            }
+                compiled += CompileType(type, names);
             compiled += Compile(typeof(AudioListener).GetProperty(nameof(AudioListener.pause))?.GetSetMethod()) ? 1 : 0;
-            Debug.Log($"ffx pc-menu: {compiled} open-path methods precompiled");
+            double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000d / System.Diagnostics.Stopwatch.Frequency;
+            Debug.Log($"ffx pc-menu: {compiled} open-path methods precompiled in {ms:F1} ms");
+        }
+
+        /// <summary>The methods of <paramref name="type"/> named in <paramref name="names"/>, or with null all of them and
+        /// all of its nested types' (lambdas and iterators live there); returns how many compiled.</summary>
+        internal static int CompileType(Type type, string[] names)
+        {
+            if (type == null) return 0;
+            int compiled = 0;
+            foreach (var method in type.GetMethods(Any))
+                if ((names == null || Array.IndexOf(names, method.Name) >= 0) && !method.IsAbstract && !method.ContainsGenericParameters
+                    && !method.DeclaringType.ContainsGenericParameters)
+                    compiled += Compile(method) ? 1 : 0;
+            if (names == null)
+                foreach (var nested in type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
+                    compiled += CompileType(nested, null);
+            return compiled;
         }
 
         private static bool Compile(MethodInfo method)

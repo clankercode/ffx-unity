@@ -82,6 +82,22 @@ namespace FFXU.Tests
         }
 
         /// <summary>
+        /// Lane B123: the first Escape's own call and first tick were slow again because the methods its open path calls
+        /// were never compiled ahead (<see cref="PcMenuJit"/> compiled only the methods it named). The small open-path
+        /// types are compiled whole, nested types included, so a callee added later is covered.
+        /// </summary>
+        [Test]
+        public void TheOpenPathsCalleesAreCompiledAhead()
+        {
+            int named = PcMenuJit.CompileType(typeof(PcMenuBackdrop), new[] { "Start" });
+            int whole = PcMenuJit.CompileType(typeof(PcMenuBackdrop), null);
+            Assert.That(named, Is.EqualTo(1));
+            Assert.That(whole, Is.GreaterThan(20), "Start's callees (CutGlass, EndCrossfade, BindStillImage, ...) too");
+            Assert.That(PcMenuJit.CompileType(typeof(FFXU.Runtime.AudioPauseHolds), null), Is.GreaterThan(3), "B81's sound hold");
+            Assert.That(PcMenuJit.CompileType(null, null), Is.EqualTo(0));
+        }
+
+        /// <summary>
         /// The class of the bug: a big layer moved to the front unconditionally (every frame, or at each open). Every
         /// <c>BringToFront()</c> or <c>SendToBack()</c> in the runtime UI code goes through <see cref="UiOrder"/> (which moves
         /// nothing when the order is right) or names its reason on the line (<c>order:</c>).
