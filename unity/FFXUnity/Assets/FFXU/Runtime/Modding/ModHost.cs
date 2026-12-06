@@ -737,10 +737,11 @@ end";
                 var list = m.Handlers[index];
                 if (!m.Running || list == null || list.Count == 0) continue;
                 PushState(m);
-                var args = count == 0 ? m.Args0 : count == 1 ? m.Args1 : count == 2 ? m.Args2 : m.Args3;
-                if (count > 0) args[0] = a;
-                if (count > 1) args[1] = b;
-                if (count > 2) args[2] = c;
+                int modCount = e == ModEvent.BattleEnd && m.Manifest.Api < 2 && count > 1 ? 1 : count;
+                var args = modCount == 0 ? m.Args0 : modCount == 1 ? m.Args1 : modCount == 2 ? m.Args2 : m.Args3;
+                if (modCount > 0) args[0] = a;
+                if (modCount > 1) args[1] = b;
+                if (modCount > 2) args[2] = c;
                 int n = list.Count; // handlers added during the dispatch run from the next one
                 for (int h = 0; h < n && m.Running; h++)
                     if (list[h] is { } fn) Invoke(m, fn, args, budget, what);

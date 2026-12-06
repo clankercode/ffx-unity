@@ -76,14 +76,17 @@ namespace FFXU.Modding
             ffxu.Set("store", DynValue.NewTable(m.Store));
         }
 
-        /// <summary><c>ffxu.state.battlers</c> and <c>.enemies</c>, for every mod (lane B92 gave API 1 the battlers;
-        /// lane B91 added HP, CTB, statuses, the turn and the screen position, one table for both).</summary>
+        /// <summary><c>ffxu.state.battlers</c> for every mod (lane B92 gave API 1 the battlers; lane B91 added HP, CTB,
+        /// statuses, the turn and the screen position, one table for both); <c>ffxu.state.enemies</c> stays API 2.</summary>
         private void BattlersTables(Mod m)
         {
             m.Battlers = new Table(m.Script);
-            m.Enemies = new Table(m.Script);
             m.State.Set("battlers", ReadOnly(m, m.Battlers, "ffxu.state.battlers"));
-            m.State.Set("enemies", ReadOnly(m, m.Enemies, "ffxu.state.enemies"));
+            if (m.Manifest.Api >= 2)
+            {
+                m.Enemies = new Table(m.Script);
+                m.State.Set("enemies", ReadOnly(m, m.Enemies, "ffxu.state.enemies"));
+            }
         }
 
         private void StopApi2(Mod m)
@@ -110,6 +113,17 @@ namespace FFXU.Modding
 
         private static readonly string[] AnchorNames = { "top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right" };
         private static readonly string[] KindNames = { "text", "row", "bar", "image", "button", "list", "space" };
+        private static readonly string[] AlignNames = { "left", "center", "right" };
+
+        private readonly struct Where
+        {
+            private readonly string _a, _b;
+            private readonly int _index;
+            public Where(string fixedText) { _a = fixedText; _b = null; _index = 0; }
+            public Where(int itemIndex) { _a = null; _b = null; _index = itemIndex; }
+            public Where(string windowId, string itemId) { _a = windowId; _b = itemId; _index = -1; }
+            public string Format() => _index > 0 ? $"ffxu.ui.window: item {_index}" : _index < 0 ? $"ffxu.ui.set('{_a}', '{_b}')" : _a;
+        }
 
         private DynValue Window(Mod m, CallbackArguments a)
         {
@@ -147,7 +161,7 @@ namespace FFXU.Modding
 
         private void ReadWindow(Mod m, ModWindow w, Table spec)
         {
-            var anchor = (ModAnchor)Choice(spec, "anchor", AnchorNames, (int)ModAnchor.TopRight, "ffxu.ui.window");
+            var anchor = (ModAnchor)Choice(spec, "anchor", AnchorNames, (int)ModAnchor.TopRight, new Where("ffxu.ui.window"));
             string area = Text(spec, "area", "safe");
             if (area != "safe" && area != "full") throw new ScriptRuntimeException("ffxu.ui.window: area must be \"safe\" or \"full\"");
             float x = (float)Clamp(Number(spec, "x", 0), -4000, 4000), y = (float)Clamp(Number(spec, "y", 0), -4000, 4000);
@@ -156,7 +170,8 @@ namespace FFXU.Modding
             int follow = spec.Get("follow").IsNil() ? -1 : (int)Clamp(Number(spec, "follow", -1), -1, 31);
             string title = Clip(Text(spec, "title", ""), TitleLength);
             var onKey = spec.Get("on_key");
-            if (!onKey.IsNil() && onKey.Type != DataType.Function) throw new ScriptRuntimeException("ffxu.ui.window: on_key must be a function");
+            if (!onKey.IsNil() && onKey.Type != DataType.Function && onKey.Type != DataType.ClrFunction)
+                throw new ScriptRuntimeException("ffxu.ui.window: on_key must be a function");
             if (w.Anchor != anchor || w.Full != (area == "full") || w.X != x || w.Y != y || w.Width != width || w.Height != height
                 || w.Show != show || w.Follow != follow || w.Title != title)
             {
@@ -189,11 +204,11 @@ namespace FFXU.Modding
         private void ReadItem(Mod m, ModWindow w, ModItem item, Table t, int index)
         {
             m.Budget.Charge(8);
-            string where = $"ffxu.ui.window: item {index}";
+            var where = new Where(index);
             var kindValue = t.Get(1);
-            if (kindValue.Type != DataType.String) throw new ScriptRuntimeException($"{where}: the first value must be its kind ({string.Join(", ", KindNames)})");
+            if (kindValue.Type != DataType.String) throw new ScriptRuntimeException($"{where.Format()}: the first value must be its kind ({string.Join(", ", KindNames)})");
             int k = Array.IndexOf(KindNames, kindValue.String);
-            if (k < 0) throw new ScriptRuntimeException($"{where}: no kind '{kindValue.String}' ({string.Join(", ", KindNames)})");
+            if (k < 0) throw new ScriptRuntimeException($"{where.Format()}: no kind '{kindValue.String}' ({string.Join(", ", KindNames)})");
             var kind = (ModItemKind)k;
             if (kind != item.Kind) { item.Reset(kind); w.LayoutDirty = true; }
             bool changed = false;
@@ -203,7 +218,7 @@ namespace FFXU.Modding
             int size = (int)Clamp(Number(t, kind == ModItemKind.Image || kind == ModItemKind.Bar ? "height" : "size", 0), 0, 512);
             int width = (int)Clamp(Number(t, "width", 0), 0, 1024);
             bool bold = t.Get("bold").CastToBool();
-            int align = Choice(t, "align", new[] { "left", "center", "right" }, 0, where);
+            int align = Choice(t, "align", AlignNames, 0, where);
             string text = "", value = "", image = "";
             double number = 0;
             DynValue handler = null;
@@ -243,9 +258,9 @@ namespace FFXU.Modding
             if (changed) { item.Dirty = true; w.Dirty = true; }
         }
 
-        private static bool Rows(Mod m, ModItem item, DynValue rows, string where)
+        private static bool Rows(Mod m, ModItem item, DynValue rows, Where where)
         {
-            if (rows.Type != DataType.Table) throw new ScriptRuntimeException($"{where}: a list's second value must be a table of rows");
+            if (rows.Type != DataType.Table) throw new ScriptRuntimeException($"{where.Format()}: a list's second value must be a table of rows");
             int n = Math.Min(rows.Table.Length, MaxListRows);
             m.Budget.Charge(n * 4L);
             bool changed = n != item.Rows.Count;
@@ -260,21 +275,21 @@ namespace FFXU.Modding
         }
 
         /// <summary>The image's full path, inside the mod's folder and a valid .png of at most 1 MiB and 1024×1024 px; else an error.</summary>
-        private static string ImagePath(Mod m, string file, string where)
+        private static string ImagePath(Mod m, string file, Where where)
         {
             if (file.Length == 0) return "";
             m.Budget.Charge(1024);
             if (!file.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || file.Length > 200 || file.IndexOf('\0') >= 0
                 || Path.IsPathRooted(file) || file.Contains(":") || file.StartsWith("/", StringComparison.Ordinal) || file.StartsWith("\\", StringComparison.Ordinal))
-                throw new ScriptRuntimeException($"{where}: '{file}' is not a .png file inside the mod's folder");
+                throw new ScriptRuntimeException($"{where.Format()}: '{file}' is not a .png file inside the mod's folder");
             foreach (var part in file.Split('/', '\\'))
-                if (part.Length == 0 || part == "." || part == "..") throw new ScriptRuntimeException($"{where}: '{file}' is not a .png file inside the mod's folder");
+                if (part.Length == 0 || part == "." || part == "..") throw new ScriptRuntimeException($"{where.Format()}: '{file}' is not a .png file inside the mod's folder");
             string path = Path.Combine(m.Folder, file.Replace('/', Path.DirectorySeparatorChar));
-            if (!File.Exists(path)) throw new ScriptRuntimeException($"{where}: {file} is missing");
-            if (!IsInsideFolder(m.Folder, path)) throw new ScriptRuntimeException($"{where}: {file} points outside the mod's folder");
+            if (!File.Exists(path)) throw new ScriptRuntimeException($"{where.Format()}: {file} is missing");
+            if (!IsInsideFolder(m.Folder, path)) throw new ScriptRuntimeException($"{where.Format()}: {file} points outside the mod's folder");
             try
             {
-                if (new FileInfo(path).Length > ImageBytes) throw new ScriptRuntimeException($"{where}: {file} is over 1 MiB");
+                if (new FileInfo(path).Length > ImageBytes) throw new ScriptRuntimeException($"{where.Format()}: {file} is over 1 MiB");
                 var header = new byte[24];
                 int read = 0;
                 using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
@@ -285,11 +300,11 @@ namespace FFXU.Modding
                         read += got;
                     }
                 if (!CheckPngHeader(header, read, out string pngError))
-                    throw new ScriptRuntimeException($"{where}: {file} {pngError}");
+                    throw new ScriptRuntimeException($"{where.Format()}: {file} {pngError}");
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
-                throw new ScriptRuntimeException($"{where}: {file}: {e.Message}");
+                throw new ScriptRuntimeException($"{where.Format()}: {file}: {e.Message}");
             }
             return path;
         }
@@ -318,14 +333,19 @@ namespace FFXU.Modding
             UiCall(m, "set");
             string windowId = a.AsType(0, "set", DataType.String).String;
             string itemId = a.AsType(1, "set", DataType.String).String;
-            var value = a[2];
+            return SetItemValue(m, windowId, itemId, a[2]) ? DynValue.True : DynValue.False;
+        }
+
+        /// <summary>Updates one element by id without allocating on unchanged values (also called directly by allocation tests).</summary>
+        public bool SetItemValue(Mod m, string windowId, string itemId, DynValue value)
+        {
             var w = Find(m, windowId);
-            if (w == null) return DynValue.False;
+            if (w == null) return false;
             for (int i = 0; i < w.Count; i++)
             {
                 var item = w.Items[i];
                 if (item.Id != itemId) continue;
-                string where = $"ffxu.ui.set('{windowId}', '{itemId}')";
+                var where = new Where(windowId, itemId);
                 bool changed = false;
                 switch (item.Kind)
                 {
@@ -336,10 +356,12 @@ namespace FFXU.Modding
                         {
                             double f = Clamp(Number(value.Table, "fill", item.Number), 0, 1);
                             changed = item.Number != f; item.Number = f;
-                            if (!value.Table.Get("value").IsNil()) changed |= Assign(ref item.Value, Clip(value.Table.Get("value").ToPrintString(), ItemTextLength));
-                            if (!value.Table.Get("label").IsNil()) changed |= Assign(ref item.Text, Clip(value.Table.Get("label").ToPrintString(), ItemTextLength));
+                            var vVal = value.Table.Get("value");
+                            if (!vVal.IsNil()) changed |= Assign(ref item.Value, Clip(vVal.ToPrintString(), ItemTextLength));
+                            var vLab = value.Table.Get("label");
+                            if (!vLab.IsNil()) changed |= Assign(ref item.Text, Clip(vLab.ToPrintString(), ItemTextLength));
                         }
-                        else throw new ScriptRuntimeException($"{where}: a bar takes a number (0..1) or {{fill=, value=, label=}}");
+                        else throw new ScriptRuntimeException($"{where.Format()}: a bar takes a number (0..1) or {{fill=, value=, label=}}");
                         break;
                     case ModItemKind.List:
                         if (value.Type == DataType.Number)
@@ -359,9 +381,9 @@ namespace FFXU.Modding
                     default: changed = Assign(ref item.Text, Clip(value.ToPrintString(), ItemTextLength)); break;
                 }
                 if (changed) { item.Dirty = true; w.Dirty = true; }
-                return DynValue.True;
+                return true;
             }
-            return DynValue.False;
+            return false;
         }
 
         private static bool Assign(ref string field, string value)
@@ -451,7 +473,7 @@ namespace FFXU.Modding
             var s = _state;
             var p = m.Pushed;
             if (all || p.Entrance != s.Entrance) { p.Entrance = s.Entrance; m.State.Set("entrance", DynValue.NewNumber(s.Entrance)); }
-            if (all || !ReferenceEquals(p.RoomCode, s.RoomCode)) { p.RoomCode = s.RoomCode; m.State.Set("room_code", DynValue.NewString(s.RoomCode ?? "")); }
+            if (all || !string.Equals(p.RoomCode, s.RoomCode, StringComparison.Ordinal)) { p.RoomCode = s.RoomCode; m.State.Set("room_code", DynValue.NewString(s.RoomCode ?? "")); }
             if (all || p.Story != s.Story) { p.Story = s.Story; m.State.Set("story", DynValue.NewNumber(s.Story)); }
             if (all || p.Gil != s.Gil) { p.Gil = s.Gil; m.State.Set("gil", DynValue.NewNumber(s.Gil)); }
             if (all || p.PlayTime != s.PlayTime) { p.PlayTime = s.PlayTime; m.State.Set("play_time", DynValue.NewNumber(s.PlayTime)); }
@@ -492,7 +514,7 @@ namespace FFXU.Modding
                 was.RemoveAt(last);
                 enemies = true;
             }
-            if (enemies || all)
+            if (m.Enemies != null && (enemies || all))
             {
                 m.Enemies.Clear();
                 int n = 0;
@@ -793,7 +815,13 @@ namespace FFXU.Modding
         }
 
         private static double Number(Table t, string key, double fallback) => Number(t.Get(key), key, fallback);
-        private static double Number(Table t, int i, double fallback) => Number(t.Get(i), "value " + i, fallback);
+        private static double Number(Table t, int i, double fallback)
+        {
+            var v = t.Get(i);
+            if (v.IsNil()) return fallback;
+            if (v.CastToNumber() is double d && !double.IsNaN(d)) return d;
+            throw new ScriptRuntimeException($"ffxu.ui: 'value {i}' must be a number");
+        }
 
         private static double Number(DynValue v, string what, double fallback)
         {
@@ -804,28 +832,28 @@ namespace FFXU.Modding
 
         private static double Clamp(double v, double lo, double hi) => v < lo ? lo : v > hi ? hi : v;
 
-        private static int Choice(Table t, string key, string[] names, int fallback, string where)
+        private static int Choice(Table t, string key, string[] names, int fallback, Where where)
         {
             var v = t.Get(key);
             if (v.IsNil()) return fallback;
             int i = v.Type == DataType.String ? Array.IndexOf(names, v.String) : -1;
-            if (i < 0) throw new ScriptRuntimeException($"{where}: {key} must be one of {string.Join(", ", names)}");
+            if (i < 0) throw new ScriptRuntimeException($"{where.Format()}: {key} must be one of {string.Join(", ", names)}");
             return i;
         }
 
-        private static uint Color(Table t, string key, string where)
+        private static uint Color(Table t, string key, Where where)
         {
             var v = t.Get(key);
             if (v.IsNil()) return 0;
             if (v.Type == DataType.String && ModColors.TryParse(v.String, out uint rgba)) return rgba;
-            throw new ScriptRuntimeException($"{where}: {key} must be #rgb, #rrggbb, #rrggbbaa or one of {ModColors.Names}");
+            throw new ScriptRuntimeException($"{where.Format()}: {key} must be #rgb, #rrggbb, #rrggbbaa or one of {ModColors.Names}");
         }
 
-        private static DynValue Function(Table t, string key, string where)
+        private static DynValue Function(Table t, string key, Where where)
         {
             var v = t.Get(key);
             if (v.IsNil()) return null;
-            if (v.Type != DataType.Function) throw new ScriptRuntimeException($"{where}: {key} must be a function");
+            if (v.Type != DataType.Function && v.Type != DataType.ClrFunction) throw new ScriptRuntimeException($"{where.Format()}: {key} must be a function");
             return v;
         }
 
