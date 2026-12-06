@@ -15,6 +15,7 @@ namespace FFXU.Runtime.UI
         private const float BadgeTop = 22, TipTop = 105;
         internal BoosterView(VisualElement root)
         {
+            root = Ui.Safe(root); // lane B11
             _badge = Ui.Panel(root, "booster-badges"); _badge.style.left = 30; _badge.style.top = BadgeTop;
             _badges = Ui.Label(_badge, "ui-title");
             _tip = Ui.Panel(root, "game-tip", 530); _tip.style.left = 30; _tip.style.top = TipTop;

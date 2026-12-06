@@ -45,6 +45,7 @@ namespace FFXU.Runtime.UI
 
         internal MessageView(VisualElement root, Ui ui)
         {
+            root = Ui.Safe(root); // lane B11: the title menu and the game's message windows map into the safe area
             _root = root;
             _ui = ui;
             _title = Ui.Panel(root, "title-menu", 390);
