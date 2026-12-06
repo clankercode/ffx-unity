@@ -554,6 +554,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     cloud of bursts. Fiend deaths are unchanged. Watch the opening in Remastered and switch with F7: do they sit where
     Classic's do, too many or too few, and do they look right?
     Result:
+78. **Pause while minimized, and a frame limit when unfocused** (lane B81 `min-pause`; landed 69530e3f; in the
+    first build after 061). Settings › Display has two new rows under "In the background": **Pause while
+    minimized** (Off by default) pauses the game and its sound only while the window is minimized, never when it is
+    just behind another window; **Frame limit when unfocused** (30 by default; 15, 30, 60, 90 or Unlimited) caps the
+    frame rate while another window has focus. Turn Pause on, minimize during a battle, a cutscene and a movie for a
+    while, and restore: does everything pick up where it stopped, in sync, with no jump? Is the CPU use low while
+    minimized? (Saved play time still counts while minimized; that's a follow-up.)
+    Result:
 
 ## Done
 

@@ -27,7 +27,14 @@ entry, move it into that lane's brief and delete it here.
     - The ~33% floor is ffx-host's one shared `Condvar` (`notify_all` wakes four idle job workers on every signal,
       `crates/ffx-host/src/sync.rs`): per-object waits upstream, or a carried patch. Not FFXU's code.
     - `PMeshInstance_updateBoundsFromSkeleton` (`0x004f96a0`, ~21% of the minimized update): audit as a hidden skip.
-    - Slowing the game's update while minimized would change the game clock's behaviour: the owner's call.
+    - Slowing the game's update while minimized would change the game clock's behaviour: the owner's call. **The
+      owner chose a pause, only while minimized** (lane B81 `min-pause`, landed 69530e3f, owner check 78): Settings
+      › Display › Pause while minimized (Off by default) and Frame limit when unfocused (30). Minimized with Pause
+      on: 88.6% → 5.0% of a core, 0 game updates, 0 underruns, restore +11 ms (agy review: land with follow-ups, 0
+      code fixes). Left: **`Save.PlayTime` still counts while parked** (`Atel_PlayTimeUpdate_0086ca20` on the
+      native vsync thread, `native/ffx-unity-core/src/game.rs:107-131`, as the PC Esc menu does): exclude parked
+      time while minimized-paused; and `MovieView` should also check `host.PauseHolds.Held` so the video stops on
+      the minimize frame (3-4 frames decode first, then a ~100 ms hold on restore).
   - `BackgroundTest`'s render-thread and GPU recorders read 0 (use FrameTimingManager or drop them).
   - Wayland can't see a minimize (x-left's Vulkan runs stay at 30 fps); a reader only if `-force-wayland` ships.
   - Save thumbnails while minimized: 1 frame in 10 is drawn, so `Freeze()` often returns null.
