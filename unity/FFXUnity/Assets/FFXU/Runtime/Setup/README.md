@@ -79,7 +79,8 @@ welcome). It comes up when the game's area is not drawn yet (the next map import
 passed half a second, so a quick room change never shows it; it fades in and out over a quarter
 second. It is FFXU's own screen: the Classic look does not change it, it never covers a movie, the
 welcome, or the battle results screen (or its closing fade), and returning from a battle arena back
-to the same field room never starts a wait (`LoadingWaitRule`, lane B106). Automated runs never show
+to the same field room starts a wait only after half a second uncovered (`LoadingWaitRule.ReturnGrace`,
+lane B106), so a restore that runs on shows the screen, not a frozen battle frame. Automated runs never show
 it (self-tests, benches, the sweep, any `--devsave` run and the other checks' pictures:
 `LoadingScreen.IsAutomated`). While it shows it holds the input, so Escape opens no PC menu behind it.
 
