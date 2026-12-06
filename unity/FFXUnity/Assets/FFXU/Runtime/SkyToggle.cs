@@ -39,8 +39,12 @@ namespace FFXU.Runtime
         /// <summary><c>--no-sky</c> among <paramref name="args"/> (exactly; <c>--no-sky=...</c> is not the flag).</summary>
         internal static bool ParseFlag(string[] args) => Array.IndexOf(args, "--no-sky") >= 0;
 
-        /// <summary>The camera's clear colour: <see cref="Clear"/> while the sky is hidden, else the look's background.</summary>
-        internal static Color Background(Color look) => _hidden ? Clear : look;
+        /// <summary>
+        /// The camera's clear colour: <see cref="Clear"/> while the sky is hidden, else the look's background. Both go in
+        /// as the look's does (<c>.gamma</c>): Unity turns the camera colour to linear, and the Classic target stores
+        /// the game's gamma values, so <see cref="Clear"/> shows as written (64/255, not 13/255).
+        /// </summary>
+        internal static Color Background(Color look) => _hidden ? Clear.gamma : look;
 
         /// <summary>
         /// Whether one map mesh is sky. <paramref name="bounds"/> is the mesh's own (the map's space, about the room's
