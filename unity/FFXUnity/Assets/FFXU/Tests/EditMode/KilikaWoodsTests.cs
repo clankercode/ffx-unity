@@ -233,8 +233,10 @@ namespace FFXU.Tests.EditMode
                 Assert.That(Mathf.Abs(pt.z - (-.35f)), Is.LessThan(.5f), "climbing vine stays flush against wall surface");
             }
 
-            // 6. Towns and harbours never grow vines even if they have ornamental trees
+            // 6. Sheltered woods grow vines; open coastal beaches, towns and harbours do not
             Assert.That(FloraVines.ShouldPopulate("/map/klyt/klyt00/", 4000, 12), Is.True);
+            Assert.That(FloraVines.ShouldPopulate("/map/mcfr/mcfr00/", 2000, 4), Is.True);
+            Assert.That(FloraVines.ShouldPopulate("/map/bsil/bsil00/", 7500, 10), Is.False, "open sandy beach excluded");
             Assert.That(FloraVines.ShouldPopulate("/map/ptkl/ptkl13/", 4000, 12), Is.False, "harbour town excluded");
             Assert.That(FloraVines.ShouldPopulate("/map/luca/luca00/", 4000, 12), Is.False, "city excluded");
         }

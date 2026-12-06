@@ -56,10 +56,10 @@ namespace FFXU.Runtime.Looks.Flora
         }
 
         internal const int Stride = 48;
-        internal const float MaxStoneTopHeight = .50f;
-        internal const float MinJointMask = .32f;
-        internal const float MinCenterJointMask = .52f;
-        internal const float MaxCenterHeight = .40f;
+        internal const float MaxStoneTopHeight = .44f;
+        internal const float MinJointMask = .42f;
+        internal const float MinCenterJointMask = .60f;
+        internal const float MaxCenterHeight = .36f;
 
         private static readonly int ItemsId = Shader.PropertyToID("_FloraJointItems");
         private static readonly int BaseId = Shader.PropertyToID("_InstanceBase");
@@ -139,36 +139,36 @@ namespace FFXU.Runtime.Looks.Flora
 
             if (h > MaxStoneTopHeight || joint < MinJointMask) return false;
 
-            bool inWalkingCenter = edgeFactor < .25f;
+            bool inWalkingCenter = edgeFactor < .30f;
             if (inWalkingCenter)
             {
                 if (joint < MinCenterJointMask || h > MaxCenterHeight) return false;
-                float centerKeep = pathKind == PathKind.PavedStone ? .18f : .10f;
-                if (FloraRng.Next(ref rng) > centerKeep * Mathf.Clamp01((joint - .42f) * 2.2f)) return false;
-                plantKind = FloraRng.Next(ref rng) < .58f ? 1 : 0;
-                scale = Mathf.Lerp(.55f, .88f, FloraRng.Next(ref rng));
+                float centerKeep = pathKind == PathKind.PavedStone ? .12f : .06f;
+                if (FloraRng.Next(ref rng) > centerKeep * Mathf.Clamp01((joint - .50f) * 2.5f)) return false;
+                plantKind = FloraRng.Next(ref rng) < .45f ? 1 : 0;
+                scale = Mathf.Lerp(.48f, .78f, FloraRng.Next(ref rng));
                 return true;
             }
 
-            float edgeKeep = Mathf.Lerp(.35f, .92f, edgeFactor) * Mathf.Clamp01((joint - .22f) * 1.5f);
-            if (pathKind == PathKind.OvergrownPath) edgeKeep *= .65f;
+            float edgeKeep = Mathf.Lerp(.28f, .86f, edgeFactor) * Mathf.Clamp01((joint - .34f) * 1.8f);
+            if (pathKind == PathKind.OvergrownPath) edgeKeep *= .55f;
             if (FloraRng.Next(ref rng) > edgeKeep) return false;
 
             float roll = FloraRng.Next(ref rng);
-            if (pathKind == PathKind.PavedStone && (edgeFactor >= .38f || joint >= .68f) && roll < .22f)
+            if (pathKind == PathKind.PavedStone && edgeFactor >= .45f && joint >= .52f && roll < .18f)
             {
                 plantKind = 2;
-                scale = Mathf.Lerp(.65f, 1.15f, FloraRng.Next(ref rng)) * Mathf.Lerp(.85f, 1.2f, edgeFactor);
+                scale = Mathf.Lerp(.62f, 1.05f, FloraRng.Next(ref rng)) * Mathf.Lerp(.82f, 1.15f, edgeFactor);
             }
-            else if (roll < .56f)
+            else if (roll < .72f)
             {
                 plantKind = 0;
-                scale = Mathf.Lerp(.68f, 1.22f, FloraRng.Next(ref rng)) * Mathf.Lerp(.80f, 1.25f, edgeFactor);
+                scale = Mathf.Lerp(.62f, 1.12f, FloraRng.Next(ref rng)) * Mathf.Lerp(.78f, 1.20f, edgeFactor);
             }
             else
             {
                 plantKind = 1;
-                scale = Mathf.Lerp(.75f, 1.30f, FloraRng.Next(ref rng));
+                scale = Mathf.Lerp(.55f, .92f, FloraRng.Next(ref rng));
             }
             return true;
         }
@@ -395,7 +395,7 @@ namespace FFXU.Runtime.Looks.Flora
 
         internal static Mesh JointTuftMesh()
         {
-            const int blades = 5;
+            const int blades = 6;
             var verts = new List<Vector3>();
             var norms = new List<Vector3>();
             var uvs = new List<Vector2>();
@@ -403,25 +403,25 @@ namespace FFXU.Runtime.Looks.Flora
             var idx = new List<int>();
             for (int k = 0; k < blades; k++)
             {
-                float ang = k * (Mathf.PI * 2f / blades) + (k % 2) * .28f;
-                float h = (k % 2 == 0) ? 1.45f : 1.05f;
-                float lean = (k % 2 == 0) ? .68f : .52f;
-                float hw = .11f;
+                float ang = k * (Mathf.PI * 2f / blades) + (k % 2) * .25f;
+                float h = (k % 2 == 0) ? 1.18f : .80f;
+                float lean = (k % 2 == 0) ? .55f : .38f;
+                float hw = .085f;
                 Vector3 dir = new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
                 Vector3 right = new Vector3(-dir.z, 0f, dir.x);
-                Vector3 root = dir * .10f;
+                Vector3 root = dir * .08f;
                 Vector3 mid = root + dir * (lean * .45f) + Vector3.up * (h * .58f);
                 Vector3 tip = root + dir * lean + Vector3.up * h;
                 Vector3 n = (Vector3.up + dir * .35f).normalized;
                 int b = verts.Count;
                 verts.Add(root - right * hw); verts.Add(root + right * hw);
-                verts.Add(mid - right * (hw * .65f)); verts.Add(mid + right * (hw * .65f));
+                verts.Add(mid - right * (hw * .62f)); verts.Add(mid + right * (hw * .62f));
                 verts.Add(tip);
                 for (int m = 0; m < 5; m++) norms.Add(n);
                 for (int m = 0; m < 5; m++) uvs.Add(Vector2.zero);
-                cols.Add(new Color(0f, .62f, 0f, 1f)); cols.Add(new Color(0f, .62f, 0f, 1f));
-                cols.Add(new Color(.5f, .92f, 0f, 1f)); cols.Add(new Color(.5f, .92f, 0f, 1f));
-                cols.Add(new Color(1f, 1.12f, 0f, 1f));
+                cols.Add(new Color(0f, .58f, 0f, 1f)); cols.Add(new Color(0f, .58f, 0f, 1f));
+                cols.Add(new Color(.5f, .88f, 0f, 1f)); cols.Add(new Color(.5f, .88f, 0f, 1f));
+                cols.Add(new Color(1f, 1.06f, 0f, 1f));
                 idx.Add(b); idx.Add(b + 2); idx.Add(b + 1);
                 idx.Add(b + 1); idx.Add(b + 2); idx.Add(b + 3);
                 idx.Add(b + 2); idx.Add(b + 4); idx.Add(b + 3);
@@ -436,6 +436,7 @@ namespace FFXU.Runtime.Looks.Flora
 
         internal static Mesh MossCushionMesh()
         {
+            // Compact low crevice moss dome (3 small tilted mossy tufts nestled tightly in mortar joints, never flat clover paddles)
             const int petals = 3;
             var verts = new List<Vector3>();
             var norms = new List<Vector3>();
@@ -444,22 +445,22 @@ namespace FFXU.Runtime.Looks.Flora
             var idx = new List<int>();
             for (int l = 0; l < petals; l++)
             {
-                float ang = l * 2.0944f;
-                float r = l == 0 ? .85f : .65f;
-                float h = .16f + l * .09f;
+                float ang = l * 2.0944f + .35f;
+                float r = l == 0 ? .42f : .34f;
+                float h = .09f + l * .05f;
                 Vector3 fwd = new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
                 Vector3 right = new Vector3(-fwd.z, 0f, fwd.x);
-                Vector3 c = fwd * (l * .18f) + Vector3.up * h;
+                Vector3 c = fwd * (l * .10f) + Vector3.up * h;
                 int b = verts.Count;
-                verts.Add(c - fwd * r - right * r * .75f - Vector3.up * .06f);
-                verts.Add(c - fwd * r + right * r * .75f - Vector3.up * .06f);
-                verts.Add(c + fwd * r - right * r * .75f + Vector3.up * .08f);
-                verts.Add(c + fwd * r + right * r * .75f + Vector3.up * .08f);
-                for (int m = 0; m < 4; m++) norms.Add(Vector3.up);
+                verts.Add(c - fwd * r - right * r * .72f - Vector3.up * .05f);
+                verts.Add(c - fwd * r + right * r * .72f - Vector3.up * .05f);
+                verts.Add(c + fwd * r - right * r * .72f + Vector3.up * .07f);
+                verts.Add(c + fwd * r + right * r * .72f + Vector3.up * .07f);
+                for (int m = 0; m < 4; m++) norms.Add((Vector3.up + fwd * .25f).normalized);
                 uvs.Add(new Vector2(.01f, .51f)); uvs.Add(new Vector2(.49f, .51f));
                 uvs.Add(new Vector2(.01f, .99f)); uvs.Add(new Vector2(.49f, .99f));
-                float ao = Mathf.Lerp(.70f, 1.0f, l / 2f);
-                for (int m = 0; m < 4; m++) cols.Add(new Color(.08f, ao, 1f, 1f));
+                float ao = Mathf.Lerp(.64f, .92f, l / 2f);
+                for (int m = 0; m < 4; m++) cols.Add(new Color(.06f, ao, 1f, 1f));
                 idx.Add(b); idx.Add(b + 2); idx.Add(b + 1);
                 idx.Add(b + 1); idx.Add(b + 2); idx.Add(b + 3);
             }
@@ -484,9 +485,9 @@ namespace FFXU.Runtime.Looks.Flora
             for (int f = 0; f < fronds; f++)
             {
                 float ang = f * (Mathf.PI * 2f / fronds) + (f % 2) * .32f;
-                float length = (f % 2 == 0) ? 1.55f : 1.20f;
-                float lift = (f % 2 == 0) ? 1.25f : .95f;
-                float hw = length * .42f;
+                float length = (f % 2 == 0) ? 1.18f : .90f;
+                float lift = (f % 2 == 0) ? .94f : .72f;
+                float hw = length * .40f;
                 Vector3 fwd = new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
                 Vector3 right = new Vector3(-fwd.z, 0f, fwd.x);
                 int bv = verts.Count;

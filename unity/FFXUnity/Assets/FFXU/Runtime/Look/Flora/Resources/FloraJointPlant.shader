@@ -51,11 +51,11 @@ Shader "Hidden/FFXU/Look/FloraJointPlant"
         float4 g = SAMPLE_TEXTURE2D_LOD(_Tex, sampler_Tex, b.uv, 1);
         float3 lit = b.colour.rgb * _MaterialColour.rgb * (1.0 + _Emissiveness.rgb);
         float gShade = clamp(dot(g.rgb, float3(.299, .587, .114)) * 2.1 + .38, .65, 1.25);
-        float3 tuftCol = lerp(float3(.26, .42, .14), float3(.38, .52, .18), h1);
-        float3 mossCol = lerp(float3(.22, .38, .14), float3(.34, .48, .17), h2);
-        float3 fernCol = lerp(float3(.24, .44, .16), float3(.36, .52, .20), h1);
+        float3 tuftCol = lerp(float3(.22, .38, .12), float3(.33, .46, .16), h1);
+        float3 mossCol = lerp(float3(.16, .30, .10), float3(.25, .38, .13), h2);
+        float3 fernCol = lerp(float3(.20, .39, .14), float3(.31, .47, .17), h1);
         float3 plantBase = b.kind < .5 ? tuftCol : (b.kind < 1.5 ? mossCol : fernCol);
-        float3 rgb = lerp(plantBase * gShade, g.rgb * float3(.86, 1.22, .74), .28) * lit * i.c.g;
+        float3 rgb = lerp(plantBase * gShade, g.rgb * float3(.82, 1.14, .72), .34) * lit * i.c.g;
         rgb = FoliageShade(rgb, world, normalize(ln), weight, b.seed, 2, .45, .55);
 
         o.world = world;

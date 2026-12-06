@@ -57,6 +57,8 @@ namespace FFXU.Runtime.Looks.Flora
             public Vector3 Position;
             public Vector3 Normal;
             public Color Colour;
+            public float WalkAway;
+            public uint SortHash;
         }
 
         internal struct SteepTri
@@ -64,6 +66,8 @@ namespace FFXU.Runtime.Looks.Flora
             public Vector3 A, B, C, Normal, Centre;
             public Color Colour;
             public float Area;
+            public float WalkAway;
+            public uint SortHash;
         }
 
         internal struct HangingStrand
@@ -128,7 +132,8 @@ namespace FFXU.Runtime.Looks.Flora
         }
 
         /// <summary>
-        /// Whether a room has enough natural forest canopy to grow vines (never urban harbours, towns, ships or interiors).
+        /// Whether a room is a sheltered forest/woods/jungle with enough natural canopy to grow vines
+        /// (never open beaches, urban harbours, towns, ships or interiors).
         /// </summary>
         internal static bool ShouldPopulate(string roomLevel, int plantTriangles, int tallCanopyCount)
         {
@@ -136,8 +141,10 @@ namespace FFXU.Runtime.Looks.Flora
             string fam = FoliageWindTable.ExtractFamily(roomLevel);
             if (fam is "ptkl" or "luca" or "lchb" or "bltz" or "slik" or "swin" or "hiku" or "azit" or "bvyt" or "stbv" or "bsvr")
                 return false;
-            if (tallCanopyCount >= 2) return true;
-            return (fam is "klyt" or "mcfr" or "bsil" or "genk" or "djyt") && plantTriangles >= 2200;
+            var wind = FoliageWindTable.ForRoom(roomLevel);
+            // Sheltered woods & wooded valleys only (klyt, mcfr, guad, ikai, lmyt, genk, djyt, zkrn, nagi01/04), not open sunny beaches
+            if (wind.Strength > .30f || wind.Strength <= .05f) return false;
+            return tallCanopyCount >= 2 || plantTriangles >= 1800;
         }
 
         /// <summary>
@@ -257,16 +264,38 @@ namespace FFXU.Runtime.Looks.Flora
                 bucket.Add(i);
             }
 
-            int maxHanging = highQuality ? 135 : 65;
-            int maxCatenary = highQuality ? 38 : 18;
-            int maxClimbing = highQuality ? 95 : 45;
+            int maxHanging = highQuality ? 210 : 100;
+            int maxCatenary = highQuality ? 52 : 24;
+            int maxClimbing = highQuality ? 140 : 65;
+
+            // Distribute vines evenly across the entire room (walk-path vicinity first, then outer woods)
+            // instead of mesh order, so large forest maps never exhaust the cap before reaching the entrance clearing.
+            branchAnchors.Sort((a, b) =>
+            {
+                int ba = a.WalkAway <= 95f ? 0 : 1;
+                int bb = b.WalkAway <= 95f ? 0 : 1;
+                int cmp = ba.CompareTo(bb);
+                return cmp != 0 ? cmp : a.SortHash.CompareTo(b.SortHash);
+            });
+
+            var climbingCandidates = new List<int>(steepTris.Count);
+            for (int i = 0; i < steepTris.Count; i++) climbingCandidates.Add(i);
+            climbingCandidates.Sort((ia, ib) =>
+            {
+                var a = steepTris[ia];
+                var b = steepTris[ib];
+                int ba = a.WalkAway <= 80f ? 0 : 1;
+                int bb = b.WalkAway <= 80f ? 0 : 1;
+                int cmp = ba.CompareTo(bb);
+                return cmp != 0 ? cmp : a.SortHash.CompareTo(b.SortHash);
+            });
 
             var hanging = new List<HangingStrand>(maxHanging);
             var catenaries = new List<CatenaryArc>(maxCatenary);
             var climbing = new List<ClimbingVine>(maxClimbing);
 
             PlaceHangingAndCatenaries(branchAnchors, floor, waterLevel, maxHanging, maxCatenary, hanging, catenaries);
-            PlaceClimbing(steepTris, steepGrid, cellSize, floor, waterLevel, maxClimbing, groundSupport, climbing);
+            PlaceClimbing(steepTris, climbingCandidates, steepGrid, cellSize, floor, waterLevel, maxClimbing, groundSupport, climbing);
 
             if (hanging.Count + catenaries.Count + climbing.Count == 0) return null;
             var data = BuildGeometryArrays(hanging, catenaries, climbing, highQuality);
@@ -360,20 +389,34 @@ namespace FFXU.Runtime.Looks.Flora
                         float relY = floor != null ? centre.y - floorY : centre.y;
                         if (sub.IsFoliage)
                         {
-                            if (relY >= 46f && relY <= 200f && mag >= 6f)
+                            if (relY >= 40f && relY <= 200f && mag >= 6f)
                             {
                                 var cell = (Mathf.FloorToInt(centre.x * .08f), Mathf.FloorToInt(centre.y * .08f), Mathf.FloorToInt(centre.z * .08f));
                                 if (anchorCells.Add(cell))
-                                    branchAnchors.Add(new BranchAnchor { Position = centre + Vector3.up * .8f, Normal = Vector3.down, Colour = lit });
+                                    branchAnchors.Add(new BranchAnchor
+                                    {
+                                        Position = centre + Vector3.up * .8f,
+                                        Normal = Vector3.down,
+                                        Colour = lit,
+                                        WalkAway = away,
+                                        SortHash = FloraRng.SeedAt(centre, 409),
+                                    });
                             }
                             continue;
                         }
 
-                        if (n.y < -.25f && relY >= 42f && relY <= 210f && mag >= 2f)
+                        if (n.y < -.25f && relY >= 38f && relY <= 210f && mag >= 2f)
                         {
                             var cell = (Mathf.FloorToInt(centre.x * .09f), Mathf.FloorToInt(centre.y * .09f), Mathf.FloorToInt(centre.z * .09f));
                             if (anchorCells.Add(cell))
-                                branchAnchors.Add(new BranchAnchor { Position = centre - n * .5f, Normal = n, Colour = lit });
+                                branchAnchors.Add(new BranchAnchor
+                                {
+                                    Position = centre - n * .5f,
+                                    Normal = n,
+                                    Colour = lit,
+                                    WalkAway = away,
+                                    SortHash = FloraRng.SeedAt(centre, 419),
+                                });
                         }
                         else if (Mathf.Abs(n.y) < .40f && relY >= -10f && relY <= 170f && mag >= 3f)
                         {
@@ -381,6 +424,8 @@ namespace FFXU.Runtime.Looks.Flora
                             {
                                 A = va, B = vb, C = vc, Normal = n, Centre = centre,
                                 Colour = lit, Area = mag * .5f,
+                                WalkAway = away,
+                                SortHash = FloraRng.SeedAt(centre, 431),
                             });
                         }
                     }
@@ -454,21 +499,22 @@ namespace FFXU.Runtime.Looks.Flora
             }
         }
 
-        private static void PlaceClimbing(IReadOnlyList<SteepTri> tris, Dictionary<(int, int, int), List<int>> grid,
-            float cellSize, RoomMap.WalkGeometry? floor, float? waterLevel, int maxClimbing,
-            Func<Vector3, bool>? groundSupport, List<ClimbingVine> climbing)
+        private static void PlaceClimbing(IReadOnlyList<SteepTri> tris, IReadOnlyList<int> order,
+            Dictionary<(int, int, int), List<int>> grid, float cellSize, RoomMap.WalkGeometry? floor,
+            float? waterLevel, int maxClimbing, Func<Vector3, bool>? groundSupport, List<ClimbingVine> climbing)
         {
             if (tris.Count == 0) return;
             var seenBase = new HashSet<(int, int)>();
-            for (int i = 0; i < tris.Count && climbing.Count < maxClimbing; i++)
+            for (int oi = 0; oi < order.Count && climbing.Count < maxClimbing; oi++)
             {
+                int i = order[oi];
                 var tri = tris[i];
                 if (tri.Area < 4f) continue;
                 if (floor != null)
                 {
                     var f = floor.SampleField(tri.Centre.x, tri.Centre.z);
                     float relY = tri.Centre.y - f.y;
-                    if (relY < -4f || relY > 28f || f.x < 4f || f.x > 135f) continue;
+                    if (relY < -4f || relY > 32f || f.x < 2.5f || f.x > 135f) continue;
                 }
                 if (waterLevel is { } wl && tri.Centre.y < wl + 4f) continue;
                 if (groundSupport != null && !groundSupport(tri.Centre)) continue;
@@ -476,7 +522,7 @@ namespace FFXU.Runtime.Looks.Flora
                 var cell = (Mathf.FloorToInt(tri.Centre.x * .055f), Mathf.FloorToInt(tri.Centre.z * .055f));
                 if (!seenBase.Add(cell)) continue;
                 uint rng = FloraRng.SeedAt(tri.Centre, i + 613);
-                if (FloraRng.Next(ref rng) > .55f) continue;
+                if (FloraRng.Next(ref rng) > .65f) continue;
 
                 if (TryTraceClimbing(tri, grid, tris, cellSize, ref rng, out var vine))
                     climbing.Add(vine);
@@ -665,8 +711,10 @@ namespace FFXU.Runtime.Looks.Flora
                 int cards = climbing ? 1 : (highQuality ? 2 : 1);
                 for (int c = 0; c < cards; c++)
                 {
-                    float cardLen = Mathf.Clamp(segLen * Mathf.Lerp(.78f, 1.12f, FloraRng.Next(ref rng)), 2.4f, 4.8f);
-                    float cardHalfW = cardLen * (climbing ? .56f : .48f);
+                    float cardLen = climbing
+                        ? Mathf.Clamp(segLen * Mathf.Lerp(.60f, .86f, FloraRng.Next(ref rng)), 1.9f, 3.4f)
+                        : Mathf.Clamp(segLen * Mathf.Lerp(.78f, 1.12f, FloraRng.Next(ref rng)), 2.4f, 4.6f);
+                    float cardHalfW = cardLen * (climbing ? .50f : .48f);
                     Vector3 root = Vector3.Lerp(p0, p1, c == 0 ? .25f : .68f);
                     Vector3 across, forward, cardN;
                     if (climbing)

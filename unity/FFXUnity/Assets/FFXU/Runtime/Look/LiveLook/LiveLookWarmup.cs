@@ -54,6 +54,7 @@ namespace FFXU.Runtime.Looks
             "FfxuRemasterFire",
             "FfxuPyreSmoke",
             "FfxuFootprint",
+            "PathReliefBake",
         };
 
         private readonly HashSet<string> _warmedKeys = new HashSet<string>(StringComparer.Ordinal);
