@@ -316,6 +316,21 @@ namespace FFXU.Runtime
         /// <summary>The bindings changed (a rebind, a reset, a settings load): the lookups are rebuilt on the next read.</summary>
         internal static void Changed() => _version++;
 
+#if UNITY_EDITOR
+        /// <summary>
+        /// Tests: forget the run's cached key lookups and capture state, so the next read starts from the test data
+        /// folder's bindings rather than a previous test's (or the machine's) rebinds.
+        /// </summary>
+        internal static void ResetForTest()
+        {
+            _version = 0; _builtVersion = -1; _builtFor = null; _runBinds = null;
+            Array.Clear(Resolved, 0, Resolved.Length);
+            Array.Clear(WithheldKeys, 0, WithheldKeys.Length);
+            for (int i = 0; i < ModeActions.Length; i++) ModeActions[i] = -1;
+            ResetCaptureState();
+        }
+#endif
+
         /// <summary>
         /// <c>--bind=id:Key[,id:Key]</c>: this run's rebinds over the saved ones, never saved (the self-check's way to
         /// rebind). Ids are the table's (<see cref="FfxuKeyInfo.Id"/>), keys the Input System's names (F7, K, Minus).

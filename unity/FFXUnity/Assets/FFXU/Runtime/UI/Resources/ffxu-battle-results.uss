@@ -107,7 +107,9 @@
     padding: 0 4px; border-bottom-width: 1px; border-bottom-color: rgba(52, 89, 96, 0.6);
 }
 .br-item:hover { background-color: #27535b; }
-.br-item-name { font-size: 18px; flex-shrink: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.br-item-name { font-size: 18px; flex-grow: 1; flex-shrink: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.br-item-icon { width: 17px; height: 20px; margin-right: 7px; flex-shrink: 0; }
+.br-tight .br-item-icon { width: 15px; height: 18px; margin-right: 6px; }
 .br-item-count { font-size: 18px; color: #ffe1aa; -unity-font-style: bold; margin-left: 8px; flex-shrink: 0; }
 .br-empty { font-size: 16px; color: #7f9e9a; margin-top: 2px; }
 #spoils-gear .ui-row, #spoils-held .ui-row { height: 36px; min-height: 0; padding-left: 4px; padding-right: 6px; }

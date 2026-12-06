@@ -257,6 +257,16 @@ pub unsafe extern "C" fn ffxu_weapon_model(_: *mut Game, record: i64) -> i32 {
             })
     })
 }
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_item_icon(_: *mut Game, id: i64) -> i32 {
+    boundary(-1, || {
+        u16::try_from(id)
+            .ok()
+            .and_then(|item| classic().item_icon(item))
+            .map_or(-1, i32::from)
+    })
+}
 text_call!(ffxu_classic_open_error(); ; OPEN_ERROR.with_borrow(Clone::clone));
 text_call!(ffxu_classic_character_skeleton(); name; classic().character_skeleton(name).unwrap_or_default());
 // lane B28: a model's attachment points (point 1: the head the game aims at, on its bone)
@@ -671,6 +681,22 @@ mod tests {
         );
     }
 
+    /// Lane B121: an item's 2D icon index is byte `+0x14` of its `item.bin`
+    /// record (`id & 0x0fff`); `None` for missing or truncated records.
+    #[test]
+    fn item_icons_come_from_the_item_records_icon_byte() {
+        let mut r0 = [0u8; 96];
+        r0[0x14] = 22;
+        let mut r1 = [0u8; 96];
+        r1[0x14] = 34;
+        let items = table(0, 96, &[&r0, &r1]);
+        assert_eq!(ffx_import::item_icon_of(&items, 0x2000), Some(22));
+        assert_eq!(ffx_import::item_icon_of(&items, 0x2001), Some(34));
+        assert_eq!(ffx_import::item_icon_of(&items, 0x2002), None);
+        let short = table(0, 16, &[&[0u8; 16]]);
+        assert_eq!(ffx_import::item_icon_of(&short, 0x2000), None);
+    }
+
     #[test]
     fn archive_abi_reads_besaid_and_tidus() {
         use std::ffi::CString;
@@ -819,6 +845,29 @@ mod tests {
             records > 100 && per_character.iter().all(|&n| n > 0),
             "{records} records, models per character {per_character:?}"
         );
+
+        // Lane B121: item icons from item.bin (+0x14) and the 0x3dc0 HD icon sheet.
+        let item_bytes = importer
+            .read("ffx_ps2/ffx/master/new_uspc/battle/kernel/item.bin")
+            .unwrap();
+        let items = ffx_kernel::Table::parse(&item_bytes).unwrap();
+        let mut item_count = 0;
+        for id in items.ids() {
+            item_count += 1;
+            let rec = items.record(id).unwrap();
+            assert!(rec.len() > 0x14, "item record {id} is {} bytes", rec.len());
+            let got = unsafe { ffxu_item_icon(null_mut(), i64::from(0x2000 | id)) };
+            assert_eq!(got, i32::from(rec[0x14]), "item {id}");
+        }
+        assert!(item_count >= 100, "only {item_count} item records");
+        assert_eq!(unsafe { ffxu_item_icon(null_mut(), 0x3000) }, -1, "non-item id");
+        assert_eq!(unsafe { ffxu_item_icon(null_mut(), -1) }, -1, "negative id");
+        assert_eq!(unsafe { ffxu_item_icon(null_mut(), 0x2fff) }, -1, "out-of-range item id");
+        let sheet = importer
+            .runtime_texture_rgba("ffx_data/gamedata/ps3data/menu_us/d3d11/icon.dds.phyre")
+            .expect("menu_us/d3d11/icon.dds.phyre decodes");
+        assert!(sheet.width >= 256 && sheet.height >= 128, "icon sheet {}x{}", sheet.width, sheet.height);
+        assert_eq!(sheet.rgba.len(), (sheet.width * sheet.height * 4) as usize);
         std::fs::remove_dir_all(cache).unwrap();
     }
 

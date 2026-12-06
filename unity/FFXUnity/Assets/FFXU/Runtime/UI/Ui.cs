@@ -145,29 +145,17 @@ namespace FFXU.Runtime.UI
         internal static Action<long, long, int> MessageCost;
 
         /// <summary>
-        /// Later siblings paint on top. When a message window (or anything else) has been added after the Esc menu,
-        /// puts the menu, its page and its toast after them, in that order. Already last, it does not move: a move
-        /// rebuilds the menu's render data, and this runs every frame the menu is open. Nothing about the windows
-        /// is changed, so closing the menu shows them as they were.
+        /// Later siblings paint on top. Keeps the Esc menu, its Saves page and its toast over the game's message windows
+        /// (and anything else added to the root after them) by moving the newcomers behind the menu's tier, never the menu:
+        /// moving the menu's layer rebuilt the render data of every page in it, 9-11 ms of repaint at the first open after
+        /// anything joined the root (lane B123). The windows keep their own order and stay as they were, so closing the
+        /// menu shows them unchanged. Moves nothing when the order is already right.
         /// </summary>
         internal static void KeepMenuAbove(VisualElement parent, VisualElement layer, VisualElement saves, VisualElement toast)
         {
             if (parent == null) return;
-            int end = parent.childCount - 1;
-            int layerAt = layer != null && layer.parent == parent ? parent.IndexOf(layer) : -1;
-            int savesAt = saves != null && saves.parent == parent ? parent.IndexOf(saves) : -1;
-            int toastAt = toast != null && toast.parent == parent ? parent.IndexOf(toast) : -1;
-            int last = layerAt;
-            if (savesAt > last) last = savesAt;
-            if (toastAt > last) last = toastAt;
-            bool ordered = last == end
-                && (layerAt < 0 || savesAt < 0 || layerAt < savesAt)
-                && (layerAt < 0 || toastAt < 0 || layerAt < toastAt)
-                && (savesAt < 0 || toastAt < 0 || savesAt < toastAt);
-            if (last < 0 || ordered) return;
-            if (layerAt >= 0) layer.BringToFront();
-            if (savesAt >= 0) saves.BringToFront();
-            if (toastAt >= 0) toast.BringToFront();
+            UiOrder.MarkFront(layer); UiOrder.MarkFront(saves); UiOrder.MarkFront(toast);
+            if (layer != null && layer.parent == parent) UiOrder.Settle(layer);
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
@@ -241,13 +229,16 @@ namespace FFXU.Runtime.UI
             _opening = new OpeningView(root);
             NameEntry = new NameEntryView(root);
             Pause = new PauseView(root, this);
+            // lane B123 (menu-open): the front tier of the root starts at the menu's layer; nothing in it is moved for
+            // order's sake again (see UiOrder): later additions are placed behind it
+            UiOrder.MarkFront(Pause.Layer);
             // lane B111 (pause-info): the rail's lines and its room map still
             Pause.ReadInfo = ReadPauseInfo;
             Pause.DrawStill = DrawPauseStill;
             // the still a room's loading keeps for the menu has the rail's own size, so the first open finds its targets made
             RoomMap.MapView.StillSize = () => Pause.StillSize;
             RoomMap.MapView.StillScale = () => PanelScale;
-            root.Add(_saves = new AnywhereLoadView());
+            root.Add(UiOrder.MarkFront(_saves = new AnywhereLoadView()));
             _saveController = new SaveController(Paths.Data);
             _autosaves = new AutosaveKeeper(_saveController.Library, Paths.Data);
             _autosaves.Notice += SetSaveNotice;
@@ -266,7 +257,7 @@ namespace FFXU.Runtime.UI
             };
             _bootCurtain = root.Q<VisualElement>("opening");
             // lane B11 / B86: save toast and F7 look toast sit in a safe-area-clamped layer above _saves (preserving draw order over menus)
-            _noticeLayer = UI.SafeArea.Attach(new VisualElement { name = "save-notice-safe", pickingMode = PickingMode.Ignore }, root);
+            _noticeLayer = UiOrder.MarkFront(UI.SafeArea.Attach(new VisualElement { name = "save-notice-safe", pickingMode = PickingMode.Ignore }, root));
             _saveNoticeBox = new VisualElement { name = "save-notice", pickingMode = PickingMode.Ignore };
             _saveNoticeBox.AddToClassList("save-notice");
             _noticeLayer.Add(_saveNoticeBox);
@@ -413,6 +404,7 @@ namespace FFXU.Runtime.UI
             }
             // First and on its own: a claimed pickup window is hidden, so its close must never wait on the rest.
             TickPickups(host, game);
+            ItemIcons.Tick();
             // lane B98 (msg-skip): push the Fast/Classic setting into the native core on startup and live changes.
             bool msgSkipFast = MessageSkip.Active;
             if (_messageSkipFast != msgSkipFast) { _messageSkipFast = msgSkipFast; game.SetMessageSkip(msgSkipFast); }
@@ -529,7 +521,7 @@ namespace FFXU.Runtime.UI
                 // Keep the menu, the Saves page and the save toast after them. The windows themselves are not moved:
                 // closing the menu shows them again exactly as they were. (The HUD is translated off instead, because
                 // the glass is too clear to hide it.)
-                if (NameEntry.Open) NameEntry.Layer.BringToFront();
+                if (NameEntry.Open) UiOrder.Settle(NameEntry.Layer);
                 if (Pause.Blocking || _menuSaves || _saveScreen != 0)
                     KeepMenuAbove(Pause.Layer.parent, Pause.Layer, _saves, _noticeLayer);
                 if (!wasPause && Pause.Blocking) _pauseThumbnail = _lastFieldThumbnail;

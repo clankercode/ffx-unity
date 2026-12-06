@@ -397,6 +397,15 @@ impl Classic {
         open.importer.weapon_model(name, character).unwrap_or(0)
     }
 
+    /// An item's 2D icon index on sheet `0x3dc0` from `item.bin` byte `+0x14`
+    /// (`ffx_import::Importer::item_icon`, lane B121); `None` when unavailable
+    /// or not an item id.
+    #[must_use]
+    pub fn item_icon(&self, id: u16) -> Option<u8> {
+        let open = lock(&self.open).clone()?;
+        open.importer.item_icon(id)
+    }
+
     /// Line `index` of the localisation kit in `language`, decoded
     /// (`ffx_import::Importer::loc_text`).
     #[must_use]

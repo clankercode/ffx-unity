@@ -14,11 +14,13 @@ using UnityEngine.Rendering;
 
 public sealed class IntroFireTests
 {
+    // These tests need the Remastered fire look; pin it instead of reading the machine's saved look (lane B125).
     [SetUp]
     public void SetUp() => LiveLook.ResetForTest(classic: false, pinned: false);
 
     [TearDown]
     public void TearDown() => LiveLook.ForgetForTest();
+
     private static EffectDrawView.Frame MakeUi2dFrame(float blackAlpha, bool withCredits)
     {
         var frame = new EffectDrawView.Frame();
