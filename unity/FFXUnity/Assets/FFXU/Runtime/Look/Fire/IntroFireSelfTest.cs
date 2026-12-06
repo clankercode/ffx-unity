@@ -688,6 +688,17 @@ namespace FFXU.Runtime.Looks.Fire
             w.WriteLine(sb.ToString());
         }
 
+        // Mono's GetAllocatedBytesForCurrentThread reads 0 in players; Boehm's running total (Linux player) is exact.
+        private static bool _boehm = Application.platform == RuntimePlatform.LinuxPlayer;
+        [System.Runtime.InteropServices.DllImport("libmonobdwgc-2.0.so", EntryPoint = "GC_get_total_bytes")]
+        private static extern UIntPtr BoehmTotalBytes();
+        private static long AllocatedBytes()
+        {
+            if (!_boehm) return -1;
+            try { return (long)BoehmTotalBytes(); }
+            catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { _boehm = false; return -1; }
+        }
+
         private IEnumerator RunPyreflyBench(GameHost host, EffectsRuntime effects, FireRuntime fireRt, Func<bool> late)
         {
             int startEf = GameSettings.Int("intro-clip-start-ef", 440);
@@ -735,6 +746,7 @@ namespace FFXU.Runtime.Looks.Fire
             double[] mainMeans = new double[phases.Length];
             double[] renderMeans = new double[phases.Length];
             double[] wallMeans = new double[phases.Length];
+            double[] gcBytesPerFrame = new double[phases.Length];
 
             try
             {
@@ -755,6 +767,7 @@ namespace FFXU.Runtime.Looks.Fire
                     wallSamples.Clear();
                     int frames = 0;
                     uint efStart = host.View.Current!.World.EventFrame;
+                    long gcBefore = AllocatedBytes();
                     double start = Time.realtimeSinceStartupAsDouble;
                     while (Time.realtimeSinceStartupAsDouble - start < seconds)
                     {
@@ -773,26 +786,29 @@ namespace FFXU.Runtime.Looks.Fire
                         if (recGpu.Valid && recGpu.LastValue > 0)
                             gpuSamples.Add(recGpu.LastValue * 1e-6);
                     }
+                    long gcAfter = AllocatedBytes();
                     uint efEnd = host.View.Current!.World.EventFrame;
 
                     Stats(mainSamples, out double mMean, out double mP95, out double mP99);
                     Stats(renderSamples, out double rMean, out double rP95, out double rP99);
                     Stats(gpuSamples, out double gMean, out double gP95, out double gP99);
                     Stats(wallSamples, out double wMean, out double wP95, out double wP99);
+                    double gcBpf = gcBefore >= 0 && gcAfter >= gcBefore && frames > 0 ? (double)(gcAfter - gcBefore) / frames : -1.0;
                     mainMeans[p] = mMean;
                     renderMeans[p] = rMean;
                     gpuMeans[p] = gMean;
                     wallMeans[p] = wMean;
+                    gcBytesPerFrame[p] = gcBpf;
                     string desc = (fireRt.Pyreflies?.Describe() ?? "").Replace("\"", "'");
 
                     sb.Append(string.Format(CultureInfo.InvariantCulture,
-                        "    {{\"phase\": \"{0}\", \"ef_start\": {1}, \"ef_end\": {2}, \"frames\": {3}, \"pyreflies\": \"{4}\", \"main_work_ms\": {{\"mean\": {5:F4}, \"p95\": {6:F4}, \"p99\": {7:F4} }}, \"render_ms\": {{\"mean\": {8:F4}, \"p95\": {9:F4}, \"p99\": {10:F4} }}, \"gpu_ms\": {{\"mean\": {11:F4}, \"p95\": {12:F4}, \"p99\": {13:F4} }}, \"wall_ms\": {{\"mean\": {14:F4}, \"p95\": {15:F4}, \"p99\": {16:F4} }} }}{17}\n",
-                        phases[p].Item1, efStart, efEnd, frames, desc,
+                        "    {{\"phase\": \"{0}\", \"ef_start\": {1}, \"ef_end\": {2}, \"frames\": {3}, \"pyreflies\": \"{4}\", \"gc_bytes_per_frame\": {5:F1}, \"main_work_ms\": {{\"mean\": {6:F4}, \"p95\": {7:F4}, \"p99\": {8:F4} }}, \"render_ms\": {{\"mean\": {9:F4}, \"p95\": {10:F4}, \"p99\": {11:F4} }}, \"gpu_ms\": {{\"mean\": {12:F4}, \"p95\": {13:F4}, \"p99\": {14:F4} }}, \"wall_ms\": {{\"mean\": {15:F4}, \"p95\": {16:F4}, \"p99\": {17:F4} }} }}{18}\n",
+                        phases[p].Item1, efStart, efEnd, frames, desc, gcBpf,
                         mMean, mP95, mP99, rMean, rP95, rP99, gMean, gP95, gP99, wMean, wP95, wP99,
                         p + 1 < phases.Length ? "," : ""));
                     Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                        "ffxu intro-pyrefly bench {0} (ef={1}..{2}, {3}): frames={4} mainWork={5:F3}/{6:F3}/{7:F3}ms render={8:F3}/{9:F3}/{10:F3}ms gpu={11:F3}/{12:F3}/{13:F3}ms wall={14:F3}/{15:F3}ms (mean/p95/p99)",
-                        phases[p].Item1, efStart, efEnd, desc, frames, mMean, mP95, mP99, rMean, rP95, rP99, gMean, gP95, gP99, wMean, wP95));
+                        "ffxu intro-pyrefly bench {0} (ef={1}..{2}, {3}): frames={4} gc={5:F1}B/f mainWork={6:F3}/{7:F3}/{8:F3}ms render={9:F3}/{10:F3}/{11:F3}ms gpu={12:F3}/{13:F3}/{14:F3}ms wall={15:F3}/{16:F3}ms (mean/p95/p99)",
+                        phases[p].Item1, efStart, efEnd, desc, frames, gcBpf, mMean, mP95, mP99, rMean, rP95, rP99, gMean, gP95, gP99, wMean, wP95));
                 }
             }
             finally
@@ -806,14 +822,17 @@ namespace FFXU.Runtime.Looks.Fire
                 double baseMain = 0.5 * (mainMeans[0] + mainMeans[2]);
                 double baseRender = 0.5 * (renderMeans[0] + renderMeans[2]);
                 double baseGpu = 0.5 * (gpuMeans[0] + gpuMeans[2]);
+                double gcDelta = gcBytesPerFrame[0] >= 0 && gcBytesPerFrame[1] >= 0 && gcBytesPerFrame[2] >= 0
+                    ? gcBytesPerFrame[1] - 0.5 * (gcBytesPerFrame[0] + gcBytesPerFrame[2])
+                    : -1.0;
                 sb.Append(",\n  \"delta_remastered_minus_classic\": ");
                 sb.Append(string.Format(CultureInfo.InvariantCulture,
-                    "{{\"main_work_ms\": {0:F4}, \"render_ms\": {1:F4}, \"gpu_ms\": {2:F4}",
-                    mainMeans[1] - baseMain, renderMeans[1] - baseRender, gpuMeans[1] - baseGpu));
+                    "{{\"main_work_ms\": {0:F4}, \"render_ms\": {1:F4}, \"gpu_ms\": {2:F4}, \"gc_bytes_per_frame\": {3:F1}",
+                    mainMeans[1] - baseMain, renderMeans[1] - baseRender, gpuMeans[1] - baseGpu, gcDelta));
                 sb.Append('}');
                 Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                    "ffxu intro-pyrefly bench delta (remastered - avg(classic)): mainWork={0:+0.000;-0.000}ms render={1:+0.000;-0.000}ms gpu={2:+0.000;-0.000}ms",
-                    mainMeans[1] - baseMain, renderMeans[1] - baseRender, gpuMeans[1] - baseGpu));
+                    "ffxu intro-pyrefly bench delta (remastered - avg(classic)): mainWork={0:+0.000;-0.000}ms render={1:+0.000;-0.000}ms gpu={2:+0.000;-0.000}ms gc={3:+0.0;-0.0}B/f",
+                    mainMeans[1] - baseMain, renderMeans[1] - baseRender, gpuMeans[1] - baseGpu, gcDelta));
             }
             sb.Append("\n}\n");
 
