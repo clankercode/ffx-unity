@@ -799,6 +799,14 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   of the falls the developer saves reach, only Besaid's are clear falling water, all effect strips (no map mesh);
   Macalania Lake Road has a thin one (mcfr04-fp15). Follow-up for `AlwaysAtOne.cs` (not R10's file): its field list
   misses Besaid's strips bsil05-fp2 and fp7, which can still step above ×1 in Classic.
+  **Landed 49f36401** (owner check 80; agy review: land with follow-ups, 6 fixes: a Classic switch at >1× drew the
+  falls a frame late, stale shapes after the title or F7 before leaving Besaid, mist puffs as hard discs clipped at
+  the sea, tests for empty rooms and room changes, `--falling-water-cam` for fixed comparison shots, survey fixes;
+  rock-backed Besaid pictures without sky, so no sky-off was needed). Cost in Besaid on x-left: GPU +0.20 ms mean
+  (p99 +1.18), main thread +0.05 ms. Left (a later water lane): real flowing ribbons (flow-mapped, refracted, lit),
+  ballistic spray and foam rings instead of the smoothed cards; clamped cliff strips that shimmer in place to flow;
+  survey falls past Besaid (Kilika, Moonflow, Djose, Guadosalam, Macalania, Calm Lands, Gagazet, Zanarkand) with
+  developer saves that reach them; `AlwaysAtOne.cs` still misses bsil05-fp0/fp2/fp7 in Classic above ×1.
 
 - **More plant life (lane R9 `flora`): landed 559f8bf** (owner check 57; agy review fixed 5: a NullReferenceException
   without a GPU, foliage running before ShadowView (prop casters 21 → 6), moss on Luca's docks and stadium, a
