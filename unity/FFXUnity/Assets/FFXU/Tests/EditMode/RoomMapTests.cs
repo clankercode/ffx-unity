@@ -1130,5 +1130,284 @@ namespace FFXU.Tests.EditMode
             int sigOpened = mesh.Signature;
             Assert.That(sigOpened, Is.Not.EqualTo(sigClosed), "opening a chest changes the marker mesh signature so the map redraws");
         }
+
+        // ---- Kilika geometry, Remastered MossMap surfaces and sky parts (lane B96) --------------------------------
+
+        [Test]
+        public void RemasteredMossMapSurfacesAreDrawnAsSolids()
+        {
+            var mossShader = Resources.Load<Shader>("FloraMossMap");
+            Assert.That(mossShader, Is.Not.Null, "FloraMossMap shader must be present");
+            var classic = World("{\"ffx_effect\":\"PhyreDefaultLitShader.fx#2\",\"ffx_passes\":[{\"pass\":\"OpaqueNoMSAA\",\"depth_write\":true,\"depth_test\":true,\"cull\":\"FRONT\"}]}");
+            var moss = new Material(mossShader);
+            try
+            {
+                moss.CopyPropertiesFromMaterial(classic);
+                Assert.That(MapSurfaces.Of(moss), Is.EqualTo(SurfaceKind.Solid), "Remastered FloraMossMap opaque docks, walkways, stairs and buildings stay solid");
+            }
+            finally
+            {
+                Object.DestroyImmediate(moss);
+                Object.DestroyImmediate(classic);
+            }
+        }
+
+        [Test]
+        public void StiltedWalkwaysAndRoofsFollowTheClipRules()
+        {
+            // Kilika's wooden docks sit on stilts 10-35 units below the walkable floor; never cut.
+            float reach = WalkGeometry.Reach(new Bounds(Vector3.zero, new Vector3(256.8f, 14.8f, 271.2f)));
+            Assert.That(reach, Is.GreaterThan(110f), "medium outdoor rooms like Kilika's ruined square reach the adjacent buildings");
+            Assert.That(MapSurfaces.Kept(height: -20f, away: 5f, reach: reach, topHeight: 70f, twoSided: false, cutHeight: 22f), Is.True, "stilts under a walkway stay visible");
+            Assert.That(MapSurfaces.Kept(height: -20f, away: 0f, reach: reach, topHeight: 70f, twoSided: true, cutHeight: 22f), Is.True, "two-sided struts below floor stay visible");
+            // Roofs over the player are cut; a hut's roof beside the path is kept.
+            Assert.That(MapSurfaces.Kept(height: 40f, away: 0f, reach: reach, topHeight: 70f, twoSided: true, cutHeight: 22f), Is.False, "roof over the walkable path is cut");
+            Assert.That(MapSurfaces.Kept(height: 40f, away: 20f, reach: reach, topHeight: 70f, twoSided: true, cutHeight: 22f), Is.True, "hut roof beside the path stays whole");
+            // Beyond reach or above the vertical cap is cut.
+            Assert.That(MapSurfaces.Kept(height: 0f, away: reach + 1f, reach: reach, topHeight: 70f, twoSided: false, cutHeight: 22f), Is.False);
+            Assert.That(MapSurfaces.Kept(height: 75f, away: 20f, reach: reach, topHeight: 70f, twoSided: false, cutHeight: 22f), Is.False);
+        }
+
+        [Test]
+        public void SkyPartsAreNeverDrawnAndNeverWidenTheRoomShell()
+        {
+            Assert.That(MapSurfaces.IsSky(1), Is.True);
+            Assert.That(MapSurfaces.IsSky(0), Is.False);
+            Assert.That(MapSurfaces.IsSky(null), Is.False);
+
+            var mossShader = Resources.Load<Shader>("FloraMossMap");
+            var dockMat = new Material(mossShader);
+            var skyMat = World("{\"ffx_effect\":\"PhyreDefaultLitShader.fx#2\",\"ffx_passes\":[{\"pass\":\"OpaqueNoMSAA\",\"depth_write\":true,\"depth_test\":true,\"cull\":\"FRONT\"}]}");
+            var dockGo = new GameObject("dock");
+            var skyGo = new GameObject("sky");
+            var dockMesh = new Mesh();
+            dockMesh.SetVertices(new[] { new Vector3(0, 0, 0), new Vector3(20, 0, 0), new Vector3(0, 0, 20) });
+            dockMesh.SetIndices(new[] { 0, 1, 2 }, MeshTopology.Triangles, 0);
+            dockMesh.RecalculateBounds();
+            var skyMesh = new Mesh();
+            skyMesh.SetVertices(new[] { new Vector3(-6000, -300, -6000), new Vector3(6000, 800, 0), new Vector3(0, 800, 6000) });
+            skyMesh.SetIndices(new[] { 0, 1, 2 }, MeshTopology.Triangles, 0);
+            skyMesh.RecalculateBounds();
+            try
+            {
+                dockMat.SetFloat("_DstBlend", 0);
+                dockMat.SetFloat("_ZWrite", 1);
+                dockGo.AddComponent<MeshFilter>().sharedMesh = dockMesh;
+                var dockRenderer = dockGo.AddComponent<MeshRenderer>();
+                dockRenderer.sharedMaterial = dockMat;
+
+                skyGo.AddComponent<MeshFilter>().sharedMesh = skyMesh;
+                var skyRenderer = skyGo.AddComponent<MeshRenderer>();
+                skyRenderer.sharedMaterial = skyMat;
+
+                using var renderer = new MapRenderer();
+                renderer.SetRoom(new Renderer[] { skyRenderer, dockRenderer }, new long?[] { 1, 0 });
+                Assert.That(renderer.RoomParts, Is.EqualTo(1), "only the dock is accepted; the DobjKind == 1 sky dome is skipped");
+                Assert.That(renderer.RoomShell.HasValue, Is.True);
+                Assert.That(renderer.RoomShell!.Value.size.x, Is.LessThan(100f), "sky dome bounds must not stretch RoomShell");
+
+                // Unmarked sky renderers (e.g. bsil05 cloud dome from StateView3D.SkyRenderers) are matched by reference.
+                Assert.That(MapView.IsSkyRenderer(new Renderer[] { skyRenderer }, skyRenderer), Is.True);
+                Assert.That(MapView.IsSkyRenderer(new Renderer[] { skyRenderer }, dockRenderer), Is.False);
+                Assert.That(MapView.IsSkyRenderer(null, dockRenderer), Is.False);
+            }
+            finally
+            {
+                Object.DestroyImmediate(dockGo);
+                Object.DestroyImmediate(skyGo);
+                Object.DestroyImmediate(dockMesh);
+                Object.DestroyImmediate(skyMesh);
+                Object.DestroyImmediate(dockMat);
+                Object.DestroyImmediate(skyMat);
+            }
+        }
+
+        [Test]
+        public void FarClassWaterPlanesDrawWithoutWideningRoomShell()
+        {
+            var dockMat = World("{\"ffx_effect\":\"PhyreDefaultLitShader.fx#2\",\"ffx_passes\":[{\"pass\":\"OpaqueNoMSAA\",\"depth_write\":true,\"depth_test\":true,\"cull\":\"FRONT\"}]}");
+            var seaMat = World("{\"ffx_effect\":\"PhyreWaterShader.fx#0\"}");
+            var dockGo = new GameObject("deck");
+            var seaGo = new GameObject("sea");
+            var dockMesh = new Mesh();
+            dockMesh.SetVertices(new[] { new Vector3(0, 0, 0), new Vector3(30, 0, 0), new Vector3(0, 0, 30) });
+            dockMesh.SetIndices(new[] { 0, 1, 2 }, MeshTopology.Triangles, 0);
+            dockMesh.RecalculateBounds();
+            var seaMesh = new Mesh();
+            seaMesh.SetVertices(new[] { new Vector3(-8000, -10, -8000), new Vector3(8000, -10, 0), new Vector3(0, -10, 8000) });
+            seaMesh.SetIndices(new[] { 0, 1, 2 }, MeshTopology.Triangles, 0);
+            seaMesh.RecalculateBounds();
+            try
+            {
+                Assert.That(MapSurfaces.IsWater(seaMat), Is.True);
+                Assert.That(MapSurfaces.IsWater(dockMat), Is.False);
+                dockGo.AddComponent<MeshFilter>().sharedMesh = dockMesh;
+                var dockRenderer = dockGo.AddComponent<MeshRenderer>();
+                dockRenderer.sharedMaterial = dockMat;
+                seaGo.AddComponent<MeshFilter>().sharedMesh = seaMesh;
+                var seaRenderer = seaGo.AddComponent<MeshRenderer>();
+                seaRenderer.sharedMaterial = seaMat;
+
+                using var renderer = new MapRenderer();
+                renderer.SetRoom(new Renderer[] { seaRenderer, dockRenderer }, new long?[] { 1, 0 });
+                Assert.That(renderer.RoomParts, Is.EqualTo(2), "far-class water plane (slik02/bsil07 sea) still draws as water");
+                Assert.That(renderer.RoomShell.HasValue, Is.True);
+                Assert.That(renderer.RoomShell!.Value.size.x, Is.LessThan(100f), "far-class sea bounds must not stretch RoomShell");
+            }
+            finally
+            {
+                Object.DestroyImmediate(dockGo);
+                Object.DestroyImmediate(seaGo);
+                Object.DestroyImmediate(dockMesh);
+                Object.DestroyImmediate(seaMesh);
+                Object.DestroyImmediate(dockMat);
+                Object.DestroyImmediate(seaMat);
+            }
+        }
+
+        // ---- room number display and setting (lane B96) -----------------------------------------------------------
+
+        [Test]
+        public void RoomNumberTextFormatsMapAndShortLevel()
+        {
+            Assert.That(MapData.ShortLevel("/map/ptkl/ptkl10/"), Is.EqualTo("ptkl10"));
+            Assert.That(MapData.ShortLevel("/map/klyt/klyt00/"), Is.EqualTo("klyt00"));
+            Assert.That(MapData.ShortLevel("ptkl01"), Is.EqualTo("ptkl01"));
+            Assert.That(MapData.ShortLevel(""), Is.EqualTo(""));
+            Assert.That(MapData.ShortLevel(null), Is.EqualTo(""));
+
+            Assert.That(MapView.RoomNumberText(53, "/map/ptkl/ptkl10/"), Is.EqualTo("Map 53 · ptkl10"));
+            Assert.That(MapView.RoomNumberText(43, "/map/ptkl/ptkl01/"), Is.EqualTo("Map 43 · ptkl01"));
+            Assert.That(MapView.RoomNumberText(18, "/map/klyt/klyt00/"), Is.EqualTo("Map 18 · klyt00"));
+            Assert.That(MapView.RoomNumberText(53, ""), Is.EqualTo("Map 53"));
+            Assert.That(MapView.RoomNumberText(-1, "/map/ptkl/ptkl10/"), Is.EqualTo(""));
+        }
+
+        [Test]
+        public void RoomNumberSettingDefaultsToDevToolsAndTakesOverrides()
+        {
+            var settings = new MapSettings();
+            Assert.That(settings.RoomNumber, Is.EqualTo(-1), "default follows F12 dev tools availability");
+            Assert.That(settings.ShowsRoomNumber(devTools: true), Is.True, "on by default when F12 dev tools are available");
+            Assert.That(settings.ShowsRoomNumber(devTools: false), Is.False, "off by default for release players");
+
+            settings.RoomNumber = 1;
+            Assert.That(settings.ShowsRoomNumber(devTools: false), Is.True, "release player can opt in");
+            settings.RoomNumber = 0;
+            Assert.That(settings.ShowsRoomNumber(devTools: true), Is.False, "dev can turn it off");
+
+            var onArgs = new Dictionary<string, string> { ["minimap-room-number"] = "on" };
+            var offArgs = new Dictionary<string, string> { ["minimap-room-number"] = "off" };
+            Assert.That(settings.WithOverrides(k => onArgs.TryGetValue(k, out var v) ? v : null).ShowsRoomNumber(false), Is.True);
+            settings.RoomNumber = 1;
+            Assert.That(settings.WithOverrides(k => offArgs.TryGetValue(k, out var v) ? v : null).ShowsRoomNumber(true), Is.False);
+
+            var broken = new MapSettings { RoomNumber = 99 };
+            broken.Clamp();
+            Assert.That(broken.RoomNumber, Is.EqualTo(1));
+            broken.RoomNumber = -99;
+            broken.Clamp();
+            Assert.That(broken.RoomNumber, Is.EqualTo(-1));
+
+            // Upgrade compatibility: older settings.json without RoomNumber keeps default -1.
+            var upgraded = new UserSettings();
+            JsonUtility.FromJsonOverwrite("{\"Minimap\":{\"Enabled\":true}}", upgraded);
+            Assert.That(upgraded.Minimap.RoomNumber, Is.EqualTo(-1));
+            Assert.That(upgraded.Minimap.ShowsRoomNumber(devTools: true), Is.True);
+            Assert.That(upgraded.Minimap.ShowsRoomNumber(devTools: false), Is.False);
+        }
+
+        [Test]
+        public void RoomTitleClearsBadgeAndShrinksAtNarrowAspects()
+        {
+            // 16:9 (1280x720 -> room 1087x632), 4:3 (960x720 -> room 848x632), and 4:3 at 130% UI scale (738x554 -> room 626x466).
+            foreach (var panel in new[] { new Vector2(1087f, 632f), new Vector2(848f, 632f), new Vector2(626f, 466f) })
+            {
+                float maxW = MapView.HeadMaxWidth(panel.x);
+                var head = MapView.HeadBox(panel, new Vector2(maxW, 56f));
+                var corner = MapView.CornerBox(panel);
+                Assert.That(head.Overlaps(corner), Is.False, $"title block must clear the GAME HELD badge/compass at panel {panel}");
+                Assert.That(corner.xMin - head.xMax, Is.GreaterThanOrEqualTo(12f), $"title block keeps a clean gap from the badge at panel {panel}");
+            }
+
+            string uss = System.IO.File.ReadAllText("Assets/FFXU/Runtime/Map/Resources/ffxu-map.uss");
+            Assert.That(uss, Does.Contain(".map-title-row { flex-direction: row; align-items: flex-end; margin: 2px 0 0 0; min-width: 0; max-width: 100%; }"));
+            Assert.That(uss, Does.Contain("flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"));
+            Assert.That(uss, Does.Contain("white-space: nowrap; flex-shrink: 0;"));
+        }
+
+        // ---- room map blurred backdrop (lane B96) -----------------------------------------------------------------
+
+        [Test]
+        public void RoomMapBackdropMatchesEscMenuModesAndFadesWithOpening()
+        {
+            Assert.That(MapBackdrop.EffectiveMode(FFXU.Runtime.Looks.MenuBackground.Glass, glassSupported: true, blurSupported: true),
+                Is.EqualTo(FFXU.Runtime.Looks.MenuBackground.Glass));
+            Assert.That(MapBackdrop.EffectiveMode(FFXU.Runtime.Looks.MenuBackground.Glass, glassSupported: false, blurSupported: true),
+                Is.EqualTo(FFXU.Runtime.Looks.MenuBackground.Blur));
+            Assert.That(MapBackdrop.EffectiveMode(FFXU.Runtime.Looks.MenuBackground.Glass, glassSupported: false, blurSupported: false),
+                Is.EqualTo(FFXU.Runtime.Looks.MenuBackground.Dim));
+            Assert.That(MapBackdrop.EffectiveMode(FFXU.Runtime.Looks.MenuBackground.Blur, glassSupported: true, blurSupported: true),
+                Is.EqualTo(FFXU.Runtime.Looks.MenuBackground.Blur));
+            Assert.That(MapBackdrop.EffectiveMode(FFXU.Runtime.Looks.MenuBackground.Dim, glassSupported: true, blurSupported: true),
+                Is.EqualTo(FFXU.Runtime.Looks.MenuBackground.Dim));
+
+            // Closed (or minimap only): zero dim, zero blur.
+            Assert.That(MapBackdrop.DimAlpha(0f, FFXU.Runtime.Looks.MenuBackground.Glass), Is.EqualTo(0f));
+            Assert.That(MapBackdrop.DimAlpha(0.5f, FFXU.Runtime.Looks.MenuBackground.Glass),
+                Is.EqualTo(FFXU.Runtime.UI.PcMenuBackdrop.GlassDim * 0.5f).Within(1e-4f));
+            Assert.That(MapBackdrop.DimAlpha(1f, FFXU.Runtime.Looks.MenuBackground.Glass),
+                Is.EqualTo(FFXU.Runtime.UI.PcMenuBackdrop.GlassDim).Within(1e-4f));
+            Assert.That(MapBackdrop.DimAlpha(1f, FFXU.Runtime.Looks.MenuBackground.Blur),
+                Is.EqualTo(FFXU.Runtime.UI.PcMenuBackdrop.PlainDim).Within(1e-4f));
+            Assert.That(MapBackdrop.DimAlpha(1f, FFXU.Runtime.Looks.MenuBackground.Dim),
+                Is.EqualTo(MapBackdrop.FallbackDim).Within(1e-4f));
+
+            // Plain blur fades smoothly while keeping PyramidRadius constant so render graph doesn't churn.
+            var midBlur = MapBackdrop.PlainBlurFor(0.5f);
+            var fullBlur = MapBackdrop.PlainBlurFor(1f);
+            Assert.That(midBlur.MaxRadius, Is.EqualTo(fullBlur.MaxRadius * 0.5f).Within(1e-4f));
+            Assert.That(midBlur.PyramidRadius, Is.EqualTo(fullBlur.PyramidRadius).Within(1e-4f));
+
+            // Glass look matches PcMenuBackdrop's steady-open tint and lift.
+            var baseLook = FFXU.Runtime.Looks.CausticGlassLook.Default;
+            var styled = MapBackdrop.GlassLookFor(baseLook);
+            float lift = FFXU.Runtime.UI.PcMenuBackdrop.GlassLift(1f);
+            Assert.That(styled.Blur.Tint.g, Is.EqualTo(baseLook.Blur.Tint.g * new Color(0.62f, 0.70f, 0.71f).linear.g * lift).Within(1e-4f));
+
+            int passesBefore = FFXU.Runtime.Looks.LookPasses.Count;
+            using var backdrop = new MapBackdrop();
+            Assert.That(backdrop.Sync(0f, blockedByMenu: false), Is.EqualTo(0f));
+            Assert.That(backdrop.Active, Is.False, "closed / minimap keeps blur pass off");
+            float openDim = backdrop.Sync(1f, blockedByMenu: false);
+            Assert.That(openDim, Is.GreaterThan(0f));
+            Assert.That(backdrop.Strength, Is.EqualTo(1f));
+            backdrop.Off();
+            Assert.That(backdrop.Strength, Is.EqualTo(0f));
+            Assert.That(backdrop.Active, Is.False);
+            Assert.That(backdrop.Sync(1f, blockedByMenu: true), Is.EqualTo(0f));
+            Assert.That(backdrop.Active, Is.False, "menu active cuts the room map's backdrop off");
+            Assert.That(FFXU.Runtime.Looks.LookPasses.Count, Is.EqualTo(passesBefore));
+
+            // Easing-out menu backdrop glass is cut cleanly so two blurs never stack;
+            // starting a menu backdrop synchronously cuts an open room map backdrop too.
+            var menuRoot = new UnityEngine.UIElements.VisualElement();
+            var menuBackdrop = new FFXU.Runtime.UI.PcMenuBackdrop(menuRoot);
+            try
+            {
+                menuBackdrop.EaseOutForTest(0.6f);
+                Assert.That(menuBackdrop.GlassFade, Is.GreaterThan(0f));
+                FFXU.Runtime.UI.PcMenuBackdrop.CutEasingGlass();
+                Assert.That(menuBackdrop.GlassFade, Is.EqualTo(0f));
+
+                Assert.That(backdrop.Sync(1f, blockedByMenu: false), Is.GreaterThan(0f));
+                Assert.That(backdrop.Strength, Is.EqualTo(1f));
+                menuBackdrop.Start();
+                Assert.That(backdrop.Strength, Is.EqualTo(0f), "starting a menu backdrop cuts the room map backdrop immediately");
+                Assert.That(backdrop.Active, Is.False);
+                menuBackdrop.StopImmediate();
+            }
+            finally { menuBackdrop.Dispose(); }
+        }
     }
 }

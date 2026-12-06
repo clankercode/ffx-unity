@@ -35,8 +35,9 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
 6. **The machine is shared and short on memory.** Every heavy command (cargo, the Unity editor, a
    player, Godot, the game core) runs through `tools/capped.sh` (the shared 18 GB cap, no swap) with
    `nice -n 15` (`tools/unity.sh` and `tools/native.sh` do both; other projects' live tests stop when the
-   machine's load passes 30, 2026-12-04). **Two FFXU builds at a time** (`FFXU_BUILD_SLOTS` in
-   `tools/shared.sh`; the slice still caps them all at 8 cores and 18 GB). Cargo and Unity take a slot
+   machine's load passes 30, 2026-12-04). **Three FFXU builds at a time** (`FFXU_BUILD_SLOTS` in
+   `tools/shared.sh`, the owner, 2026-12-06; each job gets 3 cores (`FFXU_CPU_QUOTA`), cargo 4 jobs, a Unity
+   editor 2 job workers, and the slice caps them all together at 8 cores and 18 GB). Cargo and Unity take a slot
    (`tools/native.sh`, `tools/unity.sh` and `tools/capped.sh cargo|unity`; "Waiting for another FFXU build"
    means every slot is taken). Never bypass it. Never kill a process you did not start, and kill yours by
    exact PID. Player runs are not this lock: they go through `tools/xleft.sh`, on x-left or hidden on this
@@ -222,6 +223,12 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   proven for the same sources, so run `tools/unity.sh test` at a clean HEAD after a landing (its pass is stamped). A
   waiting release takes the build lock before newly queued lane jobs ("a progress build goes first"); nothing running
   is interrupted.
+
+- **IL2CPP-safe code (the owner, 2026-12-06).** Builds made often (progress builds, your players) are Mono, the
+  fastest build; production builds are IL2CPP, which compiles C# ahead of time. Keep code working under both: a
+  delegate handed to native code is a static method marked `[AOT.MonoPInvokeCallback]` (see `FfxGame.WithProgress`),
+  no `System.Reflection.Emit` or other runtime code generation, and a type found only by reflection goes in
+  `Assets/link.xml`. A Mono run won't show a break here (`docs/dev-tools.md`, "An IL2CPP player").
 
 - **Test only what you touched (the owner, 2026-12-06).** The full EditMode suite (1400+ tests, behind the shared
   Unity lock) is not a lane's routine check. Run `tools/unity.sh check` (compile) and only the test classes for the
