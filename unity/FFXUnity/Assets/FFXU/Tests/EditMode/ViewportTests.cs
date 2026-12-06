@@ -241,45 +241,150 @@ namespace FFXU.Tests
         [Test]
         public void SafeAreaFitClampsLandscapePortraitAndSquare()
         {
-            // 16:9 across 720p..8K: full panel, exact identity
-            foreach (var (w, h) in new[] { (1280f, 720f), (1920f, 1080f), (3840f, 2160f), (7680f, 4320f) })
+            var prev = FFXU.Runtime.UI.SafeArea.CurrentLayout;
+            FFXU.Runtime.UI.SafeArea.SetLayout(FFXU.Runtime.UI.UiLayout.FullWidth);
+            try
             {
-                var r = FFXU.Runtime.UI.SafeArea.Fit(w, h);
-                Assert.That(r, Is.EqualTo(new Rect(0, 0, w, h)), $"{w}x{h}");
+                // Default (Full width, build 060): 4:3, 16:9, 21:9, 32:9 across 720p..8K all span full panel
+                foreach (var (w, h) in new[] { (1280f, 960f), (1280f, 720f), (1920f, 1080f), (2100f, 900f), (2560f, 720f), (3840f, 2160f), (7680f, 4320f) })
+                {
+                    var r = FFXU.Runtime.UI.SafeArea.Fit(w, h);
+                    Assert.That(r, Is.EqualTo(new Rect(0, 0, w, h)), $"{w}x{h}");
+                }
+                // 5:4 narrow landscape and 1:1 square: full panel (unchanged from B11)
+                Assert.That(FFXU.Runtime.UI.SafeArea.Fit(1000f, 1000f), Is.EqualTo(new Rect(0, 0, 1000f, 1000f)));
+                Assert.That(FFXU.Runtime.UI.SafeArea.Fit(1250f, 1000f), Is.EqualTo(new Rect(0, 0, 1250f, 1000f)));
+                // 9:16 and 3:4 portrait edges: full panel
+                var nine16 = FFXU.Runtime.UI.SafeArea.Fit(960f, 960f * 16f / 9f);
+                Assert.That(nine16.x, Is.EqualTo(0f).Within(1e-3f));
+                Assert.That(nine16.y, Is.EqualTo(0f).Within(1e-3f));
+                Assert.That(nine16.width, Is.EqualTo(960f).Within(1e-3f));
+                Assert.That(FFXU.Runtime.UI.SafeArea.Fit(960f, 1280f), Is.EqualTo(new Rect(0, 0, 960f, 1280f)));
+                // 1:2 portrait (taller than 9:16): B11 vertical margins kept under Full width
+                var tall = FFXU.Runtime.UI.SafeArea.Fit(960f, 1920f);
+                Assert.That(tall.width, Is.EqualTo(960f).Within(1e-3f));
+                Assert.That(tall.height, Is.EqualTo(960f / (9f / 16f)).Within(1e-2f));
+                Assert.That(tall.x, Is.EqualTo(0f).Within(1e-3f));
+                Assert.That(tall.y, Is.EqualTo((1920f - tall.height) / 2f).Within(1e-2f));
+                // Invalid sizes: non-negative, finite
+                var zero = FFXU.Runtime.UI.SafeArea.Fit(0f, 720f);
+                Assert.That(zero.width, Is.EqualTo(0f));
+                Assert.That(zero.height, Is.EqualTo(720f));
+                var neg = FFXU.Runtime.UI.SafeArea.Fit(-10f, -20f);
+                Assert.That(neg.width, Is.EqualTo(0f));
+                Assert.That(neg.height, Is.EqualTo(0f));
             }
-            // 4:3 and 21:9 edges: full panel
-            Assert.That(FFXU.Runtime.UI.SafeArea.Fit(1280f, 960f), Is.EqualTo(new Rect(0, 0, 1280f, 960f)));
-            Assert.That(FFXU.Runtime.UI.SafeArea.Fit(2100f, 900f), Is.EqualTo(new Rect(0, 0, 2100f, 900f)));
-            // 32:9 ultrawide: clamped to 21:9, full height, centred horizontally
-            var wide = FFXU.Runtime.UI.SafeArea.Fit(2560f, 720f);
-            Assert.That(wide.height, Is.EqualTo(720f).Within(1e-3f));
-            Assert.That(wide.width, Is.EqualTo(720f * (21f / 9f)).Within(1e-3f));
-            Assert.That(wide.x, Is.EqualTo((2560f - wide.width) / 2f).Within(1e-3f));
-            Assert.That(wide.y, Is.EqualTo(0f).Within(1e-3f));
-            // 5:4 narrow landscape (between 1:1 and 4:3): square-ish rule keeps full panel
-            var sq = FFXU.Runtime.UI.SafeArea.Fit(1000f, 1000f);
-            Assert.That(sq, Is.EqualTo(new Rect(0, 0, 1000f, 1000f)));
-            var fiveFour = FFXU.Runtime.UI.SafeArea.Fit(1250f, 1000f);
-            Assert.That(fiveFour, Is.EqualTo(new Rect(0, 0, 1250f, 1000f)));
-            // 9:16 and 3:4 portrait edges: full panel
-            var nine16 = FFXU.Runtime.UI.SafeArea.Fit(960f, 960f * 16f / 9f);
-            Assert.That(nine16.x, Is.EqualTo(0f).Within(1e-3f));
-            Assert.That(nine16.y, Is.EqualTo(0f).Within(1e-3f));
-            Assert.That(nine16.width, Is.EqualTo(960f).Within(1e-3f));
-            Assert.That(FFXU.Runtime.UI.SafeArea.Fit(960f, 1280f), Is.EqualTo(new Rect(0, 0, 960f, 1280f)));
-            // 1:2 portrait (taller than 9:16): clamped to 9:16 height, full width, centred vertically
-            var tall = FFXU.Runtime.UI.SafeArea.Fit(960f, 1920f);
-            Assert.That(tall.width, Is.EqualTo(960f).Within(1e-3f));
-            Assert.That(tall.height, Is.EqualTo(960f / (9f / 16f)).Within(1e-2f));
-            Assert.That(tall.x, Is.EqualTo(0f).Within(1e-3f));
-            Assert.That(tall.y, Is.EqualTo((1920f - tall.height) / 2f).Within(1e-2f));
-            // Invalid sizes: non-negative, finite
-            var zero = FFXU.Runtime.UI.SafeArea.Fit(0f, 720f);
-            Assert.That(zero.width, Is.EqualTo(0f));
-            Assert.That(zero.height, Is.EqualTo(720f));
-            var neg = FFXU.Runtime.UI.SafeArea.Fit(-10f, -20f);
-            Assert.That(neg.width, Is.EqualTo(0f));
-            Assert.That(neg.height, Is.EqualTo(0f));
+            finally { FFXU.Runtime.UI.SafeArea.SetLayout(prev); }
+        }
+
+        [Test]
+        public void UiLayoutOptionsClampLandscapeWidthAndKeepPortraitMargins()
+        {
+            // Every option keeps 4:3, 16:9, square and portrait (1:2 vertical margins) identical.
+            foreach (FFXU.Runtime.UI.UiLayout layout in new[]
+            {
+                FFXU.Runtime.UI.UiLayout.FullWidth,
+                FFXU.Runtime.UI.UiLayout.WideHud,
+                FFXU.Runtime.UI.UiLayout.Box21x9,
+                FFXU.Runtime.UI.UiLayout.Box16x9,
+            })
+            {
+                foreach (var role in new[] { FFXU.Runtime.UI.SafeAreaRole.Hud, FFXU.Runtime.UI.SafeAreaRole.Menu })
+                {
+                    Assert.That(FFXU.Runtime.UI.SafeArea.Fit(1280f, 960f, layout, role), Is.EqualTo(new Rect(0, 0, 1280f, 960f)), $"{layout} {role} 4:3");
+                    Assert.That(FFXU.Runtime.UI.SafeArea.Fit(1280f, 720f, layout, role), Is.EqualTo(new Rect(0, 0, 1280f, 720f)), $"{layout} {role} 16:9");
+                    Assert.That(FFXU.Runtime.UI.SafeArea.Fit(1250f, 1000f, layout, role), Is.EqualTo(new Rect(0, 0, 1250f, 1000f)), $"{layout} {role} 5:4");
+                    var tall = FFXU.Runtime.UI.SafeArea.Fit(960f, 1920f, layout, role);
+                    Assert.That(tall.width, Is.EqualTo(960f).Within(1e-3f), $"{layout} {role} 1:2 w");
+                    Assert.That(tall.height, Is.EqualTo(960f / (9f / 16f)).Within(1e-2f), $"{layout} {role} 1:2 h");
+                    Assert.That(tall.y, Is.EqualTo((1920f - tall.height) / 2f).Within(1e-2f), $"{layout} {role} 1:2 y");
+                }
+            }
+
+            // Full width (build 060): 21:9 (2560x1080 -> 1706.7x720) and 32:9 (2560x720) span the whole width for HUD & menus.
+            Assert.That(FFXU.Runtime.UI.SafeArea.Fit(2560f, 720f, FFXU.Runtime.UI.UiLayout.FullWidth, FFXU.Runtime.UI.SafeAreaRole.Hud),
+                Is.EqualTo(new Rect(0f, 0f, 2560f, 720f)));
+            Assert.That(FFXU.Runtime.UI.SafeArea.Fit(2560f, 720f, FFXU.Runtime.UI.UiLayout.FullWidth, FFXU.Runtime.UI.SafeAreaRole.Menu),
+                Is.EqualTo(new Rect(0f, 0f, 2560f, 720f)));
+
+            // Wide HUD, 21:9 menus: HUD spans full 32:9 width while Menu caps to centred 21:9.
+            var wideHud = FFXU.Runtime.UI.SafeArea.Fit(2560f, 720f, FFXU.Runtime.UI.UiLayout.WideHud, FFXU.Runtime.UI.SafeAreaRole.Hud);
+            Assert.That(wideHud, Is.EqualTo(new Rect(0f, 0f, 2560f, 720f)));
+            var wideMenu = FFXU.Runtime.UI.SafeArea.Fit(2560f, 720f, FFXU.Runtime.UI.UiLayout.WideHud, FFXU.Runtime.UI.SafeAreaRole.Menu);
+            Assert.That(wideMenu.width, Is.EqualTo(720f * (21f / 9f)).Within(1e-3f));
+            Assert.That(wideMenu.x, Is.EqualTo((2560f - wideMenu.width) / 2f).Within(1e-3f));
+            Assert.That(wideMenu.height, Is.EqualTo(720f).Within(1e-3f));
+
+            // 21:9 box (B11): both HUD and Menu cap at centred 21:9 on 32:9.
+            foreach (var role in new[] { FFXU.Runtime.UI.SafeAreaRole.Hud, FFXU.Runtime.UI.SafeAreaRole.Menu })
+            {
+                var r21 = FFXU.Runtime.UI.SafeArea.Fit(2560f, 720f, FFXU.Runtime.UI.UiLayout.Box21x9, role);
+                Assert.That(r21.width, Is.EqualTo(1680f).Within(1e-2f), $"21:9 {role}");
+                Assert.That(r21.x, Is.EqualTo(440f).Within(1e-2f), $"21:9 {role}");
+            }
+
+            // 16:9 box: both HUD and Menu cap at centred 16:9 on both 21:9 (1680x720) and 32:9 (2560x720).
+            foreach (var role in new[] { FFXU.Runtime.UI.SafeAreaRole.Hud, FFXU.Runtime.UI.SafeAreaRole.Menu })
+            {
+                var at21 = FFXU.Runtime.UI.SafeArea.Fit(1680f, 720f, FFXU.Runtime.UI.UiLayout.Box16x9, role);
+                Assert.That(at21.width, Is.EqualTo(1280f).Within(1e-2f), $"16:9 @ 21:9 {role}");
+                Assert.That(at21.x, Is.EqualTo(200f).Within(1e-2f), $"16:9 @ 21:9 {role}");
+                var at32 = FFXU.Runtime.UI.SafeArea.Fit(2560f, 720f, FFXU.Runtime.UI.UiLayout.Box16x9, role);
+                Assert.That(at32.width, Is.EqualTo(1280f).Within(1e-2f), $"16:9 @ 32:9 {role}");
+                Assert.That(at32.x, Is.EqualTo(640f).Within(1e-2f), $"16:9 @ 32:9 {role}");
+            }
+        }
+
+        [Test]
+        public void UiLayoutParsesAndAppliesCommandLineOverrides()
+        {
+            Assert.That(FFXU.Runtime.UI.SafeArea.ParseLayout("full"), Is.EqualTo(FFXU.Runtime.UI.UiLayout.FullWidth));
+            Assert.That(FFXU.Runtime.UI.SafeArea.ParseLayout("full-width"), Is.EqualTo(FFXU.Runtime.UI.UiLayout.FullWidth));
+            Assert.That(FFXU.Runtime.UI.SafeArea.ParseLayout("060"), Is.EqualTo(FFXU.Runtime.UI.UiLayout.FullWidth));
+            Assert.That(FFXU.Runtime.UI.SafeArea.ParseLayout("wide-hud"), Is.EqualTo(FFXU.Runtime.UI.UiLayout.WideHud));
+            Assert.That(FFXU.Runtime.UI.SafeArea.ParseLayout("hybrid"), Is.EqualTo(FFXU.Runtime.UI.UiLayout.WideHud));
+            Assert.That(FFXU.Runtime.UI.SafeArea.ParseLayout("21:9"), Is.EqualTo(FFXU.Runtime.UI.UiLayout.Box21x9));
+            Assert.That(FFXU.Runtime.UI.SafeArea.ParseLayout("16:9"), Is.EqualTo(FFXU.Runtime.UI.UiLayout.Box16x9));
+            Assert.That(FFXU.Runtime.UI.SafeArea.ParseLayout("bogus"), Is.Null);
+            Assert.That(FFXU.Runtime.UI.SafeArea.ParseLayout(null), Is.Null);
+
+            var defaults = new UserSettings();
+            Assert.That(defaults.UiLayout, Is.EqualTo((int)FFXU.Runtime.UI.UiLayout.FullWidth), "default is Full width (build 060)");
+            var viaLayout = defaults.WithOverrides(k => k == "ui-layout" ? "16:9" : null, _ => false, false);
+            Assert.That(viaLayout.UiLayout, Is.EqualTo((int)FFXU.Runtime.UI.UiLayout.Box16x9));
+            var viaAlias = defaults.WithOverrides(k => k == "ui-width" ? "wide-hud" : null, _ => false, false);
+            Assert.That(viaAlias.UiLayout, Is.EqualTo((int)FFXU.Runtime.UI.UiLayout.WideHud));
+        }
+
+        [Test]
+        public void SafeAreaPlaceFollowsCurrentLayoutForHudAndMenuRoles()
+        {
+            var prev = FFXU.Runtime.UI.SafeArea.CurrentLayout;
+            try
+            {
+                var hud = new UnityEngine.UIElements.VisualElement();
+                var menu = new UnityEngine.UIElements.VisualElement();
+
+                FFXU.Runtime.UI.SafeArea.SetLayout(FFXU.Runtime.UI.UiLayout.FullWidth);
+                FFXU.Runtime.UI.SafeArea.Place(hud, 2560f, 720f, FFXU.Runtime.UI.SafeAreaRole.Hud);
+                FFXU.Runtime.UI.SafeArea.Place(menu, 2560f, 720f, FFXU.Runtime.UI.SafeAreaRole.Menu);
+                Assert.That(hud.style.left.value.value, Is.EqualTo(0f).Within(1e-2f));
+                Assert.That(menu.style.left.value.value, Is.EqualTo(0f).Within(1e-2f));
+
+                FFXU.Runtime.UI.SafeArea.SetLayout(FFXU.Runtime.UI.UiLayout.WideHud);
+                FFXU.Runtime.UI.SafeArea.Place(hud, 2560f, 720f, FFXU.Runtime.UI.SafeAreaRole.Hud);
+                FFXU.Runtime.UI.SafeArea.Place(menu, 2560f, 720f, FFXU.Runtime.UI.SafeAreaRole.Menu);
+                Assert.That(hud.style.left.value.value, Is.EqualTo(0f).Within(1e-2f));
+                Assert.That(menu.style.left.value.value, Is.EqualTo(440f).Within(1e-2f));
+                Assert.That(menu.style.right.value.value, Is.EqualTo(440f).Within(1e-2f));
+
+                FFXU.Runtime.UI.SafeArea.SetLayout(FFXU.Runtime.UI.UiLayout.Box16x9);
+                FFXU.Runtime.UI.SafeArea.Place(hud, 2560f, 720f, FFXU.Runtime.UI.SafeAreaRole.Hud);
+                FFXU.Runtime.UI.SafeArea.Place(menu, 2560f, 720f, FFXU.Runtime.UI.SafeAreaRole.Menu);
+                Assert.That(hud.style.left.value.value, Is.EqualTo(640f).Within(1e-2f));
+                Assert.That(menu.style.left.value.value, Is.EqualTo(640f).Within(1e-2f));
+            }
+            finally { FFXU.Runtime.UI.SafeArea.SetLayout(prev); }
         }
 
         [Test]
