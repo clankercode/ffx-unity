@@ -22,6 +22,22 @@ Lane B70 (`click-to-move`): field pointer navigation and click-to-talk over the 
 - **Hover feedback (`TalkHoverOutline`).** Hovering a talkable actor draws a soft screen-space outline (reusing `TargetOutline`) and switches to a subtle talk cursor; hovering a non-actor examine trigger shows a ground ring.
 - **Walk, face, confirm.** Clicking a talkable target walks to an approach point inside its talk reach, turns the standing leader to face it via `FfxGame.SetPlayerHeading`, checks `ClickToMoveMath.PredictTalkWinner` against all active talk targets, and sends one Confirm press (`TapUpdates(ConfirmAction, 2)`) only when the game's own check would pick the clicked worker (`ClickToMoveMath.ConfirmTalk`). Confirm starts whatever the game picks, so when another worker (or none) would win from there the click is refused: no Confirm, a log line, and the walk stops with `TalkRefused`.
 
+## Held props belong to their holder (lane B99)
+
+A weapon or prop a character holds (Kilika's workers' hammers, a guard's spear) is a character of its own in the
+game (`Actor.Parent` is the holder's slot, `ParentBone` the hand). `ClickToMoveMath.HolderOf` follows that chain to
+the character holding it all.
+
+- **Hover** outlines the holder with every prop it holds (`TalkHoverOutline.SetHover` with the room's actors).
+- **Click** picks the holder: its pick box takes in the props it holds. A prop's own talk worker is never a target
+  (`ClickToMoveMath.IsPropTarget`): its place is where the game made the prop, not the hand. A click on a prop whose
+  holder nobody can talk to is a floor click there.
+- Every click logs one line of what it resolved to (`ffx click-move: click at (x,y) picked worker ...`, `... on the
+  floor at ...`, or `... hit nothing to talk to and no floor: no walk`).
+- `--old-prop-click` keeps B70's picking (for before pictures). `--selftest-click-props` (with `--loadpack=` or
+  `--devsave=`, `--assume-focus`, `[--clip]`, `[--click-props-expect=any]`) lists the room's characters and talk
+  targets, hovers and clicks the first held prop on screen, and fails unless the click resolves to its holder.
+
 ## Idle cost
 
 When no walk is active and the pointer does not move, `ClickToMoveController.LateUpdate` exits after cheap boolean checks with zero allocations, zero ray casts, zero render passes, and zero native calls.
