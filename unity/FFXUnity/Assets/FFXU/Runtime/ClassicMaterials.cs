@@ -111,6 +111,22 @@ namespace FFXU.Runtime
             return bucket + offset;
         }
 
+        /// <summary>
+        /// Lane B100: whether a map/character material enables <c>FFX_ALPHA_TEST</c>. Characters always cut at
+        /// <c>_AlphaThreshold</c> (including <see cref="HiddenParts"/>). Map materials cut whenever their chosen pass's
+        /// pixel program reads <c>AlphaThreshold</c> and the material sets a positive threshold — including
+        /// <c>TransparentNoMSAA</c> passes that blend AND write depth (the game's own pixel bytecode discards
+        /// <c>tex.a &lt; AlphaThreshold</c> so transparent pixels on wood splinters, distant picture cards, thatch,
+        /// banners, and foliage cards never write depth and punch holes through water or objects behind them).
+        /// </summary>
+        internal static bool UsesAlphaTest(MaterialExtras x, PassStates? pass, bool character)
+        {
+            if (character) return true;
+            if (pass == null) return x.AlphaMode == "MASK";
+            if (pass.PsReads?.Contains("AlphaThreshold") != true) return false;
+            return Value(x, "AlphaThreshold") > 0f;
+        }
+
         public static Material Apply(MaterialExtras x, Texture2D? texture, long order, bool actor, bool layers)
         {
             bool water = IsWater(x);
@@ -145,7 +161,7 @@ namespace FFXU.Runtime
             m.SetVector("_Scroll", Scroll(x, "ScrollSpeed"));
             m.SetFloat("_UvMorphSet", UV(x, "TEXCOORD5", 1));
             Keyword(m, "FFX_FOG", pass?.PsReads?.Contains("fgEff") != false);
-            Keyword(m, "FFX_ALPHA_TEST", character || (pass == null ? x.AlphaMode == "MASK" : !s.Blend && pass.PsReads?.Contains("AlphaThreshold") == true));
+            Keyword(m, "FFX_ALPHA_TEST", UsesAlphaTest(x, pass, character));
             Keyword(m, "FFX_PREMUL", s.Src == BlendMode.One && s.Dst == BlendMode.OneMinusSrcAlpha);
             Keyword(m, "FFX_UV_ANIM", Contains(x, "uvanimation"));
             Keyword(m, "FFX_UV1", UV(x, "TEXCOORD0") == 1);
