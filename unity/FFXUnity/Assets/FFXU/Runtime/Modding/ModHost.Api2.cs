@@ -1,0 +1,745 @@
+// FFXU (lane B91, lua-api-2): mod API version 2: windows built from Lua, key binds, more state, ffxu.store.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using MoonSharp.Interpreter;
+
+namespace FFXU.Modding
+{
+    public sealed partial class ModHost
+    {
+        // ---- limits (docs/modding.md, "API version 2") ----------------------------------------------------------------
+        public const int MaxWindows = 16, MaxItems = 48, MaxListRows = 64, ItemTextLength = 200, MaxKeys = 8;
+        /// <summary>UI calls (<c>ffxu.ui.*</c>) a mod may make in one frame; past it the mod stops ("its UI budget").</summary>
+        public const int UiCallsPerFrame = 300;
+        /// <summary>ffxu.store: the most a mod keeps (its values' text, about), its entries and its depth.</summary>
+        public const int StoreBytes = 64 * 1024, StoreEntries = 4096, StoreDepth = 8;
+        /// <summary>An image: a .png inside the mod's folder of at most this many bytes.</summary>
+        public const int ImageBytes = 1 << 20;
+        public const string StoreFileSuffix = ".store.json";
+
+        public sealed partial class Mod
+        {
+            /// <summary>Loaded from FFXU's own mods (StreamingAssets/mods), not the player's folder.</summary>
+            public bool Bundled;
+            /// <summary>Its settings: mod.toml's [settings] with settings.toml over them.</summary>
+            internal Dictionary<string, object> Settings;
+            internal Table Store;
+            internal Table Battlers, Enemies;
+            internal readonly List<Table> BattlerTables = new List<Table>();
+            internal readonly List<ModBattler> PushedBattlers = new List<ModBattler>();
+            internal Table BattlerData => Battlers;
+            internal readonly List<ModWindow> Windows = new List<ModWindow>();
+            internal readonly List<string> Keys = new List<string>();
+            internal int UiCalls, UiFrame = -1;
+            internal bool EnemiesDirty;
+        }
+
+        private readonly List<ModWindow> _windows = new List<ModWindow>();
+        private readonly Dictionary<string, Dictionary<object, object>> _kept = new Dictionary<string, Dictionary<object, object>>(StringComparer.Ordinal);
+        private long _windowOrder;
+        private int _frame;
+
+        /// <summary>Every mod's windows, in the order they were opened (the view draws them).</summary>
+        public IReadOnlyList<ModWindow> Windows => _windows;
+        /// <summary>Goes up when a window is opened or closed (the view re-lists them).</summary>
+        public int WindowsVersion { get; private set; }
+        /// <summary>Where stores marked <c>keep_store = true</c> are written (null: kept only while FFXU runs).</summary>
+        public string StoreFolder;
+
+        /// <summary>A new frame: each mod's UI call count starts again.</summary>
+        public void BeginFrame() => _frame++;
+
+        // ---- the sandbox's API 2 tables --------------------------------------------------------------------------------
+
+        /// <summary>Adds API 2 to a mod's sandbox (an API 2 mod only), before its tables are made read-only.</summary>
+        private void Api2(Mod m, Table ffxu, Table ui)
+        {
+            var script = m.Script;
+            ui.Set("window", DynValue.NewCallback((c, a) => Window(m, a), "window"));
+            ui.Set("set", DynValue.NewCallback((c, a) => SetItem(m, a), "set"));
+            ui.Set("close", DynValue.NewCallback((c, a) => { UiCall(m, "close"); return DynValue.NewBoolean(Close(m, a.AsType(0, "close", DataType.String).String)); }, "close"));
+
+            var keys = new Table(script);
+            keys.Set("bind", DynValue.NewCallback((c, a) => BindKey(m, a), "bind"));
+            ffxu.Set("keys", ReadOnly(m, keys, "ffxu.keys"));
+
+            m.Store = new Table(script);
+            if (!_kept.TryGetValue(m.Id, out var kept) && m.Manifest.KeepStore) kept = ReadStoreFile(m);
+            if (kept != null) FillStore(m.Store, kept, script);
+            ffxu.Set("store", DynValue.NewTable(m.Store));
+
+            m.Battlers = new Table(script);
+            m.Enemies = new Table(script);
+            m.State.Set("battlers", ReadOnly(m, m.Battlers, "ffxu.state.battlers"));
+            m.State.Set("enemies", ReadOnly(m, m.Enemies, "ffxu.state.enemies"));
+        }
+
+        private void StopApi2(Mod m)
+        {
+            bool any = false;
+            foreach (var w in m.Windows) { _windows.Remove(w); any = true; }
+            m.Windows.Clear();
+            if (any) WindowsVersion++;
+            if (m.Keys.Count > 0) { _services.ReleaseKeys(m.Id); m.Keys.Clear(); }
+            m.Store = null;
+            m.Battlers = m.Enemies = null;
+            m.BattlerTables.Clear();
+            m.PushedBattlers.Clear();
+        }
+
+        private void UiCall(Mod m, string what)
+        {
+            if (m.UiFrame != _frame) { m.UiFrame = _frame; m.UiCalls = 0; }
+            if (++m.UiCalls > UiCallsPerFrame)
+                throw new ScriptRuntimeException($"ffxu.ui.{what}: more than {UiCallsPerFrame} UI calls this frame (its UI budget)") { Uncatchable = true };
+        }
+
+        // ---- ffxu.ui.window -----------------------------------------------------------------------------------------
+
+        private static readonly string[] AnchorNames = { "top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right" };
+        private static readonly string[] KindNames = { "text", "row", "bar", "image", "button", "list", "space" };
+
+        private DynValue Window(Mod m, CallbackArguments a)
+        {
+            UiCall(m, "window");
+            string id = a.AsType(0, "window", DataType.String).String;
+            if (id.Length == 0 || id.Length > 64) throw new ScriptRuntimeException("ffxu.ui.window: the id must be 1 to 64 characters");
+            var spec = a.AsType(1, "window", DataType.Table).Table;
+            ModWindow w = Find(m, id);
+            bool added = w == null;
+            if (added)
+            {
+                if (m.Windows.Count >= MaxWindows) throw new ScriptRuntimeException($"ffxu.ui.window: a mod has {MaxWindows} windows at most");
+                w = new ModWindow { ModId = m.Id, Id = id, Order = ++_windowOrder };
+            }
+            ReadWindow(m, w, spec);
+            if (added) { m.Windows.Add(w); _windows.Add(w); WindowsVersion++; }
+            return DynValue.True;
+        }
+
+        private static ModWindow Find(Mod m, string id)
+        {
+            foreach (var w in m.Windows) if (w.Id == id) return w;
+            return null;
+        }
+
+        private bool Close(Mod m, string id)
+        {
+            var w = Find(m, id);
+            if (w == null) return false;
+            m.Windows.Remove(w);
+            _windows.Remove(w);
+            WindowsVersion++;
+            return true;
+        }
+
+        private void ReadWindow(Mod m, ModWindow w, Table spec)
+        {
+            var anchor = (ModAnchor)Choice(spec, "anchor", AnchorNames, (int)ModAnchor.TopRight, "ffxu.ui.window");
+            string area = Text(spec, "area", "safe");
+            if (area != "safe" && area != "full") throw new ScriptRuntimeException("ffxu.ui.window: area must be \"safe\" or \"full\"");
+            float x = (float)Clamp(Number(spec, "x", 0), -4000, 4000), y = (float)Clamp(Number(spec, "y", 0), -4000, 4000);
+            float width = (float)Clamp(Number(spec, "width", 0), 0, 1600), height = (float)Clamp(Number(spec, "height", 0), 0, 1200);
+            var show = Show(spec);
+            int follow = spec.Get("follow").IsNil() ? -1 : (int)Clamp(Number(spec, "follow", -1), -1, 31);
+            string title = Clip(Text(spec, "title", ""), TitleLength);
+            var onKey = spec.Get("on_key");
+            if (!onKey.IsNil() && onKey.Type != DataType.Function) throw new ScriptRuntimeException("ffxu.ui.window: on_key must be a function");
+            if (w.Anchor != anchor || w.Full != (area == "full") || w.X != x || w.Y != y || w.Width != width || w.Height != height
+                || w.Show != show || w.Follow != follow || w.Title != title)
+            {
+                w.Anchor = anchor; w.Full = area == "full"; w.X = x; w.Y = y; w.Width = width; w.Height = height;
+                w.Show = show; w.Follow = follow; w.Title = title;
+                w.LayoutDirty = true;
+            }
+            w.OnKey = onKey.IsNil() ? null : onKey;
+
+            var items = spec.Get("items");
+            if (!items.IsNil() && items.Type != DataType.Table) throw new ScriptRuntimeException("ffxu.ui.window: items must be a table");
+            int n = items.IsNil() ? 0 : items.Table.Length;
+            if (n > MaxItems) throw new ScriptRuntimeException($"ffxu.ui.window: a window has {MaxItems} items at most");
+            bool interactive = false;
+            for (int i = 0; i < n; i++)
+            {
+                var it = items.Table.Get(i + 1);
+                if (it.Type != DataType.Table) throw new ScriptRuntimeException($"ffxu.ui.window: item {i + 1} must be a table like {{\"text\", \"Hello\"}}");
+                while (w.Items.Count <= i) w.Items.Add(new ModItem());
+                var item = w.Items[i];
+                if (i >= w.Count) { item.Reset(ModItemKind.Text); w.LayoutDirty = true; }
+                ReadItem(m, w, item, it.Table, i + 1);
+                interactive |= item.Kind == ModItemKind.Button || item.Kind == ModItemKind.List;
+            }
+            if (n != w.Count) { w.Count = n; w.LayoutDirty = true; }
+            if (interactive || w.OnKey != null) { if (!w.Interactive) { w.Interactive = true; w.LayoutDirty = true; } }
+            else if (w.Interactive) { w.Interactive = false; w.LayoutDirty = true; }
+        }
+
+        private void ReadItem(Mod m, ModWindow w, ModItem item, Table t, int index)
+        {
+            string where = $"ffxu.ui.window: item {index}";
+            var kindValue = t.Get(1);
+            if (kindValue.Type != DataType.String) throw new ScriptRuntimeException($"{where}: the first value must be its kind ({string.Join(", ", KindNames)})");
+            int k = Array.IndexOf(KindNames, kindValue.String);
+            if (k < 0) throw new ScriptRuntimeException($"{where}: no kind '{kindValue.String}' ({string.Join(", ", KindNames)})");
+            var kind = (ModItemKind)k;
+            if (kind != item.Kind) { item.Reset(kind); w.LayoutDirty = true; }
+            bool changed = false;
+            string id = Text(t, "id", "");
+            if (id != item.Id) { item.Id = id; }
+            uint color = Color(t, "color", where);
+            int size = (int)Clamp(Number(t, kind == ModItemKind.Image || kind == ModItemKind.Bar ? "height" : "size", 0), 0, 512);
+            int width = (int)Clamp(Number(t, "width", 0), 0, 1024);
+            bool bold = t.Get("bold").CastToBool();
+            int align = Choice(t, "align", new[] { "left", "center", "right" }, 0, where);
+            string text = "", value = "", image = "";
+            double number = 0;
+            DynValue handler = null;
+            switch (kind)
+            {
+                case ModItemKind.Text: text = Clip(Positional(t, 2), ItemTextLength); break;
+                case ModItemKind.Row: text = Clip(Positional(t, 2), ItemTextLength); value = Clip(Positional(t, 3), ItemTextLength); break;
+                case ModItemKind.Bar:
+                    number = Clamp(Number(t, 2, 0), 0, 1);
+                    text = Clip(Text(t, "label", ""), ItemTextLength); value = Clip(Text(t, "value", ""), ItemTextLength);
+                    break;
+                case ModItemKind.Image:
+                    image = Positional(t, 2);
+                    if (image != item.Text) item.ImagePath = ImagePath(m, image, where);
+                    text = image;
+                    break;
+                case ModItemKind.Button:
+                    text = Clip(Positional(t, 2), ItemTextLength);
+                    handler = Function(t, "on_click", where);
+                    break;
+                case ModItemKind.List:
+                    handler = Function(t, "on_select", where);
+                    changed |= Rows(item, t.Get(2), where);
+                    int selected = (int)Clamp(Number(t, "selected", 0), 0, MaxListRows);
+                    if (selected != item.Selected) { item.Selected = selected; changed = true; }
+                    break;
+                case ModItemKind.Space: number = Clamp(Number(t, 2, 8), 0, 400); break;
+            }
+            if (item.Text != text || item.Value != value || item.Number != number || item.Color != color || item.Size != size
+                || item.Width != width || item.Bold != bold || item.Align != align)
+            {
+                item.Text = text; item.Value = value; item.Number = number; item.Color = color; item.Size = size;
+                item.Width = width; item.Bold = bold; item.Align = align;
+                changed = true;
+            }
+            item.Handler = handler;
+            if (changed) { item.Dirty = true; w.Dirty = true; }
+        }
+
+        private static bool Rows(ModItem item, DynValue rows, string where)
+        {
+            if (rows.Type != DataType.Table) throw new ScriptRuntimeException($"{where}: a list's second value must be a table of rows");
+            int n = Math.Min(rows.Table.Length, MaxListRows);
+            bool changed = n != item.Rows.Count;
+            for (int i = 0; i < n; i++)
+            {
+                string row = Clip(rows.Table.Get(i + 1).ToPrintString(), ItemTextLength);
+                if (i < item.Rows.Count) { if (item.Rows[i] != row) { item.Rows[i] = row; changed = true; } }
+                else item.Rows.Add(row);
+            }
+            if (item.Rows.Count > n) item.Rows.RemoveRange(n, item.Rows.Count - n);
+            return changed;
+        }
+
+        /// <summary>The image's full path, inside the mod's folder and a .png of at most 1 MiB; else an error.</summary>
+        private static string ImagePath(Mod m, string file, string where)
+        {
+            if (file.Length == 0) return "";
+            if (!file.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || file.Length > 200 || Path.IsPathRooted(file)
+                || file.Contains(":") || file.StartsWith("/", StringComparison.Ordinal) || file.StartsWith("\\", StringComparison.Ordinal))
+                throw new ScriptRuntimeException($"{where}: '{file}' is not a .png file inside the mod's folder");
+            foreach (var part in file.Split('/', '\\'))
+                if (part.Length == 0 || part == "." || part == "..") throw new ScriptRuntimeException($"{where}: '{file}' is not a .png file inside the mod's folder");
+            string path = Path.Combine(m.Folder, file.Replace('/', Path.DirectorySeparatorChar));
+            if (!File.Exists(path)) throw new ScriptRuntimeException($"{where}: {file} is missing");
+            if (!IsInsideFolder(m.Folder, path)) throw new ScriptRuntimeException($"{where}: {file} points outside the mod's folder");
+            if (new FileInfo(path).Length > ImageBytes) throw new ScriptRuntimeException($"{where}: {file} is over 1 MiB");
+            return path;
+        }
+
+        private DynValue SetItem(Mod m, CallbackArguments a)
+        {
+            UiCall(m, "set");
+            string windowId = a.AsType(0, "set", DataType.String).String;
+            string itemId = a.AsType(1, "set", DataType.String).String;
+            var value = a[2];
+            var w = Find(m, windowId);
+            if (w == null) return DynValue.False;
+            for (int i = 0; i < w.Count; i++)
+            {
+                var item = w.Items[i];
+                if (item.Id != itemId) continue;
+                string where = $"ffxu.ui.set('{windowId}', '{itemId}')";
+                bool changed = false;
+                switch (item.Kind)
+                {
+                    case ModItemKind.Row: changed = Assign(ref item.Value, Clip(value.ToPrintString(), ItemTextLength)); break;
+                    case ModItemKind.Bar:
+                        if (value.Type == DataType.Number) { double f = Clamp(value.Number, 0, 1); changed = item.Number != f; item.Number = f; }
+                        else if (value.Type == DataType.Table)
+                        {
+                            double f = Clamp(Number(value.Table, "fill", item.Number), 0, 1);
+                            changed = item.Number != f; item.Number = f;
+                            if (!value.Table.Get("value").IsNil()) changed |= Assign(ref item.Value, Clip(value.Table.Get("value").ToPrintString(), ItemTextLength));
+                            if (!value.Table.Get("label").IsNil()) changed |= Assign(ref item.Text, Clip(value.Table.Get("label").ToPrintString(), ItemTextLength));
+                        }
+                        else throw new ScriptRuntimeException($"{where}: a bar takes a number (0..1) or {{fill=, value=, label=}}");
+                        break;
+                    case ModItemKind.List:
+                        if (value.Type == DataType.Number)
+                        {
+                            int sel = (int)Clamp(value.Number, 0, MaxListRows);
+                            changed = sel != item.Selected; item.Selected = sel;
+                        }
+                        else changed = Rows(item, value, where);
+                        break;
+                    case ModItemKind.Image:
+                    {
+                        string file = value.ToPrintString();
+                        if (file != item.Text) { item.ImagePath = ImagePath(m, file, where); item.Text = file; changed = true; }
+                        break;
+                    }
+                    case ModItemKind.Space: { double h = Clamp(value.CastToNumber() ?? 0, 0, 400); changed = item.Number != h; item.Number = h; break; }
+                    default: changed = Assign(ref item.Text, Clip(value.ToPrintString(), ItemTextLength)); break;
+                }
+                if (changed) { item.Dirty = true; w.Dirty = true; }
+                return DynValue.True;
+            }
+            return DynValue.False;
+        }
+
+        private static bool Assign(ref string field, string value)
+        {
+            if (field == value) return false;
+            field = value;
+            return true;
+        }
+
+        // ---- input from the view ---------------------------------------------------------------------------------------
+
+        /// <summary>The player clicked item <paramref name="index"/> (0-based) of a window; a list's
+        /// <paramref name="row"/> is 1-based. Runs its on_click or on_select under the event budget.</summary>
+        public void Click(ModWindow w, int index, int row = 0)
+        {
+            var m = Find(w.ModId);
+            if (m == null || !m.Running || !m.Windows.Contains(w) || index < 0 || index >= w.Count) return;
+            var item = w.Items[index];
+            if (item.Kind == ModItemKind.List)
+            {
+                if (row < 1 || row > item.Rows.Count) return;
+                if (item.Selected != row) { item.Selected = row; item.Dirty = true; w.Dirty = true; }
+            }
+            if (item.Handler == null) return;
+            PushState(m);
+            if (item.Kind == ModItemKind.List) { m.Args1[0] = DynValue.NewNumber(row); Invoke(m, item.Handler, m.Args1, EventBudgetMs, "on_select"); }
+            else Invoke(m, item.Handler, m.Args0, EventBudgetMs, "on_click");
+        }
+
+        /// <summary>A key went down while the pointer was over window <paramref name="w"/> (which has on_key).</summary>
+        public void WindowKey(ModWindow w, string key)
+        {
+            var m = Find(w.ModId);
+            if (m == null || !m.Running || !m.Windows.Contains(w) || w.OnKey == null) return;
+            PushState(m);
+            m.Args1[0] = DynValue.NewString(key ?? "");
+            Invoke(m, w.OnKey, m.Args1, EventBudgetMs, "on_key");
+        }
+
+        /// <summary>A bound key (<c>ffxu.keys.bind</c>) went down: the <c>key</c> event, to its mod only.</summary>
+        public void BoundKey(string modId, string name)
+        {
+            var m = Find(modId);
+            if (m == null || !m.Running) return;
+            FireTo(m, (int)ModEvent.Key, DynValue.NewString(name ?? ""), DynValue.Nil, DynValue.Nil, 1);
+        }
+
+        private void FireTo(Mod m, int index, DynValue a, DynValue b, DynValue c, int count)
+        {
+            var list = m.Handlers[index];
+            if (!m.Running || list == null || list.Count == 0) return;
+            PushState(m);
+            var args = count == 0 ? m.Args0 : count == 1 ? m.Args1 : count == 2 ? m.Args2 : m.Args3;
+            if (count > 0) args[0] = a;
+            if (count > 1) args[1] = b;
+            if (count > 2) args[2] = c;
+            int n = list.Count;
+            for (int h = 0; h < n && m.Running; h++)
+                if (list[h] is { } fn) Invoke(m, fn, args, EventBudgetMs, EventNames[index]);
+            if (m.HandlersDirty) { list.RemoveAll(x => x == null); m.HandlersDirty = false; }
+        }
+
+        // ---- ffxu.keys.bind -----------------------------------------------------------------------------------------
+
+        private DynValue BindKey(Mod m, CallbackArguments a)
+        {
+            string name = a.AsType(0, "bind", DataType.String).String;
+            string key = a.AsType(1, "bind", DataType.String).String;
+            var labelValue = a.AsType(2, "bind", DataType.String, true);
+            string label = labelValue.IsNil() ? name : Clip(labelValue.String, 48);
+            if (!ModManifest.ValidId(name)) throw new ScriptRuntimeException($"ffxu.keys.bind: '{name}' must be lowercase letters, digits, - or _");
+            // the player's own key for it: [keys] in the mod's settings.toml
+            if (m.Settings != null && m.Settings.TryGetValue("keys", out var keys) && keys is Dictionary<string, object> chosen
+                && chosen.TryGetValue(name, out var mine) && mine is string mineKey && mineKey.Length > 0)
+                key = mineKey;
+            if (!m.Keys.Contains(name) && m.Keys.Count >= MaxKeys) throw new ScriptRuntimeException($"ffxu.keys.bind: a mod binds {MaxKeys} keys at most");
+            string refused = _services.BindKey(m.Id, m.Name, name, key, label);
+            if (refused != null) return DynValue.NewTuple(DynValue.False, DynValue.NewString(refused));
+            if (!m.Keys.Contains(name)) m.Keys.Add(name);
+            return DynValue.True;
+        }
+
+        // ---- ffxu.state, API 2 ----------------------------------------------------------------------------------------
+
+        private void PushState2(Mod m, bool all)
+        {
+            var s = _state;
+            var p = m.Pushed;
+            if (all || p.Entrance != s.Entrance) { p.Entrance = s.Entrance; m.State.Set("entrance", DynValue.NewNumber(s.Entrance)); }
+            if (all || !ReferenceEquals(p.RoomCode, s.RoomCode)) { p.RoomCode = s.RoomCode; m.State.Set("room_code", DynValue.NewString(s.RoomCode ?? "")); }
+            if (all || p.Story != s.Story) { p.Story = s.Story; m.State.Set("story", DynValue.NewNumber(s.Story)); }
+            if (all || p.Gil != s.Gil) { p.Gil = s.Gil; m.State.Set("gil", DynValue.NewNumber(s.Gil)); }
+            if (all || p.PlayTime != s.PlayTime) { p.PlayTime = s.PlayTime; m.State.Set("play_time", DynValue.NewNumber(s.PlayTime)); }
+            if (all || p.Classic != s.Classic) { p.Classic = s.Classic; m.State.Set("look", DynValue.NewString(s.Classic ? "classic" : "remastered")); }
+            if (all || p.Turn != s.Turn) { p.Turn = s.Turn; m.State.Set("turn", s.Turn < 0 ? DynValue.Nil : DynValue.NewNumber(s.Turn)); }
+            var was = m.PushedBattlers;
+            bool enemies = false;
+            for (int i = 0; i < s.Battlers.Count; i++)
+            {
+                var now = s.Battlers[i];
+                if (i >= was.Count)
+                {
+                    var data = new Table(m.Script);
+                    m.BattlerTables.Add(data);
+                    was.Add(now);
+                    m.Battlers.Set(i + 1, ReadOnly(m, data, "ffxu.state.battlers[" + (i + 1) + "]"));
+                    Battler(data, now);
+                    enemies = true;
+                }
+                else if (all || !now.Same(was[i]))
+                {
+                    if (now.Index != was[i].Index || now.Enemy != was[i].Enemy) enemies = true;
+                    was[i] = now;
+                    Battler(m.BattlerTables[i], now);
+                }
+            }
+            while (was.Count > s.Battlers.Count)
+            {
+                int last = was.Count - 1;
+                m.Battlers.Remove(last + 1);
+                m.BattlerTables.RemoveAt(last);
+                was.RemoveAt(last);
+                enemies = true;
+            }
+            if (enemies || all)
+            {
+                m.Enemies.Clear();
+                int n = 0;
+                for (int i = 0; i < was.Count; i++)
+                    if (was[i].Enemy) m.Enemies.Set(++n, m.Battlers.Get(i + 1));
+            }
+        }
+
+        private static void Battler(Table t, in ModBattler b)
+        {
+            bool hidden = b.Enemy && !b.Revealed;
+            t.Set("index", DynValue.NewNumber(b.Index));
+            t.Set("name", DynValue.NewString(b.Name ?? ""));
+            t.Set("enemy", DynValue.NewBoolean(b.Enemy));
+            t.Set("revealed", DynValue.NewBoolean(!hidden));
+            t.Set("hp", hidden ? DynValue.Nil : DynValue.NewNumber(b.Hp));
+            t.Set("max_hp", hidden ? DynValue.Nil : DynValue.NewNumber(b.MaxHp));
+            t.Set("mp", hidden ? DynValue.Nil : DynValue.NewNumber(b.Mp));
+            t.Set("max_mp", hidden ? DynValue.Nil : DynValue.NewNumber(b.MaxMp));
+            t.Set("ctb", DynValue.NewNumber(b.Ctb));
+            t.Set("dead", DynValue.NewBoolean(b.Dead));
+            t.Set("haste", DynValue.NewBoolean(b.Haste));
+            t.Set("slow", DynValue.NewBoolean(b.Slow));
+            t.Set("acting", DynValue.NewBoolean(b.Acting));
+            t.Set("x", b.OnScreen ? DynValue.NewNumber(Math.Round(b.X, 4)) : DynValue.Nil);
+            t.Set("y", b.OnScreen ? DynValue.NewNumber(Math.Round(b.Y, 4)) : DynValue.Nil);
+        }
+
+        // ---- ffxu.store: kept across reloads (and, with keep_store, across restarts) ---------------------------------
+
+        /// <summary>What a mod's store held when it last stopped (for the tests and the self-test), or null.</summary>
+        public IReadOnlyDictionary<object, object> Kept(string id) => _kept.TryGetValue(id, out var k) ? k : null;
+
+        private void KeepStore(Mod m)
+        {
+            int entries = 0, bytes = 0;
+            string error = null;
+            var tree = ToTree(m.Store, 0, ref entries, ref bytes, ref error);
+            if (error != null)
+            {
+                _kept.Remove(m.Id);
+                _services.Log(m.Id, "ffxu.store not kept (it starts empty): " + error, true);
+                return;
+            }
+            _kept[m.Id] = tree;
+            if (!m.Manifest.KeepStore || string.IsNullOrEmpty(StoreFolder)) return;
+            try
+            {
+                Directory.CreateDirectory(StoreFolder);
+                string path = Path.Combine(StoreFolder, m.Id + StoreFileSuffix);
+                string temporary = path + ".tmp";
+                File.WriteAllText(temporary, WriteJson(tree));
+                if (File.Exists(path)) File.Delete(path);
+                File.Move(temporary, path);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                _services.Log(m.Id, "ffxu.store not saved: " + e.Message, true);
+            }
+        }
+
+        private Dictionary<object, object> ReadStoreFile(Mod m)
+        {
+            if (string.IsNullOrEmpty(StoreFolder)) return null;
+            string path = Path.Combine(StoreFolder, m.Id + StoreFileSuffix);
+            try
+            {
+                if (!File.Exists(path) || new FileInfo(path).Length > StoreBytes * 4) return null;
+                int at = 0;
+                string text = File.ReadAllText(path);
+                return ReadJson(text, ref at, 0) as Dictionary<object, object>;
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is FormatException)
+            {
+                _services.Log(m.Id, "ffxu.store: " + m.Id + StoreFileSuffix + " not read (" + e.Message + ")", true);
+                return null;
+            }
+        }
+
+        private static Dictionary<object, object> ToTree(Table t, int depth, ref int entries, ref int bytes, ref string error)
+        {
+            var d = new Dictionary<object, object>();
+            if (depth >= StoreDepth) { error = $"tables nest deeper than {StoreDepth}"; return d; }
+            foreach (var pair in t.Pairs)
+            {
+                if (error != null) return d;
+                if (++entries > StoreEntries) { error = $"more than {StoreEntries} entries"; return d; }
+                object key;
+                if (pair.Key.Type == DataType.String) { key = pair.Key.String; bytes += pair.Key.String.Length; }
+                else if (pair.Key.Type == DataType.Number) { key = pair.Key.Number; bytes += 8; }
+                else continue; // other keys aren't kept
+                object value;
+                switch (pair.Value.Type)
+                {
+                    case DataType.String: value = pair.Value.String; bytes += pair.Value.String.Length; break;
+                    case DataType.Number: value = pair.Value.Number; bytes += 8; break;
+                    case DataType.Boolean: value = pair.Value.Boolean; bytes += 1; break;
+                    case DataType.Table: value = ToTree(pair.Value.Table, depth + 1, ref entries, ref bytes, ref error); break;
+                    default: continue; // functions and the rest aren't kept
+                }
+                if (bytes > StoreBytes) { error = $"over {StoreBytes / 1024} KiB"; return d; }
+                d[key] = value;
+            }
+            return d;
+        }
+
+        private static void FillStore(Table into, Dictionary<object, object> tree, Script script)
+        {
+            foreach (var kv in tree)
+            {
+                DynValue key = kv.Key is string s ? DynValue.NewString(s) : DynValue.NewNumber((double)kv.Key);
+                into.Set(key, kv.Value switch
+                {
+                    string str => DynValue.NewString(str),
+                    double n => DynValue.NewNumber(n),
+                    bool b => DynValue.NewBoolean(b),
+                    Dictionary<object, object> sub => DynValue.NewTable(Sub(sub, script)),
+                    _ => DynValue.Nil,
+                });
+            }
+        }
+
+        private static Table Sub(Dictionary<object, object> tree, Script script)
+        {
+            var t = new Table(script);
+            FillStore(t, tree, script);
+            return t;
+        }
+
+        // The file: JSON objects whose keys say their type ("s:name", "n:1").
+        internal static string WriteJson(Dictionary<object, object> tree)
+        {
+            var b = new StringBuilder();
+            Write(b, tree);
+            return b.ToString();
+        }
+
+        private static void Write(StringBuilder b, object v)
+        {
+            switch (v)
+            {
+                case string s: Quote(b, s); break;
+                case double n: b.Append(double.IsNaN(n) || double.IsInfinity(n) ? "0" : n.ToString("R", CultureInfo.InvariantCulture)); break;
+                case bool f: b.Append(f ? "true" : "false"); break;
+                case Dictionary<object, object> d:
+                    b.Append('{');
+                    bool first = true;
+                    foreach (var kv in d)
+                    {
+                        if (!first) b.Append(',');
+                        first = false;
+                        Quote(b, kv.Key is string ks ? "s:" + ks : "n:" + ((double)kv.Key).ToString("R", CultureInfo.InvariantCulture));
+                        b.Append(':');
+                        Write(b, kv.Value);
+                    }
+                    b.Append('}');
+                    break;
+            }
+        }
+
+        private static void Quote(StringBuilder b, string s)
+        {
+            b.Append('"');
+            foreach (char c in s)
+            {
+                if (c == '"' || c == '\\') b.Append('\\').Append(c);
+                else if (c < 0x20) b.Append("\\u").Append(((int)c).ToString("x4"));
+                else b.Append(c);
+            }
+            b.Append('"');
+        }
+
+        internal static object ReadJson(string text, ref int at, int depth)
+        {
+            if (depth > StoreDepth + 1) throw new FormatException("too deep");
+            Skip(text, ref at);
+            if (at >= text.Length) throw new FormatException("ends early");
+            char c = text[at];
+            if (c == '{')
+            {
+                at++;
+                var d = new Dictionary<object, object>();
+                Skip(text, ref at);
+                if (at < text.Length && text[at] == '}') { at++; return d; }
+                while (true)
+                {
+                    Skip(text, ref at);
+                    string key = ReadString(text, ref at);
+                    Skip(text, ref at);
+                    if (at >= text.Length || text[at] != ':') throw new FormatException("':' expected");
+                    at++;
+                    object value = ReadJson(text, ref at, depth + 1);
+                    if (key.StartsWith("s:", StringComparison.Ordinal)) d[key.Substring(2)] = value;
+                    else if (key.StartsWith("n:", StringComparison.Ordinal)
+                        && double.TryParse(key.Substring(2), NumberStyles.Float, CultureInfo.InvariantCulture, out double n)) d[n] = value;
+                    Skip(text, ref at);
+                    if (at < text.Length && text[at] == ',') { at++; continue; }
+                    if (at < text.Length && text[at] == '}') { at++; return d; }
+                    throw new FormatException("',' or '}' expected");
+                }
+            }
+            if (c == '"') return ReadString(text, ref at);
+            if (string.CompareOrdinal(text, at, "true", 0, 4) == 0) { at += 4; return true; }
+            if (string.CompareOrdinal(text, at, "false", 0, 5) == 0) { at += 5; return false; }
+            int start = at;
+            while (at < text.Length && "+-0123456789.eE".IndexOf(text[at]) >= 0) at++;
+            if (!double.TryParse(text.Substring(start, at - start), NumberStyles.Float, CultureInfo.InvariantCulture, out double num))
+                throw new FormatException("a value expected");
+            return num;
+        }
+
+        private static void Skip(string text, ref int at) { while (at < text.Length && char.IsWhiteSpace(text[at])) at++; }
+
+        private static string ReadString(string text, ref int at)
+        {
+            if (at >= text.Length || text[at] != '"') throw new FormatException("'\"' expected");
+            at++;
+            var b = new StringBuilder();
+            while (at < text.Length && text[at] != '"')
+            {
+                char c = text[at++];
+                if (c != '\\') { b.Append(c); continue; }
+                if (at >= text.Length) break;
+                char e = text[at++];
+                if (e == 'u' && at + 4 <= text.Length) { b.Append((char)int.Parse(text.Substring(at, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture)); at += 4; }
+                else b.Append(e);
+            }
+            if (at >= text.Length) throw new FormatException("an open string");
+            at++;
+            return b.ToString();
+        }
+
+        // ---- reading specs ---------------------------------------------------------------------------------------------
+
+        private static string Positional(Table t, int i)
+        {
+            var v = t.Get(i);
+            return v.IsNil() ? "" : v.ToPrintString();
+        }
+
+        private static string Text(Table t, string key, string fallback)
+        {
+            var v = t.Get(key);
+            return v.IsNil() ? fallback : v.ToPrintString();
+        }
+
+        private static double Number(Table t, string key, double fallback) => Number(t.Get(key), key, fallback);
+        private static double Number(Table t, int i, double fallback) => Number(t.Get(i), "value " + i, fallback);
+
+        private static double Number(DynValue v, string what, double fallback)
+        {
+            if (v.IsNil()) return fallback;
+            if (v.CastToNumber() is double d && !double.IsNaN(d)) return d;
+            throw new ScriptRuntimeException($"ffxu.ui: '{what}' must be a number");
+        }
+
+        private static double Clamp(double v, double lo, double hi) => v < lo ? lo : v > hi ? hi : v;
+
+        private static int Choice(Table t, string key, string[] names, int fallback, string where)
+        {
+            var v = t.Get(key);
+            if (v.IsNil()) return fallback;
+            int i = v.Type == DataType.String ? Array.IndexOf(names, v.String) : -1;
+            if (i < 0) throw new ScriptRuntimeException($"{where}: {key} must be one of {string.Join(", ", names)}");
+            return i;
+        }
+
+        private static uint Color(Table t, string key, string where)
+        {
+            var v = t.Get(key);
+            if (v.IsNil()) return 0;
+            if (v.Type == DataType.String && ModColors.TryParse(v.String, out uint rgba)) return rgba;
+            throw new ScriptRuntimeException($"{where}: {key} must be #rgb, #rrggbb, #rrggbbaa or one of {ModColors.Names}");
+        }
+
+        private static DynValue Function(Table t, string key, string where)
+        {
+            var v = t.Get(key);
+            if (v.IsNil()) return null;
+            if (v.Type != DataType.Function) throw new ScriptRuntimeException($"{where}: {key} must be a function");
+            return v;
+        }
+
+        private static ModShow Show(Table spec)
+        {
+            var v = spec.Get("show");
+            if (v.IsNil()) return ModShow.Field | ModShow.Battle;
+            var show = ModShow.None;
+            if (v.Type == DataType.String) show = ShowName(v.String);
+            else if (v.Type == DataType.Table)
+                for (int i = 1; i <= v.Table.Length; i++)
+                    show |= v.Table.Get(i).Type == DataType.String ? ShowName(v.Table.Get(i).String) : throw Bad();
+            else throw Bad();
+            return show;
+
+            static ScriptRuntimeException Bad() =>
+                new ScriptRuntimeException("ffxu.ui.window: show must be \"field\", \"battle\", \"menus\", \"always\" or a table of them");
+            static ModShow ShowName(string s) => s switch
+            {
+                "field" => ModShow.Field, "battle" => ModShow.Battle, "menus" => ModShow.Menus, "always" => ModShow.Always,
+                _ => throw Bad(),
+            };
+        }
+    }
+}
