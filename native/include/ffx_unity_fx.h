@@ -47,4 +47,19 @@ int32_t ffxu_fx_draw_owners(ffxu_game *g, int64_t update, ffxu_buf *out);
  * A reader that needs them then asks for this update's capture. */
 int64_t ffxu_fx_owned_update(void);
 
+/* Lane B110: bypass the game's field-effect camera-frustum cull
+ * (pppCheckViewCylinder) while an own camera draws (on != 0), or restore the
+ * game's exact visibility test (on == 0, Game camera). */
+void ffxu_fx_set_cull_bypass(int32_t on);
+
+/* Lane B110: number of pppCheckViewCylinder checks bypassed since boot. */
+uint64_t ffxu_fx_cull_bypassed(void);
+
+/* Lane B110: the active map's field-program table (g_FpData) at update (or
+ * newest stored update when update < 0): an LE32 count, then count 32-byte
+ * records: [u16 entry_index, u16 prog_index, u16 entry_id, u16 state_flags,
+ * f32 px, py, pz, sx, sy, sz]. state_flags bits: 1 active, 2 has_objects,
+ * 4 placed_by_matrix, 8 hidden. */
+int32_t ffxu_fx_fp_entries(ffxu_game *g, int64_t update, ffxu_buf *out);
+
 #endif

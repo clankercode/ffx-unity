@@ -1086,6 +1086,23 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     game's own vertex normals; or SSAO `Source: Depth` with depth after opaques), keeping Classic untouched, with a
     Settings row and the cost; or turn the feature off and save its cost;
   - general, not one room: one fix for every shader, checked in every room the sweep reaches.
+- **Fires, after B110 `kilika-road` landed 665d66dc** (owner check 106; agy review: land with follow-ups, 5 fixes;
+  `.scratch/landed/kilika-road/REVIEW.md`). Fires now follow the game's own fire table (`g_FpData`) one for one, but
+  the catalogue is a hand-typed list: 78 rules in 41 rooms, 68 with their own `scaleMul` and 50 with their own
+  `offsetYMul`. That is per-room tuning, which RULES says to replace with a rule. Next fire lane:
+  1. Size each fire from its own Classic draws, keyed by its owner entry (`FireDetector.MeasureEffect` already does
+     this for the campfire), set once per visit; drop the per-rule multipliers.
+  2. A native test that walks every `mapout.vpa` field-program table, checks each rule's `ExpectedCount`, and lists
+     fire-like programs not in the catalogue (needs a fire-program signature, such as its effect textures).
+  3. Not reached live: 17 catalogued rooms, including the battle stage azit03_a; check `g_FpData` holds the battle
+     stage's table during a battle.
+  4. `rd + 0xb6` (set when an effect is Z-clipped in the Game camera) is never cleared after a camera switch: check
+     other effect types after switching to Third or First person.
+  5. The white-cone rule also turns off shadow casting for the shadow-only floor blockers in guad07, klyt05 and
+     klyt11: check Remastered still has its shade there.
+  6. `Fp_End` (`run + 0x1d`) is not read, so a fire a script ends burns on until its part stops; entering Free from
+     the Game camera steps the game one update; six water rooms now have 0 sea plants (bsvr00, dome07, klyt00,
+     lchb04, mcyt02, sins02): look at one to confirm; azit03's 24 fires (each with a light) have no cost measured.
 
 ## C-track (the C# game)
 

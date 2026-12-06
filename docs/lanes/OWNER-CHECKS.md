@@ -728,6 +728,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     render, +0.08 ms GPU. Win a few battles that drop gear (Luca's Garuda, Mushroom Rock Road): do the models match
     the items, and do they read well at your window size? Tiles under 64 px cut their names short.
     Result:
+106. **Kilika's road and temple: fires, plants and the white cone** (lane B110 `kilika-road`; landed 665d66dc; next
+    build). Your saves 90-92. Every Remastered fire now sits on the game's own fire, one for one, in every room that
+    has one: no doubled, missing or moving flames (the check counted 187 of 187 in 24 rooms; about 100 were missing
+    before). Fires no longer vanish when you turn the camera in Third or First person. Sea plants no longer cover the
+    dry pilgrimage road (map 65), and the white cone in the temple courtyard is gone (it was one of 8 rooms with that
+    fault). Walk the Kilika road and temple in both looks and both cameras: is every brazier lit once, in place, and
+    does anything still float, flicker or vanish? Fire sizes are still set by hand per room; making them follow each
+    fire's own size is the next fire lane.
+    Result:
 
 ## Done
 

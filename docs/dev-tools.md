@@ -169,6 +169,17 @@ game speeds (`--torch-bob-speeds=1,2,4`, `--torch-bob-always1x=both|on|off`, `--
 `--torch-bob-map=M,E`, `--torch-bob-campfire`) to `DIR/frames.jsonl` and `DIR/summary.txt`. Add `--torch-bob-clip` to
 save 60 fps JPEGs per speed under `DIR/clip-<phase>/` for `ffmpeg -framerate 60`.
 
+**Fires by source (lane B110).** Remastered replaces each live field-program fire one for one: the plug-in reads the
+room's field-program table (`g_FpData`, `ffxu_fx_fp_entries`) and `Look/Fire/FireCatalogue.cs` lists the fire programs
+(room key, program index, fire type; one recipe per type). A room missing from the catalogue keeps the game's fires.
+`--selftest-fire-census=DIR` (dev builds) visits rooms (`--fire-census-saves=18,17`, `--fire-census-warps=SAVE:MAP[:ENTRANCE],...`),
+stands in the Game camera, pans in Third person and writes `DIR/census.tsv` (expected fires by type, drawn, doubled,
+missing, distance from the game's own draws, set-ups per fire, VFX-cull bypasses, the room's water and underwater
+plants); `--fire-census-legacy` runs the old look-based detection for a before picture, `--fire-census-shot=MAP,...`
+keeps pictures, `--fire-census-dwell|pan|return=S` sets the phases. In Third, First and Free person the game's own
+effect culling against its camera is bypassed (`native/ffx-unity-core/src/vfx_cull.rs`); `--no-vfx-cull-bypass` keeps
+it for A/B runs, and `--torch-bob-vfx-cull-check` / `--torch-bob-vfx-cost=S` measure it.
+
 ## Live look check
 
 F7 (or Settings › Graphics › Look) switches the whole game between the Classic and the Remastered look while playing
