@@ -47,6 +47,7 @@ namespace FFXU.Runtime.UI
         private AnywhereLoadView _saves;
         private SaveController _saveController;
         private AutosaveKeeper _autosaves;
+        private bool _secondGame;
         /// <summary>The latest save or autosave-copy message, and a count that changes with each (the F12 panel shows it).</summary>
         internal string SaveNotice { get; private set; } = "";
         internal int SaveNoticeSeq { get; private set; }
@@ -235,6 +236,12 @@ namespace FFXU.Runtime.UI
             _saveController = new SaveController(Paths.Data);
             _autosaves = new AutosaveKeeper(_saveController.Library, Paths.Data);
             _autosaves.Notice += SetSaveNotice;
+            // the owner, 2026-12-06: two games on one save folder both copied each autosave; say so when it happens
+            if (!SaveLocks.ClaimGame(Paths.Data))
+            {
+                Debug.LogWarning("ffx: saves: another FFXU game is already running on this save folder");
+                _secondGame = true;
+            }
             _saveController.Notice += message =>
             {
                 SetSaveNotice(message);
@@ -254,6 +261,7 @@ namespace FFXU.Runtime.UI
             _saveNoticeLabel = Label(_saveNoticeBox, "save-notice-text");
             Show(_saveNoticeBox, false); Show(_saveNoticePicture, false);
             _lookToast = new LookToast(_noticeLayer);
+            if (_secondGame) SetSaveNotice("Another FFXU game is already running on this save folder.", RepairNoticeSeconds);
             _saveController.Repaired += OnRepaired;
             _saveController.GameSaved += e =>
             {
