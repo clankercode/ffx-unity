@@ -1224,10 +1224,6 @@ namespace FFXU.Runtime
             bool allReady = true;
             foreach (var n in _actors.Values)
                 if (n.Instance != null && !n.Instance.SyncDetailMeshes(wantSmooth)) allReady = false;
-            foreach (var p in _actorPool)
-                if (p.Node.Instance != null && !p.Node.Instance.SyncDetailMeshes(wantSmooth)) allReady = false;
-            foreach (var p in _ready)
-                if (p.Node.Instance != null && !p.Node.Instance.SyncDetailMeshes(wantSmooth)) allReady = false;
             foreach (var n in _claimed.Values)
                 if (n.Instance != null && !n.Instance.SyncDetailMeshes(wantSmooth)) allReady = false;
             _detailMeshSyncPending = !allReady;
@@ -1601,12 +1597,16 @@ namespace FFXU.Runtime
             for (int i = _ready.Count - 1; i >= 0; i--)
                 if (_ready[i].Name == key)
                 {
-                    var n = _ready[i].Node; _ready.RemoveAt(i); n.Id = id; return n;
+                    var n = _ready[i].Node; _ready.RemoveAt(i); n.Id = id;
+                    if (n.Instance != null) SyncAttachedDetailMesh(n.Instance);
+                    return n;
                 }
             for (int i = _actorPool.Count - 1; i >= 0; i--)
                 if (_actorPool[i].Name == key)
                 {
-                    var n = _actorPool[i].Node; _actorPool.RemoveAt(i); n.Id = id; return n;
+                    var n = _actorPool[i].Node; _actorPool.RemoveAt(i); n.Id = id;
+                    if (n.Instance != null) SyncAttachedDetailMesh(n.Instance);
+                    return n;
                 }
             return null;
         }
