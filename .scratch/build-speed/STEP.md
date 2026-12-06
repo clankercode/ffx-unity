@@ -1,1 +1,1 @@
-ready 33c7a353 (step 2): tools/unity.sh check uses a stamped dotnet build of the generated projects with no build/Unity slot and a per-checkout light lock; stale projects fall back to the editor, compiler errors do not. Shell tests cover quick, stale, forced-quick and error paths.
+ready e39a8253 (step 4): C#-only Linux builds reuse the last full Mono player (dotnet rebuild, only changed managed DLLs copied) with a full-build fallback for any non-C# input; xleft sync is checksum-based so only changed files, including the native plugin on a hash change, transfer.
