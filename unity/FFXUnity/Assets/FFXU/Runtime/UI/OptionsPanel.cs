@@ -336,11 +336,11 @@ namespace FFXU.Runtime.UI
                 int modes = Looks.MenuBackgroundSettings.ModeNames.Length;
                 PcMenuBackdrop.Settings.Mode = (Looks.MenuBackground)(((int)PcMenuBackdrop.Settings.Mode + d + modes) % modes);
             }, "menu-background");
-            // lane B107 (drops-3d): turning 3D models for dropped equipment on the battle results screen (Remastered)
+            // lane B107 / B121 (drops-3d / spoils-classic): turning 3D models for dropped equipment on the battle results screen (both looks)
             bool spoils3dCli = Battle.SpoilsModelRules.CliOverride().HasValue;
             Choice(InterfacePage, "3D spoils", () => Battle.SpoilsModelRules.Label(_prefs),
-                _ => { if (Looks.LiveLook.Classic || spoils3dCli) return; _prefs.Spoils3D = !_prefs.Spoils3D; },
-                overrideArg: null, commandLine: spoils3dCli, enabledWhen: () => !Looks.LiveLook.Classic);
+                _ => { if (spoils3dCli) return; _prefs.Spoils3D = !_prefs.Spoils3D; },
+                overrideArg: null, commandLine: spoils3dCli);
             // lane B96: map number beside the room map's place name (default on with F12 dev tools, off in release)
             bool? roomNumberArg = RoomMap.MapSettings.ParseSwitch(GameSettings.Arg("minimap-room-number"));
             Choice(InterfacePage, "Show room number",
