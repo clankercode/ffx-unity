@@ -300,6 +300,24 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
   and +0.667 ms mean / +0.212 ms p95 on the GPU (+0.020 ms GPU over no-outline,
   0.453 ms own main-thread work, 0 B); OpenGL core is +0.407 ms mean / +0.224 ms
   p95 on the render thread (0.563 ms own, 0 B).
+  **Held weapons belong to their holder (lane B108).** A held weapon is its own
+  actor (`Actor.Parent` chains, resolved by `ActorGroup.HolderOf` /
+  `StateView3D.GroupRenderers`). `BattlePortraits` draws each battler's active
+  held weapons alongside the battler's own model into the same supersampled
+  canvas slot (queue-sorted with the body's draws) so depth testing and
+  `PortraitOutline.shader` outline both as one shape, while `Aim` frames
+  strictly on the battler's own model so long weapons never shrink or shift the
+  face. `BattleTargetOutline` outlines the union of holder and held weapons via
+  `GroupRenderers`, and `BattleMenuView.PickBodies` adds separate per-weapon
+  screen boxes so hovering or clicking a weapon picks its holder without
+  inflating the body AABB. `--no-weapon-group` disables grouping for
+  before/after checks; `--no-offscreen-portraits` disables posing camera-culled
+  CTB battlers on `HiddenLayer` (which keeps off-camera enemy and party avatars
+  animating without drawing into the main camera, shadows, outlines, or cloth);
+  `--old-midpoint-framing` restores B37's middle-80% crop (replaced by 2% trim,
+  99th-percentile top keep, and ≤84% height/width fill so big round bosses like
+  Sinspawn Geneaux show their top silhouette and outline).
+  `--selftest-weapon-group=battle|field|boss|offscreen` verifies all four.
 - **The command window** names who is choosing and lists the game's commands or
   targets with the game's own cursor. Under "Target" it names the one battler
   aimed at, or "All enemies" / "All allies". Lane B21:

@@ -338,6 +338,15 @@ namespace FFXU.Runtime.UI.Battle
             return null;
         }
 
+        /// <summary>Whether <paramref name="slot"/> belongs to a battle actor in <see cref="Battlers"/>.</summary>
+        public bool HasSlot(int slot)
+        {
+            if (slot < 0) return false;
+            for (int i = 0; i < BattlerCount; i++)
+                if (Battlers[i].Slot == slot) return true;
+            return false;
+        }
+
         public ReserveMemberInfo? FindReserve(int index)
         {
             for (int i = 0; i < ReserveCount; i++)
