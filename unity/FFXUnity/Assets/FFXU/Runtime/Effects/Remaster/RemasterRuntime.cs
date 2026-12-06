@@ -25,6 +25,8 @@ namespace FFXU.Runtime.Effects.Remaster
         private string _level;
         private bool _master = true, _pyreflies = true, _footsteps = true, _applied;
         private readonly FxSelfTest _test;
+        private readonly ActorDeathWatch _actorDeaths = new();
+        private uint _syntheticSerial;
         /// <summary>Events the game made, and those a replacement took, since the start (for the checks).</summary>
         public int Seen { get; private set; }
         public int Taken { get; private set; }
@@ -73,6 +75,7 @@ namespace FFXU.Runtime.Effects.Remaster
             {
                 Seen++;
                 _test?.Saw(e, s);
+                _actorDeaths.NoteNative(e);
                 if (EffectReplacements.Take(e, s.World.Level) is not EffectReplacement handler) { _test?.Left(e, s); continue; }
                 Taken++;
                 if (_pending.Count < 256) _pending.Add(new Pending { Event = e, Handler = handler });
@@ -107,8 +110,32 @@ namespace FFXU.Runtime.Effects.Remaster
                 _test?.Fired(p.Event);
             }
             _pending.RemoveRange(kept, _pending.Count - kept);
+            // Some bosses (Geneaux) leave the battle without the game calling its death effect at all. The watcher
+            // has seen the battler alive and now gone; give that one death the same replacement route.
+            _actorDeaths.Tick(s, d => FallbackDeath(d, world, context));
             EffectReplacements.Tick(context, view.Alpha);
             _test?.Tick(host, world, s, dt);
+        }
+
+        private void FallbackDeath(ActorDeathWatch.Death d, StateView3D world, in EffectContext context)
+        {
+            uint serial = 0x8000_0000u | (++_syntheticSerial & 0xffffu);
+            var actor = d.Slot >= 0 ? world.ActorRoot((ushort)d.Slot) : null;
+            var position = actor != null ? actor.position : d.Position;
+            var e = new FxEvent(FxEvent.Death, d.Update, d.Slot, (uint)d.ActorId, (uint)d.Battler, 3, 0, 0x2a, position, serial);
+            _test?.Saw(e, context.State);
+            if (EffectReplacements.Take(e, context.State.World.Level) is not EffectReplacement handler)
+            {
+                _test?.Left(e, context.State);
+            }
+            else
+            {
+                Taken++;
+                handler.OnEvent(e, context.With(actor, Matrix4x4.Translate(position)));
+                _test?.Fired(e);
+            }
+            // The game does not drive this actor's alpha: give the body the ordinary death fade in either look.
+            world.FadeActor((ushort)d.Slot, d.Update, 16);
         }
 
         public void Dispose()
