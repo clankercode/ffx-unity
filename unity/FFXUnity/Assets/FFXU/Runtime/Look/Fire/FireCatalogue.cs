@@ -337,8 +337,13 @@ namespace FFXU.Runtime.Looks.Fire
             {
                 radius = Mathf.Clamp(measured.Radius, recipe.MinRadius, recipe.MaxRadius);
                 height = Mathf.Clamp(measured.Height, recipe.MinHeight, recipe.MaxHeight);
+                float rawOffsetY = measured.OffsetY;
+                // When MaxHeight caps a giant fire (e.g. distant scale 2-6 wreckage flames), preserve the measured
+                // vertical midpoint rather than anchoring the capped flame at the bottom skirt of the uncapped plume.
+                if (height < measured.Height)
+                    rawOffsetY += (measured.Height - height) * 0.5f;
                 float maxOff = Mathf.Max(height * 1.5f, 12.0f);
-                offsetY = Mathf.Clamp(measured.OffsetY, -maxOff, maxOff);
+                offsetY = Mathf.Clamp(rawOffsetY, -maxOff, maxOff);
             }
             else
             {
