@@ -174,7 +174,7 @@ namespace FFXU.Runtime.Looks.Water
         private bool _visWanted;
         private Vector3 _lastEye, _lastFwd;
         private bool _hadEye;
-        private float _shownSince = -1;
+        private float _shownSince = float.NaN;
         private bool _fadeIn;
         private readonly Vector4[] _visAreas = new Vector4[VisibilityPass.MaxAreas];
         private int _visAreaCount;
@@ -497,11 +497,12 @@ namespace FFXU.Runtime.Looks.Water
             if (VisibilityGate && !_vis.Shown)
             {
                 HiddenFrame = Time.frameCount;
-                _shownSince = -1;
+                _shownSince = float.NaN;
+                _fadeIn = true;
                 return;
             }
             // back after being hidden: fade in from the game's own look (never a stale or black mirror)
-            if (_shownSince < 0) _shownSince = _fadeIn ? Time.unscaledTime : float.NegativeInfinity;
+            _shownSince = WaterRules.ShownSince(_shownSince, _fadeIn, Time.unscaledTime);
             _fadeIn = true;
             MirrorStrength = WaterRules.Fade(Time.unscaledTime - _shownSince);
             bool rendered;
@@ -519,7 +520,7 @@ namespace FFXU.Runtime.Looks.Water
         {
             _vis = WaterRules.Visibility.Unknown;
             _visGeneration++;
-            _shownSince = -1;
+            _shownSince = float.NaN;
             _fadeIn = false;
             MirrorStrength = 1;
             VisibleShare = -1;
