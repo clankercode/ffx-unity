@@ -574,7 +574,7 @@ namespace FFXU.Runtime.Field.ClickToMove
                 EnsureVisuals();
                 bool classic = GameSettings.ForceClassic;
                 _hoverClassic = classic;
-                _hoverOutline?.SetHover(target.ActorSlot, true, classic, OldPropClick ? null : CurrentActors());
+                _hoverOutline?.SetHover(target.ActorSlot, true, classic, (OldPropClick || ActorGroup.Disabled) ? null : CurrentActors());
                 if (target.ActorSlot < 0)
                 {
                     Vector3 worldPos = MapData.World(target.PosX, target.PosY, target.PosZ);
@@ -963,7 +963,7 @@ namespace FFXU.Runtime.Field.ClickToMove
             bestIndex = -1;
             float bestDist = float.PositiveInfinity;
             var world = StateView3D.Instance;
-            bool props = !OldPropClick;
+            bool props = !OldPropClick && !ActorGroup.Disabled;
             if (props) EnsureHolders(GameHost.Instance?.View.Current);
 
             for (int i = 0; i < _talkCount; i++)
