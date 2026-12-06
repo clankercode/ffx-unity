@@ -1844,6 +1844,40 @@ public sealed class IntroFireTests
             for (int i = 0; i < 15; i++)
                 Assert.That(buf[i].Base.y, Is.EqualTo(lockedYs[i]), $"torch {i} restored exact locked base.y across F7 toggle on dt=0");
 
+            // If one torch goes out while in Classic, toggling back to Remastered (even on dt=0) must drop it
+            // immediately instead of resurrecting a ghost flame, while surviving torches keep exact locked bases.
+            FireLook.Override = false;
+            rt.StepDetection("/map/ptkl/ptkl01/", "/map/ptkl/ptkl01/", true, frames[11], idOf, nextRev++);
+            rt.Fire.Tick(null, heldCtx);
+            var fFourteen = new EffectDrawView.Frame();
+            var ids14 = new List<string>(14);
+            for (int t = 1; t < 15; t++)
+            {
+                int vf = fFourteen.VertexCount, ix = fFourteen.IndexCount;
+                float x = t * 20f;
+                fFourteen.Positions[vf + 0] = new Vector3(x - 2.5f, 36.2f, 20f);
+                fFourteen.Positions[vf + 1] = new Vector3(x + 2.5f, 36.2f, 20f);
+                fFourteen.Positions[vf + 2] = new Vector3(x + 2.5f, 43.7f, 20f);
+                fFourteen.Positions[vf + 3] = new Vector3(x - 2.5f, 43.7f, 20f);
+                for (int k = 0; k < 4; k++) fFourteen.Colours[vf + k] = new Color(0.98f, 0.52f, 0.04f, 0.4f);
+                fFourteen.Indices[ix + 0] = 0; fFourteen.Indices[ix + 1] = 1; fFourteen.Indices[ix + 2] = 2;
+                fFourteen.Indices[ix + 3] = 0; fFourteen.Indices[ix + 4] = 2; fFourteen.Indices[ix + 5] = 3;
+                fFourteen.VertexCount += 4; fFourteen.IndexCount += 6;
+                fFourteen.Draws.Add(new EffectDrawView.Draw
+                {
+                    Pass = EffectDrawView.PassMain, Flags = 0xA, First = vf, Vertices = 4,
+                    IndexFirst = ix, IndexCount = 6, BlendAt = -1
+                });
+                ids14.Add(ids[t]);
+            }
+            FireLook.Override = true;
+            rt.StepDetection("/map/ptkl/ptkl01/", "/map/ptkl/ptkl01/", true, fFourteen, i => ids14[i], nextRev++);
+            rt.Fire.Tick(null, heldCtx);
+            Assert.That(rt.Fire.CopyActiveSources(buf), Is.EqualTo(14), "extinguished torch must not ghost-burn after F7 back to Remastered on dt=0");
+            Assert.That(rt.Fire.HasTracked(ids[0]), Is.False, "extinguished torch dropped on resume");
+            for (int i = 0; i < 14; i++)
+                Assert.That(buf[i].Base.y, Is.EqualTo(lockedYs[i + 1]), $"surviving torch {i + 1} kept exact locked base.y");
+
             // MissCapturesToDrop grace & cap=16 eviction: fill all 16 slots, then drop fp4 and introduce fp99 in the same capture.
             var fullIds = new List<string>(16);
             var fullObs = new List<FireObservation>(16);
