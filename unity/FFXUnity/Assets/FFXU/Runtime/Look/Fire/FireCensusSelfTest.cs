@@ -32,6 +32,7 @@ namespace FFXU.Runtime.Looks.Fire
         private string _outDir = "";
         private readonly List<Entry> _entries = new List<Entry>();
         private readonly HashSet<int> _shotMaps = new HashSet<int>();
+        private readonly HashSet<string> _shotLevels = new HashSet<string>(StringComparer.Ordinal);
         private float _dwellSeconds = 2.5f;
         private float _panSeconds = 2.0f;
         private float _returnSeconds = 0.75f;
@@ -79,6 +80,14 @@ namespace FFXU.Runtime.Looks.Fire
             {
                 foreach (var tok in shotArg.Split(','))
                     if (ParseInt(tok, out int m)) test._shotMaps.Add(m);
+            }
+            if (GameSettings.Arg("fire-census-shot-levels") is { Length: > 0 } shotLvlArg)
+            {
+                foreach (var tok in shotLvlArg.Split(','))
+                {
+                    var k = tok.Trim();
+                    if (k.Length > 0) test._shotLevels.Add(k);
+                }
             }
         }
 
@@ -142,6 +151,8 @@ namespace FFXU.Runtime.Looks.Fire
 
                 var tsv = new StringBuilder(8192);
                 tsv.AppendLine("source\tmap\tlevel\tctrl\telapsed_s\texpected_fires\texpected_types\tdrawn_game_max\tdrawn_third_max\tdoubled\tmissing\tpos_checked\toff_pos\tmax_pos_err_rad\tunique_fires\ttotal_setups\textra_setups\tsetups_per_fire\tsetups_per_fire_per_min\tvfx_bypassed\twater_level\tunderwater\tfire_ids\tstatus");
+                var sizesTsv = new StringBuilder(8192);
+                sizesTsv.AppendLine("source\tmap\tlevel\tlevel_key\tentry_index\tprog_index\tfire_type\tscale_x\tscale_y\tscale_z\tpos_x\tpos_y\tpos_z\tsamples\traw_horiz\traw_span_y\traw_min_y\tradius\theight\toffset_y");
 
                 var modes = CameraModes.Instance;
                 int roomsChecked = 0, roomsUnreachable = 0, roomsWithFires = 0, roomsWithExtraSetups = 0;
@@ -198,7 +209,10 @@ namespace FFXU.Runtime.Looks.Fire
 
                     var snap = host.View.Current;
                     var world = StateView3D.Instance;
-                    if (snap == null || world == null || !snap.World.Level.StartsWith("/map/", StringComparison.Ordinal))
+                    bool isWorldLevel = snap != null
+                        && (snap.World.Level.StartsWith("/map/", StringComparison.Ordinal)
+                            || snap.World.Level.StartsWith("/btlmap/", StringComparison.Ordinal));
+                    if (snap == null || world == null || !isWorldLevel)
                     {
                         tsv.AppendLine($"{entry.Label}\t{snap?.World.Map ?? -1}\t{snap?.World.Level ?? ""}\t0\t0\t0\t\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\tnone\t0\t\tunreachable:not_a_map");
                         unreachableSummary.AppendLine($"{entry.Label}: landed outside /map/ ({snap?.World.Level})");
@@ -235,7 +249,7 @@ namespace FFXU.Runtime.Looks.Fire
                         if (af > activeGameMax) activeGameMax = af;
                     }
 
-                    bool wantShot = _shotMaps.Contains(mapId);
+                    bool wantShot = _shotMaps.Contains(mapId) || _shotLevels.Contains(levelKey);
                     if (wantShot)
                         yield return CapturePng(Path.Combine(_outDir, $"shot-map{mapId}-{levelKey}-remastered.png"));
 
@@ -315,7 +329,7 @@ namespace FFXU.Runtime.Looks.Fire
                         {
                             var prev = fpEntries[p];
                             if (prev.ProgIndex == fe.ProgIndex && prev.IsActive
-                                && (prev.Pos - fe.Pos).sqrMagnitude < 2.5f * 2.5f)
+                                && (prev.Pos - fe.Pos).sqrMagnitude < 3.0f * 3.0f)
                             {
                                 mirroredHalf = true;
                                 break;
@@ -342,6 +356,25 @@ namespace FFXU.Runtime.Looks.Fire
                     {
                         if (seedToId.TryGetValue(_srcBuf[i].Seed, out var id))
                             drawnById[id] = _srcBuf[i];
+                    }
+
+                    // Lane B122: record per-fire Classic-draw measurements vs live FireSource for the size census.
+                    for (int i = 0; i < fpEntries.Count; i++)
+                    {
+                        var fe = fpEntries[i];
+                        if (!fe.IsActive) continue;
+                        if (!FireCatalogue.TryMatch(levelKey, fe.ProgIndex, out var rule)) continue;
+                        if (rule.HideOnly) continue;
+                        string fid = $"{levelKey}-fp{fe.EntryIndex}";
+                        if (!expectedIds.Contains(fid)) continue;
+                        fireRt.TryGetMeasuredSize(fe.EntryIndex, out var ms, out int samples);
+                        drawnById.TryGetValue(fid, out var fs);
+                        float effOffY = fs.Base.y - fe.Pos.y;
+                        sizesTsv.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                            "{0}\t{1}\t{2}\t{3}\t{4}\t{5}\t{6}\t{7:F4}\t{8:F4}\t{9:F4}\t{10:F2}\t{11:F2}\t{12:F2}\t{13}\t{14:F3}\t{15:F3}\t{16:F3}\t{17:F3}\t{18:F3}\t{19:F3}",
+                            entry.Label, mapId, level, levelKey, fe.EntryIndex, fe.ProgIndex, rule.Type,
+                            fe.Scale.x, fe.Scale.y, fe.Scale.z, fe.Pos.x, fe.Pos.y, fe.Pos.z,
+                            samples, ms.RawHoriz, ms.RawSpanY, ms.RawMinY, fs.Radius, fs.Height, effOffY));
                     }
 
                     int drawnMax = Math.Max(activeGameMax, activeThirdMax);
@@ -443,6 +476,7 @@ namespace FFXU.Runtime.Looks.Fire
                 }
 
                 File.WriteAllText(Path.Combine(_outDir, "census.tsv"), tsv.ToString());
+                File.WriteAllText(Path.Combine(_outDir, "fire-sizes.tsv"), sizesTsv.ToString());
                 var summary = new StringBuilder();
                 summary.AppendLine(string.Format(CultureInfo.InvariantCulture,
                     "mode={0} catalogue_rooms={1} rooms_checked={2} rooms_unreachable={3} rooms_with_fires={4} expected_fires={5} doubled={6} missing={7} off_pos={8} rooms_with_extra_setups={9} total_setups={10} total_unique={11} total_extra={12} rooms_with_vfx_bypass={13} rooms_with_underwater={14}",
