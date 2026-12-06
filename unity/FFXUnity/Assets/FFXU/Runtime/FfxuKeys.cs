@@ -161,6 +161,7 @@ namespace FFXU.Runtime
             if (key == Key.None || ScanCode.Of(key) is not int scan) return "not a key the game knows";
             if (Reserved(key)) return "reserved for FFXU (" + key + ")";
             if (Modifier(key)) return "a modifier (Ctrl, Shift, Alt) is part of a chord";
+            if (ModKeys.Holder(key) is { } mod) return mod; // lane B91
             foreach (var other in Table)
                 if (other.Action != a && Overlap(other.Scope, info.Scope) && KeyOf(prefs, other.Action) == key)
                     return "FFXU: " + other.Label;
@@ -187,9 +188,30 @@ namespace FFXU.Runtime
                 if (info.Scope == FfxuScope.Always && info.Rebindable && ScanCode.Of(KeyOf(prefs, info.Action)) == scan) return "FFXU: " + info.Label;
             foreach (Key key in FixedKeys)
                 if (ScanCode.Of(key) == scan) return "FFXU: reserved (" + key + ")";
+            foreach (var e in ModKeys.Entries) // lane B91
+                if (ScanCode.Of(e.Key) == scan) return $"mod {e.ModName}: {e.Label}";
             return null;
         }
         private static readonly Key[] FixedKeys = { Key.Escape, Key.F7, Key.F9, Key.F11, Key.F12, Key.Backquote };
+
+        /// <summary>
+        /// Lane B91: who holds <paramref name="key"/> against a Lua mod's bind (<see cref="ModKeys"/>), or null when it
+        /// is free: a reserved or fixed key, a modifier, any of FFXU's actions in any mode, or one of the game's actions or
+        /// keys. A mod takes only a key nobody uses.
+        /// </summary>
+        internal static string? ModConflict(UserSettings prefs, Key key)
+        {
+            if (Reserved(key) || FixedWithheld(key)) return "FFXU (reserved)";
+            if (Modifier(key)) return "a modifier (Ctrl, Shift, Alt)";
+            foreach (var info in Table)
+                if (KeyOf(prefs, info.Action) == key) return "FFXU: " + info.Label;
+            if (ScanCode.Of(key) is int scan)
+            {
+                if (GameHolder(prefs, scan) is { } game) return game;
+                foreach (var (extra, name) in GameExtras) if (extra == scan) return "the game's " + name;
+            }
+            return null;
+        }
 
         /// <summary>Binds <paramref name="a"/> to <paramref name="key"/> unless something holds it (then
         /// <paramref name="conflict"/> says what, and nothing changes).</summary>

@@ -1,4 +1,6 @@
 // FFXU (lane B62, lua-mods): loads Lua mods into sandboxes and runs their handlers.
+// Lane B91 (lua-api-2): API version 2 (ModHost.Api2.cs): windows built from Lua, key binds, more state and events,
+// ffxu.store kept across reloads, and bundled mods (a second folder under the player's).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -10,7 +12,12 @@ using MoonSharp.Interpreter;
 namespace FFXU.Modding
 {
     /// <summary>The events a mod can handle (<c>ffxu.on(name, fn)</c>), in the API's names.</summary>
-    public enum ModEvent { Update, Frame, MapLoaded, BattleStart, BattleEnd, MenuOpened }
+    public enum ModEvent
+    {
+        Update, Frame, MapLoaded, BattleStart, BattleEnd, MenuOpened,
+        // API 2 (lane B91)
+        Turn, Damage, RoomEnter, LookChanged, MenuOpen, MenuClose, ItemGot, Key,
+    }
 
     /// <summary>What a mod can ask of FFXU. The runtime implements it on the game; the tests record the calls.</summary>
     public interface IModServices
@@ -27,6 +34,12 @@ namespace FFXU.Modding
         string RequestPause(object owner, bool on);
         /// <summary>A quick save. Null when it started, else why not.</summary>
         string RequestQuickSave();
+        /// <summary>Lane B91: binds <paramref name="key"/> (an Input System key name) to the mod's action
+        /// <paramref name="name"/>, listed on Settings › Controls as <paramref name="label"/> under the mod's name. Null when
+        /// bound, else why not (a key FFXU or the game uses, an unknown key).</summary>
+        string BindKey(string modId, string modName, string name, string key, string label);
+        /// <summary>Lane B91: the mod's key binds go (it stopped or reloads).</summary>
+        void ReleaseKeys(string modId);
     }
 
     /// <summary>
@@ -36,7 +49,7 @@ namespace FFXU.Modding
     /// over its budget) is stopped and keeps its error; the others run on. Main thread only; no Unity types, so the
     /// EditMode tests drive it directly.
     /// </summary>
-    public sealed class ModHost
+    public sealed partial class ModHost
     {
         /// <summary>Budgets in milliseconds: loading a mod (its main chunk), a frame handler, any other handler.</summary>
         public static double LoadBudgetMs = 100, FrameBudgetMs = 2, EventBudgetMs = 4;
@@ -46,7 +59,13 @@ namespace FFXU.Modding
         public const int MaxStringLength = 1 << 20, MaxUnpack = 8192, MaxCallDepth = 32, MaxSortDepth = 4;
         public const string SettingsFile = "settings.toml";
 
-        internal static readonly string[] EventNames = { "update", "frame", "map_loaded", "battle_start", "battle_end", "menu_opened" };
+        internal static readonly string[] EventNames =
+        {
+            "update", "frame", "map_loaded", "battle_start", "battle_end", "menu_opened",
+            "turn", "damage", "room_enter", "look_changed", "menu_open", "menu_close", "item_got", "key",
+        };
+        /// <summary>The first event of API 2: an API 1 mod can't handle it or any after it.</summary>
+        private const int FirstApi2Event = (int)ModEvent.Turn;
         private const CoreModules Modules = CoreModules.GlobalConsts | CoreModules.TableIterators | CoreModules.Metatables
             | CoreModules.String | CoreModules.Table | CoreModules.Basic | CoreModules.ErrorHandling | CoreModules.Math
             | CoreModules.Bit32 | CoreModules.Coroutine | CoreModules.OS_Time;
@@ -66,7 +85,7 @@ return function(t, what)
   })
 end";
 
-        public sealed class Mod
+        public sealed partial class Mod
         {
             public string Id = "", Folder = "", Name = "", Version = "";
             public ModManifest Manifest;
@@ -86,7 +105,7 @@ end";
             internal bool PushedOnce, PauseHeld, HandlersDirty;
             internal DynValue ReadOnly;
             internal int LogSecond = -1, LogLines, SortDepth;
-            internal readonly DynValue[] Args0 = new DynValue[0], Args1 = new DynValue[1], Args2 = new DynValue[2];
+            internal readonly DynValue[] Args0 = new DynValue[0], Args1 = new DynValue[1], Args2 = new DynValue[2], Args3 = new DynValue[3];
             /// <summary>The number of handlers registered now, all events (for the tests).</summary>
             public int HandlerCount { get { int n = 0; foreach (var h in Handlers) if (h != null) foreach (var f in h) if (f != null) n++; return n; } }
         }
@@ -94,6 +113,8 @@ end";
         private readonly IModServices _services;
         private readonly ModState _state;
         private readonly List<Mod> _mods = new List<Mod>();
+        /// <summary>The folders mods load from, first wins for an id (the player's, then the bundled ones).</summary>
+        private readonly List<string> _roots = new List<string>();
         private readonly Func<string, bool?> _choice;
         private Func<double> _clock;
 
@@ -101,6 +122,8 @@ end";
         public int Version { get; private set; }
         public IReadOnlyList<Mod> Mods => _mods;
         public string Folder { get; private set; } = "";
+        /// <summary>Every folder mods load from: <see cref="Folder"/> first, then the bundled mods' (lane B91).</summary>
+        public IReadOnlyList<string> Roots => _roots;
         public ModState State => _state;
 
         /// <param name="choice">The player's choice for a mod id: true on, false off, null for its mod.toml's own.</param>
@@ -119,22 +142,36 @@ end";
             return null;
         }
 
-        /// <summary>Unloads everything, then loads every mod folder of <paramref name="folder"/> in id order.</summary>
-        public void LoadAll(string folder)
+        /// <summary>Unloads everything, then loads every mod folder of <paramref name="folder"/> in id order, and those of
+        /// <paramref name="bundled"/> (FFXU's own mods, lane B91) whose id the player's folder doesn't have.</summary>
+        public void LoadAll(string folder, params string[] bundled)
         {
             UnloadAll();
             Folder = folder ?? "";
-            if (Folder.Length == 0 || !Directory.Exists(Folder)) { Version++; return; }
+            _roots.Clear();
+            if (Folder.Length != 0) _roots.Add(Folder);
+            if (bundled != null) foreach (var b in bundled) if (!string.IsNullOrEmpty(b) && !_roots.Contains(b)) _roots.Add(b);
             var ids = new List<string>();
-            foreach (var dir in Directory.GetDirectories(Folder))
+            foreach (var root in _roots)
             {
-                string id = Path.GetFileName(dir);
-                if (id.StartsWith(".", StringComparison.Ordinal)) continue;
-                ids.Add(id);
+                if (!Directory.Exists(root)) continue;
+                foreach (var dir in Directory.GetDirectories(root))
+                {
+                    string id = Path.GetFileName(dir);
+                    if (id.StartsWith(".", StringComparison.Ordinal) || ids.Contains(id)) continue;
+                    ids.Add(id);
+                }
             }
             ids.Sort(StringComparer.Ordinal);
             foreach (var id in ids) Load(id);
             Version++;
+        }
+
+        /// <summary>The folder mod <paramref name="id"/> loads from (the first root that has it), or null.</summary>
+        public string RootOf(string id)
+        {
+            foreach (var root in _roots) if (Directory.Exists(Path.Combine(root, id))) return root;
+            return null;
         }
 
         public void UnloadAll()
@@ -151,7 +188,7 @@ end";
             var old = Find(id);
             if (old != null) { Stop(old); _mods.Remove(old); }
             Version++;
-            return Directory.Exists(Path.Combine(Folder, id)) ? Load(id) : null;
+            return RootOf(id) != null ? Load(id) : null;
         }
 
         /// <summary>The player switched a mod on or off (the choice is already where <c>choice</c> reads it): it is loaded
@@ -169,7 +206,8 @@ end";
 
         private Mod Load(string id)
         {
-            var m = new Mod { Id = id, Name = id, Folder = Path.Combine(Folder, id) };
+            var m = new Mod { Id = id, Name = id, Folder = Path.Combine(RootOf(id) ?? Folder, id) };
+            m.Bundled = RootOf(id) is string root && root != Folder;
             int at = 0;
             while (at < _mods.Count && string.CompareOrdinal(_mods[at].Id, id) < 0) at++;
             _mods.Insert(at, m);
@@ -191,6 +229,7 @@ end";
             try { settings = Settings(m); }
             catch (MiniToml.ParseError e) { return Fail(m, SettingsFile + " " + e.Message); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return Fail(m, SettingsFile + ": " + e.Message); }
+            m.Settings = settings;
             try { Sandbox(m, settings); }
             catch (InterpreterException e) { return Fail(m, "sandbox: " + Message(e)); }
             m.Running = true;
@@ -374,6 +413,7 @@ end";
             ui.Set("panel", DynValue.NewCallback((c, a) => Panel(m, a), "panel"));
             ui.Set("hide_panel", DynValue.NewCallback((c, a) => { _services.SetPanel(m.Id, null, null); return DynValue.Nil; }, "hide_panel"));
             ui.Set("toast", DynValue.NewCallback((c, a) => { _services.Toast(m.Id, Clip(a.AsType(0, "toast", DataType.String).String, ToastLength), false); return DynValue.Nil; }, "toast"));
+            if (m.Manifest.Api >= 2) Api2(m, ffxu, ui); // lane B91
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -535,6 +575,7 @@ end";
             if (fn.Type != DataType.Function && fn.Type != DataType.ClrFunction) throw new ScriptRuntimeException("ffxu.on: the handler must be a function");
             int e = EventIndex(name);
             if (e < 0) throw new ScriptRuntimeException($"ffxu.on: no event '{name}' (events: {string.Join(", ", EventNames)})");
+            if (e >= FirstApi2Event && m.Manifest.Api < 2) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 2 (mod.toml says api = {m.Manifest.Api})");
             (m.Handlers[e] ??= new List<DynValue>()).Add(fn);
             return DynValue.Nil;
         }
@@ -611,12 +652,17 @@ end";
             return false;
         }
 
-        public void Fire(ModEvent e) => Fire(e, DynValue.Nil, DynValue.Nil, 0);
-        public void Fire(ModEvent e, double a) => Fire(e, DynValue.NewNumber(a), DynValue.Nil, 1);
-        public void Fire(ModEvent e, double a, string b) => Fire(e, DynValue.NewNumber(a), DynValue.NewString(b ?? ""), 2);
-        public void Fire(ModEvent e, string a) => Fire(e, DynValue.NewString(a ?? ""), DynValue.Nil, 1);
+        public void Fire(ModEvent e) => Fire(e, DynValue.Nil, DynValue.Nil, DynValue.Nil, 0);
+        public void Fire(ModEvent e, double a) => Fire(e, DynValue.NewNumber(a), DynValue.Nil, DynValue.Nil, 1);
+        public void Fire(ModEvent e, double a, string b) => Fire(e, DynValue.NewNumber(a), DynValue.NewString(b ?? ""), DynValue.Nil, 2);
+        public void Fire(ModEvent e, string a) => Fire(e, DynValue.NewString(a ?? ""), DynValue.Nil, DynValue.Nil, 1);
+        public void Fire(ModEvent e, bool a) => Fire(e, a ? DynValue.True : DynValue.False, DynValue.Nil, DynValue.Nil, 1);
+        public void Fire(ModEvent e, double a, double b, string c) =>
+            Fire(e, DynValue.NewNumber(a), DynValue.NewNumber(b), DynValue.NewString(c ?? ""), 3);
+        public void Fire(ModEvent e, string a, double b, string c) =>
+            Fire(e, DynValue.NewString(a ?? ""), DynValue.NewNumber(b), DynValue.NewString(c ?? ""), 3);
 
-        private void Fire(ModEvent e, DynValue a, DynValue b, int count)
+        private void Fire(ModEvent e, DynValue a, DynValue b, DynValue c, int count)
         {
             int index = (int)e;
             double budget = e == ModEvent.Frame ? FrameBudgetMs : EventBudgetMs;
@@ -627,9 +673,10 @@ end";
                 var list = m.Handlers[index];
                 if (!m.Running || list == null || list.Count == 0) continue;
                 PushState(m);
-                var args = count == 0 ? m.Args0 : count == 1 ? m.Args1 : m.Args2;
+                var args = count == 0 ? m.Args0 : count == 1 ? m.Args1 : count == 2 ? m.Args2 : m.Args3;
                 if (count > 0) args[0] = a;
                 if (count > 1) args[1] = b;
+                if (count > 2) args[2] = c;
                 int n = list.Count; // handlers added during the dispatch run from the next one
                 for (int h = 0; h < n && m.Running; h++)
                     if (list[h] is { } fn) Invoke(m, fn, args, budget, what);
@@ -669,6 +716,8 @@ end";
         private void Stop(Mod m)
         {
             bool was = m.Running || m.Script != null;
+            if (m.Script != null && m.Store != null) KeepStore(m);
+            StopApi2(m);
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
@@ -729,6 +778,7 @@ end";
                 m.Members.RemoveAt(last);
                 p.Party.RemoveAt(last);
             }
+            if (m.BattlerData != null) PushState2(m, all);
         }
 
         private static void Member(Table t, ModPartyMember now, ModPartyMember was, bool all)

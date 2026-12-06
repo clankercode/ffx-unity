@@ -23,7 +23,7 @@ namespace FFXU.Modding
 
         private static readonly DebuggerAction Run = new DebuggerAction { Action = DebuggerAction.ActionType.Run };
         private static readonly List<DynamicExpression> NoWatches = new List<DynamicExpression>();
-        private long _deadline, _instructions, _limit;
+        private long _deadline, _instructions, _limit, _nativeChecks;
         private int _untilClock;
         private bool _active;
 
@@ -31,12 +31,17 @@ namespace FFXU.Modding
         public bool Tripped { get; private set; }
         /// <summary>The budget of the call that runs now, in milliseconds.</summary>
         public double BudgetMs { get; private set; }
+        /// <summary>The work the last call did, in steps: its Lua instructions plus its native helpers' checks
+        /// (<see cref="Check"/>, one per 256 native steps) times 256. A count, so the tests that a runaway call was cut
+        /// off don't depend on the machine's load (lane B91: the wall-clock assertion flaked under load).</summary>
+        public long Steps => _instructions + _nativeChecks * ClockEvery;
 
         public void Begin(double milliseconds)
         {
             BudgetMs = milliseconds;
             _deadline = Stopwatch.GetTimestamp() + (long)(milliseconds * Stopwatch.Frequency / 1000.0);
             _instructions = 0;
+            _nativeChecks = 0;
             _limit = MostInstructions;
             _untilClock = ClockEvery;
             Tripped = false;
@@ -49,6 +54,7 @@ namespace FFXU.Modding
         public void Check()
         {
             if (!_active) return;
+            _nativeChecks++;
             if (!Tripped && Stopwatch.GetTimestamp() < _deadline) return;
             Tripped = true;
             throw Over();
