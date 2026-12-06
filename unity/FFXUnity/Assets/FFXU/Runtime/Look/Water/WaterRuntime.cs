@@ -96,6 +96,11 @@ namespace FFXU.Runtime.Looks.Water
         internal int MirroredHidden { get; private set; }
         /// <summary>The frame the mirror was last drawn, and its size.</summary>
         internal int MirrorFrame { get; private set; } = -1;
+        /// <summary>
+        /// Set by the self-test from the start of the run until it has its first Classic picture, so that picture comes
+        /// from a run in which no mirror was ever drawn: what Classic after the mirror must still look like.
+        /// </summary>
+        internal static bool MirrorHeld;
         internal Vector2Int MirrorSize => _rt != null ? new Vector2Int(_rt.width, _rt.height) : Vector2Int.zero;
         internal string Room => _level;
 
@@ -318,7 +323,7 @@ namespace FFXU.Runtime.Looks.Water
         {
             var main = StateView3D.ClassicCamera;
             if (_plane is not { } plane || Look != WaterLook.ClearReflections || Method != WaterReflectionMethod.Planar
-                || main == null || !main.isActiveAndEnabled) return;
+                || main == null || !main.isActiveAndEnabled || MirrorHeld) return;
             if (!Wanted(main, plane)) return;
             using (new ProfilingScope(_sampler))
                 RenderMirror(main, plane);
