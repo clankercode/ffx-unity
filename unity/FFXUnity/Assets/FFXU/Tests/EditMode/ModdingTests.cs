@@ -1307,6 +1307,37 @@ ffxu.on('menu_close', function(w) ffxu.log('close ' .. w) end)", Toml2("m"));
         }
 
         [Test]
+        public void BundledEncountersCountsMultiTickBattleGilAndIgnoresFledChestGil()
+        {
+            string bundledRoot = Path.Combine(UnityEngine.Application.streamingAssetsPath, "mods");
+            if (!Directory.Exists(Path.Combine(bundledRoot, "encounters"))) Assert.Ignore("StreamingAssets/mods/encounters not present");
+            var host = new ModHost(_services, _state, id => id == "encounters" ? true : (bool?)null, () => 0);
+            _state.Gil = 665;
+            host.LoadAll(_dir, bundledRoot);
+            Assert.That(host.Find("encounters").Running, Is.True, host.Find("encounters").Error);
+            // Won battle: results screen opens (raising menu_open "main") and ramps gil 665 -> 670 across updates
+            _state.Battle = true; _state.GameTime = 10; host.Fire(ModEvent.BattleStart);
+            _state.Battle = false; _state.GameTime = 25; host.Fire(ModEvent.BattleEnd, 15.0, "won");
+            host.Fire(ModEvent.MenuOpen, "main");
+            foreach (long g in new[] { 666L, 667L, 668L, 669L, 670L })
+            {
+                _state.Gil = g; _state.GameTime += 0.05; host.Fire(ModEvent.Update);
+            }
+            host.Fire(ModEvent.MenuClose, "main");
+            var w = Window(host, "encounters", "counter");
+            Assert.That(w.Items[2].Value, Is.EqualTo("5"), "counts the whole results gil ramp (not just the first +1)");
+            // After ramp settles (>1 s), field gil gain is ignored
+            _state.GameTime += 2.0; host.Fire(ModEvent.Update);
+            _state.Gil = 1670; _state.GameTime += 0.1; host.Fire(ModEvent.Update);
+            Assert.That(w.Items[2].Value, Is.EqualTo("5"), "post-results chest gil is not counted as battle gil");
+            // Fled battle followed by field gil gain is also ignored
+            _state.Battle = true; _state.GameTime += 1.0; host.Fire(ModEvent.BattleStart);
+            _state.Battle = false; _state.GameTime += 3.0; host.Fire(ModEvent.BattleEnd, 3.0, "fled");
+            _state.Gil = 2000; _state.GameTime += 0.1; host.Fire(ModEvent.Update);
+            Assert.That(w.Items[2].Value, Is.EqualTo("5"), "fled battle never counts later gil");
+        }
+
+        [Test]
         public void TheStoreFileRoundTrips()
         {
             var tree = new Dictionary<object, object> { ["a"] = "x\"y\\z\n", ["n"] = 1.5, [2.0] = true, ["t"] = new Dictionary<object, object> { ["k"] = -3.0 } };
