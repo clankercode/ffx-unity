@@ -48,6 +48,7 @@ namespace FFXU.Runtime
         private const int Confirm = 0x1c, Up = 0xc8, Down = 0xd0;
         private int _phase, _shots, _reports;
         private double _started, _entered, _readySince = -1, _nextTap, _nextReport;
+        private double _noControlSince = -1, _battleReadySince = -1, _battleMessageSince = -1;
         private bool _finish, _summon;
         private string? _shotDir, _battle, _party;
         private uint _aeonSince;
@@ -149,6 +150,7 @@ namespace FFXU.Runtime
                     if (s.World.Level != _thenFrom || !s.World.PlayerControl || s.Update > _thenAt + 900) { _thenAt = 0; _readySince = -1; }
                     break;
                 case 0 when FieldReady(world, s, now):
+                    _noControlSince = -1;
                     Report(host, s, "field");
                     if (_then.Count != 0)
                     {
@@ -176,11 +178,46 @@ namespace FFXU.Runtime
                     }
                     if (!host.Game.RequestBattle(field, group, formation)) { Finish(false, "cannot queue the battle"); break; }
                     Next(now); break;
+                case 0 when !_walked && !s.World.Battle && !s.World.PlayerControl && Ready(world, s)
+                    && !s.World.MapChange && !world.LoadHolding
+                    && !SelfTestProgress.IsTitleOrOpeningMap(s.World.Map)
+                    && Media.MovieView.Instance is not { IsActive: true }:
+                    if (_noControlSince < 0) _noControlSince = now;
+                    else if (now - _noControlSince >= StallSeconds)
+                    {
+                        Report(host, s, "cutscene");
+                        Finish(false, $"cutscene or dialogue active in {s.World.Level} (map {s.World.Map}): no player control for {StallSeconds:0} s; use --pose-watch=S for cutscenes or a save with field control");
+                    }
+                    break;
+                case 0:
+                    _noControlSince = -1;
+                    break;
                 // the command window is open: every fighter stands
                 case 1 when s.World.Battle && Ready(world, s) && m.BattleWindow != 0 && m.BattleDepth == 0 && m.BattleIds.Length >= 2 && now - _entered > 3:
                     Report(host, s, "battle");
                     if (!_summon) { Finish(true, $"battle {s.World.Level}: {_reports} report(s)"); break; }
                     Next(now); break;
+                case 1 when s.World.Battle && Ready(world, s) && m.BattleWindow == 0:
+                    if (_battleReadySince < 0) _battleReadySince = now;
+                    if (SelfTestProgress.HasOpenMessage(s))
+                    {
+                        if (_battleMessageSince < 0) _battleMessageSince = now;
+                        else if (now - _battleMessageSince >= StallSeconds)
+                        {
+                            Report(host, s, "scripted-battle");
+                            Finish(false, $"scripted battle in {s.World.Level} ({_battle}): tutorial/intro dialogue stayed open for {StallSeconds:0} s with no command window; use a non-scripted battle (e.g. 3,0,0) or --pose-watch with --pose-tap");
+                        }
+                    }
+                    else _battleMessageSince = -1;
+                    if (!_finish && now - _battleReadySince >= 15.0)
+                    {
+                        Report(host, s, "scripted-battle");
+                        Finish(false, $"battle command window did not open in {s.World.Level} ({_battle}) within 15 s (scripted battle or cutscene)");
+                    }
+                    break;
+                case 1 when !s.World.Battle && now - _entered >= 20.0:
+                    Finish(false, $"requested battle {_battle} did not start within 20 s (level {s.World.Level})");
+                    break;
                 // Yuna's turn: the Summon row, then the first aeon. One short press at a time, each chosen from what
                 // the game shows once the last one has settled: on a slow machine a held key repeats, and presses
                 // queued ahead land on a later window.
@@ -764,7 +801,7 @@ namespace FFXU.Runtime
         /// </summary>
         internal static float JudgedRatio(float blended, float newest, float speed) => speed > 1 ? newest : blended;
 
-        private void Next(double now) { _phase++; _entered = now; _nextTap = now + 0.5; }
+        private void Next(double now) { _phase++; _entered = now; _nextTap = now + 0.5; _battleReadySince = -1; _battleMessageSince = -1; }
         private void Finish(bool pass, string why)
         {
             if (_sizeCheck && pass)
