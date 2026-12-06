@@ -152,6 +152,9 @@
 .br-col:hover { background-color: rgba(39, 83, 91, 0.45); }
 
 /* lane B107: 3D equipment spoils tray inside Equipment won, below its text rows */
+/* there only the tray gives way: a shrunk list is shorter than the rows it still draws, and the tray laid out under it
+   covered the last equipment rows once the panel was full (review: six members, eight rows at 1861x1024) */
+.br-col-gear > * { flex-shrink: 0; }
 .br-models { flex-shrink: 0; overflow: hidden; margin-top: 8px; }
 .br-spoil-grid { flex-direction: row; flex-wrap: wrap; align-items: flex-start; }
 .br-spoil-card { flex-direction: column; align-items: center; flex-shrink: 0; overflow: hidden; }

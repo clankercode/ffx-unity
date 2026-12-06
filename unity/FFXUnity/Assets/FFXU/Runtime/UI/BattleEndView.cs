@@ -109,6 +109,25 @@ namespace FFXU.Runtime.UI
         internal int SurveyItemOption;
         internal VisualElement ItemsColumn => _itemsColumn;
         internal VisualElement GearColumn => _gearColumn;
+        /// <summary>
+        /// Lane B107: in Equipment won only the 3D tray gives way. The stylesheet gives every child of the column
+        /// <c>flex-shrink: 0</c> for it: when the panel is full, flex shrank the equipment list to make room for the
+        /// tray while its rows still drew below the list's box, and the tray was laid out over them (six members and
+        /// eight rows at 1861x1024: the last three rows behind the tiles).
+        /// </summary>
+        internal const string GearColumnClass = "br-col-gear";
+        /// <summary>
+        /// For the checks: where the equipment rows end, where the tray starts and ends, and where the column ends
+        /// (world y; the tray is 0 when it is not shown).
+        /// </summary>
+        internal (float Rows, float TrayTop, float TrayBottom, float Column) SpoilLayout
+        {
+            get
+            {
+                var tray = _modelsTray.worldBound;
+                return (_gear.ShownBound.yMax, tray.yMin, tray.yMax, _gearColumn.worldBound.yMax);
+            }
+        }
         /// <summary>For the checks: every visible 3D spoil tile lies strictly inside Equipment won and clear of text rows.</summary>
         internal bool SpoilTilesClearText
         {
@@ -116,7 +135,8 @@ namespace FFXU.Runtime.UI
             {
                 if (!Shown(_modelsTray)) return true;
                 var col = _gearColumn.worldBound;
-                var gearRows = _gear.Root.worldBound;
+                // the rows as drawn: the list's own box can end above them (see MenuList.ShownBound)
+                var gearRows = _gear.ShownBound;
                 var itemsCol = _itemsColumn.worldBound;
                 var gilCol = _gilSection.worldBound;
                 if (col.width < 1f || col.height < 1f) return false;
@@ -219,6 +239,7 @@ namespace FFXU.Runtime.UI
             _otherSide = (_, _) => { };
 
             _gearColumn = Column(spoils, "Equipment won", out _wonTitle);
+            _gearColumn.AddToClassList(GearColumnClass);
             _gear = ui.Menu(_gearColumn, "spoils-gear");
             _noGear = Ui.Label(_gearColumn, "br-empty", "No equipment");
 
@@ -462,7 +483,8 @@ namespace FFXU.Runtime.UI
 
             float availW = _gearColumn.contentRect.width;
             float colBottom = _gearColumn.contentRect.yMax;
-            float rowsBottom = _gear.Root.layout.yMax;
+            // where the rows end, not where the list's box does: a tray sized to a shrunken box covers the rows below it
+            float rowsBottom = _gear.ContentBottom;
             // .br-panel is height: auto (max-height: 100%), so when _modelsTray is hidden _gearColumn shrinks to its
             // text rows. Add the panel's unused vertical room inside _root so re-enabling (F7, Settings, cost toggle)
             // sees the true vertical space the column can expand into.
