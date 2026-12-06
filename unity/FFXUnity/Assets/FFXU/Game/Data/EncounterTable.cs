@@ -43,6 +43,25 @@ namespace FFXU.Game.Data
         private EncounterTable(uint version, Field[] fields, List<IReadOnlyList<Group>> blocks)
             => (Version, Fields, Blocks) = (version, Array.AsReadOnly(fields), blocks.AsReadOnly());
 
+        /// <summary>
+        /// The formation file <c>MsBattleExe</c> loads for field <paramref name="field"/> (its index in <see cref="Fields"/>,
+        /// as <c>ffxu_request_battle</c> takes it), group and formation: <c>&lt;owner&gt;_&lt;id:00&gt;</c>, the owner being the
+        /// first field with the same block (<c>battle/btl/&lt;name&gt;/&lt;name&gt;.bin</c>). Null when any index is out of range.
+        /// </summary>
+        public string? FormationFile(int field, int group, int formation)
+        {
+            if ((uint)field >= (uint)Fields.Count) return null;
+            var f = Fields[field];
+            var groups = Blocks[f.Block];
+            if ((uint)group >= (uint)groups.Count || (uint)formation >= (uint)groups[group].Formations.Count) return null;
+            Field? owner = null;
+            foreach (var o in Fields) if (o.Block == f.Block) { owner = o; break; }
+            return $"{owner!.Name}_{groups[group].Formations[formation].Id:00}";
+        }
+
+        /// <summary>The archive path of formation file <paramref name="name"/> (<c>cdsp00_00</c>).</summary>
+        public static string FormationPath(string name) => $"ffx_ps2/ffx/master/jppc/battle/btl/{name}/{name}.bin";
+
         public static EncounterTable Parse(ReadOnlySpan<byte> bytes)
         {
             const int fieldsAt = 16, fieldLength = 14;
