@@ -192,34 +192,51 @@ namespace FFXU.Tests
             Assert.That(GameInput.OwnModeAction(0x11), Is.EqualTo(-1), "other keys keep their binding");
         }
 
-        // ---- the see-through fade (lane B104: on-screen ellipse + floor guard) ----
+        // ---- the see-through fade (lanes B104, B115: pixel-round world-sized circle + floor guard) ----
 
-        private static ThirdPersonView.SeeThroughFrame MakeCamera(float distance = 90f, float fov = 50f, float aspect = 16f / 9f,
-            float pitchDeg = 15f, SeeThroughSize size = SeeThroughSize.Half, float leaderHeight = 18f)
+        private static ThirdPersonView.SeeThroughFrame MakeCamera(float zoom = 1f, float fov = 50f, float aspect = 16f / 9f,
+            float pitchDeg = 15f, SeeThroughSize size = SeeThroughSize.Normal, float leaderHeight = 18f)
         {
+            float distance = CameraModes.ThirdBoomHeights * zoom * leaderHeight;
             var feet = Vector3.zero;
             var chest = new Vector3(0, leaderHeight * .6f, 0);
             var pivot = new Vector3(0, leaderHeight * .85f, 0);
             var rot = Quaternion.Euler(pitchDeg, 0, 0);
             var eye = pivot - rot * Vector3.forward * distance;
             return ThirdPersonView.MakeSeeThrough(eye, rot * Vector3.right, rot * Vector3.up, rot * Vector3.forward,
-                fov, aspect, chest, feet.y, leaderHeight, ThirdPersonView.SeeScreenShare(size));
+                fov, aspect, chest, feet.y, leaderHeight, size);
         }
 
-        private static Vector3 PointAtNdc(in ThirdPersonView.SeeThroughFrame frame, float sx, float sy, float depth)
+        private static Vector3 PointAtViewportPixelOffset(Vector3 eye, Quaternion camRot, float fov, float widthPx, float heightPx,
+            Vector3 chest, float dxPx, float dyPx, float depth)
         {
-            // Invert screen = (dot(v, rx), dot(v, uy)) / z where rx = right/tanX, uy = up/tanY.
+            // Independent projection from viewport pixel coordinates (does not reuse frame.Right/frame.Up).
+            var right = camRot * Vector3.right;
+            var up = camRot * Vector3.up;
+            var fwd = camRot * Vector3.forward;
+            float tanY = Mathf.Tan(fov * .5f * Mathf.Deg2Rad);
+            float aspect = widthPx / heightPx;
+            float tanX = tanY * aspect;
+            var dChest = chest - eye;
+            float zc = Vector3.Dot(dChest, fwd);
+            float chestNdcX = Vector3.Dot(dChest, right) / (zc * tanX);
+            float chestNdcY = Vector3.Dot(dChest, up) / (zc * tanY);
+            float ndcX = chestNdcX + dxPx / (widthPx * .5f);
+            float ndcY = chestNdcY + dyPx / (heightPx * .5f);
+            return eye + fwd * depth + right * (ndcX * tanX * depth) + up * (ndcY * tanY * depth);
+        }
+
+        private static Vector3 PointAtScreen(in ThirdPersonView.SeeThroughFrame frame, float sx, float sy, float depth)
+        {
             var eye = new Vector3(frame.From.x, frame.From.y, frame.From.z);
             var rx = new Vector3(frame.Right.x, frame.Right.y, frame.Right.z);
             var uy = new Vector3(frame.Up.x, frame.Up.y, frame.Up.z);
             var fwd = new Vector3(frame.Fwd.x, frame.Fwd.y, frame.Fwd.z);
-            var rightUnit = rx.normalized;
-            var upUnit = uy.normalized;
-            float tanX = 1f / rx.magnitude, tanY = 1f / uy.magnitude;
-            return eye + fwd * depth + rightUnit * (sx * tanX * depth) + upUnit * (sy * tanY * depth);
+            float tanY = 1f / uy.magnitude;
+            return eye + fwd * depth + rx.normalized * (sx * tanY * depth) + uy.normalized * (sy * tanY * depth);
         }
 
-        private static float MeasureScreenShare(in ThirdPersonView.SeeThroughFrame frame, float depth, int grid = 120)
+        private static float MeasureScreenShare(in ThirdPersonView.SeeThroughFrame frame, float aspect, float depth, int grid = 120)
         {
             int faded = 0, total = grid * grid;
             var wallNormal = -new Vector3(frame.Fwd.x, frame.Fwd.y, frame.Fwd.z);
@@ -228,8 +245,8 @@ namespace FFXU.Tests
                 float sy = -1f + 2f * (iy + .5f) / grid;
                 for (int ix = 0; ix < grid; ix++)
                 {
-                    float sx = -1f + 2f * (ix + .5f) / grid;
-                    var w = PointAtNdc(frame, sx, sy, depth);
+                    float sx = (-1f + 2f * (ix + .5f) / grid) * aspect;
+                    var w = PointAtScreen(frame, sx, sy, depth);
                     if (ThirdPersonView.SeeThroughKeep(w, wallNormal, frame) < 1f - 1e-4f) faded++;
                 }
             }
@@ -237,103 +254,205 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void EachSizeSettingCoversItsOnScreenShareWithKeepAtCentreAndOneAtEdge()
+        public void TheCircleIsRoundInPixelsAtEveryAspectRatio()
         {
-            Assert.That(ThirdPersonView.SeeSizeNames, Is.EqualTo(new[] { "Small", "Half the view", "Large" }));
-            Assert.That(CameraModes.SeeThroughSize, Is.EqualTo(SeeThroughSize.Half), "default is Half the view");
+            float h = 18f, fov = 50f;
+            var chest = new Vector3(0, h * .6f, 0);
+            var pivot = new Vector3(0, h * .85f, 0);
+            var rot = Quaternion.Euler(15f, 0, 0);
+            float dist = CameraModes.ThirdBoomHeights * 3f * h;
+            var eye = pivot - rot * Vector3.forward * dist;
+            var wallNormal = -(rot * Vector3.forward);
 
-            foreach (var (size, expectedShare) in new[]
+            foreach (var (name, wPx, hPx) in new[]
             {
-                (SeeThroughSize.Small, .20f),
-                (SeeThroughSize.Half, .50f),
-                (SeeThroughSize.Large, .75f),
+                ("16:9", 1920f, 1080f),
+                ("21:9", 2560f, 1080f),
+                ("4:3", 1440f, 1080f),
+                ("9:16 portrait", 1080f, 1920f),
             })
             {
-                var frame = MakeCamera(distance: 90f, fov: 50f, aspect: 16f / 9f, pitchDeg: 0f, size: size);
+                float aspect = wPx / hPx;
+                var frame = ThirdPersonView.MakeSeeThrough(eye, rot * Vector3.right, rot * Vector3.up, rot * Vector3.forward,
+                    fov, aspect, chest, 0f, h, SeeThroughSize.Normal);
                 float midZ = frame.Fwd.w * .5f;
-                float cx = frame.Right.w, cy = frame.Up.w, r = frame.From.w;
-                var wallNormal = Vector3.back;
+                float radiusPx = frame.From.w * (hPx * .5f);
 
-                // Centre on the leader keeps SeeKeep
-                var atCentre = PointAtNdc(frame, cx, cy, midZ);
+                // Centre keeps SeeKeep
+                var atCentre = PointAtViewportPixelOffset(eye, rot, fov, wPx, hPx, chest, 0f, 0f, midZ);
                 Assert.That(ThirdPersonView.SeeThroughKeep(atCentre, wallNormal, frame),
-                    Is.EqualTo(ThirdPersonView.SeeKeep).Within(.01f), $"{size}: centre keeps SeeKeep");
+                    Is.EqualTo(ThirdPersonView.SeeKeep).Within(.01f), $"{name}: centre keeps SeeKeep");
 
-                // Points right at the region's edge on screen (left, right, top, bottom) keep ~1, just inside fade
-                foreach (var dir in new[] { Vector2.right, Vector2.left, Vector2.up, Vector2.down })
+                // Same pixel distance left, right, up, down and diagonal all keep the exact same value
+                float samplePx = radiusPx * .85f;
+                float kLeft = ThirdPersonView.SeeThroughKeep(PointAtViewportPixelOffset(eye, rot, fov, wPx, hPx, chest, -samplePx, 0f, midZ), wallNormal, frame);
+                float kRight = ThirdPersonView.SeeThroughKeep(PointAtViewportPixelOffset(eye, rot, fov, wPx, hPx, chest, samplePx, 0f, midZ), wallNormal, frame);
+                float kUp = ThirdPersonView.SeeThroughKeep(PointAtViewportPixelOffset(eye, rot, fov, wPx, hPx, chest, 0f, samplePx, midZ), wallNormal, frame);
+                float kDown = ThirdPersonView.SeeThroughKeep(PointAtViewportPixelOffset(eye, rot, fov, wPx, hPx, chest, 0f, -samplePx, midZ), wallNormal, frame);
+                float diag = samplePx / Mathf.Sqrt(2f);
+                float kDiag = ThirdPersonView.SeeThroughKeep(PointAtViewportPixelOffset(eye, rot, fov, wPx, hPx, chest, diag, diag, midZ), wallNormal, frame);
+
+                Assert.That(kLeft, Is.LessThan(1f), $"{name}: inside soft edge fades");
+                Assert.That(kLeft, Is.EqualTo(kUp).Within(1e-4f), $"{name}: left matches up at same pixel distance");
+                Assert.That(kRight, Is.EqualTo(kUp).Within(1e-4f), $"{name}: right matches up at same pixel distance");
+                Assert.That(kDown, Is.EqualTo(kUp).Within(1e-4f), $"{name}: down matches up at same pixel distance");
+                Assert.That(kDiag, Is.EqualTo(kUp).Within(1e-4f), $"{name}: diagonal matches up at same pixel distance");
+
+                // At the pixel radius in every cardinal direction, keep reaches 1
+                foreach (var (dx, dy) in new[] { (radiusPx, 0f), (-radiusPx, 0f), (0f, radiusPx), (0f, -radiusPx) })
                 {
-                    var atEdge = PointAtNdc(frame, cx + dir.x * r, cy + dir.y * r, midZ);
-                    var justIn = PointAtNdc(frame, cx + dir.x * (r * .85f), cy + dir.y * (r * .85f), midZ);
-                    Assert.That(ThirdPersonView.SeeThroughKeep(atEdge, wallNormal, frame),
-                        Is.EqualTo(1f).Within(1e-4f), $"{size}: edge {dir} keeps 1");
-                    Assert.That(ThirdPersonView.SeeThroughKeep(justIn, wallNormal, frame),
-                        Is.LessThan(1f), $"{size}: just inside {dir} fades");
+                    var onEdge = PointAtViewportPixelOffset(eye, rot, fov, wPx, hPx, chest, dx, dy, midZ);
+                    Assert.That(ThirdPersonView.SeeThroughKeep(onEdge, wallNormal, frame),
+                        Is.EqualTo(1f).Within(1e-4f), $"{name}: edge ({dx:F0},{dy:F0}) keeps 1");
                 }
-
-                // Total area share on screen matches 20% / 50% / 75% (within ~2%)
-                float measured = MeasureScreenShare(frame, midZ);
-                Assert.That(measured, Is.EqualTo(expectedShare).Within(.02f), $"{size}: screen share");
             }
-
-            // Radius 0 (Game mode and every other camera): always 1
-            var off = ThirdPersonView.SeeThroughFrame.Off;
-            Assert.That(ThirdPersonView.SeeThroughKeep(new Vector3(0, 10, -30), Vector3.back, off), Is.EqualTo(1f), "off keeps 1");
-            var zeroShare = ThirdPersonView.MakeSeeThrough(new Vector3(0, 10, -90), Vector3.right, Vector3.up, Vector3.forward,
-                50f, 16f / 9f, new Vector3(0, 10, 0), 0f, 18f, 0f);
-            Assert.That(zeroShare.From.w, Is.EqualTo(0f), "share 0 produces radius 0");
-            Assert.That(ThirdPersonView.SeeThroughKeep(new Vector3(0, 10, -30), Vector3.back, zeroShare), Is.EqualTo(1f), "share 0 keeps 1");
         }
 
         [Test]
-        public void OnScreenShareStaysTheSameAcrossZoomsFieldsOfViewAndAspects()
+        public void NormalDiameterIsSixLeaderHeightsAcrossZoomsUntilClamped()
         {
-            var near = MakeCamera(distance: 60f, fov: 50f, aspect: 16f / 9f, pitchDeg: 0f, size: SeeThroughSize.Half);
-            var far = MakeCamera(distance: 240f, fov: 50f, aspect: 16f / 9f, pitchDeg: 0f, size: SeeThroughSize.Half);
-            var narrowFov = MakeCamera(distance: 90f, fov: 35f, aspect: 16f / 9f, pitchDeg: 0f, size: SeeThroughSize.Half);
-            var wideFov = MakeCamera(distance: 90f, fov: 80f, aspect: 16f / 9f, pitchDeg: 0f, size: SeeThroughSize.Half);
-            var square43 = MakeCamera(distance: 90f, fov: 50f, aspect: 4f / 3f, pitchDeg: 0f, size: SeeThroughSize.Half);
+            float h = 18f, fov = 50f, aspect = 16f / 9f;
+            var chest = new Vector3(0, h * .6f, 0);
+            var pivot = new Vector3(0, h * .85f, 0);
 
-            float sNear = MeasureScreenShare(near, near.Fwd.w * .5f);
-            float sFar = MeasureScreenShare(far, far.Fwd.w * .5f);
-            float sNarrow = MeasureScreenShare(narrowFov, narrowFov.Fwd.w * .5f);
-            float sWide = MeasureScreenShare(wideFov, wideFov.Fwd.w * .5f);
-            float s43 = MeasureScreenShare(square43, square43.Fwd.w * .5f);
+            // Unclamped zooms (3x, 5x, 8x): each size matches its world diameter (4h / 6h / 9h) at the leader's depth
+            foreach (var (size, expectedHeights) in new[]
+            {
+                (SeeThroughSize.Small, 4f),
+                (SeeThroughSize.Normal, 6f),
+                (SeeThroughSize.Large, 9f),
+            })
+            {
+                float prevRadius = float.MaxValue;
+                foreach (float zoom in new[] { 3f, 5f, 8f })
+                {
+                    float dist = CameraModes.ThirdBoomHeights * zoom * h;
+                    var eye = pivot - Vector3.forward * dist;
+                    var frame = ThirdPersonView.MakeSeeThrough(eye, Vector3.right, Vector3.up, Vector3.forward,
+                        fov, aspect, chest, 0f, h, size);
+                    // Ray from eye through (chest + dir * R) intersected halfway to the leader
+                    float halfDiam = expectedHeights * .5f * h;
+                    var edgeRight = Vector3.Lerp(eye, chest + Vector3.right * halfDiam, .5f);
+                    var edgeUp = Vector3.Lerp(eye, chest + Vector3.up * halfDiam, .5f);
+                    var inRight = Vector3.Lerp(eye, chest + Vector3.right * (halfDiam * .85f), .5f);
+                    var inUp = Vector3.Lerp(eye, chest + Vector3.up * (halfDiam * .85f), .5f);
 
-            Assert.That(sNear, Is.EqualTo(.50f).Within(.02f), "near zoom");
-            Assert.That(sFar, Is.EqualTo(sNear).Within(.01f), "far zoom matches near zoom");
-            Assert.That(sNarrow, Is.EqualTo(sNear).Within(.01f), "narrow FOV matches");
-            Assert.That(sWide, Is.EqualTo(sNear).Within(.01f), "wide FOV matches");
-            Assert.That(s43, Is.EqualTo(sNear).Within(.01f), "4:3 aspect matches 16:9");
+                    Assert.That(ThirdPersonView.SeeThroughKeep(edgeRight, Vector3.back, frame), Is.EqualTo(1f).Within(1e-4f), $"{size} z={zoom}: right at {expectedHeights}h diameter");
+                    Assert.That(ThirdPersonView.SeeThroughKeep(edgeUp, Vector3.back, frame), Is.EqualTo(1f).Within(1e-4f), $"{size} z={zoom}: up at {expectedHeights}h diameter");
+                    Assert.That(ThirdPersonView.SeeThroughKeep(inRight, Vector3.back, frame), Is.LessThan(1f), $"{size} z={zoom}: inside right fades");
+                    Assert.That(ThirdPersonView.SeeThroughKeep(inUp, Vector3.back, frame), Is.LessThan(1f), $"{size} z={zoom}: inside up fades");
+                    Assert.That(frame.From.w, Is.LessThan(prevRadius), $"{size} z={zoom}: shrinks on screen as zoom increases");
+                    prevRadius = frame.From.w;
+                }
+            }
+
+            // At zoom 1x (5.3h boom, 50 deg FOV: viewport height is 4.94h), the upper screen-area clamp engages so
+            // Small (6%) < Normal (11%) < Large (20% = B104 Small) stay distinct and never cover half the view
+            var z1Small = MakeCamera(zoom: 1f, pitchDeg: 0f, size: SeeThroughSize.Small);
+            var z1Normal = MakeCamera(zoom: 1f, pitchDeg: 0f, size: SeeThroughSize.Normal);
+            var z1Large = MakeCamera(zoom: 1f, pitchDeg: 0f, size: SeeThroughSize.Large);
+            Assert.That(z1Small.From.w, Is.LessThan(z1Normal.From.w), "zoom 1: Small < Normal");
+            Assert.That(z1Normal.From.w, Is.LessThan(z1Large.From.w), "zoom 1: Normal < Large");
+            Assert.That(MeasureScreenShare(z1Small, aspect, z1Small.Fwd.w * .5f), Is.EqualTo(.06f).Within(.01f), "zoom 1: Small capped at 6%");
+            Assert.That(MeasureScreenShare(z1Normal, aspect, z1Normal.Fwd.w * .5f), Is.EqualTo(.11f).Within(.01f), "zoom 1: Normal capped at 11%");
+            Assert.That(MeasureScreenShare(z1Large, aspect, z1Large.Fwd.w * .5f), Is.EqualTo(.20f).Within(.015f), "zoom 1: Large capped at 20% (B104 Small)");
+
+            // Unclamped zoom 1 when FOV is wide enough that 6h fits inside the 11% clamp: diameter is exact 6 heights
+            var wideZ1 = MakeCamera(zoom: 1f, fov: 100f, aspect: 16f / 9f, pitchDeg: 0f, size: SeeThroughSize.Normal);
+            float wideDist = CameraModes.ThirdBoomHeights * h;
+            var wideEye = pivot - Vector3.forward * wideDist;
+            var wideEdge = Vector3.Lerp(wideEye, chest + Vector3.right * (3f * h), .5f);
+            var wideIn = Vector3.Lerp(wideEye, chest + Vector3.right * (2.6f * h), .5f);
+            Assert.That(ThirdPersonView.SeeThroughKeep(wideEdge, Vector3.back, wideZ1), Is.EqualTo(1f).Within(1e-4f), "wide zoom 1: exact 6h edge");
+            Assert.That(ThirdPersonView.SeeThroughKeep(wideIn, Vector3.back, wideZ1), Is.LessThan(1f), "wide zoom 1: inside 6h fades");
+
+            // Off / radius 0 (Game mode and every other camera)
+            var off = ThirdPersonView.SeeThroughFrame.Off;
+            Assert.That(ThirdPersonView.SeeThroughKeep(new Vector3(0, 10, -30), Vector3.back, off), Is.EqualTo(1f), "off keeps 1");
+            var zeroDiam = ThirdPersonView.MakeSeeThrough(new Vector3(0, 10, -90), Vector3.right, Vector3.up, Vector3.forward,
+                50f, aspect, new Vector3(0, 10, 0), 0f, h, 0f, .20f);
+            Assert.That(zeroDiam.From.w, Is.EqualTo(0f), "diameter 0 produces radius 0");
+            Assert.That(ThirdPersonView.SeeThroughKeep(new Vector3(0, 10, -30), Vector3.back, zeroDiam), Is.EqualTo(1f), "diameter 0 keeps 1");
+        }
+
+        [Test]
+        public void UpperAndLowerClampsHoldAtNearestAndMaxZoom()
+        {
+            // Nearest zoom (MinZoom = 0.45x): upper screen-area cap holds at every aspect, and a wall in front still fades
+            foreach (float aspect in new[] { 16f / 9f, 21f / 9f, 4f / 3f, 9f / 16f })
+            {
+                var nearLarge = MakeCamera(zoom: ThirdPersonView.MinZoom, aspect: aspect, pitchDeg: 0f, size: SeeThroughSize.Large);
+                float share = MeasureScreenShare(nearLarge, aspect, nearLarge.Fwd.w * .5f);
+                Assert.That(share, Is.LessThanOrEqualTo(.215f), $"near zoom aspect {aspect:F2}: Large never exceeds 20%");
+                var wall = PointAtScreen(nearLarge, nearLarge.Right.w, nearLarge.Up.w, nearLarge.Fwd.w * .5f);
+                Assert.That(ThirdPersonView.SeeThroughKeep(wall, Vector3.back, nearLarge),
+                    Is.EqualTo(ThirdPersonView.SeeKeep).Within(.01f), $"near zoom aspect {aspect:F2}: wall in front fades");
+            }
+
+            // Max zoom (MaxZoom = 10x): stays within upper/lower clamps; wide FOV at max zoom hits lower radius clamp
+            var maxNormal = MakeCamera(zoom: ThirdPersonView.MaxZoom, fov: 50f, aspect: 16f / 9f, pitchDeg: 0f, size: SeeThroughSize.Normal);
+            Assert.That(maxNormal.From.w, Is.GreaterThanOrEqualTo(ThirdPersonView.SeeMinScreenRadius), "max zoom: at or above min radius");
+            Assert.That(MeasureScreenShare(maxNormal, 16f / 9f, maxNormal.Fwd.w * .5f), Is.LessThan(.02f), "max zoom: small circle on screen");
+
+            var maxWideSmall = MakeCamera(zoom: ThirdPersonView.MaxZoom, fov: 90f, aspect: 16f / 9f, pitchDeg: 0f, size: SeeThroughSize.Small);
+            Assert.That(maxWideSmall.From.w, Is.EqualTo(ThirdPersonView.SeeMinScreenRadius).Within(1e-5f), "max zoom wide FOV: lower clamp holds");
+            var wallFar = PointAtScreen(maxWideSmall, maxWideSmall.Right.w, maxWideSmall.Up.w, maxWideSmall.Fwd.w * .5f);
+            Assert.That(ThirdPersonView.SeeThroughKeep(wallFar, Vector3.back, maxWideSmall),
+                Is.EqualTo(ThirdPersonView.SeeKeep).Within(.01f), "max zoom: wall in front still fades");
+        }
+
+        [Test]
+        public void SettingsLabelsDefaultsAndOldNamesMapOver()
+        {
+            Assert.That(ThirdPersonView.SeeSizeNames, Is.EqualTo(new[] { "Small", "Normal", "Large" }));
+            Assert.That(CameraModes.SeeThroughSize, Is.EqualTo(SeeThroughSize.Normal), "default is Normal");
+            Assert.That((int)SeeThroughSize.Small, Is.EqualTo(0));
+            Assert.That((int)SeeThroughSize.Normal, Is.EqualTo(1));
+            Assert.That((int)SeeThroughSize.Large, Is.EqualTo(2));
+
+            Assert.That(ThirdPersonView.ParseSeeThroughSize("Half the view"), Is.EqualTo(SeeThroughSize.Normal), "B104 label maps to Normal");
+            Assert.That(ThirdPersonView.ParseSeeThroughSize("half the view"), Is.EqualTo(SeeThroughSize.Normal));
+            Assert.That(ThirdPersonView.ParseSeeThroughSize("Half"), Is.EqualTo(SeeThroughSize.Normal), "B104 enum name maps to Normal");
+            Assert.That(ThirdPersonView.ParseSeeThroughSize("half-the-view"), Is.EqualTo(SeeThroughSize.Normal));
+            Assert.That(ThirdPersonView.ParseSeeThroughSize("Normal"), Is.EqualTo(SeeThroughSize.Normal));
+            Assert.That(ThirdPersonView.ParseSeeThroughSize("Small"), Is.EqualTo(SeeThroughSize.Small));
+            Assert.That(ThirdPersonView.ParseSeeThroughSize("Large"), Is.EqualTo(SeeThroughSize.Large));
+            Assert.That(ThirdPersonView.ParseSeeThroughSize("0"), Is.EqualTo(SeeThroughSize.Small));
+            Assert.That(ThirdPersonView.ParseSeeThroughSize("1"), Is.EqualTo(SeeThroughSize.Normal));
+            Assert.That(ThirdPersonView.ParseSeeThroughSize("2"), Is.EqualTo(SeeThroughSize.Large));
+            Assert.That(ThirdPersonView.ParseSeeThroughSize(null), Is.EqualTo(SeeThroughSize.Normal));
+            Assert.That(ThirdPersonView.ParseSeeThroughSize(""), Is.EqualTo(SeeThroughSize.Normal));
+            Assert.That(ThirdPersonView.ParseSeeThroughSize("unknown", SeeThroughSize.Large), Is.EqualTo(SeeThroughSize.Large));
         }
 
         [Test]
         public void TheFloorStaysWholeWhileWallsRoofsAndCeilingsFade()
         {
-            var frame = MakeCamera(distance: 90f, fov: 50f, aspect: 16f / 9f, pitchDeg: 18f, size: SeeThroughSize.Large);
+            var frame = MakeCamera(zoom: 1f, fov: 50f, aspect: 16f / 9f, pitchDeg: 18f, size: SeeThroughSize.Large);
             var eye = new Vector3(frame.From.x, frame.From.y, frame.From.z);
             float h = 18f;
 
-            // Ground directly in front of the leader inside the fade ellipse stays completely whole
-            var onFloor = new Vector3(0, 0f, -35f);
+            // Ground directly in front of the leader inside the fade circle stays completely whole
+            var onFloor = new Vector3(0, 0f, -20f);
             Assert.That(ThirdPersonView.SeeThroughKeep(onFloor, Vector3.up, frame), Is.EqualTo(1f), "flat floor at feet");
-            Assert.That(ThirdPersonView.SeeThroughKeep(new Vector3(0, -10f, -35f), Vector3.up, frame), Is.EqualTo(1f), "water/ground below feet");
-            Assert.That(ThirdPersonView.SeeThroughKeep(new Vector3(0, h * .10f, -35f), new Vector3(0, .9f, -.43f), frame), Is.EqualTo(1f), "gentle sloped ground near feet");
+            Assert.That(ThirdPersonView.SeeThroughKeep(new Vector3(0, -10f, -20f), Vector3.up, frame), Is.EqualTo(1f), "water/ground below feet");
+            Assert.That(ThirdPersonView.SeeThroughKeep(new Vector3(0, h * .10f, -20f), new Vector3(0, .9f, -.43f), frame), Is.EqualTo(1f), "gentle sloped ground near feet");
             Assert.That(ThirdPersonView.SeeThroughKeep(onFloor, Vector3.down, frame), Is.EqualTo(1f), "double-sided floor with flipped normal viewed from above");
 
             // Vertical walls at the same spot (even down at floor height) fade cleanly
-            Assert.That(ThirdPersonView.SeeThroughKeep(new Vector3(0, 0f, -35f), Vector3.back, frame),
+            Assert.That(ThirdPersonView.SeeThroughKeep(new Vector3(0, 0f, -20f), Vector3.back, frame),
                 Is.LessThan(.5f), "vertical wall base at floor height fades");
-            Assert.That(ThirdPersonView.SeeThroughKeep(new Vector3(0, h * .6f, -35f), Vector3.back, frame),
+            Assert.That(ThirdPersonView.SeeThroughKeep(new Vector3(0, h * .6f, -20f), Vector3.back, frame),
                 Is.EqualTo(ThirdPersonView.SeeKeep).Within(.05f), "vertical wall at chest height fades");
 
             // Upward-facing hut/house roofs above the leader fade so roofs don't block the view
-            var onRoof = PointAtNdc(frame, frame.Right.w, frame.Up.w + .2f, frame.Fwd.w * .5f);
+            var onRoof = PointAtScreen(frame, frame.Right.w, frame.Up.w + .2f, frame.Fwd.w * .5f);
             onRoof.y = h * 1.6f;
             Assert.That(ThirdPersonView.SeeThroughKeep(onRoof, Vector3.up, frame),
                 Is.LessThan(.5f), "upward-facing roof well above feet fades");
 
             // Downward-facing underside/ceiling viewed from below (eye lower than surface) fades
-            var lowCam = MakeCamera(distance: 90f, fov: 50f, aspect: 16f / 9f, pitchDeg: -10f, size: SeeThroughSize.Half);
+            var lowCam = MakeCamera(zoom: 1f, fov: 50f, aspect: 16f / 9f, pitchDeg: -10f, size: SeeThroughSize.Normal);
             var underBridge = new Vector3(0, lowCam.From.y + 8f, -35f);
             Assert.That(ThirdPersonView.SeeThroughKeep(underBridge, Vector3.down, lowCam),
                 Is.LessThan(.5f), "ceiling/underside viewed from below fades");
@@ -344,7 +463,7 @@ namespace FFXU.Tests
         public void TheLeaderAndWhatIsBehindStayWholeAndTheEdgeIsSoft()
         {
             float h = 18f;
-            var frame = MakeCamera(distance: 90f, fov: 50f, aspect: 16f / 9f, pitchDeg: 15f, size: SeeThroughSize.Half, leaderHeight: h);
+            var frame = MakeCamera(zoom: 1f, fov: 50f, aspect: 16f / 9f, pitchDeg: 15f, size: SeeThroughSize.Normal, leaderHeight: h);
             var chest = new Vector3(0, h * .6f, 0);
             var head = new Vector3(0, h, 0);
             var feet = Vector3.zero;
@@ -359,7 +478,7 @@ namespace FFXU.Tests
             Assert.That(ThirdPersonView.SeeThroughKeep(new Vector3(frame.From.x, frame.From.y, frame.From.z) - fwd * 10f, Vector3.back, frame), Is.EqualTo(1f), "behind the camera");
 
             // Even at steep top-down pitch (70°), the leader's head stays whole
-            var steep = MakeCamera(distance: 90f, fov: 50f, aspect: 16f / 9f, pitchDeg: 70f, size: SeeThroughSize.Large, leaderHeight: h);
+            var steep = MakeCamera(zoom: 1f, fov: 50f, aspect: 16f / 9f, pitchDeg: 70f, size: SeeThroughSize.Large, leaderHeight: h);
             Assert.That(ThirdPersonView.SeeThroughKeep(head, Vector3.back, steep), Is.EqualTo(1f), "head kept at 70 deg pitch");
 
             // Soft edge rises monotonically from centre out to radius
@@ -369,7 +488,7 @@ namespace FFXU.Tests
             for (int i = 0; i <= 12; i++)
             {
                 float frac = i / 10f;
-                var p = PointAtNdc(frame, cx + frac * r, cy, midZ);
+                var p = PointAtScreen(frame, cx + frac * r, cy, midZ);
                 float k = ThirdPersonView.SeeThroughKeep(p, Vector3.back, frame);
                 Assert.That(k, Is.GreaterThanOrEqualTo(prev - 1e-5f), $"rises out from centre ({frac:F1}r)");
                 prev = k;
