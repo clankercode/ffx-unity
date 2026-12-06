@@ -86,7 +86,7 @@ namespace FFXU.Tests.EditMode
             Assert.That(d1c.NeedsMidpointCompute, Is.False);
             Assert.That(d1c.DisplayKey, Is.EqualTo(d1b.DisplayKey));
 
-            // Last frame (frame 2, atEnd = true): plays prev (1) -> mid (1.5) -> then holds final frame (2)
+            // Last frame (frame 2, atEnd = true): plays prev (1) -> mid (1.5) -> then holds final frame (2) on exact 60 Hz cadence
             double t2 = 2.0 * period;
             var d2a = sched.Update(2, fps, t2, dt60, atEnd: true, fgActive: true);
             Assert.That(d2a.Slot, Is.EqualTo(MovieFrameSlot.Previous));
@@ -96,7 +96,7 @@ namespace FFXU.Tests.EditMode
             Assert.That(d2b.Slot, Is.EqualTo(MovieFrameSlot.Midpoint));
             Assert.That(d2b.IsGenerated, Is.True);
 
-            var d2c = sched.Update(2, fps, t2 + period + 0.001, dt60, atEnd: true, fgActive: true);
+            var d2c = sched.Update(2, fps, t2 + 2.0 * dt60, dt60, atEnd: true, fgActive: true);
             Assert.That(d2c.Slot, Is.EqualTo(MovieFrameSlot.Current));
             Assert.That(d2c.SourceFrame, Is.EqualTo(2));
             Assert.That(d2c.ShownMovieTime, Is.EqualTo(2.0 / fps).Within(1e-6));
@@ -134,11 +134,14 @@ namespace FFXU.Tests.EditMode
             Assert.That(MovieFrameGenSettings.ShouldGenerate(true, MovieFrameGenMode.Fsr3, 1.0, false, false, true, false), Is.False);
             Assert.That(MovieFrameGenSettings.EffectiveMode(classicLook: true, savedEnabled: true, cliOverride: MovieFrameGenMode.Fsr3), Is.EqualTo(MovieFrameGenMode.Off));
 
-            // Paused, seeking, unsupported GPU, budget exceeded
+            // Paused, seeking, unsupported GPU, budget exceeded, or already high-fps replacement movie
             Assert.That(MovieFrameGenSettings.ShouldGenerate(false, MovieFrameGenMode.Fsr3, 1.0, true, false, true, false), Is.False);
             Assert.That(MovieFrameGenSettings.ShouldGenerate(false, MovieFrameGenMode.Fsr3, 1.0, false, true, true, false), Is.False);
             Assert.That(MovieFrameGenSettings.ShouldGenerate(false, MovieFrameGenMode.Fsr3, 1.0, false, false, false, false), Is.False);
             Assert.That(MovieFrameGenSettings.ShouldGenerate(false, MovieFrameGenMode.Fsr3, 1.0, false, false, true, true), Is.False);
+            Assert.That(MovieFrameGenSettings.ShouldGenerate(false, MovieFrameGenMode.Fsr3, 1.0, false, false, true, false, sourceFrameRate: 60.0), Is.False);
+            Assert.That(MovieFrameGenSettings.ShouldGenerate(false, MovieFrameGenMode.Fsr3, 1.0, false, false, true, false, sourceFrameRate: 59.94), Is.False);
+            Assert.That(MovieFrameGenSettings.ShouldGenerate(false, MovieFrameGenMode.Fsr3, 1.0, false, false, true, false, sourceFrameRate: 30000.0 / 1001.0), Is.True);
 
             // Decoder lead matches 1 source frame when active and 0 when off
             Assert.That(MovieFrameGenSettings.DecoderLeadSeconds(true, 30000.0 / 1001.0), Is.EqualTo(1001.0 / 30000.0).Within(1e-6));
@@ -263,6 +266,71 @@ namespace FFXU.Tests.EditMode
                 view?.Dispose();
                 if (host != null) UnityEngine.Object.DestroyImmediate(host);
             }
+        }
+
+        [Test]
+        public void BudgetGuardBacksOffLatchesWithoutStutterLoopAndResetsOnNewMovie()
+        {
+            var guard = new FrameBudgetGuard();
+
+            // Trip 1: recovers after RecoverCount clean frames
+            for (int i = 0; i < FrameBudgetGuard.TripCount; i++)
+                guard.Observe(FrameBudgetGuard.OverBudgetMs + 4.0, false);
+            Assert.That(guard.FallbackActive, Is.True);
+            Assert.That(guard.Latched, Is.False);
+            Assert.That(guard.TripEvents, Is.EqualTo(1));
+
+            for (int i = 0; i < FrameBudgetGuard.RecoverCount - 1; i++)
+                guard.Observe(16.6, false, pairCompleted: false);
+            Assert.That(guard.FallbackActive, Is.True);
+            guard.Observe(16.6, false, pairCompleted: false);
+            Assert.That(guard.FallbackActive, Is.False, "transient spike recovers after RecoverCount clean frames");
+
+            // Trip 2: exponential backoff requires 2x RecoverCount clean frames
+            for (int i = 0; i < FrameBudgetGuard.TripCount; i++)
+                guard.Observe(FrameBudgetGuard.OverBudgetMs + 4.0, false);
+            Assert.That(guard.FallbackActive, Is.True);
+            Assert.That(guard.Latched, Is.False);
+            for (int i = 0; i < FrameBudgetGuard.RecoverCount; i++)
+                guard.Observe(16.6, false, pairCompleted: false);
+            Assert.That(guard.FallbackActive, Is.True, "second trip doubles cooldown");
+            for (int i = 0; i < FrameBudgetGuard.RecoverCount; i++)
+                guard.Observe(16.6, false, pairCompleted: false);
+            Assert.That(guard.FallbackActive, Is.False);
+
+            // Trip 3: latches for the rest of the movie so a slow box never enters a stutter loop
+            for (int i = 0; i < FrameBudgetGuard.TripCount; i++)
+                guard.Observe(FrameBudgetGuard.OverBudgetMs + 4.0, false);
+            Assert.That(guard.FallbackActive, Is.True);
+            Assert.That(guard.Latched, Is.True);
+            for (int i = 0; i < FrameBudgetGuard.RecoverCount * 10; i++)
+                guard.Observe(10.0, false, pairCompleted: false);
+            Assert.That(guard.FallbackActive, Is.True, "latched fallback stays off until movie closes");
+
+            // Reset (movie close / new movie) clears the latch
+            guard.Reset();
+            Assert.That(guard.FallbackActive, Is.False);
+            Assert.That(guard.Latched, Is.False);
+            Assert.That(guard.TripEvents, Is.EqualTo(0));
+
+            // Missed midpoint streak ignores intermediate refreshes (pairCompleted: false)
+            for (int i = 0; i < FrameBudgetGuard.TripCount; i++)
+            {
+                guard.Observe(20.0, missedMidpoint: true, pairCompleted: true);
+                guard.Observe(20.0, missedMidpoint: false, pairCompleted: false);
+            }
+            Assert.That(guard.FallbackActive, Is.True, "intermediate display ticks must not reset missed-midpoint streak");
+        }
+
+        [Test]
+        public void SeekGateIsInFlightExpiresIfSeekNeverLands()
+        {
+            var gate = new FFXU.Runtime.Media.MovieView.SeekGate();
+            Assert.That(gate.IsInFlight(0.0), Is.False);
+            Assert.That(gate.Due(-5.0, 10.0, follow: true, paused: false, rate: 1.0), Is.True);
+            Assert.That(gate.IsInFlight(10.2), Is.True);
+            Assert.That(gate.IsInFlight(10.0 + FFXU.Runtime.Media.MovieView.SeekGate.InFlight + 0.01), Is.False,
+                "a lost seekCompleted event must not leave FG disabled forever");
         }
     }
 }

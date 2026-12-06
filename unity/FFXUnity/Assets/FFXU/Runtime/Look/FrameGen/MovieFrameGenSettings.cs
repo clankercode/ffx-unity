@@ -71,8 +71,8 @@ namespace FFXU.Runtime.Looks.FrameGen
 
         /// <summary>
         /// Whether live frame generation should run for the current update. Falls back to plain 30 fps in Classic,
-        /// when Off, at any game speed other than 1x, while paused, while seeking, when compute shaders are
-        /// unavailable, or when the frame-budget guard has tripped.
+        /// when Off, at any game speed other than 1x, for movies already at &gt;= 45 fps, while paused, while seeking,
+        /// when compute shaders are unavailable, or when the frame-budget guard has tripped.
         /// </summary>
         public static bool ShouldGenerate(
             bool classicLook,
@@ -81,12 +81,14 @@ namespace FFXU.Runtime.Looks.FrameGen
             bool paused,
             bool seeking,
             bool gpuSupported,
-            bool budgetFallback)
+            bool budgetFallback,
+            double sourceFrameRate = 30.0)
         {
             if (classicLook || mode == MovieFrameGenMode.Off) return false;
             if (!gpuSupported || budgetFallback) return false;
             if (paused || seeking) return false;
             if (!double.IsFinite(runningSpeed) || Math.Abs(runningSpeed - 1.0) > 0.01) return false;
+            if (double.IsFinite(sourceFrameRate) && sourceFrameRate >= 45.0) return false;
             return true;
         }
 
@@ -257,9 +259,10 @@ namespace FFXU.Runtime.Looks.FrameGen
             }
 
             double elapsed = Math.Max(0.0, now - _pairArrivedAt);
+            double clampedDt = double.IsFinite(dt) && dt > 0.0 ? Math.Min(dt, 0.5 * period) : 0.0;
 
             // At the final frame of a non-looping movie, play prev -> mid -> curr so the true last frame is shown and held.
-            if (atEnd && elapsed >= period)
+            if (atEnd && elapsed + 0.5 * clampedDt >= period)
             {
                 return new MidpointDecision(
                     MovieFrameSlot.Current,
@@ -299,21 +302,24 @@ namespace FFXU.Runtime.Looks.FrameGen
 
     /// <summary>
     /// Guards against stuttering when a GPU/system cannot sustain 60 fps: trips fallback to plain 30 fps
-    /// if several consecutive frames exceed the budget or miss their midpoint window, and allows recovery
-    /// once frame times settle back below the recovery threshold.
+    /// if several consecutive frames exceed the budget or miss their midpoint window, recovers with
+    /// exponential backoff after transient spikes, and latches fallback for the rest of the movie after
+    /// <see cref="MaxTripsBeforeLatch"/> trips so a genuinely slow box never enters a stutter loop.
     /// </summary>
     public sealed class FrameBudgetGuard
     {
         public const double OverBudgetMs = 24.0;
         public const double RecoverMs = 18.0;
         public const int TripCount = 8;
-        public const int RecoverCount = 30;
+        public const int RecoverCount = 120;
+        public const int MaxTripsBeforeLatch = 3;
 
         private int _overStreak;
         private int _goodStreak;
         private int _missedMidpointStreak;
 
         public bool FallbackActive { get; private set; }
+        public bool Latched { get; private set; }
         public int TripEvents { get; private set; }
 
         public void Reset()
@@ -322,12 +328,17 @@ namespace FFXU.Runtime.Looks.FrameGen
             _goodStreak = 0;
             _missedMidpointStreak = 0;
             FallbackActive = false;
+            Latched = false;
+            TripEvents = 0;
         }
 
-        public void Observe(double frameWorkMs, bool missedMidpoint)
+        public void Observe(double frameWorkMs, bool missedMidpoint, bool pairCompleted = true)
         {
-            if (missedMidpoint) _missedMidpointStreak++;
-            else _missedMidpointStreak = 0;
+            if (pairCompleted)
+            {
+                if (missedMidpoint) _missedMidpointStreak++;
+                else _missedMidpointStreak = 0;
+            }
 
             if (!FallbackActive)
             {
@@ -338,17 +349,20 @@ namespace FFXU.Runtime.Looks.FrameGen
                 {
                     FallbackActive = true;
                     TripEvents++;
+                    if (TripEvents >= MaxTripsBeforeLatch)
+                        Latched = true;
                     _overStreak = 0;
                     _missedMidpointStreak = 0;
                     _goodStreak = 0;
                 }
             }
-            else
+            else if (!Latched)
             {
                 if (frameWorkMs > 0.0 && frameWorkMs < RecoverMs) _goodStreak++;
                 else _goodStreak = 0;
 
-                if (_goodStreak >= RecoverCount)
+                int needed = RecoverCount << Math.Min(Math.Max(0, TripEvents - 1), 2);
+                if (_goodStreak >= needed)
                 {
                     FallbackActive = false;
                     _goodStreak = 0;

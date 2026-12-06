@@ -105,6 +105,7 @@ namespace FFXU.Runtime.Media
         private readonly MidpointSchedule _midpoint = new();
         private readonly FrameBudgetGuard _fgBudget = new();
         private long _lastFgVideoFrame = -1;
+        private bool _fgHasIngested;
         private bool _fgWasActive;
         private bool _fgBudgetLogged;
         private MovieClipRecorder? _clipRecorder;
@@ -161,6 +162,7 @@ namespace FFXU.Runtime.Media
             root.RegisterCallback<GeometryChangedEvent>(e => Resize(e.newRect.width, e.newRect.height));
             _clipDir = GameSettings.Arg("movie-clip");
             LiveLook.Changed += OnLookChanged;
+            MovieFrameGenRuntime.Changed += OnFrameGenModeChanged;
         }
 
         private void OnLookChanged(bool classic)
@@ -168,11 +170,33 @@ namespace FFXU.Runtime.Media
             if (classic) ReleaseFrameGen();
         }
 
+        private void OnFrameGenModeChanged(MovieFrameGenMode mode)
+        {
+            if (mode == MovieFrameGenMode.Off) ReleaseFrameGen();
+        }
+
+        private void ResetFrameGenHistory()
+        {
+            _frameGen?.ResetHistory();
+            _midpoint.Reset();
+            _lastFgVideoFrame = -1;
+            _fgHasIngested = false;
+            LastFrameGenerated = false;
+        }
+
         private void ReleaseFrameGen()
         {
+            if (_image != null && _frameGen != null
+                && (_image.image == _frameGen.PreviousFrame
+                    || _image.image == _frameGen.CurrentFrame
+                    || _image.image == _frameGen.InterpolatedFrame))
+            {
+                _image.image = _video != null && _video.isPrepared ? _video.texture : null;
+            }
             _frameGen?.ReleaseWorkingRts();
             _midpoint.Reset();
             _lastFgVideoFrame = -1;
+            _fgHasIngested = false;
             _fgWasActive = false;
             LastFrameGenerated = false;
         }
@@ -369,10 +393,23 @@ namespace FFXU.Runtime.Media
             // so advance the decoder target by +1 source frame to keep the shown picture locked to the heard sound clock.
             var fgMode = MovieFrameGenRuntime.Effective;
             bool fgGpuSupported = fgMode != MovieFrameGenMode.Off && !LiveLook.Classic && MovieFrameGenResources.IsSupported;
-            bool fgActive = MovieFrameGenSettings.ShouldGenerate(
-                LiveLook.Classic, fgMode, speed, paused, _seek.IsInFlight,
-                fgGpuSupported, _fgBudget.FallbackActive);
-            if (!fgActive && _fgWasActive) ReleaseFrameGen();
+            bool seekInFlight = _seek.IsInFlight(now);
+            bool fgEligible = MovieFrameGenSettings.ShouldGenerate(
+                LiveLook.Classic, fgMode, speed, paused, seekInFlight,
+                fgGpuSupported, budgetFallback: false, sourceFrameRate: _video.frameRate);
+            bool fgActive = fgEligible && !_fgBudget.FallbackActive;
+
+            if (fgMode == MovieFrameGenMode.Off || LiveLook.Classic)
+            {
+                if (_frameGen != null && _frameGen.HasAllocatedResources) ReleaseFrameGen();
+                else if (_fgWasActive) ResetFrameGenHistory();
+            }
+            else if (!fgActive && _fgWasActive)
+            {
+                // Transient pause or seek keeps RTs resident to avoid GPU allocation thrash; speed != 1x or budget fallback frees them.
+                if (paused || seekInFlight) ResetFrameGenHistory();
+                else ReleaseFrameGen();
+            }
             _fgWasActive = fgActive;
 
             double fgLead = MovieFrameGenSettings.DecoderLeadSeconds(fgActive, _video.frameRate);
@@ -395,7 +432,11 @@ namespace FFXU.Runtime.Media
                 _video.time = to;
                 Seeks++;
                 lead = _video.time - decoderTarget;
-                if (fgActive) { _frameGen?.ResetHistory(); _midpoint.Reset(); _lastFgVideoFrame = -1; }
+                if (fgActive)
+                {
+                    ResetFrameGenHistory();
+                    fgActive = false;
+                }
             }
             float playbackSpeed = onSound ? FollowSpeed(rate, lead) : DecoderSpeed(follow, rate, lead);
             if (_video.canSetPlaybackSpeed && Math.Abs(_video.playbackSpeed - playbackSpeed) > .002f)
@@ -420,29 +461,30 @@ namespace FFXU.Runtime.Media
                 double shownTime = _video.frameRate > 0 ? _video.frame / _video.frameRate : 0.0;
                 bool generated = false;
                 long sourceFrame = _video.frame;
+                bool capAllows60 = Application.targetFrameRate <= 0 || Application.targetFrameRate >= 50;
 
                 if (fgActive)
                 {
                     long vf = _video.frame;
                     bool isNew = vf != _lastFgVideoFrame;
                     bool consecutive = _lastFgVideoFrame >= 0 && vf == _lastFgVideoFrame + 1;
-                    bool ingested = true;
                     if (isNew)
                     {
-                        ingested = FrameGen.IngestSourceFrame(_video.texture, consecutive);
+                        _fgHasIngested = FrameGen.IngestSourceFrame(_video.texture, consecutive);
                         _lastFgVideoFrame = vf;
                     }
-                    if (ingested)
+                    if (_fgHasIngested)
                     {
                         var dec = _midpoint.Update(vf, _video.frameRate, now, Time.unscaledDeltaTime, atEnd, true);
-                        bool capAllows60 = Application.targetFrameRate <= 0 || Application.targetFrameRate >= 50;
                         if (capAllows60 && !paused)
                         {
-                            _fgBudget.Observe(Time.unscaledDeltaTime * 1000.0, _midpoint.LastPairMissedMidpoint);
+                            _fgBudget.Observe(Time.unscaledDeltaTime * 1000.0, _midpoint.LastPairMissedMidpoint, pairCompleted: isNew);
                             if (_fgBudget.FallbackActive && !_fgBudgetLogged)
                             {
                                 _fgBudgetLogged = true;
-                                Debug.LogWarning("ffx: movie-fg: frame budget exceeded; falling back to plain 30 fps");
+                                Debug.LogWarning(_fgBudget.Latched
+                                    ? "ffx: movie-fg: frame budget exceeded repeatedly; staying at plain 30 fps for this movie"
+                                    : "ffx: movie-fg: frame budget exceeded; falling back to plain 30 fps");
                             }
                         }
                         if (dec.NeedsMidpointCompute)
@@ -462,6 +504,15 @@ namespace FFXU.Runtime.Media
                 else
                 {
                     _midpoint.Update(_video.frame, _video.frameRate, now, Time.unscaledDeltaTime, atEnd, false);
+                    if (fgEligible && _fgBudget.FallbackActive && capAllows60 && !paused)
+                    {
+                        _fgBudget.Observe(Time.unscaledDeltaTime * 1000.0, missedMidpoint: false, pairCompleted: false);
+                        if (!_fgBudget.FallbackActive)
+                        {
+                            _fgBudgetLogged = false;
+                            Debug.Log("ffx: movie-fg: frame times recovered; resuming 60 fps interpolation");
+                        }
+                    }
                 }
 
                 ShownMovieTime = shownTime;
@@ -634,8 +685,8 @@ namespace FFXU.Runtime.Media
 
             /// <summary>Wall seconds the last seek took to land (negative before the first).</summary>
             public double LastTook { get; private set; } = -1;
-            /// <summary>True while a seek issued by this gate is still in flight.</summary>
-            public bool IsInFlight => _issued >= 0;
+            /// <summary>True while a seek issued by this gate is still in flight (bounded by <see cref="InFlight"/>).</summary>
+            public bool IsInFlight(double now) => _issued >= 0 && now - _issued < InFlight;
 
             /// <summary>A new decode: seek at once when due. The learned seek time stays (it belongs to the decoder).</summary>
             public void Reset() => (_next, _issued, _landed, _refining) = (0, -1, double.NegativeInfinity, false);
@@ -844,6 +895,7 @@ namespace FFXU.Runtime.Media
         {
             if (Instance == this) Instance = null;
             LiveLook.Changed -= OnLookChanged;
+            MovieFrameGenRuntime.Changed -= OnFrameGenModeChanged;
             _video.errorReceived -= OnError;
             _video.seekCompleted -= OnSeekCompleted;
             Mute(false);
