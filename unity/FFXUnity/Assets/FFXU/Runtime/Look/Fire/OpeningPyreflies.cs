@@ -23,6 +23,7 @@ namespace FFXU.Runtime.Looks.Fire
         };
 
         private readonly PyreSmoke? _explicitSmoke;
+        private readonly Func<bool>? _cutProvider;
         private readonly PyreflyCardTracker _tracker = new PyreflyCardTracker();
         private readonly bool[] _programActive = new bool[Keys.Length];
         private EffectDrawView? _cachedDraw;
@@ -34,10 +35,13 @@ namespace FFXU.Runtime.Looks.Fire
         private float _captureAlpha;
         private int _started;
 
-        internal OpeningPyreflies(PyreSmoke? smoke = null)
+        internal OpeningPyreflies(PyreSmoke? smoke = null, Func<bool>? cutProvider = null)
         {
             _explicitSmoke = smoke;
+            _cutProvider = cutProvider;
         }
+
+        private bool IsCutNow() => _cutProvider != null ? _cutProvider() : GameHost.Instance?.View?.Cut == true;
 
         private PyreSmoke? Smoke => _explicitSmoke ?? EffectReplacements.Find(EffectReplacements.DeathKey) as PyreSmoke;
 
@@ -93,8 +97,7 @@ namespace FFXU.Runtime.Looks.Fire
             if (!AnyProgramActive())
             {
                 var smoke = Smoke;
-                bool cut = GameHost.Instance?.View?.Cut == true;
-                if (cut) ClearAll(smoke);
+                if (IsCutNow()) ClearAll(smoke);
                 else ReleaseAll(smoke);
             }
         }
@@ -104,7 +107,7 @@ namespace FFXU.Runtime.Looks.Fire
             // If all programs already stopped and a camera cut occurs while trails are fading, clear immediately.
             if (id == null)
             {
-                if (!AnyProgramActive() && GameHost.Instance?.View?.Cut == true)
+                if (!AnyProgramActive() && IsCutNow())
                     ClearAll(Smoke);
                 return;
             }
@@ -233,8 +236,8 @@ namespace FFXU.Runtime.Looks.Fire
             smoke.NotePlacedContext(c.Camera, c.Gamma);
         }
 
-        private static float HistoryForProgram(int progIdx) =>
-            progIdx == 0 ? 0.85f : progIdx == 1 ? 0.75f : 0.70f;
+        internal static float HistoryForProgram(int progIdx) =>
+            progIdx == 0 ? 0.85f : progIdx == 1 ? 0.50f : 0.70f;
 
         private static Vector3 ComputeWander(in PyreflyCardTracker.TrackedFly t, float light)
         {

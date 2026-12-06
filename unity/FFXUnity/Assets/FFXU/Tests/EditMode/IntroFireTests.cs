@@ -727,6 +727,74 @@ public sealed class IntroFireTests
         AddSyntheticPyreflyQuad(unkeyed, unkeyedIds, "znkd06-fp17", 0uL, "", new Vector3(120f, 1f, -160f), 0.5f, new Color(0.5f, 0.5f, 0.5f, 0.7f));
         AddSyntheticPyreflyQuad(unkeyed, unkeyedIds, "znkd06-fp17", 0uL, "", new Vector3(135f, 4f, -155f), 0.5f, new Color(0.5f, 0.5f, 0.5f, 0.6f), appendToLastDraw: true);
         Assert.That(tracker.Extract(unkeyed, i => unkeyedIds[i]), Is.EqualTo(2));
+
+        // Half-degenerate quad slots (triADegen != triBDegen): must seed centroid & colour from the VALID triangle only.
+        var halfDegen = new EffectDrawView.Frame();
+        var halfIds = new List<string>();
+        {
+            // Draw 0: triA degenerate (0,0,0) with NaN position & NaN colour at vertex 0; triB valid (1,2,3).
+            int first = halfDegen.VertexCount;
+            int idxFirst = halfDegen.IndexCount;
+            halfDegen.Positions[first + 0] = new Vector3(float.NaN, 0f, 0f);
+            halfDegen.Positions[first + 1] = new Vector3(10f, 0f, 0f);
+            halfDegen.Positions[first + 2] = new Vector3(12f, 0f, 0f);
+            halfDegen.Positions[first + 3] = new Vector3(10f, 3f, 0f);
+            halfDegen.Colours[first + 0] = new Color(float.NaN, float.PositiveInfinity, 0f, 0f);
+            for (int k = 1; k < 4; k++) halfDegen.Colours[first + k] = new Color(0.5f, 0.4f, 0.3f, 0.75f);
+            halfDegen.Indices[idxFirst + 0] = 0; halfDegen.Indices[idxFirst + 1] = 0; halfDegen.Indices[idxFirst + 2] = 0;
+            halfDegen.Indices[idxFirst + 3] = 1; halfDegen.Indices[idxFirst + 4] = 2; halfDegen.Indices[idxFirst + 5] = 3;
+            halfDegen.VertexCount += 4;
+            halfDegen.IndexCount += 6;
+            halfDegen.Draws.Add(new EffectDrawView.Draw
+            {
+                Key = (0x91uL << 32) | 0x11u, Pass = EffectDrawView.PassMain, Flags = 0xA,
+                Texture = "14496_19_0_0_128_64.dds.phyre", First = first, Vertices = 4,
+                IndexFirst = idxFirst, IndexCount = 6, BlendAt = -1
+            });
+            halfIds.Add("znkd06-fp5");
+
+            // Draw 1: triA valid (0,1,2); triB degenerate (3,3,3) pointing at a distant vertex 3 that must NOT pollute centroid.
+            int first2 = halfDegen.VertexCount;
+            int idxFirst2 = halfDegen.IndexCount;
+            halfDegen.Positions[first2 + 0] = new Vector3(20f, 0f, 0f);
+            halfDegen.Positions[first2 + 1] = new Vector3(23f, 0f, 0f);
+            halfDegen.Positions[first2 + 2] = new Vector3(20f, 3f, 0f);
+            halfDegen.Positions[first2 + 3] = new Vector3(999f, 999f, 999f);
+            for (int k = 0; k < 4; k++) halfDegen.Colours[first2 + k] = new Color(0.5f, 0.4f, 0.3f, 0.65f);
+            halfDegen.Indices[idxFirst2 + 0] = 0; halfDegen.Indices[idxFirst2 + 1] = 1; halfDegen.Indices[idxFirst2 + 2] = 2;
+            halfDegen.Indices[idxFirst2 + 3] = 3; halfDegen.Indices[idxFirst2 + 4] = 3; halfDegen.Indices[idxFirst2 + 5] = 3;
+            halfDegen.VertexCount += 4;
+            halfDegen.IndexCount += 6;
+            halfDegen.Draws.Add(new EffectDrawView.Draw
+            {
+                Key = (0x92uL << 32) | 0x11u, Pass = EffectDrawView.PassMain, Flags = 0xA,
+                Texture = "14496_19_0_0_128_64.dds.phyre", First = first2, Vertices = 4,
+                IndexFirst = idxFirst2, IndexCount = 6, BlendAt = -1
+            });
+            halfIds.Add("znkd06-fp6");
+        }
+        Assert.That(tracker.Extract(halfDegen, i => halfIds[i]), Is.EqualTo(2));
+        Vector3 expectedTriB = (new Vector3(10f, 0f, 0f) + new Vector3(12f, 0f, 0f) + new Vector3(10f, 3f, 0f)) * (1f / 3f);
+        Vector3 expectedTriA = (new Vector3(20f, 0f, 0f) + new Vector3(23f, 0f, 0f) + new Vector3(20f, 3f, 0f)) * (1f / 3f);
+        Assert.That(Vector3.Distance(tracker.Observed(0).HeadPos, expectedTriB), Is.LessThan(1e-4f), "triADegen uses valid triB centroid");
+        Assert.That(tracker.Observed(0).Alpha, Is.EqualTo(0.75f).Within(1e-4f), "triADegen reads colour from valid triB");
+        Assert.That(Vector3.Distance(tracker.Observed(1).HeadPos, expectedTriA), Is.LessThan(1e-4f), "triBDegen uses valid triA centroid without pulling vertex 3");
+
+        // WriteCardCaptureLine sanitizes non-finite colour/UV floats on culled slots so JSON stays valid.
+        using (var sw = new StringWriter())
+        {
+            var dumpFrame = new EffectDrawView.Frame();
+            var dumpIds = new List<string>();
+            AddSyntheticPyreflyQuad(dumpFrame, dumpIds, "znkd06-fp5", (0xAAuL << 32) | 0x12u, "14592_19_0_0_512_256.dds.phyre",
+                new Vector3(float.NaN, 0f, 0f), 0.5f, new Color(float.NaN, float.PositiveInfinity, float.NegativeInfinity, float.NaN), culled: true);
+            dumpFrame.Uvs[0] = new Vector2(float.NaN, float.PositiveInfinity);
+            IntroFireSelfTest.WriteCardCaptureLine(sw, dumpFrame, i => dumpIds[i], 1, 0x15D, 440u, 1.25, null);
+            string jsonLine = sw.ToString();
+            Assert.That(jsonLine, Does.Not.Contain("NaN"));
+            Assert.That(jsonLine, Does.Not.Contain("Infinity"));
+            Assert.That(jsonLine, Does.Contain("[0.000,0.000,0.000,0.000]"));
+            Assert.That(jsonLine, Does.Contain("[0.0000,0.0000]"));
+        }
     }
 
     [Test]
@@ -881,6 +949,222 @@ public sealed class IntroFireTests
             Assert.That(Vector3.Distance(snap[0].FlyPos, posB), Is.LessThan(0.08f));
             Assert.That(snap[0].FlyAlpha, Is.EqualTo(0.8f).Within(1e-4f));
             Assert.That(Vector3.Distance(posAtHalf, posB), Is.GreaterThan(0.1f));
+        }
+        finally
+        {
+            smoke.Dispose();
+            Object.DestroyImmediate(camGo);
+        }
+    }
+
+    [Test]
+    public void PyreflyCardTrackerHandlesMultiUpdateGapsAndWarpGateRejection()
+    {
+        var tracker = new PyreflyCardTracker();
+        ulong keyFp5 = (0x55uL << 32) | 0x11u;
+
+        // Update 10: spawn 1 keyed fp5 fly and 1 unkeyed fp17 fly.
+        var f10 = new EffectDrawView.Frame();
+        var ids10 = new List<string>();
+        AddSyntheticPyreflyQuad(f10, ids10, "znkd06-fp5", keyFp5, "14496_19_0_0_128_64.dds.phyre", new Vector3(30f, 10f, 0f), 0.8f, new Color(0.5f, 0.43f, 0.3f, 0.7f));
+        AddSyntheticPyreflyQuad(f10, ids10, "znkd06-fp17", 0uL, "", new Vector3(100f, 5f, -150f), 0.5f, new Color(0.5f, 0.43f, 0.3f, 0.6f));
+        tracker.Ingest(f10, i => ids10[i], 10u, cut: false);
+        Assert.That(tracker.ActiveCount, Is.EqualTo(2));
+
+        uint keyedId = 0, unkeyedId = 0;
+        for (int i = 0; i < PyreflyCardTracker.MaxTracked; i++)
+        {
+            ref readonly var t = ref tracker.Slot(i);
+            if (!t.Active) continue;
+            if (t.Hi32 == 0x55u) keyedId = t.StableId;
+            else unkeyedId = t.StableId;
+        }
+        Assert.That(keyedId, Is.GreaterThan(0u));
+        Assert.That(unkeyedId, Is.GreaterThan(0u));
+
+        // Update 12 (gap = 2, 2x speed): displacements exceed 1-update gates (6.5u > 5u keyed, 2.4u > 2u unkeyed)
+        // but stay within gap-scaled gates (10u keyed, 4u unkeyed) -> both match cleanly.
+        var f12 = new EffectDrawView.Frame();
+        var ids12 = new List<string>();
+        AddSyntheticPyreflyQuad(f12, ids12, "znkd06-fp5", keyFp5, "14496_19_0_0_128_64.dds.phyre", new Vector3(36.5f, 10f, 0f), 0.8f, new Color(0.5f, 0.43f, 0.3f, 0.75f));
+        AddSyntheticPyreflyQuad(f12, ids12, "znkd06-fp17", 0uL, "", new Vector3(102.4f, 5f, -150f), 0.5f, new Color(0.5f, 0.43f, 0.3f, 0.65f));
+        tracker.Ingest(f12, i => ids12[i], 12u, cut: false);
+        Assert.That(tracker.ActiveCount, Is.EqualTo(2));
+
+        bool sawKeyed12 = false, sawUnkeyed12 = false;
+        for (int i = 0; i < PyreflyCardTracker.MaxTracked; i++)
+        {
+            ref readonly var t = ref tracker.Slot(i);
+            if (!t.Active) continue;
+            if (t.StableId == keyedId)
+            {
+                sawKeyed12 = true;
+                Assert.That(t.HasPrev, Is.True);
+                Assert.That(t.Velocity.x, Is.EqualTo(3.25f).Within(1e-3f), "velocity divides displacement by gap");
+            }
+            else if (t.StableId == unkeyedId)
+            {
+                sawUnkeyed12 = true;
+                Assert.That(t.HasPrev, Is.True);
+                Assert.That(t.Velocity.x, Is.EqualTo(1.2f).Within(1e-3f));
+            }
+        }
+        Assert.That(sawKeyed12, Is.True, "keyed fly matches across gap=2");
+        Assert.That(sawUnkeyed12, Is.True, "unkeyed fly matches across gap=2");
+
+        // Update 16 (gap = 4, 4x speed): 12u keyed step (within 15u cap) and velocity-predicted 5u unkeyed step -> both match.
+        var f16 = new EffectDrawView.Frame();
+        var ids16 = new List<string>();
+        AddSyntheticPyreflyQuad(f16, ids16, "znkd06-fp5", keyFp5, "14496_19_0_0_128_64.dds.phyre", new Vector3(48.5f, 10f, 0f), 0.8f, new Color(0.5f, 0.43f, 0.3f, 0.8f));
+        AddSyntheticPyreflyQuad(f16, ids16, "znkd06-fp17", 0uL, "", new Vector3(107.4f, 5.1f, -150f), 0.5f, new Color(0.5f, 0.43f, 0.3f, 0.7f));
+        tracker.Ingest(f16, i => ids16[i], 16u, cut: false);
+        Assert.That(tracker.ActiveCount, Is.EqualTo(2));
+
+        bool sawKeyed16 = false, sawUnkeyed16 = false;
+        for (int i = 0; i < PyreflyCardTracker.MaxTracked; i++)
+        {
+            ref readonly var t = ref tracker.Slot(i);
+            if (!t.Active) continue;
+            if (t.StableId == keyedId) sawKeyed16 = t.HasPrev && t.MissingUpdates == 0;
+            else if (t.StableId == unkeyedId) sawUnkeyed16 = t.HasPrev && t.MissingUpdates == 0;
+        }
+        Assert.That(sawKeyed16, Is.True, "keyed fly matches across gap=4");
+        Assert.That(sawUnkeyed16, Is.True, "unkeyed fly matches across gap=4");
+
+        // Update 17 (gap = 1): distant 25u jump exceeding warp gate (even with identical Hi32) must NOT warp existing flies;
+        // instead old flies enter grace (MissingUpdates == 1) and fresh flies spawn at the jumped locations.
+        var f17 = new EffectDrawView.Frame();
+        var ids17 = new List<string>();
+        AddSyntheticPyreflyQuad(f17, ids17, "znkd06-fp5", keyFp5, "14496_19_0_0_128_64.dds.phyre", new Vector3(73.5f, 10f, 0f), 0.8f, new Color(0.5f, 0.43f, 0.3f, 0.8f));
+        AddSyntheticPyreflyQuad(f17, ids17, "znkd06-fp17", 0uL, "", new Vector3(132.4f, 5.1f, -150f), 0.5f, new Color(0.5f, 0.43f, 0.3f, 0.7f));
+        tracker.Ingest(f17, i => ids17[i], 17u, cut: false);
+        Assert.That(tracker.ActiveCount, Is.EqualTo(4), "2 old flies in grace + 2 newly spawned flies");
+
+        uint newKeyedId = 0, newUnkeyedId = 0;
+        bool oldKeyedGraced = false, oldUnkeyedGraced = false;
+        for (int i = 0; i < PyreflyCardTracker.MaxTracked; i++)
+        {
+            ref readonly var t = ref tracker.Slot(i);
+            if (!t.Active) continue;
+            if (t.StableId == keyedId)
+            {
+                oldKeyedGraced = t.MissingUpdates == 1 && Vector3.Distance(t.CurPos, new Vector3(48.5f, 10f, 0f)) < 1e-4f;
+            }
+            else if (t.StableId == unkeyedId)
+            {
+                oldUnkeyedGraced = t.MissingUpdates == 1 && Vector3.Distance(t.CurPos, new Vector3(107.4f, 5.1f, -150f)) < 1e-4f;
+            }
+            else if (t.ProgIdx == 0)
+            {
+                newKeyedId = t.StableId;
+                Assert.That(t.JustSpawned, Is.True);
+                Assert.That(t.HasPrev, Is.False, "jumped keyed observation starts as a fresh fly without smearing");
+                Assert.That(Vector3.Distance(t.CurPos, new Vector3(73.5f, 10f, 0f)), Is.LessThan(1e-4f));
+            }
+            else if (t.ProgIdx == 2)
+            {
+                newUnkeyedId = t.StableId;
+                Assert.That(t.JustSpawned, Is.True);
+                Assert.That(t.HasPrev, Is.False, "jumped unkeyed observation starts as a fresh fly without smearing");
+                Assert.That(Vector3.Distance(t.CurPos, new Vector3(132.4f, 5.1f, -150f)), Is.LessThan(1e-4f));
+            }
+        }
+        Assert.That(oldKeyedGraced, Is.True, "old keyed fly did not warp");
+        Assert.That(oldUnkeyedGraced, Is.True, "old unkeyed fly did not warp");
+        Assert.That(newKeyedId, Is.GreaterThan(0u).And.Not.EqualTo(keyedId));
+        Assert.That(newUnkeyedId, Is.GreaterThan(0u).And.Not.EqualTo(unkeyedId));
+
+        // Update 18: old flies retire on 2nd miss while the new flies track smoothly.
+        var f18 = new EffectDrawView.Frame();
+        var ids18 = new List<string>();
+        AddSyntheticPyreflyQuad(f18, ids18, "znkd06-fp5", keyFp5, "14496_19_0_0_128_64.dds.phyre", new Vector3(73.7f, 10.1f, 0f), 0.8f, new Color(0.5f, 0.43f, 0.3f, 0.8f));
+        AddSyntheticPyreflyQuad(f18, ids18, "znkd06-fp17", 0uL, "", new Vector3(132.6f, 5.2f, -150f), 0.5f, new Color(0.5f, 0.43f, 0.3f, 0.7f));
+        tracker.Ingest(f18, i => ids18[i], 18u, cut: false);
+        Assert.That(tracker.ActiveCount, Is.EqualTo(2));
+        for (int i = 0; i < PyreflyCardTracker.MaxTracked; i++)
+        {
+            ref readonly var t = ref tracker.Slot(i);
+            if (!t.Active) continue;
+            Assert.That(t.StableId, Is.EqualTo(newKeyedId).Or.EqualTo(newUnkeyedId));
+            Assert.That(t.HasPrev, Is.True);
+        }
+    }
+
+    [Test]
+    public void OpeningPyrefliesOnStopReleasesAndTickNullCutClearsTrails()
+    {
+        Assert.That(OpeningPyreflies.HistoryForProgram(0), Is.EqualTo(0.85f).Within(1e-5f), "znkd06-fp5 history");
+        Assert.That(OpeningPyreflies.HistoryForProgram(1), Is.EqualTo(0.50f).Within(1e-5f), "znkd06-fp6 trimmed history");
+        Assert.That(OpeningPyreflies.HistoryForProgram(2), Is.EqualTo(0.70f).Within(1e-5f), "znkd06-fp17 history");
+
+        var camGo = new GameObject("pyre stop cut cam");
+        var cam = camGo.AddComponent<Camera>();
+        cam.transform.SetPositionAndRotation(new Vector3(0f, 5f, -50f), Quaternion.identity);
+        var smoke = new PyreSmoke(null);
+        try
+        {
+            bool isCut = false;
+            var opening = new OpeningPyreflies(smoke, () => isCut);
+            var ctx = new EffectContext(1f / 60f, 0.0, null, cam, true, null, Matrix4x4.identity);
+
+            var f1 = new EffectDrawView.Frame();
+            var ids1 = new List<string>();
+            AddSyntheticPyreflyQuad(f1, ids1, "znkd06-fp5", (0x11uL << 32) | 0x11u, "14496_19_0_0_128_64.dds.phyre", new Vector3(-4f, 6f, 0f), 0.9f, new Color(0.5f, 0.43f, 0.3f, 0.85f));
+            AddSyntheticPyreflyQuad(f1, ids1, "znkd06-fp6", (0x22uL << 32) | 0x0Du, "14496_19_0_0_128_64.dds.phyre", new Vector3(4f, 8f, 0f), 1.2f, new Color(0.5f, 0.43f, 0.3f, 0.85f));
+
+            var f2 = new EffectDrawView.Frame();
+            var ids2 = new List<string>();
+            AddSyntheticPyreflyQuad(f2, ids2, "znkd06-fp5", (0x11uL << 32) | 0x11u, "14496_19_0_0_128_64.dds.phyre", new Vector3(-3.6f, 6.2f, 0f), 0.9f, new Color(0.5f, 0.43f, 0.3f, 0.85f));
+            AddSyntheticPyreflyQuad(f2, ids2, "znkd06-fp6", (0x22uL << 32) | 0x0Du, "14496_19_0_0_128_64.dds.phyre", new Vector3(4.4f, 8.2f, 0f), 1.2f, new Color(0.5f, 0.43f, 0.3f, 0.85f));
+
+            opening.OnStart(OpeningPyreflies.Keys[0], ctx);
+            opening.OnStart(OpeningPyreflies.Keys[1], ctx);
+            opening.StepWithCapture(f1, i => ids1[i], 10u, 1f, false, in ctx);
+            smoke.Tick(null, ctx);
+            opening.StepWithCapture(f2, i => ids2[i], 11u, 1f, false, in ctx);
+            smoke.FlushForTest(cam, true);
+
+            // Start an unrelated death burst to ensure opening stop/cut paths never disturb death bursts.
+            smoke.Play(new Vector3(0f, 5f, 0f), 8f, 4321u, 0, 0.5f);
+            Assert.That(smoke.Showing, Is.EqualTo(1));
+
+            if (PyreSmoke.Available)
+            {
+                Assert.That(opening.ActiveFlyCount, Is.EqualTo(2));
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(2));
+
+                // Stopping only one of two active programs must NOT release/clear yet.
+                opening.OnStop(OpeningPyreflies.Keys[0], ctx);
+                Assert.That(opening.ActiveFlyCount, Is.EqualTo(2));
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(2));
+
+                // Stopping the last active program without a cut releases placed flies so trails dissolve gracefully.
+                opening.OnStop(OpeningPyreflies.Keys[1], ctx);
+                Assert.That(opening.ActiveFlyCount, Is.EqualTo(0));
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(2), "non-cut OnStop releases trails instead of popping them");
+
+                // Tick(null) while cut == false preserves the dissolving trails.
+                smoke.Tick(null, ctx);
+                opening.Tick(null, ctx);
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(2), "Tick(null) without cut keeps releasing trails alive");
+
+                // Camera cut arrives while all programs are stopped -> Tick(null) clears releasing trails immediately.
+                isCut = true;
+                opening.Tick(null, ctx);
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(0), "Tick(null) on cut clears releasing trails immediately");
+                Assert.That(smoke.Showing, Is.EqualTo(1), "Tick(null) cut must preserve active death bursts");
+
+                // Direct OnStop while cut == true clears immediately without leaving releasing trails.
+                isCut = false;
+                opening.OnStart(OpeningPyreflies.Keys[0], ctx);
+                opening.StepWithCapture(f1, i => ids1[i], 20u, 1f, false, in ctx);
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(2));
+                isCut = true;
+                opening.OnStop(OpeningPyreflies.Keys[0], ctx);
+                Assert.That(opening.ActiveFlyCount, Is.EqualTo(0));
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(0), "cut OnStop clears placed flies immediately");
+                Assert.That(smoke.Showing, Is.EqualTo(1), "cut OnStop preserves active death bursts");
+            }
         }
         finally
         {
