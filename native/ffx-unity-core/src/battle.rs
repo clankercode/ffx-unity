@@ -478,6 +478,10 @@ pub struct View {
     /// with Down back, 2 Left/Right walk it (Right back), 3 Left back; the
     /// other pair swaps the side.
     pub cursor_type: u8,
+    /// Lane B107: pending gear spoil model ids (`0x4000 | n`, up to 8) from
+    /// `g_BtlCountsBattle` (`0x02310ea0`, populated as monsters die during the
+    /// battle so 3D models can pre-import before the results screen opens).
+    pub spoil_models: Vec<u16>,
 }
 
 impl Default for View {
@@ -501,6 +505,7 @@ impl Default for View {
             list: None,
             water: 0,
             cursor_type: 0,
+            spoil_models: Vec::new(),
         }
     }
 }
@@ -948,7 +953,28 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
         list: command_list,
         water: water(&mem, true),
         cursor_type,
+        spoil_models: spoil_models(&mem),
     }
+}
+
+/// Lane B107: pending battle gear spoil model ids from `g_BtlCountsBattle`
+/// (`ffx_battle::reward::bridge::SPOILS`, count at `+0xd2`, up to 8 22-byte
+/// records from `+0xfe`, `in_use` at `+2`, `model` u16 at `+0xc`).
+fn spoil_models<M: Mem>(mem: &M) -> Vec<u16> {
+    use ffx_battle::reward::bridge::{GEAR_RECORD, GEAR_RECORDS, SPOILS};
+    let n = i32::from(mem.read::<i8>(SPOILS.wrapping_add(0xd2))).clamp(0, 8).cast_unsigned();
+    let mut out = Vec::with_capacity(n as usize);
+    for i in 0..n {
+        let at = SPOILS.wrapping_add(GEAR_RECORDS).wrapping_add(i * GEAR_RECORD);
+        if mem.read::<u8>(at.wrapping_add(2)) == 0 {
+            continue;
+        }
+        let model = mem.read::<u16>(at.wrapping_add(0xc));
+        if model != 0 {
+            out.push(model);
+        }
+    }
+    out
 }
 
 /// [`View::water`]: the battle's flag counts only while a battle runs (it stays
@@ -993,7 +1019,8 @@ pub fn encode(v: &View) -> Vec<u8> {
             + 4 * WINDOW_ROWS
             + GEAR * v.gear.len()
             + CELL * v.list.as_ref().map_or(0, |l| l.cells.len())
-            + COMPARE,
+            + COMPARE
+            + 2 * v.spoil_models.len().min(8),
     );
     b.extend(MAGIC.to_le_bytes());
     b.extend(VERSION.to_le_bytes());
@@ -1038,8 +1065,10 @@ pub fn encode(v: &View) -> Vec<u8> {
     b.extend(list.cursor.to_le_bytes());
     b.extend(u16::try_from(list.cells.len()).unwrap_or(0).to_le_bytes());
     b.extend([CELL as u8, list.page]);
-    // version 4 (lane B80): the gear comparison block after the cells, when the list has one
-    b.extend([u8::from(list.compare.is_some()), COMPARE as u8, PIECE as u8, 0]);
+    // version 4 (lane B80): the gear comparison block after the cells, when the list has one;
+    // byte 71 (lane B107): count of pending spoil model ids (u16 LE each) appended at the end.
+    let spoil_count = v.spoil_models.len().min(8);
+    b.extend([u8::from(list.compare.is_some()), COMPARE as u8, PIECE as u8, spoil_count as u8]);
     debug_assert_eq!(b.len(), HEADER);
     for x in &v.battlers {
         let start = b.len();
@@ -1094,6 +1123,9 @@ pub fn encode(v: &View) -> Vec<u8> {
                 b.extend(a.to_le_bytes());
             }
         }
+    }
+    for &model in v.spoil_models.iter().take(spoil_count) {
+        b.extend(model.to_le_bytes());
     }
     b
 }
@@ -1828,5 +1860,25 @@ mod tests {
         // a point the game has not computed (NaN) is not handed on
         m.put(chara + CHR_OPTPOS + 20, &f32::NAN.to_le_bytes());
         assert_eq!(read(&m, 1, &mut Overkills::default()).battlers[at(20)].head, None);
+    }
+
+    #[test]
+    fn pending_spoil_models_are_read_and_encoded() {
+        use ffx_battle::reward::bridge::{GEAR_RECORD, GEAR_RECORDS, SPOILS};
+        let m = battle();
+        m.put(SPOILS + 0xd2, &[2]);
+        // slot 0: in use, Brotherhood (w001 = 0x4001)
+        m.put(SPOILS + GEAR_RECORDS + 2, &[1]);
+        m.put(SPOILS + GEAR_RECORDS + 0xc, &0x4001u16.to_le_bytes());
+        // slot 1: in use, Buckler (w066 = 0x4042)
+        m.put(SPOILS + GEAR_RECORDS + GEAR_RECORD + 2, &[1]);
+        m.put(SPOILS + GEAR_RECORDS + GEAR_RECORD + 0xc, &0x4042u16.to_le_bytes());
+        let v = read(&m, 0, &mut Overkills::default());
+        assert_eq!(v.spoil_models, vec![0x4001, 0x4042]);
+        let b = encode(&v);
+        assert_eq!(b[71], 2);
+        let tail = &b[b.len() - 4..];
+        assert_eq!(u16::from_le_bytes([tail[0], tail[1]]), 0x4001);
+        assert_eq!(u16::from_le_bytes([tail[2], tail[3]]), 0x4042);
     }
 }

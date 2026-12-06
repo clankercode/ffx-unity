@@ -30,7 +30,7 @@
  *        0xd the right one, another a main page command's list), 0 at the main page
  *   version 4 on (lane B80), the gear comparison while a Weapon or Armor list is open:
  *     68 u8 1: the comparison block follows the cells   69 u8 its bytes (44)   70 u8 piece bytes (20)
- *     71 u8 0 (spare)
+ *     71 u8 S pending gear spoil model ids appended at the end (lane B107; 0..8, u16 LE each)
  *   B battlers (72 bytes; a reader takes byte 40's size, so the fields after 54 are optional)
  *      0 u8 index (0..0x13 party and aeons, 0x14.. monsters)
  *      1 u8 flags: 1 in the order, 2 KO, 4 haste, 8 slow, 0x10 shown, 0x20 stone
@@ -73,6 +73,8 @@
  *        4 u32 name record as a cell's (bit 31 set)  8 u8 power (+9)   9 u8 crit bonus (+0xa)
  *       10 u8 ability slots (+0xb)  11 u8 0         12 u16[4] auto-abilities (+0xe: 0x8000 + a_ability
  *        id, named by ffxu_kernel_name; 0xff or 0 an empty slot)
+ *   S pending gear spoil model ids (lane B107; 2 bytes each, u16 LE, 0x4000 | n from g_BtlCountsBattle):
+ *     populated during the battle as monsters die so 3D models can pre-import before the results screen.
  * Actors are 0xff and commands 0xffff when there is none.
  * Returns 1 with bytes, 0 without a game. */
 int32_t ffxu_battle_view(ffxu_game *g, ffxu_buf *out);

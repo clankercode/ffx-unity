@@ -245,6 +245,18 @@ text_call!(ffxu_weapon_name(record: i64); language; {
         classic().weapon_name(language, u16::from_le_bytes([b[0], b[1]]), b[2], b[3] & 1 != 0)
     }).unwrap_or_default()
 });
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_weapon_model(_: *mut Game, record: i64) -> i32 {
+    boundary(0, || {
+        u32::try_from(record)
+            .ok()
+            .map_or(0, |rec| {
+                let b = rec.to_le_bytes();
+                i32::from(classic().weapon_model(u16::from_le_bytes([b[0], b[1]]), b[2]))
+            })
+    })
+}
 text_call!(ffxu_classic_open_error(); ; OPEN_ERROR.with_borrow(Clone::clone));
 text_call!(ffxu_classic_character_skeleton(); name; classic().character_skeleton(name).unwrap_or_default());
 // lane B28: a model's attachment points (point 1: the head the game aims at, on its bone)

@@ -485,6 +485,29 @@ impl Importer {
         t.string(id, field).map(<[u8]>::to_vec)
     }
 
+    /// The 3D model id (`0x4000 | n`, e.g. `0x4001` = `w001`) of a piece of
+    /// gear (weapon or armour) from `w_name.bin` (`+0x38 + 2 * character`, as
+    /// `MsWeaponName` writes into equipment `+0xc`; lane B107). `None` when
+    /// `character >= 7`, the table is missing, or the entry is zero.
+    #[must_use]
+    pub fn weapon_model(&self, name: u16, character: u8) -> Option<u16> {
+        if character >= 7 {
+            return None;
+        }
+        let t = self.kernel_table("us", "w_name")?;
+        let id = name & 0x0fff;
+        let id = if t.record(id).is_some() {
+            id
+        } else {
+            t.ids().next()?
+        };
+        let rec = t.record(id)?;
+        let off = 0x38 + 2 * usize::from(character);
+        let bytes = rec.get(off..off + 2)?;
+        let model = u16::from_le_bytes([bytes[0], bytes[1]]);
+        (model != 0).then_some(model)
+    }
+
     /// Line `index` of the remaster's localisation kit for `language`
     /// (`LocalizationManager_getText`, `0x006db1f0`; `SaveDataGetLoc`):
     /// `FFX_Data/GameData/PS3Data/LocKit/FFX_LOC_KIT_PS3_<LANG>.BIN`
