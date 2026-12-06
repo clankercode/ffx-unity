@@ -700,7 +700,7 @@ end";
                 m.State.Set("map", mapVal);
                 m.Room.Set("id", mapVal);
             }
-            if (all || !ReferenceEquals(p.MapName, s.MapName))
+            if (all || !string.Equals(p.MapName, s.MapName, StringComparison.Ordinal))
             {
                 p.MapName = s.MapName;
                 var nameVal = DynValue.NewString(s.MapName ?? "");
