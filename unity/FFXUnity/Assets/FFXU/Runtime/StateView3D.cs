@@ -1371,6 +1371,13 @@ namespace FFXU.Runtime
             internal int BoneCount => _bones.Length;
             internal int RigidCount => _rigid.Length;
             internal bool IsAlive => _bones.Length > 0 && _bones[0].Target != null;
+            internal bool AllBonesAlive()
+            {
+                if (_bones.Length == 0) return false;
+                for (int i = 0; i < _bones.Length; i++)
+                    if (_bones[i].Target == null) return false;
+                return true;
+            }
             internal Transform BoneTransform(int i) => _bones[i].Target;
             internal NativeBoneDesc[] Descs => _descs;
             internal NativePose[] SavedPresent => _savedPresent;

@@ -340,7 +340,14 @@ namespace FFXU.Runtime
 
         public int Execute()
         {
-            if (_disposed || _frame.Count == 0) return 0;
+            if (_disposed) return 0;
+            for (int i = _frame.Count - 1; i >= 0; i--)
+                if (!_frame[i].Driver.IsAlive) _frame.RemoveAt(i);
+            if (_frame.Count == 0)
+            {
+                if (_roster.Count > 0 || _transforms.isCreated) ClearRoster();
+                return 0;
+            }
 
             bool probe = BenchProbe.On;
             long tTotal = probe ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
@@ -544,19 +551,30 @@ namespace FFXU.Runtime
             return true;
         }
 
-        private void RebuildRoster()
+        private void ClearRoster()
         {
             SaveRosterToDrivers();
             if (_transforms.isCreated) _transforms.Dispose();
             _roster.Clear();
+            _totalBones = 0;
+        }
+
+        private void RebuildRoster()
+        {
+            ClearRoster();
 
             int total = 0;
-            for (int i = 0; i < _frame.Count; i++)
+            for (int i = 0; i < _frame.Count; )
             {
                 var d = _frame[i].Driver;
-                if (!d.IsAlive) continue;
+                if (!d.AllBonesAlive())
+                {
+                    _frame.RemoveAt(i);
+                    continue;
+                }
                 _roster.Add(d);
                 total += d.BoneCount;
+                i++;
             }
             _totalBones = total;
             if (total == 0) return;
