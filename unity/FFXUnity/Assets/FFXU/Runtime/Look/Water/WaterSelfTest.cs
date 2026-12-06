@@ -86,9 +86,12 @@ namespace FFXU.Runtime.Looks.Water
         private string? _dir;
         private readonly StringBuilder _report = new StringBuilder();
         private readonly FallingWaterPlace _place = new FallingWaterPlace();
-        private double _progress = double.NaN;
         private string _stage = "start";
         private GameHost? _host;
+        private readonly SelfTestProgress _stall = new("Water");
+        private int _progressVersion;
+        private bool _progressSeen;
+        private double _stageLimit;
 
         private void Update()
         {
@@ -103,12 +106,18 @@ namespace FFXU.Runtime.Looks.Water
             StartCoroutine(Run(host));
         }
 
-        private void Progress(string stage) { _stage = stage; _progress = Time.realtimeSinceStartupAsDouble; }
+        private void Progress(string stage) { _stage = stage; _stageLimit = 0; _progressVersion++; _progressSeen = true; }
+        private void Progress(string stage, double limit) { _stage = stage; _stageLimit = limit; _progressVersion++; _progressSeen = true; }
 
         private void LateUpdate()
         {
-            if (!_done && !double.IsNaN(_progress) && Time.realtimeSinceStartupAsDouble - _progress > 5)
-                Finish(false, $"no progress for 5 s ({_stage})");
+            if (_done || !_progressSeen) return;
+            double now = Time.realtimeSinceStartupAsDouble;
+            string waiting = $"the water {_stage} step to advance";
+            bool stalled = _stageLimit > 0
+                ? _stall.Check(now, _stage, _progressVersion, _stageLimit, waiting)
+                : _stall.Check(now, _stage, _progressVersion, waiting);
+            if (stalled) Finish(false, _stall.Message);
         }
 
         private void Log(string line)
@@ -131,6 +140,7 @@ namespace FFXU.Runtime.Looks.Water
         {
             double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 280);
             bool Late() => Time.realtimeSinceStartupAsDouble > deadline;
+            Progress("reach", 120);
             yield return _place.Reach(host, gameObject, Late);
             if (_place.Error != null) { Finish(false, _place.Error); yield break; }
             if (GameSettings.Arg("water-warp") is { Length: > 0 } warpArg)

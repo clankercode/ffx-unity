@@ -23,6 +23,7 @@ namespace FFXU.Runtime
         private const float MoveLimit = 2f; // world units the leader must walk in the held second
         private readonly SelfTestInput _input = new SelfTestInput();
         private bool _finish;
+        private readonly SelfTestProgress _stall = new("ResumeControl");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -92,6 +93,8 @@ namespace FFXU.Runtime
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (now > deadline) { Finish(false, $"the field with the player's control never came: {State()}"); yield break; }
                 if (GameHost.Instance is { Error: { Length: > 0 } error }) { Finish(false, $"the game failed: {error}"); yield break; }
+                if (_stall.Check(now, "resume-control field", 0, 60, "the field with player control"))
+                { Finish(false, _stall.Message); yield break; }
                 bool ready = Ready();
                 if (ready && readySince < 0) readySince = now;
                 if (!ready) readySince = -1;
