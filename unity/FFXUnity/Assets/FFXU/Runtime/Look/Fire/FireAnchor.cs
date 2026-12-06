@@ -15,6 +15,8 @@ namespace FFXU.Runtime.Looks.Fire
         public float BaseOffsetY;
         public float Radius;
         public float Height;
+        public FireLookMetrics Look;
+        public bool HasLook;
 
         internal static FireObservation FromBounds(Vector3 min, Vector3 max, float baseFraction, float radius, float height)
         {
