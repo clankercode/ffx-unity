@@ -67,6 +67,8 @@ namespace FFXU.Runtime
         private string[] _views = { "full", "body", "face", "hand-l", "hand-r" };
         private bool _verifyLive;
         private int _roomLeakCount;
+        private int _jumpMap = -1, _jumpEnt;
+        private string _jumpFromLevel = "";
         private float _handDist = 5.4f;
         private float _faceDist = 8.6f;
         private float _bodyDist = 33.0f;
@@ -94,6 +96,15 @@ namespace FFXU.Runtime
             _party = GameSettings.Arg("party");
             _verifyLive = GameSettings.Flag("md-verify-live");
             _roomLeakCount = Math.Max(0, GameSettings.Int("md-room-leak", 0));
+            if (GameSettings.Arg("md-jump") is { Length: > 0 } jmp)
+            {
+                var jp = jmp.Split(',');
+                if (jp.Length >= 1 && int.TryParse(jp[0], out int jm))
+                {
+                    _jumpMap = jm;
+                    _jumpEnt = jp.Length >= 2 && int.TryParse(jp[1], out int je) ? je : 0;
+                }
+            }
             if (float.TryParse(GameSettings.Arg("md-hand-dist"), NumberStyles.Float, CultureInfo.InvariantCulture, out float hd) && hd > 1f)
                 _handDist = hd;
             if (float.TryParse(GameSettings.Arg("md-face-dist"), NumberStyles.Float, CultureInfo.InvariantCulture, out float fd) && fd > 1f)
@@ -129,6 +140,19 @@ namespace FFXU.Runtime
             if (_phase == 0)
             {
                 if (!FieldReady(world, s, now)) return;
+                if (_jumpMap >= 0)
+                {
+                    _jumpFromLevel = s.World.Level;
+                    if (!host.Game.RequestMapJump(_jumpMap, _jumpEnt))
+                    {
+                        Finish(false, $"RequestMapJump({_jumpMap},{_jumpEnt}) failed");
+                        return;
+                    }
+                    _jumpMap = -1;
+                    _phase = 2;
+                    _readySince = -1;
+                    return;
+                }
                 if (_roomLeakCount > 0)
                 {
                     _running = true;
@@ -179,6 +203,11 @@ namespace FFXU.Runtime
                 if (now - _readySince < 2.0) return;
                 _running = true;
                 StartCoroutine(CaptureSequence(host, world, true));
+            }
+            else if (_phase == 2)
+            {
+                if (s.World.Level == _jumpFromLevel || !FieldReady(world, s, now)) return;
+                _phase = 0;
             }
         }
 
