@@ -46,13 +46,15 @@ ALLOWED: list[tuple[re.Pattern[str], str]] = [
 EXC_HEAD = re.compile(r"^([A-Za-z_][\w.]*(?:Exception|Error))(?::\s?(.*))?$")
 FRAME = re.compile(r"^\s+at (\(wrapper [^)]*\) )?([\w.`<>\[\],+]+?)(?: ?\(| \[0x|$)")
 UNITY_ERROR = re.compile(r"^(?:Error|ERROR)[: ]")
+UNITY_STACK_FRAME = re.compile(r"^([A-Za-z_][\w.`<>\[\],+]*:[\w.`<>]+)\s*\(")
+DEBUG_LOG_ERROR = re.compile(r"^UnityEngine\.Debug:Log(?:Error|Assertion)(?:Format)?\s*\(")
+DEBUG_SKIP = ("UnityEngine.DebugLogHandler:", "UnityEngine.Logger:", "UnityEngine.Debug:")
 OUR_CODE = ("FFXU.",)
 MAX_FRAMES = 40
 
 
 def normalise(message: str) -> str:
-    message = re.sub(r"0x[0-9A-Fa-f]+", "0xN", message)
-    message = re.sub(r"\d+", "N", message)
+    message = re.sub(r"0x[0-9A-Fa-f]+|\d+", lambda m: "0xN" if m.group(0).startswith("0x") else "N", message)
     return message.strip()[:200]
 
 
@@ -69,21 +71,33 @@ def scan_lines(lines: list[str]) -> tuple[Counter, Counter]:
     allowed: Counter = Counter()
     i, n = 0, len(lines)
     while i < n:
-        line = lines[i].rstrip("\n")
+        line = lines[i].rstrip("\r\n")
         head = EXC_HEAD.match(line)
-        if head and (head.group(1).endswith("Exception") or head.group(1).endswith("Error")) \
-                and not line.startswith(("Error: ", "ERROR: ")):
+        if head and head.group(1) not in ("Error", "Exception") and not line.startswith(("Error:", "ERROR:")):
             kind = head.group(1)
             message = head.group(2) or ""
             first = ours = None
-            j = i + 1
-            # a message can run over several lines ("Parameter name: material") before the stack
-            while j < n and j < i + 4 and not FRAME.match(lines[j]) and lines[j].strip():
-                message += " " + lines[j].strip()
-                j += 1
+            # a message can run over several lines ("Parameter name: material") before the stack;
+            # never swallow another exception, error, allowed native line, or unrelated lines when no stack follows
+            cand_end = i + 1
+            while cand_end < n and cand_end < i + 4:
+                cont = lines[cand_end].rstrip("\r\n")
+                if (not cont.strip() or FRAME.match(cont) or EXC_HEAD.match(cont)
+                        or UNITY_ERROR.match(cont) or allowed_reason(cont)):
+                    break
+                cand_end += 1
+            if cand_end < n and FRAME.match(lines[cand_end].rstrip("\r\n")):
+                for m in range(i + 1, cand_end):
+                    message += " " + lines[m].strip()
+                j = cand_end
+            elif cand_end > i + 1 and lines[i + 1].lstrip().startswith("Parameter name:"):
+                message += " " + lines[i + 1].strip()
+                j = i + 2
+            else:
+                j = i + 1
             k = j
             while k < n and k < j + MAX_FRAMES:
-                frame = FRAME.match(lines[k])
+                frame = FRAME.match(lines[k].rstrip("\r\n"))
                 if not frame:
                     break
                 name = frame.group(2)
@@ -100,7 +114,39 @@ def scan_lines(lines: list[str]) -> tuple[Counter, Counter]:
         reason = allowed_reason(line)
         if reason:
             allowed[("native", normalise(line), reason)] += 1
-        elif UNITY_ERROR.match(line):
+            i += 1
+            continue
+        if line.strip():
+            # Unity Debug.LogError / LogAssertion with ScriptOnly stack trace
+            stack_end = i + 1
+            has_log_error = False
+            while stack_end < n and stack_end < i + 7:
+                sf = lines[stack_end].rstrip("\r\n")
+                if not UNITY_STACK_FRAME.match(sf):
+                    break
+                if DEBUG_LOG_ERROR.match(sf):
+                    has_log_error = True
+                stack_end += 1
+            if has_log_error:
+                first = ours = None
+                k = i + 1
+                while k < n and k < i + 1 + MAX_FRAMES:
+                    m = UNITY_STACK_FRAME.match(lines[k].rstrip("\r\n"))
+                    if not m:
+                        break
+                    name = m.group(1)
+                    if not name.startswith(DEBUG_SKIP):
+                        first = first or name
+                        if ours is None and name.startswith(OUR_CODE):
+                            ours = name
+                    k += 1
+                where = ours or first or "(no stack)"
+                if first and ours and first != ours:
+                    where = f"{ours} (in {first})"
+                faults[("LogError", normalise(line), where)] += 1
+                i = k
+                continue
+        if UNITY_ERROR.match(line):
             faults[("error", normalise(line), "(log line)")] += 1
         i += 1
     return faults, allowed
