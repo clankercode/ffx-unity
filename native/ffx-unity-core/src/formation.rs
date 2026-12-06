@@ -164,13 +164,13 @@ pub fn read<S: Source>(source: &S, update: u32) -> FormationState {
         s.flags |= FLAG_PICKING_SECOND;
     }
 
-    let list_max = mem.read::<i32>(MENU_PLAYER_LIST_MAX).clamp(0, MAX_ROWS as i32) as u8;
     let list_max2 = mem.read::<i32>(MENU_PLAYER_LIST_MAX2).clamp(0, MAX_ROWS as i32) as u8;
+    let list_max = (mem.read::<i32>(MENU_PLAYER_LIST_MAX).clamp(0, MAX_ROWS as i32) as u8).min(list_max2);
     let party_mask = mem
         .read::<i32>(MENU_PLAYER_PARTY_MASK)
-        .clamp(0, i32::from(list_max2.min(3))) as u8;
+        .clamp(0, i32::from(list_max.min(3))) as u8;
 
-    s.list_max = list_max.min(list_max2);
+    s.list_max = list_max;
     s.list_max2 = list_max2;
     s.party_mask = party_mask;
 
@@ -450,5 +450,33 @@ mod tests {
         assert_eq!(&b[32..40], &s.players);
         assert_eq!(&b[40..48], &s.member_flags);
         assert_eq!(&b[64..66], &[0x50, 0x51]);
+    }
+
+    #[test]
+    fn clamps_counts_and_out_of_range_member_ids() {
+        let mem = Fake::default();
+        // Corrupt/mid-init memory: party_mask (3) > list_max (2) < list_max2 (5), plus chr >= MAX_PLY_SAVE.
+        mem.open_formation(CTRL_PICK_FIRST, &[0, 1, 25, 0xff, 5], 3, 2, 0, -1);
+        mem.set_ply_flags(0, PLY_FLAG_JOIN | PLY_FLAG_JOINED);
+        mem.set_ply_flags(1, PLY_FLAG_JOIN | PLY_FLAG_JOINED);
+        mem.set_ply_flags(5, PLY_FLAG_JOINED);
+
+        let s = read(&mem, 55);
+        assert_eq!(s.list_max2, 5);
+        assert_eq!(s.list_max, 2);
+        assert_eq!(s.party_mask, 2, "party_mask must not exceed list_max");
+        assert_eq!(s.players[2], 25);
+        assert_eq!(s.member_flags[2], 0, "chr >= 18 must not read past ply_save");
+        assert_eq!(s.players[3], 0xff);
+        assert_eq!(s.member_flags[3], 0);
+
+        // Overflowing counts (> MAX_ROWS or negative) clamp safely.
+        mem.i32(MENU_PLAYER_LIST_MAX2, 99);
+        mem.i32(MENU_PLAYER_LIST_MAX, -4);
+        mem.i32(MENU_PLAYER_PARTY_MASK, 9);
+        let s2 = read(&mem, 56);
+        assert_eq!(s2.list_max2, MAX_ROWS as u8);
+        assert_eq!(s2.list_max, 0);
+        assert_eq!(s2.party_mask, 0);
     }
 }
