@@ -132,6 +132,29 @@ name entry, menus, battles or movies, and Esc or Ctrl+Shift+Right cancels it.
   Mono, so it is not used. `--pc-menu-alloc-trace` adds per-system growth and
   the slow systems around each open, to find allocators.
 
+### The left rail's map and place (lane B111)
+
+Under the wordmark the rail shows where the player is (`PauseInfoView`, filled
+at each open and never while the menu is shut): the room's map as the room map
+draws it (the leader with facing, the exits and the other markers the player has
+on), then two lines: the place as the game's save screen names it, with the
+map number and the room's code ("Kilika · Pilgrimage Road · map 65 `klyt01`"),
+and the play time with the Saves page's "Last saved" line. A 2D room, or one
+whose map is not in, gets the text only; a battle says "Battle" with the room
+it is in. The block is absolute in the rail, so the Settings categories keep
+their place (it stands aside on the Settings page); the map's box keeps 5:3 of
+the rail's width and gives way when the lines need the room (4:3, and every UI
+scale).
+
+The map is a still: `MapView.DrawStill` draws the room, once per open, into the
+renderer's own still targets (`MapRenderer.DrawStill`; the minimap's are not
+touched), on the first frame after the open, once its box has its size (again
+when the box changes size: a resized window). `PauseView` asks `Ui` for the
+lines (`ReadInfo`) and the still (`DrawStill`); the
+text is `PauseInfo`'s (pure: `Tests/EditMode/PauseInfoTests.cs`). It stays in C#,
+not Lua: it lives in the warmed menu tree, which no Lua overlay can join, and it
+needs the map renderer's targets.
+
 ### The Saves page (lane B14)
 
 The Esc menu's Home page has a **Saves** row after Resume. It shows FFXU's save
@@ -232,7 +255,7 @@ isolated `--data-dir` under `.scratch/`. Player checks:
 - `--selftest-cutscene-skip [--skip-walk=MAP] [--skip-shot=PATH]`, `--selftest-cutscene-skip=natural`,
   and `--selftest-cutscene-skip=movie`: cutscene skip (`Ctrl+Shift+Right`) for movies and in-engine scenes,
   verifying the "Skipping…" notice, cancel/restore, and state equivalence against a natural run.
-- `--selftest-pc-menu-bench --devsave=7` (the real GPU only: see above)
+- `--selftest-pc-menu-bench --devsave=7` (the real GPU only: see above; its open gate leaves out the rail's map still, which it logs as `still_ms`)
 - `--selftest-saves-menu --devsave=7 [--battle=3,0,0]` and
   `--selftest-saves-menu=quit --devsave=7`: the Saves page (see `docs/dev-tools.md`)
 - `--selftest-battle-cameras --devsave=7 --battle=6,0,0`: the battle camera toolbar (lane B52,

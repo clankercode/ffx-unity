@@ -64,6 +64,12 @@ namespace FFXU.Runtime.UI
         internal VisualElement Layer => _dim;
         private readonly Label _title, _help, _noteLabel;
         private readonly MenuList _menu, _categories;
+        /// <summary>Lane B111 (pause-info): the left rail's room map and place.</summary>
+        private readonly PauseInfoView _info;
+        /// <summary>Lane B111: the rail's lines for where the player is now, and the room map's still as a picture of the
+        /// given pixel size (null when the room has none yet). Ui sets both.</summary>
+        internal Func<PlaceText> ReadInfo;
+        internal Func<int, int, Texture?>? DrawStill;
         private readonly OptionsPanel _options;
         private readonly PcMenuBackdrop _background;
         private readonly string[][] _rows = { HomeLabels, null, new string[4], new string[3], new string[2], QuitRows, Array.Empty<string>() };
@@ -148,7 +154,7 @@ namespace FFXU.Runtime.UI
             _box = Ui.Panel(area, "pc-menu"); _box.AddToClassList("pc-shell"); _box.pickingMode = PickingMode.Position;
             var body = new VisualElement(); body.AddToClassList("pc-body"); _box.Add(body);
             _rail = new VisualElement(); _rail.AddToClassList("pc-rail"); body.Add(_rail);
-            Ui.Label(_rail, "pc-wordmark", "FFX Unity");
+            _info = new PauseInfoView(_rail, Ui.Label(_rail, "pc-wordmark", "FFX Unity"), (w, h) => DrawStill?.Invoke(w, h));
             _categories = ui.Menu(_rail, "pc-categories");
             _categories.Present(OptionsPanel.Categories, 0, local: _category);
             var content = new VisualElement(); content.AddToClassList("pc-content"); body.Add(content);
@@ -243,6 +249,7 @@ namespace FFXU.Runtime.UI
             {
                 _box.EnableInClassList("pc-shell-compact", false);
                 OptionsPanel.Move(_menu.Root, false); OptionsPanel.Move(_categories.Root, true);
+                _info.OnPage(true);
                 _options.ShowPageForWarmUp(step - 5);
                 Ui.Text(_title, OptionsPanel.Categories[step - 5]);
             }
@@ -527,12 +534,18 @@ namespace FFXU.Runtime.UI
             _dim.pickingMode = PickingMode.Position;
             Shown(_dim, true); Shown(_box, true); Shown(_pause, false);
             if (_dim.focusController?.focusedElement is Focusable focused) focused.Blur();
+            _info.Show(ReadInfo?.Invoke() ?? PlaceText.Sample, _page == Page.Options); // lane B111
             if (Measurements != null) _openTicks = System.Diagnostics.Stopwatch.GetTimestamp() - began;
         }
         private long _openTicks, _firstTickTicks;
         /// <summary>The last open's own call and its first open tick, in ms (the bench logs them after the open frames).</summary>
         internal double OpenCallMs => _openTicks * 1000d / System.Diagnostics.Stopwatch.Frequency;
         internal double FirstTickMs => _firstTickTicks * 1000d / System.Diagnostics.Stopwatch.Frequency;
+        /// <summary>Lane B111: the rail's room map still's own time at this open (frame +1's share of it), in ms.</summary>
+        internal double InfoDrawMs => _info.DrawMs;
+        internal string InfoTextForTest => _info.Text;
+        internal bool InfoMapShown => _info.MapShown;
+        internal UnityEngine.Texture? InfoMap => _info.Map;
 
         private void TickCutsceneSkip(GameHost host, FfxGame game)
         {
@@ -590,6 +603,7 @@ namespace FFXU.Runtime.UI
                     _note = result > 0 ? Applied : Failed; _dirty = true;
                 }
             }
+            _info.Tick(Time.frameCount > _openedAt); // lane B111: the room's map, once the frame it goes into has its size
             TickOpen(s, game.IsPaused && PcMenuCore.ParametersEnabled(game));
             if (tickBegan != 0) _firstTickTicks = System.Diagnostics.Stopwatch.GetTimestamp() - tickBegan;
         }
@@ -630,6 +644,7 @@ namespace FFXU.Runtime.UI
             _box.EnableInClassList("pc-shell-compact", !options);
             OptionsPanel.Move(_menu.Root, !options);
             OptionsPanel.Move(_categories.Root, options);
+            _info.OnPage(options); // lane B111: the rail's map and place stand aside for the categories
             var help = _pad ? _playStation ? PlayStationHelp : PadHelp : KeyboardHelp;
             Ui.Text(_help, help[_page == Page.Home ? 0 : 1]);
             Ui.Text(_noteLabel, _note); Ui.Show(_noteLabel, _note.Length != 0);
