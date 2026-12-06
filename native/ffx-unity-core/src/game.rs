@@ -140,6 +140,16 @@ pub(crate) fn parked() -> bool {
     })
 }
 
+/// Requests a frame-boundary pause from a native debugger hit (lane B73): clears any remaining
+/// step count so `Boundary::wait_at_frame` parks immediately at the boundary that just ran.
+pub(crate) fn request_break_pause() {
+    if let Some((boundary, _)) = FRAME_JOBS.get() {
+        let mut s = boundary.state();
+        s.requested = true;
+        s.steps = 0;
+    }
+}
+
 // TrophyGetError is the first unconditional call inside the original animate
 // body, after the host has published the snapshot, parked and serviced requests.
 fn run_frame_jobs(exec: &mut Exec, args: &Args, next: Next) -> Ret {
@@ -400,6 +410,8 @@ impl Game {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+        let shared_before_stop = self.shared();
+        crate::atel_breaks::reset(shared_before_stop.as_ref());
         crate::abi::name_entry::reset();
         crate::cloister::reset();
         crate::map_jump::reset();
@@ -562,6 +574,21 @@ impl Game {
 
     pub(crate) fn is_paused(&self) -> bool {
         self.running() && self.boundary.state().parked
+    }
+
+    /// Runs `f` while holding the boundary lock if the game thread is currently parked at its
+    /// frame boundary (so game memory cannot race with `Script_Run`). Returns `None` if running.
+    pub(crate) fn with_parked_boundary<R>(&self, f: impl FnOnce(&Arc<Shared>) -> R) -> Option<R> {
+        if !self.running() {
+            return None;
+        }
+        let shared = self.shared()?;
+        let state = self.boundary.state();
+        if state.parked && !state.stopping {
+            Some(f(&shared))
+        } else {
+            None
+        }
     }
 
     pub(crate) fn is_pause_held(&self) -> bool {
@@ -767,6 +794,9 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results) {
                     }
                 }
                 Job::Request(request) => {
+                    if matches!(request, Request::DevSave(_)) {
+                        crate::atel_breaks::note_devsave_request();
+                    }
                     let results = Arc::clone(&results);
                     shared.requests.push(
                         request,
@@ -846,6 +876,7 @@ fn run_game(
     crate::dream::observe(s); // lane B23: files each update's flashback filter quads
     crate::shatter::observe(s); // lane B23: files each update's battle-entry transition
     crate::parts::observe(s); // lane B22: the parts of each character the game hides
+    crate::atel_breaks::install_hooks(); // lane B73: story-progress watch and 0x40 breakpoint hooks
     crate::atel_stall::observe(s, atel_stall); // lane B68: shared frame-boundary worker sampler + stall check
     if std::env::var_os("FFX_NO_VFX").is_none() {
         s.vfx.set_enabled(true);
