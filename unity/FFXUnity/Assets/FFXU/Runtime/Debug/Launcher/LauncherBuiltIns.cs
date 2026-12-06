@@ -20,6 +20,8 @@ namespace FFXU.Runtime.DebugTools
                 () => FpsHud.Requested, v => FpsHud.Visible = v);
             LauncherEntries.Add("atel-view", "Atel scripts", "Read-only Atel script disassembly and live VM worker inspector.",
                 AtelView.OpenFromLauncher);
+            LauncherEntries.Add("enemy-editor", "Enemies editor", "Edit monster stats, elements, statuses, rewards, formations and encounters as a file mod.",
+                EnemyEditorView.OpenFromLauncher);
         }
     }
 }

@@ -115,6 +115,21 @@ entry, move it into that lane's brief and delete it here.
     - F9/R3 under the open Atel view stay away from frame times and the room map by B74's gate (read in code, not
       run live): press them on a line in the next build.
 
+- **Editors: enemies and formations, on file mods** (REQUIREMENTS: "Full Atel/Script/Story/Plot/Enemies/etc
+  editor"; the owner's order: Atel, then enemies and formations, then kernel tables and text, then story and plot).
+  Lane B134 `enemy-editor` (agy, brief `docs/lanes/briefs/B134-enemy-editor.md`). **Landed 225efd5b** (owner check
+  128; Opus-high review: land with follow-ups, 4 fixes: `ffxu.data.monster` kept the Lua step budget on, editor
+  saves replace files atomically, file mods with symbolic links refused, Settings › Mods says when file changes
+  need a restart). FFXU mounts file mods at boot and serves live overrides; `~` › Enemies editor (361 monsters, 96
+  battle fields, Fight it); Lua API v3. Left:
+  - A file that changes size between the game's size call and its open gives a mismatched size: a per-path
+    generation, or the size from the opened handle.
+  - `tools/native.sh test` doesn't set `FFX_GAME_DIR`, so game-gated native tests pass without running in lanes and
+    releases (and the EditMode native round-trip is skipped): set it from `find-game.sh` and print a SKIP count.
+  - Upstream ffx-host's `FileIndex` walk follows symbolic links: write it up in `docs/upstream/`.
+  - Dev builds keep the live overlay hook with mods off (for the editor): the owner's call if "mods off = no hook"
+    should hold in dev builds too.
+  - Next editors: kernel tables and text, then story and plot.
 - **Lua mods with live reload** (REQUIREMENTS: "pluggable architecture"; the owner: "support lua mods or something
   like that which allows live reloading"; design section 11.0). Lane B62 `lua-mods` (Opus high, brief
   `docs/lanes/briefs/B62-lua-mods.md`, 2026-12-06 02:33): MoonSharp, `<data>/mods/<id>/mod.toml`, a sandboxed API v1
