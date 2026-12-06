@@ -106,6 +106,11 @@ namespace FFXU.Runtime
         // game's overlay. --look=classic keeps the game's overlay whatever this says. Command line: --underwater=off|on.
         public Looks.Underwater.UnderwaterLook Underwater = Looks.Underwater.UnderwaterLook.On;
 
+        // Lane R10 (falling-water): "Falling water: Classic / Remastered" on the Graphics page. Remastered (the default):
+        // the Remastered look draws the game's falls smoothed (Looks.FallingWater); Classic keeps the game's own.
+        // --look=classic keeps the game's falls whatever this says. Command line: --falling-water=classic|remastered.
+        public Looks.FallingWater.FallingWaterLook FallingWater = Looks.FallingWater.FallingWaterLook.Remastered;
+
         // lane B14 (save-anywhere): Anywhere saves on or off (off: a pure run; hides Quick save, Keep as a save and the
         // quick save key, never the save list or Load), and how many quick saves rotate
         public bool AnywhereSaves = true;
