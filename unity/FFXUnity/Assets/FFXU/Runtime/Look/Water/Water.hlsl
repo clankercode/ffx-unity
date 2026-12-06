@@ -20,7 +20,11 @@
 // (a UNorm target clamps the output before blending), and with both terms at 0 the output is the classic one.
 #ifndef FFXU_WATER_INCLUDED
 #define FFXU_WATER_INCLUDED
-#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+
+// Opaque scene depth copied from activeDepthTexture right before transparents (WaterRuntime.DepthCopyPass).
+// URP's _CameraDepthTexture stays empty here because PC_Renderer's SSAO runs a DepthNormals prepass
+// while FFXU's classic shaders implement DepthOnly only.
+TEXTURE2D_X_FLOAT(_FfxuWaterDepth);
 
 // the planar reflection (WaterRuntime): the room drawn mirrored about _FfxuWaterPlane.x, at reduced size, display values
 TEXTURE2D(_FfxuWaterReflection); SAMPLER(sampler_FfxuWaterReflection);
@@ -40,10 +44,12 @@ float FfxuFresnel(float cosView, float f0)
     return f0 + (1 - f0) * k2 * k2 * k;
 }
 
-// The eye depth of the opaque scene at a screen position (the camera depth texture), and whether it is the sky.
+// The eye depth of the opaque scene at a screen position (copied active depth texture), and whether it is the sky.
 float FfxuSceneEyeDepth(float2 uv, out bool sky)
 {
-    float raw = SampleSceneDepth(uv);
+    float2 size = GetScaledScreenParams().xy;
+    uint2 px = uint2(clamp(uv * size, 0, size - 1));
+    float raw = LOAD_TEXTURE2D_X(_FfxuWaterDepth, px).r;
 #if UNITY_REVERSED_Z
     sky = raw <= 1e-6;
 #else
