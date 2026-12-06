@@ -37,7 +37,8 @@ namespace FFXU.Runtime.Effects.Remaster
             // lane B67: F7 hands the replacements back (or takes them) at the press, not at the next new capture
             Looks.LiveLook.Changed += OnLook;
         }
-        private void OnLook(bool classic) => ApplySettings();
+        private static readonly int OnLookSlot = Looks.LiveLookProfile.Register("FFXU.LiveLook.Remaster");
+        private void OnLook(bool classic) { using (Looks.LiveLookProfile.Enter(OnLookSlot)) ApplySettings(); }
 
         private void ApplySettings()
         {
