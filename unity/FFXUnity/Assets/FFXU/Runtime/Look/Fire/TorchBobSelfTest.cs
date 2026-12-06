@@ -8,8 +8,10 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Threading;
+using FFXU.Runtime.Cameras;
 using FFXU.Runtime.Effects;
 using FFXU.Runtime.Effects.Remaster;
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
@@ -35,6 +37,10 @@ namespace FFXU.Runtime.Looks.Fire
         private int _jumpMap = -1;
         private int _jumpEntrance;
         private string? _battleArg;
+        private bool _vfxCullCheck;
+        private float _walkSeconds;
+        private float _turnDeg = 180f;
+        private int _vfxCostSeconds;
         private bool _done;
 
         private readonly ConcurrentQueue<(string Path, byte[] Pixels, int Width, int Height)> _queue =
@@ -79,6 +85,12 @@ namespace FFXU.Runtime.Looks.Fire
                 if (parts.Length > 1 && ParseInt(parts[1], out int e)) test._jumpEntrance = e;
             }
             test._battleArg = GameSettings.Arg("battle");
+            test._vfxCullCheck = GameSettings.Flag("torch-bob-vfx-cull-check");
+            if (float.TryParse(GameSettings.Arg("torch-bob-walk"), NumberStyles.Float, CultureInfo.InvariantCulture, out float walk) && walk > 0f)
+                test._walkSeconds = walk;
+            if (float.TryParse(GameSettings.Arg("torch-bob-turn"), NumberStyles.Float, CultureInfo.InvariantCulture, out float turn))
+                test._turnDeg = turn;
+            test._vfxCostSeconds = Math.Max(0, GameSettings.Int("torch-bob-vfx-cost", 0));
         }
 
         private static bool ParseInt(string s, out int v)
@@ -255,6 +267,12 @@ namespace FFXU.Runtime.Looks.Fire
                 yield return null;
             if (Late()) { Finish(false, "timed out settling"); yield break; }
 
+            if (_vfxCullCheck)
+            {
+                yield return RunVfxCullCheck(host, effects, fireRt, Late);
+                yield break;
+            }
+
             DumpCaptureDraws(effects.Draw, Path.Combine(_outDir, "draws-dump.txt"), host.View.Current!);
             yield return CapturePng(Path.Combine(_outDir, "overview.png"));
 
@@ -323,6 +341,178 @@ namespace FFXU.Runtime.Looks.Fire
             }
 
             Finish(true, $"map={host.View.Current!.World.Map} level={host.View.Current.World.Level} phases={phases.Count} out={_outDir}");
+        }
+
+        private IEnumerator RunVfxCullCheck(GameHost host, EffectsRuntime effects, FireRuntime fireRt, Func<bool> late)
+        {
+            var modes = CameraModes.Instance;
+            if (modes == null || host.Game == null) { Finish(false, "CameraModes or Game unavailable"); yield break; }
+
+            var sb = new StringBuilder();
+            var game = host.Game;
+            try
+            {
+                if (_walkSeconds > 0f)
+                {
+                    host.Tap(0xC8, _walkSeconds); // Up arrow: walk forward into the room so the game camera cuts deeper
+                    for (double t0 = Time.realtimeSinceStartupAsDouble; !late() && Time.realtimeSinceStartupAsDouble - t0 < _walkSeconds + 0.6;)
+                        yield return null;
+                }
+
+                // 1. Third person turned by _turnDeg (e.g. 180 deg to face fires behind the game camera).
+                modes.Ask(CameraMode.Third);
+                for (double t0 = Time.realtimeSinceStartupAsDouble; !late() && modes.Drawn != CameraMode.Third && Time.realtimeSinceStartupAsDouble - t0 < 5.0;)
+                    yield return null;
+                float targetYaw = Mathf.Repeat(modes.OrbitYaw + _turnDeg, 360f);
+                modes.OrbitYaw = targetYaw;
+                CameraModes.ForceNoVfxCullBypass = false;
+                ulong b0 = game.FxCullBypassed;
+                for (double t0 = Time.realtimeSinceStartupAsDouble; !late() && Time.realtimeSinceStartupAsDouble - t0 < 0.7;)
+                {
+                    modes.OrbitYaw = targetYaw;
+                    yield return null;
+                }
+                ulong bOn = game.FxCullBypassed - b0;
+                int firesOn = fireRt.Fire!.ActiveFires;
+                int drawsOn = effects.Draw!.Capture.Draws.Count;
+                yield return CapturePng(Path.Combine(_outDir, "vfx-cull-on.png"));
+                string lineOn = $"third bypass=on: fires={firesOn} draws={drawsOn} bypassedDelta={bOn} yaw={targetYaw:F0}";
+                sb.AppendLine(lineOn);
+                Debug.Log("ffxu vfx-cull: " + lineOn);
+
+                // Toggle ONLY the VFX cull bypass off (same Third person view & characters).
+                CameraModes.ForceNoVfxCullBypass = true;
+                for (double t0 = Time.realtimeSinceStartupAsDouble; !late() && Time.realtimeSinceStartupAsDouble - t0 < 0.4;)
+                {
+                    modes.OrbitYaw = targetYaw;
+                    yield return null;
+                }
+                ulong b1 = game.FxCullBypassed;
+                for (double t0 = Time.realtimeSinceStartupAsDouble; !late() && Time.realtimeSinceStartupAsDouble - t0 < 0.5;)
+                {
+                    modes.OrbitYaw = targetYaw;
+                    yield return null;
+                }
+                ulong bOff = game.FxCullBypassed - b1;
+                int firesOff = fireRt.Fire!.ActiveFires;
+                int drawsOff = effects.Draw!.Capture.Draws.Count;
+                yield return CapturePng(Path.Combine(_outDir, "vfx-cull-off.png"));
+                string lineOff = $"third bypass=off: fires={firesOff} draws={drawsOff} bypassedDelta={bOff} yaw={targetYaw:F0}";
+                sb.AppendLine(lineOff);
+                Debug.Log("ffxu vfx-cull: " + lineOff);
+
+                // 2. First person with bypass on.
+                CameraModes.ForceNoVfxCullBypass = false;
+                modes.Ask(CameraMode.First);
+                for (double t0 = Time.realtimeSinceStartupAsDouble; !late() && modes.Drawn != CameraMode.First && Time.realtimeSinceStartupAsDouble - t0 < 5.0;)
+                    yield return null;
+                ulong bf0 = game.FxCullBypassed;
+                for (double t0 = Time.realtimeSinceStartupAsDouble; !late() && Time.realtimeSinceStartupAsDouble - t0 < 0.6;)
+                    yield return null;
+                string lineFirst = $"first bypass=on: fires={fireRt.Fire!.ActiveFires} draws={effects.Draw!.Capture.Draws.Count} bypassedDelta={game.FxCullBypassed - bf0}";
+                sb.AppendLine(lineFirst);
+                Debug.Log("ffxu vfx-cull: " + lineFirst);
+
+                // 3. Game camera: bypass MUST be off (delta == 0).
+                modes.Ask(CameraMode.Game);
+                for (double t0 = Time.realtimeSinceStartupAsDouble; !late() && modes.Drawn != CameraMode.Game && Time.realtimeSinceStartupAsDouble - t0 < 5.0;)
+                    yield return null;
+                for (double t0 = Time.realtimeSinceStartupAsDouble; !late() && Time.realtimeSinceStartupAsDouble - t0 < 0.3;)
+                    yield return null;
+                ulong bg0 = game.FxCullBypassed;
+                for (double t0 = Time.realtimeSinceStartupAsDouble; !late() && Time.realtimeSinceStartupAsDouble - t0 < 0.6;)
+                    yield return null;
+                ulong bgDelta = game.FxCullBypassed - bg0;
+                string lineGame = $"game camera: fires={fireRt.Fire!.ActiveFires} draws={effects.Draw!.Capture.Draws.Count} bypassedDelta={bgDelta}";
+                sb.AppendLine(lineGame);
+                Debug.Log("ffxu vfx-cull: " + lineGame);
+
+                // 4. Free camera entered directly from Game: bypass turns on and steps 1 update so culled fires appear.
+                ulong bfr0 = game.FxCullBypassed;
+                modes.Ask(CameraMode.Free);
+                for (double t0 = Time.realtimeSinceStartupAsDouble; !late() && modes.Drawn != CameraMode.Free && Time.realtimeSinceStartupAsDouble - t0 < 5.0;)
+                    yield return null;
+                for (double t0 = Time.realtimeSinceStartupAsDouble; !late() && Time.realtimeSinceStartupAsDouble - t0 < 0.5;)
+                    yield return null;
+                string lineFree = $"free from game: fires={fireRt.Fire!.ActiveFires} draws={effects.Draw!.Capture.Draws.Count} bypassedDelta={game.FxCullBypassed - bfr0} paused={game.IsPaused}";
+                sb.AppendLine(lineFree);
+                Debug.Log("ffxu vfx-cull: " + lineFree);
+
+                // 5. Optional isolated cost measurement in Third person (bypass off vs on, uncapped).
+                if (_vfxCostSeconds > 0)
+                {
+                    modes.Ask(CameraMode.Third);
+                    for (double t0 = Time.realtimeSinceStartupAsDouble; !late() && modes.Drawn != CameraMode.Third && Time.realtimeSinceStartupAsDouble - t0 < 5.0;)
+                        yield return null;
+                    modes.OrbitYaw = targetYaw;
+                    int prevRate = Application.targetFrameRate, prevVsync = QualitySettings.vSyncCount;
+                    QualitySettings.vSyncCount = 0;
+                    Application.targetFrameRate = -1;
+                    using var gpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time", 1);
+                    using var main = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Main Thread Frame Time", 1);
+                    using var render = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Render Thread Frame Time", 1);
+                    using var wait = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Main Thread Present Wait Time", 1);
+
+                    foreach (bool bypassOn in new[] { false, true })
+                    {
+                        CameraModes.ForceNoVfxCullBypass = !bypassOn;
+                        for (double w0 = Time.realtimeSinceStartupAsDouble; !late() && Time.realtimeSinceStartupAsDouble - w0 < 1.0;)
+                        {
+                            modes.OrbitYaw = targetYaw;
+                            yield return null;
+                        }
+                        var mainWork = new List<double>(1024);
+                        var renderMs = new List<double>(1024);
+                        var gpuMs = new List<double>(1024);
+                        ulong bc0 = game.FxCullBypassed;
+                        double startT = Time.realtimeSinceStartupAsDouble;
+                        while (!late() && Time.realtimeSinceStartupAsDouble - startT < _vfxCostSeconds)
+                        {
+                            modes.OrbitYaw = targetYaw;
+                            yield return null;
+                            double m = main.LastValue * 1e-6;
+                            double wt = wait.LastValue * 1e-6;
+                            double r = render.LastValue * 1e-6;
+                            double g = gpu.LastValue * 1e-6;
+                            if (m > 0) mainWork.Add(Math.Max(0.0, m - Math.Max(0.0, wt)));
+                            if (r > 0) renderMs.Add(r);
+                            if (g > 0) gpuMs.Add(g);
+                        }
+                        double elapsed = Math.Max(1e-3, Time.realtimeSinceStartupAsDouble - startT);
+                        ulong bcDelta = game.FxCullBypassed - bc0;
+                        string costLine = string.Format(CultureInfo.InvariantCulture,
+                            "cost bypass={0}: n={1} mainWork={2} render={3} gpu={4} fires={5} draws={6} bypassed={7} ({8:F0}/s)",
+                            bypassOn ? "on" : "off", mainWork.Count,
+                            FmtStats(mainWork), FmtStats(renderMs), FmtStats(gpuMs),
+                            fireRt.Fire!.ActiveFires, effects.Draw!.Capture.Draws.Count, bcDelta, bcDelta / elapsed);
+                        sb.AppendLine(costLine);
+                        Debug.Log("ffxu vfx-cull: " + costLine);
+                    }
+                    QualitySettings.vSyncCount = prevVsync;
+                    Application.targetFrameRate = prevRate;
+                }
+
+                File.WriteAllText(Path.Combine(_outDir, "vfx-cull-report.txt"), sb.ToString());
+                Finish(bgDelta == 0 && bOn > 0, $"vfx-cull check done (fires off={firesOff} on={firesOn}, gameBypass={bgDelta})");
+            }
+            finally
+            {
+                CameraModes.ForceNoVfxCullBypass = false;
+                modes.Ask(CameraMode.Game);
+            }
+        }
+
+        private static string FmtStats(List<double> samples)
+        {
+            if (samples.Count == 0) return "n/a";
+            samples.Sort();
+            double sum = 0;
+            for (int i = 0; i < samples.Count; i++) sum += samples[i];
+            double mean = sum / samples.Count;
+            double p50 = samples[(int)((samples.Count - 1) * 0.50)];
+            double p95 = samples[(int)((samples.Count - 1) * 0.95)];
+            double p99 = samples[(int)((samples.Count - 1) * 0.99)];
+            return string.Format(CultureInfo.InvariantCulture, "mean={0:F3}ms p50={1:F3}ms p95={2:F3}ms p99={3:F3}ms", mean, p50, p95, p99);
         }
 
         private IEnumerator RunPhase(string phaseName, double requestedSpeed, bool always1x,

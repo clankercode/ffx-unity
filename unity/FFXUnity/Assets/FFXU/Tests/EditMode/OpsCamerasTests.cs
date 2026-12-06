@@ -320,5 +320,17 @@ namespace FFXU.Tests
             Assert.That(two, Is.EqualTo(one).Within(1e-5));
             Assert.That(CameraMath.Follow(.02f, 0), Is.EqualTo(1));
         }
+
+        [Test]
+        public void VfxCullBypassIsOnOnlyForOwnCamerasUnlessDisabled()
+        {
+            Assert.That(CameraMath.BypassVfxCull(CameraMode.Game, false), Is.False, "Game camera keeps the game's exact cull");
+            Assert.That(CameraMath.BypassVfxCull(CameraMode.Third, false), Is.True, "Third person bypasses game camera VFX cull");
+            Assert.That(CameraMath.BypassVfxCull(CameraMode.First, false), Is.True, "First person bypasses game camera VFX cull");
+            Assert.That(CameraMath.BypassVfxCull(CameraMode.Free, false), Is.True, "Free camera bypasses game camera VFX cull");
+            Assert.That(CameraMath.BypassVfxCull(CameraMode.Third, true), Is.False, "disabled flag restores game camera cull");
+            Assert.That(CameraMath.BypassVfxCull(CameraMode.First, true), Is.False);
+            Assert.That(CameraMath.BypassVfxCull(CameraMode.Free, true), Is.False);
+        }
     }
 }

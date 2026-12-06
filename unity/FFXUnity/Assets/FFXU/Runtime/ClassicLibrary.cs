@@ -36,6 +36,7 @@ namespace FFXU.Runtime
         internal Setup.LoadLog Log { get; } = new();
         /// <summary>Optional diagnostics hook for map load stages (null outside self-checks).</summary>
         internal static Action<string, string, string>? MapTrace;
+        private static readonly bool LogTexSizes = GameSettings.Flag("log-tex-sizes");
         public bool Open { get; }
         public (int Ready, int Failed, int Waiting) Counts => (_paths.Count, _errors.Count, _pending.Count);
 
@@ -140,8 +141,11 @@ namespace FFXU.Runtime
                 int loadedTextures = 0;
                 for (int i = 0; i < names.Length; i++)
                 {
-                    bool has = import.GetTexture(i) != null;
+                    var tex = import.GetTexture(i);
+                    bool has = tex != null;
                     if (has) loadedTextures++;
+                    if (has && LogTexSizes)
+                        Debug.Log($"ffxu tex-audit: unity classic {kind} {name} tex={names[i]} w={tex!.width} h={tex.height} mips={tex.mipmapCount}");
                     if (names[i] is { } n && Log.Unfinished("texture", n))
                         Log.Note("texture", n, has ? "done" : "failed");
                 }
@@ -362,6 +366,30 @@ namespace FFXU.Runtime
                 inst.MeshAdded += (go, node, name, mesh, joints, jointRoot, weights, number) => {
                     var r = go.GetComponent<Renderer>();
                     var meta = _extras.Meshes[mesh.meshIndex];
+                    // lane B110: stray Maya primitives and shadow-only blockers with no COLOR_0 vertex stream under
+                    // D3D11 alpha-to-coverage draw 0 pixels in the game; suppress them in both looks and keep them out
+                    // of Parts so colliders, foliage and shadows do not see them.
+                    if (_kind == "map" && mesh.materialIndices.Length > 0 && mesh.mesh != null
+                        && !mesh.mesh.HasVertexAttribute(VertexAttribute.Color))
+                    {
+                        bool allInvisible = true;
+                        for (int i = 0; i < mesh.materialIndices.Length; i++)
+                        {
+                            int mi = mesh.materialIndices[i];
+                            if (mi < 0 || mi >= _extras.Materials.Length
+                                || !ClassicMaterials.IsUncoloredAlphaToCoverage(false, _extras.Materials[mi]))
+                            {
+                                allInvisible = false;
+                                break;
+                            }
+                        }
+                        if (allInvisible)
+                        {
+                            r.forceRenderingOff = true;
+                            r.shadowCastingMode = ShadowCastingMode.Off;
+                            return;
+                        }
+                    }
                     var mats = new UnityEngine.Material[mesh.materialIndices.Length];
                     long order = ClassicMaterials.EffectiveRenderOrder(meta.RenderOrder ?? 0, meta.DobjKind ?? 0);
                     for (int i = 0; i < mats.Length; i++) mats[i] = MaterialFor(mesh.materialIndices[i], order);

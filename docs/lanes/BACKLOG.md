@@ -5,6 +5,14 @@ entry, move it into that lane's brief and delete it here.
 
 ## Dev tools
 
+- **EditMode tests that read the live look or the saved settings must pin them** (lead, 2026-12-07, after B114
+  landed): `ShadowRuleTests.ParseEffectiveLabelAndUserSettingsOverride` failed on the main tree because
+  `ShadowSettings.ChangesPipeline` reads `LiveLook.Classic`, which loads the editor's saved `ClassicLook` (true on
+  this machine); the reviewer's tree had Remastered saved, so it passed there. Fixed in 17eeeca8 with
+  `LiveLook.ResetForTest`. The class: (1) find every test that reaches `LiveLook.Classic`, `UserSettings.Current` or
+  another static loaded from the real settings without pinning it, and pin it (a `[SetUp]`/`[TearDown]` like
+  `LiveLookTests`); (2) find which test writes the editor's real `settings.json` during a run (it changed at 02:57
+  during a filtered run) and point it at a temp folder.
 - **Far less CPU and GPU while minimized or in the background** (owner, 2026-12-06 02:20: "i have a minimized
   version of FFXU atm and it is using 75% of a core and i think still rendering at 90fps. When minimized, the game
   client should use significantly fewer resources. It can lower fps, render at lower resolution, etc."). Cause:
@@ -137,6 +145,14 @@ entry, move it into that lane's brief and delete it here.
 
 ## Battle UI
 
+- **B108 weapon-group follow-ups** (landed 7ba63910; review `.scratch/landed/weapon-group/REVIEW.md`, owner check
+  113):
+  - A held weapon the game hides (`+0x1d == 0`, e.g. Wakka's thrown Blitzball) can't be told from a camera-hidden
+    one (`0x12`) while its holder is also camera-hidden: expose `+0x1d` in the native snapshot.
+  - `HiddenLayer` skins with several submeshes recalculate skinning per `DrawRenderer` call
+    (`forceMatrixRecalculationPerRender`); ~0 ms today, recheck if a late fight hides many heavy battlers at once.
+  - `WeaponGroupSelfTest`'s hover step aims at a weapon's box without `--assume-focus`; under B85's pixel-ID picking
+    it should sample a drawn weapon pixel from `BattleTargetOutline`'s ID buffer.
 - **Sensor in battle** (owner, 2026-12-05 20:53: "implement sensor for battle"; "valefor has sensor so can test that
   at the same time", save 51). A character with Sensor (weapon auto-ability, flag `0x8000` in ffx-rust
   `crates/ffx-battle/src/gear.rs`; Valefor has it) sees a targeted fiend's HP and its help text when aiming, as in the
@@ -255,18 +271,21 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## UI polish
 
-- **Every autosave copied twice, and "ffx_091 already exists"** (owner, 2026-12-06: "autosaves being copied twice to
-  a new save each time when enabled in f12 menu"). Cause (lead, from the owner's two logs): two FFXU games were
-  running at once (build 062 from 14:57 and build 065 from 18:15, same save folder), both with F12 "Copy every new
-  autosave to a new slot" on (the option is one file, `dev-autosave-copies.json`, shared by every running copy). Each
-  game's `AutosaveKeeper` (`Runtime/Saves/AutosaveKeeper.cs`) saw the same new `ffx_000` and copied it: slots 88/89
-  and 92/93 are byte-identical pairs, and slot 91 was a race the 065 game lost (`File.Move` onto the 062 game's
-  copy). `SaveLibrary.KeepAsSave`'s `lock (_gate)` only guards one process. Fix: (1) one copy per autosave write
-  across processes: take an exclusive lock file in the book's folder for the copy, and record the copied autosave's
-  stamp (write time + size, or a hash) beside it, so a second game skips a write that is already kept; (2) a slot
-  clash retries the next free slot instead of failing; (3) EditMode tests: two keepers on one folder copy one
-  autosave once; a save written between the pick and the move. Also worth a startup note when another FFXU game is
-  already running on the same save folder. Small; group with B111 (saves and reports) or the next saves lane.
+- **The PC (Esc) menu's open is a visible stutter again** (found by B111 `pause-info`, 2026-12-07, on ffxu-dev
+  build 071, x-left): `--selftest-pc-menu-bench --devsave=7` fails its own gates (`PcMenuBench.OpenGateMs` = 1 ms):
+  cold open 18.8 ms, warm opens 5.2-8.0 ms. B7's review had both under the gate (2934d08f), so something since
+  added first-call or per-open work (Saves page, pause info, results/backdrop captures, Lua windows are suspects).
+  Bisect with the bench on x-left (`--exclusive`, short), fix the cause for every FFXU panel that opens the same
+  way (RULES: the class, not the instance), and add the bench to the release checks so it can't drift again.
+  Lane B123 `menu-open` (brief `docs/lanes/briefs/B123-menu-open.md`), now that B111 has landed.
+- **B111 `pause-info` follow-ups** (landed 6c3f6456, owner check 115; review `.scratch/landed/pause-info/REVIEW.md`):
+  (1) filing a report's longest frame is 16.3 ms on Vulkan (31.7 ms on OpenGL) because the map's GPU read-back is
+  asked for in the frame that draws it: ask on the next frame, as `ReadShots` does; (2) not run on IL2CPP yet
+  (P/Invokes in `SaveLocks`); (3) the cold Esc open (18.7-19.3 ms, plus 7.6 ms for the map still the first time) is
+  lane B123 `menu-open`.
+- **"Light.shadowResolution is compatible only with the Built-In Render Pipeline"** logged about 1,300 times per
+  20 s run (`ShadowView.Light()`, every call): B114 `char-shadows` removed the line (landed 29aead62); check the
+  next build's log is quiet.
 - **Shop follow-ups** (review of B102 `shop`, landed ca760ab0, 2026-12-06): (1) the shop self-test's talk harness
   (`ShopSelfTest.OpenShop`) can pick the wrong choice row under load (a queued greeting Confirm reaches the choice
   menu); wait for the choice menu to settle before tapping; (2) Wantz (devsave 91) and Rin (devsave 56) not rerun in
@@ -279,7 +298,8 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   the held time across any pause (the Esc menu too), giving one update a 9-tick span in effect blending; (3) the
   loading screen's texture names assume in-order loads (at worst mislabelled); (4) cap the parallel PNG decode near
   the core count for small machines; (5) re-measure cold room-change worst frames with x-left alone.
-- **The Formation page of the Triangle (field) menu** (owner, 2026-12-06: "implement the formation menu (in triangle
+- **The Formation page of the Triangle (field) menu**: done by B117 `formation`, landed ed6bf998 (owner check 107).
+  Was (owner, 2026-12-06: "implement the formation menu (in triangle
   menu)"). FFXU draws the field menu (`Runtime/UI/FieldMenuView.cs`); its Formation section (bit 5) only lists the
   party members today, with no way to change the order. Build it as the game's own: the active three and the
   reserve, pick one then another to swap them, the game's inputs doing the change while its menu is up (B29's rule:
@@ -482,6 +502,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## World and movies
 
+- **Kilika's dark-blue band across the sea** (map 46 `ptkl13`; found by B115's review, 2026-12-07; also on 067 and
+  ffxu-dev, in both looks and with every Water setting). A solid RGB(26, 34, 114) band is the camera's clear colour
+  showing through a gap between the straight far edge of the harbour water sheet (mesh 42, flat at y = 0.4,
+  x -171..189, z -11..109) and the curved rim of the scenery behind it. Find what the game draws there (sky dome, a
+  far sea mesh, or its own clear colour per room) and fix it for every room with such a gap, then run a census of
+  rooms whose clear colour shows. Pictures: `.scratch/landed/see-through-circle/review/kilika-blue-band.png`.
 - **Click to move and click to talk** (lane B70 `click-to-move`, agy; brief `docs/lanes/briefs/B70-click-to-move.md`).
   **Landed 17e8a56f** (owner check 72; Opus-high review fixed 1: a click-talk now presses Confirm only when the
   game's own talk check picks the clicked worker, else it stops with TalkRefused; after merging B74, every click,
@@ -495,6 +521,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   - A refused talk could step closer or turn harder before giving up.
   - Clicking an exit walks out of the room: document it, or refuse those clicks.
   - A live touch-tap self-test; multi-finger and pad-cursor walking.
+
+- **B119 `movie-fsr3` follow-ups** (landed cc86c4de, owner check 116; review
+  `.scratch/landed/movie-fsr3/REVIEW.md`): (1) the owner's pick in the gallery
+  `http://xsm:10435/ffxu/movie-fsr3/index.html` (live FSR 3, an offline RIFE cache, both or neither) decides whether
+  it stays experimental or becomes the default; (2) once the owner's silent AV1 movies go through the replacement
+  path, try one 640×480 and one 1280×720 movie with `--movie-fg=fsr3`.
 
 - **Zanarkand sky, FFXU's own name entry, Ctrl+Shift+Right skip** (owner, 2026-12-04): given to ffx-unity-agy1 as
   lanes `znkd-sky`, `name-entry` and `cutscene-skip` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`).
@@ -707,6 +739,14 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
     texture-filtered skipping in `EffectDrawView`, not whole-effect skips.
   - Other looks, not wisps: Macalania's diamond motes, the Farplane's ribbons, the aurora curtains, Guadosalam's orbs.
   - A Settings › Graphics row for the fire (only `--fire=off` today).
+- **B113 relief-strength follow-ups** (landed 60d67be7; review `.scratch/relief-strength/REVIEW.md`, owner check 112):
+  - `FloraJointPlants` still scatters grass and fern tufts indoors (56 in klyt10, 1209 in bsyt00). Gate them by
+    `RoomIndoorFactor` / `NaturalRoom` for every room, with a census.
+- **B109 pyrefly-count follow-ups** (landed 77d3168e; review on `lane/pyrefly-count`, owner check 111):
+  - Optional CPU polish: Burst-compile `PyreSmoke.Build`/`EmitRibbon`. At the 192-fly cap the main thread is
+    8.67 ms mean but 10.68 / 12.48 ms p95/p99 on Mono.
+  - `FxSelfTest._gpuMeasured` collects samples from every memory-clock segment, not only the clock-filtered ones
+    `Tally()` uses.
 
 - **Strip the underwater screen texture; FFXU's own underwater effect instead** (owner, 2026-12-05). **Landed
   2e032c8** (review: land with follow-ups, 7afd9e1). Remastered hides the overlay in the Besaid fight and at Baaj and
@@ -791,8 +831,8 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   1. genk00 #91 (axis share .637, band share .136) still counts as a made floor: one real ground part gets no grass.
   2. The town gate `IsNaturalRoom` now calls bika03, guad06, mcfr13, ptkl06, ptkl16, nagi00 (Calm Lands) and mcfr00
      towns; check them with owner saves or a walk before changing the rule (RULES: fix the rule for every room).
-  3. R12's path detail leaves a hard-edged stippled patch on mihn00's ground in Remastered (developer save 32;
-     `--path-detail=off` removes it).
+  3. Done by B113 `relief-strength` (landed 60d67be7): mihn00's stippled patch went from 26.8k to 2.1k pixels with
+     the band-pass relief bake (owner check 112).
   4. klyt00 room setup with the rules on: 51.5-62.1 ms main-thread work vs 38.6-41.3 ms off, in the room's first
      0.6 s (once per room; cause not isolated).
   5. `--shot` with `--loadpack` writes black pictures (release 067 player).
@@ -812,26 +852,23 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
      self-test.
   4. The layout test is a hand model of the panel (`Spoils3DTests.cs:116-191`) and missed the tray-over-rows bug:
      test the real panel.
-- **Formation page in the Triangle menu**: lane B117 `formation` (`docs/lanes/briefs/B117-formation.md`), from 23:25.
+- **B117 formation** (ed6bf998), from its agy review (`.scratch/landed/formation/REVIEW.md`, 4 fixes):
+  1. A read-only `ffxu.state.formation` table for Lua mods (open, active and reserve rows, cursor, pending pick) in
+     the next mod API version.
+  2. The game's own keyboard quirk: the mouse refuses a locked (`PlyFix`) member, but the keyboard and pad go straight
+     to the game, which swaps it anyway. Leave it unless a story save shows a visible mismatch.
 - **B91 lua-api-2** (1bf846c4), from its agy review (`.scratch/landed/lua-api-2/REVIEW.md`, 6 fixes):
   1. `ModWindows._images` keeps a mod's textures until the file changes or the host closes: evict them when a mod is
      unloaded or stops using an image.
   2. `ModHost.ReadWindow` changes an existing window in place while it parses, so a `pcall`-caught bad item leaves
      earlier fields changed: parse into a copy, then swap.
   3. `FfxuKeys.ModConflict` checks saved keys, not `--bind=` command-line overrides.
-- **tools/xleft.sh: windowed runs ignore `--size`** (found by B107's review, 2026-12-06 23:15; lane B118 `test-timing`):
-  only the tmc and headless branches pass `-screen-width/-screen-height`; a windowed x-left run always comes out at the
-  desktop's 1861×1024, so "4:3 / 21:9 / 720p" pictures taken that way are mislabelled. Pass the size only when `--size`
-  is given (keep 1861×1024 as the default so cost numbers stay comparable), check what KWin does to a window larger than
-  the work area, and test on a scratch lock. Until then, take sized pictures with `run --headless --size WxH`.
-- **Self-tests that tap keys count frames, not time** (release 070's first run, 2026-12-06 23:25; lane B118
-  `test-timing`, from 23:35).
-  `OpsCamerasQuickTest.Tap` holds a key 3 frames and releases it for 2, but the operations menu's double tap is
-  0.35 s of real time (`DoubleTap.DefaultWindow`). On a loaded x-left at about 17 fps, two taps took longer than
-  the window and the check failed ("a double tap of \ opened the operations menu"); the same player passed on
-  x-boss right after. Fix it for every self-test that taps keys, not just this one: time the taps in real seconds
-  (well inside any window they must hit), or wait for the input to be seen before the next tap. Then grep the
-  other self-tests for frame-counted taps against real-time windows.
+- **Self-test taps and windowed `--size`: done by B118 `test-timing`, landed 43de827d** (agy Gemini 4 Neon
+  review: land, 2 fixes: `--fps-cap` only in non-benchmark self-tests, LiveLook disposes its device on a timeout).
+  `SelfTestInput` taps in real seconds (16 self-tests moved), `--fps-cap=N` for slow-box checks (cameras PASS at
+  15 fps), and windowed x-left runs honour `--size` (KWin clamps a window larger than the work area to 1861×1024).
+  Left: `OpsCamerasQuickTest` waits `Seconds(1)` after leaving Free instead of polling the update, as
+  `OpsCamerasTest` does.
 
 ## Waiting for the owner to recheck
 
@@ -928,6 +965,14 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   **Landed 1458816** (owner check 50). Left from its review: R6's foliage and grass shaders don't mirror
   `FFXU_SHADOWS` yet (lane R9 `flora` owns those files now); `luca06`'s shadow wasn't pictured (no player control
   there); the Kilika walk self-check failed at (0,0,0) while the room shot passed; OpenGL Core cost wasn't measured.
+  **B114 `char-shadows` follow-ups** (landed 29aead62, owner check 114; review
+  `.scratch/landed/char-shadows/REVIEW.md`):
+  - Rooms whose walkable floor is only screen-space `ClassicLayer` cards (`swin04`, `slik04`, `hiku00`) have no 3D
+    receiver under the leader and don't set `LayersOnly`: detect a missing 3D floor receiver and fall back to B57.
+  - `ClassicProjectedLayer.shader` is unused by `ClassicMaterials.cs`, and `ClassicSurface.hlsl:156` applies
+    `FfxuMapShadow` without a `_ShadowReceive` gate: add the gate if projected layers are wired up blended.
+  - Third-person zoomed out past 560 u (High) / 400 u (Low) loses real-time shadows at the shadow distance; scale
+    the distance with the zoom if anyone reports it.
   **Lane R7 `shadows` found** (2026-12-05): FFXU draws no blob shadows at all, in either look. The game's shadow
   quads go to `SceneInputs.chars.dyn_geo`, which nothing in FFXU reads. So Classic is missing the game's blobs today.
 - **Classic: draw the game's blob shadows** (from R7's finding above). Read `SceneInputs.chars.dyn_geo` and draw
@@ -1086,6 +1131,23 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     game's own vertex normals; or SSAO `Source: Depth` with depth after opaques), keeping Classic untouched, with a
     Settings row and the cost; or turn the feature off and save its cost;
   - general, not one room: one fix for every shader, checked in every room the sweep reaches.
+- **Fires, after B110 `kilika-road` landed 665d66dc** (owner check 106; agy review: land with follow-ups, 5 fixes;
+  `.scratch/landed/kilika-road/REVIEW.md`). Fires now follow the game's own fire table (`g_FpData`) one for one, but
+  the catalogue is a hand-typed list: 78 rules in 41 rooms, 68 with their own `scaleMul` and 50 with their own
+  `offsetYMul`. That is per-room tuning, which RULES says to replace with a rule. Next fire lane:
+  1. Size each fire from its own Classic draws, keyed by its owner entry (`FireDetector.MeasureEffect` already does
+     this for the campfire), set once per visit; drop the per-rule multipliers.
+  2. A native test that walks every `mapout.vpa` field-program table, checks each rule's `ExpectedCount`, and lists
+     fire-like programs not in the catalogue (needs a fire-program signature, such as its effect textures).
+  3. Not reached live: 17 catalogued rooms, including the battle stage azit03_a; check `g_FpData` holds the battle
+     stage's table during a battle.
+  4. `rd + 0xb6` (set when an effect is Z-clipped in the Game camera) is never cleared after a camera switch: check
+     other effect types after switching to Third or First person.
+  5. The white-cone rule also turns off shadow casting for the shadow-only floor blockers in guad07, klyt05 and
+     klyt11: check Remastered still has its shade there.
+  6. `Fp_End` (`run + 0x1d`) is not read, so a fire a script ends burns on until its part stops; entering Free from
+     the Game camera steps the game one update; six water rooms now have 0 sea plants (bsvr00, dome07, klyt00,
+     lchb04, mcyt02, sins02): look at one to confirm; azit03's 24 fires (each with a light) have no cost measured.
 
 ## C-track (the C# game)
 
@@ -1125,6 +1187,15 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     pages), including Yunalesca's three forms and the form transition clips. Port ideas and look, not ImGui code.
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
+
+- **G5b Wakka Slots hold** (ffx-multiplayer, 2026-12-07, mod main 725c593; spec `docs/design.md` G5b; no wire or
+  vector change). Behind `FFXMP_G5B_HOLD` (unset = no change). On: a shared battle holds Wakka's reel result for one
+  ordered proposal (the owner proposes, the others park); deadline the turn timeout + 5 s, or 15 s with no turn
+  limit, after which a game finishes its reels natively. Nothing to do until FFXU does overdrive minigames.
+- **Chat text: ZWJ policy** (exe-wasm-conversion, 2026-12-07; ffx-multiplayer `protocol.md` §6.2 step 4 and §6.3,
+  live in the browser build). U+200D is kept only between emoji (78 Extended_Pictographic ranges, Unicode 15.1);
+  player handles always drop it. A FFXU client that normalizes chat text must apply the same rule and pass
+  chat-vectors 534a6d76.
 
 - **Blitzball PvP, one team per player** (ffx-multiplayer, 2026-12-06, a design proposal only:
   `/data/ff33-wt/notes/mp-blitz/design-proposal.md`). A new channel 10 (Decide, Aim and a 30-tick hash) keeps both

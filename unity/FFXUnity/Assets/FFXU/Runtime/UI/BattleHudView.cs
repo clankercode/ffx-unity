@@ -80,7 +80,8 @@ namespace FFXU.Runtime.UI
             var sheet = Resources.Load<StyleSheet>("ffxu-battle");
             if (sheet != null) root.styleSheets.Add(sheet);
             _safe = BattleLayout.Container(root);
-            _bar = new CtbBar(_safe, _portraits, (actor, confirm) => BattleData.Shared.PickTarget?.Invoke(actor, confirm));
+            _bar = new CtbBar(_safe, _portraits, (actor, confirm) => BattleData.Shared.PickTarget?.Invoke(actor, confirm),
+                actor => BattleData.Shared.HoverTarget?.Invoke(actor));
             _party = Ui.Panel(_safe, "battle-party");
             _party.AddToClassList("battle-party");
             _party.style.right = BattleLayout.Margin; _party.style.bottom = BattleLayout.Margin;
@@ -375,8 +376,11 @@ namespace FFXU.Runtime.UI
             // a full Overdrive gauge breathes (the class swaps twice a second; USS transitions do the fade)
             bool bright = (int)(Time.realtimeSinceStartup * 2) % 2 == 0;
             foreach (var g in _gauges) g.Pulse(bright);
-            if (_bar.Rows > 0 && GameHost.Instance?.View.Current is { } s)
+            if ((_bar.Rows > 0 || BattleData.Shared.View.List.Window == BattleMenuView.ChangeWindow)
+                && GameHost.Instance?.View.Current is { } s)
                 _portraits.Request(s, BattleData.Shared.View, Time.realtimeSinceStartupAsDouble);
+            else
+                _portraits.StopOffscreen();
             if (Measure)
             {
                 long took = System.Diagnostics.Stopwatch.GetTimestamp() - ticks;

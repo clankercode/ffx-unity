@@ -68,6 +68,13 @@ namespace FFXU.Runtime.Looks.Foliage
                 Finish(clipOk, clipOk ? "room-change clip taken" : "see the report");
                 yield break;
             }
+            if (GameSettings.Int("foliage-path-leak", 0) is int leakJumps && leakJumps > 0)
+            {
+                bool leakOk = false;
+                yield return PathLeakCheck(host, foliage, leakJumps, Late, r => leakOk = r);
+                Finish(leakOk, leakOk ? "path RT leak & F7 check passed" : "see the report");
+                yield break;
+            }
             bool ok = true;
             // a step may name several maps (/) when the story picks the room: 17/83 from the lodge
             var rooms = new List<List<int>>();
@@ -79,6 +86,29 @@ namespace FFXU.Runtime.Looks.Foliage
                 if (alternatives.Count > 0) rooms.Add(alternatives);
             }
             var walker = RoomAnimTest.Walker(gameObject);
+            // Lane B113: optional direct map jump (--foliage-jump=MAP[,ENTRANCE]) once the initial save settles,
+            // matching MapSelfTest's --map-jump so checks can reach any room (cloisters, temples, squares) cleanly.
+            if (GameSettings.Arg("foliage-jump") is { Length: > 0 } jumpSpec)
+            {
+                while (!Late() && (!Settled(host) || !foliage.Ready)) yield return null;
+                if (Late()) { Finish(false, $"timed out before jump ({Where(host)})"); yield break; }
+                // Wait for RoomLoadHold to release and the room's first field updates to run so the jump isn't dropped
+                long u0 = host.View.Current?.Update ?? 0;
+                while (!Late() && (host.View.Current?.Update ?? 0) < u0 + 6) yield return null;
+                var jParts = jumpSpec.Split(',');
+                int targetMap = 0, entrance = 0;
+                bool okMap = ParseMapNum(jParts[0], out targetMap);
+                bool okEnt = jParts.Length < 2 || ParseMapNum(jParts[1], out entrance);
+                if (!okMap || !okEnt) { Finish(false, "--foliage-jump takes MAP[,ENTRANCE]"); yield break; }
+                double jumpReadyLimit = Time.realtimeSinceStartupAsDouble + 12.0;
+                while (!Late() && Time.realtimeSinceStartupAsDouble < jumpReadyLimit
+                    && host.Game!.MapJumpRefusal(targetMap, entrance) != null)
+                    yield return null;
+                if (!host.Game!.RequestMapJump(targetMap, entrance))
+                { Finish(false, $"jump to map 0x{targetMap:x} refused: {host.Game.LastError}"); yield break; }
+                while (!Late() && host.View.Current?.World.Map != targetMap) yield return null;
+                if (Late()) { Finish(false, $"timed out waiting for map 0x{targetMap:x} ({Where(host)})"); yield break; }
+            }
             int step = 0;
             while (true)
             {
@@ -98,7 +128,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     + FormattableString.Invariant($"{foliage.GroundParts} grassy ground part(s), {foliage.Blades} blade(s), ")
                     + FormattableString.Invariant($"flora [cover {foliage.CoverCount}, moss {foliage.MossMaterials}m, bushes {foliage.BushCount}, underwater {foliage.UnderwaterCount}, detail {foliage.DetailCount}, passFrames {foliage.FloraPassFrames}], ")
                     + FormattableString.Invariant($"r12 [wind {foliage.AreaWind.Preset} ({foliage.WindStrength:F2}/fl {foliage.WindFlutter:F2}/sp {foliage.WindSpeed:F2}), ")
-                    + FormattableString.Invariant($"path {foliage.PathMaterials}m ({foliage.PavedStoneMaterials}s/{foliage.OvergrownPathMaterials}o, bake {foliage.PathBakeMs:F1}ms), ")
+                    + FormattableString.Invariant($"path {foliage.PathMaterials}m ({foliage.PavedStoneMaterials}s/{foliage.OvergrownPathMaterials}o, {foliage.PathUniqueBaked} baked, scale {foliage.PathMeanReliefScale:F2}/{foliage.PathMaxReliefScale:F2}, indoor {foliage.RoomIndoorFactor:F2} [sky={foliage.RoomHasSky}, ceil={foliage.RoomCeilingCoverage:F2}], bake {foliage.PathBakeMs:F1}ms), ")
                     + FormattableString.Invariant($"joints {foliage.JointPlantCount} ({foliage.JointTuftCount}t/{foliage.JointMossCount}m/{foliage.JointFernCount}f, up {foliage.JointPlantsBuildMs:F2}ms), ")
                     + FormattableString.Invariant($"vines {foliage.VineCount} ({foliage.HangingVineCount}h/{foliage.CatenaryVineCount}c/{foliage.ClimbingVineCount}cl, {foliage.VineTriangles}t, up {foliage.VinesBuildMs:F2}ms)], ")
                     + FormattableString.Invariant($"water {(foliage.WaterLevel is { } w ? w.ToString("F1", CultureInfo.InvariantCulture) : "none")}, ")
@@ -201,6 +231,11 @@ namespace FFXU.Runtime.Looks.Foliage
                 Buffer.BlockCopy(row, 0, data, bottom * stride, stride);
             }
         }
+
+        private static bool ParseMapNum(string text, out int value) =>
+            text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                ? int.TryParse(text.Substring(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out value)
+                : int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
 
         private static string Where(GameHost host) => host.View.Current is { } s
             ? $"map 0x{s.World.Map:x} {s.World.Level} control {s.World.PlayerControl}" : "no snapshot";
@@ -984,6 +1019,192 @@ namespace FFXU.Runtime.Looks.Foliage
                     "    cost R12 total (+vines+path vs before-r12): main-work {0:+0.000;-0.000;0.000} ms, render {1:+0.000;-0.000;0.000} ms, GPU {2:+0.000;-0.000;0.000} ms",
                     totalMain, totalRender, totalGpu));
             }
+        }
+
+        private static void CountPathRenderTextures(out int total, out int pathRelief, out int pathTemp)
+        {
+            var all = Resources.FindObjectsOfTypeAll<RenderTexture>();
+            total = all.Length;
+            pathRelief = 0;
+            pathTemp = 0;
+            for (int i = 0; i < all.Length; i++)
+            {
+                var rt = all[i];
+                if (rt == null) continue;
+                string n = rt.name;
+                if (n.EndsWith(" (path relief)", StringComparison.Ordinal)) pathRelief++;
+                else if (n == "PathReliefTemp") pathTemp++;
+            }
+        }
+
+        /// <summary>
+        /// Lane B113 review check (<c>--foliage-path-leak=N</c>): verifies F7 look-switch round-trip, steady-state
+        /// per-frame managed allocation with path detail on vs off, and zero RT/memory leak across N room changes
+        /// plus clean zero-RT unload when PathDetail is disabled.
+        /// </summary>
+        private IEnumerator PathLeakCheck(GameHost host, FoliageRuntime foliage, int jumps, Func<bool> late, Action<bool> verdict)
+        {
+            bool ok = true;
+            while (!late() && !Settled(host)) yield return null;
+            while (!late() && !foliage.Ready) yield return null;
+            if (late()) { _report.AppendLine("  FAIL: timed out before initial settle"); verdict(false); yield break; }
+            for (int i = 0; i < 6; i++) yield return null;
+
+            int startMap = host.View.Current!.World.Map;
+            string startLevel = StateView3D.Instance!.MapLevel;
+            _report.AppendLine(
+                FormattableString.Invariant($"path-leak start: map {startMap} {startLevel}, path={foliage.PathMaterials}m, baked={foliage.PathUniqueBaked}, ")
+                + FormattableString.Invariant($"scale={foliage.PathMeanReliefScale:F2}/{foliage.PathMaxReliefScale:F2}, indoor={foliage.RoomIndoorFactor:F2} [sky={foliage.RoomHasSky}, ceil={foliage.RoomCeilingCoverage:F2}], bake={foliage.PathBakeMs:F1}ms"));
+
+            // 1. F7 Remastered -> Classic -> Remastered round-trip on a held frame
+            host.HoldPause(this, true);
+            GameStateView.Frozen = true;
+            for (int i = 0; i < 4; i++) yield return null;
+            CountPathRenderTextures(out int f7Tot0, out int f7Path0, out int f7Tmp0);
+            Texture2D? rem0 = null, cls0 = null, rem1 = null;
+            yield return Shot(Path.Combine(_dir, "f7-rem-before.png"), t => rem0 = t);
+            bool wasClassic = LiveLook.Classic;
+            if (!LiveLook.Pinned)
+            {
+                LiveLook.Set(true, "path-leak-check");
+                for (int i = 0; i < 4; i++) yield return null;
+                bool effInClassic = FoliageRuntime.PathDetailEffective(UserSettings.Current);
+                yield return Shot(Path.Combine(_dir, "f7-classic.png"), t => cls0 = t);
+                LiveLook.Set(false, "path-leak-check");
+                for (int i = 0; i < 4; i++) yield return null;
+                bool effInRem = FoliageRuntime.PathDetailEffective(UserSettings.Current);
+                yield return Shot(Path.Combine(_dir, "f7-rem-after.png"), t => rem1 = t);
+                CountPathRenderTextures(out int f7Tot1, out int f7Path1, out int f7Tmp1);
+                long roundTripDiff = DiffPixels(rem0, rem1);
+                long classicDiff = DiffPixels(rem0, cls0);
+                _report.AppendLine(FormattableString.Invariant(
+                    $"  f7 round-trip: effClassic={effInClassic} effRem={effInRem} remVsClassic={classicDiff}px remBeforeVsAfter={roundTripDiff}px RTs {f7Tot0}->{f7Tot1} (path {f7Path0}->{f7Path1}, temp {f7Tmp0}->{f7Tmp1})"));
+                if (effInClassic || !effInRem || f7Path1 != f7Path0 || roundTripDiff > 200)
+                {
+                    ok = false;
+                    _report.AppendLine("  FAIL: F7 round-trip state, RT count, or visual mismatch");
+                }
+                if (LiveLook.Classic != wasClassic) LiveLook.Set(wasClassic, "path-leak-check");
+            }
+            if (rem0 != null) Destroy(rem0);
+            if (cls0 != null) Destroy(cls0);
+            if (rem1 != null) Destroy(rem1);
+            GameStateView.Frozen = false;
+            host.HoldPause(this, false);
+            for (int i = 0; i < 4; i++) yield return null;
+
+            // 2. Steady-state per-frame managed allocation (60 frames PathDetail OFF vs ON)
+            const int allocFrames = 60;
+            foliage.Apply(true, false, false);
+            for (int i = 0; i < 10; i++) yield return null;
+            long allocOff0 = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < allocFrames; i++) yield return null;
+            long allocOff = (GC.GetAllocatedBytesForCurrentThread() - allocOff0) / allocFrames;
+
+            foliage.Apply(true, true, false);
+            for (int i = 0; i < 10; i++) yield return null;
+            long allocOn0 = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < allocFrames; i++) yield return null;
+            long allocOn = (GC.GetAllocatedBytesForCurrentThread() - allocOn0) / allocFrames;
+            _report.AppendLine(FormattableString.Invariant(
+                $"  steady alloc ({allocFrames}f): path-off={allocOff} B/f, path-on={allocOn} B/f, delta={allocOn - allocOff:+#;-#;0} B/f"));
+
+            // 3. N room jumps cycling klyt10 (108), bsyt00 (42), luca01 (104), startMap
+            int[] cycle = { 108, 42, 104, startMap };
+            int baseJump = Math.Min(cycle.Length, jumps);
+            int baseTotalRt = 0;
+            long baseNativeMem = 0, baseManagedMem = 0;
+            int endTotalRt = 0;
+            long endNativeMem = 0, endManagedMem = 0;
+            for (int j = 1; j <= jumps; j++)
+            {
+                int target = cycle[(j - 1) % cycle.Length];
+                double readyLimit = Time.realtimeSinceStartupAsDouble + 12.0;
+                while (!late() && Time.realtimeSinceStartupAsDouble < readyLimit
+                    && host.Game!.MapJumpRefusal(target, 0) != null)
+                    yield return null;
+                if (!host.Game!.RequestMapJump(target, 0))
+                {
+                    ok = false;
+                    _report.AppendLine($"  FAIL: jump {j} to map {target} refused: {host.Game.LastError}");
+                    break;
+                }
+                double stepLimit = Time.realtimeSinceStartupAsDouble + 30.0;
+                while (!late() && Time.realtimeSinceStartupAsDouble < stepLimit && host.View.Current?.World.Map != target)
+                    yield return null;
+                while (!late() && Time.realtimeSinceStartupAsDouble < stepLimit && (!Settled(host) || !foliage.Ready))
+                    yield return null;
+                if (late() || Time.realtimeSinceStartupAsDouble >= stepLimit)
+                {
+                    ok = false;
+                    _report.AppendLine($"  FAIL: jump {j} to map {target} timed out ({Where(host)}, ready={foliage.Ready})");
+                    break;
+                }
+                for (int f = 0; f < 3; f++) yield return null;
+                long ju0 = host.View.Current?.Update ?? 0;
+                while (!late() && Time.realtimeSinceStartupAsDouble < stepLimit && (host.View.Current?.Update ?? 0) < ju0 + 4)
+                    yield return null;
+                CountPathRenderTextures(out int totRt, out int pRt, out int tRt);
+                if (pRt != foliage.PathUniqueBaked || tRt > 1)
+                {
+                    ok = false;
+                    _report.AppendLine(FormattableString.Invariant(
+                        $"  FAIL: jump {j} ({StateView3D.Instance?.MapLevel}): pathRts={pRt} != baked={foliage.PathUniqueBaked}, tempRts={tRt}"));
+                }
+                if (j == baseJump || j == jumps || j <= 4)
+                {
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    long natMem = UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong();
+                    long manMem = GC.GetTotalMemory(true);
+                    if (j == baseJump) { baseTotalRt = totRt; baseNativeMem = natMem; baseManagedMem = manMem; }
+                    if (j == jumps) { endTotalRt = totRt; endNativeMem = natMem; endManagedMem = manMem; }
+                    _report.AppendLine(
+                        FormattableString.Invariant($"  jump {j:00}/{jumps} ({StateView3D.Instance?.MapLevel}): totalRT={totRt} pathRT={pRt} (baked={foliage.PathUniqueBaked}/{foliage.PathMaterials}m) tempRT={tRt} ")
+                        + FormattableString.Invariant($"indoor={foliage.RoomIndoorFactor:F2} [sky={foliage.RoomHasSky}, ceil={foliage.RoomCeilingCoverage:F2}] bake={foliage.PathBakeMs:F1}ms ")
+                        + FormattableString.Invariant($"alloc={natMem / (1024.0 * 1024.0):F1}MB gc={manMem / (1024.0 * 1024.0):F1}MB"));
+                }
+            }
+            if (jumps >= baseJump)
+            {
+                int rtDelta = endTotalRt - baseTotalRt;
+                double natDeltaMb = (endNativeMem - baseNativeMem) / (1024.0 * 1024.0);
+                double gcDeltaMb = (endManagedMem - baseManagedMem) / (1024.0 * 1024.0);
+                _report.AppendLine(FormattableString.Invariant(
+                    $"  leak summary (jump {baseJump} -> {jumps}): totalRT delta={rtDelta:+#;-#;0}, native alloc delta={natDeltaMb:+0.0;-0.0;0.0}MB, gc delta={gcDeltaMb:+0.0;-0.0;0.0}MB"));
+                if (rtDelta > 2)
+                {
+                    ok = false;
+                    _report.AppendLine($"  FAIL: RenderTexture count grew by {rtDelta} across {jumps - baseJump} room changes");
+                }
+            }
+
+            // 4. Disable PathDetail and jump once -> verify 0 path RTs and 0 PathReliefTemp remain
+            foliage.PathDetailOverride = false;
+            int offTarget = host.View.Current?.World.Map == 108 ? startMap : 108;
+            double offReady = Time.realtimeSinceStartupAsDouble + 12.0;
+            while (!late() && Time.realtimeSinceStartupAsDouble < offReady
+                && host.Game!.MapJumpRefusal(offTarget, 0) != null)
+                yield return null;
+            if (host.Game!.RequestMapJump(offTarget, 0))
+            {
+                double offLimit = Time.realtimeSinceStartupAsDouble + 30.0;
+                while (!late() && Time.realtimeSinceStartupAsDouble < offLimit && host.View.Current?.World.Map != offTarget)
+                    yield return null;
+                while (!late() && Time.realtimeSinceStartupAsDouble < offLimit && (!Settled(host) || !foliage.Ready))
+                    yield return null;
+                for (int f = 0; f < 3; f++) yield return null;
+                CountPathRenderTextures(out int offTot, out int offPath, out int offTemp);
+                _report.AppendLine(FormattableString.Invariant(
+                    $"  path-off room change: totalRT={offTot} pathRT={offPath} tempRT={offTemp}"));
+                if (offPath != 0 || offTemp != 0)
+                {
+                    ok = false;
+                    _report.AppendLine($"  FAIL: leftover path RTs after PathDetail disabled (path={offPath}, temp={offTemp})");
+                }
+            }
+            foliage.PathDetailOverride = null;
+            verdict(ok);
         }
 
         private void Finish(bool pass, string why)
