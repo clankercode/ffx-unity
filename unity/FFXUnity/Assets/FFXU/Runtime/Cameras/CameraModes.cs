@@ -117,8 +117,8 @@ namespace FFXU.Runtime.Cameras
         /// or the boom pulled in in front of it (as before). Either way the boom keeps clear of the floor below it.
         /// </summary>
         internal static bool PullInAtScenery;
-        /// <summary>On-screen share covered by the third-person see-through fade (lane B104; default Half the view).</summary>
-        internal static SeeThroughSize SeeThroughSize = SeeThroughSize.Half;
+        /// <summary>Third-person see-through circle size (lane B115; default Normal).</summary>
+        internal static SeeThroughSize SeeThroughSize = ThirdPersonView.ParseSeeThroughSize(GameSettings.Arg("see-through-size"));
         /// <summary>The third-person boom's pivot (the leader's upper chest, smoothed), for the self-check.</summary>
         internal Vector3 Pivot => _pivot;
         private static readonly string[] SceneryChoices = { "See through", "Pull the camera in" };
