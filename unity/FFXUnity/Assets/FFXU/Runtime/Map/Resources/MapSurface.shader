@@ -76,7 +76,7 @@ Shader "Hidden/FFXU/Map/Surface"
             if (dot(n, _MapEye - i.world) < 0) n = -n; // two-sided parts: the side that faces the map's camera
             col *= .8 + .2 * saturate(n.y);
             if (_Flat > .5) col = _MapWater.rgb * (.9 + .2 * lum);
-            float fade = max(smoothstep(_MapFade.x * .25, _MapFade.x, away), .9 * smoothstep(_MapFade.y, _MapFade.z, height));
+            float fade = max(smoothstep(_MapFade.x * .4, _MapFade.x, away), .9 * smoothstep(_MapFade.y, _MapFade.z, height));
             fade = max(fade, .9 * smoothstep(40, 220, -height));
             col = lerp(col, _MapBack.rgb, fade);
             Targets o;
