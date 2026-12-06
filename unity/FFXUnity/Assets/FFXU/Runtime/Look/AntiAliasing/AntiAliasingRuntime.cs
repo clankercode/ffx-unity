@@ -49,12 +49,17 @@ namespace FFXU.Runtime.Looks.AntiAliasing
             return AntiAliasingSettings.MsaaSampleCount(mode) > 1;
         }
 
+        private static readonly int ApplySlot = LiveLookProfile.Register("FFXU.LiveLook.AntiAliasing");
+
         /// <summary>Applies user/CLI settings and updates the URP runtime copy, ClassicCamera, and LookPasses.</summary>
         public static void Apply(UserSettings s, UniversalRenderPipelineAsset? urp)
         {
-            if (urp != null) _runtimeUrp = urp;
-            _configured = AntiAliasingSettings.Effective(s.AntiAliasing, false);
-            ApplyActive(urp ?? _runtimeUrp);
+            using (LiveLookProfile.Enter(ApplySlot))
+            {
+                if (urp != null) _runtimeUrp = urp;
+                _configured = AntiAliasingSettings.Effective(s.AntiAliasing, false);
+                ApplyActive(urp ?? _runtimeUrp);
+            }
         }
 
         /// <summary>
