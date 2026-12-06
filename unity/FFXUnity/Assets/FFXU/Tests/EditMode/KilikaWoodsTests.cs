@@ -255,6 +255,44 @@ namespace FFXU.Tests.EditMode
 
             // Outdoor room with sky and partial canopy/overhang (50% coverage) stays outdoor
             Assert.That(PathPavingRules.ComputeIndoorFactor(hasSky: true, ceilingCoverage: .50f), Is.EqualTo(0f));
+
+            // Cloister with a sky renderer but a fully roofed walk area (95% coverage) reads as indoor
+            Assert.That(PathPavingRules.ComputeIndoorFactor(hasSky: true, ceilingCoverage: .95f), Is.GreaterThan(.95f));
+
+            // Wide 80 m x 80 m ceiling slab over an off-center walk corridor is NOT truncated at 16 cells
+            var wideWalk = new[] { new Vector3(10, 0, 10), new Vector3(30, 0, 10), new Vector3(770, 0, 770) };
+            var wideCells = PathPavingRules.BuildWalkCellMap(wideWalk);
+            var wideCeilVerts = new[]
+            {
+                new Vector3(0, 80, 0), new Vector3(800, 80, 0),
+                new Vector3(800, 80, 800), new Vector3(0, 80, 800),
+            };
+            var wideCovered = new HashSet<(int, int)>();
+            PathPavingRules.MarkCeilingTriangles(wideCeilVerts, new[] { 0, 1, 2, 0, 2, 3 }, Matrix4x4.identity, wideCells, wideCovered);
+            Assert.That(wideCovered.Count, Is.EqualTo(wideCells.Count), "wide 80 m ceiling covers off-center corridor cells");
+
+            // Sloped roof (|ny| >= 0.50) evaluates height at each cell rather than triangle centroid
+            var slopeWalk = new[] { new Vector3(10, 0, 50), new Vector3(90, 0, 50) };
+            var slopeCells = PathPavingRules.BuildWalkCellMap(slopeWalk);
+            // Roof rises linearly from y=10 at x=0 to y=50 at x=100: at x=10 y=14 (< 22, too low), at x=90 y=46 (>= 22, covered)
+            var slopeVerts = new[]
+            {
+                new Vector3(0, 10, 0), new Vector3(100, 50, 0),
+                new Vector3(100, 50, 100), new Vector3(0, 10, 100),
+            };
+            var slopeCovered = new HashSet<(int, int)>();
+            PathPavingRules.MarkCeilingTriangles(slopeVerts, new[] { 0, 1, 2, 0, 2, 3 }, Matrix4x4.identity, slopeCells, slopeCovered);
+            Assert.That(slopeCovered.Count, Is.EqualTo(1), "sloped roof covers only the cell where plane height >= 2.2 m");
+
+            // Very tall ceiling (> 45 m above floor) is excluded from ceiling coverage
+            var tallCeilVerts = new[]
+            {
+                new Vector3(0, 500, 0), new Vector3(100, 500, 0),
+                new Vector3(100, 500, 100), new Vector3(0, 500, 100),
+            };
+            var tallCovered = new HashSet<(int, int)>();
+            PathPavingRules.MarkCeilingTriangles(tallCeilVerts, new[] { 0, 1, 2, 0, 2, 3 }, Matrix4x4.identity, cells, tallCovered);
+            Assert.That(tallCovered.Count, Is.EqualTo(0), "ceiling over 45 m above floor is excluded");
         }
 
         [Test]
