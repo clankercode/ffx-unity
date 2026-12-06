@@ -340,12 +340,13 @@ namespace FFXU.Runtime
                 }
                 bool settledNoControl = !state.World.MapChange && !world.LoadHolding
                     && world.MapLevel == state.World.Level && world.ModelsPending == 0 && world.Posed.Models > 0
-                    && Media.MovieView.Instance is not { IsActive: true };
+                    && Media.MovieView.Instance is not { IsActive: true }
+                    && SelfTestProgress.WaitsForPlayer(state); // a cutscene still playing hands control back by itself
                 if (!settledNoControl) _noControlSince = -1;
                 else if (_noControlSince < 0) _noControlSince = now;
                 else if (now - _noControlSince >= 8.0)
                 {
-                    Fail($"cutscene or dialogue active in {state.World.Level} (map {state.World.Map}): no player control for 8 s; cannot start {_scene} benchmark (use a save with field control)");
+                    Fail($"dialogue waits for a press in {state.World.Level} (map {state.World.Map}) with no player control for 8 s; cannot start {_scene} benchmark (use a save with field control)");
                     return;
                 }
             }
