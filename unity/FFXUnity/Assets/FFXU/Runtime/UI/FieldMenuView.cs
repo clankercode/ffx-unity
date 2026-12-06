@@ -25,14 +25,15 @@ namespace FFXU.Runtime.UI
 
         internal FieldMenuView(VisualElement root, Ui ui)
         {
-            _party = Ui.Panel(root, "field-party", 545);
+            var safe = Ui.Safe(root); // lane B11
+            _party = Ui.Panel(safe, "field-party", 545);
             _party.style.right = Length.Percent(5); _party.style.top = Length.Percent(8);
             Ui.Label(_party, "ui-title", "Party");
             _partyText = Ui.Label(_party); _footer = Ui.Label(_party);
-            _menu = Ui.Panel(root, "field-menu", 280);
+            _menu = Ui.Panel(safe, "field-menu", 280);
             _menu.style.left = Length.Percent(6); _menu.style.bottom = Length.Percent(6);
             Ui.Label(_menu, "ui-title", "Menu"); _choices = ui.Menu(_menu, "field-choices");
-            _detail = Ui.Panel(root, "field-detail", 720);
+            _detail = Ui.Panel(safe, "field-detail", 720);
             Ui.Center(_detail); _detailTitle = Ui.Label(_detail, "ui-title");
             _detailText = Ui.Label(_detail); _rows = ui.Menu(_detail, "field-detail-rows");
             _grid = new SphereGridView(root);

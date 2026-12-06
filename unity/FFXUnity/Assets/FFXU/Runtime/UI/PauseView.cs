@@ -144,7 +144,8 @@ namespace FFXU.Runtime.UI
             _dim.RegisterCallback<NavigationSubmitEvent>(StopNavigation, TrickleDown.TrickleDown);
             _dim.RegisterCallback<NavigationCancelEvent>(StopNavigation, TrickleDown.TrickleDown);
             _background = new PcMenuBackdrop(_dim);
-            _box = Ui.Panel(_dim, "pc-menu"); _box.AddToClassList("pc-shell"); _box.pickingMode = PickingMode.Position;
+            var area = SafeArea.Create(_dim); // lane B11: the menu keeps to the safe area; the dim and glass fill the window
+            _box = Ui.Panel(area, "pc-menu"); _box.AddToClassList("pc-shell"); _box.pickingMode = PickingMode.Position;
             var body = new VisualElement(); body.AddToClassList("pc-body"); _box.Add(body);
             _rail = new VisualElement(); _rail.AddToClassList("pc-rail"); body.Add(_rail);
             Ui.Label(_rail, "pc-wordmark", "FFX Unity");
@@ -169,18 +170,18 @@ namespace FFXU.Runtime.UI
                 });
             _noteLabel = Ui.Label(content, "ui-copy");
             _help = Ui.Label(_box, "pc-help", KeyboardHelp[0]);
-            _pause = Ui.Panel(_dim, "pause", 320); Ui.Center(_pause); _pause.style.top = Length.Percent(38);
+            _pause = Ui.Panel(area, "pause", 320); Ui.Center(_pause); _pause.style.top = Length.Percent(38);
             Ui.Label(_pause, "pc-heading", "Cutscene paused");
             ui.Menu(_pause, "resume").Present(ResumeLabel, 0, local: (_, click) => { if (click) _host?.Tap(0x30, 0.22); });
             // DynamicColor too: the warm-up's opacity 0.01 -> 1 is then a colour-table update, not a render-chain rebuild.
             _dim.usageHints = _box.usageHints = _pause.usageHints = UsageHints.DynamicTransform | UsageHints.DynamicColor;
             // The speed hotkeys' notice: one label, its text one of the prebuilt UserSettings.SpeedNotices, shown for
             // about 1.5 s by moving it on screen (no allocation outside a key press).
-            _speedNotice = Ui.Label(root, "pc-speed-notice", UserSettings.SpeedNotices[2]);
+            _speedNotice = Ui.Label(Ui.Safe(root), "pc-speed-notice", UserSettings.SpeedNotices[2]);
             if (style != null) _speedNotice.styleSheets.Add(style);
             _speedNotice.usageHints = UsageHints.DynamicTransform;
             Shown(_speedNotice, false);
-            _skipNotice = Ui.Label(root, "pc-speed-notice", "Skipping…");
+            _skipNotice = Ui.Label(Ui.Safe(root), "pc-speed-notice", "Skipping…");
             if (style != null) _skipNotice.styleSheets.Add(style);
             _skipNotice.usageHints = UsageHints.DynamicTransform;
             Shown(_skipNotice, false);
@@ -514,9 +515,10 @@ namespace FFXU.Runtime.UI
             {
                 if (_skip.Active) CancelSkip(game, CutsceneSkip.StopReason.Ui);
                 host.CapturePcMenu(true);
-                AudioListener.pause = true;
-                // the game's own mix plays on under the listener pause (an OnAudioFilterRead source): hold it in place
-                _audioHeld = FfxGame.SetAudioPaused(true);
+                // Shared sound hold (lane B81): pauses Unity's listener and holds the native mix in place without
+                // releasing another holder (e.g. Pause while minimized).
+                AudioPause.Hold(_audioOwner, true);
+                _audioHeld = true;
                 PcMenuCore.Pause(host, true);
                 _background.Start();
             }
@@ -722,12 +724,14 @@ namespace FFXU.Runtime.UI
                     break;
             }
         }
-        /// <summary>The menu holds the game's native sound (it set the hold and has not let it go).</summary>
+        /// <summary>This menu's shared sound-hold owner (lane B81).</summary>
+        private readonly PauseHolds.Owner _audioOwner = new PauseHolds.Owner("the Esc menu");
+        /// <summary>The menu holds the game's sound (it took a hold and has not let it go).</summary>
         private bool _audioHeld;
 
         private void ReleaseAudio()
         {
-            FfxGame.SetAudioPaused(false);
+            AudioPause.Hold(_audioOwner, false);
             _audioHeld = false;
         }
 
@@ -736,7 +740,7 @@ namespace FFXU.Runtime.UI
         {
             if (!_open) return;
             // the game's sound first: nothing below may leave it held (Tick also lets it go on any closed frame)
-            if (!dry) { AudioListener.pause = false; ReleaseAudio(); }
+            if (!dry) ReleaseAudio();
             if (_page == Page.Saves) { SavesPage?.Invoke(false); _page = Page.Home; }
             if (_page == Page.Quit) LeftQuit?.Invoke(); // lane B14
             _open = false; _options.Hide(); _dim.pickingMode = PickingMode.Ignore;

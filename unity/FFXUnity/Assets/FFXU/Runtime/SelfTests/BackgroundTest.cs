@@ -15,7 +15,8 @@ namespace FFXU.Runtime.SelfTests
 {
     /// <summary>
     /// <c>--selftest-background --devsave=7 --language=en --frame-limit=90 [--background=full|save]
-    /// [--background-seconds=S] [--background-sim]</c> (a windowed run on test-box, without <c>--assume-focus</c> and without
+    /// [--minimized=pause|run] [--unfocused-fps=N|unlimited] [--background-seconds=S] [--background-sim]</c>
+    /// (a windowed run on test-box, without <c>--assume-focus</c> and without
     /// <c>--mute</c>: the run is silent anyway, as every self-check is, but the game's mix is still pulled, so the sound's
     /// pace can be measured). In the field it measures S seconds (30) each of: the window focused; unfocused but visible
     /// (the window's focus lost through GameHost as a window manager's would be, and the window system's word set to
@@ -29,15 +30,17 @@ namespace FFXU.Runtime.SelfTests
     /// time less the frame limiter's sleep and the wait for present), the render thread's and GPU's time per drawn
     /// picture from the frame-timing counters or <see cref="FrameTimingManager"/> ("n/a" where the player gives none,
     /// as OpenGL gives no GPU time), the game's updates and clock, the game mix pulled a
-    /// second (with underruns), and what the game skipped while hidden (lane B69, <c>ffxu_hidden_state</c>: frames run
-    /// hidden, particle fills, mesh draws and shadow passes skipped). With Save power it fails when an unfocused window
-    /// runs above 30 fps, a hidden one above 10 frames or 1.5 pictures a second, when the game's update rate or clock
-    /// moves by more than 1% from the focused phase while minimized (2% unfocused) or the mix's pace by more than 2%,
-    /// when underruns appear, when the game's picture work isn't skipped on (nearly) every update while minimized or is
-    /// skipped at all while shown, or when the first picture after the restore is not the next frame, at the player's
-    /// pace, within one frame time plus a frame's work (the focused phase's p99) of it. With Full speed it only measures
-    /// (the "before"), and nothing may be skipped. Wall-clock stamps on each phase line match <c>tools/test-box.sh (not published)</c>'s GPU
-    /// log.</para>
+    /// second (with heard frames and underruns), pause state, and what the game skipped while hidden (lane B69,
+    /// <c>ffxu_hidden_state</c>: frames run hidden, particle fills, mesh draws and shadow passes skipped). With Save
+    /// power it fails when an unfocused window runs above the configured unfocused limit (default 30, never above the
+    /// player's limit), a hidden one above 10 frames or 1.5 pictures a second, when unfocused is ever paused, or when
+    /// the first picture after the restore is not the next frame, at the player's pace, within one frame time plus a
+    /// frame's work (the focused phase's p99) of it. With <c>--minimized=run</c> (the default), the game's update rate
+    /// and clock must hold within 1% minimized (2% unfocused) and the mix within 2% with no underruns, and hidden skips
+    /// must run on nearly every minimized update. With <c>--minimized=pause</c> (lane B81), the game's updates stop (at
+    /// most 1 in flight) and the mix holds (no underruns, heard position frozen) while minimized, and both release on
+    /// restore and resume promptly. With Full speed it only measures the frame pace, and nothing may be skipped.
+    /// Wall-clock stamps on each phase line match <c>tools/test-box.sh (not published)</c>'s GPU log.</para>
     /// </summary>
     internal sealed class BackgroundTest : MonoBehaviour
     {
@@ -139,7 +142,11 @@ namespace FFXU.Runtime.SelfTests
             var power = BackgroundPower.Instance;
             if (power == null) { Finish(false, "BackgroundPower is not running in this run"); yield break; }
             bool save = !BackgroundPower.FullSpeed;
-            Debug.Log($"ffx background: pid {System.Diagnostics.Process.GetCurrentProcess().Id}; {BackgroundPolicy.Label(!save)}; player pace {BackgroundPower.Player}; window watch {power.WatchKind ?? "none"}; "
+            bool pauseMinimized = BackgroundPower.PauseWhileMinimized;
+            int unfocusedFps = BackgroundPower.UnfocusedFps;
+            Debug.Log($"ffx background: pid {System.Diagnostics.Process.GetCurrentProcess().Id}; {BackgroundPolicy.Label(!save)}; "
+                + $"minimized {(pauseMinimized ? "pause" : "run")}; unfocused limit {BackgroundPolicy.UnfocusedLabel(unfocusedFps)}; "
+                + $"player pace {BackgroundPower.Player}; window watch {power.WatchKind ?? "none"}; "
                 + $"{SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType}); audio {(gameHost.TryGetComponent<GameAudio>(out _) ? "pulled" : "not attached")}");
             yield return new WaitForSecondsRealtime((float)Settle);
 
@@ -156,7 +163,7 @@ namespace FFXU.Runtime.SelfTests
             BackgroundPower.TestProbe = WindowProbe.Inactive;
             bool reached = false;
             yield return WaitState(WindowState.Unfocused, ok => reached = ok);
-            if (!reached && save) _failures.Add($"unfocused: the state stayed {BackgroundPower.State}");
+            if (!reached && (save || pauseMinimized)) _failures.Add($"unfocused: the state stayed {BackgroundPower.State}");
             var unfocused = new Phase("unfocused");
             yield return Measure(unfocused, gameHost);
 
@@ -180,11 +187,17 @@ namespace FFXU.Runtime.SelfTests
                 BackgroundPower.TestProbe = WindowProbe.Hidden;
                 reached = false;
                 yield return WaitState(WindowState.Hidden, ok => reached = ok);
-                if (!reached && save) _failures.Add($"minimized: the state stayed {BackgroundPower.State}");
+                if (!reached && (save || pauseMinimized)) _failures.Add($"minimized: the state stayed {BackgroundPower.State}");
             }
             Debug.Log($"ffx background: minimized: {how}");
             var hidden = new Phase("minimized");
             yield return Measure(hidden, gameHost);
+
+            // Snapshot paused counters right before restore so we can verify both game updates and audio resume.
+            var beforeRestoreState = gameHost.Game!.State;
+            long pausedUpdates = beforeRestoreState.Updates;
+            double pausedHeard = beforeRestoreState.AudioHeardFrames;
+            long pausedPulled = gameHost.AudioFrames;
 
             // 4. restore: the window mapped and activated again (or the simulation ended), then the first frames
             int restoreFrame = Time.frameCount;
@@ -209,11 +222,30 @@ namespace FFXU.Runtime.SelfTests
             int changedFrame = BackgroundPower.ChangedFrame;
             var applied = BackgroundPower.Applied;
             long rendered = BackgroundPower.RenderedFrames;
-            double firstAt = -1; int firstFrame = -1;
+            bool pauseReleasedOnChange = !BackgroundPower.GamePausedSent && !gameHost.Game!.IsPaused
+                && !AudioPause.Held && !AudioListener.pause;
+            if (pauseMinimized && !pauseReleasedOnChange)
+                _failures.Add($"restore: pause still held on restore frame (sent={BackgroundPower.GamePausedSent}, game={gameHost.Game.IsPaused}, audio={AudioPause.Held}, listener={AudioListener.pause})");
+            bool wantAudioResume = pauseMinimized && focused.Mix > 0;
+            double firstAt = -1, updateResumedAt = -1, audioResumedAt = -1;
+            int firstFrame = -1, updateResumedFrame = -1, audioResumedFrame = -1;
             while (Time.realtimeSinceStartupAsDouble - changedAt < 2)
             {
                 yield return null;
-                if (BackgroundPower.RenderedFrames > rendered) { firstAt = Time.realtimeSinceStartupAsDouble; firstFrame = Time.frameCount; break; }
+                double t = Time.realtimeSinceStartupAsDouble;
+                if (firstFrame < 0 && BackgroundPower.RenderedFrames > rendered) { firstAt = t; firstFrame = Time.frameCount; }
+                if (pauseMinimized && updateResumedFrame < 0 && gameHost.Game!.State.Updates > pausedUpdates)
+                {
+                    updateResumedAt = t;
+                    updateResumedFrame = Time.frameCount;
+                }
+                if (wantAudioResume && audioResumedFrame < 0 && gameHost.AudioFrames > pausedPulled && gameHost.Game!.State.AudioHeardFrames > pausedHeard)
+                {
+                    audioResumedAt = t;
+                    audioResumedFrame = Time.frameCount;
+                }
+                if (firstFrame >= 0 && (!pauseMinimized || updateResumedFrame >= 0) && (!wantAudioResume || audioResumedFrame >= 0))
+                    break;
             }
             var player = BackgroundPower.Player;
             double frameTime = player.TargetFrameRate > 0 ? 1.0 / player.TargetFrameRate : 1.0 / 60;
@@ -223,6 +255,17 @@ namespace FFXU.Runtime.SelfTests
             Debug.Log(F("ffx background: restore: asked at frame {0}, back to Focused at frame {1} ({2:F0} ms after asking), first picture at frame {3}, "
                 + "{4:F1} ms after the change (a frame at the limit is {5:F1} ms); pace {6} (player's {7}): {8}",
                 restoreFrame, changedFrame, (changedAt - restoreAt) * 1000, firstFrame, gap * 1000, frameTime * 1000, applied, player, paceBack ? "ok" : "WRONG"));
+            if (pauseMinimized)
+            {
+                double updateGapMs = updateResumedAt < 0 ? double.PositiveInfinity : (updateResumedAt - changedAt) * 1000;
+                double audioGapMs = !wantAudioResume ? 0 : audioResumedAt < 0 ? double.PositiveInfinity : (audioResumedAt - changedAt) * 1000;
+                Debug.Log(F("ffx background: restore resume: released on restore frame {0} ({1}); first game update at frame {2} (+{3:F1} ms), audio heard at frame {4} (+{5:F1} ms)",
+                    changedFrame, pauseReleasedOnChange ? "ok" : "WRONG", updateResumedFrame, updateGapMs, audioResumedFrame, audioGapMs));
+                if (updateResumedFrame < 0 || updateResumedAt - changedAt > 0.25)
+                    _failures.Add(F("restore: game updates did not resume promptly ({0:F1} ms)", updateGapMs));
+                if (wantAudioResume && (audioResumedFrame < 0 || audioResumedAt - changedAt > 0.25))
+                    _failures.Add(F("restore: audio mix did not resume promptly ({0:F1} ms)", audioGapMs));
+            }
             if (!paceBack) _failures.Add($"restore: pace {applied}, not the player's {player}");
             // the first picture is the very next frame (none waits for the hidden pace's 1-in-10 draw), within one
             // frame time of the change plus a frame's own work (the focused phase's p99, at least 5 ms: test-box glcore
@@ -245,8 +288,9 @@ namespace FFXU.Runtime.SelfTests
             var after = new Phase("focused again");
             yield return Measure(after, gameHost, Math.Min(_seconds, 10));
 
-            Compare(save, focused, unfocused, hidden, after);
-            Finish(_failures.Count == 0, (save ? "Save power" : "Full speed (measured only)") + $"; minimized {how}; {_restoreNote}"
+            Compare(save, pauseMinimized, unfocusedFps, focused, unfocused, hidden, after);
+            Finish(_failures.Count == 0, (save ? "Save power" : "Full speed (measured only)")
+                + $"; minimized {(pauseMinimized ? "pause" : "run")} ({how}); unfocused limit {BackgroundPolicy.UnfocusedLabel(unfocusedFps)}; {_restoreNote}"
                 + (focused.Mix > 0 ? "; mix pace checked" : "; mix NOT checked (not pulled: --mute)")
                 + F("; CPU % of a core focused {0:F1}, minimized {1:F1}; game picture work while minimized: {2}",
                     focused.Cpu, hidden.Cpu, HiddenLine(hidden))
@@ -263,14 +307,15 @@ namespace FFXU.Runtime.SelfTests
         private sealed class Phase
         {
             public readonly string Name;
-            public double Seconds, Cpu, Fps, Pictures, Updates, GameClock, Mix, MainMean, MainP95, MainP99, MainPerSecond;
+            public double Seconds, Cpu, Fps, Pictures, Updates, GameClock, GameTimeDelta, Mix, Heard, HeardPerSecond, MainMean, MainP95, MainP99, MainPerSecond;
             /// <summary>Render thread and GPU: ms per drawn picture (mean) and ms a second; negative: no timings.</summary>
             public double RenderMean = -1, GpuMean = -1, RenderPerSecond, GpuPerSecond;
-            public long Underruns, UpdateCount;
+            public long Underruns, UpdateCount, EventFrameDelta;
+            public int AppliedTargetFps;
             public string Threads = "", Window = "";
             /// <summary>The game's skips over the phase (lane B69) and its flag at the end.</summary>
             public HiddenCounts Skipped;
-            public bool HiddenAsked, HiddenFrame, HiddenKnown;
+            public bool HiddenAsked, HiddenFrame, HiddenKnown, PausedAtEnd, AudioPausedAtEnd;
             public Phase(string name) { Name = name; }
         }
 
@@ -314,10 +359,17 @@ namespace FFXU.Runtime.SelfTests
             p.Fps = (Time.frameCount - frames0) / dt;
             p.Pictures = (BackgroundPower.RenderedFrames - pictures0) / dt;
             p.UpdateCount = (long)(s1.Updates - s0.Updates);
+            p.EventFrameDelta = s1.EventFrame - s0.EventFrame;
             p.Updates = p.UpdateCount / dt;
-            p.GameClock = (s1.GameTime - s0.GameTime) / dt;
+            p.GameTimeDelta = s1.GameTime - s0.GameTime;
+            p.GameClock = p.GameTimeDelta / dt;
             p.Mix = (host.AudioFrames - mix0) / dt;
+            p.Heard = s1.AudioHeardFrames - s0.AudioHeardFrames;
+            p.HeardPerSecond = p.Heard / dt;
             p.Underruns = s1.AudioUnderruns - s0.AudioUnderruns;
+            p.AppliedTargetFps = BackgroundPower.Applied.TargetFrameRate;
+            p.PausedAtEnd = game.IsPaused;
+            p.AudioPausedAtEnd = AudioPause.Held && AudioListener.pause;
             p.Threads = Busiest(threads0, threads1, dt);
             if (_mainWork.Count > 0)
             {
@@ -336,11 +388,13 @@ namespace FFXU.Runtime.SelfTests
             p.HiddenFrame = h1.Frame;
             Debug.Log(F("ffx background: phase {0} [{1} wall] {2:F1} s: state {3}, pace {4}; CPU {5:F1}% of a core ({6}); "
                 + "{7:F1} frames/s, {8:F2} pictures/s; main thread work {9:F2} ms/s (a frame: mean {10:F2}, p95 {11:F2}, p99 {12:F2} ms), "
-                + "render thread {13}, GPU {14}; game {15:F2} updates/s ({16}), clock {17:F4} s/s; mix {18:F0} frames/s, underruns {19}; "
-                + "game picture work {20}",
+                + "render thread {13}, GPU {14}; game {15:F2} updates/s ({16}, event +{17}), clock {18:F4} s/s, paused {19}; "
+                + "mix {20:F0} frames/s, heard {21:F0} frames ({22:F0}/s), underruns {23}, audio held {24}; "
+                + "game picture work {25}",
                 p.Name, p.Window, dt, BackgroundPower.State, BackgroundPower.Applied, p.Cpu, p.Threads, p.Fps, p.Pictures,
                 p.MainPerSecond, p.MainMean, p.MainP95, p.MainP99, Timing(p.RenderMean, p.RenderPerSecond), Timing(p.GpuMean, p.GpuPerSecond),
-                p.Updates, p.UpdateCount, p.GameClock, p.Mix, p.Underruns, HiddenLine(p)));
+                p.Updates, p.UpdateCount, p.EventFrameDelta, p.GameClock, p.PausedAtEnd ? "yes" : "no", p.Mix, p.Heard, p.HeardPerSecond, p.Underruns,
+                p.AudioPausedAtEnd ? "yes" : "no", HiddenLine(p)));
         }
 
         private static string Timing(double mean, double perSecond) =>
@@ -378,25 +432,54 @@ namespace FFXU.Runtime.SelfTests
             }
         }
 
-        private void Compare(bool save, Phase focused, Phase unfocused, Phase hidden, Phase after)
+        private void Compare(bool save, bool pauseMinimized, int unfocusedFps, Phase focused, Phase unfocused, Phase hidden, Phase after)
         {
             Debug.Log(F("ffx background: summary CPU % of a core: focused {0:F1}, unfocused {1:F1}, minimized {2:F1}, focused again {3:F1}; "
                 + "frames/s {4:F1} / {5:F1} / {6:F1} / {7:F1}; pictures/s {8:F2} / {9:F2} / {10:F2} / {11:F2}",
                 focused.Cpu, unfocused.Cpu, hidden.Cpu, after.Cpu, focused.Fps, unfocused.Fps, hidden.Fps, after.Fps,
                 focused.Pictures, unfocused.Pictures, hidden.Pictures, after.Pictures));
-            foreach (var p in new[] { unfocused, hidden })
+            // Unfocused (visible) is NEVER paused, even with --minimized=pause.
+            if (unfocused.PausedAtEnd || unfocused.AudioPausedAtEnd)
+                _failures.Add("unfocused: game or sound was paused while visible");
+            Near(unfocused, "game updates/s", unfocused.Updates, focused.Updates, Tolerance);
+            Near(unfocused, "game clock", unfocused.GameClock, focused.GameClock, Tolerance);
+            if (focused.Mix > 0) Near(unfocused, "mix frames/s", unfocused.Mix, focused.Mix);
+            if (unfocused.Underruns > focused.Underruns) _failures.Add($"{unfocused.Name}: {unfocused.Underruns} underruns (focused {focused.Underruns})");
+
+            if (pauseMinimized)
+            {
+                if (!hidden.PausedAtEnd) _failures.Add("minimized with pause: game was not paused");
+                if (!hidden.AudioPausedAtEnd) _failures.Add("minimized with pause: sound hold was not active");
+                if (hidden.UpdateCount > 1) _failures.Add($"minimized with pause: {hidden.UpdateCount} game updates ran (allowed at most 1 in flight)");
+                if (hidden.EventFrameDelta > 1) _failures.Add($"minimized with pause: event frame moved by {hidden.EventFrameDelta}");
+                if (hidden.Underruns > 0) _failures.Add($"minimized with pause: {hidden.Underruns} underruns");
+                if (focused.Mix > 0)
+                {
+                    if (Math.Abs(hidden.Heard) > 480) _failures.Add(F("minimized with pause: heard position moved {0:F0} frames", hidden.Heard));
+                    if (hidden.Mix > 100) _failures.Add(F("minimized with pause: mix still pulled {0:F0} frames/s", hidden.Mix));
+                }
+                if (after.PausedAtEnd || after.AudioPausedAtEnd) _failures.Add("focused again: pause still held after restore");
+                Near(after, "game updates/s", after.Updates, focused.Updates, Tolerance);
+                Near(after, "game clock", after.GameClock, focused.GameClock, Tolerance);
+                if (focused.Mix > 0) Near(after, "mix frames/s", after.Mix, focused.Mix);
+                if (after.Underruns > focused.Underruns) _failures.Add($"{after.Name}: {after.Underruns} underruns (focused {focused.Underruns})");
+            }
+            else
             {
                 // minimized, the game's own work is cut too (lane B69): its updates and clock must hold within 1%
-                double tolerance = p == hidden ? HiddenTolerance : Tolerance;
-                Near(p, "game updates/s", p.Updates, focused.Updates, tolerance);
-                Near(p, "game clock", p.GameClock, focused.GameClock, tolerance);
-                if (focused.Mix > 0) Near(p, "mix frames/s", p.Mix, focused.Mix);
-                if (p.Underruns > focused.Underruns) _failures.Add($"{p.Name}: {p.Underruns} underruns (focused {focused.Underruns})");
+                Near(hidden, "game updates/s", hidden.Updates, focused.Updates, HiddenTolerance);
+                Near(hidden, "game clock", hidden.GameClock, focused.GameClock, HiddenTolerance);
+                if (focused.Mix > 0) Near(hidden, "mix frames/s", hidden.Mix, focused.Mix);
+                if (hidden.Underruns > focused.Underruns) _failures.Add($"{hidden.Name}: {hidden.Underruns} underruns (focused {focused.Underruns})");
             }
             if (focused.Mix <= 0) Debug.Log("ffx background: the game's mix isn't pulled in this run (--mute?): its pace is not checked");
-            CheckHidden(save, focused, unfocused, hidden, after);
+            CheckHidden(save, pauseMinimized, focused, unfocused, hidden, after);
             if (!save) return;
-            if (unfocused.Fps > BackgroundPolicy.UnfocusedCap * 1.1 + 1) _failures.Add(F("unfocused: {0:F1} frames/s", unfocused.Fps));
+            int unfocusedLimit = BackgroundPolicy.Plan(WindowState.Unfocused, true, BackgroundPower.Player, unfocusedCap: unfocusedFps).TargetFrameRate;
+            if (unfocusedLimit > 0 && unfocused.AppliedTargetFps != unfocusedLimit)
+                _failures.Add(F("unfocused: applied limit {0}, expected {1}", unfocused.AppliedTargetFps, unfocusedLimit));
+            if (unfocusedLimit > 0 && unfocused.Fps > unfocusedLimit * 1.1 + 1)
+                _failures.Add(F("unfocused: {0:F1} frames/s (limit {1})", unfocused.Fps, unfocusedLimit));
             if (hidden.Fps > BackgroundPolicy.HiddenLoopRate * 1.1 + 1) _failures.Add(F("minimized: {0:F1} frames/s", hidden.Fps));
             if (hidden.Pictures > 1.5) _failures.Add(F("minimized: {0:F2} pictures/s", hidden.Pictures));
             if (after.Fps < Math.Min(focused.Fps * 0.8, focused.Fps - 5)) _failures.Add(F("focused again: {0:F1} frames/s (before {1:F1})", after.Fps, focused.Fps));
@@ -408,18 +491,20 @@ namespace FFXU.Runtime.SelfTests
             if (Math.Abs(value / reference - 1) > tolerance) _failures.Add(F("{0}: {1} {2:F4} against {3:F4} focused", p.Name, what, value, reference));
         }
 
-        /// <summary>Lane B69: the game skips its picture work on the minimized phase's updates (Save power) and on no
-        /// shown one; the flag is off again after the restore.</summary>
-        private void CheckHidden(bool save, Phase focused, Phase unfocused, Phase hidden, Phase after)
+        /// <summary>Lane B69/B81: the game skips its picture work on the minimized phase's updates (Save power with
+        /// Pause off) and on no shown one; with Full speed or Pause on, no hidden-draw frames run; the flag is off
+        /// again after the restore.</summary>
+        private void CheckHidden(bool save, bool pauseMinimized, Phase focused, Phase unfocused, Phase hidden, Phase after)
         {
             if (!hidden.HiddenKnown) { _failures.Add("the game's hidden state can't be read (ffxu_hidden_state)"); return; }
             foreach (var p in new[] { focused, unfocused, after })
                 if (p.Skipped.Frames != 0 || p.Skipped.Meshes != 0 || p.Skipped.Fills != 0 || p.Skipped.Shadows != 0)
                     _failures.Add($"{p.Name}: the game skipped picture work while shown ({HiddenLine(p)})");
             if (after.HiddenAsked || after.HiddenFrame) _failures.Add("focused again: the game's hidden flag is still on");
-            if (!save)
+            if (!save || pauseMinimized)
             {
-                if (hidden.Skipped.Frames != 0) _failures.Add($"minimized with Full speed: the game skipped picture work ({HiddenLine(hidden)})");
+                if (hidden.Skipped.Frames != 0)
+                    _failures.Add($"minimized with {(!save ? "Full speed" : "pause")}: the game ran hidden-draw frames ({HiddenLine(hidden)})");
                 return;
             }
             // the frame boundary runs once an update; a few at each end of the phase may fall outside the counters' reads
@@ -478,7 +563,7 @@ namespace FFXU.Runtime.SelfTests
             }
             rows.Sort((x, y) => y.Item2.CompareTo(x.Item2));
             var sb = new StringBuilder();
-            for (int i = 0; i < rows.Count && i < 6; i++)
+            for (int i = 0; i < rows.Count && i < 8; i++)
                 sb.Append(i == 0 ? "" : ", ").Append(rows[i].Item1).Append(' ').Append(rows[i].Item2.ToString("F1", CultureInfo.InvariantCulture)).Append('%');
             return sb.Length == 0 ? "threads n/a" : sb.ToString();
         }

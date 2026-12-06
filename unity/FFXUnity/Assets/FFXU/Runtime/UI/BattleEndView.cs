@@ -107,7 +107,7 @@ namespace FFXU.Runtime.UI
             // only ever PcMenuBackdrop's inline one: not .ui-dimmer, whose stylesheet dim came back for a frame when
             // the closing fade cleared the inline colour (a flat dim flash between the results and the game's black).
             _backdropLayer = NewBackdropLayer();
-            int safeIndex = root.IndexOf(safe);
+            int safeIndex = root.IndexOf(safe.parent == root ? safe : safe.parent);
             root.Insert(safeIndex >= 0 ? safeIndex : 0, _backdropLayer);
             _backdrop = new PcMenuBackdrop(_backdropLayer);
             _capture = new ResultsBackdropCapture();

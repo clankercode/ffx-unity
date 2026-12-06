@@ -131,6 +131,7 @@ namespace FFXU.Runtime.UI
             if (show && _button == null) CreatePanel();
             if (_settings != null)
             {
+                SafeArea.SyncReference(_settings);
                 float scale = UserSettings.Current.UiScale;
                 if (Mathf.Abs(_settings.scale - scale) > 0.001f) _settings.scale = scale;
             }
@@ -180,7 +181,7 @@ namespace FFXU.Runtime.UI
         {
             _settings = ScriptableObject.CreateInstance<PanelSettings>();
             _settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
-            _settings.referenceResolution = new Vector2Int(1280, 720);
+            _settings.referenceResolution = SafeArea.Reference(Screen.width, Screen.height);
             _settings.screenMatchMode = PanelScreenMatchMode.Expand;
             _settings.scale = UserSettings.Current.UiScale;
             _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("GameUiTheme");
@@ -247,7 +248,7 @@ namespace FFXU.Runtime.UI
 
             _button = button;
             ApplyStyle();
-            root.Add(button);
+            SafeArea.Create(root).Add(button); // lane B11
         }
 
         private void OnButtonClick()
