@@ -94,7 +94,10 @@ namespace FFXU.Runtime.Looks.Foliage
                 if (foliage.Blades > 0 && foliage.CoverCount == 0) { ok = false; _report.AppendLine($"  FAIL: no ground cover in grassy room {room}"); }
                 if (foliage.CoverCount + foliage.BushCount + foliage.UnderwaterCount + foliage.DetailCount > 0 && foliage.FloraPassFrames == 0)
                 { ok = false; _report.AppendLine($"  FAIL: flora instanced pass did not draw in {room}"); }
+                if (GameSettings.Flag("foliage-legacy-alpha-cut")) DisableBlendedAlphaCut();
                 yield return Pictures(host, foliage, $"{step:00}-{room}", r => ok &= r);
+                if (GameSettings.Arg("foliage-cam") is { Length: > 0 } customCam)
+                    yield return CustomViews(host, foliage, $"{step:00}-{room}", customCam);
                 if (!GameSettings.Flag("foliage-no-views") && (foliage.Plants >= 5 || foliage.Blades > 0)) yield return Views(host, foliage, $"{step:00}-{room}");
                 if (step >= rooms.Count) break;
                 yield return walker.Walk(host, rooms[step], Late);
@@ -110,6 +113,23 @@ namespace FFXU.Runtime.Looks.Foliage
             if (GameSettings.Int("foliage-clip", 0) is int clip && clip > 0) yield return Clip(host, walker, clip, Late);
             if (GameSettings.Int("foliage-cost", 0) is int cost && cost > 0) yield return Cost(host, foliage, cost);
             Finish(ok, ok ? "pictures taken" : "see the report");
+        }
+
+        private static void DisableBlendedAlphaCut()
+        {
+            int n = 0;
+            foreach (var m in Resources.FindObjectsOfTypeAll<Material>())
+            {
+                if (m == null || m.shader == null) continue;
+                string s = m.shader.name;
+                if (s != "FFXU/Classic/Map" && s != "FFXU/Foliage/Map") continue;
+                if (m.HasProperty("_DstBlend") && m.GetFloat("_DstBlend") > .5f && m.IsKeywordEnabled("FFX_ALPHA_TEST"))
+                {
+                    m.DisableKeyword("FFX_ALPHA_TEST");
+                    n++;
+                }
+            }
+            Debug.Log($"ffx foliage check: --foliage-legacy-alpha-cut disabled FFX_ALPHA_TEST on {n} blended map/foliage material(s)");
         }
 
         private static void FlipRows(byte[] data, int stride, int rows)
@@ -164,9 +184,9 @@ namespace FFXU.Runtime.Looks.Foliage
             if (classic != null) Destroy(classic);
             if (look != null) Destroy(look);
             _report.AppendLine($"  {name}: {differ} pixel(s) differ between the classic and the foliage look");
-            // a room with a stray plant or two (the lodge: one, out of view) may show none of it
-            bool expected = foliage.Plants >= 5 || foliage.Blades > 0;
-            if (!expected && differ <= 200) _report.AppendLine("  (too few plants here to expect a difference in view)");
+            // a room with a stray plant or two (or a town room with only distant palm crowns) may show none in view
+            bool expected = foliage.IsNaturalRoom && (foliage.Plants >= 5 || foliage.Blades > 0);
+            if (!expected && differ <= 200) _report.AppendLine("  (town room or too few plants here to expect a difference in view)");
             verdict(differ > 200 || !expected);
             GameStateView.Frozen = false;
             host.HoldPause(this, false);
@@ -196,6 +216,54 @@ namespace FFXU.Runtime.Looks.Foliage
         }
 
         // ---- views that look at the plants -----------------------------------------------------------------------------
+
+        /// <summary>
+        /// Lane B100: captures named custom camera views (<c>--foliage-cam=tag:ex,ey,ez,tx,ty,tz[,fov];...</c>) in both
+        /// true Classic (<see cref="LiveLook"/>) and Remastered looks from the exact same held frame.
+        /// </summary>
+        private IEnumerator CustomViews(GameHost host, FoliageRuntime foliage, string prefix, string spec)
+        {
+            var holder = gameObject.GetComponent<FoliageViewCamera>() ?? gameObject.AddComponent<FoliageViewCamera>();
+            int idx = 0;
+            foreach (var raw in spec.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string tag = $"cam{++idx}";
+                string nums = raw;
+                int colon = raw.IndexOf(':');
+                if (colon > 0) { tag = raw.Substring(0, colon).Trim(); nums = raw.Substring(colon + 1); }
+                var parts = nums.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 6) continue;
+                if (!float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float ex)
+                    || !float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float ey)
+                    || !float.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float ez)
+                    || !float.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float tx)
+                    || !float.TryParse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture, out float ty)
+                    || !float.TryParse(parts[5], NumberStyles.Float, CultureInfo.InvariantCulture, out float tz))
+                    continue;
+                float fov = 45f;
+                if (parts.Length >= 7) float.TryParse(parts[6], NumberStyles.Float, CultureInfo.InvariantCulture, out fov);
+                holder.Hold = new FoliageView { Name = tag, Eye = new Vector3(ex, ey, ez), Target = new Vector3(tx, ty, tz), Fov = fov };
+                for (int i = 0; i < 6; i++) yield return null;
+                string shot = $"{prefix}-{tag}";
+                host.HoldPause(this, true);
+                GameStateView.Frozen = true;
+                for (int i = 0; i < 4; i++) yield return null;
+                bool wasClassic = LiveLook.Classic;
+                if (!LiveLook.Pinned) LiveLook.Set(true, "foliage-cam");
+                foliage.Apply(false);
+                for (int i = 0; i < 3; i++) yield return null;
+                yield return Shot(Path.Combine(_dir, shot + "-classic.png"), t => Destroy(t));
+                if (!LiveLook.Pinned) LiveLook.Set(false, "foliage-cam");
+                foliage.Apply(true);
+                for (int i = 0; i < 3; i++) yield return null;
+                yield return Shot(Path.Combine(_dir, shot + "-remastered.png"), t => Destroy(t));
+                if (!LiveLook.Pinned && LiveLook.Classic != wasClassic) LiveLook.Set(wasClassic, "foliage-cam");
+                GameStateView.Frozen = false;
+                host.HoldPause(this, false);
+                for (int i = 0; i < 4; i++) yield return null;
+            }
+            holder.Hold = null;
+        }
 
         private RoomColliders? _room;
 
@@ -556,11 +624,12 @@ namespace FFXU.Runtime.Looks.Foliage
                 double dGpu = k > 0 ? Mean(gpuS[k]) - Mean(gpuS[k - 1]) : 0;
                 double dMain = k > 0 ? Mean(mainWorkS[k]) - Mean(mainWorkS[k - 1]) : 0;
                 _report.AppendLine(string.Format(CultureInfo.InvariantCulture,
-                    "    cost {0,-11}: main-work {1:F3} ms (p95 {2:F3}, d{3:+0.000;-0.000;0.000}), render {4:F3} ms (p95 {5:F3}), GPU {6:F3} ms (p95 {7:F3}, d{8:+0.000;-0.000;0.000}), gap {9:F2} ms (p95 {10:F2}), n={11}",
+                    "    cost {0,-11}: main-work {1:F3} ms (p95 {2:F3}, p99 {12:F3}, d{3:+0.000;-0.000;0.000}), render {4:F3} ms (p95 {5:F3}, p99 {13:F3}), GPU {6:F3} ms (p95 {7:F3}, p99 {14:F3}, d{8:+0.000;-0.000;0.000}), gap {9:F2} ms (p95 {10:F2}), n={11}",
                     phases[k].Name, Mean(mainWorkS[k]), Percentile(mainWorkS[k], .95), dMain,
                     Mean(renderS[k]), Percentile(renderS[k], .95),
                     Mean(gpuS[k]), Percentile(gpuS[k], .95), dGpu,
-                    Mean(gapS[k]), Percentile(gapS[k], .95), gapS[k].Count));
+                    Mean(gapS[k]), Percentile(gapS[k], .95), gapS[k].Count,
+                    Percentile(mainWorkS[k], .99), Percentile(renderS[k], .99), Percentile(gpuS[k], .99)));
             }
         }
 
