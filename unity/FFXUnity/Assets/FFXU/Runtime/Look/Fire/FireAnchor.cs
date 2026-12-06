@@ -52,12 +52,12 @@ namespace FFXU.Runtime.Looks.Fire
         internal const float MaxSettleSeconds = 1.15f;
         /// <summary>Consecutive game-time seconds an observation must stay outside the fixed envelope to unlock into Moving.</summary>
         internal const float MoveConfirmSeconds = 0.20f;
-        /// <summary>Consecutive game-time seconds the smoothed anchor must stay within the rest band before Moving transitions to Settling.</summary>
-        internal const float MoveRestSeconds = 0.35f;
+        /// <summary>Game-time window for comparing consecutive time-averaged positions while Moving before entering Settling.</summary>
+        internal const float RestEpochSeconds = 0.35f;
         /// <summary>Exponential time constant (seconds) while settling.</summary>
         internal const float SettleSmoothTau = 0.15f;
         /// <summary>Exponential time constant (seconds) while following a moving emitter.</summary>
-        internal const float MoveSmoothTau = 0.08f;
+        internal const float MoveSmoothTau = 0.05f;
 
         private FireAnchorState _state;
         private Vector3 _base;
@@ -69,12 +69,21 @@ namespace FFXU.Runtime.Looks.Fire
         private float _anchorX;
         private float _anchorZ;
         private float _centerY;
+        private float _settleRefX;
+        private float _settleRefZ;
+        private float _settleRefCenterY;
+        private float _lateMinY;
+        private bool _hasLateMinY;
         private float _settleElapsed;
         private float _outsideElapsed;
-        private float _stillElapsed;
-        private float _restX;
-        private float _restZ;
-        private float _restCenterY;
+        private float _epochTime;
+        private float _epochSumX;
+        private float _epochSumZ;
+        private float _epochSumY;
+        private bool _hasPrevEpoch;
+        private float _prevMeanX;
+        private float _prevMeanZ;
+        private float _prevMeanY;
         private FireObservation _latest;
         private bool _hasLatest;
         private bool _latchBottom;
@@ -96,7 +105,7 @@ namespace FFXU.Runtime.Looks.Fire
         /// </summary>
         internal static float SmoothAlpha(float dt, float tau)
         {
-            if (dt <= 0f) return 0f;
+            if (!(dt > 0f) || float.IsInfinity(dt)) return 0f;
             if (tau <= 0f) return 1f;
             return 1f - Mathf.Exp(-dt / tau);
         }
@@ -114,36 +123,46 @@ namespace FFXU.Runtime.Looks.Fire
                 _anchorX = obs.Base.x;
                 _anchorZ = obs.Base.z;
                 _centerY = obs.CenterY;
+                _settleRefX = _anchorX;
+                _settleRefZ = _anchorZ;
+                _settleRefCenterY = _centerY;
                 _minY = obs.MinY;
                 _targetMinY = obs.MinY;
+                _hasLateMinY = false;
                 _offsetY = obs.BaseOffsetY;
                 _radius = obs.Radius;
                 _height = obs.Height;
                 _base = new Vector3(_anchorX, _minY + _offsetY, _anchorZ);
                 _settleElapsed = 0f;
                 _outsideElapsed = 0f;
-                _stillElapsed = 0f;
+                _epochTime = 0f;
+                _hasPrevEpoch = false;
                 return;
             }
 
-            if (_state == FireAnchorState.Settling && _latchBottom && !IsOutsideEnvelope(obs, _anchorX, _anchorZ, _centerY, _radius, _height))
+            if (_state == FireAnchorState.Settling && _latchBottom && !IsOutsideEnvelope(obs, _settleRefX, _settleRefZ, _settleRefCenterY, _radius, _height))
             {
                 // Rising-particle torches spawn at the bowl (low minY) and climb upward each game update.
                 // Latch downward toward the lowest plausible bottom seen during settle, never upward with rising puffs.
                 float maxDrop = Mathf.Max(4.0f, Mathf.Max(_height, obs.Height) * 0.75f);
                 if (obs.MinY < _targetMinY && _targetMinY - obs.MinY <= maxDrop)
                     _targetMinY = obs.MinY;
+                if (_settleElapsed >= SettleSeconds * 0.45f && (!_hasLateMinY || obs.MinY < _lateMinY))
+                {
+                    _lateMinY = obs.MinY;
+                    _hasLateMinY = true;
+                }
             }
         }
 
         /// <summary>Advances settling, move detection, and time-based smoothing by <paramref name="dt"/> seconds.</summary>
         internal void Step(float dt)
         {
-            if (_state == FireAnchorState.Unset || !_hasLatest || dt <= 0f) return;
+            if (_state == FireAnchorState.Unset || !_hasLatest || !(dt > 0f) || float.IsInfinity(dt)) return;
 
             if (_state == FireAnchorState.Settling)
             {
-                if (IsOutsideEnvelope(_latest, _anchorX, _anchorZ, _centerY, _radius, _height))
+                if (IsOutsideEnvelope(_latest, _settleRefX, _settleRefZ, _settleRefCenterY, _radius, _height))
                 {
                     _outsideElapsed += dt;
                     if (_outsideElapsed >= MoveConfirmSeconds)
@@ -157,6 +176,11 @@ namespace FFXU.Runtime.Looks.Fire
 
                 _outsideElapsed = 0f;
                 _settleElapsed += dt;
+                if (_latchBottom && _settleElapsed >= SettleSeconds * 0.45f && (!_hasLateMinY || _latest.MinY < _lateMinY))
+                {
+                    _lateMinY = _latest.MinY;
+                    _hasLateMinY = true;
+                }
 
                 float a = SmoothAlpha(dt, SettleSmoothTau);
                 _anchorX = Mathf.Lerp(_anchorX, _latest.Base.x, a);
@@ -179,6 +203,20 @@ namespace FFXU.Runtime.Looks.Fire
                 if ((_settleElapsed >= SettleSeconds && Mathf.Abs(_minY - _targetMinY) <= 0.01f)
                     || _settleElapsed >= MaxSettleSeconds)
                 {
+                    // If the emitter rose monotonically while settling (late-window MinY stayed above the early
+                    // latched floor AND CenterY genuinely climbed), re-settle at the higher bowl instead of locking low.
+                    if (_latchBottom && _hasLateMinY && _lateMinY > _targetMinY + 0.35f && (_centerY - _settleRefCenterY) > 0.35f)
+                    {
+                        _minY = _latest.MinY;
+                        _targetMinY = _latest.MinY;
+                        _settleRefX = _anchorX;
+                        _settleRefZ = _anchorZ;
+                        _settleRefCenterY = _centerY;
+                        _hasLateMinY = false;
+                        _settleElapsed = 0f;
+                        _base = new Vector3(_anchorX, _minY + _offsetY, _anchorZ);
+                        return;
+                    }
                     _minY = _targetMinY;
                     _base = new Vector3(_anchorX, _minY + _offsetY, _anchorZ);
                     _state = FireAnchorState.Locked;
@@ -212,10 +250,11 @@ namespace FFXU.Runtime.Looks.Fire
         {
             _state = FireAnchorState.Moving;
             _outsideElapsed = 0f;
-            _stillElapsed = 0f;
-            _restX = _anchorX;
-            _restZ = _anchorZ;
-            _restCenterY = _centerY;
+            _epochTime = 0f;
+            _epochSumX = 0f;
+            _epochSumZ = 0f;
+            _epochSumY = 0f;
+            _hasPrevEpoch = false;
             _targetMinY = _minY;
         }
 
@@ -232,38 +271,67 @@ namespace FFXU.Runtime.Looks.Fire
             _height = Mathf.Lerp(_height, _latest.Height, a);
             _base = new Vector3(_anchorX, _minY + _offsetY, _anchorZ);
 
-            // Detect rest using a tight band on the smoothed anchor (plus catch-up check) so slow continuous
-            // motion (carried torch / rising lift) stays in Moving instead of prematurely re-locking mid-motion.
-            float restH = Mathf.Max(0.30f, _radius * 0.12f);
-            float restV = Mathf.Max(0.45f, _height * 0.08f);
-            float dx = _anchorX - _restX;
-            float dz = _anchorZ - _restZ;
-            float dy = Mathf.Abs(_centerY - _restCenterY);
-            float lagX = _latest.Base.x - _anchorX;
-            float lagZ = _latest.Base.z - _anchorZ;
-            float lagH = Mathf.Max(0.50f, _radius * 0.25f);
-            float lagV = Mathf.Max(0.50f, _height * 0.15f);
-            if (dx * dx + dz * dz > restH * restH || dy > restV
-                || lagX * lagX + lagZ * lagZ > lagH * lagH || Mathf.Abs(_latest.CenterY - _centerY) > lagV)
+            // Wait for large catch-up jumps to settle before measuring rest epochs so epoch 1 is not skewed.
+            float catchH = Mathf.Max(0.75f, _radius * 0.45f);
+            float catchV = Mathf.Max(2.50f, _height * 0.45f);
+            float lx = _latest.Base.x - _anchorX;
+            float lz = _latest.Base.z - _anchorZ;
+            if (lx * lx + lz * lz > catchH * catchH || Mathf.Abs(_latest.CenterY - _centerY) > catchV)
             {
-                _restX = _anchorX;
-                _restZ = _anchorZ;
-                _restCenterY = _centerY;
-                _stillElapsed = 0f;
+                _epochTime = 0f;
+                _epochSumX = 0f;
+                _epochSumZ = 0f;
+                _epochSumY = 0f;
+                _hasPrevEpoch = false;
+                return;
             }
-            else
+
+            // Compare time-weighted means over consecutive RestEpochSeconds windows: filters periodic puff sawtooths
+            // (so 1.4-1.9 u Kilika torches always re-lock at rest) while detecting slow continuous walks/lifts cleanly.
+            _epochTime += dt;
+            _epochSumX += _anchorX * dt;
+            _epochSumZ += _anchorZ * dt;
+            _epochSumY += _centerY * dt;
+
+            if (_epochTime >= RestEpochSeconds)
             {
-                _stillElapsed += dt;
-                if (_stillElapsed >= MoveRestSeconds)
+                float inv = 1f / _epochTime;
+                float mx = _epochSumX * inv;
+                float mz = _epochSumZ * inv;
+                float my = _epochSumY * inv;
+                _epochTime = 0f;
+                _epochSumX = 0f;
+                _epochSumZ = 0f;
+                _epochSumY = 0f;
+
+                if (_hasPrevEpoch)
                 {
-                    // Emitter is genuinely at rest: enter Settling at the true resting height so bowl latching
-                    // happens cleanly over the resting puff cycle before re-locking.
-                    _state = FireAnchorState.Settling;
-                    _targetMinY = _latchBottom ? Mathf.Min(_minY, _latest.MinY) : _minY;
-                    _settleElapsed = 0f;
-                    _outsideElapsed = 0f;
-                    _stillElapsed = 0f;
+                    float restH = Mathf.Max(0.24f, _radius * 0.12f);
+                    float restV = Mathf.Clamp(_height * 0.06f, 0.45f, 0.85f);
+                    float dx = mx - _prevMeanX;
+                    float dz = mz - _prevMeanZ;
+                    float dy = Mathf.Abs(my - _prevMeanY);
+                    if (dx * dx + dz * dz <= restH * restH && dy <= restV)
+                    {
+                        // Emitter is genuinely at rest: enter Settling at the resting mean so bowl latching
+                        // happens cleanly over the resting puff cycle before re-locking.
+                        _state = FireAnchorState.Settling;
+                        _targetMinY = _latchBottom ? Mathf.Min(_minY, _latest.MinY) : _minY;
+                        _settleRefX = mx;
+                        _settleRefZ = mz;
+                        _settleRefCenterY = my;
+                        _centerY = my;
+                        _hasLateMinY = false;
+                        _settleElapsed = 0f;
+                        _outsideElapsed = 0f;
+                        return;
+                    }
                 }
+
+                _hasPrevEpoch = true;
+                _prevMeanX = mx;
+                _prevMeanZ = mz;
+                _prevMeanY = my;
             }
         }
 

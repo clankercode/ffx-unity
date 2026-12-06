@@ -1594,10 +1594,84 @@ public sealed class IntroFireTests
         Assert.That(a60.Radius, Is.EqualTo(a240.Radius).Within(1e-3f));
         Assert.That(a60.Height, Is.EqualTo(a240.Height).Within(1e-3f));
 
-        // Paused (dt == 0) must not advance smoothing or state.
+        // Paused (dt == 0) and non-finite dt must not advance smoothing or state.
         Vector3 pausedBase = a60.Base;
         for (int i = 0; i < 30; i++) a60.Step(0f);
-        Assert.That(a60.Base, Is.EqualTo(pausedBase), "dt=0 holds anchor frozen while paused");
+        a60.Step(float.NaN);
+        a60.Step(float.PositiveInfinity);
+        Assert.That(a60.Base, Is.EqualTo(pausedBase), "dt=0 / non-finite holds anchor frozen while paused");
+    }
+
+    [Test]
+    public void FireAnchorRelocksRealSawtoothAfterMoveAndHandlesInitialLiftAndSlowLargeBrazier()
+    {
+        float dt = 1f / 60f;
+
+        // 1. Real Kilika torch sawtooth amplitude (1.5-1.9 u over 12-16 updates) moved and stopped must re-lock at bowl
+        //    (not remain stuck in Moving forever).
+        float[] amps = { 1.4f, 1.5f, 1.78f, 1.9f };
+        int[] periods = { 10, 12, 16 };
+        for (int ai = 0; ai < amps.Length; ai++)
+        {
+            for (int pi = 0; pi < periods.Length; pi++)
+            {
+                float amp = amps[ai];
+                int period = periods[pi];
+                var a = new FireAnchor();
+                for (int f = 0; f < 90; f++)
+                {
+                    float minY = 35.0f + ((f / 2) % period) * (amp / (period - 1f));
+                    a.Observe(MakeTorchObs(Vector3.zero, minY, 7.5f, 2.5f));
+                    a.Step(dt);
+                }
+                Assert.That(a.State, Is.EqualTo(FireAnchorState.Locked));
+                for (int f = 0; f < 240; f++)
+                {
+                    float minY = 35.0f + (((90 + f) / 2) % period) * (amp / (period - 1f));
+                    a.Observe(MakeTorchObs(new Vector3(20f, 0f, 0f), minY, 7.5f, 2.5f));
+                    a.Step(dt);
+                }
+                Assert.That(a.State, Is.EqualTo(FireAnchorState.Locked), $"amp={amp:F2} T={period} must re-lock after moving");
+                Assert.That(a.Base.y, Is.EqualTo(35.0f + 7.5f * 0.12f).Within(0.15f), $"amp={amp:F2} T={period} re-locks at bowl");
+            }
+        }
+
+        // 2. Vertical lift already rising from t=0 (+2.0 u in 0.5 s, and +3.2 u in 0.8 s) then resting must lock at
+        //    true final bowl height, never stuck permanently low at t=0.
+        float[] rises = { 2.0f, 3.2f, 8.0f };
+        float[] durs = { 0.5f, 0.8f, 2.0f };
+        for (int ri = 0; ri < rises.Length; ri++)
+        {
+            var lift = new FireAnchor();
+            int frames = Mathf.RoundToInt(durs[ri] / dt);
+            for (int f = 0; f < frames; f++)
+            {
+                float bowl = 10.0f + (f + 1) * dt * (rises[ri] / durs[ri]);
+                lift.Observe(MakeTorchObs(Vector3.zero, bowl + ((f / 2) % 10) * 0.12f, 7.5f, 2.5f));
+                lift.Step(dt);
+            }
+            float finalBowl = 10.0f + rises[ri];
+            for (int f = 0; f < 240; f++)
+            {
+                lift.Observe(MakeTorchObs(Vector3.zero, finalBowl + ((f / 2) % 10) * 0.12f, 7.5f, 2.5f));
+                lift.Step(dt);
+            }
+            Assert.That(lift.State, Is.EqualTo(FireAnchorState.Locked), $"initial lift +{rises[ri]} u locks at rest");
+            Assert.That(lift.Base.y, Is.EqualTo(finalBowl + 7.5f * 0.12f).Within(0.15f), $"initial lift +{rises[ri]} u locks at true top bowl");
+        }
+
+        // 3. Large brazier (r=8, h=18) on a steady 3 u/s lift stays Moving without mid-lift re-lock stutter.
+        var big = new FireAnchor();
+        for (int f = 0; f < 90; f++) { big.Observe(MakeTorchObs(Vector3.zero, 20f, 18f, 8f)); big.Step(dt); }
+        int midLiftNonMoving = 0;
+        for (int f = 0; f < 240; f++)
+        {
+            float bowl = 20f + (f + 1) * dt * 3.0f;
+            big.Observe(MakeTorchObs(Vector3.zero, bowl, 18f, 8f));
+            big.Step(dt);
+            if (f > 180 && big.State != FireAnchorState.Moving) midLiftNonMoving++;
+        }
+        Assert.That(midLiftNonMoving, Is.EqualTo(0), "large brazier on steady lift stays in Moving without ratcheting");
     }
 
     [Test]
