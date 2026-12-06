@@ -814,6 +814,13 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   1861×1024, so "4:3 / 21:9 / 720p" pictures taken that way are mislabelled. Pass the size only when `--size` is given
   (keep 1861×1024 as the default so cost numbers stay comparable), check what KWin does to a window larger than the
   work area, and test on a scratch lock. Until then, take sized pictures with `run --headless --size WxH`.
+- **Self-tests that tap keys count frames, not time** (release 070's first run, 2026-12-06 23:25).
+  `OpsCamerasQuickTest.Tap` holds a key 3 frames and releases it for 2, but the operations menu's double tap is
+  0.35 s of real time (`DoubleTap.DefaultWindow`). On a loaded x-left at about 17 fps, two taps took longer than
+  the window and the check failed ("a double tap of \ opened the operations menu"); the same player passed on
+  x-boss right after. Fix it for every self-test that taps keys, not just this one: time the taps in real seconds
+  (well inside any window they must hit), or wait for the input to be seen before the next tap. Then grep the
+  other self-tests for frame-counted taps against real-time windows.
 
 ## Waiting for the owner to recheck
 
