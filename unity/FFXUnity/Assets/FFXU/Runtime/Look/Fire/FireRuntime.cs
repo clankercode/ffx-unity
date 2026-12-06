@@ -53,6 +53,7 @@ namespace FFXU.Runtime.Looks.Fire
             Pyreflies = new OpeningPyreflies();
             RegisterReplacements();
             IntroFireSelfTest.Install(this);
+            TorchBobSelfTest.Install(this);
             LiveLook.Changed += OnLook; // lane B67: the fire follows F7 on the frame of the press
         }
         private static readonly int OnLookSlot = LiveLookProfile.Register("FFXU.LiveLook.Fire");
@@ -212,6 +213,8 @@ namespace FFXU.Runtime.Looks.Fire
 
         /// <summary>Hidden-card count, for the checks.</summary>
         internal int HiddenCards => _hidden.Count;
+        internal IReadOnlyList<string> DetectedIds => _detectedIds;
+        internal IReadOnlyList<FireSource> DetectedSources => _detected;
 
         internal void InitForTest()
         {
