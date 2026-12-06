@@ -2900,4 +2900,33 @@ public sealed class IntroFireTests
         Assert.That(FireCatalogue.TryMatch("klyt10", 14, out _), Is.False);
         Assert.That(FireCatalogue.TryMatch("klyt10", 28, out _), Is.False);
     }
+
+    [Test]
+    public void CampfireLookSettlesThenStaysLockedForTheVisit()
+    {
+        // Review (B131): the hero campfire's strength came from the latest single capture, so its intensity, alpha and
+        // ember count stepped with every capture's particle count. It now settles like a catalogued fire and locks.
+        var fire = new FireReplacement();
+        try
+        {
+            var bright = new FireLookMetrics { MeanLum = 0.60f, PeakLum = 0.95f, Opacity = 0.70f, Warmth = 0.8f, Flicker = 0.1f, FlameQuads = 20 };
+            var faint = new FireLookMetrics { MeanLum = 0.10f, PeakLum = 0.25f, Opacity = 0.15f, Warmth = 0.8f, Flicker = 0.1f, FlameQuads = 20 };
+            for (int i = 0; i < FireRuntime.MeasuredSettleSamples; i++)
+                Assert.That(fire.ObserveCampfireLook((i % 3) == 2 ? faint : bright), Is.True);
+            Assert.That(fire.TryGetCampfireLook(out var settled), Is.True);
+            Assert.That(settled.MeanLum, Is.EqualTo(0.60f).Within(1e-4f), "median ignores the odd faint capture");
+
+            Assert.That(fire.ObserveCampfireLook(faint), Is.False, "settled look is not re-measured");
+            Assert.That(fire.TryGetCampfireLook(out var after), Is.True);
+            Assert.That(after.MeanLum, Is.EqualTo(settled.MeanLum));
+
+            fire.ResetAnchors();
+            Assert.That(fire.TryGetCampfireLook(out _), Is.False, "a room change measures again");
+            Assert.That(fire.ObserveCampfireLook(faint), Is.True);
+        }
+        finally
+        {
+            fire.Dispose();
+        }
+    }
 }

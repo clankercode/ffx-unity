@@ -41,7 +41,11 @@ namespace FFXU.Runtime.Looks.Fire
         private const int MeasuredWindowSize = 9;
         private const int MeasuredPoolCapacity = 64;
 
-        private sealed class MeasuredSlot
+        /// <summary>
+        /// Lane B122/B131: one fire's settling Classic-draw samples (median of the latest window, locked after
+        /// <see cref="MeasuredSettleSamples"/>). Also used by <see cref="FireReplacement"/> for the hero campfire.
+        /// </summary>
+        internal sealed class MeasuredSlot
         {
             public readonly float[] Radius = new float[MeasuredSettleSamples];
             public readonly float[] Height = new float[MeasuredSettleSamples];
