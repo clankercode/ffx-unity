@@ -73,6 +73,7 @@ namespace FFXU.Shadow
 
         private void OnDestroy()
         {
+            ReleaseHold();
             Application.logMessageReceived -= OnLog;
             if (Instance == this) Instance = null;
             _archive?.Dispose();
@@ -151,13 +152,10 @@ namespace FFXU.Shadow
 
         private void StepOne(FfxGame game, uint update)
         {
-            if (!game.Step(1))
-            {
-                _report.Note($"lockstep: the step after update {update} was refused: {game.LastError}");
-                return;
-            }
             _stepAsked = update;
             _stepAt = Time.realtimeSinceStartupAsDouble;
+            if (!game.Step(1))
+                _report.Note($"lockstep: the step after update {update} was refused: {game.LastError}");
         }
 
         private bool Begin(GameHost host, FfxGame game)
