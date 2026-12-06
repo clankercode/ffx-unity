@@ -73,10 +73,10 @@ float3 DecodePerceptual(float3 c)
 
 float3 EncodeOutput(float3 perceptualRgb)
 {
-    perceptualRgb = saturate(perceptualRgb);
+    float3 c = saturate(perceptualRgb);
     if (_OutputIsLinear > 0.5)
-        return SRGBToLinear(perceptualRgb);
-    return perceptualRgb;
+        c = SRGBToLinear(c);
+    return c;
 }
 
 float RGBToLuma(float3 rgb)
