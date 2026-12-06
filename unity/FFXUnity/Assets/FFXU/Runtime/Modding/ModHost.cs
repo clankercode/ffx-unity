@@ -53,6 +53,8 @@ namespace FFXU.Modding
     {
         /// <summary>Budgets in milliseconds: loading a mod (its main chunk), a frame handler, any other handler.</summary>
         public static double LoadBudgetMs = 100, FrameBudgetMs = 2, EventBudgetMs = 4;
+        /// <summary>How many calls after a (re)load run on the load budget (see <c>Mod.WarmCalls</c>).</summary>
+        public const int WarmUpCalls = 3;
         /// <summary>Log lines a mod may write per second (the rest are dropped, with one line saying so).</summary>
         public const int LogLinesPerSecond = 50;
         public const int PanelLines = 16, PanelLineLength = 120, TitleLength = 64, ToastLength = 120;
@@ -97,6 +99,10 @@ end";
             public string Error = "";
             internal Script Script;
             internal readonly ModBudget Budget = new ModBudget();
+            /// <summary>Calls left that get the load budget: a mod's first calls after (re)loading also pay one-time
+            /// warm-up (the runtime compiling the code paths it takes, the first UI build), which a busy machine can stretch
+            /// past an event's few milliseconds. Its instruction cap still applies.</summary>
+            internal int WarmCalls = WarmUpCalls;
             internal readonly List<DynValue>[] Handlers = new List<DynValue>[EventNames.Length];
             internal readonly Dictionary<string, DynValue> Required = new Dictionary<string, DynValue>(StringComparer.Ordinal);
             internal Table State, Room, Leader, PartyData;
@@ -238,6 +244,7 @@ end";
             try { chunk = m.Script.LoadString(source, null, id + "/" + m.Manifest.Entry); }
             catch (InterpreterException e) { return Fail(m, Message(e)); }
             Invoke(m, chunk, m.Args0, LoadBudgetMs, "loading");
+            m.WarmCalls = WarmUpCalls; // the handlers' first calls, not the load, get the warm-up
             if (m.Running) _services.Log(id, $"loaded {m.Name} {m.Version} (mod API {m.Manifest.Api})", false);
             return m;
         }
@@ -688,6 +695,7 @@ end";
 
         private void Invoke(Mod m, DynValue fn, DynValue[] args, double budgetMs, string what)
         {
+            if (m.WarmCalls > 0) { m.WarmCalls--; budgetMs = Math.Max(budgetMs, LoadBudgetMs); }
             m.Budget.Begin(budgetMs);
             try
             {

@@ -80,6 +80,8 @@ Changed from plain Lua:
 handler 2 ms, any other handler 4 ms. A hook counts the interpreter's instructions and reads the clock every 256 of
 them. Over the budget, the call is stopped with an error that `pcall` cannot catch, and the mod stops ("stopped
 after 4 ms (its budget): an endless loop?"). A `while true do end` costs the frame its budget and no more.
+A mod's first three calls after it loads or reloads get the loading budget, since they also pay one-time warm-up
+(the runtime compiling the paths they take, a first window build) that a busy machine can stretch past 4 ms.
 
 **Limits.** A panel shows 16 lines of up to 120 characters under a 64-character title, and a toast up to 120
 characters. The log takes 50 lines a second per mod; the rest are dropped, with one line saying so.
