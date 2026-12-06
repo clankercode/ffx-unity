@@ -815,6 +815,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     above ×1 speed. The gallery with matched clips is http://xsm:10435/ffxu/movie-fsr3/index.html.
     Result:
 
+117. **Smooth hands, and High-detail field models (experimental)** (lane B116 `hands-smooth`; landed 8796b7e1;
+    next build). Your 22:05 answers: smooth hands by default, high-detail models as an experiment, never in battle.
+    (1) Settings › Graphics › "Smooth hands", Remastered only, default On: look at Tidus's and Yuna's hands up close
+    (the Besaid temple or the airship bridge). Are the blocky fingers gone, with no seams at the wrist? (2) Settings ›
+    Graphics › "High-detail field models (experimental)", default Off: turn it on in the airship bridge or Kilika and
+    look at the party's faces, hair and clothes. Wide sleeves and skirts stay stiff, and Kimahri's fingers don't move
+    yet (both noted in the setting's help line). Battles always use the usual models. F7 switches back to Classic.
+    Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
