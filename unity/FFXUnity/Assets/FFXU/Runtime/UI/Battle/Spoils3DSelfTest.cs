@@ -192,7 +192,8 @@ namespace FFXU.Runtime.UI.Battle
                     Shot(_shotDir!, $"real-drop-{look}-{aspect}");
                     _shotFrame = _frame;
                     Debug.Log($"ffx drops-3d: shot real-drop-{look}-{aspect} (ready={view.ModelsStage.ReadyCount}, "
-                        + $"draws={view.ModelsStage.AtlasDraws}, fit={view.SpoilsFit}, clear={view.SpoilTilesClearText})");
+                        + $"draws={view.ModelsStage.AtlasDraws}, fallback={view.ModelsStage.FallbackDraws}, fit={view.SpoilsFit}, clear={view.SpoilTilesClearText}, "
+                        + $"menuBackground={PcMenuBackdrop.Settings.Mode})");
                     _phase = 4;
                     break;
                 }
