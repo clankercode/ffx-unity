@@ -18,6 +18,59 @@ integration=ffxu-dev
 usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 lane_ok() { [[ $1 =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]] || { printf 'Lane names: lowercase, digits, dashes.\n' >&2; exit 2; }; }
 
+# A new lane's first check should not import the whole project. Seed the ignored Library and, when they are
+# demonstrably current for the same sources, the generated project files from the main tree's mirror. Both are
+# copy-on-write on XFS (a 3 GB Library costs almost no space or time), so this stays per-worktree.
+seed_warm_library() {
+    [[ ${FFXU_WT_SEED_LIBRARY:-1} == 1 ]] || return 0
+    local src="$main/.scratch/unity-mirror/FFXUnity/Library" dst="$dir/unity/FFXUnity/Library"
+    [[ -d $src ]] || { printf 'Warm Library: no main-tree mirror Library yet; the first check will import.\n'; return 0; }
+    if [[ -f $main/.scratch/unity.lock ]]; then
+        exec 7>"$main/.scratch/unity.lock"
+        if ! flock --shared --nonblock 7; then
+            printf 'Warm Library: the main-tree Unity job is using its mirror; skipped.\n'
+            exec 7>&-; return 0
+        fi
+    fi
+    mkdir -p -- "$dst"
+    if cp -a --reflink=auto "$src/." "$dst/"; then
+        printf 'Warm Library: seeded from the main-tree mirror (copy-on-write).\n'
+    else
+        rm -rf -- "$dst"
+        printf 'Warm Library: copy failed; the first check will import.\n' >&2
+    fi
+    exec 7>&- 2>/dev/null || true
+}
+seed_project_files() {
+    [[ ${FFXU_WT_SEED_LIBRARY:-1} == 1 ]] || return 0
+    local src="$main/.scratch/unity-mirror/FFXUnity" key state dstkey
+    [[ -f $src/FFXUnity.sln && -f $src/FFXU.Runtime.csproj ]] || return 0
+    key=$(printf '%s' "$src" | sha256sum | cut -c1-20)
+    state="$main/.scratch/project-state/$key.csproj.state"
+    [[ -f $state ]] || return 0
+    dstkey=$(printf '%s' "$dir/unity/FFXUnity" | sha256sum | cut -c1-20)
+    mkdir -p -- "$dir/.scratch/project-state"
+    if ! cp -a "$src"/*.csproj "$src/FFXUnity.sln" "$dir/unity/FFXUnity/" \
+        || ! sed "1s|^project .*|project $dir/unity/FFXUnity|" "$state" > "$dir/.scratch/project-state/$dstkey.csproj.state"; then
+        rm -f -- "$dir/unity/FFXUnity"/*.csproj "$dir/unity/FFXUnity/FFXUnity.sln" "$dir/.scratch/project-state/$dstkey.csproj.state"
+        printf 'Warm project files: copy failed; the first check will use the editor.\n' >&2
+        return 0
+    fi
+    # The copied stamp is trusted only if this lane's own source, asmdefs and generated project set match it.
+    if ( export FFXU_UNITY_LIB_ONLY=1
+         . "$dir/tools/unity.sh"
+         scratch="$dir/.scratch"
+         shared="$main"
+         project="$dir/unity/FFXUnity"
+         project_files_current ); then
+        printf 'Warm project files: the first check can use dotnet without an editor.\n'
+    else
+        rm -f -- "$dir/unity/FFXUnity"/*.csproj "$dir/unity/FFXUnity/FFXUnity.sln" "$dir/.scratch/project-state/$dstkey.csproj.state"
+        printf 'Warm project files: the main mirror generated set is stale for this lane; the first check uses the editor.\n'
+    fi
+}
+
+
 case ${1:-} in
     new)
         [[ $# -ge 2 && $# -le 3 ]] || usage
@@ -42,6 +95,8 @@ case ${1:-} in
         done
         # the native plug-ins are build outputs, not in git: copy the main tree's current ones
         rsync -a "$main/unity/FFXUnity/Assets/FFXU/Plugins/" "$dir/unity/FFXUnity/Assets/FFXU/Plugins/"
+        seed_warm_library
+        seed_project_files
         # point plain cargo (rust-analyzer, ffxu-cli, ffx-state-cs) at the patched ffx-rust copy, as
         # tools/native.sh does; a base from before the carried patches has no such script
         if [[ -x "$dir/tools/ffx-rust-source.sh" ]]; then
