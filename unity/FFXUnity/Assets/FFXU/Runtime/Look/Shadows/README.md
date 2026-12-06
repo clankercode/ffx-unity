@@ -33,8 +33,9 @@ so Classic draws exactly what it drew before.
     daylight dirt while `0.45` is bright beach sand), keeping characters grounded on shaded, indoor and dusk floors
     without crushing near-black surfaces.
   - `strength` is per room (below), from `ShadowRule.MinStrength` (0.34) to `MaxStrength` (0.58).
-  - Horizontal double-sided floors with downward normals still receive downward shadows; vertical back-facing walls keep
-    their baked shade.
+  - Horizontal double-sided floors with inverted downward normals viewed from above (`dot(n, view) < 0`) flip upward to
+    receive downward shadows; ceilings, undersides viewed from below, and vertical back-facing walls keep their baked
+    shade.
 - **Characters** (`ClassicCharacter.shader`, `ClassicCloth.shader`): the same sample scales only the key light's
   term (`_ffx_light_colours[0]`), so a character in shade keeps the ambient and the two fill lights and never goes
   darker than the game's own unlit side.
