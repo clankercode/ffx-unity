@@ -74,6 +74,7 @@ namespace FFXU.Runtime.RoomMap
         private bool _stillFits;
         private int _stillWindowWidth = -1, _stillWindowHeight = -1, _stillChecks;
         private float _stillScale = -1f;
+        private int _stillLayout = int.MinValue;
         private const int StillChecks = 4;
         private int _roomReadyAt = -1, _lookRevision = -1, _foliageRevision = -1;
         private readonly List<Renderer> _found = new();
@@ -643,6 +644,10 @@ namespace FFXU.Runtime.RoomMap
         /// </summary>
         internal static Func<float>? StillScale;
 
+        /// <summary>Lane B129 review: the Esc rail's layout revision while shut (its lines were laid out anew): the still
+        /// kept is measured again when it changes.</summary>
+        internal static Func<int>? StillLayout;
+
         /// <summary>
         /// Lane B111/B129 (pause-info): pre-allocates and warms the Esc menu's still off the open frame — once per room
         /// (after film probes finish and two frames after room load) and once after any window-size or UI-scale change
@@ -655,11 +660,13 @@ namespace FFXU.Runtime.RoomMap
             if (_renderer != null && _renderer.FilmProbesPending) return;
             int width = Screen.width, height = Screen.height;
             float scale = StillScale?.Invoke() ?? 1f;
-            bool layoutChanged = width != _stillWindowWidth || height != _stillWindowHeight || Mathf.Abs(scale - _stillScale) >= 1e-4f;
+            int layout = StillLayout?.Invoke() ?? 0;
+            bool layoutChanged = width != _stillWindowWidth || height != _stillWindowHeight || Mathf.Abs(scale - _stillScale) >= 1e-4f
+                || layout != _stillLayout;
             bool roomChanged = _stillLevel != _level || _stillMap != _map;
             if (layoutChanged)
             {
-                _stillWindowWidth = width; _stillWindowHeight = height; _stillScale = scale;
+                _stillWindowWidth = width; _stillWindowHeight = height; _stillScale = scale; _stillLayout = layout;
                 _stillFits = false;
                 _stillChecks = StillChecks;
             }
