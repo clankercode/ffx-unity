@@ -23,7 +23,7 @@ namespace FFXU.Runtime.RoomMap
         private CausticGlass? _glass;
         private MaskedBlurPass? _blur;
         private float _strength;
-        private int _frame = -1;
+        private int _frame = -1, _preparedGlassW, _preparedGlassH;
         private bool _glassOn, _blurOn, _disposed;
 
         /// <summary>True when a blur pass is currently registered in <see cref="LookPasses"/>.</summary>
@@ -120,6 +120,7 @@ namespace FFXU.Runtime.RoomMap
             {
                 GlassOff();
                 BlurOff();
+                TickPreparedGlass();
                 return;
             }
             var settings = UI.PcMenuBackdrop.Settings;
@@ -149,6 +150,24 @@ namespace FFXU.Runtime.RoomMap
             }
             GlassOff();
             BlurOff();
+        }
+
+        /// <summary>
+        /// Lane B129: pre-allocates and resizes the room map's caustic glass mask off the open frame (after boot warm-up
+        /// and on window resize), sharing the one-target-per-frame stagger with <see cref="UI.PcMenuBackdrop"/>.
+        /// </summary>
+        private void TickPreparedGlass()
+        {
+            if (_disposed || !Application.isPlaying || Application.isBatchMode || !UI.PcMenuBackdrop.AnyWarm
+                || !CausticGlass.Supported || UI.PcMenuBackdrop.Current != null || UI.PcMenuBackdrop.AnyWarming)
+                return;
+            int sw = Screen.width, sh = Screen.height;
+            if (sw <= 0 || sh <= 0 || (sw == _preparedGlassW && sh == _preparedGlassH)) return;
+            if (!UI.PcMenuBackdrop.TryTakePrepareSlot()) return;
+            _glass ??= new CausticGlass();
+            _glass.Look = GlassLookFor(UI.PcMenuBackdrop.Settings.Glass);
+            _glass.Prepare(sw, sh);
+            _preparedGlassW = sw; _preparedGlassH = sh;
         }
 
         private void GlassOff()

@@ -78,5 +78,37 @@ namespace FFXU.Tests.EditMode
                 pixels.Dispose();
             }
         }
+
+        [Test]
+        public void MapRendererSameStillBaseMatchesIdenticalPoseAndRejectsChanges()
+        {
+            var pose = new MapPose(new Vector3(10, 2, -5), 45f, 52f, 120f, 30f);
+            var frame = new MapFrame { Pose = pose, Width = 332, Height = 198, BaseWidth = 416, BaseHeight = 248, Overscan = 1f, Extent = 180f };
+            Assert.That(MapRenderer.SameStillBase(true, 416, 248, pose, 180f, frame), Is.True, "same size, pose and extent reuses cached room base");
+            Assert.That(MapRenderer.SameStillBase(false, 416, 248, pose, 180f, frame), Is.False, "no base forces redraw");
+            Assert.That(MapRenderer.SameStillBase(true, 320, 124, pose, 180f, frame), Is.False, "resized target forces redraw");
+            var turned = new MapPose(new Vector3(10, 2, -5), 135f, 52f, 120f, 30f);
+            Assert.That(MapRenderer.SameStillBase(true, 416, 248, turned, 180f, frame), Is.False, "rotated yaw forces redraw");
+            Assert.That(MapRenderer.SameStillBase(true, 416, 248, pose, 200f, frame), Is.False, "changed extent forces redraw");
+        }
+
+        [Test]
+        public void BackdropPrepareSlotAllowsAtMostOneTargetPerFrame()
+        {
+            int last = -1;
+            Assert.That(FFXU.Runtime.UI.PcMenuBackdrop.TryTakePrepareSlot(100, ref last), Is.True, "first backdrop takes frame 100");
+            Assert.That(FFXU.Runtime.UI.PcMenuBackdrop.TryTakePrepareSlot(100, ref last), Is.False, "second backdrop yields on the same frame");
+            Assert.That(FFXU.Runtime.UI.PcMenuBackdrop.TryTakePrepareSlot(101, ref last), Is.True, "next frame grants the next backdrop a slot");
+            Assert.That(FFXU.Runtime.UI.PcMenuBackdrop.TryTakePrepareSlot(101, ref last), Is.False);
+        }
+
+        [Test]
+        public void PauseViewSyncsClosedInfoLayoutAndMapViewKeepsStillPerRoom()
+        {
+            string pauseSrc = File.ReadAllText(RuntimeFile(Path.Combine("UI", "PauseView.cs")));
+            Assert.That(pauseSrc, Does.Contain("_info.SyncClosedLayout()"), "closed PauseView must keep PauseInfoView laid out across window/UI-scale changes");
+            string mapSrc = File.ReadAllText(RuntimeFile(Path.Combine("Map", "MapView.cs")));
+            Assert.That(mapSrc, Does.Contain("_stillLevel"), "KeepStill must track the room so a room change warms its still off the open frame");
+        }
     }
 }

@@ -242,7 +242,8 @@ namespace FFXU.Runtime.RoomMap
             public RenderTexture? Scene, Aux, Base, Final;
             public bool HasBase, HasPicture;
             public Matrix4x4 BaseViewProjection;
-            public float BasePlane;
+            public MapPose BasePose;
+            public float BasePlane, BaseExtent;
             public int BaseWidth, BaseHeight;
             public void Dispose()
             {
@@ -636,16 +637,29 @@ namespace FFXU.Runtime.RoomMap
             }
         }
 
+        /// <summary>Lane B129: whether <see cref="_still"/>'s cached room base matches <paramref name="f"/>.</summary>
+        internal static bool SameStillBase(bool hasBase, int baseWidth, int baseHeight, in MapPose basePose, float baseExtent, in MapFrame f) =>
+            hasBase && baseWidth == f.BaseWidth && baseHeight == f.BaseHeight && Math.Abs(baseExtent - f.Extent) <= 1e-3f
+            && (basePose.Target - f.Pose.Target).sqrMagnitude < 1e-4f
+            && Mathf.Abs(Mathf.DeltaAngle(basePose.Yaw, f.Pose.Yaw)) < 1e-2f
+            && Mathf.Abs(basePose.Pitch - f.Pose.Pitch) < 1e-2f
+            && Mathf.Abs(basePose.Distance - f.Pose.Distance) < 1e-2f
+            && Mathf.Abs(basePose.Fov - f.Pose.Fov) < 1e-2f;
+
         /// <summary>
         /// Lane B111 (pause-info): the pause menu's still of the room map, drawn into the still's own targets (the
         /// minimap's are left as they are): the room's picture for this pose, then the frame's picture with the markers
         /// the caller filled into <see cref="Markers"/> first. Null when the shaders did not load.
+        /// Lane B129: reuses the cached room base when targets, pose and room textures are unchanged, so opening the
+        /// Esc menu redraws only markers and the composite quad.
         /// </summary>
         public RenderTexture? DrawStill(in MapFrame f)
         {
             if (!Ready) return null;
             Ensure(_still, f.BaseWidth, f.BaseHeight, f.Width, f.Height);
-            DrawRoom(_still, f);
+            bool texChanged = RefreshTextures() > 0;
+            if (texChanged || !SameStillBase(_still.HasBase, _still.BaseWidth, _still.BaseHeight, _still.BasePose, _still.BaseExtent, f))
+                DrawRoom(_still, f);
             Markers.Upload();
             DrawPicture(_still, f);
             return _still.Final;
@@ -748,7 +762,9 @@ namespace FFXU.Runtime.RoomMap
             Graphics.ExecuteCommandBuffer(cmd);
 
             t.BaseViewProjection = projection * view;
+            t.BasePose = f.Pose;
             t.BasePlane = f.Pose.Target.y;
+            t.BaseExtent = f.Extent;
             t.BaseWidth = w; t.BaseHeight = h;
             t.HasBase = true;
         }

@@ -599,6 +599,7 @@ namespace FFXU.Runtime.UI
             {
                 if (_audioHeld) ReleaseAudio(); // a close that never reached Resume's release
                 if (_presentHome && Time.frameCount > _closedAt) { _presentHome = false; PresentClosedHome(); }
+                _info.SyncClosedLayout(); // lane B129: keep rail & still frame laid out on window/UI-scale changes while shut
                 Shown(_dim, s.World.Paused || s.Menus.EscMenu);
                 Shown(_pause, s.World.Paused && !s.Menus.EscMenu);
                 return;
