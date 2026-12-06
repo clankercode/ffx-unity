@@ -627,10 +627,13 @@ checks it live after the list check: it walks the game's cursor to the worn piec
 pane's columns with the view and the game's text, its size, and its overlap with the help line, the window, the CTB bar
 and the party panel; pictures `gear-<kind>-<worn|other>-<look>-<W>x<H>.png` go to the data folder. `--gear-cost` then
 holds the list open 4 s with the pane and 4 s with it switched off and logs `COST` lines: main-thread work less its
-waits, the render thread and the GPU (mean and p95) both ways, and the pane's own code per frame.
+waits, the render thread and the GPU (mean and p95) both ways, and the pane's own code per frame. It needs a character
+with two pieces of the kind: developer save 7 gives Tidus one weapon (the check says so), and 7's `8,0,4` is Yuna's
+summon tutorial, where no command turn comes; developer save 12 with `34,0,0` gives Tidus four weapons.
 
 ```
-tools/xleft.sh run --timeout 240 -- --devsave=7 --language=en --assume-focus --selftest-overdrive=weapon --battle=8,0,4
+tools/xleft.sh run --timeout 240 -- --devsave=12 --language=en --assume-focus \
+    --selftest-overdrive=weapon --battle=34,0,0 --gear-cost
 ```
 
 ## Lua mods (lane B62)

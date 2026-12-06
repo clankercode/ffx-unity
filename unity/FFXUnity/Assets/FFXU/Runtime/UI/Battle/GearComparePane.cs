@@ -47,6 +47,8 @@ namespace FFXU.Runtime.UI.Battle
             if (sheet != null && !root.styleSheets.Contains(sheet)) root.styleSheets.Add(sheet);
             _root = new VisualElement { name = "gear-compare", pickingMode = PickingMode.Ignore };
             _root.AddToClassList("gear-compare");
+            // placed like the battle's other panels: absolute in the safe area, whatever the style sheet says
+            _root.style.position = Position.Absolute;
             _root.style.width = Width;
             safe.Add(_root);
             var columns = new VisualElement { pickingMode = PickingMode.Ignore };
@@ -55,6 +57,7 @@ namespace FFXU.Runtime.UI.Battle
             var wornColumn = Column(columns, out _wornHead, out _wornName, _worn);
             _selectedColumn = Column(columns, out _selectedHead, out _selectedName, _selected);
             wornColumn.AddToClassList("gc-column-worn");
+            _selectedColumn.AddToClassList("gc-column-selected");
             Ui.Text(_wornHead, "Equipped");
             Ui.Text(_selectedHead, "Selected");
             _onWorn = Ui.Label(_selectedColumn, "gc-on-worn", "Equipped");

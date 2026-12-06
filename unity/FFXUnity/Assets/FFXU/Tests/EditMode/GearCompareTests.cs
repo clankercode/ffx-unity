@@ -121,6 +121,16 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ThePanesStyleSheetImportsWithoutErrors()
+        {
+            // a USS error drops the whole sheet in the player (a `~` selector once did: the pane lost its styling)
+            var sheet = UnityEngine.Resources.Load<UnityEngine.UIElements.StyleSheet>("ffxu-gear-compare");
+            Assert.That(sheet, Is.Not.Null);
+            Assert.That(sheet.importedWithErrors, Is.False, "ffxu-gear-compare.uss has import errors");
+            Assert.That(sheet.importedWithWarnings, Is.False, "ffxu-gear-compare.uss has import warnings");
+        }
+
+        [Test]
         public void TheModelChangesOnlyWhenTheComparisonDoes()
         {
             var m = new M();
