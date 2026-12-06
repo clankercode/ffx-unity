@@ -75,6 +75,8 @@ namespace MoonSharp.Interpreter.CoreLib
 			}
 			catch (ScriptRuntimeException ex)
 			{
+				// FFXU patch (lane B91): never swallow Uncatchable sandbox errors in coroutine.resume.
+				if (ex.Uncatchable) throw;
 				return DynValue.NewTuple(
 					DynValue.False,
 					DynValue.NewString(ex.Message));
