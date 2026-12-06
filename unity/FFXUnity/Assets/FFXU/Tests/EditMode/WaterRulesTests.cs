@@ -260,7 +260,9 @@ namespace FFXU.Tests
             v = WaterRules.NextVisibility(v, WaterRules.MinScreenCoverage);
             Assert.That(v.Shown, Is.True, "one result that sees the water is enough");
             Assert.That(v.HiddenRun, Is.EqualTo(0));
-            Assert.That(WaterRules.NextVisibility(v, float.NaN).Shown, Is.True, "no reading: drawn");
+            var hidden = Run(WaterRules.Visibility.Unknown, 0, WaterRules.HideAfter);
+            Assert.That(hidden.Shown, Is.False);
+            Assert.That(WaterRules.NextVisibility(hidden, float.NaN).Shown, Is.True, "readback error while hidden fails safe to drawn");
         }
 
         [Test]

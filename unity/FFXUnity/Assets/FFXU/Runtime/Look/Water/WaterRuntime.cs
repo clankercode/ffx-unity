@@ -531,7 +531,12 @@ namespace FFXU.Runtime.Looks.Water
         {
             _visPending = Math.Max(0, _visPending - 1);
             int generation = _visPass?.Completed() ?? -1;
-            if (request.hasError || _visPass == null || request.layerDataSize <= 0 || generation != _visGeneration) return;
+            if (_visPass == null || generation != _visGeneration) return;
+            if (request.hasError || request.layerDataSize <= 0)
+            {
+                _vis = WaterRules.NextVisibility(_vis, float.NaN);
+                return;
+            }
             var data = request.GetData<byte>();
             int seen = 0;
             for (int i = 0; i < data.Length; i++) if (data[i] > 127) seen++;
@@ -561,12 +566,12 @@ namespace FFXU.Runtime.Looks.Water
         {
             float scale = Quality == 0 ? .25f : .5f;
             var size = WaterRules.ReflectionSize(main.pixelWidth, main.pixelHeight, scale);
-            if (_rt == null || _rt.width != size.x || _rt.height != size.y)
+            if (_rt == null || !_rt.IsCreated() || _rt.width != size.x || _rt.height != size.y)
             {
                 if (_rt != null) { Shader.SetGlobalTexture(ReflectionId, Texture2D.blackTexture); _rt.Release(); Destroy(_rt); }
                 _rt = new RenderTexture(new RenderTextureDescriptor(size.x, size.y, GraphicsFormat.R8G8B8A8_UNorm, GraphicsFormat.D24_UNorm_S8_UInt))
                     { name = "FFXU water mirror", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
-                _rt.Create();
+                if (!_rt.Create()) { _rt.Release(); Destroy(_rt); _rt = null; return false; }
                 _request = null;
             }
             var cam = MirrorCamera();
@@ -719,7 +724,11 @@ namespace FFXU.Runtime.Looks.Water
         {
             if (_visPass == null || !_visPass.TakeDrawn(out int generation)) return;
             _visPending++;
-            _visPass.Request(generation, _visDone);
+            if (!_visPass.Request(generation, _visDone))
+            {
+                _visPending = Math.Max(0, _visPending - 1);
+                if (generation == _visGeneration) _vis = WaterRules.NextVisibility(_vis, float.NaN);
+            }
         }
 
         /// <summary>
@@ -739,7 +748,7 @@ namespace FFXU.Runtime.Looks.Water
             private readonly Material _material;
             private readonly RenderTexture _grid;
             private readonly RTHandle _handle;
-            private readonly Queue<int> _requested = new();
+            private readonly List<int> _requested = new(4);
             private int _generation, _drawnGeneration = -1;
 
             internal VisibilityPass(WaterRuntime owner, Material material)
@@ -770,14 +779,31 @@ namespace FFXU.Runtime.Looks.Water
                 return generation >= 0;
             }
 
-            internal void Request(int generation, Action<AsyncGPUReadbackRequest> done)
+            internal bool Request(int generation, Action<AsyncGPUReadbackRequest> done)
             {
-                _requested.Enqueue(generation);
-                AsyncGPUReadback.Request(_grid, 0, TextureFormat.R8, done);
+                if (!_grid.IsCreated()) return false;
+                _requested.Add(generation);
+                int countBefore = _requested.Count;
+                try
+                {
+                    AsyncGPUReadback.Request(_grid, 0, TextureFormat.R8, done);
+                    return true;
+                }
+                catch
+                {
+                    if (_requested.Count == countBefore) _requested.RemoveAt(_requested.Count - 1);
+                    return false;
+                }
             }
 
             /// <summary>The generation of the oldest read-back still out (read-backs complete in order).</summary>
-            internal int Completed() => _requested.Count > 0 ? _requested.Dequeue() : -1;
+            internal int Completed()
+            {
+                if (_requested.Count == 0) return -1;
+                int g = _requested[0];
+                _requested.RemoveAt(0);
+                return g;
+            }
 
             private sealed class Data
             {
@@ -791,6 +817,7 @@ namespace FFXU.Runtime.Looks.Water
                 var resources = frame.Get<UniversalResourceData>();
                 var depth = resources.activeDepthTexture;
                 if (!depth.IsValid()) return;
+                if (!_grid.IsCreated() && !_grid.Create()) return;
                 var desc = graph.GetTextureDesc(depth);
                 int passIndex = !desc.bindTextureMS ? 0
                     : desc.msaaSamples == MSAASamples.MSAA2x ? 1
