@@ -32,7 +32,13 @@ project_inputs_hash() { echo inputs; }
 player_full_inputs_hash() { echo full; }
 source_cs_hash() { echo scripts-new; }
 dotnet() { :; }
-dotnet_build_projects() { echo dotnet >> "$tmp/calls"; }
+write_player_defines() { : > "$(player_defines_file)"; }
+dotnet_build_player_assemblies() {
+    echo dotnet >> "$tmp/calls"
+    mkdir -p "$2"
+    printf 'new runtime\n' > "$2/FFXU.Runtime.dll"
+    printf 'new api\n' > "$2/FFXU.Api.dll"
+}
 
 # No recorded full build: fall back, saying why.
 status=0
@@ -64,7 +70,7 @@ try_scripts_only_build > "$tmp/asset.out" || status=$?
 # Real compiler errors are returned, not hidden by a fallback.
 player_full_inputs_hash() { echo full; }
 source_cs_hash() { echo scripts-newer; }
-dotnet_build_projects() { echo 'error CS1002: ; expected'; return 1; }
+dotnet_build_player_assemblies() { echo 'error CS1002: ; expected'; return 1; }
 status=0
 try_scripts_only_build > "$tmp/error.out" 2>&1 || status=$?
 [[ $status == 1 ]]
