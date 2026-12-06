@@ -1,4 +1,4 @@
-# Lane B85 `battle-menu-ux`: hover highlights only, a Party button to swap members, and a Back tab
+# Lane B85 `battle-menu-ux`: hover highlights only (exact picking), a Party button, a Back tab, true outlines
 
 Read, in order:
 - `docs/lanes/RULES.md` (follow it throughout; you work in your own worktree);
@@ -8,13 +8,16 @@ Read, in order:
 - `Runtime/UI/Battle/BattleTargetOutline.cs` (lane B28: target outlines);
 - `Runtime/UI/MenuList.cs` (rows, hover, the game's own keys) and `Runtime/GameInput.cs` (the game's buttons:
   Confirm, Cancel, L1, R1…);
+- `Runtime/UI/Battle/BattleTargetOutline.cs` and its `TargetOutline` shader, `Runtime/Effects/ClothView.cs`,
+  `Runtime/HiddenParts.cs`, and the classic character shaders (parts 1 and 4);
 - `docs/dev-tools.md` (the battle self-tests: `--selftest-battle-ui`, B28/B49 body hover and click checks in
   `BattleUiSelfTest.cs` and `OverdriveSelfTest.cs`).
 
 Lane B80 `gear-compare` (in flight) also edits `BattleMenuView.cs` lightly (a compare pane beside Weapon/Armor).
 Merge `ffxu-dev` often; when B80 lands, keep both.
 
-Write in English. Three parts, one commit each (or more), in this order. Every part works in both looks.
+Write in English. Four parts, one commit each (or more). Do parts 1 and 4 first (they share the mask pass), then 2
+and 3. Every part works in both looks.
 
 ## 1. Hovering an enemy highlights it; a click aims; a second click confirms (owner, 2026-12-06)
 
@@ -34,9 +37,48 @@ battle camera turns to it, and the body under the still pointer changes. The new
   second confirms; say if the game makes that one step). Whole-side aims (All enemies / All allies) confirm on a
   click on any of the side. The CTB bar's rows and the target list's rows: hover highlights only, click aims, click
   again confirms, the same rule (check what they do today and make them match).
+- **Pick the body actually under the pointer, not its bounding box** (the owner, 2026-12-06: "part of the
+  glitchiness ... it has quite a generous detection box, like sin's fin is quite large, and i could activate it for
+  targeting with the mouse over a sinscale even though the mouse was closer to the sinscale"). Today `BodyAt` tests
+  each battler's whole screen-space bounding box (`ScreenBox` of the renderers' world bounds) and takes the smallest
+  box holding the pointer; a huge body's box covers its neighbours. Make the pick follow the drawn pixels: for
+  example an ID pass (the battlers' renderers drawn with their battler index into a small target with the same
+  vertex path as part 4, read back with `AsyncGPUReadback` one frame late), or a per-renderer mesh test. Keep the box
+  rule only as a fallback while no ID is read yet. Measure the cost (main thread and GPU, mean and p95/p99) with the
+  outline on, and keep it small.
 - **Checks:** update `BattleUiSelfTest` / `OverdriveSelfTest` body steps (hover sends no aim; click aims; second
   click confirms; the action runs) and an EditMode test for the rule. Live on developer save 7's Besaid battle
-  (`--battle=8,0,4`), both looks, x-left windowed, with a 60 fps clip of hover → click → click.
+  (`--battle=8,0,4`), both looks, x-left windowed, with a 60 fps clip of hover → click → click. Live on the owner's
+  save 69 (Sin's fin and its Sinscales, below): the pointer over a Sinscale near the fin picks the Sinscale.
+
+## 4. The outline follows the body as drawn (owner bug, 2026-12-06)
+
+> "the outline for party members in battle is sometimes not accurate. it will outline invisible parts or misaligned
+> parts (eg kimahri) or with character parts like hair in a defualt position (eg lulu has her hair braids behind her
+> at 90deg to her spine, like they just go straight out behind like she's in 100 mile an hour wind -- this is just
+> the outline, her model itself and animations is fine)."
+
+Lead's reading, to confirm with evidence first: `BattleTargetOutline`'s mask pass draws each renderer with its own
+flat `TargetOutline` material (`ctx.cmd.DrawRenderer(r, own._material, k, 0)`). The character's real shader does
+work that material doesn't:
+- **cloth** (`Effects/ClothView.cs`): braids, hair and capes are moved in the vertex stage from a per-renderer
+  property block, so the mask draws them at rest (Lulu's braids straight out);
+- **hidden parts** (`HiddenParts.cs`, lane B22): parts are cut by `_AlphaThreshold` in a property block, so the mask
+  draws parts the game hides;
+- alpha-tested textures (hair cards, fringes), and whatever is misaligned on Kimahri (find it: a part, a pose
+  override, or a vertex effect).
+
+The fix: the mask is drawn through the same vertex path and alpha cut as the body, for example a mask pass added
+to the classic character shader(s) (the same vertex function, the property block's cloth and threshold, clip on
+alpha) and drawn with the renderer's own materials at that pass, instead of a separate material. The same pass can
+feed part 1's ID pick.
+- **Checks:** pictures of the outline on Lulu (braids), Kimahri and a character with a hidden part, before and
+  after, both looks, on a developer save with them in the battle party (say which) or the owner's save 69. An
+  EditMode test that the mask pass exists on every character shader the battle uses. Cost before and after.
+
+The owner's save 69 (Sin's fin, the Sinscales, and a party with Lulu and Kimahri) is at
+`/data/projects/ffx-unity/.scratch/owner-2026-12-06/sin-fin-69/ffx_069-sin-fin` (read-only; copy it into your own
+run folder for `--loadpack=`, never write or commit it, delete your copies when done). Lane B84 uses it too.
 
 ## 2. A Party button in the battle menu that opens the party list to swap members (owner, 2026-12-06)
 
