@@ -39,10 +39,50 @@ namespace FFXU.Runtime
         public const double DefaultWaitTimeoutSeconds = 5.0;
 
         /// <summary>
-        /// Optional test frame-rate cap from <c>--fps-cap=N</c> (1..1000), or null when not requested. Used by
-        /// slow-box self-test checks (e.g. <c>--fps-cap=15</c>).
+        /// Optional test frame-rate cap from <c>--fps-cap=N</c> (1..1000), or null when not requested or when the run
+        /// is not a non-benchmark self-test. Used by slow-box self-test checks (e.g. <c>--fps-cap=15</c>).
         /// </summary>
-        public static int? FpsCap => ParseFpsCap(GameSettings.Arg("fps-cap"));
+        public static int? FpsCap =>
+            AllowsFpsCap(Environment.GetCommandLineArgs()) ? ParseFpsCap(GameSettings.Arg("fps-cap")) : null;
+
+        /// <summary>
+        /// True when <paramref name="args"/> launch a non-benchmark self-test (at least one <c>--selftest*</c> trigger,
+        /// excluding modifiers like <c>--selftest-timeout=</c> and excluding benchmark, cost, and background-power
+        /// runs). Keeps <c>--fps-cap=N</c> strictly scoped to self-tests so it never caps a normal player run or a
+        /// benchmark and never fights the game's own frame-limit / VSync settings.
+        /// </summary>
+        internal static bool AllowsFpsCap(string[] args)
+        {
+            bool hasSelfTest = false;
+            for (int i = 0; i < args.Length; i++)
+            {
+                string a = args[i];
+                if (string.IsNullOrEmpty(a) || !a.StartsWith("--", StringComparison.Ordinal)) continue;
+                int eq = a.IndexOf('=');
+                string name = eq >= 0 ? a.Substring(0, eq) : a;
+                string value = eq >= 0 ? a.Substring(eq + 1) : "";
+
+                if (name == "--bench"
+                    || name == "--look-test"
+                    || name == "--world-frame-times"
+                    || name == "--selftest-background"
+                    || name.EndsWith("-bench", StringComparison.Ordinal)
+                    || name.Contains("-bench-", StringComparison.Ordinal)
+                    || name.EndsWith("-cost", StringComparison.Ordinal)
+                    || name.Contains("-cost-", StringComparison.Ordinal))
+                    return false;
+
+                if (name == "--selftest" || name.StartsWith("--selftest-", StringComparison.Ordinal))
+                {
+                    if (name == "--selftest-timeout" || name == "--selftest-save-scale") continue;
+                    if (value.Equals("bench", StringComparison.OrdinalIgnoreCase)
+                        || value.Equals("cost", StringComparison.OrdinalIgnoreCase))
+                        return false;
+                    hasSelfTest = true;
+                }
+            }
+            return hasSelfTest;
+        }
 
         private readonly string? _keyboardName;
         private readonly string? _padName;
@@ -360,10 +400,16 @@ namespace FFXU.Runtime
         private static void Install()
         {
             string? raw = GameSettings.Arg("fps-cap");
-            if (raw == null) return;
-            if (SelfTestInput.ParseFpsCap(raw) is not { } cap)
+            bool bareFlag = raw == null && GameSettings.Flag("fps-cap");
+            if (raw == null && !bareFlag) return;
+            if (bareFlag || SelfTestInput.ParseFpsCap(raw) is not { } cap)
             {
-                Debug.LogWarning($"ffx selftest: ignoring invalid --fps-cap={raw} (expected 1..1000)");
+                Debug.LogWarning($"ffx selftest: ignoring invalid --fps-cap{(bareFlag ? "" : "=" + raw)} (expected 1..1000)");
+                return;
+            }
+            if (!SelfTestInput.AllowsFpsCap(Environment.GetCommandLineArgs()))
+            {
+                Debug.LogWarning($"ffx selftest: ignoring --fps-cap={cap} (self-tests only; ignored on normal runs, benchmarks and background-power checks)");
                 return;
             }
             var go = new GameObject("SelfTest FPS cap") { hideFlags = HideFlags.HideAndDontSave };

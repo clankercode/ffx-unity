@@ -271,6 +271,59 @@ namespace FFXU.Tests
             Assert.That(now, Is.GreaterThanOrEqualTo(0.3 - 1e-6).And.LessThan(0.3 + dt + 1e-6));
         }
 
+        [TestCase(15, 0.140)]
+        [TestCase(60, 0.180)]
+        [TestCase(300, 0.220)]
+        public void DoubleTapLandsWithSingleHitchInMiddle(int fps, double hitchSeconds)
+        {
+            // A single long frame right in the middle of a double tap (frame 2, during the first hold, and frame 3,
+            // on the first release) must still land both presses inside DoubleTap.DefaultWindow without collapsing holds.
+            double dt = 1.0 / fps;
+            foreach (int hitchFrame in new[] { 2, 3 })
+            {
+                var (presses, releases, _) = SimulateKey(Key.Backslash,
+                    input => input.DoubleTap(Key.Backslash),
+                    frame => frame == hitchFrame ? hitchSeconds : dt);
+
+                Assert.That(presses.Count, Is.EqualTo(2), $"fps={fps} hitchFrame={hitchFrame}");
+                Assert.That(releases.Count, Is.EqualTo(2), $"fps={fps} hitchFrame={hitchFrame}");
+                for (int i = 0; i < 2; i++)
+                    Assert.That(releases[i] - presses[i], Is.GreaterThanOrEqualTo(SelfTestInput.DefaultHoldSeconds - 1e-6),
+                        $"fps={fps} hitchFrame={hitchFrame}: tap {i} hold collapsed");
+                Assert.That(presses[1] - releases[0], Is.GreaterThanOrEqualTo(SelfTestInput.DefaultReleaseSeconds - 1e-6),
+                    $"fps={fps} hitchFrame={hitchFrame}: release gap collapsed");
+                var detector = new DoubleTap();
+                Assert.That(detector.Press(presses[0]), Is.False);
+                Assert.That(detector.Press(presses[1]), Is.True,
+                    $"fps={fps} hitchFrame={hitchFrame} hitch={hitchSeconds:F3}s: +{presses[1] - presses[0]:F4} s exceeded {DoubleTap.DefaultWindow} s");
+            }
+        }
+
+        [Test]
+        public void AllowsFpsCapRestrictsToNonBenchmarkSelfTests()
+        {
+            Assert.That(SelfTestInput.AllowsFpsCap(new[] { "FFXUnity", "--selftest-ops-cameras=quick", "--devsave=7", "--fps-cap=15" }), Is.True);
+            Assert.That(SelfTestInput.AllowsFpsCap(new[] { "FFXUnity", "--selftest", "--fps-cap=15" }), Is.True);
+            Assert.That(SelfTestInput.AllowsFpsCap(new[] { "FFXUnity", "--selftest-controls", "--selftest-timeout=60", "--fps-cap=15" }), Is.True);
+
+            // Normal player runs and modifier-only runs must never be capped.
+            Assert.That(SelfTestInput.AllowsFpsCap(new[] { "FFXUnity", "--fps-cap=15" }), Is.False);
+            Assert.That(SelfTestInput.AllowsFpsCap(new[] { "FFXUnity", "--devsave=7", "--fps-cap=15" }), Is.False);
+            Assert.That(SelfTestInput.AllowsFpsCap(new[] { "FFXUnity", "--selftest-timeout=60", "--fps-cap=15" }), Is.False);
+
+            // Benchmarks, cost runs, and background-power checks must never be capped.
+            Assert.That(SelfTestInput.AllowsFpsCap(new[] { "FFXUnity", "--bench=10", "--fps-cap=15" }), Is.False);
+            Assert.That(SelfTestInput.AllowsFpsCap(new[] { "FFXUnity", "--screen-bench=out.json", "--fps-cap=15" }), Is.False);
+            Assert.That(SelfTestInput.AllowsFpsCap(new[] { "FFXUnity", "--look-test", "--fps-cap=15" }), Is.False);
+            Assert.That(SelfTestInput.AllowsFpsCap(new[] { "FFXUnity", "--world-frame-times=out.csv", "--fps-cap=15" }), Is.False);
+            Assert.That(SelfTestInput.AllowsFpsCap(new[] { "FFXUnity", "--selftest-pc-menu-bench", "--fps-cap=15" }), Is.False);
+            Assert.That(SelfTestInput.AllowsFpsCap(new[] { "FFXUnity", "--selftest-mods=bench", "--fps-cap=15" }), Is.False);
+            Assert.That(SelfTestInput.AllowsFpsCap(new[] { "FFXUnity", "--selftest-live-look=bench", "--fps-cap=15" }), Is.False);
+            Assert.That(SelfTestInput.AllowsFpsCap(new[] { "FFXUnity", "--selftest-shop=cost", "--fps-cap=15" }), Is.False);
+            Assert.That(SelfTestInput.AllowsFpsCap(new[] { "FFXUnity", "--selftest-ops-cameras", "--ops-cost=10", "--fps-cap=15" }), Is.False);
+            Assert.That(SelfTestInput.AllowsFpsCap(new[] { "FFXUnity", "--selftest-background", "--fps-cap=15" }), Is.False);
+        }
+
         [Test]
         public void ParseFpsCapAcceptsValidRangeAndRejectsInvalid()
         {
