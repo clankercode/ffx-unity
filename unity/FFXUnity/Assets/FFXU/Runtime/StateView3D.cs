@@ -815,6 +815,14 @@ namespace FFXU.Runtime
             foreach (var name in done) _staging.Remove(name);
         }
 
+        private void SyncAttachedDetailMesh(ClassicLibrary.Instance inst)
+        {
+            if (Looks.LiveLook.ClassicOnly) return;
+            bool wantSmooth = Looks.ModelDetail.ModelDetailSettings.SmoothHandsEnabled;
+            if (inst.AppliedSmooth != wantSmooth && !inst.SyncDetailMeshes(wantSmooth))
+                _detailMeshSyncPending = true;
+        }
+
         private void ParkReady(string key, ClassicLibrary.Instance inst)
         {
             var (gameModel, visual) = SplitPoolKey(key);
@@ -824,6 +832,7 @@ namespace FFXU.Runtime
             inst.Root.transform.SetParent(root.transform, false);
             inst.Root.transform.localRotation = Quaternion.Euler(0, 0, 180);
             inst.Root.SetActive(true);
+            SyncAttachedDetailMesh(inst);
             var node = new ActorNode(root, 0, gameModel, visual, key)
             {
                 Instance = inst,
@@ -1250,7 +1259,7 @@ namespace FFXU.Runtime
                     n.Id = a.Id; // the reveal counted this instance; a new id must not drop it
                 else if (n == null || n.Id != a.Id || n.PoolKey != key)
                 {
-                    if (n != null) Pool(n);
+                    if (n != null) ReleaseNode(n);
                     n = Rent(a.Model, visual, key, a.Id, f.Shown);
                     _actors[a.Slot] = n;
                 }
@@ -1273,6 +1282,7 @@ namespace FFXU.Runtime
                     if (n.Instance != null)
                     {
                         n.Instance.Root.transform.localRotation = Quaternion.Euler(0, 0, 180); // exporter FlipXY, not a handedness conversion
+                        SyncAttachedDetailMesh(n.Instance);
                         n.Bones = CreateBoneDriver(n.Instance, n.GameModel, n.Model);
                         n.Blink = CreateBlink(n.Instance, n.GameModel, n.Model, a.Slot * 31 + n.Model.GetHashCode());
                         n.Instance.Root.SetActive(true);
@@ -1281,12 +1291,13 @@ namespace FFXU.Runtime
                 }
                 else if (n.Instance != null && !n.Instance.Root.activeSelf)
                     n.Instance.Root.SetActive(true);
-                bool lowReady = !swapped || _library!.Path("chr", a.Model) != null || _library.Failed("chr", a.Model);
-                if (n.Instance == null && n.Loading == null && visual.Length != 0 && lowReady
-                    && _library!.Load("chr", visual)?.IsCompletedSuccessfully == true)
+                if (n.Instance == null && n.Loading == null && visual.Length != 0)
                 {
-                    var asset = _library.Load("chr", visual)!.Result;
-                    if (asset != null) n.Loading = asset.Instantiate(n.Root.transform, _cancel.Token, swapped);
+                    // Request both visual (c10x) and low (c00x for retargeting) in parallel so imports overlap.
+                    var visualLoad = _library!.Load("chr", visual);
+                    bool lowReady = !swapped || _library.Path("chr", a.Model) != null || _library.Failed("chr", a.Model);
+                    if (lowReady && visualLoad?.IsCompletedSuccessfully == true && visualLoad.Result != null)
+                        n.Loading = visualLoad.Result.Instantiate(n.Root.transform, _cancel.Token, swapped);
                 }
                 if (n.Instance == null && visual.Length != 0 && !_library!.Failed("chr", visual) && f.Shown) pending++;
                 // lane R5: a body someone else poses (a ragdoll) may stay drawn while the game hides it, at its own place
@@ -1372,7 +1383,7 @@ namespace FFXU.Runtime
             _missing.Clear();
             foreach (var pair in _actors)
                 if (!_liveSlots.Contains(pair.Key)) _missing.Add(pair.Key);
-            foreach (var slot in _missing) { Pool(_actors[slot]); _actors.Remove(slot); }
+            foreach (var slot in _missing) { ReleaseNode(_actors[slot]); _actors.Remove(slot); }
         }
         /// <summary>
         /// The size a character's root matrix carries on top of the game's model scale (its rotation x 0.001): each
@@ -1534,7 +1545,8 @@ namespace FFXU.Runtime
         {
             if (!_actors.TryGetValue(a.Slot, out var n) || n.Instance == null || n.Bones == null)
             {
-                into.Append(a.Model.Length == 0 ? "no model name" : _library != null && _library.Failed("chr", a.Model) ? "model failed to load"
+                string checkModel = n != null && n.Model.Length > 0 ? n.Model : a.Model;
+                into.Append(checkModel.Length == 0 ? "no model name" : _library != null && _library.Failed("chr", checkModel) ? "model failed to load"
                     : n == null ? "no node" : n.Loading != null ? "model instantiating" : "model loading");
                 return false;
             }
@@ -1611,6 +1623,7 @@ namespace FFXU.Runtime
                 if (n.Instance != null)
                 {
                     n.Instance.Root.transform.localRotation = Quaternion.Euler(0, 0, 180);
+                    SyncAttachedDetailMesh(n.Instance);
                     n.Bones = CreateBoneDriver(n.Instance, n.GameModel, n.Model);
                     n.Blink = CreateBlink(n.Instance, n.GameModel, n.Model, n.PoolKey.GetHashCode());
                     Pool(n);
@@ -2032,6 +2045,9 @@ namespace FFXU.Runtime
             foreach (var actor in _ready) actor.Node.Instance?.DisposeCloth();
             foreach (var actor in _claimed.Values) actor.Instance?.DisposeCloth();
             foreach (var actor in _spareLoads) actor.Instance?.DisposeCloth();
+            foreach (var list in _staging.Values)
+                foreach (var task in list)
+                    if (task.IsCompletedSuccessfully) task.Result?.DisposeCloth();
             _mapAnimations?.Dispose(); _layers.Dispose(); // lane B19: the frames' textures
             _cancel.Cancel(); _library?.Dispose(); _cancel.Dispose();
             if (Instance == this) Instance = null;

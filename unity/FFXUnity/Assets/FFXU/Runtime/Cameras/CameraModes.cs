@@ -629,7 +629,10 @@ namespace FFXU.Runtime.Cameras
         private bool[]? SkinnedElements(Api.Actor a)
         {
             var world = StateView3D.Instance;
-            string cacheKey = world?.VisualModelName(a.Slot) ?? a.Model;
+            string visual = world?.VisualModelName(a.Slot) ?? a.Model;
+            string cacheKey = string.Equals(a.Model, visual, StringComparison.OrdinalIgnoreCase)
+                ? visual
+                : a.Model + ">" + visual;
             if (_skinnedElements.TryGetValue(cacheKey, out var used)) return used;
             if (world?.ActorRoot(a.Slot) is not { } root) return null;
             root.GetComponentsInChildren(true, _skins);

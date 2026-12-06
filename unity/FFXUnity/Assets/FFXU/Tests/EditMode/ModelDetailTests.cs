@@ -104,10 +104,14 @@ namespace FFXU.Tests.EditMode
                 var alias = loaded.WithOverrides(k => k == "high-poly-models" ? "on" : null, _ => false);
                 Assert.IsTrue(alias.HighDetailFieldModels);
 
-                // Graphics row labels reflect Remastered vs Classic.
+                // Graphics row labels reflect Remastered vs Classic and CLI overrides.
                 LiveLook.ResetForTest(classic: false, pinned: false);
                 Assert.AreEqual("On", ModelDetailSettings.SmoothHandsLabel(loaded));
                 Assert.AreEqual("Off", ModelDetailSettings.HighDetailFieldLabel(loaded));
+                ModelDetailSettings.OverrideCliForTest(smoothHands: false, highDetailField: true);
+                Assert.AreEqual("Off", ModelDetailSettings.SmoothHandsLabel(loaded));
+                Assert.AreEqual("On", ModelDetailSettings.HighDetailFieldLabel(loaded));
+                ModelDetailSettings.ResetForTest();
                 LiveLook.ResetForTest(classic: true, pinned: false);
                 Assert.AreEqual("Off (Classic look)", ModelDetailSettings.SmoothHandsLabel(loaded));
                 Assert.AreEqual("Off (Classic look)", ModelDetailSettings.HighDetailFieldLabel(loaded));
@@ -283,22 +287,80 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void HighDetailClothDrapePivotsHorizontalStripDownwardAndSkipsVerticalOrMultiBone()
+        public void LoopSubdividerWeldsUvSeamsAcrossHandTriangles()
+        {
+            // Two hand triangles sharing a UV seam along x=0 (duplicated vertices 1/4 and 2/5 with different UVs).
+            var src = new Mesh();
+            try
+            {
+                src.vertices = new[]
+                {
+                    new Vector3(-1, 0, 0), new Vector3(0, 0, 0), new Vector3(0, 1, 0),
+                    new Vector3(1, 0, 0),  new Vector3(0, 0, 0), new Vector3(0, 1, 0),
+                };
+                src.normals = new[]
+                {
+                    Vector3.back, Vector3.back, Vector3.back,
+                    new Vector3(0.707f, 0, -0.707f), new Vector3(0.707f, 0, -0.707f), new Vector3(0.707f, 0, -0.707f),
+                };
+                src.SetUVs(0, new List<Vector4>
+                {
+                    new(0, 0, 0, 0), new(0.4f, 0, 0, 0), new(0.4f, 1, 0, 0),
+                    new(1, 0, 0, 0), new(0.6f, 0, 0, 0), new(0.6f, 1, 0, 0),
+                });
+                src.boneWeights = new[]
+                {
+                    new BoneWeight { boneIndex0 = 1, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 1, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 1, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 1, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 1, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 1, weight0 = 1f },
+                };
+                src.triangles = new[] { 0, 2, 1, 4, 5, 3 };
+                var dst = LoopSubdivider.Subdivide(src, null, new HashSet<int> { 1 }, out _);
+                try
+                {
+                    var v = dst.vertices;
+                    var n = dst.normals;
+                    // Seam vertices (1,4) and (2,5) stay welded at identical positions and smooth normals.
+                    Assert.Less(Vector3.Distance(v[1], v[4]), 1e-4f);
+                    Assert.Less(Vector3.Distance(v[2], v[5]), 1e-4f);
+                    Assert.Greater(Vector3.Dot(n[1], n[4]), 0.999f);
+                    Assert.Greater(Vector3.Dot(n[2], n[5]), 0.999f);
+                }
+                finally { UnityEngine.Object.DestroyImmediate(dst); }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(src); }
+        }
+
+        [Test]
+        public void HighDetailClothDrapePivotsHorizontalStripDownwardAndSkipsVerticalMultiBoneAndArmSleeves()
         {
             var mesh = new Mesh();
             try
             {
-                // Submesh 0: narrow horizontal protruding cloth strip along -Z (like Yuna earring/obi tassel) on bone 0 (center).
-                // Submesh 1: vertical hanging cloth strip (already hanging along Y) -> must stay untouched.
+                // Submesh 0: narrow horizontal strip along -Z on central bone 0 (x=0) -> DRAPED.
+                // Submesh 1: vertical hanging cloth strip on bone 0 -> SKIPPED.
+                // Submesh 2: multi-bone horizontal chain (50/50 bone 0 & bone 1, like Lulu braids / Rikku scarf) -> SKIPPED.
+                // Submesh 3: arm-sleeve horizontal strip on lateral bone 2 (|x|=4.0 >= 2.5, like Yuna sleeves) -> SKIPPED.
                 mesh.vertices = new[]
                 {
+                    // s0 (0..2)
                     new Vector3(0.5f, -11.5f, -1.0f), new Vector3(0.6f, -11.5f, -1.0f), new Vector3(0.55f, -11.5f, -5.0f),
+                    // s1 (3..5)
                     new Vector3(-1.0f, -6.0f, 0.5f), new Vector3(1.0f, -6.0f, 0.5f), new Vector3(0.0f, -2.0f, 0.5f),
+                    // s2 (6..8)
+                    new Vector3(0.2f, -12.8f, 1.0f), new Vector3(0.4f, -12.8f, 1.0f), new Vector3(0.3f, -12.8f, 8.0f),
+                    // s3 (9..11)
+                    new Vector3(4.0f, -11.5f, 0.5f), new Vector3(4.2f, -11.5f, 0.5f), new Vector3(4.1f, -11.5f, 5.0f),
                 };
                 mesh.normals = new[]
                 {
                     Vector3.up, Vector3.up, Vector3.up,
                     Vector3.forward, Vector3.forward, Vector3.forward,
+                    Vector3.up, Vector3.up, Vector3.up,
+                    Vector3.up, Vector3.up, Vector3.up,
                 };
                 mesh.boneWeights = new[]
                 {
@@ -308,23 +370,35 @@ namespace FFXU.Tests.EditMode
                     new BoneWeight { boneIndex0 = 0, weight0 = 1f },
                     new BoneWeight { boneIndex0 = 0, weight0 = 1f },
                     new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 1, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 1, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 2, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 2, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 2, weight0 = 1f },
                 };
-                mesh.bindposes = new[] { Matrix4x4.TRS(new Vector3(0f, -11.5f, 0f), Quaternion.identity, Vector3.one).inverse };
-                mesh.subMeshCount = 2;
+                mesh.bindposes = new[]
+                {
+                    Matrix4x4.TRS(new Vector3(0f, -11.5f, 0f), Quaternion.identity, Vector3.one).inverse,
+                    Matrix4x4.TRS(new Vector3(0f, -12.8f, 4f), Quaternion.identity, Vector3.one).inverse,
+                    Matrix4x4.TRS(new Vector3(4.0f, -11.5f, 0f), Quaternion.identity, Vector3.one).inverse,
+                };
+                mesh.subMeshCount = 4;
                 mesh.SetTriangles(new[] { 0, 1, 2 }, 0);
                 mesh.SetTriangles(new[] { 3, 4, 5 }, 1);
+                mesh.SetTriangles(new[] { 6, 7, 8 }, 2);
+                mesh.SetTriangles(new[] { 9, 10, 11 }, 3);
 
-                var draped = HighDetailClothDrape.DrapeHorizontalClothStrips(mesh, new[] { true, true }, out int count);
+                var draped = HighDetailClothDrape.DrapeHorizontalClothStrips(mesh, new[] { true, true, true, true }, out int count);
                 try
                 {
-                    Assert.AreEqual(1, count, "Only the horizontal strip should be draped.");
+                    Assert.AreEqual(1, count, "Only the single-bone central horizontal strip should be draped.");
                     var dv = draped.vertices;
-                    // Tip vertex (index 2, originally at y=-11.5, z=-5.0) must now hang downward (+Y) with much smaller |z|.
                     Assert.Greater(dv[2].y, -8.0f, "Draped strip tip must drop toward +Y (gravity).");
                     Assert.Greater(dv[2].z, -2.5f, "Draped strip tip must no longer poke far forward in -Z.");
-                    // Vertical submesh 1 untouched.
-                    Assert.AreEqual(mesh.vertices[3], dv[3]);
-                    Assert.AreEqual(mesh.vertices[5], dv[5]);
+                    Assert.AreEqual(mesh.vertices[3], dv[3], "Vertical cloth must stay untouched.");
+                    Assert.AreEqual(mesh.vertices[8], dv[8], "Multi-bone cloth chain must stay untouched.");
+                    Assert.AreEqual(mesh.vertices[11], dv[11], "Lateral arm-sleeve cloth must stay untouched.");
                 }
                 finally { if (!ReferenceEquals(draped, mesh)) UnityEngine.Object.DestroyImmediate(draped); }
             }
@@ -332,7 +406,7 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void ProceduralBlinkCurveAndModelCoverage()
+        public void ProceduralBlinkCurveCoverageFramerateIndependenceAndPause()
         {
             Assert.AreEqual(0f, ProceduralBlink.EvaluateWeight(0.0), 1e-5f);
             Assert.AreEqual(1f, ProceduralBlink.EvaluateWeight(0.075), 1e-5f);
@@ -342,8 +416,46 @@ namespace FFXU.Tests.EditMode
             Assert.IsTrue(ProceduralBlink.Supported("c103"));
             Assert.IsTrue(ProceduralBlink.Supported("c104"));
             Assert.IsTrue(ProceduralBlink.Supported("c105"));
+            Assert.IsTrue(ProceduralBlink.Supported("c106"));
             Assert.IsTrue(ProceduralBlink.Supported("c108"));
             Assert.IsFalse(ProceduralBlink.Supported("c107")); // Rikku already has txAn blinking
+
+            // Verify real-time speed at 120 fps (4 render frames per 30 Hz game update), rest restoration, and pause freeze.
+            var root = new GameObject("c106_test");
+            var lid = new GameObject("SkeletonNode_232");
+            lid.transform.SetParent(root.transform, false);
+            try
+            {
+                var blink = ProceduralBlink.TryCreate("c106", root.transform, 1);
+                Assert.IsNotNull(blink);
+                blink!.SetPhaseForTest(0.0);
+                // Advance 0.075 s at 120 fps (9 frames of 1/120 s) with gameUpdate ticking every 4 frames (30 Hz):
+                uint upd = 10;
+                for (int f = 0; f < 9; f++)
+                {
+                    if (f % 4 == 0) upd++;
+                    blink.Tick(upd, 1f / 120f);
+                }
+                // Should be at peak closure (~34 deg around +X).
+                Assert.Greater(Quaternion.Angle(Quaternion.identity, lid.transform.localRotation), 28f);
+
+                // Advance another 0.15 s at 120 fps -> blink finishes and restores rest rotation cleanly!
+                for (int f = 0; f < 18; f++)
+                {
+                    if (f % 4 == 0) upd++;
+                    blink.Tick(upd, 1f / 120f);
+                }
+                Assert.Less(Quaternion.Angle(Quaternion.identity, lid.transform.localRotation), 0.1f);
+
+                // Pause freeze: keep gameUpdate constant for 0.4 s during a blink -> must stop advancing past 0.15 s idle.
+                blink.SetPhaseForTest(0.0);
+                blink.Tick(upd, 0.05f); // first frame resets idle
+                for (int f = 0; f < 20; f++) blink.Tick(upd, 0.02f); // frozen at same upd -> idle hits threshold
+                Quaternion frozenRot = lid.transform.localRotation;
+                for (int f = 0; f < 20; f++) blink.Tick(upd, 0.02f); // still frozen -> rotation unchanged
+                Assert.Less(Quaternion.Angle(frozenRot, lid.transform.localRotation), 0.01f);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
         }
 
         private static Mesh BuildHandAndClothMesh()
