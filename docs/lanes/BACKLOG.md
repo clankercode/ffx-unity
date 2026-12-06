@@ -803,6 +803,17 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   beside items (option B)?": "Yes"): after B107 lands, a follow-up lane turns the turning 3D spoils on in Classic too
   and draws the game's own 2D item icons beside item rows (read at run time from the player's game, never shipped).
 - **Formation page in the Triangle menu**: next free lane number B117 (B113-B116 taken 2026-12-06 22:10).
+- **B91 lua-api-2** (1bf846c4), from its agy review (`.scratch/landed/lua-api-2/REVIEW.md`, 6 fixes):
+  1. `ModWindows._images` keeps a mod's textures until the file changes or the host closes: evict them when a mod is
+     unloaded or stops using an image.
+  2. `ModHost.ReadWindow` changes an existing window in place while it parses, so a `pcall`-caught bad item leaves
+     earlier fields changed: parse into a copy, then swap.
+  3. `FfxuKeys.ModConflict` checks saved keys, not `--bind=` command-line overrides.
+- **tools/xleft.sh: windowed runs ignore `--size`** (found by B107's review, 2026-12-06 23:15): only the tmc and
+  headless branches pass `-screen-width/-screen-height`; a windowed x-left run always comes out at the desktop's
+  1861×1024, so "4:3 / 21:9 / 720p" pictures taken that way are mislabelled. Pass the size only when `--size` is given
+  (keep 1861×1024 as the default so cost numbers stay comparable), check what KWin does to a window larger than the
+  work area, and test on a scratch lock. Until then, take sized pictures with `run --headless --size WxH`.
 
 ## Waiting for the owner to recheck
 

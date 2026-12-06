@@ -1,4 +1,5 @@
 // FFXU (lane B62, lua-mods): runs the Lua mods in the game (state, events, UI, requests, live reload, Mods page).
+// Lane B91 (lua-api-2): API 2's windows, key binds, battlers and events, ffxu.store, and the bundled mods.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -9,6 +10,7 @@ using FFXU.Runtime;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using Debug = UnityEngine.Debug;
 
 namespace FFXU.Modding
@@ -31,6 +33,7 @@ namespace FFXU.Modding
         private readonly ModState _state = new ModState();
         private ModHost _host;
         private ModPanels _panels;
+        private ModWindows _windows;
         private FileSystemWatcher _watcher;
         private readonly object _changedLock = new object();
         private readonly HashSet<string> _changed = new HashSet<string>(StringComparer.Ordinal);
@@ -42,15 +45,23 @@ namespace FFXU.Modding
         private bool _rescan, _loaded, _on;
         private long _lastUpdate = -1;
         private int _lastMap = -1, _pageVersion = -1;
-        private bool _wasBattle, _wasMenu, _readFirst;
+        private bool _wasBattle, _readFirst;
         private double _battleStarted;
         private string _mapNameLanguage = "";
+        private readonly ModMenuTracker _menus = new ModMenuTracker();
         private int _mapNamePlace = int.MinValue;
         private readonly Dictionary<int, string> _placeNames = new Dictionary<int, string>();
         private readonly Dictionary<int, string> _memberNames = new Dictionary<int, string>();
         private readonly Dictionary<int, byte[]> _memberBytes = new Dictionary<int, byte[]>();
         private double _nextPlace;
 
+        /// <summary>Lane B91: FFXU's own mods (shipped in StreamingAssets/mods); a player's mod of the same id wins.
+        /// Off with <c>--no-bundled-mods</c>.</summary>
+        public static string BundledFolder => GameSettings.Flag("no-bundled-mods") ? null : BundledOverride ?? Path.Combine(Application.streamingAssetsPath, "mods");
+        /// <summary>The self-test's own bundled folder (a copy it may edit).</summary>
+        internal static string BundledOverride;
+        /// <summary>The self-test's own folder for kept stores (a fresh one each run).</summary>
+        internal static string StoreOverride;
         /// <summary>The mods' folder for this run.</summary>
         public static string Folder => FolderOverride ?? (GameSettings.Arg("mods-dir") is { Length: > 0 } dir ? Path.GetFullPath(dir) : Path.Combine(Paths.Data, "mods"));
         /// <summary>The self-test's own mods folder (set before the game starts).</summary>
@@ -65,6 +76,31 @@ namespace FFXU.Modding
         public int Reloads { get; private set; }
         /// <summary>The text of a mod's panel, for the self-test.</summary>
         public string PanelText(string id) => _panels?.Text(id);
+        /// <summary>A mod's open window by its id, or null (for the self-test).</summary>
+        public ModWindow Window(string modId, string windowId)
+        {
+            if (_host?.Find(modId) is not { } m) return null;
+            foreach (var w in m.OpenWindows) if (w.Id == windowId) return w;
+            return null;
+        }
+        /// <summary>The title a mod's window shows on screen now ("" none), or null when it isn't drawn (for the
+        /// self-test).</summary>
+        public string DrawnTitle(string modId, string windowId) =>
+            _windows != null && Window(modId, windowId) is { } w ? _windows.Drawn(w) : null;
+        /// <summary>Where an element of a window is drawn, in Input System screen pixels (for the self-test's clicks).</summary>
+        public bool ScreenPoint(ModWindow w, int index, int row, out Vector2 at)
+        {
+            at = default;
+            return _windows != null && _windows.ScreenPoint(w, index, row, out at);
+        }
+        /// <summary>What the game UI picks at a screen point (for the self-test's failure line).</summary>
+        public string PickedAt(Vector2 screen) => _windows?.PickedAt(screen) ?? "(no windows)";
+        /// <summary>The mods' log lines (ffxu.log), the last 128, for the self-test.</summary>
+        public readonly List<string> Logs = new List<string>();
+        /// <summary>The windows shown now (for the self-test).</summary>
+        public int WindowsShown => _windows?.Shown ?? 0;
+        /// <summary>The pointer is over a mod's window that takes clicks (click-to-move leaves the click alone).</summary>
+        public static bool PointerOverWindow => Instance != null && Instance._windows is { PointerOver: true };
         /// <summary>Toasts shown, in order, for the self-test.</summary>
         public readonly List<string> Toasts = new List<string>();
         /// <summary>The main-thread time of this component per frame, the last frame (stopwatch ticks), for the cost run.</summary>
@@ -85,7 +121,7 @@ namespace FFXU.Modding
         private void Awake()
         {
             Instance = this;
-            _host = new ModHost(this, _state, Choice, () => Time.realtimeSinceStartupAsDouble);
+            _host = new ModHost(this, _state, Choice, () => Time.realtimeSinceStartupAsDouble) { StoreFolder = StoreOverride ?? Path.Combine(Paths.Data, "mod-stores") };
             PublishPage();
         }
 
@@ -127,33 +163,55 @@ namespace FFXU.Modding
             if (GameHost.Instance is not { Started: true, Game: { } game } host || host.View.Current is not { } s) return;
             if (!_on) TurnOn();
             double now = Time.realtimeSinceStartupAsDouble;
+            _host.BeginFrame();
             Reload(now);
             bool newUpdate = s.Update != _lastUpdate;
-            if (newUpdate || !_readFirst) Read(game, s, now);
+            bool first = !_readFirst;
+            if (newUpdate || first) Read(game, s, now);
             _readFirst = true;
+            // Menu, pause and movie state can change while the game is paused (PC menu holds pause and stops s.Update).
+            bool pcMenu = Ui.Instance is { Pause: { Blocking: true } };
+            bool escMenu = s.Menus.EscMenu;
+            bool mainMenu = (s.Menus.MainMask != 0 || s.SphereGrid.Open) && !escMenu;
+            _state.Paused = game.IsPaused || s.World.Paused;
+            _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
+            _state.Menu = pcMenu || escMenu || mainMenu;
+            Screen2(s);
             HidePanels(s);
+            BoundKeys();
             if (newUpdate)
             {
+                long deltaUpdates = _lastUpdate >= 0 && s.Update > _lastUpdate ? s.Update - _lastUpdate : 1;
                 _lastUpdate = s.Update;
                 if (_state.Map != _lastMap && !s.World.MapLoading && !s.World.MapChange && s.World.Map != 0)
                 {
                     _lastMap = _state.Map;
+                    _nextPlace = 0;
+                    MapName(game, s.World, now);
                     _host.Fire(ModEvent.MapLoaded, _state.Map, _state.MapName);
+                    _host.Fire(ModEvent.RoomEnter, _state.Map, _state.Entrance, _state.MapName);
                 }
                 if (_state.Battle != _wasBattle)
                 {
                     _wasBattle = _state.Battle;
                     if (_state.Battle) { _battleStarted = _state.GameTime; _host.Fire(ModEvent.BattleStart); }
-                    else _host.Fire(ModEvent.BattleEnd, Math.Max(0, _state.GameTime - _battleStarted));
+                    else
+                    {
+                        string result = _outcome.Take();
+                        Debug.Log("ffx mods: battle_end " + _outcome.Why);
+                        _host.Fire(ModEvent.BattleEnd, Math.Max(0, _state.GameTime - _battleStarted), result);
+                    }
                 }
-                if (_state.Menu != _wasMenu)
-                {
-                    _wasMenu = _state.Menu;
-                    if (_state.Menu) _host.Fire(ModEvent.MenuOpened, MenuName(s));
-                }
+                Events2(s, deltaUpdates);
                 _host.Fire(ModEvent.Update);
             }
+            if (first) _menus.Seed(pcMenu, escMenu, mainMenu);
+            else _menus.Update(pcMenu, escMenu, mainMenu, _host);
+            Look();
+            Pickups();
             if (_host.Handles(ModEvent.Frame)) _host.Fire(ModEvent.Frame, Time.unscaledDeltaTime);
+            _windows ??= _host.Windows.Count > 0 ? new ModWindows(_host) : null;
+            _windows?.Tick(s, WindowsHidden(s), _state.Battle, mainMenu);
         }
 
         private static long Bytes()
@@ -169,10 +227,12 @@ namespace FFXU.Modding
             _loaded = true;
             string folder = Folder;
             Debug.Log($"ffx mods: loading the mods of {folder}");
-            _host.LoadAll(folder);
+            _host.LoadAll(folder, BundledFolder);
             _state.Update = -1;
+            if (BundledFolder is { } bundled && Directory.Exists(bundled)) Debug.Log($"ffx mods: bundled mods from {bundled}");
             Watch(folder);
             Stamp(folder);
+            if (BundledFolder is { } b && Directory.Exists(b)) { WatchBundled(b); Stamp(b); }
             Debug.Log($"ffx mods: {Running()} of {_host.Mods.Count} running");
         }
 
@@ -183,8 +243,17 @@ namespace FFXU.Modding
             StopWatching();
             _panels?.Dispose();
             _panels = null;
+            _windows?.Dispose();
+            _windows = null;
             _lastMap = -1;
-            _wasBattle = _wasMenu = false;
+            _lastTurn = -1;
+            _wasBattle = false;
+            _readFirst = false;
+            _wasClassic = null;
+            _menus.Reset();
+            _damage.Reset();
+            _pickups.Clear();
+            _outcome.Take(); // a battle cut off by mods going off starts the next one clean
             Debug.Log("ffx mods: off");
         }
 
@@ -198,8 +267,10 @@ namespace FFXU.Modding
         private void OnDestroy()
         {
             StopWatching();
+            if (_feed != null) { _feed.Received -= OnPickup; _feed = null; }
             if (_host != null) _host.UnloadAll();
             _panels?.Dispose();
+            _windows?.Dispose();
             if (Instance == this) Instance = null;
         }
 
@@ -219,10 +290,17 @@ namespace FFXU.Modding
             _state.Battle = w.Battle;
             _state.Control = w.PlayerControl;
             _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
-            _state.Menu = s.Menus.MainMask != 0 || s.Menus.EscMenu || Ui.Instance is { Pause: { Blocking: true } };
+            _state.Menu = s.Menus.MainMask != 0 || s.SphereGrid.Open || s.Menus.EscMenu || Ui.Instance is { Pause: { Blocking: true } };
             if (roomChanged) _nextPlace = 0;
             MapName(game, w, now);
             Party(game, s);
+            // API 2 (lane B91)
+            _state.Entrance = w.Entrance;
+            _state.RoomCode = w.Event ?? "";
+            _state.Story = w.Story;
+            _state.Gil = s.Save.Valid ? s.Save.Gil : 0;
+            _state.PlayTime = s.Save.Valid ? s.Save.PlayTime : 0;
+            _state.Classic = Runtime.Looks.LiveLook.Classic;
             Battlers(s);
             _state.HasLeader = false;
             foreach (var a in s.Actors)
@@ -274,41 +352,6 @@ namespace FFXU.Modding
             if (_state.Party.Count > n) _state.Party.RemoveRange(n, _state.Party.Count - n);
         }
 
-        /// <summary>Lane B92: the battle's active battlers (party, aeons and foes, including minions that clear +0xdd2).</summary>
-        private void Battlers(Snapshot s)
-        {
-            int n = 0;
-            var data = BattleData.Shared;
-            if (s.World.Battle && data.Available && data.View.InBattle)
-            {
-                var v = data.View;
-                var target = s.Menus.BattleTarget;
-                var text = data.Text;
-                for (int i = 0; i < v.BattlerCount; i++)
-                {
-                    var b = v.Battlers[i];
-                    if (!b.Monster && !b.Shown) continue;
-                    string name = text != null ? data.Name(s, text, b.Index) : "";
-                    bool targetable = v.BattleActive && (target.Open
-                        ? TargetList.IsTargetable(v, target, s.Battlers, b.Index)
-                        : !b.Dead && (b.Monster || b.Shown));
-                    var entry = new ModBattler
-                    {
-                        Index = b.Index,
-                        Name = name,
-                        Letter = data.Letter(b.Index),
-                        Enemy = b.Monster,
-                        Dead = b.Dead,
-                        Targetable = targetable,
-                    };
-                    if (n < _state.Battlers.Count) _state.Battlers[n] = entry;
-                    else _state.Battlers.Add(entry);
-                    n++;
-                }
-            }
-            if (_state.Battlers.Count > n) _state.Battlers.RemoveRange(n, _state.Battlers.Count - n);
-        }
-
         private string MemberName(FfxGame game, int index, byte[] bytes)
         {
             // decoded once per name (the snapshot reuses the array while it is unchanged)
@@ -319,8 +362,216 @@ namespace FFXU.Modding
             return name;
         }
 
-        private static string MenuName(Snapshot s) =>
-            Ui.Instance is { Pause: { Blocking: true } } ? "pc" : s.Menus.EscMenu ? "esc" : "main";
+        // ---- API 2: battlers, events, windows, keys (lane B91) ------------------------------------------------------
+
+        private readonly bool[] _scanned = new bool[BattleView.MaxBattlers + 1];
+        private readonly ModDamageTracker _damage = new ModDamageTracker();
+        private readonly List<(string Text, uint Count, byte Kind)> _pickups = new List<(string, uint, byte)>();
+        private PickupFeed _feed;
+        private bool? _wasClassic;
+        private readonly BattleOutcome _outcome = new BattleOutcome();
+        private int _lastTurn = -1;
+
+        /// <summary>The battlers taking part (lanes B91 and B92): the battle view's list (the active party, aeons
+        /// included, and every foe, minions whose STAT_EXIST_FLAG +0xdd2 is clear among them), each with its name and
+        /// letter, whether the open command can aim at it, its turn counter and statuses from the view, and its HP and MP
+        /// from the snapshot; an enemy's HP only once Sensor or Scan has shown it. How the battle ends is read from the
+        /// snapshot's existing battlers (<see cref="BattleOutcome"/>).</summary>
+        private void Battlers(Snapshot s)
+        {
+            var list = _state.Battlers;
+            if (!s.World.Battle)
+            {
+                if (list.Count > 0) list.Clear();
+                _state.Turn = -1;
+                Array.Clear(_scanned, 0, _scanned.Length);
+                return;
+            }
+            var data = BattleData.Shared;
+            var text = data.Text ?? Ui.Instance?.GameText;
+            var sensor = data.Sensor;
+            if (!sensor.TargetHidden && sensor.TargetScanned && (uint)sensor.TargetActor < (uint)_scanned.Length) _scanned[sensor.TargetActor] = true;
+            if (sensor.ScanOpen && (uint)sensor.ScanActor < (uint)_scanned.Length) _scanned[sensor.ScanActor] = true;
+            foreach (var b in s.Battlers)
+                if (b.Exists) _outcome.Battler(b.Index, b.Index >= BattlerInfo.FirstMonster, b.Dead || b.Hp <= 0);
+            _outcome.EndUpdate(s.Menus.BattleEnd.Open);
+            int n = 0;
+            var v = data.View;
+            if (data.Available && v.InBattle)
+            {
+                var target = s.Menus.BattleTarget;
+                for (int i = 0; i < v.BattlerCount; i++)
+                {
+                    var info = v.Battlers[i];
+                    if (!info.Monster && !info.Shown) continue;
+                    var mb = n < list.Count ? list[n] : default;
+                    Fill(ref mb, s, text, sensor, info.Index, info.Monster, info.Dead);
+                    mb.Ctb = info.Ctb; mb.Haste = info.Haste; mb.Slow = info.Slow;
+                    mb.Letter = data.Letter(info.Index);
+                    mb.Targetable = v.BattleActive && (target.Open
+                        ? TargetList.IsTargetable(v, target, s.Battlers, info.Index)
+                        : !info.Dead && (info.Monster || info.Shown));
+                    if (n < list.Count) list[n] = mb; else list.Add(mb);
+                    n++;
+                }
+            }
+            else
+            {
+                // no battle view yet (or an older library): the snapshot's existing battlers
+                foreach (var b in s.Battlers)
+                {
+                    if (!b.Exists) continue;
+                    var mb = n < list.Count ? list[n] : default;
+                    Fill(ref mb, s, text, sensor, b.Index, b.Index >= BattlerInfo.FirstMonster, b.Dead);
+                    mb.Ctb = b.Ctb; mb.Haste = mb.Slow = false; mb.Letter = ""; mb.Targetable = false;
+                    if (n < list.Count) list[n] = mb; else list.Add(mb);
+                    n++;
+                }
+            }
+            if (list.Count > n) list.RemoveRange(n, list.Count - n);
+            _state.Turn = v.ActingActor != BattleView.NoActor ? v.ActingActor : s.Menus.BattleWindow != 0 ? s.Menus.BattleCharacter : -1;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var mb = list[i];
+                bool acting = mb.Index == _state.Turn;
+                if (mb.Acting != acting) { mb.Acting = acting; list[i] = mb; }
+            }
+        }
+
+        /// <summary>A battler's index, name, side, HP/MP (the snapshot's, by index) and whether its HP shows.</summary>
+        private void Fill(ref ModBattler mb, Snapshot s, UiText text, SensorState sensor, int index, bool enemy, bool dead)
+        {
+            mb.Index = index;
+            mb.Name = text != null ? BattleData.Shared.Name(s, text, index) : "";
+            mb.Enemy = enemy;
+            mb.Dead = dead;
+            mb.Hp = mb.MaxHp = mb.Mp = mb.MaxMp = 0;
+            foreach (var b in s.Battlers)
+                if (b.Index == index) { mb.Hp = b.Hp; mb.MaxHp = b.MaxHp; mb.Mp = b.Mp; mb.MaxMp = b.MaxMp; break; }
+            mb.Revealed = !enemy || sensor.PartySensor || (uint)index < (uint)_scanned.Length && _scanned[index];
+        }
+
+        /// <summary>Each frame in battle: where each battler's head is on the screen (for windows that follow one).</summary>
+        private void Screen2(Snapshot s)
+        {
+            var list = _state.Battlers;
+            if (list.Count == 0) return;
+            var cam = Ui.Camera;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var mb = list[i];
+                bool on = false;
+                float x = 0, y = 0;
+                if (cam != null)
+                {
+                    var info = BattleData.Shared.View.Find(mb.Index);
+                    bool hasPoint = false;
+                    Vector3 at = default;
+                    if (info is { HasHead: true } h)
+                    {
+                        at = GameStateView.FieldPoint(new Vector3(h.HeadX, h.HeadY, h.HeadZ));
+                        hasPoint = true;
+                    }
+                    else if (BattleHudView.ActorOf(s, mb.Index) is { } a)
+                    {
+                        at = StateView3D.BodyPoint(a) + 14f * Vector3.up;
+                        hasPoint = true;
+                    }
+                    if (hasPoint)
+                    {
+                        var vp = cam.WorldToViewportPoint(at);
+                        on = vp.z > 0 && vp.x > -0.1f && vp.x < 1.1f && vp.y > -0.1f && vp.y < 1.1f;
+                        x = vp.x; y = 1 - vp.y;
+                    }
+                }
+                if (mb.OnScreen != on || mb.X != x || mb.Y != y) { mb.OnScreen = on; mb.X = x; mb.Y = y; list[i] = mb; }
+            }
+        }
+
+        /// <summary>Per game update: the API 2 events that come from the snapshot (turn, damage, room_enter).</summary>
+        private void Events2(Snapshot s, long deltaUpdates)
+        {
+            if (_state.Turn != _lastTurn)
+            {
+                _lastTurn = _state.Turn;
+                if (_state.Turn >= 0) _host.Fire(ModEvent.Turn, _state.Turn, NameOf(_state.Turn));
+            }
+            _damage.BeginUpdate();
+            if (_state.Battle)
+                foreach (var num in s.Effects.Numbers)
+                {
+                    if (num.Age >= num.Life) continue;
+                    int amount = num.Digits == 0 ? 0 : Math.Max(0, num.Value);
+                    if (_damage.Observe(num.Battler, amount, num.Word, num.Colour, num.Age, deltaUpdates))
+                        _host.Fire(ModEvent.Damage, num.Battler, amount, NumberKind(num.Word, num.Colour));
+                }
+            _damage.EndUpdate();
+        }
+
+        private string NameOf(int index)
+        {
+            foreach (var b in _state.Battlers) if (b.Index == index) return b.Name ?? "";
+            return "";
+        }
+
+        private static string NumberKind(byte word, byte colour) => word switch
+        {
+            0x3a => "mp", 0x3b => "miss", 0x3c => "immune", 0x3d => "overkill",
+            _ => colour == 1 ? "heal" : "hp",
+        };
+
+        private void Look()
+        {
+            bool classic = Runtime.Looks.LiveLook.Classic;
+            if (_wasClassic == classic) return;
+            bool first = _wasClassic == null;
+            _wasClassic = classic;
+            _state.Classic = classic;
+            if (!first) _host.Fire(ModEvent.LookChanged, classic ? "classic" : "remastered");
+        }
+
+        /// <summary>item_got: the pickups FFXU's feed claimed this frame (queued by its event, raised here).</summary>
+        private void Pickups()
+        {
+            if (Ui.Instance?.Pickups is { } feed && !ReferenceEquals(feed, _feed))
+            {
+                if (_feed != null) _feed.Received -= OnPickup;
+                _feed = feed;
+                _feed.Received += OnPickup;
+            }
+            if (_pickups.Count == 0) return;
+            foreach (var (text, count, kind) in _pickups)
+                _host.Fire(ModEvent.ItemGot, text, count, kind switch { 0 => "gil", 2 => "item", 5 => "equipment", 10 => "key_item", _ => "other" });
+            _pickups.Clear();
+        }
+
+        private void OnPickup(PickupClaim c, string text)
+        {
+            if (_on && _pickups.Count < 32) _pickups.Add((text ?? "", c.Count, c.Kind));
+        }
+
+        /// <summary>The mods' windows hide under the Esc and PC menus, in movies, on the map, the developer panel, a save
+        /// screen and the name entry (the game's own menus are the "menus" place, not hidden).</summary>
+        private bool WindowsHidden(Snapshot s) =>
+            s.Menus.EscMenu || Ui.Instance is { Pause: { Blocking: true } } || _state.Movie || Runtime.RoomMap.MapView.Active
+            || StateOverlay.FullOpen || GameHost.Instance?.Game?.SaveScreen > 0 || Ui.Instance is { NameEntry: { Open: true } };
+
+        /// <summary>The keys mods bound: a press raises that mod's <c>key</c> event (not while a menu or text field has
+        /// the keys).</summary>
+        private void BoundKeys()
+        {
+            var keys = ModKeys.Entries;
+            if (keys.Count == 0 || Keyboard.current is not { } k || !k.anyKey.wasPressedThisFrame) return;
+            if (!FfxuKeys.HotkeysFree(GameHost.Instance)) return;
+            for (int i = 0; i < keys.Count; i++)
+            {
+                var e = keys[i];
+                if ((int)e.Key < 1 || (int)e.Key > k.allKeys.Count) continue;
+                if (!k[e.Key].wasPressedThisFrame || FfxuKeys.IsKeyBlocked(k, e.Key)) continue;
+                _host.BoundKey(e.ModId, e.Name);
+                if (keys.Count <= i || keys[i] != e) break; // the handler reloaded or released keys
+            }
+        }
 
         private void HidePanels(Snapshot s)
         {
@@ -356,10 +607,32 @@ namespace FFXU.Modding
 
         private void StopWatching()
         {
+            if (_bundledWatcher != null) { _bundledWatcher.EnableRaisingEvents = false; _bundledWatcher.Dispose(); _bundledWatcher = null; }
             if (_watcher == null) return;
             _watcher.EnableRaisingEvents = false;
             _watcher.Dispose();
             _watcher = null;
+        }
+
+        private FileSystemWatcher _bundledWatcher;
+
+        /// <summary>Lane B91: the bundled mods reload live too (a developer edits them in the player's StreamingAssets).</summary>
+        private void WatchBundled(string folder)
+        {
+            try
+            {
+                _bundledWatcher = new FileSystemWatcher(folder) { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size };
+                _bundledWatcher.Changed += OnChanged;
+                _bundledWatcher.Created += OnChanged;
+                _bundledWatcher.Deleted += OnChanged;
+                _bundledWatcher.Renamed += (o, e) => { OnChanged(o, e); Mark(e.OldFullPath); };
+                _bundledWatcher.Error += (o, e) => { lock (_changedLock) _rescan = true; };
+                _bundledWatcher.EnableRaisingEvents = true;
+            }
+            catch (Exception e) when (e is IOException || e is ArgumentException || e is UnauthorizedAccessException || e is PlatformNotSupportedException)
+            {
+                _bundledWatcher = null;
+            }
         }
 
         // On the watcher's thread: only the mod's id is noted; the main thread reloads.
@@ -375,8 +648,16 @@ namespace FFXU.Modding
         /// <summary>The mod folder a path is in (its first part under the mods folder), or null.</summary>
         private string ModOf(string path)
         {
-            string folder = _host.Folder;
-            if (string.IsNullOrEmpty(path) || folder.Length == 0 || !path.StartsWith(folder, StringComparison.Ordinal)) return null;
+            if (string.IsNullOrEmpty(path)) return null;
+            var roots = _host.Roots;
+            for (int i = 0; i < roots.Count; i++)
+                if (ModOf(path, roots[i]) is { } id) return id;
+            return null;
+        }
+
+        private static string ModOf(string path, string folder)
+        {
+            if (string.IsNullOrEmpty(folder) || !path.StartsWith(folder, StringComparison.Ordinal)) return null;
             string rest = path.Substring(folder.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             int cut = rest.IndexOfAny(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar });
             string id = cut < 0 ? rest : rest.Substring(0, cut);
@@ -393,13 +674,16 @@ namespace FFXU.Modding
                 string id = Path.GetFileName(dir);
                 if (id.StartsWith(".", StringComparison.Ordinal)) continue;
                 seen.Add(id);
+                // an id in both roots belongs to the player's folder: the bundled copy's stamp would flap with it
+                if (_host.RootOf(id) is { } owner && owner.TrimEnd(Path.DirectorySeparatorChar) != folder.TrimEnd(Path.DirectorySeparatorChar)) continue;
                 long stamp = FolderStamp(dir);
                 if (_stamps.TryGetValue(id, out long was) && was != stamp) lock (_changedLock) { _changed.Add(id); _changedAt = Stopwatch.GetTimestamp(); }
-                if (!_stamps.ContainsKey(id) && _loaded && _host.Find(id) == null) lock (_changedLock) { _changed.Add(id); _changedAt = Stopwatch.GetTimestamp(); }
+                if (!_stamps.ContainsKey(id) && _loaded && _host.Find(id) == null && _host.RootOf(id) != null) lock (_changedLock) { _changed.Add(id); _changedAt = Stopwatch.GetTimestamp(); }
                 _stamps[id] = stamp;
             }
             foreach (var m in _host.Mods)
-                if (!seen.Contains(m.Id)) lock (_changedLock) { _changed.Add(m.Id); _changedAt = Stopwatch.GetTimestamp(); }
+                if (!seen.Contains(m.Id) && Path.GetDirectoryName(m.Folder) == folder.TrimEnd(Path.DirectorySeparatorChar))
+                    lock (_changedLock) { _changed.Add(m.Id); _changedAt = Stopwatch.GetTimestamp(); }
         }
 
         /// <summary>Order-independent hash of every file's relative path, size and write time under <paramref name="dir"/>,
@@ -444,6 +728,7 @@ namespace FFXU.Modding
             {
                 _nextPoll = now + PollEvery;
                 Stamp(_host.Folder);
+                if (_host.Roots.Count > 1 && Directory.Exists(_host.Roots[1])) Stamp(_host.Roots[1]);
             }
             _due.Clear();
             lock (_changedLock)
@@ -457,7 +742,7 @@ namespace FFXU.Modding
             _due.Sort(StringComparer.Ordinal);
             foreach (var id in _due)
             {
-                string dir = Path.Combine(_host.Folder, id);
+                string dir = Path.Combine(_host.RootOf(id) ?? _host.Folder, id);
                 if (_host.Find(id) == null && !Directory.Exists(dir)) continue;
                 if (!ModManifest.ValidId(id) && _host.Find(id) == null && !File.Exists(Path.Combine(dir, ModManifest.FileName))) continue;
                 _stamps[id] = FolderStamp(dir);
@@ -472,9 +757,10 @@ namespace FFXU.Modding
         public void ReloadAll()
         {
             if (!_on) return;
-            _host.LoadAll(_host.Folder);
+            _host.LoadAll(_host.Folder, BundledFolder);
             _stamps.Clear();
             Stamp(_host.Folder);
+            if (BundledFolder is { } b && Directory.Exists(b)) Stamp(b);
             Reloads++;
             Debug.Log($"ffx mods: reloaded all; {Running()} of {_host.Mods.Count} running");
         }
@@ -485,6 +771,8 @@ namespace FFXU.Modding
         {
             if (error) Debug.LogWarning($"[mod {modId}] {text}");
             else Debug.Log($"[mod {modId}] {text}");
+            Logs.Add(modId + ": " + text);
+            if (Logs.Count > 128) Logs.RemoveAt(0);
         }
 
         public void Toast(string modId, string text, bool error)
@@ -503,6 +791,15 @@ namespace FFXU.Modding
             foreach (var m in _host.Mods) _order.Add(m.Id);
             _panels.Set(modId, title, lines, _order);
         }
+
+        public string BindKey(string modId, string modName, string name, string key, string label)
+        {
+            string refused = ModKeys.Bind(UserSettings.Current, modId, modName, name, key, label);
+            if (refused == null) Debug.Log($"ffx mods: {modId} bound {key} ({label})");
+            return refused;
+        }
+
+        public void ReleaseKeys(string modId) => ModKeys.Release(modId);
 
         public string RequestSpeed(double speed)
         {
