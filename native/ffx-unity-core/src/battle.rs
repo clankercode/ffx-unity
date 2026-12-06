@@ -1124,16 +1124,22 @@ pub fn encode(v: &View) -> Vec<u8> {
     b
 }
 
-/// Lane B107: the most pending gear spoil model ids [`encode_spoil_models`] hands out
+/// Lane B107: the most pending gear spoil model ids [`spoil_models_into`] hands out
 /// (`g_BtlCountsBattle` keeps eight gear records).
 pub const MAX_SPOIL_MODELS: usize = 8;
 
 /// Lane B107: [`View::spoil_models`] for `ffxu_battle_spoil_models`, kept out of the
 /// "FXBV" bytes so no other lane's header byte or tail is shared: at most
-/// [`MAX_SPOIL_MODELS`] u16 LE ids (`0x4000 | n`), nothing outside a battle.
+/// [`MAX_SPOIL_MODELS`] ids (`0x4000 | n`, little-endian) into `out`, nothing outside a
+/// battle. Returns how many were written; allocates nothing (it runs each battle update).
 #[must_use]
-pub fn encode_spoil_models(v: &View) -> Vec<u8> {
-    v.spoil_models.iter().take(MAX_SPOIL_MODELS).flat_map(|m| m.to_le_bytes()).collect()
+pub fn spoil_models_into(v: &View, out: &mut [u16; MAX_SPOIL_MODELS]) -> usize {
+    let mut n = 0;
+    for &model in v.spoil_models.iter().take(MAX_SPOIL_MODELS) {
+        out[n] = model.to_le();
+        n += 1;
+    }
+    n
 }
 
 fn newest() -> &'static Mutex<Arc<View>> {
@@ -1885,7 +1891,9 @@ mod tests {
         let b = encode(&v);
         assert_eq!(b[71], 0);
         assert_eq!(b, encode(&View { spoil_models: Vec::new(), ..v.clone() }));
-        assert_eq!(encode_spoil_models(&v), [0x01, 0x40, 0x42, 0x40]);
+        let mut out = [0u16; MAX_SPOIL_MODELS];
+        assert_eq!(spoil_models_into(&v, &mut out), 2);
+        assert_eq!(&out[..2], &[0x4001, 0x4042]);
     }
 
     #[test]
@@ -1907,7 +1915,9 @@ mod tests {
         m.put(SPOILS + 0xd2, &[0xff]);
         assert!(read(&m, 0, &mut Overkills::default()).spoil_models.is_empty());
         let many = View { spoil_models: (0..12).map(|i| 0x4001 + i).collect(), ..View::default() };
-        assert_eq!(encode_spoil_models(&many).len(), 2 * MAX_SPOIL_MODELS);
-        assert!(encode_spoil_models(&View::default()).is_empty());
+        let mut out = [0xffffu16; MAX_SPOIL_MODELS];
+        assert_eq!(spoil_models_into(&many, &mut out), MAX_SPOIL_MODELS);
+        assert_eq!(out, [0x4001, 0x4002, 0x4003, 0x4004, 0x4005, 0x4006, 0x4007, 0x4008]);
+        assert_eq!(spoil_models_into(&View::default(), &mut out), 0, "nothing outside a battle");
     }
 }
