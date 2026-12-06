@@ -438,9 +438,13 @@ namespace FFXU.Runtime
                 if (timing.Samples > 0) costs.Add(new BenchCost { marker = timing.Name,
                     ms_per_frame = timing.Sum / report.frames * 1e-6, sampled_frames = timing.Samples });
             foreach (var timing in _loopTimings)
-                if (timing.Samples > 0) costs.Add(new BenchCost { marker = timing.Name,
-                    ms_per_frame = (double)timing.Ticks / Stopwatch.Frequency * 1000 / report.frames,
-                    sampled_frames = timing.Samples, p99_ms = timing.Series!.Dist().p99 });
+                if (timing.Samples > 0)
+                {
+                    var dist = timing.Series!.Dist();
+                    costs.Add(new BenchCost { marker = timing.Name,
+                        ms_per_frame = (double)timing.Ticks / Stopwatch.Frequency * 1000 / report.frames,
+                        sampled_frames = timing.Samples, p95_ms = dist.p95, p99_ms = dist.p99 });
+                }
             BenchProbe.On = false;
             BenchProbe.Report(costs, report.frames);
             BenchProbe.Reset();
@@ -499,6 +503,8 @@ namespace FFXU.Runtime
         private void Fail(string detail)
         {
             _done = true;
+            BenchProbe.On = false;
+            BenchProbe.Reset();
             if (_walking) Walk(false);
             Debug.LogError($"ffx bench: FAIL ({detail})");
             Application.Quit(1);
