@@ -1,4 +1,5 @@
 #nullable enable
+using System;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 
@@ -27,10 +28,63 @@ namespace FFXU.Runtime.UI.Battle
         /// </summary>
         internal const float InsideDivisor = 0.7f;
 
-        /// <summary>Offscreen canvas format: linear HDR colour plus full-precision alpha coverage resolved by hardware MSAA.</summary>
+        /// <summary>Preferred offscreen canvas format: linear HDR colour plus full-precision alpha coverage resolved by hardware MSAA.</summary>
         internal static GraphicsFormat CanvasFormat => GraphicsFormat.R16G16B16A16_SFloat;
-        /// <summary>Final single-sampled opaque atlas format read by UI Toolkit (<see cref="PortraitElement"/>).</summary>
+        /// <summary>Preferred final single-sampled opaque atlas format read by UI Toolkit (<see cref="PortraitElement"/>).</summary>
         internal static GraphicsFormat AtlasFormat => GraphicsFormat.B10G11R11_UFloatPack32;
+
+        private static bool DefaultFormatSupported(GraphicsFormat format, GraphicsFormatUsage usage) =>
+            SystemInfo.IsFormatSupported(format, usage);
+
+        /// <summary>
+        /// Picks the highest-precision linear RGBA render-target format supported for rendering, blending, and sampling
+        /// on the active GPU/backend, falling back cleanly when 16-bit float render targets are unavailable.
+        /// </summary>
+        internal static GraphicsFormat ResolveCanvasFormat(Func<GraphicsFormat, GraphicsFormatUsage, bool>? supported = null)
+        {
+            var check = supported ?? DefaultFormatSupported;
+            if (SupportsCanvas(check, GraphicsFormat.R16G16B16A16_SFloat)) return GraphicsFormat.R16G16B16A16_SFloat;
+            if (SupportsCanvas(check, GraphicsFormat.R16G16B16A16_UNorm)) return GraphicsFormat.R16G16B16A16_UNorm;
+            return GraphicsFormat.R8G8B8A8_UNorm;
+        }
+
+        private static bool SupportsCanvas(Func<GraphicsFormat, GraphicsFormatUsage, bool> check, GraphicsFormat format) =>
+            check(format, GraphicsFormatUsage.Render)
+            && check(format, GraphicsFormatUsage.Blend)
+            && check(format, GraphicsFormatUsage.Sample);
+
+        /// <summary>Picks a supported linear render-target format for the single-sampled portrait atlas.</summary>
+        internal static GraphicsFormat ResolveAtlasFormat(Func<GraphicsFormat, GraphicsFormatUsage, bool>? supported = null)
+        {
+            var check = supported ?? DefaultFormatSupported;
+            if (check(GraphicsFormat.B10G11R11_UFloatPack32, GraphicsFormatUsage.Render)
+                && check(GraphicsFormat.B10G11R11_UFloatPack32, GraphicsFormatUsage.Sample))
+                return GraphicsFormat.B10G11R11_UFloatPack32;
+            if (check(GraphicsFormat.R16G16B16A16_SFloat, GraphicsFormatUsage.Render)
+                && check(GraphicsFormat.R16G16B16A16_SFloat, GraphicsFormatUsage.Sample))
+                return GraphicsFormat.R16G16B16A16_SFloat;
+            return GraphicsFormat.R8G8B8A8_UNorm;
+        }
+
+        /// <summary>Picks a supported depth format for the offscreen portrait canvas.</summary>
+        internal static GraphicsFormat ResolveDepthFormat(Func<GraphicsFormat, GraphicsFormatUsage, bool>? supported = null)
+        {
+            var check = supported ?? DefaultFormatSupported;
+            if (check(GraphicsFormat.D24_UNorm_S8_UInt, GraphicsFormatUsage.Render)) return GraphicsFormat.D24_UNorm_S8_UInt;
+            if (check(GraphicsFormat.D32_SFloat_S8_UInt, GraphicsFormatUsage.Render)) return GraphicsFormat.D32_SFloat_S8_UInt;
+            if (check(GraphicsFormat.D24_UNorm, GraphicsFormatUsage.Render)) return GraphicsFormat.D24_UNorm;
+            return GraphicsFormat.D16_UNorm;
+        }
+
+        /// <summary>Steps down MSAA cleanly to the highest power-of-two sample count supported on the canvas format (1..target).</summary>
+        internal static int ResolveMsaa(int supportedSamples, int targetMsaa = TargetMsaa)
+        {
+            int target = Mathf.Max(1, targetMsaa);
+            if (supportedSamples >= 8 && target >= 8) return 8;
+            if (supportedSamples >= 4 && target >= 4) return 4;
+            if (supportedSamples >= 2 && target >= 2) return 2;
+            return 1;
+        }
 
         /// <summary>Per-slot stride inside the offscreen canvas (at least 2x the large slot and <see cref="MinCanvasSize"/>).</summary>
         internal static int CanvasSlotSize(int bigSlotPixels) =>
