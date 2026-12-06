@@ -1,5 +1,5 @@
 review click-to-move: land with follow-ups
-95e94a5b (reviewed lane head 4bd13333; ffxu-dev merged at 773ba227, it has moved 63 commits since)
+a9f7a9d5 (reviewed lane head 4bd13333; ffxu-dev merged again at 69aab36a, up to d08f798d)
 
 Independent review (Opus high) of lane B70 click-to-move. Commits added by the review:
 
@@ -9,6 +9,15 @@ Independent review (Opus high) of lane B70 click-to-move. Commits added by the r
 - c289e7a2 self-test review stages A-D: hover cost, no pad packet before a click, clicks over 4 UIs, a pad in
   slot 0; timing for the talk query and walk-mesh load
 - 95e94a5b self-test: a stage 2 failure logs the stop state and saves a picture
+- 69aab36a merge ffxu-dev (63 commits). Conflict in `FfxuKeys.cs`: kept both enum entries, this lane's
+  `ClickToMove` and B67's `LookToggle`.
+- 216d29b6 fix: field clicks and hover use B74's gate `FfxuKeys.HotkeysFree(host)`. Nothing happens while the
+  window is unfocused, a view captures input (`GameHost.Captured`, the PC menu, name entry) or a UI Toolkit text
+  field has keyboard focus. Review stage C now also clicks with a focused text field (no walk).
+- c97ab263 self-test: stage targets keep their paths above the room's water level
+- e178ed02 dev-tools notes for the two self-test changes
+- a9f7a9d5 self-test: floor points are picked on a still camera and projected again just before the click; the
+  walk must go to the picked point (the cause of the stage 2 flake, see Water)
 
 ## 1. Native pad hotplug (`platform.rs`)
 
@@ -31,7 +40,8 @@ Independent review (Opus high) of lane B70 click-to-move. Commits added by the r
 
 ## 2. Clicks over UIs
 
-- **How it decides.** `CanAcceptFieldPointer` checks focus, `Captured`, HoldAll, startup pack, a /map/ level,
+- **How it decides.** `CanAcceptFieldPointer` checks B74's `FfxuKeys.HotkeysFree(host)` (focus, `Captured`, the
+  PC menu, name entry, a focused text field; since 216d29b6), HoldAll, startup pack, a /map/ level,
   messages, `IsMenuOrOverlayOpen` and the camera mode. `IsPointerOverUi` then does UI Toolkit picking on the main
   Ui panel. `WithholdLeftMouse` holds back only clicks the field takes.
 - **Tried live** on x-left (GPU) and x-boss (hidden), save 7:
@@ -42,6 +52,7 @@ Independent review (Opus high) of lane B70 click-to-move. Commits added by the r
 | Debug launcher | none | 0 |
 | F12 panel | none | 0 |
 | Game's own field menu | none | 1 (the menu still gets the mouse) |
+| A focused UI Toolkit text field (B74 rule) | none | 1 (only the field walk is refused) |
 
 - **Read, not run.** The skip-FMV button never meets the field gate (movies are refused). The FPS HUD and toasts
   have pickingMode Ignore, so a click passes through to the field, which is intended for non-interactive HUDs.
@@ -74,15 +85,24 @@ Independent review (Opus high) of lane B70 click-to-move. Commits added by the r
 - **Exits.** No exit-trigger handling. A click on a door walks into it and the room changes; the walk stops with
   RoomChanged. That is acceptable (it is what the stick would do). Follow-up: say so in the README or refuse
   clicks on exit triggers.
-- **Water (found by the review).** In Besaid (save 7) the path to the beach runs into the lagoon. When Tidus
-  starts swimming the game takes control (`PlayerControl=False`; the player reads (0,0,0)) and the walk stops
-  with ControlLost. This repeated on 3 x-left runs, while 2 earlier runs to the same target stayed on the sand
-  and arrived. Picture: `review/pics7x/03b-detour-stopped-swimming.png`.
-- **Water follow-ups.**
-  - The self-test's stage 2 target picker should drop points whose straight path crosses water, so the test
-    isn't flaky.
-  - Click-to-move should either keep paths off swim areas or keep steering while swimming.
-  - It isn't a crash and it fails safe (the stick goes to zero).
+- **Water (found by the review).** In Besaid (save 7), stage 2 failed with ControlLost in 3 of 5 x-left runs
+  before the fix, and in 1 more run after the merge. Tidus swam into the lagoon and the game took control
+  (`PlayerControl=False`; the player reads (0,0,0)). Picture: `review/pics7x/03b-detour-stopped-swimming.png`.
+  - **Cause.** A stage 2 trace showed the target the test picked was dry (lowest floor on its path y=2.6, water at
+    y=-2.5). The walk's destination was (-231.2, -24.7, -127.5) instead, the lagoon floor. The game camera was
+    still turning after stage 1, and between the pick and the click (two frames) the same pixel came to point at
+    the floor under the water.
+  - **Fix (self-test only, a9f7a9d5).** Wait until the camera is still, project the picked world point to the
+    screen again just before the click, and fail if the destination isn't the picked point. c97ab263 also keeps
+    each target's path above the room's water. That uses FoliageRuntime's rule: the highest level surface drawn
+    with the Classic water shader.
+  - **After the fix.** 3/3 x-left runs PASS, stage 2 arriving at rem 3.1-3.3 u.
+  - **Product behaviour (follow-up, not built).** The lagoon floor is part of the walk mesh, so a player who
+    clicks the water walks Tidus in; the game then takes control and the walk stops safely (the stick goes to
+    zero). The walk mesh doesn't mark swim areas. The water level is script state (`Sg_SetSuimen`,
+    `upstream/ffx-rust/docs/formats/scene.md` "The water level"), so keeping paths dry needs that level per
+    room. That is more than a small change: refuse targets under the water level, or keep steering while
+    swimming.
 
 ## 5. Cost
 
@@ -96,6 +116,12 @@ the frame columns are the whole frame.
 | Walk | 0.143 ms, 0 B/frame | 2.19 / 8.83 ms | 0.92 / 1.25 ms | 3.72 / 3.78 ms |
 
 - **Gaps.** Idle gap 6.88 / 9.57 ms; walk gap 8.85 / 10.13 ms.
+- **Merged head (a9f7a9d5).** Three non-exclusive x-left runs (shared GPU lock), so this is only a check that
+  nothing regressed:
+  - Controller: idle 0.0011-0.0012 ms, hover 0.097-0.107 ms, walk 0.142-0.155 ms, all 0 bytes per frame.
+  - Main work while walking: 1.72-2.85 / 4.99-9.63 ms; render 0.86-0.96 / 1.04-1.38 ms; GPU 3.72-3.74 /
+    3.78-3.80 ms.
+  - Walk mesh parsed in 210-239 ms.
 - **The repeat run (103027)** agrees: idle 2.04 / 8.03, hover 2.02 / 6.81, walk 2.43 / 9.97 ms main work, with
   render and GPU within 0.1 ms.
 - **Hover talk query.** `ffxu_talk_targets` runs at most once per game update, not every mouse-move frame:
@@ -121,19 +147,27 @@ the frame columns are the whole frame.
 
 ## Checks run
 
-- `tools/unity.sh check`: compile ok (after each change).
-- `tools/unity.sh test` at c289e7a2: EditMode 1268 total, 1261 passed, 0 failed, 7 skipped. 95e94a5b changes
-  only the self-test's failure branch (compile ok).
-- Native (lane's code, unchanged by the review): `tools/native.sh test` 287 passed, 0 failed, 3 ignored; clippy
-  clean.
-- Click-to-move self-test, save 7:
-  - x-boss hidden: PASS.
-  - x-left: PASS twice (102002, 102055).
-  - x-left: stage 2 ControlLost 3 times (102432, 103027, 103606), the water stop described above. Every
-    review stage (A-D) passed in all of them.
+**At the merged head a9f7a9d5** (ffxu-dev d08f798d merged in):
+
+- `tools/unity.sh check`: compile ok.
+- `tools/unity.sh test`: EditMode 1294 total, 1287 passed, 0 failed, 7 skipped.
+  - Two earlier runs at c97ab263 each failed one test, `ModdingTests.NativeCapsStopHugeAllocationsAndPatternDos`
+    (104 ms against its 100 ms limit), while the box's load average was 13-14.
+  - That test belongs to the lua-mods lane and nothing here touches Modding. The same test failed in
+    atel-breaks' run at 09:43, and other worktrees time it at 43-131 ms.
+  - The next run passed it at 49 ms. Follow-up for lua-mods: a wall-clock limit in an EditMode test is load
+    sensitive.
+- Native: `tools/native.sh build linux`, `install-unity linux`, `test` 287 passed, 0 failed, 3 ignored; clippy
+  clean (0 warnings). `FFX_GAME_DIR` was set.
+- Click-to-move self-test, save 7, x-left, 3 runs in a row: 3/3 PASS (110300, 110349, 110445).
+  - Every stage passed: review A-D (including the focused-text-field click), stage 2 detour arriving dry, Third
+    and First person, and the talk to worker 18 (predicted 18, confirms 1).
 - Sweep `tools/xleft.sh sweep 7 15 27`: 3/3 PASS, 3 exact map/update matches, worst mean RGB difference
-  9.245/255.
+  9.243/255.
 - `python3 -I tools/check-privacy.py`: clean.
+
+**Earlier, at c289e7a2 (before the merge):** EditMode 1268/1261/0/7; sweep 3/3 exact (9.245); self-test
+PASS on x-boss and twice on x-left; stage 2 water stops on 3 x-left runs.
 
 ## Pictures
 
@@ -149,9 +183,12 @@ All under `.scratch/click-to-move/review/`.
 
 ## Follow-ups (not built)
 
-1. Water: paths into swim areas stop with ControlLost; make the self-test's stage 2 target avoid water.
+1. Water: a click on the lagoon floor (part of the walk mesh) walks Tidus into the water, and the game takes
+   control. The walk stops safely. Refuse targets under the room's water level, or keep steering while
+   swimming; this needs the per-room water level (`Sg_SetSuimen`). The self-test side is fixed (a9f7a9d5).
 2. Slot-0 synthetic pad stays connected for the session; release it after idle, or document it.
 3. Talk refused: try a step closer or a harder turn before giving up.
 4. Exit triggers: document walk-into-exit, or refuse those clicks.
 5. A live touch-tap self-test; multi-finger and pad-cursor walking stay open.
-6. Merge ffxu-dev again before landing (63 commits behind).
+6. Lua-mods: `NativeCapsStopHugeAllocationsAndPatternDos` uses a 100 ms wall-clock limit that fails under box
+   load (104 ms seen here and in atel-breaks).
