@@ -27,7 +27,7 @@ pub unsafe extern "C" fn ffxu_battle_view(g: *mut Game, out: *mut Buf) -> i32 {
     }
 }
 
-/// Lane B107: the newest update's pending gear spoil model ids (`battle::encode_spoil_models`),
+/// Lane B107: the newest update's pending gear spoil model ids (`battle::spoil_models_into`),
 /// copied into the caller's `out` (at least `battle::MAX_SPOIL_MODELS` u16s). Kept apart from
 /// `ffxu_battle_view` so the "FXBV" layout other lanes extend is not touched.
 #[unsafe(no_mangle)]
@@ -35,15 +35,16 @@ pub unsafe extern "C" fn ffxu_battle_spoil_models(g: *mut Game, out: *mut u16, c
     if out.is_null() || (cap as usize) < crate::battle::MAX_SPOIL_MODELS {
         return -1;
     }
-    unsafe {
+    let mut models = [0u16; crate::battle::MAX_SPOIL_MODELS];
+    let n = unsafe {
         with_game(g, |_| {
-            let b = crate::battle::encode_spoil_models(&crate::battle::view());
-            // SAFETY: the caller passes at least `cap` (>= MAX_SPOIL_MODELS) writable u16s, and
-            // `b` holds at most MAX_SPOIL_MODELS of them.
-            ptr::copy_nonoverlapping(b.as_ptr(), out.cast::<u8>(), b.len());
-            i32::try_from(b.len() / 2).unwrap_or(0)
+            crate::battle::spoil_models_into(&crate::battle::view(), &mut models)
         })
-    }
+    };
+    // SAFETY: the caller passes at least `cap` (>= MAX_SPOIL_MODELS) writable u16s, and `n` of
+    // them come from the stack array.
+    unsafe { ptr::copy_nonoverlapping(models.as_ptr(), out, n) };
+    i32::try_from(n).unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
