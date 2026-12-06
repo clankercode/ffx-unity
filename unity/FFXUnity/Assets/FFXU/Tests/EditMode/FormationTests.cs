@@ -121,6 +121,16 @@ namespace FFXU.Tests
             byte[] badVersion = (byte[])wire.Clone();
             badVersion[4] = 99;
             Assert.That(dst.Parse(badVersion, badVersion.Length), Is.False);
+
+            // Inconsistent counts clamp: party_mask <= min(list_max, 3) <= list_max <= list_max2 <= 8.
+            byte[] clampedWire = (byte[])wire.Clone();
+            clampedWire[14] = 2;  // list_max
+            clampedWire[15] = 12; // list_max2 (> MaxRows)
+            clampedWire[16] = 3;  // party_mask (> list_max)
+            Assert.That(dst.Parse(clampedWire, clampedWire.Length), Is.True);
+            Assert.That(dst.ListMax2, Is.EqualTo((byte)FormationState.MaxRows));
+            Assert.That(dst.ListMax, Is.EqualTo((byte)2));
+            Assert.That(dst.PartyMask, Is.EqualTo((byte)2));
         }
 
         [Test]

@@ -118,7 +118,7 @@ namespace FFXU.Runtime.UI.Formation
 
             ListMax2 = rawListMax2 > MaxRows ? (byte)MaxRows : rawListMax2;
             ListMax = rawListMax > ListMax2 ? ListMax2 : rawListMax;
-            byte maxActive = ListMax2 < 3 ? ListMax2 : (byte)3;
+            byte maxActive = ListMax < 3 ? ListMax : (byte)3;
             PartyMask = rawPartyMask > maxActive ? maxActive : rawPartyMask;
             HelpLength = rawHelpLen > HelpBytes ? (byte)HelpBytes : rawHelpLen;
 
