@@ -204,19 +204,32 @@ namespace FFXU.Runtime.RoomMap
         private Texture2D? _probe;
         private const int ProbeSize = 64;
         private readonly RenderTargetIdentifier[] _targets = new RenderTargetIdentifier[2];
-        private RenderTexture? _scene, _aux, _base, _final;
+        /// The minimap's and the room map's targets, and (lane B111) the pause menu's still's: each its own, so a still
+        /// never resizes what the minimap draws into.
+        private readonly Targets _live = new(), _still = new();
         private Mesh? _floorMesh, _rimMesh, _gateMesh, _skirtMesh;
         private Texture2D? _field;
         private Vector4 _fieldRect, _fade = new(1e6f, 1e6f, 2e6f, 1e6f);
         private bool _hasField, _slab;
-        private Matrix4x4 _baseViewProjection;
-        private float _basePlane;
-        private int _baseWidth, _baseHeight;
         public readonly MarkerMesh Markers = new();
-        public RenderTexture? Picture => _final;
-        public bool HasBase { get; private set; }
+        public RenderTexture? Picture => _live.Final;
+        public bool HasBase => _live.HasBase;
         /// <summary>Whether the frame's picture holds a drawn frame (false after its target was made anew).</summary>
-        public bool HasPicture { get; private set; }
+        public bool HasPicture => _live.HasPicture;
+
+        /// <summary>One set of targets (the room's picture and the final one) with what was last drawn into them.</summary>
+        private sealed class Targets : IDisposable
+        {
+            public RenderTexture? Scene, Aux, Base, Final;
+            public bool HasBase, HasPicture;
+            public Matrix4x4 BaseViewProjection;
+            public float BasePlane;
+            public int BaseWidth, BaseHeight;
+            public void Dispose()
+            {
+                Release(ref Scene); Release(ref Aux); Release(ref Base); Release(ref Final);
+            }
+        }
         /// <summary>The room's renderers the map draws, and how many blended surfaces are among their materials.</summary>
         public int RoomParts { get; private set; }
         public int RoomLayers => _layers.Count;
@@ -287,7 +300,7 @@ namespace FFXU.Runtime.RoomMap
             _surfaces.Clear();
             _textured.Clear();
             _films.Clear();
-            HasBase = false;
+            _live.HasBase = _still.HasBase = _still.HasPicture = false;
             RoomShell = null;
             RoomParts = 0;
             if (renderers == null || !Ready) return;
@@ -407,7 +420,7 @@ namespace FFXU.Runtime.RoomMap
         {
             Destroy(ref _floorMesh); Destroy(ref _rimMesh); Destroy(ref _gateMesh); Destroy(ref _skirtMesh);
             if (_field != null) { DestroyObject(_field); _field = null; }
-            _hasField = false; FloorTriangles = 0; HasBase = false;
+            _hasField = false; FloorTriangles = 0; _live.HasBase = _still.HasBase = _still.HasPicture = false;
             _fade = new Vector4(1e6f, 1e6f, 2e6f, 1e6f);
             if (g == null || g.FloorIndices.Length == 0) return;
             FloorTriangles = g.FloorIndices.Length / 3;
@@ -450,22 +463,39 @@ namespace FFXU.Runtime.RoomMap
         // ---- targets -----------------------------------------------------------------------------------------------
 
         /// <summary>Allocates the targets at exactly these sizes (the room's picture and the final one).</summary>
-        public void EnsureTargets(int baseWidth, int baseHeight, int width, int height)
+        public void EnsureTargets(int baseWidth, int baseHeight, int width, int height) => Ensure(_live, baseWidth, baseHeight, width, height);
+
+        private static void Ensure(Targets t, int baseWidth, int baseHeight, int width, int height)
         {
-            if (_scene == null || _scene.width != baseWidth || _scene.height != baseHeight)
+            if (t.Scene == null || t.Scene.width != baseWidth || t.Scene.height != baseHeight)
             {
-                Release(ref _scene); Release(ref _aux); Release(ref _base);
-                _scene = Target("Map scene", baseWidth, baseHeight, GraphicsFormat.R8G8B8A8_SRGB, true, FilterMode.Point);
-                _aux = Target("Map normals and depth", baseWidth, baseHeight, GraphicsFormat.R16G16B16A16_SFloat, false, FilterMode.Point);
-                _base = Target("Map room", baseWidth, baseHeight, GraphicsFormat.R8G8B8A8_SRGB, false, FilterMode.Bilinear);
-                HasBase = false;
+                Release(ref t.Scene); Release(ref t.Aux); Release(ref t.Base);
+                t.Scene = Target("Map scene", baseWidth, baseHeight, GraphicsFormat.R8G8B8A8_SRGB, true, FilterMode.Point);
+                t.Aux = Target("Map normals and depth", baseWidth, baseHeight, GraphicsFormat.R16G16B16A16_SFloat, false, FilterMode.Point);
+                t.Base = Target("Map room", baseWidth, baseHeight, GraphicsFormat.R8G8B8A8_SRGB, false, FilterMode.Bilinear);
+                t.HasBase = false;
             }
-            if (_final == null || _final.width != width || _final.height != height)
+            if (t.Final == null || t.Final.width != width || t.Final.height != height)
             {
-                Release(ref _final);
-                HasPicture = false;
-                _final = Target("Map picture", width, height, GraphicsFormat.R8G8B8A8_SRGB, false, FilterMode.Bilinear);
+                Release(ref t.Final);
+                t.HasPicture = false;
+                t.Final = Target("Map picture", width, height, GraphicsFormat.R8G8B8A8_SRGB, false, FilterMode.Bilinear);
             }
+        }
+
+        /// <summary>
+        /// Lane B111 (pause-info): the pause menu's still of the room map, drawn into the still's own targets (the
+        /// minimap's are left as they are): the room's picture for this pose, then the frame's picture with the markers
+        /// the caller filled into <see cref="Markers"/> first. Null when the shaders did not load.
+        /// </summary>
+        public RenderTexture? DrawStill(in MapFrame f)
+        {
+            if (!Ready) return null;
+            Ensure(_still, f.BaseWidth, f.BaseHeight, f.Width, f.Height);
+            DrawRoom(_still, f);
+            Markers.Upload();
+            DrawPicture(_still, f);
+            return _still.Final;
         }
 
         private static RenderTexture Target(string name, int width, int height, GraphicsFormat format, bool depth, FilterMode filter)
@@ -493,12 +523,15 @@ namespace FFXU.Runtime.RoomMap
         /// Redraws the room's picture for this pose, a little wider than the frame (<see cref="MapFrame.Overscan"/>):
         /// the restyled geometry (or the floor's slab), its ink lines, and the walkable floor over it.
         /// </summary>
-        public void DrawRoom(in MapFrame f)
+        public void DrawRoom(in MapFrame f) => DrawRoom(_live, f);
+
+        /// <summary>The same draw into another set of targets (the public ones draw <see cref="_live"/>).</summary>
+        private void DrawRoom(Targets t, in MapFrame f)
         {
-            if (!Ready || _scene == null || _aux == null || _base == null) return;
+            if (!Ready || t.Scene == null || t.Aux == null || t.Base == null) return;
             RefreshTextures(); // lane B19: the room's animated textures as they are now
-            int w = Mathf.Min(f.BaseWidth, _scene.width), h = Mathf.Min(f.BaseHeight, _scene.height);
-            var viewport = Centred(_scene, w, h);
+            int w = Mathf.Min(f.BaseWidth, t.Scene.width), h = Mathf.Min(f.BaseHeight, t.Scene.height);
+            var viewport = Centred(t.Scene, w, h);
             var view = f.Pose.View;
             var projection = Project(f, (float)w / h);
             float tan = Mathf.Tan(f.Pose.Fov * .5f * Mathf.Deg2Rad) * f.Overscan;
@@ -514,15 +547,15 @@ namespace FFXU.Runtime.RoomMap
             cmd.SetGlobalVector(Viewport, new Vector4(viewport.x, viewport.y, viewport.width, viewport.height));
             cmd.SetGlobalVector(Eye, f.Pose.Eye);
 
-            cmd.SetRenderTarget(_aux, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
+            cmd.SetRenderTarget(t.Aux, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
             cmd.SetViewport(viewport);
             cmd.ClearRenderTarget(false, true, new Color(0, 0, 60000, 0));
-            cmd.SetRenderTarget(_scene.colorBuffer, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store,
-                _scene.depthBuffer, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
+            cmd.SetRenderTarget(t.Scene.colorBuffer, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store,
+                t.Scene.depthBuffer, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
             cmd.SetViewport(viewport);
             cmd.ClearRenderTarget(true, true, BackColour.linear);
-            _targets[0] = _scene.colorBuffer; _targets[1] = _aux.colorBuffer;
-            cmd.SetRenderTarget(_targets, _scene.depthBuffer);
+            _targets[0] = t.Scene.colorBuffer; _targets[1] = t.Aux.colorBuffer;
+            cmd.SetRenderTarget(_targets, t.Scene.depthBuffer);
             cmd.SetViewport(viewport);
             cmd.SetViewProjectionMatrices(view, projection);
             _slab = RoomParts == 0;
@@ -547,10 +580,10 @@ namespace FFXU.Runtime.RoomMap
                 cmd.DrawRenderer(layer.Renderer, layer.Material, layer.Sub, 1);
             }
 
-            cmd.SetRenderTarget(_base, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
+            cmd.SetRenderTarget(t.Base, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
             cmd.SetViewport(viewport);
-            cmd.SetGlobalTexture(SceneTex, _scene);
-            cmd.SetGlobalTexture(AuxTex, _aux);
+            cmd.SetGlobalTexture(SceneTex, t.Scene);
+            cmd.SetGlobalTexture(AuxTex, t.Aux);
             float reach = Mathf.Max(1, Mathf.Round((float)h / Mathf.Max(f.Height, 1) / f.Overscan + .25f));
             cmd.SetGlobalVector(Ink, new Vector4(reach, .012f, 1, 0));
             cmd.SetGlobalVector(InkColour, InkTone);
@@ -560,10 +593,10 @@ namespace FFXU.Runtime.RoomMap
             if (_gateMesh != null) cmd.DrawMesh(_gateMesh, Matrix4x4.identity, _gate, 0, 0);
             Graphics.ExecuteCommandBuffer(cmd);
 
-            _baseViewProjection = projection * view;
-            _basePlane = f.Pose.Target.y;
-            _baseWidth = w; _baseHeight = h;
-            HasBase = true;
+            t.BaseViewProjection = projection * view;
+            t.BasePlane = f.Pose.Target.y;
+            t.BaseWidth = w; t.BaseHeight = h;
+            t.HasBase = true;
         }
 
         /// <summary>The ground plane (x, z, 1) at height <paramref name="h"/> to clip x, y, w.</summary>
@@ -581,26 +614,29 @@ namespace FFXU.Runtime.RoomMap
         /// The frame's picture: the room's picture carried into this pose (exact for the ground at the pose's
         /// target height), the markers filled into <see cref="Markers"/> (pixels from the centre), and the frame.
         /// </summary>
-        public void DrawPicture(in MapFrame f)
+        public void DrawPicture(in MapFrame f) => DrawPicture(_live, f);
+
+        /// <summary>The same draw into another set of targets (the public ones draw <see cref="_live"/>).</summary>
+        private void DrawPicture(Targets t, in MapFrame f)
         {
-            if (!Ready || _final == null || _base == null || !HasBase) return;
-            int w = Mathf.Min(f.Width, _final.width), h = Mathf.Min(f.Height, _final.height);
-            var viewport = Centred(_final, w, h);
+            if (!Ready || t.Final == null || t.Base == null || !t.HasBase) return;
+            int w = Mathf.Min(f.Width, t.Final.width), h = Mathf.Min(f.Height, t.Final.height);
+            var viewport = Centred(t.Final, w, h);
             var current = f;
             current.Overscan = 1;
             var viewProjection = Project(current, (float)w / h) * f.Pose.View;
-            var homography = PlaneToClip(_baseViewProjection, _basePlane) * PlaneToClip(viewProjection, _basePlane).inverse;
+            var homography = PlaneToClip(t.BaseViewProjection, t.BasePlane) * PlaneToClip(viewProjection, t.BasePlane).inverse;
             Markers.Upload();
             var cmd = _cmd;
             cmd.Clear();
-            cmd.SetRenderTarget(_final, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
-            if (w != _final.width || h != _final.height) cmd.ClearRenderTarget(false, true, Color.clear);
+            cmd.SetRenderTarget(t.Final, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
+            if (w != t.Final.width || h != t.Final.height) cmd.ClearRenderTarget(false, true, Color.clear);
             cmd.SetViewport(viewport);
             cmd.SetGlobalVector(Back, BackColour);
             cmd.SetGlobalVector(Viewport, new Vector4(viewport.x, viewport.y, viewport.width, viewport.height));
-            cmd.SetGlobalTexture(BaseTex, _base);
+            cmd.SetGlobalTexture(BaseTex, t.Base);
             cmd.SetGlobalMatrix(Homography, homography);
-            cmd.SetGlobalVector(BaseUv, new Vector4(.5f * _baseWidth / _base.width, .5f * _baseHeight / _base.height, 1f / _baseWidth, 1f / _baseHeight));
+            cmd.SetGlobalVector(BaseUv, new Vector4(.5f * t.BaseWidth / t.Base.width, .5f * t.BaseHeight / t.Base.height, 1f / t.BaseWidth, 1f / t.BaseHeight));
             cmd.SetViewProjectionMatrices(Matrix4x4.identity, Matrix4x4.identity);
             cmd.DrawMesh(_quad, Matrix4x4.identity, _composite, 0, 3);
             if (Markers.Count > 0)
@@ -613,15 +649,15 @@ namespace FFXU.Runtime.RoomMap
             cmd.DrawProcedural(Matrix4x4.identity, _composite, 1, MeshTopology.Triangles, 3);
             cmd.DrawProcedural(Matrix4x4.identity, _composite, 2, MeshTopology.Triangles, 3);
             Graphics.ExecuteCommandBuffer(cmd);
-            HasPicture = true;
+            t.HasPicture = true;
         }
 
         /// <summary>The picture's part of its texture (the frame is centred in it).</summary>
         public Rect PictureUv(int width, int height)
         {
-            if (_final == null) return new Rect(0, 0, 1, 1);
-            float w = Mathf.Min(width, _final.width), h = Mathf.Min(height, _final.height);
-            return new Rect((_final.width - w) * .5f / _final.width, (_final.height - h) * .5f / _final.height, w / _final.width, h / _final.height);
+            if (_live.Final == null) return new Rect(0, 0, 1, 1);
+            float w = Mathf.Min(width, _live.Final.width), h = Mathf.Min(height, _live.Final.height);
+            return new Rect((_live.Final.width - w) * .5f / _live.Final.width, (_live.Final.height - h) * .5f / _live.Final.height, w / _live.Final.width, h / _live.Final.height);
         }
 
         /// <summary>The markers' shapes as sprites in a row (the legend's icons): our own vector art, drawn once.</summary>
@@ -669,7 +705,7 @@ namespace FFXU.Runtime.RoomMap
         {
             SetRoom(null);
             SetWalk(null);
-            Release(ref _scene); Release(ref _aux); Release(ref _base); Release(ref _final);
+            _live.Dispose(); _still.Dispose();
             Markers.Dispose();
             if (_probe != null) DestroyObject(_probe);
             _cmd.Release();

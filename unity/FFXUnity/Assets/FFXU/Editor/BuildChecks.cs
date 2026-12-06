@@ -62,6 +62,7 @@ namespace FFXU.Editor
             if (report.summary.result != BuildResult.Succeeded)
                 throw new InvalidOperationException($"FFXU build {platform}: {report.summary.result} ({report.summary.totalErrors} errors)");
             Debug.Log($"FFXU build {platform}: {report.summary.result} ({report.summary.totalErrors} errors)");
+            WriteBuildInfo(directory, platform);
         }
 
         /// <summary>
@@ -108,6 +109,41 @@ namespace FFXU.Editor
                 AssetDatabase.SaveAssets();
                 Debug.Log($"FFXU backend: restored {_backend}");
             }
+        }
+
+        /// <summary>
+        /// Lane B111 (pause-info): <c>ffxu-build.txt</c> beside the player, for the in-game bug report: the build's number (the
+        /// release's, from a <c>.build/release-NNN</c> folder; else "dev"), the commit built and whether the game's code was
+        /// clean at HEAD. Best effort: a player without the file says "unknown".
+        /// </summary>
+        private static void WriteBuildInfo(string directory, string platform)
+        {
+            try
+            {
+                string number = "dev";
+                var release = System.Text.RegularExpressions.Regex.Match(directory, @"release-(\d+)[/\\]");
+                if (release.Success) number = release.Groups[1].Value;
+                string commit = Git(ProjectRoot, "rev-parse --short=8 HEAD");
+                string changes = Git(ProjectRoot, "status --porcelain --untracked-files=no -- Assets :/native");
+                int dirty = 0;
+                foreach (string line in changes.Split('\n')) if (line.Trim().Length != 0) dirty++;
+                if (commit.Length == 0) commit = "unknown";
+                File.WriteAllText(Path.Combine(directory, "ffxu-build.txt"),
+                    $"number {number}\ncommit {commit}\ndirty {(dirty == 0 && commit != "unknown" ? "no" : "yes")}\nplatform {platform}\nbuilt {DateTime.UtcNow:yyyy-MM-dd'T'HH:mm:ss'Z'}\n");
+            }
+            catch (Exception error) { Debug.LogWarning($"FFXU build info not written: {error.Message}"); }
+        }
+
+        private static string Git(string directory, string arguments)
+        {
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "git", Arguments = arguments, WorkingDirectory = directory, UseShellExecute = false,
+                RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
+            });
+            string output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit(5000);
+            return process.ExitCode == 0 ? output.Trim() : "";
         }
 
         public static void GenerateProjectFiles() => Run(() =>
