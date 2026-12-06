@@ -58,6 +58,25 @@ sync_mirror() {
     printf 'Unity project is open elsewhere or a mirror was asked for: using %s\n' "$mirror" >&2
     project="$mirror"
 }
+# FFXU_BACKEND=il2cpp (lane B78). IL2CPP's Linux build looks for Unity's sysroot and toolchain packages
+# (com.unity.toolchain.linux-x86_64-linux, com.unity.sdk.linux-x86_64), which need a Hub sign-in to download. They only
+# answer the editor's "is there a toolchain" check: the build itself fetches its pinned LLVM 15 and glibc 2.35 sysroot
+# from Unity's public artifact server into ~/.local/share/unity3d/cache/sysroots, without a sign-in. So
+# Assets/FFXU/Editor/Il2CppHostToolchain.cs answers the check (Unity's public Sysroot API), enabled by
+# FFXU_IL2CPP_TOOLCHAIN, and this folder holds what that LLVM's ld.lld can't find on a newer distribution:
+# libxml2.so.2 (Ubuntu 26.04 has libxml2.so.16; lld only links against it, it reads no XML when linking a player).
+il2cpp_host_toolchain() {
+    local dir="$scratch/il2cpp-toolchain" libs xml
+    rm -rf "$dir"; mkdir -p "$dir/lib"
+    libs=$(ldconfig -p)   # read whole: a pipe into grep -q/awk exit breaks under pipefail (SIGPIPE)
+    if ! grep -q 'libxml2\.so\.2 ' <<<"$libs"; then
+        xml=$(awk '/libxml2\.so\.[0-9]+ .*x86-64/ {print $NF; exit}' <<<"$libs")
+        [[ -n $xml ]] || { printf 'IL2CPP: no libxml2 on this machine (Unity'"'"'s ld.lld needs one).\n' >&2; exit 1; }
+        ln -s "$xml" "$dir/lib/libxml2.so.2"
+    fi
+    export FFXU_IL2CPP_TOOLCHAIN=$dir LD_LIBRARY_PATH="$dir/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    printf 'IL2CPP toolchain: Unity'"'"'s pinned LLVM and sysroot; compatibility libraries in %s\n' "$dir/lib"
+}
 run_method() {
     local log="$scratch/unity-$1.log" status=0
     # A unique log avoids stale compiler diagnostics and keeps concurrent callers
@@ -129,6 +148,7 @@ case ${1:-} in
             *) printf 'FFXU_BACKEND=%s: use mono or il2cpp.\n' "$backend" >&2; exit 2 ;;
         esac
         export FFXU_BACKEND=$backend
+        [[ $backend == il2cpp ]] && il2cpp_host_toolchain
         case $2 in
             win64) run_method BuildWindows64 'build win64: Succeeded' ;;
             linux64)
