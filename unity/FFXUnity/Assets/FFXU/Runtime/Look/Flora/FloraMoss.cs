@@ -79,7 +79,7 @@ namespace FFXU.Runtime.Looks.Flora
         /// ships all return false; Besaid, Kilika Woods (<c>klyt00/01</c>), and Mi'ihen/Djose return true.
         /// </summary>
         public static bool IsNaturalRoom(int plantParts, int plantTriangles, int groundParts) =>
-            groundParts > 0 || (plantTriangles >= 3000 && plantParts >= 6);
+            groundParts >= 2 || (plantTriangles >= 3000 && plantParts >= 6);
 
         /// <summary>
         /// Computes room-wide moss wetness (0..1) from real natural vegetation rather than water alone.

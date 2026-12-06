@@ -119,13 +119,16 @@ def texture_measures(image, cutoff):
     n = max(1, len(kept))
     row_sum, col_sum = [0.0] * 64, [0.0] * 64
     row_cnt, col_cnt = [0] * 64, [0] * 64
+    lum_map = [0.0] * (64 * 64)
     lum_sum = lum_sq = 0.0
     for y in range(64):
         for x in range(64):
-            r, g, b, a = pixels[y * 64 + x]
+            idx = y * 64 + x
+            r, g, b, a = pixels[idx]
             if a < cutoff * 255:
                 continue
             lum = 0.299 * r + 0.587 * g + 0.114 * b
+            lum_map[idx] = lum
             lum_sum += lum
             lum_sq += lum * lum
             row_sum[y] += lum
@@ -138,8 +141,26 @@ def texture_measures(image, cutoff):
         row_var = sum(((row_sum[i] / row_cnt[i]) - mean_lum) ** 2 * row_cnt[i] for i in range(64) if row_cnt[i])
         col_var = sum(((col_sum[i] / col_cnt[i]) - mean_lum) ** 2 * col_cnt[i] for i in range(64) if col_cnt[i])
         axis_structure = min(1.0, max(row_var, col_var) / (n * tot_var))
+        hc = vc = 0.0
+        hn = vn = 0
+        for y in range(64):
+            for x in range(64):
+                idx = y * 64 + x
+                if not alpha[idx]:
+                    continue
+                d = lum_map[idx] - mean_lum
+                hx = y * 64 + (63 - x)
+                if alpha[hx]:
+                    hc += d * (lum_map[hx] - mean_lum)
+                    hn += 1
+                vy = (63 - y) * 64 + x
+                if alpha[vy]:
+                    vc += d * (lum_map[vy] - mean_lum)
+                    vn += 1
+        mirror_symmetry = max(0.0, min(1.0, max(hc / max(1, hn), vc / max(1, vn)) / tot_var))
     else:
         axis_structure = 0.0
+        mirror_symmetry = 0.0
     return {
         "cut_share": round(cut_share, 3),
         "ragged": round(ragged, 2),
@@ -147,6 +168,7 @@ def texture_measures(image, cutoff):
         "yellow_green_share": round((green + yellow) / n, 3),
         "mean_rgb": [round(c / n) for c in mean],
         "axis_structure": round(axis_structure, 3),
+        "mirror_symmetry": round(mirror_symmetry, 3),
     }
 
 
@@ -201,7 +223,8 @@ def classify(m):
     # ground grass: a level, uncut organic surface whose texture is mostly green and saturated (not cloth, rug, or sand)
     green = m["texture"]["green_share"] if m["texture"] else 0
     axis_struct = m["texture"].get("axis_structure", 0) if m["texture"] else 0
-    if not cut and greenish > .45 and green > .15 and saturation > .35 and upright < .35 and axis_struct < .42:
+    mirror_sym = m["texture"].get("mirror_symmetry", 0) if m["texture"] else 0
+    if not cut and greenish > .45 and green > .15 and saturation > .35 and upright < .35 and axis_struct < .42 and mirror_sym < .53:
         return "ground-grass"
     return "other"
 

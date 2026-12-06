@@ -1083,13 +1083,13 @@ namespace FFXU.Runtime.Looks.Foliage
                 x.TwoSided = info.Cull < .5f;
                 if (info.TextureIndex >= 0 && info.TextureIndex < tileCache.Length && tileCache[info.TextureIndex] is { } texels)
                     FoliageRules.MeasureTexture(texels, ProbeSize, info.AlphaThreshold, ref x);
-                if (LegacyPlacement) x.AxisStructure = 0f;
+                if (LegacyPlacement) { x.AxisStructure = 0f; x.MirrorSymmetry = 0f; }
                 var kind = FoliageRules.Classify(x);
                 output.MatKinds[mi] = kind;
                 if (placementLogs != null && !x.Cut && x.YellowGreenShare > FoliageRules.GroundGreenish && x.GreenShare > FoliageRules.GroundGreen
                     && x.Saturation > FoliageRules.GroundSaturation && x.UprightShare < FoliageRules.GroundMaxUpright)
                 {
-                    placementLogs.Add($"ffx flora place: {setup.Room} ground mat {info.Name}: kind={kind} tris={x.Triangles} g={x.GreenShare:F2} yg={x.YellowGreenShare:F2} sat={x.Saturation:F2} up={x.UprightShare:F2} ax={x.AxisStructure:F2} y=[{output.MatMinY[mi]:F1},{output.MatMaxY[mi]:F1}]");
+                    placementLogs.Add($"ffx flora place: {setup.Room} ground mat {info.Name}: kind={kind} tris={x.Triangles} g={x.GreenShare:F2} yg={x.YellowGreenShare:F2} sat={x.Saturation:F2} up={x.UprightShare:F2} ax={x.AxisStructure:F2} sym={x.MirrorSymmetry:F2} y=[{output.MatMinY[mi]:F1},{output.MatMaxY[mi]:F1}]");
                 }
                 if (kind is FoliageKind.Leaf or FoliageKind.Grass or FoliageKind.Frond or FoliageKind.SeaPlant)
                 {
@@ -1756,7 +1756,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 bool nearMiss = k == FoliageKind.None && x.Triangles > 0 && ((x.Cut && x.CutShare > .08f) || (!x.Cut && x.YellowGreenShare > .25f));
                 if (k == FoliageKind.None && !nearMiss) continue;
                 bool under = WaterLevel is { } wlvl && minY < wlvl - 1f;
-                sb.AppendLine($"  audit mat {(nearMiss ? "MISS" : k.ToString()),-6} tris={x.Triangles,4} cut={(x.Cut ? 1 : 0)} 2s={(x.TwoSided ? 1 : 0)} csh={x.CutShare:F2} rag={x.Ragged:F1} g={x.GreenShare:F2} yg={x.YellowGreenShare:F2} sat={x.Saturation:F2} up={x.UprightShare:F2} ax={x.AxisStructure:F2} h={x.Height:F1} y=[{minY:F0},{maxY:F0}] uw={(under ? 1 : 0)} {kv.Key.name}");
+                sb.AppendLine($"  audit mat {(nearMiss ? "MISS" : k.ToString()),-6} tris={x.Triangles,4} cut={(x.Cut ? 1 : 0)} 2s={(x.TwoSided ? 1 : 0)} csh={x.CutShare:F2} rag={x.Ragged:F1} g={x.GreenShare:F2} yg={x.YellowGreenShare:F2} sat={x.Saturation:F2} up={x.UprightShare:F2} ax={x.AxisStructure:F2} sym={x.MirrorSymmetry:F2} h={x.Height:F1} y=[{minY:F0},{maxY:F0}] uw={(under ? 1 : 0)} {kv.Key.name}");
             }
             return sb.ToString();
         }

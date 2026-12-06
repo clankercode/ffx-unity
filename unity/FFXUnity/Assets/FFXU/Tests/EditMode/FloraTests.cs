@@ -199,6 +199,7 @@ namespace FFXU.Tests.EditMode
             Assert.That(FloraMoss.RoomWetness(hasWater: true, plantParts: 2, plantTriangles: 2004, groundParts: 0), Is.EqualTo(0f), "ptkl16 residential boardwalk");
             Assert.That(FloraMoss.RoomWetness(hasWater: false, plantParts: 11, plantTriangles: 1470, groundParts: 0), Is.EqualTo(0f), "klyt03 temple plaza");
             Assert.That(FloraMoss.IsNaturalRoom(plantParts: 2, plantTriangles: 1084, groundParts: 0), Is.False, "Kilika town room");
+            Assert.That(FloraMoss.IsNaturalRoom(plantParts: 2, plantTriangles: 5803, groundParts: 1), Is.False, "Luca Square plaza with one manicured planter");
             // Besaid, Kilika Woods & Mi'ihen outdoor vegetated rooms keep moss and bushes
             Assert.That(FloraMoss.RoomWetness(hasWater: true, plantParts: 15, plantTriangles: 7471, groundParts: 1), Is.EqualTo(1f));
             Assert.That(FloraMoss.RoomWetness(hasWater: false, plantParts: 8, plantTriangles: 3756, groundParts: 9), Is.GreaterThan(.7f));
