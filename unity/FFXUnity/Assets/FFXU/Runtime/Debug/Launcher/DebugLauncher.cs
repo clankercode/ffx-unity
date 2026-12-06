@@ -124,7 +124,7 @@ namespace FFXU.Runtime.DebugTools
             if (!_built && !Build(ui.GetComponent<UIDocument>()?.rootVisualElement)) return;
             _open = true;
             if (!_captured) { _captured = true; host.Capture(this, true); }
-            _layer!.BringToFront();
+            UiOrder.Forward(_layer!); // over another panel opened since; nothing when already on top
             Ui.Show(_layer, true);
             _version = -1; _repeatDir = 0; _said = "";
             Present();
@@ -161,7 +161,7 @@ namespace FFXU.Runtime.DebugTools
             _layer.style.position = Position.Absolute;
             _layer.style.left = 0; _layer.style.right = 0; _layer.style.top = 0; _layer.style.bottom = 0;
             if (Resources.Load<StyleSheet>("pc-menu") is { } style) _layer.styleSheets.Add(style);
-            root.Add(_layer);
+            UiOrder.AddFront(root, _layer); // lane B123: a front layer, never moved behind
             // the operations menu's shell, at the lower left like a start menu, so the world stays in view
             var box = Ui.Panel(_layer, "debug-launcher");
             box.AddToClassList("pc-shell");
