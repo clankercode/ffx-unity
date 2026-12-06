@@ -68,6 +68,25 @@ namespace FFXU.Runtime.Looks.Fire
         private readonly MaterialPropertyBlock[] _lightBlocks = new MaterialPropertyBlock[MaxFires];
         private readonly List<FireSource> _extraFires = new List<FireSource>(FireDetector.MaxDetected);
 
+        /// <summary>Lane B97: consecutive captures without an effect's draws before its anchored flame is dropped.</summary>
+        internal const int MissCapturesToDrop = 3;
+
+        private struct TrackedFire
+        {
+            public string? Id;
+            public FireAnchor Anchor;
+            public FireSource Template;
+            public int MissedCaptures;
+            public bool SeenThisCapture;
+            public bool Active;
+        }
+
+        private readonly TrackedFire[] _tracked = new TrackedFire[FireDetector.MaxDetected];
+        private int _trackedCount;
+        private EffectDrawView? _cachedDraw;
+        private Func<int, string?>? _cachedIdOf;
+        private int _lastCampfireRevision = -1;
+
         private readonly LightPass _lightPass;
         private readonly FlamePass _flamePass;
         private readonly Action<ScriptableRenderContext, Camera> _enqueue;
@@ -82,7 +101,7 @@ namespace FFXU.Runtime.Looks.Fire
         private bool _hooked;
         private bool _disposed;
         private bool _campfireActive;
-        private bool _campfireAnchored;
+        private FireAnchor _campfireAnchor;
         private FireSource _campfire;
         private int _sourceCount;
         private int _vertexCount;
@@ -101,6 +120,12 @@ namespace FFXU.Runtime.Looks.Fire
             basePos = _campfire.Base;
             return _campfireActive;
         }
+        internal int CopyActiveSources(FireSource[] dest)
+        {
+            int n = Math.Min(_sourceCount, dest.Length);
+            Array.Copy(_sources, dest, n);
+            return n;
+        }
         public override int Started => _started;
         public override int Showing => _sourceCount;
         public override string Describe() => $"{_sourceCount} fire(s) base={_campfire.Base} r={_campfire.Radius:F2} h={_campfire.Height:F2}, {_vertexCount} verts, flame passes {FlamePassFrames}, light passes {LightPassFrames}";
@@ -113,11 +138,162 @@ namespace FFXU.Runtime.Looks.Fire
             for (int i = 0; i < MaxFires; i++) _lightBlocks[i] = new MaterialPropertyBlock();
         }
 
-        internal void SetExtraFires(List<FireSource> extras)
+        internal void ClearExtraFires()
         {
             _extraFires.Clear();
+            _trackedCount = 0;
+            for (int i = 0; i < _tracked.Length; i++)
+            {
+                _tracked[i].Active = false;
+                _tracked[i].Id = null;
+                _tracked[i].Anchor.Reset();
+                _tracked[i].MissedCaptures = 0;
+                _tracked[i].SeenThisCapture = false;
+            }
+        }
+
+        /// <summary>
+        /// Stops drawing extra fires without wiping their settled room anchors (used when toggling Classic/Remastered
+        /// via F7 in the same room so toggling back restores the exact locked bases even on a held update).
+        /// Primes parked slots to expire on the first miss upon resume so fires that went out during Classic do not
+        /// reappear as ghost flames.
+        /// </summary>
+        internal void SuspendExtraFires()
+        {
+            _extraFires.Clear();
+            for (int i = 0; i < _tracked.Length; i++)
+                if (_tracked[i].Active) _tracked[i].MissedCaptures = MissCapturesToDrop - 1;
+            _sourceCount = 0;
+            _vertexCount = _indexCount = 0;
+        }
+
+        /// <summary>Wipes every settled room anchor (campfire and extra fires) on room change or teardown.</summary>
+        internal void ResetAnchors()
+        {
+            _campfireActive = false;
+            _campfireAnchor.Reset();
+            _lastCampfireRevision = -1;
+            ClearExtraFires();
+            _sourceCount = 0;
+            _vertexCount = _indexCount = 0;
+        }
+
+        /// <summary>Whether <paramref name="id"/> currently has a tracked anchor slot in this room.</summary>
+        internal bool HasTracked(string id)
+        {
+            for (int i = 0; i < _tracked.Length; i++)
+                if (_tracked[i].Active && string.Equals(_tracked[i].Id, id, StringComparison.Ordinal)) return true;
+            return false;
+        }
+
+        internal void SetExtraFires(List<FireSource> extras)
+        {
+            ClearExtraFires();
             int n = Math.Min(extras.Count, FireDetector.MaxDetected);
             for (int i = 0; i < n; i++) _extraFires.Add(extras[i]);
+        }
+
+        /// <summary>
+        /// Lane B97: feeds the latest capture's detected fires into per-id <see cref="FireAnchor"/> slots so fixed
+        /// torches/braziers hold still across game speeds while genuinely moving emitters follow smoothly.
+        /// Expires stale slots before inserting new fires (evicting the stalest unseen slot if full) so a newly
+        /// detected fire whose classic card is about to be hidden always gets an active slot.
+        /// </summary>
+        internal void UpdateExtraFires(List<string> ids, List<FireObservation> observations, List<FireSource> templates)
+        {
+            for (int i = 0; i < _tracked.Length; i++)
+                if (_tracked[i].Active) _tracked[i].SeenThisCapture = false;
+
+            int count = Math.Min(Math.Min(ids.Count, FireDetector.MaxDetected), Math.Min(observations.Count, templates.Count));
+            uint matchedMask = 0u;
+
+            // Pass 1: match already-tracked fires.
+            for (int i = 0; i < count; i++)
+            {
+                string id = ids[i];
+                for (int s = 0; s < _tracked.Length; s++)
+                {
+                    if (_tracked[s].Active && string.Equals(_tracked[s].Id, id, StringComparison.Ordinal))
+                    {
+                        _tracked[s].Anchor.Observe(observations[i]);
+                        _tracked[s].Template = templates[i];
+                        _tracked[s].SeenThisCapture = true;
+                        _tracked[s].MissedCaptures = 0;
+                        matchedMask |= 1u << i;
+                        break;
+                    }
+                }
+            }
+
+            // Pass 2: expire unseen slots that reached MissCapturesToDrop before inserting newcomers.
+            for (int s = 0; s < _tracked.Length; s++)
+            {
+                if (!_tracked[s].Active || _tracked[s].SeenThisCapture) continue;
+                _tracked[s].MissedCaptures++;
+                if (_tracked[s].MissedCaptures >= MissCapturesToDrop)
+                {
+                    _tracked[s].Active = false;
+                    _tracked[s].Id = null;
+                    _tracked[s].Anchor.Reset();
+                    _tracked[s].MissedCaptures = 0;
+                }
+            }
+
+            // Pass 3: insert unmatched newcomers into free slots (or evict the stalest unseen slot if full).
+            for (int i = 0; i < count; i++)
+            {
+                if ((matchedMask & (1u << i)) != 0u) continue;
+                int slot = -1;
+                for (int s = 0; s < _tracked.Length; s++)
+                {
+                    if (!_tracked[s].Active) { slot = s; break; }
+                }
+                if (slot < 0)
+                {
+                    int worstMiss = -1;
+                    for (int s = 0; s < _tracked.Length; s++)
+                    {
+                        if (_tracked[s].Active && !_tracked[s].SeenThisCapture && _tracked[s].MissedCaptures > worstMiss)
+                        {
+                            worstMiss = _tracked[s].MissedCaptures;
+                            slot = s;
+                        }
+                    }
+                }
+                if (slot < 0) continue;
+
+                _tracked[slot].Id = ids[i];
+                _tracked[slot].Template = templates[i];
+                _tracked[slot].Anchor.Reset();
+                _tracked[slot].Anchor.Observe(observations[i]);
+                _tracked[slot].Active = true;
+                _tracked[slot].SeenThisCapture = true;
+                _tracked[slot].MissedCaptures = 0;
+            }
+
+            _trackedCount = 0;
+            for (int s = 0; s < _tracked.Length; s++)
+                if (_tracked[s].Active) _trackedCount++;
+
+            SyncTrackedToExtraFires(0f);
+        }
+
+        private void SyncTrackedToExtraFires(float dt)
+        {
+            _extraFires.Clear();
+            for (int i = 0; i < _tracked.Length; i++)
+            {
+                if (!_tracked[i].Active) continue;
+                if (dt > 0f) _tracked[i].Anchor.Step(dt);
+                ref var anchor = ref _tracked[i].Anchor;
+                var src = _tracked[i].Template;
+                src.Base = anchor.Base;
+                src.Radius = anchor.Radius;
+                src.Height = anchor.Height;
+                src.LightRadius = FireDetector.LightRadiusFor(anchor.Radius);
+                src.LightReach = FireDetector.LightReachFor(anchor.Radius);
+                _extraFires.Add(src);
+            }
         }
 
         public override void OnStart(string id, in EffectContext c)
@@ -125,7 +301,7 @@ namespace FFXU.Runtime.Looks.Fire
             if (id != CampfireKey) return;
             _campfireActive = true;
             _started++;
-            UpdateCampfireBounds(c.Anchor);
+            UpdateCampfireBounds(c.Anchor, 0f);
         }
 
         public override void OnStop(string id, in EffectContext c)
@@ -139,7 +315,7 @@ namespace FFXU.Runtime.Looks.Fire
             if (id == CampfireKey)
             {
                 _campfireActive = true;
-                UpdateCampfireBounds(c.Anchor);
+                UpdateCampfireBounds(c.Anchor, c.Dt);
             }
             if (id != null && id != CampfireKey) return;
 
@@ -151,6 +327,8 @@ namespace FFXU.Runtime.Looks.Fire
                 _vertexCount = _indexCount = 0;
                 return;
             }
+
+            if (_trackedCount > 0) SyncTrackedToExtraFires(c.Dt);
 
             _sourceCount = 0;
             if (_campfireActive) _sources[_sourceCount++] = _campfire;
@@ -174,45 +352,62 @@ namespace FFXU.Runtime.Looks.Fire
             Build(camera, gamma);
         }
 
-        private void UpdateCampfireBounds(in Matrix4x4 anchor)
+        private Func<int, string?> GetIdOf(EffectDrawView draw)
         {
-            Vector3 basePos = anchor.GetColumn(3);
-            float radius = 2.5f;
-            float height = 5.8f;
-            var draw = EffectsRuntime.Instance?.Draw;
-            if (draw != null && FireDetector.MeasureEffect(draw.Capture, draw.IdOf, CampfireKey, out var measuredBase, out float r, out float h))
+            if (!ReferenceEquals(_cachedDraw, draw) || _cachedIdOf == null)
             {
-                basePos = measuredBase;
-                radius = r;
-                height = h;
+                _cachedDraw = draw;
+                _cachedIdOf = draw.IdOf;
             }
-            else
-            {
-                basePos.y -= 2.0f;
-            }
+            return _cachedIdOf;
+        }
 
-            if (!_campfireAnchored)
+        private void UpdateCampfireBounds(in Matrix4x4 anchor, float dt)
+        {
+            var draw = EffectsRuntime.Instance?.Draw;
+            if (draw != null)
             {
-                _campfireAnchored = true;
-                _campfire = new FireSource
+                if (!_campfireAnchor.IsInitialized || draw.Revision != _lastCampfireRevision)
+                {
+                    if (FireDetector.MeasureEffect(draw.Capture, GetIdOf(draw), CampfireKey, out FireObservation obs))
+                    {
+                        _lastCampfireRevision = draw.Revision;
+                        _campfireAnchor.Observe(obs, latchBottom: false);
+                    }
+                }
+            }
+            if (!_campfireAnchor.IsInitialized)
+            {
+                Vector3 centre = anchor.GetColumn(3);
+                Vector3 basePos = centre;
+                basePos.y -= 2.0f;
+                const float r = 2.5f;
+                const float h = 5.8f;
+                var fallback = new FireObservation
                 {
                     Base = basePos,
-                    Radius = radius,
-                    Height = height,
-                    LightRadius = CampfireLightRadius,
-                    LightReach = CampfireLightReach,
-                    Intensity = 0.92f,
-                    LightPower = 0.85f,
-                    Seed = 0x5A4E4B44u
+                    MinY = basePos.y - h * 0.08f,
+                    CenterY = centre.y,
+                    BaseOffsetY = h * 0.08f,
+                    Radius = r,
+                    Height = h
                 };
+                _campfireAnchor.Observe(fallback, latchBottom: false);
             }
-            else
+
+            _campfireAnchor.Step(dt);
+
+            _campfire = new FireSource
             {
-                // Keep the campfire rock-steady on the logs instead of bouncing when individual sparks spawn/expire.
-                _campfire.Base = Vector3.Lerp(_campfire.Base, basePos, 0.03f);
-                _campfire.Radius = Mathf.Lerp(_campfire.Radius, radius, 0.03f);
-                _campfire.Height = Mathf.Lerp(_campfire.Height, height, 0.03f);
-            }
+                Base = _campfireAnchor.Base,
+                Radius = _campfireAnchor.Radius,
+                Height = _campfireAnchor.Height,
+                LightRadius = CampfireLightRadius,
+                LightReach = CampfireLightReach,
+                Intensity = 0.92f,
+                LightPower = 0.85f,
+                Seed = 0x5A4E4B44u
+            };
         }
 
         private bool EnsureResources()
@@ -426,11 +621,16 @@ namespace FFXU.Runtime.Looks.Fire
 
         public override void Kill()
         {
-            _campfireActive = false;
-            _campfireAnchored = false;
-            _extraFires.Clear();
-            _sourceCount = 0;
-            _vertexCount = _indexCount = 0;
+            // During a live-look F7 switch to Classic, stop rendering immediately while keeping this room's locked
+            // anchors parked so toggling back to Remastered (including on a held update) restores the exact bases.
+            // On room change or standalone teardown, wipe every anchor cleanly.
+            if (LiveLook.Classic && LiveLook.ChangedFrame == Time.frameCount)
+            {
+                _campfireActive = false;
+                SuspendExtraFires();
+                return;
+            }
+            ResetAnchors();
         }
 
         public override void Dispose()
@@ -438,7 +638,9 @@ namespace FFXU.Runtime.Looks.Fire
             if (_disposed) return;
             _disposed = true;
             if (_hooked) { _hooked = false; RenderPipelineManager.beginCameraRendering -= _enqueue; }
-            Kill();
+            ResetAnchors();
+            _cachedDraw = null;
+            _cachedIdOf = null;
             CoreUtils.Destroy(_mesh);
             CoreUtils.Destroy(_cubeMesh);
             CoreUtils.Destroy(_material);

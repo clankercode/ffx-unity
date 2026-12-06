@@ -35,8 +35,9 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
 6. **The machine is shared and short on memory.** Every heavy command (cargo, the Unity editor, a
    player, Godot, the game core) runs through `tools/capped.sh` (the shared 18 GB cap, no swap) with
    `nice -n 15` (`tools/unity.sh` and `tools/native.sh` do both; other projects' live tests stop when the
-   machine's load passes 30, 2026-12-04). **Two FFXU builds at a time** (`FFXU_BUILD_SLOTS` in
-   `tools/shared.sh`; the slice still caps them all at 8 cores and 18 GB). Cargo and Unity take a slot
+   machine's load passes 30, 2026-12-04). **Three FFXU builds at a time** (`FFXU_BUILD_SLOTS` in
+   `tools/shared.sh`, the owner, 2026-12-06; each job gets 3 cores (`FFXU_CPU_QUOTA`), cargo 4 jobs, a Unity
+   editor 2 job workers, and the slice caps them all together at 8 cores and 18 GB). Cargo and Unity take a slot
    (`tools/native.sh`, `tools/unity.sh` and `tools/capped.sh cargo|unity`; "Waiting for another FFXU build"
    means every slot is taken). Never bypass it. Never kill a process you did not start, and kill yours by
    exact PID. Player runs are not this lock: they go through `tools/xleft.sh`, on x-left or hidden on this

@@ -628,6 +628,17 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Lua mods passed their self-test under IL2CPP. Answer "switch" or "stay on Mono"; the steps to switch are in
     `docs/lanes/BACKLOG.md` (IL2CPP entry).
     Result:
+90. **The room map shows all of Kilika and Besaid again** (lane B96 `minimap-kilika`; landed 7be9d705; next build).
+    In Remastered, the room map dropped most docks, huts, stairs and the woods' path to Pilgrimage Road (the moss
+    look swapped their materials). Open the room map in Kilika's dock and woods and in Besaid's village, both looks:
+    is every building, bridge and stair there? The map now blurs the scene behind it like the Esc menu. Developer
+    builds show "Map N · room" beside the title (Settings › Interface › Show room number; off in release builds).
+    Result:
+91. **Kilika's torches hold still at game speed ×2 and ×4** (lane B97 `torch-bob`; landed 67a0253b; next build).
+    The Remastered flames on Kilika's dock and square torches bobbed up and down at higher game speeds; they now sit
+    on their bowls at every speed. Walk Kilika's dock at ×1, ×2 and ×4: do the flames stay on their torches, and does
+    F7 to Classic and back leave them in place?
+    Result:
 
 ## Done
 
