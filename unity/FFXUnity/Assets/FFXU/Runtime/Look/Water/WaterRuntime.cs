@@ -171,7 +171,8 @@ namespace FFXU.Runtime.Looks.Water
         private VisibilityPass? _visPass;
         private WaterRules.Visibility _vis = WaterRules.Visibility.Unknown;
         private int _visGeneration, _visPending;
-        private bool _visWanted;
+        private bool _visWanted, _wasPlanar;
+        private int _lastPixelW, _lastPixelH;
         private Vector3 _lastEye, _lastFwd;
         private bool _hadEye;
         private float _shownSince = float.NaN;
@@ -280,6 +281,8 @@ namespace FFXU.Runtime.Looks.Water
             _partsRef = null;
             _mirroredScanned = false;
             _applied = ((WaterLook)(-1), default, -1);
+            _wasPlanar = false;
+            _visWanted = false;
             ResetVisibility();
         }
 
@@ -430,7 +433,7 @@ namespace FFXU.Runtime.Looks.Water
             bool planar = look == WaterLook.ClearReflections && Method == WaterReflectionMethod.Planar
                 && _plane != null && !underwater && !MirrorHeld;
             if (planar && !_mirroredScanned) ScanMirrored(world);
-            if (planar) HideMirrored(); else ShowMirrored();
+            if (planar) HideMirrored(); else { ShowMirrored(); _visWanted = false; }
             bool needDepth = !LiveLook.Classic && look != WaterLook.Classic && _materials.Count > 0
                 && Media.MovieView.Instance is not { PictureVisible: true };
             SyncCameraDepth(needDepth);
@@ -477,15 +480,30 @@ namespace FFXU.Runtime.Looks.Water
 
         private void BeforeRender()
         {
-            if (_renderingMirror || MirrorFrame == Time.frameCount) return;
+            if (_renderingMirror || MirrorFrame == Time.frameCount || HiddenFrame == Time.frameCount) return;
             // re-sync in case F7 or a UI Toolkit click changed the setting after LateUpdate
             Sync();
             _visWanted = false;
             if (!OnDemandRendering.willCurrentFrameRender) return;
-            if (Media.MovieView.Instance is { PictureVisible: true } || IsUnderwater) return;
+            if (Media.MovieView.Instance is { PictureVisible: true } || IsUnderwater)
+            {
+                _wasPlanar = false;
+                return;
+            }
             var main = StateView3D.ClassicCamera;
             if (_plane is not { } plane || Look != WaterLook.ClearReflections || Method != WaterReflectionMethod.Planar
-                || main == null || !main.isActiveAndEnabled || main.pixelWidth <= 0 || main.pixelHeight <= 0 || MirrorHeld) return;
+                || main == null || !main.isActiveAndEnabled || main.pixelWidth <= 0 || main.pixelHeight <= 0 || MirrorHeld)
+            {
+                _wasPlanar = false;
+                return;
+            }
+            if (!_wasPlanar || main.pixelWidth != _lastPixelW || main.pixelHeight != _lastPixelH)
+            {
+                ResetVisibility();
+                _wasPlanar = true;
+                _lastPixelW = main.pixelWidth;
+                _lastPixelH = main.pixelHeight;
+            }
             if (!Wanted(main, plane)) { _visWanted = false; return; }
             // lane B127: the visibility test runs with the world camera this frame; its result comes back a frame or two
             // late. A camera cut starts over (drawn), so a new view's first frame has its mirror.
@@ -520,6 +538,7 @@ namespace FFXU.Runtime.Looks.Water
         {
             _vis = WaterRules.Visibility.Unknown;
             _visGeneration++;
+            _hadEye = false;
             _shownSince = float.NaN;
             _fadeIn = false;
             MirrorStrength = 1;
