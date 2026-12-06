@@ -97,6 +97,10 @@ namespace FFXU.Runtime
         // says. Command line: --foliage=off|low|high (on = high).
         public Looks.Foliage.FoliageQuality Foliage = Looks.Foliage.FoliageQuality.High;
 
+        // Lane R12 (kilika-woods): "Path detail: Off / On" on the Graphics page. Remastered only (--look=classic keeps
+        // it off); live-switchable (B67). Command line: --path-detail=on|off.
+        public bool PathDetail = true;
+
         // Lane R7 (shadows): "Shadows: Off / Low / High" on the Graphics page (0, 1, 2). Remastered only (--look=classic
         // draws none whatever this says). Command line: --shadows=off|low|high.
         public int Shadows = 2;

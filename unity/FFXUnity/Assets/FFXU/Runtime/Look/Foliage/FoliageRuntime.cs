@@ -48,22 +48,41 @@ namespace FFXU.Runtime.Looks.Foliage
             LiveLook.Classic ? "Off (classic look)"
             : Forced is { } f ? f + " (this run)" : settings.Foliage.ToString();
 
+        // Lane R12 (kilika-woods): live-switchable Path detail setting (--path-detail=on|off).
+        public static readonly bool? ForcedPathDetail = ParseBool(GameSettings.Arg("path-detail"));
+        public static bool? ParseBool(string? arg) => arg?.ToLowerInvariant() switch
+        {
+            "on" or "true" or "1" or "remastered" => true,
+            "off" or "false" or "0" or "classic" => false,
+            _ => null,
+        };
+        public static bool PathDetailEffective(UserSettings settings) =>
+            !LiveLook.Classic && (ForcedPathDetail ?? (Forced == FoliageQuality.Off ? false : settings.PathDetail));
+        public static bool PathDetailBuilt(UserSettings settings) =>
+            !LiveLook.ClassicOnly && (ForcedPathDetail ?? (Forced == FoliageQuality.Off ? false : settings.PathDetail));
+        public static string PathDetailLabel(UserSettings settings) =>
+            LiveLook.Classic ? "Off (classic look)"
+            : ForcedPathDetail is { } f ? (f ? "On" : "Off") + " (this run)" : (settings.PathDetail ? "On" : "Off");
+
         // ---- what the room has ----------------------------------------------------------------------------------------
 
         private sealed class Swap
         {
             public Renderer Renderer = null!;
-            public Material[] Classic = null!, Foliage = null!, WithMoss = null!;
+            public Material[] Classic = null!, Active = null!;
+            public Material[]? Foliage, WithMoss, PathMats;
             public Mesh? ClassicMesh, FoliageMesh;
             public MeshFilter? Filter;
             public SkinnedMeshRenderer? Skin;
             /// <summary>The submeshes drawn as foliage.</summary>
             public readonly List<int> Submeshes = new();
-            public bool HasPlants, HasMoss;
+            public bool HasPlants, HasMoss, HasPath;
         }
 
         private readonly Dictionary<Material, (FoliageKind Kind, Material? Look, FoliageMeasures Measures, float MinY, float MaxY)> _materials = new();
         private readonly Dictionary<Material, Material> _mossMaterials = new();
+        private readonly Dictionary<Material, (Color32[] Texels, PathTextureMeasures Measures)> _pathProbes = new();
+        private readonly Dictionary<Renderer, Swap> _swapByRenderer = new();
         private readonly List<string> _waterLog = new();
         private Vector4 _lastLight;
         private readonly List<Swap> _swaps = new();
@@ -73,13 +92,15 @@ namespace FFXU.Runtime.Looks.Foliage
         private FoliageGrass? _grass;
         private FloraDrawPass? _floraPass;
         private FloraMoss? _moss;
+        private FloraPathDetail? _pathDetail;
         private FloraGroundCover? _cover;
         private FloraBushes? _bushes;
         private FloraUnderwater? _underwater;
         private FloraDetail? _detail;
         private string _room = "";
         private FoliageQuality _applied = FoliageQuality.Off;
-        private bool _on, _shown = true;
+        private bool _appliedPathBuilt;
+        private bool _on, _pathActive, _shown = true, _pathShown = true;
         private Shader? _shader;
         private RenderTexture? _probe;
         private Texture2D? _probeRead;
@@ -91,6 +112,10 @@ namespace FFXU.Runtime.Looks.Foliage
         public int Blades => _grass?.Blades ?? 0;
         public int CoverCount => _cover?.Total ?? 0;
         public int MossMaterials => _moss?.MaterialCount ?? 0;
+        public int PathMaterials => _pathDetail?.MaterialCount ?? 0;
+        public int PavedStoneMaterials => _pathDetail?.PavedStoneCount ?? 0;
+        public int OvergrownPathMaterials => _pathDetail?.OvergrownPathCount ?? 0;
+        public double PathBakeMs => _pathDetail?.BakeMs ?? 0;
         public int BushCount => _bushes?.Total ?? 0;
         public int UnderwaterCount => _underwater?.Total ?? 0;
         public int DetailCount => _detail?.Total ?? 0;
@@ -98,6 +123,8 @@ namespace FFXU.Runtime.Looks.Foliage
         public string Census { get; private set; } = "";
         /// <summary>The main thread's time to set a room up, ms.</summary>
         public double SetupMs { get; private set; }
+        public double BuildGrassMs { get; private set; }
+        public bool SetupComplete => !_grassPending && !_pathPending;
 
         // ---- the clock and the wind ------------------------------------------------------------------------------------
 
@@ -146,6 +173,7 @@ namespace FFXU.Runtime.Looks.Foliage
             _grass?.Dispose();
             _floraPass?.Dispose();
             _moss?.Dispose();
+            _pathDetail?.Dispose();
             _cover?.Dispose();
             _bushes?.Dispose();
             _underwater?.Dispose();
@@ -154,6 +182,8 @@ namespace FFXU.Runtime.Looks.Foliage
             foreach (var m in _materials.Values) if (m.Look != null) Destroy(m.Look);
             _materials.Clear();
             _mossMaterials.Clear();
+            _pathProbes.Clear();
+            _swapByRenderer.Clear();
             if (_probe != null) { _probe.Release(); Destroy(_probe); }
             if (_probeRead != null) Destroy(_probeRead);
             if (Instance == this) Instance = null;
@@ -161,36 +191,45 @@ namespace FFXU.Runtime.Looks.Foliage
 
         /// <summary>The quality the run asks for now (a check may override it).</summary>
         public FoliageQuality? Override;
+        /// <summary>Runtime override for Path detail (used by self-checks for before/after pictures &amp; cost).</summary>
+        public bool? PathDetailOverride;
 
         private void LateUpdate()
         {
             var host = GameHost.Instance;
             var world = StateView3D.Instance;
-            var quality = Override ?? Built(UserSettings.Current);
+            var settings = UserSettings.Current;
+            var quality = Override ?? Built(settings);
+            bool pathBuilt = PathDetailOverride ?? PathDetailBuilt(settings);
             string room = world != null ? world.MapLevel : "";
             // lane B67: shown or handed back with the look (and the setting's Off), never rebuilt for it
-            bool show = Override != null || Effective(UserSettings.Current) != FoliageQuality.Off;
-            if (room != _room || quality != _applied)
+            bool show = Override != null || Effective(settings) != FoliageQuality.Off;
+            bool showPath = PathDetailOverride ?? PathDetailEffective(settings);
+            if (room != _room || quality != _applied || (pathBuilt && !_appliedPathBuilt))
             {
                 // a new room: its parts are new objects; the old room's copies go with it
                 Restore();
                 DropRoom();
                 _room = room;
                 _applied = quality;
-                if (quality != FoliageQuality.Off && world != null && room.StartsWith("/map/", StringComparison.Ordinal))
+                _appliedPathBuilt = pathBuilt;
+                if ((quality != FoliageQuality.Off || pathBuilt) && world != null && room.StartsWith("/map/", StringComparison.Ordinal))
                     SetRoom(world);
-                _shown = true;
+                _shown = show;
+                _pathShown = showPath;
+                Apply(show, showPath);
             }
-            if (show != _shown)
+            else if (show != _shown || showPath != _pathShown)
             {
                 _shown = show;
-                Apply(show);
+                _pathShown = showPath;
+                Apply(show, showPath);
             }
             Tick(host);
         }
 
         private float _density;
-        private bool _grassPending;
+        private bool _grassPending, _pathPending;
         private System.Threading.Tasks.Task<RoomMap.WalkGeometry?>? _floor;
 
         /// <summary>
@@ -305,21 +344,144 @@ namespace FFXU.Runtime.Looks.Foliage
             else
                 _detail?.Clear();
             double walkMs = _moss?.WalkFieldUploadMs ?? 0;
-            Debug.Log($"ffx foliage: {_room}: {Blades} blade(s) in {(_grass?.BuildMilliseconds ?? 0f):F1} ms (total {buildSw.Elapsed.TotalMilliseconds:F1} ms, walkField {walkMs:F1} ms, atlas px {FloraTextures.PixelBuildMs:F1} ms / up {FloraTextures.UploadMs:F1} ms), "
+            BuildGrassMs = buildSw.Elapsed.TotalMilliseconds;
+            // Stagger path normal/height baking onto the next frame so room setup never stacks into one hitch (B83)
+            _pathPending = _appliedPathBuilt && _pathProbes.Count > 0;
+            Debug.Log($"ffx foliage: {_room}: {Blades} blade(s) in {(_grass?.BuildMilliseconds ?? 0f):F1} ms (total {BuildGrassMs:F1} ms, walkField {walkMs:F1} ms, atlas px {FloraTextures.PixelBuildMs:F1} ms / up {FloraTextures.UploadMs:F1} ms), "
                 + $"{(_cover?.Ferns ?? 0)} fern(s) + {(_cover?.Clovers ?? 0)} clover(s), {(_bushes?.BushCount ?? 0)} bush(es) + {(_bushes?.FernCount ?? 0)} bush-fern(s), "
                 + $"{(_detail?.Flowers ?? 0)} flower(s) + {(_detail?.SeedHeads ?? 0)} seed(s) + {(_detail?.FallenLeaves ?? 0)} fallen leaf(s); "
                 + (floor != null && _grass != null ? $"{_grass.Lifted} off-ground left out [{string.Join(", ", _grass.Parts)}]" : "no walk mesh"));
+        }
+
+        /// <summary>Lane R12: runs one frame after BuildGrass to classify walk-touching paving materials and bake relief maps.</summary>
+        private void BuildPathDetail()
+        {
+            if (!_pathPending) return;
+            _pathPending = false;
+            var world = StateView3D.Instance;
+            if (world == null || !_appliedPathBuilt || _pathProbes.Count == 0) { _pathProbes.Clear(); return; }
+            _pathDetail ??= new FloraPathDetail();
+            if (!_pathDetail.Supported) { _pathProbes.Clear(); return; }
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var parts = world.MapParts;
+            // Measure walk-mesh contact per candidate floor material
+            var walkCounts = new Dictionary<Material, (int OnWalk, int Total)>();
+            var posBuf = new List<Vector3>();
+            var idxBuf = new List<int>();
+            var floor = Floor;
+            if (floor != null)
+            {
+                var r = floor.FieldRect;
+                for (int pi = 0; pi < parts.Count; pi++)
+                {
+                    var p = parts[pi];
+                    var ren = p.Renderer;
+                    if (ren == null || p.Mesh == null || !p.Mesh.isReadable) continue;
+                    var shared = ren.sharedMaterials;
+                    bool anyCand = false;
+                    for (int s = 0; s < shared.Length; s++)
+                        if (shared[s] != null && _pathProbes.ContainsKey(shared[s])) { anyCand = true; break; }
+                    if (!anyCand) continue;
+                    posBuf.Clear(); p.Mesh.GetVertices(posBuf);
+                    var toWorld = ren.localToWorldMatrix;
+                    for (int s = 0; s < p.Mesh.subMeshCount && s < shared.Length; s++)
+                    {
+                        var m = shared[s];
+                        if (m == null || !_pathProbes.ContainsKey(m)) continue;
+                        idxBuf.Clear(); p.Mesh.GetTriangles(idxBuf, s);
+                        walkCounts.TryGetValue(m, out var acc);
+                        for (int t = 0; t + 2 < idxBuf.Count; t += 3)
+                        {
+                            var va = toWorld.MultiplyPoint3x4(posBuf[idxBuf[t]]);
+                            var vb = toWorld.MultiplyPoint3x4(posBuf[idxBuf[t + 1]]);
+                            var vc = toWorld.MultiplyPoint3x4(posBuf[idxBuf[t + 2]]);
+                            var cross = Vector3.Cross(vb - va, vc - va);
+                            float mag = cross.magnitude;
+                            if (mag < 1e-4f || Mathf.Abs(cross.y) / mag < .55f) continue;
+                            acc.Total++;
+                            var ctr = (va + vb + vc) * (1f / 3f);
+                            var f = floor.SampleField(ctr.x, ctr.z);
+                            float dx = Mathf.Max(0f, Mathf.Max(r.x - ctr.x, ctr.x - (r.x + r.z)));
+                            float dz = Mathf.Max(0f, Mathf.Max(r.y - ctr.z, ctr.z - (r.y + r.w)));
+                            float away = f.x + Mathf.Sqrt(dx * dx + dz * dz);
+                            if (away <= 24f && Mathf.Abs(ctr.y - f.y) <= 14f) acc.OnWalk++;
+                        }
+                        walkCounts[m] = acc;
+                    }
+                }
+            }
+
+            var pathMatsByClassic = new Dictionary<Material, FloraPathDetail.PathSurface>();
+            foreach (var kv in _pathProbes)
+            {
+                var m = kv.Key;
+                if (m == null || !_materials.TryGetValue(m, out var info)) continue;
+                bool opaqueDepth = m.GetFloat("_DstBlend") < .5f && m.GetFloat("_ZWrite") > .5f;
+                bool emissive = m.HasProperty("_Emissiveness") &&
+                    Mathf.Max(m.GetVector("_Emissiveness").x, Mathf.Max(m.GetVector("_Emissiveness").y, m.GetVector("_Emissiveness").z)) > .25f;
+                float walkShare = floor == null ? -1f
+                    : (walkCounts.TryGetValue(m, out var wc) && wc.Total > 0 ? wc.OnWalk / (float)wc.Total : 0f);
+                var kind = PathPavingRules.Classify(info.Measures, kv.Value.Measures, opaqueDepth, emissive, info.MaxY - info.MinY, walkShare);
+                if (kind == PathKind.None) continue;
+                var surf = _pathDetail.GetOrCreate(m, kind, kv.Value.Texels, ProbeSize, info.Measures.Triangles);
+                if (surf != null) pathMatsByClassic[m] = surf;
+            }
+            _pathProbes.Clear();
+            if (pathMatsByClassic.Count == 0) return;
+
+            // Attach path material overrides to existing Swap entries (or add new Swap entries for path-only renderers)
+            for (int pi = 0; pi < parts.Count; pi++)
+            {
+                var p = parts[pi];
+                var ren = p.Renderer;
+                if (ren == null || p.Mesh == null || !p.Mesh.isReadable) continue;
+                Material[] classic = _swapByRenderer.TryGetValue(ren, out var existing) ? existing.Classic : ren.sharedMaterials;
+                Material[]? pathMats = null;
+                for (int i = 0; i < classic.Length; i++)
+                {
+                    var cm = classic[i];
+                    if (cm != null && pathMatsByClassic.TryGetValue(cm, out var surf))
+                    {
+                        pathMats ??= (Material[])classic.Clone();
+                        pathMats[i] = surf.PathMat;
+                    }
+                }
+                if (pathMats == null) continue;
+                if (existing != null)
+                {
+                    existing.PathMats = pathMats;
+                    existing.HasPath = true;
+                }
+                else
+                {
+                    var swap = new Swap
+                    {
+                        Renderer = ren, Classic = classic, Active = (Material[])classic.Clone(),
+                        PathMats = pathMats, ClassicMesh = p.Mesh, HasPath = true,
+                    };
+                    _swaps.Add(swap);
+                    _swapByRenderer[ren] = swap;
+                }
+            }
+            Apply(_on, _pathActive);
+            Debug.Log($"ffx foliage: {_room}: path detail {_pathDetail.MaterialCount} mat(s) ({_pathDetail.PavedStoneCount} stone, {_pathDetail.OvergrownPathCount} overgrown) in {sw.Elapsed.TotalMilliseconds:F1} ms (bake {_pathDetail.BakeMs:F1} ms)");
         }
 
         private readonly List<Vector4> _lightDirs = new List<Vector4>(), _lightColours = new List<Vector4>();
 
         private void Tick(GameHost? host)
         {
-            // Off and Classic: nothing of the foliage is drawn, so nothing to set (and nothing set for others to see);
-            // a live Classic keeps the globals' last values (no FFXU material is drawn then)
-            if (_applied == FoliageQuality.Off) return;
-            BuildGrass(); // built while hidden too, so a switch to Remastered finds it ready
-            if (!_shown) { _moss?.UpdateGlobals(false, _applied); return; }
+            // Off and Classic: nothing of the foliage or path detail is drawn, so nothing to set
+            if (_applied == FoliageQuality.Off && !_appliedPathBuilt) return;
+            if (_grassPending) BuildGrass(); // built while hidden too, so a switch to Remastered finds it ready
+            else if (_pathPending) BuildPathDetail();
+            if (!_shown && !_pathShown)
+            {
+                _moss?.UpdateGlobals(false, _applied);
+                _pathDetail?.UpdateGlobals(false);
+                return;
+            }
             // the game's clock, drawn between updates: still while the game is held, faster at x2
             if (host?.View.Current is { } s)
             {
@@ -350,8 +512,9 @@ namespace FFXU.Runtime.Looks.Foliage
             _lastLight = new Vector4(toLight.x, toLight.y, toLight.z, Mathf.Lerp(.5f, 1, level));
             Shader.SetGlobalVector(LookId, new Vector4(MotionScale * WindScale, (high ? .6f : .4f) * TranslucencyScale, VariationScale, MotionScale * CurrentScale));
             Shader.SetGlobalFloat(GrassDebugId, GrassDebug ? 1 : 0);
-            if (_on) FollowTextures();
+            if (_on || _pathActive) FollowTextures();
             _moss?.UpdateGlobals(_on && MossOn, _applied);
+            _pathDetail?.UpdateGlobals(_pathActive);
             if (StateView3D.ClassicCamera is { } camera)
             {
                 if (_grass != null && (_on || _grassSolo) && GrassOn) _grass.Draw(camera);
@@ -387,6 +550,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 var t = kv.Key.GetTexture(TexId);
                 if (kv.Value.GetTexture(TexId) != t) kv.Value.SetTexture(TexId, t);
             }
+            _pathDetail?.FollowTextures();
         }
 
         private static readonly int GrassDebugId = Shader.PropertyToID("_FoliageGrassDebug");
@@ -510,7 +674,8 @@ namespace FFXU.Runtime.Looks.Foliage
                 }
                 else if (k == FoliageKind.Ground) groundMatCount++;
             }
-            bool allowMoss = _moss.Supported && FloraMoss.RoomWetness(WaterLevel != null, plantMatCount, totalPlantTris, groundMatCount) > 0f;
+            bool foliageBuilt = _applied != FoliageQuality.Off;
+            bool allowMoss = foliageBuilt && _moss.Supported && FloraMoss.RoomWetness(WaterLevel != null, plantMatCount, totalPlantTris, groundMatCount) > 0f;
             foreach (var p in parts)
             {
                 var r = p.Renderer;
@@ -526,6 +691,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     var m = shared[i];
                     if (m == null) continue;
                     var (kind, made, measures, minY, maxY) = Classify(m, shapeByMat);
+                    if (!foliageBuilt) continue;
                     if (kind == FoliageKind.Ground && i < p.Mesh.subMeshCount)
                         _ground.Add(new FoliageGrass.Ground { Renderer = r, Mesh = p.Mesh, Submesh = i, Material = m });
                     if (made != null)
@@ -557,26 +723,22 @@ namespace FFXU.Runtime.Looks.Foliage
                     }
                 }
                 if (!hasPlants && !hasMoss) continue;
-                // build combined array when a renderer carries both plants and moss surfaces
-                Material[] plantMats = look ?? shared;
-                Material[] mossMats = withMoss != null ? (Material[])plantMats.Clone() : plantMats;
-                if (withMoss != null)
-                    for (int i = 0; i < shared.Length; i++)
-                        if (withMoss[i] != shared[i] && plantMats[i] == shared[i]) mossMats[i] = withMoss[i];
                 Mesh? mesh = hasPlants ? WithWeights(p.Mesh, kinds, texMeans, r.transform.lossyScale.y, r.localToWorldMatrix, _plantIslands, WaterLevel, WaterArea) : null;
                 var swap = new Swap
                 {
-                    Renderer = r, Classic = shared, Foliage = plantMats, WithMoss = mossMats,
+                    Renderer = r, Classic = shared, Active = (Material[])shared.Clone(),
+                    Foliage = look, WithMoss = withMoss,
                     ClassicMesh = p.Mesh, FoliageMesh = mesh, HasPlants = hasPlants, HasMoss = hasMoss,
                 };
                 if (r is SkinnedMeshRenderer skin) swap.Skin = skin;
                 else swap.Filter = r.GetComponent<MeshFilter>();
                 _swaps.Add(swap);
-                if (hasPlants)
+                _swapByRenderer[r] = swap;
+                if (hasPlants && look != null)
                 {
                     plants++;
                     for (int s = 0; s < p.Mesh.subMeshCount; s++)
-                        if (s < plantMats.Length && plantMats[s] != shared[s]) { triangles += (int)(p.Mesh.GetIndexCount(s) / 3); swap.Submeshes.Add(s); }
+                        if (s < look.Length && look[s] != shared[s]) { triangles += (int)(p.Mesh.GetIndexCount(s) / 3); swap.Submeshes.Add(s); }
                 }
             }
             Plants = plants; PlantTriangles = triangles;
@@ -586,16 +748,17 @@ namespace FFXU.Runtime.Looks.Foliage
                 if (!isl.UnderWater && (isl.Kind == FoliageKind.Leaf || isl.Kind == FoliageKind.Frond) && isl.HeightWorld >= 38f)
                     _treeCanopies.Add(isl.Middle);
             // build underwater sea grass, kelp ribbons, corals & drifting plant matter whenever the room has water
-            if (WaterLevel is { } wl)
+            if (foliageBuilt && WaterLevel is { } wl)
             {
                 _underwater ??= new FloraUnderwater();
                 _underwater.MaxDistance = high ? 460 : 280;
                 _underwater.Build(parts, wl, WaterArea, high);
             }
             else _underwater?.Clear();
-            Apply(true);
+            Apply(foliageBuilt);
             _density = density;
             _grassPending = true;
+            _pathPending = false;
             _floor = null;
             SetupMs = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             var text = new System.Text.StringBuilder();
@@ -643,6 +806,14 @@ namespace FFXU.Runtime.Looks.Foliage
                 if (kv.Key != null) into.Add(kv.Key);
                 if (kv.Value != null) into.Add(kv.Value);
             }
+            if (_pathDetail != null)
+            {
+                foreach (var kv in _pathDetail.Surfaces)
+                {
+                    if (kv.Key != null) into.Add(kv.Key);
+                    if (kv.Value.PathMat != null) into.Add(kv.Value.PathMat);
+                }
+            }
         }
 
         /// <summary>Where the generated grass stands (world space, a sample of the blades).</summary>
@@ -651,15 +822,40 @@ namespace FFXU.Runtime.Looks.Foliage
         private static readonly int ApplySlot = LiveLookProfile.Register("FFXU.LiveLook.Foliage");
 
         /// <summary>Shows the foliage look (true) or the game's own materials and meshes (false), in the room as set.</summary>
-        public void Apply(bool on)
+        public void Apply(bool on) => Apply(on, on && _pathShown);
+
+        /// <summary>Switches foliage and path-detail material overrides independently with zero allocations (lane B67/R12).</summary>
+        public void Apply(bool on, bool pathDetailOn)
         {
             using (LiveLookProfile.Enter(ApplySlot))
             {
                 _on = on;
+                bool pathOn = pathDetailOn && _appliedPathBuilt;
+                _pathActive = pathOn;
                 foreach (var s in _swaps)
                 {
                     if (s.Renderer == null) continue;
-                    s.Renderer.sharedMaterials = !on ? s.Classic : (MossOn ? s.WithMoss : s.Foliage);
+                    if (!on && !pathOn)
+                    {
+                        s.Renderer.sharedMaterials = s.Classic;
+                    }
+                    else
+                    {
+                        var dst = s.Active;
+                        var classic = s.Classic;
+                        var plants = on && s.HasPlants ? s.Foliage : null;
+                        var paths = pathOn && s.HasPath ? s.PathMats : null;
+                        var moss = on && MossOn && s.HasMoss ? s.WithMoss : null;
+                        for (int i = 0; i < classic.Length; i++)
+                        {
+                            var cm = classic[i];
+                            if (plants != null && plants[i] != cm) dst[i] = plants[i];
+                            else if (paths != null && paths[i] != cm) dst[i] = paths[i];
+                            else if (moss != null && moss[i] != cm) dst[i] = moss[i];
+                            else dst[i] = cm;
+                        }
+                        s.Renderer.sharedMaterials = dst;
+                    }
                     if (s.HasPlants)
                     {
                         var mesh = on ? s.FoliageMesh : s.ClassicMesh;
@@ -672,9 +868,11 @@ namespace FFXU.Runtime.Looks.Foliage
 
         private void Restore()
         {
-            Apply(false);
+            _pathShown = false;
+            Apply(false, false);
             foreach (var s in _swaps) if (s.FoliageMesh != null) Destroy(s.FoliageMesh);
             _swaps.Clear();
+            _swapByRenderer.Clear();
         }
 
         private void DropRoom()
@@ -682,7 +880,9 @@ namespace FFXU.Runtime.Looks.Foliage
             foreach (var m in _materials.Values) if (m.Look != null) Destroy(m.Look);
             _materials.Clear();
             _mossMaterials.Clear();
+            _pathProbes.Clear();
             _moss?.Clear();
+            _pathDetail?.Clear();
             _cover?.Clear();
             _bushes?.Clear();
             _underwater?.Clear();
@@ -692,6 +892,7 @@ namespace FFXU.Runtime.Looks.Foliage
             _treeCanopies.Clear();
             _grass?.Clear();
             _grassPending = false;
+            _pathPending = false;
             _floor = null;
             Floor = null;
             WaterArea = default;
@@ -768,11 +969,22 @@ namespace FFXU.Runtime.Looks.Foliage
             x.Cut = alphaTest || blend && depth;
             x.TwoSided = m.GetFloat("_Cull") < .5f;
             var tex = m.HasProperty("_Tex") ? m.GetTexture("_Tex") : null;
+            Color32[]? probeTexels = null;
             if (tex != null && ReadSmall(tex) is { } texels)
+            {
+                probeTexels = texels;
                 FoliageRules.MeasureTexture(texels, ProbeSize, alphaTest ? Mathf.Max(.02f, m.GetFloat("_AlphaThreshold")) : .5f, ref x);
+            }
+            if (_appliedPathBuilt && probeTexels != null && !x.Cut && !x.Water && !blend && depth && x.Triangles >= 10
+                && x.UprightShare < PathPavingRules.MaxUpright && (maxY - minY) <= PathPavingRules.MaxHeightWorld)
+            {
+                // Keep a copy of the 64x64 probe (ReadSmall reuses Texture2D buffer) for zero-readback path analysis
+                var copy = (Color32[])probeTexels.Clone();
+                _pathProbes[m] = (copy, PathPavingRules.MeasureTexture(copy, ProbeSize));
+            }
             var kind = FoliageRules.Classify(x);
             Material? look = null;
-            if (kind is FoliageKind.Leaf or FoliageKind.Grass or FoliageKind.Frond or FoliageKind.SeaPlant)
+            if (_applied != FoliageQuality.Off && kind is FoliageKind.Leaf or FoliageKind.Grass or FoliageKind.Frond or FoliageKind.SeaPlant)
             {
                 // a copy on the foliage shader: every property and keyword of the game's material carried over
                 look = new Material(_shader) { name = m.name + " (foliage)", hideFlags = HideFlags.DontSave };
