@@ -211,6 +211,17 @@ namespace FFXU.Runtime.UI
                 _prefs.FallingWater = _prefs.FallingWater == Looks.FallingWater.FallingWaterLook.Remastered
                     ? Looks.FallingWater.FallingWaterLook.Classic : Looks.FallingWater.FallingWaterLook.Remastered;
             }, "falling-water", enabledWhen: () => !Looks.LiveLook.Classic);
+            // lane R11: the water (read every frame by Looks.Water.WaterRuntime); greyed and unchangeable while Classic is on
+            Choice(GraphicsPage, "Water", () => Looks.Water.WaterRuntime.Label(_prefs), d =>
+            {
+                if (Looks.LiveLook.Classic || Looks.Water.WaterRuntime.Forced.HasValue) return;
+                _prefs.Water = Looks.Water.WaterRules.Next(_prefs.Water, d);
+            }, "water", enabledWhen: () => !Looks.LiveLook.Classic);
+            Choice(GraphicsPage, "Reflection quality", () => Looks.Water.WaterRuntime.QualityLabel(_prefs), _ =>
+            {
+                if (Looks.LiveLook.Classic || Looks.Water.WaterRuntime.ForcedQuality.HasValue) return;
+                _prefs.WaterQuality = _prefs.WaterQuality == 0 ? 1 : 0;
+            }, "water-quality", enabledWhen: () => !Looks.LiveLook.Classic);
             // lane B116 (hands-smooth): load-time hand subdivision (Remastered default On, live-switchable)
             // and experimental cutscene models in field rooms only (default Off, battle always normal).
             bool smoothHandsPinned = Looks.ModelDetail.ModelDetailSettings.SmoothHandsCommandLine;
@@ -490,6 +501,39 @@ namespace FFXU.Runtime.UI
                 Binding(ffxu, 1, info.Label, r => { r.Ffxu = info.Action; r.Enabled = info.Rebindable; });
             ColumnButton(ffxu, 1, "Reset to defaults", () => FfxuKeys.Reset(_prefs));
             Ui.Label(ffxu, "ui-copy", "Grey keys are fixed. Camera keys count only in Third, First person or Free.").AddToClassList("pc-binding-note");
+            // lane B91: the keys Lua mods bound (ffxu.keys.bind), under each mod's name
+            _modKeys = new VisualElement { pickingMode = PickingMode.Ignore };
+            ffxu.Add(_modKeys);
+            RefreshModKeys();
+        }
+
+        private VisualElement _modKeys;
+        private int _modKeysVersion = -1;
+
+        /// <summary>Lane B91: the "Mod keys" lines, rebuilt only when a mod bound or released a key.</summary>
+        private void RefreshModKeys()
+        {
+            if (_modKeys == null || _modKeysVersion == ModKeys.Version) return;
+            _modKeysVersion = ModKeys.Version;
+            _modKeys.Clear();
+            if (ModKeys.Entries.Count == 0) return;
+            ColumnHeader(_modKeys, "Mod keys");
+            string mod = null;
+            foreach (var e in ModKeys.Entries)
+            {
+                if (e.ModName != mod)
+                {
+                    mod = e.ModName;
+                    var name = Ui.Label(_modKeys, "ui-copy", mod);
+                    name.AddToClassList("pc-binding-note");
+                    name.style.unityFontStyleAndWeight = FontStyle.Bold;
+                }
+                var line = Ui.Label(_modKeys, "ui-copy", $"{e.Label}   {FfxuKeys.KeyName(e.Key)}");
+                line.AddToClassList("pc-binding-note");
+                line.style.marginLeft = 12;
+            }
+            Ui.Label(_modKeys, "ui-copy", "A mod's key is set in its settings.toml ([keys]); it takes only a key nobody else uses.")
+                .AddToClassList("pc-binding-note");
         }
 
         private static VisualElement Column(VisualElement parent, string title)
@@ -637,6 +681,7 @@ namespace FFXU.Runtime.UI
             _run = UserSettings.Effective();
             if (DeveloperPageIndex >= 0 && _developerVersion != DeveloperPage.Version) { BuildDeveloperPage(); Refresh(DeveloperPageIndex, true); }
             if (_modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); } // lane B62
+            RefreshModKeys(); // lane B91
             // Values that change outside the menu (Show FPS on '-', the window mode, bindings) are read once per open.
             for (int i = 0; i < _pages.Length; i++) Refresh(i, false);
             for (int i = 0; i < _audio.Count; i++) _audio[i].Refresh();
@@ -1265,6 +1310,7 @@ namespace FFXU.Runtime.UI
             if (moved) { _shownW = Sizes.LiveWidth; _shownH = Sizes.LiveHeight; }
             if (open && (holdEnded || moved)) Refresh(DisplayPage, false);
             if (open && _modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); } // lane B62
+            if (open) RefreshModKeys(); // lane B91
             if (_dirtySave && now >= _saveAt) FlushSave();
             if (!_prefs.Glow) Shader.SetGlobalVector(Glow, Vector4.zero);
         }

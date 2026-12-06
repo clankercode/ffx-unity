@@ -14,13 +14,15 @@ namespace FFXU.Modding
     public sealed class ModManifest
     {
         /// <summary>The mod API this FFXU runs. A mod asking for a newer one is refused; older ones load.</summary>
-        public const int CurrentApi = 1;
+        public const int CurrentApi = 2;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
         private static readonly Regex IdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
 
         public string Id = "", Name = "", Version = "", Entry = DefaultEntry;
         public int Api;
         public bool Enabled = true;
+        /// <summary>API 2 (lane B91): ffxu.store is saved beside the user settings and read at the next start.</summary>
+        public bool KeepStore;
         public Dictionary<string, object> Settings = new Dictionary<string, object>(StringComparer.Ordinal);
 
         /// <summary>Whether <paramref name="id"/> is a valid mod id (lowercase letters, digits, - and _; 64 at most).</summary>
@@ -53,6 +55,11 @@ namespace FFXU.Modding
             {
                 if (enabled is not bool on) { error = "mod.toml: 'enabled' must be true or false"; return null; }
                 m.Enabled = on;
+            }
+            if (toml.TryGetValue("keep_store", out var keep))
+            {
+                if (keep is not bool keepOn) { error = "mod.toml: 'keep_store' must be true or false"; return null; }
+                m.KeepStore = keepOn;
             }
             if (toml.TryGetValue("settings", out var settings))
             {
