@@ -2026,6 +2026,7 @@ mod tests {
         assert_eq!(spoil_models_into(&View::default(), &mut out), 0, "nothing outside a battle");
     }
 
+    #[test]
     fn win_battle_sets_end_forced_and_advances_status_only_when_active() {
         let m = Fake::default();
         assert!(win_battle(&mut Overlay::new(&m)).is_err(), "not in battle");
