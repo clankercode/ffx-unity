@@ -608,33 +608,27 @@ namespace FFXU.Runtime.Looks.FrameGen
 
             if (startFrame > 0)
             {
-                vp.time = Math.Max(0.0, (startFrame - 2) / fps);
-                yield return WaitForSeekAndFrame(vp, Math.Max(0, startFrame - 1), 15.0);
+                vp.time = Math.Max(0.0, (startFrame - 8) / fps);
+                yield return WaitForSeekAndFrame(vp, Math.Max(0, startFrame - 6), 15.0);
             }
 
-            vp.Pause();
-            yield return null;
+            // Use real-time playback (VideoPlayer.StepForward is a no-op on Linux VP8).
+            // Run at 0.5x playback speed while capturing so background JPEG encoding keeps up with zero drops.
+            if (vp.canSetPlaybackSpeed)
+                vp.playbackSpeed = 0.5f;
 
             fg.ResetHistory();
             upscaler.InvalidateCache();
             using var recorder = new MovieClipRecorder(sub, maxFrames: sourceCount * 2 + 16, jpegQuality: 92);
 
-            // Step deterministically frame-by-frame through [startFrame, endFrame] so every source frame
-            // and its FSR 3 midpoint frame are captured from the real GPU pipeline at exact 60000/1001 fps!
             long prevCaptured = -1;
             int cuts = 0;
-            double stepLimit = Time.realtimeSinceStartupAsDouble + 120.0;
+            double captureDeadline = Time.realtimeSinceStartupAsDouble + ex.DurationSeconds * 3.0 + 20.0;
 
-            while (vp.frame < startFrame && Time.realtimeSinceStartupAsDouble < stepLimit)
-            {
-                vp.StepForward();
-                yield return null;
-            }
-
-            while (vp.frame <= endFrame && Time.realtimeSinceStartupAsDouble < stepLimit)
+            while (Time.realtimeSinceStartupAsDouble < captureDeadline)
             {
                 long f = vp.frame;
-                if (vp.texture != null && f != prevCaptured)
+                if (vp.texture != null && f >= startFrame && f != prevCaptured)
                 {
                     bool consec = prevCaptured >= 0 && f == prevCaptured + 1;
                     if (fgOn)
@@ -666,18 +660,12 @@ namespace FFXU.Runtime.Looks.FrameGen
                         recorder.Capture(disp, (f + 0.5 - startFrame) / fps, f, false, false, Time.realtimeSinceStartupAsDouble);
                     }
                     prevCaptured = f;
+                    if (f >= endFrame) break;
                 }
-
-                // Wait if background JPEG queue is deep
-                while (recorder.PendingWrites > 16) yield return null;
-
-                long cur = vp.frame;
-                if (cur >= endFrame) break;
-                vp.StepForward();
-                double waitStep = Time.realtimeSinceStartupAsDouble + 2.0;
-                while (vp.frame == cur && Time.realtimeSinceStartupAsDouble < waitStep) yield return null;
+                yield return null;
             }
 
+            vp.Pause();
             recorder.Flush(20000);
             vp.Stop();
             Destroy(vp);
