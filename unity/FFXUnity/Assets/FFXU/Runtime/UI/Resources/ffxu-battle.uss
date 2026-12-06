@@ -86,10 +86,15 @@
 .party-head { flex-direction: row; justify-content: space-between; align-items: flex-end; }
 .party-tag { margin: 0; padding: 0; font-size: 12px; color: #84c8ba; -unity-font-style: bold; }
 .party-value { margin: 0; padding: 0; font-size: 16px; }
-.party-ko .party-value-hp { color: #ff9d8a; }
 .party-meter { height: 5px; margin-top: 2px; border-radius: 2px; background-color: #2a4a52; }
 .party-fill { height: 5px; border-radius: 2px; background-color: #84c8ba; }
-.party-fill-low { background-color: #ffb378; }
+/* lane B94: below 50% HP both number and bar turn orange; at 25% or less, a deeper red-orange; KO wins over both */
+.party-hp-low .party-value-hp { color: #ffb044; }
+.party-hp-low .party-fill-hp { background-color: #ffb044; }
+.party-hp-critical .party-value-hp { color: #ff9052; }
+.party-hp-critical .party-fill-hp { background-color: #ff9052; }
+.party-row.party-ko .party-value-hp { color: #ff9d8a; }
+.party-row.party-ko .party-fill-hp { background-color: #ff9d8a; }
 .party-fill-mp { background-color: #7fb2e8; }
 /* the Overdrive gauge (lane B21): a meter only; full, it glows */
 .party-stat-od { width: 64px; }
