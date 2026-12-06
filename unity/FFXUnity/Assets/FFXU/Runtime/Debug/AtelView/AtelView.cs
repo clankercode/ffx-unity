@@ -61,8 +61,13 @@ namespace FFXU.Runtime.DebugTools
         private static readonly Color BadgeCamBg = new Color32(0x5a, 0x48, 0x1a, 255);
         private static readonly Color BadgeActorBg = new Color32(0x19, 0x47, 0x4c, 255);
         private static readonly Color BadgeWaitBg = new Color32(0x28, 0x36, 0x3e, 255);
+        private static readonly Color BpDotColor = new Color32(0xff, 0x5c, 0x5c, 255);
+        private static readonly Color BpPendingColor = new Color32(0xff, 0xb8, 0x4d, 255);
+        private static readonly Color HitBannerBg = new Color32(0x4b, 0x32, 0x12, 255);
+        private static readonly Color RowHitBg = new Color(0.95f, 0.42f, 0.24f, 0.24f);
+        private static readonly Color RowLineSelectedBg = new Color(0.28f, 0.56f, 0.66f, 0.22f);
 
-        private bool _open, _captured, _built, _pauseHeld;
+        private bool _open, _captured, _built, _pauseHeld, _watchArmed;
         private Func<bool>? _previousClaim, _claim;
 
         // Pure model + reusable native polling buffers (zero allocation per frame when open).
@@ -79,7 +84,10 @@ namespace FFXU.Runtime.DebugTools
         private string? _whichOverride;
         private int _lastPcLine = -1;
         private ulong _lastRenderedSeq;
+        private ulong _lastBreaksSeq;
+        private ulong _lastHandledHitSeq;
         private bool _lastPausedShown;
+        private byte _watchWidth = 2;
         private int _repeatDir;
         private double _repeatAt;
         private bool _padUpWas, _padDownWas;
@@ -88,30 +96,39 @@ namespace FFXU.Runtime.DebugTools
         private double _lastPollWorkersMs;
         private double _lastUiSyncMs;
         private long _nativePollCount;
+        private long _breaksSeqPollCount;
 
         // UI Toolkit elements.
         private VisualElement? _layer;
         private Label? _roomTitleLabel, _scriptPathLabel, _workersHeaderLabel, _workerDetailLabel, _searchCountLabel, _statusLabel, _noticeLabel;
-        private VisualElement? _controllersBar, _entryPillsBar, _noticeCard;
+        private Label? _storyReadoutLabel, _bpHeaderLabel, _hitBannerLabel;
+        private VisualElement? _controllersBar, _entryPillsBar, _noticeCard, _bpListContainer, _hitBanner;
         private Button? _pauseBtn, _stepBtn, _followBtn, _prevMatchBtn, _nextMatchBtn, _closeBtn;
-        private TextField? _searchField;
+        private Button? _watchToggleBtn, _watchWidthBtn, _clearBpsBtn;
+        private TextField? _searchField, _watchTargetField, _watchOffsetField;
         private ListView? _workersList;
         private ListView? _disasmList;
 
         // Public/internal inspection for tests and self-test.
         internal bool IsOpen => _open;
         internal bool IsPauseHeld => _pauseHeld;
+        internal bool WatchArmed => _watchArmed;
         internal AtelViewState State => _state;
         internal AtelScriptData? Script => _state.Script;
         internal int SelectedWorker => _state.SelectedWorker;
         internal bool Follow => _state.Follow;
         internal ulong LastSeq => _state.LastSeq;
+        internal AtelBreakHit? ActiveHit => _state.ActiveHit;
+        internal bool HitBannerVisible => _hitBanner != null && _hitBanner.style.display.value != DisplayStyle.None;
+        internal string HitBannerText => _hitBannerLabel?.text ?? "";
+        internal int ActiveBreakpointCount => _state.Breaks?.Breakpoints.Length ?? 0;
         internal string StatusText => _statusLabel?.text ?? "";
         internal string NoticeText => _noticeLabel?.text ?? "";
         internal bool NoticeVisible => _noticeCard != null && _noticeCard.style.display.value != DisplayStyle.None;
         internal double LastPollWorkersMs => _lastPollWorkersMs;
         internal double LastUiSyncMs => _lastUiSyncMs;
         internal long NativePollCount => _nativePollCount;
+        internal long BreaksSeqPollCount => _breaksSeqPollCount;
         internal IReadOnlyList<AtelLiveWorker> LastLiveWorkers => _liveScratch;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -140,6 +157,12 @@ namespace FFXU.Runtime.DebugTools
         private void OnDestroy()
         {
             if (Instance == this) Instance = null;
+            if (GameHost.Instance is { Game: { } g })
+            {
+                g.AtelBreakpointsClearAll();
+                g.AtelWatchClear();
+            }
+            _watchArmed = false;
             ReleasePause();
             if (GameHost.Instance is { } host) host.Capture(this, false);
             _layer?.RemoveFromHierarchy();
@@ -163,6 +186,7 @@ namespace FFXU.Runtime.DebugTools
 
             ReloadDisasm(host);
             PollLiveWorkers(host, forceUiSync: true);
+            RefreshBreaksState(host, handleNewHit: true);
             UpdatePauseButtons(host);
             Debug.Log($"ffx atel-view: opened (map {_loadedMap}, battle={_loadedBattle}, workers={_state.Script?.Workers.Length ?? 0})");
         }
@@ -172,8 +196,21 @@ namespace FFXU.Runtime.DebugTools
             if (!_open) return;
             _open = false;
             _repeatDir = 0;
+            // Instruction breakpoints always clear on close so every written byte is restored.
+            if (GameHost.Instance is { Game: { } g })
+            {
+                int cleared = g.AtelBreakpointsClearAll();
+                if (cleared > 0)
+                {
+                    _lastBreaksSeq = g.AtelBreaksSeq();
+                    var snap = AtelBreaksSnapshot.ParseJson(g.AtelBreaksState());
+                    if (snap != null) _state.ApplyBreaksState(snap);
+                }
+            }
             ReleasePause();
             if (_searchField != null) _searchField.Blur();
+            if (_watchTargetField != null) _watchTargetField.Blur();
+            if (_watchOffsetField != null) _watchOffsetField.Blur();
             if (_layer != null) Ui.Show(_layer, false);
             Debug.Log("ffx atel-view: closed");
         }
@@ -186,6 +223,16 @@ namespace FFXU.Runtime.DebugTools
             _state.SetScript(script);
             Ui.Show(_layer!, true);
             SyncHeaderAndLists();
+            SyncBreaksUi();
+        }
+
+        /// <summary>Applies a synthetic breaks/hit snapshot in EditMode tests.</summary>
+        internal void ApplyBreaksForTest(AtelBreaksSnapshot? snapshot)
+        {
+            _state.ApplyBreaksState(snapshot);
+            _watchArmed = snapshot != null && snapshot.Watch.Armed;
+            SyncBreaksUi();
+            _disasmList?.RefreshItems();
         }
 
         // ---- Pause / Step / Resume (always via GameHost.HoldPause) ------------------------------------------------------
@@ -279,27 +326,219 @@ namespace FFXU.Runtime.DebugTools
         internal bool NextSearchMatch() => JumpSearchMatch(1);
         internal bool PrevSearchMatch() => JumpSearchMatch(-1);
 
-        // ---- Per-frame update (ZERO cost when closed) -------------------------------------------------------------------
+        // ---- Watch & Breakpoint actions ---------------------------------------------------------------------------------
+
+        internal bool ArmStoryWatch(int targetValue = -1) =>
+            ArmStorage0Watch(FfxGame.AtelStoryProgressStorage0Offset, 2, targetValue);
+
+        internal bool ArmStorage0Watch(uint storage0Offset, byte width, int targetValue = -1)
+        {
+            if (GameHost.Instance is not { Game: { } game } host) return false;
+            if (!game.AtelWatchSet(storage0Offset, width, targetValue))
+            {
+                SetStatus("Watch failed: " + game.LastError);
+                return false;
+            }
+            _watchArmed = true;
+            _watchWidth = width;
+            if (_watchOffsetField != null)
+                _watchOffsetField.SetValueWithoutNotify("0x" + storage0Offset.ToString("x4"));
+            if (_watchTargetField != null)
+                _watchTargetField.SetValueWithoutNotify(targetValue >= 0 ? targetValue.ToString() : "");
+            RefreshBreaksState(host, handleNewHit: false);
+            string what = (storage0Offset == FfxGame.AtelStoryProgressStorage0Offset && width == 2)
+                ? "story progress"
+                : ("S0+0x" + storage0Offset.ToString("x4") + " (u" + (width * 8) + ")");
+            SetStatus(targetValue >= 0
+                ? $"Watch armed: {what} becomes {targetValue}."
+                : $"Watch armed: {what} changes.");
+            return true;
+        }
+
+        internal bool DisarmWatch()
+        {
+            _watchArmed = false;
+            if (GameHost.Instance is not { Game: { } game } host)
+            {
+                SyncBreaksUi();
+                return true;
+            }
+            game.AtelWatchClear();
+            RefreshBreaksState(host, handleNewHit: false);
+            SetStatus("Watch disarmed.");
+            return true;
+        }
+
+        internal bool ToggleWatchFromUi()
+        {
+            if (_watchArmed) return DisarmWatch();
+            return ApplyWatchFromFields();
+        }
+
+        private bool ApplyWatchFromFields()
+        {
+            string offText = _watchOffsetField?.value ?? "0x0a00";
+            if (!AtelViewState.ParseStorage0Offset(offText, out uint offset))
+            {
+                SetStatus("Invalid S0 offset (use 0x0000..0x0fff or 'story').");
+                return false;
+            }
+            string targetText = _watchTargetField?.value ?? "";
+            if (!AtelViewState.ParseTargetValue(targetText, out int target))
+            {
+                SetStatus("Invalid watch target (leave blank for any change, or enter a number).");
+                return false;
+            }
+            return ArmStorage0Watch(offset, _watchWidth, target);
+        }
+
+        private void CycleWatchWidth()
+        {
+            _watchWidth = _watchWidth == 2 ? (byte)4 : (_watchWidth == 4 ? (byte)1 : (byte)2);
+            UpdateWatchControls();
+            if (_watchArmed) ApplyWatchFromFields();
+        }
+
+        internal bool SetBreakpoint(int controller, uint codeOffset)
+        {
+            if (controller < 0 || GameHost.Instance is not { Game: { } game } host) return false;
+            if (!game.AtelBreakpointSet((uint)controller, codeOffset))
+            {
+                SetStatus("Breakpoint failed: " + game.LastError);
+                return false;
+            }
+            RefreshBreaksState(host, handleNewHit: false);
+            SetStatus($"Breakpoint set at ctrl {controller} @ 0x{codeOffset:x4}.");
+            return true;
+        }
+
+        internal bool ClearBreakpoint(int controller, uint codeOffset)
+        {
+            if (controller < 0 || GameHost.Instance is not { Game: { } game } host) return false;
+            bool ok = game.AtelBreakpointClear((uint)controller, codeOffset);
+            RefreshBreaksState(host, handleNewHit: false);
+            if (ok) SetStatus($"Breakpoint cleared at ctrl {controller} @ 0x{codeOffset:x4}.");
+            return ok;
+        }
+
+        internal bool ToggleBreakpoint(int controller, uint codeOffset)
+        {
+            if (_state.HasBreakpoint(controller, codeOffset))
+                return ClearBreakpoint(controller, codeOffset);
+            return SetBreakpoint(controller, codeOffset);
+        }
+
+        internal bool ToggleBreakpointAtLine(int lineIndex)
+        {
+            var script = _state.Script;
+            var w = _state.CurrentWorker;
+            if (script == null || script.Controller < 0 || w == null) return false;
+            if (lineIndex < 0 || lineIndex >= w.Lines.Length) return false;
+            var line = w.Lines[lineIndex];
+            if (line.Kind != AtelLineKind.Instruction)
+            {
+                SetStatus("Breakpoints can only be set on instruction lines.");
+                return false;
+            }
+            SelectDisasmLine(lineIndex);
+            return ToggleBreakpoint(script.Controller, line.Offset);
+        }
+
+        internal bool ToggleBreakpointOnSelectedOrPcLine()
+        {
+            int line = _state.SelectedLine;
+            if (line < 0) line = _state.CurrentPcLineIndex(_state.SelectedWorker);
+            if (line < 0)
+            {
+                var w = _state.CurrentWorker;
+                if (w != null)
+                {
+                    for (int i = 0; i < w.Lines.Length; i++)
+                    {
+                        if (w.Lines[i].Kind == AtelLineKind.Instruction) { line = i; break; }
+                    }
+                }
+            }
+            return line >= 0 && ToggleBreakpointAtLine(line);
+        }
+
+        internal int ClearAllBreakpoints()
+        {
+            if (GameHost.Instance is not { Game: { } game } host) return 0;
+            int n = game.AtelBreakpointsClearAll();
+            RefreshBreaksState(host, handleNewHit: false);
+            SetStatus(n > 0 ? $"Cleared {n} breakpoint(s) and restored script bytes." : "No breakpoints to clear.");
+            return n;
+        }
+
+        internal void DismissHit()
+        {
+            if (_state.ActiveHit is not { } hit) return;
+            if (GameHost.Instance is { Game: { } game } host)
+            {
+                game.AtelBreakAck(hit.Seq);
+                RefreshBreaksState(host, handleNewHit: false);
+            }
+            else
+            {
+                SyncBreaksUi();
+            }
+        }
+
+        private void SelectDisasmLine(int lineIndex)
+        {
+            int prev = _state.SelectedLine;
+            if (!_state.SelectLine(lineIndex)) return;
+            if (_disasmList != null)
+            {
+                if (prev >= 0 && prev < _disasmLineItems.Count) _disasmList.RefreshItem(prev);
+                if (lineIndex >= 0 && lineIndex < _disasmLineItems.Count) _disasmList.RefreshItem(lineIndex);
+            }
+        }
+
+        private void StepDisasmLine(int delta)
+        {
+            int prev = _state.SelectedLine;
+            if (!_state.StepLine(delta)) return;
+            int now = _state.SelectedLine;
+            if (_disasmList != null)
+            {
+                if (prev >= 0 && prev < _disasmLineItems.Count) _disasmList.RefreshItem(prev);
+                if (now >= 0 && now < _disasmLineItems.Count) _disasmList.RefreshItem(now);
+            }
+            ScrollDisasmToLine(now);
+        }
+
+        // ---- Per-frame update (ZERO cost when closed and unarmed) -------------------------------------------------------
 
         private void Update()
         {
-            // Fast path when closed and closing keys have been released: nothing per frame, zero allocations.
-            if (!_open && !_captured) return;
+            // Fast path when closed, closing keys released, and no watch armed: nothing per frame, zero allocations.
+            if (!_open && !_captured && !_watchArmed) return;
 
             var host = GameHost.Instance;
             if (!_open)
             {
-                var keys = Keyboard.current;
-                var pad = Gamepad.current;
-                var mouse = Mouse.current;
-                bool held = keys != null && (keys.escapeKey.isPressed || FfxuKeys.Held(keys, FfxuAction.DebugLauncher))
-                    || pad != null && pad.buttonEast.isPressed
-                    || mouse != null && (mouse.leftButton.isPressed || mouse.backButton.isPressed);
-                if (!held)
+                if (_captured)
                 {
-                    _captured = false;
-                    host?.Capture(this, false);
-                    GameInput.BlockHeldInput();
+                    var keys = Keyboard.current;
+                    var pad = Gamepad.current;
+                    var mouse = Mouse.current;
+                    bool held = keys != null && (keys.escapeKey.isPressed || FfxuKeys.Held(keys, FfxuAction.DebugLauncher))
+                        || pad != null && pad.buttonEast.isPressed
+                        || mouse != null && (mouse.leftButton.isPressed || mouse.backButton.isPressed);
+                    if (!held)
+                    {
+                        _captured = false;
+                        host?.Capture(this, false);
+                        GameInput.BlockHeldInput();
+                    }
+                }
+                // If a story-progress / storage-0 watch is armed while closed, check the zero-alloc token
+                // and auto-open + hold pause when a hit lands.
+                if (_watchArmed && host != null && host.Started && host.Game != null)
+                {
+                    PollBreaksSeq(host);
                 }
                 return;
             }
@@ -321,6 +560,7 @@ namespace FFXU.Runtime.DebugTools
                 }
 
                 PollLiveWorkers(host, forceUiSync: false);
+                PollBreaksSeq(host);
 
                 bool isPaused = host.Game.IsPaused || _pauseHeld;
                 if (isPaused != _lastPausedShown) UpdatePauseButtons(host);
@@ -341,10 +581,10 @@ namespace FFXU.Runtime.DebugTools
                 return true;
             }
 
-            bool searchFocused = IsSearchFocused();
+            bool textFocused = IsTextFieldFocused();
 
-            // Keyboard shortcuts (when not typing in search box).
-            if (kb != null && !searchFocused)
+            // Keyboard shortcuts (when not typing in a text field).
+            if (kb != null && !textFocused)
             {
                 if (FfxuKeys.Pressed(kb, FfxuAction.DebugLauncher))
                 {
@@ -357,20 +597,26 @@ namespace FFXU.Runtime.DebugTools
                     _searchField?.Focus();
                     return false;
                 }
+                bool shift = kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed;
                 if (kb.spaceKey.wasPressedThisFrame || kb.pKey.wasPressedThisFrame) TogglePause();
                 else if (kb.periodKey.wasPressedThisFrame) StepOne();
                 else if (kb.fKey.wasPressedThisFrame) SetFollow(!_state.Follow);
+                else if (kb.bKey.wasPressedThisFrame || kb.f9Key.wasPressedThisFrame) ToggleBreakpointOnSelectedOrPcLine();
+                else if (kb.jKey.wasPressedThisFrame || (shift && kb.downArrowKey.wasPressedThisFrame)) StepDisasmLine(1);
+                else if (kb.kKey.wasPressedThisFrame || (shift && kb.upArrowKey.wasPressedThisFrame)) StepDisasmLine(-1);
                 else if (kb.f3Key.wasPressedThisFrame || kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame)
                 {
-                    bool shift = kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed;
                     JumpSearchMatch(shift ? -1 : 1);
                 }
                 else if (kb.pageDownKey.wasPressedThisFrame) ScrollDisasmByPages(1);
                 else if (kb.pageUpKey.wasPressedThisFrame) ScrollDisasmByPages(-1);
 
                 int dir = 0;
-                if (kb.upArrowKey.isPressed || kb.wKey.isPressed) dir = -1;
-                else if (kb.downArrowKey.isPressed || kb.sKey.isPressed) dir = 1;
+                if (!shift)
+                {
+                    if (kb.upArrowKey.isPressed || kb.wKey.isPressed) dir = -1;
+                    else if (kb.downArrowKey.isPressed || kb.sKey.isPressed) dir = 1;
+                }
                 StepWorkerWithRepeat(dir);
             }
             else if (gp == null)
@@ -384,6 +630,7 @@ namespace FFXU.Runtime.DebugTools
                 if (gp.buttonWest.wasPressedThisFrame) TogglePause();
                 else if (gp.buttonNorth.wasPressedThisFrame) StepOne();
                 else if (gp.buttonSouth.wasPressedThisFrame) SetFollow(!_state.Follow);
+                else if (gp.selectButton.wasPressedThisFrame || gp.rightStickButton.wasPressedThisFrame) ToggleBreakpointOnSelectedOrPcLine();
                 else if (gp.leftShoulder.wasPressedThisFrame) CycleController(-1);
                 else if (gp.rightShoulder.wasPressedThisFrame) CycleController(1);
 
@@ -480,10 +727,225 @@ namespace FFXU.Runtime.DebugTools
             PollLiveWorkers(host, forceUiSync: true);
         }
 
-        private bool IsSearchFocused() =>
-            _searchField != null && _searchField.panel != null && _searchField.panel.focusController?.focusedElement != null
-            && (_searchField.panel.focusController.focusedElement == _searchField
-                || (_searchField.panel.focusController.focusedElement is VisualElement ve && _searchField.Contains(ve)));
+        private bool IsTextFieldFocused() =>
+            IsFocusedIn(_searchField) || IsFocusedIn(_watchTargetField) || IsFocusedIn(_watchOffsetField);
+
+        private static bool IsFocusedIn(VisualElement? field) =>
+            field != null && field.panel != null && field.panel.focusController?.focusedElement != null
+            && (field.panel.focusController.focusedElement == field
+                || (field.panel.focusController.focusedElement is VisualElement ve && field.Contains(ve)));
+
+        private void PollBreaksSeq(GameHost host)
+        {
+            if (host.Game is not { } game) return;
+            _breaksSeqPollCount++;
+            ulong seq = game.AtelBreaksSeq();
+            if (seq == _lastBreaksSeq) return;
+            _lastBreaksSeq = seq;
+            RefreshBreaksState(host, handleNewHit: true);
+        }
+
+        private void RefreshBreaksState(GameHost host, bool handleNewHit)
+        {
+            if (host.Game is not { } game) return;
+            _lastBreaksSeq = game.AtelBreaksSeq();
+            var snap = AtelBreaksSnapshot.ParseJson(game.AtelBreaksState());
+            if (snap == null) return;
+
+            _state.ApplyBreaksState(snap);
+            _watchArmed = snap.Watch.Armed;
+
+            if (handleNewHit && snap.Hit is { } hit && hit.Seq != _lastHandledHitSeq)
+            {
+                _lastHandledHitSeq = hit.Seq;
+                OnBreakHit(host, hit);
+            }
+            else if (_open)
+            {
+                SyncBreaksUi();
+                _disasmList?.RefreshItems();
+            }
+        }
+
+        private void OnBreakHit(GameHost host, AtelBreakHit hit)
+        {
+            // Auto-open if a story-progress / storage-0 watch fired while the view was closed.
+            if (!_open) Show(host);
+            // Claim our pause owner so Resume/Close release cleanly via GameHost.HoldPause.
+            SetPause(true);
+
+            // Switch controller / reload disassembly if the hit came from another room or controller.
+            var snap = host.View.Current;
+            bool roomDiffers = snap != null
+                && (snap.World.Map != _loadedMap || snap.World.Battle != _loadedBattle
+                    || !string.Equals(snap.World.Event, _loadedEvent, StringComparison.Ordinal));
+            bool ctrlDiffers = _state.Script != null && hit.Controller >= 0 && _state.Script.Controller != hit.Controller;
+            if (roomDiffers || ctrlDiffers)
+            {
+                _whichOverride = ctrlDiffers && !roomDiffers ? ("ctrl:" + hit.Controller) : null;
+                ReloadDisasm(host);
+            }
+
+            PollLiveWorkers(host, forceUiSync: true);
+            JumpToHitLocation();
+            SyncBreaksUi();
+            _disasmList?.RefreshItems();
+            SetStatus(hit.FormatSummary());
+            Debug.Log("ffx atel-breaks: " + hit.FormatSummary());
+        }
+
+        private void JumpToHitLocation()
+        {
+            if (!_state.TryResolveHitLocation(out int wIdx, out int lIdx)) return;
+            if (wIdx >= 0) SelectWorker(wIdx);
+            if (lIdx >= 0)
+            {
+                SelectDisasmLine(lIdx);
+                ScrollDisasmToLine(lIdx);
+            }
+        }
+
+        private void SyncBreaksUi()
+        {
+            UpdateWatchControls();
+            RebuildBreakpointsPanel();
+            UpdateHitBanner();
+        }
+
+        private void UpdateWatchControls()
+        {
+            var breaks = _state.Breaks;
+            bool armed = breaks != null ? breaks.Watch.Armed : _watchArmed;
+            if (_watchToggleBtn != null)
+            {
+                if (armed && breaks != null)
+                {
+                    var w = breaks.Watch;
+                    string label = w.IsStoryProgress
+                        ? (w.HasTarget ? $"Watching story = {w.Target}" : "Watching story")
+                        : (w.HasTarget ? $"Watching S0+0x{w.Storage0Offset:x4} = {w.Target}" : $"Watching S0+0x{w.Storage0Offset:x4}");
+                    _watchToggleBtn.text = label;
+                    _watchToggleBtn.style.backgroundColor = ButtonPauseBg;
+                    _watchToggleBtn.style.color = TextGold;
+                }
+                else
+                {
+                    _watchToggleBtn.text = "Break on story change";
+                    _watchToggleBtn.style.backgroundColor = ButtonBg;
+                    _watchToggleBtn.style.color = TextCream;
+                }
+            }
+            if (_watchWidthBtn != null)
+            {
+                byte width = armed && breaks != null ? breaks.Watch.Width : _watchWidth;
+                _watchWidthBtn.text = "u" + (width * 8);
+            }
+            if (_storyReadoutLabel != null)
+            {
+                if (breaks?.StoryProgress is { } sp)
+                    Ui.Text(_storyReadoutLabel, "Story: " + sp);
+                else
+                    Ui.Text(_storyReadoutLabel, "Story: —");
+            }
+            if (_clearBpsBtn != null)
+            {
+                int total = breaks?.Breakpoints.Length ?? 0;
+                int ctrlCount = _state.Script != null ? _state.BreakpointCountForController(_state.Script.Controller) : total;
+                _clearBpsBtn.text = $"Clear BPs ({ctrlCount}/4)";
+                _clearBpsBtn.SetEnabled(total > 0);
+                _clearBpsBtn.style.opacity = total > 0 ? 1f : 0.45f;
+            }
+        }
+
+        private void RebuildBreakpointsPanel()
+        {
+            if (_bpListContainer == null || _bpHeaderLabel == null) return;
+            var bps = _state.Breaks?.Breakpoints ?? Array.Empty<AtelBreakpointEntry>();
+            int ctrlId = _state.Script?.Controller ?? 0;
+            int ctrlCount = _state.BreakpointCountForController(ctrlId);
+            Ui.Text(_bpHeaderLabel, $"BREAKPOINTS ({ctrlCount}/4)");
+            _bpListContainer.Clear();
+            if (bps.Length == 0)
+            {
+                var empty = new Label("Click gutter or press B on a line (max 4/ctrl)") { pickingMode = PickingMode.Ignore };
+                empty.style.fontSize = 10;
+                empty.style.color = TextDim;
+                empty.style.paddingLeft = 6; empty.style.paddingRight = 6;
+                empty.style.paddingTop = 4; empty.style.paddingBottom = 4;
+                _bpListContainer.Add(empty);
+                return;
+            }
+
+            for (int i = 0; i < bps.Length; i++)
+            {
+                var bp = bps[i];
+                var row = new VisualElement { pickingMode = PickingMode.Position };
+                row.style.flexDirection = FlexDirection.Row;
+                row.style.alignItems = Align.Center;
+                row.style.paddingLeft = 6; row.style.paddingRight = 4;
+                row.style.paddingTop = 2; row.style.paddingBottom = 2;
+                row.style.borderBottomWidth = 1;
+                row.style.borderBottomColor = SubtleBorderColor;
+
+                var dot = new Label(bp.Applied ? "●" : "○") { pickingMode = PickingMode.Ignore };
+                dot.style.color = bp.Applied ? BpDotColor : BpPendingColor;
+                dot.style.fontSize = 11;
+                dot.style.marginRight = 5;
+                row.Add(dot);
+
+                string workerTag = "";
+                if (_state.Script != null && bp.Controller == _state.Script.Controller
+                    && _state.FindWorkerAndLineForOffset(-1, bp.CodeOffset, out int wIdx, out _))
+                {
+                    workerTag = $"  w#{wIdx}";
+                }
+                var lbl = new Label($"C{bp.Controller}  0x{bp.CodeOffset:x4}{workerTag}") { pickingMode = PickingMode.Ignore };
+                lbl.style.fontSize = 11;
+                lbl.style.color = TextCream;
+                lbl.style.flexGrow = 1;
+                row.Add(lbl);
+
+                int capturedCtrl = bp.Controller;
+                uint capturedOff = bp.CodeOffset;
+                row.RegisterCallback<PointerDownEvent>(e =>
+                {
+                    if (e.button != 0) return;
+                    if (_state.Script != null && _state.Script.Controller == capturedCtrl
+                        && _state.FindWorkerAndLineForOffset(-1, capturedOff, out int wi, out int li))
+                    {
+                        SelectWorker(wi);
+                        SelectDisasmLine(li);
+                        ScrollDisasmToLine(li);
+                    }
+                    e.StopPropagation();
+                });
+
+                var rm = new Button(() => ClearBreakpoint(capturedCtrl, capturedOff)) { text = "×", focusable = false };
+                rm.style.width = 20; rm.style.height = 18;
+                rm.style.paddingLeft = rm.style.paddingRight = rm.style.paddingTop = rm.style.paddingBottom = 0;
+                rm.style.fontSize = 12;
+                rm.style.color = TextSub;
+                rm.style.backgroundColor = Color.clear;
+                rm.style.borderTopWidth = rm.style.borderBottomWidth = rm.style.borderLeftWidth = rm.style.borderRightWidth = 0;
+                row.Add(rm);
+
+                _bpListContainer.Add(row);
+            }
+        }
+
+        private void UpdateHitBanner()
+        {
+            if (_hitBanner == null || _hitBannerLabel == null) return;
+            if (_state.ActiveHit is { } hit)
+            {
+                Ui.Text(_hitBannerLabel, hit.FormatSummary());
+                Ui.Show(_hitBanner, true);
+            }
+            else
+            {
+                Ui.Show(_hitBanner, false);
+            }
+        }
 
         // ---- Native data loading & live polling -------------------------------------------------------------------------
 
@@ -890,10 +1352,12 @@ namespace FFXU.Runtime.DebugTools
         private sealed class DisasmRowWidgets
         {
             public VisualElement Root = null!;
+            public Label Gutter = null!;
             public Label Marker = null!;
             public Label Offset = null!;
             public Label Code = null!;
             public Label Native = null!;
+            public int LineIndex = -1;
         }
 
         private bool Build(VisualElement? root)
@@ -1040,7 +1504,89 @@ namespace FFXU.Runtime.DebugTools
             _closeBtn.style.borderTopLeftRadius = _closeBtn.style.borderTopRightRadius = _closeBtn.style.borderBottomLeftRadius = _closeBtn.style.borderBottomRightRadius = 4;
             row1.Add(_closeBtn);
 
-            // Row 2: optional controller switcher (shown in battles / multi-controller scenes).
+            // Row 2: story-progress / storage-0 watch bar + Clear BPs.
+            var watchRow = new VisualElement { name = "atel-watch-bar", pickingMode = PickingMode.Position };
+            watchRow.style.flexDirection = FlexDirection.Row;
+            watchRow.style.alignItems = Align.Center;
+            watchRow.style.marginTop = 6;
+            top.Add(watchRow);
+
+            _watchToggleBtn = MakeBarButton("Break on story change", () => ToggleWatchFromUi());
+            _watchToggleBtn.name = "atel-watch-toggle";
+            _watchToggleBtn.style.height = 24;
+            _watchToggleBtn.style.fontSize = 11;
+            _watchToggleBtn.style.marginRight = 6;
+            watchRow.Add(_watchToggleBtn);
+
+            var eqLbl = new Label("becomes") { pickingMode = PickingMode.Ignore };
+            eqLbl.style.fontSize = 11;
+            eqLbl.style.color = TextSub;
+            eqLbl.style.marginRight = 4;
+            watchRow.Add(eqLbl);
+
+            _watchTargetField = MakeCompactInput("atel-watch-target", 64, "any");
+            _watchTargetField.RegisterCallback<KeyDownEvent>(e =>
+            {
+                if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter)
+                {
+                    ApplyWatchFromFields();
+                    e.StopPropagation();
+                }
+                else if (e.keyCode == KeyCode.Escape)
+                {
+                    _watchTargetField.Blur();
+                    e.StopPropagation();
+                }
+            });
+            watchRow.Add(_watchTargetField);
+
+            var offLbl = new Label("S0+") { pickingMode = PickingMode.Ignore };
+            offLbl.style.fontSize = 11;
+            offLbl.style.color = TextSub;
+            offLbl.style.marginLeft = 10;
+            offLbl.style.marginRight = 4;
+            watchRow.Add(offLbl);
+
+            _watchOffsetField = MakeCompactInput("atel-watch-offset", 68, "0x0a00");
+            _watchOffsetField.SetValueWithoutNotify("0x0a00");
+            _watchOffsetField.RegisterCallback<KeyDownEvent>(e =>
+            {
+                if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter)
+                {
+                    ApplyWatchFromFields();
+                    e.StopPropagation();
+                }
+                else if (e.keyCode == KeyCode.Escape)
+                {
+                    _watchOffsetField.Blur();
+                    e.StopPropagation();
+                }
+            });
+            watchRow.Add(_watchOffsetField);
+
+            _watchWidthBtn = MakeBarButton("u16", CycleWatchWidth);
+            _watchWidthBtn.name = "atel-watch-width";
+            _watchWidthBtn.style.height = 24;
+            _watchWidthBtn.style.width = 40;
+            _watchWidthBtn.style.paddingLeft = _watchWidthBtn.style.paddingRight = 0;
+            _watchWidthBtn.style.fontSize = 11;
+            _watchWidthBtn.style.marginLeft = 4;
+            watchRow.Add(_watchWidthBtn);
+
+            _storyReadoutLabel = new Label("Story: —") { name = "atel-story-readout", pickingMode = PickingMode.Ignore };
+            _storyReadoutLabel.style.fontSize = 11;
+            _storyReadoutLabel.style.color = TextGold;
+            _storyReadoutLabel.style.marginLeft = 12;
+            _storyReadoutLabel.style.flexGrow = 1;
+            watchRow.Add(_storyReadoutLabel);
+
+            _clearBpsBtn = MakeBarButton("Clear BPs (0/4)", () => ClearAllBreakpoints());
+            _clearBpsBtn.name = "atel-clear-bps";
+            _clearBpsBtn.style.height = 24;
+            _clearBpsBtn.style.fontSize = 11;
+            watchRow.Add(_clearBpsBtn);
+
+            // Row 3: optional controller switcher (shown in battles / multi-controller scenes).
             _controllersBar = new VisualElement { name = "atel-controllers-bar", pickingMode = PickingMode.Ignore };
             _controllersBar.style.flexDirection = FlexDirection.Row;
             _controllersBar.style.alignItems = Align.Center;
@@ -1092,6 +1638,32 @@ namespace FFXU.Runtime.DebugTools
             _workersList.style.flexGrow = 1;
             left.Add(_workersList);
 
+            // Bottom of left pane: active instruction breakpoints panel.
+            var bpPanel = new VisualElement { name = "atel-bp-panel", pickingMode = PickingMode.Position };
+            bpPanel.style.flexShrink = 0;
+            bpPanel.style.borderTopWidth = 1;
+            bpPanel.style.borderTopColor = BorderColor;
+            bpPanel.style.backgroundColor = SubBarBgColor;
+            bpPanel.style.maxHeight = 132;
+            bpPanel.style.flexDirection = FlexDirection.Column;
+            left.Add(bpPanel);
+
+            _bpHeaderLabel = new Label("BREAKPOINTS (0/4)") { name = "atel-bp-header", pickingMode = PickingMode.Ignore };
+            _bpHeaderLabel.style.fontSize = 10;
+            _bpHeaderLabel.style.unityFontStyleAndWeight = FontStyle.Bold;
+            _bpHeaderLabel.style.color = TextSub;
+            _bpHeaderLabel.style.paddingLeft = 10; _bpHeaderLabel.style.paddingRight = 10;
+            _bpHeaderLabel.style.paddingTop = 4; _bpHeaderLabel.style.paddingBottom = 3;
+            _bpHeaderLabel.style.borderBottomWidth = 1;
+            _bpHeaderLabel.style.borderBottomColor = SubtleBorderColor;
+            bpPanel.Add(_bpHeaderLabel);
+
+            _bpListContainer = new VisualElement { name = "atel-bp-list", pickingMode = PickingMode.Ignore };
+            _bpListContainer.style.flexDirection = FlexDirection.Column;
+            _bpListContainer.style.paddingLeft = 4; _bpListContainer.style.paddingRight = 4;
+            _bpListContainer.style.paddingBottom = 4;
+            bpPanel.Add(_bpListContainer);
+
             // Right pane: disassembly view.
             var right = new VisualElement { name = "atel-disasm-pane", pickingMode = PickingMode.Position };
             right.style.flexGrow = 1;
@@ -1121,6 +1693,40 @@ namespace FFXU.Runtime.DebugTools
             _entryPillsBar.style.marginTop = 5;
             Ui.Show(_entryPillsBar, false);
             rightHdr.Add(_entryPillsBar);
+
+            // Hit banner (shown above disassembly when a watch or instruction breakpoint hits).
+            _hitBanner = new VisualElement { name = "atel-hit-banner", pickingMode = PickingMode.Position };
+            _hitBanner.style.flexShrink = 0;
+            _hitBanner.style.flexDirection = FlexDirection.Row;
+            _hitBanner.style.alignItems = Align.Center;
+            _hitBanner.style.backgroundColor = HitBannerBg;
+            _hitBanner.style.borderBottomWidth = 2;
+            _hitBanner.style.borderBottomColor = TextGold;
+            _hitBanner.style.paddingLeft = 12; _hitBanner.style.paddingRight = 10;
+            _hitBanner.style.paddingTop = 6; _hitBanner.style.paddingBottom = 6;
+
+            _hitBannerLabel = new Label("") { name = "atel-hit-banner-text", pickingMode = PickingMode.Ignore };
+            _hitBannerLabel.style.fontSize = 12;
+            _hitBannerLabel.style.unityFontStyleAndWeight = FontStyle.Bold;
+            _hitBannerLabel.style.color = TextGold;
+            _hitBannerLabel.style.flexGrow = 1;
+            _hitBannerLabel.style.whiteSpace = WhiteSpace.Normal;
+            _hitBanner.Add(_hitBannerLabel);
+
+            var jumpHitBtn = MakeBarButton("Jump", JumpToHitLocation);
+            jumpHitBtn.style.height = 22;
+            jumpHitBtn.style.fontSize = 11;
+            jumpHitBtn.style.marginLeft = 8;
+            _hitBanner.Add(jumpHitBtn);
+
+            var dismissHitBtn = MakeBarButton("Dismiss", DismissHit);
+            dismissHitBtn.style.height = 22;
+            dismissHitBtn.style.fontSize = 11;
+            dismissHitBtn.style.marginLeft = 4;
+            _hitBanner.Add(dismissHitBtn);
+
+            Ui.Show(_hitBanner, false);
+            right.Add(_hitBanner);
 
             var disasmContainer = new VisualElement { pickingMode = PickingMode.Ignore };
             disasmContainer.style.flexGrow = 1;
@@ -1173,7 +1779,7 @@ namespace FFXU.Runtime.DebugTools
             footer.style.alignItems = Align.Center;
             parent.Add(footer);
 
-            var hints = new Label("↑↓ Workers   PgUp/PgDn Scroll   Space Pause   . Step 1   F Follow   / Search   Esc Close   |   Pad: D-Pad / X Pause / Y Step / A Follow / B Close")
+            var hints = new Label("↑↓ Workers   J/K Line   B Breakpoint   Space Pause   . Step 1   F Follow   / Search   Esc Close   |   Pad: D-Pad / Select BP / X Pause / Y Step / B Close")
             {
                 pickingMode = PickingMode.Ignore
             };
@@ -1363,16 +1969,25 @@ namespace FFXU.Runtime.DebugTools
 
         private VisualElement MakeDisasmRow()
         {
-            var row = new VisualElement { pickingMode = PickingMode.Ignore };
+            var row = new VisualElement { pickingMode = PickingMode.Position };
             row.style.height = DisasmRowHeight;
             row.style.flexDirection = FlexDirection.Row;
             row.style.alignItems = Align.Center;
-            row.style.paddingLeft = 8; row.style.paddingRight = 10;
+            row.style.paddingLeft = 4; row.style.paddingRight = 10;
             row.style.borderLeftWidth = 3;
             row.style.borderLeftColor = Color.clear;
 
+            var gutter = new Label("") { name = "atel-bp-gutter", pickingMode = PickingMode.Position };
+            gutter.style.width = 20;
+            gutter.style.height = DisasmRowHeight;
+            gutter.style.fontSize = 12;
+            gutter.style.unityFontStyleAndWeight = FontStyle.Bold;
+            gutter.style.color = BpDotColor;
+            gutter.style.unityTextAlign = TextAnchor.MiddleCenter;
+            row.Add(gutter);
+
             var marker = new Label("") { pickingMode = PickingMode.Ignore };
-            marker.style.width = 18;
+            marker.style.width = 16;
             marker.style.fontSize = 12;
             marker.style.unityFontStyleAndWeight = FontStyle.Bold;
             marker.style.color = TextGold;
@@ -1399,30 +2014,57 @@ namespace FFXU.Runtime.DebugTools
             native.style.flexGrow = 1;
             row.Add(native);
 
-            row.userData = new DisasmRowWidgets
+            var widgets = new DisasmRowWidgets
             {
                 Root = row,
+                Gutter = gutter,
                 Marker = marker,
                 Offset = offset,
                 Code = code,
                 Native = native
             };
+            row.userData = widgets;
+
+            gutter.RegisterCallback<PointerDownEvent>(e =>
+            {
+                if (e.button == 0 && widgets.LineIndex >= 0)
+                {
+                    ToggleBreakpointAtLine(widgets.LineIndex);
+                    e.StopPropagation();
+                }
+            });
+            row.RegisterCallback<PointerDownEvent>(e =>
+            {
+                if (e.button == 0 && widgets.LineIndex >= 0)
+                {
+                    SelectDisasmLine(widgets.LineIndex);
+                    e.StopPropagation();
+                }
+            });
             return row;
         }
 
         private void BindDisasmRow(VisualElement ve, int lineIndex)
         {
             if (ve.userData is not DisasmRowWidgets ui) return;
+            ui.LineIndex = lineIndex;
             var worker = _state.CurrentWorker;
             if (worker == null || lineIndex < 0 || lineIndex >= worker.Lines.Length) return;
 
             var line = worker.Lines[lineIndex];
             bool isPc = lineIndex == _lastPcLine && line.Kind == AtelLineKind.Instruction;
+            bool isSelectedLine = lineIndex == _state.SelectedLine && line.Kind == AtelLineKind.Instruction;
             bool isActiveMatch = _state.IsActiveSearchMatch(_state.SelectedWorker, lineIndex);
             bool isMatch = isActiveMatch || _state.IsLineSearchMatch(lineIndex);
+            bool isHitLine = line.Kind == AtelLineKind.Instruction
+                && _state.ActiveHit is { } hit
+                && hit.HasPcOffset
+                && (uint)hit.PcOffset == line.Offset
+                && (_state.Script == null || hit.Controller == _state.Script.Controller);
 
             if (line.Kind == AtelLineKind.EntryHeader)
             {
+                Ui.Text(ui.Gutter, "");
                 Ui.Text(ui.Marker, "");
                 Ui.Text(ui.Offset, "0x" + line.Offset.ToString("x4"));
                 Ui.Text(ui.Code, line.Text);
@@ -1436,6 +2078,7 @@ namespace FFXU.Runtime.DebugTools
 
             if (line.Kind == AtelLineKind.LabelHeader)
             {
+                Ui.Text(ui.Gutter, "");
                 Ui.Text(ui.Marker, "");
                 Ui.Text(ui.Offset, "0x" + line.Offset.ToString("x4"));
                 Ui.Text(ui.Code, "  " + line.Text);
@@ -1447,19 +2090,41 @@ namespace FFXU.Runtime.DebugTools
                 return;
             }
 
-            // Instruction row.
+            // Instruction row: gutter shows breakpoint dot (crimson when applied, amber when queued).
+            int ctrlId = _state.Script?.Controller ?? -1;
+            if (_state.TryGetBreakpoint(ctrlId, line.Offset, out var bp))
+            {
+                Ui.Text(ui.Gutter, bp.Applied ? "●" : "○");
+                ui.Gutter.style.color = bp.Applied ? BpDotColor : BpPendingColor;
+            }
+            else
+            {
+                Ui.Text(ui.Gutter, "·");
+                ui.Gutter.style.color = SubtleBorderColor;
+            }
+
             Ui.Text(ui.Marker, isPc ? "▶" : (isMatch ? "•" : ""));
             ui.Marker.style.color = isPc ? TextGold : TextNative;
             Ui.Text(ui.Offset, "0x" + line.Offset.ToString("x4"));
             Ui.Text(ui.Code, "    " + line.Text);
             Ui.Text(ui.Native, line.NativeName != null ? ("; " + line.NativeName) : "");
-            ui.Code.style.color = isPc ? TextGold : TextCream;
-            ui.Code.style.unityFontStyleAndWeight = isPc ? FontStyle.Bold : FontStyle.Normal;
+            ui.Code.style.color = isHitLine || isPc ? TextGold : TextCream;
+            ui.Code.style.unityFontStyleAndWeight = isHitLine || isPc ? FontStyle.Bold : FontStyle.Normal;
 
-            if (isPc)
+            if (isHitLine)
+            {
+                ui.Root.style.backgroundColor = RowHitBg;
+                ui.Root.style.borderLeftColor = BpDotColor;
+            }
+            else if (isPc)
             {
                 ui.Root.style.backgroundColor = RowPcBg;
                 ui.Root.style.borderLeftColor = TextGold;
+            }
+            else if (isSelectedLine)
+            {
+                ui.Root.style.backgroundColor = RowLineSelectedBg;
+                ui.Root.style.borderLeftColor = TextSub;
             }
             else if (isActiveMatch)
             {
@@ -1476,6 +2141,29 @@ namespace FFXU.Runtime.DebugTools
                 ui.Root.style.backgroundColor = Color.clear;
                 ui.Root.style.borderLeftColor = Color.clear;
             }
+        }
+
+        private static TextField MakeCompactInput(string name, float width, string placeholder)
+        {
+            var tf = new TextField { name = name };
+            tf.style.width = width;
+            tf.style.height = 24;
+            tf.style.marginTop = tf.style.marginBottom = 0;
+            tf.style.fontSize = 11;
+            tf.textEdition.placeholder = placeholder;
+            if (tf.Q(className: TextField.inputUssClassName) is { } input)
+            {
+                input.style.backgroundColor = (Color)new Color32(0x16, 0x36, 0x42, 255);
+                input.style.color = TextCream;
+                input.style.borderTopWidth = input.style.borderBottomWidth = input.style.borderLeftWidth = input.style.borderRightWidth = 1;
+                input.style.borderTopColor = input.style.borderBottomColor = input.style.borderLeftColor = input.style.borderRightColor = BorderColor;
+                input.style.borderTopLeftRadius = input.style.borderTopRightRadius = input.style.borderBottomLeftRadius = input.style.borderBottomRightRadius = 4;
+                input.style.paddingLeft = 6; input.style.paddingRight = 6;
+                input.style.paddingTop = 1; input.style.paddingBottom = 1;
+                input.style.unityTextAlign = TextAnchor.MiddleLeft;
+                input.style.fontSize = 11;
+            }
+            return tf;
         }
 
         private static Label MakeBadge(string text, Color bg, Color fg)

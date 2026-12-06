@@ -14,7 +14,8 @@ namespace FFXU.Runtime
     {
         QuickSave, Settings, SpeedDown, SpeedUp, FpsHud, RoomMap, CameraNext, SoundReplacements, SkipMovie,
         CameraLock, OwnConfirm, OwnCancel, OwnMenu, MoveForward, MoveLeft, MoveBack, MoveRight, FreeDown, FreeUp,
-        Menu, OperationsMenu, SpeedChord, SkipScene, FrameTimes, DeveloperPanel, DebugLauncher, LookToggle,
+        Menu, OperationsMenu, SpeedChord, SkipScene, ClickToMove, FrameTimes, DeveloperPanel, DebugLauncher,
+        LookToggle,
     }
 
     /// <summary>
@@ -89,6 +90,7 @@ namespace FFXU.Runtime
             Fixed(FfxuAction.OperationsMenu, "operations", "Operations menu", Key.Backslash, "\\ \\ (twice)"),
             Fixed(FfxuAction.SpeedChord, "speed-chord", "Game speed", Key.None, "Ctrl+Shift+↑ ↓"),
             Fixed(FfxuAction.SkipScene, "skip-scene", "Skip a scene", Key.None, "Ctrl+Shift+→"),
+            Fixed(FfxuAction.ClickToMove, "click-to-move", "Click to move / talk", Key.None, "Left click · Tap"),
             Fixed(FfxuAction.FrameTimes, "frame-times", "Frame times (developer)", Key.F9, "F9"),
             Fixed(FfxuAction.DeveloperPanel, "developer", "Developer panel", Key.F12, "F12 · Shift+F12"),
             // lane B44: the debug launcher (dev builds). DIK 0x29: the game's default table binds nothing to it.
