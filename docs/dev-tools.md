@@ -607,7 +607,11 @@ rules found. `--foliage-walk=20,41` walks on to those maps first (a picture pair
 the third-person camera for the pictures; `--foliage-clip=S` keeps every frame at a 60 fps cap for S seconds while
 the leader walks (`clip/0000.jpg`..., `ffmpeg -framerate 60`); `--foliage-cost=S` measures the look on against off,
 S seconds a phase, uncapped (use `--exclusive`). Fails when a Besaid room has no plant. See
-`Runtime/Look/Foliage/README.md`. `--flora-seabed-log` (dev builds) prints one `ffx flora seabed:` line per
+`Runtime/Look/Foliage/README.md`. `--foliage-r12` (lane R12) captures `classic`, `before-r12` (R9 Remastered),
+`path-only`, and `after-r12` (full R12) pictures plus `paving` and `vines` views and measures R12's incremental
+`classic` / `before-r12` / `+path-detail` / `+vines` cost (mean, p95, p99); `--foliage-orbit-clip=S` captures S seconds
+at full resolution and 60 fps while orbiting the third-person camera (`orbit-clip/0000.jpg`...); `--vines=on|off` and
+`--path-detail=on|off` override those live Graphics rows for a run. `--flora-seabed-log` (dev builds) prints one `ffx flora seabed:` line per
 seabed candidate part: its bounds, the water level, the normals, and the share of triangles that mirror about the
 water onto land above it (`reflection=True` parts get no sea plants, lane B65).
 
