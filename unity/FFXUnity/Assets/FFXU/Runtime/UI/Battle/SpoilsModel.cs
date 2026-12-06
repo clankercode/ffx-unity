@@ -142,8 +142,9 @@ namespace FFXU.Runtime.UI.Battle
     }
 
     /// <summary>
-    /// Lane B107: when the results screen shows 3D spoil models. On by default in Remastered; off in Classic
-    /// (Settings › Interface › "3D spoils", <c>--spoils-3d=on|off</c>).
+    /// Lane B107: when the results screen shows 3D spoil models. On by default in Remastered (Settings › Interface ›
+    /// "3D spoils"); off in Classic unless the command line asks for them (<c>--spoils-3d=on</c>, which wins in both
+    /// looks; <c>--spoils-3d=off</c> turns them off in both).
     /// </summary>
     public static class SpoilsModelRules
     {
@@ -172,7 +173,7 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         public static bool Enabled(bool setting, bool classic, bool? cliOverride) =>
-            !classic && (cliOverride ?? setting);
+            cliOverride ?? (!classic && setting);
 
         public static bool Active(UserSettings? prefs = null, bool? classicOverride = null, Func<string, string?>? arg = null)
         {
@@ -184,10 +185,9 @@ namespace FFXU.Runtime.UI.Battle
         public static string Label(UserSettings prefs, bool? classicOverride = null, Func<string, string?>? arg = null)
         {
             bool classic = classicOverride ?? Looks.LiveLook.Classic;
-            if (classic) return "Off (Classic look)";
             bool? over = CliOverride(arg);
-            bool eff = over ?? prefs.Spoils3D;
-            return eff ? "On" : "Off";
+            if (classic && over == null) return "Off (Classic look)";
+            return Enabled(prefs.Spoils3D, classic, over) ? "On" : "Off";
         }
     }
 

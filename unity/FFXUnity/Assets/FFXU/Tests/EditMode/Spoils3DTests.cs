@@ -95,12 +95,16 @@ namespace FFXU.Tests.EditMode
             Assert.That(prefs.Spoils3D, Is.True, "3D spoils defaults on in Remastered");
             Assert.That(SpoilsModelRules.Enabled(prefs.Spoils3D, classic: false, cliOverride: null), Is.True);
             Assert.That(SpoilsModelRules.Enabled(prefs.Spoils3D, classic: true, cliOverride: null), Is.False);
-            Assert.That(SpoilsModelRules.Enabled(prefs.Spoils3D, classic: true, cliOverride: true), Is.False,
-                "Classic forces 3D spoils off even if --spoils-3d=on");
+            Assert.That(SpoilsModelRules.Enabled(prefs.Spoils3D, classic: true, cliOverride: true), Is.True,
+                "--spoils-3d=on shows them in Classic too (the brief: Classic off by default, on when asked)");
+            Assert.That(SpoilsModelRules.Enabled(false, classic: true, cliOverride: null), Is.False);
+            Assert.That(SpoilsModelRules.Enabled(true, classic: true, cliOverride: false), Is.False);
             Assert.That(SpoilsModelRules.Enabled(prefs.Spoils3D, classic: false, cliOverride: false), Is.False);
             Assert.That(SpoilsModelRules.Enabled(false, classic: false, cliOverride: true), Is.True);
 
             Assert.That(SpoilsModelRules.Label(prefs, classicOverride: true, arg: _ => null), Is.EqualTo("Off (Classic look)"));
+            Assert.That(SpoilsModelRules.Label(prefs, classicOverride: true, arg: k => k == "spoils-3d" ? "on" : null),
+                Is.EqualTo("On"));
             Assert.That(SpoilsModelRules.Label(prefs, classicOverride: false, arg: _ => null), Is.EqualTo("On"));
             Assert.That(SpoilsModelRules.Label(prefs, classicOverride: false, arg: k => k == "spoils-3d" ? "off" : null),
                 Is.EqualTo("Off"));

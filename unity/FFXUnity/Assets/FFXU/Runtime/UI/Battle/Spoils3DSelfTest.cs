@@ -153,14 +153,15 @@ namespace FFXU.Runtime.UI.Battle
                     if (!end.Open && !s.World.Battle) { Finish(false, "results closed before inspection"); break; }
                     var r = BattleData.Shared.Results;
                     bool settled = r.Done && end.State == 0x1a && now - _entered > (_leakTarget > 0 ? 0.45 : 1.0);
-                    bool modelsReady = classic || !SpoilsModelRules.Active() || view.SpoilModelCount == 0
+                    bool models3d = SpoilsModelRules.Active();
+                    bool modelsReady = !models3d || view.SpoilModelCount == 0
                         || (view.ModelsStage.ReadyCount > 0 && view.ModelsStage.AtlasDraws >= 2);
                     if (settled && (modelsReady || now - _entered > 8.0))
                     {
-                        if (!classic && SpoilsModelRules.Active() && view.SpoilModelCount > 0 && view.ModelsStage.ReadyCount == 0)
+                        if (models3d && view.SpoilModelCount > 0 && view.ModelsStage.ReadyCount == 0)
                         { Finish(false, $"3D spoil model did not render within 8 s (models={view.SpoilModelCount})"); break; }
-                        if (classic && (view.ModelsShown || view.ModelsStage.HasRenderTarget))
-                        { Finish(false, "Classic look must not show 3D spoils or allocate spoil RT"); break; }
+                        if (!models3d && (view.ModelsShown || view.ModelsStage.HasRenderTarget))
+                        { Finish(false, $"3D spoils are off (classic={classic}) but shown or an RT is allocated"); break; }
                         if (!view.SpoilsFit || !view.SpoilTilesClearText)
                         { Finish(false, $"spoil layout failed (fit={view.SpoilsFit}, clear={view.SpoilTilesClearText})"); break; }
 
