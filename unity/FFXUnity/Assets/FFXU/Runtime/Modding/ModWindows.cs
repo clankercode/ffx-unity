@@ -411,9 +411,9 @@ namespace FFXU.Modding
             byte[] png;
             try { png = File.ReadAllBytes(path); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return null; }
-            if (png.Length > ModHost.ImageBytes) return null;
+            if (png.Length > ModHost.ImageBytes || !ModHost.CheckPngHeader(png, png.Length, out _)) return null;
             tex = new Texture2D(2, 2, TextureFormat.RGBA32, false) { name = "mod image", wrapMode = TextureWrapMode.Clamp };
-            if (!ImageConversion.LoadImage(tex, png, true) || tex.width > 1024 || tex.height > 1024) { UnityEngine.Object.Destroy(tex); return null; }
+            if (!ImageConversion.LoadImage(tex, png, true) || tex.width > ModHost.MaxImagePixels || tex.height > ModHost.MaxImagePixels) { UnityEngine.Object.Destroy(tex); return null; }
             // one picture per path: an edited file replaces the old one
             foreach (var k in new List<string>(_images.Keys))
                 if (k.StartsWith(path + "|", StringComparison.Ordinal)) { UnityEngine.Object.Destroy(_images[k]); _images.Remove(k); }

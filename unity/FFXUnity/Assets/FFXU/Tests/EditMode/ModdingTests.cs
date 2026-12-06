@@ -939,21 +939,34 @@ ffxu.log('set ' .. tostring(ffxu.ui.set('nope', 'x', 1)))", Toml2("bad"));
             Assert.That(host.Find("bad").OpenWindows.Count, Is.EqualTo(15));
         }
 
+        private static byte[] PngHeader(int width, int height) => new byte[]
+        {
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+            0x00, 0x00, 0x00, 0x0d, (byte)'I', (byte)'H', (byte)'D', (byte)'R',
+            (byte)(width >> 24), (byte)(width >> 16), (byte)(width >> 8), (byte)width,
+            (byte)(height >> 24), (byte)(height >> 16), (byte)(height >> 8), (byte)height,
+        };
+
         [Test]
         public void AnImageMustStayInsideTheModsFolder()
         {
             if (Path.DirectorySeparatorChar != '/') Assert.Ignore("Unix symlink test");
             string outside = Path.Combine(Path.GetTempPath(), "ffxu-mod-png-" + Guid.NewGuid().ToString("N") + ".png");
-            File.WriteAllBytes(outside, new byte[] { 0x89, 0x50, 0x4e, 0x47 });
+            File.WriteAllBytes(outside, PngHeader(16, 16));
             try
             {
                 Write("pic", "ffxu.log(tostring(pcall(ffxu.ui.window, 'a', { items = { {'image', 'leak.png'} } })))" +
+                    " ffxu.log(tostring(pcall(ffxu.ui.window, 'c', { items = { {'image', 'junk.png'} } })))" +
+                    " ffxu.log(tostring(pcall(ffxu.ui.window, 'd', { items = { {'image', 'bomb.png'} } })))" +
                     " ffxu.ui.window('b', { items = { {'image', 'icon.png'} } })", Toml2("pic"));
-                File.WriteAllBytes(Path.Combine(_dir, "pic", "icon.png"), new byte[] { 0x89, 0x50, 0x4e, 0x47 });
+                File.WriteAllBytes(Path.Combine(_dir, "pic", "icon.png"), PngHeader(32, 32));
+                File.WriteAllBytes(Path.Combine(_dir, "pic", "junk.png"), new byte[] { 0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0 });
+                File.WriteAllBytes(Path.Combine(_dir, "pic", "bomb.png"), PngHeader(4096, 4096));
                 Assert.That(UnixSymlink(outside, Path.Combine(_dir, "pic", "leak.png")), Is.EqualTo(0));
                 var host = Load();
                 Assert.That(host.Find("pic").Running, Is.True, host.Find("pic").Error);
-                Assert.That(_services.Logs("pic")[0], Is.EqualTo("false"));
+                var logs = _services.Logs("pic");
+                Assert.That(logs.GetRange(0, 3), Is.EqualTo(new[] { "false", "false", "false" }), "symlink, non-PNG and >1024 px bomb refused");
                 Assert.That(Window(host, "pic", "b").Items[0].ImagePath, Is.EqualTo(Path.Combine(_dir, "pic", "icon.png")));
             }
             finally { File.Delete(outside); }
@@ -1029,6 +1042,48 @@ ffxu.log('count ' .. ffxu.store.count .. ' ' .. ffxu.store.best.name .. ' ' .. #
             var again = new ModHost(_services, _state, null, () => 0) { StoreFolder = stores };
             again.LoadAll(_dir);
             Assert.That(_services.Logs("saved"), Does.Contain("runs 2 Yuna \"the summoner\""));
+        }
+
+        [Test]
+        public void TheStoreRefusesCyclesDeepNestingAndCorruptFiles()
+        {
+            string stores = Path.Combine(_dir, ".stores");
+            Directory.CreateDirectory(stores);
+            // 1. Cycle + metatable __pairs on ffxu.store (raw pairs only; cycle hits depth cap, keep_store starts empty on reload)
+            Write("cyc", @"
+ffxu.store.runs = (ffxu.store.runs or 0) + 1
+ffxu.log('runs ' .. ffxu.store.runs)
+setmetatable(ffxu.store, { __pairs = function() while true do end end })
+if ffxu.store.runs == 2 then ffxu.store.loop = ffxu.store end", Toml2("cyc", "keep_store = true\n"));
+            // 2. Corrupt / hostile store files on disk: n:NaN, over entry cap, too deep, trailing garbage
+            Write("nan-file", "ffxu.log('nan ' .. tostring(ffxu.store.ok))", Toml2("nan-file", "keep_store = true\n"));
+            File.WriteAllText(Path.Combine(stores, "nan-file" + ModHost.StoreFileSuffix), "{\"n:NaN\":1,\"s:ok\":true}");
+            Write("many-file", "ffxu.log('many ' .. tostring(ffxu.store[1]))", Toml2("many-file", "keep_store = true\n"));
+            var sb = new System.Text.StringBuilder("{");
+            for (int i = 1; i <= ModHost.StoreEntries + 5; i++) { if (i > 1) sb.Append(','); sb.Append("\"n:").Append(i).Append("\":1"); }
+            sb.Append('}');
+            File.WriteAllText(Path.Combine(stores, "many-file" + ModHost.StoreFileSuffix), sb.ToString());
+            Write("deep-file", "ffxu.log('deep ' .. tostring(ffxu.store.a))", Toml2("deep-file", "keep_store = true\n"));
+            File.WriteAllText(Path.Combine(stores, "deep-file" + ModHost.StoreFileSuffix),
+                "{\"s:a\":{\"s:a\":{\"s:a\":{\"s:a\":{\"s:a\":{\"s:a\":{\"s:a\":{\"s:a\":{\"s:a\":1}}}}}}}}}");
+
+            var host = new ModHost(_services, _state, null, () => 0) { StoreFolder = stores };
+            host.LoadAll(_dir);
+            Assert.That(host.Find("nan-file").Running, Is.True, "n:NaN key ignored without crashing Load");
+            Assert.That(_services.Logs("nan-file"), Does.Contain("nan true"));
+            Assert.That(host.Find("many-file").Running, Is.True);
+            Assert.That(_services.Logs("many-file"), Does.Contain("many nil"), "over-cap store file refused cleanly");
+            Assert.That(host.Find("deep-file").Running, Is.True);
+            Assert.That(_services.Logs("deep-file"), Does.Contain("deep nil"), "over-depth store file refused cleanly");
+
+            host.Reload("cyc"); // runs 1 -> saved to disk -> runs 2 sets cycle
+            host.Reload("cyc"); // cycle refused -> starts empty (does not re-read old disk file)
+            Assert.That(_services.Logs("cyc").FindAll(l => l.StartsWith("runs ", StringComparison.Ordinal)),
+                Is.EqualTo(new[] { "runs 1", "runs 2", "runs 1" }));
+            // Standard JSON escapes round-trip cleanly too.
+            int at = 0;
+            var esc = (Dictionary<object, object>)ModHost.ReadJson("{\"s:x\":\"a\\nb\\tc\\/d\"}", ref at, 0);
+            Assert.That(esc["x"], Is.EqualTo("a\nb\tc/d"));
         }
 
         [Test]

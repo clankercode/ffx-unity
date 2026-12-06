@@ -16,8 +16,9 @@ namespace FFXU.Modding
         public const int UiCallsPerFrame = 300;
         /// <summary>ffxu.store: the most a mod keeps (its values' text, about), its entries and its depth.</summary>
         public const int StoreBytes = 64 * 1024, StoreEntries = 4096, StoreDepth = 8;
-        /// <summary>An image: a .png inside the mod's folder of at most this many bytes.</summary>
-        public const int ImageBytes = 1 << 20;
+        /// <summary>An image: a .png inside the mod's folder of at most this many bytes and pixels per side.</summary>
+        public const int ImageBytes = 1 << 20, MaxImagePixels = 1024;
+        private static readonly byte[] PngSignature = { 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a };
         public const string StoreFileSuffix = ".store.json";
 
         public sealed partial class Mod
@@ -258,21 +259,58 @@ namespace FFXU.Modding
             return changed;
         }
 
-        /// <summary>The image's full path, inside the mod's folder and a .png of at most 1 MiB; else an error.</summary>
+        /// <summary>The image's full path, inside the mod's folder and a valid .png of at most 1 MiB and 1024×1024 px; else an error.</summary>
         private static string ImagePath(Mod m, string file, string where)
         {
             if (file.Length == 0) return "";
             m.Budget.Charge(1024);
-            if (!file.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || file.Length > 200 || Path.IsPathRooted(file)
-                || file.Contains(":") || file.StartsWith("/", StringComparison.Ordinal) || file.StartsWith("\\", StringComparison.Ordinal))
+            if (!file.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || file.Length > 200 || file.IndexOf('\0') >= 0
+                || Path.IsPathRooted(file) || file.Contains(":") || file.StartsWith("/", StringComparison.Ordinal) || file.StartsWith("\\", StringComparison.Ordinal))
                 throw new ScriptRuntimeException($"{where}: '{file}' is not a .png file inside the mod's folder");
             foreach (var part in file.Split('/', '\\'))
                 if (part.Length == 0 || part == "." || part == "..") throw new ScriptRuntimeException($"{where}: '{file}' is not a .png file inside the mod's folder");
             string path = Path.Combine(m.Folder, file.Replace('/', Path.DirectorySeparatorChar));
             if (!File.Exists(path)) throw new ScriptRuntimeException($"{where}: {file} is missing");
             if (!IsInsideFolder(m.Folder, path)) throw new ScriptRuntimeException($"{where}: {file} points outside the mod's folder");
-            if (new FileInfo(path).Length > ImageBytes) throw new ScriptRuntimeException($"{where}: {file} is over 1 MiB");
+            try
+            {
+                if (new FileInfo(path).Length > ImageBytes) throw new ScriptRuntimeException($"{where}: {file} is over 1 MiB");
+                var header = new byte[24];
+                int read = 0;
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    while (read < header.Length)
+                    {
+                        int got = fs.Read(header, read, header.Length - read);
+                        if (got <= 0) break;
+                        read += got;
+                    }
+                if (!CheckPngHeader(header, read, out string pngError))
+                    throw new ScriptRuntimeException($"{where}: {file} {pngError}");
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                throw new ScriptRuntimeException($"{where}: {file}: {e.Message}");
+            }
             return path;
+        }
+
+        /// <summary>Validates a PNG's 8-byte signature and IHDR dimensions (1..1024 px) before decoding, stopping
+        /// renamed non-PNGs and decompression bombs before ImageConversion.LoadImage allocates pixels.</summary>
+        public static bool CheckPngHeader(byte[] bytes, int count, out string error)
+        {
+            error = null;
+            if (bytes == null || count < 24) { error = "is not a valid PNG"; return false; }
+            for (int i = 0; i < PngSignature.Length; i++)
+                if (bytes[i] != PngSignature[i]) { error = "is not a valid PNG"; return false; }
+            uint ihdrLen = (uint)bytes[8] << 24 | (uint)bytes[9] << 16 | (uint)bytes[10] << 8 | bytes[11];
+            if (ihdrLen != 13 || bytes[12] != 'I' || bytes[13] != 'H' || bytes[14] != 'D' || bytes[15] != 'R')
+            { error = "is not a valid PNG"; return false; }
+            uint width = (uint)bytes[16] << 24 | (uint)bytes[17] << 16 | (uint)bytes[18] << 8 | bytes[19];
+            uint height = (uint)bytes[20] << 24 | (uint)bytes[21] << 16 | (uint)bytes[22] << 8 | bytes[23];
+            if (width == 0 || height == 0) { error = "is not a valid PNG"; return false; }
+            if (width > MaxImagePixels || height > MaxImagePixels)
+            { error = $"is over {MaxImagePixels} px ({width}x{height})"; return false; }
+            return true;
         }
 
         private DynValue SetItem(Mod m, CallbackArguments a)
@@ -497,7 +535,7 @@ namespace FFXU.Modding
             var tree = ToTree(m.Store, 0, ref entries, ref bytes, ref error);
             if (error != null)
             {
-                _kept.Remove(m.Id);
+                _kept[m.Id] = new Dictionary<object, object>();
                 _services.Log(m.Id, "ffxu.store not kept (it starts empty): " + error, true);
                 return;
             }
@@ -524,10 +562,19 @@ namespace FFXU.Modding
             string path = Path.Combine(StoreFolder, m.Id + StoreFileSuffix);
             try
             {
-                if (!File.Exists(path) || new FileInfo(path).Length > StoreBytes * 4) return null;
+                if (!File.Exists(path)) return null;
+                if (new FileInfo(path).Length > StoreBytes * 6 + 4096)
+                {
+                    _services.Log(m.Id, "ffxu.store: " + m.Id + StoreFileSuffix + " not read (file too large)", true);
+                    return null;
+                }
                 int at = 0;
                 string text = File.ReadAllText(path);
-                return ReadJson(text, ref at, 0) as Dictionary<object, object>;
+                if (ReadJson(text, ref at, 0) is not Dictionary<object, object> root)
+                    throw new FormatException("expected a JSON object");
+                Skip(text, ref at);
+                if (at != text.Length) throw new FormatException("unexpected trailing text");
+                return root;
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is FormatException)
             {
@@ -546,13 +593,13 @@ namespace FFXU.Modding
                 if (++entries > StoreEntries) { error = $"more than {StoreEntries} entries"; return d; }
                 object key;
                 if (pair.Key.Type == DataType.String) { key = pair.Key.String; bytes += pair.Key.String.Length; }
-                else if (pair.Key.Type == DataType.Number) { key = pair.Key.Number; bytes += 8; }
+                else if (pair.Key.Type == DataType.Number && !double.IsNaN(pair.Key.Number) && !double.IsInfinity(pair.Key.Number)) { key = pair.Key.Number; bytes += 8; }
                 else continue; // other keys aren't kept
                 object value;
                 switch (pair.Value.Type)
                 {
                     case DataType.String: value = pair.Value.String; bytes += pair.Value.String.Length; break;
-                    case DataType.Number: value = pair.Value.Number; bytes += 8; break;
+                    case DataType.Number: value = double.IsNaN(pair.Value.Number) || double.IsInfinity(pair.Value.Number) ? 0.0 : pair.Value.Number; bytes += 8; break;
                     case DataType.Boolean: value = pair.Value.Boolean; bytes += 1; break;
                     case DataType.Table: value = ToTree(pair.Value.Table, depth + 1, ref entries, ref bytes, ref error); break;
                     default: continue; // functions and the rest aren't kept
@@ -631,40 +678,69 @@ namespace FFXU.Modding
 
         public static object ReadJson(string text, ref int at, int depth)
         {
-            if (depth > StoreDepth + 1) throw new FormatException("too deep");
+            int entries = 0, bytes = 0;
+            return ReadJson(text, ref at, depth, ref entries, ref bytes);
+        }
+
+        private static object ReadJson(string text, ref int at, int depth, ref int entries, ref int bytes)
+        {
+            if (depth > StoreDepth) throw new FormatException("too deep");
             Skip(text, ref at);
             if (at >= text.Length) throw new FormatException("ends early");
             char c = text[at];
             if (c == '{')
             {
+                if (depth >= StoreDepth) throw new FormatException($"tables nest deeper than {StoreDepth}");
                 at++;
                 var d = new Dictionary<object, object>();
                 Skip(text, ref at);
                 if (at < text.Length && text[at] == '}') { at++; return d; }
                 while (true)
                 {
+                    if (++entries > StoreEntries) throw new FormatException($"more than {StoreEntries} entries");
                     Skip(text, ref at);
                     string key = ReadString(text, ref at);
                     Skip(text, ref at);
                     if (at >= text.Length || text[at] != ':') throw new FormatException("':' expected");
                     at++;
-                    object value = ReadJson(text, ref at, depth + 1);
-                    if (key.StartsWith("s:", StringComparison.Ordinal)) d[key.Substring(2)] = value;
+                    object value = ReadJson(text, ref at, depth + 1, ref entries, ref bytes);
+                    if (key.StartsWith("s:", StringComparison.Ordinal))
+                    {
+                        string k = key.Substring(2);
+                        bytes += k.Length;
+                        if (bytes > StoreBytes) throw new FormatException($"over {StoreBytes / 1024} KiB");
+                        d[k] = value;
+                    }
                     else if (key.StartsWith("n:", StringComparison.Ordinal)
-                        && double.TryParse(key.Substring(2), NumberStyles.Float, CultureInfo.InvariantCulture, out double n)) d[n] = value;
+                        && double.TryParse(key.Substring(2), NumberStyles.Float, CultureInfo.InvariantCulture, out double n)
+                        && !double.IsNaN(n) && !double.IsInfinity(n))
+                    {
+                        bytes += 8;
+                        if (bytes > StoreBytes) throw new FormatException($"over {StoreBytes / 1024} KiB");
+                        d[n] = value;
+                    }
                     Skip(text, ref at);
                     if (at < text.Length && text[at] == ',') { at++; continue; }
                     if (at < text.Length && text[at] == '}') { at++; return d; }
                     throw new FormatException("',' or '}' expected");
                 }
             }
-            if (c == '"') return ReadString(text, ref at);
-            if (string.CompareOrdinal(text, at, "true", 0, 4) == 0) { at += 4; return true; }
-            if (string.CompareOrdinal(text, at, "false", 0, 5) == 0) { at += 5; return false; }
+            if (c == '"')
+            {
+                string s = ReadString(text, ref at);
+                bytes += s.Length;
+                if (bytes > StoreBytes) throw new FormatException($"over {StoreBytes / 1024} KiB");
+                return s;
+            }
+            if (string.CompareOrdinal(text, at, "true", 0, 4) == 0) { at += 4; bytes += 1; if (bytes > StoreBytes) throw new FormatException($"over {StoreBytes / 1024} KiB"); return true; }
+            if (string.CompareOrdinal(text, at, "false", 0, 5) == 0) { at += 5; bytes += 1; if (bytes > StoreBytes) throw new FormatException($"over {StoreBytes / 1024} KiB"); return false; }
             int start = at;
             while (at < text.Length && "+-0123456789.eE".IndexOf(text[at]) >= 0) at++;
-            if (!double.TryParse(text.Substring(start, at - start), NumberStyles.Float, CultureInfo.InvariantCulture, out double num))
+            if (!double.TryParse(text.Substring(start, at - start), NumberStyles.Float, CultureInfo.InvariantCulture, out double num)
+                || double.IsNaN(num) || double.IsInfinity(num))
                 throw new FormatException("a value expected");
+            bytes += 8;
+            if (bytes > StoreBytes) throw new FormatException($"over {StoreBytes / 1024} KiB");
             return num;
         }
 
@@ -681,8 +757,21 @@ namespace FFXU.Modding
                 if (c != '\\') { b.Append(c); continue; }
                 if (at >= text.Length) break;
                 char e = text[at++];
-                if (e == 'u' && at + 4 <= text.Length) { b.Append((char)int.Parse(text.Substring(at, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture)); at += 4; }
-                else b.Append(e);
+                switch (e)
+                {
+                    case '"': case '\\': case '/': b.Append(e); break;
+                    case 'b': b.Append('\b'); break;
+                    case 'f': b.Append('\f'); break;
+                    case 'n': b.Append('\n'); break;
+                    case 'r': b.Append('\r'); break;
+                    case 't': b.Append('\t'); break;
+                    case 'u':
+                        if (at + 4 > text.Length) throw new FormatException("incomplete \\u escape");
+                        b.Append((char)int.Parse(text.Substring(at, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture));
+                        at += 4;
+                        break;
+                    default: throw new FormatException("unknown escape");
+                }
             }
             if (at >= text.Length) throw new FormatException("an open string");
             at++;
