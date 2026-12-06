@@ -257,5 +257,49 @@ namespace FFXU.Tests.EditMode
             }
             finally { SaveLibrary.LockWait = wait; }
         }
+
+        [Test]
+        public void AMissingLocksFolderIsCreatedAndAReadOnlyLocksFolderDoesNotStallSaves()
+        {
+            string locks = Path.Combine(_root, SaveLocks.Folder);
+            if (Directory.Exists(locks)) Directory.Delete(locks, true);
+            using (var created = SaveLocks.Take(_root, "missing-test", TimeSpan.FromSeconds(1)))
+            {
+                Assert.That(created, Is.Not.Null);
+                Assert.That(Directory.Exists(locks), Is.True, "missing locks folder is created on demand");
+            }
+
+            if (!System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Linux))
+                return;
+            // Make locks/ read-only (0555) so no new lock file or .kept record can be created there.
+            Write(Anywhere, Save(51), 0);
+            Chmod(locks, 0x16D /* 0555 */);
+            try
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                using var fallback = SaveLocks.Take(_root, "readonly-test", TimeSpan.FromSeconds(5));
+                sw.Stop();
+                Assert.That(fallback, Is.Not.Null, "read-only locks folder falls back instead of failing");
+                Assert.That(sw.ElapsedMilliseconds, Is.LessThan(500), "must not spin for the 5 s lock timeout");
+
+                var copy = new SaveLibrary(_root).CopyAutosaveOnce(false);
+                Assert.That(copy, Is.Not.Null, "autosave copy still succeeds even when locks/ is read-only");
+                Assert.That(File.Exists(Path.Combine(Anywhere, "ffx_001")), Is.True);
+            }
+            finally { Chmod(locks, 0x1ED /* 0755 */); }
+
+            // Also verify when locks/ cannot be created at all (e.g. blocked by a regular file): no stall.
+            string blockedRoot = Path.Combine(_root, "blocked");
+            Directory.CreateDirectory(blockedRoot);
+            File.WriteAllText(Path.Combine(blockedRoot, SaveLocks.Folder), "not a directory");
+            var sw2 = System.Diagnostics.Stopwatch.StartNew();
+            using var fallback2 = SaveLocks.Take(blockedRoot, "blocked-test", TimeSpan.FromSeconds(5));
+            sw2.Stop();
+            Assert.That(fallback2, Is.Not.Null);
+            Assert.That(sw2.ElapsedMilliseconds, Is.LessThan(500), "uncreatable locks folder must not stall");
+        }
+
+        [System.Runtime.InteropServices.DllImport("libc.so.6", EntryPoint = "chmod")]
+        private static extern int Chmod([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPUTF8Str)] string path, uint mode);
     }
 }
