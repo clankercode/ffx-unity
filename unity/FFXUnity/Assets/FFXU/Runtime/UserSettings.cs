@@ -120,6 +120,11 @@ namespace FFXU.Runtime
         // First person camera the party leader, standing, turns to face where the view looks (Cameras.CameraModes).
         public bool FirstPersonTurnsLeader = true;
 
+        // lane B70 (click-to-move): "Click to move" on the Controls page. True (the default): a left click or single
+        // finger tap on the field floor walks over the walk mesh; clicking a talkable NPC/object walks into range,
+        // faces it and confirms once. Command line: --click-to-move=on|off.
+        public bool ClickToMove = true;
+
         // lane B12 (map): the minimap's settings (on or off, size, opacity, rotation, markers), for the Interface page
         public RoomMap.MapSettings Minimap = new();
 
@@ -231,6 +236,7 @@ namespace FFXU.Runtime
             run.SkipFmvButton = Switch(arg("skip-fmv"), SkipFmvButton);
             run.BackgroundFullSpeed = BackgroundPolicy.ParseFullSpeed(arg("background")) ?? BackgroundFullSpeed;
             run.BattleCameras = Switch(arg("battle-cameras"), BattleCameras);
+            run.ClickToMove = Switch(arg("click-to-move"), ClickToMove);
             run.MenuBackground = MenuBackground.WithOverrides(arg);
             run.Upscale = (Upscale ?? new Looks.Upscale.UpscaleSettings()).WithOverrides(arg, flag);
             run.Clamp();
