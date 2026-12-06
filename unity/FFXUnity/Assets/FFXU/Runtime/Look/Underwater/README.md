@@ -48,6 +48,17 @@ the view**, a murk sheet (128×128, alpha blended) and a light sheet (additive),
 | Baaj, the field (`bjyt02`) | owner save 30 | `bjyt02-fp22` haze (0.27) | list (the game's flags read dry) | yes |
 | Via Purifico, the field (`stbv00`) | dev save 76 | `stbv00-fp37` murk (1.00), and the swim grid tinted blue | kind | yes; the grid's tint too (its ripple stays) |
 | S.S. Liki deck (`slik04`), Gagazet's pool (`mtgz06`), Via Purifico 2 (`stbv01`), Besaid's lagoon (`bsil00`), Kilika/Besaid shores (`cdsp00`, `cdsp07`) | dev saves 12, 93, 78, 6, 3/5, 4 | no overlay: the flags read dry and the big draws are the rooms' own light (`cdsp00-fp4`, `bsil00-fp0`, drawn on land too) | - | not touched |
+| Kilika's inn (map 152, `ptkl14`) and tavern (map 151, `ptkl08`), both drawn from 2D layers only | dev save 14 (the inn); `--devsave=13 --underwater-dry=151` | none; the field's water bits read **14** (`g_AtelInWater`, the event's and the map's water bytes) from the first update of a fresh load, the same as Via Purifico's field, with no grid and no overlay | - | a false underwater before lane B93 (the owner, 2026-12-06: the 3D models waver, a blue edge, the side fills tinted): now dry (below) |
+
+**A dry room with wet flags (lane B93).** The field's flags alone do not make a room under water: Kilika's inn and
+tavern read them wet (bits 14, the same as Via Purifico's real water) while the game draws nothing of its under water
+there, and Classic shows a plain room. In the field the flags now count only while the game also draws under water:
+its distortion grid (the swim ripple; Via Purifico tints it blue, 0.89/1.21/1.50) or one of its overlays
+(`UnderwaterSense.FromFlags(water, battle, drawn)`); a battle's flag still counts alone (the formation says so). And a
+room drawn from the game's 2D layers only (`StateView3D.LayersOnly`) never gets the look: the pass rebuilds world points
+from depth, which a painted backdrop and B11's side fills beside it do not have (that is where the waver, the blue edge
+round the models and the green side fills came from). The dock (`ptkl01`), the residential rooms (`ptkl13`,
+`ptkl16`) and the woods read dry throughout.
 
 **How it is found.** While the game's flags say under water (`UnderwaterSense.WetByFlags`: the battle's
 `MsBattleWater`, or the field's `g_AtelInWater`), a map effect (`level-fpN`, never a spell's `magic-N`) drawn in the
@@ -172,7 +183,8 @@ a menu over a paused game still finishes it.
 
 - Its bubbles, spells and particles (the effect draws), drawn on top as before.
 - Its fades and colour filters (`ScreenFadeView`, `ScreenFilterView`).
-- The distortion grid in every use: the swim ripple under water, heat haze elsewhere.
+- The distortion grid in every use: the swim ripple under water, heat haze elsewhere. Under water with the look on,
+  its bend stays and its tint goes (lane B93, above).
 - The world's own materials and lighting: the look is drawn over them, never into them.
 
 ## Settings and flags
@@ -188,19 +200,23 @@ a menu over a paused game still finishes it.
   view, the water bits). `--underwater-skip=ID,...` leaves effects out by id (to find an overlay).
   `--underwater-debug=1|2|3` shows the rebuilt world point, the normal, or the caustics alone. `--selftest-underwater`
   is the live check (below); with `--battle=F,G,N` it starts that fight (Echuilles: dev save 12, `--battle=9,1,0`).
+  With `--underwater-dry=MAP` it warps to that room once the player has control and passes only if the room stays
+  dry: no look, no overlay left out, no reason from the sense (Kilika's tavern: `--devsave=13 --underwater-dry=151`).
 
 ## Files
 
 | File | What |
 | --- | --- |
 | `UnderwaterRuntime.cs` | The setting, the hide, the pass, its clock and its ease |
-| `UnderwaterSense.cs` | Whether the scene is under water: the game's flags, the drawn overlay as a fallback |
-| `UnderwaterParams.cs` | The look's numbers and the caustics' pattern |
+| `UnderwaterSense.cs` | Whether the scene is under water: the game's flags, the drawn overlay as a fallback; the overlay rule (listed ids, found by kind) |
+| `UnderwaterParams.cs` | The look's numbers per preset (Clear, Atmospheric, R8) and scene (battle, field), and the caustics' pattern |
+| `../../Effects/EffectDrawView.Rendering.cs` | Where an overlay draw is matched (`IsUnderwaterOverlay`, `ViewShare`) and left out |
+| `../../Effects/DistortionView.cs` | The swim grid, untinted under water with the look on |
 | `Resources/UnderwaterLook.shader` | The full-screen pass and the motes |
 | `UnderwaterProbe.cs` | `--underwater-probe` (dev builds) |
-| `UnderwaterSelfTest.cs` | `--selftest-underwater` |
+| `UnderwaterSelfTest.cs` | `--selftest-underwater` (with `--battle=F,G,N` any fight; `--underwater-cost=S` the cost of Off, R8, Clear and Atmospheric; `--underwater-dry=MAP` a dry room) |
 
-## Evidence
+## Evidence (lane R8)
 
 - Probe logs: the fight shows `cdsp00_a-fp0`/`fp1` over the whole view and no grid; Baaj shows `bjyt02-fp22` and the
   white swim grid.

@@ -170,7 +170,10 @@ namespace FFXU.Runtime.Looks.Underwater
                 bool on = ShouldRun;
                 if (s == null || host == null) { Sense.Clear(); Strength = 0; return; }
                 var fx = EffectsRuntime.Instance;
-                Sense.Tick(s, fx, Water(host, s), fx != null && fx.Draw.UnderwaterDraws > 0);
+                // lane B93: a room drawn from the game's 2D layers only (Kilika's inn) is never under water: the look
+                // rebuilds world points from depth, which its painted backdrop and the side fills beside it do not have
+                bool flat = StateView3D.Instance is { LayersOnly: true };
+                Sense.Tick(s, fx, Water(host, s), fx != null && fx.Draw.UnderwaterDraws > 0, flat);
                 bool frozen = s.World.Paused || s.Menus.EscMenu || GameStateView.Frozen;
                 float dt = _clock.Advance(s.Update, host.View.Alpha, frozen);
                 // the ease is on real time (a menu over a paused game still finishes it); a cut (a new room) snaps

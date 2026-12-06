@@ -103,8 +103,8 @@ Shader "FFXU/Look/Underwater"
                 if (_UwWobble.w > 0)
                 {
                     // far water only: a pixel nearer than the start is never bent, and the bend eases in over 10 m
-                    float near = IsSky(raw) ? 1e5 : length(WorldAt(pixel, raw) - eye);
-                    amount = saturate((near - _UwWobble.w) / 100);
+                    float nearDist = IsSky(raw) ? 1e5 : length(WorldAt(pixel, raw) - eye);
+                    amount = saturate((nearDist - _UwWobble.w) / 100);
                 }
                 float2 bent = clamp(pixel + bend * _UwWobble.x * size.y * _UwStrength * amount, .5, size - .5);
                 float bentRaw = LOAD_TEXTURE2D_X(_UwDepth, uint2(bent)).r;
