@@ -143,6 +143,192 @@ namespace FFXU.Runtime.Looks.Flora
             }
         }
 
+        internal struct ExtractedLeafPart
+        {
+            public Vector3[] Verts;
+            public Vector3[] Norms;
+            public Color[] Cols;
+            public List<(int[] Tris, Vector4 MatCol, int MatIdx)> OpaqueSubmeshes;
+            public Matrix4x4 ToWorld;
+        }
+
+        internal sealed class BuiltData
+        {
+            public readonly List<DetailItem> AllItems = new List<DetailItem>();
+            public readonly List<(int MaterialIndex, int FlowerStart, int FlowerCount, int SeedStart, int SeedCount)> Groups = new();
+            public int Flowers, SeedHeads, LeafStart, LeafCount;
+        }
+
+        /// <summary>Lane B83: thread-safe worker computation of wildflowers, seed heads, and fallen leaves.</summary>
+        internal static BuiltData ComputeData(
+            IReadOnlyList<FoliageGrass.ExtractedGround> groundSources,
+            IReadOnlyList<ExtractedLeafPart> leafParts,
+            IReadOnlyList<Vector3> treeCanopies,
+            Func<Vector3, bool>? onGround,
+            float? waterLevel,
+            HashSet<int>? skipPlantMatIndices)
+        {
+            var result = new BuiltData();
+            if (groundSources != null && groundSources.Count > 0)
+            {
+                var byMat = new Dictionary<int, (List<DetailItem> Flowers, List<DetailItem> Seeds)>();
+                var order = new List<int>();
+                float totalArea = 0f;
+                for (int i = 0; i < groundSources.Count; i++)
+                    totalArea += FoliageGrass.UpArea(groundSources[i].Vertices, groundSources[i].Triangles, groundSources[i].Normals, groundSources[i].LocalToWorld);
+                float density = totalArea > 0f ? Mathf.Min(3.8f, 3200f / totalArea) : 0f;
+                for (int i = 0; i < groundSources.Count; i++)
+                {
+                    var s = groundSources[i];
+                    if (!byMat.TryGetValue(s.MaterialIndex, out var lists))
+                    {
+                        lists = (new List<DetailItem>(), new List<DetailItem>());
+                        byMat[s.MaterialIndex] = lists;
+                        order.Add(s.MaterialIndex);
+                    }
+                    int fb = lists.Flowers.Count, sb = lists.Seeds.Count;
+                    ScatterGrassDetails(s.Vertices, s.Uvs, s.Colours, s.Normals, s.Triangles, s.LocalToWorld, density, lists.Flowers, lists.Seeds);
+                    if (onGround != null)
+                    {
+                        int ft = lists.Flowers.Count - fb, st = lists.Seeds.Count - sb;
+                        int fk = KeepGround(lists.Flowers, fb, onGround), sk = KeepGround(lists.Seeds, sb, onGround);
+                        if (ft + st > 0 && fk + sk < (ft + st) * .4f)
+                        {
+                            lists.Flowers.RemoveRange(fb, lists.Flowers.Count - fb);
+                            lists.Seeds.RemoveRange(sb, lists.Seeds.Count - sb);
+                        }
+                    }
+                }
+                foreach (int matIdx in order)
+                {
+                    var (fl, sd) = byMat[matIdx];
+                    if (fl.Count == 0 && sd.Count == 0) continue;
+                    int fStart = result.AllItems.Count; result.AllItems.AddRange(fl);
+                    int sStart = result.AllItems.Count; result.AllItems.AddRange(sd);
+                    result.Flowers += fl.Count; result.SeedHeads += sd.Count;
+                    result.Groups.Add((matIdx, fStart, fl.Count, sStart, sd.Count));
+                }
+            }
+
+            result.LeafStart = result.AllItems.Count;
+            if (treeCanopies != null && treeCanopies.Count > 0 && leafParts != null && leafParts.Count > 0)
+            {
+                var leaves = new List<DetailItem>();
+                ScatterFallenLeavesExtracted(leafParts, treeCanopies, onGround, waterLevel, skipPlantMatIndices, leaves, 2400);
+                result.LeafCount = leaves.Count;
+                result.AllItems.AddRange(leaves);
+            }
+            return result;
+        }
+
+        private static void ScatterFallenLeavesExtracted(
+            IReadOnlyList<ExtractedLeafPart> parts, IReadOnlyList<Vector3> canopies,
+            Func<Vector3, bool>? onGround, float? waterLevel, HashSet<int>? skipPlantMatIndices,
+            List<DetailItem> output, int maxLeaves)
+        {
+            const float cell = 30f;
+            var dropCells = new HashSet<(int, int)>();
+            for (int i = 0; i < canopies.Count; i++)
+            {
+                int cx = Mathf.FloorToInt(canopies[i].x / cell), cz = Mathf.FloorToInt(canopies[i].z / cell);
+                for (int dx = -1; dx <= 1; dx++)
+                    for (int dz = -1; dz <= 1; dz++)
+                        dropCells.Add((cx + dx, cz + dz));
+            }
+            const float invUnit2 = 1f / (FoliageGrass.UnitsPerMetre * FoliageGrass.UnitsPerMetre);
+            for (int pi = 0; pi < parts.Count && output.Count < maxLeaves; pi++)
+            {
+                var p = parts[pi];
+                var verts = p.Verts;
+                var norms = p.Norms;
+                var cols = p.Cols;
+                bool hasNorm = norms != null && norms.Length == verts.Length;
+                bool hasCol = cols != null && cols.Length == verts.Length;
+                var toWorld = p.ToWorld;
+                var nm = toWorld.inverse.transpose;
+                for (int si = 0; si < p.OpaqueSubmeshes.Count && output.Count < maxLeaves; si++)
+                {
+                    var sub = p.OpaqueSubmeshes[si];
+                    if (skipPlantMatIndices != null && skipPlantMatIndices.Contains(sub.MatIdx)) continue;
+                    var tris = sub.Tris;
+                    var matCol = sub.MatCol;
+                    for (int t = 0; t + 2 < tris.Length && output.Count < maxLeaves; t += 3)
+                    {
+                        int i0 = tris[t], i1 = tris[t + 1], i2 = tris[t + 2];
+                        var a = toWorld.MultiplyPoint3x4(verts[i0]);
+                        var b = toWorld.MultiplyPoint3x4(verts[i1]);
+                        var c = toWorld.MultiplyPoint3x4(verts[i2]);
+                        var centre = (a + b + c) * (1f / 3f);
+                        if (waterLevel is { } wl && centre.y < wl + 1.5f) continue;
+                        if (!dropCells.Contains((Mathf.FloorToInt(centre.x / cell), Mathf.FloorToInt(centre.z / cell)))) continue;
+                        var cross = Vector3.Cross(b - a, c - a);
+                        float len = cross.magnitude;
+                        if (len < 1e-6f) continue;
+                        var n = cross / len;
+                        if (hasNorm)
+                        {
+                            var vn = nm.MultiplyVector(norms![i0] + norms[i1] + norms[i2]);
+                            if (Vector3.Dot(vn, n) < 0f) n = -n;
+                        }
+                        else if (toWorld.determinant < 0f) n = -n;
+                        if (n.y < .72f) continue;
+                        float area = len * .5f * invUnit2;
+                        uint state = FloraRng.SeedAt(centre, t + 773);
+                        float expected = area * 2.2f;
+                        int count = (int)expected;
+                        if (FloraRng.Next(ref state) < expected - count) count++;
+                        for (int k = 0; k < count && output.Count < maxLeaves; k++)
+                        {
+                            float r1 = Mathf.Sqrt(FloraRng.Next(ref state)), r2 = FloraRng.Next(ref state);
+                            float wa = 1f - r1, wb = r1 * (1f - r2), wc = r1 * r2;
+                            var pos = a * wa + b * wb + c * wc;
+                            if (onGround != null && !onGround(pos)) continue;
+                            pos.y += .14f;
+                            Vector4 vc = hasCol ? (Vector4)(cols![i0] * wa + cols[i1] * wb + cols[i2] * wc) : Vector4.one;
+                            output.Add(new DetailItem
+                            {
+                                Position = pos,
+                                Seed = FloraRng.Next(ref state),
+                                Uv = Vector2.zero,
+                                Scale = Mathf.Lerp(.75f, 1.35f, FloraRng.Next(ref state)),
+                                Kind = 2f,
+                                Colour = new Vector4(vc.x * matCol.x, vc.y * matCol.y, vc.z * matCol.z, 1f),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        /// <summary>Lane B83: main-thread GPU buffer upload of precomputed detail items.</summary>
+        internal void ApplyData(BuiltData? data, IReadOnlyList<Material> materials)
+        {
+            Clear();
+            if (data == null || data.AllItems.Count == 0) return;
+            for (int i = 0; i < data.Groups.Count; i++)
+            {
+                var g = data.Groups[i];
+                if (g.MaterialIndex < 0 || g.MaterialIndex >= materials.Count || materials[g.MaterialIndex] == null) continue;
+                _groups.Add(new GroundGroup
+                {
+                    Source = materials[g.MaterialIndex],
+                    FlowerStart = g.FlowerStart,
+                    FlowerCount = g.FlowerCount,
+                    SeedStart = g.SeedStart,
+                    SeedCount = g.SeedCount,
+                });
+            }
+            Flowers = data.Flowers;
+            SeedHeads = data.SeedHeads;
+            _leafStart = data.LeafStart;
+            _leafCount = data.LeafCount;
+            if (_material != null)
+            {
+                _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, data.AllItems.Count, Stride) { name = "FloraDetail" };
+                _buffer.SetData(data.AllItems);
+            }
+        }
+
         private static int KeepGround(List<DetailItem> list, int before, Func<Vector3, bool> onGround)
         {
             int kept = before;
