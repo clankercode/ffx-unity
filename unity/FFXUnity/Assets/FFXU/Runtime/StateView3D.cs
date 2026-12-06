@@ -1271,6 +1271,8 @@ namespace FFXU.Runtime
             return true;
         }
 
+        private readonly List<ushort> _groupSlots = new(8);
+
         /// <summary>
         /// Lane B28: the renderers drawing the model in <paramref name="slot"/>'s actor (enabled and shown ones), added
         /// to <paramref name="into"/>. False when no model is attached there.
@@ -1281,6 +1283,26 @@ namespace FFXU.Runtime
             int before = into.Count;
             foreach (var p in n.Instance.Parts)
                 if (p.Renderer != null && p.Renderer.enabled && p.Renderer.gameObject.activeInHierarchy) into.Add(p.Renderer);
+            return into.Count > before;
+        }
+
+        /// <summary>
+        /// Lane B108: the enabled, shown renderers of <paramref name="slot"/> plus every actor bound to it in
+        /// <paramref name="actors"/> (weapons and other held props, following <see cref="Actor.Parent"/> chains via
+        /// <see cref="ActorGroup"/>), added to <paramref name="into"/>. Hidden or disabled actors and parts are skipped.
+        /// Allocation-free per frame when callers reuse <paramref name="into"/>.
+        /// </summary>
+        internal bool GroupRenderers(ushort slot, IReadOnlyList<Actor>? actors, List<Renderer> into)
+        {
+            int before = into.Count;
+            Renderers(slot, into);
+            if (!ActorGroup.Disabled && actors != null)
+            {
+                _groupSlots.Clear();
+                ActorGroup.CollectHeldSlots(actors, slot, _groupSlots);
+                for (int i = 0; i < _groupSlots.Count; i++)
+                    Renderers(_groupSlots[i], into);
+            }
             return into.Count > before;
         }
 
