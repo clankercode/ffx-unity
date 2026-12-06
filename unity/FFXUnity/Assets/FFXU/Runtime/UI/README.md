@@ -150,10 +150,21 @@ The map is a still: `MapView.DrawStill` draws the room, once per open, into the
 renderer's own still targets (`MapRenderer.DrawStill`; the minimap's are not
 touched), on the first frame after the open, once its box has its size (again
 when the box changes size: a resized window). `PauseView` asks `Ui` for the
-lines (`ReadInfo`) and the still (`DrawStill`); the
-text is `PauseInfo`'s (pure: `Tests/EditMode/PauseInfoTests.cs`). It stays in C#,
-not Lua: it lives in the warmed menu tree, which no Lua overlay can join, and it
-needs the map renderer's targets.
+lines (`ReadInfo`) and the still (`DrawStill`); the text is `PauseInfo`'s (pure:
+`Tests/EditMode/PauseInfoTests.cs`). It stays in C#, not Lua: it lives in the
+warmed menu tree, which no Lua overlay can join, and it needs the map renderer's
+targets.
+
+The first open is as warm as the rest of the menu's: the warm-up shows the
+rail's lines with their sample text (their glyphs and font sizes are made
+then, not at the first open), and `MapView.WarmStill` draws one small still
+when the first room with a map is in (the first still of a session pays the map
+renderer's one-time set-up there, not at an open). The game's place name is read
+on a worker when the room changes (`Ui.PlaceNow`: the game's first read opens
+its macro dictionary, which is not a frame's work); if it is still being read at
+an open, the rail takes its lines again when it has come (`PauseInfoView.Refresh`).
+The PC menu bench's open gate (the menu's own share ≤ 1 ms) leaves the still's
+time out of frame +1 and reports it as `still_ms` (about 1 ms warm).
 
 ### The Saves page (lane B14)
 

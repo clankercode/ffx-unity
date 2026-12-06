@@ -16,9 +16,11 @@ namespace FFXU.Runtime.UI
         internal readonly bool HasMap;
         /// <summary>The room's level path: another room's still is never shown for this one.</summary>
         internal readonly string Level;
-        internal PlaceText(string place, string info, bool hasMap, string level = "")
+        /// <summary>The place's name is still being read: the lines are read again until it has come.</summary>
+        internal readonly bool Pending;
+        internal PlaceText(string place, string info, bool hasMap, string level = "", bool pending = false)
         {
-            Place = place; Info = info; HasMap = hasMap; Level = level ?? "";
+            Place = place; Info = info; HasMap = hasMap; Level = level ?? ""; Pending = pending;
         }
         /// <summary>What the warm-up lays the rail out with; the first real open replaces it.</summary>
         internal static readonly PlaceText Sample = new PlaceText("Besaid · Beach · map 1 `bsil01`",
@@ -97,7 +99,8 @@ namespace FFXU.Runtime.UI
         /// save on the second, and its map. A 2D room: the same text, no map. A battle: "Battle" and the room it is in, no
         /// map. Nothing at all before the game names a place. (<see cref="Where"/> is the first line on its own.)
         /// </summary>
-        internal static PlaceText Describe(string? place, int map, string? level, bool scene3d, bool battle, long playSeconds, string? lastSaved)
+        internal static PlaceText Describe(string? place, int map, string? level, bool scene3d, bool battle, long playSeconds, string? lastSaved,
+            bool pending = false)
         {
             string name = PlaceName(place), code = RoomCode(map, level);
             bool any = name.Length != 0 || code.Length != 0 || battle;
@@ -106,7 +109,7 @@ namespace FFXU.Runtime.UI
                 !any ? "" : Join(where, code),
                 Join(playSeconds < 0 ? "" : "Play time " + Clock(playSeconds), lastSaved ?? ""),
                 scene3d && !battle && map >= 0,
-                level ?? "");
+                level ?? "", pending);
         }
     }
 }

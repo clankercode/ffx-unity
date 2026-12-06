@@ -243,7 +243,13 @@ namespace FFXU.Runtime.UI
             if (_warm || _warmStep < 0) return;
             int pages = 1 + 4 + _options.PageCount;
             int step = _warmStep++;
-            if (step == 0) { _box.EnableInClassList("pc-shell-compact", true); ShowPage(Page.Home); }
+            if (step == 0)
+            {
+                _box.EnableInClassList("pc-shell-compact", true);
+                ShowPage(Page.Home);
+                // lane B111: the rail's lines with their sample text: their glyphs and sizes are made here, not at the first open
+                _info.Show(PlaceText.Sample, false);
+            }
             else if (step <= 4) ShowPage((Page)(step + 1));
             else if (step < pages)
             {
@@ -603,6 +609,7 @@ namespace FFXU.Runtime.UI
                     _note = result > 0 ? Applied : Failed; _dirty = true;
                 }
             }
+            if (_info.Waiting) _info.Refresh(ReadInfo?.Invoke() ?? PlaceText.Sample); // lane B111: the place's name, once read
             _info.Tick(Time.frameCount > _openedAt); // lane B111: the room's map, once the frame it goes into has its size
             TickOpen(s, game.IsPaused && PcMenuCore.ParametersEnabled(game));
             if (tickBegan != 0) _firstTickTicks = System.Diagnostics.Stopwatch.GetTimestamp() - tickBegan;

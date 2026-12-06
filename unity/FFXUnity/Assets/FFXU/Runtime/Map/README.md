@@ -263,3 +263,9 @@ A player's run reads the room from the start. An automated run (any self-test or
 bench flag, `--minimap=on` aside) shows no minimap, so its checks' pictures stay
 as they were, and reads the room only from the Esc menu's first open on
 (`MapView.WantRoom`): nothing else of the map runs there.
+
+`MapView.WarmStill` draws one small still (160×96) two frames after the first
+room with a map is in. The first still a session draws pays the renderer's
+one-time set-up on the main thread (19 ms on test-box: the still's targets, the
+shaders' first use); it is better spent where the room's own loading still
+settles than at the Esc menu's first open. Once a session.
