@@ -102,15 +102,18 @@ namespace FFXU.Runtime.UI
         private uint _aimMask;
         private readonly List<Renderer> _bodyRenderers = new();
         private readonly List<(int Actor, Rect Box)> _bodies = new();
-        // lane B49: the other side's bodies while the side can swap (a click there swaps and confirms)
+        // lane B49: the other side's bodies while the side can swap
         private readonly List<(int Actor, Rect Box)> _otherBodies = new();
-        private Vector2 _lastPointer = new(-1, -1);
-        /// <summary>For the checks: the battler under the mouse (-1 none), and the bodies' screen boxes (panel points).</summary>
+        private readonly List<int> _pickActors = new();
+        private int _currentTarget = -1, _ctbHovered = -1, _listHovered = -1;
+        /// <summary>For the checks: the battler under the mouse (-1 none), the highlighted target from body/list/CTB, and the bodies' screen boxes (panel points).</summary>
         internal int BodyHovered { get; private set; } = -1;
+        internal int HoveredTarget { get; private set; } = -1;
+        internal int AimWant => _aim.Want;
         internal IReadOnlyList<(int Actor, Rect Box)> Bodies => _bodies;
-        /// <summary>Lane B49, for the checks: the other side's bodies while the side can swap (a click there swaps).</summary>
+        /// <summary>Lane B49, for the checks: the other side's bodies while the side can swap.</summary>
         internal IReadOnlyList<(int Actor, Rect Box)> OtherBodies => _otherBodies;
-        /// <summary>For the checks: aims and confirms sent by a body under the mouse.</summary>
+        /// <summary>For the checks: aims and confirms sent by a body click.</summary>
         internal static int BodyAims, BodyConfirms;
 
         internal BattleMenuView(VisualElement root, Ui ui)
@@ -147,6 +150,7 @@ namespace FFXU.Runtime.UI
             _title = Ui.Label(_panel, "ui-title");
             _above = Ui.Label(_panel, "battle-more"); _commands = ui.Menu(_panel, "commands"); _below = Ui.Label(_panel, "battle-more");
             _target = Ui.Label(_panel, "battle-target"); _targets = ui.Menu(_panel, "targets");
+            _targets.Root.RegisterCallback<PointerLeaveEvent>(e => { if (e.pointerType == UnityEngine.UIElements.PointerType.mouse) _listHovered = -1; });
             // The help line in a box of its own above the window, two lines high whatever it says (lane B21): as the
             // window's last child a help of another line count moved every row under a still pointer.
             _helpBox = new VisualElement { name = "battle-help-box", pickingMode = PickingMode.Ignore };
@@ -157,15 +161,12 @@ namespace FFXU.Runtime.UI
             _end = new BattleEndView(root, ui);
             _status = new BattleStatusLine(root);
             Ui.Show(_panel, false);
+            BattleData.Shared.HoverTarget = actor => { _ctbHovered = actor; };
             BattleData.Shared.PickTarget = (actor, confirm) =>
             {
-                // a whole side is aimed at: a click on any of it confirms the side (a pointer only shows it)
                 if (_handsOpen == 0) return;
-                // lane B49: a click on the other side swaps to it (the game's own swap key, which the battle's layout
-                // names) and confirms the one clicked there; a pointer alone never swaps the side
-                if (confirm && _otherIds.Contains(actor)) { Aim(actor, true); return; }
-                if (_wholeSide) { if (confirm && _sideIds.Contains(actor)) ConfirmSide(); return; }
-                if (_targetIds.Contains(actor)) Aim(actor, confirm);
+                if (!confirm) { _ctbHovered = actor; return; }
+                ClickTarget(actor);
             };
             // "All enemies" / "All allies": the heading is a button too
             _target.pickingMode = PickingMode.Position;
@@ -200,6 +201,8 @@ namespace FFXU.Runtime.UI
             if (BattleData.Shared.View.ActingActor != BattleView.NoActor) open = false;
             PanelOpen = open;
             _shown = s; _targeting = open && targeting; _side = target.Side; _aimMask = target.Mask;
+            _currentTarget = _targeting ? target.Character : -1;
+            if (!_targeting) { _ctbHovered = -1; _listHovered = -1; HoveredTarget = -1; }
             if (AimTrace && s.World.Battle && (BattleData.Shared.View.CursorType != _tracedLayout || target.Open != _tracedOpen))
             {
                 _tracedLayout = BattleData.Shared.View.CursorType; _tracedOpen = target.Open;
@@ -312,9 +315,14 @@ namespace FFXU.Runtime.UI
                 _targetNames.Add(BattleHudView.Name(s, text, b.Index));
                 _targetHps.Add(SensorModel.TargetHpText(sensor, b.Index));
             }
-            // a row aims by the game's own cursor walk (Aim), not by the list's own Up/Down: which of the game's keys
-            // walk the side and which swap it is the battle's (lane B49, AimWalk.Keys)
-            _targets.Present(_targetNames, active, target.Side, null, (row, confirm) => { if (row < _targetIds.Count) Aim(_targetIds[row], confirm); }, _targetHps, null);
+            // lane B85: hovering a target row highlights its 3D body only (sends nothing); click aims, second click confirms
+            _targets.Present(_targetNames, active, target.Side, null, (row, confirm) =>
+            {
+                if (row < 0 || row >= _targetIds.Count) return;
+                int id = _targetIds[row];
+                if (!confirm) _listHovered = id;
+                else ClickTarget(id);
+            }, _targetHps, null);
             // The heading says "Target" and the list marks the one aimed at. A command that takes a whole side says
             // so in a line of its own (the list can mark only one row).
             int aimed = 0;
@@ -337,11 +345,9 @@ namespace FFXU.Runtime.UI
                     _root.Add(mark);
                     mark.RegisterCallback<ClickEvent>(e =>
                     {
-                        // lane B28: on a whole side every mark confirms it; walking the game's cursor to one battler
-                        // there would only swap the side or narrow the aim, and the click did nothing
-                        if (_wholeSide) { ConfirmSide(); e.StopPropagation(); return; }
+                        if (e.button != 0) return;
                         int actor = (int)mark.userData;
-                        if (_targetIds.Contains(actor)) { Aim(actor, true); e.StopPropagation(); }
+                        if (ClickTarget(actor) != TargetClickAction.None) e.StopPropagation();
                     });
                     _hands.Add((mark, Vector3.zero));
                 }
@@ -495,25 +501,65 @@ namespace FFXU.Runtime.UI
         private readonly List<Rect> _markBounds = new();
 
         /// <summary>
-        /// Lane B28: each frame while the game picks a target, the screen boxes of the bodies it could aim at (the side
-        /// it aims at now: the target list's battlers); the mouse over one aims the game at it, a click confirms it (a
-        /// whole side: the side). The smallest box under the pointer wins (a small fiend before a large one behind it).
-        /// A pointer over FFXU's own UI is not over a body. Only a pointer that moved aims (one resting on a body as the
-        /// pick opens, or while keys walk the cursor, leaves it be), and only while the player's input is the game's:
-        /// not unfocused, not while another FFXU screen (the operations menu, F12, the map) holds the input.
-        /// Then the outline is told what to draw.
+        /// Lane B85 (part 1): what a click on a target battler does.
+        /// Hover never sends input to the game; a first click on a non-current target aims (swapping sides when on the
+        /// other side); a click on the current target (or a second click while already walking there) confirms;
+        /// whole-side aims confirm on any member of the aimed side.
+        /// </summary>
+        internal enum TargetClickAction { None, Aim, Confirm, ConfirmSide }
+
+        internal static TargetClickAction ClickAction(int actor, int currentTarget, int walkingTo,
+            bool wholeSide, bool onAimedSide, bool onOtherSide, bool inSideMask)
+        {
+            if (actor < 0) return TargetClickAction.None;
+            if (wholeSide)
+            {
+                if (inSideMask) return TargetClickAction.ConfirmSide;
+                return onOtherSide ? TargetClickAction.Aim : TargetClickAction.None;
+            }
+            if (!onAimedSide && !onOtherSide) return TargetClickAction.None;
+            if (onAimedSide && actor == currentTarget && walkingTo < 0) return TargetClickAction.Confirm;
+            if (actor == walkingTo) return TargetClickAction.Confirm;
+            return TargetClickAction.Aim;
+        }
+
+        internal TargetClickAction ClickTarget(int actor, bool fromBody = false)
+        {
+            if (_handsOpen == 0) return TargetClickAction.None;
+            var action = ClickAction(actor, _currentTarget, _aim.Want, _wholeSide,
+                _targetIds.Contains(actor), _otherIds.Contains(actor), _sideIds.Contains(actor));
+            switch (action)
+            {
+                case TargetClickAction.Aim:
+                    if (fromBody) BodyAims++;
+                    Aim(actor, false);
+                    break;
+                case TargetClickAction.Confirm:
+                    if (fromBody) BodyConfirms++;
+                    Aim(actor, true);
+                    break;
+                case TargetClickAction.ConfirmSide:
+                    if (fromBody) BodyConfirms++;
+                    ConfirmSide();
+                    break;
+            }
+            return action;
+        }
+
+        /// <summary>
+        /// Lane B28 / B85: each frame while the game picks a target, reads which battler's drawn pixels sit under the
+        /// mouse (quarter-res ID pass read back one frame late, falling back to screen bounding boxes only before the
+        /// first ID read arrives). Hover highlights only (sends nothing to the game, camera stays still); first click
+        /// aims, second click confirms. A pointer over FFXU's own UI is not over a body.
         /// </summary>
         private void PickBodies(UnityEngine.Camera? camera)
         {
-            _bodies.Clear(); _otherBodies.Clear();
+            _bodies.Clear(); _otherBodies.Clear(); _pickActors.Clear();
             int hovered = -1;
             var s = _shown;
             var mouse = UnityEngine.InputSystem.Mouse.current;
             var host = GameHost.Instance;
             var pointer = mouse != null ? mouse.position.ReadValue() : new Vector2(-1, -1);
-            // the pointer's move is measured every frame, so a pick opening under a still mouse sees no move
-            bool moved = (pointer - _lastPointer).sqrMagnitude > .25f;
-            _lastPointer = pointer;
             bool input = host != null && host.Focused && !host.Captured && !PcMenuRouting.Claimed;
             if (_targeting && s != null && camera != null && StateView3D.Instance is { } world && _root.panel != null)
             {
@@ -522,6 +568,7 @@ namespace FFXU.Runtime.UI
                 {
                     bool other = k >= _targetIds.Count;
                     int actor = other ? _otherIds[k - _targetIds.Count] : _targetIds[k];
+                    _pickActors.Add(actor);
                     if (BattleHudView.ActorOf(s, actor) is not { } a) continue;
                     _bodyRenderers.Clear();
                     if (!world.Renderers(a.Slot, _bodyRenderers)) continue;
@@ -533,28 +580,33 @@ namespace FFXU.Runtime.UI
                 {
                     var at = new Vector2(pointer.x * panel.width / Screen.width, (Screen.height - pointer.y) * panel.height / Screen.height);
                     bool overUi = _root.panel.Pick(at) is { } picked && picked != _root && picked.pickingMode == PickingMode.Position;
-                    // a hover takes the side aimed at only (lane B49: a pointer never swaps the side); a click takes the
-                    // smallest body under the pointer on either side (a party member in front of a fiend is clicked)
                     bool click = mouse.leftButton.wasPressedThisFrame;
                     if (!overUi)
                     {
-                        hovered = BodyAt(_bodies, at);
-                        if (click && _otherBodies.Count > 0)
+                        if (_outline.TryPickAt(pointer, Screen.width, Screen.height, out int idPicked))
                         {
-                            int other = BodyAt(_otherBodies, at);
-                            if (other >= 0 && (hovered < 0 || Area(_otherBodies, other) < Area(_bodies, hovered))) hovered = other;
+                            if (idPicked >= 0 && (_targetIds.Contains(idPicked) || _otherIds.Contains(idPicked)))
+                                hovered = idPicked;
+                        }
+                        else
+                        {
+                            // Fallback only while the first async ID readback is in flight.
+                            hovered = BodyAt(_bodies, at);
+                            if (_otherBodies.Count > 0)
+                            {
+                                int other = BodyAt(_otherBodies, at);
+                                if (other >= 0 && (hovered < 0 || Area(_otherBodies, other) < Area(_bodies, hovered))) hovered = other;
+                            }
                         }
                     }
-                    if (hovered >= 0)
-                    {
-                        if (click) { BodyConfirms++; BattleData.Shared.PickTarget?.Invoke(hovered, true); }
-                        // lane B49: a body of the other side takes a click, not a hover (a pointer never swaps the side)
-                        else if (moved && hovered != BodyHovered && _targetIds.Contains(hovered)) { BodyAims++; BattleData.Shared.PickTarget?.Invoke(hovered, false); }
-                    }
+                    if (click && hovered >= 0) ClickTarget(hovered, fromBody: true);
                 }
             }
             BodyHovered = hovered;
-            if (s != null) _outline.Update(s, _targeting, _side, _aimMask, _targetIds.Contains(hovered) ? hovered : -1);
+            int outlineHover = _ctbHovered >= 0 ? _ctbHovered : _listHovered >= 0 ? _listHovered : hovered;
+            if (outlineHover >= 0 && !_targetIds.Contains(outlineHover) && !_otherIds.Contains(outlineHover)) outlineHover = -1;
+            HoveredTarget = outlineHover;
+            if (s != null) _outline.Update(s, _targeting, _side, _aimMask, outlineHover, _targeting ? _pickActors : null);
         }
 
         // lane B28: the battler the game's target cursor is being walked to
@@ -646,7 +698,8 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _hands.Count; i++) Ui.Show(_hands[i].Mark, false);
             // the outline and the bodies too (Place stops while the Esc menu is up), and no walk runs on under it
             _outline.Clear();
-            _bodies.Clear(); _otherBodies.Clear(); BodyHovered = -1;
+            _bodies.Clear(); _otherBodies.Clear(); _pickActors.Clear();
+            BodyHovered = HoveredTarget = _ctbHovered = _listHovered = -1;
             _aim.Cancel();
         }
 

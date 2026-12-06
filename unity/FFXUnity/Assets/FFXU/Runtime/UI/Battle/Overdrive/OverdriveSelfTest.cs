@@ -39,8 +39,8 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         private uint _lastUpdate, _tapAt;
         private string _menuSeen = "";
         private bool _finish, _cost, _listOnly, _gearList, _tabsMode, _bodyMode;
-        // the bodies: 0 to the target pick, 1 pictured, 2 hovered (the game aims at it), 3 clicked, 4 the action ran
-        private int _bodyStep, _bodyActor = -1, _bodyAims, _bodyConfirms;
+        // the bodies (lane B85): 0 to target pick, 1 hovered (0 aims sent), 2 first click aims, 3 second click confirms & action runs
+        private int _bodyStep, _bodyActor = -1, _bodyBefore = -1, _bodyAims, _bodyConfirms;
         private double _bodyAt, _mainSince = -1;
         private int _sideSwaps;
         // --target-outline-cost: 4 s at the pick, the GPU frame time and the outline's own code
@@ -385,11 +385,10 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                         foreach (var (actor, _) in view.Bodies) if (actor != m.BattleTarget.Character) { pick = actor; break; }
                         if (pick < 0 && view.Bodies.Count > 0) pick = view.Bodies[0].Actor;
                         if (pick < 0) { Finish(false, "no body box to point at"); return; }
-                        _bodyActor = pick; _bodyAims = BattleMenuView.BodyAims;
-                        Rect box = default;
-                        foreach (var (actor, b) in view.Bodies) if (actor == pick) box = b;
-                        _mouse!.Move(view, box.center);
-                        _bodyStep = 2; _bodyAt = now;
+                        _bodyActor = pick; _bodyBefore = m.BattleTarget.Character;
+                        _bodyAims = BattleMenuView.BodyAims; _bodyConfirms = BattleMenuView.BodyConfirms;
+                        _mouse!.Move(view, BodySpot(view, pick));
+                        _bodyStep = 1; _bodyAt = now;
                         return;
                     }
                     if (!mine) { Turn(s, data, host, now); _mainSince = -1; return; }
@@ -425,20 +424,38 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                         Press(host, now, s, list.Cursor != first ? CommandList.Step(list.Cursor, first, list.Columns, list.Count) : Confirm);
                     }
                     return;
-                case 2:
-                    if (m.BattleTarget.Open && m.BattleTarget.Character == _bodyActor && view.BodyHovered == _bodyActor)
+                case 1:
+                    // lane B85: hover highlights only — sends no aim and does not move the game's cursor
+                    if (BattleMenuView.BodyAims != _bodyAims) { Finish(false, $"hovering battler {_bodyActor} sent an aim ({BattleMenuView.BodyAims - _bodyAims})"); return; }
+                    if (m.BattleTarget.Character != _bodyBefore) { Finish(false, $"hovering battler {_bodyActor} moved cursor from {_bodyBefore} to {m.BattleTarget.Character}"); return; }
+                    if (m.BattleTarget.Open && view.BodyHovered == _bodyActor)
                     {
                         if (now - _bodyAt < .6) return;
-                        Log($"the mouse over {data.Name(s, data.Text!, _bodyActor)}'s body aimed the game at it ({BattleMenuView.BodyAims - _bodyAims} aim(s) sent), outline {view.Outline.Outlined}");
+                        Log($"hovering {data.Name(s, data.Text!, _bodyActor)} highlighted it with 0 aims sent (cursor still {_bodyBefore}), outline {view.Outline.Outlined}");
                         ShotBody("hover");
                         _bodyConfirms = BattleMenuView.BodyConfirms;
-                        Rect box = default;
-                        foreach (var (actor, b) in view.Bodies) if (actor == _bodyActor) box = b;
-                        _mouse!.Click(view, box.center);
+                        _mouse!.Click(view, BodySpot(view, _bodyActor));
+                        _bodyStep = _bodyActor == _bodyBefore ? 3 : 2;
+                        _bodyAt = now;
+                        return;
+                    }
+                    if (now - _bodyAt > 4) Finish(false, $"hovering battler {_bodyActor}: hovered {view.BodyHovered}, cursor {m.BattleTarget.Character}, idValid {view.Outline.HasIdBuffer}");
+                    return;
+                case 2:
+                    // lane B85: first click aims without confirming; second click confirms
+                    if (!m.BattleTarget.Open) { Finish(false, $"first click on non-current battler {_bodyActor} closed target pick instead of aiming"); return; }
+                    if (BattleMenuView.BodyConfirms != _bodyConfirms) { Finish(false, $"first click on non-current battler {_bodyActor} sent Confirm"); return; }
+                    if (m.BattleTarget.Character == _bodyActor && view.AimWant < 0)
+                    {
+                        if (now - _bodyAt < .5) return;
+                        Log($"first click aimed {data.Name(s, data.Text!, _bodyActor)} ({BattleMenuView.BodyAims - _bodyAims} aim(s), 0 confirms); clicking again to confirm");
+                        ShotBody("aimed");
+                        _bodyConfirms = BattleMenuView.BodyConfirms;
+                        _mouse!.Click(view, BodySpot(view, _bodyActor));
                         _bodyStep = 3; _bodyAt = now;
                         return;
                     }
-                    if (now - _bodyAt > 4) Finish(false, $"the mouse over battler {_bodyActor}'s body: the game aims at {m.BattleTarget.Character}, hovered {view.BodyHovered}, {BattleMenuView.BodyAims - _bodyAims} aim(s) sent");
+                    if (now - _bodyAt > 5) Finish(false, $"first click on battler {_bodyActor}: cursor still {m.BattleTarget.Character}, aims {BattleMenuView.BodyAims - _bodyAims}");
                     return;
                 case 3:
                     if (data.View.ActingActor == _actor)
@@ -447,15 +464,24 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                         if (!on) { Finish(false, $"the action ran on 0x{data.View.ActingTargets:x}, not battler {_bodyActor}"); return; }
                         if (BattleMenuView.BodyConfirms == _bodyConfirms) { Finish(false, "the action ran but no body click confirmed it"); return; }
                         if (view.Outline.Outlined != 0) { Finish(false, $"{view.Outline.Outlined} battler(s) still outlined while the action runs"); return; }
-                        Log($"the click confirmed: {_name} ran on battler {_bodyActor} (targets 0x{data.View.ActingTargets:x}); the outline is gone");
+                        Log($"second click confirmed: {_name} ran on battler {_bodyActor} (targets 0x{data.View.ActingTargets:x}); the outline is gone");
                         ShotBody("acting");
                         _mouse!.Release();
                         Finish(true, $"{_name}: {_passed} turn(s) passed; {_log}");
                         return;
                     }
-                    if (now - _bodyAt > 6) Finish(false, $"the click on battler {_bodyActor}'s body ran nothing ({Where(s, data)}; {BattleMenuView.BodyConfirms - _bodyConfirms} confirm(s) sent)");
+                    if (now - _bodyAt > 6) Finish(false, $"second click on battler {_bodyActor}'s body ran nothing ({Where(s, data)}; {BattleMenuView.BodyConfirms - _bodyConfirms} confirm(s) sent)");
                     return;
             }
+        }
+
+        private static Vector2 BodySpot(BattleMenuView view, int actor)
+        {
+            var panel = view.Panel.panel?.visualTree.worldBound ?? new Rect(0, 0, Screen.width, Screen.height);
+            if (view.Outline.TryFindPanelPoint(actor, panel, out var p, out _)) return p;
+            foreach (var (a, b) in view.Bodies) if (a == actor) return b.center;
+            foreach (var (a, b) in view.OtherBodies) if (a == actor) return b.center;
+            return Vector2.zero;
         }
 
         private void Press(GameHost host, double now, Snapshot s, int key)

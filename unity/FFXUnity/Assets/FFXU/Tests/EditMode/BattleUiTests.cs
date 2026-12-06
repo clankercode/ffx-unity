@@ -865,10 +865,20 @@ namespace FFXU.Tests
                 var mat = new UnityEngine.Material(shader!);
                 try
                 {
-                    Assert.That(mat.FindPass(BattleTargetOutline.MaskPassName), Is.GreaterThanOrEqualTo(0),
+                    int maskPass = mat.FindPass(BattleTargetOutline.MaskPassName);
+                    int idPass = mat.FindPass(BattleTargetOutline.IdPassName);
+                    Assert.That(maskPass, Is.GreaterThanOrEqualTo(0),
                         $"{name} is missing the {BattleTargetOutline.MaskPassName} pass");
-                    Assert.That(mat.FindPass(BattleTargetOutline.IdPassName), Is.GreaterThanOrEqualTo(0),
+                    Assert.That(idPass, Is.GreaterThanOrEqualTo(0),
                         $"{name} is missing the {BattleTargetOutline.IdPassName} pass");
+                    // Custom LightMode tags stop URP's SRPDefaultUnlit pass from drawing TargetMask/TargetId into the scene buffer.
+                    var lightMode = new UnityEngine.Rendering.ShaderTagId("LightMode");
+                    Assert.That(shader!.FindPassTagValue(maskPass, lightMode),
+                        Is.EqualTo(new UnityEngine.Rendering.ShaderTagId("FFXU_TargetMask")),
+                        $"{name} TargetMask must tag LightMode=FFXU_TargetMask");
+                    Assert.That(shader.FindPassTagValue(idPass, lightMode),
+                        Is.EqualTo(new UnityEngine.Rendering.ShaderTagId("FFXU_TargetId")),
+                        $"{name} TargetId must tag LightMode=FFXU_TargetId");
                 }
                 finally { UnityEngine.Object.DestroyImmediate(mat); }
             }
@@ -989,6 +999,69 @@ namespace FFXU.Tests
                     Assert.That(at, Is.EqualTo(to));
                     Assert.That(taps, Is.EqualTo(CommandList.Distance(from, to, 2)), $"{from} to {to}");
                 }
+        }
+
+        [Test]
+        public void TargetClickAimsNonCurrentConfirmsCurrentAndHandlesWholeSide()
+        {
+            // Single-target: click non-current target aims (never confirms); click current confirms
+            Assert.That(T.ClickAction(21, currentTarget: 20, walkingTo: -1, wholeSide: false,
+                onAimedSide: true, onOtherSide: false, inSideMask: false), Is.EqualTo(T.TargetClickAction.Aim));
+            Assert.That(T.ClickAction(20, currentTarget: 20, walkingTo: -1, wholeSide: false,
+                onAimedSide: true, onOtherSide: false, inSideMask: false), Is.EqualTo(T.TargetClickAction.Confirm));
+            // Second click while already walking to 21 confirms on arrival
+            Assert.That(T.ClickAction(21, currentTarget: 20, walkingTo: 21, wholeSide: false,
+                onAimedSide: true, onOtherSide: false, inSideMask: false), Is.EqualTo(T.TargetClickAction.Confirm));
+            // Clicking another target while walking redirects aim without confirming
+            Assert.That(T.ClickAction(22, currentTarget: 20, walkingTo: 21, wholeSide: false,
+                onAimedSide: true, onOtherSide: false, inSideMask: false), Is.EqualTo(T.TargetClickAction.Aim));
+            // First click on the other side swaps + aims without confirming
+            Assert.That(T.ClickAction(0, currentTarget: 20, walkingTo: -1, wholeSide: false,
+                onAimedSide: false, onOtherSide: true, inSideMask: false), Is.EqualTo(T.TargetClickAction.Aim));
+            // Second click on the other side while already walking there confirms on arrival
+            Assert.That(T.ClickAction(0, currentTarget: 20, walkingTo: 0, wholeSide: false,
+                onAimedSide: false, onOtherSide: true, inSideMask: false), Is.EqualTo(T.TargetClickAction.Confirm));
+            // Whole-side: click any member of the aimed side confirms immediately; other side swaps + aims
+            Assert.That(T.ClickAction(21, currentTarget: 20, walkingTo: -1, wholeSide: true,
+                onAimedSide: true, onOtherSide: false, inSideMask: true), Is.EqualTo(T.TargetClickAction.ConfirmSide));
+            Assert.That(T.ClickAction(0, currentTarget: 20, walkingTo: -1, wholeSide: true,
+                onAimedSide: false, onOtherSide: true, inSideMask: false), Is.EqualTo(T.TargetClickAction.Aim));
+            // Dead or untargetable battler: None
+            Assert.That(T.ClickAction(22, currentTarget: 20, walkingTo: -1, wholeSide: false,
+                onAimedSide: false, onOtherSide: false, inSideMask: false), Is.EqualTo(T.TargetClickAction.None));
+            Assert.That(T.ClickAction(-1, currentTarget: 20, walkingTo: -1, wholeSide: false,
+                onAimedSide: true, onOtherSide: false, inSideMask: false), Is.EqualTo(T.TargetClickAction.None));
+        }
+
+        [Test]
+        public void ExactIdBufferLookupMatchesDrawnPixelsAndWobble()
+        {
+            // 16x10 ID buffer representing a 160x100 screen; actor 23 (Sin's fin = byte 24) at top-left,
+            // actor 20 (Sinscale = byte 21) in front at (4, 3) top-down.
+            const int idW = 16, idH = 10, scrW = 160, scrH = 100;
+            var pixels = new byte[idW * idH];
+            for (int y = 0; y < 5; y++)
+                for (int x = 0; x < 6; x++)
+                    pixels[y * idW + x] = 24; // actor 23
+            pixels[3 * idW + 4] = 21; // actor 20 in front
+            // Top-down buffer (Vulkan/D3D): pointer (45, 65) from bottom-left -> top-down y=35 -> idY=3, idX=4 -> actor 20
+            Assert.That(BattleTargetOutline.SampleIdBuffer(pixels, idW, idH, new UnityEngine.Vector2(45, 65),
+                scrW, scrH, topDownBuffer: true, UnityEngine.Vector4.zero, 0f), Is.EqualTo(20));
+            // Adjacent pixel on Sin's fin -> actor 23
+            Assert.That(BattleTargetOutline.SampleIdBuffer(pixels, idW, idH, new UnityEngine.Vector2(25, 85),
+                scrW, scrH, topDownBuffer: true, UnityEngine.Vector4.zero, 0f), Is.EqualTo(23));
+            // Empty sky outside drawn pixels -> -1
+            Assert.That(BattleTargetOutline.SampleIdBuffer(pixels, idW, idH, new UnityEngine.Vector2(120, 20),
+                scrW, scrH, topDownBuffer: true, UnityEngine.Vector4.zero, 0f), Is.EqualTo(-1));
+            // Bottom-up buffer (OpenGL): pointer (45, 35) from bottom-left -> idY=3, idX=4 -> actor 20
+            Assert.That(BattleTargetOutline.SampleIdBuffer(pixels, idW, idH, new UnityEngine.Vector2(45, 35),
+                scrW, scrH, topDownBuffer: false, UnityEngine.Vector4.zero, 0f), Is.EqualTo(20));
+            // Fallback ID pass exists on TargetOutline shader
+            var outline = UnityEngine.Resources.Load<UnityEngine.Shader>("TargetOutline");
+            Assert.That(outline, Is.Not.Null);
+            var mat = new UnityEngine.Material(outline);
+            try { Assert.That(mat.FindPass("IdFallback"), Is.GreaterThanOrEqualTo(0)); }
+            finally { UnityEngine.Object.DestroyImmediate(mat); }
         }
     }
 }

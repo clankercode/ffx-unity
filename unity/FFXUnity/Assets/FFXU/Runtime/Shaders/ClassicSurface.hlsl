@@ -119,11 +119,14 @@ float4 Frag(Varyings i):SV_Target {
     clip(1.0-_AlphaThreshold);
     #endif
     #if FFXU_TARGET_ID
-    int2 fullPx=clamp(int2(i.clip.xy*_ffx_target_id_scale.xy),int2(0,0),int2(_ffx_target_id_scale.zw));
-    float sceneRaw=LOAD_TEXTURE2D_X(_ffx_target_scene_depth,fullPx).r;
-    float sceneEye=LinearEyeDepth(sceneRaw,_ZBufferParams);
-    float fragEye=LinearEyeDepth(i.clip.z,_ZBufferParams);
-    clip(sceneEye+1.5-fragEye);
+    if (_ffx_target_id_scale.x > 0.0)
+    {
+        int2 fullPx=clamp(int2(i.clip.xy*_ffx_target_id_scale.xy),int2(0,0),int2(_ffx_target_id_scale.zw));
+        float sceneRaw=LOAD_TEXTURE2D_X(_ffx_target_scene_depth,fullPx).r;
+        float sceneEye=LinearEyeDepth(sceneRaw,_ZBufferParams);
+        float fragEye=LinearEyeDepth(i.clip.z,_ZBufferParams);
+        clip(sceneEye+max(1.5,fragEye*0.02)-fragEye);
+    }
     #endif
     return _ffx_target_mask_value;
 #endif

@@ -62,7 +62,8 @@ namespace FFXU.Runtime.UI
             var sheet = Resources.Load<StyleSheet>("ffxu-battle");
             if (sheet != null) root.styleSheets.Add(sheet);
             _safe = BattleLayout.Container(root);
-            _bar = new CtbBar(_safe, _portraits, (actor, confirm) => BattleData.Shared.PickTarget?.Invoke(actor, confirm));
+            _bar = new CtbBar(_safe, _portraits, (actor, confirm) => BattleData.Shared.PickTarget?.Invoke(actor, confirm),
+                actor => BattleData.Shared.HoverTarget?.Invoke(actor));
             _party = Ui.Panel(_safe, "battle-party");
             _party.AddToClassList("battle-party");
             _party.style.right = BattleLayout.Margin; _party.style.bottom = BattleLayout.Margin;
