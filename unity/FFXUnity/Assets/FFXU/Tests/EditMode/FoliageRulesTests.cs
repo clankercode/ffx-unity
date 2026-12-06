@@ -255,5 +255,49 @@ namespace FFXU.Tests.EditMode
             Assert.IsNull(FoliageRuntime.Parse(null));
             Assert.IsNull(FoliageRuntime.Parse("maybe"));
         }
+
+        [Test]
+        public void WindTableKeepsBesaidBreezeAndStillsDenseWoods()
+        {
+            // Besaid coast & village keep their exact R6/R9 coastal breeze
+            var besaidBeach = FoliageWindTable.ForRoom("/map/bsil/bsil00/");
+            var besaidVillage = FoliageWindTable.ForRoom("/map/bsvr/bsvr00/");
+            Assert.That(besaidBeach.Strength, Is.EqualTo(.55f).Within(1e-4f));
+            Assert.That(besaidBeach.Flutter, Is.EqualTo(1f).Within(1e-4f));
+            Assert.That(besaidBeach.Speed, Is.EqualTo(1f).Within(1e-4f));
+            Assert.That(besaidVillage.Strength, Is.EqualTo(.55f).Within(1e-4f));
+
+            // Kilika woods & Macalania woods get a near-still canopy (slow small drift, no flutter)
+            var kilikaWoods = FoliageWindTable.ForRoom("/map/klyt/klyt00/");
+            var kilikaApproach = FoliageWindTable.ForRoom("/map/klyt/klyt01/");
+            var kilikaBattle = FoliageWindTable.ForRoom("/btlmap/klyt/klyt00_a/");
+            var macalaniaWoods = FoliageWindTable.ForRoom("/map/mcfr/mcfr00/");
+            foreach (var p in new[] { kilikaWoods, kilikaApproach, kilikaBattle, macalaniaWoods })
+            {
+                Assert.That(p.Strength, Is.LessThanOrEqualTo(.12f), p.Preset);
+                Assert.That(p.Flutter, Is.EqualTo(0f).Within(1e-4f), "no flutter under dense forest canopy");
+                Assert.That(p.Speed, Is.LessThanOrEqualTo(.5f), "slow canopy drift");
+            }
+
+            // Calm Lands: open plain keeps breeze, gorge edge/valley/cavern are sheltered or still
+            var calmPlain = FoliageWindTable.ForRoom("/map/nagi/nagi00/");
+            var calmBridge = FoliageWindTable.ForRoom("/map/nagi/nagi01/");
+            var calmGorge = FoliageWindTable.ForRoom("/map/nagi/nagi04/");
+            var calmCavern = FoliageWindTable.ForRoom("/map/nagi/nagi05/");
+            Assert.That(calmPlain.Strength, Is.GreaterThan(.4f));
+            Assert.That(calmBridge.Strength, Is.LessThan(.2f));
+            Assert.That(calmGorge.Strength, Is.LessThan(.2f));
+            Assert.That(calmCavern.Strength, Is.LessThan(.08f));
+            Assert.That(calmCavern.Flutter, Is.EqualTo(0f));
+
+            // Kilika Port (open ocean harbour) keeps its harbour breeze unlike the sheltered woods
+            var kilikaPort = FoliageWindTable.ForRoom("/map/ptkl/ptkl13/");
+            Assert.That(kilikaPort.Strength, Is.GreaterThan(.4f));
+            Assert.That(kilikaPort.Strength, Is.GreaterThan(kilikaWoods.Strength * 3f));
+
+            // Unknown rooms fall back cleanly to the Besaid default
+            var unknown = FoliageWindTable.ForRoom("/map/zzzz/zzzz99/");
+            Assert.That(unknown.Strength, Is.EqualTo(FoliageWindTable.Default.Strength).Within(1e-4f));
+        }
     }
 }
