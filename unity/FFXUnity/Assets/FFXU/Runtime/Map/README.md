@@ -246,3 +246,33 @@ again after it closes. It ends with `ffx map: PASS` or `FAIL` in the log and the
 `MapView.Corner` is the minimap's container: an absolutely placed element, 22 units from the top-right corner of
 the game UI's root. Move or re-parent it into the safe area; the map follows its `worldBound`. The place's name
 hangs under it (5 units below, about 30 high, up to 60 wider on each side), so leave that much room below.
+
+## A still for the Esc menu (lane B111)
+
+`MapView.DrawStill(width, height, scale)` draws the current room once, for the
+Esc menu's left rail (`UI/PauseInfoView.cs`) and for an in-game bug report: the
+room framed as the room map frames it (`MapPose.YawToFill` on the picture's
+aspect), the leader with facing, the exits and the other markers the player has
+on, and none of the panel's chrome (`Mark` with `still: true`: nothing hides
+under a title or a legend). It goes into the renderer's own still targets
+(`MapRenderer.DrawStill`, a second `Targets` set), so the minimap's targets and
+what they hold are untouched; the minimap's own picture is not redrawn for it.
+Null when the room's map is not in (a 2D room, a battle arena).
+
+A player's run reads the room from the start. An automated run (any self-test or
+bench flag, `--minimap=on` aside) shows no minimap, so its checks' pictures stay
+as they were, and reads the room only from the Esc menu's first open on
+(`MapView.WantRoom`): nothing else of the map runs there.
+
+`MapView.KeepStill` runs each frame from two frames after the room is
+in. While the window and the UI scale are as they were and the still has
+the rail's size, it is three compares. Until then, and for three frames
+after the window or the scale changes (the rail's layout follows the
+window a frame later), it compares the size of the last still drawn with
+the size the Esc menu's rail shows its stills at (`MapView.StillSize`,
+set by the menu; unknown until the rail is laid out), and where they
+differ, draws one there. A still's first draw at a size is that size's
+one-time cost on the main thread (its targets and the graphics API's
+first use of them: 4 ms on local-box, 7 ms on test-box); it is better spent
+where the room's own loading still settles (or in a frame of play after
+a resize) than at the Esc menu's first open.
