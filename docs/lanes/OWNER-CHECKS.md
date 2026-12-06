@@ -824,6 +824,18 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     yet (both noted in the setting's help line). Battles always use the usual models. F7 switches back to Classic.
     Result:
 
+118. **No more blue band across Kilika's sea** (lane B120 `clear-gaps`; landed a8d5e2bf; next build). In Port Kilika
+    (the harbour, map 46) look out to sea in Third person: the dark-blue band between the water and the scenery
+    behind it should be gone, in both looks. The fix is one rule for every room, so any other place where you saw the
+    background colour through a gap at the horizon should be closed too.
+    Result:
+
+119. **Fires sized from the game's own** (lane B122 `fire-sizes`; landed c39a08e9; next build). Every Remastered fire
+    now takes its size and height from the game's own fire in that spot, instead of hand-set numbers per room. Look
+    at a few: Kilika's road and temple braziers, Besaid, and if you are there, Home and the Bikanel wreckage (these
+    last two are brighter than the game's faint smoke; a softer look is a follow-up). Too big, too small, or right?
+    Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
