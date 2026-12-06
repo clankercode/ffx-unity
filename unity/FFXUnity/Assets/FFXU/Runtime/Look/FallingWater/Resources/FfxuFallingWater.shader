@@ -125,7 +125,7 @@ Shader "FFXU/Look/FallingWater"
                 {   // soft mist: a slow rise and spread above the landing surface
                     float life = 3.5 + r2 * 1.5, age = frac(_FwTime / life + seed);
                     scale = size * (.55 + .65 * age);
-                    at += float3(dir.x, 0, dir.y) * age * size * .35 + float3(0, scale * .38 + age * size * .55, 0);
+                    at += float3(dir.x, 0, dir.y) * age * size * .35 + float3(0, scale * .55 + age * size * .50, 0);
                     alpha = .26 * sin(3.14159 * age);
                     rot = r3 * 6.2831 + _FwTime * (r1 > .5 ? .08 : -.08);
                 }
@@ -133,7 +133,7 @@ Shader "FFXU/Look/FallingWater"
                 {   // a foam tuft where the water lands
                     float life = 1.4 + r2, age = frac(_FwTime / life + seed);
                     scale = size * (.50 + .60 * age);
-                    at += float3(dir.x, 0, dir.y) * age * size * .25 + float3(0, scale * .28 + age * size * .22, 0);
+                    at += float3(dir.x, 0, dir.y) * age * size * .25 + float3(0, scale * .48 + age * size * .20, 0);
                     alpha = .55 * sin(3.14159 * age);
                     rot = r3 * 6.2831 + _FwTime * (r1 > .5 ? .20 : -.20);
                 }
