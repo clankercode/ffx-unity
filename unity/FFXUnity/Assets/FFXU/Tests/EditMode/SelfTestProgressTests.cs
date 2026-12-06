@@ -72,6 +72,42 @@ namespace FFXU.Tests
             Assert.That(now < started + overallTimeout, Is.True, "the overall timeout remains available to every test");
         }
 
+        [Test]
+        public void ARoomLoadHoldIsNotAStallButAHangAfterItIs()
+        {
+            // Lane B95's room-load hold parks the game update for up to 15 s; a test whose motion is the game update
+            // must not fail inside it, and must still fail once the hold has let go and nothing moves.
+            bool held = true;
+            var progress = new SelfTestProgress("held", 5) { Held = () => held };
+            Assert.That(progress.Check(0, "field", 100, "the room"), Is.False);
+            Assert.That(progress.Check(5, "field", 100, "the room"), Is.False, "held at the limit: the window restarts");
+            Assert.That(progress.Check(14.9, "field", 100, () => "the room"), Is.False, "still held (the lazy-wait form)");
+            held = false;
+            Assert.That(progress.Check(19.8, "field", 100, "the room"), Is.False, "the restarted window runs from 14.9 s");
+            Assert.That(progress.Check(20.0, "field", 100, "the room"), Is.True);
+            Assert.That(progress.Message, Does.Contain("step field"));
+        }
+
+        [Test]
+        public void ALoadThatNeverEndsStillFails()
+        {
+            var progress = new SelfTestProgress("stuck-load", 5) { Held = () => true };
+            double now = 0;
+            bool stalled = false;
+            for (; now <= 200 && !stalled; now += 0.5) stalled = progress.Check(now, "field", 7, "the room");
+            Assert.That(stalled, Is.True, "a hold excuses at most MaxHeldSeconds");
+            Assert.That(now, Is.LessThanOrEqualTo(SelfTestProgress.MaxHeldSeconds + 5 + 1));
+            Assert.That(now, Is.GreaterThanOrEqualTo(SelfTestProgress.MaxHeldSeconds));
+        }
+
+        [Test]
+        public void TheDefaultHoldProbeIsFalseWithoutAWorld()
+        {
+            var progress = new SelfTestProgress("no-world", 5);
+            Assert.That(progress.Check(0, 1, 0, "x"), Is.False);
+            Assert.That(progress.Check(5, 1, 0, "x"), Is.True, "no StateView3D in EditMode: no hold, the plain rule");
+        }
+
         [TestCase(null, 5.0)]
         [TestCase("", 5.0)]
         [TestCase("0", 5.0)]
