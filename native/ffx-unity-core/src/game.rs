@@ -24,6 +24,9 @@ enum Job {
     /// The self-check's full Overdrive gauge for this actor, at the battle's
     /// first turn menu (`crate::battle::fill_gauge_for_self_check`).
     FullGauge(u32, u32),
+    /// Developer shortcut (lane B92): ends the active battle as a win through
+    /// the game's own end-of-battle path (`crate::battle::win_battle`).
+    WinBattle,
 }
 
 type Inbox = Arc<Mutex<Vec<Job>>>;
@@ -704,6 +707,12 @@ impl Game {
         }
         self.enqueue(Job::FullGauge(actor, 0))
     }
+
+    /// Developer shortcut (lane B92): queues winning the active battle through
+    /// the game's own end-of-battle path (`crate::battle::win_battle`).
+    pub(crate) fn request_battle_win(&mut self) -> bool {
+        self.enqueue(Job::WinBattle)
+    }
 }
 
 /// A self-check that may fill an Overdrive gauge runs: the battle UI's (lane
@@ -795,6 +804,19 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results) {
                     shared.arena().write_bytes(0x0113_07e8, &party);
                     if let Ok(mut v) = results.lock() {
                         v.push("battle party updated".into());
+                    }
+                }
+                Job::WinBattle => {
+                    let mut mem = ffx_host::arena::ArenaMem {
+                        arena: Arc::clone(shared.arena()),
+                    };
+                    let line = match crate::battle::win_battle(&mut mem) {
+                        Ok(ok) => ok,
+                        Err(e) => format!("err {e}"),
+                    };
+                    eprintln!("ffx: {line}");
+                    if let Ok(mut v) = results.lock() {
+                        v.push(line);
                     }
                 }
                 Job::Request(request) => {
