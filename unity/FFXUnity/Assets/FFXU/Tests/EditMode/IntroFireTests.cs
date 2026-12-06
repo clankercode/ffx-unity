@@ -1172,4 +1172,183 @@ public sealed class IntroFireTests
             Object.DestroyImmediate(camGo);
         }
     }
+
+    [Test]
+    public void PyreflyCardTrackerHandlesEmptyFramesMidLifeKeyChangeGraceHijackAndPoolFull()
+    {
+        var tracker = new PyreflyCardTracker();
+
+        // 1. Empty frame (no cards) on fresh tracker yields 0 observed and 0 active.
+        var empty = new EffectDrawView.Frame();
+        tracker.Ingest(empty, _ => null, 1u, cut: false);
+        Assert.That(tracker.ObservedCount, Is.EqualTo(0));
+        Assert.That(tracker.ActiveCount, Is.EqualTo(0));
+
+        // Spawn 1 fly with hi32 = 0x11, then feed empty frames: 1st enters grace, 2nd retires cleanly.
+        var f2 = new EffectDrawView.Frame();
+        var ids2 = new List<string>();
+        AddSyntheticPyreflyQuad(f2, ids2, "znkd06-fp5", (0x11uL << 32) | 0x11u, "14496_19_0_0_128_64.dds.phyre", new Vector3(10f, 5f, 0f), 0.8f, new Color(0.5f, 0.4f, 0.3f, 0.8f));
+        tracker.Ingest(f2, i => ids2[i], 2u, cut: false);
+        Assert.That(tracker.ActiveCount, Is.EqualTo(1));
+        tracker.Ingest(empty, _ => null, 3u, cut: false);
+        Assert.That(tracker.ActiveCount, Is.EqualTo(1), "1st empty frame keeps fly in grace");
+        tracker.Ingest(empty, _ => null, 4u, cut: false);
+        Assert.That(tracker.ActiveCount, Is.EqualTo(0), "2nd empty frame retires fly cleanly");
+
+        // 2. Mid-life key change (hi32 changes 0x21 -> 0x99 while moving smoothly by 0.25u):
+        // Pass 2 NN preserves StableId/Seed/Hue and updates Hi32 so the next update matches via Pass 1 even across a 3.5u step.
+        var f10 = new EffectDrawView.Frame();
+        var ids10 = new List<string>();
+        AddSyntheticPyreflyQuad(f10, ids10, "znkd06-fp5", (0x21uL << 32) | 0x11u, "14496_19_0_0_128_64.dds.phyre", new Vector3(20f, 8f, 0f), 0.8f, new Color(0.5f, 0.4f, 0.3f, 0.7f));
+        tracker.Ingest(f10, i => ids10[i], 10u, cut: false);
+        uint origStableId = 0, origSeed = 0;
+        float origHue = 0f;
+        for (int i = 0; i < PyreflyCardTracker.MaxTracked; i++)
+        {
+            if (!tracker.Slot(i).Active) continue;
+            origStableId = tracker.Slot(i).StableId;
+            origSeed = tracker.Slot(i).Seed;
+            origHue = tracker.Slot(i).Hue;
+        }
+
+        var f11 = new EffectDrawView.Frame();
+        var ids11 = new List<string>();
+        AddSyntheticPyreflyQuad(f11, ids11, "znkd06-fp5", (0x99uL << 32) | 0x11u, "14496_19_0_0_128_64.dds.phyre", new Vector3(20.25f, 8.1f, 0f), 0.8f, new Color(0.5f, 0.4f, 0.3f, 0.75f));
+        tracker.Ingest(f11, i => ids11[i], 11u, cut: false);
+        Assert.That(tracker.ActiveCount, Is.EqualTo(1), "key change mid-life preserves single tracked fly");
+        for (int i = 0; i < PyreflyCardTracker.MaxTracked; i++)
+        {
+            if (!tracker.Slot(i).Active) continue;
+            Assert.That(tracker.Slot(i).StableId, Is.EqualTo(origStableId));
+            Assert.That(tracker.Slot(i).Seed, Is.EqualTo(origSeed));
+            Assert.That(tracker.Slot(i).Hue, Is.EqualTo(origHue));
+            Assert.That(tracker.Slot(i).Hi32, Is.EqualTo(0x99u), "Hi32 updated to new key");
+        }
+
+        var f12 = new EffectDrawView.Frame();
+        var ids12 = new List<string>();
+        AddSyntheticPyreflyQuad(f12, ids12, "znkd06-fp5", (0x99uL << 32) | 0x11u, "14496_19_0_0_128_64.dds.phyre", new Vector3(23.75f, 8.1f, 0f), 0.8f, new Color(0.5f, 0.4f, 0.3f, 0.8f));
+        tracker.Ingest(f12, i => ids12[i], 12u, cut: false);
+        Assert.That(tracker.ActiveCount, Is.EqualTo(1), "updated Hi32 matches via Pass 1 across 3.5u step (> 2u NN gate)");
+        for (int i = 0; i < PyreflyCardTracker.MaxTracked; i++)
+            if (tracker.Slot(i).Active) Assert.That(tracker.Slot(i).StableId, Is.EqualTo(origStableId));
+
+        // 3. Reused Hi32 after 6u warp (> 5u 1-update gate, < 10u 2-update doubled gate):
+        // Dying grace slot at lower index must NOT hijack the observation from the newly spawned live slot.
+        tracker.Clear();
+        ulong reusedKey = (0x55uL << 32) | 0x11u;
+        var g1 = new EffectDrawView.Frame();
+        var gIds1 = new List<string>();
+        AddSyntheticPyreflyQuad(g1, gIds1, "znkd06-fp5", reusedKey, "14496_19_0_0_128_64.dds.phyre", new Vector3(30f, 10f, 0f), 0.8f, new Color(0.5f, 0.4f, 0.3f, 0.7f));
+        tracker.Ingest(g1, i => gIds1[i], 20u, cut: false);
+        uint oldId = tracker.Slot(0).StableId;
+
+        // Jump 6u (> 5u gate): slot 0 enters grace (MissingUpdates=1); slot 1 spawns live at (36, 10, 0).
+        var g2 = new EffectDrawView.Frame();
+        var gIds2 = new List<string>();
+        AddSyntheticPyreflyQuad(g2, gIds2, "znkd06-fp5", reusedKey, "14496_19_0_0_128_64.dds.phyre", new Vector3(36f, 10f, 0f), 0.8f, new Color(0.5f, 0.4f, 0.3f, 0.7f));
+        tracker.Ingest(g2, i => gIds2[i], 21u, cut: false);
+        Assert.That(tracker.ActiveCount, Is.EqualTo(2));
+        uint liveId = 0;
+        for (int i = 0; i < PyreflyCardTracker.MaxTracked; i++)
+            if (tracker.Slot(i).Active && tracker.Slot(i).StableId != oldId) liveId = tracker.Slot(i).StableId;
+        Assert.That(liveId, Is.GreaterThan(0u));
+
+        // Next update at (36.2, 10, 0): 6.2u from slot 0 (within doubled 10u warp gate!) and 0.2u from slot 1.
+        // Live slot 1 must win the match, and grace slot 0 must retire cleanly without warping!
+        var g3 = new EffectDrawView.Frame();
+        var gIds3 = new List<string>();
+        AddSyntheticPyreflyQuad(g3, gIds3, "znkd06-fp5", reusedKey, "14496_19_0_0_128_64.dds.phyre", new Vector3(36.2f, 10f, 0f), 0.8f, new Color(0.5f, 0.4f, 0.3f, 0.75f));
+        tracker.Ingest(g3, i => gIds3[i], 22u, cut: false);
+        Assert.That(tracker.ActiveCount, Is.EqualTo(1));
+        for (int i = 0; i < PyreflyCardTracker.MaxTracked; i++)
+        {
+            if (!tracker.Slot(i).Active) continue;
+            Assert.That(tracker.Slot(i).StableId, Is.EqualTo(liveId), "newly spawned live slot wins over dying grace slot");
+            Assert.That(Vector3.Distance(tracker.Slot(i).PrevPos, new Vector3(36f, 10f, 0f)), Is.LessThan(1e-4f));
+        }
+
+        // 4. Tracker pool full (64 slots): drop 10 flies and add 10 brand new flies in one capture without overflow.
+        tracker.Clear();
+        var fullA = new EffectDrawView.Frame();
+        var fullIdsA = new List<string>();
+        for (int k = 0; k < PyreflyCardTracker.MaxTracked; k++)
+            AddSyntheticPyreflyQuad(fullA, fullIdsA, "znkd06-fp5", ((ulong)(0x1000 + k) << 32) | 0x11u, "14496_19_0_0_128_64.dds.phyre", new Vector3(k * 8f, 10f, 0f), 0.8f, new Color(0.5f, 0.4f, 0.3f, 0.7f));
+        tracker.Ingest(fullA, i => fullIdsA[i], 100u, cut: false);
+        Assert.That(tracker.ActiveCount, Is.EqualTo(PyreflyCardTracker.MaxTracked));
+
+        var fullB = new EffectDrawView.Frame();
+        var fullIdsB = new List<string>();
+        for (int k = 10; k < PyreflyCardTracker.MaxTracked; k++)
+            AddSyntheticPyreflyQuad(fullB, fullIdsB, "znkd06-fp5", ((ulong)(0x1000 + k) << 32) | 0x11u, "14496_19_0_0_128_64.dds.phyre", new Vector3(k * 8f + 0.2f, 10.1f, 0f), 0.8f, new Color(0.5f, 0.4f, 0.3f, 0.7f));
+        for (int k = 0; k < 10; k++)
+            AddSyntheticPyreflyQuad(fullB, fullIdsB, "znkd06-fp6", ((ulong)(0x2000 + k) << 32) | 0x0Du, "14496_19_0_0_128_64.dds.phyre", new Vector3(k * 8f, 60f, -150f), 1.2f, new Color(0.5f, 0.4f, 0.3f, 0.7f));
+        tracker.Ingest(fullB, i => fullIdsB[i], 101u, cut: false);
+        Assert.That(tracker.ActiveCount, Is.EqualTo(PyreflyCardTracker.MaxTracked), "pool stays full at MaxTracked after evicting missing slots");
+        int newFp6Count = 0;
+        for (int i = 0; i < PyreflyCardTracker.MaxTracked; i++)
+            if (tracker.Slot(i).Active && tracker.Slot(i).ProgIdx == 1) newFp6Count++;
+        Assert.That(newFp6Count, Is.EqualTo(10), "all 10 new flies spawned cleanly without overwriting each other");
+    }
+
+    [Test]
+    public void OpeningPyrefliesDoesNotPileUpAcrossLoopdemoCyclesAndNewGameTransition()
+    {
+        var camGo = new GameObject("pyre loop cam");
+        var cam = camGo.AddComponent<Camera>();
+        cam.transform.SetPositionAndRotation(new Vector3(0f, 5f, -50f), Quaternion.identity);
+        var smoke = new PyreSmoke(null);
+        try
+        {
+            var opening = new OpeningPyreflies(smoke);
+            var ctx = new EffectContext(1f / 30f, 0.0, null, cam, true, null, Matrix4x4.identity);
+            uint upd = 10u;
+
+            // Simulate 4 full loopdemo cycles (pre-cut fp5/fp6 -> cut -> post-cut fp6/fp17 -> title map change Kill),
+            // followed by New Game znkd06 -> Name Entry / First Room (Kill).
+            for (int cycle = 0; cycle < 5; cycle++)
+            {
+                opening.OnStart(OpeningPyreflies.Keys[0], ctx);
+                opening.OnStart(OpeningPyreflies.Keys[1], ctx);
+                for (int step = 0; step < 5; step++)
+                {
+                    var pre = new EffectDrawView.Frame();
+                    var preIds = new List<string>();
+                    for (int k = 0; k < 4; k++)
+                        AddSyntheticPyreflyQuad(pre, preIds, "znkd06-fp5", ((ulong)(cycle * 100 + k + 1) << 32) | 0x11u,
+                            "14496_19_0_0_128_64.dds.phyre", new Vector3(30f + k * 8f + step * 0.2f, 12f + step * 0.1f, 0f), 0.9f, new Color(0.5f, 0.4f, 0.3f, 0.8f));
+                    AddSyntheticPyreflyQuad(pre, preIds, "znkd06-fp6", ((ulong)(cycle * 100 + 50) << 32) | 0x0Du,
+                        "14496_19_0_0_128_64.dds.phyre", new Vector3(-60f + step * 0.3f, 60f, -160f), 1.4f, new Color(0.5f, 0.4f, 0.3f, 0.8f));
+                    smoke.Tick(null, ctx);
+                    opening.StepWithCapture(pre, i => preIds[i], upd++, 1f, cut: false, in ctx);
+                }
+                if (PyreSmoke.Available)
+                    Assert.That(smoke.PlacedShowing, Is.EqualTo(5), $"cycle {cycle} pre-cut fly count matches cards");
+
+                // Hard camera cut into post-cut shot (fp6 + fp17).
+                opening.OnStop(OpeningPyreflies.Keys[0], ctx);
+                opening.OnStart(OpeningPyreflies.Keys[2], ctx);
+                var post = new EffectDrawView.Frame();
+                var postIds = new List<string>();
+                for (int k = 0; k < 3; k++)
+                    AddSyntheticPyreflyQuad(post, postIds, "znkd06-fp17", ((ulong)(cycle * 100 + 70 + k) << 32) | 0x11u,
+                        "14496_19_0_0_128_64.dds.phyre", new Vector3(120f + k * 8f, 4f, -160f), 0.7f, new Color(0.5f, 0.4f, 0.3f, 0.7f));
+                smoke.Tick(null, ctx);
+                opening.StepWithCapture(post, i => postIds[i], upd++, 1f, cut: true, in ctx);
+                if (PyreSmoke.Available)
+                    Assert.That(smoke.PlacedShowing, Is.EqualTo(3), $"cycle {cycle} post-cut clears pre-cut flies with zero pile-up");
+
+                // Map change to Title / First Room calls Kill() on all replacements.
+                opening.Kill();
+                Assert.That(opening.ActiveFlyCount, Is.EqualTo(0));
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(0), $"cycle {cycle} map change leaves 0 placed flies");
+                upd += 50u;
+            }
+        }
+        finally
+        {
+            smoke.Dispose();
+            Object.DestroyImmediate(camGo);
+        }
+    }
 }
