@@ -534,6 +534,32 @@ public sealed class GameStateView
     }
 
     /// <summary>
+    /// Lane B108: hide byte (<c>+0x180</c>) bits <c>MsSetChrVisibleCamera</c> / <c>msSetChrVisibleReq</c> set when
+    /// the battle camera hides an actor out of a shot (<c>HIDE_BATTLE</c> 0x10 and <c>HIDE_EFFECT</c> 0x02;
+    /// ffx-rust's <c>ffx-battle/src/visible.rs</c>). Unlike <c>HIDE_EVENT</c> (0x01) or <c>HIDE_CALC</c> (+0x181),
+    /// <c>Ch_CalcMain</c> keeps animating the character's bones while these bits are set.
+    /// </summary>
+    public const byte BattleCameraHideBits = 0x12;
+
+    /// <summary>
+    /// Lane B108: whether an actor in battle is hidden only by <see cref="BattleCameraHideBits"/> (e.g.
+    /// <c>MsSetChrVisibleCamera</c> during a battle camera cut or action) with live bones and non-zero alpha/world,
+    /// so its CTB avatar can keep posing and animating on <c>HiddenLayer</c> while staying hidden on the main camera.
+    /// </summary>
+    public static bool HiddenByBattleCamera(Actor a, int magic)
+    {
+        if (a.Drawn) return false;
+        if (a.Hidden == 0 || (a.Hidden & ~BattleCameraHideBits) != 0) return false;
+        if ((a.Flags2 & Purged) != 0 || !(a.Alpha > 0) || ZeroSize(a.World) || a.Bones.Count == 0) return false;
+        int kind = a.Id >> 12;
+        if (magic == 0x13c && (kind == 0 || kind == 3)) return false;
+        if ((magic == 0x280 || magic == 0x245) && (a.Flags & DrawEffect) != 0) return false;
+        if (magic == 0xa8 && a.Id == 0x10d3) return false;
+        if (a.Id == 0x5075) return false;
+        return true;
+    }
+
+    /// <summary>
     /// Whether to show the character. With the game's camera (<paramref name="ownCamera"/> false) it is
     /// <see cref="Drawn(Actor)"/>, exactly as before. With FFXU's own camera (Third, First, Free) a character the game hid
     /// only for its camera is shown too (<see cref="CulledByGameCamera"/>), and Unity's own frustum culling decides the

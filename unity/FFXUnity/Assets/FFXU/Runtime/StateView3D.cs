@@ -1200,7 +1200,7 @@ namespace FFXU.Runtime
                 bool portraitOnly = !shown && !UI.Battle.BattlePortraits.OffscreenFreeze
                     && n.Instance != null && !HideCharacters
                     && _portraitSlots.Contains(a.Slot)
-                    && GameStateView.CulledByGameCamera(a, magic);
+                    && (GameStateView.CulledByGameCamera(a, magic) || GameStateView.HiddenByBattleCamera(a, magic));
                 bool active = (shown || portraitOnly) && n.Instance != null && !HideCharacters;
                 if (n.Instance != null)
                 {

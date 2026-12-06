@@ -421,19 +421,43 @@ namespace FFXU.Tests.EditMode
             Assert.That(BattlePortraits.PortraitVisible(culled, 0), Is.False);
             BattlePortraits.OffscreenFreeze = false;
 
-            // Real battle/event hides (HIDE_EVENT=1, HIDE_BATTLE=0x10, Alpha=0, Purged=0x20) must stay hidden
-            var hiddenBattle = new Actor
+            // Battle camera hides (MsSetChrVisibleCamera -> HIDE_BATTLE|HIDE_EFFECT = 0x12, F_CLIP off in battle)
+            // keep live bones in Ch_CalcMain, so CTB avatars keep animating while the actor stays off the main camera.
+            var hiddenByBattleCamera = new Actor
             {
-                Slot = 20, Id = 0x1001, Drawn = false, Hidden = 0x10, Alpha = 1f,
+                Slot = 20, Id = 0x1001, Drawn = false, Hidden = GameStateView.BattleCameraHideBits, Alpha = 1f,
+                Flags = 0, World = identityWorld, Bones = bones,
+            };
+            Assert.That(BattlePortraits.PortraitVisible(hiddenByBattleCamera, 0), Is.True, "MsSetChrVisibleCamera (0x12) must keep animating");
+            BattlePortraits.OffscreenFreeze = true;
+            Assert.That(BattlePortraits.PortraitVisible(hiddenByBattleCamera, 0), Is.False, "OffscreenFreeze reproduces battle-camera freeze");
+            BattlePortraits.OffscreenFreeze = false;
+
+            // Real event hides (HIDE_EVENT=0x01), Alpha=0, Purged=0x20, or unloaded bones must stay hidden
+            var hiddenEvent = new Actor
+            {
+                Slot = 20, Id = 0x1001, Drawn = false, Hidden = 0x01, Alpha = 1f,
                 Flags = GameStateView.CullApplies, World = identityWorld, Bones = bones,
+            };
+            var hiddenEventAndBattle = new Actor
+            {
+                Slot = 20, Id = 0x1001, Drawn = false, Hidden = 0x13, Alpha = 1f,
+                Flags = 0, World = identityWorld, Bones = bones,
             };
             var hiddenAlpha = new Actor
             {
-                Slot = 20, Id = 0x1001, Drawn = false, Hidden = 0x08, Alpha = 0f,
-                Flags = GameStateView.CullApplies, World = identityWorld, Bones = bones,
+                Slot = 20, Id = 0x1001, Drawn = false, Hidden = 0x12, Alpha = 0f,
+                Flags = 0, World = identityWorld, Bones = bones,
             };
-            Assert.That(BattlePortraits.PortraitVisible(hiddenBattle, 0), Is.False, "HIDE_BATTLE must stay hidden");
+            var purged = new Actor
+            {
+                Slot = 20, Id = 0x1001, Drawn = false, Hidden = 0x12, Alpha = 1f,
+                Flags2 = 0x20, World = identityWorld, Bones = bones,
+            };
+            Assert.That(BattlePortraits.PortraitVisible(hiddenEvent, 0), Is.False, "HIDE_EVENT must stay hidden");
+            Assert.That(BattlePortraits.PortraitVisible(hiddenEventAndBattle, 0), Is.False, "HIDE_EVENT|HIDE_BATTLE must stay hidden");
             Assert.That(BattlePortraits.PortraitVisible(hiddenAlpha, 0), Is.False, "Alpha=0 must stay hidden");
+            Assert.That(BattlePortraits.PortraitVisible(purged, 0), Is.False, "Purged model must stay hidden");
         }
     }
 }
