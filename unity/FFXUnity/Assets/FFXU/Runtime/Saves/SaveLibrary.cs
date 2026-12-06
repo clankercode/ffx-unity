@@ -85,6 +85,8 @@ namespace FFXU.Runtime.Saves
         public string Id => id;
         public string Label => label;
         public bool Kept => kept;
+        /// <summary>A quick save's short name ("Q-23"), or empty for numbered saves and legacy quick saves without a sequence.</summary>
+        public string ShortName => !Stock && sequence > 0 ? "Q-" + sequence.ToString(CultureInfo.InvariantCulture) : "";
         public SaveHeader? Header { get; internal set; }
     }
 
@@ -136,6 +138,8 @@ namespace FFXU.Runtime.Saves
         /// <summary>The label a quick save gets, and the longest label a save can have.</summary>
         public const string QuickLabel = "Quick save";
         public const int MaxLabel = 48;
+        /// <summary>Monotonic counter of quick-save sequence numbers, stored beside the quick saves in <c>anywhere/quick/</c>.</summary>
+        internal const string CounterFile = "counter.txt";
         /// <summary>How the quick save made before a load is labelled ("Before loading Save 3"), and how many of them
         /// are kept.</summary>
         public const string UndoLabel = "Before loading ";
@@ -331,11 +335,11 @@ namespace FFXU.Runtime.Saves
                 EnsureDirectory(_quick);
                 SweepTemporary(_quick);
                 var entries = ReadQuick();
-                long sequence = 0;
+                long sequence = ReadCounter();
                 foreach (var old in entries) sequence = Math.Max(sequence, old.sequence);
                 var entry = new SaveEntry { id = Guid.NewGuid().ToString("N"), label = CleanLabel(label), kept = kept,
                     saved = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture), metadata = metadata,
-                    sequence = sequence + 1, undo = undo };
+                    sequence = checked(sequence + 1), undo = undo };
                 var pending = Path.Combine(_quick, ".write-" + entry.id);
                 var final = Path.Combine(_quick, entry.id);
                 Directory.CreateDirectory(pending);
@@ -344,6 +348,7 @@ namespace FFXU.Runtime.Saves
                     WriteDurable(Path.Combine(pending, FileName), bytes);
                     if (thumbnail != null) WriteDurable(Path.Combine(pending, "preview.png"), thumbnail);
                     WriteDurable(Path.Combine(pending, "save.json"), System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(entry)));
+                    WriteCounter(entry.sequence);
                     Directory.Move(pending, final);
                 }
                 finally { if (Directory.Exists(pending)) Directory.Delete(pending, true); }
@@ -498,11 +503,55 @@ namespace FFXU.Runtime.Saves
             lock (_gate)
             {
                 var dir = EntryDirectory(entry);
+                // Keep the highest seen sequence before removing an old save from a folder without a counter file yet.
+                long sequence = entry.sequence;
+                if (sequence <= 0)
+                {
+                    var sidecar = Path.Combine(dir, "save.json");
+                    if (IsPlain(sidecar, false) && new FileInfo(sidecar).Length <= 65536)
+                    {
+                        try { sequence = JsonUtility.FromJson<SaveEntry>(System.IO.File.ReadAllText(sidecar))?.sequence ?? 0; }
+                        catch (ArgumentException) { }
+                        catch (IOException) { }
+                    }
+                }
+                if (sequence > ReadCounter()) WriteCounter(sequence);
                 // Remove the entry from the visible index before cleaning up.
                 var discarded = Path.Combine(_quick, ".delete-" + Guid.NewGuid().ToString("N"));
                 Directory.Move(dir, discarded);
                 Directory.Delete(discarded, true);
             }
+        }
+
+        private long ReadCounter()
+        {
+            string path = Path.Combine(_quick, CounterFile);
+            if (!SidecarExists(path)) return 0;
+            if (!IsPlain(path, false)) throw new IOException("Quick save counter must be a regular file.");
+            try
+            {
+                if (new FileInfo(path).Length > 64) return 0;
+                string text = System.IO.File.ReadAllText(path).Trim();
+                return long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out long value)
+                    && value < long.MaxValue ? value : 0;
+            }
+            catch (IOException) { return 0; }
+            catch (UnauthorizedAccessException) { return 0; }
+        }
+
+        private void WriteCounter(long sequence)
+        {
+            string path = Path.Combine(_quick, CounterFile);
+            if (SidecarExists(path) && !IsPlain(path, false))
+                throw new IOException("Quick save counter must be a regular file.");
+            string temp = Path.Combine(_quick, ".edit-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                WriteDurable(temp, System.Text.Encoding.ASCII.GetBytes(sequence.ToString(CultureInfo.InvariantCulture) + "\n"));
+                if (SidecarExists(path)) System.IO.File.Replace(temp, path, null);
+                else System.IO.File.Move(temp, path);
+            }
+            finally { if (System.IO.File.Exists(temp)) System.IO.File.Delete(temp); }
         }
 
         private string EntryDirectory(SaveEntry entry)

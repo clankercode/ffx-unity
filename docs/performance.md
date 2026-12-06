@@ -252,9 +252,31 @@ run `FILL_KICK` and publish its fresh effect capture, so the first restored pict
 keeps the draw while hidden, for an A/B. `ffxu_hidden_state` gives the counters, and `--selftest-background` checks
 them (docs/dev-tools.md).
 
-The workers aren't paced. Their wake-ups come from ffx-host's one shared condition variable (every signal wakes every
-waiter), not from a spin, and with the fills gone they have little left to wake for. The main thread's frame limiter
-really sleeps.
+The workers aren't paced. With the fills gone they have little left to wake for, and since lane B82 a signal wakes
+only the waits it can satisfy (below). The main thread's frame limiter really sleeps.
+
+## Targeted wake-ups in ffx-host (lane B82)
+
+ffx-host's sync objects shared one condition variable, and every `SetEvent`, `ReleaseSemaphore` or section leave
+woke every blocked game thread. At Besaid that was about 2,000 wake-ups a second that found nothing. The carried patch
+`docs/upstream/ffx-host-targeted-wakes.patch` gives each blocked wait its own condition variable and wakes only the waits
+a change can satisfy. Futile wake-ups are now 0. The write-up has the design and the tests:
+`docs/upstream/ffx-host-targeted-wakes.md`.
+
+The saving is smaller than the counts suggest, because a futile wake costs only a few microseconds. On test-box, before
+and after, same commit otherwise:
+
+- **Minimized** (real iconify, 60 s, Save power): the whole process went from 86.6 / 88.3% to 85.3 / 83.6% of a
+  core, and `game thread 0x1*` from 32.2 / 32.7% to 29.2 / 30.1%. What's left there is the game's own job work (four
+  workers, about 40 jobs a second each) and the update (`ffx-game`, ~45%), not wake-ups.
+- **Focused, Classic Besaid** (`--exclusive`, quiet box): main-thread work (less its waits) went from
+  3.41-3.42 / 7.36-7.41 / 7.97-8.01 ms to 3.40 / 7.23-7.39 / 7.87-7.90 ms (mean / p95 / p99). Render and GPU are
+  unchanged (0.73 / 1.05 and 1.85 / 1.88 ms, mean / p99). In the same runs, at the 90 fps cap, `game thread 0x1*`
+  used 8 points of a core less (74-77% → 67-68%).
+- **The game's update** (`update_ms`) is unchanged: 13.2-13.5 ms mean, p95 17.4-18.0, both ways.
+
+So the minimized floor isn't the wake-ups. Lowering it further means less of the game's own work while hidden: B69's
+list (`PMeshInstance_updateBoundsFromSkeleton`, or slowing the update, which is the owner's call).
 
 ## What is left
 
@@ -407,17 +429,15 @@ excepted). The full after table (one run each) is in `.scratch/frame-audit/REPOR
 3. **Spread BoneDriver over the frames between updates, or move it to jobs** (`StateView3D.cs`). After fix 1, posing
    is still 1-2 ms of each update frame (probe p99). `Locals` could run for the next update on the frames between,
    or as a Burst job over all characters.
-4. **Blob shadows, 0.45-0.5 ms of every Classic frame at kami01** (`Look/GroundShadows/GroundShadowView.cs`): it copies
-   every caster's skeleton lists and reads every bone's world position each frame. Keep each caster's bone transforms
-   once per model, read only the 5-6 bones the shape uses, and rebuild shapes only when an update arrives or the root
-   moved.
-5. **Remastered room change: foliage set-up 61 ms in one frame** (`Look/Foliage/FoliageRuntime.cs`, `SetRoom`), plus
-   60-103 ms of async continuations on the room's first frames. Map-load frames are exempt, but a 61 ms stall is a
-   visible hitch; spread the set-up over frames, or do it behind the load.
+4. **Done by lane B83** (below, "Blob shadows, foliage room set-up and `Actors()` (lane B83)"): casters cache their
+   5-8 sampled bone transforms per model and rebuild shapes only on a game update or caster transform change.
+5. **Done by lane B83** (below): `FoliageRuntime` spreads main-thread work under a ~2 ms/frame budget, batches texture
+   probes via `AsyncGPUReadback`, runs classification and flora scatter on a worker thread, and reveals all layers
+   atomically (bsil02 max foliage frame 2.1-2.5 ms vs 65-74 ms `SetRoom` + 29-32 ms `BuildGrass` before).
 6. **Map objects re-placed every frame** (`StateView3D.cs`, `UpdateObjects`, 0.17 ms/frame at Besaid): skip parts
    whose world matrix matches the update before once their transform holds it.
-7. **`GameStateView.Actors()` rebuilt for each caller** (`GameStateView.cs`; characters, cloth, blob shadows, cameras,
-   map; 0.06 ms/frame): cache it per frame.
+7. **Done by lane B83** (below): `GameStateView.Actors()` caches a strictly read-only `ActorFrameList` view per frame
+   (and snapshot/alpha/camera tuple) and shares it across all callers.
 
 ## The effects capture (lane B76)
 
@@ -469,4 +489,56 @@ What changed (`Effects/EffectDrawView.cs`, `EffectDrawView.Rendering.cs`, `Effec
 plug-in would save most of it. Then the decode (0.26 ms; a worker could take it, with the main thread as fallback),
 the starts (0.17) and the upload (0.12; one interleaved `SetVertexBufferData`, or no upload when the bytes match the
 last update's).
+
+## Blob shadows, foliage room set-up and `Actors()` (lane B83)
+
+Measured 2026-12-06 on test-box (`--exclusive`, 1920×1080 fullscreen, 10-second uncapped bench window, two runs each).
+Before is commit `1f9b82aa`; after is commit `60058b4f` (same base before B76/B77 landed on `ffxu-dev`). Values are
+ms.
+
+| scene | fps r1 / r2 | work mean/p95/p99 | update / between mean | render mean/p95/p99 | GPU mean/p95/p99 | gap p99 / max |
+|---|---|---|---|---|---|---|
+| Classic kami01 (save 52) before | 253.6 / 252.6 | 3.81/7.31/7.75 | 7.22 / 3.35 | 0.53/0.70/0.77 | 1.23/1.27/1.28 | 7.88 / 43.7, 32.7 |
+| Classic kami01 (save 52) after | 282.1 / 284.5 | 3.37/6.94/7.37 | 6.90 / 2.95 | 0.55/0.70/0.77 | 1.23/1.26/1.28 | 7.49 / 31.1, 50.0 |
+| Classic Besaid (save 7) before (r1 quiet) | 277.9 | 3.32/7.11/7.71 | 7.06 / 2.87 | 0.71/0.94/1.01 | 1.95/1.98/1.99 | 7.91 / 46.1 |
+| Classic Besaid (save 7) before (r2, 49% CPU) | 252.1 | 3.74/8.06/9.16 | 7.90 / 3.18 | 0.69/0.98/1.15 | 1.95/1.98/1.99 | 9.29 / 31.3 |
+| Classic Besaid (save 7) after | 299.6 / 298.5 | 3.06/6.95/7.56 | 6.91 / 2.64 | 0.72/0.94/1.02 | 1.95/1.98/1.99 | 7.74 / 44.7, 22.8 |
+| Remastered Besaid walk before | 277.8 / 278.4 | 3.23/3.88/20.56 | 7.10 / 2.81 | 0.88/1.20/1.34 | 2.35/3.78/4.32 | 20.53 / 158.6, 161.8 |
+| Remastered Besaid walk after | 284.4 / 273.9 | 3.22/4.15/19.68 | 6.80 / 2.83 | 0.87/1.20/1.39 | 2.35/3.93/4.39 | 19.76 / 151.0, 152.2 |
+
+GPU during the runs: others 0.1% avg (0.4-0.6% max) on all 12 runs; shader 800-1140 MHz (kami01), 800-805 MHz (Besaid),
+800-2020 MHz (Besaid walk), mem 100-875 MHz; box CPU busy 22-24% avg (26-35% max) on quiet runs, except Classic Besaid
+before r2 (30% avg / 49% max) and Remastered walk after r2 (28% avg / 42% max).
+
+- **Classic kami01** cut work mean by **0.44 ms** (3.81 → 3.37 ms; +30.2 fps, 253.1 → 283.3 fps) and work p99 by
+  **0.38 ms** (7.75 → 7.37 ms). Between-update frames fell by 0.40 ms (3.35 → 2.95 ms) from reusing cached shadow
+  shapes/boxes/property blocks and sharing the cached `Actors()` list.
+- **Classic Besaid** cut work mean by **0.26 ms** (3.32 → 3.06 ms vs quiet r1; +21.2 fps, 277.9 → 299.1 fps) and work
+  p99 by **0.15 ms** (7.71 → 7.56 ms).
+- **Remastered Besaid walk (`bsil00` → `bsil02`):** before, foliage produced two single-frame main-thread hitches in
+  `bsil02` — `SetRoom` took **64.9 / 73.5 ms** (93 synchronous `ReadPixels`, `PreLateUpdate` spikes of **75.00 /
+  82.19 ms** in `slowest_frames`) and `BuildGrass` took **32.4 / 28.5 ms** (`bsil00`: 158.7-161.9 ms + 137.6-140.9 ms).
+  After, `bsil02` foliage totals **6.4 / 6.9 ms** main-thread with a **worst single frame of 2.1 ms `[Assets:cover]` /
+  2.5 ms `[Assets:walkField]`** (50 deduplicated async texture reads; `bsil00` worst frame **6.3 / 6.7 ms**), well
+  under 16 ms. Zero foliage frames appear in `slowest_frames`; the worst frame of the room change is now **145.83 /
+  151.13 ms**, almost all in `Update/ScriptRunDelayedDynamicFrameRate` (141.70 / 147.17 ms, glTFast async room/character
+  continuations; `LateUpdate` is 0.30 ms). Foliage and flora counts match bit-for-bit, and `bsil02` foliage becomes
+  visible atomically in **136-143 ms** wall (35-37 uncapped frames on test-box; 11 frames / 181 ms at 60 fps on quiet
+  local-box).
+
+What changed:
+
+- **`GameStateView.Actors()` (`GameStateView.cs`):** double-buffered, strictly read-only `ActorFrameList`
+  (`IReadOnlyList<ActorFrame>` with struct enumerator; not `IList`/`ICollection`), cached per `(frame, Decoded,
+  Current, Previous, Alpha, OwnCamera)` with snapshot-level transform lookup reuse.
+- **Blob shadows (`Look/GroundShadows/GroundShadowRule.cs`, `GroundShadowView.cs`):** one-time skeleton scan per
+  `(Model, Root)` selects the 5-8 anchor bones (`SelectSampledBones` + `BuildShapeFromSampled`); per-caster
+  `CasterCache` reuses `Shape`, `Box`, and `MaterialPropertyBlock` when neither the game update nor the caster's
+  root/light changed (`ShouldRebuildShape`, `ShouldRebuildBox`), keeping smooth 60 fps interpolation while walking.
+- **Foliage room set-up (`Look/Foliage/FoliageRuntime.cs`, `FoliageBudgetSplitter.cs`, `FoliageGrass.cs`,
+  `Flora*.cs`):** 6-phase setup under a 2 ms/frame main-thread budget (`ExtractParts` → 1D-strip `AsyncGPUReadback`
+  `ProbeTextures` → `WaitGpuAndFloor` → off-thread `WorkerCompute` for classification, weights, edge map, grass, cover,
+  bushes, underwater and detail → budgeted `CreateUnityAssets` → single-frame atomic `Reveal`), with flora layers
+  pre-created in `Awake()`.
+
 
