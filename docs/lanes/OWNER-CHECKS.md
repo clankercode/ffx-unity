@@ -843,6 +843,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     right ones, crisp, and lined up with their rows?
     Result:
 
+121. **The Esc menu opens without a stutter** (lane B123 `menu-open`; landed 3c165417; next build). Since build 025,
+    anything added after the Esc menu moved the whole menu layer to the front, so every page was rebuilt in the frame
+    it opened (14-33 ms of the menu's own work). Now the menu's first open costs about 2-4 ms, and the release checks
+    it every build. Open Esc several times in a 3D room, in battle and on the title, with toasts, Insert's bug report
+    and the Saves page over it: does it open smoothly, and does everything that should be on top stay on top?
+    Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

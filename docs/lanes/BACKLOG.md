@@ -281,6 +281,13 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   Bisect with the bench on x-left (`--exclusive`, short), fix the cause for every FFXU panel that opens the same
   way (RULES: the class, not the instance), and add the bench to the release checks so it can't drift again.
   Lane B123 `menu-open` (brief `docs/lanes/briefs/B123-menu-open.md`), now that B111 has landed.
+  **Done by B123 `menu-open`, landed 3c165417** (owner check 121; agy Gemini 4 Neon review: land with follow-ups, 4
+  fixes: name entry and battle pops no longer jump over the bug report and toasts, the bench's pause edge is a
+  5-sample median, the precompile is skipped under IL2CPP, the release check retries once and warns on a busy x-boss).
+  Cause: `KeepMenuAbove` (build 025) rebuilt every page; `UiOrder` keeps one list of front layers and a rule test.
+  Cold open 3.0 ms, warm 2.3 ms on x-left (the 1 ms gate was dropped as a cost guide). Left, from
+  `.scratch/landed/menu-open/REVIEW.md`: (1) the map still's first draw on a cold open (5.6 ms on x-left); (2) the
+  first open after a UI-scale or window-size change reallocates the still and backdrop (about 17 ms).
 - **B111 `pause-info` follow-ups** (landed 6c3f6456, owner check 115; review `.scratch/landed/pause-info/REVIEW.md`):
   (1) filing a report's longest frame is 16.3 ms on Vulkan (31.7 ms on OpenGL) because the map's GPU read-back is
   asked for in the frame that draws it: ask on the next frame, as `ReadShots` does; (2) not run on IL2CPP yet
