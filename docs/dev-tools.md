@@ -8,6 +8,17 @@
 - **Click to move** (lane B70, `Runtime/Field/ClickToMove/`): left click or single-finger short tap on the field floor casts a ray onto the open walk mesh, routes via A* + funnel, and feeds an analog left stick (`GameInput.SyntheticStick`, rotated by `GameInput.Turn` for Game, Third and First person). Holding left click drags/re-aims; hovering a talkable NPC, chest, save sphere or examine trigger (from read-only `ffxu_talk_targets`) outlines it and changes the cursor; clicking walks into talk range, faces it and confirms once, only if the game's own talk check would pick that worker from there (otherwise no Confirm: it would talk to whoever the game picks). Any key, stick, pad button, menu, loss of control, room change or ~1.1 s stall cancels the walk. Controlled by Settings › Controls › **Click to move** (default on; `--click-to-move=on|off`) and listed in the FFXU column as **Click to move / talk** (`Left click · Tap`, fixed). Free camera and mouse-locked Third/First person do not accept mouse clicks.
   - `--selftest-click-move --devsave=N --assume-focus [--click-move-dir=DIR] [--clip] [--click-move-cost=S]` tests floor click + arrival, obstacle detour, mid-walk key cancellation, click-to-talk on a talkable NPC/object, and Third/First person camera-mode steering & locked-cursor refusal, saving step pictures (and a 60 fps walk clip with `--clip`) under DIR and measuring idle + walking main-thread work minus waits. Review stages first: the hover cost (the pointer sweeping the screen: controller time, native talk queries, at most one per game update), no synthetic pad packet before the first click (so no device-arrival message for a player who never clicks), and floor clicks under the operations menu, the debug launcher, F12's panel, the game's field menu (no walk; the game's own menu still gets the press) and a focused text field (B74's hotkey gate). Stage targets keep their paths out of the room's water (the highest level surface drawn with the Classic water shader), since Tidus swimming hands control to the game. `--click-move-pad` adds a virtual pad in slot 0: the walk is merged into it and its stick cancels the walk. Each step fails after 5 s without progress.
 - **Shift+F12** toggles compact field/battle state. **F12** opens the developer panel (also from the debug launcher, `~`). It captures game input while open and provides actor and snapshot views, developer-save and battle requests, and native speed. Hold and Next lock or refresh the view only: they do not stop or single-step the native game.
+- **Hide the sky** (lane B88): F12's panel has a toggle, **Hide the sky**, and `--no-sky` starts a run with it on.
+  The room's sky stops drawing and the camera clears to flat neutral grey (sRGB 64/64/64) instead of the look's
+  background, so water and falls in front of the sky can be seen. It switches live, in the field and in battle, in both
+  looks; it is off by default and not saved (as the FPS HUD). No key: no developer key is free. What counts as sky is
+  read from the map, not room names (`Runtime/SkyToggle.cs`, `IsSky`): never water and never flat; the game's far
+  background class (`m_DObjKind == 1`) when 30% of the room's width or wider (smaller kind-1 pieces are distant scenery,
+  such as Zanarkand's city), or a UV-scrolled mesh centred on the room and 75% of its width or wider (cloud domes the
+  game doesn't mark, such as Besaid's falls, `bsil05`). 2D painted rooms keep their paintings. The log names each
+  room's sky (`ffx: sky: LEVEL: N sky mesh(es)`). `--selftest-sky --devsave=N [--sky-jump=MAP,ENTRANCE] [--sky-walk=MAP,...]
+  [--battle=F,G,N] [--sky-shots=DIR] [--sky-tag=NAME]` takes a picture with the sky, switches it off live and takes
+  one without (Besaid's falls: `--devsave=11 --sky-walk=20,21/22,22`, the room check's walker; the battle there: `--devsave=7 --battle=8,0,4`).
 - **`\` `\` (a double tap) opens the operations menu** in every build, and two more taps (or Esc, pad B, or a click on the X at its top right) close it. Its rows: the camera mode and the third-person distance, the game speed, Pause and Step one update (the native frame-boundary seams), Save now and Load (the Esc menu's Saves page), and toggles for the FPS HUD and the compact state view. ↑↓ (or W/S, the d-pad) pick a row, ←→ (A/D) change it, Enter (Space, pad A) applies it. While it is open the game gets none of the player's keys, mouse or pad; it does not hold the game (its Pause row does). One tap of `\` still reaches the game: only the press that completes a double tap is kept from it. While another screen holds the input (name entry, the Esc menu, the save screens, the room map, F12's panel) a `\` is that screen's: no tap counts and the menu doesn't open (a `\` typed into a name still types). Save now and Load refuse while the menu's Pause or the free camera holds the game: both wait for a native frame boundary. The game's default key table binds nothing to `\` (DIK 0x2b), so a single tap does nothing in the game unless the player bound `\` in Settings › Controls. A feature adds a row with one call, as for the Developer page: `OperationRows.Toggle("Section", "Name", get, set)` (also `Number`, `Choice`, `Button`, `Add`; `OperationRows.Say` puts a line under the rows). No map-jump row: room warping lives on the Room Graph (`~` › Room graph, dev builds only). The debug launcher (`~`, dev builds) opens it too.
 - **`~` opens the debug launcher** (lane B44; dev builds only, as F12): a start menu of the debug features, at the lower left in the operations menu's style, a name and one line each: Developer panel (F12), Operations menu (`\` `\`), Room map (M), FPS HUD (`-`), Frame times (F9) and the Test helper. ↑↓ (W/S, the d-pad) pick one, Enter (Space, pad A, a click) opens it; `~`, Esc, Backspace, pad B, the mouse's back button or the X at its top right close it. Choosing an entry closes the launcher and opens the feature on the next frame (the press that chose it never reaches it); a toggle (the FPS HUD, the frame times) flips in place and shows On/Off; an entry that can't open now (the room map outside the field) says why under the list. While it is open the game gets none of the player's keys, mouse or pad, and the keys still held when it closes stay away from the game until they are let go. It doesn't open over a screen that holds the input (name entry, the Esc menu, the save screens, the room map, F12's panel, the operations menu). `~` is the `` ` `` key, DIK 0x29: the game's default key table binds nothing to it, and it is a fixed row of `FfxuKeys` (greyed on Settings › Controls), kept from the game and reserved (no rebind of either column can take it). A feature adds its entry with one call, from where it is built: `LauncherEntries.Add("id", "Name", "One line.", open, canOpen)` (`canOpen` returns why not, or null), or `LauncherEntries.Toggle("id", "Name", "One line.", get, set)`.
 - **The test helper** (lane B44; from the launcher): a window of test shortcuts, with tabs along the top (←→ or Tab change the tab, ↑↓ pick a row, Enter runs it; Esc, `~` or the X close it). A tab is added with one call: `TestHelperTabs.Add(new MyTab())` (a `TestHelperTab`: a title, its rows, a line of help). A row may start a job (`TestHelper.Run`, one at a time): while it runs the helper lets go of the input (the game and its views run as for the player), the window shows what it is doing, Escape stops it, and a step that doesn't complete in its time is a red line in the window and an error in the player log (`ffx test helper: ...`). A job also fails as soon as the game stops updating for 5 s, or a walk makes no progress for 5 s.
@@ -652,6 +663,38 @@ arrival of the walk.
 ```
 tools/xleft.sh --host x-boss run --headless --timeout 240 -- --devsave=7 --language=en --assume-focus \
   --selftest-battle-ui --battle=8,0,0 --battle-ui-aim-axes --battle-ui-stop-after-aim --aim-trace
+```
+
+## Gear comparison in battle (lane B80)
+
+While the battle's Weapon or Armor list is open (the command window's right page), a small pane beside the window
+compares the piece under the cursor with the one the choosing character wears of that kind: both names (the game's own
+gear names), their auto-abilities row by row (the game's `a_ability` names; `+` the selected piece adds it, `−` it drops
+it, plain both have it; empty slots read "empty slot"), and for weapons the power and crit bonus when they differ and a
+damage formula other than the usual one in plain words (FFXU's English labels, from ffx-rust's `formula_damage`). On the
+worn piece itself it says "Equipped". Its place (`GearPlacement.Fit`) is the first clear of the window, the help box,
+the party panel and the CTB bar: right of the window, bottoms level ("beside"); the same x just above the party panel
+("raised"); above the help box ("above"); then each again at 90%, 80% and 70% size ("beside 80%"); with none clear it
+hides rather than cover one. The pane keeps one size while the cursor moves and is redrawn only when the comparison
+changes.
+
+The data is the battle view's version 4 block (`native/include/ffx_unity_battle.h`): both pieces' `g_Equipment` records,
+read through ffx-rust's `MsGetSaveWeapon`, the worn one from `ply_save` `+0x2d`/`+0x2e`; `ffxu_kernel_name` names
+`0x8000 +` an `a_ability` id. `--selftest-overdrive=weapon|armor [--gear-actor=N]` (N a party member, Tidus by default)
+checks it live after the list check: it walks the game's cursor to the worn piece and to every other piece and compares
+the pane's columns with the game's text and with + and − marks worked out from the two raw records, the stats line with
+their power and crit, its size, its placement, and its overlap with the help line, the window, the CTB bar and the party
+panel; pictures `gear-<kind>-<worn|cellN>-<look>-<W>x<H>[-uiP].png` go to the data folder. It fails when no other piece
+has an auto-ability, so the selected column's rows were never checked (`--gear-allow-plain` accepts that).
+`--gear-ui-scale=P` (80 to 130) sets the Interface scale for the run, to check the placement at a large one.
+`--gear-cost` then holds the list open 4 s with the pane and 4 s with it switched off and logs `COST` lines: main-thread
+work less its waits, the render thread and the GPU (mean and p95) both ways, and the pane's own code per frame. It needs
+a character with two pieces of the kind: developer save 7 gives Tidus one weapon (the check says so), and 7's `8,0,4` is
+Yuna's summon tutorial, where no command turn comes; developer save 12 with `34,0,0` gives Tidus four weapons.
+
+```
+tools/xleft.sh run --timeout 240 -- --devsave=12 --language=en --assume-focus \
+    --selftest-overdrive=weapon --battle=34,0,0 --gear-cost
 ```
 
 ## Lua mods (lane B62)

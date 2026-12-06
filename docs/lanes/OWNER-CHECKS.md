@@ -569,6 +569,42 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     looks: does any character, hair, cape or moving map part look wrong, stutter or freeze?
     Result:
 
+80. **Besaid's waterfalls remastered** (lane R10 `falling-water`; landed 49f36401; in the first build after 062). In
+    Remastered, Besaid's falls (the field by the falls and the Valefor and Garuda battle) are the game's own water
+    strips drawn smoothly at every frame rate and game speed, with soft, wispy mist and foam where they land; no
+    flashing at ×1.5 or ×2. Classic keeps the game's. Settings › Graphics › Falling water (Remastered or the game's).
+    Walk developer save 11 to the falls (or your Besaid save), and fight the Valefor and Garuda battle, at ×1, ×2 and
+    ×4: does the water flow without steps or flashing, and does the mist look soft, not like discs?
+    Result:
+
+81. **F7 says which look you switched to** (lane B86 `look-toast`; landed 32912938; in build 063). Pressing F7 shows
+    a short note at the top centre, "F7 Look: Remastered" or "F7 Look: Classic", for about 2 seconds, over the field,
+    battles, menus and movies. Press F7 a few times in the field, in a battle and with a menu open: is the note easy
+    to read, out of the way, and gone soon enough?
+    Result:
+82. **Party HP turns orange when it's low** (lane B94 `hp-orange`; landed 9dcea8a0; next build). In battle, a party
+    member's HP number and bar turn orange below half their HP and a deeper red-orange at a quarter or less; KO keeps
+    its own colour. Let an enemy hit someone down past half, then a quarter, and heal them back: are the two colours
+    easy to tell apart from each other and from KO, and readable on the panel?
+    Result:
+83. **A developer switch that hides the sky** (lane B88 `sky-toggle`; landed 55a0dd64; next build). F12 › "Hide the sky"
+    (or start with `--no-sky`) takes the sky away and leaves flat grey behind the room. Try it at Besaid's falls and in
+    a battle: does only the sky go (sea, palms, distant city and far scenery stay)? Rooms worth a look: Luca's stadium
+    outskirts (ptkl02/06) and Zanarkand (znkd05).
+    Result:
+84. **Quick saves get short names** (lane B103 `quick-names`; landed 16c4261e; next build). Each quick save is now
+    called Q-1, Q-2, … in order, and a number is never reused, even after old quick saves are rotated out or deleted.
+    The name shows in the load list, the "Quick saved: Q-24" note, the details pane, the Keep and Rename prompts and the
+    "Before loading" undo saves. Quick-save a few times, then open the load list: can you tell them apart and refer to
+    one by its name (e.g. "Q-52")? Older quick saves made before this build have no number and keep their old label.
+    Result:
+85. **Room changes no longer stutter on plants, and Classic runs faster** (lane B83 `frame-leftovers`; landed 9aa7cf91;
+    next build). Remastered rooms with plants used to freeze for 60-80 ms while the grass and ferns were set up; that
+    work now spreads over a few frames (worst frame about 5 ms). Classic does less work every frame (Kilika temple 273 →
+    319 fps on the test box). Walk between Besaid's village and beach in Remastered, and through Kilika's woods: is the
+    step into each room smooth, and do the plants still appear?
+    Result:
+
 ## Done
 
 (None yet.)
