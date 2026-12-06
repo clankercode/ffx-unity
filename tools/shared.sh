@@ -133,6 +133,8 @@ print_lock_holders() {
         worktree=$(readlink -- "/proc/$pid/cwd" 2>/dev/null || printf '?')
         command=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | sed -E 's/(-accessToken|-hubSessionId)(=| )[^ ]+/\1\2[redacted]/g')
         command=${command:-?}
+        command=${command//$'\n'/ }
+        command=${command//$'\t'/ }
         printf '  %s: %s (PID %s, holder from before lock logging)\n' "${worktree:-?}" "${command:0:300}" "$pid" >&2
         seen+="$pid "
     done < <(lslocks -n -o PID,PATH 2>/dev/null)
@@ -265,8 +267,11 @@ take_unity_lock() {
 # Give a slot back before the calling script ends (a release does this for its build lock before its smoke checks).
 drop_build_lock() {
     [[ ${FFXU_BUILD_LOCKED:-} == 1 ]] || return 0
+    local held
     _lock_drop_owner build.lock "${FFXU_BUILD_HELD_SLOT:-}"
-    _lock_log released build.lock "${FFXU_BUILD_HELD_SLOT:--}" - "$(( SECONDS - ${FFXU_BUILD_HELD_AT:-$SECONDS} ))" "${FFXU_BUILD_HELD_COMMAND:--}"
+    held=$(( SECONDS - ${FFXU_BUILD_HELD_AT:-$SECONDS} ))
+    (( held >= 0 )) || held=0
+    _lock_log released build.lock "${FFXU_BUILD_HELD_SLOT:--}" - "$held" "${FFXU_BUILD_HELD_COMMAND:--}"
     if [[ -n ${FFXU_BUILD_LOCK_FD:-} ]]; then
         flock --unlock "$FFXU_BUILD_LOCK_FD" 2>/dev/null || true
         eval "exec ${FFXU_BUILD_LOCK_FD}>&-"
@@ -275,8 +280,11 @@ drop_build_lock() {
 }
 drop_unity_lock() {
     [[ ${FFXU_UNITY_LOCKED:-} == 1 ]] || return 0
+    local held
     _lock_drop_owner unity.lock "${FFXU_UNITY_HELD_SLOT:-}"
-    _lock_log released unity.lock "${FFXU_UNITY_HELD_SLOT:--}" - "$(( SECONDS - ${FFXU_UNITY_HELD_AT:-$SECONDS} ))" "${FFXU_UNITY_HELD_COMMAND:--}"
+    held=$(( SECONDS - ${FFXU_UNITY_HELD_AT:-$SECONDS} ))
+    (( held >= 0 )) || held=0
+    _lock_log released unity.lock "${FFXU_UNITY_HELD_SLOT:--}" - "$held" "${FFXU_UNITY_HELD_COMMAND:--}"
     if [[ -n ${FFXU_UNITY_LOCK_FD:-} ]]; then
         flock --unlock "$FFXU_UNITY_LOCK_FD" 2>/dev/null || true
         eval "exec ${FFXU_UNITY_LOCK_FD}>&-"
