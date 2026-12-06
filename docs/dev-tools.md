@@ -679,12 +679,38 @@ with what will be skipped and why, without building; `--full` runs every step. T
   retries once on failure, prints the open/thread lines and what to inspect, and warns instead of blocking the release
   when both tries fail only the open timing gate while local-box is busy or held by ffx-multiplayer). The release fails if
   any other check fails (or if `menu-open` crashes, times out, fails an idle heap/GC/UI gate, or fails twice on a quiet
-  local-box); each one's result line ends the log, and its output and player log are kept
+  local-box), or if a check's player log repeats an exception (see "Log scan" below); each one's result line ends the
+  log, and its output and player log are kept
   in `.scratch/release-NNN/`. The boxes' run folder is `<runs>/release-NNN`
   (`FFXU_RELEASE_BOX_DIR`), removed after a pass.
 - **Publish** needs `.scratch/release-NNN.ok` for the built commit (a passing build), refuses an existing folder,
   copies `linux64/` without `*_BurstDebugInformation_DoNotShip` or `.scratch`, the newest earlier build's `ffx.sh`
   (or `FFXU_RELEASE_FFX_SH`), fills the README and CHANGES.md (in place too), and checks the result.
+
+## Log scan (lane B130)
+
+`tools/log-scan.py LOG...` counts every exception and error in a player log by kind: the exception's type, its message
+(numbers blanked) and its first frame in FFXU's code (with the engine frame that threw, e.g. `@
+FFXU.Runtime.UI.Battle.BattlePortraits.DrawCell (in UnityEngine.Rendering.CommandBuffer.DrawRenderer)`), and `Error:`
+lines. A log **fails when one kind repeats more than 10 times** (`--max N`); it prints a table, worst first
+(`--quiet`: only the repeats). It reads a 1 MB log in about 0.05 s.
+
+- **Where it runs.** Every release check: a check whose self-test passed still fails on a repeat, and the scan's lines
+  go into its summary (`.scratch/release-NNN/NAME.scan`). Every `tools/test-box.sh (not published) run`: it prints the verdict after the
+  log line and warns by default; `FFXU_LOG_SCAN=fail` turns a repeat into a failed run (exit 1), `=off` skips it.
+- **Why 10, and why fail.** Ordinary runs print a native line at most 3 times and no C# exception at all (a census of
+  47 kept run logs from 2026-12-06/07); the fault it was made for printed 120-308 a battle, once a frame. Ten catches
+  any once-a-frame fault within a fraction of a second and leaves room for a rare one-off. A release fails rather than
+  warns because a warning in a long log is what let that fault ship in 078 and 079 with every check green.
+- **Allowed lines** (counted and listed, never a failure), in `ALLOWED` at the top of the script with a reason each:
+  the game core's own messages printed through the native library (`VIRTUOS ERROR: Unable to get open reader
+  stream ...` for the battle font pages the PC data lacks, twice per battle map; `[Fmod Error] ...` for a missing
+  language bank or a slow command sync), `SteamAPI_Init() failed` (runs set `FFX_NO_STEAM=1`), GTK's criticals on a
+  headless display, and Unity probing `UnityPlayer.so` as a plug-in. No C# exception is allowed: fix its cause.
+- **Cached Unity objects** (the fault it found, `Runtime/CachedDraws.cs`): a draw list kept across frames is checked
+  where it draws, not only where it was built. A list holding a destroyed material or renderer (an `ActorFader` clone
+  destroyed when a fade ends, a look switch, a model swap) is built again at once and counted
+  (`ffx cached-draws: OWNER: ... built again`). The battle avatars and the loading screen's showcase use it.
 
 ## An IL2CPP player (lane B78, a trial)
 
