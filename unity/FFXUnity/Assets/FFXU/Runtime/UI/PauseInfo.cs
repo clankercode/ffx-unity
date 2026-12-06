@@ -60,6 +60,8 @@ namespace FFXU.Runtime.UI
         /// <summary>One line each: made (with its name), or why not.</summary>
         public string QuickSave = "", LastSave = "";
         public bool HasScreenshot, HasMap;
+        /// <summary>Why the folder has no map picture, when it has none.</summary>
+        public string MapMissing = "the room has no map, or its map was not in yet";
         /// <summary>The screenshot came back all dark (three read-backs of it did): the screen was dark, or its read-backs are.</summary>
         public bool ScreenshotBlank;
         /// <summary>The files that were written (the report's "Files" part), filled while writing.</summary>
@@ -164,12 +166,13 @@ namespace FFXU.Runtime.UI
         public const string Root = "reports";
         public const string MarkdownFile = "report.md", SnapshotFile = "snapshot.txt", LogTailFile = "player-log-tail.txt",
             ScreenshotFile = "screenshot.png", MapFile = "map.png", QuickSaveFolder = "quick-save", LastSaveFolder = "last-save";
+        private const int TailLines = 400, TailBytes = 256 * 1024, TailRepeat = 6;
         public const string QuickSaveFolderLabel = "quick-save/", LastSaveFolderLabel = "last-save/";
         private const string ScreenshotLine = "`screenshot.png`: the game as it was in the frame the box opened (the box is not in it)";
         private const string DarkScreenshotLine = "`screenshot.png`: all dark: the screen was dark in the frame the box opened, or its read-back came back so three times (the box is not in it)";
         private const string MapLine = "`map.png`: the room map as the Esc menu shows it (the leader, the exits)";
         private const string SnapshotLine = "`snapshot.txt`: the game-state snapshot, every section as the F12 Snapshot page dumps it";
-        private const string LogLine = "`player-log-tail.txt`: the end of the player log";
+        private const string LogLine = "`player-log-tail.txt`: the end of the player log (a line the game logged over and over is said once, with how many times)";
 
         /// <summary>The room's code for a folder's name: small letters, digits, <c>_</c> and <c>-</c> of the level's last part;
         /// "room" without a usable one.</summary>
@@ -287,6 +290,35 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
+        /// The tail with every line that comes <paramref name="repeat"/> times or more in it said once, where it first comes, with
+        /// how many more times it came (" ... 379 more times"): one warning the engine logs each frame would otherwise be the whole
+        /// tail (the shadows log one 1,300 times in a run's first seconds). The other lines keep their order.
+        /// </summary>
+        internal static string Once(string tail, int repeat)
+        {
+            string[] lines = tail.Split('\n');
+            var counts = new Dictionary<string, int>();
+            foreach (string line in lines)
+            {
+                if (line.Length == 0) continue;
+                counts.TryGetValue(line, out int n);
+                counts[line] = n + 1;
+            }
+            var said = new Dictionary<string, int>();
+            var b = new StringBuilder(tail.Length + 128);
+            foreach (string line in lines)
+            {
+                if (line.Length == 0) continue;
+                if (counts[line] < repeat) { b.Append(line).Append('\n'); continue; }
+                said.TryGetValue(line, out int before);
+                said[line] = before + 1;
+                if (before == 0)
+                    b.Append(line).Append(" ... ").Append((counts[line] - 1).ToString("N0", CultureInfo.InvariantCulture)).Append(" more times\n");
+            }
+            return b.ToString();
+        }
+
+        /// <summary>
         /// Writes the report into <paramref name="folder"/>: the copies first (<see cref="SaveEntry"/> files, each under its
         /// subfolder), the picture, the map picture, the snapshot and the log tail, and <c>report.md</c> last. Null when every
         /// file was written, else why one of the report's own files could not be (a copy that vanished is only left out).
@@ -308,8 +340,9 @@ namespace FFXU.Runtime.UI
                     files.Add($"`{subfolder}/{name}`");
                 }
                 if (map != null) { File.WriteAllBytes(Path.Combine(folder, MapFile), map); files.Add(MapLine); }
+                else files.Add("no map picture: " + d.MapMissing);
                 if (d.Snapshot.Length != 0) { File.WriteAllText(Path.Combine(folder, SnapshotFile), d.Snapshot); files.Add(SnapshotLine); }
-                string? tail = Tail(logPath, 200, 64 * 1024);
+                string? tail = Tail(logPath, TailLines, TailBytes) is { } text ? Once(text, TailRepeat) : null;
                 if (tail != null) { File.WriteAllText(Path.Combine(folder, LogTailFile), tail); files.Add(LogLine); }
                 if (screenshot != null)
                 {

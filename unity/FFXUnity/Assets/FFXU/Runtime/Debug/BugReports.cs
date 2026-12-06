@@ -64,9 +64,13 @@ namespace FFXU.Runtime
         private int _shieldUntil = -1, _showAt;
         private bool _held, _shown;
         private bool _mapAsked, _warmed;
+        // the box's warm-up: the frame it began (it waits for the overlay), the frame its field loses the focus again, and what had it
+        private int _warmBegan = -1, _warmUntil = -1;
+        private Focusable? _warmFocus;
+        private const int WarmFrames = 600;
         // the picture of the frame before the box: whether its read-back is in and came back dark, and how often it was taken again
         private bool _shotRead, _shotBlank;
-        private int _shotTries, _boxAt = -1;
+        private int _shotTries, _boxAt = -1, _mapAt = -1;
         /// <summary>A dark read-back is taken again this often; one that does not come has the box up after this many frames.</summary>
         private const int ShotTries = 3, ShotFrames = 15;
         private BugReportData? _data;
@@ -90,6 +94,11 @@ namespace FFXU.Runtime
         // the costs, for the checks: per frame, the main thread's work (minus its waits), the render thread and the GPU
         private ProfilerRecorder _main, _present, _fps, _render, _gpu;
         private bool _measuring;
+        /// <summary>
+        /// The PC menu's trace is on (<c>--pc-menu-metrics --pc-menu-alloc-trace</c>): the frame after each of the report's own
+        /// frames gets a line with the player loop's systems that were slow in it.
+        /// </summary>
+        private readonly bool _trace = GameSettings.Flag("pc-menu-alloc-trace");
         private readonly List<double> _work = new(256), _renderTimes = new(256), _gpuTimes = new(256);
         private const double HeavyMs = 20;
         private readonly List<string> _heavy = new(16), _stages = new(8);
@@ -98,6 +107,21 @@ namespace FFXU.Runtime
         private void Stage(string what)
         {
             if (_measuring) _stages.Add(what + " +" + (Time.frameCount - _keyFrame));
+        }
+        /// <summary>
+        /// The frame after the key's, the box's first and the map's: the player loop's systems that took more than 0.5 ms in it.
+        /// <see cref="PcMenuMeasurements.SlowSystems"/> holds the previous frame's, and nothing (null) without the trace.
+        /// </summary>
+        private void TraceFrames()
+        {
+            int frame = Time.frameCount;
+            if (frame == _keyFrame + 1) Trace("key");
+            else if (_shown && frame == _boxAt + 1) Trace("box");
+            else if (_mapAt >= 0 && frame == _mapAt + 1) Trace("map");
+        }
+        private void Trace(string what)
+        {
+            if (UI.PcMenuMeasurements.Current?.SlowSystems("report " + what) is { } line) Debug.Log(line);
         }
         private double _gatherMs, _dumpMs, _boxMs, _submitMs, _doneMs, _keyFrameMs = -1;
 
@@ -153,6 +177,7 @@ namespace FFXU.Runtime
         private void Update()
         {
             if (_measuring) Sample();
+            if (_warmUntil >= 0 && Time.frameCount >= _warmUntil) EndWarm();
             if (_shots.Count != 0) ReadShots();
             var host = GameHost.Instance;
             if (host == null || host.Game is not { } game)
@@ -161,7 +186,7 @@ namespace FFXU.Runtime
                 if (_selfTest != 0 && _testStage != 0) Fail("the game stopped");
                 return;
             }
-            if (!_warmed) { _warmed = true; Warm(game); }
+            if (!_warmed) Warm(game);
             if (_state == State.Idle)
             {
                 if (!SelfEnding && ReadKey(host))
@@ -175,6 +200,7 @@ namespace FFXU.Runtime
                 return;
             }
             if (_state != State.Open) return;
+            if (_trace) TraceFrames();
             if (!_shown)
             {
                 // The box waits for its screenshot's read-back, to stay out of the picture of the frame before it. A read-back
@@ -199,8 +225,10 @@ namespace FFXU.Runtime
             {
                 _mapAsked = true;
                 Stage("map");
+                _mapAt = Time.frameCount;
                 long h = Stopwatch.GetTimestamp();
                 if (host.View.Current is not { World: { Battle: true } }) _map = MapPicture();
+                else if (_data != null) _data.MapMissing = "a battle has no room map";
                 _stillMs = Ms(Stopwatch.GetTimestamp() - h);
             }
             if (_selfTest != 0) { SelfTestOpen(); return; }
@@ -270,7 +298,45 @@ namespace FFXU.Runtime
 
         /// <summary>Once the game is up: the report's settings lines are made once, in the game's first frames (which are
         /// long anyway), so the key's frame does not compile them (<see cref="Describe"/>).</summary>
-        private static void Warm(FfxGame game) => _ = Describe(game);
+        private static bool _described;
+        private static void Warm(FfxGame game)
+        {
+            if (!_described) { _described = true; _ = Describe(game); }
+            Instance?.WarmBox();
+        }
+
+        /// <summary>
+        /// The box is built and its field focused here, while the game loads its first room, and not when the key first comes: a
+        /// text field's first focus is the costly one on a desktop, where it starts the input method (56 ms in the UI Toolkit's
+        /// panel update on x-left; 3 on the headless box), and building the box is most of the rest of a first open's work. The box
+        /// stays off screen (it is moved by translate, so it is laid out); the field has the focus for two panel updates, and what
+        /// had it gets it back. Until the overlay is there this is asked again each frame; after <see cref="WarmFrames"/> frames
+        /// without one the box is built at the key, as before.
+        /// </summary>
+        private void WarmBox()
+        {
+            int frame = Time.frameCount;
+            if (_warmBegan < 0) _warmBegan = frame;
+            if (_box == null && !Build())
+            {
+                if (frame - _warmBegan >= WarmFrames) _warmed = true;
+                return;
+            }
+            _warmed = true;
+            _warmFocus = _input!.panel.focusController.focusedElement;
+            _input.Focus();
+            _warmUntil = frame + 2;
+        }
+
+        private void EndWarm()
+        {
+            _warmUntil = -1;
+            if (_state != State.Idle) return; // the key came in the warm-up's two frames: the box has the field now
+            var had = _warmFocus;
+            _warmFocus = null;
+            _input!.Blur();
+            if (had is VisualElement { panel: not null }) had.Focus(); // still in its panel: it gets the focus back
+        }
 
         /// <summary>Everything but the text and the saves: where, who, the camera, the battle, the settings and the snapshot.</summary>
         private BugReportData Gather(GameHost host, FfxGame game, StateOverlay? overlay)
@@ -623,7 +689,12 @@ namespace FFXU.Runtime
                 d.LastSave = last == null ? "none found in the data folder"
                     : last.Value.Text + $" (a copy is in {BugReportFiles.LastSaveFolderLabel})";
                 byte[]? map = null;
-                if (_map != null) { var (ok, png) = await Wait(_map, FileSeconds); map = ok ? png : null; }
+                if (_map != null)
+                {
+                    var (ok, png) = await Wait(_map, FileSeconds);
+                    map = ok ? png : null;
+                    if (map == null) d.MapMissing = "the room has a map, but its picture did not arrive";
+                }
                 d.HasMap = map != null;
                 byte[]? shot = null;
                 if (folder.Length != 0 && _shot != null) { var (ok, png) = await Wait(_shot, FileSeconds); shot = ok ? png : null; }
@@ -790,8 +861,9 @@ namespace FFXU.Runtime
             if (Field(s) && _fieldAt == 0) _fieldAt = now;
             if (_testWhen != "cutscene" && (_fieldAt == 0 || now - _fieldAt < SettleSeconds)) return; // the look's set-up first
             // the field's report keeps the room's map, and an automated run reads the room only when asked
+            // the field's report keeps the room's map, and the cutscene's key waits for the room: both read the room only when asked
             var map = RoomMap.MapView.Instance;
-            bool room = map == null || map.RoomReady || _testWhen != "field";
+            bool room = map == null || map.RoomReady || (_testWhen != "field" && _testWhen != "cutscene");
             if (!room) map!.WantRoom();
             bool ready = room;
             switch (_testWhen)
@@ -841,11 +913,12 @@ namespace FFXU.Runtime
                     break;
                 case "cutscene":
                     // a cutscene a player watches and could report: not while the game changes rooms or shows its title screens
-                    // (the developer saves' first seconds), and a second into the room
+                    // (the developer saves' first seconds), and two seconds after the room's map is in (the first second of a
+                    // cutscene's room can be black: a report's picture came back all dark then)
                     ready &= !s.World.PlayerControl && !s.World.Battle && !NoPicture(s) && s.World.Level.Length > 0
                         && Time.realtimeSinceStartupAsDouble - _startedAt > 3;
                     if (ready && _cutsceneAt == 0) _cutsceneAt = now;
-                    ready &= _cutsceneAt != 0 && now - _cutsceneAt > 1;
+                    ready &= _cutsceneAt != 0 && now - _cutsceneAt > 2;
                     break;
                 default:
                     ready &= s.World.PlayerControl && !s.World.Battle && !s.World.MapChange && !s.World.SceneLoading;

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using FFXU.Api;
 using FFXU.Runtime;
 using FFXU.Runtime.UI;
@@ -156,6 +157,21 @@ namespace FFXU.Tests.EditMode
             Assert.That(BugReportFiles.Tail(log, 2, 64 * 1024), Is.EqualTo("third\nfourth\n"));
             Assert.That(BugReportFiles.Tail(Path.Combine(_root, "none.log"), 2, 10), Is.Null);
             Assert.That(File.Exists(Path.Combine(folder, "snapshot.txt")), Is.False);
+            Assert.That(md, Does.Contain("no map picture: the room has no map, or its map was not in yet"), "the folder's list says why there is no map");
+
+            // one warning logged over and over is said once, where it first came; the other lines keep their order
+            var log2 = new StringBuilder();
+            for (int i = 0; i < 120; i++) log2.Append("Light.shadowResolution is compatible only with the Built-In Render Pipeline.\n").Append("ffx: line ").Append(i).Append('\n');
+            string once = BugReportFiles.Once(log2.ToString(), 6);
+            Assert.That(once.Split('\n').Length, Is.EqualTo(121 + 1), "120 lines and the warning once, then the last newline");
+            Assert.That(once, Does.StartWith("Light.shadowResolution is compatible only with the Built-In Render Pipeline. ... 119 more times\nffx: line 0\n"));
+            Assert.That(once, Does.EndWith("ffx: line 119\n"));
+            Assert.That(BugReportFiles.Once("a\nb\na\nb\na\n", 6), Is.EqualTo("a\nb\na\nb\na\n"), "a line that comes less often is left as it is");
+
+            var battle = new BugReportData { Time = d.Time, MapMissing = "a battle has no room map" };
+            string battleFolder = Path.Combine(_root, "battle");
+            Assert.That(BugReportFiles.Write(battleFolder, battle, new List<(string, string)>(), null, null, null), Is.Null);
+            Assert.That(File.ReadAllText(Path.Combine(battleFolder, "report.md")), Does.Contain("no map picture: a battle has no room map"));
         }
 
         // ---- the key and the build ---------------------------------------------------------------------------------------
