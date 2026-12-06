@@ -10,7 +10,7 @@
 //! `Native_010c_MapChangeDefault`: map, entrance; ffx-rust's
 //! docs/formats/script.md).
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use ffx_script::opcode::{OPCODES, Operand};
 
@@ -458,6 +458,15 @@ impl PathState {
         }
     }
 
+    /// Entry whose caller/init may have gated it on an unanalyzed condition: never claims `open`,
+    /// while still tracking provable `possible` story bounds inside the entry itself.
+    fn guarded() -> Self {
+        Self {
+            open: StoryRanges::empty(),
+            possible: StoryRanges::all(),
+        }
+    }
+
     fn is_empty(&self) -> bool {
         self.open.is_empty() && self.possible.is_empty()
     }
@@ -530,12 +539,76 @@ struct BlockInfo {
     term: BlockTerm,
 }
 
+fn is_req_opcode(name: &str) -> bool {
+    name.starts_with("req")
+}
+
+/// Collects `(worker_idx, entry_idx)` pairs explicitly invoked via `req*`/`reqw*`/`reqe*`
+/// opcodes anywhere in `script`. Those entries are cutscene/helper callbacks whose activation
+/// depends on their caller's guards rather than running unconditionally.
+fn collect_requested_entries(
+    script: &ffx_script::Script,
+    pushimm: usize,
+    pushc: usize,
+) -> HashSet<(usize, usize)> {
+    let mut requested = HashSet::new();
+    for (w, worker) in script.workers().iter().enumerate() {
+        let Ok(code) = script.decode(worker.range.clone()) else {
+            continue;
+        };
+        let constant = |i: &ffx_script::Instr| -> Option<i32> {
+            let v = i.operand?;
+            match usize::from(i.opcode) {
+                o if o == pushimm => Some(i32::from(v.cast_signed())),
+                o if o == pushc => script.int_const(w, v),
+                _ => None,
+            }
+        };
+        for k in 2..code.len() {
+            let name = OPCODES[usize::from(code[k].opcode)].name;
+            if !is_req_opcode(name) {
+                continue;
+            }
+            if let (Some(target_w), Some(target_e)) =
+                (constant(&code[k - 2]), constant(&code[k - 1]))
+                && let (Ok(tw), Ok(te)) = (usize::try_from(target_w), usize::try_from(target_e))
+            {
+                requested.insert((tw, te));
+            }
+        }
+    }
+    requested
+}
+
+/// Returns true if any conditional branch is reachable from `start_block` (used to detect
+/// workers whose `init` entry conditionally enables or disables triggers).
+fn has_reachable_branch(blocks: &[BlockInfo], start_block: usize) -> bool {
+    let mut visited = vec![false; blocks.len()];
+    let mut queue = VecDeque::new();
+    visited[start_block] = true;
+    queue.push_back(start_block);
+    while let Some(b) = queue.pop_front() {
+        match &blocks[b].term {
+            BlockTerm::Branch { .. } => return true,
+            BlockTerm::Fallthrough(Some(n)) | BlockTerm::Jump(Some(n)) => {
+                if !visited[*n] {
+                    visited[*n] = true;
+                    queue.push_back(*n);
+                }
+            }
+            BlockTerm::Fallthrough(None) | BlockTerm::Jump(None) | BlockTerm::Stop => {}
+        }
+    }
+    false
+}
+
 /// Analyzes every constant-argument map-change exit in `script` and returns the per-destination
 /// [`ExitCondition`] derived from each worker's `story_progress` (Storage 0, offset `0x0a00`)
 /// branch guards.
 ///
-/// Never guesses: exits guarded by non-story checks remain `unknown` (or `story_partial`, where
-/// story values outside `possible` are still provably locked).
+/// Never guesses: exits guarded by non-story checks, `req`-called helper entries, or triggers
+/// whose `init` entry branches remain `unknown` (or `story_partial`, where story values outside
+/// `possible` are still provably locked).
 #[must_use]
 #[allow(clippy::too_many_lines)]
 pub fn exit_conditions(script: &ffx_script::Script) -> BTreeMap<u16, ExitCondition> {
@@ -544,6 +617,7 @@ pub fn exit_conditions(script: &ffx_script::Script) -> BTreeMap<u16, ExitConditi
     let (Some(pushimm), Some(pushc)) = (op("pushimm"), op("pushc")) else {
         return out;
     };
+    let requested_entries = collect_requested_entries(script, pushimm, pushc);
 
     for (w, worker) in script.workers().iter().enumerate() {
         let Ok(code) = script.decode(worker.range.clone()) else {
@@ -735,8 +809,21 @@ pub fn exit_conditions(script: &ffx_script::Script) -> BTreeMap<u16, ExitConditi
                     "pushi1" => stack.push(reg_i[1].clone()),
                     "pushi2" => stack.push(reg_i[2].clone()),
                     "pushi3" => stack.push(reg_i[3].clone()),
-                    "popv" | "popv_1" | "popfacc" | "popf0" | "popf1" | "popf2" | "popf3"
-                    | "popf4" | "popf5" | "popf6" | "popf7" | "popf8" | "popf9" => {
+                    "popv" | "popv_1" => {
+                        let _ = stack.pop();
+                        if ins.operand.is_some_and(|v| is_story_var(script, w, v)) {
+                            reg_a = SymVal::Unknown;
+                            reg_b = SymVal::Unknown;
+                            reg_i = [
+                                SymVal::Unknown,
+                                SymVal::Unknown,
+                                SymVal::Unknown,
+                                SymVal::Unknown,
+                            ];
+                        }
+                    }
+                    "popfacc" | "popf0" | "popf1" | "popf2" | "popf3" | "popf4" | "popf5"
+                    | "popf6" | "popf7" | "popf8" | "popf9" => {
                         let _ = stack.pop();
                     }
                     "popva" | "popva_1" | "op_77" | "op_78" => {
@@ -812,29 +899,67 @@ pub fn exit_conditions(script: &ffx_script::Script) -> BTreeMap<u16, ExitConditi
                             cond: reg_a.clone(),
                         };
                     }
+                    "call" => {
+                        // Subroutine call can mutate stack and registers arbitrarily.
+                        stack.clear();
+                        reg_a = SymVal::Unknown;
+                        reg_b = SymVal::Unknown;
+                        reg_i = [
+                            SymVal::Unknown,
+                            SymVal::Unknown,
+                            SymVal::Unknown,
+                            SymVal::Unknown,
+                        ];
+                    }
                     "end" | "endp" | "end_1" | "endp_1" | "ret" | "op_54" => {
                         term = BlockTerm::Stop;
                     }
-                    _ => {}
+                    "nop" => {}
+                    _ => {
+                        // Conservatively reset operand stack on unhandled opcodes (e.g., req*/reqw*/reqe*)
+                        // so a preceding value can never misalign into a later comparison or branch.
+                        stack.clear();
+                    }
                 }
             }
             blocks.push(BlockInfo { map_changes, term });
         }
 
-        // Run monotone forward dataflow from every unique entry point of this worker.
-        let mut entry_blocks: Vec<usize> = worker
+        // Check whether this worker's init entry (entries[0]) has any conditional branch.
+        // If so, secondary entries (touch/cross/talk) may only be armed conditionally, so we must
+        // not assume they are unconditionally open.
+        let init_has_branch = worker
             .entries
-            .iter()
-            .filter_map(|e| offset_to_idx.get(e).map(|&i| idx_to_block[i]))
-            .collect();
-        entry_blocks.sort_unstable();
-        entry_blocks.dedup();
+            .first()
+            .and_then(|e| offset_to_idx.get(e).map(|&i| idx_to_block[i]))
+            .is_some_and(|b0| has_reachable_branch(&blocks, b0));
 
+        // Run monotone forward dataflow from every entry point of this worker.
         let mut states: Vec<Option<PathState>> = vec![None; block_count];
         let mut queue: VecDeque<usize> = VecDeque::new();
-        for eb in entry_blocks {
-            states[eb] = Some(PathState::entry());
-            queue.push_back(eb);
+        for (entry_idx, entry_off) in worker.entries.iter().enumerate() {
+            let Some(&ins_idx) = offset_to_idx.get(entry_off) else {
+                continue;
+            };
+            let eb = idx_to_block[ins_idx];
+            let seed = if entry_idx == 0 {
+                PathState::entry()
+            } else if init_has_branch || requested_entries.contains(&(w, entry_idx)) {
+                PathState::guarded()
+            } else {
+                PathState::entry()
+            };
+            match &mut states[eb] {
+                None => {
+                    states[eb] = Some(seed);
+                    queue.push_back(eb);
+                }
+                Some(existing) => {
+                    if existing.join_in_place(&seed) {
+                        queue.push_back(eb);
+                    }
+                }
+            }
         }
 
         let mut steps = 0usize;
@@ -1114,5 +1239,68 @@ mod tests {
         assert_eq!(conds[&88].kind_name(), "unknown");
         assert!(conds[&88].open.is_empty());
         assert!(conds[&88].possible.is_all());
+    }
+
+    #[test]
+    fn branched_init_req_entries_and_unhandled_opcodes_never_overclaim_always() {
+        let op = |name: &str| u8::try_from(OPCODES.iter().position(|o| o.name == name).unwrap()).unwrap();
+        let ins = |name: &str, operand: Option<u16>| ffx_script::Instr {
+            offset: 0,
+            opcode: op(name),
+            operand,
+        };
+        let vars = [(STORY_PROGRESS_OFFSET, 1), (0x0100, 1)];
+        let instrs = [
+            // Entry 0 (init, idx 0): branches on other_flag (e.g. conditionally enables trigger)
+            ins("pushv", Some(1)),
+            ins("pushimm", Some(1)),
+            ins("eq", None),
+            ins("popa_jz", Some(0)), // label 0 -> idx 5 (end)
+            ins("nop", None),
+            ins("end", None),
+            // Entry 1 (touch, idx 6): unconditional map change to 19 -> must NOT claim "always"
+            // because init branched.
+            ins("pushimm", Some(19)),
+            ins("pushimm", Some(0)),
+            ins("func", Some(0x0011)),
+            ins("end", None),
+            // Entry 2 (idx 10): story >= 500 -> map 20; still proves locked for <500 via story_partial
+            // while never claiming open since init branched.
+            ins("pushv", Some(0)),
+            ins("pushimm", Some(500)),
+            ins("ge", None),
+            ins("popa_jz", Some(1)), // label 1 -> idx 17 (end)
+            ins("pushimm", Some(20)),
+            ins("pushimm", Some(0)),
+            ins("func", Some(0x0011)),
+            ins("end", None),
+            // Entry 3 (idx 18): push story, then req0 (unhandled stack opcode), then eq -> must NOT
+            // falsely associate the stale story value with the branch!
+            ins("pushv", Some(0)),
+            ins("pushimm", Some(0)),
+            ins("pushimm", Some(1)),
+            ins("req0", None),
+            ins("pushimm", Some(10)),
+            ins("eq", None),
+            ins("popa_jz", Some(2)), // label 2 -> idx 28 (end)
+            ins("pushimm", Some(21)),
+            ins("pushimm", Some(0)),
+            ins("func", Some(0x0011)),
+            ins("end", None),
+        ];
+        let script =
+            build_single_worker_script(&vars, &[], &instrs, &[0, 6, 10, 18], &[5, 17, 28]);
+        let conds = exit_conditions(&script);
+
+        assert_eq!(conds[&19].kind_name(), "unknown");
+        assert!(conds[&19].open.is_empty());
+
+        assert_eq!(conds[&20].kind_name(), "story_partial");
+        assert!(conds[&20].open.is_empty());
+        assert_eq!(conds[&20].possible.intervals(), &[(500, u16::MAX)]);
+
+        assert_eq!(conds[&21].kind_name(), "unknown");
+        assert!(conds[&21].open.is_empty());
+        assert!(conds[&21].possible.is_all());
     }
 }

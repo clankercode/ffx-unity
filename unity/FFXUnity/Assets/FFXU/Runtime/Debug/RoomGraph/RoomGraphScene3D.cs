@@ -77,6 +77,8 @@ namespace FFXU.Runtime.DebugTools
         public bool IsActive => _active;
         public Camera? Camera => _camera;
         public double LastDynamicBuildMs { get; private set; }
+        internal Mesh? TerrainMesh => _terrainMesh;
+        internal Mesh? NodesOpaqueMesh => _nodesOpaqueMesh;
 
         public void EnsureBuilt()
         {
@@ -466,9 +468,9 @@ namespace FFXU.Runtime.DebugTools
             Vector3 bRBot = new Vector3(pb.x + side.x * botHalfW, 0.01f, pb.z + side.z * botHalfW);
 
             Color32 shore = new Color32(0x13, 0x35, 0x42, 255);
-            mb.AddFlatQuad(aLTop, bLTop, bRTop, aRTop, MainlandRidgeCol);
-            mb.AddFlatQuad(aLBot, bLBot, bLTop, aLTop, shore);
-            mb.AddFlatQuad(aRTop, bRTop, bRBot, aRBot, shore);
+            mb.AddFlatQuad(aLTop, aRTop, bRTop, bLTop, MainlandRidgeCol);
+            mb.AddFlatQuad(aLBot, aLTop, bLTop, bLBot, shore);
+            mb.AddFlatQuad(aRTop, aRBot, bRBot, bRTop, shore);
         }
 
         private static void AddGroundedPlateau(MeshBuilder opaque, MeshBuilder trans, RegionPlatform3D reg)
@@ -500,7 +502,7 @@ namespace FFXU.Runtime.DebugTools
             for (int i = 0; i < 8; i++)
                 opaque.AddVertex(new Vector3(cx + topPoly[i].x, topY, cz + topPoly[i].y), Vector3.up, topCol);
             for (int i = 0; i < 8; i++)
-                opaque.AddTri(centerIdx, topStart + (i + 1) % 8, topStart + i);
+                opaque.AddTri(centerIdx, topStart + i, topStart + (i + 1) % 8);
 
             // Sloped terrain skirt from ocean Y=0 up to BaseY.
             for (int i = 0; i < 8; i++)
@@ -510,7 +512,7 @@ namespace FFXU.Runtime.DebugTools
                 Vector3 t1 = new Vector3(cx + topPoly[next].x, topY, cz + topPoly[next].y);
                 Vector3 b0 = new Vector3(cx + botPoly[i].x, 0.01f, cz + botPoly[i].y);
                 Vector3 b1 = new Vector3(cx + botPoly[next].x, 0.01f, cz + botPoly[next].y);
-                opaque.AddFlatQuad(t0, t1, b1, b0, sideCol);
+                opaque.AddFlatQuad(t0, b0, b1, t1, sideCol);
             }
 
             // Soft translucent coastal shallow halo at water level.
@@ -545,7 +547,7 @@ namespace FFXU.Runtime.DebugTools
             for (int i = 0; i < 8; i++)
                 opaque.AddVertex(new Vector3(cx + topPoly[i].x, topY, cz + topPoly[i].y), Vector3.up, topCol);
             for (int i = 0; i < 8; i++)
-                opaque.AddTri(centerIdx, topStart + (i + 1) % 8, topStart + i);
+                opaque.AddTri(centerIdx, topStart + i, topStart + (i + 1) % 8);
 
             for (int i = 0; i < 8; i++)
             {
@@ -554,7 +556,7 @@ namespace FFXU.Runtime.DebugTools
                 Vector3 t1 = new Vector3(cx + topPoly[next].x, topY, cz + topPoly[next].y);
                 Vector3 b0 = new Vector3(cx + botPoly[i].x, botY, cz + botPoly[i].y);
                 Vector3 b1 = new Vector3(cx + botPoly[next].x, botY, cz + botPoly[next].y);
-                opaque.AddFlatQuad(t0, t1, b1, b0, hullCol);
+                opaque.AddFlatQuad(t0, b0, b1, t1, hullCol);
             }
 
             // Vertical holographic tether to ocean surface for high-altitude regions (Airship / Sin).
@@ -807,11 +809,11 @@ namespace FFXU.Runtime.DebugTools
             Vector3 b2 = baseCenter - up * radius;
             Vector3 b3 = baseCenter - side * radius;
 
-            mb.AddFlatTri(tip, b1, b0, col);
-            mb.AddFlatTri(tip, b2, b1, col);
-            mb.AddFlatTri(tip, b3, b2, col);
-            mb.AddFlatTri(tip, b0, b3, col);
-            mb.AddFlatQuad(b0, b1, b2, b3, col);
+            mb.AddFlatTri(tip, b0, b1, col);
+            mb.AddFlatTri(tip, b1, b2, col);
+            mb.AddFlatTri(tip, b2, b3, col);
+            mb.AddFlatTri(tip, b3, b0, col);
+            mb.AddFlatQuad(b0, b3, b2, b1, col);
         }
 
         private static Color32 ToColor32(Color c, byte alpha) =>
@@ -821,17 +823,24 @@ namespace FFXU.Runtime.DebugTools
                 (byte)Mathf.Clamp(Mathf.RoundToInt(c.b * 255f), 0, 255),
                 alpha);
 
+        private static void DestroyObj(UnityEngine.Object? obj)
+        {
+            if (obj == null) return;
+            if (Application.isPlaying) UnityEngine.Object.Destroy(obj);
+            else UnityEngine.Object.DestroyImmediate(obj);
+        }
+
         public void Dispose()
         {
             _active = false;
             if (_camera != null) _camera.enabled = false;
-            if (_root != null) UnityEngine.Object.Destroy(_root);
-            if (_terrainMesh != null) UnityEngine.Object.Destroy(_terrainMesh);
-            if (_gridMesh != null) UnityEngine.Object.Destroy(_gridMesh);
-            if (_nodesOpaqueMesh != null) UnityEngine.Object.Destroy(_nodesOpaqueMesh);
-            if (_overlayTransMesh != null) UnityEngine.Object.Destroy(_overlayTransMesh);
-            if (_opaqueMat != null) UnityEngine.Object.Destroy(_opaqueMat);
-            if (_transparentMat != null) UnityEngine.Object.Destroy(_transparentMat);
+            DestroyObj(_root);
+            DestroyObj(_terrainMesh);
+            DestroyObj(_gridMesh);
+            DestroyObj(_nodesOpaqueMesh);
+            DestroyObj(_overlayTransMesh);
+            DestroyObj(_opaqueMat);
+            DestroyObj(_transparentMat);
             _root = null;
             _camera = null;
             _terrainMesh = _gridMesh = _nodesOpaqueMesh = _overlayTransMesh = null;

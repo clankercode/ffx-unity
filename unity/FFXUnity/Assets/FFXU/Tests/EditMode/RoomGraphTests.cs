@@ -680,7 +680,9 @@ namespace FFXU.Tests
             Assert.That(psGraph, Does.Contain("L2/R2: zoom").And.Contain("×: card").And.Contain("Δ: search").And.Contain("□: fit").And.Contain("R1: current").And.Contain("○: close"));
 
             string psCard = RoomGraphNavigation.HintText(RoomGraphInputState.Card, PromptDevice.PlayStation, hasEntrancePicker: true);
-            Assert.That(psCard, Does.Contain("×: apply").And.Contain("○: back").And.Contain("←→: entrance"));
+            Assert.That(psCard, Does.Contain("×: apply").And.Contain("○: back").And.Contain("←→: entrance").And.Contain("L1: 3D"));
+            string psCard3d = RoomGraphNavigation.HintText(RoomGraphInputState.Card, PromptDevice.PlayStation, hasEntrancePicker: false, is3D: true);
+            Assert.That(psCard3d, Does.Contain("L1: 2D"));
 
             string xboxSearch = RoomGraphNavigation.HintText(RoomGraphInputState.Search, PromptDevice.Xbox);
             Assert.That(xboxSearch, Does.Contain("A: jump").And.Contain("B: cancel"));
@@ -937,9 +939,73 @@ namespace FFXU.Tests
             Assert.That(view.Is3DMode, Is.True);
             Assert.That(view.SelectedMap, Is.EqualTo(20), "switching back to 3D keeps selected room");
             Assert.That(view.DetailsCardVisible, Is.True, "switching back to 3D keeps details card open");
+            Assert.That(view.IsCanvasDirtyForTest, Is.True, "switching 2D -> 3D must repaint canvas to clear 2D vector mesh");
 
             view.Close();
             Assert.That(view.IsOpen, Is.False);
+        }
+
+        [Test]
+        public void Scene3DMeshesHaveOutwardAndUpwardWinding()
+        {
+            var rooms = new[]
+            {
+                new RoomNode(104, "luca0100", "/map/luca/luca01/", "luca", "Luca - Square", "luca"),
+                new RoomNode(120, "mihn0000", "/map/mihn/mihn00/", "mihn", "Mi'ihen Highroad", "miihen"),
+                new RoomNode(194, "hiku0000", "/map/hiku/hiku00/", "hiku", "Airship - Bridge", "airship"),
+            };
+            var exits = new Dictionary<int, IReadOnlyList<int>>
+            {
+                { 104, new[] { 120 } }, // one-way -> tests 3D arrow cone too
+                { 120, Array.Empty<int>() },
+                { 194, Array.Empty<int>() },
+            };
+            var model = RoomGraphData.BuildModel("winding-key", "us", rooms, exits);
+            var layout2D = RoomGraphLayout.Compute(model);
+            var layout3D = RoomGraphLayout3D.Compute(model, layout2D);
+            var live = new RoomGraphLiveState();
+            live.NoteLiveWorld(104, 100);
+
+            using var scene = new RoomGraphScene3D();
+            scene.RebuildStaticTerrain(layout3D);
+            scene.RebuildDynamicGraph(model, layout3D, live, hoveredMap: -1, selectedMap: 104, cursorMap: 104);
+
+            AssertMeshWindingMatchesNormals(scene.TerrainMesh, "Spira Terrain", requireUpwardTopFaces: true);
+            AssertMeshWindingMatchesNormals(scene.NodesOpaqueMesh, "Nodes & Links", requireUpwardTopFaces: false);
+        }
+
+        private static void AssertMeshWindingMatchesNormals(Mesh? mesh, string label, bool requireUpwardTopFaces)
+        {
+            Assert.That(mesh, Is.Not.Null, $"{label} mesh created");
+            var verts = mesh!.vertices;
+            var norms = mesh.normals;
+            var tris = mesh.triangles;
+            Assert.That(tris.Length, Is.GreaterThan(0), $"{label} has triangles");
+
+            int checkedTris = 0;
+            int upwardTops = 0;
+            for (int t = 0; t + 2 < tris.Length; t += 3)
+            {
+                Vector3 a = verts[tris[t]];
+                Vector3 b = verts[tris[t + 1]];
+                Vector3 c = verts[tris[t + 2]];
+                Vector3 geo = Vector3.Cross(b - a, c - a);
+                if (geo.sqrMagnitude < 1e-10f) continue;
+                geo.Normalize();
+                Vector3 avgNorm = (norms[tris[t]] + norms[tris[t + 1]] + norms[tris[t + 2]]).normalized;
+                Assert.That(Vector3.Dot(geo, avgNorm), Is.GreaterThan(0.5f),
+                    $"{label} triangle {t / 3} winding opposes vertex normal (back-face culled)");
+                if (Mathf.Abs(a.y - b.y) < 1e-3f && Mathf.Abs(a.y - c.y) < 1e-3f && a.y > 0.02f)
+                {
+                    Assert.That(geo.y, Is.GreaterThan(0.9f),
+                        $"{label} horizontal top triangle {t / 3} at y={a.y:F2} must face +Y (got {geo.y:F2})");
+                    upwardTops++;
+                }
+                checkedTris++;
+            }
+            Assert.That(checkedTris, Is.GreaterThan(0));
+            if (requireUpwardTopFaces)
+                Assert.That(upwardTops, Is.GreaterThan(0), $"{label} must have upward-facing plateau/bridge top triangles");
         }
 
         // ---- Helpers ----------------------------------------------------------------------------------------------------
