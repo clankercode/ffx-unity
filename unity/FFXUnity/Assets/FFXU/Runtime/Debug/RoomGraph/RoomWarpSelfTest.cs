@@ -53,7 +53,7 @@ namespace FFXU.Runtime.DebugTools
 
         private void Start() => StartCoroutine(Run());
 
-        private void OnDestroy() => RemoveVirtualPad();
+        private void OnDestroy() => _input.Dispose();
 
         private static void Say(string what) => Debug.Log($"ffx selftest room-warp: {what}");
 
@@ -65,7 +65,7 @@ namespace FFXU.Runtime.DebugTools
 
         private IEnumerator TapPad(GamepadButton button) => _input.TapPad(button);
 
-        private void RemoveVirtualPad() => _input.Dispose();
+        private void RemoveVirtualPad() => _input.RemovePad();
 
         private static bool Ready() =>
             GameHost.Instance is { Started: true } host && !host.StartupPackPending && host.View.Current is { } s
@@ -221,7 +221,7 @@ namespace FFXU.Runtime.DebugTools
                 yield return null;
             }
             Press();
-            for (int i = 0; i < 8; i++) yield return null;
+            yield return _input.WaitSeconds(0.15);
             walkedOut[0] = farthest;
             Say($"ok   {label} leader walk: {farthest:F2} units");
         }
@@ -493,7 +493,7 @@ namespace FFXU.Runtime.DebugTools
                     foreach (string r in game.RequestResults()) result = r;
                 }
             }
-            for (int i = 0; i < 20; i++) yield return null;
+            yield return _input.WaitSeconds(0.35);
             int after = host.View.Current?.World.Map ?? -1;
             var w = host.View.Current?.World;
             string line = $"{state}: map {map}, control={w?.PlayerControl}, battle={w?.Battle}, messages={host.View.Current?.Messages.Count}; "
@@ -796,6 +796,7 @@ namespace FFXU.Runtime.DebugTools
         {
             if (_finished) return;
             _finished = true;
+            _input.Dispose();
             if (pass) Debug.Log($"ffx selftest room-warp PASS: {detail}");
             else Debug.LogError($"ffx selftest room-warp FAIL: {detail}");
 #if !UNITY_EDITOR

@@ -41,7 +41,7 @@ namespace FFXU.Runtime.DebugTools
 
         private void Start() => StartCoroutine(Run());
 
-        private void OnDestroy() => RemoveVirtualPad();
+        private void OnDestroy() => _input.Dispose();
 
         private static void Say(string what) => Debug.Log($"ffx selftest room-graph: {what}");
 
@@ -53,7 +53,7 @@ namespace FFXU.Runtime.DebugTools
 
         private IEnumerator TapPad(GamepadButton button) => _input.TapPad(button);
 
-        private void RemoveVirtualPad() => _input.Dispose();
+        private void RemoveVirtualPad() => _input.RemovePad();
 
         private static bool Ready() =>
             GameHost.Instance is { Started: true } host && !host.StartupPackPending && host.View.Current is { } s
@@ -479,17 +479,17 @@ namespace FFXU.Runtime.DebugTools
             // 2. Right stick pan + trigger zoom + West (Fit) + R3 (Current).
             Vector2 panBefore = graph.Pan;
             SendPad(new GamepadState { rightStick = new Vector2(0.9f, 0f) });
-            for (int i = 0; i < 8; i++) yield return null;
+            yield return _input.WaitSeconds(0.18);
             SendPad(new GamepadState());
-            for (int i = 0; i < 2; i++) yield return null;
+            yield return _input.WaitSeconds(SelfTestInput.DefaultReleaseSeconds);
             if (Vector2.Distance(graph.Pan, panBefore) < 5f)
             { Finish(false, $"right stick did not pan camera ({panBefore} -> {graph.Pan})"); yield break; }
 
             float zoomBefore = graph.Zoom;
             SendPad(new GamepadState { rightTrigger = 0.95f });
-            for (int i = 0; i < 10; i++) yield return null;
+            yield return _input.WaitSeconds(0.22);
             SendPad(new GamepadState());
-            for (int i = 0; i < 2; i++) yield return null;
+            yield return _input.WaitSeconds(SelfTestInput.DefaultReleaseSeconds);
             if (graph.Zoom <= zoomBefore * 1.04f)
             { Finish(false, $"right trigger did not zoom in ({zoomBefore:F3} -> {graph.Zoom:F3})"); yield break; }
 
@@ -507,9 +507,9 @@ namespace FFXU.Runtime.DebugTools
             // Move back to neighbour via left stick (negate screen Y for pad stick Y).
             Vector2 stickDir = new Vector2(pick.Dir.x, -pick.Dir.y);
             SendPad(new GamepadState { leftStick = stickDir });
-            for (int i = 0; i < 4; i++) yield return null;
+            yield return _input.WaitSeconds(SelfTestInput.DefaultHoldSeconds);
             SendPad(new GamepadState());
-            for (int i = 0; i < 3; i++) yield return null;
+            yield return _input.WaitUntil(() => graph.CursorMap == pick.TargetMap, 1.0);
             if (graph.CursorMap != pick.TargetMap)
             { Finish(false, $"left stick did not select #{pick.TargetMap} (got {graph.CursorMap})"); yield break; }
 
@@ -582,6 +582,7 @@ namespace FFXU.Runtime.DebugTools
         {
             if (_finished) return;
             _finished = true;
+            _input.Dispose();
             if (pass) Debug.Log($"ffx selftest room-graph PASS: {detail}");
             else Debug.LogError($"ffx selftest room-graph FAIL: {detail}");
 #if !UNITY_EDITOR

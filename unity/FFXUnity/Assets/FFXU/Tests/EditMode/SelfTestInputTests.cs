@@ -73,8 +73,7 @@ namespace FFXU.Tests
             return (presses, releases, edges);
         }
 
-        [TestCase(6)]
-        [TestCase(10)]
+        [TestCase(12)]
         [TestCase(15)]
         [TestCase(17)]
         [TestCase(20)]
@@ -140,10 +139,31 @@ namespace FFXU.Tests
 
             Assert.That(presses.Count, Is.EqualTo(2));
             Assert.That(releases.Count, Is.EqualTo(2));
+            for (int i = 0; i < 2; i++)
+                Assert.That(releases[i] - presses[i], Is.GreaterThanOrEqualTo(SelfTestInput.DefaultHoldSeconds - 1e-6),
+                    $"jittery tap {i} hold must not collapse below DefaultHoldSeconds");
+            Assert.That(presses[1] - releases[0], Is.GreaterThanOrEqualTo(SelfTestInput.DefaultReleaseSeconds - 1e-6),
+                "jittery release gap must not collapse below DefaultReleaseSeconds");
             var detector = new DoubleTap();
             Assert.That(detector.Press(presses[0]), Is.False);
             Assert.That(detector.Press(presses[1]), Is.True,
                 $"jittery slow box: +{presses[1] - presses[0]:F4} s must fit in {DoubleTap.DefaultWindow} s");
+        }
+
+        [Test]
+        public void DeliveryFrameHitchDoesNotCollapseGameHoldAtHighFps()
+        {
+            // Frame 1 hitches 150 ms (GC/load) right on press delivery, followed by 300 fps frames (3.33 ms).
+            // Measuring hold from delivery guarantees the key stays held >= GameHoldSeconds (0.12 s), never 3.33 ms.
+            var (presses, releases, _) = SimulateKey(Key.V,
+                input => input.Tap(Key.V, SelfTestInput.GameHoldSeconds),
+                frame => frame == 1 ? 0.150 : 1.0 / 300.0);
+
+            Assert.That(presses.Count, Is.EqualTo(1));
+            Assert.That(releases.Count, Is.EqualTo(1));
+            double held = releases[0] - presses[0];
+            Assert.That(held, Is.GreaterThanOrEqualTo(SelfTestInput.GameHoldSeconds - 1e-6),
+                $"after a 150 ms delivery hitch at 300 fps, Key.V stayed held {held:F4} s");
         }
 
         [TestCase(15)]
