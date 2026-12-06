@@ -285,15 +285,17 @@ namespace FFXU.Tests.EditMode
             var head = new Vector3(0, 18.5f, 0);
             var dir = Vector3.forward;
 
+            Assert.That(PortraitFraming.Classify(PortraitFraming.Measure(bodyArr, bodyArr.Length, head)), Is.EqualTo(PortraitMode.Humanoid));
             Assert.That(PortraitFraming.Fit(PortraitMode.Humanoid, bodyArr, bodyArr.Length, head, dir, out var fitCentre, out float fitRadius), Is.True);
+            // A long lance/greatsword held right beside the shoulder (within Humanoid's lateral band, extending high above the head)
             var withWeapon = new List<Vector3>(bodyPts);
             for (int k = 0; k < 20; k++)
-                withWeapon.Add(new Vector3(12f + k * 0.8f, 10f + k * 2.5f, 0));
+                withWeapon.Add(new Vector3(5f + k * 0.1f, 14f + k * 2.2f, 0));
             var withWeaponArr = withWeapon.ToArray();
             Assert.That(PortraitFraming.Fit(PortraitMode.Humanoid, withWeaponArr, withWeaponArr.Length, head, dir, out var bloatedCentre, out float bloatedRadius), Is.True);
 
-            Assert.That(bloatedRadius, Is.GreaterThan(fitRadius * 1.5f), "including weapon points would zoom out Humanoid framing");
-            Assert.That(Vector3.Distance(bloatedCentre, fitCentre), Is.GreaterThan(3f), "including weapon points would shift Humanoid framing");
+            Assert.That(bloatedRadius, Is.GreaterThan(fitRadius * 2f), "including a shoulder-held long weapon would zoom out Humanoid framing");
+            Assert.That(Vector3.Distance(bloatedCentre, fitCentre), Is.GreaterThan(5f), "including a shoulder-held long weapon would shift Humanoid framing");
             Assert.That(fitRadius, Is.LessThan(10f), "body-only Humanoid framing stays tight on head and shoulders");
         }
 
