@@ -719,6 +719,24 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     does the water look right (no dark edges at the shore, no reflections of things that aren't there), and is
     anything under the water that shouldn't show?
     Result:
+105. **Won weapons and armour turn in 3D on the results screen** (lane B107 `drops-3d`; landed 193e5775; next
+    build). In the Remastered look, gear a battle drops shows as small slowly turning 3D models under "Equipment
+    won", made from the game's own models, beside the list. With many rows (six members, eight pieces) the models
+    give way instead of covering rows: none at 16:9 and 21:9, 6 of 8 with "+2 more" at 4:3. Settings › Interface ›
+    3D spoils turns them off. Classic keeps the game's list for now; Classic on by default and the game's 2D item
+    icons are the next lane, as you asked. Cost on x-left with the results open: +0.08 ms main thread, +0.05 ms
+    render, +0.08 ms GPU. Win a few battles that drop gear (Luca's Garuda, Mushroom Rock Road): do the models match
+    the items, and do they read well at your window size? Tiles under 64 px cut their names short.
+    Result:
+106. **Kilika's road and temple: fires, plants and the white cone** (lane B110 `kilika-road`; landed 665d66dc; next
+    build). Your saves 90-92. Every Remastered fire now sits on the game's own fire, one for one, in every room that
+    has one: no doubled, missing or moving flames (the check counted 187 of 187 in 24 rooms; about 100 were missing
+    before). Fires no longer vanish when you turn the camera in Third or First person. Sea plants no longer cover the
+    dry pilgrimage road (map 65), and the white cone in the temple courtyard is gone (it was one of 8 rooms with that
+    fault). Walk the Kilika road and temple in both looks and both cameras: is every brazier lit once, in place, and
+    does anything still float, flicker or vanish? Fire sizes are still set by hand per room; making them follow each
+    fire's own size is the next fire lane.
+    Result:
 
 ## Done
 

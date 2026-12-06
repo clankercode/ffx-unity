@@ -800,8 +800,18 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
      too: not a regression.
   7. The bench's GC counter is invalid in this player flavour, so allocation per frame can't be measured with it.
 - **B107 drops-3d, owner 2026-12-06 22:05** ("3D spoils: also show them in Classic? Add the game's 2D item icons
-  beside items (option B)?": "Yes"): after B107 lands, a follow-up lane turns the turning 3D spoils on in Classic too
-  and draws the game's own 2D item icons beside item rows (read at run time from the player's game, never shipped).
+  beside items (option B)?": "Yes"): B107 landed 193e5775 (owner check 105). The follow-up lane turns the turning 3D
+  spoils on in Classic too and draws the game's own 2D item icons beside item rows (read at run time from the
+  player's game, never shipped). Classic is not one flag: `SpoilsModelRules.Enabled` and `Label`
+  (`SpoilsModel.cs:176-190`), the Settings row locked in Classic (`OptionsPanel.cs:341-343`), three tests, the README
+  and the brief. The same lane takes the review's other follow-ups (`.scratch/landed/drops-3d/REVIEW.md`):
+  1. The results screen allocates about 1.4 KB per rendered frame, spoils on or off (`BattleEndView` or the host's
+     frame); `--drops-3d-cost` measures it.
+  2. Captions cut short on tiles under 64 px (six members and six pieces at 16:9 give 52 px): shorter labels or none.
+  3. The resting-camera fallback never ran live (`SpoilsModelStage.cs:246-260`): delete it or force it once in the
+     self-test.
+  4. The layout test is a hand model of the panel (`Spoils3DTests.cs:116-191`) and missed the tray-over-rows bug:
+     test the real panel.
 - **Formation page in the Triangle menu**: lane B117 `formation` (`docs/lanes/briefs/B117-formation.md`), from 23:25.
 - **B91 lua-api-2** (1bf846c4), from its agy review (`.scratch/landed/lua-api-2/REVIEW.md`, 6 fixes):
   1. `ModWindows._images` keeps a mod's textures until the file changes or the host closes: evict them when a mod is
@@ -1076,6 +1086,23 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     game's own vertex normals; or SSAO `Source: Depth` with depth after opaques), keeping Classic untouched, with a
     Settings row and the cost; or turn the feature off and save its cost;
   - general, not one room: one fix for every shader, checked in every room the sweep reaches.
+- **Fires, after B110 `kilika-road` landed 665d66dc** (owner check 106; agy review: land with follow-ups, 5 fixes;
+  `.scratch/landed/kilika-road/REVIEW.md`). Fires now follow the game's own fire table (`g_FpData`) one for one, but
+  the catalogue is a hand-typed list: 78 rules in 41 rooms, 68 with their own `scaleMul` and 50 with their own
+  `offsetYMul`. That is per-room tuning, which RULES says to replace with a rule. Next fire lane:
+  1. Size each fire from its own Classic draws, keyed by its owner entry (`FireDetector.MeasureEffect` already does
+     this for the campfire), set once per visit; drop the per-rule multipliers.
+  2. A native test that walks every `mapout.vpa` field-program table, checks each rule's `ExpectedCount`, and lists
+     fire-like programs not in the catalogue (needs a fire-program signature, such as its effect textures).
+  3. Not reached live: 17 catalogued rooms, including the battle stage azit03_a; check `g_FpData` holds the battle
+     stage's table during a battle.
+  4. `rd + 0xb6` (set when an effect is Z-clipped in the Game camera) is never cleared after a camera switch: check
+     other effect types after switching to Third or First person.
+  5. The white-cone rule also turns off shadow casting for the shadow-only floor blockers in guad07, klyt05 and
+     klyt11: check Remastered still has its shade there.
+  6. `Fp_End` (`run + 0x1d`) is not read, so a fire a script ends burns on until its part stops; entering Free from
+     the Game camera steps the game one update; six water rooms now have 0 sea plants (bsvr00, dome07, klyt00,
+     lchb04, mcyt02, sins02): look at one to confirm; azit03's 24 fires (each with a light) have no cost measured.
 
 ## C-track (the C# game)
 
