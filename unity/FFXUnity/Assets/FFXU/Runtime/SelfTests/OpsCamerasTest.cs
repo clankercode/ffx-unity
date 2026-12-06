@@ -752,7 +752,7 @@ namespace FFXU.Runtime
                     }
                 }
                 SeeThroughFade.Suppressed = false;
-                Application.targetFrameRate = FrameRate;
+                SelfTestInput.ApplyFrameCap(FrameRate);
                 Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx selftest ops-cameras: b41 see-through cost: frame {0:F3} ms with the fade ({1} frames), {2:F3} ms without ({3} frames): {4:+0.000;-0.000} ms",
                     onSum * 1000 / Math.Max(1, onN), onN, offSum * 1000 / Math.Max(1, offN), offN, (onSum / Math.Max(1, onN) - offSum / Math.Max(1, offN)) * 1000));
             }

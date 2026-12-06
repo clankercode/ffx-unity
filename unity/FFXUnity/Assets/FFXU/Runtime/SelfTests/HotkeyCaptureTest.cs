@@ -108,9 +108,9 @@ namespace FFXU.Runtime
                 }
                 var captor = new object();
                 Press(Key.UpArrow);
-                for (int i = 0; i < 20; i++) yield return null;
+                yield return _input.WaitSeconds(0.35);
                 host.Capture(captor, true);
-                for (int i = 0; i < 30; i++) yield return null;
+                yield return _input.WaitSeconds(0.5);
                 var from = Leader();
                 host.Capture(captor, false);
                 double end = Time.realtimeSinceStartupAsDouble + 1;

@@ -17,15 +17,15 @@ namespace FFXU.Runtime
     internal sealed class SelfTestInput : IDisposable
     {
         /// <summary>
-        /// Default key hold duration in seconds (50 ms). At 300 fps this spans ~15 frames (> 1.5 native 30 Hz ticks);
-        /// at 15 fps (66.7 ms/frame) it completes in 1 frame so two consecutive taps land ~133 ms apart (well inside
-        /// the 350 ms double-tap window).
+        /// Default key hold duration in seconds (50 ms), measured from the delivery frame. At 300 fps this holds
+        /// ~53 ms (> 1.5 native 30 Hz ticks); at 15 fps (66.7 ms/frame) two taps land ~267 ms apart (well inside
+        /// the 350 ms double-tap window), and a delivery-frame hitch cannot collapse the hold to a single fast frame.
         /// </summary>
         public const double DefaultHoldSeconds = 0.05;
 
         /// <summary>
-        /// Default post-release settle duration in seconds (40 ms). Guarantees at least one frame released at low FPS
-        /// and > 1 native 30 Hz tick released at high FPS while keeping a double tap around 90–135 ms end to end.
+        /// Default post-release settle duration in seconds (40 ms), measured from the release delivery frame.
+        /// Guarantees > 1 native 30 Hz tick released at high FPS while keeping a double tap inside 0.35 s down to 12 fps.
         /// </summary>
         public const double DefaultReleaseSeconds = 0.04;
 
@@ -102,10 +102,10 @@ namespace FFXU.Runtime
         internal static bool ShouldKeepWaiting(double start, double now, double duration) =>
             duration > 0 && now >= start && now - start + 1e-6 < duration;
 
-        /// <summary>Ensures the virtual keyboard exists and returns it.</summary>
+        /// <summary>Ensures the virtual keyboard exists and is currently added to InputSystem.</summary>
         public Keyboard EnsureKeyboard()
         {
-            if (_keys == null)
+            if (_keys == null || !_keys.added)
             {
                 InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
                 _keys = string.IsNullOrEmpty(_keyboardName)
@@ -115,10 +115,10 @@ namespace FFXU.Runtime
             return _keys;
         }
 
-        /// <summary>Ensures the virtual gamepad exists and returns it.</summary>
+        /// <summary>Ensures the virtual gamepad exists and is currently added to InputSystem.</summary>
         public Gamepad EnsurePad()
         {
-            if (_pad == null)
+            if (_pad == null || !_pad.added)
             {
                 InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
                 _pad = string.IsNullOrEmpty(_padName)
@@ -149,7 +149,7 @@ namespace FFXU.Runtime
                 _sendKeysOverride(Array.Empty<Key>());
                 return;
             }
-            if (_keys == null) return;
+            if (_keys == null || !_keys.added) return;
             _keys.MakeCurrent();
             InputSystem.QueueStateEvent(_keys, new KeyboardState());
         }
@@ -175,33 +175,39 @@ namespace FFXU.Runtime
                 _sendPadOverride(new GamepadState());
                 return;
             }
-            if (_pad == null) return;
+            if (_pad == null || !_pad.added) return;
             _pad.MakeCurrent();
             InputSystem.QueueStateEvent(_pad, new GamepadState());
         }
 
         /// <summary>
-        /// Taps <paramref name="key"/> using real time: presses for at least one frame and
-        /// <paramref name="holdSeconds"/>, then releases for at least one frame and <paramref name="releaseSeconds"/>.
+        /// Taps <paramref name="key"/> using real time: queues press, waits for the delivery frame, then holds for at
+        /// least <paramref name="holdSeconds"/> from delivery before releasing and waiting at least
+        /// <paramref name="releaseSeconds"/> from the release delivery frame. Measuring from delivery guarantees a
+        /// hitch on the delivery frame cannot collapse a hold or release to a single fast frame.
         /// </summary>
         public IEnumerator Tap(Key key, double holdSeconds = DefaultHoldSeconds,
             double releaseSeconds = DefaultReleaseSeconds, Action? onFrame = null)
         {
             Press(key);
-            double pressedAt = _clock();
-            do
+            yield return null;
+            onFrame?.Invoke();
+            double deliveredAt = _clock();
+            while (ShouldKeepWaiting(deliveredAt, _clock(), holdSeconds))
             {
                 yield return null;
                 onFrame?.Invoke();
-            } while (ShouldKeepWaiting(pressedAt, _clock(), holdSeconds));
+            }
 
             ReleaseKeys();
+            yield return null;
+            onFrame?.Invoke();
             double releasedAt = _clock();
-            do
+            while (ShouldKeepWaiting(releasedAt, _clock(), releaseSeconds))
             {
                 yield return null;
                 onFrame?.Invoke();
-            } while (ShouldKeepWaiting(releasedAt, _clock(), releaseSeconds));
+            }
         }
 
         /// <summary>Two real-time taps of <paramref name="key"/> back to back (for double-tap bindings such as <c>\</c>).</summary>
@@ -241,25 +247,29 @@ namespace FFXU.Runtime
             while (wait.MoveNext()) yield return wait.Current;
         }
 
-        /// <summary>Taps a virtual gamepad button using real time.</summary>
+        /// <summary>Taps a virtual gamepad button using real time (measured from each delivery frame).</summary>
         public IEnumerator TapPad(GamepadButton button, double holdSeconds = DefaultHoldSeconds,
             double releaseSeconds = DefaultReleaseSeconds, Action? onFrame = null)
         {
             SendPad(new GamepadState().WithButton(button));
-            double pressedAt = _clock();
-            do
+            yield return null;
+            onFrame?.Invoke();
+            double deliveredAt = _clock();
+            while (ShouldKeepWaiting(deliveredAt, _clock(), holdSeconds))
             {
                 yield return null;
                 onFrame?.Invoke();
-            } while (ShouldKeepWaiting(pressedAt, _clock(), holdSeconds));
+            }
 
             ReleasePad();
+            yield return null;
+            onFrame?.Invoke();
             double releasedAt = _clock();
-            do
+            while (ShouldKeepWaiting(releasedAt, _clock(), releaseSeconds))
             {
                 yield return null;
                 onFrame?.Invoke();
-            } while (ShouldKeepWaiting(releasedAt, _clock(), releaseSeconds));
+            }
         }
 
         /// <summary>
@@ -349,7 +359,13 @@ namespace FFXU.Runtime
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
-            if (SelfTestInput.FpsCap is not { } cap) return;
+            string? raw = GameSettings.Arg("fps-cap");
+            if (raw == null) return;
+            if (SelfTestInput.ParseFpsCap(raw) is not { } cap)
+            {
+                Debug.LogWarning($"ffx selftest: ignoring invalid --fps-cap={raw} (expected 1..1000)");
+                return;
+            }
             var go = new GameObject("SelfTest FPS cap") { hideFlags = HideFlags.HideAndDontSave };
             DontDestroyOnLoad(go);
             var runner = go.AddComponent<SelfTestFpsCap>();
