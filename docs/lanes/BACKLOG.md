@@ -829,19 +829,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   2. `ModHost.ReadWindow` changes an existing window in place while it parses, so a `pcall`-caught bad item leaves
      earlier fields changed: parse into a copy, then swap.
   3. `FfxuKeys.ModConflict` checks saved keys, not `--bind=` command-line overrides.
-- **tools/xleft.sh: windowed runs ignore `--size`** (found by B107's review, 2026-12-06 23:15; lane B118 `test-timing`):
-  only the tmc and headless branches pass `-screen-width/-screen-height`; a windowed x-left run always comes out at the
-  desktop's 1861×1024, so "4:3 / 21:9 / 720p" pictures taken that way are mislabelled. Pass the size only when `--size`
-  is given (keep 1861×1024 as the default so cost numbers stay comparable), check what KWin does to a window larger than
-  the work area, and test on a scratch lock. Until then, take sized pictures with `run --headless --size WxH`.
-- **Self-tests that tap keys count frames, not time** (release 070's first run, 2026-12-06 23:25; lane B118
-  `test-timing`, from 23:35).
-  `OpsCamerasQuickTest.Tap` holds a key 3 frames and releases it for 2, but the operations menu's double tap is
-  0.35 s of real time (`DoubleTap.DefaultWindow`). On a loaded x-left at about 17 fps, two taps took longer than
-  the window and the check failed ("a double tap of \ opened the operations menu"); the same player passed on
-  x-boss right after. Fix it for every self-test that taps keys, not just this one: time the taps in real seconds
-  (well inside any window they must hit), or wait for the input to be seen before the next tap. Then grep the
-  other self-tests for frame-counted taps against real-time windows.
+- **Self-test taps and windowed `--size`: done by B118 `test-timing`, landed 43de827d** (agy Gemini 4 Neon
+  review: land, 2 fixes: `--fps-cap` only in non-benchmark self-tests, LiveLook disposes its device on a timeout).
+  `SelfTestInput` taps in real seconds (16 self-tests moved), `--fps-cap=N` for slow-box checks (cameras PASS at
+  15 fps), and windowed x-left runs honour `--size` (KWin clamps a window larger than the work area to 1861×1024).
+  Left: `OpsCamerasQuickTest` waits `Seconds(1)` after leaving Free instead of polling the update, as
+  `OpsCamerasTest` does.
 
 ## Waiting for the owner to recheck
 
