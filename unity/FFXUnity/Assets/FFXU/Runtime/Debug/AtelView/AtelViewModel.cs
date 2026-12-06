@@ -106,6 +106,9 @@ namespace FFXU.Runtime.DebugTools
         public readonly AtelEntryPoint[] Entries;
         public readonly AtelLabel[] Labels;
         public readonly AtelInstruction[] Instructions;
+        /// <summary>The worker's instruction count: <see cref="Instructions"/>' length, or the native's
+        /// <c>instructionCount</c> for a <c>summary:</c> disassembly (lane C2), which has no instructions.</summary>
+        public readonly int InstructionCount;
         public readonly AtelDisasmLine[] Lines;
         private readonly Dictionary<uint, int> _offsetToLine;
         private readonly Dictionary<int, int> _entryToLine;
@@ -118,8 +121,10 @@ namespace FFXU.Runtime.DebugTools
             bool isCamera,
             AtelEntryPoint[] entries,
             AtelLabel[] labels,
-            AtelInstruction[] instructions)
+            AtelInstruction[] instructions,
+            int instructionCount = -1)
         {
+            InstructionCount = instructionCount >= 0 ? instructionCount : instructions.Length;
             Index = index;
             Kind = kind;
             KindName = kindName;
@@ -334,7 +339,8 @@ namespace FFXU.Runtime.DebugTools
                         }
                     }
 
-                    workers[i] = new AtelWorkerData(idx, kind, kindName, isActor, isCamera, entries, labels, insns);
+                    int count = wo["instructionCount"] is JValue cnt && cnt.Type == JTokenType.Integer ? cnt.Value<int>() : -1;
+                    workers[i] = new AtelWorkerData(idx, kind, kindName, isActor, isCamera, entries, labels, insns, count);
                 }
             }
 

@@ -292,6 +292,8 @@ public sealed class ShadowTests
         public int BattleCameras(byte[] buffer) => 0;
         public bool Asked;
         public bool RequestBattle(int field, int group, int formation) => Asked = true;
+        public int AtelWorkers(ref byte[] buffer) => 0;
+        public int AtelShadowLog(uint update, ref byte[] buffer) => -1;
     }
 
     [Test]
@@ -339,6 +341,20 @@ public sealed class ShadowTests
         Assert.That(RoomScriptCheckpoint.MemoryMatchesRoom(10, "aaaa00", otherMap), Is.False);
         Assert.That(RoomScriptCheckpoint.MemoryMatchesRoom(10, "aaaa00", otherEv), Is.False);
         Assert.That(RoomScriptCheckpoint.MemoryMatchesRoom(10, "aaaa00", inBattle), Is.False);
+    }
+
+    [Test]
+    public void ASummaryDisassemblyGivesCountsWithoutInstructions()
+    {
+        // lane C2: roomScript asks for summary: (counts, entries, labels) instead of every instruction's text
+        var d = AtelScriptData.ParseJson("{\"ready\":true,\"workers\":[{\"index\":0,\"kind\":2,"
+            + "\"entries\":[{\"index\":0,\"offset\":16}],\"labels\":[],\"instructionCount\":42}]}")!;
+        Assert.That(d.Workers[0].Instructions, Is.Empty);
+        Assert.That(d.Workers[0].InstructionCount, Is.EqualTo(42));
+        var full = AtelScriptData.ParseJson("{\"ready\":true,\"workers\":[{\"index\":0,\"kind\":2,"
+            + "\"entries\":[],\"labels\":[],\"instructions\":[{\"offset\":0,\"text\":\"nop\"}]}]}")!;
+        Assert.That(full.Workers[0].InstructionCount, Is.EqualTo(1));
+        Assert.That(RoomScriptCheckpoint.Summary, Is.EqualTo("summary:"));
     }
 
     [Test]
