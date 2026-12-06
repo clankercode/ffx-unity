@@ -46,6 +46,10 @@ namespace FFXU.Runtime.UI
         {
             if (_done) return;
             _done = true;
+#if ENABLE_IL2CPP
+            // IL2CPP compiles every method ahead of time: skip the reflection and GetFunctionPointer walk at boot.
+            return;
+#else
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             int compiled = 0;
             foreach (var (type, names) in OpenPath)
@@ -53,6 +57,7 @@ namespace FFXU.Runtime.UI
             compiled += Compile(typeof(AudioListener).GetProperty(nameof(AudioListener.pause))?.GetSetMethod()) ? 1 : 0;
             double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000d / System.Diagnostics.Stopwatch.Frequency;
             Debug.Log($"ffx pc-menu: {compiled} open-path methods precompiled in {ms:F1} ms");
+#endif
         }
 
         /// <summary>The methods of <paramref name="type"/> named in <paramref name="names"/>, or with null all of them and
