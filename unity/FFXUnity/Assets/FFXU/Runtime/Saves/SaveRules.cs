@@ -90,7 +90,67 @@ namespace FFXU.Runtime.Saves
         internal static bool KeepsProgress(bool anywhereOn, int saveAvailability, bool unsaved) =>
             anywhereOn && saveAvailability == 1 && unsaved;
 
+        /// <summary>Whether a quick save has a label other than the default "Quick save" (renamed or "Before loading …").</summary>
+        internal static bool HasQuickLabel(SaveEntry entry) =>
+            !entry.Stock && !string.IsNullOrEmpty(entry.Label) && entry.Label != SaveLibrary.QuickLabel;
+
+        /// <summary>How a save is named in dialogs and prompts: "Q-23", "Q-23 (Before the trial)", "Save 2", "Before Sin",
+        /// or "Quick save" for a legacy quick save with no sequence.</summary>
+        internal static string DisplayName(SaveEntry entry)
+        {
+            if (entry.ShortName.Length != 0)
+                return HasQuickLabel(entry) ? $"{entry.ShortName} ({entry.Label})" : entry.ShortName;
+            return entry.Label;
+        }
+
+        /// <summary>The row heading in the save list: for quick saves with a Q number, "Q-23  ·  &lt;label or place&gt;";
+        /// otherwise "&lt;label&gt;  ·  &lt;place&gt;".</summary>
+        internal static string RowHeading(SaveEntry entry, string location)
+        {
+            if (entry.Damaged) return $"{DisplayName(entry)}  ·  Damaged";
+            if (entry.ShortName.Length != 0)
+                return HasQuickLabel(entry) ? $"{entry.ShortName}  ·  {entry.Label}" : $"{entry.ShortName}  ·  {location}";
+            return $"{entry.Label}  ·  {location}";
+        }
+
+        /// <summary>The row subtitle's save-kind prefix: "Save N  ·  " for a named numbered save, "Quick save  ·  " only
+        /// for a legacy quick save that has a custom label and no Q number; empty when the heading already has the Q number.</summary>
+        internal static string RowKindPrefix(SaveEntry entry)
+        {
+            if (entry.Stock) return entry.Named ? $"Save {entry.Id}  ·  " : "";
+            if (entry.ShortName.Length != 0) return "";
+            return entry.Label != SaveLibrary.QuickLabel ? "Quick save  ·  " : "";
+        }
+
+        /// <summary>The details pane's save kind: "Anywhere quick save Q-23", "Classic autosave", "Anywhere save 2".</summary>
+        internal static string DetailKind(SaveEntry entry)
+        {
+            string book = entry.Classic ? "Classic" : "Anywhere";
+            if (!entry.Stock) return entry.ShortName.Length != 0 ? $"{book} quick save {entry.ShortName}" : $"{book} quick save";
+            return entry.Id == "0" ? $"{book} autosave" : $"{book} save {entry.Id}";
+        }
+
+        /// <summary>The quick-save toast and status message ("Quick saved: Q-24").</summary>
+        internal static string QuickSavedNotice(SaveEntry entry) =>
+            entry.ShortName.Length != 0 ? $"Quick saved: {entry.ShortName}" : "Saved here.";
+
+        /// <summary>How a save is named inside a load confirmation prompt.</summary>
+        internal static string PromptName(SaveEntry entry)
+        {
+            if (entry is { Stock: true, Id: "0" }) return "the autosave";
+            if (entry.ShortName.Length != 0) return DisplayName(entry);
+            return entry.Label == SaveLibrary.QuickLabel ? "this quick save" : $"“{entry.Label}”";
+        }
+
         internal static string BeforeLoadingLabel(string name) => SaveLibrary.CleanLabel(SaveLibrary.UndoLabel + name);
+
+        internal static string BeforeLoadingLabel(SaveEntry entry)
+        {
+            string target = entry.ShortName.Length != 0
+                ? (entry.undo || !HasQuickLabel(entry) ? entry.ShortName : DisplayName(entry))
+                : entry.Label;
+            return BeforeLoadingLabel(target);
+        }
 
         internal static string LoadPrompt(string name, bool keepsProgress, bool unsaved) =>
             keepsProgress ? $"Load {name}? Your current progress is kept as a quick save first."

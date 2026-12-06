@@ -191,6 +191,13 @@ namespace FFXU.Runtime.UI
             Choice(GraphicsPage, "Underwater", () => Looks.Underwater.UnderwaterRuntime.Label(_prefs),
                 _ => { if (Looks.LiveLook.Classic) return; _prefs.Underwater = _prefs.Underwater == Looks.Underwater.UnderwaterLook.On ? Looks.Underwater.UnderwaterLook.Off : Looks.Underwater.UnderwaterLook.On; },
                 "underwater", enabledWhen: () => !Looks.LiveLook.Classic);
+            // lane R10 / B75: read every frame by the falling-water look; greyed and unchangeable while Classic is on
+            Choice(GraphicsPage, "Falling water", () => Looks.FallingWater.FallingWaterRuntime.Label(_prefs), _ =>
+            {
+                if (Looks.LiveLook.Classic) return;
+                _prefs.FallingWater = _prefs.FallingWater == Looks.FallingWater.FallingWaterLook.Remastered
+                    ? Looks.FallingWater.FallingWaterLook.Classic : Looks.FallingWater.FallingWaterLook.Remastered;
+            }, "falling-water", enabledWhen: () => !Looks.LiveLook.Classic);
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
             { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });
             // lane B63 / B75 (anti-aliasing): Remastered only; "Off (Classic look)", greyed and unchangeable while Classic is on
@@ -304,6 +311,7 @@ namespace FFXU.Runtime.UI
             BuildModsPage(); // lane B62
             if (DeveloperPageIndex >= 0)
             {
+                DevPanelScale.RegisterDeveloperRow(() => _prefs);
                 Looks.CausticGlassDeveloperRows.Register(() => PcMenuBackdrop.Settings);
                 BuildDeveloperPage();
             }

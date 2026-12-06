@@ -472,7 +472,7 @@ namespace FFXU.Runtime.RoomMap
 
         // ---- the cameras ----------------------------------------------------------------------------------------------
 
-        private bool FindPlayer(List<GameStateView.ActorFrame> actors)
+        private bool FindPlayer(IReadOnlyList<GameStateView.ActorFrame> actors)
         {
             for (int i = 0; i < actors.Count; i++)
                 if (actors[i].Actor.Player) { _player = actors[i].Root.Origin; return _hasPlayer = true; }
@@ -630,7 +630,7 @@ namespace FFXU.Runtime.RoomMap
         {
             public MapData? Data;
             public string?[] ExitNames = Array.Empty<string?>();
-            public List<GameStateView.ActorFrame>? Actors;
+            public IReadOnlyList<GameStateView.ActorFrame>? Actors;
             /// <summary>Off: only the player.</summary>
             public bool All;
 
@@ -661,7 +661,7 @@ namespace FFXU.Runtime.RoomMap
             }
         }
 
-        private void Mark(List<GameStateView.ActorFrame> actors, in MapFrame frame, MapSettings settings, float scale, float e)
+        private void Mark(IReadOnlyList<GameStateView.ActorFrame> actors, in MapFrame frame, MapSettings settings, float scale, float e)
         {
             var mesh = _renderer!.Markers;
             mesh.Clear();
