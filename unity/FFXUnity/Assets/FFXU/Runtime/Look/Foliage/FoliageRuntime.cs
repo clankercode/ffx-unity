@@ -104,11 +104,14 @@ namespace FFXU.Runtime.Looks.Foliage
         private double _clock;
         private long _lastUpdate = -1;
         private float _lastAlpha;
-        private static readonly int WindId = Shader.PropertyToID("_FoliageWind"), WaterId = Shader.PropertyToID("_FoliageWater"),
+        private static readonly int WindId = Shader.PropertyToID("_FoliageWind"), WindCalmId = Shader.PropertyToID("_FoliageWindCalm"),
+            WaterId = Shader.PropertyToID("_FoliageWater"),
             LightId = Shader.PropertyToID("_FoliageLight"), LookId = Shader.PropertyToID("_FoliageLook"),
             WaterAreaId = Shader.PropertyToID("_FoliageWaterArea");
-        /// <summary>The wind's direction (degrees from +x towards +z) and strength 0..1. A check may set them.</summary>
-        public float WindAngle = 35, WindStrength = .55f;
+        /// <summary>The wind's direction (degrees from +x towards +z), strength 0..1, flutter 0..1, and drift speed. A check may set them.</summary>
+        public float WindAngle = 35, WindStrength = .55f, WindFlutter = 1f, WindSpeed = 1f;
+        /// <summary>The room's area wind profile from <see cref="FoliageWindTable"/>.</summary>
+        public FoliageWindProfile AreaWind { get; private set; } = FoliageWindTable.Default;
         /// <summary>The room's water surface height (world units), when the room has a water surface.</summary>
         public float? WaterLevel { get; private set; }
         /// <summary>The water surface's extent over the ground (world x, z): only plants under it are under water.</summary>
@@ -325,14 +328,16 @@ namespace FFXU.Runtime.Looks.Foliage
                 if (_lastUpdate >= 0 && !s.Menus.EscMenu)
                 {
                     double step = (update - _lastUpdate) + (alpha - _lastAlpha);
-                    // a load or a jump is not a gust
-                    if (step > 0 && step < 30) _clock += step / 30.0;
+                    // a load or a jump is not a gust; sheltered canopies drift slower while preserving the seamless 1024 s wrap
+                    if (step > 0 && step < 30) _clock += step / 30.0 * Mathf.Max(.05f, WindSpeed);
                 }
                 _lastUpdate = update; _lastAlpha = alpha;
             }
             _clock %= 1024.0;
             float rad = WindAngle * Mathf.Deg2Rad;
             Shader.SetGlobalVector(WindId, new Vector4(Mathf.Cos(rad), Mathf.Sin(rad), WindStrength, (float)_clock));
+            float calm = 1f - Mathf.Clamp01(WindFlutter);
+            Shader.SetGlobalVector(WindCalmId, new Vector4(calm, calm * .9f, 0f, 0f));
             Shader.SetGlobalVector(WaterId, WaterLevel is { } w ? new Vector4(w, 1, 1, 0) : Vector4.zero);
             Shader.SetGlobalVector(WaterAreaId, new Vector4(WaterArea.xMin, WaterArea.yMin, WaterArea.xMax, WaterArea.yMax));
             Shader.GetGlobalVectorArray("_ffx_light_dirs", _lightDirs);
@@ -415,6 +420,12 @@ namespace FFXU.Runtime.Looks.Foliage
         private void SetRoom(StateView3D world)
         {
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            // lane R12 (still air): apply the area's wind profile from the map-family table
+            AreaWind = FoliageWindTable.ForRoom(_room);
+            WindAngle = AreaWind.Angle;
+            WindStrength = AreaWind.Strength;
+            WindFlutter = AreaWind.Flutter;
+            WindSpeed = AreaWind.Speed;
             if (_shader == null) { Debug.LogWarning("ffx foliage: the FoliageMap shader is missing"); return; }
             var parts = world.MapParts;
             // the room's water: the highest level water surface's height (merging sibling water meshes at the same height)
@@ -593,7 +604,7 @@ namespace FFXU.Runtime.Looks.Foliage
             Debug.Log($"ffx foliage: {_room} ({_applied}): {plants} plant part(s), {triangles} triangles [{Census}]; "
                 + $"{_ground.Count} grassy ground part(s); moss {_moss.MaterialCount} mat(s), "
                 + $"underwater {(_underwater?.SeaGrassCount ?? 0)} seagrass + {(_underwater?.KelpCount ?? 0)} kelp + {(_underwater?.CoralCount ?? 0)} coral + {(_underwater?.MoteCount ?? 0)} motes; "
-                + $"water {(WaterLevel is { } w ? w.ToString("F1") : "none")}; set up in {SetupMs:F1} ms (texture reads {_reads})");
+                + $"wind {WindStrength:F2} ({AreaWind.Preset}); water {(WaterLevel is { } w ? w.ToString("F1") : "none")}; set up in {SetupMs:F1} ms (texture reads {_reads})");
         }
 
         /// <summary>
