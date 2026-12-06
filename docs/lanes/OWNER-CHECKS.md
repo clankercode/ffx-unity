@@ -577,6 +577,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     ×4: does the water flow without steps or flashing, and does the mist look soft, not like discs?
     Result:
 
+81. **F7 says which look you switched to** (lane B86 `look-toast`; landed 32912938; in build 063). Pressing F7 shows
+    a short note at the top centre, "F7 Look: Remastered" or "F7 Look: Classic", for about 2 seconds, over the field,
+    battles, menus and movies. Press F7 a few times in the field, in a battle and with a menu open: is the note easy
+    to read, out of the way, and gone soon enough?
+    Result:
+
 ## Done
 
 (None yet.)
