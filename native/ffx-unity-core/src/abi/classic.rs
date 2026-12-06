@@ -245,6 +245,18 @@ text_call!(ffxu_weapon_name(record: i64); language; {
         classic().weapon_name(language, u16::from_le_bytes([b[0], b[1]]), b[2], b[3] & 1 != 0)
     }).unwrap_or_default()
 });
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_weapon_model(_: *mut Game, record: i64) -> i32 {
+    boundary(0, || {
+        u32::try_from(record)
+            .ok()
+            .map_or(0, |rec| {
+                let b = rec.to_le_bytes();
+                i32::from(classic().weapon_model(u16::from_le_bytes([b[0], b[1]]), b[2]))
+            })
+    })
+}
 text_call!(ffxu_classic_open_error(); ; OPEN_ERROR.with_borrow(Clone::clone));
 text_call!(ffxu_classic_character_skeleton(); name; classic().character_skeleton(name).unwrap_or_default());
 // lane B28: a model's attachment points (point 1: the head the game aims at, on its bone)
@@ -596,6 +608,69 @@ mod tests {
         assert!(text.to_str().unwrap().starts_with("classic importer: "));
     }
 
+    /// A kernel table of `size`-byte records `first..first + records.len()`, laid out as
+    /// `Table::parse` reads it (one segment, its records back to back after the header).
+    fn table(first: u16, size: usize, records: &[&[u8]]) -> ffx_kernel::Table {
+        let mut bytes = Vec::new();
+        bytes.extend(1u16.to_le_bytes());
+        bytes.extend([0u8; 6]);
+        bytes.extend(first.to_le_bytes());
+        bytes.extend((first + records.len() as u16 - 1).to_le_bytes());
+        bytes.extend(u16::try_from(size).unwrap().to_le_bytes());
+        bytes.extend(u16::try_from(size * records.len()).unwrap().to_le_bytes());
+        bytes.extend(20u32.to_le_bytes());
+        for rec in records {
+            bytes.extend(*rec);
+        }
+        ffx_kernel::Table::parse(&bytes).unwrap()
+    }
+
+    /// `w_name`-shaped records (72 bytes, as the game's): record `i`'s model column for
+    /// character `k` (`+0x38 + 2 k`) is `models[i][k]`.
+    fn w_name_table(first: u16, models: &[[u16; 7]]) -> ffx_kernel::Table {
+        let records: Vec<[u8; 72]> = models
+            .iter()
+            .map(|column| {
+                let mut rec = [0u8; 72];
+                for (k, m) in column.iter().enumerate() {
+                    rec[0x38 + 2 * k..0x3a + 2 * k].copy_from_slice(&m.to_le_bytes());
+                }
+                rec
+            })
+            .collect();
+        table(first, 72, &records.iter().map(|r| r.as_slice()).collect::<Vec<_>>())
+    }
+
+    /// Lane B107 (review): a gear's 3D model is its `w_name` record's model column for its
+    /// character; the record is the one the low 12 bits of the gear's name give, the first
+    /// record for a name outside the table. None for an empty entry, a character who is not
+    /// in the party, or a record too short for the column.
+    #[test]
+    fn weapon_models_come_from_the_name_records_model_column() {
+        let names = w_name_table(
+            3,
+            &[
+                [0x4001, 0x4002, 0, 0x4004, 0x4005, 0x4006, 0x4007],
+                [0x4066, 0x4067, 0x4068, 0x4069, 0x406a, 0x406b, 0x406c],
+                [0x4001; 7],
+            ],
+        );
+        let model = |name: u16, k: u8| ffx_import::weapon_model_of(&names, name, k);
+        assert_eq!(model(3, 0), Some(0x4001));
+        assert_eq!(model(4, 6), Some(0x406c), "the column is the character's");
+        assert_eq!(model(0x5003, 1), Some(0x4002), "the low 12 bits name the record");
+        assert_eq!(model(3, 2), None, "an empty entry has no model");
+        assert_eq!(model(3, 7), None, "not a party character");
+        assert_eq!(model(2, 0), Some(0x4001), "a record before the table: the first");
+        assert_eq!(model(6, 0), Some(0x4001), "a record past the table: the first");
+        let short = table(0, 8, &[&[0u8; 8]]);
+        assert_eq!(
+            ffx_import::weapon_model_of(&short, 0, 0),
+            None,
+            "a record too short for the column"
+        );
+    }
+
     #[test]
     fn archive_abi_reads_besaid_and_tidus() {
         use std::ffi::CString;
@@ -698,6 +773,52 @@ mod tests {
             .find(|p| p["id"] == 1)
             .expect("point 1");
         assert_eq!(head["element"], 76);
+        // lane B107 (review): a gear's 3D model through the ABI is its `w_name` record's model
+        // column for its character (a straight read of the table), 0 for a character who is not
+        // in the party or an empty entry
+        let importer = ffx_import::Importer::open(Path::new(&game)).unwrap();
+        let w_name = format!(
+            "{}w_name.bin",
+            ffx_text::Language::from_code("us").unwrap().kernel_dir()
+        );
+        let names = ffx_kernel::Table::parse(&importer.read(&w_name).unwrap()).unwrap();
+        let record = |name: u16, k: u8| i64::from(name) | (i64::from(k) << 16);
+        let mut records = 0;
+        let mut per_character = [0usize; 7];
+        for id in names.ids() {
+            records += 1;
+            let rec = names.record(id).unwrap();
+            assert!(rec.len() >= 0x48, "w_name record {id} is {} bytes", rec.len());
+            for k in 0..8u8 {
+                let at = 0x38 + 2 * usize::from(k);
+                let straight = u16::from_le_bytes([rec[at], rec[at + 1]]);
+                let got = unsafe { ffxu_weapon_model(null_mut(), record(id, k)) };
+                if k == 7 {
+                    assert_eq!(got, 0, "character {k} is not in the party");
+                    continue;
+                }
+                assert_eq!(got, i32::from(straight), "record {id}, character {k}");
+                assert_eq!(
+                    unsafe { ffxu_weapon_model(null_mut(), record(0x5000 | id, k)) },
+                    got,
+                    "the low 12 bits name the record"
+                );
+                if straight != 0 {
+                    assert_eq!(straight & 0xf000, 0x4000, "record {id}, character {k}");
+                    per_character[usize::from(k)] += 1;
+                }
+            }
+        }
+        // Brotherhood is gear name 0x5001: record 1, Tidus's first sword (w001)
+        assert_eq!(
+            unsafe { ffxu_weapon_model(null_mut(), record(0x5001, 0)) },
+            0x4001
+        );
+        eprintln!("w_name: {records} records; a model for {per_character:?} entries per character");
+        assert!(
+            records > 100 && per_character.iter().all(|&n| n > 0),
+            "{records} records, models per character {per_character:?}"
+        );
         std::fs::remove_dir_all(cache).unwrap();
     }
 
