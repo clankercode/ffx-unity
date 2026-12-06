@@ -324,6 +324,7 @@ namespace FFXU.Runtime
             private readonly Dictionary<Mesh, Mesh> _smoothedMeshes = new();
             private readonly Dictionary<Mesh, Task<Mesh?>> _smoothingTasks = new();
             private readonly Dictionary<Mesh, Mesh> _drapedMeshes = new();
+            private readonly CancellationTokenSource _assetCancel = new();
             private bool _disposed;
             internal Asset(GltfImport import, GltfExtras extras, string kind, string name, TextureFetcher fetch)
             { _import = import; _extras = extras; _kind = kind; _name = name; _fetch = fetch; }
@@ -471,30 +472,42 @@ namespace FFXU.Runtime
 
             private Task<Mesh?> EnsureSmoothedAsync(Mesh source, SkinnedMeshRenderer skin, bool[]? clothMask, CancellationToken cancel)
             {
+                if (_disposed || cancel.IsCancellationRequested)
+                    return Task.FromResult<Mesh?>(null);
                 if (_smoothedMeshes.TryGetValue(source, out var cached))
                     return Task.FromResult<Mesh?>(cached);
-                if (_smoothingTasks.TryGetValue(source, out var inflight))
-                    return inflight;
-
-                var handBones = LoopSubdivider.DetectHandBoneIndices(skin);
-                if (handBones.Count == 0)
+                if (!_smoothingTasks.TryGetValue(source, out var inflight))
                 {
-                    _smoothedMeshes[source] = source;
-                    return Task.FromResult<Mesh?>(source);
-                }
+                    var handBones = LoopSubdivider.DetectHandBoneIndices(skin, source);
+                    if (handBones.Count == 0)
+                    {
+                        _smoothedMeshes[source] = source;
+                        return Task.FromResult<Mesh?>(source);
+                    }
 
-                // Snapshot mesh buffers on main thread (~0.5 ms), then run Loop subdivision on a worker thread.
-                var snapshot = LoopSubdivider.CaptureSnapshot(source, clothMask, handBones);
-                var task = RunSmoothWorkerAsync(source, snapshot, cancel);
-                _smoothingTasks[source] = task;
-                return task;
+                    // Snapshot mesh buffers on main thread (~0.5 ms), then run Loop subdivision on a worker thread.
+                    var snapshot = LoopSubdivider.CaptureSnapshot(source, clothMask, handBones);
+                    inflight = RunSmoothWorkerAsync(source, snapshot, _assetCancel.Token);
+                    if (!inflight.IsCompleted) _smoothingTasks[source] = inflight;
+                }
+                return cancel.CanBeCanceled ? AwaitWithCancellation(inflight, cancel) : inflight;
+            }
+
+            private static async Task<Mesh?> AwaitWithCancellation(Task<Mesh?> task, CancellationToken cancel)
+            {
+                if (task.IsCompleted || !cancel.CanBeCanceled) return await task;
+                var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var reg = cancel.Register(static s => ((TaskCompletionSource<bool>)s!).TrySetResult(true), tcs);
+                var winner = await Task.WhenAny(task, tcs.Task);
+                if (winner != task || cancel.IsCancellationRequested) return null;
+                return await task;
             }
 
             private async Task<Mesh?> RunSmoothWorkerAsync(Mesh source, LoopSubdivider.MeshSnapshot snapshot, CancellationToken cancel)
             {
                 try
                 {
-                    var data = await Task.Run(() => LoopSubdivider.SubdivideHandsData(snapshot), cancel);
+                    var data = await Task.Run(() => LoopSubdivider.SubdivideHandsData(snapshot, cancel), cancel);
                     if (_disposed || cancel.IsCancellationRequested)
                     {
                         _smoothingTasks.Remove(source);
@@ -540,6 +553,8 @@ namespace FFXU.Runtime
             public void Dispose()
             {
                 _disposed = true;
+                _assetCancel.Cancel();
+                _assetCancel.Dispose();
                 _smoothingTasks.Clear();
                 foreach (var pair in _drapedMeshes)
                     if (pair.Value != null && !ReferenceEquals(pair.Value, pair.Key))
