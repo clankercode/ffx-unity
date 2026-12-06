@@ -56,7 +56,14 @@ sync_mirror() {
             warm_lock=1
         fi
         if (( warm_lock )); then
-            cp -a --reflink=auto "$warm_lib" "$mirror/Library" 2>/dev/null || rm -rf -- "$mirror/Library"
+            # Copy beside it and rename when complete: a copy cut short (killed, disk full) must not leave a partial
+            # Library that the next run would take as seeded.
+            rm -rf -- "$mirror"/Library.seed.*
+            if cp -a --reflink=auto "$warm_lib" "$mirror/Library.seed.$$" 2>/dev/null; then
+                mv -T -- "$mirror/Library.seed.$$" "$mirror/Library" 2>/dev/null || rm -rf -- "$mirror/Library.seed.$$"
+            else
+                rm -rf -- "$mirror/Library.seed.$$"
+            fi
         fi
         (( warm_fd )) && exec 7>&- 2>/dev/null || true
     fi
