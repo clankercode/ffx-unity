@@ -108,9 +108,10 @@ entry, move it into that lane's brief and delete it here.
     `hello-ffxu`): pool the buffers or cut the sample's per-update formatting.
   - `ffxu.state.party` reads the save's front line: during a summon or a swap, read the active battlers instead (as
     `BattleHudView` does).
-  - A `ModdingTests` case with a 100 ms wall-clock budget (`Stopwatch`, ModdingTests.cs:311/355) failed once under
-    machine load during B74's EditMode run (2026-12-06), then passed. Count steps or instructions instead of time, or
-    widen the budget.
+  - A `ModdingTests` case with a 100 ms wall-clock budget (`Stopwatch`, ModdingTests.cs:311/355;
+    `NativeCapsStopHugeAllocationsAndPatternDos`) failed under machine load during B74's EditMode run (2026-12-06),
+    then passed; by 12:00 it had failed four times that day, always passing on a rerun. Count steps or instructions
+    instead of time, or widen the budget.
 
 - **IL2CPP for the Linux and Windows players** (lane B71 `frame-audit`, 2026-12-06). The players run on Mono (only
   the Mono Linux module is installed), and the update-frame spike is plain C# loops over bones, vertices and cloth
@@ -861,12 +862,21 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Pyreflies/Foliage rows changed settings while Classic, the field backdrop eased instead of snapping). Proof: the
   press picture matches `--look=classic` within 0.02-0.17/255 on saves 7/15/27; 20 presses at Kilika leak nothing.
   Resident in Classic: +0.06 ms player loop, +25 MB. Left:
-  - **The first switch to Classic** does 23.6 ms of main-thread work on the press frame at Kilika (once; later
-    presses stay under 16 ms; render thread and GPU show no spike). The lane's own diagnosis blamed an unnamed wait;
-    the review showed the profiler counter it used runs 4 frames late. Profile the press frame (`--live-look-markers`
-    on the player loop, not the lagged counter) and warm or spread what it builds.
+  - **The first switch to Classic** did 23.6 ms of main-thread work on the press frame at Kilika. Lane B75
+    `look-switch` (**landed 6c3a66e8**, 5d151183; Opus-high review: land with follow-ups, no fixes; owner check 73)
+    warms both looks after each room load (`LiveLookWarmup`): Remastered → Classic press 1 is now 12.0-13.7 ms. Left:
+    - Kilika Classic → Remastered press 1 is 14.3-17.3 ms (over 16 ms in 2 of 4 runs): ~5 ms in an uninstrumented
+      LateUpdate script (StateView3D/ClassicLibrary material swaps or the effects views) and ~4-6 ms first-use render
+      work (`FinishFrameRendering` 5.2 vs 1.0 ms). Instrument the LateUpdate behaviours and warm Remastered's first
+      frame (the `FFXU_SHADOWS` pass, the shadow map) while still in Classic.
+    - `LiveLookWarmup.QueueRoomMaterials` + `ShadowView.WarmRoom` took 9.6 ms on one frame in Luca (x-boss): bound
+      them per frame or defer them a few frames after a room load.
+    - EditMode test: F7 while Settings is closed, then `Show`: the Game/Graphics rows show the new look's labels.
+    - Isolated 20-38 ms player-loop frames away from any press (about 1 in 2200 frames, both looks, pinned too):
+      not from this lane; worth a profile.
   - The wipe view: designed in `docs/dev-tools.md`, not built.
-  - Settings › Game rows for remaster parts (KO'd fighters, Item pickups) should say "(Classic look)" in Classic.
+  - Settings › Game rows for remaster parts (KO'd fighters, Item pickups) say "(Classic look)" in Classic: done by
+    B75.
   - F7 while Settings › Controls waits for a key bind: done by B74 hotkey-capture (523c84bf).
   - R10 falling water must follow F7 (`LiveLook.Classic` / `Changed`) when it lands.
 - **Upscaling and anti-aliasing that work** (from B7's review, 2026-12-04). B7 hid its Upscaling and
@@ -961,6 +971,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 - **Pose capability bit 7** (ffx-multiplayer, 2026-12-06, PvP step 3, not merged yet): 0x80 = "not taking duels right
   now", meaningful only with 0x40 (PvP). It fills the capability byte, so a later capability needs a new Pose byte:
   keep FFXU's Pose length check lenient when we build one.
+- **Pose caps2, byte 39** (ffx-multiplayer, 2026-12-06, blitz-pvp 18e2957): 0x01 = Blitzball duels (channel 10),
+  0x02 = not taking challenges (only with 0x01). The caps byte and the Possess tail are always written when caps2 is;
+  Pose lengths seen are 29, 35, 36, 39 and 40. FFXU's rule when it builds a client: no upper length bound, ignore
+  unknown bytes, and drop channel 10 in v1. FFXU has no Pose reader yet.
 - **Battle sync: the turn timeout** (ffx-multiplayer, 2026-12-06, mod main b7cb616, turn-timeout race fix; no wire
   change; their `docs/design.md` §3.8, "The turn timeout, for every implementation"). Any battle client:
   - stops the owner's turn clock at the confirm, not at the next counted turn;

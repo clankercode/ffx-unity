@@ -58,8 +58,8 @@ The game UI bundles Lato Regular, copyright Łukasz Dziedzic, under the
 
 ## Standalone C# readers
 
-`game/FFXU.Game.Archive`, `game/FFXU.Game.Atel`, and the save field names
-in `game/FFXU.Game.Saves` adapt [Atel#](https://github.com/yutamago/ffx-atel-sharp)
+`FFXU.Game.Archive`, `FFXU.Game.Atel`, and the save field names in
+`FFXU.Game.Saves` (sources in `unity/FFXUnity/Assets/FFXU/Game/`) adapt [Atel#](https://github.com/yutamago/ffx-atel-sharp)
 from commit `eabe4b2`, under the MIT license below. The data readers and the
 Steam save container reader additionally port `ffx-kernel`, `ffx-monster`,
 `ffx-battle`, and `ffx-harness` from ffx-rust `0bdfabe4`, under
