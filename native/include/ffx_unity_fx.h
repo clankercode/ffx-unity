@@ -59,7 +59,7 @@ uint64_t ffxu_fx_cull_bypassed(void);
  * newest stored update when update < 0): an LE32 count, then count 32-byte
  * records: [u16 entry_index, u16 prog_index, u16 entry_id, u16 state_flags,
  * f32 px, py, pz, sx, sy, sz]. state_flags bits: 1 active, 2 has_objects,
- * 4 placed_by_matrix, 8 hidden. */
+ * 4 placed_by_matrix, 8 hidden, 16 ended (g_FpRun + 0x1d != 0, Fp_End). */
 int32_t ffxu_fx_fp_entries(ffxu_game *g, int64_t update, ffxu_buf *out);
 
 #endif
