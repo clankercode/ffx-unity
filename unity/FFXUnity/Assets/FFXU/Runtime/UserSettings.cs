@@ -211,6 +211,12 @@ namespace FFXU.Runtime
         // Command line: --dev-panel-scale=75%|100%|125%|150% (or 0.75..1.5).
         public float DeveloperPanelScale = DevPanelScale.DefaultMultiplier;
 
+        // lane B107 (drops-3d): Settings › Interface › "3D spoils". True (the default): battle results show slowly
+        // turning 3D models for dropped equipment (weapons and armour) in Remastered; Classic keeps them off unless
+        // the command line says --spoils-3d=on, which wins in both looks.
+        // Command line: --spoils-3d=on|off.
+        public bool Spoils3D = true;
+
         /// <remarks>The opening plays by default in every build (the owner, 2026-12-04); a saved value still wins.</remarks>
         public static UserSettings Load(string directory)
         {
@@ -294,6 +300,7 @@ namespace FFXU.Runtime
             run.UnfocusedFrameLimit = BackgroundPolicy.ParseUnfocusedFps(arg("unfocused-fps")) ?? UnfocusedFrameLimit;
             run.BattleCameras = Switch(arg("battle-cameras"), BattleCameras);
             run.ClickToMove = Switch(arg("click-to-move"), ClickToMove);
+            run.Spoils3D = Switch(arg("spoils-3d"), Spoils3D);
             run.MenuBackground = MenuBackground.WithOverrides(arg);
             run.Upscale = (Upscale ?? new Looks.Upscale.UpscaleSettings()).WithOverrides(arg, flag);
             if (Viewport.ParseCutsceneWidth(arg("cutscene-width")) is { } cap) run.CutsceneWidth = (int)cap;
