@@ -270,6 +270,28 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ALongReturnToThePreBattleRoomStillShowsTheScreen()
+        {
+            const string field = "/map/bsil/bsil00/", arena = "/btlmap/bsil/bsil07_a/";
+            var rule = new LoadingWaitRule();
+            rule.ShouldWait(field, field, true, false, false, false, false, 0);
+            rule.ShouldWait(arena, arena, true, true, false, false, false, 1);
+            // the results cover the restore for as long as they are up, however long
+            Assert.That(rule.ShouldWait(arena, field, true, false, true, false, false, 2), Is.False);
+            Assert.That(rule.ShouldWait(arena, field, true, false, true, false, false, 9), Is.False);
+            // closed: the grace counts from here, not from the room change
+            Assert.That(rule.ShouldWait(arena, field, true, false, false, false, false, 10), Is.False);
+            Assert.That(rule.ShouldWait(arena, field, true, false, false, false, false, 10 + LoadingWaitRule.ReturnGrace * 0.9),
+                Is.False, "a short restore after the results close is let off");
+            Assert.That(rule.ShouldWait(arena, field, true, false, false, false, false, 10 + LoadingWaitRule.ReturnGrace),
+                Is.True, "a restore that runs on (a slow import, a room-load hold) is a wait: no frozen battle frame");
+            // shown: the next return gets its own grace
+            rule.ShouldWait(field, field, true, false, false, false, false, 12);
+            rule.ShouldWait(arena, arena, true, true, false, false, false, 13);
+            Assert.That(rule.ShouldWait(arena, field, true, false, false, false, false, 14), Is.False, "flee: no results");
+        }
+
+        [Test]
         public void RealRoomChangeSetupAndMovieGuardsStillHold()
         {
             const string a = "/map/bsil/bsil00/", b = "/map/bsvr/bsvr00/";

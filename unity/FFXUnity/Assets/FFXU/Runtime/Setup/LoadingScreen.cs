@@ -128,7 +128,8 @@ namespace FFXU.Runtime.Setup
                 snapshot.World.Battle,
                 resultsCovering,
                 SetupFlow.Instance is { Covering: true },
-                MovieView.Instance is { PictureVisible: true });
+                MovieView.Instance is { PictureVisible: true },
+                Time.realtimeSinceStartupAsDouble);
             // Build during play too, so the next showcase can be instantiated before a wait begins.
             if (_view == null) { if (!waiting && !shown) return; Build(); }
             _view!.Tick(waiting, Time.realtimeSinceStartupAsDouble, world.Library, _memory);
