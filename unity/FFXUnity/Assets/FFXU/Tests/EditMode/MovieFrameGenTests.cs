@@ -332,5 +332,24 @@ namespace FFXU.Tests.EditMode
             Assert.That(gate.IsInFlight(10.0 + FFXU.Runtime.Media.MovieView.SeekGate.InFlight + 0.01), Is.False,
                 "a lost seekCompleted event must not leave FG disabled forever");
         }
+
+        [Test]
+        public void OpticalFlowDispatchCoversFullFlowBoundsAcrossOddAndStandardSizes()
+        {
+            var sizes = new[] { (1280, 720), (1920, 1080), (640, 480), (853, 481), (1281, 721), (1280, 540), (64, 64) };
+            foreach (var (w, h) in sizes)
+            {
+                int ofW = (w + 7) / 8;
+                int ofH = (h + 7) / 8;
+                for (int level = 0; level < MovieFrameGenerator.PyramidLevels; level++)
+                {
+                    var (gx, gy) = MovieFrameGenerator.OpticalFlowDispatchGroups(ofW, ofH);
+                    Assert.That(gx * 2, Is.GreaterThanOrEqualTo(ofW), $"{w}x{h} L{level} X coverage");
+                    Assert.That(gy * 2, Is.GreaterThanOrEqualTo(ofH), $"{w}x{h} L{level} Y coverage");
+                    ofW = Math.Max(1, (ofW + 1) / 2);
+                    ofH = Math.Max(1, (ofH + 1) / 2);
+                }
+            }
+        }
     }
 }

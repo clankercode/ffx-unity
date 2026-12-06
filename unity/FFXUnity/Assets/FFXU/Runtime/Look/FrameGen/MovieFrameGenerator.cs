@@ -20,6 +20,7 @@ namespace FFXU.Runtime.Looks.FrameGen
         private const int ScdOutputSlots = 8;
 
         private readonly CommandBuffer _cmd = new CommandBuffer { name = "FFXU Movie FSR3 FG" };
+        private readonly int[] _int2 = new int[2];
 
         // 2-slot ping-pong color history (source resolution, e.g. 1280x720)
         private readonly RenderTexture?[] _colorHistory = new RenderTexture?[2];
@@ -215,6 +216,16 @@ namespace FFXU.Runtime.Looks.FrameGen
             return true;
         }
 
+        internal static (int X, int Y) OpticalFlowDispatchGroups(int flowWidth, int flowHeight) =>
+            (Math.Max(1, (flowWidth + 1) / 2), Math.Max(1, (flowHeight + 1) / 2));
+
+        private void SetInt2(CommandBuffer cmd, ComputeShader cs, int id, int x, int y)
+        {
+            _int2[0] = x;
+            _int2[1] = y;
+            cmd.SetComputeIntParams(cs, id, _int2);
+        }
+
         private void RecordPrepareLumaAndScd(CommandBuffer cmd, RenderTexture currColor, int currIdx)
         {
             var ofCs = MovieFrameGenResources.OpticalFlow!;
@@ -223,7 +234,7 @@ namespace FFXU.Runtime.Looks.FrameGen
             var prevHistIn = _histParity == 0 ? _scdPrevHistA! : _scdPrevHistB!;
             var prevHistOut = _histParity == 0 ? _scdPrevHistB! : _scdPrevHistA!;
 
-            cmd.SetComputeIntParams(ofCs, MovieFrameGenResources.IdInputSize, _width, _height);
+            SetInt2(cmd, ofCs, MovieFrameGenResources.IdInputSize, _width, _height);
             cmd.SetComputeIntParam(ofCs, MovieFrameGenResources.IdFrameIndex, (int)_ofFrameIndex);
             cmd.SetComputeFloatParam(ofCs, MovieFrameGenResources.IdInputIsLinear, colorIsLinear ? 1f : 0f);
             cmd.SetComputeFloatParam(ofCs, MovieFrameGenResources.IdScdThreshold, MovieFrameGenSettings.DefaultScdThreshold);
@@ -240,8 +251,8 @@ namespace FFXU.Runtime.Looks.FrameGen
             {
                 var src = _lumaPyramids[currIdx][level]!;
                 var dst = _lumaPyramids[currIdx][level + 1]!;
-                cmd.SetComputeIntParams(ofCs, MovieFrameGenResources.IdLumaSize, src.width, src.height);
-                cmd.SetComputeIntParams(ofCs, MovieFrameGenResources.IdNextLumaSize, dst.width, dst.height);
+                SetInt2(cmd, ofCs, MovieFrameGenResources.IdLumaSize, src.width, src.height);
+                SetInt2(cmd, ofCs, MovieFrameGenResources.IdNextLumaSize, dst.width, dst.height);
                 cmd.SetComputeTextureParam(ofCs, MovieFrameGenResources.KDownsampleLuma2x, MovieFrameGenResources.IdLumaCurr, src);
                 cmd.SetComputeTextureParam(ofCs, MovieFrameGenResources.KDownsampleLuma2x, MovieFrameGenResources.IdLumaOut, dst);
                 cmd.DispatchCompute(ofCs, MovieFrameGenResources.KDownsampleLuma2x, (dst.width + 7) / 8, (dst.height + 7) / 8, 1);
@@ -254,8 +265,8 @@ namespace FFXU.Runtime.Looks.FrameGen
             cmd.DispatchCompute(ofCs, MovieFrameGenResources.KClearScdBuffers, (ScdHistogramBins + 255) / 256, 1, 1);
 
             // 4. GenerateSCDHistogram (AMD 3x3 spatial cells x 256 bins)
-            int strataWidth = (_width / 4) / 3;
-            int scdDispatchX = Math.Max(1, (strataWidth + 31) / 32);
+            int cellW = _width / 3;
+            int scdDispatchX = Math.Max(1, ((cellW / 4) + 31) / 32);
             cmd.SetComputeTextureParam(ofCs, MovieFrameGenResources.KGenerateScdHistogram, MovieFrameGenResources.IdLumaCurr, _lumaPyramids[currIdx][0]!);
             cmd.SetComputeBufferParam(ofCs, MovieFrameGenResources.KGenerateScdHistogram, MovieFrameGenResources.IdScdHistogram, _scdHistogram!);
             cmd.DispatchCompute(ofCs, MovieFrameGenResources.KGenerateScdHistogram, scdDispatchX, 16, 9);
@@ -271,7 +282,7 @@ namespace FFXU.Runtime.Looks.FrameGen
             // 6. ComputeLumaMad on level-3 luma (160x90) -> updates cut flag in _scdOutput[4]
             var madCurr = _lumaPyramids[currIdx][3]!;
             var madPrev = _lumaPyramids[prevIdx][3]!;
-            cmd.SetComputeIntParams(ofCs, MovieFrameGenResources.IdLumaSize, madCurr.width, madCurr.height);
+            SetInt2(cmd, ofCs, MovieFrameGenResources.IdLumaSize, madCurr.width, madCurr.height);
             cmd.SetComputeTextureParam(ofCs, MovieFrameGenResources.KComputeLumaMad, MovieFrameGenResources.IdLumaCurr, madCurr);
             cmd.SetComputeTextureParam(ofCs, MovieFrameGenResources.KComputeLumaMad, MovieFrameGenResources.IdLumaPrev, madPrev);
             cmd.SetComputeBufferParam(ofCs, MovieFrameGenResources.KComputeLumaMad, MovieFrameGenResources.IdScdOutput, _scdOutput!);
@@ -295,15 +306,16 @@ namespace FFXU.Runtime.Looks.FrameGen
                 var flowF = _flowFiltered[level]!;
 
                 cmd.SetComputeIntParam(ofCs, MovieFrameGenResources.IdPyramidLevel, level);
-                cmd.SetComputeIntParams(ofCs, MovieFrameGenResources.IdLumaSize, lumaC.width, lumaC.height);
-                cmd.SetComputeIntParams(ofCs, MovieFrameGenResources.IdOfSize, flowS.width, flowS.height);
+                SetInt2(cmd, ofCs, MovieFrameGenResources.IdLumaSize, lumaC.width, lumaC.height);
+                SetInt2(cmd, ofCs, MovieFrameGenResources.IdOfSize, flowS.width, flowS.height);
 
-                // Search (each threadgroup handles 16x16 luma pixels = 2x2 blocks of 8x8)
+                // Search (each threadgroup handles 2x2 optical-flow blocks = 16x16 luma pixels; cover full flowS bounds)
+                var (ofGroupsX, ofGroupsY) = OpticalFlowDispatchGroups(flowS.width, flowS.height);
                 cmd.SetComputeTextureParam(ofCs, MovieFrameGenResources.KComputeOpticalFlowV5, MovieFrameGenResources.IdLumaCurr, lumaC);
                 cmd.SetComputeTextureParam(ofCs, MovieFrameGenResources.KComputeOpticalFlowV5, MovieFrameGenResources.IdLumaPrev, lumaP);
                 cmd.SetComputeTextureParam(ofCs, MovieFrameGenResources.KComputeOpticalFlowV5, MovieFrameGenResources.IdFlowOut, flowS);
                 cmd.SetComputeBufferParam(ofCs, MovieFrameGenResources.KComputeOpticalFlowV5, MovieFrameGenResources.IdScdOutput, _scdOutput!);
-                cmd.DispatchCompute(ofCs, MovieFrameGenResources.KComputeOpticalFlowV5, (lumaC.width + 15) / 16, (lumaC.height + 15) / 16, 1);
+                cmd.DispatchCompute(ofCs, MovieFrameGenResources.KComputeOpticalFlowV5, ofGroupsX, ofGroupsY, 1);
 
                 // 3x3 vector-median filter
                 cmd.SetComputeTextureParam(ofCs, MovieFrameGenResources.KFilterOpticalFlowV5, MovieFrameGenResources.IdFlowIn, flowS);
@@ -314,8 +326,8 @@ namespace FFXU.Runtime.Looks.FrameGen
                 if (level > 0)
                 {
                     var nextFlowS = _flowScratch[level - 1]!;
-                    cmd.SetComputeIntParams(ofCs, MovieFrameGenResources.IdOfSize, nextFlowS.width, nextFlowS.height);
-                    cmd.SetComputeIntParams(ofCs, MovieFrameGenResources.IdCoarseOfSize, flowF.width, flowF.height);
+                    SetInt2(cmd, ofCs, MovieFrameGenResources.IdOfSize, nextFlowS.width, nextFlowS.height);
+                    SetInt2(cmd, ofCs, MovieFrameGenResources.IdCoarseOfSize, flowF.width, flowF.height);
                     cmd.SetComputeTextureParam(ofCs, MovieFrameGenResources.KScaleOpticalFlowV5, MovieFrameGenResources.IdLumaCurr, lumaC);
                     cmd.SetComputeTextureParam(ofCs, MovieFrameGenResources.KScaleOpticalFlowV5, MovieFrameGenResources.IdLumaPrev, lumaP);
                     cmd.SetComputeTextureParam(ofCs, MovieFrameGenResources.KScaleOpticalFlowV5, MovieFrameGenResources.IdFlowIn, flowF);
@@ -331,8 +343,8 @@ namespace FFXU.Runtime.Looks.FrameGen
             int ofH = finalFlow.height;
             bool colorIsLinear = UpscalerResources.IsLinearSampled(_colorFormat);
 
-            cmd.SetComputeIntParams(fiCs, MovieFrameGenResources.IdDisplaySize, _width, _height);
-            cmd.SetComputeIntParams(fiCs, MovieFrameGenResources.IdOfSize, ofW, ofH);
+            SetInt2(cmd, fiCs, MovieFrameGenResources.IdDisplaySize, _width, _height);
+            SetInt2(cmd, fiCs, MovieFrameGenResources.IdOfSize, ofW, ofH);
             cmd.SetComputeVectorParam(fiCs, MovieFrameGenResources.IdOpticalFlowScale, new Vector4(1f / _width, 1f / _height, 0f, 0f));
             cmd.SetComputeIntParam(fiCs, MovieFrameGenResources.IdFrameIndexSinceReset, (int)_fiFrameIndex);
             cmd.SetComputeIntParam(fiCs, MovieFrameGenResources.IdInterpMode, interpMode);

@@ -77,8 +77,8 @@ RWTexture2D<int2> _FlowOut;
 RWStructuredBuffer<uint> _ScdHistogram;
 StructuredBuffer<float> _ScdPrevHistIn;
 RWStructuredBuffer<float> _ScdPrevHistOut;
-RWStructuredBuffer<uint> _ScdTemp;
-RWStructuredBuffer<uint> _ScdOutput;
+globallycoherent RWStructuredBuffer<uint> _ScdTemp;
+globallycoherent RWStructuredBuffer<uint> _ScdOutput;
 
 #define SCD_SLOT_DIVERGENCE 0
 #define SCD_SLOT_HISTORY    1
@@ -324,11 +324,13 @@ void ComputeSCDDivergence(uint3 iGlobalId : SV_DispatchThreadID,
         float resFloat = 1.0 - exp(-(abs(sum.x) + abs(sum.y)));
         uint resUInt = (uint)((resFloat / HistogramCount) * Factor);
         InterlockedAdd(_ScdTemp[iGlobalId.y], resUInt);
+        AllMemoryBarrier();
 
         uint oldFinished;
         InterlockedAdd(_ScdOutput[SCD_SLOT_COMPLETED], 1u, oldFinished);
         if (oldFinished == WhereToStop)
         {
+            AllMemoryBarrier();
             uint r0 = _ScdTemp[0];
             uint r1 = _ScdTemp[1];
             uint r2 = _ScdTemp[2];

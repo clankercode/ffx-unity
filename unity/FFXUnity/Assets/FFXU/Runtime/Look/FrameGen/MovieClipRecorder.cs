@@ -111,9 +111,10 @@ namespace FFXU.Runtime.Looks.FrameGen
             });
         }
 
-        /// <summary>Blocks up to <paramref name="timeoutMs"/> waiting for background JPEG writes to finish.</summary>
+        /// <summary>Blocks up to <paramref name="timeoutMs"/> waiting for pending GPU readbacks and background JPEG writes to finish.</summary>
         public void Flush(int timeoutMs = 15000)
         {
+            AsyncGPUReadback.WaitAllRequests();
             double deadline = Time.realtimeSinceStartupAsDouble + timeoutMs * 0.001;
             while (PendingWrites > 0 && Time.realtimeSinceStartupAsDouble < deadline)
                 Thread.Sleep(10);
