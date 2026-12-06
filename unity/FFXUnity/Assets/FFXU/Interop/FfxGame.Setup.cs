@@ -35,15 +35,37 @@ namespace FFXU.Interop
         private static extern int ffxu_setup_import_all([MarshalAs(UnmanagedType.LPUTF8Str)] string game,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string cache, SetupProgress? progress, out NativeMethods.Buffer result);
 
+        // IL2CPP (lane B78) can only hand native code a static method marked [MonoPInvokeCallback]: an instance
+        // delegate (SetupWorkProgress.Report) is refused there. The native call runs the callback before it returns,
+        // so one static thunk forwards to the caller's delegate; the lock keeps two setup calls from sharing it.
+        private static readonly object ProgressGate = new object();
+        private static SetupProgress? _progressTarget;
+        private static readonly SetupProgress ProgressThunk = ForwardProgress;
+
+        [AOT.MonoPInvokeCallback(typeof(SetupProgress))]
+        private static void ForwardProgress(uint stage, ulong done, ulong total) => _progressTarget?.Invoke(stage, done, total);
+
+        private static T WithProgress<T>(SetupProgress? progress, Func<SetupProgress?, T> call)
+        {
+            if (progress == null) return call(null);
+            lock (ProgressGate)
+            {
+                _progressTarget = progress;
+                try { return call(ProgressThunk); }
+                finally { _progressTarget = null; }
+            }
+        }
+
         public static void ImportClassicForSetup(string game, string cache, SetupProgress progress)
         {
-            string error = SetupJson<SetupOpenResult>(ffxu_setup_import_all(game, cache, progress, out var result), result).error;
+            string error = WithProgress(progress, thunk =>
+                SetupJson<SetupOpenResult>(ffxu_setup_import_all(game, cache, thunk, out var result), result)).error;
             if (error.Length > 0) throw new System.IO.IOException(error);
         }
 
         // No live Game handle. These calls and JsonUtility.FromJson can run on a worker.
         public static SetupCheck CheckInstallation(string game, string cache, SetupProgress? progress = null) =>
-            SetupJson<SetupCheck>(ffxu_game_check(game, cache, progress, out var result), result);
+            WithProgress(progress, thunk => SetupJson<SetupCheck>(ffxu_game_check(game, cache, thunk, out var result), result));
 
         public static string OpenClassicForSetup(string game, string cache) =>
             SetupJson<SetupOpenResult>(ffxu_setup_classic_open(game, cache, out var result), result).error;
