@@ -260,6 +260,13 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   `.scratch/build-lock.log`; use them (and the holder lines in a wait message) rather than guessing. Lane B105
   `build-speed` owns `tools/unity.sh`, `tools/shared.sh`, `tools/xleft.sh` and `tools/release.sh` and reads those
   files; don't change those four scripts in your own lane.
+- **Fix the general problem, not the one room (the owner, 2026-12-06).** "With anything like this, we should treat
+  it as a general problem rather than one off isolated." A bug seen in one room, boss or menu (flames set up again
+  and again on map 65, then the same on klyt03) is a symptom of a shared cause. Find the mechanism, fix it for every
+  room it can reach, and add a check that would catch it anywhere: a census over all rooms, a self-test that walks
+  several rooms, or an EditMode rule test. Don't add the next room to a list. Report the audit's numbers (rooms
+  checked, rooms affected before and after). If the general fix is too big for your lane, fix what you can, say so
+  in REPORT.md, and name the general fix as a follow-up.
 
 ## Definition of done (a lane's deliverable)
 

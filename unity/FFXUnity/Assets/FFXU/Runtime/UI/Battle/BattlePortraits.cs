@@ -543,10 +543,10 @@ namespace FFXU.Runtime.UI.Battle
             for (int i = 0; i < v.BattlerCount; i++)
             {
                 var o = v.Battlers[i];
-                if (o.Slot < 0 || !o.Shown || o.Dead) continue;
+                if (o.Slot < 0 || o.Dead) continue;
                 foreach (var other in s.Actors)
                 {
-                    if (other.Slot != o.Slot) continue;
+                    if (other.Slot != o.Slot || !GameStateView.Drawn(other)) continue;
                     if (o.Monster) { _foesAt += GameStateView.FieldPoint(other.Position); _foeCount++; }
                     else { _partyAt += GameStateView.FieldPoint(other.Position); _partyCount++; }
                     break;
@@ -562,22 +562,43 @@ namespace FFXU.Runtime.UI.Battle
             return false;
         }
 
+        /// <summary>
+        /// Lane B92: why a battler cannot be drawn into its CTB avatar cell yet, or null when ready to frame and draw.
+        /// Never checks <see cref="BattlerInfo.Shown"/> (<c>+0xdd2</c>, <c>STAT_EXIST_FLAG</c>), which minion scripts
+        /// such as Sinspawn Echuilles's Sinscales clear so defeating the boss ends the battle; visibility comes from
+        /// the field actor (<see cref="GameStateView.Drawn"/>) and its posed Unity model, leaving the initial only as a
+        /// brief fallback while the model loads and skins.
+        /// </summary>
+        internal static string? BlockReason(BattlerInfo? b, bool hasModel, bool modelActive, bool hasActor, bool actorDrawn, bool hasDraws, double modelAge)
+        {
+            if (b == null || b.Slot < 0) return "no battler";
+            if (!hasModel) return "no model";
+            if (!modelActive) return "model not drawn";
+            if (!hasActor) return "no actor";
+            if (!actorDrawn) return "hidden";
+            if (!hasDraws) return "nothing to draw";
+            if (modelAge < 0.25) return "new";
+            return null;
+        }
+
         private bool DrawCell(CommandBuffer cmd, StateView3D world, int cell, Snapshot s, BattleView v, double now)
         {
             ref var c = ref _cells[cell];
-            if (v.Find(c.Battler) is not { Slot: >= 0 } b) return Skip(ref c, "no battler");
-            if (!b.Shown) return Skip(ref c, "not shown");
-            if (world.ActorModel((ushort)b.Slot) is not { } model || model.Parts.Count == 0) return Skip(ref c, "no model");
-            if (!model.Root.activeInHierarchy) return Skip(ref c, "model not drawn");
+            var b = v.Find(c.Battler);
+            if (b == null || b.Slot < 0) return Skip(ref c, "no battler");
+            var model = world.ActorModel((ushort)b.Slot);
+            bool hasModel = model != null && model.Parts.Count > 0;
+            bool modelActive = hasModel && model!.Root.activeInHierarchy;
             Actor? actor = null;
             foreach (var a in s.Actors) if (a.Slot == b.Slot) { actor = a; break; }
-            if (actor == null) return Skip(ref c, "no actor");
-            if (!GameStateView.Drawn(actor)) return Skip(ref c, "hidden");
-            var list = ListOf(model, now);
+            bool actorDrawn = actor != null && GameStateView.Drawn(actor);
+            if (BlockReason(b, hasModel, modelActive, actor != null, actorDrawn, true, 1.0) is { } preWhy)
+                return Skip(ref c, preWhy);
+            var list = ListOf(model!, now);
             // a model is skinned when a camera first draws it: its first frames have nothing to show
-            if (list.Draws.Count == 0) return Skip(ref c, "nothing to draw");
-            if (now - list.First < 0.25) return Skip(ref c, "new");
-            if (!Aim(actor, b, model, list, out var centre, out var direction, out float radius, out float close)) return Skip(ref c, "no framing");
+            if (BlockReason(b, true, true, true, true, list.Draws.Count > 0, now - list.First) is { } postWhy)
+                return Skip(ref c, postWhy);
+            if (!Aim(actor!, b, model!, list, out var centre, out var direction, out float radius, out float close)) return Skip(ref c, "no framing");
             c.Close = close; c.Path = _path; c.Box = _box; c.HeadIn = _headIn;
             if (c.Framed && (centre - c.Centre).sqrMagnitude < 2.25f * c.Radius * c.Radius)
             {

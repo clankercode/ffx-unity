@@ -103,6 +103,18 @@ pub const WATER_MAP: u8 = 8;
 const BTL_ACTION_DEPTH: u32 = 0x023c_c092;
 const BTL_LEVELS: u32 = 0x0133_c950;
 const BTL_LEVEL: u32 = 0xf0;
+/// The target window's lists (`TOBtlMakeTargetTargetBit`, `ffx_system::tolib`,
+/// lane B92): group mode (`0x0133_d0e0`: 0 single/ordered, 1 group, 2 whole
+/// side, 3 self), party count (`u16 0x0133_d17c`, <= 20) + masks
+/// (`[u32; 20]` at `0x0133_d180`), monster count (`u16 0x0133_d1d0`, <= 8) +
+/// masks (`[u32; 8]` at `0x0133_d1d4`).
+const TARGET_MODE: u32 = 0x0133_d0e0;
+const TARGET_PARTY_COUNT: u32 = 0x0133_d17c;
+const TARGET_PARTY_LIST: u32 = 0x0133_d180;
+const TARGET_MONSTER_COUNT: u32 = 0x0133_d1d0;
+const TARGET_MONSTER_LIST: u32 = 0x0133_d1d4;
+pub const MAX_PARTY_TARGETS: usize = 20;
+pub const MAX_MONSTER_TARGETS: usize = 8;
 /// The most cells kept (the weapon lists' 200).
 pub const LIST_CELLS: usize = 200;
 /// Where the command checks keep their locals (beside [`FRAME_AT`]'s).
@@ -468,6 +480,12 @@ pub struct View {
     pub kana: bool,
     /// The open command list, `None` without one.
     pub list: Option<List>,
+    /// Lane B92: true while `STATUS == 1` (active combat), false while ending
+    /// (`STATUS >= 2`) or outside battle.
+    pub battle_active: bool,
+    /// Lane B92: the game's live target lists (`TOBtlMakeTargetTargetBit`)
+    /// while active combat has a target pick open (`kind == 1`), else `None`.
+    pub targets: Option<TargetLists>,
     /// Under water now ([`WATER_BATTLE`], [`WATER_FIELD`], [`WATER_EVENT`],
     /// [`WATER_MAP`]; lane R8), read in and out of battles.
     pub water: u8,
@@ -482,6 +500,17 @@ pub struct View {
     /// `g_BtlCountsBattle` (`0x02310ea0`, populated as monsters die during the
     /// battle so 3D models can pre-import before the results screen opens).
     pub spoil_models: Vec<u16>,
+}
+
+/// The game's live target lists (`TOBtlMakeTargetTargetBit`, lane B92).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TargetLists {
+    /// `0x0133_d0e0` (0 single/ordered, 1 group, 2 whole side, 3 self).
+    pub mode: u8,
+    /// `0x0133_d180[0..P]`, each entry a battler bitmask in cursor order.
+    pub party: Vec<u32>,
+    /// `0x0133_d1d4[0..M]`, each entry a battler bitmask in cursor order.
+    pub monsters: Vec<u32>,
 }
 
 impl Default for View {
@@ -503,6 +532,8 @@ impl Default for View {
             gear: Vec::new(),
             kana: false,
             list: None,
+            battle_active: false,
+            targets: None,
             water: 0,
             cursor_type: 0,
             spoil_models: Vec::new(),
@@ -853,12 +884,36 @@ fn command_list(mem: &mut impl Mem) -> Option<List> {
     })
 }
 
+/// The game's live target lists while a target pick is open (`kind == 1`,
+/// matching `ffx-state`'s `BattleTarget::open`).
+fn target_lists(mem: &impl Mem) -> Option<TargetLists> {
+    let depth = mem.read::<i8>(BTL_ACTION_DEPTH);
+    if depth < 0 {
+        return None;
+    }
+    let w = BTL_LEVELS + u32::from(depth.min(7).cast_unsigned()) * BTL_LEVEL;
+    if mem.read::<u8>(w + 2) != 1 {
+        return None;
+    }
+    let mode = u8::try_from(mem.read::<u32>(TARGET_MODE).min(u32::from(u8::MAX))).unwrap_or(0);
+    let party_count = usize::from(mem.read::<u16>(TARGET_PARTY_COUNT)).min(MAX_PARTY_TARGETS);
+    let monster_count = usize::from(mem.read::<u16>(TARGET_MONSTER_COUNT)).min(MAX_MONSTER_TARGETS);
+    let party = (0..party_count)
+        .map(|k| mem.read::<u32>(TARGET_PARTY_LIST + 4 * u32::try_from(k).unwrap_or(0)))
+        .collect();
+    let monsters = (0..monster_count)
+        .map(|k| mem.read::<u32>(TARGET_MONSTER_LIST + 4 * u32::try_from(k).unwrap_or(0)))
+        .collect();
+    Some(TargetLists { mode, party, monsters })
+}
+
 /// The view of the game's memory now. `overkills` is carried from update to
 /// update of one battle.
 pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> View {
     let mut mem = Overlay::new(source);
     let top = CHR_TOP.get(&mem);
-    if STATUS.get(&mem) == 0 || top == 0 || mem.read::<u32>(CTB_BASE) == 0 {
+    let status = STATUS.get(&mem);
+    if status == 0 || top == 0 || mem.read::<u32>(CTB_BASE) == 0 {
         *overkills = Overkills::default();
         return View {
             update,
@@ -869,6 +924,7 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
             ..View::default()
         };
     }
+    let battle_active = status == 1;
     for i in FIRST_MONSTER..ACTORS {
         let a = ms_get_chr(&mem, i);
         let bit = 1u32 << i;
@@ -918,7 +974,8 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
     profile::add(profile::LEFT, left_started);
     // in an overlay of its own: the checks' lists and locals stay out of the order's ports
     let list_started = profile::start();
-    let command_list = command_list(&mut Overlay::new(source));
+    let command_list = if battle_active { command_list(&mut Overlay::new(source)) } else { None };
+    let targets = if battle_active { target_lists(&mem) } else { None };
     profile::add(profile::LIST, list_started);
     // the order as it stands: the port without the menu command
     MENU_COMMAND_SET.set(&mut mem, 0);
@@ -951,6 +1008,8 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
         gear,
         kana,
         list: command_list,
+        battle_active,
+        targets,
         water: water(&mem, true),
         cursor_type,
         spoil_models: spoil_models(&mem),
@@ -997,8 +1056,8 @@ fn water<M: Mem>(mem: &M, battle: bool) -> u8 {
 }
 
 pub const MAGIC: u32 = u32::from_le_bytes(*b"FXBV");
-pub const VERSION: u16 = 4;
-const HEADER: usize = 72;
+pub const VERSION: u16 = 5;
+const HEADER: usize = 76;
 const BATTLER: usize = 72;
 const GEAR: usize = 8;
 const CELL: usize = 12;
@@ -1011,6 +1070,9 @@ const COMPARE: usize = 4 + 2 * PIECE;
 #[must_use]
 pub fn encode(v: &View) -> Vec<u8> {
     let (action, rank) = v.preview.unwrap_or((Action::NONE, 0));
+    let target_words = v.targets.as_ref().map_or(0, |t| {
+        t.party.len().min(MAX_PARTY_TARGETS) + t.monsters.len().min(MAX_MONSTER_TARGETS)
+    });
     let mut b = Vec::with_capacity(
         HEADER
             + BATTLER * v.battlers.len()
@@ -1019,7 +1081,8 @@ pub fn encode(v: &View) -> Vec<u8> {
             + 4 * WINDOW_ROWS
             + GEAR * v.gear.len()
             + CELL * v.list.as_ref().map_or(0, |l| l.cells.len())
-            + COMPARE,
+            + COMPARE
+            + 4 * target_words,
     );
     b.extend(MAGIC.to_le_bytes());
     b.extend(VERSION.to_le_bytes());
@@ -1066,6 +1129,17 @@ pub fn encode(v: &View) -> Vec<u8> {
     b.extend([CELL as u8, list.page]);
     // version 4 (lane B80): the gear comparison block after the cells, when the list has one
     b.extend([u8::from(list.compare.is_some()), COMPARE as u8, PIECE as u8, 0]);
+    // version 5 (lane B92): the game's live target lists and active-battle bit
+    let (p_count, m_count, t_mode, t_flags) = match &v.targets {
+        Some(t) => (
+            u8::try_from(t.party.len().min(MAX_PARTY_TARGETS)).unwrap_or(0),
+            u8::try_from(t.monsters.len().min(MAX_MONSTER_TARGETS)).unwrap_or(0),
+            t.mode,
+            1u8 | (u8::from(v.battle_active) << 1),
+        ),
+        None => (0, 0, 0, u8::from(v.battle_active) << 1),
+    };
+    b.extend([p_count, m_count, t_mode, t_flags]);
     debug_assert_eq!(b.len(), HEADER);
     for x in &v.battlers {
         let start = b.len();
@@ -1121,6 +1195,14 @@ pub fn encode(v: &View) -> Vec<u8> {
             }
         }
     }
+    if let Some(t) = &v.targets {
+        for &mask in t.party.iter().take(MAX_PARTY_TARGETS) {
+            b.extend(mask.to_le_bytes());
+        }
+        for &mask in t.monsters.iter().take(MAX_MONSTER_TARGETS) {
+            b.extend(mask.to_le_bytes());
+        }
+    }
     b
 }
 
@@ -1173,6 +1255,28 @@ pub fn self_check_running<A: AsRef<std::ffi::OsStr>>(args: impl IntoIterator<Ite
 pub fn first_turn_menu<S: Source>(source: &S) -> bool {
     let mem = Overlay::new(source);
     STATUS.get(&mem) != 0 && CHR_TOP.get(&mem) != 0 && mem.read::<i8>(BTL_ACTION_DEPTH) == 0
+}
+
+/// Developer shortcut (lane B92): ends the active battle as a victory through the
+/// game's own end-of-battle path (`Native_7034_BtlSetEndForced(2)`): sets
+/// `END_FORCED` (`0x0112_c9f1`) to 2 (normal victory) and advances `STATUS`
+/// (`0x0112_a8e0`) from 1 to 2, letting `MsBattleProcess_Status` run the game's
+/// normal end sequence (sound/camera/effect waits, victory poses, results, and
+/// `AtelBattleEndCallback`). Never edits HP or actor records. Refused outside an
+/// active battle (`STATUS != 1`).
+pub fn win_battle(mem: &mut impl Mem) -> Result<String, String> {
+    let status = STATUS.get(mem);
+    if status == 0 {
+        return Err("battle win refused: not in a battle".into());
+    }
+    if status != 1 {
+        return Err(format!(
+            "battle win refused: battle is not active (status {status})"
+        ));
+    }
+    ffx_battle::menu::bridge::END_FORCED.set(mem, 2);
+    STATUS.set(mem, 2);
+    Ok("battle win: ended through game end-of-battle path (END_FORCED=2)".into())
 }
 
 /// The self-check's full Overdrive gauge (lane B21, the Overdrive proof): sets
@@ -1471,9 +1575,10 @@ mod tests {
         let turns = &b[HEADER + 4 * BATTLER..];
         assert_eq!((turns[4], turns[6]), (20, 3));
         assert_eq!((b[4], b[34], b[42], b[43], b[48]), (VERSION as u8, 0, 0, 8, 16));
-        // no command list open, so no gear comparison either (lane B80)
+        // no command list open, so no gear comparison (lane B80) or target lists (lane B92) either
         assert_eq!((b[52], b[64], b[66]), (0, 0, CELL as u8));
         assert_eq!(&b[68..72], &[0, COMPARE as u8, PIECE as u8, 0]);
+        assert_eq!(&b[72..76], &[0, 0, 0, 2]);
     }
 
     #[test]
@@ -1631,7 +1736,7 @@ mod tests {
         assert_eq!(l.cells[2].usable, -4, "an empty cell is drawn as nothing");
         assert_eq!(l.page, 6, "level 1 is a main page command's own list");
         let b = encode(&v);
-        assert_eq!(b[67], 6, "the page in the header's last byte");
+        assert_eq!(b[67], 6, "the page at header byte 67");
         assert_eq!(&b[52..60], [1, 1, 0, 6, 0, 2, 4, 2]);
         assert_eq!((u16::from_le_bytes([b[62], b[63]]), u16::from_le_bytes([b[64], b[65]])), (3, 5));
         let at = b.len() - 5 * CELL;
@@ -1919,5 +2024,68 @@ mod tests {
         assert_eq!(spoil_models_into(&many, &mut out), MAX_SPOIL_MODELS);
         assert_eq!(out, [0x4001, 0x4002, 0x4003, 0x4004, 0x4005, 0x4006, 0x4007, 0x4008]);
         assert_eq!(spoil_models_into(&View::default(), &mut out), 0, "nothing outside a battle");
+    }
+
+    fn win_battle_sets_end_forced_and_advances_status_only_when_active() {
+        let m = Fake::default();
+        assert!(win_battle(&mut Overlay::new(&m)).is_err(), "not in battle");
+        m.put(0x0112_a8e0, &[2]);
+        assert!(win_battle(&mut Overlay::new(&m)).is_err(), "already ending");
+        m.put(0x0112_a8e0, &[1]);
+        let mut mem = Overlay::new(&m);
+        let msg = win_battle(&mut mem).expect("active battle");
+        assert!(msg.contains("END_FORCED=2"), "{msg}");
+        assert_eq!(mem.read::<u8>(0x0112_c9f1), 2);
+        assert_eq!(mem.read::<u8>(0x0112_a8e0), 2);
+    }
+
+    #[test]
+    fn target_lists_encode_v5_and_hide_when_battle_is_ending() {
+        let m = battle();
+        // Clear +0xdd2 (STAT_EXIST_FLAG) on monster 21 (like Sinscales in Echuilles)
+        m.put(TOP + 21 * SIZE + 0xdd2, &[0]);
+        // Open target pick at depth 1 (kind == 1)
+        m.put(BTL_ACTION_DEPTH, &[1]);
+        m.put(BTL_LEVELS + BTL_LEVEL + 2, &[1]);
+        m.u32(TARGET_MODE, 0);
+        m.put(TARGET_PARTY_COUNT, &2u16.to_le_bytes());
+        m.u32(TARGET_PARTY_LIST, 1 << 0);
+        m.u32(TARGET_PARTY_LIST + 4, 1 << 1);
+        m.put(TARGET_MONSTER_COUNT, &2u16.to_le_bytes());
+        // Game cursor order puts monster 21 (with +0xdd2 == 0) ahead of monster 20
+        m.u32(TARGET_MONSTER_LIST, 1 << 21);
+        m.u32(TARGET_MONSTER_LIST + 4, 1 << 20);
+
+        let v = read(&m, 42, &mut Overkills::default());
+        assert!(v.in_battle && v.battle_active);
+        let t = v.targets.as_ref().expect("target lists read when kind == 1");
+        assert_eq!(t.mode, 0);
+        assert_eq!(t.party, [1 << 0, 1 << 1]);
+        assert_eq!(t.monsters, [1 << 21, 1 << 20]);
+        // Monster 21 is still present in v.battlers with bit 0x10 clear
+        let m21 = v.battlers.iter().find(|b| b.index == 21).expect("monster 21");
+        assert_eq!(m21.flags & 0x10, 0);
+
+        let b = encode(&v);
+        assert_eq!(u16::from_le_bytes([b[4], b[5]]), VERSION);
+        assert_eq!(u16::from_le_bytes([b[6], b[7]]) as usize, HEADER);
+        assert_eq!((b[72], b[73], b[74], b[75]), (2, 2, 0, 3));
+        let tail = &b[b.len() - 16..];
+        let words: Vec<u32> = tail
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| u32::from_le_bytes(*c))
+            .collect();
+        assert_eq!(words, [1 << 0, 1 << 1, 1 << 21, 1 << 20]);
+
+        // Once battle status advances to 2 (ending via win_battle), battle_active is false
+        // and neither command list nor target lists are exposed.
+        m.put(0x0112_a8e0, &[2]);
+        let ending = read(&m, 43, &mut Overkills::default());
+        assert!(ending.in_battle && !ending.battle_active);
+        assert!(ending.list.is_none() && ending.targets.is_none());
+        let eb = encode(&ending);
+        assert_eq!((eb[72], eb[73], eb[74], eb[75]), (0, 0, 0, 0));
     }
 }
