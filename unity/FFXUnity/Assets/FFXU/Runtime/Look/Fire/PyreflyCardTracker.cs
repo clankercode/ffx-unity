@@ -1,0 +1,678 @@
+// FFXU (lane intro-pyreflies): zero-GC extraction and frame-to-frame matching of the opening scene's
+// native pyrefly effect cards (znkd06-fp5, znkd06-fp6, znkd06-fp17) from EffectDrawView.Frame.
+#nullable enable
+using System;
+using FFXU.Runtime.Effects;
+using FFXU.Runtime.Effects.Remaster;
+using UnityEngine;
+
+namespace FFXU.Runtime.Looks.Fire
+{
+    internal sealed class PyreflyCardTracker
+    {
+        internal const int MaxObserved = 64;
+        internal const int MaxTracked = 64;
+        internal const int MaxSeedTrailPoints = 16;
+
+        private const int MaxScratchTrail = 64;
+        private const float MinAlpha = 0.002f;
+        private const float MinArea2 = 1e-6f;
+        private const float BaseNnGate = 2.0f;
+        private const float MaxNnGate = 12.0f;
+        private const float BaseHi32WarpGate = 5.0f;
+        private const float MaxHi32WarpGate = 15.0f;
+        private const int RetireMissingUpdates = 2;
+
+        private enum DrawKind
+        {
+            Other = 0,
+            Head = 1,
+            Trail = 2,
+            HeroFlare = 3,
+            Generic = 4,
+        }
+
+        internal struct ObservedCard
+        {
+            public int ProgIdx;
+            public uint Hi32;
+            public Vector3 HeadPos;
+            public float Alpha;
+            public float HeadWidth;
+            public bool HasHeroFlare;
+            public bool HasTrailRgb;
+            public Color TrailRgb;
+            public int TrailQuadCount;
+            public int SeedOffset;
+            public int SeedCount;
+        }
+
+        internal struct TrackedFly
+        {
+            public bool Active;
+            public int ProgIdx;
+            public uint Hi32;
+            public uint StableId;
+            public uint Seed;
+            public Vector3 PrevPos;
+            public Vector3 CurPos;
+            public Vector3 Velocity;
+            public float PrevAlpha;
+            public float CurAlpha;
+            public float HeadWidth;
+            public float Hue;
+            public float Age;
+            public bool HasPrev;
+            public bool HasHeroFlare;
+            public bool JustSpawned;
+            public int SpawnObservedIdx;
+            public int MissingUpdates;
+            public uint LastSeenUpdate;
+            public PyreSmoke.PlacedFlyHandle Handle;
+            public Vector3 LastRenderPos;
+            public float LastRenderAlpha;
+        }
+
+        internal readonly struct TrackedSnapshot
+        {
+            public readonly Vector3 FlyPos;
+            public readonly float FlyAlpha;
+            public readonly Vector3 CardPos;
+            public readonly float CardAlpha;
+            public readonly int ProgIdx;
+            public readonly uint Hi32;
+            public readonly int MissingUpdates;
+
+            public TrackedSnapshot(Vector3 flyPos, float flyAlpha, Vector3 cardPos, float cardAlpha, int progIdx, uint hi32, int missingUpdates)
+            {
+                FlyPos = flyPos;
+                FlyAlpha = flyAlpha;
+                CardPos = cardPos;
+                CardAlpha = cardAlpha;
+                ProgIdx = progIdx;
+                Hi32 = hi32;
+                MissingUpdates = missingUpdates;
+            }
+        }
+
+        private struct GroupAccum
+        {
+            public int ProgIdx;
+            public uint Hi32;
+            public Vector3 HeadSum;
+            public int HeadQuadCount;
+            public float HeadWidthMax;
+            public float HeadAlphaSum;
+            public bool HasHeroFlare;
+            public bool HasTrailRgb;
+            public Color TrailRgb;
+            public int TrailQuadCount;
+            public bool HasFallbackHead;
+            public Vector3 FallbackHeadPos;
+            public float FallbackAlpha;
+            public float FallbackWidth;
+            public int SeedOffset;
+            public int SeedCount;
+        }
+
+        private readonly GroupAccum[] _groups = new GroupAccum[MaxObserved];
+        private readonly ObservedCard[] _observed = new ObservedCard[MaxObserved];
+        private readonly Vector3[] _observedSeedPts = new Vector3[MaxObserved * MaxSeedTrailPoints];
+        private readonly Vector3[] _scratchTrail = new Vector3[MaxScratchTrail];
+        private readonly TrackedFly[] _tracked = new TrackedFly[MaxTracked];
+        private readonly bool[] _obsMatched = new bool[MaxObserved];
+        private readonly bool[] _trkMatched = new bool[MaxTracked];
+        private readonly PyreSmoke.PlacedFlyHandle[] _retiredHandles = new PyreSmoke.PlacedFlyHandle[MaxTracked];
+
+        private int _observedCount;
+        private int _activeCount;
+        private int _retiredCount;
+        private uint _nextStableId;
+        private uint _lastUpdate;
+        private bool _hasLastUpdate;
+
+        internal int ObservedCount => _observedCount;
+        internal int ActiveCount => _activeCount;
+        internal int RetiredCount => _retiredCount;
+        internal Vector3[] SeedBuffer => _observedSeedPts;
+
+        internal ref readonly ObservedCard Observed(int index) => ref _observed[index];
+        internal ref TrackedFly Slot(int index) => ref _tracked[index];
+        internal PyreSmoke.PlacedFlyHandle RetiredHandle(int index) => _retiredHandles[index];
+
+        internal void Clear()
+        {
+            for (int i = 0; i < MaxTracked; i++)
+            {
+                _tracked[i].Active = false;
+                _tracked[i].Handle = default;
+            }
+            _activeCount = 0;
+            _observedCount = 0;
+            _retiredCount = 0;
+            _hasLastUpdate = false;
+        }
+
+        internal static int IndexOfProgram(string? id)
+        {
+            if (id == null) return -1;
+            var keys = OpeningPyreflies.Keys;
+            for (int i = 0; i < keys.Length; i++)
+                if (string.Equals(keys[i], id, StringComparison.Ordinal)) return i;
+            return -1;
+        }
+
+        private static DrawKind ClassifyTexture(string? tex)
+        {
+            if (string.IsNullOrEmpty(tex)) return DrawKind.Generic;
+            if (tex.IndexOf("14496_", StringComparison.Ordinal) >= 0) return DrawKind.Head;
+            if (tex.IndexOf("14592_", StringComparison.Ordinal) >= 0) return DrawKind.Trail;
+            if (tex.IndexOf("14272_", StringComparison.Ordinal) >= 0 || tex.IndexOf("14304_", StringComparison.Ordinal) >= 0) return DrawKind.HeroFlare;
+            return DrawKind.Other;
+        }
+
+        internal int Extract(EffectDrawView.Frame frame, Func<int, string?> idOf)
+        {
+            _observedCount = 0;
+            int groupCount = 0;
+            int drawCount = frame.Draws.Count;
+
+            for (int i = 0; i < drawCount; i++)
+            {
+                var d = frame.Draws[i];
+                if (d.Pass > EffectDrawView.PassDtt || d.Vertices <= 0 || d.IndexCount < 6 || d.LineList) continue;
+                int progIdx = IndexOfProgram(idOf(i));
+                if (progIdx < 0) continue;
+
+                var kind = ClassifyTexture(d.Texture);
+                if (kind == DrawKind.Other) continue;
+
+                uint hi32 = (uint)(d.Key >> 32);
+                int quadCount = d.IndexCount / 6;
+
+                if (d.Key != 0 && hi32 != 0)
+                {
+                    int gIdx = FindOrAddGroup(ref groupCount, progIdx, hi32);
+                    if (gIdx < 0) continue;
+                    ref var g = ref _groups[gIdx];
+
+                    if (kind == DrawKind.Head || kind == DrawKind.Generic)
+                    {
+                        for (int q = 0; q < quadCount; q++)
+                        {
+                            if (!TryExtractQuad(frame, in d, d.IndexFirst + q * 6, requireAlpha: true, out var center, out float width, out var col))
+                                continue;
+                            g.HeadSum += center;
+                            g.HeadQuadCount++;
+                            if (width > g.HeadWidthMax) g.HeadWidthMax = width;
+                            g.HeadAlphaSum += Mathf.Clamp01(col.a);
+                        }
+                    }
+                    else if (kind == DrawKind.Trail)
+                    {
+                        int scratchCount = 0;
+                        int validQuads = 0;
+                        for (int q = 0; q < quadCount; q++)
+                        {
+                            if (!TryExtractQuad(frame, in d, d.IndexFirst + q * 6, requireAlpha: false, out var center, out float width, out var col))
+                                continue;
+                            if (validQuads == 0 && !g.HasTrailRgb && (col.r + col.g + col.b) > 0.02f)
+                            {
+                                g.HasTrailRgb = true;
+                                g.TrailRgb = col;
+                            }
+                            if (!g.HasFallbackHead && col.a > MinAlpha)
+                            {
+                                g.HasFallbackHead = true;
+                                g.FallbackHeadPos = center;
+                                g.FallbackAlpha = Mathf.Clamp01(col.a);
+                                g.FallbackWidth = width;
+                            }
+                            if (scratchCount < MaxScratchTrail) _scratchTrail[scratchCount++] = center;
+                            validQuads++;
+                        }
+                        g.TrailQuadCount += validQuads;
+                        if (scratchCount >= 2 && g.SeedCount == 0)
+                        {
+                            int take = Math.Min(scratchCount, MaxSeedTrailPoints);
+                            int dstBase = g.SeedOffset;
+                            if (scratchCount <= MaxSeedTrailPoints)
+                            {
+                                for (int s = 0; s < take; s++) _observedSeedPts[dstBase + s] = _scratchTrail[s];
+                            }
+                            else
+                            {
+                                for (int s = 0; s < take; s++)
+                                {
+                                    int src = (int)Math.Round(s * (double)(scratchCount - 1) / (take - 1));
+                                    _observedSeedPts[dstBase + s] = _scratchTrail[src];
+                                }
+                            }
+                            g.SeedCount = take;
+                        }
+                    }
+                    else if (kind == DrawKind.HeroFlare)
+                    {
+                        for (int q = 0; q < quadCount; q++)
+                        {
+                            if (TryExtractQuad(frame, in d, d.IndexFirst + q * 6, requireAlpha: false, out _, out _, out _))
+                            {
+                                g.HasHeroFlare = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    // Unkeyed / synthetic quads (d.Key == 0): emit each valid quad directly as an ObservedCard.
+                    if (kind == DrawKind.HeroFlare) continue;
+                    for (int q = 0; q < quadCount; q++)
+                    {
+                        if (_observedCount >= MaxObserved) break;
+                        if (!TryExtractQuad(frame, in d, d.IndexFirst + q * 6, requireAlpha: true, out var center, out float width, out var col))
+                            continue;
+                        _observed[_observedCount++] = new ObservedCard
+                        {
+                            ProgIdx = progIdx,
+                            Hi32 = 0,
+                            HeadPos = center,
+                            Alpha = Mathf.Clamp01(col.a),
+                            HeadWidth = width > 0.05f ? width : DefaultHeadWidth(progIdx),
+                            HasHeroFlare = false,
+                            HasTrailRgb = (col.r + col.g + col.b) > 0.02f,
+                            TrailRgb = col,
+                            TrailQuadCount = 0,
+                            SeedOffset = 0,
+                            SeedCount = 0,
+                        };
+                    }
+                }
+            }
+
+            // Finalize keyed draw groups into _observed (ignoring dead-tail 14592 draws with 0 valid quads).
+            for (int gIdx = 0; gIdx < groupCount && _observedCount < MaxObserved; gIdx++)
+            {
+                ref readonly var g = ref _groups[gIdx];
+                if (g.HeadQuadCount > 0)
+                {
+                    float inv = 1f / g.HeadQuadCount;
+                    _observed[_observedCount++] = new ObservedCard
+                    {
+                        ProgIdx = g.ProgIdx,
+                        Hi32 = g.Hi32,
+                        HeadPos = g.HeadSum * inv,
+                        Alpha = Mathf.Clamp01(g.HeadAlphaSum * inv),
+                        HeadWidth = g.HeadWidthMax > 0.05f ? g.HeadWidthMax : DefaultHeadWidth(g.ProgIdx),
+                        HasHeroFlare = g.HasHeroFlare,
+                        HasTrailRgb = g.HasTrailRgb,
+                        TrailRgb = g.TrailRgb,
+                        TrailQuadCount = g.TrailQuadCount,
+                        SeedOffset = g.SeedOffset,
+                        SeedCount = g.SeedCount,
+                    };
+                }
+                else if (g.HasFallbackHead && g.TrailQuadCount > 0)
+                {
+                    _observed[_observedCount++] = new ObservedCard
+                    {
+                        ProgIdx = g.ProgIdx,
+                        Hi32 = g.Hi32,
+                        HeadPos = g.FallbackHeadPos,
+                        Alpha = g.FallbackAlpha,
+                        HeadWidth = g.FallbackWidth > 0.05f ? g.FallbackWidth : DefaultHeadWidth(g.ProgIdx),
+                        HasHeroFlare = g.HasHeroFlare,
+                        HasTrailRgb = g.HasTrailRgb,
+                        TrailRgb = g.TrailRgb,
+                        TrailQuadCount = g.TrailQuadCount,
+                        SeedOffset = g.SeedOffset,
+                        SeedCount = g.SeedCount,
+                    };
+                }
+            }
+
+            return _observedCount;
+        }
+
+        internal void Ingest(EffectDrawView.Frame frame, Func<int, string?> idOf, uint captureUpdate, bool cut)
+        {
+            _retiredCount = 0;
+
+            if (_hasLastUpdate)
+            {
+                if (captureUpdate < _lastUpdate || captureUpdate - _lastUpdate > 30u)
+                    cut = true;
+            }
+            _lastUpdate = captureUpdate;
+            _hasLastUpdate = true;
+
+            if (cut)
+            {
+                for (int i = 0; i < MaxTracked; i++)
+                {
+                    if (!_tracked[i].Active) continue;
+                    if (_tracked[i].Handle.IsValid) _retiredHandles[_retiredCount++] = _tracked[i].Handle;
+                    _tracked[i].Active = false;
+                    _tracked[i].Handle = default;
+                }
+                _activeCount = 0;
+            }
+
+            int obsCount = Extract(frame, idOf);
+
+            for (int i = 0; i < obsCount; i++) _obsMatched[i] = false;
+            for (int i = 0; i < MaxTracked; i++)
+            {
+                _trkMatched[i] = false;
+                if (_tracked[i].Active)
+                {
+                    _tracked[i].JustSpawned = false;
+                    _tracked[i].SpawnObservedIdx = -1;
+                }
+            }
+
+            if (!cut && _activeCount > 0 && obsCount > 0)
+            {
+                // Pass 1: exact (ProgIdx, Hi32) match for keyed instances with warp guard.
+                for (int ti = 0; ti < MaxTracked; ti++)
+                {
+                    ref var t = ref _tracked[ti];
+                    if (!t.Active || t.Hi32 == 0) continue;
+                    uint gap = ComputeGap(t.LastSeenUpdate, captureUpdate);
+                    float warpGate = Mathf.Min(MaxHi32WarpGate, BaseHi32WarpGate * gap);
+                    float warpGateSq = warpGate * warpGate;
+                    for (int oi = 0; oi < obsCount; oi++)
+                    {
+                        if (_obsMatched[oi]) continue;
+                        ref readonly var o = ref _observed[oi];
+                        if (o.ProgIdx != t.ProgIdx || o.Hi32 != t.Hi32) continue;
+                        if ((o.HeadPos - t.CurPos).sqrMagnitude <= warpGateSq)
+                        {
+                            ApplyMatch(ref t, in o, captureUpdate);
+                            _trkMatched[ti] = true;
+                            _obsMatched[oi] = true;
+                        }
+                        break;
+                    }
+                }
+
+                // Pass 2: velocity-predicted globally-closest nearest-centre within same ProgIdx.
+                while (true)
+                {
+                    int bestTi = -1;
+                    int bestOi = -1;
+                    float bestDistSq = float.MaxValue;
+                    for (int ti = 0; ti < MaxTracked; ti++)
+                    {
+                        ref readonly var t = ref _tracked[ti];
+                        if (!t.Active || _trkMatched[ti]) continue;
+                        uint gap = ComputeGap(t.LastSeenUpdate, captureUpdate);
+                        Vector3 pred = t.HasPrev ? t.CurPos + t.Velocity * gap : t.CurPos;
+                        float nnGate = Mathf.Min(MaxNnGate, BaseNnGate * gap);
+                        float nnGateSq = nnGate * nnGate;
+                        float rawGate = Mathf.Min(MaxHi32WarpGate, 3.0f * gap);
+                        float rawGateSq = rawGate * rawGate;
+                        for (int oi = 0; oi < obsCount; oi++)
+                        {
+                            if (_obsMatched[oi]) continue;
+                            ref readonly var o = ref _observed[oi];
+                            if (o.ProgIdx != t.ProgIdx) continue;
+                            float d2 = (o.HeadPos - pred).sqrMagnitude;
+                            if (d2 > nnGateSq || d2 >= bestDistSq) continue;
+                            if ((o.HeadPos - t.CurPos).sqrMagnitude > rawGateSq) continue;
+                            bestDistSq = d2;
+                            bestTi = ti;
+                            bestOi = oi;
+                        }
+                    }
+                    if (bestTi < 0) break;
+                    ApplyMatch(ref _tracked[bestTi], in _observed[bestOi], captureUpdate);
+                    _trkMatched[bestTi] = true;
+                    _obsMatched[bestOi] = true;
+                }
+            }
+
+            // Advance unmatched tracked flies; retire after RetireMissingUpdates consecutive missed captures.
+            for (int ti = 0; ti < MaxTracked; ti++)
+            {
+                ref var t = ref _tracked[ti];
+                if (!t.Active || _trkMatched[ti]) continue;
+                t.MissingUpdates++;
+                if (t.MissingUpdates >= RetireMissingUpdates)
+                {
+                    if (t.Handle.IsValid) _retiredHandles[_retiredCount++] = t.Handle;
+                    t.Active = false;
+                    t.Handle = default;
+                    _activeCount--;
+                }
+                else
+                {
+                    t.PrevPos = t.CurPos;
+                    t.PrevAlpha = t.CurAlpha;
+                    t.CurAlpha *= 0.5f;
+                }
+            }
+
+            // Spawn new tracked flies for unmatched observed cards.
+            for (int oi = 0; oi < obsCount; oi++)
+            {
+                if (_obsMatched[oi]) continue;
+                int slot = AllocateTrackedSlot();
+                ref var t = ref _tracked[slot];
+                ref readonly var o = ref _observed[oi];
+
+                uint stableId = ++_nextStableId;
+                uint seed = ComputeSeed(o.ProgIdx, o.Hi32, stableId);
+                t.Active = true;
+                t.ProgIdx = o.ProgIdx;
+                t.Hi32 = o.Hi32;
+                t.StableId = stableId;
+                t.Seed = seed;
+                t.PrevPos = o.HeadPos;
+                t.CurPos = o.HeadPos;
+                t.Velocity = Vector3.zero;
+                t.PrevAlpha = o.Alpha;
+                t.CurAlpha = o.Alpha;
+                t.HeadWidth = o.HeadWidth > 0.05f ? o.HeadWidth : DefaultHeadWidth(o.ProgIdx);
+                t.Hue = ComputeInitialHue(seed, o.ProgIdx, o.HasTrailRgb, o.TrailRgb);
+                t.Age = 0f;
+                t.HasPrev = false;
+                t.HasHeroFlare = o.HasHeroFlare;
+                t.JustSpawned = true;
+                t.SpawnObservedIdx = oi;
+                t.MissingUpdates = 0;
+                t.LastSeenUpdate = captureUpdate;
+                t.Handle = default;
+                t.LastRenderPos = o.HeadPos;
+                t.LastRenderAlpha = o.Alpha;
+                _activeCount++;
+            }
+        }
+
+        internal int CopyTrackedSnapshot(TrackedSnapshot[] dst)
+        {
+            int written = 0;
+            for (int i = 0; i < MaxTracked && written < dst.Length; i++)
+            {
+                ref readonly var t = ref _tracked[i];
+                if (!t.Active) continue;
+                dst[written++] = new TrackedSnapshot(t.LastRenderPos, t.LastRenderAlpha, t.CurPos, t.CurAlpha, t.ProgIdx, t.Hi32, t.MissingUpdates);
+            }
+            return written;
+        }
+
+        internal int CopyObservedCards(ObservedCard[] dst)
+        {
+            int n = Math.Min(_observedCount, dst.Length);
+            for (int i = 0; i < n; i++) dst[i] = _observed[i];
+            return n;
+        }
+
+        private int FindOrAddGroup(ref int groupCount, int progIdx, uint hi32)
+        {
+            for (int i = 0; i < groupCount; i++)
+                if (_groups[i].ProgIdx == progIdx && _groups[i].Hi32 == hi32) return i;
+            if (groupCount >= MaxObserved) return -1;
+            int idx = groupCount++;
+            _groups[idx] = new GroupAccum
+            {
+                ProgIdx = progIdx,
+                Hi32 = hi32,
+                SeedOffset = idx * MaxSeedTrailPoints,
+            };
+            return idx;
+        }
+
+        private int AllocateTrackedSlot()
+        {
+            int missingPick = -1;
+            int maxMissing = 0;
+            int oldestPick = 0;
+            float maxAge = -1f;
+            for (int i = 0; i < MaxTracked; i++)
+            {
+                if (!_tracked[i].Active) return i;
+                if (_tracked[i].MissingUpdates > maxMissing) { maxMissing = _tracked[i].MissingUpdates; missingPick = i; }
+                if (_tracked[i].Age > maxAge) { maxAge = _tracked[i].Age; oldestPick = i; }
+            }
+            int evict = missingPick >= 0 ? missingPick : oldestPick;
+            if (_tracked[evict].Handle.IsValid) _retiredHandles[_retiredCount++] = _tracked[evict].Handle;
+            _tracked[evict].Active = false;
+            _tracked[evict].Handle = default;
+            _activeCount--;
+            return evict;
+        }
+
+        private static void ApplyMatch(ref TrackedFly t, in ObservedCard o, uint captureUpdate)
+        {
+            uint gap = ComputeGap(t.LastSeenUpdate, captureUpdate);
+            t.PrevPos = t.CurPos;
+            t.PrevAlpha = t.CurAlpha;
+            t.Velocity = (o.HeadPos - t.CurPos) / gap;
+            t.CurPos = o.HeadPos;
+            t.CurAlpha = o.Alpha;
+            if (o.HeadWidth > 0.05f)
+                t.HeadWidth = t.HeadWidth > 0.05f ? Mathf.Lerp(t.HeadWidth, o.HeadWidth, 0.35f) : o.HeadWidth;
+            t.HasPrev = true;
+            if (o.Hi32 != 0) t.Hi32 = o.Hi32;
+            t.HasHeroFlare |= o.HasHeroFlare;
+            t.MissingUpdates = 0;
+            t.LastSeenUpdate = captureUpdate;
+        }
+
+        private static uint ComputeGap(uint lastSeenUpdate, uint captureUpdate)
+        {
+            if (captureUpdate <= lastSeenUpdate) return 1u;
+            uint diff = captureUpdate - lastSeenUpdate;
+            return diff > 9u ? 9u : diff;
+        }
+
+        private static uint ComputeSeed(int progIdx, uint hi32, uint stableId)
+        {
+            uint basis = hi32 != 0 ? hi32 : stableId;
+            return PyreFlight.Hash(basis, (uint)progIdx, 0x15Du) | 1u;
+        }
+
+        private static float ComputeInitialHue(uint seed, int progIdx, bool hasRgb, Color rgb)
+        {
+            float baseHue = PyreFlight.Rand(seed, (uint)progIdx, 7);
+            if (!hasRgb) return baseHue;
+            Color.RGBToHSV(rgb, out float h, out float s, out _);
+            if (s <= 0.25f) return baseHue;
+            return Mathf.Repeat(Mathf.Lerp(baseHue, h, 0.25f), 1f);
+        }
+
+        private static float DefaultHeadWidth(int progIdx) => progIdx == 1 ? 2.6f : progIdx == 2 ? 1.0f : 1.5f;
+
+        private static bool IsFiniteColor(Color c) =>
+            !float.IsNaN(c.r) && !float.IsInfinity(c.r)
+            && !float.IsNaN(c.g) && !float.IsInfinity(c.g)
+            && !float.IsNaN(c.b) && !float.IsInfinity(c.b)
+            && !float.IsNaN(c.a) && !float.IsInfinity(c.a)
+            && c.r >= -0.01f && c.r <= 4f
+            && c.g >= -0.01f && c.g <= 4f
+            && c.b >= -0.01f && c.b <= 4f
+            && c.a >= -0.01f && c.a <= 4f;
+
+        private static bool TryExtractQuad(
+            EffectDrawView.Frame frame,
+            in EffectDrawView.Draw d,
+            int idxBase,
+            bool requireAlpha,
+            out Vector3 centroid,
+            out float width,
+            out Color color)
+        {
+            centroid = default;
+            width = 0f;
+            color = default;
+            if (idxBase < 0 || idxBase + 6 > frame.Indices.Length) return false;
+
+            int i0 = frame.Indices[idxBase + 0];
+            int i1 = frame.Indices[idxBase + 1];
+            int i2 = frame.Indices[idxBase + 2];
+            int i3 = frame.Indices[idxBase + 3];
+            int i4 = frame.Indices[idxBase + 4];
+            int i5 = frame.Indices[idxBase + 5];
+
+            // Skip culled (0,0,0,0,0,0) and zero-triangle degenerate slots.
+            bool triADegen = i0 == i1 || i1 == i2 || i0 == i2;
+            bool triBDegen = i3 == i4 || i4 == i5 || i3 == i5;
+            if (triADegen && triBDegen) return false;
+
+            int maxLocal = d.Vertices;
+            if ((uint)i0 >= (uint)maxLocal || (uint)i1 >= (uint)maxLocal || (uint)i2 >= (uint)maxLocal
+                || (uint)i3 >= (uint)maxLocal || (uint)i4 >= (uint)maxLocal || (uint)i5 >= (uint)maxLocal)
+                return false;
+
+            int vBase = d.First;
+            if (vBase < 0 || vBase + maxLocal > frame.Positions.Length || vBase + maxLocal > frame.Colours.Length)
+                return false;
+
+            Vector3 pa0 = frame.Positions[vBase + i0];
+            Vector3 pa1 = frame.Positions[vBase + i1];
+            Vector3 pa2 = frame.Positions[vBase + i2];
+            Vector3 pb0 = frame.Positions[vBase + i3];
+            Vector3 pb1 = frame.Positions[vBase + i4];
+            Vector3 pb2 = frame.Positions[vBase + i5];
+            if (!EffectDrawView.ValidPoint(pa0) || !EffectDrawView.ValidPoint(pa1) || !EffectDrawView.ValidPoint(pa2)
+                || !EffectDrawView.ValidPoint(pb0) || !EffectDrawView.ValidPoint(pb1) || !EffectDrawView.ValidPoint(pb2))
+                return false;
+
+            float area2 = Vector3.Cross(pa1 - pa0, pa2 - pa0).magnitude + Vector3.Cross(pb1 - pb0, pb2 - pb0).magnitude;
+            if (!(area2 > MinArea2)) return false;
+
+            int u0 = i0, u1 = i1, u2 = i2, u3 = -1;
+            if (i3 != u0 && i3 != u1 && i3 != u2) u3 = i3;
+            else if (i4 != u0 && i4 != u1 && i4 != u2) u3 = i4;
+            else if (i5 != u0 && i5 != u1 && i5 != u2) u3 = i5;
+
+            Color c0 = frame.Colours[vBase + u0];
+            if (!IsFiniteColor(c0)) return false;
+            if (requireAlpha && c0.a <= MinAlpha) return false;
+
+            if (u3 >= 0)
+            {
+                Vector3 p0 = frame.Positions[vBase + u0];
+                Vector3 p1 = frame.Positions[vBase + u1];
+                Vector3 p2 = frame.Positions[vBase + u2];
+                Vector3 p3 = frame.Positions[vBase + u3];
+                centroid = (p0 + p1 + p2 + p3) * 0.25f;
+                float maxD2 = (p1 - p0).sqrMagnitude;
+                float d2 = (p2 - p0).sqrMagnitude; if (d2 > maxD2) maxD2 = d2;
+                d2 = (p3 - p0).sqrMagnitude; if (d2 > maxD2) maxD2 = d2;
+                d2 = (p2 - p1).sqrMagnitude; if (d2 > maxD2) maxD2 = d2;
+                d2 = (p3 - p1).sqrMagnitude; if (d2 > maxD2) maxD2 = d2;
+                d2 = (p3 - p2).sqrMagnitude; if (d2 > maxD2) maxD2 = d2;
+                width = Mathf.Sqrt(maxD2) * 0.70710678f;
+            }
+            else
+            {
+                centroid = (pa0 + pa1 + pa2) * (1f / 3f);
+                width = Mathf.Sqrt(0.5f * area2);
+            }
+            color = c0;
+            return true;
+        }
+    }
+}
