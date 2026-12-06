@@ -27,6 +27,9 @@ namespace FFXU.Runtime.Looks.Underwater
     /// not drawn (<c>--underwater-expect=off</c>);</item>
     /// <item>while the game is paused (half a second, at the end), the look's clock holds still.</item>
     /// </list>
+    /// Lane B93: <c>--underwater-dry=MAP</c> (with <c>--devsave=N</c>) warps to a room that must stay dry (Kilika's inn,
+    /// map 152, and tavern, 151, whose field flags read wet with nothing of the game's under water drawn) and checks over
+    /// <c>--underwater-seconds</c> that the look stays at 0 and no overlay is left out; pictures as below.
     /// <c>--shot-dir=DIR</c> writes <c>--shots=N</c> pictures (default 3) a second apart; <c>--underwater-clip=N</c>
     /// writes N pictures, one per frame at a 60 fps cap (encode them at 60 fps); writing a picture a frame stalls the
     /// frames, so the jump check is reported but not judged then (use <c>--selftest-game-frames</c> for a clip). Stuck for 5 s anywhere: it fails and
@@ -48,7 +51,11 @@ namespace FFXU.Runtime.Looks.Underwater
         private readonly string? _dir = GameSettings.Arg("shot-dir");
         private readonly int _shots = Mathf.Clamp(GameSettings.Int("shots", 3), 0, 60);
         private readonly int _clip = Mathf.Clamp(GameSettings.Int("underwater-clip", 0), 0, 1200);
-        private readonly bool _battle = GameSettings.Int("devsave", 0) > 0;
+        // lane B93: a dry room to warp to (map id), checked for no look at all
+        private readonly int _dry = GameSettings.Int("underwater-dry", 0);
+        private readonly bool _battle = GameSettings.Int("devsave", 0) > 0 && GameSettings.Int("underwater-dry", 0) <= 0;
+        private int _dryFrames, _dryLookFrames, _dryHiddenFrames;
+        private string _dryWhy = "";
         // lane B93: the fight to start (field, group, formation); Besaid's by default, on map 70
         private readonly int[]? _battleArg = ParseBattle(GameSettings.Arg("battle"));
         private static int[]? ParseBattle(string? arg)
@@ -73,6 +80,7 @@ namespace FFXU.Runtime.Looks.Underwater
 
         private void Start()
         {
+            if (_dry > 0) { Debug.Log($"ffx selftest underwater: the dry room {_dry}, expecting no look"); return; }
             if (_clip > 0) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = 60; }
             Debug.Log($"ffx selftest underwater: {(_battle ? "the underwater fight" : "the field walk")}, expecting the look {(_expectOff ? "off" : "on")}");
         }
@@ -91,6 +99,7 @@ namespace FFXU.Runtime.Looks.Underwater
             else if (_phase < 3 && now - _lastProgressAt > 5) { Finish(false, $"stuck at update {s.Update} in phase {_phase} (map {s.World.Map}, level {s.World.Level})"); return; }
             var fx = EffectsRuntime.Instance;
             int overlay = fx?.Draw.UnderwaterDraws ?? 0;
+            if (_dry > 0) { Dry(host, s, fx, runtime, overlay, now); return; }
             switch (_phase)
             {
                 case 0: // get under water
@@ -148,6 +157,43 @@ namespace FFXU.Runtime.Looks.Underwater
         }
 
         private void Next(double now) { _phase++; _phaseAt = now; }
+
+        /// <summary>
+        /// Lane B93: the dry room. Phase 0 warps there once the developer save gives the player control; phase 1 waits
+        /// for the room and settles; phase 2 measures: the look never drawn, no overlay left out, the sense never wet.
+        /// </summary>
+        private void Dry(GameHost host, FFXU.Api.Snapshot s, EffectsRuntime? fx, UnderwaterRuntime? runtime, int overlay, double now)
+        {
+            switch (_phase)
+            {
+                case 0:
+                    if (!s.World.PlayerControl || now - _lastInput < 1) return;
+                    _lastInput = now;
+                    if (s.World.Map == _dry) { Next(now); return; }
+                    string? refusal = host.Game!.MapJumpRefusal(_dry, 0);
+                    if (refusal != null && refusal != FFXU.Interop.FfxGame.MapJumpChecking) { Finish(false, $"the jump to {_dry} was refused: {refusal}"); return; }
+                    host.Game.RequestMapJump(_dry, 0);
+                    return;
+                case 1:
+                    if (s.World.Map != _dry || !s.World.PlayerControl) { _phaseAt = now; return; }
+                    if (now - _phaseAt < _settle) return;
+                    Debug.Log($"ffx selftest underwater: in the dry room {_dry} at update {s.Update} (level {s.World.Level}, water bits {runtime?.Sense.Water ?? -1}, 2D layers only {StateView3D.Instance?.LayersOnly})");
+                    Next(now);
+                    if (_dir != null && _shots > 0) StartCoroutine(Pictures());
+                    return;
+                case 2:
+                    _dryFrames++;
+                    if (runtime != null && runtime.Strength > 0) _dryLookFrames++;
+                    if (overlay > 0 && UnderwaterRuntime.Replaces) _dryHiddenFrames++;
+                    if (runtime != null && runtime.Sense.Why.Length > 0) _dryWhy = runtime.Sense.Why;
+                    if (now - _phaseAt < _seconds || (_dir != null && _taken < _shots)) return;
+                    string counts = FormattableString.Invariant(
+                        $"{_dryFrames} frame(s) in map {s.World.Map} ({s.World.Level}): look drawn in {_dryLookFrames}, overlay left out in {_dryHiddenFrames}; water bits {runtime?.Sense.Water ?? -1}, sense \"{_dryWhy}\", 2D layers only {StateView3D.Instance?.LayersOnly}");
+                    Finish(_dryFrames >= 30 && _dryLookFrames == 0 && _dryHiddenFrames == 0 && _dryWhy.Length == 0,
+                        (_dryFrames < 30 ? "too few frames: " : _dryLookFrames > 0 || _dryWhy.Length > 0 ? "the look in a dry room: " : "dry: ") + counts);
+                    return;
+            }
+        }
 
         private void Measure(FFXU.Api.Snapshot s, EffectsRuntime? fx, UnderwaterRuntime? runtime, int overlay)
         {
@@ -274,7 +320,7 @@ namespace FFXU.Runtime.Looks.Underwater
         {
             string dir = Path.GetFullPath(_dir!);
             Directory.CreateDirectory(dir);
-            string tag = GameSettings.Arg("shot-tag") ?? (_battle ? "fight" : "baaj");
+            string tag = GameSettings.Arg("shot-tag") ?? (_dry > 0 ? "dry" + _dry : _battle ? "fight" : "baaj");
             int count = _clip > 0 ? _clip : _shots;
             for (int i = 0; i < count && !_done; i++)
             {

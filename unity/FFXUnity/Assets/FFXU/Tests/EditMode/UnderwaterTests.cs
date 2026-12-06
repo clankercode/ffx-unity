@@ -187,23 +187,48 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void TheGamesFlagsDecide()
         {
-            Assert.AreEqual("battle", UnderwaterSense.FromFlags(BattleView.WaterBattle, battle: true));
-            Assert.AreEqual("", UnderwaterSense.FromFlags(BattleView.WaterField, battle: true), "a fight on land after a swim");
-            Assert.AreEqual("field", UnderwaterSense.FromFlags(BattleView.WaterField | BattleView.WaterEvent, battle: false));
-            Assert.AreEqual("", UnderwaterSense.FromFlags(BattleView.WaterBattle, battle: false), "a stale battle flag");
-            Assert.AreEqual("", UnderwaterSense.FromFlags(BattleView.WaterMap, battle: false), "the map's byte alone (the camera may be above the water)");
-            Assert.AreEqual("", UnderwaterSense.FromFlags(0, battle: false));
-            Assert.AreEqual("", UnderwaterSense.FromFlags(-1, battle: false), "no flags: the fallback decides");
+            Assert.AreEqual("battle", UnderwaterSense.FromFlags(BattleView.WaterBattle, battle: true, drawn: false));
+            Assert.AreEqual("", UnderwaterSense.FromFlags(BattleView.WaterField, battle: true, drawn: true), "a fight on land after a swim");
+            Assert.AreEqual("field", UnderwaterSense.FromFlags(BattleView.WaterField | BattleView.WaterEvent, battle: false, drawn: true));
+            Assert.AreEqual("", UnderwaterSense.FromFlags(BattleView.WaterBattle, battle: false, drawn: true), "a stale battle flag");
+            Assert.AreEqual("", UnderwaterSense.FromFlags(BattleView.WaterMap, battle: false, drawn: true), "the map's byte alone (the camera may be above the water)");
+            Assert.AreEqual("", UnderwaterSense.FromFlags(0, battle: false, drawn: true));
+            Assert.AreEqual("", UnderwaterSense.FromFlags(-1, battle: false, drawn: true), "no flags: the fallback decides");
         }
 
         [Test]
         public void TheListCoversWhatTheFlagsMissAndTheGridNeverDoesWithFlags()
         {
-            Assert.AreEqual("field", UnderwaterSense.Decide(BattleView.WaterField, false, overlayShown: true, swimGrid: true));
-            Assert.AreEqual("overlay", UnderwaterSense.Decide(0, false, overlayShown: true, swimGrid: false), "Baaj: flags dry, overlay drawn");
-            Assert.AreEqual("", UnderwaterSense.Decide(0, false, overlayShown: false, swimGrid: true), "a hot room's haze with the flags there");
-            Assert.AreEqual("swim", UnderwaterSense.Decide(-1, false, overlayShown: false, swimGrid: true), "an older library");
-            Assert.AreEqual("battle", UnderwaterSense.Decide(BattleView.WaterBattle, true, overlayShown: false, swimGrid: false));
+            Assert.AreEqual("field", UnderwaterSense.Decide(BattleView.WaterField, false, overlayShown: true, swimGrid: true, grid: true));
+            Assert.AreEqual("overlay", UnderwaterSense.Decide(0, false, overlayShown: true, swimGrid: false, grid: false), "Baaj: flags dry, overlay drawn");
+            Assert.AreEqual("", UnderwaterSense.Decide(0, false, overlayShown: false, swimGrid: true, grid: true), "a hot room's haze with the flags there");
+            Assert.AreEqual("swim", UnderwaterSense.Decide(-1, false, overlayShown: false, swimGrid: true, grid: true), "an older library");
+            Assert.AreEqual("battle", UnderwaterSense.Decide(BattleView.WaterBattle, true, overlayShown: false, swimGrid: false, grid: false));
+        }
+
+        // lane B93, the owner (2026-12-06): Kilika's inn (map 152, ptkl14) and tavern showed the look. The probe read the
+        // field's flags wet there (bits 14: field, event, map), the same as Via Purifico's real water, with nothing of
+        // the game's under water drawn (no grid, no overlay)
+        private const int KilikaInnBits = BattleView.WaterField | BattleView.WaterEvent | BattleView.WaterMap;
+
+        [Test]
+        public void ADryRoomWithWetFlagsStaysDry()
+        {
+            Assert.AreEqual("", UnderwaterSense.Decide(KilikaInnBits, false, overlayShown: false, swimGrid: false, grid: false),
+                "Kilika's inn: the flags alone, nothing drawn");
+            Assert.AreEqual("", UnderwaterSense.FromFlags(KilikaInnBits, battle: false, drawn: false));
+        }
+
+        [Test]
+        public void TheFieldIsWetWithTheGamesGridOrItsOverlay()
+        {
+            // Via Purifico's field (stbv00): the same bits, its grid tinted blue (0.89, 1.21, 1.50) and its murk
+            Assert.AreEqual("field", UnderwaterSense.Decide(KilikaInnBits, false, overlayShown: false, swimGrid: false, grid: true),
+                "the grid drawn, whatever its tint");
+            Assert.AreEqual("field", UnderwaterSense.Decide(KilikaInnBits, false, overlayShown: true, swimGrid: false, grid: false),
+                "an overlay drawn without the grid");
+            // a battle's flag needs nothing drawn: the formation says so
+            Assert.AreEqual("battle", UnderwaterSense.Decide(BattleView.WaterBattle | KilikaInnBits, true, false, false, false));
         }
     }
 }

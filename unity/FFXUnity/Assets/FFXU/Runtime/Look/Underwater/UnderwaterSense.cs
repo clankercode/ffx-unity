@@ -15,10 +15,13 @@ namespace FFXU.Runtime.Looks.Underwater
     /// <item>outside one, <c>g_AtelInWater</c>: the map's flag, or the camera below the room's water level (the field
     /// and its cutscenes).</item>
     /// </list>
+    /// Lane B93: the field's flags count only while the game also draws under water there: its distortion grid (the swim
+    /// ripple; Via Purifico tints it blue) or one of its overlays. Kilika's inn (ptkl14) and tavern read the field's
+    /// flags wet (bits 14, the same as Via Purifico) with nothing of the game's under water drawn: a dry room.
     /// Where the flags read dry but one of the game's listed underwater overlays draws (<see cref="Overlays"/>: Baaj's
     /// room, whose flags stay 0 while the player swims there), the overlay counts. Only with a library from before
-    /// byte 50 does the swim ripple (the distortion grid with its plain white tint) count too: the game uses the same
-    /// grid for heat haze.
+    /// byte 50 does the swim ripple (the distortion grid with its plain white tint) count on its own: the game uses the
+    /// same grid for heat haze.
     /// A short hold keeps an update without a sign from flickering the look.
     /// </summary>
     public sealed class UnderwaterSense
@@ -98,8 +101,12 @@ namespace FFXU.Runtime.Looks.Underwater
                 $"ffx underwater: overlay found by kind: {id} in {level} ({Why}, covers {area:F2} of the view, {vertices} vertices, texture {tex}){(IsOverlay(id) ? "" : "; not in the list")}"));
         }
 
-        /// <summary>Under water by the game's own flags (a battle's, or the field's): the overlay by kind may count.</summary>
-        public bool WetByFlags => Why == "battle" || Why == "field";
+        /// <summary>
+        /// The game's own flags say under water (a battle's, or the field's; drawn or not): the overlay may be found by
+        /// kind. The decision then needs the field's grid or that overlay (<see cref="FromFlags"/>). Set at each tick,
+        /// so the effects built next frame read this frame's.
+        /// </summary>
+        public bool WetByFlags { get; private set; }
 
         /// <summary>The scene is under water now.</summary>
         public bool Under { get; private set; }
@@ -116,7 +123,11 @@ namespace FFXU.Runtime.Looks.Underwater
         /// <summary>How long the look holds after the last sign (real seconds).</summary>
         public const double Hold = 0.35;
 
-        public void Clear() { Under = false; Why = ""; Surface = null; _lastSeen = double.NegativeInfinity; _found.Clear(); _foundLevel = ""; }
+        public void Clear()
+        {
+            Under = false; Why = ""; Surface = null; WetByFlags = false;
+            _lastSeen = double.NegativeInfinity; _found.Clear(); _foundLevel = "";
+        }
 
         /// <summary>The game's water bits last read (<see cref="UI.Battle.BattleView.Water"/>; -1 without them).</summary>
         public int Water { get; private set; } = -1;
@@ -125,12 +136,14 @@ namespace FFXU.Runtime.Looks.Underwater
         /// <paramref name="water"/>: the game's water bits (-1 from an older library); <paramref name="overlayShown"/>:
         /// the frame's capture holds one of the <see cref="Overlays"/> (counted as the draws are built).
         /// </summary>
-        internal void Tick(Snapshot s, EffectsRuntime? fx, int water, bool overlayShown)
+        internal void Tick(Snapshot s, EffectsRuntime? fx, int water, bool overlayShown, bool flatRoom)
         {
             double now = Time.realtimeSinceStartupAsDouble;
             Water = water;
-            string why = Decide(water, s.World.Battle, overlayShown,
-                water < 0 && fx != null && IsSwimGrid(fx.Distortion.Visible, fx.Draw.Capture));
+            bool grid = fx != null && fx.Distortion.Visible;
+            WetByFlags = FromFlags(water, s.World.Battle, drawn: true).Length > 0;
+            string why = flatRoom && !s.World.Battle ? "" : Decide(water, s.World.Battle, overlayShown,
+                water < 0 && fx != null && IsSwimGrid(grid, fx.Draw.Capture), grid);
             if (why.Length > 0) { _lastSeen = now; _lastWhy = why; }
             Under = now - _lastSeen <= Hold;
             Why = Under ? _lastWhy : "";
@@ -138,13 +151,13 @@ namespace FFXU.Runtime.Looks.Underwater
         }
 
         /// <summary>
-        /// The decision: the game's flags first; then one of the listed overlays (Baaj's room is under water while its
-        /// flags read dry, as the probe showed); the swim grid only without the flags (an older library), since the
-        /// same grid is heat haze elsewhere.
+        /// The decision: the game's flags first (the field's with the game's grid drawn, or one of its overlays); then one
+        /// of the listed overlays (Baaj's room is under water while its flags read dry, as the probe showed); the swim
+        /// grid only without the flags (an older library), since the same grid is heat haze elsewhere.
         /// </summary>
-        public static string Decide(int water, bool battle, bool overlayShown, bool swimGrid)
+        public static string Decide(int water, bool battle, bool overlayShown, bool swimGrid, bool grid)
         {
-            string flags = FromFlags(water, battle);
+            string flags = FromFlags(water, battle, grid || overlayShown);
             if (flags.Length > 0) return flags;
             if (overlayShown) return "overlay";
             return water < 0 && swimGrid ? "swim" : "";
@@ -152,13 +165,14 @@ namespace FFXU.Runtime.Looks.Underwater
 
         /// <summary>
         /// The game's flags: in a battle its underwater flag, outside one the field's (the map's, or the camera below
-        /// the water level). "" when neither says under water.
+        /// the water level), which counts only while the game draws under water there (<paramref name="drawn"/>: its
+        /// grid or an overlay; lane B93, Kilika's inn and tavern read wet with nothing drawn). "" when not under water.
         /// </summary>
-        public static string FromFlags(int water, bool battle)
+        public static string FromFlags(int water, bool battle, bool drawn)
         {
             if (water < 0) return "";
             if (battle) return (water & UI.Battle.BattleView.WaterBattle) != 0 ? "battle" : "";
-            return (water & UI.Battle.BattleView.WaterField) != 0 ? "field" : "";
+            return (water & UI.Battle.BattleView.WaterField) != 0 && drawn ? "field" : "";
         }
 
         /// <summary>
