@@ -52,7 +52,11 @@ Shader "FFXU/Look/WaterVisibility"
         {
             float h = _FfxuVisParams.x;
             float3 eye = _WorldSpaceCameraPos;
-            float3 world = ComputeWorldSpacePosition(uv, raw, UNITY_MATRIX_I_VP);
+            float clipZ = raw;
+        #if !UNITY_REVERSED_Z
+            clipZ = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, raw);
+        #endif
+            float3 world = ComputeWorldSpacePosition(uv, clipZ, UNITY_MATRIX_I_VP);
             float3 dir = world - eye;
             if (eye.y <= h || dir.y >= 0) return 0;
             if (!FfxuVisSky(raw) && world.y > h + _FfxuVisParams.z) return 0;
