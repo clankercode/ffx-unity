@@ -102,19 +102,28 @@ namespace FFXU.Runtime.Looks.Underwater
         }
 
         /// <summary>
-        /// The game's own flags say under water (a battle's, or the field's; drawn or not): the overlay may be found by
-        /// kind. The decision then needs the field's grid or that overlay (<see cref="FromFlags"/>). Set at each tick,
-        /// so the effects built next frame read this frame's.
+        /// The game's own flags say under water (a battle's, or the field's with its swim grid drawn): the overlay may
+        /// be found by kind. Set before effect draws are built for <see cref="WetLevel"/>, and refreshed each tick.
         /// </summary>
         public bool WetByFlags { get; private set; }
+        /// <summary>The level <see cref="WetByFlags"/> was evaluated for (prevents stale carry-over across rooms).</summary>
+        internal string WetLevel { get; private set; } = "";
 
         /// <summary>
-        /// Whether the overlay may be looked for by kind: the game's flags say under water, and the room is not one
-        /// drawn only from 2D layers (outside a battle). Kilika's tavern (map 151) reads water bits 14 and draws its own
-        /// large map effect <c>ptkl08-fp0</c> (half the view): that is the room's, not an underwater overlay.
+        /// Whether the overlay may be looked for by kind: in a battle its underwater flag alone; outside a battle the
+        /// field's flag only on a 3D map that also draws the game's distortion grid (swim ripple). Kilika's tavern
+        /// (map 151, 2D layers only) and any dry 3D room with wet flags but no swim grid skip the kind search so their
+        /// own map effects are never hidden or allowed to self-trigger the underwater look.
         /// </summary>
-        public static bool WetForKind(int water, bool battle, bool flatRoom) =>
-            !(flatRoom && !battle) && FromFlags(water, battle, drawn: true).Length > 0;
+        public static bool WetForKind(int water, bool battle, bool flatRoom, bool grid = false) =>
+            !(flatRoom && !battle) && FromFlags(water, battle, drawn: grid).Length > 0;
+
+        internal void RefreshWet(int water, bool battle, bool flatRoom, bool grid, string level)
+        {
+            Water = water;
+            WetLevel = level;
+            WetByFlags = WetForKind(water, battle, flatRoom, grid);
+        }
 
         /// <summary>The scene is under water now.</summary>
         public bool Under { get; private set; }
@@ -128,34 +137,59 @@ namespace FFXU.Runtime.Looks.Underwater
 
         private double _lastSeen = double.NegativeInfinity;
         private string _lastWhy = "";
+        private string _senseLevel = "";
+        private bool _senseBattle;
         /// <summary>How long the look holds after the last sign (real seconds).</summary>
         public const double Hold = 0.35;
 
         public void Clear()
         {
-            Under = false; Why = ""; Surface = null; WetByFlags = false;
-            _lastSeen = double.NegativeInfinity; _found.Clear(); _foundLevel = "";
+            Under = false; Why = ""; Surface = null; WetByFlags = false; WetLevel = "";
+            _lastSeen = double.NegativeInfinity; _lastWhy = ""; _senseLevel = ""; _senseBattle = false;
+            _found.Clear(); _foundLevel = "";
         }
 
         /// <summary>The game's water bits last read (<see cref="UI.Battle.BattleView.Water"/>; -1 without them).</summary>
         public int Water { get; private set; } = -1;
 
         /// <summary>
-        /// <paramref name="water"/>: the game's water bits (-1 from an older library); <paramref name="overlayShown"/>:
-        /// the frame's capture holds one of the <see cref="Overlays"/> (counted as the draws are built).
+        /// <paramref name="water"/>: the game's water bits (-1 from an older library); <paramref name="listedOverlay"/>:
+        /// the frame's capture holds one of the listed <see cref="Overlays"/> (never a kind-found draw, so a found draw
+        /// cannot keep the look on by itself).
         /// </summary>
-        internal void Tick(Snapshot s, EffectsRuntime? fx, int water, bool overlayShown, bool flatRoom)
+        internal void Tick(Snapshot s, EffectsRuntime? fx, int water, bool listedOverlay, bool flatRoom)
         {
-            double now = Time.realtimeSinceStartupAsDouble;
-            Water = water;
             bool grid = fx != null && fx.Distortion.Visible;
-            WetByFlags = WetForKind(water, s.World.Battle, flatRoom);
-            string why = flatRoom && !s.World.Battle ? "" : Decide(water, s.World.Battle, overlayShown,
-                water < 0 && fx != null && IsSwimGrid(grid, fx.Draw.Capture), grid);
+            bool swimGrid = water < 0 && fx != null && IsSwimGrid(grid, fx.Draw.Capture);
+            TickAt(s.World.Level, s.World.Battle, water, listedOverlay, flatRoom, grid, swimGrid, Time.realtimeSinceStartupAsDouble);
+            Surface = Foliage.FoliageRuntime.Instance?.WaterLevel;
+        }
+
+        internal void TickAt(string level, bool battle, int water, bool listedOverlay, bool flatRoom, bool grid, bool swimGrid, double now)
+        {
+            // Never carry Hold across a room or battle transition (leaving water into a dry room must be dry on frame 0).
+            if (level != _senseLevel || battle != _senseBattle)
+            {
+                _senseLevel = level;
+                _senseBattle = battle;
+                _lastSeen = double.NegativeInfinity;
+                _lastWhy = "";
+            }
+            Water = water;
+            WetLevel = level;
+            WetByFlags = WetForKind(water, battle, flatRoom, grid);
+            if (flatRoom && !battle)
+            {
+                _lastSeen = double.NegativeInfinity;
+                _lastWhy = "";
+                Under = false;
+                Why = "";
+                return;
+            }
+            string why = Decide(water, battle, listedOverlay, swimGrid, grid);
             if (why.Length > 0) { _lastSeen = now; _lastWhy = why; }
             Under = now - _lastSeen <= Hold;
             Why = Under ? _lastWhy : "";
-            Surface = Foliage.FoliageRuntime.Instance?.WaterLevel;
         }
 
         /// <summary>

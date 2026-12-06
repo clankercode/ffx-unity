@@ -223,12 +223,42 @@ namespace FFXU.Tests.EditMode
         public void ARoomOfOnly2DLayersKeepsItsOwnBigEffect()
         {
             // Kilika's tavern (map 151, ptkl08): bits 14, its own ptkl08-fp0 over half the view; never looked for by kind
-            Assert.IsFalse(UnderwaterSense.WetForKind(KilikaInnBits, battle: false, flatRoom: true));
-            // Via Purifico's field (a 3D map, the same bits): its murk is looked for
-            Assert.IsTrue(UnderwaterSense.WetForKind(KilikaInnBits, battle: false, flatRoom: false));
-            // a battle over a 2D room still counts its own flag
-            Assert.IsTrue(UnderwaterSense.WetForKind(BattleView.WaterBattle, battle: true, flatRoom: true));
-            Assert.IsFalse(UnderwaterSense.WetForKind(0, battle: false, flatRoom: false));
+            Assert.IsFalse(UnderwaterSense.WetForKind(KilikaInnBits, battle: false, flatRoom: true, grid: false));
+            Assert.IsFalse(UnderwaterSense.WetForKind(KilikaInnBits, battle: false, flatRoom: true, grid: true));
+            // A dry 3D room with wet flags but no swim grid must also skip the kind search (no self-triggering)
+            Assert.IsFalse(UnderwaterSense.WetForKind(KilikaInnBits, battle: false, flatRoom: false, grid: false));
+            // Via Purifico's field (a 3D map, the same bits, with its swim grid drawn): its murk is looked for
+            Assert.IsTrue(UnderwaterSense.WetForKind(KilikaInnBits, battle: false, flatRoom: false, grid: true));
+            // a battle over a 2D room still counts its own flag without needing a grid
+            Assert.IsTrue(UnderwaterSense.WetForKind(BattleView.WaterBattle, battle: true, flatRoom: true, grid: false));
+            Assert.IsFalse(UnderwaterSense.WetForKind(0, battle: false, flatRoom: false, grid: true));
+        }
+
+        [Test]
+        public void HoldClearsOnRoomOrBattleTransitionAndNeverWets2DRooms()
+        {
+            var sense = new UnderwaterSense();
+            // Underwater battle at t = 10.0
+            sense.TickAt("/map/slik/slik11/", battle: true, BattleView.WaterBattle, listedOverlay: false, flatRoom: false, grid: false, swimGrid: false, now: 10.0);
+            Assert.IsTrue(sense.Under);
+            Assert.AreEqual("battle", sense.Why);
+
+            // Missing update in the SAME battle holds for <= Hold
+            sense.TickAt("/map/slik/slik11/", battle: true, 0, listedOverlay: false, flatRoom: false, grid: false, swimGrid: false, now: 10.1);
+            Assert.IsTrue(sense.Under, "same room/battle holds briefly across a missing sign");
+
+            // Leaving the battle to a dry room 0.05s later clears Hold immediately on frame 0
+            sense.TickAt("/map/slik/slik04/", battle: false, 0, listedOverlay: false, flatRoom: false, grid: false, swimGrid: false, now: 10.15);
+            Assert.IsFalse(sense.Under, "a new dry room must not inherit Hold from the underwater battle");
+            Assert.AreEqual("", sense.Why);
+            Assert.IsFalse(sense.WetByFlags);
+
+            // Transitioning from wet field (Via Purifico) to 2D Kilika tavern with bits 14 stays dry immediately
+            sense.TickAt("/map/stbv/stbv00/", battle: false, KilikaInnBits, listedOverlay: false, flatRoom: false, grid: true, swimGrid: false, now: 20.0);
+            Assert.IsTrue(sense.Under);
+            sense.TickAt("/map/ptkl/ptkl08/", battle: false, KilikaInnBits, listedOverlay: false, flatRoom: true, grid: false, swimGrid: false, now: 20.05);
+            Assert.IsFalse(sense.Under);
+            Assert.IsFalse(sense.WetByFlags);
         }
 
         [Test]

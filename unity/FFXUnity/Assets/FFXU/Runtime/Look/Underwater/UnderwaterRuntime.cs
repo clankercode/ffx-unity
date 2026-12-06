@@ -160,26 +160,48 @@ namespace FFXU.Runtime.Looks.Underwater
         }
 
         private static readonly int LateUpdateSlot = LiveLookProfile.Register("FFXU.LiveLook.Underwater");
+        private string _lastLevel = "";
+
+        /// <summary>
+        /// Lane B93: refreshes <see cref="UnderwaterSense.WetByFlags"/> for the frame's capture before
+        /// <see cref="EffectDrawView"/> builds its draws (EffectsRuntime runs at order 150, before our 160), so a room
+        /// transition neither leaks the previous room's wet state into a dry room nor flashes an overlay on frame 0.
+        /// </summary>
+        internal void PrepareWet(GameHost? host, FFXU.Api.Snapshot s, StateView3D? world, bool hasGrid)
+        {
+            if (host == null || world == null || world.MapLevel != s.World.Level) return;
+            Sense.RefreshWet(Water(host, s), s.World.Battle, world.LayersOnly, hasGrid, s.World.Level);
+        }
 
         private void LateUpdate()
         {
             using (LiveLookProfile.Enter(LateUpdateSlot))
             {
                 var host = GameHost.Instance;
+                var world = StateView3D.Instance;
                 var s = host?.View?.Current;
                 bool on = ShouldRun;
-                if (s == null || host == null) { Sense.Clear(); Strength = 0; return; }
+                if (s == null || host == null || world == null) { Sense.Clear(); Strength = 0; _lastLevel = ""; return; }
+                // Wait while StateView3D holds the outgoing room during a transition (same guard as EffectsRuntime):
+                // mixing the incoming snapshot's water bits with the outgoing room's LayersOnly or effects leaks across rooms.
+                if (world.MapLevel != s.World.Level)
+                {
+                    if (world.MapLevel.Length == 0) { Sense.Clear(); Strength = 0; _lastLevel = ""; }
+                    return;
+                }
                 var fx = EffectsRuntime.Instance;
                 // lane B93: a room drawn from the game's 2D layers only (Kilika's inn) is never under water: the look
                 // rebuilds world points from depth, which its painted backdrop and the side fills beside it do not have
-                bool flat = StateView3D.Instance is { LayersOnly: true };
-                Sense.Tick(s, fx, Water(host, s), fx != null && fx.Draw.UnderwaterDraws > 0, flat);
+                bool flat = world.LayersOnly;
+                Sense.Tick(s, fx, Water(host, s), fx != null && fx.Draw.ListedUnderwaterDraws > 0, flat);
                 bool frozen = s.World.Paused || s.Menus.EscMenu || GameStateView.Frozen;
                 float dt = _clock.Advance(s.Update, host.View.Alpha, frozen);
-                // the ease is on real time (a menu over a paused game still finishes it); a cut (a new room) snaps
+                // the ease is on real time (a menu over a paused game still finishes it); a cut or revealed room snaps
                 float target = on && Sense.Under ? 1 : 0;
+                bool levelCut = _lastLevel != world.MapLevel;
+                _lastLevel = world.MapLevel;
                 // lane B67: a look switch snaps too (the frame after F7 is already the other look)
-                bool snap = host.View.Cut || LiveLook.ChangedFrame == Time.frameCount;
+                bool snap = host.View.Cut || levelCut || LiveLook.ChangedFrame == Time.frameCount;
                 Strength = snap ? target : Mathf.MoveTowards(Strength, target, Time.unscaledDeltaTime / .25f);
                 if (Strength <= 0 || _field == null) return;
                 // the caustics' own clock follows the game's (paused: still; ×2: twice as fast)
