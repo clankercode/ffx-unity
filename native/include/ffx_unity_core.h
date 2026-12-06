@@ -73,6 +73,10 @@ int32_t ffxu_set_battle_party(ffxu_game *g, const uint8_t *party, uint32_t len);
  * battle-overdrive replay does. Refused (0) unless the process runs a
  * --selftest-* check. The result appears in ffxu_request_results. */
 int32_t ffxu_selfcheck_full_gauge(ffxu_game *g, uint32_t actor);
+/* Developer shortcut (lane B92): ends the active battle as a victory through
+ * the game's own end-of-battle path (Native_7034_BtlSetEndForced(2)). Result
+ * appears in ffxu_request_results. */
+int32_t ffxu_request_battle_win(ffxu_game *g);
 int32_t ffxu_request_devsave(ffxu_game *g, int64_t n);
 /* Opt into front-end ownership before entering a stock save/load screen. */
 int32_t ffxu_set_owned_save_screen(ffxu_game *g, int32_t on);

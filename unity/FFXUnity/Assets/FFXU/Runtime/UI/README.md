@@ -508,3 +508,24 @@ Player check: `--selftest-name-entry` (with `--devsave=N` or `--loadpack=PATH`, 
 `=newgame` from the title) drives to a naming moment, checks the default name and live
 rules, captures `--name-entry-shots=DIR`, submits a custom name (default `Blitz`,
 override with `--name-entry-value=NAME`), and verifies `Save.Members[target].Name`.
+
+### Fast unvoiced message skip (`MessageSkip`, lane B98)
+
+Long unvoiced field dialogue lines are locked by the game's `TOTextScrollStep` text
+crawl (2 chars/tick) compounded by `{01}` page breaks that `MessageView` already shows
+in one box from tick 0. **Settings › Game › Message skip** (`UserSettings.ClassicMessageSkip`,
+default **Fast (1/10)**; command line `--message-skip=fast|classic`) pushes the mode
+live to the native core (`ffxu_set_message_skip` in `native/ffx-unity-core/src/msg_skip.rs`).
+In **Fast (1/10)** mode, eligible unvoiced field dialogue (`0x3002` / `0x7002`, outside
+battle/menus/tutorials, with no active voice, choices, or number entry) can be dismissed
+after `ceil(N / 10)` game ticks (scaling with game speed) with a 0.15 s real-time floor
+so an instant double press cannot skip two consecutive lines; a Confirm press inside the
+lock finishes the current page's crawl without closing early. **Classic**, voiced lines
+(`Native_SoundWait` `0x00d8`/`0x00d9`), timed auto-close captions (`0x7043`/`0x70a9`,
+`0x2002`), choices, number entry, tutorials, battle messages, and runs with no Confirm
+press are left untouched.
+
+Player check: `--selftest-msg-skip --msg-skip-worker=W [--msg-skip-warp=MAP,ENT]
+[--msg-skip-talks=N] [--msg-skip-first-ms=MS] [--msg-skip-press-ms=MS]
+[--msg-skip-double-ms=50 --msg-skip-double-talk=K] [--msg-skip-clip=DIR]
+[--message-skip=fast|classic] [--msg-trace]`.

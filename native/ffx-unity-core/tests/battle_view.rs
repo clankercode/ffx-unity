@@ -104,7 +104,7 @@ fn view(g: *mut Game) -> View {
     assert_eq!(&b[..4], b"FXBV");
     let u16_at = |o: usize| u16::from_le_bytes([b[o], b[o + 1]]);
     let u32_at = |o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap());
-    assert_eq!(u16_at(4), 4);
+    assert_eq!(u16_at(4), 5);
     let header = usize::from(u16_at(6));
     let (count, turns, size, chars) = (
         usize::from(b[30]),
@@ -114,11 +114,16 @@ fn view(g: *mut Game) -> View {
     );
     // no gear rows outside the results screen's exchange
     assert_eq!((u16_at(34), b[43], b[48]), (0, 8, 16));
-    // the open command list's cells (lane B21) come last
+    // the open command list's cells (lane B21) and target masks (lane B92) come last
     let cells = usize::from(u16_at(64)) * usize::from(b[66]);
-    // version 4 (lane B80): the gear comparison block after them, only while a gear list is open
+    // version 4 (lane B80): the gear comparison block after them, only while a gear list is open;
+    // version 5 (lane B92): target masks last
     let compare = if b[68] != 0 { usize::from(b[69]) } else { 0 };
-    assert_eq!(b.len(), header + count * size + 8 * turns + 12 * chars + 4 * 16 + cells + compare);
+    let target_bytes = 4 * (usize::from(b[72]) + usize::from(b[73]));
+    assert_eq!(
+        b.len(),
+        header + count * size + 8 * turns + 12 * chars + 4 * 16 + cells + compare + target_bytes
+    );
     let battlers = (0..count)
         .map(|i| {
             let r = &b[header + i * size..][..size];
