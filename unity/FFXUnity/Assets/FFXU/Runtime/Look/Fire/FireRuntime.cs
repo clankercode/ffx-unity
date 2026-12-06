@@ -19,6 +19,7 @@ namespace FFXU.Runtime.Looks.Fire
 
         private readonly List<FireSource> _detected = new List<FireSource>(FireDetector.MaxDetected);
         private readonly List<string> _detectedIds = new List<string>(FireDetector.MaxDetected);
+        private readonly List<FireObservation> _detectedObs = new List<FireObservation>(FireDetector.MaxDetected);
         /// <summary>
         /// Lane B65: the detected fires' ids registered with <see cref="EffectReplacements"/> (so the game's card is
         /// skipped, not drawn under the new flame), with the last capture revision each was seen in.
@@ -28,6 +29,8 @@ namespace FFXU.Runtime.Looks.Fire
         private readonly HiddenCard _card = new HiddenCard();
         private string? _detectLevel;
         private Func<string, bool>? _isOwnCard;
+        private EffectDrawView? _cachedDraw;
+        private Func<int, string?>? _cachedIdOf;
         /// <summary>A hidden card not seen for this many captures (about a second at ×1) is the game's again.</summary>
         internal const int HoldCaptures = 30;
         private bool _ui2dAdded;
@@ -53,9 +56,20 @@ namespace FFXU.Runtime.Looks.Fire
             Pyreflies = new OpeningPyreflies();
             RegisterReplacements();
             IntroFireSelfTest.Install(this);
+            TorchBobSelfTest.Install(this);
             LiveLook.Changed += OnLook; // lane B67: the fire follows F7 on the frame of the press
         }
         private static readonly int OnLookSlot = LiveLookProfile.Register("FFXU.LiveLook.Fire");
+        private Func<int, string?> GetIdOf(EffectDrawView draw)
+        {
+            if (!ReferenceEquals(_cachedDraw, draw) || _cachedIdOf == null)
+            {
+                _cachedDraw = draw;
+                _cachedIdOf = draw.IdOf;
+            }
+            return _cachedIdOf;
+        }
+
         private void OnLook(bool classic)
         {
             using (LiveLookProfile.Enter(OnLookSlot))
@@ -63,7 +77,11 @@ namespace FFXU.Runtime.Looks.Fire
                 SyncFireSetting(force: false);
                 if (classic)
                 {
-                    if (_detected.Count > 0) { _detected.Clear(); Fire?.SetExtraFires(_detected); }
+                    _detected.Clear();
+                    _detectedIds.Clear();
+                    _detectedObs.Clear();
+                    // Keep settled anchors parked for the current room so F7 Classic -> Remastered restores exact bases.
+                    Fire?.SuspendExtraFires();
                     ReleaseAll();
                     _lastDetectRevision = -1;
                     return;
@@ -75,7 +93,7 @@ namespace FFXU.Runtime.Looks.Fire
                     var host = GameHost.Instance;
                     if (effects?.Draw != null && world != null && host?.Game != null)
                         StepDetection(host.View?.Current?.World.Level, world.MapLevel, true,
-                            effects.Draw.Capture, effects.Draw.IdOf, effects.Draw.Revision, assumeMaster: true);
+                            effects.Draw.Capture, GetIdOf(effects.Draw), effects.Draw.Revision, assumeMaster: true);
                 }
             }
         }
@@ -126,7 +144,7 @@ namespace FFXU.Runtime.Looks.Fire
             {
                 var host = GameHost.Instance;
                 StepDetection(host?.View?.Current?.World.Level, world.MapLevel, host?.Game != null,
-                    effects.Draw.Capture, effects.Draw.IdOf, effects.Draw.Revision);
+                    effects.Draw.Capture, GetIdOf(effects.Draw), effects.Draw.Revision);
             }
         }
 
@@ -141,12 +159,13 @@ namespace FFXU.Runtime.Looks.Fire
             bool sameRoom = mapReady && level == _detectLevel;
             if (!FireLook.On || !master || !sameRoom)
             {
-                // Classic, --fire=off, the effects switched to Classic, or another room: every card is the game's
-                if (_detected.Count > 0)
-                {
-                    _detected.Clear();
-                    Fire.SetExtraFires(_detected);
-                }
+                // Classic, --fire=off, the effects switched to Classic, or another room: every card is the game's.
+                // Wipe room anchors only when leaving the room; keep them parked across in-room look toggles.
+                _detected.Clear();
+                _detectedIds.Clear();
+                _detectedObs.Clear();
+                if (!sameRoom) Fire.ResetAnchors();
+                else Fire.SuspendExtraFires();
                 ReleaseAll();
                 if (!mapReady)
                 {
@@ -162,14 +181,14 @@ namespace FFXU.Runtime.Looks.Fire
             if (FireLook.On && master && mapReady && _detectLevel == level && _lastDetectRevision != revision)
             {
                 _lastDetectRevision = revision;
-                FireDetector.DetectExtraFires(capture, idOf, _detected, _detectedIds, _isOwnCard);
-                Fire.SetExtraFires(_detected);
+                FireDetector.DetectExtraFires(capture, idOf, _detected, _detectedIds, _isOwnCard, _detectedObs);
+                Fire.UpdateExtraFires(_detectedIds, _detectedObs, _detected);
                 HideCards(_detectedIds, revision);
             }
         }
 
-        /// <summary>Whether <paramref name="id"/> is a detected card this runtime registered (it still counts as found).</summary>
-        private bool IsOwnCard(string id) => _hidden.ContainsKey(id);
+        /// <summary>Whether <paramref name="id"/> is a detected card this runtime owns in this room (hidden or parked across a look toggle).</summary>
+        private bool IsOwnCard(string id) => _hidden.ContainsKey(id) || (Fire != null && Fire.HasTracked(id));
 
         /// <summary>
         /// Registers each newly detected fire's id, so <c>EffectDrawView</c> skips the game's card from the next
@@ -178,9 +197,19 @@ namespace FFXU.Runtime.Looks.Fire
         /// </summary>
         private void HideCards(List<string> ids, int revision)
         {
+            // Release cards whose anchor was dropped (MissCapturesToDrop) or evicted at MaxDetected immediately so
+            // no fire is ever hidden without an active Remastered flame replacing it, and keep _hidden bounded.
+            if (Fire != null && _hidden.Count > 0)
+            {
+                _release.Clear();
+                foreach (var pair in _hidden)
+                    if (!Fire.HasTracked(pair.Key)) _release.Add(pair.Key);
+                for (int i = 0; i < _release.Count; i++) Release(_release[i]);
+            }
             for (int i = 0; i < ids.Count; i++)
             {
                 string id = ids[i];
+                if (Fire != null && !Fire.HasTracked(id)) continue;
                 if (!_hidden.ContainsKey(id))
                 {
                     // never take over a key someone else registered (the campfire, the opening's pyreflies)
@@ -212,6 +241,8 @@ namespace FFXU.Runtime.Looks.Fire
 
         /// <summary>Hidden-card count, for the checks.</summary>
         internal int HiddenCards => _hidden.Count;
+        internal IReadOnlyList<string> DetectedIds => _detectedIds;
+        internal IReadOnlyList<FireSource> DetectedSources => _detected;
 
         internal void InitForTest()
         {

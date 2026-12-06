@@ -2,7 +2,8 @@
 # Sourced by the tools: where the machine-wide shared resources live when running from a lane
 # worktree (tools/wt.sh). $root is this checkout; $shared is the main tree (the parent of the
 # common .git directory), the same as $root in the main tree itself.
-#   $shared/.scratch/build.lock.N  heavy FFXU builds (cargo or Unity); N slots, FFXU_BUILD_SLOTS (default 2: three Unity editors at once left x-boss ~5 GB free, 2026-12-06)
+#   $shared/.scratch/build.lock.N  heavy FFXU builds (cargo or Unity); N slots, FFXU_BUILD_SLOTS (default 3: the owner, 2026-12-06 18:17;
+#     each heavy step still waits for free memory, and the slice caps them all at 8 cores and 18 GB)
 #   $shared/.scratch/unity.lock.N  Unity editor jobs; the same slot count
 #   $root/.scratch/unity.lock      one Unity editor per checkout (that checkout's mirror)
 #   $shared/.scratch/refs          the reference oracle's pictures
@@ -64,7 +65,7 @@ build_lock_small_alive() {
     return 1
 }
 # How many heavy builds at once. One number: build slots and Unity slots both use it.
-FFXU_BUILD_SLOTS=${FFXU_BUILD_SLOTS:-2}
+FFXU_BUILD_SLOTS=${FFXU_BUILD_SLOTS:-3}
 # One machine-wide history of slot waits and holds. FFXU_BUILD_LOCK_LOG moves it for tests.
 FFXU_BUILD_LOCK_LOG=${FFXU_BUILD_LOCK_LOG:-$shared/.scratch/build-lock.log}
 
@@ -150,7 +151,7 @@ _wait_report() {
 # left in _slot_last_index for the caller's owner record.
 _slot_try() {
     local prefix=$1 varname=$2 n i fd
-    n=${FFXU_BUILD_SLOTS:-2}
+    n=${FFXU_BUILD_SLOTS:-3}
     [[ $n =~ ^[0-9]+$ && $n -ge 1 ]] || n=1
     for ((i=1; i<=n; i++)); do
         exec {fd}>"$shared/.scratch/${prefix}.${i}"

@@ -22,11 +22,20 @@ namespace FFXU.Runtime.RoomMap
         public bool HeadingUp = true;
         /// <summary>People, save spheres, chests and exits; the player is always marked.</summary>
         public bool Markers = true;
+        /// <summary>
+        /// Lane B96: show the map number and short level name beside the room map's place name.
+        /// -1 = default (on when F12 developer tools are available, off in release builds), 0 = off, 1 = on.
+        /// </summary>
+        public int RoomNumber = -1;
+
+        /// <summary>Whether the room number should show beside the room map's place name.</summary>
+        public bool ShowsRoomNumber(bool devTools) => RoomNumber < 0 ? devTools : RoomNumber > 0;
 
         public void Clamp()
         {
             Size = float.IsNaN(Size) ? DefaultSize : Mathf.Clamp(Size, MinSize, MaxSize);
             Opacity = float.IsNaN(Opacity) ? 1 : Mathf.Clamp(Opacity, .35f, 1);
+            RoomNumber = Mathf.Clamp(RoomNumber, -1, 1);
         }
 
         /// <summary>These settings with the run's command-line overrides.</summary>
@@ -40,15 +49,18 @@ namespace FFXU.Runtime.RoomMap
             string? rotation = arg("minimap-rotation");
             if (rotation == "heading") run.HeadingUp = true;
             else if (rotation == "fixed" || rotation == "north") run.HeadingUp = false;
+            if (ParseSwitch(arg("minimap-room-number")) is bool roomNumber) run.RoomNumber = roomNumber ? 1 : 0;
             run.Clamp();
             return run;
         }
 
-        private static bool Switch(string? value, bool fallback) => value switch
+        public static bool? ParseSwitch(string? value) => value switch
         {
             "on" or "true" or "1" => true,
             "off" or "false" or "0" => false,
-            _ => fallback
+            _ => null
         };
+
+        private static bool Switch(string? value, bool fallback) => ParseSwitch(value) ?? fallback;
     }
 }
