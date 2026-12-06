@@ -446,9 +446,10 @@ namespace FFXU.Runtime.UI.Battle
                         Finish(false, $"aiming row {_aimIdx} (actor {wantAim}) never moved cursor (stuck on {s.Menus.BattleTarget.Character}, side {s.Menus.BattleTarget.Side}, layout {data.View.CursorType})");
                         break;
                     }
-                    if (now >= _nextTap)
+                    if (now >= _nextTap && ui.Battle.AimWant != wantAim)
                     {
-                        ui.Battle.Targets.Select(_aimIdx, false);
+                        // Lane B85: hover highlights only; one click on a non-current row aims without confirming.
+                        ui.Battle.Targets.Select(_aimIdx, true);
                         _nextTap = now + 0.5;
                     }
                     break;

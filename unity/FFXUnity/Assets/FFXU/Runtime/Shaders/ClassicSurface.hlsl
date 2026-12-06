@@ -19,6 +19,7 @@ float4 _SceneTan, _LayerRect, _LayerUV;
 float4x4 _SceneView;
 float _FogEffect, _AlphaThreshold, _UvMorphSet, _Morph, _HasCube, _Shininess, _MultiTexBlend, _MapPanY;
 float _ShadowReceive; // lane R7: 1 on the surfaces that take real-time shadows (Look/Shadows)
+float _ActorAlpha; // the game's actor fade (1: opaque; set on a character's own fade material)
 // lane R11 (water, Remastered only, FFXU_WATER_CLEAR): x 1/clear length (per world unit), y most of the scene behind shown,
 // z the path beyond which there is no floor (the game's look stays), w the game's blend (0 premultiplied, 1 by alpha, 2 other)
 float4 _WaterClarity;
@@ -34,6 +35,13 @@ float _ffx_cloth_alpha, _ffx_cloth_debug;
 float3 _ffx_colour_scale, _ffx_fog_colour, _ffx_ambient;
 float4 _ffx_fog, _ffx_light_dirs[3], _ffx_light_colours[3], _ffx_layer_window;
 float _ffx_time, _ffx_linear_out, _ffx_layer_far, _ffx_layer_scale_x;
+#if FFXU_TARGET_MASK || FFXU_TARGET_ID
+float4 _ffx_target_mask_value;
+#endif
+#if FFXU_TARGET_ID
+TEXTURE2D_X_FLOAT(_ffx_target_scene_depth);
+float4 _ffx_target_id_scale; // xy: full-res / id-res, zw: full-res - 1
+#endif
 // lane R11 (water): 1 while the planar reflection's mirrored view draws (the 2D layers and the water itself stay out of it)
 float _FfxuWaterMirror;
 struct Attributes { float3 p:POSITION; float3 n:NORMAL; float4 tangent:TANGENT; float2 uv:TEXCOORD0; float2 uv1:TEXCOORD1; float2 colourRG:TEXCOORD2; float2 colourBA:TEXCOORD3; float4 colour:COLOR;
@@ -102,16 +110,36 @@ Varyings Vert(Attributes i) {
 #include "Assets/FFXU/Runtime/Look/Water/Water.hlsl"
 #endif
 float4 Frag(Varyings i):SV_Target {
-#if !FFX_LAYER && !FFX_PROJECTEDLAYER && !FFXU_SHADOW_CASTER && !FFX_CHARACTER
-    // lanes B41/B104: scenery between the third-person camera and the leader (the colour and depth passes alike, so
-    // the depth pass matches what is drawn; never the shadow caster, whose light sees the whole wall; never characters
-    // or their cloth: with the fade over half the view, NPCs and the party in front of the leader dithered away)
+#if !FFX_LAYER && !FFX_PROJECTEDLAYER && !FFXU_SHADOW_CASTER && !FFX_CHARACTER && !FFXU_TARGET_MASK && !FFXU_TARGET_ID
+    // lanes B41/B104/B85: scenery between the third-person camera and the leader (the colour and depth passes alike, so
+    // the depth pass matches what is drawn; never the shadow caster, whose light sees the whole wall; never characters,
+    // their cloth, or battle target mask/id passes)
     SeeThroughClip(i.world,i.normal,i.clip);
 #endif
     float depth=-TransformWorldToView(i.world).z;
     float2 uv=i.uv.xy;
 #if FFX_UV_ANIM
     uv+=Scroll(_Scroll.xy);
+#endif
+#if FFXU_TARGET_MASK || FFXU_TARGET_ID
+    // lane B85: battle target outline mask and pixel-ID pick share the body's exact vertex path (including FFX_CLOTH),
+    // alpha-tested texture cut and HiddenParts _AlphaThreshold cut (CutAll = 2).
+    #if FFX_ALPHA_TEST || FFX_CHARACTER
+    clip(SAMPLE_TEXTURE2D(_Tex,sampler_Tex,uv).a-_AlphaThreshold);
+    #else
+    clip(1.0-_AlphaThreshold);
+    #endif
+    #if FFXU_TARGET_ID
+    if (_ffx_target_id_scale.x > 0.0)
+    {
+        int2 fullPx=clamp(int2(i.clip.xy*_ffx_target_id_scale.xy),int2(0,0),int2(_ffx_target_id_scale.zw));
+        float sceneRaw=LOAD_TEXTURE2D_X(_ffx_target_scene_depth,fullPx).r;
+        float sceneEye=LinearEyeDepth(sceneRaw,_ZBufferParams);
+        float fragEye=LinearEyeDepth(i.clip.z,_ZBufferParams);
+        clip(sceneEye+max(1.5,fragEye*0.02)-fragEye);
+    }
+    #endif
+    return _ffx_target_mask_value;
 #endif
 #if FFXU_SHADOW_CASTER
     #if FFX_ALPHA_TEST || FFX_CHARACTER
@@ -142,9 +170,9 @@ float4 Frag(Varyings i):SV_Target {
     #if FFX_CHAR_GLASS
     // the game's Transparent pass of an ALPHA_ENABLED variant: alpha = texture a x MaterialColour a, blended over the
     // picture (SRC_ALPHA, INV_SRC_ALPHA) after the alpha test (lane B40: Rikku's goggle lenses, alpha .51..1)
-    return float4(OutputColour(lit),saturate(c.a*_MaterialColour.a));
+    return float4(OutputColour(lit),saturate(c.a*_MaterialColour.a*_ActorAlpha));
     #else
-    return float4(OutputColour(lit),1);
+    return float4(OutputColour(lit),_ActorAlpha);
     #endif
 #elif FFX_LAYER || FFX_PROJECTEDLAYER
     if (_FfxuWaterMirror>.5) clip(-1); // lane R11: not in the water's mirrored view

@@ -137,6 +137,12 @@ namespace FFXU.Runtime.Looks.Foliage
         public int PathMaterials => Ready ? (_pathDetail?.MaterialCount ?? 0) : 0;
         public int PavedStoneMaterials => Ready ? (_pathDetail?.PavedStoneCount ?? 0) : 0;
         public int OvergrownPathMaterials => Ready ? (_pathDetail?.OvergrownPathCount ?? 0) : 0;
+        public int PathUniqueBaked => Ready ? (_pathDetail?.UniqueBakedCount ?? 0) : 0;
+        public float PathMeanReliefScale => Ready ? (_pathDetail?.MeanNormalScale ?? 0f) : 0f;
+        public float PathMaxReliefScale => Ready ? (_pathDetail?.MaxNormalScale ?? 0f) : 0f;
+        public float RoomCeilingCoverage { get; private set; }
+        public float RoomIndoorFactor { get; private set; }
+        public bool RoomHasSky { get; private set; }
         public double PathBakeMs => Ready ? (_pathDetail?.BakeMs ?? 0) : 0;
         public int VineCount => Ready ? (_vines?.Total ?? 0) : 0;
         public int HangingVineCount => Ready ? (_vines?.HangingCount ?? 0) : 0;
@@ -492,6 +498,7 @@ namespace FFXU.Runtime.Looks.Foliage
             public uint RenderingLayers;
             public string RendererName = "";
             public bool Visible;
+            public bool IsSky;
         }
 
         private sealed class PartPlan
@@ -531,6 +538,8 @@ namespace FFXU.Runtime.Looks.Foliage
             public readonly List<Vector3> TreeCanopies = new List<Vector3>();
             public int Plants, PlantTriangles;
             public bool NaturalRoom;
+            public float CeilingCoverage;
+            public float IndoorFactor;
             public int NaturalPlantMats, NaturalPlantTris, GroundMatCount;
             public List<string>? PlacementLogs;
             public FloraUnderwater.BuiltData? Underwater;
@@ -555,6 +564,8 @@ namespace FFXU.Runtime.Looks.Foliage
             public readonly float? WaterLevel;
             public readonly Rect WaterArea;
             public readonly bool MossSupported;
+            public readonly bool HasSky;
+            public readonly HashSet<Renderer> SkyRenderers;
             public readonly long WallStart;
             public readonly CancellationTokenSource Cts = new CancellationTokenSource();
             public readonly FoliageBudgetSplitter Splitter = new FoliageBudgetSplitter(FoliageBudgetSplitter.DefaultBudgetMs);
@@ -610,7 +621,8 @@ namespace FFXU.Runtime.Looks.Foliage
             public int Frames;
             public int Reads;
 
-            public RoomSetup(int gen, string room, FoliageQuality quality, bool pathDetailBuilt, bool vinesBuilt, float? waterLevel, Rect waterArea, bool mossSupported)
+            public RoomSetup(int gen, string room, FoliageQuality quality, bool pathDetailBuilt, bool vinesBuilt,
+                float? waterLevel, Rect waterArea, bool mossSupported, bool hasSky, HashSet<Renderer> skyRenderers)
             {
                 Gen = gen;
                 Room = room;
@@ -623,6 +635,8 @@ namespace FFXU.Runtime.Looks.Foliage
                 WaterLevel = waterLevel;
                 WaterArea = waterArea;
                 MossSupported = mossSupported;
+                HasSky = hasSky;
+                SkyRenderers = skyRenderers;
                 WallStart = Stopwatch.GetTimestamp();
             }
 
@@ -716,7 +730,16 @@ namespace FFXU.Runtime.Looks.Foliage
             SetupFrames = 0;
 
             _setupGen++;
-            var setup = new RoomSetup(_setupGen, _room, _applied, _appliedPathBuilt && _pathDetail.Supported, _appliedVinesBuilt, WaterLevel, WaterArea, _moss.Supported);
+            var skySet = new HashSet<Renderer>();
+            var skyList = world.SkyRenderers;
+            for (int i = 0; i < skyList.Count; i++)
+                if (skyList[i] != null) skySet.Add(skyList[i]);
+            bool hasSky = skySet.Count > 0;
+            RoomHasSky = hasSky;
+            RoomCeilingCoverage = 0f;
+            RoomIndoorFactor = 0f;
+            var setup = new RoomSetup(_setupGen, _room, _applied, _appliedPathBuilt && _pathDetail.Supported, _appliedVinesBuilt,
+                WaterLevel, WaterArea, _moss.Supported, hasSky, skySet);
             for (int i = 0; i < parts.Count; i++) setup.RawParts.Add(parts[i]);
             setup.Splitter.Begin(setup.RawParts.Count, idx => ExtractPart(setup, idx));
             _setup = setup;
@@ -913,6 +936,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 RenderingLayers = r.renderingLayerMask,
                 RendererName = r.name,
                 Visible = r.enabled && r.gameObject.activeInHierarchy,
+                IsSky = setup.SkyRenderers.Contains(r),
             });
         }
 
@@ -1245,10 +1269,40 @@ namespace FFXU.Runtime.Looks.Foliage
                 }
             }
 
-            // 2b. Lane R12 (paving with depth): classify walk-touching stone/overgrown paths and compute CPU relief maps off-thread.
+            // 2b. Lane R12/B113 (paving with depth): compute geometric ceiling coverage (indoor vs outdoor without
+            // room lists), classify walk-touching stone/overgrown paths and compute CPU relief maps off-thread.
             var floor = setup.Floor;
             if (setup.PathDetailBuilt)
             {
+                if (floor != null && floor.FloorVertices.Length > 0)
+                {
+                    var walkCells = PathPavingRules.BuildWalkCellMap(floor.FloorVertices);
+                    if (walkCells.Count > 0)
+                    {
+                        var covered = new HashSet<(int, int)>();
+                        for (int pi = 0; pi < setup.Parts.Count && covered.Count < walkCells.Count; pi++)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            var p = setup.Parts[pi];
+                            if (p.IsSky || !p.Visible) continue;
+                            if (p.MaxY - p.MinY > FloraVines.MaxSkyPartHeight) continue;
+                            var md = p.MeshData;
+                            int limit = Math.Min(md.SubmeshTris.Length, p.MatIndices.Length);
+                            for (int s = 0; s < limit && covered.Count < walkCells.Count; s++)
+                            {
+                                int mi = p.MatIndices[s];
+                                if (mi < 0) continue;
+                                var info = setup.MatInfos[mi];
+                                if (!info.IsClassicMap || info.AlphaTest || info.DstBlend > .5f || info.ZWrite < .5f) continue;
+                                if (output.MatMeasures[mi].Water || output.MatMeasures[mi].Cut) continue;
+                                PathPavingRules.MarkCeilingTriangles(md.Vertices, md.SubmeshTris[s], p.ToWorld, walkCells, covered);
+                            }
+                        }
+                        output.CeilingCoverage = covered.Count / (float)walkCells.Count;
+                    }
+                }
+                output.IndoorFactor = PathPavingRules.ComputeIndoorFactor(setup.HasSky, output.CeilingCoverage);
+
                 var pathCandidate = new bool[matCount];
                 int candCount = 0;
                 for (int mi = 0; mi < matCount; mi++)
@@ -1717,7 +1771,8 @@ namespace FFXU.Runtime.Looks.Foliage
                 var m = setup.Materials[mi];
                 if (m != null && _pathDetail != null)
                 {
-                    var surf = _pathDetail.GetOrCreate(m, output.MatPathKinds[mi], output.MatPathReliefs[mi], output.MatMeasures[mi].Triangles);
+                    var surf = _pathDetail.GetOrCreate(m, output.MatPathKinds[mi], output.MatPathReliefs[mi],
+                        output.MatMeasures[mi].Triangles, output.IndoorFactor);
                     if (surf != null) setup.CreatedPathMats![mi] = surf.PathMat;
                 }
                 return;
@@ -1906,6 +1961,8 @@ namespace FFXU.Runtime.Looks.Foliage
             Plants = output.Plants;
             PlantTriangles = output.PlantTriangles;
             _naturalRoom = output.NaturalRoom;
+            RoomCeilingCoverage = output.CeilingCoverage;
+            RoomIndoorFactor = output.IndoorFactor;
             _moss?.SetRoomWetness(WaterLevel != null, output.NaturalPlantMats, output.NaturalPlantTris, output.GroundMatCount);
             if (output.PlacementLogs != null)
                 for (int i = 0; i < output.PlacementLogs.Count; i++) Debug.Log(output.PlacementLogs[i]);
@@ -1933,7 +1990,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 + $"{_ground.Count} grassy ground part(s), {Blades} blade(s), "
                 + $"{(_cover?.Ferns ?? 0)} fern(s) + {(_cover?.Clovers ?? 0)} clover(s), {(_bushes?.BushCount ?? 0)} bush(es) + {(_bushes?.FernCount ?? 0)} bush-fern(s), "
                 + $"moss {(_moss?.MaterialCount ?? 0)} mat(s), "
-                + $"path {PathMaterials} mat(s) ({PavedStoneMaterials} stone, {OvergrownPathMaterials} overgrown, bake {PathBakeMs:F1} ms), "
+                + $"path {PathMaterials} mat(s) ({PavedStoneMaterials} stone, {OvergrownPathMaterials} overgrown, {PathUniqueBaked} baked, scale mean {PathMeanReliefScale:F2} max {PathMaxReliefScale:F2}, indoor {RoomIndoorFactor:F2} [sky={RoomHasSky}, ceil={RoomCeilingCoverage:F2}], bake {PathBakeMs:F1} ms), "
                 + $"joints {JointPlantCount} ({JointTuftCount} tufts, {JointMossCount} moss, {JointFernCount} ferns), "
                 + $"vines {VineCount} ({HangingVineCount} hang, {CatenaryVineCount} cat, {ClimbingVineCount} climb, {VineTriangles} tris), "
                 + $"underwater {(_underwater?.SeaGrassCount ?? 0)} seagrass + {(_underwater?.KelpCount ?? 0)} kelp + {(_underwater?.CoralCount ?? 0)} coral + {(_underwater?.MoteCount ?? 0)} motes, "
@@ -2076,6 +2133,9 @@ namespace FFXU.Runtime.Looks.Foliage
             WaterArea = default;
             Plants = PlantTriangles = 0;
             _naturalRoom = false;
+            RoomHasSky = false;
+            RoomCeilingCoverage = 0f;
+            RoomIndoorFactor = 0f;
             Census = "";
             WaterLevel = null;
             _waterLog.Clear();

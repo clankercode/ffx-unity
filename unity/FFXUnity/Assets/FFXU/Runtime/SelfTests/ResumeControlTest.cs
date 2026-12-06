@@ -5,7 +5,6 @@ using System.Collections;
 using FFXU.Runtime.Cameras;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.InputSystem.LowLevel;
 
 namespace FFXU.Runtime
 {
@@ -22,7 +21,7 @@ namespace FFXU.Runtime
     internal sealed class ResumeControlTest : MonoBehaviour
     {
         private const float MoveLimit = 2f; // world units the leader must walk in the held second
-        private Keyboard? _keys;
+        private readonly SelfTestInput _input = new SelfTestInput();
         private bool _finish;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -33,6 +32,8 @@ namespace FFXU.Runtime
 
         private void Start() => StartCoroutine(Run());
 
+        private void OnDestroy() => _input.Dispose();
+
         private static GameHost Host => GameHost.Instance!;
 
         private static Vector3? Leader()
@@ -40,17 +41,6 @@ namespace FFXU.Runtime
             foreach (var f in GameHost.Instance!.View.Actors())
                 if (f.Actor.Player && f.Shown) return f.Root.Origin;
             return null;
-        }
-
-        private void Press(params Key[] keys)
-        {
-            if (_keys == null)
-            {
-                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
-                _keys = InputSystem.AddDevice<Keyboard>();
-            }
-            _keys.MakeCurrent();
-            InputSystem.QueueStateEvent(_keys, new KeyboardState(keys));
         }
 
         private static void Say(string what) => Debug.Log($"ffx selftest resume-control: {what}");
@@ -76,7 +66,7 @@ namespace FFXU.Runtime
         {
             var from = Leader();
             Say($"{tag}: before Up: {State()}");
-            Press(Key.UpArrow);
+            _input.Press(Key.UpArrow);
             double end = Time.realtimeSinceStartupAsDouble + 1;
             int frame = 0;
             // the farthest the leader got while shown: a walk that starts a scene or leaves the room hides it
@@ -87,8 +77,8 @@ namespace FFXU.Runtime
                 if (from is { } a && Leader() is { } b) farthest = Mathf.Max(farthest, Vector3.Distance(a, b));
                 yield return null;
             }
-            Press();
-            for (int i = 0; i < 20; i++) yield return null;
+            _input.ReleaseKeys();
+            yield return _input.WaitSeconds(0.25);
             result[0] = farthest;
             Say($"{tag}: the leader walked {farthest:F1} units (after: {State()})");
         }
@@ -119,7 +109,7 @@ namespace FFXU.Runtime
             foreach (var mode in new[] { CameraMode.Free, CameraMode.Third, CameraMode.Game })
             {
                 modes.Ask(mode);
-                for (int i = 0; i < 40; i++) yield return null;
+                yield return _input.WaitSeconds(0.5);
                 Say($"after asking {mode}: {State()}");
             }
             yield return Walk("after the cycle", walked);
@@ -130,7 +120,7 @@ namespace FFXU.Runtime
         {
             if (_finish) return;
             _finish = true;
-            if (_keys != null) InputSystem.QueueStateEvent(_keys, new KeyboardState());
+            _input.Dispose();
             string line = $"ffx selftest: {(pass ? "PASS" : "FAIL")} (selftest-resume-control: {why})";
             if (pass) Debug.Log(line); else Debug.LogError(line);
             StartCoroutine(Exit(pass));

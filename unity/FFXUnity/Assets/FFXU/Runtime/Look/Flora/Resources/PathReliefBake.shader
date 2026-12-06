@@ -1,6 +1,10 @@
-// FFXU (lane R12, kilika-woods): runtime GPU normal + height + joint map baker from the game's own path texture.
-// Pass 0 computes per-texel height (stones raised, dark joints & moss sunk) and moss mask;
-// Pass 1 applies a 3x3 smooth + multi-scale Sobel to emit RGBA8 (normal.xy, height, jointMask).
+// FFXU (lane R12, kilika-woods; lane B113, relief-strength): runtime GPU normal + height + joint map baker
+// from the game's own path texture.
+// Pass 0 pre-smooths the luminance to reject high-frequency colour speckle, computes band-pass structural height (B)
+// free of slow colour gradients, plus stone-vs-joint height (R) and moss dominance (G).
+// Pass 1 computes a coherent multi-scale gradient on the band-pass height with a soft noise-floor dead-zone so
+// smooth speckled tiles flatten out while tile joints and embossed reliefs keep crisp normals, emitting RGBA8
+// (normal.xy, height, jointMask).
 Shader "Hidden/FFXU/Look/PathReliefBake"
 {
     Properties
@@ -44,88 +48,121 @@ Shader "Hidden/FFXU/Look/PathReliefBake"
         return saturate((c.g - max(c.r * .92, c.b * 1.05)) * 7.0) * saturate((sat - .14) / .18);
     }
 
-    float3 SampleWrap(float2 uv)
+    float3 SampleWrapGrad(float2 uv, float2 duvdx, float2 duvdy)
     {
-        return SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, frac(uv)).rgb;
+        return SAMPLE_TEXTURE2D_GRAD(_MainTex, sampler_MainTex, frac(uv), duvdx, duvdy).rgb;
     }
 
-    // Pass 0: local-contrast stone height (R) + moss dominance (G)
+    // Pass 0: stone/joint height (R), moss dominance (G), band-pass structural height (B)
     float4 FragHeight(Varyings i) : SV_Target
     {
         float2 uv = i.uv;
+        // Continuous unwrapped derivatives prevent frac(uv) wrap discontinuities from selecting top mip levels
+        // on mipmapped map textures (ClassicLibrary imports maps with GenerateMipMaps = true).
+        float2 duvdx = ddx(uv);
+        float2 duvdy = ddy(uv);
         float2 ts = _MainTex_TexelSize.xy;
-        float3 c0 = SampleWrap(uv);
+        float3 c0 = SampleWrapGrad(uv, duvdx, duvdy);
         float l0 = Luma(c0);
         float moss = MossDom(c0);
 
-        // 8-tap ring at r ~ 5% of tile + 8-tap broad ring at r ~ 12% of tile (scale-invariant across 256..1024px)
+        // Scale-invariant 9-tap bilinear pre-smooth (r0 ~ 0.65% of tile) to suppress painted grain / colour speckle
+        // while keeping tile joints and embossed reliefs sharp across 128..1024px textures.
+        float2 r0 = max(ts * 1.5, float2(.0065, .0065));
+        float lFine = l0 * .24;
+        lFine += (Luma(SampleWrapGrad(uv + float2( r0.x,  r0.y), duvdx, duvdy))
+                + Luma(SampleWrapGrad(uv + float2(-r0.x,  r0.y), duvdx, duvdy))
+                + Luma(SampleWrapGrad(uv + float2( r0.x, -r0.y), duvdx, duvdy))
+                + Luma(SampleWrapGrad(uv + float2(-r0.x, -r0.y), duvdx, duvdy))) * .12;
+        lFine += (Luma(SampleWrapGrad(uv + float2( r0.x * 1.4, 0.0), duvdx, duvdy))
+                + Luma(SampleWrapGrad(uv + float2(-r0.x * 1.4, 0.0), duvdx, duvdy))
+                + Luma(SampleWrapGrad(uv + float2( 0.0,  r0.y * 1.4), duvdx, duvdy))
+                + Luma(SampleWrapGrad(uv + float2( 0.0, -r0.y * 1.4), duvdx, duvdy))) * .07;
+
+        // 8-tap local ring (r ~ 3.2% of tile) + 8-tap broad ring (r ~ 8.5% of tile)
         float2 r1 = max(ts * 4.0, float2(.032, .032));
         float2 r2 = max(ts * 10.0, float2(.085, .085));
-        float localSum = l0;
-        localSum += Luma(SampleWrap(uv + float2( r1.x,  0.0)));
-        localSum += Luma(SampleWrap(uv + float2(-r1.x,  0.0)));
-        localSum += Luma(SampleWrap(uv + float2( 0.0,  r1.y)));
-        localSum += Luma(SampleWrap(uv + float2( 0.0, -r1.y)));
-        localSum += Luma(SampleWrap(uv + float2( r1.x,  r1.y) * .707));
-        localSum += Luma(SampleWrap(uv + float2(-r1.x,  r1.y) * .707));
-        localSum += Luma(SampleWrap(uv + float2( r1.x, -r1.y) * .707));
-        localSum += Luma(SampleWrap(uv + float2(-r1.x, -r1.y) * .707));
+        float localSum = lFine;
+        localSum += Luma(SampleWrapGrad(uv + float2( r1.x,  0.0), duvdx, duvdy));
+        localSum += Luma(SampleWrapGrad(uv + float2(-r1.x,  0.0), duvdx, duvdy));
+        localSum += Luma(SampleWrapGrad(uv + float2( 0.0,  r1.y), duvdx, duvdy));
+        localSum += Luma(SampleWrapGrad(uv + float2( 0.0, -r1.y), duvdx, duvdy));
+        localSum += Luma(SampleWrapGrad(uv + float2( r1.x,  r1.y) * .707, duvdx, duvdy));
+        localSum += Luma(SampleWrapGrad(uv + float2(-r1.x,  r1.y) * .707, duvdx, duvdy));
+        localSum += Luma(SampleWrapGrad(uv + float2( r1.x, -r1.y) * .707, duvdx, duvdy));
+        localSum += Luma(SampleWrapGrad(uv + float2(-r1.x, -r1.y) * .707, duvdx, duvdy));
         float meanLocal = localSum * (1.0 / 9.0);
 
-        float broadSum = l0;
-        broadSum += Luma(SampleWrap(uv + float2( r2.x,  0.0)));
-        broadSum += Luma(SampleWrap(uv + float2(-r2.x,  0.0)));
-        broadSum += Luma(SampleWrap(uv + float2( 0.0,  r2.y)));
-        broadSum += Luma(SampleWrap(uv + float2( 0.0, -r2.y)));
-        broadSum += Luma(SampleWrap(uv + float2( r2.x,  r2.y) * .707));
-        broadSum += Luma(SampleWrap(uv + float2(-r2.x,  r2.y) * .707));
-        broadSum += Luma(SampleWrap(uv + float2( r2.x, -r2.y) * .707));
-        broadSum += Luma(SampleWrap(uv + float2(-r2.x, -r2.y) * .707));
+        float broadSum = lFine;
+        broadSum += Luma(SampleWrapGrad(uv + float2( r2.x,  0.0), duvdx, duvdy));
+        broadSum += Luma(SampleWrapGrad(uv + float2(-r2.x,  0.0), duvdx, duvdy));
+        broadSum += Luma(SampleWrapGrad(uv + float2( 0.0,  r2.y), duvdx, duvdy));
+        broadSum += Luma(SampleWrapGrad(uv + float2( 0.0, -r2.y), duvdx, duvdy));
+        broadSum += Luma(SampleWrapGrad(uv + float2( r2.x,  r2.y) * .707, duvdx, duvdy));
+        broadSum += Luma(SampleWrapGrad(uv + float2(-r2.x,  r2.y) * .707, duvdx, duvdy));
+        broadSum += Luma(SampleWrapGrad(uv + float2( r2.x, -r2.y) * .707, duvdx, duvdy));
+        broadSum += Luma(SampleWrapGrad(uv + float2(-r2.x, -r2.y) * .707, duvdx, duvdy));
         float meanBroad = broadSum * (1.0 / 9.0);
 
-        float rel = (l0 - meanLocal) * 2.4 + (l0 - meanBroad) * 1.1;
-        float h = saturate(.50 + rel + (l0 - .35) * .55 - moss * .32);
-        return float4(h, moss, 0.0, 1.0);
+        float dLocal = lFine - meanLocal;
+        float dBroad = lFine - meanBroad;
+        // Joint/stone height (R): separates raised stone faces from dark/mossy mortar seams
+        float hJoint = saturate(.50 + dLocal * 2.2 + dBroad * 1.0 + (lFine - .35) * .45 - moss * .32);
+        // Band-pass structural height (B): rejects both fine speckle and slow luminance gradients
+        float hStruct = saturate(.50 + dLocal * 1.35 + dBroad * .70 - moss * .16);
+        return float4(hJoint, moss, hStruct, 1.0);
     }
 
-    float SampleH(float2 uv)
+    float SampleStruct(float2 uv)
     {
-        return SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, frac(uv)).r;
+        return SAMPLE_TEXTURE2D_LOD(_MainTex, sampler_MainTex, frac(uv), 0).b;
     }
 
-    // Pass 1: smoothed height + multi-scale Sobel normal (RG) + height (B) + jointMask (A)
+    float SampleJointH(float2 uv)
+    {
+        return SAMPLE_TEXTURE2D_LOD(_MainTex, sampler_MainTex, frac(uv), 0).r;
+    }
+
+    // Pass 1: coherent gradient on band-pass height with soft noise-floor dead-zone -> normal (RG), height (B), jointMask (A)
     float4 FragRelief(Varyings i) : SV_Target
     {
         float2 uv = i.uv;
-        float2 d1 = _MainTex_TexelSize.xy;
-        float2 d2 = d1 * 2.5;
-        float2 d3 = d1 * 5.0;
+        float2 ts = _MainTex_TexelSize.xy;
+        float2 d1 = max(ts * 1.5, float2(.0055, .0055));
+        float2 d2 = max(ts * 3.5, float2(.013, .013));
 
-        float hC = SampleH(uv);
-        float hL = SampleH(uv + float2(-d1.x, 0));
-        float hR = SampleH(uv + float2( d1.x, 0));
-        float hD = SampleH(uv + float2(0, -d1.y));
-        float hU = SampleH(uv + float2(0,  d1.y));
-        float hLD = SampleH(uv + float2(-d1.x, -d1.y));
-        float hRD = SampleH(uv + float2( d1.x, -d1.y));
-        float hLU = SampleH(uv + float2(-d1.x,  d1.y));
-        float hRU = SampleH(uv + float2( d1.x,  d1.y));
+        float sL = SampleStruct(uv + float2(-d1.x, 0));
+        float sR = SampleStruct(uv + float2( d1.x, 0));
+        float sD = SampleStruct(uv + float2(0, -d1.y));
+        float sU = SampleStruct(uv + float2(0,  d1.y));
+        float sLD = SampleStruct(uv + float2(-d1.x, -d1.y));
+        float sRD = SampleStruct(uv + float2( d1.x, -d1.y));
+        float sLU = SampleStruct(uv + float2(-d1.x,  d1.y));
+        float sRU = SampleStruct(uv + float2( d1.x,  d1.y));
 
-        float hSmooth = (hC * 4.0 + (hL + hR + hD + hU) * 2.0 + hLD + hRD + hLU + hRU) * (1.0 / 16.0);
-        float moss = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, frac(uv)).g;
+        // Normalised Sobel at d1 + broad central difference at d2 (real joints/embossing add coherently; noise cancels)
+        float gx1 = ((sRU + 2.0 * sR + sRD) - (sLU + 2.0 * sL + sLD)) * .125;
+        float gy1 = ((sLU + 2.0 * sU + sRU) - (sLD + 2.0 * sD + sRD)) * .125;
+        float gx2 = (SampleStruct(uv + float2( d2.x, 0)) - SampleStruct(uv + float2(-d2.x, 0))) * .5;
+        float gy2 = (SampleStruct(uv + float2(0,  d2.y)) - SampleStruct(uv + float2(0, -d2.y))) * .5;
 
-        // Multi-scale height gradient: fine stone bevel + medium block edge + broad slab slope
-        float gx1 = (hRU + 2.0 * hR + hRD) - (hLU + 2.0 * hL + hLD);
-        float gy1 = (hLU + 2.0 * hU + hRU) - (hLD + 2.0 * hD + hRD);
-        float gx2 = SampleH(uv + float2( d2.x, 0)) - SampleH(uv + float2(-d2.x, 0));
-        float gy2 = SampleH(uv + float2(0,  d2.y)) - SampleH(uv + float2(0, -d2.y));
-        float gx3 = SampleH(uv + float2( d3.x, 0)) - SampleH(uv + float2(-d3.x, 0));
-        float gy3 = SampleH(uv + float2(0,  d3.y)) - SampleH(uv + float2(0, -d3.y));
+        float2 g = float2(gx1 * .60 + gx2 * .40, gy1 * .60 + gy2 * .40);
+        float gMag = length(g);
+        // Soft noise-floor dead-zone: subtle mottled stone grain (< 0.028) flattens smoothly to 0, while crisp
+        // tile joints and embossed/carved shapes (> 0.06) keep clean directional bevels.
+        float excess = max(0.0, gMag - .028);
+        float gate = smoothstep(.028, .11, gMag);
+        float slopeMag = (excess * 4.8) * gate;
+        float2 nSlope = gMag > 1e-5 ? (-g * (slopeMag / gMag)) : float2(0.0, 0.0);
+        float invLen = rsqrt(dot(nSlope, nSlope) + 1.0);
+        float2 nxy = nSlope * invLen;
 
-        float nx = -(gx1 * .65 + gx2 * 1.45 + gx3 * .95);
-        float ny = -(gy1 * .65 + gy2 * 1.45 + gy3 * .95);
-        float invLen = rsqrt(nx * nx + ny * ny + 1.0);
-        float2 nxy = float2(nx, ny) * invLen;
+        // 5-tap smoothed joint height for crevice AO and joint mask
+        float4 center = SAMPLE_TEXTURE2D_LOD(_MainTex, sampler_MainTex, frac(uv), 0);
+        float hSmooth = (center.r * 4.0
+            + SampleJointH(uv + float2(-ts.x, 0)) + SampleJointH(uv + float2(ts.x, 0))
+            + SampleJointH(uv + float2(0, -ts.y)) + SampleJointH(uv + float2(0, ts.y))) * .125;
+        float moss = center.g;
 
         float crevice = saturate((.44 - hSmooth) / .24);
         float notStoneTop = 1.0 - saturate((hSmooth - .52) / .14);

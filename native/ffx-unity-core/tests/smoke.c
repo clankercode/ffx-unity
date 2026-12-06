@@ -26,5 +26,9 @@ int ffxu_c_smoke(void) {
     /* lane B102: no shop state without a game */
     ffxu_buf shop = { (const uint8_t *)buf, 1 };
     if (ffxu_shop_state(NULL, &shop) != 0 || shop.ptr != NULL || shop.len != 0) return 10;
+    /* lane B117: no formation state without a game */
+    uint8_t formation[192];
+    if (ffxu_formation_state(NULL, formation, sizeof formation) != 0) return 11;
+    if (ffxu_formation_state(NULL, NULL, sizeof formation) != 0) return 12;
     return 0;
 }

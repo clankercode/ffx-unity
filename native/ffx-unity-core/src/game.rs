@@ -425,6 +425,7 @@ impl Game {
         crate::hidden::reset();
         crate::vfx_cull::reset();
         crate::shop::reset();
+        crate::formation::reset();
         true
     }
 
@@ -880,6 +881,7 @@ fn run_game(
     crate::world_skip::register(&mut table); // lane N3: the game's world draw, which FFXU never shows
     crate::vfx_cull::register(&mut table); // lane B110: field-effect camera cull bypass for own cameras
     crate::hidden::register(&mut table); // lane B69: the draw's leaves skipped while minimized
+    crate::tex_audit::register(&mut table); // lane B112: only with FFXU_LOG_TEX_SIZES=1
     crate::atel_shadow::register(&mut table); // lane C2: only after ffxu_enable_atel_shadow
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,
@@ -903,6 +905,8 @@ fn run_game(
     crate::sensor::observe(s);
     // lane B102: active item/weapon shop state, stored before the snapshot it goes with is published
     crate::shop::observe(s);
+    // lane B117: Triangle-menu Formation page state, stored before the snapshot it goes with is published
+    crate::formation::observe(s);
     crate::snapshots::observe(s);
     crate::battle::observe(s);
     crate::texanim::observe(s); // lane B19: the frame each texture animation shows

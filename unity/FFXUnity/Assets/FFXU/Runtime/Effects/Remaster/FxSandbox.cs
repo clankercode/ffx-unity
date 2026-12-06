@@ -15,7 +15,9 @@ namespace FFXU.Runtime.Effects.Remaster
     /// whatever the window's size. The sandbox keeps its own clock: <c>--fx-sandbox-clip=N</c> writes N pictures
     /// (into <c>--shot-dir</c>), one 60th of a second of effect time apart however slowly the frames come; encode
     /// them at 60 fps for real speed. <c>--fx-sandbox-bursts=K</c> (default 1): K deaths side by side, each a
-    /// little later than the last. <c>--fx-sandbox-depth=D</c>: the camera's distance (default 80). <c>--fx-sandbox-follow=K</c>: logs light K's place in
+    /// little later than the last. <c>--fx-sandbox-depth=D</c>: the camera's distance (default 80).
+    /// <c>--fx-sandbox-radius=R</c>: the body radius (default 9; 0.5-200), which sets the fly count as a real
+    /// fiend's body does. <c>--fx-sandbox-follow=K</c>: logs light K's place in
     /// each picture, for a crop that follows it. The run ends by
     /// itself (exit 0, or 1 if nothing was drawn).
     /// </summary>
@@ -46,6 +48,7 @@ namespace FFXU.Runtime.Effects.Remaster
         private readonly float _depth = Mathf.Clamp(GameSettings.Int("fx-sandbox-depth", 80), 20, 600);
         // --fx-sandbox-follow=K: log light K's place in each picture (pixels from the top left), for a crop that follows it
         private readonly int _follow = GameSettings.Int("fx-sandbox-follow", -1);
+        private float _radius = Radius;
 
         private void Start()
         {
@@ -56,6 +59,9 @@ namespace FFXU.Runtime.Effects.Remaster
                     && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int h) && w >= 64 && h >= 64 && w <= 7680 && h <= 4320)
                 { _width = w; _height = h; }
             }
+            if (GameSettings.Arg("fx-sandbox-radius") is string radius
+                && float.TryParse(radius, NumberStyles.Float, CultureInfo.InvariantCulture, out float r) && r > 0)
+                _radius = Mathf.Clamp(r, 0.5f, 200f);
             foreach (var overlay in FindObjectsByType<FpsOverlay>(FindObjectsSortMode.None)) overlay.enabled = false;
             _camera = Camera.main;
             if (_camera == null) _camera = new GameObject("FFXU sandbox camera").AddComponent<Camera>();
@@ -77,7 +83,7 @@ namespace FFXU.Runtime.Effects.Remaster
             _read = new Texture2D(_width, _height, TextureFormat.RGB24, false, true);
             PyreSmoke.SandboxCamera = _camera;
             _fx = new PyreSmoke(transform);
-            Debug.Log($"{Name}: {_width}x{_height}, depth {_depth}, {_bursts} burst(s), clip {_clip} picture(s), "
+            Debug.Log($"{Name}: {_width}x{_height}, depth {_depth}, radius {_radius:F1}, {_bursts} burst(s), clip {_clip} picture(s), "
                 + $"{SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType})");
             StartCoroutine(Run());
         }
@@ -92,8 +98,8 @@ namespace FFXU.Runtime.Effects.Remaster
             // the deaths low in the picture, so the lights have room to rise
             for (int k = 0; k < _bursts; k++)
             {
-                float x = (k - (_bursts - 1) * 0.5f) * Radius * 2.6f;
-                _fx.Play(new Vector3(x, -0.28f * view, 0), Radius, (uint)(k * 7919 + 20261205), 0, -0.45f * k);
+                float x = (k - (_bursts - 1) * 0.5f) * Mathf.Max(Radius, _radius) * 2.6f;
+                _fx.Play(new Vector3(x, -0.28f * view, 0), _radius, (uint)(k * 7919 + 20261205), 0, -0.45f * k);
             }
             int n = Mathf.Max(_clip, 1);
             for (int i = 0; i < n; i++)

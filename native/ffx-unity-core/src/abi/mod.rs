@@ -16,6 +16,7 @@ pub(crate) use fx::{
     ffxu_fx_owned_update as fx_owned_update,
 };
 mod flash;
+mod formation; // lane B117 (formation)
 mod heading; // lane B39 (first-person-turn)
 mod fx;
 mod import_recent; // lane B8 (loading screens)
