@@ -4,6 +4,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using FFXU.Api;
 using FFXU.Runtime.UI.Battle.Overdrive;
 using Unity.Profiling;
@@ -27,7 +28,8 @@ namespace FFXU.Runtime.UI.Battle
     /// <item><c>--drops-3d-cost</c>: uncapped 3 rounds × 4 s alternating 3D spoils off vs on, reporting main-thread
     /// work (minus waits), render thread, GPU, and frame gap as mean/p95/p99, plus opening-frame time.</item>
     /// <item><c>--drops-3d-leak=N</c>: runs N consecutive real battles (20 for sign-off), checking that every close
-    /// leaves 0 spoil render textures and 0 spoil instances with flat RT count and memory.</item>
+    /// leaves no spoil render texture, stage or model alive (counted by name among Unity's objects), that the
+    /// render texture count is not still growing at the last close, and what memory did.</item>
     /// </list>
     /// </summary>
     internal sealed class Spoils3DSelfTest : MonoBehaviour
@@ -40,8 +42,10 @@ namespace FFXU.Runtime.UI.Battle
         private string? _shotDir, _surveyDir, _clipDir;
         private FrameClip? _clip;
         private double _firstOpenMs, _firstOpenSpoilsMs;
-        private int _battle1Rts = -1, _battle20Rts = -1;
+        private int _battle1Rts = -1, _battle20Rts = -1, _peakRts = -1;
         private long _battle1Mem = -1, _battle20Mem = -1;
+        // Leak check: render textures alive at each close by name (now, at the close before, at the first close).
+        private Dictionary<string, int> _rtNow = new(), _rtPrev = new(), _rtFirst = new();
         private string _costSummary = "";
         private SurveyProceduralItems? _procItems;
 
@@ -271,22 +275,46 @@ namespace FFXU.Runtime.UI.Battle
                         Finish(false, $"leak at battle {_leakDone + 1}: rt={view.ModelsStage.HasRenderTarget}, inst={view.ModelsStage.ActiveInstanceCount}");
                         break;
                     }
+                    int rts = CountRenderTextures(out string own);
+                    if (own.Length != 0)
+                    {
+                        Finish(false, $"leak at battle {_leakDone + 1}: the stage dropped its references, but Unity still holds {own}");
+                        break;
+                    }
                     _leakDone++;
-                    int rts = Resources.FindObjectsOfTypeAll<RenderTexture>().Length;
                     long mem = UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong();
-                    if (_leakDone == 1) { _battle1Rts = rts; _battle1Mem = mem; }
-                    _battle20Rts = rts; _battle20Mem = mem;
-                    Debug.Log($"ffx drops-3d: leak battle {_leakDone}/{_leakTarget} closed clean (spoilRT=0, spoilInst=0, totalRTs={rts}, allocMB={mem / 1048576.0:F1})");
+                    if (_leakDone == 1)
+                    {
+                        _battle1Rts = _peakRts = rts;
+                        _battle1Mem = mem;
+                        foreach (var kv in _rtNow) _rtFirst[kv.Key] = kv.Value;
+                    }
+                    else if (rts > _peakRts) _peakRts = rts;
+                    _battle20Rts = rts;
+                    _battle20Mem = mem;
+                    // the first close lists every render texture alive, later ones what changed since the close before
+                    string textures = _leakDone == 1 ? RenderTextureList(_rtNow) : Against(_rtNow, _rtPrev);
+                    (_rtPrev, _rtNow) = (_rtNow, _rtPrev);
+                    _rtNow.Clear();
+                    string label = _leakDone == 1 ? "; render textures: " : "; since the close before: ";
+                    Debug.Log($"ffx drops-3d: leak battle {_leakDone}/{_leakTarget} closed clean (spoilRT=0, spoilInst=0, "
+                        + $"totalRTs={rts}, allocMB={mem / 1048576.0:F1})" + (textures.Length > 0 ? label + textures : ""));
                     if (_leakDone >= _leakTarget)
                     {
-                        int rtDelta = _battle20Rts - _battle1Rts;
                         double memDeltaMb = (_battle20Mem - _battle1Mem) / 1048576.0;
-                        if (rtDelta > 2)
+                        // Other features make render textures of their own the first time they draw (portraits, a backdrop
+                        // capture), so the first battles close with fewer than the last. A leak shows as a count that is
+                        // still at its highest at the last close; textures made after the first battle are listed by name.
+                        if (_peakRts >= 0 && _battle20Rts > _peakRts)
                         {
-                            Finish(false, $"RenderTexture count grew by {rtDelta} across {_leakTarget} battles ({_battle1Rts} -> {_battle20Rts})");
+                            Finish(false, $"RenderTexture count still growing after {_leakTarget} battles "
+                                + $"(first {_battle1Rts}, highest before the last {_peakRts}, last {_battle20Rts}); "
+                                + $"since the first close: {LateRenderTextures()}");
                             break;
                         }
-                        Finish(true, $"leak {_leakDone} battles PASS: spoilRT=0 spoilInst=0 totalRTs {_battle1Rts}->{_battle20Rts} (delta {rtDelta}), alloc {_battle1Mem / 1048576.0:F1}->{_battle20Mem / 1048576.0:F1} MB (delta {memDeltaMb:+0.0;-0.0;0.0} MB)");
+                        string late = LateRenderTextures();
+                        Finish(true, $"leak {_leakDone} battles PASS: spoilRT=0 spoilInst=0 totalRTs {_battle1Rts}->{_battle20Rts}, at most {Mathf.Max(_peakRts, _battle20Rts)}, alloc {_battle1Mem / 1048576.0:F1}->{_battle20Mem / 1048576.0:F1} MB (delta {memDeltaMb:+0.0;-0.0;0.0} MB)"
+                            + (late.Length > 0 ? $"; other features' render textures the first battle had not made: {late}" : ""));
                         break;
                     }
                     _phase = 0;
@@ -690,6 +718,68 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         private static string F(double v) => v.ToString("F3", CultureInfo.InvariantCulture);
+
+        /// <summary>
+        /// Every render texture alive, counted by name into <c>_rtNow</c>; <paramref name="own"/> lists the spoil
+        /// stage's textures, stage and pivots among Unity's objects, which may outlive the stage's references to them.
+        /// </summary>
+        private int CountRenderTextures(out string own)
+        {
+            var text = new StringBuilder();
+            int rts = 0;
+            foreach (var rt in Resources.FindObjectsOfTypeAll<RenderTexture>())
+            {
+                rts++;
+                string name = rt.name.Length > 0 ? rt.name : "(unnamed)";
+                if (name == SpoilsModelStage.AtlasName) text.Append($", 1 \"{name}\"");
+                _rtNow.TryGetValue(name, out int n);
+                _rtNow[name] = n + 1;
+            }
+            int stages = 0, pivots = 0;
+            foreach (var go in Resources.FindObjectsOfTypeAll<GameObject>())
+            {
+                if (go.name == SpoilsModelStage.StageName) stages++;
+                else if (go.name.StartsWith(SpoilsModelStage.PivotPrefix, StringComparison.Ordinal)) pivots++;
+            }
+            if (stages > 0) text.Append($", {stages} stage(s)");
+            if (pivots > 0) text.Append($", {pivots} pivot(s)");
+            own = text.Length > 0 ? text.ToString(2, text.Length - 2) : "";
+            return rts;
+        }
+
+        private static string RenderTextureList(Dictionary<string, int> counts)
+        {
+            var text = new StringBuilder();
+            foreach (var kv in counts) text.Append($", {kv.Value}x \"{kv.Key}\"");
+            return text.Length > 0 ? text.ToString(2, text.Length - 2) : "";
+        }
+
+        /// <summary>Renders <paramref name="counts"/> against <paramref name="before"/>: <c>+4 "name"</c>, <c>-1 "name"</c>.</summary>
+        private static string Against(Dictionary<string, int> counts, Dictionary<string, int> before)
+        {
+            var text = new StringBuilder();
+            foreach (var kv in counts)
+            {
+                before.TryGetValue(kv.Key, out int was);
+                if (kv.Value > was) text.Append($", +{kv.Value - was} \"{kv.Key}\"");
+            }
+            foreach (var kv in before)
+            {
+                counts.TryGetValue(kv.Key, out int now);
+                if (now < kv.Value) text.Append($", -{kv.Value - now} \"{kv.Key}\"");
+            }
+            return text.Length > 0 ? text.ToString(2, text.Length - 2) : "";
+        }
+
+        /// <summary>What the last close holds more of than the first close did, then forgets this run's counts.</summary>
+        private string LateRenderTextures()
+        {
+            string late = Against(_rtPrev, _rtFirst);
+            _rtNow.Clear();
+            _rtPrev.Clear();
+            _rtFirst.Clear();
+            return late;
+        }
 
         private void Finish(bool pass, string reason)
         {
