@@ -14,7 +14,7 @@ namespace FFXU.Runtime.Looks.FallingWater
     /// (each draw's fullest capture so far, every triangle with a sound vertex: the game fades a fall in by drawing more
     /// of a draw) and moves the water itself, on its own
     /// clock, so nothing steps at the game's 30 Hz and nothing flashes.
-    /// <para>For the look that keeps the game's texture (style A) it also measures how fast each sheet's UVs scroll: the
+    /// <para>For the look, which keeps the game's texture, it also measures how fast each sheet's UVs scroll: the
     /// median change of each vertex's UV between captures two updates apart (so a sheet that swaps two states every
     /// update still reads its true scroll), wrapped to the nearest whole tile.</para>
     /// </summary>
@@ -28,7 +28,7 @@ namespace FFXU.Runtime.Looks.FallingWater
             public string Effect = "";
             public FallingWaterRules.Part Part;
             public string Texture = "";
-            /// <summary>The game's texture for this draw once loaded (style A samples it), and how the game blends it:
+            /// <summary>The game's texture for this draw once loaded (the look samples it), and how the game blends it:
             /// 0 by alpha, 1 added by alpha, 2 added; its colour form (ClassicEffect's _Form).</summary>
             public Texture? TextureObject;
             public float Blend, Form;
@@ -39,7 +39,7 @@ namespace FFXU.Runtime.Looks.FallingWater
             public readonly List<Vector2> Uvs = new();
             public readonly List<Color> Colours = new();
             public readonly List<int> Triangles = new();
-            /// <summary>UV change an update (style A's scroll), and how many measures went into it.</summary>
+            /// <summary>UV change an update (the look's scroll), and how many measures went into it.</summary>
             public Vector2 Velocity;
             public int Measures;
             /// <summary>Captures seen, the last update seen.</summary>
@@ -49,10 +49,6 @@ namespace FFXU.Runtime.Looks.FallingWater
             /// <summary>For the checks: the last capture's draws and triangles, and those left out (an index out of the
             /// draw, a vertex unset or out of reach).</summary>
             public int Draws, Offered, OutOfRange, Unsound;
-            /// <summary>For the checks: each draw of the last capture as vertices/indices/largest index/first.</summary>
-            public string DrawLog = "";
-            /// <summary>For the checks: the sound triangles of the last captures, oldest first.</summary>
-            public readonly List<int> Recent = new();
             /// <summary>The mean vertex alpha over the triangles' vertices (how strongly the game draws it).</summary>
             public float Strength;
             /// <summary>
@@ -145,6 +141,8 @@ namespace FFXU.Runtime.Looks.FallingWater
         private readonly List<float> _dx = new(), _dy = new();
         private readonly Dictionary<string, List<Vector2>> _rawUvs = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> _nth = new(StringComparer.Ordinal);
+        // each effect's draw slot ids (effect#0, effect#1, ...), made once: no new string a draw an update
+        private readonly Dictionary<string, List<string>> _slotIds = new(StringComparer.Ordinal);
         private string? _level;
         private long _update = -1;
 
@@ -166,7 +164,7 @@ namespace FFXU.Runtime.Looks.FallingWater
         {
             foreach (var f in s.Loop) Recycle(f);
             s.Loop.Clear();
-            s.Clear(); s.Recent.Clear(); s.Seen = 0; s.Measures = 0; s.Velocity = default; _pool.Push(s);
+            s.Clear(); s.Seen = 0; s.Measures = 0; s.Velocity = default; _pool.Push(s);
         }
         private Shape Take() => _pool.Count > 0 ? _pool.Pop() : new Shape();
 
@@ -185,20 +183,13 @@ namespace FFXU.Runtime.Looks.FallingWater
         internal void Note(string effect, FallingWaterRules.Part part, EffectDrawView.Frame capture, EffectDrawView.Draw d,
             Texture? texture, float blend, float form)
         {
-            _nth.TryGetValue(effect, out int n);
-            _nth[effect] = n + 1;
-            string id = effect + "#" + n.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string id = SlotId(effect);
             if (!_staging.TryGetValue(id, out var s))
             {
                 s = Take(); s.Id = id; s.Effect = effect; s.Part = part; s.Blend = blend; s.Form = form; _staging[id] = s;
                 s.AddressU = d.AddressU; s.AddressV = d.AddressV;
-                s.Draws = s.Offered = s.OutOfRange = s.Unsound = 0; s.DrawLog = "";
+                s.Draws = s.Offered = s.OutOfRange = s.Unsound = 0;
             }
-            int most = -1;
-            for (int k = 0; k < d.IndexCount; k++) most = Math.Max(most, capture.Indices[d.IndexFirst + k]);
-            var head = new System.Text.StringBuilder();
-            for (int k = 0; k < Math.Min(d.IndexCount, 36); k++) head.Append(capture.Indices[d.IndexFirst + k]).Append(' ');
-            s.DrawLog += $" [{d.Vertices}v {d.IndexCount}i max {most} addr {d.AddressU}/{d.AddressV} idx {head}]";
             s.Draws++;
             if (s.Texture.Length == 0 && d.Texture is { Length: > 0 } t) s.Texture = t;
             if (s.TextureObject == null && texture != null) s.TextureObject = texture;
@@ -221,6 +212,16 @@ namespace FFXU.Runtime.Looks.FallingWater
             }
         }
 
+        /// <summary>This capture's next draw slot of <paramref name="effect"/> (<c>bsil05-fp0#2</c>: its third draw).</summary>
+        private string SlotId(string effect)
+        {
+            _nth.TryGetValue(effect, out int n);
+            _nth[effect] = n + 1;
+            if (!_slotIds.TryGetValue(effect, out var ids)) _slotIds[effect] = ids = new List<string>();
+            while (ids.Count <= n) ids.Add(effect + "#" + ids.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            return ids[n];
+        }
+
         private static bool Sound(EffectDrawView.Frame capture, int i)
         {
             if (i >= capture.VertexCount) return false;
@@ -236,11 +237,6 @@ namespace FFXU.Runtime.Looks.FallingWater
                 var staged = kv.Value;
                 Measure(kv.Key, staged);
                 _shapes.TryGetValue(kv.Key, out var kept);
-                if (kept != null && kept.LastSeen != _update)
-                {
-                    kept.Recent.Add(staged.Triangles.Count / 3);
-                    if (kept.Recent.Count > 16) kept.Recent.RemoveAt(0);
-                }
                 staged.Strength = StrengthOf(staged);
                 // a flipbook: every update goes into its loop, the empty ones too (the look draws the loop)
                 if (kept != null && kept.LastSeen != _update && staged.Part != FallingWaterRules.Part.Sheet && AddToLoop(kept, staged))
@@ -264,12 +260,12 @@ namespace FFXU.Runtime.Looks.FallingWater
                     fresh.Id = staged.Id; fresh.Effect = staged.Effect; fresh.Part = staged.Part; fresh.Texture = staged.Texture;
                     fresh.TextureObject = staged.TextureObject ?? kept?.TextureObject; fresh.Blend = staged.Blend; fresh.Form = staged.Form; fresh.Strength = staged.Strength;
                     fresh.AddressU = staged.AddressU; fresh.AddressV = staged.AddressV;
-                    fresh.Draws = staged.Draws; fresh.Offered = staged.Offered; fresh.OutOfRange = staged.OutOfRange; fresh.Unsound = staged.Unsound; fresh.DrawLog = staged.DrawLog;
+                    fresh.Draws = staged.Draws; fresh.Offered = staged.Offered; fresh.OutOfRange = staged.OutOfRange; fresh.Unsound = staged.Unsound;
                     fresh.Positions.AddRange(staged.Positions); fresh.Uvs.AddRange(staged.Uvs);
                     fresh.Colours.AddRange(staged.Colours); fresh.Triangles.AddRange(staged.Triangles);
                     if (kept != null) { fresh.Loop.AddRange(kept.Loop); fresh.LoopFilled = kept.LoopFilled; kept.Loop.Clear(); }
                     else if (fresh.Part != FallingWaterRules.Part.Sheet) AddToLoop(fresh, staged);
-                    if (kept != null) { fresh.Recent.AddRange(kept.Recent); fresh.Seen = kept.Seen; fresh.Velocity = kept.Velocity; fresh.Measures = kept.Measures; Recycle(kept); }
+                    if (kept != null) { fresh.Seen = kept.Seen; fresh.Velocity = kept.Velocity; fresh.Measures = kept.Measures; Recycle(kept); }
                     fresh.Box = Box(fresh);
                     _shapes[kv.Key] = kept = fresh;
                     Revision++;

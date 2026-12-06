@@ -20,7 +20,7 @@ namespace FFXU.Runtime.Looks.FallingWater
     /// </summary>
     internal sealed class FallingWaterProbe : MonoBehaviour
     {
-        internal static string? Wanted => GameSettings.Arg("falling-water-probe");
+        internal static string? Wanted => BuildFlavor.IsDev ? GameSettings.Arg("falling-water-probe") : null;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
