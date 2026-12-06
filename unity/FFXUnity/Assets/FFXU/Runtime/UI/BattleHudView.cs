@@ -388,7 +388,7 @@ namespace FFXU.Runtime.UI
             if (_popCount == 0 || Ui.Camera == null) return;
             var panelSize = new Vector2(_root.layout.width, _root.layout.height);
             if (!(panelSize.x > 0) || !(panelSize.y > 0)) return;
-            var safeEl = Ui.Safe(_root);
+            var safeEl = _safe.parent; // BattleLayout.Container sits in the safe area (Ui.Safe), so no query a frame
             var safeRect = safeEl != null && safeEl.layout.width > 0 && safeEl.layout.height > 0
                 ? safeEl.layout
                 : SafeArea.Fit(panelSize.x, panelSize.y);
