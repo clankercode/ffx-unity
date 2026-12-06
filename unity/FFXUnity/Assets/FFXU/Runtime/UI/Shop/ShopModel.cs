@@ -553,7 +553,7 @@ namespace FFXU.Runtime.UI.Shop
         /// <summary>Compact state fingerprint for logging once per meaningful change (ignoring Update and transient animation flags).</summary>
         public static ulong ChangeKey(ShopState s)
         {
-            const uint StableFlags = ~(ShopState.FlagInputReady | ShopState.FlagListScrolling);
+            const uint StableFlags = ~(uint)(ShopState.FlagInputReady | ShopState.FlagListScrolling);
             ulong h = 14695981039346656037UL;
             h = Mix(h, s.Flags & StableFlags);
             h = Mix(h, s.ShopId);
