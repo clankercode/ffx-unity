@@ -341,7 +341,29 @@ project_files_current() {
         project_stale_reason="the generated projects do not cover every C# source (${current:-unreadable project})"
         return 1
     fi
+    # The projects compile against Library/ScriptAssemblies, Library/PackageCache and the editor's own DLLs. A checkout
+    # without them (a Library not imported or not seeded yet, another editor version) would fail with CS0006/CS0246:
+    # a false compile error, not a reason to stop. Use the editor then.
+    if ! current=$(project_references_present); then
+        project_stale_reason="referenced assemblies are missing ($current); the editor imports them"
+        return 1
+    fi
     return 0
+}
+project_references_present() {
+    python3 -I - "$project" <<'PY'
+import pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+missing = []
+for proj in sorted(root.glob("*.csproj")):
+    for hint in re.findall(r"<HintPath>([^<]+)</HintPath>", proj.read_text(errors="replace")):
+        path = pathlib.Path(hint.replace("\\", "/"))
+        if not (path if path.is_absolute() else root / path).is_file():
+            missing.append(hint)
+if missing:
+    print(f"{len(missing)}, e.g. {missing[0]}")
+    sys.exit(1)
+PY
 }
 # MSBuild decides what to recompile by file times, not contents. A source that changes but keeps an older time (the
 # HEAD copy is untarred with commit times; rsync -a and cp -a keep the source's times) would be skipped and an old
