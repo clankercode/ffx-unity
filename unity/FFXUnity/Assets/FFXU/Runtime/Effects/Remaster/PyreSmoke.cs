@@ -94,6 +94,7 @@ namespace FFXU.Runtime.Effects.Remaster
         {
             public readonly PyreFly[] Flies = new PyreFly[PyreSmoke.MaxFlies];
             public double Time;
+            public long Order;
             public float End, Radius;
             public Vector3 Centre;
             public uint Seed;
@@ -141,6 +142,7 @@ namespace FFXU.Runtime.Effects.Remaster
         private Camera _camera;
         private UniversalAdditionalCameraData _cameraData;
         private int _started, _fromBody;
+        private long _nextOrder;
         private Vector3 _lastCentre;
         private float _lastRadius;
         private double _clock;
@@ -241,7 +243,9 @@ namespace FFXU.Runtime.Effects.Remaster
         {
             if (float.IsNaN(radius) || radius <= CountRadius) return Flies;
             if (!IsFinite(radius)) return MaxFlies;
-            return Mathf.Clamp(Flies + Mathf.FloorToInt((radius - CountRadius) * FliesPerRadius), Flies, MaxFlies);
+            float extra = (radius - CountRadius) * FliesPerRadius;
+            if (!IsFinite(extra) || extra >= MaxFlies - Flies) return MaxFlies;
+            return Mathf.Clamp(Flies + Mathf.FloorToInt(extra), Flies, MaxFlies);
         }
 
         /// <summary>
@@ -284,8 +288,10 @@ namespace FFXU.Runtime.Effects.Remaster
             // a reused slot gives its old flies back before the budget is counted
             if (b.Active) b.Active = false;
             int count = Mathf.Min(CountForRadius(radius), MaxBurstFlies);
+            float safeRadius = IsFinite(radius) && radius > 0f ? radius : FallbackRadius;
+            float safeFlight = IsFinite(flight) && flight > 0f ? flight : safeRadius;
             MakeRoom(count);
-            b.Active = true; b.Time = time; b.Centre = centre; b.Radius = flight; b.Seed = seed; b.End = 0; b.Count = count;
+            b.Active = true; b.Time = time; b.Order = ++_nextOrder; b.Centre = centre; b.Radius = safeFlight; b.Seed = seed; b.End = 0; b.Count = count;
             for (int i = 0; i < b.Count; i++)
             {
                 Vector3 start;
@@ -294,16 +300,19 @@ namespace FFXU.Runtime.Effects.Remaster
                 {
                     // round the centre: a point in the body's sphere, a little flattened
                     float u = PyreFlight.Rand(seed, (uint)i, 90) * 2 - 1, phi = PyreFlight.Rand(seed, (uint)i, 91) * 2 * Mathf.PI;
-                    float s = Mathf.Sqrt(1 - u * u), r = radius * 0.7f * Mathf.Pow(PyreFlight.Rand(seed, (uint)i, 92), 0.33f);
+                    float s = Mathf.Sqrt(1 - u * u), r = safeRadius * 0.7f * Mathf.Pow(PyreFlight.Rand(seed, (uint)i, 92), 0.33f);
                     start = centre + r * new Vector3(s * Mathf.Cos(phi), u * 0.8f, s * Mathf.Sin(phi));
                 }
-                b.Flies[i] = PyreFlight.Make(centre, flight, start, seed, i, b.Count);
+                b.Flies[i] = PyreFlight.Make(centre, safeFlight, start, seed, i, b.Count);
                 b.End = Mathf.Max(b.End, PyreFlight.End(b.Flies[i]));
             }
-            _started++; _lastCentre = centre; _lastRadius = flight;
+            _started++; _lastCentre = centre; _lastRadius = safeFlight;
             LastBodyRadius = radius; LastFlyCount = b.Count;
             _builtValid = false;
         }
+
+        private static bool IsOlder(Burst candidate, Burst current) =>
+            candidate.Time > current.Time || (candidate.Time == current.Time && candidate.Order < current.Order);
 
         // A burst takes fly slots from the shared budget; a new death past MaxBurstFlies ends the oldest burst
         // early (the same oldest-first reuse as the eighth slot), rather than growing the mesh or the frame cost.
@@ -313,10 +322,17 @@ namespace FFXU.Runtime.Effects.Remaster
             {
                 Burst oldest = null;
                 foreach (var b in _bursts)
-                    if (b != null && b.Active && (oldest == null || b.Time > oldest.Time)) oldest = b;
+                    if (b != null && b.Active && (oldest == null || IsOlder(b, oldest))) oldest = b;
                 if (oldest == null) break;
                 oldest.Active = false;
             }
+        }
+
+        /// <summary>For EditMode checks: seeds of currently active death bursts.</summary>
+        internal void ActiveSeedsForTest(System.Collections.Generic.List<uint> into)
+        {
+            into.Clear();
+            foreach (var b in _bursts) if (b != null && b.Active) into.Add(b.Seed);
         }
 
         /// <summary>
@@ -370,14 +386,14 @@ namespace FFXU.Runtime.Effects.Remaster
         // a free burst, else the oldest
         private Burst Take()
         {
-            int pick = 0; double oldest = -1;
+            Burst oldest = null;
             for (int i = 0; i < _bursts.Length; i++)
             {
                 if (_bursts[i] == null) return _bursts[i] = new Burst();
                 if (!_bursts[i].Active) return _bursts[i];
-                if (_bursts[i].Time > oldest) { oldest = _bursts[i].Time; pick = i; }
+                if (oldest == null || IsOlder(_bursts[i], oldest)) oldest = _bursts[i];
             }
-            return _bursts[pick];
+            return oldest;
         }
 
         // ---- placed-fly pool (for non-death world-space pyreflies such as the opening scene) -----------------------
