@@ -702,6 +702,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Kilika woods entrance. Natural ground (Besaid island, Mi'ihen) keeps its grass. Walk Kilika and Luca in both
     looks: any plant left where it shouldn't be, or bare ground that should be green?
     Result:
+103. **Lua mods can draw their own windows** (lane B91 `lua-api-2`; landed 1bf846c4; next build). Mods that say
+    `api = 2` can place windows anywhere on screen (text, bars, buttons, lists, PNG pictures), bind their own keys
+    (listed under the mod in Settings › Controls), keep data across live edits, and read the battlers, gil, story,
+    room and look, with events for battles, turns, damage, rooms, menus and items. Editing a mod's file while the
+    game runs reloads it in about half a second. The bundled "Encounters" mod shows it: press H in the field for its
+    window (battles won, fled and lost, gil from battles). Mods cost 0.05 ms a frame. Play a few battles with it on:
+    do its numbers match what happened, and does anything a mod draws get in your way?
+    Result:
 
 ## Done
 
