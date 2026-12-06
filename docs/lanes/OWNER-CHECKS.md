@@ -753,6 +753,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     time and memory stayed the same (Besaid 3.37 ms main thread, 2.41 ms GPU). Start the build once with your usual
     language and volume: are they still as you left them?
     Result:
+109. **Battle targeting, the Party button and a Back tab** (lane B85 `battle-menu-ux`, your 14:45 and 18:52 notes;
+    landed 597020bd; next build). Hovering a body, a target row or an order-bar portrait only lights it (ice white);
+    clicking aims, and clicking the aimed one again confirms. Once you confirm, nothing else can move the aim, so a
+    Cure meant for the party can't drift onto an enemy (live: Cure 10 of 10 on the party, Attack 3 of 3 on the enemy).
+    Picking is by the body's own pixels, so cloth, Lulu's braids, hidden parts and Sin's fin all count, and outlines
+    follow bodies under water. A Party button at the right of the tabs opens the swap list (greyed, with the reason,
+    when there's nobody to swap), and a ‹ Back tab steps back one level in every sub-menu. Cost with outlines on:
+    +0.19 ms GPU, +0.11 ms render. Try a few battles with the mouse (Besaid, Sin's fin, Echuilles under water): does
+    the outline sit on the body, and does every click do what you meant?
+    Result:
 
 ## Done
 
