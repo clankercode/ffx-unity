@@ -31,20 +31,23 @@ namespace FFXU.Runtime.UI.Battle
         {
             Enter,
             WaitFirstBattle,
+            OpenFirstTarget,
             WinFirstBattle,
             AdvanceToSecondBattle,
             WaitReady,
             OpenTarget,
             VerifyTargetList,
-            AimRow,
+            AimAllRows,
             ConfirmRow,
             WaitActing,
+            NextTurn,
             Done,
         }
 
         private Phase _phase = Phase.Enter;
-        private int _frame, _minFoes, _aimRow = -1, _aimActor = -1, _winRequests;
-        private bool _finish, _winFirst, _loadpack, _shotBusy, _verifiedFirst, _checkedBattleWinResult, _leftFirstBattle;
+        private int _frame, _minFoes, _aimRow = -1, _aimActor = -1, _aimIdx, _winRequests, _hitsDone, _hitsPlanned;
+        private bool _finish, _winFirst, _hitAll, _loadpack, _shotBusy, _verifiedFirst, _checkedBattleWinResult, _leftFirstBattle, _capturedFirst, _aimedShotTaken, _actingShotTaken;
+        private readonly List<int> _hitQueue = new List<int>();
         private string _dir = "", _label = "";
         private double _started, _phaseAt, _readySince = -1, _nextTap, _progressAt;
         private uint _lastUpdate, _lastTapUpdate;
@@ -66,6 +69,7 @@ namespace FFXU.Runtime.UI.Battle
             Directory.CreateDirectory(_dir);
             _loadpack = GameSettings.Arg("loadpack") != null;
             _winFirst = GameSettings.Flag("multipart-win-first");
+            _hitAll = GameSettings.Flag("multipart-hit-all");
             _minFoes = GameSettings.Int("multipart-min-foes", 2);
             _label = GameSettings.Arg("multipart-label")
                 ?? (GameSettings.Arg("battle") is { Length: > 0 } b ? b.Replace(',', '-') : "loadpack");
@@ -159,12 +163,38 @@ namespace FFXU.Runtime.UI.Battle
                                 Finish(false, $"first battle portrait(s) pending: {hud.Portraits.Describe()}");
                                 break;
                             }
-                            StartCoroutine(CaptureThen($"{_label}-first-ctb.png", null, () => SetPhase(Phase.WinFirstBattle, Time.realtimeSinceStartupAsDouble)));
+                            StartCoroutine(CaptureThen($"{_label}-first-ctb.png", null, () => SetPhase(Phase.OpenFirstTarget, Time.realtimeSinceStartupAsDouble)));
                         }
                     }
                     else if (now - _phaseAt > 60.0)
                     {
                         Finish(false, $"first battle never reached ready command menu (panelOpen={ui.Battle.PanelOpen}, depth={s.Menus.BattleDepth}, rows={hud.Bar.Rows})");
+                    }
+                    break;
+
+                case Phase.OpenFirstTarget:
+                    if (s.Menus.BattleTarget.Open && data.View.HasTargetLists && now - _phaseAt > 0.35)
+                    {
+                        LogBattleState("first-target-list", s, data, ui, hud);
+                        int savedMin = _minFoes;
+                        _minFoes = 1;
+                        bool ok = VerifyTargets(s, data, ui, out _, out _, out string firstErr, out string firstSummary);
+                        _minFoes = savedMin;
+                        if (!ok) { Finish(false, "first battle target list: " + firstErr); break; }
+                        Debug.Log($"ffx multipart: first battle verified: {firstSummary}");
+                        StartCoroutine(CaptureThen($"{_label}-first-target.png", null, () => SetPhase(Phase.WinFirstBattle, Time.realtimeSinceStartupAsDouble)));
+                        break;
+                    }
+                    if (now - _phaseAt > 10.0)
+                    {
+                        Finish(false, $"first battle Attack did not open target window (targetOpen={s.Menus.BattleTarget.Open}, hasLists={data.View.HasTargetLists})");
+                        break;
+                    }
+                    if (!s.Menus.BattleTarget.Open && now >= _nextTap && unchecked(s.Update - _lastTapUpdate) >= 8)
+                    {
+                        host.TapUpdates(Confirm, 2);
+                        _nextTap = now + 0.6;
+                        _lastTapUpdate = s.Update;
                     }
                     break;
 
@@ -284,40 +314,84 @@ namespace FFXU.Runtime.UI.Battle
                         break;
                     }
                     if (now - _phaseAt < 0.35) break;
-                    LogBattleState("target-list", s, data, ui, hud);
+                    LogBattleState(_capturedFirst ? $"target-list-turn-{_hitsDone + 1}" : "target-list", s, data, ui, hud);
                     if (!VerifyTargets(s, data, ui, out int pickRow, out int pickActor, out string targetErr, out string targetSummary))
                     {
                         Finish(false, targetErr);
                         break;
                     }
-                    _aimRow = pickRow;
-                    _aimActor = pickActor;
-                    _summary += "; " + targetSummary;
-                    StartCoroutine(CaptureThen($"{_label}-target-list.png", null, () =>
+                    if (!_capturedFirst)
                     {
-                        if (GameSettings.Flag("multipart-no-aim") || _aimRow < 0)
-                            Finish(true, _summary);
+                        _capturedFirst = true;
+                        _summary += "; " + targetSummary;
+                        _hitQueue.Clear();
+                        if (_hitAll)
+                        {
+                            // Queue every minion (+0xdd2==0) if any exist, else every foe in the list.
+                            for (int i = 0; i < ui.Battle.TargetIds.Count; i++)
+                            {
+                                int id = ui.Battle.TargetIds[i];
+                                if (data.View.Find(id) is { Shown: false }) _hitQueue.Add(id);
+                            }
+                            if (_hitQueue.Count == 0)
+                                for (int i = 0; i < ui.Battle.TargetIds.Count; i++) _hitQueue.Add(ui.Battle.TargetIds[i]);
+                        }
+                        else if (pickActor >= 0)
+                        {
+                            _hitQueue.Add(pickActor);
+                        }
+                        _hitsPlanned = _hitQueue.Count;
+                        _aimIdx = 0;
+                        StartCoroutine(CaptureThen($"{_label}-target-list.png", null, () =>
+                        {
+                            if (GameSettings.Flag("multipart-no-aim") || ui.Battle.TargetIds.Count == 0)
+                                Finish(true, _summary);
+                            else
+                                SetPhase(Phase.AimAllRows, Time.realtimeSinceStartupAsDouble);
+                        }));
+                    }
+                    else
+                    {
+                        if (!DequeueNextHit(ui, out _aimRow, out _aimActor))
+                            Finish(true, _summary + $"; hit {_hitsDone}/{_hitsPlanned} queued targets");
                         else
-                            SetPhase(Phase.AimRow, Time.realtimeSinceStartupAsDouble);
-                    }));
+                            SetPhase(Phase.ConfirmRow, now);
+                    }
                     break;
 
-                case Phase.AimRow:
-                    if (!s.Menus.BattleTarget.Open) { Finish(false, "target window closed during aim"); break; }
-                    if (s.Menus.BattleTarget.Character == _aimActor)
+                case Phase.AimAllRows:
+                    if (!s.Menus.BattleTarget.Open) { Finish(false, "target window closed during aim verification"); break; }
+                    if (_aimIdx >= ui.Battle.TargetIds.Count)
                     {
-                        Debug.Log($"ffx multipart: aimed row {_aimRow} -> actor {_aimActor} ({BattleHudView.Name(s, data.Text!, _aimActor)})");
-                        StartCoroutine(CaptureThen($"{_label}-aimed.png", null, () => SetPhase(Phase.ConfirmRow, Time.realtimeSinceStartupAsDouble)));
+                        if (!DequeueNextHit(ui, out _aimRow, out _aimActor))
+                            Finish(true, _summary);
+                        else
+                            SetPhase(Phase.ConfirmRow, now);
+                        break;
+                    }
+                    int wantAim = ui.Battle.TargetIds[_aimIdx];
+                    if (s.Menus.BattleTarget.Character == wantAim)
+                    {
+                        string aimName = data.Text != null ? BattleHudView.Name(s, data.Text, wantAim) : wantAim.ToString();
+                        Debug.Log($"ffx multipart: aim verified row {_aimIdx}/{ui.Battle.TargetIds.Count} -> actor {wantAim} ({aimName})");
+                        bool takeShot = !_aimedShotTaken && (_aimIdx == ui.Battle.TargetIds.Count - 1 || data.View.Find(wantAim) is { Shown: false });
+                        _aimIdx++;
+                        _phaseAt = now;
+                        if (takeShot)
+                        {
+                            _aimedShotTaken = true;
+                            StartCoroutine(CaptureThen($"{_label}-aimed.png", null, () => { _phaseAt = Time.realtimeSinceStartupAsDouble; }));
+                        }
                         break;
                     }
                     if (now - _phaseAt > 10.0)
                     {
-                        Finish(false, $"aiming row {_aimRow} (actor {_aimActor}) never moved cursor (stuck on {s.Menus.BattleTarget.Character}, side {s.Menus.BattleTarget.Side}, layout {data.View.CursorType})");
+                        Finish(false, $"aiming row {_aimIdx} (actor {wantAim}) never moved cursor (stuck on {s.Menus.BattleTarget.Character}, side {s.Menus.BattleTarget.Side}, layout {data.View.CursorType})");
                         break;
                     }
                     if (now >= _nextTap)
                     {
-                        ui.Battle.Targets.Select(_aimRow, false);
+                        ui.Battle.Targets.Select(_aimIdx, false);
                         _nextTap = now + 0.5;
                     }
                     break;
@@ -328,9 +402,9 @@ namespace FFXU.Runtime.UI.Battle
                         SetPhase(Phase.WaitActing, now);
                         break;
                     }
-                    if (now - _phaseAt > 8.0)
+                    if (now - _phaseAt > 12.0)
                     {
-                        Finish(false, $"confirming row {_aimRow} (actor {_aimActor}) never closed target window");
+                        Finish(false, $"confirming row {_aimRow} (actor {_aimActor}) never closed target window (cursor={s.Menus.BattleTarget.Character})");
                         break;
                     }
                     if (now >= _nextTap)
@@ -344,17 +418,63 @@ namespace FFXU.Runtime.UI.Battle
                     uint wantBit = 1u << _aimActor;
                     if (data.View.ActingActor != BattleView.NoActor && (data.View.ActingTargets & wantBit) != 0)
                     {
-                        Debug.Log($"ffx multipart: acting actor {data.View.ActingActor} targeting 0x{data.View.ActingTargets:x} (confirmed actor {_aimActor})");
-                        _summary += $"; confirmed hit on actor {_aimActor}";
-                        StartCoroutine(CaptureThen($"{_label}-acting.png", null, () => Finish(true, _summary)));
+                        _hitsDone++;
+                        string hitName = data.Text != null ? BattleHudView.Name(s, data.Text, _aimActor) : _aimActor.ToString();
+                        Debug.Log($"ffx multipart: hit {_hitsDone}/{_hitsPlanned} actor {_aimActor} ({hitName}) acting={data.View.ActingActor} mask=0x{data.View.ActingTargets:x}");
+                        _summary += $"; hit {hitName}(#{_aimActor})";
+                        Action afterHit = () =>
+                        {
+                            if (_hitQueue.Count > 0) SetPhase(Phase.NextTurn, Time.realtimeSinceStartupAsDouble);
+                            else Finish(true, _summary);
+                        };
+                        if (!_actingShotTaken)
+                        {
+                            _actingShotTaken = true;
+                            StartCoroutine(CaptureThen($"{_label}-acting.png", null, afterHit));
+                        }
+                        else afterHit();
                         break;
                     }
-                    if (now - _phaseAt > 10.0)
+                    if (now - _phaseAt > 12.0)
                     {
                         Finish(false, $"never observed ActingTargets containing actor {_aimActor} (acting={data.View.ActingActor}, mask=0x{data.View.ActingTargets:x})");
                     }
                     break;
+
+                case Phase.NextTurn:
+                    if (!s.World.Battle || (data.Available && !data.View.BattleActive))
+                    {
+                        Finish(true, _summary + " (battle ended before remaining hits)");
+                        break;
+                    }
+                    if (ui.Battle.PanelOpen && s.Menus.BattleDepth == 0 && !s.Menus.BattleTarget.Open
+                        && data.View.ActingActor == BattleView.NoActor && now - _phaseAt > 0.5)
+                    {
+                        SetPhase(Phase.OpenTarget, now);
+                        break;
+                    }
+                    if (now - _phaseAt > 45.0)
+                    {
+                        Finish(false, $"timed out waiting for next turn menu after hit {_hitsDone}/{_hitsPlanned}");
+                    }
+                    break;
             }
+        }
+
+        private bool DequeueNextHit(Ui ui, out int row, out int actor)
+        {
+            while (_hitQueue.Count > 0)
+            {
+                actor = _hitQueue[0];
+                _hitQueue.RemoveAt(0);
+                for (int i = 0; i < ui.Battle.TargetIds.Count; i++)
+                {
+                    if (ui.Battle.TargetIds[i] == actor) { row = i; return true; }
+                }
+                Debug.Log($"ffx multipart: skipping actor {actor} (no longer in target list)");
+            }
+            row = -1; actor = -1;
+            return false;
         }
 
         private void TapAdvance(GameHost host, Snapshot s, double now)
