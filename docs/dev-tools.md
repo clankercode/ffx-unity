@@ -663,16 +663,26 @@ Mods are documented in `docs/modding.md`. The run flags:
   `--mods` or `--selftest-mods`: a mod in a data folder never changes a test.
 - `--mods-dir=PATH` loads the mods of PATH instead of `<data>/mods`.
 
-`--selftest-mods=SAMPLES --devsave=7 [--battle=3,0,0] [--mods-cost=S]` checks the two samples on the game. SAMPLES is
-a folder holding `hello-ffxu` and `battle-log` (the repo's `samples/mods`, copied to the box). The check copies them
-into the run's own `<data>/selftest-mods` and loads that folder. It then checks, in order:
+`--selftest-mods=SAMPLES --devsave=7 [--battle=3,0,0] [--mods-battle-stay=S] [--mods-cost=S]` checks the samples and
+FFXU's own Lua mod on the game. SAMPLES is a folder holding `hello-ffxu`, `battle-log` and `widgets` (the repo's
+`samples/mods`, copied to the box). The check copies them into the run's own `<data>/selftest-mods`, copies the
+player's bundled `encounters` (StreamingAssets/mods) into `<data>/selftest-bundled-mods` with `enabled = true`, keeps
+stores in a fresh `<data>/selftest-mod-stores`, and loads those folders. Pictures go to `<data>/mods-shots`. It then
+checks, in order:
 
-1. both samples load and run;
+1. the four mods load and run (`encounters` as a bundled mod);
 2. `hello-ffxu`'s panel shows the place, the party's HP, the speed and the update, and changes across two updates;
 3. an edit of its `main.lua` on disk shows in the panel within 1 s, and `battle-log` is not reloaded;
-4. the battle (default 3,0,0) gives `battle-log`'s start toast, and its end (the game's own boosters fight it,
-   Enter through the results) the end toast with the battle's length. Not 8,0,4 (Valefor and Garuda): it is Yuna's
-   summon tutorial and never ends under the boosters (its start toast does show).
+4. API 2 in the field (lane B91): `widgets`' and the counter's windows are drawn (`field.png`); a virtual mouse
+   clicks `widgets`' button and its list's second row, and both reach Lua (`field-clicked.png`); `H`, the counter's
+   bound key, hides it; an edit of the counter's `main.lua` reloads it still hidden (its `ffxu.store` kept), and `H`
+   shows it with the edited title (`field-edited.png`). The log line gives the clock times of the write, the
+   reload and the shown edit;
+5. the battle (default 3,0,0) gives `battle-log`'s start toast; a `widgets` window follows a party member
+   (`battle.png`, `battle-later.png` 12 s in); its end (the game's own boosters fight it, Enter through the results)
+   gives the end toast with the battle's length, `widgets`' turn events, and back in the field the counter's one
+   battle (`field-after-battle.png`). 8,0,4 (Valefor and Garuda, Yuna's summon tutorial) never ends under the
+   boosters: pass `--mods-battle-stay=S` with it to stop the check S seconds into the battle instead (no cost step).
 
 `--mods-cost=S` then measures S seconds each of mods off, on, off, on in the field with VSync off: the mods' own
 main-thread time and allocations per frame (the thread counter reads 0 on Unity's Mono; the frame's
@@ -685,6 +695,8 @@ box=$(tools/test-box.sh (not published) dir)   # host:path of the lane's folder 
 rsync -a samples/mods/ "$box/samples-mods/"
 tools/test-box.sh (not published) run --timeout 400 -- --devsave=7 --language=en --assume-focus --mute \
   --selftest-mods="${box#*:}/samples-mods" --mods-cost=10
+tools/test-box.sh (not published) run --timeout 300 -- --devsave=7 --language=en --assume-focus --mute \
+  --selftest-mods="${box#*:}/samples-mods" --battle=8,0,4 --mods-battle-stay=25
 ```
 
 ## Atel scripts viewer & live debugger

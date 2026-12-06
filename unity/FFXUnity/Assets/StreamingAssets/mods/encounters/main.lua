@@ -1,0 +1,105 @@
+-- Encounter counter (FFXU's own Lua mod, API 2): battles, wins, escapes and gil since the counter was reset, in a
+-- window built from Lua; HP labels over the enemies Sensor or Scan has shown. ffxu.store keeps the totals across a
+-- live reload (and across restarts: keep_store in mod.toml).
+
+local store = ffxu.store
+store.battles = store.battles or 0
+store.won = store.won or 0
+store.fled = store.fled or 0
+store.lost = store.lost or 0
+store.gil = store.gil or 0
+if store.shown == nil then store.shown = true end
+
+local TITLE = "Encounters"
+local gil_at_start = nil
+local last = store.last or "-"
+
+local function gil_text(n)
+  local s = tostring(math.floor(n))
+  local out = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+  return (out:gsub("^,", ""))
+end
+
+local function draw()
+  if not store.shown then ffxu.ui.close("counter") return end
+  local s = ffxu.state
+  ffxu.ui.window("counter", {
+    title = TITLE,
+    anchor = "top_right", y = 60, width = 230,
+    show = "field",
+    items = {
+      {"row", "Battles", tostring(store.battles), id = "battles"},
+      {"row", "Won / fled / lost", store.won .. " / " .. store.fled .. " / " .. store.lost, id = "results"},
+      {"row", "Gil from battles", gil_text(store.gil), id = "gil", color = "gold"},
+      {"row", "Last", last, id = "last"},
+      {"bar", store.battles > 0 and store.won / store.battles or 0, label = "Won", id = "rate"},
+      {"text", (s.map_name ~= "" and s.map_name or "?") .. "  ·  " .. s.look, size = 12, color = "muted", id = "where"},
+      {"button", "Reset", on_click = function()
+        store.battles, store.won, store.fled, store.lost, store.gil, store.last = 0, 0, 0, 0, 0, nil
+        last = "-"
+        ffxu.log("counter reset")
+        draw()
+      end},
+    },
+  })
+end
+
+-- HP labels over the enemies whose HP Sensor or Scan has shown (one small window that follows each)
+local labelled = {}
+local function labels()
+  if ffxu.settings.labels == false then return end
+  local seen = {}
+  for _, b in ipairs(ffxu.state.enemies) do
+    if b.revealed and not b.dead and b.x then
+      local id = "hp" .. b.index
+      seen[id] = true
+      labelled[id] = true
+      ffxu.ui.window(id, {
+        follow = b.index, area = "full", y = -8, show = "battle",
+        items = { {"bar", b.max_hp > 0 and b.hp / b.max_hp or 0, label = b.name, value = b.hp .. " / " .. b.max_hp,
+          color = b.hp * 4 < b.max_hp and "low" or "hp", height = 4} },
+      })
+    end
+  end
+  for id in pairs(labelled) do
+    if not seen[id] then ffxu.ui.close(id) labelled[id] = nil end
+  end
+end
+
+ffxu.on("battle_start", function()
+  gil_at_start = ffxu.state.gil
+end)
+
+ffxu.on("battle_end", function(seconds, result)
+  store.battles = store.battles + 1
+  if result == "won" then store.won = store.won + 1
+  elseif result == "fled" then store.fled = store.fled + 1
+  else store.lost = store.lost + 1 end
+  last = string.format("%s in %.0f s", result, seconds)
+  store.last = last
+  for id in pairs(labelled) do ffxu.ui.close(id) end
+  labelled = {}
+end)
+
+-- the battle's gil is counted into the party's on the results screen, after battle_end
+ffxu.on("update", function()
+  if gil_at_start and not ffxu.state.battle and not ffxu.state.menu then
+    local got = ffxu.state.gil - gil_at_start
+    if got > 0 then store.gil = store.gil + got end
+    gil_at_start = nil
+  end
+  if ffxu.state.battle then labels() else draw() end
+end)
+
+ffxu.on("look_changed", draw)
+ffxu.on("room_enter", draw)
+
+ffxu.keys.bind("toggle", "H", "Show or hide the counter")
+ffxu.on("key", function(name)
+  if name ~= "toggle" then return end
+  store.shown = not store.shown
+  draw()
+end)
+
+draw()
+ffxu.log("encounter counter: " .. store.battles .. " battles so far")
