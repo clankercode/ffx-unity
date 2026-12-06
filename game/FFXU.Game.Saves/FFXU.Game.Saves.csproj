@@ -3,5 +3,10 @@
     <TargetFramework>netstandard2.1</TargetFramework>
     <LangVersion>9.0</LangVersion>
     <Nullable>enable</Nullable>
+    <!-- The sources live in the Unity project (one copy; Unity compiles them as the FFXU.Game.Saves asmdef). -->
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../unity/FFXUnity/Assets/FFXU/Game/Saves/**/*.cs" />
+  </ItemGroup>
 </Project>

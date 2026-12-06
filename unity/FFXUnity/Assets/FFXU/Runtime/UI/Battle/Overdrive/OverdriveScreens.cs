@@ -35,9 +35,9 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
 
         internal void Render(FfxGame? game, Snapshot s)
         {
-            if (_lookRevision != Looks.LiveLook.Revision)
+            if (s.World.Battle && _lookRevision != Looks.LiveLook.Revision)
             {
-                // lane B67: F7 while the screens exist
+                // lane B67/B75: F7 while in battle (skip hidden field repaints)
                 _lookRevision = Looks.LiveLook.Revision;
                 bool classic = Looks.LiveLook.Classic;
                 Swordplay.SetClassic(classic); Bushido.SetClassic(classic); Fury.SetClassic(classic);

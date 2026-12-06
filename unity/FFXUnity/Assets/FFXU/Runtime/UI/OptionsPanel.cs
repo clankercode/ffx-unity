@@ -50,7 +50,7 @@ namespace FFXU.Runtime.UI
         private readonly Ui _ui;
         private FfxGame _game;
         private int _page, _row;
-        private bool _inRows, _dirtySave;
+        private bool _inRows, _dirtySave, _open;
         private double _saveAt;
         private Row _binding;
         private Action _closeMenu;
@@ -71,10 +71,11 @@ namespace FFXU.Runtime.UI
             internal Func<string> Read;
             internal Action<int> Change;
             internal Func<bool> Visible;
+            internal Func<bool> EnabledWhen;
             internal PcMenuAudioRow Audio;
             internal string Name, Value, Text, Override;
             internal int Source;
-            internal bool Pad, Enabled = true, IsVisible = true;
+            internal bool Pad, Enabled = true, BaseEnabled = true, IsVisible = true;
             // lane B54: a Controls page binding row: its column (0 Gameplay, 1 FFXU; -1 not a binding) and, for FFXU's,
             // the table's action
             internal int Column = -1;
@@ -153,25 +154,32 @@ namespace FFXU.Runtime.UI
             Choice(1, "Render scale", RenderScaleText, d =>
             { _prefs.RenderScale = Mathf.Clamp(Mathf.Round((_prefs.RenderScale + d * 0.05f) * 20) / 20, 0.5f, 1); ApplyGraphics(Run()); }, "render-scale");
             Choice(1, "Glow", () => OnOff(_prefs.Glow), _ => { _prefs.Glow = !_prefs.Glow; RestoreGlow(); });
-            // lane R1b: read every frame by the effects, so a change shows at the next death
-            Choice(1, "Pyreflies", () => Effects.Remaster.PyreflyLook.Label(_prefs), _ => { if (Looks.LiveLook.Classic) return; _prefs.ClassicPyreflies = !_prefs.ClassicPyreflies; }, "pyreflies");
-            // lane R6: read every frame by the foliage runtime, so a change shows at once
-            Choice(1, "Foliage", () => Looks.Foliage.FoliageRuntime.Label(_prefs), d => { if (Looks.LiveLook.Classic) return; _prefs.Foliage = (Looks.Foliage.FoliageQuality)Cycle((int)_prefs.Foliage, d, 3); }, "foliage");
-            // lane R7: real-time shadows (Remastered); applied at once
-            Choice(1, "Shadows", () => Looks.ShadowSettings.Label((_run ?? Run()).Shadows, Looks.LiveLook.Classic, GameSettings.Arg("shadows") != null), d =>
-            { if (Looks.LiveLook.Classic) return; _prefs.Shadows = Cycle(_prefs.Shadows, d, 3); ApplyGraphics(Run()); }, "shadows");
-            // lane R8: read every frame by the underwater look, so a change shows at once
-            Choice(1, "Underwater", () => Looks.Underwater.UnderwaterRuntime.Label(_prefs), _ => { if (Looks.LiveLook.Classic) return; _prefs.Underwater = _prefs.Underwater == Looks.Underwater.UnderwaterLook.On ? Looks.Underwater.UnderwaterLook.Off : Looks.Underwater.UnderwaterLook.On; }, "underwater");
-            // lane R10: read every frame by the falling-water look, so a change shows on the next frame
-            Choice(1, "Falling water", () => Looks.FallingWater.FallingWaterRuntime.Label(_prefs), _ =>
+            // lane R1b / B75: read every frame by the effects; greyed and unchangeable while Classic is on
+            Choice(GraphicsPage, "Pyreflies", () => Effects.Remaster.PyreflyLook.Label(_prefs),
+                _ => { if (Looks.LiveLook.Classic) return; _prefs.ClassicPyreflies = !_prefs.ClassicPyreflies; },
+                "pyreflies", enabledWhen: () => !Looks.LiveLook.Classic);
+            // lane R6 / B75: read every frame by the foliage runtime; greyed and unchangeable while Classic is on
+            Choice(GraphicsPage, "Foliage", () => Looks.Foliage.FoliageRuntime.Label(_prefs),
+                d => { if (Looks.LiveLook.Classic) return; _prefs.Foliage = (Looks.Foliage.FoliageQuality)Cycle((int)_prefs.Foliage, d, 3); },
+                "foliage", enabledWhen: () => !Looks.LiveLook.Classic);
+            // lane R7 / B75: real-time shadows (Remastered); applied at once, greyed and unchangeable while Classic is on
+            Choice(GraphicsPage, "Shadows", () => Looks.ShadowSettings.Label((_run ?? Run()).Shadows, Looks.LiveLook.Classic, GameSettings.Arg("shadows") != null), d =>
+            { if (Looks.LiveLook.Classic) return; _prefs.Shadows = Cycle(_prefs.Shadows, d, 3); ApplyGraphics(Run()); },
+                "shadows", enabledWhen: () => !Looks.LiveLook.Classic);
+            // lane R8 / B75: read every frame by the underwater look; greyed and unchangeable while Classic is on
+            Choice(GraphicsPage, "Underwater", () => Looks.Underwater.UnderwaterRuntime.Label(_prefs),
+                _ => { if (Looks.LiveLook.Classic) return; _prefs.Underwater = _prefs.Underwater == Looks.Underwater.UnderwaterLook.On ? Looks.Underwater.UnderwaterLook.Off : Looks.Underwater.UnderwaterLook.On; },
+                "underwater", enabledWhen: () => !Looks.LiveLook.Classic);
+            // lane R10 / B75: read every frame by the falling-water look; greyed and unchangeable while Classic is on
+            Choice(GraphicsPage, "Falling water", () => Looks.FallingWater.FallingWaterRuntime.Label(_prefs), _ =>
             {
                 if (Looks.LiveLook.Classic) return;
                 _prefs.FallingWater = _prefs.FallingWater == Looks.FallingWater.FallingWaterLook.Remastered
                     ? Looks.FallingWater.FallingWaterLook.Classic : Looks.FallingWater.FallingWaterLook.Remastered;
-            }, "falling-water");
+            }, "falling-water", enabledWhen: () => !Looks.LiveLook.Classic);
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
             { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });
-            // lane B63 (anti-aliasing): Remastered only; "Off (Classic look)" in Classic, greyed when the run is pinned Classic
+            // lane B63 / B75 (anti-aliasing): Remastered only; "Off (Classic look)", greyed and unchangeable while Classic is on
             bool aaCommandLine = Looks.AntiAliasing.AntiAliasingSettings.TryParse(GameSettings.Arg("aa"), out _);
             Choice(GraphicsPage, "Anti-aliasing",
                 () => Looks.AntiAliasing.AntiAliasingSettings.Label((_run ?? Run()).AntiAliasing, Looks.LiveLook.Classic, false, Looks.AntiAliasing.AntiAliasingSettings.MsaaSupported),
@@ -180,7 +188,7 @@ namespace FFXU.Runtime.UI
                     if (Looks.LiveLook.Classic || aaCommandLine) return;
                     _prefs.AntiAliasing = Looks.AntiAliasing.AntiAliasingSettings.Step(_prefs.AntiAliasing, d, Looks.AntiAliasing.AntiAliasingSettings.MsaaSupported);
                     ApplyGraphics(Run());
-                }, commandLine: aaCommandLine, enabled: !Looks.LiveLook.ClassicOnly);
+                }, commandLine: aaCommandLine, enabled: !Looks.LiveLook.ClassicOnly, enabledWhen: () => !Looks.LiveLook.Classic);
             // lane B45 (upscalers): Settings > Graphics > Upscalers section
             SectionHeader(GraphicsPage, "Upscalers");
             Choice(GraphicsPage, "Upscaler", () => Run().Upscale.ShortName, d =>
@@ -233,13 +241,18 @@ namespace FFXU.Runtime.UI
             // lane B43 (always-1x): read every frame by the effects, so it takes effect at once
             Choice(3, "Flickering lights at normal speed", () => OnOff(AlwaysAtOne.On) + (GameSettings.Arg("always-1x") != null ? " (this run)" : ""),
                 _ => _prefs.AlwaysAtOne = !_prefs.AlwaysAtOne, "always-1x");
-            // lane R5: read every game update, so it takes effect at once (bodies lying about are handed back)
-            Choice(3, "KO'd fighters", () => _prefs.Ragdolls ? "Ragdoll" : "Classic", _ => _prefs.Ragdolls = !_prefs.Ragdolls, "ragdolls");
+            // lane R5 / B75: read every game update; Classic turns ragdolls off, greyed and unchangeable while Classic is on
+            bool? ragdollArg = ParseRagdollArg(GameSettings.Arg("ragdolls"));
+            Choice(GamePage, "KO'd fighters", () => RagdollLabel(_prefs, Looks.LiveLook.Classic, ragdollArg),
+                _ => { if (Looks.LiveLook.Classic || ragdollArg.HasValue) return; _prefs.Ragdolls = !_prefs.Ragdolls; },
+                "ragdolls", enabledWhen: () => !Looks.LiveLook.Classic);
             // lane B52 (battle-cameras): the battle camera toolbar, read by the battle's HUD every update, so it takes effect at once
             Choice(3, "Battle camera controls", () => FFXU.Runtime.UI.Battle.BattleCameraBar.Forced is { } cameraForced ? OnOff(cameraForced) + " (this run)"
                 : OnOff(_prefs.BattleCameras), _ => _prefs.BattleCameras = !_prefs.BattleCameras, "battle-cameras");
-            Choice(3, "Item pickups", () => PickupToasts.Forced is { } forced ? (forced ? "Toast" : "Classic message") + " (this run)"
-                : _prefs.ClassicPickups ? "Classic message" : "Toast", _ => _prefs.ClassicPickups = !_prefs.ClassicPickups, "pickups");
+            // lane B16 / B75: Classic turns pickup toasts off (unless --pickups=toast forces them), greyed and unchangeable while Classic is on
+            Choice(GamePage, "Item pickups", () => PickupsLabel(_prefs, Looks.LiveLook.Classic, PickupToasts.Forced),
+                _ => { if (Looks.LiveLook.Classic && PickupToasts.Forced != true) return; _prefs.ClassicPickups = !_prefs.ClassicPickups; },
+                "pickups", enabledWhen: () => !(Looks.LiveLook.Classic && PickupToasts.Forced != true));
             // lane B33 (cloister-skip): Ask (default) offers the panel on entering an unfinished Cloister of Trials; Off hides it
             Choice(3, "Cloister of Trials", () => Cloister.CloisterRules.AskEnabled ? "Ask" : "Off",
                 _ => _prefs.CloisterSkipAsk = !_prefs.CloisterSkipAsk, "cloister-skip");
@@ -333,14 +346,15 @@ namespace FFXU.Runtime.UI
             _pages[page].Add(header);
         }
 
-        private void Choice(int page, string name, Func<string> read, Action<int> change, string overrideArg = null, bool commandLine = false, Func<bool> visible = null, bool enabled = true)
+        private void Choice(int page, string name, Func<string> read, Action<int> change, string overrideArg = null, bool commandLine = false, Func<bool> visible = null, bool enabled = true, Func<bool> enabledWhen = null)
         {
-            var row = new Row { Name = name, Read = read, Change = change, Visible = visible, Enabled = enabled };
+            bool initialEnabled = enabled && (enabledWhen == null || enabledWhen());
+            var row = new Row { Name = name, Read = read, Change = change, Visible = visible, EnabledWhen = enabledWhen, BaseEnabled = enabled, Enabled = initialEnabled };
             if (enabled && (commandLine || overrideArg != null && GameSettings.Arg(overrideArg) != null)) row.Override = FromCommandLine;
             var button = new Button { focusable = false, usageHints = UsageHints.DynamicColor };
             row.Element = row.Button = button;
             button.AddToClassList("pc-setting");
-            if (!enabled) button.AddToClassList("pc-binding-fixed");
+            if (!initialEnabled) button.AddToClassList("pc-binding-fixed");
             // A click on the left third steps back; anywhere else steps forward (‹ and › at the row's ends).
             button.RegisterCallback<ClickEvent>(e =>
             {
@@ -541,6 +555,7 @@ namespace FFXU.Runtime.UI
         }
         internal void Show(FfxGame game, Action closeMenu)
         {
+            _open = true;
             _game = game; _closeMenu = closeMenu;
             _run = UserSettings.Effective();
             if (DeveloperPageIndex >= 0 && _developerVersion != DeveloperPage.Version) { BuildDeveloperPage(); Refresh(DeveloperPageIndex, true); }
@@ -550,7 +565,7 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _audio.Count; i++) _audio[i].Refresh();
             SetCategory(0);
         }
-        internal void Hide() { Move(_stack, false); _binding = null; FlushSave(); }
+        internal void Hide() { _open = false; Move(_stack, false); _binding = null; FlushSave(); }
         internal void SetCategory(int page)
         {
             Move(_stack, true);
@@ -598,11 +613,36 @@ namespace FFXU.Runtime.UI
             _inRows = false; Highlight(); return true;
         }
         internal void ToggleCursorForTest() => Change(_rows[InterfacePage][1], 1);
+        internal static bool? ParseRagdollArg(string arg) => arg is "on" or "On" or "true" ? true : arg is "off" or "Off" or "false" ? false : (bool?)null;
+
+        /// <summary>Lane B75: Settings › Game › "KO'd fighters" value (Classic overrides ragdolls to Classic).</summary>
+        internal static string RagdollLabel(UserSettings settings, bool classic, bool? forced = null) =>
+            classic ? "Classic (Classic look)"
+            : forced is bool f ? (f ? "Ragdoll" : "Classic") + " (this run)"
+            : settings.Ragdolls ? "Ragdoll" : "Classic";
+
+        /// <summary>Lane B75: Settings › Game › "Item pickups" value (Classic overrides to Classic message unless --pickups=toast forces toasts).</summary>
+        internal static string PickupsLabel(UserSettings settings, bool classic, bool? forced = null) =>
+            classic && forced != true ? "Classic message (Classic look)"
+            : forced is bool f ? (f ? "Toast" : "Classic message") + " (this run)"
+            : settings.ClassicPickups ? "Classic message" : "Toast";
+
         internal bool TryRowTextForTest(int page, string name, out string text)
         {
             foreach (var r in _rows[page])
                 if (r.Name == name) { text = r.Button?.text ?? r.Text ?? ""; return true; }
             text = null; return false;
+        }
+        internal bool TryRowEnabledForTest(int page, string name, out bool enabled, out bool greyed)
+        {
+            foreach (var r in _rows[page])
+                if (r.Name == name)
+                {
+                    enabled = r.Enabled;
+                    greyed = r.Element != null && r.Element.ClassListContains("pc-binding-fixed");
+                    return true;
+                }
+            enabled = false; greyed = false; return false;
         }
         internal bool FocusAndStepRowForTest(int page, string name, int step)
         {
@@ -631,6 +671,16 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < rows.Count; i++)
             {
                 var row = rows[i];
+                if (row.EnabledWhen != null)
+                {
+                    bool en = row.BaseEnabled && row.EnabledWhen();
+                    if (en != row.Enabled)
+                    {
+                        row.Enabled = en;
+                        row.Element?.EnableInClassList("pc-binding-fixed", !en);
+                        row.Text = null;
+                    }
+                }
                 if (row.Visible != null)
                 {
                     bool vis = row.Visible();
@@ -652,7 +702,12 @@ namespace FFXU.Runtime.UI
                 if (!ReferenceEquals(row.Button.text, row.Text)) row.Button.text = row.Text;
             }
             if (page == ModsPageIndex) RefreshModNotes(); // lane B62
-            if (page == _page) Highlight();
+            if (page == _page)
+            {
+                if (_inRows && _row >= 0 && _row < rows.Count && !RowAvailable(rows[_row]))
+                    _row = FirstEnabled(page);
+                Highlight();
+            }
         }
 
         private void Highlight()
@@ -953,6 +1008,8 @@ namespace FFXU.Runtime.UI
             Looks.AntiAliasing.AntiAliasingRuntime.SetOverride(mode, ApplyGraphics);
         }
 
+        private static readonly int OnLookChangedSlot = Looks.LiveLookProfile.Register("FFXU.LiveLook.Options");
+
         /// <summary>
         /// Lane B67: a look switch (F7 or the row) re-applies the pipeline fields the look decides (shadows, MSAA) on the
         /// frame of the press. The runtime copy of the pipeline asset already exists in a run that can switch, so no
@@ -960,15 +1017,21 @@ namespace FFXU.Runtime.UI
         /// </summary>
         private static void OnLookChanged(bool classic)
         {
-            ApplyGraphics(UserSettings.Effective());
-            if (Ui.Instance?.Pause?.Options is { } options) options.LookChanged(classic);
+            using (Looks.LiveLookProfile.Enter(OnLookChangedSlot))
+            {
+                ApplyGraphics(UserSettings.Effective());
+                if (Ui.Instance?.Pause?.Options is { } options) options.LookChanged(classic);
+            }
         }
 
-        /// <summary>The setting follows the switch (saved when it settles, as a speed step is); the row shows it.</summary>
+        /// <summary>The setting follows the switch (saved when it settles, as a speed step is); open rows refresh live.</summary>
         internal void LookChanged(bool classic)
         {
             if (_prefs.ClassicLook != classic) { _prefs.ClassicLook = classic; Persist(false); }
+            // lane B75: skip off-screen UI Toolkit text mutations while Settings is closed (Show refreshes all pages on open)
+            if (!_open) return;
             Refresh(GraphicsPage, false);
+            Refresh(GamePage, false);
         }
 
         private static void ApplyGraphics(UserSettings s)

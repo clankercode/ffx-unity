@@ -1,0 +1,7 @@
+{
+    "name": "FFXU.Game.Archive",
+    "rootNamespace": "FFXU.Game.Archive",
+    "references": [],
+    "autoReferenced": false,
+    "noEngineReferences": true
+}
