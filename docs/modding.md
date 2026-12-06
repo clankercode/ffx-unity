@@ -254,9 +254,9 @@ and the enemies. Out of battle the list is empty. `ffxu.state.enemies` lists the
 
 | Event | Arguments | When |
 | --- | --- | --- |
-| `battle_end` | seconds, `"won"`, `"fled"` or `"lost"` | API 1's event gains the result (an API 1 handler ignores it) |
+| `battle_end` | seconds, `"won"`, `"fled"` or `"lost"` | API 1's event gains the result (an API 1 handler ignores it): won when the results showed or every enemy seen fell (dead, at 0 HP, or gone from the battle before it ended), lost when the whole party fell, else fled |
 | `turn` | battler index, name | a battler's turn begins (its command window, or its action) |
-| `damage` | battler index, amount, kind | a damage number appears: `"hp"`, `"heal"`, `"mp"`, `"miss"`, `"immune"`, `"overkill"` |
+| `damage` | battler index, amount, kind | a damage number appears: `"hp"`, `"heal"`, `"mp"`, `"miss"`, `"immune"`, `"overkill"` (once per number shown) |
 | `room_enter` | map id, entrance, place name | a room has loaded (with `map_loaded`) |
 | `look_changed` | `"classic"` or `"remastered"` | F7 or Settings switched the look |
 | `menu_open`, `menu_close` | `"pc"`, `"esc"` or `"main"` | a menu opens or closes |

@@ -271,6 +271,9 @@ namespace FFXU.Modding
                 yield return null;
             }
             for (int i = 0; i < 10; i++) yield return null;
+            // the enemies' names come with the battle's view (until then a name reads "?"): wait for them, 10 s at most
+            for (double namesBy = Time.realtimeSinceStartupAsDouble + 10; !EnemiesNamed(mods) && Time.realtimeSinceStartupAsDouble < namesBy;)
+                yield return null;
             yield return Shot("battle");
             Debug.Log($"ffx selftest mods: check ok: widgets' window {follow} follows its battler; enemies shown to mods: {EnemyLine(mods)}");
             int stay = GameSettings.Int("mods-battle-stay", 0);
@@ -319,6 +322,9 @@ namespace FFXU.Modding
                 { Finish(false, $"the counter does not count the battle: {CounterLine(mods)}"); yield break; }
                 yield return null;
             }
+            // the self-test wins its battle (Auto battle, Enter each turn): battle_end must say so
+            if (!CounterLine(mods).Contains("Won / fled / lost 1 / 0 / 0"))
+            { Finish(false, $"the counter didn't count a win: {CounterLine(mods)}"); yield break; }
             for (int i = 0; i < 10; i++) yield return null;
             yield return Shot("field-after-battle");
             Debug.Log($"ffx selftest mods: check ok: after the battle the counter reads {CounterLine(mods)}; {battleEvents}");
@@ -434,6 +440,12 @@ namespace FFXU.Modding
             }
             if (turns == 0) { Finish(false, $"no turn event from widgets in the battle ({damage} damage events)"); return null; }
             return $"{turns} turn and {damage} damage events";
+        }
+
+        private static bool EnemiesNamed(ModRuntime mods)
+        {
+            foreach (var e in mods.State.Battlers) if (e.Enemy && (string.IsNullOrEmpty(e.Name) || e.Name == "?")) return false;
+            return true;
         }
 
         private static string EnemyLine(ModRuntime mods)

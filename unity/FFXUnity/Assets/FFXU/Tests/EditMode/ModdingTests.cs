@@ -1038,6 +1038,43 @@ ffxu.on('item_got', function(name, count, kind) ffxu.log('item ' .. name .. ' ' 
         }
 
         [Test]
+        public void BattleOutcomeReadsWonFledAndLost()
+        {
+            var o = new BattleOutcome();
+            // won: the last monster falls and leaves the battlers before the battle ends (as a dying monster does)
+            o.Battler(0, false, false); o.Battler(20, true, false); o.Battler(21, true, false); o.EndUpdate(false);
+            o.Battler(0, false, false); o.Battler(20, true, true); o.Battler(21, true, false); o.EndUpdate(false);
+            o.Battler(0, false, false); o.Battler(21, true, true); o.EndUpdate(false);
+            o.Battler(0, false, false); o.EndUpdate(false);
+            o.EndUpdate(false); // the list empties as the battle tears down
+            Assert.That(o.Take(), Is.EqualTo("won"));
+            // won: the killed monsters leave the list while still listed standing (a death pattern)
+            o.Battler(0, false, false); o.Battler(20, true, false); o.Battler(21, true, false); o.EndUpdate(false);
+            o.Battler(0, false, false); o.Battler(21, true, false); o.EndUpdate(false);
+            o.Battler(0, false, false); o.EndUpdate(false);
+            o.EndUpdate(false);
+            Assert.That(o.Take(), Is.EqualTo("won"));
+            // fled: the battle ends with the monsters still listed standing; the list then empties at once
+            o.Battler(0, false, false); o.Battler(20, true, false); o.EndUpdate(false);
+            o.Battler(0, false, false); o.Battler(20, true, false); o.EndUpdate(false);
+            o.EndUpdate(false);
+            Assert.That(o.Take(), Is.EqualTo("fled"));
+            // a monster raised again after it fell has not fallen
+            o.Battler(0, false, false); o.Battler(20, true, true); o.EndUpdate(false);
+            o.Battler(0, false, false); o.Battler(20, true, false); o.EndUpdate(false);
+            Assert.That(o.Take(), Is.EqualTo("fled"));
+            // lost: the whole party down, kept through the empty tear-down update
+            o.Battler(0, false, true); o.Battler(1, false, true); o.Battler(20, true, false); o.EndUpdate(false);
+            o.EndUpdate(false);
+            Assert.That(o.Take(), Is.EqualTo("lost"));
+            // won by the results screen, whatever the list says
+            o.Battler(0, false, false); o.Battler(20, true, false); o.EndUpdate(true);
+            Assert.That(o.Take(), Is.EqualTo("won"));
+            // nothing seen: fled (Take started each one clean)
+            Assert.That(o.Take(), Is.EqualTo("fled"));
+        }
+
+        [Test]
         public void ABundledModLoadsAndThePlayersOwnWins()
         {
             string bundled = Path.Combine(_dir, ".bundled");
