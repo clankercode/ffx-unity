@@ -14,6 +14,7 @@ using FFXU.Runtime.Battle.Ragdolls;
 using FFXU.Runtime.Cameras;
 using FFXU.Runtime.Field.ClickToMove;
 using FFXU.Runtime.Looks;
+using FFXU.Runtime.Looks.AmbientOcclusion;
 using FFXU.Runtime.Looks.AntiAliasing;
 using FFXU.Runtime.Looks.Fire;
 using FFXU.Runtime.Looks.FrameGen;
@@ -145,6 +146,7 @@ public sealed class RealDataIsolation
         UpscalerRuntime.MovieTargetOverride = default;
         AntiAliasingRuntime.SetOverride(null);
         AntiAliasingRuntime.Apply(new UserSettings { AntiAliasing = (int)AntiAliasingMode.Off }, null);
+        AmbientOcclusionRuntime.ResetForTest();
         Viewport.CutsceneSetting = CutsceneWidth.Sixteen9;
         SafeArea.SetLayout(UiLayout.FullWidth);
         SkipFmvButton.ForcedEnabled = null;
