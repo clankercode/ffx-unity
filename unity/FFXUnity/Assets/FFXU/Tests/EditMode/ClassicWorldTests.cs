@@ -128,6 +128,49 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TransparentNoMsaaAlphaCutMaterialEnablesAlphaTestEvenWhenBlended()
+        {
+            // lane B100: Kilika wood splinters (ptkl13 #27/#58), distant picture cards (ptkl01 #75..#79), thatch,
+            // banners, and Kilika woods foliage walls (klyt00 #50) use TransparentNoMSAA with blend + depth_write +
+            // ps_reads:["AlphaThreshold"] + AlphaThreshold 0.5. Dropping FFX_ALPHA_TEST because of s.Blend made
+            // transparent pixels write depth and punch holes through water and objects behind them.
+            var cutBlended = GltfExtras.Parse("{\"materials\":[{\"alphaMode\":\"MASK\",\"extras\":{"
+                + "\"ffx_effect\":\"PS3Data/Shaders/PhyreDefaultLitShader.fx#00\","
+                + "\"ffx_parameters\":{\"AlphaThreshold\":[0.5]},"
+                + "\"ffx_passes\":["
+                + "{\"pass\":\"Transparent\",\"cull\":\"FRONT\",\"front_ccw\":false,\"depth_write\":true,\"blend\":{\"src\":\"SRC_ALPHA\",\"dst\":\"INV_SRC_ALPHA\"},\"ps_reads\":[\"MaterialColour\"]},"
+                + "{\"pass\":\"TransparentNoMSAA\",\"cull\":\"FRONT\",\"front_ccw\":false,\"depth_write\":true,\"blend\":{\"src\":\"SRC_ALPHA\",\"dst\":\"INV_SRC_ALPHA\"},\"ps_reads\":[\"AlphaThreshold\",\"MaterialColour\"]}"
+                + "]}}]}");
+            var ignoreClip = GltfExtras.Parse("{\"materials\":[{\"alphaMode\":\"MASK\",\"extras\":{"
+                + "\"ffx_effect\":\"PS3Data/Shaders/PhyreDefaultLitShader.fx#00\","
+                + "\"ffx_parameters\":{\"AlphaThreshold\":[0.5]},"
+                + "\"ffx_passes\":[{\"pass\":\"TransparentNoMSAA\",\"cull\":\"FRONT\",\"front_ccw\":false,\"depth_write\":true,\"blend\":{\"src\":\"SRC_ALPHA\",\"dst\":\"INV_SRC_ALPHA\"},\"ps_reads\":[\"MaterialColour\"]}]}}]}");
+            var zeroThreshold = GltfExtras.Parse("{\"materials\":[{\"alphaMode\":\"OPAQUE\",\"extras\":{"
+                + "\"ffx_effect\":\"PS3Data/Shaders/PhyreDefaultLitShader.fx#00\","
+                + "\"ffx_parameters\":{\"AlphaThreshold\":[0.0]},"
+                + "\"ffx_passes\":[{\"pass\":\"TransparentNoMSAA\",\"cull\":\"FRONT\",\"front_ccw\":false,\"depth_write\":true,\"blend\":{\"src\":\"SRC_ALPHA\",\"dst\":\"INV_SRC_ALPHA\"},\"ps_reads\":[\"AlphaThreshold\",\"MaterialColour\"]}]}}]}");
+
+            var mCut = ClassicMaterials.Apply(cutBlended.Materials[0], null, 20, false, false);
+            var mIgnore = ClassicMaterials.Apply(ignoreClip.Materials[0], null, 20, false, false);
+            var mZero = ClassicMaterials.Apply(zeroThreshold.Materials[0], null, 0, false, false);
+            try
+            {
+                Assert.That(mCut.IsKeywordEnabled("FFX_ALPHA_TEST"), Is.True, "blended TransparentNoMSAA reading AlphaThreshold > 0 must cut");
+                Assert.That(mCut.GetFloat("_AlphaThreshold"), Is.EqualTo(.5f).Within(1e-4f));
+                Assert.That(mCut.GetFloat("_DstBlend"), Is.EqualTo((float)BlendMode.OneMinusSrcAlpha));
+                Assert.That(mCut.GetFloat("_ZWrite"), Is.EqualTo(1f));
+                Assert.That(mIgnore.IsKeywordEnabled("FFX_ALPHA_TEST"), Is.False, "IGNORE_CLIP blended pass must not cut");
+                Assert.That(mZero.IsKeywordEnabled("FFX_ALPHA_TEST"), Is.False, "AlphaThreshold == 0 sky cloud must not cut");
+            }
+            finally
+            {
+                Object.DestroyImmediate(mCut);
+                Object.DestroyImmediate(mIgnore);
+                Object.DestroyImmediate(mZero);
+            }
+        }
+
+        [Test]
         public void SplittingBonePoseRemovesParentRotationAndTranslation()
         {
             var parent = Matrix4x4.TRS(new Vector3(8, 1, 0), Quaternion.Euler(0, 0, 90), Vector3.one);
