@@ -13,13 +13,22 @@ namespace FFXU.Runtime
     {
         private readonly StateView3D _world;
         private readonly string? _shot;
-        private readonly bool _besaid, _hold, _logTexSizes;
+        private readonly bool _besaid, _hold, _logTexSizes, _pack;
         private readonly double _deadline, _createdAt;
         private readonly long _absoluteHold;
         private bool _pauseRequested;
         private long _holdAt = -1;
         private double _heldSince = -1;
-        private bool _slowed, _done;
+private bool _slowed, _done, _packWaitLogged, _packDrawn;
+        private double _packLoadedAt = -1;
+        private long _packProgress = long.MinValue;
+        /// <summary>
+        /// B133 review: once the startup pack's load has answered, how long a <c>--shot --loadpack</c> waits for the
+        /// loaded room to be drawn (a pack that lands in a battle, a cutscene that keeps its fade, the title) before it
+        /// fails and says what it waited for, rather than running to <c>--selftest-timeout</c>. The room-load limit
+        /// of lane B128's stall rule, restarted while the map, the drawn level or the pending models change.
+        /// </summary>
+        private const double PackDrawnSeconds = SceneLoadStallSeconds;
         private readonly SelfTestProgress _stall = new("Besaid");
         // A cold developer-save load (map, then model/morph imports) can legitimately take longer than the default
         // 5 s stall window; the overall --selftest-timeout remains the last resort (lane B128).
@@ -28,12 +37,15 @@ namespace FFXU.Runtime
         {
             _world = world; _shot = shot; _besaid = besaid;
             _hold = shot != null && GameSettings.Flag("hold-shot");
+            _pack = GameSettings.Arg("loadpack") != null;
             _logTexSizes = GameSettings.Flag("log-tex-sizes");
             _createdAt = Time.realtimeSinceStartupAsDouble;
             _absoluteHold = _hold && long.TryParse(GameSettings.Arg("hold-update"), out var update) ? update : -1;
             _deadline = _createdAt + GameSettings.Int("selftest-timeout", 180);
         }
         internal static bool WantsShot => GameSettings.Arg("shot") != null;
+        /// <summary>The title the startup pack loads from (GameHost.TickStartupPack).</summary>
+        private const int TitleMap = 0x17;
         internal static BesaidTest? Create(StateView3D world)
         {
             var shot = GameSettings.Arg("shot"); bool test = GameSettings.Flag("selftest-besaid");
@@ -51,17 +63,63 @@ namespace FFXU.Runtime
                 return;
             }
             if (host.View.Current is not { } s) return;
-            bool sceneLoading = !MapPrefetch.IsMapLevel(s.World.Level) || _world.MapLevel != s.World.Level
+            bool packWaiting = _pack && (host.StartupPackPending || s.World.Map == TitleMap);
+            bool sceneLoading = packWaiting || !MapPrefetch.IsMapLevel(s.World.Level) || _world.MapLevel != s.World.Level
                 || !CanStartHold(-1, _world.ModelsPending)
                 || (_besaid && (s.World.Map != 70 || !s.World.PlayerControl || _world.Posed.PosedBones <= 40
                     || _world.ObjectsPlaced == 0 || _world.Morphed.Meshes == 0));
             if (_stall.Check(time, $"besaid map {s.World.Map} models {_world.Posed.Models}", s.Update,
                     sceneLoading ? SceneLoadStallSeconds : SelfTestProgress.DefaultStallSeconds, "the Besaid scene to load"))
             { Finish(false, _stall.Message); return; }
+            if (_pack && _shot != null && !_packDrawn && !host.StartupPackPending)
+            {
+                // the window restarts while the load still moves (another map, a newly drawn level, models arriving)
+                long progress = SelfTestProgress.Combine(SelfTestProgress.Combine(s.World.Map, _world.ModelsPending),
+                    (_world.MapLevel ?? "").GetHashCode());
+                if (_packLoadedAt < 0 || progress != _packProgress) { _packLoadedAt = time; _packProgress = progress; }
+                else if (time - _packLoadedAt > PackDrawnSeconds)
+                {
+                    var fx = Effects.EffectsRuntime.Instance;
+                    Finish(false, $"--loadpack shot: the loaded room was not drawn: nothing moved for {PackDrawnSeconds:F0} s after the load "
+                        + $"(map {s.World.Map}, level {s.World.Level}, drawn level {_world.MapLevel}, models pending {_world.ModelsPending}, "
+                        + $"hold={_world.LoadHolding}, fading={s.World.Fading}, mapChange={s.World.MapChange}, sceneLoading={s.World.SceneLoading}, "
+                        + $"mapLoading={s.World.MapLoading}, assetsLoading={s.World.AssetsLoading}, charactersLoading={s.World.CharactersLoading}, "
+                        + $"black={fx?.Fade.OverlayBlackAlpha:F2})");
+                    return;
+                }
+            }
             if (_absoluteHold >= 0 && CanStartHold(_absoluteHold, _world.ModelsPending) && !HoldExact(host, s.Update, time)) return;
             if (!MapPrefetch.IsMapLevel(s.World.Level) || _world.MapLevel != s.World.Level) return;
             if (_besaid && (s.World.Map != 70 || !s.World.PlayerControl || _world.Posed.PosedBones <= 40 || _world.ObjectsPlaced == 0 || _world.Morphed.Meshes == 0)) return;
             if (!CanStartHold(-1, _world.ModelsPending)) return;
+            if (_shot != null)
+            {
+                // --shot --loadpack: GameHost's startup load is still running while the saved map's level is already
+                // in the snapshots (TickStartupPack only clears StartupPackPending when the native load answers).
+                // A --devsave shot never gets here before the room is drawn: its load holds the game
+                // (RoomLoadHold), which a startup pack suppresses. Wait for the same "room drawn" condition:
+                // the load finished, no map/scene/character load, no load hold, and no fade still over the picture.
+                bool loading = host.StartupPackPending || s.World.Map == TitleMap || _world.LoadHolding || s.World.Fading
+                    || s.World.MapChange || s.World.SceneLoading || s.World.MapLoading || s.World.AssetsLoading
+                    || s.World.CharactersLoading != 0;
+                var fx = Effects.EffectsRuntime.Instance;
+                bool faded = fx != null && fx.Fade.OverlayBlackAlpha > 0.02f;
+                if (_pack && (loading || faded))
+                {
+                    if (!_packWaitLogged)
+                    {
+                        _packWaitLogged = true;
+                        Debug.Log($"ffx selftest: --loadpack shot waits for the room to be drawn "
+                            + $"(startup={host.StartupPackPending}, title={s.World.Map == TitleMap}, hold={_world.LoadHolding}, fading={s.World.Fading}, "
+                            + $"mapChange={s.World.MapChange}, sceneLoading={s.World.SceneLoading}, mapLoading={s.World.MapLoading}, "
+                            + $"assetsLoading={s.World.AssetsLoading}, charactersLoading={s.World.CharactersLoading}, "
+                            + $"fade={fx?.Fade.Visible}, black={fx?.Fade.OverlayBlackAlpha:F2})");
+                    }
+                    return;
+                }
+                if (host.StartupPackPending || _world.LoadHolding) return;
+                _packDrawn = true;
+            }
             if (_hold)
             {
                 if (_heldSince < 0)

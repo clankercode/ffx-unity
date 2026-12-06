@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using FFXU.Runtime;
+using FFXU.Runtime.Allocation;
 using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -509,9 +510,8 @@ namespace FFXU.Modding
             var gfxWait = Recorder("Gfx.WaitForPresentOnGfxThread");
             var render = Recorder("CPU Render Thread Frame Time");
             var gpu = Recorder("GPU Frame Time");
-            ProfilerRecorder gc = default;
-            try { gc = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame"); }
-            catch (ArgumentException) { }
+            bool gcKnown = AllocCounter.Available;
+            long gcLast = AllocCounter.TotalBytes();
             var timings = new FrameTiming[1];
             var mods = ModRuntime.Instance;
             try
@@ -544,11 +544,17 @@ namespace FFXU.Modding
                         if (g > 0) gpuMs.Add(g);
                         modMs.Add(mods.LastFrameTicks * 1000.0 / Stopwatch.Frequency);
                         if (mods.LastFrameBytes >= 0) modBytes.Add(mods.LastFrameBytes);
-                        if (gc.Valid && gc.Count > 0) gcBytes.Add(gc.LastValue);
+                        if (gcKnown)
+                        {
+                            long gcNow = AllocCounter.TotalBytes();
+                            if (gcNow >= gcLast) { gcBytes.Add(gcNow - gcLast); gcLast = gcNow; }
+                            else gcKnown = false;
+                        }
                     }
                     long gameUpdates = (GameHost.Instance.View.Current is { } c1 ? (long)c1.Update : 0) - firstUpdate;
-                    string line = FormattableString.Invariant(
-                        $"{name} (frames {gap.Count}, game updates {gameUpdates}): mods {Stat(modMs, "ms")}, mods alloc {Stat(modBytes, "B")} (thread counter), frame GC alloc {Stat(gcBytes, "B")}, mainWork {Stat(work, "ms")}, render {Stat(renderMs, "ms")}, gpu {Stat(gpuMs, "ms")}; gap {Stat(gap, "ms")} ({Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType})");
+                    string line = $"{name} (frames {gap.Count}, game updates {gameUpdates}): mods {Stat(modMs, "ms")}, mods alloc {Stat(modBytes, "B")} (shared counter), "
+                        + (gcKnown ? $"frame GC alloc {Stat(gcBytes, "B")}" : AllocCounter.NotMeasurable)
+                        + $", mainWork {Stat(work, "ms")}, render {Stat(renderMs, "ms")}, gpu {Stat(gpuMs, "ms")}; gap {Stat(gap, "ms")} ({Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType})";
                     lines.Add(line);
                     Debug.Log("ffx selftest mods: cost " + line);
                 }
@@ -561,7 +567,6 @@ namespace FFXU.Modding
                 if (gfxWait.Valid) gfxWait.Dispose();
                 if (render.Valid) render.Dispose();
                 if (gpu.Valid) gpu.Dispose();
-                if (gc.Valid) gc.Dispose();
                 Application.targetFrameRate = 60;
             }
         }

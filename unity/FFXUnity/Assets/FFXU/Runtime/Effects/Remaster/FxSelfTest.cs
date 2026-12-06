@@ -8,6 +8,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FFXU.Api;
+using FFXU.Runtime.Allocation;
 using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
@@ -82,7 +83,9 @@ namespace FFXU.Runtime.Effects.Remaster
         private readonly Dictionary<int, (bool exists, bool dead, int hp, int max)> _battlerStates = new();
         private readonly List<double> _wallBefore = new List<double>(), _wallAfter = new List<double>(), _gpuBefore = new List<double>(), _gpuAfter = new List<double>();
         private readonly List<double> _workBefore = new List<double>(), _workAfter = new List<double>(), _renderBefore = new List<double>(), _renderAfter = new List<double>();
-        private ProfilerRecorder _killGpu, _killAlloc, _killMain, _killRender, _killGc, _killPresent, _killGfxWait, _killFpsWait;
+        private ProfilerRecorder _killGpu, _killMain, _killRender, _killGc, _killPresent, _killGfxWait, _killFpsWait;
+        private long _killAllocLast, _killGcFrame;
+        private bool _killGcKnown;
         private readonly List<string> _spikes = new List<string>();
         private double _killAt = -1;
         private string Key => _pyreflies ? EffectReplacements.DeathKey : EffectReplacements.FootstepKey(FootSurfaces.Sand);
@@ -92,7 +95,8 @@ namespace FFXU.Runtime.Effects.Remaster
             _runtime = runtime;
             _every = _clip ? 1 / 60f : Mathf.Max(GameSettings.Int("shot-every-ms", _pyreflies ? 600 : 450), 20) / 1000f;
             _wanted = Mathf.Max(GameSettings.Int("fx-events", _pyreflies ? 1 : 8), 1);
-            if (_killTimes) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = -1; _killGpu = Recorder(ProfilerCategory.Render, "GPU Frame Time"); _killAlloc = Recorder(ProfilerCategory.Memory, "GC Allocated In Frame");
+            if (_killTimes) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = -1; _killGpu = Recorder(ProfilerCategory.Render, "GPU Frame Time");
+                _killGcKnown = AllocCounter.Available; _killAllocLast = AllocCounter.TotalBytes();
                 _killMain = Recorder(ProfilerCategory.Internal, "Main Thread"); _killRender = Recorder(ProfilerCategory.Render, "CPU Render Thread Frame Time"); _killGc = Recorder(ProfilerCategory.Scripts, "GC.Collect");
                 _killPresent = Recorder(ProfilerCategory.Render, "CPU Main Thread Present Wait Time"); _killGfxWait = Recorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread"); _killFpsWait = Recorder(ProfilerCategory.Internal, "WaitForTargetFPS"); }
             if (int.TryParse(GameSettings.Arg("fx-fps"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int fps))
@@ -229,6 +233,10 @@ namespace FFXU.Runtime.Effects.Remaster
             double waits = Math.Max(MsValue(_killPresent), MsValue(_killGfxWait)) + MsValue(_killFpsWait);
             double work = main > 0 ? Math.Max(0, main - waits) : 0;
             double render = MsValue(_killRender);
+            long killNow = AllocCounter.TotalBytes();
+            if (_killGcKnown && killNow >= _killAllocLast) _killGcFrame = killNow - _killAllocLast;
+            else { _killGcFrame = -1; _killGcKnown = false; }
+            _killAllocLast = killNow;
             if (render <= 0 || gpu <= 0)
             {
                 FrameTimingManager.CaptureFrameTimings();
@@ -245,9 +253,9 @@ namespace FFXU.Runtime.Effects.Remaster
                 // the project's frame timing stats are off: the profiler's own counters instead
                 static string Ms(ProfilerRecorder r) => r.Valid && r.LastValue > 0 ? $"{r.LastValue * 1e-6:F2} ms" : "?";
                 string timing = $"main thread {Ms(_killMain)}, render thread {Ms(_killRender)}, GC collect {Ms(_killGc)}, GPU {gpu:F2} ms";
-                long gc = _killAlloc.Valid ? _killAlloc.LastValue : -1;
                 _spikes.Add($"{wall:F1} ms at update {s.Update} ({(_first < 0 && !(_expectClassic && _events > 0) ? "before" : $"{now - _killAt:F2} s after")} the death): {timing}; "
-                    + $"GC allocated {gc} B, GC collections so far {GC.CollectionCount(0)}; models pending {world.ModelsPending}, models {world.Posed.Models}");
+                    + (_killGcFrame >= 0 ? $"GC allocated {_killGcFrame} B" : AllocCounter.NotMeasurable)
+                    + $", GC collections so far {GC.CollectionCount(0)}; models pending {world.ModelsPending}, models {world.Posed.Models}");
             }
             if (_first < 0 && !(_expectClassic && _events > 0))
             {
@@ -272,7 +280,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 _mostShowing = Math.Max(_mostShowing, fiends);
                 return true;
             }
-            _killGpu.Dispose(); _killAlloc.Dispose(); _killMain.Dispose(); _killRender.Dispose(); _killGc.Dispose(); _killPresent.Dispose(); _killGfxWait.Dispose(); _killFpsWait.Dispose();
+            _killGpu.Dispose(); _killMain.Dispose(); _killRender.Dispose(); _killGc.Dispose(); _killPresent.Dispose(); _killGfxWait.Dispose(); _killFpsWait.Dispose();
             foreach (var spike in _spikes) Debug.Log($"ffx selftest {Name}: KILL TIMES spike {spike}");
             string Stats(List<double> v) => v.Count == 0 ? "none" : $"mean {v.Average():F2}, p95 {Percentile(v, 0.95):F2}, p99 {Percentile(v, 0.99):F2}, max {v.Max():F2} ms";
             // the kill's own load: the GPU's mean in the 4 s from the death against the fight's before it, and the
@@ -334,7 +342,8 @@ namespace FFXU.Runtime.Effects.Remaster
         private bool _costOk, _costPicture;
         private int _segment = -1, _n;
         private double _segmentAt, _gpuSum, _frameSum;
-        private long _allocSum;
+        private long _allocSum, _allocLast;
+        private bool _allocKnown;
         private readonly double[] _gpu = new double[2], _frameMs = new double[2], _alloc = new double[2];
         private readonly int[] _segments = new int[2];
         private readonly List<double>[] _gpuOf = { new List<double>(), new List<double>() };
@@ -350,7 +359,7 @@ namespace FFXU.Runtime.Effects.Remaster
         private int _leftOut;
         private readonly List<(int on, double gpu, double frame, double alloc, string clock, List<double> work, List<double> render)> _segs = new();
         private bool _anyClock;
-        private ProfilerRecorder _gpuRecorder, _allocRecorder, _mainRecorder, _renderRecorder, _presentRecorder, _gfxWaitRecorder, _fpsWaitRecorder;
+        private ProfilerRecorder _gpuRecorder, _mainRecorder, _renderRecorder, _presentRecorder, _gfxWaitRecorder, _fpsWaitRecorder;
         private readonly FrameTiming[] _timings = new FrameTiming[1];
 
         private void StartCost()
@@ -359,8 +368,9 @@ namespace FFXU.Runtime.Effects.Remaster
             Application.targetFrameRate = 60;
             _gpuMeasured[0].Clear(); _gpuMeasured[1].Clear();
             _gpuRecorder = Recorder(ProfilerCategory.Render, "GPU Frame Time");
-            _allocRecorder = Recorder(ProfilerCategory.Memory, "GC Allocated In Frame");
             _mainRecorder = Recorder(ProfilerCategory.Internal, "Main Thread");
+            _allocKnown = AllocCounter.Available;
+            _allocLast = AllocCounter.TotalBytes();
             _renderRecorder = Recorder(ProfilerCategory.Render, "CPU Render Thread Frame Time");
             _presentRecorder = Recorder(ProfilerCategory.Render, "CPU Main Thread Present Wait Time");
             _gfxWaitRecorder = Recorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
@@ -484,13 +494,14 @@ namespace FFXU.Runtime.Effects.Remaster
                     var workSeries = new List<double>(_workSamples);
                     var renderSeries = new List<double>(_renderSamples);
                     _segs.Add((on, _gpuSum / _n, _frameSum / _n, (double)_allocSum / _n, _memoryClock ?? "", workSeries, renderSeries));
-                    Debug.Log($"ffx selftest {Name}: cost segment {_segment} ({(on == 1 ? _cost + " burst(s)" : "none")}), memory clock {_memoryClock}: {_n} frames, GPU {_gpuSum / _n:F3} ms, main work {MeanMs(workSeries):F3} ms, render thread {MeanMs(renderSeries):F3} ms, frame {_frameSum / _n:F2} ms, {(double)_allocSum / _n:F1} B allocated a frame; box {box} [{pyreflies.Describe()}]");
+                    Debug.Log($"ffx selftest {Name}: cost segment {_segment} ({(on == 1 ? _cost + " burst(s)" : "none")}), memory clock {_memoryClock}: {_n} frames, GPU {_gpuSum / _n:F3} ms, main work {MeanMs(workSeries):F3} ms, render thread {MeanMs(renderSeries):F3} ms, frame {_frameSum / _n:F2} ms, "
+                        + (_allocKnown ? $"{(double)_allocSum / _n:F1} B allocated a frame" : AllocCounter.NotMeasurable) + $"; box {box} [{pyreflies.Describe()}]");
                 }
                 _segment++;
                 if (_segment == _costSegments + 1)
                 {
                     pyreflies.Kill();
-                    _gpuRecorder.Dispose(); _allocRecorder.Dispose(); _mainRecorder.Dispose(); _renderRecorder.Dispose(); _presentRecorder.Dispose(); _gfxWaitRecorder.Dispose(); _fpsWaitRecorder.Dispose();
+                    _gpuRecorder.Dispose(); _mainRecorder.Dispose(); _renderRecorder.Dispose(); _presentRecorder.Dispose(); _gfxWaitRecorder.Dispose(); _fpsWaitRecorder.Dispose();
                     Tally();
                     int a = Math.Max(1, _segments[1]), b = Math.Max(1, _segments[0]);
                     double withMedian = Median(_gpuOf[1]), withoutMedian = Median(_gpuOf[0]);
@@ -499,30 +510,33 @@ namespace FFXU.Runtime.Effects.Remaster
                     // one segment of each kind is enough for a figure (test-box's memory clock moves between them)
                     double budget = BurstBudget * _cost;
                     bool enough = _gpuOf[1].Count >= 1 && _gpuOf[0].Count >= 1;
-                    _costOk = enough && _gpu[1] > 0 && gpu < budget && alloc < 1;
+                    _costOk = enough && _gpu[1] > 0 && gpu < budget && (!_allocKnown || alloc < 1);
                     Debug.Log($"ffx selftest {Name}: COST of {_cost} burst(s) per frame at 60 fps, {Screen.width}x{Screen.height}: GPU {gpu:F3} ms "
                         + $"(medians of {_gpuOf[1].Count} segments with, {withMedian:F3}, and {_gpuOf[0].Count} without, {withoutMedian:F3}; the means' difference {_gpu[1] / a - _gpu[0] / b:F3}; "
                         + $"each with-segment against its neighbours: median {Median(_paired):F3}, {Spread(_paired)}; {_leftOut} segment(s) left out, memory clock {(_anyClock ? "any (no clock had both kinds)" : _firstMemoryClock)}{(enough ? "" : ", NO SEGMENT OF ONE KIND")}); box at the end {Box()}; "
                         + $"main work with {WorkStats(_workMeasured[1])}, without {WorkStats(_workMeasured[0])}; render thread with {WorkStats(_renderMeasured[1])}, without {WorkStats(_renderMeasured[0])}; "
                         + $"GPU with {WorkStats(_gpuMeasured[1])}, without {WorkStats(_gpuMeasured[0])}; "
-                        + $"allocations {_alloc[1] / a:F1} B a frame with, {_alloc[0] / b:F1} B without; budget {budget:F1} ms ({BurstBudget} a burst): {(_costOk ? "within" : "NOT within")}");
+                        + (_allocKnown
+                            ? $"allocations {_alloc[1] / a:F1} B a frame with, {_alloc[0] / b:F1} B without"
+                            : AllocCounter.NotMeasurable)
+                        + $"; budget {budget:F1} ms ({BurstBudget} a burst): {(_costOk ? "within" : "NOT within")}");
                     Application.targetFrameRate = -1;
                     return true;
                 }
                 // bursts at their fullest, standing still (the game is paused); none in the frames between; the first
                 // segment (none) only settles the box after the pause checks and is not counted
-                if (_segment == 0) { pyreflies.Kill(); _segmentAt = now; _n = -30; _gpuSum = _frameSum = 0; _allocSum = 0; return false; }
+                if (_segment == 0) { pyreflies.Kill(); _segmentAt = now; _n = -30; _gpuSum = _frameSum = 0; _allocSum = 0; _allocLast = AllocCounter.TotalBytes(); return false; }
                 if (_segment % 2 == 1 && !pyreflies.Show(_cost, (float)CostTime, (float)CostDepth, _costRadius))
                 {
                     // no camera or no shader: no figure; put the frame rate and the recorders back as at the end
                     _costOk = false;
-                    _gpuRecorder.Dispose(); _allocRecorder.Dispose(); _mainRecorder.Dispose(); _renderRecorder.Dispose(); _presentRecorder.Dispose(); _gfxWaitRecorder.Dispose(); _fpsWaitRecorder.Dispose();
+                    _gpuRecorder.Dispose(); _mainRecorder.Dispose(); _renderRecorder.Dispose(); _presentRecorder.Dispose(); _gfxWaitRecorder.Dispose(); _fpsWaitRecorder.Dispose();
                     Application.targetFrameRate = -1;
                     Debug.Log($"ffx selftest {Name}: COST not taken: the bursts could not be shown [{pyreflies.Describe()}]");
                     return true;
                 }
                 if (_segment % 2 == 0) pyreflies.Kill();
-                _segmentAt = now; _n = -30; _gpuSum = _frameSum = 0; _allocSum = 0;
+                _segmentAt = now; _n = -30; _gpuSum = _frameSum = 0; _allocSum = 0; _allocLast = AllocCounter.TotalBytes();
                 return false;
             }
             // the first half second of a segment settles
@@ -530,7 +544,7 @@ namespace FFXU.Runtime.Effects.Remaster
             {
                 if (_n == 0)
                 {
-                    _gpuSum = _frameSum = 0; _allocSum = 0;
+                    _gpuSum = _frameSum = 0; _allocSum = 0; _allocLast = AllocCounter.TotalBytes();
                     _workSamples.Clear(); _renderSamples.Clear();
                     // one picture of what is measured
                     if (_segment == 1 && _dir != null && !_costPicture) { _costPicture = true; _segmentAt += 1; _n = -60; EffectsRuntime.Instance.StartCoroutine(Capture(0, "cost")); }
@@ -553,7 +567,13 @@ namespace FFXU.Runtime.Effects.Remaster
             if (main > 0) _workSamples.Add(Math.Max(0, main - waits));
             if (renderMs > 0) _renderSamples.Add(renderMs);
             _gpuSum += ms;
-            if (_allocRecorder.Valid) _allocSum += _allocRecorder.LastValue;
+            if (_allocKnown)
+            {
+                long allocNow = AllocCounter.TotalBytes();
+                if (allocNow >= _allocLast) _allocSum += allocNow - _allocLast;
+                else _allocKnown = false;
+                _allocLast = allocNow;
+            }
             _frameSum += Time.unscaledDeltaTime * 1000;
             return false;
         }
