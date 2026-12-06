@@ -129,6 +129,35 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void GrassFadingToDirtAlongOneAxisStaysGround()
+        {
+            // review of lane B100: Mi'ihen's flowered grass (mihn05) and the Moonflow's grass-to-dirt edges (genk00, genk16)
+            // fade along one axis, so their row or column means carry most of the variance (AxisStructure >= 0.42) and a
+            // one-axis flip of a one-axis fade looks "symmetric". They have no sharp bands, so they must stay grassy ground.
+            const int size = 32;
+            var edge = new Color32[size * size];
+            uint rng = 98765u;
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    float t = x / (float)(size - 1);
+                    rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+                    float n = ((int)(rng & 31) - 16) * .8f;
+                    // dark grass (45, 120, 30) to bright dry earth (150, 130, 80): luminance rises along x
+                    float r = Mathf.Lerp(45, 150, t) + n, g = Mathf.Lerp(120, 130, t) + n, b = Mathf.Lerp(30, 80, t) + n;
+                    edge[y * size + x] = new Color32((byte)Mathf.Clamp(r, 0, 255), (byte)Mathf.Clamp(g, 0, 255),
+                        (byte)Mathf.Clamp(b, 0, 255), 255);
+                }
+            var m = new FoliageMeasures { Cut = false, UprightShare = .05f, Triangles = 471 };
+            FoliageRules.MeasureTexture(edge, size, .5f, ref m);
+            Assert.That(m.AxisStructure, Is.GreaterThanOrEqualTo(FoliageRules.GroundMaxAxisStructure), "a one-axis fade has high axis structure");
+            Assert.That(m.BandShare, Is.LessThan(FoliageRules.GroundMinBandShare), "a smooth fade has no sharp bands");
+            Assert.That(m.MirrorSymmetry, Is.LessThan(FoliageRules.GroundMaxMirrorSymmetry), "a fade is not a drawn mirror motif");
+            Assert.IsFalse(FoliageRules.IsMadeFloor(m), "a grass-to-dirt edge is not a made floor");
+            Assert.AreEqual(FoliageKind.Ground, FoliageRules.Classify(m), "a grass-to-dirt edge stays grassy ground");
+        }
+
+        [Test]
         public void WaterIsNeverFoliage()
         {
             var m = Leafy(); m.Water = true;

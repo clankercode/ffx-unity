@@ -138,28 +138,55 @@ def texture_measures(image, cutoff):
     mean_lum = lum_sum / n
     tot_var = lum_sq / n - mean_lum * mean_lum
     if tot_var > 1e-3:
-        row_var = sum(((row_sum[i] / row_cnt[i]) - mean_lum) ** 2 * row_cnt[i] for i in range(64) if row_cnt[i])
-        col_var = sum(((col_sum[i] / col_cnt[i]) - mean_lum) ** 2 * col_cnt[i] for i in range(64) if col_cnt[i])
+        rows = [row_sum[i] / row_cnt[i] if row_cnt[i] else mean_lum for i in range(64)]
+        cols = [col_sum[i] / col_cnt[i] if col_cnt[i] else mean_lum for i in range(64)]
+        row_var = sum((rows[i] - mean_lum) ** 2 * row_cnt[i] for i in range(64))
+        col_var = sum((cols[i] - mean_lum) ** 2 * col_cnt[i] for i in range(64))
         axis_structure = min(1.0, max(row_var, col_var) / (n * tot_var))
-        hc = vc = 0.0
-        hn = vn = 0
+
+        # lane B100 review: sharp bands only (the profile minus its running mean over +-4): a smooth grass edge has none
+        def band_energy(profile, weight):
+            e = 0.0
+            for i in range(64):
+                if not weight[i]:
+                    continue
+                lo, hi = max(0, i - 4), min(63, i + 4)
+                d = profile[i] - sum(profile[lo:hi + 1]) / (hi - lo + 1)
+                e += d * d * weight[i]
+            return e
+
+        band_share = min(1.0, max(band_energy(rows, row_cnt), band_energy(cols, col_cnt)) / (n * tot_var))
+        # the mirror test on what is left once each row's and column's mean is taken out
+        res = [0.0] * (64 * 64)
+        res_var = 0.0
         for y in range(64):
             for x in range(64):
                 idx = y * 64 + x
-                if not alpha[idx]:
-                    continue
-                d = lum_map[idx] - mean_lum
-                hx = y * 64 + (63 - x)
-                if alpha[hx]:
-                    hc += d * (lum_map[hx] - mean_lum)
-                    hn += 1
-                vy = (63 - y) * 64 + x
-                if alpha[vy]:
-                    vc += d * (lum_map[vy] - mean_lum)
-                    vn += 1
-        mirror_symmetry = max(0.0, min(1.0, max(hc / max(1, hn), vc / max(1, vn)) / tot_var))
+                if alpha[idx]:
+                    res[idx] = lum_map[idx] - rows[y] - cols[x] + mean_lum
+                    res_var += res[idx] ** 2
+        res_var /= n
+        mirror_symmetry = 0.0
+        if res_var > .02 * tot_var:
+            hc = vc = 0.0
+            hn = vn = 0
+            for y in range(64):
+                for x in range(64):
+                    idx = y * 64 + x
+                    if not alpha[idx]:
+                        continue
+                    hx = y * 64 + (63 - x)
+                    if alpha[hx]:
+                        hc += res[idx] * res[hx]
+                        hn += 1
+                    vy = (63 - y) * 64 + x
+                    if alpha[vy]:
+                        vc += res[idx] * res[vy]
+                        vn += 1
+            mirror_symmetry = max(0.0, min(1.0, max(hc / max(1, hn), vc / max(1, vn)) / res_var))
     else:
         axis_structure = 0.0
+        band_share = 0.0
         mirror_symmetry = 0.0
     return {
         "cut_share": round(cut_share, 3),
@@ -169,6 +196,7 @@ def texture_measures(image, cutoff):
         "mean_rgb": [round(c / n) for c in mean],
         "axis_structure": round(axis_structure, 3),
         "mirror_symmetry": round(mirror_symmetry, 3),
+        "band_share": round(band_share, 3),
     }
 
 
@@ -224,7 +252,9 @@ def classify(m):
     green = m["texture"]["green_share"] if m["texture"] else 0
     axis_struct = m["texture"].get("axis_structure", 0) if m["texture"] else 0
     mirror_sym = m["texture"].get("mirror_symmetry", 0) if m["texture"] else 0
-    if not cut and greenish > .45 and green > .15 and saturation > .35 and upright < .35 and axis_struct < .42 and mirror_sym < .53:
+    band = m["texture"].get("band_share", 0) if m["texture"] else 0
+    made_floor = (axis_struct >= .42 and band >= .10) or mirror_sym >= .50
+    if not cut and greenish > .45 and green > .15 and saturation > .35 and upright < .35 and not made_floor:
         return "ground-grass"
     return "other"
 
