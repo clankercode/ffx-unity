@@ -377,6 +377,8 @@ namespace FFXU.Runtime.UI
             foreach (var g in _gauges) g.Pulse(bright);
             if (_bar.Rows > 0 && GameHost.Instance?.View.Current is { } s)
                 _portraits.Request(s, BattleData.Shared.View, Time.realtimeSinceStartupAsDouble);
+            else
+                _portraits.StopOffscreen();
             if (Measure)
             {
                 long took = System.Diagnostics.Stopwatch.GetTimestamp() - ticks;

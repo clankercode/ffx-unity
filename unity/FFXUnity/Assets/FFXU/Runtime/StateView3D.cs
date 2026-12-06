@@ -1432,7 +1432,10 @@ namespace FFXU.Runtime
             for (int i = 0; i < slots.Count; i++) _portraitSlots.Add(slots[i]);
         }
 
-        internal void ClearPortraitSlots() => _portraitSlots.Clear();
+        internal void ClearPortraitSlots()
+        {
+            if (_portraitSlots.Count > 0) _portraitSlots.Clear();
+        }
 
         /// <summary>
         /// Lane B28: the renderers drawing the model in <paramref name="slot"/>'s actor (enabled and shown ones), added
