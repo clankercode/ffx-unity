@@ -64,6 +64,16 @@ namespace FFXU.Runtime.UI.Shop
 
         public static bool IsEmptyAbility(ushort id) => id == 0 || id == 0xff || id == 0xffff;
 
+        private static int EffectiveSlots(byte slots, ushort a0, ushort a1, ushort a2, ushort a3)
+        {
+            int filled = 0;
+            if (!IsEmptyAbility(a0)) filled = 1;
+            if (!IsEmptyAbility(a1)) filled = 2;
+            if (!IsEmptyAbility(a2)) filled = 3;
+            if (!IsEmptyAbility(a3)) filled = 4;
+            return Math.Min(Math.Max((int)slots, filled), MaxSlots);
+        }
+
         /// <summary>Damage formula in plain words (reuses lane B80's <see cref="Battle.GearCompareModel.FormulaWords"/>); null for standard (1).</summary>
         public static string? FormulaWords(int formula) => Battle.GearCompareModel.FormulaWords(formula);
 
@@ -90,8 +100,8 @@ namespace FFXU.Runtime.UI.Shop
             WornFormula = worn.Valid ? worn.Formula : 0;
             SelectedFormulaText = IsArmor ? null : FormulaWords(SelectedFormula);
             WornFormulaText = IsArmor || !worn.Valid ? null : FormulaWords(WornFormula);
-            SelectedSlots = Math.Min((int)selected.Slots, MaxSlots);
-            WornSlots = worn.Valid ? Math.Min((int)worn.Slots, MaxSlots) : 0;
+            SelectedSlots = EffectiveSlots(selected.Slots, selected.Ability0, selected.Ability1, selected.Ability2, selected.Ability3);
+            WornSlots = worn.Valid ? EffectiveSlots(worn.Slots, worn.Ability0, worn.Ability1, worn.Ability2, worn.Ability3) : 0;
 
             Span<bool> wornMatched = stackalloc bool[MaxSlots];
             Span<bool> selMatched = stackalloc bool[MaxSlots];

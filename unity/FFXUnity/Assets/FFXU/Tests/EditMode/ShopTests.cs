@@ -291,6 +291,7 @@ namespace FFXU.Tests
             Assert.That(dst.Parse(badVer, badVer.Length), Is.False);
             Assert.That(dst.Parse(bytes, ShopState.HeaderBytes), Is.False);
             Assert.That(dst.Parse(bytes, bytes.Length - 1), Is.False);
+            Assert.That(dst.Open, Is.False, "truncated parse must clear stale state");
         }
 
         [Test]
