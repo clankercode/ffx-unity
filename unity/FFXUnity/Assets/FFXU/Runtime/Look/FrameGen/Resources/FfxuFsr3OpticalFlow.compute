@@ -547,18 +547,7 @@ void ComputeOpticalFlowV5(uint3 iGroupId3 : SV_GroupID,
 
     int2 ofGroupOffset = iGroupId << 1;
     int2 pixelGroupOffset = iGroupId << 4;
-
-    if (_ScdOutput[SCD_SLOT_IS_CUT] != 0u)
-    {
-        if ((iSearchId.y & 7) == 0 && (iSearchId.x & 1) == 0)
-        {
-            int2 ofPos = iPxPos >> 3;
-            if (ofPos.x < _OfSize.x && ofPos.y < _OfSize.y)
-                _FlowOut[ofPos] = int2(0, 0);
-        }
-        return;
-    }
-
+    bool isCut = (_ScdOutput[SCD_SLOT_IS_CUT] != 0u);
     bool usePred = (_PyramidLevel != _PyramidLevelCount - 1u);
     uint packedCurr = LoadFirstImagePackedLuma(iPxPos);
     uint packedPrevZero = LoadSecondImagePackedLuma(iPxPos);
@@ -618,7 +607,7 @@ void ComputeOpticalFlowV5(uint3 iGroupId3 : SV_GroupID,
                 newVector = int2(0, 0);
 
             if (iLocalIndex == 0u && ofPos.x < _OfSize.x && ofPos.y < _OfSize.y)
-                _FlowOut[ofPos] = newVector;
+                _FlowOut[ofPos] = isCut ? int2(0, 0) : newVector;
         }
     }
 }
@@ -679,17 +668,11 @@ void ScaleOpticalFlowV5(uint3 iGlobalId3 : SV_DispatchThreadID,
     int lx = (int)iLocalId3.x;
     int ly = (int)iLocalId3.y;
     int lz = (int)iLocalId3.z;
+    bool isCut = (_ScdOutput[SCD_SLOT_IS_CUT] != 0u);
 
-    if (_ScdOutput[SCD_SLOT_IS_CUT] != 0u)
-    {
-        if (lz == 0 && gxy.x < _OfSize.x && gxy.y < _OfSize.y)
-            _FlowOut[gxy] = int2(0, 0);
-        return;
-    }
-
-    int xOffset = (lz % 2) - 1 + (gxy.x % 2);
-    int yOffset = (lz / 2) - 1 + (gxy.y % 2);
-    int2 srcOFPos = clamp(int2((gxy.x / 2) + xOffset, (gxy.y / 2) + yOffset), int2(0, 0), _CoarseOfSize - 1);
+    int xOffset = (int)(iLocalId3.z & 1u) - 1 + (int)(iGlobalId3.x & 1u);
+    int yOffset = (int)(iLocalId3.z >> 1u) - 1 + (int)(iGlobalId3.y & 1u);
+    int2 srcOFPos = clamp(int2((int)(iGlobalId3.x >> 1u) + xOffset, (int)(iGlobalId3.y >> 1u) + yOffset), int2(0, 0), _CoarseOfSize - 1);
 
     int2 nearestVector = _FlowIn[srcOFPos];
     gNearestVectors[lz][ly][lx] = nearestVector * 2;
@@ -722,6 +705,6 @@ void ScaleOpticalFlowV5(uint3 iGlobalId3 : SV_DispatchThreadID,
                 bestId = k;
             }
         }
-        _FlowOut[gxy] = gNearestVectors[bestId][ly][lx];
+        _FlowOut[gxy] = isCut ? int2(0, 0) : gNearestVectors[bestId][ly][lx];
     }
 }
