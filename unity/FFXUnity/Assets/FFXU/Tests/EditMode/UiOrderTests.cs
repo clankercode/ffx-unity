@@ -1,0 +1,102 @@
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using FFXU.Runtime.UI;
+using NUnit.Framework;
+using UnityEngine.UIElements;
+
+namespace FFXU.Tests
+{
+    /// <summary>
+    /// Lane B123 (menu-open): the game UI root keeps its paint order without moving a big layer. Moving the Esc menu's layer
+    /// (every page of the menu) to the front at its first open rebuilt its render data in the open frame: 9-11 ms of repaint
+    /// on x-left. These pin what moves (only small latecomers, behind the menu) and what never does (the menu and the other
+    /// front layers), and that no runtime code moves a layer to the front unconditionally again.
+    /// </summary>
+    public sealed class UiOrderTests
+    {
+        private static VisualElement Named(string name) => new VisualElement { name = name };
+
+        [Test]
+        public void ALatecomerGoesBehindTheMenuAndTheMenuNeverMoves()
+        {
+            var root = new VisualElement();
+            var window = Named("message-1");
+            var menu = UiOrder.MarkFront(Named("pause-layer"));
+            var saves = UiOrder.MarkFront(Named("saves"));
+            var toast = UiOrder.MarkFront(Named("toast"));
+            root.Add(window); root.Add(menu); root.Add(saves); root.Add(toast);
+            // the boot curtain, a developer panel and the bug report: front layers added later, over everything
+            var curtain = UiOrder.AddFront(root, Named("opening"));
+            var pop = Named("ui-pop"); root.Add(pop);
+            var mark = Named("target-mark"); root.Add(mark);
+            Assert.That(UiOrder.Settle(menu), Is.EqualTo(2), "the two latecomers are moved");
+            Assert.That(root.IndexOf(pop), Is.LessThan(root.IndexOf(menu)));
+            Assert.That(root.IndexOf(mark), Is.LessThan(root.IndexOf(menu)));
+            Assert.That(root.IndexOf(pop), Is.LessThan(root.IndexOf(mark)), "the latecomers keep their own order");
+            Assert.That(root.IndexOf(window), Is.LessThan(root.IndexOf(pop)), "an older window stays under a newer one");
+            Assert.That(root.IndexOf(menu), Is.LessThan(root.IndexOf(saves)));
+            Assert.That(root.IndexOf(saves), Is.LessThan(root.IndexOf(toast)));
+            Assert.That(root.IndexOf(toast), Is.LessThan(root.IndexOf(curtain)), "a front layer added later stays over the menu");
+            Assert.That(UiOrder.Settle(menu), Is.EqualTo(0), "settled: nothing moves on the next frames");
+        }
+
+        [Test]
+        public void KeepMenuAboveMovesTheWindowsNotTheMenu()
+        {
+            var root = new VisualElement();
+            var menu = Named("menu"); var page = Named("saves"); var toast = Named("toast");
+            root.Add(menu); root.Add(page); root.Add(toast);
+            var message = Named("message"); root.Add(message);
+            int depth(VisualElement e) => root.IndexOf(e);
+            var before = (depth(menu), depth(page), depth(toast));
+            Ui.KeepMenuAbove(root, menu, page, toast);
+            Assert.That(depth(message), Is.LessThan(depth(menu)), "the window is under the menu");
+            Assert.That((depth(menu) - before.Item1, depth(page) - before.Item2, depth(toast) - before.Item3),
+                Is.EqualTo((1, 1, 1)), "the menu's three layers shifted only by the one element put before them");
+            Assert.That(message.parent, Is.SameAs(root), "the window is not hidden or reparented");
+        }
+
+        [Test]
+        public void ForwardMovesNothingWhenAlreadyOnTop()
+        {
+            var root = new VisualElement();
+            var a = Named("a"); var b = Named("b");
+            root.Add(a); root.Add(b);
+            Assert.That(UiOrder.Forward(b), Is.False, "already last: no move, no rebuild");
+            Assert.That(UiOrder.Forward(a), Is.True);
+            Assert.That(root.IndexOf(a), Is.EqualTo(1));
+            Assert.That(UiOrder.Forward(a), Is.False);
+            Assert.That(UiOrder.Forward(Named("loose")), Is.False, "an element with no parent is left alone");
+        }
+
+        [Test]
+        public void NothingBeforeTheMenuIsMoved()
+        {
+            var root = new VisualElement();
+            var map = Named("map"); var hud = Named("hud"); var nameEntry = Named("name-entry-layer");
+            var menu = UiOrder.MarkFront(Named("pause-layer"));
+            root.Add(map); root.Add(hud); root.Add(nameEntry); root.Add(menu);
+            Assert.That(UiOrder.Settle(menu), Is.EqualTo(0));
+            Assert.That(root.Children().ToArray(), Is.EqualTo(new[] { map, hud, nameEntry, menu }));
+        }
+
+        /// <summary>
+        /// The class of the bug: a big layer moved to the front unconditionally (every frame, or at each open). Every
+        /// <c>BringToFront()</c> or <c>SendToBack()</c> in the runtime UI code goes through <see cref="UiOrder"/> (which moves
+        /// nothing when the order is right) or names its reason on the line (<c>order:</c>).
+        /// </summary>
+        [Test]
+        public void NoRuntimeCodeMovesALayerUnconditionally()
+        {
+            var offenders = Directory.GetFiles("Assets/FFXU/Runtime", "*.cs", SearchOption.AllDirectories)
+                .Where(f => !f.EndsWith("UiOrder.cs"))
+                .SelectMany(f => File.ReadAllLines(f).Select((line, i) => (f, i, line)))
+                .Where(x => Regex.IsMatch(x.line, @"\.(BringToFront|SendToBack)\(\)") && !x.line.Contains("order:")
+                    && !x.line.TrimStart().StartsWith("//"))
+                .Select(x => $"{x.f}:{x.i + 1}: {x.line.Trim()}")
+                .ToArray();
+            Assert.That(offenders, Is.Empty, "use UiOrder.Forward / UiOrder.Settle, or say why on the line with 'order:'");
+        }
+    }
+}
