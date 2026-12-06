@@ -144,7 +144,7 @@ namespace FFXU.Runtime.UI
             _dim.RegisterCallback<NavigationSubmitEvent>(StopNavigation, TrickleDown.TrickleDown);
             _dim.RegisterCallback<NavigationCancelEvent>(StopNavigation, TrickleDown.TrickleDown);
             _background = new PcMenuBackdrop(_dim);
-            var area = SafeArea.Create(_dim); // lane B11: the menu keeps to the safe area; the dim and glass fill the window
+            var area = SafeArea.Create(_dim, SafeAreaRole.Menu); // lane B11 / B84: the menu keeps to its safe area; the dim and glass fill the window
             _box = Ui.Panel(area, "pc-menu"); _box.AddToClassList("pc-shell"); _box.pickingMode = PickingMode.Position;
             var body = new VisualElement(); body.AddToClassList("pc-body"); _box.Add(body);
             _rail = new VisualElement(); _rail.AddToClassList("pc-rail"); body.Add(_rail);
