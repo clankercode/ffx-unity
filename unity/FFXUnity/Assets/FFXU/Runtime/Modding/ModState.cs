@@ -44,6 +44,7 @@ namespace FFXU.Modding
     {
         public int Map = -1;
         public string MapName = "";
+        public string Level = "";
         public long Update = -1;
         public double GameTime, Speed = 1;
         public bool Paused, Battle, Movie, Menu, Control;

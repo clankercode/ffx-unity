@@ -26,18 +26,24 @@ own shader.
   - Zoom: the wheel, the pad's triggers, or a pinch.
   - Pan: drag with the right button, the pad's left stick, or two fingers.
   - Close: `M`, Esc, Backspace, `X`, or the pad's B or Start.
+  - **Scene blur** (lane B96): while the room map opens, `MapBackdrop` blurs the scene behind the panel using the same
+    pass and strength as the Esc menu (`CausticGlass` / `MaskedBlurPass` via `LookPasses`), growing in with the
+    opening animation and gone when closed or when only the minimap circle is shown.
+  - **Room number** (lane B96): a small tag beside the place name (e.g. `Map 53 · ptkl10`). Shown by default when F12
+    developer tools are available (`BuildFlavor.IsDev`), off by default for release players, and toggleable under
+    Settings › Interface ("Show room number") or with `--minimap-room-number=on|off`.
 
 The minimap is hidden in battles, events and cutscenes (whenever the player is not in control), in menus, while a
 map loads, and in every automated run that takes pictures (`--shot`, `--selftest*`, `--bench`, `-batchmode`).
 
 ## Settings
 
-`UserSettings.Minimap` (`MapSettings`) holds: `Enabled`, `Size` (120 to 260 UI units), `Opacity`, `HeadingUp` and
-`Markers`. The Interface page of the Esc menu (lane B7) is where they belong. Until that lands they can be set for
-one run:
+`UserSettings.Minimap` (`MapSettings`) holds: `Enabled`, `Size` (120 to 260 UI units), `Opacity`, `HeadingUp`,
+`Markers`, and `RoomNumber` (`-1` default / `0` off / `1` on). "Show room number" is on Settings › Interface; each
+can also be set for one run:
 
 ```
---minimap=on|off  --minimap-size=N  --minimap-opacity=0.35..1  --minimap-rotation=heading|fixed  --minimap-markers=on|off
+--minimap=on|off  --minimap-size=N  --minimap-opacity=0.35..1  --minimap-rotation=heading|fixed  --minimap-markers=on|off  --minimap-room-number=on|off
 ```
 
 ## How it is drawn
@@ -49,6 +55,7 @@ one run:
 | `MapCamera.cs` | The camera pose and projection, the open and close state, and who owns the pause. |
 | `MapMarkers.cs` | Which actors are marked and how; the markers' mesh. |
 | `MapRenderer.cs` | The command buffers that draw the picture. |
+| `MapBackdrop.cs` | Full-screen backdrop blur behind the room map (`CausticGlass` / `MaskedBlurPass` via `LookPasses`). |
 | `MapView.cs` | The component: loads the room, reads input, holds the pause, places the UI. |
 | `native/ffx-unity-core/src/abi/map.rs` | `ffxu_save_place`: the place the game's save screen names this spot (header `ffx_unity_map.h`, binding `Interop/FfxGame.Map.cs`). |
 | `MapSelfTest.cs` | The player checks (`--map-shots`, `--map-bench`, `--map-chest-check`), and the walk to another room (`MapRoute` in `MapData.cs`). |
@@ -74,8 +81,9 @@ what a material does:
 
 | Material | Drawn |
 | --- | --- |
-| No blend | Whole (pass 0), cut by its texture's alpha where the game cuts it. |
-| Water | Whole, as a flat tone. |
+| No blend (`FFXU/Classic/Map`, `FFXU/Foliage/Map`, `FFXU/Flora/MossMap`) | Whole (pass 0), cut by its texture's alpha where the game cuts it. |
+| Water (`FFXU/Classic/Water`) | Whole, as a flat tone. |
+| Sky domes / horizon shells (`m_DObjKind == 1` non-water, or `SkyToggle` sky renderers such as Besaid Falls' unmarked cloud dome) | Excluded on room load (`MapSurfaces.IsSky`, `StateView3D.SkyRenderers`): never drawn and never widen `RoomShell`. Far-class `FFXU/Classic/Water` sea planes still draw as water without widening `RoomShell`. |
 | Source alpha over the picture, depth written | As a layer (pass 1), after the solid parts, in the game's render-queue order, with the game's depth test and depth write. Each pixel covers what is below it by its alpha: nothing under 0.5, everything from 0.9. |
 | The same, no depth written | Left out: a film over the scene. |
 | Any other blend or blend operation | Left out. |
