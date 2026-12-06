@@ -1,0 +1,818 @@
+diff --git a/crates/ffx-host/src/sync.rs b/crates/ffx-host/src/sync.rs
+--- a/crates/ffx-host/src/sync.rs
++++ b/crates/ffx-host/src/sync.rs
+@@ -4,17 +4,26 @@
+ //! so a wait here blocks that host thread as the original's wait blocks
+ //! its thread.
+ //!
+-//! One lock and one condition variable cover every object: a change to
+-//! an object some thread waits on wakes all waiters, each re-checks its
+-//! own objects (a change nobody waits on wakes nobody: m5-perf1, the
+-//! game's critical sections and events woke every blocked thread at every
+-//! leave and reset, a third of the headless boot's CPU in futex calls). Waits also wake
+-//! every [`SLICE`] to see whether the run is ending
++//! One lock covers every object, and each blocked wait sleeps on its own
++//! condition variable, listed under the handles (or the critical section)
++//! it waits for. A change wakes only the waits it can satisfy: a set
++//! auto-reset event, a freed mutex or a left section wakes one, a
++//! semaphore release as many as its count, a set manual-reset event every
++//! wait on it; a wait for all of its handles wakes at every change to one
++//! of them. A woken wait that leaves without taking what woke it (it took
++//! another handle, timed out, or its thread was terminated) passes the
++//! wake on. A change nobody waits on wakes nobody (m5-perf1: the game's
++//! critical sections and events woke every blocked thread at every leave
++//! and reset, a third of the headless boot's CPU in futex calls; one
++//! shared condition variable still woke every blocked job thread at every
++//! signal, a third of a core while FFXU was minimized). A thread's end,
++//! a termination, a failure and the run's end wake every wait. Waits also
++//! wake every [`SLICE`] to see whether the run is ending
+ //! ([`Objects::stopping`]), so no host thread outlives the run blocked.
+ 
+ use std::collections::HashMap;
+ use std::sync::atomic::{AtomicBool, Ordering};
+-use std::sync::{Condvar, Mutex, MutexGuard};
++use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+ use std::time::{Duration, Instant};
+ 
+ use crate::exec::MAIN_THREAD;
+@@ -112,10 +121,10 @@
+     sections: HashMap<u32, Section>,
+     /// Threads `TerminateThread` ended, by game thread id: the exit code.
+     killed: HashMap<u32, u32>,
+-    /// Blocked waits per object handle ([`Objects::wait`]).
+-    waiting: HashMap<u32, u32>,
+-    /// Blocked `EnterCriticalSection`s per section.
+-    section_waiting: HashMap<u32, u32>,
++    /// Blocked waits per object handle ([`Objects::wait`]), oldest first.
++    waiting: HashMap<u32, Vec<Arc<Waiter>>>,
++    /// Blocked `EnterCriticalSection`s per section, oldest first.
++    section_waiting: HashMap<u32, Vec<Arc<Waiter>>>,
+     /// The thread that last signalled each event or semaphore
+     /// (`SetEvent`, `ReleaseSemaphore`): the one a waiter waits for.
+     signaller: HashMap<u32, u32>,
+@@ -143,6 +152,69 @@
+     pub eip: u32,
+ }
+ 
++/// One blocked wait ([`Objects::wait`], [`Objects::section_enter`]): its
++/// own condition variable on [`Objects`]' one lock, so a change wakes only
++/// the waits it can satisfy.
++#[derive(Debug)]
++struct Waiter {
++    /// The waiting game thread (the tests' wake count; `Debug`).
++    #[cfg_attr(not(test), allow(dead_code))]
++    me: u32,
++    /// A wait for all of its handles: woken at every change to one.
++    all: bool,
++    /// Woken and not yet back to look (set and read under the lock): it
++    /// counts as one of the waits a change wakes, so another change does
++    /// not wake a second wait for what this one will take.
++    woken: AtomicBool,
++    cv: Condvar,
++}
++
++impl Waiter {
++    fn new(me: u32, all: bool) -> Arc<Self> {
++        Arc::new(Self {
++            me,
++            all,
++            woken: AtomicBool::new(false),
++            cv: Condvar::new(),
++        })
++    }
++
++    fn woken(&self) -> bool {
++        self.woken.load(Ordering::Relaxed)
++    }
++}
++
++/// Wakes (into `out`) waits for any of their handles in `list`, oldest
++/// first, until `n` are woken (those woken already and not yet back count),
++/// and every wait for all of its handles.
++fn pick(list: Option<&Vec<Arc<Waiter>>>, n: usize, out: &mut Vec<Arc<Waiter>>) {
++    let mut left = n;
++    for w in list.into_iter().flatten() {
++        if !w.all {
++            if left == 0 {
++                continue;
++            }
++            left -= 1;
++        }
++        if !w.woken() {
++            w.woken.store(true, Ordering::Relaxed);
++            out.push(Arc::clone(w));
++        }
++    }
++}
++
++/// Adds `w` to, or takes it out of, the list for `key`.
++fn list_wait(map: &mut HashMap<u32, Vec<Arc<Waiter>>>, key: u32, w: &Arc<Waiter>, on: bool) {
++    if on {
++        map.entry(key).or_default().push(Arc::clone(w));
++    } else if let Some(list) = map.get_mut(&key) {
++        list.retain(|x| !Arc::ptr_eq(x, w));
++        if list.is_empty() {
++            map.remove(&key);
++        }
++    }
++}
++
+ /// What a blocked thread waits for.
+ #[derive(Debug, Clone)]
+ enum Blocked {
+@@ -153,9 +225,43 @@
+ }
+ 
+ impl Inner {
+-    /// Whether a wait blocks on `handle` now.
+-    fn awaited(&self, handle: u32) -> bool {
+-        self.waiting.get(&handle).is_some_and(|&n| n > 0)
++    /// Wakes (into `out`) the waits on `handle` its state lets in now:
++    /// none when it is not signalled; one for a set auto-reset event or a
++    /// free mutex; as many as its count for a semaphore; every one for a
++    /// set manual-reset event or an ended thread (and in each case every
++    /// wait for all of its handles, [`pick`]).
++    fn wake_ready(&self, handle: u32, out: &mut Vec<Arc<Waiter>>) {
++        let n = match self.objects.get(&handle) {
++            Some(Obj::Event { set: true, manual }) => {
++                if *manual {
++                    usize::MAX
++                } else {
++                    1
++                }
++            }
++            Some(Obj::Semaphore { count, .. }) if *count > 0 => {
++                usize::try_from(*count).unwrap_or(usize::MAX)
++            }
++            Some(Obj::Mutex { owner: 0, .. }) => 1,
++            Some(Obj::Thread { done: true, .. }) => usize::MAX,
++            _ => return,
++        };
++        pick(self.waiting.get(&handle), n, out);
++    }
++
++    /// Wakes (into `out`) one wait to enter the section at `at` when it is
++    /// free.
++    fn wake_section(&self, at: u32, out: &mut Vec<Arc<Waiter>>) {
++        if self.sections.get(&at).is_none_or(|s| s.owner == 0) {
++            pick(self.section_waiting.get(&at), 1, out);
++        }
++    }
++
++    /// Wakes (into `out`) every blocked wait.
++    fn wake_all(&self, out: &mut Vec<Arc<Waiter>>) {
++        for list in self.waiting.values().chain(self.section_waiting.values()) {
++            pick(Some(list), usize::MAX, out);
++        }
+     }
+ 
+     /// The failure of game thread `id`, if it stopped on one.
+@@ -230,29 +336,19 @@
+ /// watchdog's to find (`Shared::check_hang`), not the wait's.
+ const DEAD_MIN_MS: u32 = 1000;
+ 
+-/// Counts `key` in or out of a waiting map.
+-fn note_wait(map: &mut HashMap<u32, u32>, key: u32, on: bool) {
+-    if on {
+-        *map.entry(key).or_default() += 1;
+-    } else if let Some(n) = map.get_mut(&key) {
+-        *n -= 1;
+-        if *n == 0 {
+-            map.remove(&key);
+-        }
+-    }
+-}
+-
+ /// Every object, shared by the game's threads.
+ #[derive(Debug, Default)]
+ pub struct Objects {
+     inner: Mutex<Inner>,
+-    changed: Condvar,
+     stopping: AtomicBool,
+     /// Some thread was terminated ([`Objects::killed`]'s fast path).
+     any_killed: AtomicBool,
+     /// Some game thread stopped on a failure (the dead-wait check's fast
+     /// path).
+     any_failed: AtomicBool,
++    /// How often each game thread's waits were woken (the tests).
++    #[cfg(test)]
++    wakes: Mutex<HashMap<u32, u32>>,
+ }
+ 
+ impl Objects {
+@@ -262,11 +358,52 @@
+             .unwrap_or_else(std::sync::PoisonError::into_inner)
+     }
+ 
++    /// Wakes the waits in `wake` (after the lock is let go, so they don't
++    /// wake into a held lock).
++    #[cfg_attr(not(test), allow(clippy::unused_self))]
++    fn notify(&self, wake: Vec<Arc<Waiter>>) {
++        #[cfg(test)]
++        {
++            let mut n = self
++                .wakes
++                .lock()
++                .unwrap_or_else(std::sync::PoisonError::into_inner);
++            for w in &wake {
++                *n.entry(w.me).or_default() += 1;
++            }
++        }
++        for w in wake {
++            w.cv.notify_one();
++        }
++    }
++
++    /// Lets go of `g` and wakes every blocked wait (the rare changes: a
++    /// thread's end, a termination, a failure, the run's end).
++    fn notify_all(&self, g: MutexGuard<'_, Inner>) {
++        let mut wake = Vec::new();
++        g.wake_all(&mut wake);
++        drop(g);
++        self.notify(wake);
++    }
++
++    /// How often game thread `id`'s waits were woken by a change (not by
++    /// their time slices).
++    #[cfg(test)]
++    fn wakes(&self, id: u32) -> u32 {
++        self.wakes
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner)
++            .get(&id)
++            .copied()
++            .unwrap_or(0)
++    }
++
+     /// Ends every wait (the run is over): they return `WAIT_TIMEOUT` /
+     /// leave sections unowned, and the threads unwind.
+     pub fn stop(&self) {
+         self.stopping.store(true, Ordering::Release);
+-        self.changed.notify_all();
++        // under the lock: a wait that saw the flag clear is listed by now
++        self.notify_all(self.lock());
+     }
+ 
+     /// Whether the run is ending.
+@@ -282,8 +419,11 @@
+         // the flag first: a waiter that sees itself in the map must find it
+         // set ([`Objects::killed`]'s fast path)
+         self.any_killed.store(true, Ordering::Release);
+-        self.lock().killed.entry(id).or_insert(code);
+-        self.changed.notify_all();
++        let mut g = self.lock();
++        g.killed.entry(id).or_insert(code);
++        // every wait: the main thread's for a section that thread holds ends
++        // too
++        self.notify_all(g);
+     }
+ 
+     /// A game thread stopped on a failure: a wait of the main thread on
+@@ -295,8 +435,7 @@
+             g.failed.push(f);
+         }
+         self.any_failed.store(true, Ordering::Release);
+-        drop(g);
+-        self.changed.notify_all();
++        self.notify_all(g);
+     }
+ 
+     /// The first game thread that stopped on a failure.
+@@ -386,15 +525,14 @@
+             }
+             _ => false,
+         };
++        // a reset satisfies no wait
++        let mut wake = Vec::new();
+         if ok && to {
+             g.signaller.insert(handle, me);
++            g.wake_ready(handle, &mut wake);
+         }
+-        // a reset satisfies no wait
+-        let wake = to && g.awaited(handle);
+         drop(g);
+-        if wake {
+-            self.changed.notify_all();
+-        }
++        self.notify(wake);
+         ok
+     }
+ 
+@@ -410,14 +548,13 @@
+             }
+             _ => None,
+         };
++        let mut wake = Vec::new();
+         if r.is_some() {
+             g.signaller.insert(handle, me);
++            g.wake_ready(handle, &mut wake);
+         }
+-        let wake = g.awaited(handle);
+         drop(g);
+-        if wake {
+-            self.changed.notify_all();
+-        }
++        self.notify(wake);
+         r
+     }
+ 
+@@ -434,11 +571,13 @@
+             }
+             _ => false,
+         };
+-        let wake = g.awaited(handle);
+-        drop(g);
+-        if wake {
+-            self.changed.notify_all();
++        // only once it is free (not one level less): one wait takes it
++        let mut wake = Vec::new();
++        if ok {
++            g.wake_ready(handle, &mut wake);
+         }
++        drop(g);
++        self.notify(wake);
+         ok
+     }
+ 
+@@ -451,8 +590,9 @@
+             let id = *id;
+             g.ended.insert(id);
+         }
+-        drop(g);
+-        self.changed.notify_all();
++        // every wait: the main thread's for a section that thread held ends
++        // too
++        self.notify_all(g);
+     }
+ 
+     /// `GetExitCodeThread`.
+@@ -473,7 +613,11 @@
+         let mut g = self.lock();
+         // whether `blocked` holds this wait (taken out on every return)
+         let mut noted = false;
+-        loop {
++        // this wait's own wake-up (made when it first blocks), and whether
++        // a change woke it the last time it slept
++        let mut waiter: Option<Arc<Waiter>> = None;
++        let mut woken = false;
++        let r = loop {
+             let ready: Vec<bool> = handles
+                 .iter()
+                 .map(|h| g.objects.get(h).is_none_or(|o| o.ready(me)))
+@@ -497,11 +641,11 @@
+                 if noted {
+                     g.blocked.remove(&me);
+                 }
+-                return WAIT_OBJECT_0 + u32::try_from(i).unwrap_or(0);
++                break WAIT_OBJECT_0 + u32::try_from(i).unwrap_or(0);
+             }
+             if self.stopping() || g.killed.contains_key(&me) {
+                 g.blocked.remove(&me);
+-                return WAIT_TIMEOUT;
++                break WAIT_TIMEOUT;
+             }
+             // the main thread waiting for what a failed thread would have
+             // signalled: the wait never ends (`all`: one such handle is
+@@ -523,7 +667,7 @@
+                 if hit.is_some() {
+                     g.dead = hit;
+                     g.blocked.remove(&me);
+-                    return WAIT_FAILED;
++                    break WAIT_FAILED;
+                 }
+             }
+             if !noted {
+@@ -535,24 +679,38 @@
+                     let left = d.saturating_duration_since(Instant::now());
+                     if left.is_zero() {
+                         g.blocked.remove(&me);
+-                        return WAIT_TIMEOUT;
++                        break WAIT_TIMEOUT;
+                     }
+                     left.min(SLICE)
+                 }
+                 None => SLICE,
+             };
++            let w = Arc::clone(waiter.get_or_insert_with(|| Waiter::new(me, all)));
++            w.woken.store(false, Ordering::Relaxed);
+             for &h in handles {
+-                note_wait(&mut g.waiting, h, true);
++                list_wait(&mut g.waiting, h, &w, true);
+             }
+-            g = self
+-                .changed
+-                .wait_timeout(g, slice)
+-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+-                .0;
++            g =
++                w.cv.wait_timeout(g, slice)
++                    .unwrap_or_else(std::sync::PoisonError::into_inner)
++                    .0;
++            for &h in handles {
++                list_wait(&mut g.waiting, h, &w, false);
++            }
++            woken = w.woken();
++        };
++        // woken, then gone with something else or nothing (another handle,
++        // a time out, a termination): what woke it, still there, wakes the
++        // next wait
++        if woken {
++            let mut wake = Vec::new();
+             for &h in handles {
+-                note_wait(&mut g.waiting, h, false);
++                g.wake_ready(h, &mut wake);
+             }
++            drop(g);
++            self.notify(wake);
+         }
++        r
+     }
+ 
+     /// `InitializeCriticalSection*`.
+@@ -571,7 +729,9 @@
+     pub fn section_enter(&self, at: u32, me: u32) -> bool {
+         let mut g = self.lock();
+         let mut noted = false;
+-        loop {
++        let mut waiter: Option<Arc<Waiter>> = None;
++        let mut woken = false;
++        let r = loop {
+             let s = g.sections.entry(at).or_default();
+             if s.owner == 0 || s.owner == me {
+                 s.owner = me;
+@@ -579,12 +739,12 @@
+                 if noted {
+                     g.blocked.remove(&me);
+                 }
+-                return true;
++                break true;
+             }
+             let owner = s.owner;
+             if self.stopping() || g.killed.contains_key(&me) {
+                 g.blocked.remove(&me);
+-                return false;
++                break false;
+             }
+             if me == MAIN_THREAD
+                 && self.any_failed.load(Ordering::Acquire)
+@@ -600,7 +760,7 @@
+                     eip: f.eip,
+                 });
+                 g.blocked.remove(&me);
+-                return false;
++                break false;
+             }
+             // a terminated thread never leaves what it holds (it unwinds
+             // at its next call, `LeaveCriticalSection` included), nor one
+@@ -620,20 +780,30 @@
+                     eip: at,
+                 });
+                 g.blocked.remove(&me);
+-                return false;
++                break false;
+             }
+             if !noted {
+                 g.blocked.insert(me, Blocked::Section(at));
+                 noted = true;
+             }
+-            note_wait(&mut g.section_waiting, at, true);
+-            g = self
+-                .changed
+-                .wait_timeout(g, SLICE)
+-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+-                .0;
+-            note_wait(&mut g.section_waiting, at, false);
++            let w = Arc::clone(waiter.get_or_insert_with(|| Waiter::new(me, false)));
++            w.woken.store(false, Ordering::Relaxed);
++            list_wait(&mut g.section_waiting, at, &w, true);
++            g =
++                w.cv.wait_timeout(g, SLICE)
++                    .unwrap_or_else(std::sync::PoisonError::into_inner)
++                    .0;
++            list_wait(&mut g.section_waiting, at, &w, false);
++            woken = w.woken();
++        };
++        // woken, then gone without the section: the next wait gets it
++        if woken && !r {
++            let mut wake = Vec::new();
++            g.wake_section(at, &mut wake);
++            drop(g);
++            self.notify(wake);
+         }
++        r
+     }
+ 
+     /// `TryEnterCriticalSection` by `me`.
+@@ -659,10 +829,10 @@
+             s.count -= 1;
+             if s.count == 0 {
+                 s.owner = 0;
+-                if g.section_waiting.contains_key(&at) {
+-                    drop(g);
+-                    self.changed.notify_all();
+-                }
++                let mut wake = Vec::new();
++                g.wake_section(at, &mut wake);
++                drop(g);
++                self.notify(wake);
+             }
+         }
+     }
+@@ -888,4 +1058,297 @@
+                 .is_some_and(|d| d.why.starts_with("thread 0xc ended holding"))
+         );
+     }
++
++    /// Waits until each of game threads `ids` blocks (listed under what it
++    /// waits for: both happen under one hold of the lock).
++    fn until_blocked(o: &Objects, ids: &[u32]) {
++        let t = Instant::now();
++        while !ids.iter().all(|&id| o.blocked(id).is_some()) {
++            assert!(
++                t.elapsed() < Duration::from_secs(5),
++                "threads {ids:x?} never blocked"
++            );
++            std::thread::sleep(Duration::from_millis(1));
++        }
++    }
++
++    fn manual_event(o: &Objects, h: u32) {
++        o.insert(
++            h,
++            Obj::Event {
++                manual: true,
++                set: false,
++            },
++        );
++    }
++
++    #[test]
++    fn a_signal_on_one_handle_wakes_no_wait_on_another() {
++        let o = Arc::new(Objects::default());
++        o.insert(4, Obj::Semaphore { count: 0, max: 100 });
++        event(&o, 8);
++        let (o2, o3) = (Arc::clone(&o), Arc::clone(&o));
++        // thread 2 waits on 8 only; thread 3 takes 4 twenty times
++        let idle = std::thread::spawn(move || o2.wait(2, &[8], false, INFINITE));
++        let busy = std::thread::spawn(move || {
++            (0..20).all(|_| o3.wait(3, &[4], false, INFINITE) == WAIT_OBJECT_0)
++        });
++        until_blocked(&o, &[2, 3]);
++        for _ in 0..20 {
++            assert!(o.release_semaphore(4, 1, 1).is_some());
++            std::thread::sleep(Duration::from_millis(1));
++        }
++        assert!(busy.join().unwrap());
++        assert_eq!(o.wakes(2), 0, "a release of 4 woke the wait on 8");
++        assert!(!idle.is_finished());
++        assert!(o.set_event(8, true, 1));
++        assert_eq!(idle.join().unwrap(), WAIT_OBJECT_0);
++        assert_eq!(o.wakes(2), 1);
++    }
++
++    #[test]
++    fn an_auto_reset_set_wakes_exactly_one_of_two_waits() {
++        let o = Arc::new(Objects::default());
++        event(&o, 8);
++        let (o2, o3) = (Arc::clone(&o), Arc::clone(&o));
++        let a = std::thread::spawn(move || o2.wait(2, &[8], false, INFINITE));
++        let b = std::thread::spawn(move || o3.wait(3, &[8], false, INFINITE));
++        until_blocked(&o, &[2, 3]);
++        assert!(o.set_event(8, true, 1));
++        std::thread::sleep(Duration::from_millis(120));
++        assert_eq!(u32::from(a.is_finished()) + u32::from(b.is_finished()), 1);
++        assert_eq!(o.wakes(2) + o.wakes(3), 1);
++        assert!(o.set_event(8, true, 1));
++        assert_eq!(a.join().unwrap(), WAIT_OBJECT_0);
++        assert_eq!(b.join().unwrap(), WAIT_OBJECT_0);
++        assert_eq!(o.wakes(2) + o.wakes(3), 2);
++        // a manual-reset set wakes every wait on it
++        manual_event(&o, 12);
++        let w: Vec<_> = (5..8)
++            .map(|id| {
++                let o = Arc::clone(&o);
++                std::thread::spawn(move || o.wait(id, &[12], false, INFINITE))
++            })
++            .collect();
++        until_blocked(&o, &[5, 6, 7]);
++        assert!(o.set_event(12, true, 1));
++        assert!(w.into_iter().all(|t| t.join().unwrap() == WAIT_OBJECT_0));
++        assert_eq!((o.wakes(5), o.wakes(6), o.wakes(7)), (1, 1, 1));
++    }
++
++    #[test]
++    fn a_semaphore_release_wakes_as_many_as_its_count_and_a_mutex_one_when_free() {
++        let o = Arc::new(Objects::default());
++        o.insert(4, Obj::Semaphore { count: 0, max: 8 });
++        let w: Vec<_> = (2..5)
++            .map(|id| {
++                let o = Arc::clone(&o);
++                std::thread::spawn(move || o.wait(id, &[4], false, INFINITE))
++            })
++            .collect();
++        until_blocked(&o, &[2, 3, 4]);
++        assert_eq!(o.release_semaphore(4, 2, 1), Some(0));
++        std::thread::sleep(Duration::from_millis(120));
++        assert_eq!(w.iter().filter(|t| t.is_finished()).count(), 2);
++        assert_eq!(o.wakes(2) + o.wakes(3) + o.wakes(4), 2);
++        assert_eq!(o.release_semaphore(4, 1, 1), Some(0));
++        assert!(w.into_iter().all(|t| t.join().unwrap() == WAIT_OBJECT_0));
++        // a mutex held twice: the first release frees nothing
++        o.insert(20, Obj::Mutex { owner: 1, count: 2 });
++        let o2 = Arc::clone(&o);
++        let m = std::thread::spawn(move || o2.wait(6, &[20], false, INFINITE));
++        until_blocked(&o, &[6]);
++        assert!(o.release_mutex(20, 1));
++        std::thread::sleep(Duration::from_millis(60));
++        assert!(!m.is_finished());
++        assert_eq!(o.wakes(6), 0);
++        assert!(!o.release_mutex(20, 6), "not its owner");
++        assert!(o.release_mutex(20, 1));
++        assert_eq!(m.join().unwrap(), WAIT_OBJECT_0);
++        assert_eq!(o.wakes(6), 1);
++        // thread 6 owns it now, recursively
++        assert_eq!(o.wait(6, &[20], false, 0), WAIT_OBJECT_0);
++        assert_eq!(o.wait(1, &[20], false, 0), WAIT_TIMEOUT);
++    }
++
++    #[test]
++    fn a_wait_for_all_wakes_at_each_and_returns_with_both() {
++        let o = Arc::new(Objects::default());
++        manual_event(&o, 8);
++        event(&o, 12);
++        let (o2, o3) = (Arc::clone(&o), Arc::clone(&o));
++        let all = std::thread::spawn(move || o2.wait(2, &[8, 12], true, INFINITE));
++        let any = std::thread::spawn(move || o3.wait(3, &[12], false, INFINITE));
++        until_blocked(&o, &[2, 3]);
++        assert!(o.set_event(8, true, 1));
++        std::thread::sleep(Duration::from_millis(30));
++        assert!(!all.is_finished());
++        assert_eq!((o.wakes(2), o.wakes(3)), (1, 0));
++        // a set of 12 wakes the wait for all and one any-wait (either may
++        // take it, as on Windows)
++        let mut g = o.lock();
++        if let Some(Obj::Event { set, .. }) = g.objects.get_mut(&12) {
++            *set = true;
++        }
++        let mut wake = Vec::new();
++        g.wake_ready(12, &mut wake);
++        drop(g);
++        assert_eq!(wake.len(), 2, "the wait for all and one any-wait");
++        o.notify(wake);
++        std::thread::sleep(Duration::from_millis(30));
++        assert_eq!(
++            u32::from(all.is_finished()) + u32::from(any.is_finished()),
++            1
++        );
++        assert!(o.set_event(12, true, 1));
++        assert_eq!(all.join().unwrap(), WAIT_OBJECT_0);
++        assert_eq!(any.join().unwrap(), WAIT_OBJECT_0);
++        // both taken: the manual one stays set, the auto one is reset
++        assert_eq!(o.wait(1, &[8], false, 0), WAIT_OBJECT_0);
++        assert_eq!(o.wait(1, &[12], false, 0), WAIT_TIMEOUT);
++    }
++
++    #[test]
++    fn a_woken_wait_that_takes_another_handle_passes_the_wake_on() {
++        let o = Arc::new(Objects::default());
++        event(&o, 8);
++        event(&o, 12);
++        let (o2, o3) = (Arc::clone(&o), Arc::clone(&o));
++        let either = std::thread::spawn(move || o2.wait(2, &[8, 12], false, INFINITE));
++        until_blocked(&o, &[2]);
++        let only = std::thread::spawn(move || o3.wait(3, &[12], false, INFINITE));
++        until_blocked(&o, &[3]);
++        // 12 then 8 set at once: 12 wakes thread 2 (the oldest), which
++        // takes 8 (its first handle) and passes 12 on to thread 3
++        let mut g = o.lock();
++        for h in [8, 12] {
++            if let Some(Obj::Event { set, .. }) = g.objects.get_mut(&h) {
++                *set = true;
++            }
++        }
++        let mut wake = Vec::new();
++        g.wake_ready(12, &mut wake);
++        g.wake_ready(8, &mut wake);
++        drop(g);
++        assert_eq!(wake.len(), 1);
++        o.notify(wake);
++        assert_eq!(either.join().unwrap(), WAIT_OBJECT_0);
++        assert_eq!(only.join().unwrap(), WAIT_OBJECT_0);
++        assert_eq!(
++            (o.wakes(2), o.wakes(3)),
++            (1, 1),
++            "woken by the pass, not a time slice"
++        );
++    }
++
++    #[test]
++    fn a_section_leave_wakes_only_that_sections_wait() {
++        let o = Arc::new(Objects::default());
++        o.section_init(0x100);
++        o.section_init(0x200);
++        assert!(o.section_enter(0x100, 1));
++        assert!(o.section_enter(0x100, 1));
++        assert!(o.section_enter(0x200, 1));
++        let (o2, o3) = (Arc::clone(&o), Arc::clone(&o));
++        let a = std::thread::spawn(move || o2.section_enter(0x100, 2));
++        let b = std::thread::spawn(move || o3.section_enter(0x200, 3));
++        until_blocked(&o, &[2, 3]);
++        // one level of two: still held, nobody woken
++        o.section_leave(0x100, 1);
++        assert_eq!(o.wakes(2), 0);
++        o.section_leave(0x100, 1);
++        assert!(a.join().unwrap());
++        assert_eq!((o.wakes(2), o.wakes(3)), (1, 0));
++        assert!(!b.is_finished());
++        o.section_leave(0x200, 1);
++        assert!(b.join().unwrap());
++        assert_eq!(o.wakes(3), 1);
++        // two waits on one section: a leave wakes one, the next leave the
++        // other
++        let w: Vec<_> = (4..6)
++            .map(|id| {
++                let o = Arc::clone(&o);
++                std::thread::spawn(move || {
++                    let ok = o.section_enter(0x100, id);
++                    std::thread::sleep(Duration::from_millis(20));
++                    o.section_leave(0x100, id);
++                    ok
++                })
++            })
++            .collect();
++        until_blocked(&o, &[4, 5]);
++        o.section_leave(0x100, 2);
++        assert!(w.into_iter().all(|t| t.join().unwrap()));
++        assert_eq!((o.wakes(4), o.wakes(5)), (1, 1));
++    }
++
++    #[test]
++    fn stop_wakes_every_wait() {
++        let o = Arc::new(Objects::default());
++        event(&o, 8);
++        manual_event(&o, 12);
++        o.insert(4, Obj::Semaphore { count: 0, max: 1 });
++        o.section_init(0x100);
++        assert!(o.section_enter(0x100, 1));
++        let (o2, o3, o4, o5) = (
++            Arc::clone(&o),
++            Arc::clone(&o),
++            Arc::clone(&o),
++            Arc::clone(&o),
++        );
++        let t = [
++            std::thread::spawn(move || o2.wait(2, &[8], false, INFINITE)),
++            std::thread::spawn(move || o3.wait(3, &[12, 4], true, INFINITE)),
++            std::thread::spawn(move || o4.wait(4, &[4], false, 60_000)),
++            std::thread::spawn(move || u32::from(o5.section_enter(0x100, 5))),
++        ];
++        until_blocked(&o, &[2, 3, 4, 5]);
++        o.stop();
++        let r: Vec<u32> = t.into_iter().map(|t| t.join().unwrap()).collect();
++        assert_eq!(r, [WAIT_TIMEOUT, WAIT_TIMEOUT, WAIT_TIMEOUT, 0]);
++        assert_eq!(
++            (o.wakes(2), o.wakes(3), o.wakes(4), o.wakes(5)),
++            (1, 1, 1, 1)
++        );
++        assert!((2..6).all(|id| o.blocked(id).is_none()));
++    }
++
++    #[test]
++    fn timeouts_still_time_out_while_other_handles_are_signalled() {
++        let o = Arc::new(Objects::default());
++        event(&o, 8);
++        o.insert(
++            4,
++            Obj::Semaphore {
++                count: 0,
++                max: 1000,
++            },
++        );
++        let o2 = Arc::clone(&o);
++        let t = std::thread::spawn(move || {
++            let at = Instant::now();
++            (o2.wait(2, &[8], false, 120), at.elapsed())
++        });
++        let o3 = Arc::clone(&o);
++        let busy = std::thread::spawn(move || {
++            (0..50)
++                .filter(|_| o3.wait(3, &[4], false, 5) == WAIT_OBJECT_0)
++                .count()
++        });
++        for _ in 0..50 {
++            o.release_semaphore(4, 1, 1);
++            std::thread::sleep(Duration::from_millis(2));
++        }
++        let (r, took) = t.join().unwrap();
++        assert_eq!(r, WAIT_TIMEOUT);
++        assert!(took >= Duration::from_millis(120), "{took:?}");
++        assert!(took < Duration::from_millis(1000), "{took:?}");
++        assert_eq!(o.wakes(2), 0);
++        assert!(busy.join().unwrap() > 0);
++        // a time out on a section-free wait for nothing ready
++        let at = Instant::now();
++        assert_eq!(o.wait(1, &[8, 4], true, 30), WAIT_TIMEOUT);
++        assert!(at.elapsed() >= Duration::from_millis(30));
++        assert!(o.blocked(1).is_none());
++    }
+ }
