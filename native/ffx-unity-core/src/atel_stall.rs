@@ -88,13 +88,22 @@ pub fn observe(shared: &Arc<Shared>, stall_enabled: bool) {
     let watch = Arc::new(Mutex::new(Watch::default()));
     shared.observers.add(Arc::new(move |snap| {
         let stall = STALL_ENABLED.load(Ordering::Relaxed);
-        let live = live_wanted();
-        if !stall && !live {
+        let mut live = live_wanted();
+        let breaks = crate::atel_breaks::any_armed();
+        if !stall && !live && !breaks {
             return;
         }
         let Some(s) = weak.upgrade() else {
             return;
         };
+        if breaks && crate::atel_breaks::observe_boundary(&s, snap.update) {
+            // A watch or breakpoint hit just parked the game at this boundary: publish live
+            // workers for this update too so the view highlights the exact hit PC immediately.
+            live = true;
+        }
+        if !stall && !live {
+            return;
+        }
         let mut w = watch.lock().unwrap_or_else(PoisonError::into_inner);
         let stalled = w.step(Instant::now(), snap.update, stall, live, |out| {
             read_workers_arena(s.arena(), out);

@@ -650,16 +650,23 @@ tools/xleft.sh run --timeout 400 -- --devsave=7 --language=en --assume-focus --m
   --selftest-mods="${box#*:}/samples-mods" --mods-cost=10
 ```
 
-## Atel scripts viewer
+## Atel scripts viewer & live debugger
 
-The read-only Atel script viewer (`~` › **Atel scripts**, dev builds only; lane B68, `unity/FFXUnity/Assets/FFXU/Runtime/Debug/AtelView/README.md`) shows the running room's (or battle's) Atel script and its live VM workers without modifying the game:
+The Atel script viewer and live debugger (`~` › **Atel scripts**, dev builds only; lanes B68 & B73, `unity/FFXUnity/Assets/FFXU/Runtime/Debug/AtelView/README.md`) shows the running room's (or battle's) Atel script, live VM workers, story-progress / storage-0 write watches, and opcode-`0x40` instruction breakpoints:
 
-- **Native exports (`native/include/ffx_unity_atel.h`):**
+- **Native exports (`native/include/ffx_unity_atel.h`, backed by carried patch `docs/upstream/ffx-script-debug-hooks.patch`):**
   - `ffxu_atel_disasm(g, which, buf, cap)` disassembles the current running script (`which` empty/NULL) or a named map `.ebp`, monster (`m001`), or live controller (`ctrl:N`) into structured JSON with worker kinds, entry points, jump labels, decoded instructions, and native function names resolved via `FFX.exe` (`ffx_script::Natives`) and `symbols/ffx.sym`. Cached natively per script and dropped on room change.
-  - `ffxu_atel_workers(g, out)` shares the frame-boundary worker sampler with `atel_stall.rs` (`worker_offset` layout) and returns a compact binary `"ATLW"` snapshot of every worker across active controllers (entry, level, PC, code offset, opcode/operand, request/native wait state, and per-update PC movement). Zero cost when closed.
-- **Controls:** left pane lists workers (camera worker and actors badged, moved workers lit, waiting workers dimmed); right pane shows entry jump pills and virtualized disassembly with live PC highlight and a **Follow** toggle (`F`); top bar shows room/script info, **Pause / Resume** (`Space`, held via `GameHost.HoldPause` and released on close), **Step 1** (`.`), and **Search** (`/` or `Ctrl+F`, text or native name). Works with mouse, keyboard, and gamepad (`Esc` or pad `B` closes) in both looks.
-- **Self-test:** `--selftest-atel-view --devsave=7 --assume-focus [--battle=F,G,N] [--atel-shots=DIR] [--atel-cost=S]` opens the launcher, opens **Atel scripts**, verifies workers and annotated disassembly (or clear battle notice), pauses, steps 1 update and confirms a PC change or wait state, resumes, closes with `Esc`, checks control and updates return, captures PNGs per step (`01-launcher.png`..`06-closed.png`), and optionally measures closed vs open main-thread work minus waits.
+  - `ffxu_atel_workers(g, out)` shares the frame-boundary worker sampler with `atel_stall.rs` (`worker_offset` layout) and returns a compact binary `"ATLW"` snapshot of every worker across active controllers (entry, level, PC, code offset, opcode/operand, request/native wait state, and per-update PC movement).
+  - `ffxu_atel_watch_set(g, storage0_offset, width, target_value)` / `ffxu_atel_watch_clear(g)` arms or disarms a write watch on story progress (`0x0a00`, `g_SaveData + 0x0bec`, `u16`) or any storage-0 variable (`0x0000..0x0fff`, width 1/2/4, optional `becomes N`). Catches store opcodes (`0x20`/`0x21`/`0x23`/`0x24`), script native calls (`0x35`/`0x58`, resolving native symbol names), and non-Atel engine writes via a boundary diff.
+  - `ffxu_atel_bp_set(g, controller, code_offset)` / `ffxu_atel_bp_clear` / `ffxu_atel_bp_clear_all` manages opcode-`0x40` instruction breakpoints (up to 4 per controller via `ctrl + 0x64`), restoring every written byte byte-exact on clear, room change (`atel_remove_ctrl_work` + boundary check), and view close.
+  - `ffxu_atel_breaks_seq(g)` (zero-allocation poll token), `ffxu_atel_breaks_state(g, buf, cap)` (watch/breakpoint/hit JSON), `ffxu_atel_break_ack(g, hit_seq)`, and `ffxu_atel_block_checksum(g, controller, out_hash, out_len)`.
+  - **Off by default:** when the view is closed and no watch is armed, zero native calls or allocations run per frame and the VM/boundary hooks exit after relaxed atomic loads.
+- **Controls:** left pane lists workers (moved lit, waiting dimmed) and active **BREAKPOINTS (N/4)** (click to jump, `×` to clear); top bar has **Pause / Resume** (`Space`, held via `GameHost.HoldPause`), **Step 1** (`.`), **Follow** (`F`), **Search** (`/` or `Ctrl+F`), and the **Break on story change** / **becomes** / **S0+** watch bar; right pane shows the hit banner on a break (old → new value, controller, worker, entry, PC offset or native name, update number) and virtualized disassembly with clickable breakpoint gutter (`B`/`F9`, pad `Select`/`R3`). Works with mouse, keyboard, and gamepad (`Esc` or pad `B` closes) in both looks.
+- **Self-tests:**
+  - `--selftest-atel-view --devsave=7 --assume-focus [--battle=F,G,N] [--atel-shots=DIR] [--atel-cost=S]` checks the viewer, pause/step/resume, and closed/open cost.
+  - `--selftest-atel-breaks --devsave=7 --assume-focus --mute [--watch-devsave=6] [--breaks-shots=DIR] [--breaks-cost=S]` verifies zero unarmed closed polls, sets an opcode-`0x40` breakpoint on save 7, confirms the hit, steps 1 update, clears it and proves byte-exact script block restoration via checksum, then arms a story-progress watch, loads save 6 (Besaid arrival cutscene), confirms the watch hit with worker & PC (`111 -> 112`), captures hit pictures (`01-bp-hit.png`, `02-watch-hit.png`), resumes, disarms/closes, and optionally measures unarmed vs armed frame work.
 
 ```
 tools/xleft.sh --host x-boss run --headless --timeout 150 -- --selftest-atel-view --devsave=7 --assume-focus --mute --atel-shots=atel-s7
+tools/xleft.sh --host x-boss run --headless --timeout 150 -- --selftest-atel-breaks --devsave=7 --assume-focus --mute --breaks-shots=breaks-s7
 ```
