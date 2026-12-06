@@ -194,6 +194,12 @@ namespace FFXU.Tests
             Assert.That(FormationModel.CanSwapPair(state, 0, 2), Is.False, "fixed member cannot swap");
             Assert.That(FormationModel.CanSwapPair(state, 1, 3), Is.False, "absent member cannot swap");
             Assert.That(FormationModel.CanSwapPair(state, 1, 1), Is.False, "cannot swap with self");
+
+            // Pass-3 row (row >= ListMax, not in frontline or reserve): TkMenuExchangePlayerPos cannot swap it.
+            var pass3 = MakeState(new byte[] { 0, 4, 1 }, partyMask: 2, listMax: 2, swapFrom: 0, swapTo: -1);
+            Assert.That(pass3.IsLocked(2), Is.True, "row >= ListMax is absent/locked even if PlyFlagJoin is set");
+            Assert.That(FormationModel.CanSwapPair(pass3, 0, 1), Is.True);
+            Assert.That(FormationModel.CanSwapPair(pass3, 0, 2), Is.False);
         }
 
         [Test]

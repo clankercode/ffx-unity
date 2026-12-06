@@ -66,9 +66,9 @@ namespace FFXU.Runtime.UI.Formation
         public readonly List<FormationRow> Rows = new List<FormationRow>(FormationState.MaxRows);
 
         /// <summary>Returns why a character with <paramref name="memberFlags"/> (<c>ply_save + 0x2c</c>) is greyed/locked.</summary>
-        public static FormationLockReason LockReasonOf(byte memberFlags)
+        public static FormationLockReason LockReasonOf(byte memberFlags, bool inPartyLists = true)
         {
-            if ((memberFlags & FormationState.PlyFlagJoin) == 0) return FormationLockReason.Absent;
+            if (!inPartyLists || (memberFlags & FormationState.PlyFlagJoin) == 0) return FormationLockReason.Absent;
             if ((memberFlags & FormationState.PlyFlagFix) != 0) return FormationLockReason.StoryFixed;
             return FormationLockReason.None;
         }
@@ -116,7 +116,7 @@ namespace FFXU.Runtime.UI.Formation
             for (int i = 0; i < count; i++)
             {
                 byte chr = state.Players[i];
-                var lockReason = LockReasonOf(state.MemberFlags[i]);
+                var lockReason = LockReasonOf(state.MemberFlags[i], i < state.ListMax);
                 uint hp = 0, maxHp = 0, mp = 0, maxMp = 0;
                 byte slv = 0;
                 if (members != null && chr < members.Count)
