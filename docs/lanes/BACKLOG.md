@@ -251,6 +251,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## UI polish
 
+- **Room map: animated textures stop after F7 or a Foliage change in the same room** (B96 review follow-up,
+  2026-12-06). `MapRenderer._textured` keeps the material instances `FloraMoss`/`FoliageRuntime` swapped in when the
+  room loaded, so after F7 to Classic (or a Foliage Quality change) without a room change, animated textures on those
+  surfaces stop refreshing on the map until the next room load. No crash or blank map. Fix: re-read the room's
+  materials on a look or foliage change (`LiveLook` already signals it). `.scratch/landed/minimap-kilika/REVIEW.md`.
 - **An item's name came out in Japanese on an English run** (review-cloister, 2026-12-05). The cloister skip's
   "Prize taken" line showed "ワイズロッド" (Rod of Wisdom) on an x-left run whose system language was en_US. The name
   comes from `Ui.PickupName` (`_text.Raw(c.Name)`), the same lookup the pickup toasts use, so the toasts may do it
