@@ -99,4 +99,12 @@ printf '<!-- hand edit -->\n' >> "$project/FFXU.Runtime.csproj"
 if project_files_current; then echo 'csproj edit was not detected'; exit 1; fi
 [[ $project_stale_reason == *'generated project file changed'* ]]
 
+# An empty project cannot report a successful quick build.
+project=$tmp/EmptyProject
+mkdir -p "$project"
+status=0
+dotnet_build_projects > "$tmp/empty-build.out" 2>&1 || status=$?
+[[ $status == 1 ]]
+grep -q 'run tools/unity.sh csproj' "$tmp/empty-build.out"
+
 printf 'unity quickcheck test: PASS\n'

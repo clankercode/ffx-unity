@@ -264,6 +264,10 @@ dotnet_build_projects() {
     local start=$SECONDS count=0 status=0
     if [[ -f $project/FFXUnity.sln ]]; then
         count=$(find "$project" -maxdepth 1 -type f -name '*.csproj' | wc -l)
+        if (( count == 0 )); then
+            printf 'No generated project files; run tools/unity.sh csproj.\n' >&2
+            return 1
+        fi
         "$root/tools/capped.sh" nice -n 15 dotnet build "$project/FFXUnity.sln" --nologo --verbosity quiet \
             --disable-build-servers -maxcpucount:1 -p:LangVersion=9.0 || status=$?
     else
@@ -274,6 +278,10 @@ dotnet_build_projects() {
             "$root/tools/capped.sh" nice -n 15 dotnet build "$file" --nologo --verbosity quiet \
                 --disable-build-servers -maxcpucount:1 -p:LangVersion=9.0 || { status=$?; break; }
         done
+        if (( count == 0 )); then
+            printf 'Missing %s; run tools/unity.sh csproj.\n' "$project/FFXU.Runtime.csproj" >&2
+            return 1
+        fi
     fi
     (( status == 0 )) || return "$status"
     printf 'FFXU compile ok (dotnet: %s projects, %ss)\n' "$count" "$((SECONDS - start))"
