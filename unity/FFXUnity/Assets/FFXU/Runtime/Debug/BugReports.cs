@@ -11,6 +11,7 @@ using FFXU.Interop;
 using FFXU.Runtime.Saves;
 using FFXU.Runtime.UI;
 using Unity.Profiling;
+using Unity.Collections;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
@@ -36,7 +37,8 @@ namespace FFXU.Runtime
 
         /// <summary>The snapshot's sections are dumped as the F12 page shows them, with more lines each.</summary>
         private const int SnapshotLines = 500;
-        /// <summary>The report's room map picture, in pixels across (the still's own targets take the rest).</summary>
+        /// <summary>The report's room map picture, in pixels across, when the Esc menu's rail has no size yet (else the
+        /// picture has the rail's own size, whose targets are made already).</summary>
         private const int MapWidth = 640;
         private const double QuickSaveSeconds = 15, FileSeconds = 10;
         /// <summary>The self-check waits this long after the player first has control: a room's first seconds are the look's
@@ -62,12 +64,17 @@ namespace FFXU.Runtime
         private int _shieldUntil = -1, _showAt;
         private bool _held, _shown;
         private bool _mapAsked, _warmed;
+        // the picture of the frame before the box: whether its read-back is in and came back dark, and how often it was taken again
+        private bool _shotRead, _shotBlank;
+        private int _shotTries, _boxAt = -1;
+        /// <summary>A dark read-back is taken again this often; one that does not come has the box up after this many frames.</summary>
+        private const int ShotTries = 3, ShotFrames = 15;
         private BugReportData? _data;
         private Task<SaveEntry?>? _quick;
         private Task<(string File, string Thumbnail, string Text)?>? _lastSave;
         private Task<byte[]?>? _map;
         // pictures of the screen: each asked for in one frame (into a render texture) and read back in the next
-        private readonly List<(int Frame, RenderTexture Texture, TaskCompletionSource<byte[]?> Asked)> _shots = new(2);
+        private readonly List<(int Frame, RenderTexture Texture, TaskCompletionSource<byte[]?> Asked, bool Before)> _shots = new(2);
         private Task<byte[]?>? _shot, _boxShot;
 
         private VisualElement? _layer, _box;
@@ -78,7 +85,7 @@ namespace FFXU.Runtime
         private bool _battleAsked;
         private int _testTaps;
         private string _testWhen = "field", _testText = SelfTestText;
-        private double _testAt, _startedAt, _beganAt, _battleAt, _nextTap, _fieldAt;
+        private double _testAt, _startedAt, _beganAt, _battleAt, _nextTap, _fieldAt, _menuAt, _cutsceneAt;
 
         // the costs, for the checks: per frame, the main thread's work (minus its waits), the render thread and the GPU
         private ProfilerRecorder _main, _present, _fps, _render, _gpu;
@@ -157,14 +164,38 @@ namespace FFXU.Runtime
             if (!_warmed) { _warmed = true; Warm(game); }
             if (_state == State.Idle)
             {
-                if (!SelfEnding && ReadKey(host)) Begin(host, game);
+                if (!SelfEnding && ReadKey(host))
+                {
+                    // while the game changes rooms or shows its title screens there is no picture of the game to keep (it is
+                    // black, and the checks' read-backs of it come back black with the box too): the key is answered, not opened
+                    if (host.View.Current is { } view && NoPicture(view)) UI.Ui.Instance?.Notice("Bug report: not while the game changes rooms");
+                    else Begin(host, game);
+                }
                 else if (_selfTest != 0 && _testStage == 0) SelfTest(host, game);
                 return;
             }
             if (_state != State.Open) return;
-            // the room's map with the box up, not in the key's frame: its first draw at a size is that size's one-time
-            // cost. A battle has no room map, as in the Esc menu.
-            if (!_mapAsked && Time.frameCount >= _keyFrame + 3)
+            if (!_shown)
+            {
+                // The box waits for its screenshot's read-back, to stay out of the picture of the frame before it. A read-back
+                // can come back all black (seen on a hidden display, lane B64): a dark one is taken again with the box still
+                // down, <see cref="ShotTries"/> times at most; then the screen was dark. One that does not come has the box
+                // up after <see cref="ShotFrames"/> frames.
+                if (!_shotRead) { if (Time.frameCount < _keyFrame + ShotFrames) return; }
+                else if (_shotBlank && _shotTries < ShotTries)
+                {
+                    _shotRead = false; _shotTries++;
+                    _shot = Capture(true);
+                    Stage("shot again");
+                    return;
+                }
+                if (Time.frameCount < _showAt) return;
+                Show(); // the frame the box came up in: still the keys pressed before
+                return;
+            }
+            // The room's map with the box up, in a frame of its own after the box's first, never in the key's: a still's
+            // first draw at a size is that size's one-time cost. A battle has no room map, as in the Esc menu.
+            if (!_mapAsked && Time.frameCount > _boxAt && Time.frameCount >= _keyFrame + 3)
             {
                 _mapAsked = true;
                 Stage("map");
@@ -172,8 +203,6 @@ namespace FFXU.Runtime
                 if (host.View.Current is not { World: { Battle: true } }) _map = MapPicture();
                 _stillMs = Ms(Stopwatch.GetTimestamp() - h);
             }
-            if (Time.frameCount < _showAt) return;
-            if (!_shown) { Show(); return; } // the frame the box came up in: still the keys pressed before
             if (_selfTest != 0) { SelfTestOpen(); return; }
             var k = Keyboard.current;
             if (k == null) return;
@@ -181,6 +210,15 @@ namespace FFXU.Runtime
             if ((k.enterKey.wasPressedThisFrame || k.numpadEnterKey.wasPressedThisFrame) && (k.leftCtrlKey.isPressed || k.rightCtrlKey.isPressed))
                 Submit();
         }
+
+        /// <summary>
+        /// The game has no picture to keep now: a room load hold or the game itself is changing rooms (the screen is
+        /// black until the next room is in, and a box over it would keep the load waiting), or it shows one of its title
+        /// screens (<c>/map/titl/</c>; the developer saves' first seconds).
+        /// </summary>
+        internal static bool NoPicture(Snapshot s) =>
+            StateView3D.Instance is { LoadHeld: true } || s.World.MapChange || s.World.MapLoading || s.World.SceneLoading
+            || s.World.Level.StartsWith("/map/titl/", StringComparison.Ordinal);
 
         /// <summary>The key, wherever FFXU's hotkeys may fire with the Esc menu open (<see cref="FfxuKeys.PressedFree"/>): the
         /// window focused, no other view holding the input, no key being bound, no name entry, no text field focused.</summary>
@@ -197,9 +235,9 @@ namespace FFXU.Runtime
         // ---- open ---------------------------------------------------------------------------------------------------------
 
         /// <summary>
-        /// The key: everything the report knows is read now, in this frame; the game is held; the box comes up in the next
-        /// frame. Nothing else waits for the key: the folder's name is chosen and the files written on a worker, and the
-        /// room's map is drawn in the third frame after (<see cref="Update"/>).
+        /// The key: everything the report knows is read now, in this frame; the game is held; the box comes up two or three
+        /// frames later, once the picture of this frame has been read back (<see cref="Update"/>). Nothing else waits for the
+        /// key: the folder's name is chosen and the files written on a worker, and the room's map is drawn with the box up.
         /// </summary>
         private void Begin(GameHost host, FfxGame game)
         {
@@ -210,9 +248,10 @@ namespace FFXU.Runtime
             _quick = null;
             _map = null;
             _mapAsked = false;
-            // the game as it is drawn in this frame: the picture is taken at the frame's end and the box comes up in the
-            // next one, so it is not in it
-            _shot = Capture();
+            // the game as it is drawn in this frame: the picture is taken at the frame's end, and the box waits for its
+            // read-back, so it is not in it
+            _shotRead = false; _shotBlank = false; _shotTries = 0;
+            _shot = Capture(true);
             long h = Stopwatch.GetTimestamp();
             _held = host.HoldPause(PauseOwner, true, out _);
             host.Capture(this, true);
@@ -253,8 +292,10 @@ namespace FFXU.Runtime
             _placeMs = Ms(Stopwatch.GetTimestamp() - n0);
             if (place.Length == 0 && RoomMap.MapView.Instance is { } map) place = map.CatalogueName;
             d.Level = w.Level ?? "";
+            d.Map = w.Map;
+            d.PlaceIndex = game.SavePlace;
             d.Named = place.Length != 0;
-            SetPlace(d, place, s);
+            SetPlace(d, place);
             d.Mode = battle ? "a battle"
                 : s.Menus.MainMask != 0 || s.Menus.SaveState != 0 || s.SphereGrid.Open ? "a game menu"
                 : Media.MovieView.Instance is { IsActive: true } ? "a movie"
@@ -313,13 +354,16 @@ namespace FFXU.Runtime
             return d;
         }
 
-        /// <summary>Where the player is, in the report's two forms: its one line, and where that comes from.</summary>
-        private static void SetPlace(BugReportData d, string place, Snapshot s)
+        /// <summary>
+        /// Where the player was in the key's frame, in the report's two forms: its one line, and where that comes from.
+        /// Always the room of that frame (<see cref="BugReportData.Map"/>, <see cref="BugReportData.Level"/>): the game
+        /// can leave a room while the box is up (an event's jump that was in flight), and a name that was still being
+        /// read is read for the place of that frame.
+        /// </summary>
+        private static void SetPlace(BugReportData d, string place)
         {
-            var w = s.World;
-            d.PlaceName = PauseInfo.Where(place, w.Map, w.Level);
-            d.PlaceDetail = (place.Length == 0 ? "the game gives this spot no name" : $"the game's place name: \"{place}\"") +
-                (w.Level is { Length: > 0 } level ? $", level `{level}`" : "");
+            d.PlaceName = PauseInfo.Where(place, d.Map, d.Level);
+            d.PlaceDetail = PauseInfo.Detail(place, d.Level);
         }
 
         /// <summary>
@@ -327,14 +371,16 @@ namespace FFXU.Runtime
         /// its end and read back from there in the next frame, then encoded on a worker. Unity's own CaptureScreenshot has
         /// the main thread wait for the picture (30 ms at 1920×1080 on the test box); this has it do nothing of that. The
         /// task ends with null when the graphics API gives no asynchronous read-back or the picture did not arrive.
+        /// <paramref name="before"/>: the picture of the frame before the box, whose read-back says whether it is dark
+        /// (<see cref="Blank"/>).
         /// </summary>
-        private Task<byte[]?> Capture()
+        private Task<byte[]?> Capture(bool before = false)
         {
             var asked = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
             if (!SystemInfo.supportsAsyncGPUReadback) { asked.SetResult(null); return asked.Task; }
             var texture = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
             ScreenCapture.CaptureScreenshotIntoRenderTexture(texture);
-            _shots.Add((Time.frameCount, texture, asked));
+            _shots.Add((Time.frameCount, texture, asked, before));
             return asked.Task;
         }
 
@@ -343,7 +389,7 @@ namespace FFXU.Runtime
         {
             for (int i = _shots.Count - 1; i >= 0; i--)
             {
-                var (frame, texture, asked) = _shots[i];
+                var (frame, texture, asked, before) = _shots[i];
                 if (Time.frameCount <= frame) continue;
                 _shots.RemoveAt(i);
                 if (asked.Task.IsCompleted) { RenderTexture.ReleaseTemporary(texture); continue; } // dropped on the way (Esc)
@@ -351,9 +397,12 @@ namespace FFXU.Runtime
                 AsyncGPUReadback.Request(texture, 0, TextureFormat.RGBA32, result =>
                 {
                     RenderTexture.ReleaseTemporary(texture);
-                    if (result.hasError) { asked.TrySetResult(null); return; }
-                    var pixels = new byte[result.GetData<byte>().Length];
-                    result.GetData<byte>().CopyTo(pixels);
+                    bool current = before && asked.Task == _shot; // the picture of the frame before the box still waited for
+                    if (result.hasError) { if (current) _shotRead = true; asked.TrySetResult(null); return; }
+                    var data = result.GetData<byte>();
+                    if (current) { _shotBlank = Blank(data); _shotRead = true; }
+                    var pixels = new byte[data.Length];
+                    data.CopyTo(pixels);
                     _ = Task.Run(() =>
                     {
                         byte[]? png = null;
@@ -372,6 +421,18 @@ namespace FFXU.Runtime
                     });
                 });
             }
+        }
+
+        /// <summary>
+        /// Whether a picture that was read back is all dark: the mean of its red, green and blue over about 4096 samples is
+        /// under 4 (of 255). A read-back does come back all black where nothing on screen is (lane B64, a hidden display).
+        /// </summary>
+        internal static bool Blank(NativeArray<byte> rgba)
+        {
+            int step = Math.Max(4, rgba.Length / 4096 / 4 * 4);
+            long sum = 0; int n = 0;
+            for (int i = 0; i + 2 < rgba.Length; i += step) { sum += rgba[i] + rgba[i + 1] + rgba[i + 2]; n++; }
+            return n == 0 || sum < 12L * n;
         }
 
         /// <summary>The report's picture, asked for and not wanted after all (Esc): it is not read back.</summary>
@@ -411,7 +472,11 @@ namespace FFXU.Runtime
         /// </summary>
         private Task<byte[]?>? MapPicture()
         {
-            var map = RoomMap.MapView.Instance?.DrawStill(MapWidth, MapWidth * 9 / 16, 1f);
+            // At the rail's own size when it is known (it is from the first frame on): the Esc menu's rail keeps the
+            // still's targets at that size, so none are made here, and the rail's still is still where it was.
+            var (across, down) = RoomMap.MapView.StillSize?.Invoke() ?? (0, 0);
+            if (across < 8 || down < 8) (across, down) = (MapWidth, MapWidth * 9 / 16);
+            var map = RoomMap.MapView.Instance?.DrawStill(across, down, 1f);
             if (map == null) return null;
             var done = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
             int width = map.width, height = map.height;
@@ -441,6 +506,7 @@ namespace FFXU.Runtime
             long t0 = Stopwatch.GetTimestamp();
             if (_box == null && !Build()) { Cancel(); return; }
             _shown = true;
+            _boxAt = Time.frameCount;
             Stage("box");
             OptionsPanel.Move(_box!, true);
             _layer!.pickingMode = PickingMode.Position;
@@ -562,11 +628,13 @@ namespace FFXU.Runtime
                 byte[]? shot = null;
                 if (folder.Length != 0 && _shot != null) { var (ok, png) = await Wait(_shot, FileSeconds); shot = ok ? png : null; }
                 d.HasScreenshot = shot != null;
+                d.ScreenshotBlank = shot != null && _shotBlank;
                 if (!d.Named && GameHost.Instance is { Game: { } again, View: { Current: { } now } } && UI.Ui.Instance is { } ui)
                 {
-                    // the place's name was still being read in the key's frame: it has come by now
-                    string place = ui.PlaceNow(again, now);
-                    if (place.Length != 0) { d.Named = true; SetPlace(d, place, now); }
+                    // the place's name was still being read in the key's frame: it has come by now, and is read for the
+                    // place of that frame, not for the room the game may be in now
+                    string place = ui.PlaceName(again, d.PlaceIndex, MessageView.LanguageCode(now.World.Language));
+                    if (place.Length != 0) { d.Named = true; SetPlace(d, place); }
                 }
                 var copies = new List<(string Subfolder, string Path)>(6);
                 if (quick != null) AddSave(copies, BugReportFiles.QuickSaveFolder, quick.File, quick.Thumbnail);
@@ -704,7 +772,7 @@ namespace FFXU.Runtime
             LastCosts = new Costs(_gatherMs, _dumpMs, Math.Max(_keyFrameMs, 0), _boxMs, _submitMs, _doneMs,
                 _work, _renderTimes, _gpuTimes, (Time.realtimeSinceStartupAsDouble - _beganAt) * 1000, _beginMs,
                 string.Join(", ", _heavy), string.Join(", ", _stages),
-                string.Format(CultureInfo.InvariantCulture, "the place's name {0:F2}, the actors {1:F2}, the snapshot dump {2:F2}, the hold {3:F2}; the room's map, drawn three frames after the key, {4:F2}",
+                string.Format(CultureInfo.InvariantCulture, "the place's name {0:F2}, the actors {1:F2}, the snapshot dump {2:F2}, the hold {3:F2}; the room's map, drawn once the box is up, {4:F2}",
                     _placeMs, _actorsMs, _dumpMs, _holdMs, _stillMs));
         }
 
@@ -753,6 +821,13 @@ namespace FFXU.Runtime
                     break;
                 case "menu":
                     ready &= s.Menus.MainMask != 0;
+                    // half a second after the game said the menu is open: it is drawn then, as it is when a player presses
+                    // the key (the key's picture is of the frame before the box, the menu in it)
+                    if (s.Menus.MainMask != 0)
+                    {
+                        if (_menuAt == 0) _menuAt = now;
+                        ready &= now - _menuAt > .5;
+                    }
                     // the game's field menu (Triangle), asked for once the field has the player's control (a tap before is
                     // dropped), and again two seconds later while it has not come
                     if (s.Menus.MainMask == 0 && _testTaps < 4 && now >= _nextTap && Field(s) && !host.Captured)
@@ -765,7 +840,12 @@ namespace FFXU.Runtime
                         Fail($"the menu never came ({_testTaps} taps, the player's control {s.World.PlayerControl}, captured {host.Captured})");
                     break;
                 case "cutscene":
-                    ready &= !s.World.PlayerControl && !s.World.Battle && s.World.Level.Length > 0 && Time.realtimeSinceStartupAsDouble - _startedAt > 3;
+                    // a cutscene a player watches and could report: not while the game changes rooms or shows its title screens
+                    // (the developer saves' first seconds), and a second into the room
+                    ready &= !s.World.PlayerControl && !s.World.Battle && !NoPicture(s) && s.World.Level.Length > 0
+                        && Time.realtimeSinceStartupAsDouble - _startedAt > 3;
+                    if (ready && _cutsceneAt == 0) _cutsceneAt = now;
+                    ready &= _cutsceneAt != 0 && now - _cutsceneAt > 1;
                     break;
                 default:
                     ready &= s.World.PlayerControl && !s.World.Battle && !s.World.MapChange && !s.World.SceneLoading;
@@ -820,12 +900,17 @@ namespace FFXU.Runtime
                 // the field and the game's field menu have their room's map (save 7 is a 3D room), a battle has none; a cutscene's may not
                 if (_testWhen != "cutscene" && d.HasMap != (_testWhen == "field" || _testWhen == "menu")) { ok = false; why += $" (map.png {(d.HasMap ? "there" : "missing")})"; }
                 if (d.Text != _testText.Trim()) { ok = false; why += " (the text typed did not reach the report)"; }
+                // the report names the room of the key's frame, whatever the game did while the box was up
+                string room = PauseInfo.RoomCode(d.Map, d.Level);
+                if (room.Length != 0 && !d.PlaceName.Contains(room)) { ok = false; why += $" (the place line names another room: {d.PlaceName})"; }
+                // the field, a battle and a game menu are never a dark screen (a cutscene's fade can be)
+                if (d.ScreenshotBlank && _testWhen != "cutscene") { ok = false; why += $" (the screenshot came back dark, taken {1 + _shotTries} times)"; }
             }
             End:
             var lines = new List<string>();
             if (Directory.Exists(LastFolder)) List(LastFolder, LastFolder, lines);
             string report = $"ffx: selftest: bug report: {BugReportFiles.Shown(Paths.Data, LastFolder)}" +
-                (d == null ? "" : $"; place {d.PlaceName}; {d.Mode}; quick save {d.QuickSave}; last save {d.LastSave}") +
+                (d == null ? "" : $"; place {d.PlaceName}; {d.Mode}; quick save {d.QuickSave}; last save {d.LastSave}; the screenshot dark {d.ScreenshotBlank}, taken {1 + _shotTries} times") +
                 $"; files: {(lines.Count == 0 ? "none" : string.Join(", ", lines))}; {LastCosts.Line()}";
             if (ok) Debug.Log(report); else Debug.LogError(report);
             string line = $"ffx selftest: {(ok ? "PASS" : "FAIL")} (selftest-bug-report: {why})";

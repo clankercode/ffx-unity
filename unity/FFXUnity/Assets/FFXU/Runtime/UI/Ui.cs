@@ -956,17 +956,20 @@ namespace FFXU.Runtime.UI
         /// place: the game's first read opens its macro dictionary, which is not a frame's work. It is asked for when the room
         /// changes, so the Esc menu's open finds it in; what came goes into the Saves page's cache too.
         /// </summary>
-        internal string PlaceNow(FfxGame game, Snapshot s, out bool pending)
+        internal string PlaceNow(FfxGame game, Snapshot s, out bool pending) =>
+            PlaceName(game, game.SavePlace, MessageView.LanguageCode(s.World.Language), out pending);
+
+        /// <summary>
+        /// The name of the place number <paramref name="index"/> stands for (the game's save-place number of a frame, for
+        /// a report: the game may be in another place by the time the name has come); "" while it is still being read.
+        /// </summary>
+        internal string PlaceName(FfxGame game, int index, string language, out bool pending)
         {
             pending = false;
-            int index = game.SavePlace;
             if (index <= 0 || !_savePlaces.TryGetValue(index, out var name))
             {
                 if (!_placeNames.TryGetValue(index, out var task))
-                {
-                    string language = MessageView.LanguageCode(s.World.Language);
                     _placeNames[index] = task = System.Threading.Tasks.Task.Run(() => game.PlaceName(index, language));
-                }
                 if (!task.IsCompleted) { pending = true; return ""; }
                 _placeNames.Remove(index);
                 _savePlaces[index] = name = task.IsCompletedSuccessfully ? MessageView.Clean(task.Result).Trim() : "";
@@ -976,6 +979,7 @@ namespace FFXU.Runtime.UI
 
         /// <summary>The same without asking whether the name has come: what is known now.</summary>
         internal string PlaceNow(FfxGame game, Snapshot s) => PlaceNow(game, s, out _);
+        internal string PlaceName(FfxGame game, int index, string language) => PlaceName(game, index, language, out _);
 
         private PlaceText ReadPauseInfo()
         {

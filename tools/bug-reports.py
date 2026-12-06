@@ -16,7 +16,7 @@ snapshot.txt, player-log-tail.txt and copies of saves (quick-save/, last-save/).
 
 --data defaults to $FFXU_DATA_DIR. (The player's data folder is its --data-dir, else Unity's persistentDataPath:
 ~/.config/unity3d/<company>/<product> on Linux.) The script only reads the reports; it writes reports/.seen alone.
-Exit status: 0, or 1 on a wrong call.
+Exit status: 0, or 2 on a wrong call (argparse's usage error).
 """
 
 import argparse
