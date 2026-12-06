@@ -72,8 +72,11 @@ const MAGIC_ID: u32 = 0x00c6_4ca0;
 const MAGIC_HANDLE: u32 = 0x00c6_4cac;
 /// At most this many objects are walked per part (a broken list stops).
 const MAX_OBJECTS: usize = 4096;
-/// The most entries a table has (113 in the archive's largest).
-const MAX_ENTRIES: u32 = 512;
+/// The most entries read from a table: as many run records as fit between
+/// `g_FpRun` and `g_FpDisp` (128; 113 in the archive's largest table). A
+/// larger count would read `g_FpDisp` as run records.
+const MAX_ENTRIES: u32 = (FP_DISP - FP_RUN) / FP_RUN_SIZE;
+const _: () = assert!(MAX_ENTRIES == 128 && FP_RUN + FP_RUN_SIZE * MAX_ENTRIES <= FP_DISP);
 
 /// An owner's kind, in the owner word's top byte.
 pub const KIND_FIELD: u32 = 1;
@@ -411,4 +414,5 @@ mod tests {
         assert_eq!(f32::from_le_bytes(enc[16..20].try_into().unwrap()), -2.0);
         assert_eq!(f32::from_le_bytes(enc[24..28].try_into().unwrap()), 0.5);
     }
+
 }
