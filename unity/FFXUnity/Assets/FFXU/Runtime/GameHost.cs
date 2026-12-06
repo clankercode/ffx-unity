@@ -291,7 +291,8 @@ namespace FFXU.Runtime
                 FfxuKeys.TickBlocked();
                 UI.Ui.Instance?.Pause?.ReadOpenInput(this, game);
                 if (!_focused && KeyPressedHere()) SetFocused(true, "a key was pressed in the window");
-                _input.Poll(game, _focused || StartupPackPending, StartupPackPending || _captors.Count != 0, View.Current?.Update ?? -1L);
+                bool paused = game.IsPaused || (View.Current?.World.Paused ?? false);
+                _input.Poll(game, _focused || StartupPackPending, StartupPackPending || _captors.Count != 0, View.Current?.Update ?? -1L, paused);
                 if (!StartupPackPending) _selfTest?.Tick(this);
             }
             catch (Exception e) { Fail(e.Message); }
