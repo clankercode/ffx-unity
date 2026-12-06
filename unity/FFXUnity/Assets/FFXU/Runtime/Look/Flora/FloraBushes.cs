@@ -32,6 +32,7 @@ namespace FFXU.Runtime.Looks.Flora
 
         private readonly Material? _material;
         private readonly Mesh _bushMesh, _fernMesh;
+        private bool _atlasBound;
         private GraphicsBuffer? _buffer;
         private readonly MaterialPropertyBlock _bushBlock = new MaterialPropertyBlock();
         private readonly MaterialPropertyBlock _fernBlock = new MaterialPropertyBlock();
@@ -50,11 +51,17 @@ namespace FFXU.Runtime.Looks.Flora
                 && SystemInfo.maxComputeBufferInputsVertex > 0)
             {
                 _material = new Material(shader) { name = "FloraBush", enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
-                _material.SetTexture(AtlasId, FloraTextures.Atlas);
                 if (QualitySettings.antiAliasing > 1) _material.SetFloat(AlphaToMaskId, 1f);
             }
             _bushMesh = BushClusterMesh();
             _fernMesh = FullFernMesh();
+        }
+
+        private void EnsureAtlas()
+        {
+            if (_atlasBound || _material == null) return;
+            _material.SetTexture(AtlasId, FloraTextures.Atlas);
+            _atlasBound = true;
         }
 
         public void Build(IReadOnlyList<FoliageRules.PlantIsland> islands, bool highQuality, Func<Vector3, bool>? onGround = null)
@@ -98,6 +105,7 @@ namespace FFXU.Runtime.Looks.Flora
             all.AddRange(ferns);
             if (all.Count > 0 && _material != null)
             {
+                EnsureAtlas();
                 _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, all.Count, Stride) { name = "FloraBushes" };
                 _buffer.SetData(all);
             }
@@ -158,6 +166,7 @@ namespace FFXU.Runtime.Looks.Flora
             _fernStart = data.FernStart; _fernCount = data.FernCount;
             if (_material != null)
             {
+                EnsureAtlas();
                 _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, data.AllAnchors.Count, Stride) { name = "FloraBushes" };
                 _buffer.SetData(data.AllAnchors);
             }
