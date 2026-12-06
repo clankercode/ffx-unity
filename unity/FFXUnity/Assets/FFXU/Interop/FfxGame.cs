@@ -306,6 +306,27 @@ namespace FFXU.Interop
             }
             catch (EntryPointNotFoundException) { return null; }
         }
+        /// <summary>Lane B137: static native map-jump refusal table as JSON <c>{"3":"...",...}</c>.</summary>
+        public string? MapJumpRefusedRoomsJson()
+        {
+            try
+            {
+                string text = ReadText((b, n) => ffxu_map_jump_refused_rooms(b, n));
+                return text.Length > 0 ? text : null;
+            }
+            catch (EntryPointNotFoundException) { return null; }
+        }
+        /// <summary>Lane B137: live <c>g_SaveData</c> fields for the room graph (visited/story/airship) as JSON.</summary>
+        public string? RoomGraphSaveStateJson()
+        {
+            if (_game == IntPtr.Zero) return null;
+            try
+            {
+                string text = ReadText((b, n) => ffxu_room_graph_save_state(_game, b, n));
+                return text.Length > 0 ? text : null;
+            }
+            catch (EntryPointNotFoundException) { return null; }
+        }
         public string[] RequestResults() => ParseArray<string>(ReadText((b, n) => ffxu_request_results(_game, b, n)));
         public double SetSpeed(double speed) => ffxu_set_speed(_game, speed);
         /// <summary>Seconds of the game's mix between the mixer and what is heard (the native queue and the time-stretch,
