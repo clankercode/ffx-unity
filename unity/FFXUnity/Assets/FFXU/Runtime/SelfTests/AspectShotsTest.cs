@@ -1,0 +1,278 @@
+// FFXU (lane B11, viewport): pictures of one scene at every window shape.
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using FFXU.Runtime.Media;
+using FFXU.Runtime.UI;
+using Unity.Profiling;
+using UnityEngine;
+
+namespace FFXU.Runtime.SelfTests
+{
+    /// <summary>
+    /// <c>--selftest-aspects --assume-focus --aspect-scene=field|battle|esc|movie|cutscene [--devsave=N] [--battle=F,G,N]
+    /// [--aspect-sizes=WxH,...] [--aspect-shots=DIR]</c>: waits for the scene, then sets each window size in turn (by
+    /// default 4:3, 16:9, 21:9, 32:9, 1:2 and 9:16, at most 1920×1080) and saves a picture at each
+    /// (<c>SCENE-WxH.png</c>). For each size it logs the viewport frame (<see cref="Viewport.Current"/>), the UI safe
+    /// area and the cutscene cap's strength (<c>ffx aspects:</c> lines). The game is held for field, battle and Esc
+    /// pictures, so every shape shows the same moment; a movie and a cutscene play on. The first size waits for a picture
+    /// that isn't black (a movie's dark opening, a room's fade-in). FAIL: the scene never came or never showed a picture
+    /// (the waits give up after 90 s), a size wasn't reached in 3 s, or a picture is black.
+    /// <c>--aspect-cost=S</c> also measures S seconds at each size, held and uncapped (VSync off): main-thread work minus
+    /// the present and frame-cap waits, the render thread and the GPU, mean/p95/p99 (<c>ffx aspects: cost</c> lines; run
+    /// it on an <c>--exclusive</c> x-left GPU run). The time between frames is logged beside it.
+    /// </summary>
+    internal sealed class AspectShotsTest : MonoBehaviour
+    {
+        private static readonly Vector2Int[] DefaultSizes =
+        {
+            new(1440, 1080), new(1920, 1080), new(1920, 822), new(1920, 540), new(540, 1080), new(608, 1080),
+        };
+        private string _scene = "field", _dir = "aspect-shots";
+        private float _costSeconds;
+        private readonly List<Vector2Int> _sizes = new();
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (GameSettings.Flag("selftest-aspects")) new GameObject("Aspect pictures").AddComponent<AspectShotsTest>();
+        }
+
+        private void Awake()
+        {
+            DontDestroyOnLoad(gameObject);
+            _scene = GameSettings.Arg("aspect-scene") ?? "field";
+            // a relative folder is under the run's data folder (as the bench's JSON)
+            _dir = Path.Combine(Paths.Data, GameSettings.Arg("aspect-shots") ?? "aspect-shots");
+            Directory.CreateDirectory(_dir);
+            if (GameSettings.Arg("aspect-sizes") is { } list)
+                foreach (var item in list.Split(','))
+                {
+                    var p = item.Split('x');
+                    if (p.Length == 2 && int.TryParse(p[0], out int w) && int.TryParse(p[1], out int h)) _sizes.Add(new Vector2Int(w, h));
+                }
+            if (_sizes.Count == 0) _sizes.AddRange(DefaultSizes);
+            _costSeconds = GameSettings.Int("aspect-cost", 0);
+        }
+
+        private IEnumerator Start()
+        {
+            double deadline = Time.realtimeSinceStartupAsDouble + 90;
+            bool TimedOut() => Time.realtimeSinceStartupAsDouble > deadline;
+            // the field with the player's control first (every scene starts from a developer save's field, but a movie)
+            while (_scene != "movie" && _scene != "cutscene" && !Field())
+            {
+                if (TimedOut()) { Finish(false, "no field with the player's control"); yield break; }
+                yield return null;
+            }
+            var host = GameHost.Instance!;
+            bool hold = true;
+            switch (_scene)
+            {
+                case "field":
+                    yield return new WaitForSeconds(1.5f);
+                    break;
+                case "battle":
+                    string[] parts = (GameSettings.Arg("battle") ?? "8,0,4").Split(',');
+                    if (parts.Length != 3 || !int.TryParse(parts[0], out int f) || !int.TryParse(parts[1], out int g)
+                        || !int.TryParse(parts[2], out int n) || host.Game?.RequestBattle(f, g, n) != true)
+                    { Finish(false, "the battle couldn't be asked for (use --battle=FIELD,GROUP,FORMATION)"); yield break; }
+                    while (!(host.View.Current is { } s && s.World.Battle && s.Menus.BattleIds.Length >= 2
+                             && Ui.Instance is { } u && u.Battle.Commands.Cursor >= 0))
+                    {
+                        if (TimedOut()) { Finish(false, "the battle's command menu never came"); yield break; }
+                        yield return null;
+                    }
+                    yield return new WaitForSeconds(1);
+                    break;
+                case "esc":
+                case "settings":
+                    yield return new WaitForSeconds(1);
+                    if (Ui.Instance is not { } ui || host.Game is not { } game) { Finish(false, "no UI"); yield break; }
+                    if (_scene == "settings") ui.Pause.OpenSettings();
+                    else ui.Pause.Open(host, game, false);
+                    for (int i = 0; i < 30 && !ui.Pause.Blocking; i++) yield return null;
+                    if (!ui.Pause.Blocking) { Finish(false, "the Esc menu didn't open"); yield break; }
+                    yield return new WaitForSeconds(1);
+                    hold = false; // the menu holds the game itself
+                    break;
+                case "fieldmenu":
+                    yield return new WaitForSeconds(1);
+                    host.Tap(0x2f, 0.25); // V (triangle): open the field menu
+                    while (Ui.Instance?.Field.Choices.Shown != true)
+                    {
+                        if (TimedOut()) { Finish(false, "the field menu didn't open"); yield break; }
+                        yield return null;
+                    }
+                    yield return new WaitForSeconds(1);
+                    break;
+                case "overlays":
+                    yield return new WaitForSeconds(1);
+                    FindFirstObjectByType<FpsOverlay>()?.ToggleFrameTimes();
+                    FindFirstObjectByType<StateOverlay>()?.ShowCompact(true);
+                    Ui.Instance?.ShowNoticeForTest("Saved here.");
+                    yield return new WaitForSeconds(0.5f);
+                    break;
+                case "movie":
+                    while (MovieView.Instance is not { IsActive: true })
+                    {
+                        if (TimedOut()) { Finish(false, "no movie (use a save that plays one, e.g. --devsave=22)"); yield break; }
+                        yield return null;
+                    }
+                    yield return new WaitForSeconds(2);
+                    hold = false;
+                    break;
+                case "cutscene":
+                    while (!(host.View.Current is { } s && !string.IsNullOrEmpty(s.World.Level)
+                             && Viewport.IsCutscene(s.World.PlayerControl, s.World.Battle, s.World.MapChange, s.World.SceneLoading)
+                             && MovieView.Instance is not { IsActive: true }))
+                    {
+                        if (TimedOut()) { Finish(false, "no cutscene"); yield break; }
+                        yield return null;
+                    }
+                    yield return new WaitForSeconds(1);
+                    hold = false;
+                    break;
+                default:
+                    Finish(false, $"unknown --aspect-scene={_scene}"); yield break;
+            }
+            // a scene starts dark (a movie's first seconds, a room's fade-in): wait for a picture before the first size
+            deadline = Time.realtimeSinceStartupAsDouble + 90;
+            while (true)
+            {
+                yield return new WaitForEndOfFrame();
+                var probe = ScreenCapture.CaptureScreenshotAsTexture();
+                float lit = Mean(probe);
+                Destroy(probe);
+                if (lit >= 6 && StillThere()) break;
+                if (TimedOut()) { Finish(false, $"the {_scene} never showed a picture"); yield break; }
+                yield return new WaitForSeconds(0.5f);
+            }
+            if (hold) host.HoldPause(this, true);
+            int black = 0, missed = 0;
+            try
+            {
+                foreach (var size in _sizes)
+                {
+                    Screen.SetResolution(size.x, size.y, FullScreenMode.Windowed);
+                    double since = Time.realtimeSinceStartupAsDouble;
+                    bool asked = false;
+                    while (Screen.width != size.x || Screen.height != size.y)
+                    {
+                        double t = Time.realtimeSinceStartupAsDouble - since;
+                        // a window manager that ignores the player's own request is asked directly (X11/XWayland)
+                        if (!asked && t > 1)
+                        {
+                            asked = true;
+                            using var x = WindowX11.Open();
+                            x?.ManagerResize(size.x, size.y);
+                        }
+                        if (t > 3) break;
+                        yield return null;
+                    }
+                    bool reached = Screen.width == size.x && Screen.height == size.y;
+                    if (!reached) missed++;
+                    // the layout, the projection and any fade settle (the cutscene cap fades in over 0.25 s)
+                    for (int i = 0; i < 20; i++) yield return null;
+                    yield return new WaitForSeconds(0.4f);
+                    yield return new WaitForEndOfFrame();
+                    var picture = ScreenCapture.CaptureScreenshotAsTexture();
+                    float mean = Mean(picture);
+                    string file = Path.Combine(_dir, $"{_scene}-{Screen.width}x{Screen.height}.png");
+                    File.WriteAllBytes(file, picture.EncodeToPNG());
+                    Destroy(picture);
+                    if (mean < 6) black++;
+                    var frame = Viewport.Current;
+                    var safe = Ui.Instance?.SafeArea?.layout ?? Rect.zero;
+                    Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                        "ffx aspects: {0} {1}x{2}{3} aspect {4:F3} scaleY {5:F3} cap {6:F3} capShown {7:F2} safe ({8:F0},{9:F0} {10:F0}x{11:F0}) mean {12:F1} -> {13}",
+                        _scene, Screen.width, Screen.height, reached ? "" : $" (asked {size.x}x{size.y})", frame.WindowAspect, frame.ScaleY,
+                        frame.CapWidth, CutsceneCap.Shown, safe.x, safe.y, safe.width, safe.height, mean, file));
+                    if (_costSeconds > 0) yield return Cost();
+                }
+            }
+            finally
+            {
+                if (hold) host.HoldPause(this, false);
+            }
+            Finish(black == 0 && missed == 0, $"{_sizes.Count} pictures of {_scene} in {_dir}; {missed} size(s) not reached, {black} black");
+        }
+
+        /// <summary>The cost at the current size (main-thread work minus waits, render thread, GPU; and the frame gap).</summary>
+        private IEnumerator Cost()
+        {
+            int vsync = QualitySettings.vSyncCount, target = Application.targetFrameRate;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+            using var main = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread");
+            using var waitPresent = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
+            using var waitFps = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "WaitForTargetFPS");
+            using var render = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Render Thread Frame Time");
+            using var gpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time");
+            for (double t0 = Time.realtimeSinceStartupAsDouble; Time.realtimeSinceStartupAsDouble - t0 < 1.5;) yield return null;
+            var work = new List<double>(8192); var rt = new List<double>(8192); var gp = new List<double>(8192); var gap = new List<double>(8192);
+            double start = Time.realtimeSinceStartupAsDouble, last = start;
+            while (Time.realtimeSinceStartupAsDouble - start < _costSeconds)
+            {
+                yield return null;
+                double now = Time.realtimeSinceStartupAsDouble;
+                gap.Add((now - last) * 1000); last = now;
+                if (main.Valid && main.LastValue > 0)
+                {
+                    double w = main.LastValue * 1e-6;
+                    if (waitPresent.Valid && waitPresent.LastValue > 0) w -= waitPresent.LastValue * 1e-6;
+                    if (waitFps.Valid && waitFps.LastValue > 0) w -= waitFps.LastValue * 1e-6;
+                    work.Add(Math.Max(0, w));
+                }
+                if (render.Valid && render.LastValue > 0) rt.Add(render.LastValue * 1e-6);
+                if (gpu.Valid && gpu.LastValue > 0) gp.Add(gpu.LastValue * 1e-6);
+            }
+            QualitySettings.vSyncCount = vsync;
+            Application.targetFrameRate = target;
+            Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                "ffx aspects: cost {0} {1}x{2} frames {3} main work {4} render {5} gpu {6} (between frames {7}) ms mean/p95/p99",
+                _scene, Screen.width, Screen.height, gap.Count, Stat(work), Stat(rt), Stat(gp), Stat(gap)));
+        }
+
+        private static string Stat(List<double> v)
+        {
+            if (v.Count == 0) return "-";
+            v.Sort();
+            double sum = 0; foreach (var x in v) sum += x;
+            double P(double q) => v[Math.Min(v.Count - 1, (int)(q * v.Count))];
+            return string.Format(CultureInfo.InvariantCulture, "{0:F3}/{1:F3}/{2:F3}", sum / v.Count, P(0.95), P(0.99));
+        }
+
+        /// <summary>The scene the pictures are of is still showing (a cutscene can end or give way to a movie).</summary>
+        private bool StillThere() => _scene switch
+        {
+            "movie" => MovieView.Instance is { IsActive: true },
+            "cutscene" => GameHost.Instance is { } h && h.View.Current is { } s && !string.IsNullOrEmpty(s.World.Level)
+                && Viewport.IsCutscene(s.World.PlayerControl, s.World.Battle, s.World.MapChange, s.World.SceneLoading)
+                && MovieView.Instance is not { IsActive: true },
+            _ => true,
+        };
+
+        private static bool Field() =>
+            GameHost.Instance is { Started: true } host && host.View.Current is { } s && s.World.PlayerControl && !s.World.Battle;
+
+        private static float Mean(Texture2D t)
+        {
+            var p = t.GetPixels32();
+            long sum = 0;
+            for (int i = 0; i < p.Length; i += 7) sum += (p[i].r + p[i].g + p[i].b) / 3;
+            return p.Length > 0 ? sum * 7f / p.Length : 0;
+        }
+
+        private void Finish(bool ok, string why)
+        {
+            string line = $"ffx selftest: {(ok ? "PASS" : "FAIL")} (selftest-aspects: {why})";
+            if (ok) Debug.Log(line); else Debug.LogError(line);
+            Application.Quit(ok ? 0 : 1);
+            enabled = false;
+        }
+    }
+}

@@ -534,6 +534,19 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     look different, flicker, or go missing?
     Result:
 
+76. **Any window shape: wide, ultrawide, portrait, and resizing** (lane B11 `viewport`; landed 7819de01; in the first
+    build after 061). At 16:9 nothing should change. Resize the window to other shapes (ultrawide 21:9 or 32:9, 4:3,
+    tall or portrait) and drag its edges:
+    - the 3D view keeps the game's 4:3 box and adds view at the sides when wider (above or below when taller);
+    - menus, the battle HUD, saves, F9/F12 and the welcome card stay in a centred box instead of running to the
+      far edges;
+    - wide cutscenes have the strips past 16:9 blurred and darkened (Settings › Display › Cutscene width: 16:9, 21:9
+      or Full);
+    - movies have a soft, dim wash of the movie in the bars, not hard black;
+    - resizing should not flash the whole window black (a one-frame dark strip on a growing edge can remain on X11).
+    Does anything get cut off, stretched, or land in the wrong place at your window shapes?
+    Result:
+
 ## Done
 
 (None yet.)
