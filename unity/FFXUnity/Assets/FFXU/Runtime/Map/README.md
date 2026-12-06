@@ -83,7 +83,7 @@ what a material does:
 | --- | --- |
 | No blend (`FFXU/Classic/Map`, `FFXU/Foliage/Map`, `FFXU/Flora/MossMap`) | Whole (pass 0), cut by its texture's alpha where the game cuts it. |
 | Water (`FFXU/Classic/Water`) | Whole, as a flat tone. |
-| Sky domes / horizon shells (`m_DObjKind == 1`) | Excluded on room load (`MapSurfaces.IsSky`): never drawn and never widen `RoomShell`. |
+| Sky domes / horizon shells (`m_DObjKind == 1` non-water, or `SkyToggle` sky renderers such as Besaid Falls' unmarked cloud dome) | Excluded on room load (`MapSurfaces.IsSky`, `StateView3D.SkyRenderers`): never drawn and never widen `RoomShell`. Far-class `FFXU/Classic/Water` sea planes still draw as water without widening `RoomShell`. |
 | Source alpha over the picture, depth written | As a layer (pass 1), after the solid parts, in the game's render-queue order, with the game's depth test and depth write. Each pixel covers what is below it by its alpha: nothing under 0.5, everything from 0.9. |
 | The same, no depth written | Left out: a film over the scene. |
 | Any other blend or blend operation | Left out. |

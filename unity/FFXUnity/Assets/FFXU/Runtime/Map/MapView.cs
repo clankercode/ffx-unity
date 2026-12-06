@@ -64,6 +64,7 @@ namespace FFXU.Runtime.RoomMap
         private Bounds _bounds;
         private bool _roomReady;
         private readonly List<Renderer> _found = new();
+        private readonly List<long?> _foundKinds = new();
 
         // the cameras
         private float _yaw, _yawVelocity, _shown, _userYaw, _userPitch = RoomPitch, _zoom = 1, _zoomTarget = 1, _openYaw;
@@ -382,15 +383,19 @@ namespace FFXU.Runtime.RoomMap
             (_data, _walk) = done.IsCompletedSuccessfully ? done.Result : (null, null);
             _renderer ??= new MapRenderer();
             _found.Clear();
+            _foundKinds.Clear();
             var parts = world.MapParts;
             if (parts.Count > 0)
             {
+                var skies = world.SkyRenderers;
                 for (int i = 0; i < parts.Count; i++)
                 {
                     var part = parts[i];
-                    if (part.Renderer == null || MapSurfaces.IsSky(part.Meta.DobjKind)) continue;
+                    if (part.Renderer == null || IsSkyRenderer(skies, part.Renderer)) continue;
                     _found.Add(part.Renderer);
+                    _foundKinds.Add(part.Meta.DobjKind);
                 }
+                _renderer.SetRoom(_found.ToArray(), _foundKinds.ToArray());
             }
             else
             {
@@ -403,8 +408,8 @@ namespace FFXU.Runtime.RoomMap
                     child.GetComponentsInChildren(true, _found);
                     break;
                 }
+                _renderer.SetRoom(_found.ToArray());
             }
-            _renderer.SetRoom(_found.ToArray());
             _renderer.SetWalk(_walk);
             _bounds = _walk?.Bounds ?? RoomBounds();
             // the map still draws the ground and walls around the floor: frame those too, as far as they go
@@ -418,12 +423,23 @@ namespace FFXU.Runtime.RoomMap
             Debug.Log($"ffx: map: {level}: {_renderer.RoomParts} room part(s) with {_renderer.RoomLayers} blended layer(s), {_renderer.FloorTriangles} floor triangle(s), {_data?.Exits.Length ?? 0} exit(s)");
         }
 
+        internal static bool IsSkyRenderer(IReadOnlyList<Renderer>? skies, Renderer renderer)
+        {
+            if (skies == null || renderer == null) return false;
+            for (int i = 0; i < skies.Count; i++)
+                if (ReferenceEquals(skies[i], renderer)) return true;
+            return false;
+        }
+
         private Bounds RoomBounds()
         {
+            if (_renderer?.RoomShell is { } shell) return shell;
             var b = new Bounds(_player, Vector3.one * 200);
             bool any = false;
-            foreach (var r in _found)
+            for (int i = 0; i < _found.Count; i++)
             {
+                if (i < _foundKinds.Count && MapSurfaces.IsSky(_foundKinds[i])) continue;
+                var r = _found[i];
                 if (!any) { b = r.bounds; any = true; } else b.Encapsulate(r.bounds);
             }
             return b;

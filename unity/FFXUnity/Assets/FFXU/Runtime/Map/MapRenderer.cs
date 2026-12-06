@@ -102,6 +102,9 @@ namespace FFXU.Runtime.RoomMap
             return over && writesDepth ? SurfaceKind.Layer : SurfaceKind.None;
         }
 
+        /// <summary>Whether a material uses the classic water shader (drawn as flat water even in the far background class).</summary>
+        public static bool IsWater(Material material) => material.shader != null && material.shader.name == "FFXU/Classic/Water";
+
         /// <summary>One of the world's materials: the water is drawn whole, the map's own family by its blend, nothing else.</summary>
         public static SurfaceKind Of(Material material)
         {
@@ -271,8 +274,9 @@ namespace FFXU.Runtime.RoomMap
 
         /// <summary>
         /// The room's renderers (null or empty: a room without 3D geometry, drawn as a slab of its floor).
-        /// When <paramref name="dobjKinds"/> is given, any renderer whose kind is a sky part (<see cref="MapSurfaces.IsSky"/>)
-        /// is skipped so sky domes are never drawn and never widen <see cref="RoomShell"/>.
+        /// When <paramref name="dobjKinds"/> is given, any renderer in the far background class (<see cref="MapSurfaces.IsSky"/>)
+        /// drops non-water sky/horizon submeshes (while keeping <c>FFXU/Classic/Water</c> sea planes such as S.S. Liki's)
+        /// and never widens <see cref="RoomShell"/>.
         /// </summary>
         public void SetRoom(Renderer[]? renderers, long?[]? dobjKinds = null)
         {
@@ -291,13 +295,14 @@ namespace FFXU.Runtime.RoomMap
             {
                 var renderer = renderers[r];
                 if (renderer == null) continue;
-                if (dobjKinds != null && r < dobjKinds.Length && MapSurfaces.IsSky(dobjKinds[r])) continue;
+                bool farClass = dobjKinds != null && r < dobjKinds.Length && MapSurfaces.IsSky(dobjKinds[r]);
                 var sources = renderer.sharedMaterials;
                 var materials = new Material?[sources.Length];
                 bool any = false, solid = false;
                 for (int i = 0; i < sources.Length; i++)
                 {
                     if (sources[i] == null) continue;
+                    if (farClass && !MapSurfaces.IsWater(sources[i])) continue;
                     var (material, layer) = Surface(sources[i]);
                     if (material == null) continue;
                     any = true;
@@ -307,7 +312,10 @@ namespace FFXU.Runtime.RoomMap
                 if (!any) continue;
                 if (solid) _room.Add(new RoomPart(renderer, materials));
                 RoomParts++;
-                if (RoomShell is { } shell) { shell.Encapsulate(renderer.bounds); RoomShell = shell; } else RoomShell = renderer.bounds;
+                if (!farClass)
+                {
+                    if (RoomShell is { } shell) { shell.Encapsulate(renderer.bounds); RoomShell = shell; } else RoomShell = renderer.bounds;
+                }
             }
             // the game's own order: its render queue, then the order the room lists them in
             _layers.Sort(static (a, b) => a.Queue != b.Queue ? a.Queue.CompareTo(b.Queue) : a.Index.CompareTo(b.Index));
