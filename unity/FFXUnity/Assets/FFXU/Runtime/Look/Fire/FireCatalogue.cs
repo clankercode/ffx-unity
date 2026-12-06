@@ -112,7 +112,39 @@ namespace FFXU.Runtime.Looks.Fire
         }
     }
 
-    /// <summary>Lane B122: measured Remastered fire dimensions derived from a fire's own Classic draws.</summary>
+    /// <summary>
+    /// Lane B131: visual look metrics shared by Classic-draw measurement (<see cref="FireDetector"/>) and
+    /// Remastered-quad measurement (<see cref="FireReplacement"/>) so every fire compares like with like.
+    /// </summary>
+    internal struct FireLookMetrics
+    {
+        /// <summary>Mean effective luminance of the fire's flame quads (0..1+ after PS2 2x and alpha).</summary>
+        public float MeanLum;
+        /// <summary>Peak effective luminance across the fire's flame quads (0..1+).</summary>
+        public float PeakLum;
+        /// <summary>Mean effective opacity/alpha of the fire's flame quads (0..1).</summary>
+        public float Opacity;
+        /// <summary>Mean effective colour of the fire's flame quads (0..1).</summary>
+        public float ColorR;
+        public float ColorG;
+        public float ColorB;
+        /// <summary>Colour warmth: 0 = neutral grey/white smoke, 1 = saturated orange-amber flame.</summary>
+        public float Warmth;
+        /// <summary>Fraction of visible non-halo quads that are dark/neutral smoke (0..1).</summary>
+        public float SmokeShare;
+        /// <summary>Temporal luminance flicker (coefficient of variation across settled captures, 0..1+).</summary>
+        public float Flicker;
+        /// <summary>Temporal height variation (coefficient of variation of spanY across settled captures, 0..1+).</summary>
+        public float HeightFlicker;
+        /// <summary>Height-to-width aspect ratio (spanY / horiz).</summary>
+        public float Aspect;
+        /// <summary>Flame quad count in the kept flame tier.</summary>
+        public int FlameQuads;
+        /// <summary>Smoke quad count across all visible non-halo draws of the fire.</summary>
+        public int SmokeQuads;
+    }
+
+    /// <summary>Lane B122/B131: measured Remastered fire dimensions and Classic look metrics derived from Classic draws.</summary>
     internal struct FireMeasuredSize
     {
         public float Radius;
@@ -121,6 +153,8 @@ namespace FFXU.Runtime.Looks.Fire
         public float RawHoriz;
         public float RawSpanY;
         public float RawMinY;
+        public FireLookMetrics Look;
+        public bool HasLook;
     }
 
     /// <summary>One catalogued field program inside a map (source identity only; size comes from Classic draws).</summary>
