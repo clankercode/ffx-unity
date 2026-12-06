@@ -30,13 +30,18 @@ namespace FFXU.Tests
             public bool ListOpen;
             public int Columns = 2, ListCursor, ListDepth = 1, ListWindow = 6, ListPage;
             public int Version = 3;
+            /// <summary>
+            /// Lane B80 (version 4): the gear comparison block: kind, flags (1 selected, 2 worn, 4 on the worn one) and
+            /// the two pieces (id, kind, formula, name record, power, crit, slots, four abilities).
+            /// </summary>
+            public (int Kind, int Flags, int[] Selected, int[] Worn)? Compare;
 
             public byte[] Bytes()
             {
                 var b = new List<byte>();
                 void U16(int v) { b.Add((byte)v); b.Add((byte)(v >> 8)); }
                 void U32(uint v) { U16((int)(v & 0xffff)); U16((int)(v >> 16)); }
-                U32(0x56425846); U16(Version); U16(Version >= 3 ? 68 : Version >= 2 ? 52 : 48); U32(77);
+                U32(0x56425846); U16(Version); U16(Version >= 4 ? 72 : Version >= 3 ? 68 : Version >= 2 ? 52 : 48); U32(77);
                 b.Add((byte)(InBattle ? 1 : 0)); b.Add((byte)(HasPreview ? 1 : 0)); b.Add((byte)PreviewActor); b.Add((byte)Rank);
                 U32(Targets); U16(0x3000); b.Add((byte)Acting); b.Add(0);
                 U32(0); U16(0xffff); b.Add((byte)Battlers.Count); b.Add(32);
@@ -50,6 +55,7 @@ namespace FFXU.Tests
                     b.Add((byte)(ListOpen ? 1 : 0)); b.Add((byte)ListDepth); b.Add(0); b.Add((byte)ListWindow); b.Add(0); b.Add((byte)Columns); b.Add(4); b.Add(2);
                     U16(0); U16(ListCursor); U16(ListOpen ? Cells.Count : 0); b.Add((byte)(GearCells.Count > 0 ? 12 : 8)); b.Add((byte)ListPage);
                 }
+                if (Version >= 4) { b.Add((byte)(Compare != null ? 1 : 0)); b.Add(44); b.Add(20); b.Add(0); }
                 foreach (var x in Battlers)
                 {
                     int start = b.Count;
@@ -88,6 +94,17 @@ namespace FFXU.Tests
                         b.Add((byte)((c.Value >= 0 ? 1 : 0) | (OverdriveCells.Contains(k) ? 2 : 0))); U32((uint)Math.Max(0, c.Value));
                         if (GearCells.Count > 0) U32(GearCells.TryGetValue(k, out var g) ? g : 0);
                     }
+                if (Version >= 4 && Compare is { } cmp)
+                {
+                    b.Add((byte)cmp.Kind); b.Add((byte)cmp.Flags); U16(0);
+                    foreach (var p in new[] { cmp.Selected, cmp.Worn })
+                    {
+                        // id, kind, formula, name record, power, crit, slots, abilities x4
+                        U16(p[0]); b.Add((byte)p[1]); b.Add((byte)p[2]); U32((uint)p[3]);
+                        b.Add((byte)p[4]); b.Add((byte)p[5]); b.Add((byte)p[6]); b.Add(0);
+                        for (int i = 0; i < 4; i++) U16(p[7 + i]);
+                    }
+                }
                 return b.ToArray();
             }
         }
@@ -534,6 +551,41 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheGearComparisonIsDecodedFromAVersionFourView()
+        {
+            // lane B80: a Weapon list open with its cursor on a piece; the block after the cells carries it and the
+            // piece the character wears
+            var r = Battle();
+            r.Version = 4;
+            r.ListOpen = true; r.ListDepth = 2; r.ListWindow = 7; r.ListCursor = 1;
+            r.Cells.Add((0x5003, 6, -1)); r.Cells.Add((0x5005, 6, -1));
+            r.GearCells[0] = 0x0011u | 1u << 31; r.GearCells[1] = 0x0022u | 1u << 31;
+            r.Compare = (0, 3,
+                new[] { 0x5005, 0, 0x0b, unchecked((int)(0x0022u | 1u << 31)), 20, 6, 4, 0x8002, 0x8007, 0x8009, 0xff },
+                new[] { 0x5003, 0, 1, unchecked((int)(0x0011u | 1u << 31)), 16, 3, 2, 0x8001, 0x8002, 0xff, 0xff });
+            var v = Parse(r);
+            var c = v.Compare;
+            Assert.That((c.Open, c.Kind, c.HasSelected, c.HasWorn, c.OnWorn), Is.EqualTo((true, 0, true, true, false)));
+            Assert.That((c.Selected.Id, c.Selected.Formula, c.Selected.Power, c.Selected.Crit, c.Selected.Slots), Is.EqualTo((0x5005, 0x0b, 20, 6, 4)));
+            Assert.That(c.Selected.Name, Is.EqualTo(0x0022L));
+            Assert.That(c.Selected.Abilities, Is.EqualTo(new[] { 0x8002, 0x8007, 0x8009, 0xff }));
+            Assert.That((c.Worn.Id, c.Worn.Power, c.Worn.Abilities[0]), Is.EqualTo((0x5003, 16, 0x8001)));
+            Assert.That(v.List.Count, Is.EqualTo(2), "the cells come before the block");
+            // cut off inside the block: refused
+            var bytes = r.Bytes();
+            Assert.That(new BattleView().Parse(bytes, bytes.Length - 1), Is.False);
+            // the armour list with the cursor on the piece worn
+            r.Compare = (1, 7, new[] { 0x5009, 1, 0, 0, 0, 1, 1, 0x8010, 0xff, 0xff, 0xff }, new[] { 0x5009, 1, 0, 0, 0, 1, 1, 0x8010, 0xff, 0xff, 0xff });
+            c = Parse(r).Compare;
+            Assert.That((c.Kind, c.OnWorn, c.Selected.Name), Is.EqualTo((1, true, -1L)), "no name record (bit 31 clear): none");
+            // no block (another list), and a version 3 view: no comparison
+            r.Compare = null;
+            Assert.That(Parse(r).Compare.Open, Is.False);
+            r.Version = 3;
+            Assert.That(Parse(r).Compare.Open, Is.False);
+        }
+
+        [Test]
         public void ThePageTabLitIsTheGamesOwnPage()
         {
             // the page byte is level 1's window kind: the left page 0xc, the right page 0xd, else a main page list
@@ -959,6 +1011,77 @@ namespace FFXU.Tests
                     Assert.That(at, Is.EqualTo(to));
                     Assert.That(taps, Is.EqualTo(CommandList.Distance(from, to, 2)), $"{from} to {to}");
                 }
+        }
+
+        [TestCase(100, 100, false, "Normal")]
+        [TestCase(50, 100, false, "Normal")]
+        [TestCase(49, 100, false, "Low")]
+        [TestCase(26, 100, false, "Low")]
+        [TestCase(25, 100, false, "Critical")]
+        [TestCase(1, 100, false, "Critical")]
+        [TestCase(0, 100, false, "Critical")]
+        [TestCase(0, 100, true, "Ko")]
+        [TestCase(40, 100, true, "Ko")]
+        [TestCase(500, 999, false, "Normal")]
+        [TestCase(499, 999, false, "Low")]
+        [TestCase(250, 999, false, "Low")]
+        [TestCase(249, 999, false, "Critical")]
+        [TestCase(0, 0, false, "Critical")]
+        [TestCase(0, 0, true, "Ko")]
+        public void PartyHpThresholdsClassifyOrangeBelowHalfCriticalAtQuarterAndKoOverBoth(
+            int hp, int maxHp, bool dead, string expected)
+        {
+            var want = (FFXU.Runtime.UI.BattleHudView.HpState)Enum.Parse(typeof(FFXU.Runtime.UI.BattleHudView.HpState), expected);
+            Assert.That(FFXU.Runtime.UI.BattleHudView.ClassifyHp(hp, maxHp, dead), Is.EqualTo(want));
+        }
+
+        [Test]
+        public void PartyGaugeTogglesHpClassesOnCrossingAndKoClearsOrange()
+        {
+            var parent = new UnityEngine.UIElements.VisualElement();
+            var gauge = new FFXU.Runtime.UI.BattleHudView.Gauge(parent);
+            var battler = new Battler { Index = 0, Exists = true, MaxHp = 100, Mp = 10, MaxMp = 10 };
+
+            void Step(int hp, bool dead, FFXU.Runtime.UI.BattleHudView.HpState state, bool low, bool critical, bool ko)
+            {
+                battler.Hp = hp;
+                battler.Dead = dead;
+                gauge.Show("Tidus", battler, false, null);
+                Assert.That(gauge.HpStateShown, Is.EqualTo(state), $"hp={hp}, dead={dead}");
+                Assert.That(gauge.HasHpLowClass, Is.EqualTo(low), $"low class at hp={hp}, dead={dead}");
+                Assert.That(gauge.HasHpCriticalClass, Is.EqualTo(critical), $"critical class at hp={hp}, dead={dead}");
+                Assert.That(gauge.HasKoClass, Is.EqualTo(ko), $"ko class at hp={hp}, dead={dead}");
+                Assert.That(gauge.HasHpLowClass && gauge.HasHpCriticalClass, Is.False, "low and critical are mutually exclusive");
+            }
+
+            Step(100, false, FFXU.Runtime.UI.BattleHudView.HpState.Normal, false, false, false);
+            Step(50, false, FFXU.Runtime.UI.BattleHudView.HpState.Normal, false, false, false);
+            Step(49, false, FFXU.Runtime.UI.BattleHudView.HpState.Low, true, false, false);
+            Step(25, false, FFXU.Runtime.UI.BattleHudView.HpState.Critical, false, true, false);
+            Step(0, false, FFXU.Runtime.UI.BattleHudView.HpState.Critical, false, true, false);
+            Step(0, true, FFXU.Runtime.UI.BattleHudView.HpState.Ko, false, false, true);
+            // revived below half: KO clears and orange returns; healed to 50%: normal returns
+            Step(49, false, FFXU.Runtime.UI.BattleHudView.HpState.Low, true, false, false);
+            Step(50, false, FFXU.Runtime.UI.BattleHudView.HpState.Normal, false, false, false);
+            Step(100, false, FFXU.Runtime.UI.BattleHudView.HpState.Normal, false, false, false);
+            // KO from low HP without an HP change still clears orange
+            Step(40, false, FFXU.Runtime.UI.BattleHudView.HpState.Low, true, false, false);
+            Step(40, true, FFXU.Runtime.UI.BattleHudView.HpState.Ko, false, false, true);
+
+            // Both number and bar share the same colour per tier, and KO rules follow them in ffxu-battle.uss.
+            string uss = System.IO.File.ReadAllText("Assets/FFXU/Runtime/UI/Resources/ffxu-battle.uss");
+            int lowVal = uss.IndexOf(".party-hp-low .party-value-hp { color: #ffb044; }", StringComparison.Ordinal);
+            int lowFill = uss.IndexOf(".party-hp-low .party-fill-hp { background-color: #ffb044; }", StringComparison.Ordinal);
+            int critVal = uss.IndexOf(".party-hp-critical .party-value-hp { color: #ff9052; }", StringComparison.Ordinal);
+            int critFill = uss.IndexOf(".party-hp-critical .party-fill-hp { background-color: #ff9052; }", StringComparison.Ordinal);
+            int koVal = uss.IndexOf(".party-row.party-ko .party-value-hp { color: #ff9d8a; }", StringComparison.Ordinal);
+            int koFill = uss.IndexOf(".party-row.party-ko .party-fill-hp { background-color: #ff9d8a; }", StringComparison.Ordinal);
+            Assert.That(lowVal, Is.GreaterThanOrEqualTo(0));
+            Assert.That(lowFill, Is.GreaterThanOrEqualTo(0));
+            Assert.That(critVal, Is.GreaterThanOrEqualTo(0));
+            Assert.That(critFill, Is.GreaterThanOrEqualTo(0));
+            Assert.That(koVal, Is.GreaterThan(critVal), "KO number rule comes after low/critical");
+            Assert.That(koFill, Is.GreaterThan(critFill), "KO bar rule comes after low/critical");
         }
     }
 }

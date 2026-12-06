@@ -32,6 +32,7 @@ namespace FFXU.Runtime.Looks.Flora
 
         private readonly Material? _material;
         private readonly Mesh _bushMesh, _fernMesh;
+        private bool _atlasBound;
         private GraphicsBuffer? _buffer;
         private readonly MaterialPropertyBlock _bushBlock = new MaterialPropertyBlock();
         private readonly MaterialPropertyBlock _fernBlock = new MaterialPropertyBlock();
@@ -50,30 +51,51 @@ namespace FFXU.Runtime.Looks.Flora
                 && SystemInfo.maxComputeBufferInputsVertex > 0)
             {
                 _material = new Material(shader) { name = "FloraBush", enableInstancing = true, hideFlags = HideFlags.HideAndDontSave };
-                _material.SetTexture(AtlasId, FloraTextures.Atlas);
                 if (QualitySettings.antiAliasing > 1) _material.SetFloat(AlphaToMaskId, 1f);
             }
             _bushMesh = BushClusterMesh();
             _fernMesh = FullFernMesh();
         }
 
+        private void EnsureAtlas()
+        {
+            if (_atlasBound || _material == null) return;
+            _material.SetTexture(AtlasId, FloraTextures.Atlas);
+            _atlasBound = true;
+        }
+
         public void Build(IReadOnlyList<FoliageRules.PlantIsland> islands, bool highQuality,
             Func<Vector3, bool>? onGround = null, Func<Vector3, float?>? groundHeight = null,
             Action<FoliageRules.PlantIsland, string, Vector3?>? onAudit = null)
         {
-            Clear();
-            if (islands == null || islands.Count == 0) return;
+            ApplyData(ComputeData(islands, highQuality, MaxAnchors, onGround, groundHeight, onAudit));
+        }
 
+        internal sealed class BuiltData
+        {
+            public readonly List<Anchor> AllAnchors = new List<Anchor>();
+            public int BushStart, BushCount, FernStart, FernCount;
+        }
+
+        /// <summary>Lane B83/B100: thread-safe worker computation of grounded bush &amp; fern anchors.</summary>
+        internal static BuiltData ComputeData(
+            IReadOnlyList<FoliageRules.PlantIsland> islands, bool highQuality, int maxAnchors,
+            Func<Vector3, bool>? onGround = null, Func<Vector3, float?>? groundHeight = null,
+            Action<FoliageRules.PlantIsland, string, Vector3?>? onAudit = null, bool allowAllKinds = false)
+        {
+            var result = new BuiltData();
+            if (islands == null || islands.Count == 0) return result;
             var bushes = new List<Anchor>();
             var ferns = new List<Anchor>();
-            int limit = highQuality ? MaxAnchors : MaxAnchors / 2;
+            int limit = highQuality ? maxAnchors : maxAnchors / 2;
             var seen = new HashSet<(int, int, int)>();
             for (int i = 0; i < islands.Count && bushes.Count + ferns.Count < limit; i++)
             {
                 var isl = islands[i];
                 if (isl.UnderWater) { onAudit?.Invoke(isl, "underwater", null); continue; }
                 // lane B100: only green leaf/grass islands anchor 3D bushes & ferns — never palm/thatch fronds or coral
-                if (isl.Kind != FoliageKind.Leaf && isl.Kind != FoliageKind.Grass) { onAudit?.Invoke(isl, "kind:" + isl.Kind, null); continue; }
+                if (!allowAllKinds && isl.Kind != FoliageKind.Leaf && isl.Kind != FoliageKind.Grass)
+                { onAudit?.Invoke(isl, "kind:" + isl.Kind, null); continue; }
                 float hM = isl.HeightWorld * .1f, wM = isl.WidthWorld * .1f;
                 // ground-level bushes and ferns only (0.4 m .. 4.2 m tall); reject mid-air palm crowns & tree canopies
                 if (hM < .40f || hM > 4.2f || wM < .28f || wM > 5.8f) { onAudit?.Invoke(isl, "size", null); continue; }
@@ -102,16 +124,25 @@ namespace FFXU.Runtime.Looks.Flora
                 if (isFern) ferns.Add(a); else bushes.Add(a);
                 onAudit?.Invoke(isl, isFern ? "placed-fern" : "placed-bush", pos);
             }
+            result.BushStart = 0; result.BushCount = bushes.Count;
+            result.AllAnchors.AddRange(bushes);
+            result.FernStart = result.AllAnchors.Count; result.FernCount = ferns.Count;
+            result.AllAnchors.AddRange(ferns);
+            return result;
+        }
 
-            var all = new List<Anchor>(bushes.Count + ferns.Count);
-            _bushStart = 0; _bushCount = bushes.Count;
-            all.AddRange(bushes);
-            _fernStart = all.Count; _fernCount = ferns.Count;
-            all.AddRange(ferns);
-            if (all.Count > 0 && _material != null)
+        /// <summary>Lane B83: main-thread GPU buffer upload of precomputed bush anchors.</summary>
+        internal void ApplyData(BuiltData? data)
+        {
+            Clear();
+            if (data == null || data.AllAnchors.Count == 0) return;
+            _bushStart = data.BushStart; _bushCount = data.BushCount;
+            _fernStart = data.FernStart; _fernCount = data.FernCount;
+            if (_material != null)
             {
-                _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, all.Count, Stride) { name = "FloraBushes" };
-                _buffer.SetData(all);
+                EnsureAtlas();
+                _buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, data.AllAnchors.Count, Stride) { name = "FloraBushes" };
+                _buffer.SetData(data.AllAnchors);
             }
         }
 

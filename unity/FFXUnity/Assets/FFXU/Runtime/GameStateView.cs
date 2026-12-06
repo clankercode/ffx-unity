@@ -353,11 +353,70 @@ public sealed class GameStateView
         }
     }
 
+    /// <summary>
+    /// Read-only view of a frame's actors returned by <see cref="Actors"/>. Callers cannot mutate it (it does not
+    /// implement <see cref="IList{T}"/> or <see cref="ICollection{T}"/>), and <c>foreach</c> uses the backing list's
+    /// struct enumerator with zero heap allocation.
+    /// </summary>
+    public sealed class ActorFrameList : IReadOnlyList<ActorFrame>
+    {
+        public static readonly ActorFrameList Empty = new ActorFrameList(new List<ActorFrame>(0));
+        private readonly List<ActorFrame> _items;
+        internal ActorFrameList(List<ActorFrame> items) => _items = items;
+        public int Count => _items.Count;
+        public ActorFrame this[int index] => _items[index];
+        public List<ActorFrame>.Enumerator GetEnumerator() => _items.GetEnumerator();
+        IEnumerator<ActorFrame> IEnumerable<ActorFrame>.GetEnumerator() => _items.GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => _items.GetEnumerator();
+    }
+
     /// <summary>For each of Current's characters, its interpolated predecessor (null none), made once a snapshot.</summary>
     private Actor?[] _previousOf = Array.Empty<Actor?>();
+    private Transform3D[] _curRoots = Array.Empty<Transform3D>();
+    private Quaternion[] _curRots = Array.Empty<Quaternion>();
+    private Transform3D[] _prevRoots = Array.Empty<Transform3D>();
+    private Quaternion[] _prevRots = Array.Empty<Quaternion>();
+    private bool[] _rootStatic = Array.Empty<bool>();
+    private Transform3D[] _staticInterpRoots = Array.Empty<Transform3D>();
     private readonly Dictionary<ushort, Actor> _bySlot = new();
     private Snapshot? _pairedFor;
-    private readonly List<ActorFrame> _frames = new();
+
+    // Lane B83: double-buffered read-only views so every caller within a frame shares one cached list (zero rebuilds,
+    // zero allocations) while the next frame returns a distinct view instance.
+    private readonly List<ActorFrame> _framesA = new();
+    private readonly List<ActorFrame> _framesB = new();
+    private readonly ActorFrameList _viewA;
+    private readonly ActorFrameList _viewB;
+    private bool _useB;
+    private ActorFrameList? _cachedActors;
+    private int _cachedFrame = int.MinValue;
+    private long _cachedDecoded = long.MinValue;
+    private Snapshot? _cachedCurrent;
+    private Snapshot? _cachedPrevious;
+    private float _cachedAlpha = float.NaN;
+    private bool _cachedOwnCamera;
+    private bool _cachedCut;
+
+    /// <summary>Test seam: overrides <see cref="Time.frameCount"/> in EditMode when non-negative.</summary>
+    internal int FrameOverride = -1;
+    /// <summary>Test seam: number of times <see cref="Actors"/> rebuilt its cached list.</summary>
+    internal int ActorsRebuildCount { get; private set; }
+
+    public GameStateView()
+    {
+        _viewA = new ActorFrameList(_framesA);
+        _viewB = new ActorFrameList(_framesB);
+    }
+
+    internal void SetStateForTest(Snapshot? previous, Snapshot? current, float alpha, long decoded, bool cut = false)
+    {
+        Previous = previous;
+        Current = current;
+        Alpha = alpha;
+        Decoded = decoded;
+        Cut = cut;
+        _pairedFor = null;
+    }
 
     /// <summary>
     /// The characters (model#slot, map) the game culled or skipped while their hide byte, alpha and
@@ -375,16 +434,52 @@ public sealed class GameStateView
             if (!a.Drawn && a.Hidden == 0 && a.Alpha > 0 && !ZeroSize(a.World) && Skipped.Count < 64)
                 Skipped.Add($"{a.Model}#{a.Slot}@{Current.World.Map:x}");
         var cur = Current!.Actors;
-        if (_previousOf.Length < cur.Count) Array.Resize(ref _previousOf, Math.Max(cur.Count, _previousOf.Length * 2));
+        if (_previousOf.Length < cur.Count)
+        {
+            int nextLen = Math.Max(cur.Count, Math.Max(_previousOf.Length * 2, 16));
+            Array.Resize(ref _previousOf, nextLen);
+            Array.Resize(ref _curRoots, nextLen);
+            Array.Resize(ref _curRots, nextLen);
+            Array.Resize(ref _prevRoots, nextLen);
+            Array.Resize(ref _prevRots, nextLen);
+            Array.Resize(ref _rootStatic, nextLen);
+            Array.Resize(ref _staticInterpRoots, nextLen);
+        }
         Array.Clear(_previousOf, 0, _previousOf.Length);
-        if (Previous == null || ReferenceEquals(Previous, Current))
-            return _previousOf;
-        _bySlot.Clear();
-        foreach (var a in Previous.Actors)
-            _bySlot[a.Slot] = a;
+        bool hasPrev = Previous != null && !ReferenceEquals(Previous, Current);
+        if (hasPrev)
+        {
+            _bySlot.Clear();
+            foreach (var a in Previous!.Actors)
+                _bySlot[a.Slot] = a;
+        }
+        float maxDist = WarpDistance * Scale * Span;
+        float maxDeg = Mathf.Min(WarpDegrees * Span, 179f);
         for (int i = 0; i < cur.Count; i++)
-            if (_bySlot.TryGetValue(cur[i].Slot, out var p) && Interpolates(p, cur[i]))
+        {
+            var a = cur[i];
+            var curRoot = FieldTransform(a.World);
+            _curRoots[i] = curRoot;
+            _rootStatic[i] = false;
+            if (!hasPrev || Cut || !_bySlot.TryGetValue(a.Slot, out var p) || p.Id != a.Id)
+                continue;
+            var prevRoot = FieldTransform(p.World);
+            var prevRot = prevRoot.Rotation;
+            var curRot = curRoot.Rotation;
+            if (Vector3.Distance(prevRoot.Origin, curRoot.Origin) <= maxDist && Quaternion.Angle(prevRot, curRot) <= maxDeg)
+            {
                 _previousOf[i] = p;
+                _prevRoots[i] = prevRoot;
+                _prevRots[i] = prevRot;
+                _curRots[i] = curRot;
+                if (prevRoot.Origin == curRoot.Origin
+                    && prevRot.x == curRot.x && prevRot.y == curRot.y && prevRot.z == curRot.z && prevRot.w == curRot.w)
+                {
+                    _rootStatic[i] = true;
+                    _staticInterpRoots[i] = new Transform3D(new Basis(curRot), curRoot.Origin);
+                }
+            }
+        }
         return _previousOf;
     }
 
@@ -463,27 +558,60 @@ public sealed class GameStateView
 
     /// <summary>
     /// The characters this frame (by slot), interpolated where the same character was there an
-    /// update before. The list is reused: valid until the next call.
+    /// update before. Built once per frame (or snapshot/camera state change) and handed out as a
+    /// read-only view shared by every caller in that frame.
     /// </summary>
-    public List<ActorFrame> Actors()
+    public ActorFrameList Actors()
     {
-        _frames.Clear();
         if (Current == null)
-            return _frames;
+            return ActorFrameList.Empty;
+        int frame = FrameOverride >= 0 ? FrameOverride : Time.frameCount;
+        bool own = OwnCamera;
+        if (_cachedActors != null
+            && _cachedFrame == frame
+            && _cachedDecoded == Decoded
+            && ReferenceEquals(_cachedCurrent, Current)
+            && ReferenceEquals(_cachedPrevious, Previous)
+            && _cachedAlpha == Alpha
+            && _cachedOwnCamera == own
+            && _cachedCut == Cut)
+        {
+            return _cachedActors;
+        }
         var prev = PreviousOf();
         var cur = Current.Actors;
-        bool own = OwnCamera;
         int magic = Current.Effects.Magic;
+        _useB = !_useB;
+        var list = _useB ? _framesB : _framesA;
+        var view = _useB ? _viewB : _viewA;
+        list.Clear();
+        if (list.Capacity < cur.Count) list.Capacity = cur.Count;
+        float alpha = Alpha;
         for (int i = 0; i < cur.Count; i++)
         {
             var a = cur[i];
-            var root = FieldTransform(a.World);
             var p = prev[i];
-            if (p != null)
-                root = FieldTransform(p.World).InterpolateWith(root, Alpha);
-            _frames.Add(new ActorFrame(a, p, root, Shows(a, magic, own), Alpha));
+            Transform3D root;
+            if (p == null)
+                root = _curRoots[i];
+            else if (_rootStatic[i])
+                root = _staticInterpRoots[i];
+            else
+                root = new Transform3D(
+                    new Basis(Quaternion.Slerp(_prevRots[i], _curRots[i], alpha)),
+                    Vector3.Lerp(_prevRoots[i].Origin, _curRoots[i].Origin, alpha));
+            list.Add(new ActorFrame(a, p, root, Shows(a, magic, own), alpha));
         }
-        return _frames;
+        _cachedActors = view;
+        _cachedFrame = frame;
+        _cachedDecoded = Decoded;
+        _cachedCurrent = Current;
+        _cachedPrevious = Previous;
+        _cachedAlpha = alpha;
+        _cachedOwnCamera = own;
+        _cachedCut = Cut;
+        ActorsRebuildCount++;
+        return view;
     }
 }
 }
