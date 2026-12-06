@@ -200,7 +200,10 @@ or `on_key` takes the mouse where it is drawn: a click on it never walks the par
 
 **Cost.** The view rebuilds only what changed: a window's layout when its place, its size or its elements' kinds
 changed, an element's content when its text or value changed. Calling `ffxu.ui.window` each update with the same spec
-costs the comparison and no UI work. **UI budget:** a mod makes 300 `ffxu.ui.*` calls a frame at most; past that it
+costs the comparison and no UI work, but building the spec's tables in Lua still counts against the handler's budget
+(2 ms for `frame`, 4 ms for `update` and the other events): on a busy machine a large window rebuilt every update can trip it. Rebuild when what the
+window shows changes (keep the last values and compare, as `samples/mods/widgets` and FFXU's own counter do), or
+change one element with `ffxu.ui.set`. **UI budget:** a mod makes 300 `ffxu.ui.*` calls a frame at most; past that it
 stops ("more than 300 UI calls this frame (its UI budget)"), and a `pcall` doesn't catch it.
 
 ### Keys
