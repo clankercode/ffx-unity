@@ -9,7 +9,8 @@ namespace FFXU.Modding
     /// <summary>
     /// Stops a mod's Lua call that runs past its budget, so a runaway loop can't hang a frame. MoonSharp asks an attached
     /// debugger <see cref="IsPauseRequested"/> before every instruction; this one counts them, reads the clock every
-    /// <see cref="ClockEvery"/>, and once the call is over its time or instruction limit throws a
+    /// <see cref="ClockEvery"/>, and once the call is over its time (having done at least <see cref="FreeSteps"/> of work)
+    /// or its instruction limit throws a
     /// <see cref="ScriptRuntimeException"/> at every following instruction. A <c>pcall</c> in the mod catches the first
     /// throw at most for its own level: each later instruction throws again, so the call unwinds to FFXU, which then
     /// disables the mod. Outside a call (<see cref="Begin"/> not called) nothing is limited.
@@ -20,6 +21,11 @@ namespace FFXU.Modding
         public const int ClockEvery = 256;
         /// <summary>An instruction limit far above any budget's time, in case the clock is not moving.</summary>
         public const long MostInstructions = 50_000_000;
+        /// <summary>The work (in <see cref="Steps"/>) a call may always do, however long the clock says it took: a call
+        /// that has done less was held up by the host (a garbage collection, the JIT compiling a path, a loaded CPU), not
+        /// by its own work, and is not stopped for it (lane B91: a GC pause on a busy box stopped a 200-instruction
+        /// update). An endless loop passes this in well under a millisecond.</summary>
+        public const long FreeSteps = 20_000;
 
         private static readonly DebuggerAction Run = new DebuggerAction { Action = DebuggerAction.ActionType.Run };
         private static readonly List<DynamicExpression> NoWatches = new List<DynamicExpression>();
@@ -55,7 +61,7 @@ namespace FFXU.Modding
         {
             if (!_active) return;
             _nativeChecks++;
-            if (!Tripped && Stopwatch.GetTimestamp() < _deadline) return;
+            if (!Tripped && (Steps < FreeSteps || Stopwatch.GetTimestamp() < _deadline)) return;
             Tripped = true;
             throw Over();
         }
@@ -67,7 +73,7 @@ namespace FFXU.Modding
             ++_instructions;
             if (--_untilClock > 0 && _instructions < _limit) return false;
             _untilClock = ClockEvery;
-            if (_instructions < _limit && Stopwatch.GetTimestamp() < _deadline) return false;
+            if (_instructions < _limit && (Steps < FreeSteps || Stopwatch.GetTimestamp() < _deadline)) return false;
             Tripped = true;
             throw Over();
         }
