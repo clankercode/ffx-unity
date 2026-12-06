@@ -119,6 +119,9 @@ entry, move it into that lane's brief and delete it here.
     `NativeCapsStopHugeAllocationsAndPatternDos`) failed under machine load during B74's EditMode run (2026-12-06),
     then passed; by 12:00 it had failed four times that day, always passing on a rerun. Count steps or instructions
     instead of time, or widen the budget.
+  - **Shop state for Lua mods** (lane B102 `shop`, 2026-12-06): `ShopState`, `ShopModel` and `ShopDriver` are split
+    out from `ShopView` (`Runtime/UI/Shop/`); expose read-only shop state (`ffxu.state.shop`) and UI replacement
+    hooks once the Lua UI API (B91) lands.
 
 - **IL2CPP for production builds only (the owner, 2026-12-06)** (lane B78 `il2cpp`, landed 45fafb49). The owner:
   "Any builds we have to do often should use the fastest build method. We can use the IL2CPP backend for

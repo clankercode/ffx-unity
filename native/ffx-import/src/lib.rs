@@ -413,11 +413,11 @@ impl Importer {
             .map_err(|_| Error::Model(format!("{path}: not a character table")))
     }
 
-    /// The name of the battle command, item or monster ability `id` (the
-    /// battle menu's ids: `id >> 12` 2 an item, 3 a command, 4 and 6 a
+    /// The name of the battle command, item, monster ability or auto-ability
+    /// `id` (the menus' ids: `id >> 12` 2 an item, 3 a command, 4 and 6 a
     /// monster's, 8 an auto-ability (equipment's `0x8000 + a_ability` ID,
-    /// lane B80); the low 12 bits the record) in `language`, encoded (the
-    /// kernel tables' first string; docs/formats/kernel.md in ffx-rust);
+    /// lanes B80/B102); the low 12 bits the record) in `language`, encoded
+    /// (the kernel tables' first string; docs/formats/kernel.md in ffx-rust);
     /// `None` for an id of another kind or without a record.
     #[must_use]
     pub fn kernel_name(&self, language: &str, id: u16) -> Option<Vec<u8>> {
@@ -2374,6 +2374,9 @@ mod tests {
         // the first battle command is Attack
         let attack = imp.kernel_name("us", 0x3000).unwrap();
         assert_eq!(cs.decode(&attack), "Attack");
+        // auto-abilities (0x8000 + a_ability ID) have names; 0xff (empty slot) none
+        assert!(!cs.decode(&imp.kernel_name("us", 0x8000).unwrap()).is_empty());
+        assert_eq!(imp.kernel_name("us", 0x00ff), None);
         // gear names (MsWeaponName): w_name record 0 is each character's
         // strongest weapon; string k is character k's
         let w = |name, chr| cs.decode(&imp.weapon_name("us", name, chr, false).unwrap());
