@@ -210,6 +210,7 @@ namespace FFXU.Modding
             _state.Update = s.Update;
             _state.GameTime = s.GameTime;
             _state.Map = w.Map;
+            _state.Level = w.Level ?? "";
             _state.Speed = game.Speed;
             _state.Paused = game.IsPaused || w.Paused;
             _state.Battle = w.Battle;

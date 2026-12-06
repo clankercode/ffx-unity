@@ -722,5 +722,38 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
             var set = new HashSet<string>(flags.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries));
             Assert.That(UserSettings.ModsForRun(saved, _ => null, set.Contains, automated), Is.EqualTo(on));
         }
+
+        [Test]
+        public void RoomStateExposesIdLevelKeyAndNameReadOnly()
+        {
+            _state.Map = 43;
+            _state.MapName = "Kilika - Dock";
+            _state.Level = "/map/ptkl/ptkl01/";
+            Write("room-probe", @"
+local function show(tag)
+  local r = ffxu.state.room
+  ffxu.log(tag .. ':' .. r.id .. '|' .. r.level .. '|' .. r.key .. '|' .. r.name)
+end
+show('init')
+ffxu.log('ro1=' .. tostring(pcall(function() ffxu.state.room.id = 99 end)))
+ffxu.log('ro2=' .. tostring(pcall(function() ffxu.state.room.level = '/x/' end)))
+ffxu.log('ro3=' .. tostring(pcall(rawset, ffxu.state.room, 'key', 'hack')))
+ffxu.on('update', function() show('upd') end)");
+            var host = Load();
+            Assert.That(host.Find("room-probe").Running, Is.True, host.Find("room-probe").Error);
+
+            _state.Map = 53;
+            _state.MapName = "Kilika - Ruined Square";
+            _state.Level = "/map/ptkl/ptkl10/";
+            _state.Update = 2;
+            host.Fire(ModEvent.Update);
+
+            var logs = _services.Logs("room-probe");
+            Assert.That(logs, Does.Contain("init:43|/map/ptkl/ptkl01/|ptkl01|Kilika - Dock"));
+            Assert.That(logs, Does.Contain("ro1=false"));
+            Assert.That(logs, Does.Contain("ro2=false"));
+            Assert.That(logs, Does.Contain("ro3=false"));
+            Assert.That(logs, Does.Contain("upd:53|/map/ptkl/ptkl10/|ptkl10|Kilika - Ruined Square"));
+        }
     }
 }

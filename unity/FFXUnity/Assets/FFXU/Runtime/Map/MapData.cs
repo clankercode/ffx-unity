@@ -56,6 +56,17 @@ namespace FFXU.Runtime.RoomMap
         public static Vector3 World(float x, float y, float z) => GameStateView.FieldPoint(new Vector3(x, y, z));
 
         /// <summary>
+        /// Short room key from a full level path (e.g. <c>"/map/ptkl/ptkl10/"</c> -&gt; <c>"ptkl10"</c>).
+        /// </summary>
+        public static string ShortLevel(string? level)
+        {
+            if (string.IsNullOrWhiteSpace(level)) return "";
+            string trimmed = level!.Trim().TrimEnd('/', '\\');
+            int slash = trimmed.LastIndexOfAny(new[] { '/', '\\' });
+            return slash >= 0 ? trimmed.Substring(slash + 1) : trimmed;
+        }
+
+        /// <summary>
         /// Parses the level's game data for the event of <paramref name="map"/> (the first event with a script
         /// when no event has that number). Returns null for an empty or unusable answer.
         /// </summary>
