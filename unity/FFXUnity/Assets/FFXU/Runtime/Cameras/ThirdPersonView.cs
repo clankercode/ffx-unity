@@ -1,13 +1,14 @@
-// FFXU (lanes B41, B104): the third-person camera's distance steps, the Free camera's field of view, and
+// FFXU (lanes B41, B104, B115): the third-person camera's distance steps, the Free camera's field of view, and
 // what the see-through fade needs; pure, for the tests.
 #nullable enable
 using UnityEngine;
 
 namespace FFXU.Runtime.Cameras
 {
-    /// <summary>How much of the third-person view the see-through fade covers (lane B104): Small (~20%), Half the view
-    /// (~50%, default), Large (~75%).</summary>
-    public enum SeeThroughSize { Small, Half, Large }
+    /// <summary>How wide the third-person see-through circle is around the leader (lane B115): Small (4 leader heights),
+    /// Normal (6 leader heights, default), Large (9 leader heights), each clamped on screen so Large never covers more
+    /// than B104's Small (20% of the view). Enum ordinals (0, 1, 2) match B104's Small / Half / Large.</summary>
+    public enum SeeThroughSize { Small, Normal, Large }
 
     public static class ThirdPersonView
     {
@@ -40,20 +41,76 @@ namespace FFXU.Runtime.Cameras
         public const float SeeFloorHeights = .15f, SeeFloorBandHeights = .25f, SeeFloorUpMin = .45f, SeeFloorUpMax = .65f;
 
         /// <summary>Operations-menu labels for <see cref="SeeThroughSize"/>.</summary>
-        public static readonly string[] SeeSizeNames = { "Small", "Half the view", "Large" };
+        public static readonly string[] SeeSizeNames = { "Small", "Normal", "Large" };
 
-        /// <summary>Share of the visible screen area covered by the fade for <paramref name="size"/>.</summary>
-        public static float SeeScreenShare(SeeThroughSize size) => size switch
+        /// <summary>Parses a <see cref="SeeThroughSize"/> name (case-insensitive); maps B104's "Half the view" / "Half"
+        /// to <see cref="SeeThroughSize.Normal"/>, "Small" to Small and "Large" to Large. Blank or unknown values return
+        /// <paramref name="fallback"/>.</summary>
+        public static SeeThroughSize ParseSeeThroughSize(string? value, SeeThroughSize fallback = SeeThroughSize.Normal)
         {
-            SeeThroughSize.Small => .20f,
-            SeeThroughSize.Large => .75f,
-            _ => .50f,
+            if (string.IsNullOrWhiteSpace(value)) return fallback;
+            switch (value.Trim().ToLowerInvariant())
+            {
+                case "small":
+                case "0":
+                    return SeeThroughSize.Small;
+                case "normal":
+                case "half":
+                case "half the view":
+                case "half-the-view":
+                case "half_the_view":
+                case "1":
+                    return SeeThroughSize.Normal;
+                case "large":
+                case "2":
+                    return SeeThroughSize.Large;
+                default:
+                    return fallback;
+            }
+        }
+
+        /// <summary>Circle diameter at the leader's distance, in leader heights (lane B115): Small 4×, Normal 6×, Large 9×.</summary>
+        public static float SeeDiameterHeights(SeeThroughSize size) => size switch
+        {
+            SeeThroughSize.Small => 4f,
+            SeeThroughSize.Large => 9f,
+            _ => 6f,
         };
 
-        /// <summary>NDC semi-axis of an aspect-matched ellipse covering <paramref name="screenShare"/> of the viewport
-        /// (area π r² / 4 = share, so r = sqrt(4 * share / π); 0 when off).</summary>
-        public static float SeeScreenRadius(float screenShare) =>
-            screenShare <= 0 ? 0 : Mathf.Sqrt(4f * screenShare / Mathf.PI);
+        /// <summary>Upper limit on the share of the visible screen area covered by the circle when zoomed in: Small 6%,
+        /// Normal 11%, Large 20% (B104's Small, so even Large never exceeds it while all three stay distinct).</summary>
+        public static float SeeMaxScreenShare(SeeThroughSize size) => size switch
+        {
+            SeeThroughSize.Small => .06f,
+            SeeThroughSize.Large => .20f,
+            _ => .11f,
+        };
+
+        /// <summary>Minimum circle radius in half-height units (scaled by min(1, aspect) for portrait windows), so a
+        /// wall right in front of the leader never stays opaque at extreme zoom-out or wide field of view.</summary>
+        public const float SeeMinScreenRadius = .08f;
+
+        private static bool Finite(Vector3 v) => float.IsFinite(v.x) && float.IsFinite(v.y) && float.IsFinite(v.z);
+
+        /// <summary>On-screen circle radius in half-height units (1 = half the viewport height, round in pixels at every
+        /// aspect ratio) for a circle of <paramref name="diameterHeights"/> leader heights at depth
+        /// <paramref name="chestDepth"/>, clamped between <see cref="SeeMinScreenRadius"/> and the circle covering
+        /// <paramref name="maxScreenShare"/> of the viewport (0 when off).</summary>
+        public static float SeeCircleRadius(float diameterHeights, float leaderHeight, float chestDepth, float tanY,
+            float aspect, float maxScreenShare)
+        {
+            if (!float.IsFinite(diameterHeights) || !float.IsFinite(leaderHeight) || !float.IsFinite(chestDepth)
+                || !float.IsFinite(tanY) || !float.IsFinite(aspect) || !float.IsFinite(maxScreenShare)
+                || diameterHeights <= 0 || leaderHeight <= 0 || chestDepth <= 1e-2f || tanY <= 1e-5f || aspect <= 0
+                || maxScreenShare <= 0)
+                return 0;
+            float worldRadius = diameterHeights * .5f * leaderHeight / (chestDepth * tanY);
+            float edgeLimit = Mathf.Min(1f, aspect);
+            float maxRadius = Mathf.Min(Mathf.Sqrt(4f * maxScreenShare * aspect / Mathf.PI), edgeLimit);
+            float minRadius = Mathf.Min(SeeMinScreenRadius * edgeLimit, maxRadius);
+            float radius = Mathf.Clamp(worldRadius, minRadius, maxRadius);
+            return float.IsFinite(radius) ? radius : 0;
+        }
 
         /// <summary>The six shader vectors fed to <c>SeeThrough.hlsl</c> and evaluated by <see cref="SeeThroughKeep"/>.</summary>
         public readonly struct SeeThroughFrame
@@ -68,28 +125,39 @@ namespace FFXU.Runtime.Cameras
             public static SeeThroughFrame Off => default;
         }
 
-        /// <summary>Builds the per-camera see-through vectors for an aspect-matched on-screen ellipse centred on
-        /// <paramref name="chest"/>, stopping a margin short of it and keeping upward-facing floor near or below
-        /// <paramref name="feetY"/> whole.</summary>
+        /// <summary>Builds the per-camera see-through vectors for a pixel-round on-screen circle centred on
+        /// <paramref name="chest"/>, sized to <paramref name="diameterHeights"/> leader heights at the leader's depth
+        /// and clamped to <paramref name="maxScreenShare"/> of the viewport, stopping a margin short of the chest and
+        /// keeping upward-facing floor near or below <paramref name="feetY"/> whole.</summary>
         public static SeeThroughFrame MakeSeeThrough(Vector3 eye, Vector3 right, Vector3 up, Vector3 forward,
-            float verticalFovDegrees, float aspect, Vector3 chest, float feetY, float leaderHeight, float screenShare,
-            float keep = SeeKeep, float edgeShare = SeeEdge)
+            float verticalFovDegrees, float aspect, Vector3 chest, float feetY, float leaderHeight,
+            float diameterHeights, float maxScreenShare, float keep = SeeKeep, float edgeShare = SeeEdge)
         {
-            float radius = SeeScreenRadius(screenShare);
-            if (radius <= 0 || leaderHeight <= 0 || verticalFovDegrees <= 0 || aspect <= 0) return SeeThroughFrame.Off;
+            if (!Finite(eye) || !Finite(right) || !Finite(up) || !Finite(forward) || !Finite(chest)
+                || !float.IsFinite(feetY) || !float.IsFinite(verticalFovDegrees) || !float.IsFinite(aspect)
+                || !float.IsFinite(leaderHeight) || !float.IsFinite(diameterHeights) || !float.IsFinite(maxScreenShare)
+                || !float.IsFinite(keep) || !float.IsFinite(edgeShare)
+                || diameterHeights <= 0 || maxScreenShare <= 0 || leaderHeight <= 0
+                || verticalFovDegrees <= 0 || verticalFovDegrees >= 180f || aspect <= 0)
+                return SeeThroughFrame.Off;
+            if (forward.sqrMagnitude <= 1e-8f || right.sqrMagnitude <= 1e-8f || up.sqrMagnitude <= 1e-8f)
+                return SeeThroughFrame.Off;
             var f = forward.normalized;
-            float zc = Vector3.Dot(chest - eye, f);
-            if (zc <= 1e-2f) return SeeThroughFrame.Off;
-            float tanY = Mathf.Tan(verticalFovDegrees * .5f * Mathf.Deg2Rad);
-            float tanX = tanY * aspect;
-            if (tanY <= 1e-5f || tanX <= 1e-5f) return SeeThroughFrame.Off;
-            var rx = right.normalized / tanX;
-            var uy = up.normalized / tanY;
             var dChest = chest - eye;
-            float cx = Vector3.Dot(dChest, rx) / zc;
-            float cy = Vector3.Dot(dChest, uy) / zc;
+            float zc = Vector3.Dot(dChest, f);
+            if (!float.IsFinite(zc) || zc <= 1e-2f) return SeeThroughFrame.Off;
             float margin = leaderHeight * SeeMarginHeights;
             float stop = zc - margin;
+            if (!float.IsFinite(stop) || stop <= 1e-3f) return SeeThroughFrame.Off;
+            float tanY = Mathf.Tan(verticalFovDegrees * .5f * Mathf.Deg2Rad);
+            if (!float.IsFinite(tanY) || tanY <= 1e-5f) return SeeThroughFrame.Off;
+            float radius = SeeCircleRadius(diameterHeights, leaderHeight, zc, tanY, aspect, maxScreenShare);
+            if (!(radius > 0)) return SeeThroughFrame.Off;
+            var rx = right.normalized / tanY;
+            var uy = up.normalized / tanY;
+            float cx = Vector3.Dot(dChest, rx) / zc;
+            float cy = Vector3.Dot(dChest, uy) / zc;
+            if (!float.IsFinite(cx) || !float.IsFinite(cy)) return SeeThroughFrame.Off;
             float floorY = feetY + leaderHeight * SeeFloorHeights;
             float floorBand = leaderHeight * SeeFloorBandHeights;
             return new SeeThroughFrame(
@@ -101,17 +169,24 @@ namespace FFXU.Runtime.Cameras
                 new Vector4(keep, edgeShare, SeeFloorUpMin, SeeFloorUpMax));
         }
 
-        /// <summary>How much of a point stays drawn (1 outside the on-screen ellipse, at or behind the leader less the
+        /// <summary>Convenience overload taking a <see cref="SeeThroughSize"/> preset.</summary>
+        public static SeeThroughFrame MakeSeeThrough(Vector3 eye, Vector3 right, Vector3 up, Vector3 forward,
+            float verticalFovDegrees, float aspect, Vector3 chest, float feetY, float leaderHeight,
+            SeeThroughSize size, float keep = SeeKeep, float edgeShare = SeeEdge) =>
+            MakeSeeThrough(eye, right, up, forward, verticalFovDegrees, aspect, chest, feetY, leaderHeight,
+                SeeDiameterHeights(size), SeeMaxScreenShare(size), keep, edgeShare);
+
+        /// <summary>How much of a point stays drawn (1 outside the on-screen circle, at or behind the leader less the
         /// margin, or on upward-facing floor near or below the leader's feet; down to <see cref="SeeKeep"/> at the
         /// centre); as the shader computes it.</summary>
         public static float SeeThroughKeep(Vector3 w, Vector3 n, in SeeThroughFrame frame)
         {
             float radius = frame.From.w;
-            if (radius <= 0) return 1;
+            if (!(radius > 0)) return 1;
             var v = w - new Vector3(frame.From.x, frame.From.y, frame.From.z);
             float z = Vector3.Dot(v, new Vector3(frame.Fwd.x, frame.Fwd.y, frame.Fwd.z));
             float stop = frame.Fwd.w;
-            if (z <= 1e-3f || z >= stop) return 1;
+            if (!(z > 1e-3f && z < stop)) return 1;
             var screen = new Vector2(
                 Vector3.Dot(v, new Vector3(frame.Right.x, frame.Right.y, frame.Right.z)),
                 Vector3.Dot(v, new Vector3(frame.Up.x, frame.Up.y, frame.Up.z))) / z;

@@ -1173,7 +1173,7 @@ namespace FFXU.Runtime
                     string tag = $"m{State!.World.Map}-{look}-y{Mathf.RoundToInt(yaw):000}";
                     if (allSizes)
                     {
-                        foreach (var (sz, suffix) in new[] { (SeeThroughSize.Small, "small"), (SeeThroughSize.Half, "half"), (SeeThroughSize.Large, "large") })
+                        foreach (var (sz, suffix) in new[] { (SeeThroughSize.Small, "small"), (SeeThroughSize.Normal, "normal"), (SeeThroughSize.Large, "large") })
                         {
                             CameraModes.SeeThroughSize = sz;
                             yield return Frames(3);
