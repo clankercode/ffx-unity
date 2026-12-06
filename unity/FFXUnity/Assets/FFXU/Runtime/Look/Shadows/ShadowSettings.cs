@@ -83,27 +83,32 @@ namespace FFXU.Runtime.Looks
         /// Off) gets the level's size, cascades and distance, and restores its shipped values on Off. The light and the
         /// keyword follow in <see cref="ShadowView"/> (Off turns them off immediately).
         /// </summary>
+        private static readonly int ApplySlot = LiveLookProfile.Register("FFXU.LiveLook.Shadows");
+
         public static void Apply(UserSettings s, UniversalRenderPipelineAsset? urp)
         {
-            Quality = Effective(s.Shadows, LiveLook.Classic);
-            if (urp != null && !ReferenceEquals(_shippedAsset, urp)) { _shippedAsset = urp; _shipped = new PipelineShadows(urp); }
-            if (Quality == ShadowLevel.Off)
+            using (LiveLookProfile.Enter(ApplySlot))
             {
-                if (urp != null && ReferenceEquals(_shippedAsset, urp)) _shipped.Restore(urp);
-                ShadowView.ApplyOff();
-                return;
+                Quality = Effective(s.Shadows, LiveLook.Classic);
+                if (urp != null && !ReferenceEquals(_shippedAsset, urp)) { _shippedAsset = urp; _shipped = new PipelineShadows(urp); }
+                if (Quality == ShadowLevel.Off)
+                {
+                    if (urp != null && ReferenceEquals(_shippedAsset, urp)) _shipped.Restore(urp);
+                    ShadowView.ApplyOff();
+                    return;
+                }
+                if (urp == null) return;
+                var l = For(Quality);
+                urp.mainLightShadowmapResolution = l.Resolution;
+                urp.shadowCascadeCount = l.Cascades;
+                urp.shadowDistance = l.Distance;
+                urp.cascade2Split = .2f;
+                urp.cascade4Split = new Vector3(.067f, .2f, .467f);
+                urp.cascadeBorder = .1f;
+                urp.shadowDepthBias = 1f;
+                urp.shadowNormalBias = 1f;
+                Soft = l.Soft;
             }
-            if (urp == null) return;
-            var l = For(Quality);
-            urp.mainLightShadowmapResolution = l.Resolution;
-            urp.shadowCascadeCount = l.Cascades;
-            urp.shadowDistance = l.Distance;
-            urp.cascade2Split = .2f;
-            urp.cascade4Split = new Vector3(.067f, .2f, .467f);
-            urp.cascadeBorder = .1f;
-            urp.shadowDepthBias = 1f;
-            urp.shadowNormalBias = 1f;
-            Soft = l.Soft;
         }
 
         internal static SoftShadowQuality Soft { get; private set; } = SoftShadowQuality.High;
