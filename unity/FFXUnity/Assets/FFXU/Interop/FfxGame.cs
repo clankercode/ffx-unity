@@ -171,8 +171,12 @@ namespace FFXU.Interop
         private static readonly byte[] KAge = Encoding.ASCII.GetBytes("\"age\":");
         private static readonly byte[] KInterval = Encoding.ASCII.GetBytes("\"interval\":");
 
-        private static bool TryParseTiming(ReadOnlySpan<byte> json, SnapshotTiming into)
+        internal static bool TryParseTiming(ReadOnlySpan<byte> json, SnapshotTiming into)
         {
+            while (json.Length > 0 && IsJsonSpace(json[0])) json = json.Slice(1);
+            while (json.Length > 0 && IsJsonSpace(json[json.Length - 1])) json = json.Slice(0, json.Length - 1);
+            if (json.Length < 2 || json[0] != (byte)'{' || json[json.Length - 1] != (byte)'}')
+                return false;
             if (!TryFieldInt64(json, KUpdate, out long u)
                 || !TryFieldInt64(json, KPrevUpdate, out long pu)
                 || !TryFieldInt64(json, KTimestamp, out long ts)
@@ -187,13 +191,25 @@ namespace FFXU.Interop
             return true;
         }
 
+        private static bool IsJsonSpace(byte b) =>
+            b == (byte)' ' || b == (byte)'\t' || b == (byte)'\r' || b == (byte)'\n';
+
+        private static bool IsJsonValueEnd(byte b) =>
+            b == (byte)',' || b == (byte)'}' || IsJsonSpace(b);
+
         private static bool TryFieldInt64(ReadOnlySpan<byte> json, ReadOnlySpan<byte> key, out long value)
         {
             int i = json.IndexOf(key);
             if (i < 0) { value = 0; return false; }
             var tail = json.Slice(i + key.Length);
-            while (tail.Length > 0 && (tail[0] == (byte)' ' || tail[0] == (byte)'\t')) tail = tail.Slice(1);
-            return System.Buffers.Text.Utf8Parser.TryParse(tail, out value, out _);
+            while (tail.Length > 0 && IsJsonSpace(tail[0])) tail = tail.Slice(1);
+            if (!System.Buffers.Text.Utf8Parser.TryParse(tail, out value, out int consumed)
+                || consumed <= 0 || consumed >= tail.Length || !IsJsonValueEnd(tail[consumed]))
+            {
+                value = 0;
+                return false;
+            }
+            return true;
         }
 
         private static bool TryFieldDouble(ReadOnlySpan<byte> json, ReadOnlySpan<byte> key, out double value)
@@ -201,8 +217,15 @@ namespace FFXU.Interop
             int i = json.IndexOf(key);
             if (i < 0) { value = 0; return false; }
             var tail = json.Slice(i + key.Length);
-            while (tail.Length > 0 && (tail[0] == (byte)' ' || tail[0] == (byte)'\t')) tail = tail.Slice(1);
-            return System.Buffers.Text.Utf8Parser.TryParse(tail, out value, out _);
+            while (tail.Length > 0 && IsJsonSpace(tail[0])) tail = tail.Slice(1);
+            if (!System.Buffers.Text.Utf8Parser.TryParse(tail, out value, out int consumed)
+                || consumed <= 0 || consumed >= tail.Length || !IsJsonValueEnd(tail[consumed])
+                || !double.IsFinite(value))
+            {
+                value = 0;
+                return false;
+            }
+            return true;
         }
 
         public SnapshotPair Snapshots(ref byte[] previous, ref byte[] current) => SnapshotsHeld(ref previous, ref current);
