@@ -135,8 +135,9 @@ tools/test-box.sh (not published) --host local-box run --headless -- --shadow --
     --shadow-strict --shadow-seconds=120 --devsave=7 --language=en --assume-focus
 ```
 
-`--shadow-plant=N` flips the first integer add from instruction N on, and the
-run must then fail under `--shadow-strict`.
+`--shadow-plant=N` flips bit 0 of the first two-operand integer result (logic,
+arithmetic, compare, bit test) from instruction N on, and the run must then fail
+under `--shadow-strict`.
 
 Tests: `AtelVmTests` (opcodes on synthetic workers, x87 cases, signal queue
 order, level call/return slots) and `AtelReplayTests`, which replays
