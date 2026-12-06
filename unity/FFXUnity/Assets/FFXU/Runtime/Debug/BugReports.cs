@@ -716,6 +716,8 @@ namespace FFXU.Runtime
             {
                 if (_held) host.HoldPause(PauseOwner, false);
                 host.Capture(this, false);
+                // Keep Enter (from Ctrl+Enter) or Esc held at close from firing Confirm/Cancel in the game on the next frame.
+                GameInput.BlockHeldInput();
             }
             _held = false;
             _shieldUntil = Time.frameCount + 1;
