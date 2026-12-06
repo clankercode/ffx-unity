@@ -86,6 +86,16 @@ const ID_EFFECT_TABLE_INDEX: u32 = 0x0130_1b00;
 const BTL_CHR_TOP: u32 = 0x0113_34d4;
 const BTL_ACTORS: u32 = 0x1f;
 const BTL_ACTOR_SIZE: u32 = 0xf90;
+/// Monster battle actor slots (`0x14..0x1c`) and their `BtlChr` fields (`ffx_battle::death`).
+const FIRST_MONSTER: u32 = 0x14;
+const MONSTER_SLOTS: usize = 8;
+const BTL_PRESENT: u32 = 0x010;
+const BTL_DEATH_PATTERN: u32 = 0x3f5;
+const BTL_DEATH_EFFECT_STARTED: u32 = 0x3f7;
+const BTL_DEATH_LOOK: u32 = 0x701;
+const BTL_DEATH_KIND: u32 = 0x702;
+const BTL_KO_STATE: u32 = 0xdcc;
+const BTL_ESCAPED: u32 = 0xdcd;
 /// `g_OpusBattle`: `+0x20` its units (0x100 bytes each), `u16 +0x34` how many.
 const OPUS_BATTLE: u32 = 0x012a_40c0;
 const UNIT_SIZE: u32 = 0x100;
@@ -437,6 +447,8 @@ struct State {
     seen: Seen,
     kept: Kept,
     owners: VecDeque<Arc<Owners>>,
+    /// Monster slots `0x14..0x1c` whose KO state (`+0xdcc`) already reached 2 in this battle.
+    boss_died: [bool; MONSTER_SLOTS],
 }
 
 /// Events kept while Unity does not ask (the oldest go first).
@@ -813,6 +825,79 @@ pub fn encode_owners(o: &Owners) -> Vec<u8> {
     out
 }
 
+/// Detects a monster that finished `MsSetDeath` (`+0xdcc == 2`) without calling `op_et_eff`
+/// (e.g. Sinspawn Geneaux, whose death pattern is 1), reading the game's `BtlChr` table strictly
+/// read-only so each battle slot maps directly to its own `g_ChrArray` character slot.
+fn observe_boss_deaths(m: &impl Read, in_battle: bool, snap_update: u32, s: &mut State) {
+    if !in_battle {
+        s.boss_died = [false; MONSTER_SLOTS];
+        return;
+    }
+    let top = m.u32(BTL_CHR_TOP);
+    if top == 0 {
+        s.boss_died = [false; MONSTER_SLOTS];
+        return;
+    }
+    let update = snap_update.saturating_sub(1);
+    for offset in 0..MONSTER_SLOTS {
+        let i = FIRST_MONSTER + u32::try_from(offset).unwrap_or(0);
+        let at = top.wrapping_add(i * BTL_ACTOR_SIZE);
+        let present = m.u8(at + BTL_PRESENT);
+        let ko = m.u8(at + BTL_KO_STATE);
+        if present == 0 || ko == 0 {
+            s.boss_died[offset] = false;
+            continue;
+        }
+        if ko != 2 || s.boss_died[offset] {
+            continue;
+        }
+        s.boss_died[offset] = true;
+        let pattern = m.u8(at + BTL_DEATH_PATTERN);
+        let eff_started = m.u8(at + BTL_DEATH_EFFECT_STARTED);
+        let look = m.u8(at + BTL_DEATH_LOOK);
+        let kind = m.u8(at + BTL_DEATH_KIND);
+        let escaped = m.u8(at + BTL_ESCAPED);
+        let native_seen = eff_started != 0
+            || s.seen
+                .deaths
+                .iter()
+                .any(|d| d.actor == i && snap_update.wrapping_sub(d.update) <= 8);
+        if trace() || death_trace() {
+            eprintln!(
+                "fx-trace boss-ko update={update} actor={i:#x} present={present} ko={ko} pattern={pattern} eff={eff_started} look={look} kind={kind} escaped={escaped} native={native_seen}"
+            );
+        }
+        // Only genuine HP-0 deaths that disappear from the field without a native effect:
+        // never escapes (`+0xdcd`), bribes/ejects/warps (`+0x701` / `+0x702 != 1`), or
+        // stay-on-field story bosses (`+0x3f5 == 0`).
+        if native_seen || escaped != 0 || kind != 1 || look != 0 || pattern == 0 {
+            continue;
+        }
+        let chr = m.u32(at);
+        let slot = if chr != 0 { slot_of(m, chr) } else { -1 };
+        if slot < 0 {
+            continue;
+        }
+        let event = Event {
+            kind: EVENT_DEATH,
+            update,
+            slot,
+            id: u32::from(m.u16(chr)),
+            a: i,
+            b: u32::from(pattern),
+            c: 0,
+            d: 0,
+            position: [
+                m.f32(chr + CHR_POS),
+                m.f32(chr + CHR_POS + 4),
+                m.f32(chr + CHR_POS + 8),
+            ],
+            serial: 0,
+        };
+        push(s, event);
+    }
+}
+
 /// Registers the observer that names each update's draws on the game
 /// `shared` (the boot's; only while the effect capture is on). Like
 /// `fxowner`, it runs on the game's main thread at the boundary of the
@@ -821,16 +906,19 @@ pub fn observe(shared: &Arc<Shared>) {
     let weak: Weak<Shared> = Arc::downgrade(shared);
     shared.observers.add(Arc::new(move |snap| {
         let Some(shared) = weak.upgrade() else { return };
-        if !shared.vfx.enabled() {
-            return;
-        }
-        let Some(frame) = shared.vfx.frame(snap.update) else {
-            return;
-        };
         let m = Live(shared.arena());
+        let frame = shared
+            .vfx
+            .enabled()
+            .then(|| shared.vfx.frame(snap.update))
+            .flatten();
         let mut guard = state();
         let s = &mut *guard;
         s.seen.forget(snap.update);
+        observe_boss_deaths(&m, snap.world.battle, snap.update, s);
+        let Some(frame) = frame else {
+            return;
+        };
         let any = !s.seen.walks.is_empty() || !s.seen.deaths.is_empty();
         let parts = if any {
             PartObjects::read(&m)
@@ -1190,5 +1278,120 @@ mod tests {
         assert_eq!((seen.walks.len(), seen.deaths.len()), (0, 1));
         seen.forget(11 + Seen::DEATH_UPDATES);
         assert!(seen.deaths.is_empty());
+    }
+
+    fn setup_btl_monster(
+        m: &mut Fake,
+        chr_base: u32,
+        top: u32,
+        actor: u32,
+        slot: u32,
+        id: u16,
+        pos: [f32; 3],
+    ) -> u32 {
+        m.put(CHR_ARRAY, &chr_base.to_le_bytes());
+        m.put(CHR_COUNT, &32u32.to_le_bytes());
+        m.put(BTL_CHR_TOP, &top.to_le_bytes());
+        let chr = chr_base + slot * CHR_SIZE;
+        m.put(chr, &id.to_le_bytes());
+        m.put(chr + CHR_POS, &pos[0].to_le_bytes());
+        m.put(chr + CHR_POS + 4, &pos[1].to_le_bytes());
+        m.put(chr + CHR_POS + 8, &pos[2].to_le_bytes());
+        let at = top + actor * BTL_ACTOR_SIZE;
+        m.put(at, &chr.to_le_bytes());
+        m.put(at + BTL_PRESENT, &[1]);
+        at
+    }
+
+    #[test]
+    fn boss_death_without_op_et_eff_maps_exact_character_slot_even_out_of_order() {
+        let mut m = Fake::default();
+        let (chr_base, top) = (0x0200_0000, 0x0300_0000);
+        // Multi-part / out-of-order: battler 0x14 owns slot 15, battler 0x15 owns slot 11.
+        let boss = setup_btl_monster(&mut m, chr_base, top, 0x14, 15, 0x1066, [1.0, 2.0, 3.0]);
+        let arm = setup_btl_monster(&mut m, chr_base, top, 0x15, 11, 0x1067, [4.0, 5.0, 6.0]);
+        m.put(boss + BTL_DEATH_PATTERN, &[1]);
+        m.put(boss + BTL_DEATH_KIND, &[1]);
+        m.put(arm + BTL_DEATH_PATTERN, &[3]);
+        m.put(arm + BTL_DEATH_KIND, &[1]);
+
+        let mut s = State::default();
+        // Alive: nothing emitted.
+        observe_boss_deaths(&m, true, 100, &mut s);
+        assert!(s.events.is_empty());
+
+        // Pending KO (+0xdcc == 1): still waiting for MsSetDeath.
+        m.put(boss + BTL_KO_STATE, &[1]);
+        observe_boss_deaths(&m, true, 101, &mut s);
+        assert!(s.events.is_empty());
+
+        // Arm dies natively (op_et_eff sets +0x3f7 = 1); boss finishes MsSetDeath (+0xdcc = 2) with no op_et_eff.
+        m.put(arm + BTL_KO_STATE, &[2]);
+        m.put(arm + BTL_DEATH_EFFECT_STARTED, &[1]);
+        m.put(boss + BTL_KO_STATE, &[2]);
+        observe_boss_deaths(&m, true, 102, &mut s);
+        assert_eq!(s.events.len(), 1);
+        let e = s.events.pop_front().unwrap();
+        assert_eq!((e.kind, e.update, e.slot, e.id, e.a, e.b, e.c, e.d), (EVENT_DEATH, 101, 15, 0x1066, 0x14, 1, 0, 0));
+        assert_eq!(e.position, [1.0, 2.0, 3.0]);
+
+        // Subsequent updates do not fire again.
+        observe_boss_deaths(&m, true, 103, &mut s);
+        assert!(s.events.is_empty());
+
+        // Reinforcement / revive reuses slot 0x14 (ko returns to 0, then dies again).
+        m.put(boss + BTL_KO_STATE, &[0]);
+        observe_boss_deaths(&m, true, 110, &mut s);
+        m.put(boss + BTL_KO_STATE, &[2]);
+        observe_boss_deaths(&m, true, 111, &mut s);
+        assert_eq!(s.events.len(), 1);
+    }
+
+    #[test]
+    fn escaped_bribed_ejected_stay_on_field_and_native_deaths_never_emit_fallback() {
+        let mut m = Fake::default();
+        let (chr_base, top) = (0x0200_0000, 0x0300_0000);
+        // 0x14: escaped (+0xdcd = 1)
+        let esc = setup_btl_monster(&mut m, chr_base, top, 0x14, 10, 0x1001, [0.0; 3]);
+        m.put(esc + BTL_KO_STATE, &[2]);
+        m.put(esc + BTL_DEATH_PATTERN, &[1]);
+        m.put(esc + BTL_DEATH_KIND, &[1]);
+        m.put(esc + BTL_ESCAPED, &[1]);
+        // 0x15: bribed (+0x702 = 2, +0x701 = 2)
+        let bribe = setup_btl_monster(&mut m, chr_base, top, 0x15, 11, 0x1002, [0.0; 3]);
+        m.put(bribe + BTL_KO_STATE, &[2]);
+        m.put(bribe + BTL_DEATH_PATTERN, &[1]);
+        m.put(bribe + BTL_DEATH_KIND, &[2]);
+        m.put(bribe + BTL_DEATH_LOOK, &[2]);
+        // 0x16: ejected (+0x702 = 2, +0x701 = 3)
+        let eject = setup_btl_monster(&mut m, chr_base, top, 0x16, 12, 0x1003, [0.0; 3]);
+        m.put(eject + BTL_KO_STATE, &[2]);
+        m.put(eject + BTL_DEATH_PATTERN, &[1]);
+        m.put(eject + BTL_DEATH_KIND, &[2]);
+        m.put(eject + BTL_DEATH_LOOK, &[3]);
+        // 0x17: story boss staying on field (+0x3f5 = 0)
+        let stay = setup_btl_monster(&mut m, chr_base, top, 0x17, 13, 0x1004, [0.0; 3]);
+        m.put(stay + BTL_KO_STATE, &[2]);
+        m.put(stay + BTL_DEATH_PATTERN, &[0]);
+        m.put(stay + BTL_DEATH_KIND, &[1]);
+        // 0x18: native op_et_eff already seen in seen.deaths even if +0x3f7 cleared
+        let native = setup_btl_monster(&mut m, chr_base, top, 0x18, 14, 0x1005, [0.0; 3]);
+        m.put(native + BTL_KO_STATE, &[2]);
+        m.put(native + BTL_DEATH_PATTERN, &[3]);
+        m.put(native + BTL_DEATH_KIND, &[1]);
+
+        let mut s = State::default();
+        s.seen.deaths.push_back(Death {
+            update: 199,
+            effect: 0x0001_0418,
+            actor: 0x18,
+            event: 7,
+        });
+        observe_boss_deaths(&m, true, 200, &mut s);
+        assert!(s.events.is_empty());
+
+        // Leaving battle resets boss_died so the next battle starts fresh.
+        observe_boss_deaths(&m, false, 201, &mut s);
+        assert_eq!(s.boss_died, [false; MONSTER_SLOTS]);
     }
 }
