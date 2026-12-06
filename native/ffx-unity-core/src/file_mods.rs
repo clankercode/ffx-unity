@@ -131,6 +131,21 @@ pub fn resolve_file_mods(roots: &[PathBuf], enabled_ids: &[String]) -> (Vec<Stri
         if !has_game_files(m) {
             continue;
         }
+        if let Some(root) = m.content()
+            && let Some(link) = std::fs::symlink_metadata(&root)
+                .is_ok_and(|md| md.file_type().is_symlink())
+                .then(|| root.clone())
+                .or_else(|| first_symlink(&root, 0))
+        {
+            // ffx-host's walk follows links: a link could serve files from outside the mod's
+            // folder, and a link loop recurses until the stack overflows at boot.
+            eprintln!(
+                "ffx mods: file mod {}: {} is a symbolic link; the mod's files are not loaded",
+                m.id,
+                link.display()
+            );
+            continue;
+        }
         let count = FileIndex::build(std::slice::from_ref(m)).len();
         if count == 0 {
             continue;
@@ -143,6 +158,28 @@ pub fn resolve_file_mods(roots: &[PathBuf], enabled_ids: &[String]) -> (Vec<Stri
         });
     }
     (ids, infos)
+}
+
+/// The first symbolic link under `dir` (not following links), or a too-deep tree as itself.
+fn first_symlink(dir: &Path, depth: usize) -> Option<PathBuf> {
+    if depth > 32 {
+        return Some(dir.to_path_buf());
+    }
+    let entries = std::fs::read_dir(dir).ok()?;
+    for e in entries.flatten() {
+        let Ok(kind) = e.file_type() else {
+            continue;
+        };
+        if kind.is_symlink() {
+            return Some(e.path());
+        }
+        if kind.is_dir()
+            && let Some(found) = first_symlink(&e.path(), depth + 1)
+        {
+            return Some(found);
+        }
+    }
+    None
 }
 
 /// Installs boot-time file mods through `ffx_host::mods::setup`, plus the dynamic live-override
@@ -576,6 +613,19 @@ mod tests {
         assert_eq!(infos[0].files, 1);
         assert_eq!(infos[1].id, "hybrid");
         assert_eq!(infos[1].files, 1);
+
+        // A file mod with a symbolic link anywhere under files/ is refused (escape or loop)
+        #[cfg(unix)]
+        {
+            write_file(
+                &mods.join("linked/mod.toml"),
+                b"id = \"linked\"\nname = \"Linked\"\n",
+            );
+            write_file(&mods.join("linked/files/ffx_ps2/a.bin"), b"1");
+            std::os::unix::fs::symlink(&mods, mods.join("linked/files/ffx_ps2/loop")).unwrap();
+            let (ids, _) = resolve_file_mods(std::slice::from_ref(&mods), &["linked".to_owned()]);
+            assert!(ids.is_empty(), "a mod with a symlink must not load");
+        }
 
         // Empty enabled list (e.g. --no-mods or automated run) resolves nothing
         let (none_ids, none_infos) = resolve_file_mods(std::slice::from_ref(&mods), &[]);
