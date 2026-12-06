@@ -16,6 +16,11 @@ namespace FFXU.Runtime.Saves
     /// the option is turned on, or when the game starts, is the baseline and is not copied. A change is copied once
     /// the file has looked the same for <see cref="SettleSeconds"/>, so a write in progress is never copied.
     /// The file is checked at most twice a second, from <see cref="Tick"/> on the main thread; the copy runs on a worker.
+    ///
+    /// Every running game shares the option (one file in the data folder), so two games on one folder both see each
+    /// new autosave (the owner, 2026-12-06: byte-identical pairs, and a copy that failed on a slot the other game had
+    /// just taken). The copy goes through <see cref="SaveLibrary.CopyAutosaveOnce"/>: under a lock between processes,
+    /// and skipped when that autosave's content was the last one kept, so each autosave write is copied once.
     /// </summary>
     public sealed class AutosaveKeeper
     {
@@ -27,10 +32,12 @@ namespace FFXU.Runtime.Saves
         private bool? _book; // the book the baseline belongs to (true: Classic)
         private Stamp _seen, _pending;
         private double _next, _pendingSince;
-        private Task<SaveEntry>? _copy;
+        private Task<SaveEntry?>? _copy;
 
         public event Action<string>? Notice;
         public int Copies { get; private set; }
+        /// <summary>Autosaves another game had already copied (skipped here).</summary>
+        public int Skipped { get; private set; }
         /// <summary>Whether <see cref="Tick"/> has anything to do (the caller can skip asking for the book).</summary>
         public bool Wants => _enabled || _copy != null;
         public bool Copying => _copy != null;
@@ -60,12 +67,17 @@ namespace FFXU.Runtime.Saves
             if (_copy is { IsCompleted: true } copy)
             {
                 _copy = null;
-                if (copy.IsCompletedSuccessfully)
+                if (copy.IsCompletedSuccessfully && copy.Result == null)
+                {
+                    Skipped++;
+                    Debug.Log("ffx: saves: autosave already copied by another game on this folder; not copied again");
+                }
+                else if (copy.IsCompletedSuccessfully)
                 {
                     Copies++;
                     string book = _copyClassic ? "Classic" : "Anywhere";
-                    Notice?.Invoke($"Autosave copied to {book} slot {copy.Result.Id}.");
-                    Debug.Log($"ffx: saves: autosave copied to {book} slot {copy.Result.Id}");
+                    Notice?.Invoke($"Autosave copied to {book} slot {copy.Result!.Id}.");
+                    Debug.Log($"ffx: saves: autosave copied to {book} slot {copy.Result!.Id}");
                 }
                 else
                 {
@@ -88,7 +100,7 @@ namespace FFXU.Runtime.Saves
             if (now - _pendingSince < SettleSeconds || !stamp.Exists) return;
             _seen = stamp;
             _copyClassic = classic;
-            _copy = Task.Run(() => _library.CopyAutosave(classic));
+            _copy = Task.Run(() => _library.CopyAutosaveOnce(classic));
         }
 
         private static bool ReadSetting(string path)

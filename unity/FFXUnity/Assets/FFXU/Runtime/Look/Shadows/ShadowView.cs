@@ -29,15 +29,23 @@ namespace FFXU.Runtime.Looks
                     var host = GameHost.Instance;
                     var world = StateView3D.Instance;
                     if (host == null || world == null || !host.Started || host.View.Current is not { } s) return;
+                    if (s.Look is not { Valid: true } look)
+                    {
+                        // Hold the current room's shadow state across transient invalid-Look frames so fallback cannot pop.
+                        if (_level.Length > 0 && world.MapLevel == _level) return;
+                        Tick(world.MapLevel, Vector3.zero, Vector3.zero, Vector3.one * .42f, WorldCamera(), Time.unscaledDeltaTime, false, world.LayersOnly);
+                        return;
+                    }
                     Vector3 toward = Vector3.zero, key = Vector3.zero;
-                    if (s.Look is { Valid: true } look && look.Lights.Count > 0)
+                    if (look.Lights.Count > 0)
                     {
                         var l = look.Lights[0];
                         toward = KeyLightDirection(l);
                         key = l.Colour * Mathf.Max(l.Level, 0);
                     }
-                    var ambient = s.Look is { Valid: true } a ? a.Ambient + a.CharacterAmbient : Vector3.one * .42f;
-                    Tick(world.MapLevel, toward, key, ambient, WorldCamera(), Time.unscaledDeltaTime);
+                    var ambient = look.Ambient + look.CharacterAmbient;
+                    bool hasClearKey = ShadowRule.HasClearKeyLight(toward, key, ambient);
+                    Tick(world.MapLevel, toward, key, ambient, WorldCamera(), Time.unscaledDeltaTime, hasClearKey, world.LayersOnly);
                 }
             }
         }
@@ -58,6 +66,9 @@ namespace FFXU.Runtime.Looks
             }
             var light = ExistingLight();
             if (light != null && light.shadows != LightShadows.None) light.shadows = LightShadows.None;
+            FallbackActive = false;
+            _layersOnly = false;
+            _fallbackPending = 0;
             _level = "";
         }
 
@@ -102,18 +113,27 @@ namespace FFXU.Runtime.Looks
         private static bool _lightConfigured;
         private static string _level = "";
         private static Vector3 _travel = Vector3.down;
-        private static float _strength;
-        private static bool _keyword, _logged;
+        private static float _strength, _fallbackPending;
+        private static bool _keyword, _logged, _layersOnly;
         private static IReadOnlyList<ClassicLibrary.Part>? _trimmedParts;
 
         /// <summary>The light now (after easing): for the self-check and the log.</summary>
         public static ShadowLight Current => new ShadowLight(_travel, _strength);
 
+        /// <summary>
+        /// True in Remastered (Shadows Low/High) when the current room cannot read well with real-time shadows
+        /// (no clear key light, 2D-layer-only room, or negligible strength) so <see cref="GroundShadowView"/> takes over
+        /// with B57 soft ground shadows instead of drawing nothing.
+        /// </summary>
+        public static bool FallbackActive { get; private set; }
+
         /// <summary>Eases a look change within a room over this long (s); a room change snaps.</summary>
         public const float Ease = .5f;
 
         /// <param name="towardLight">The characters' key light (<c>_ffx_light_dirs[0]</c>: towards the light, world).</param>
-        public static void Tick(string level, Vector3 towardLight, Vector3 keyColour, Vector3 ambient, Camera? world, float dt)
+        public static void Tick(
+            string level, Vector3 towardLight, Vector3 keyColour, Vector3 ambient, Camera? world, float dt,
+            bool hasClearKeyLight = true, bool layersOnly = false)
         {
             bool on = ShadowSettings.On && world != null;
             if (!on) { DisableShadows(world); return; }
@@ -128,16 +148,32 @@ namespace FFXU.Runtime.Looks
                 int kept = ShadowSettings.ApplyMapCasters(parts, out int dropped);
                 Debug.Log($"ffx shadows: {ShadowRule.Key(level)}: {kept} map props cast, {dropped} map parts too big to cast");
             }
-            if (level != _level)
+            bool roomChanged = level != _level;
+            bool snapFallback = roomChanged || layersOnly != _layersOnly;
+            bool hasTableStrength = ShadowRule.Table.TryGetValue(ShadowRule.Key(level), out var entry) && entry.Strength.HasValue;
+            bool prevFallback = FallbackActive;
+            bool fallback = ShadowRule.UpdateFallback(
+                prevFallback, ref _fallbackPending, snapFallback,
+                ShadowSettings.Quality, LiveLook.Classic, layersOnly,
+                towardLight, keyColour, ambient, want.Strength, dt, hasTableStrength);
+            if (snapFallback && !hasClearKeyLight && !hasTableStrength && !LiveLook.Classic && ShadowSettings.Quality != ShadowLevel.Off)
+                fallback = true;
+            FallbackActive = fallback;
+            _layersOnly = layersOnly;
+            float targetStrength = (!fallback && !hasTableStrength && want.Strength < ShadowRule.MinStrength)
+                ? ShadowRule.MinStrength
+                : want.Strength;
+            if (roomChanged)
             {
-                _travel = want.Travel; _strength = want.Strength; _level = level; _logged = false;
+                _travel = want.Travel; _strength = targetStrength; _level = level; _logged = false;
             }
             else
             {
+                if (prevFallback && !fallback) _strength = 0;
                 float t = dt <= 0 ? 1 : Mathf.Clamp01(dt / Ease);
                 var slerped = Vector3.Slerp(_travel, want.Travel, t);
                 _travel = slerped.sqrMagnitude > 1e-6f ? slerped.normalized : want.Travel;
-                _strength = Mathf.Lerp(_strength, want.Strength, t);
+                _strength = Mathf.Lerp(_strength, targetStrength, t);
             }
             if (!_logged && level.Length > 0)
             {
@@ -145,9 +181,9 @@ namespace FFXU.Runtime.Looks
                 var raw = towardLight.sqrMagnitude > 1e-8f ? -towardLight.normalized : Vector3.zero;
                 float fromCamera = world != null && raw != Vector3.zero ? Vector3.Angle(raw, world.transform.forward) : float.NaN;
                 Debug.Log(System.FormattableString.Invariant(
-                    $"ffx shadows: {ShadowRule.Key(level)} {ShadowSettings.Quality}: {Current}; the game's key light elevation {ShadowRule.Elevation(raw):F0}°, {fromCamera:F0}° from the camera's view"));
+                    $"ffx shadows: {ShadowRule.Key(level)} {ShadowSettings.Quality}: {Current}{(fallback ? " (blob fallback)" : "")}; the game's key light elevation {ShadowRule.Elevation(raw):F0}°, {fromCamera:F0}° from the camera's view"));
             }
-            bool cast = _strength > .001f;
+            bool cast = !fallback && _strength > .001f;
             if (cast != _keyword) { Shader.SetKeyword(Keyword, cast); _keyword = cast; }
             var camData = CameraData(world!);
             if (camData.renderShadows != cast) camData.renderShadows = cast;
@@ -199,8 +235,9 @@ namespace FFXU.Runtime.Looks
             {
                 _lightConfigured = true;
                 _light!.shadowResolution = LightShadowResolution.FromQualitySettings;
-                LightData(_light).usePipelineSettings = true;
-                RenderSettings.sun = _light;
+                var data = LightData(_light);
+                if (!data.usePipelineSettings) data.usePipelineSettings = true;
+                if (RenderSettings.sun != _light) RenderSettings.sun = _light;
             }
             return _light;
         }

@@ -24,18 +24,22 @@ so Classic draws exactly what it drew before.
 
 ### Receivers
 
-- **The map** (`ClassicMap.shader`, the opaque and cut-out map surfaces): under the global keyword `FFXU_SHADOWS`,
-  the fragment samples the main light's cascaded shadow map and darkens the baked colour before the fog and the
-  tone curve:
-  `colour × (1 − strength × lit × (1 − shadow))`.
-  - `lit` grows with the baked colour's brightness (0 below about 0.08, 1 from about 0.45), so lit ground darkens
-    and ground the artists already shaded hardly changes.
-  - `strength` is per room (below), at most about 0.55: the shade keeps the floor's colour.
-  - Surfaces that face away from the light get no shadow term: their baked colour already has it.
+- **The map** (`ClassicMap.shader`, `ClassicProjectedLayer.shader`, and the Foliage/Flora map copies): under the global
+  keyword `FFXU_SHADOWS`, the fragment samples the main light's cascaded shadow map and darkens the baked colour before
+  the fog and the tone curve:
+  `colour × (1 − strength × lit × facing × (1 − shadow))`.
+  - `lit` grows with the pre-curve baked brightness from a 0.55 contact-shadow floor at `0.04` to `1.0` at `0.26`
+    (lane B114: `ClassicSurface.hlsl` multiplies by ~2.1× in `Curve()`, so `0.04..0.26` spans dark indoor stone through
+    daylight dirt while `0.45` is bright beach sand), keeping characters grounded on shaded, indoor and dusk floors
+    without crushing near-black surfaces.
+  - `strength` is per room (below), from `ShadowRule.MinStrength` (0.34) to `MaxStrength` (0.58).
+  - Horizontal double-sided floors with inverted downward normals viewed from above (`dot(n, view) < 0`) flip upward to
+    receive downward shadows; ceilings, undersides viewed from below, and vertical back-facing walls keep their baked
+    shade.
 - **Characters** (`ClassicCharacter.shader`, `ClassicCloth.shader`): the same sample scales only the key light's
   term (`_ffx_light_colours[0]`), so a character in shade keeps the ambient and the two fill lights and never goes
   darker than the game's own unlit side.
-- Water, the 2D layers, the blended map films and effects receive nothing.
+- Water, screen-aligned 2D layers, blended map films and effects receive nothing.
 
 ### Casters
 
@@ -45,8 +49,8 @@ so Classic draws exactly what it drew before.
   crates, pots, the save sphere. Map parts start with casting off and are classified on the room's first frame from
   their placed mesh bounds (`ShadowSettings.ApplyMapCasters`, valid even for parts initially culled off-camera). On the
   beach that keeps prop-sized parts and drops the larger cliffs, walls and ground. The classic map shader and the
-  copies Foliage and Flora swap in (`FFXU/Foliage/Map`, `FFXU/Flora/MossMap`) all count, so switching Shadows on inside
-  a planted room keeps those props (lane B65: `bsvr00` had dropped from 21 casters to 6).
+  copies Foliage and Flora swap in (`FFXU/Foliage/Map`, `FFXU/Flora/MossMap`, `FFXU/Flora/PathMap`) all count, so
+  switching Shadows on inside a planted room keeps those props (lane B65: `bsvr00` had dropped from 21 casters to 6).
 - **No:** effects and UI (they are not `ClassicLibrary` renderers); water and 2D layers (no `ShadowCaster`
   pass); blended or additive map materials (glows, shafts, the baked shadow films).
 - **Not the map's own fixed geometry, at first** (trees, walls, roofs). Its shading is already baked into the
@@ -60,13 +64,18 @@ so Classic draws exactly what it drew before.
   level, the map's yaw and pitch). The characters' shader lights by it, so their lit side and their shadow agree.
   gd-ffx's remastered lighting uses the same light as its sun. The shadow is cast along the reverse of the
   direction the shader lights from.
-- **Kept to a sun-like angle.** The key light is made to light faces, and it is often low or frontal. Its height
-  is clamped to between 40° and 75° above the horizon, keeping its compass bearing, so shadows stay near the feet
-  and never stretch across the room.
-- **No key light**, or a level near 0: a default sun, 55° high, at a fixed bearing.
-- **A strength per room:** from how much of the character light is the key light against the ambient. Bright
-  outdoor rooms get about 0.55, interiors less, dark and night rooms little or none. A small table keyed by the map's
-  level name overrides direction and strength where the rule reads wrong (step 4 fills it).
+- **Kept to a sun-like angle.** The key light is made to light faces, and it is often low, frontal, or steep overhead.
+  Its height is clamped to between 38° and 62° above the horizon (lane B114), keeping its compass bearing, so shadows
+  stay near the feet without stretching across the room or hiding straight beneath the boots.
+- **No key light**, or a level near 0: a default sun, 52° high, at a fixed bearing.
+- **A strength per room with a floor and blob fallback (lane B114):** rooms with a clear directional key light
+  (`ShadowRule.HasClearKeyLight`: finite non-zero direction, key luminance ≥ 0.12, key share ≥ 0.25) scale smoothly
+  between `MinStrength` (0.34) and `MaxStrength` (0.58). When a room has no clear key light or is 2D-layer-only
+  (`ShadowRule.ShouldFallbackToGroundShadow`), real-time shadow mapping steps aside and B57's soft analytical ground
+  shadows (`GroundShadowView`) draw under characters instead of nothing. Room changes, 2D-layer switches and look
+  changes snap immediately; within the same room, hysteresis (`MinKeyLuminanceExit` 0.08, `MinKeyShareExit` 0.18) plus
+  a 0.75 s dwell (`ShadowRule.UpdateFallback`) prevent popping while walking across lighting zones or flashes. A small
+  table keyed by the map's level name still overrides direction and strength where needed.
 - A change of look inside a room (cutscene lighting) eases over half a second. A room change snaps.
 
 ### Stability
@@ -92,16 +101,22 @@ so Classic draws exactly what it drew before.
 
 ### Blob shadows
 
-FFXU draws none (above), so nothing is hidden. If a later lane draws the game's blobs, they belong to Classic. In
-Remastered with shadows on they should be faded out under the real shadow (by the same setting).
+In Classic and in Remastered with Shadows Off, B57's soft analytical ground shadows (`Runtime/Look/GroundShadows/`) draw
+under characters. In Remastered with Shadows Low or High, real-time shadows draw by default and B57 stays inactive —
+except in rooms where `ShadowRule.ShouldFallbackToGroundShadow` triggers (no clear key light or 2D-layer-only rooms),
+where B57 takes over for that room instead of leaving characters ungrounded (lane B114).
 
 ### Cost and quality levels
 
-| Level | Map size | Cascades | Distance (game units) | Soft |
-| --- | --- | --- | --- | --- |
-| Off | no shadow pass, keyword off | | | |
-| Low | 1024 | 2 | 500 | soft, low |
-| High | 2048 | 4 | 900 | soft, high |
+| Level | Map size | Cascades | Distance (game units) | Cascade splits | Depth / Normal bias | Soft |
+| --- | --- | --- | --- | --- | --- | --- |
+| Off | no shadow pass, keyword off | | | | | |
+| Low | 1024 | 2 | 400 | 0.36 (144 u) | 0.32 / 0.30 | soft, low (3×3) |
+| High | 2048 | 4 | 560 | 0.22 / 0.45 / 0.72 (123 / 252 / 403 u) | 0.14 / 0.14 | soft, high (7×7) |
+
+Cascade 0 keeps the party leader in the sharpest cascade across third-person zooms (~85–95 u) and most fixed field
+cameras. Depth and normal biases are calibrated against URP's `ShadowUtils.GetShadowBias` soft-shadow PCF multiplier
+(3.5× on High, 1.5× on Low) so feet stay grounded and thin limbs never collapse in cascades 1–2.
 
 They are applied to the runtime copy of the pipeline asset (`OptionsPanel.ApplyGraphics` makes that copy; the
 tracked asset is never changed). Only the world camera renders shadows (`renderShadows` on its URP data follows the

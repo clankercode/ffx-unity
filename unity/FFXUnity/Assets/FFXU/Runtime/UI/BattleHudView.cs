@@ -382,6 +382,8 @@ namespace FFXU.Runtime.UI
             if ((_bar.Rows > 0 || BattleData.Shared.View.List.Window == BattleMenuView.ChangeWindow)
                 && GameHost.Instance?.View.Current is { } s)
                 _portraits.Request(s, BattleData.Shared.View, Time.realtimeSinceStartupAsDouble);
+            else
+                _portraits.StopOffscreen();
             if (Measure)
             {
                 long took = System.Diagnostics.Stopwatch.GetTimestamp() - ticks;
