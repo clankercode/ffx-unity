@@ -263,6 +263,17 @@ public sealed class ShadowTests
     }
 
     [Test]
+    public void ControlCodesKeepTheirHexArgumentUnderUnitysRuntime()
+    {
+        // The shadow harness's first mismatch (lane C1): under Mono an interpolated "{{{b:x2}:{arg:x2}}}" printed "x2".
+        var cs = new FFXU.Game.Atel.Text.Charset(Encoding.UTF8.GetBytes("xy{x"), FFXU.Game.Atel.Text.GameLanguage.English);
+        var bytes = new byte[] { 0x30, 0x09, 0x30, 0x10, 0xff, 0x0a, 0x41, 0x01, 0x32 };
+        Assert.That(cs.Glyphs(bytes), Is.EqualTo("x{09:30}{10:ff}{0a:41}{01}{{"));
+        Assert.That(cs.Decode(new byte[] { 0x09, 0x30 }), Is.EqualTo("{09:30}"));
+        Assert.That(cs.Display(new byte[] { 0x0a, 0x41 }), Is.EqualTo("{color:41}"));
+    }
+
+    [Test]
     public void AWindowsKeyChangesWithItsText()
     {
         var a = new Message { Text = new byte[] { 1, 2, 3 } };

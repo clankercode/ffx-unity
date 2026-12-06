@@ -12,7 +12,8 @@
         "Unity.RenderPipelines.Core.Runtime",
         "Unity.RenderPipelines.Universal.Runtime",
         "FFXU.Shadow",
-        "FFXU.Game.Saves"
+        "FFXU.Game.Saves",
+        "FFXU.Game.Atel"
     ],
     "autoReferenced": false,
     "includePlatforms": [
