@@ -19,6 +19,7 @@ namespace FFXU.Runtime
         private readonly List<Texture> _textures = new();
         private long _id;
         private bool _disposed;
+        private static readonly bool LogTexSizes = GameSettings.Flag("log-tex-sizes");
         public TextureFetcher(FfxGame game) => _game = game;
         internal Task<TextureResult?> Request(string kind, string name, int face)
         {
@@ -31,7 +32,12 @@ namespace FFXU.Runtime
         {
             if (_waiting.Count == 0) return;
             foreach (var r in _game.TexturesFinished())
-                if (_waiting.Remove(r.id, out var t)) t.TrySetResult(r.found ? r : null);
+                if (_waiting.Remove(r.id, out var t))
+                {
+                    if (LogTexSizes && r.found)
+                        Debug.Log($"ffxu tex-audit: unity fetcher id={r.id} w={r.width} h={r.height} faces={r.faces}");
+                    t.TrySetResult(r.found ? r : null);
+                }
         }
         private Task<Texture?> Get(string path)
         {
