@@ -16,6 +16,7 @@ namespace FFXU.Runtime.SelfTests
         private enum Phase { Boot, Choice, Menu, Saves, Toast, Done }
         private Phase _phase = Phase.Boot;
         private double _started, _at, _nextPress, _choiceAt;
+        private readonly SelfTestProgress _stall = new("MenuOver");
         private int _frames, _presses;
         private bool _battle;
         private string _dir = "";
@@ -51,6 +52,9 @@ namespace FFXU.Runtime.SelfTests
             }
             if (GameHost.Instance is not { Started: true, Game: { } game } host || Ui.Instance is not { } ui) return;
             if (host.View.Current is not { } s) return;
+            double stallLimit = _phase switch { Phase.Boot => 60, Phase.Choice => 30, Phase.Menu => 10, Phase.Toast => 10, Phase.Saves => 15, _ => 0 };
+            if (stallLimit > 0 && _stall.Check(now, (int)_phase, 0, stallLimit, $"the menu-over {_phase} step to finish"))
+            { Finish(false, _stall.Message); return; }
             bool choice = s.Messages.Exists(m => m.Window == 1 && m.Choice >= 0 && m.Text.Length > 0);
             if (_phase == Phase.Boot || _phase == Phase.Choice)
             {

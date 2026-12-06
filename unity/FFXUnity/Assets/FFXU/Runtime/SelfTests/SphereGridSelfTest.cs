@@ -57,6 +57,8 @@ namespace FFXU.Runtime
         private double _skipRetryAt, _skipLogAt, _skipFinishedAt;
         private ulong _probeKey;
         private double _probeAt;
+        private readonly SelfTestProgress _stall = new("SphereGrid");
+        private readonly SelfTestProgress _walkStall = new("SphereGrid walk");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -97,6 +99,8 @@ namespace FFXU.Runtime
             double now = Time.realtimeSinceStartupAsDouble;
             if (now - _started > GameSettings.Int("selftest-timeout", 240)) { Finish(false, "timeout in phase " + _phase); return; }
             if (host.StartupPackPending || host.Game is not { } game || s == null) return;
+            if (_stall.Check(now, _phase, s.Update, "the sphere-grid step to advance (game update)"))
+            { Finish(false, _stall.Message); return; }
 
             if (_normalRun)
             {
@@ -151,7 +155,8 @@ namespace FFXU.Runtime
                     return;
                 }
                 if (left < _best - 1f) { _best = left; _progressAt = now; }
-                else if (now - _progressAt > 5) { Finish(false, $"walk stuck {left:F0} units from the NPC at {p}"); return; }
+                if (_walkStall.Check(now, 1, Mathf.RoundToInt(_best), "the player to reach the NPC"))
+                { Finish(false, _walkStall.Message); return; }
                 while (_wayIndex < _way.Count - 1 && Flat(_way[_wayIndex] - p).magnitude < 25f) _wayIndex++;
                 if (now >= _logAt)
                 {

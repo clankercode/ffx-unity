@@ -29,6 +29,11 @@ namespace FFXU.Runtime
         private bool _started;
         private bool _sawScreen, _screenHadModel;
         private string _screenModel = "";
+        private readonly SelfTestProgress _stall = new("PopIn");
+        private string _stage = "popin start", _stageWait = "the field to settle";
+        private double _stageLimit = 60;
+        private int _stageVersion;
+        private bool _finished;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -37,6 +42,25 @@ namespace FFXU.Runtime
             var dir = GameSettings.Arg("popin-dir") ?? "popin";
             new GameObject("Pop-in check").AddComponent<PopInTest>()._dir =
                 Path.GetFullPath(Path.Combine(Paths.Data, dir));
+        }
+
+        private void Stage(string stage, double limit, string waiting)
+        {
+            _stage = stage;
+            _stageLimit = limit;
+            _stageWait = waiting;
+            _stageVersion++;
+        }
+
+        private IEnumerator WatchStages()
+        {
+            while (!_finished)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (_stall.Check(now, _stage, _stageVersion, _stageLimit, _stageWait))
+                { Finish(false, _stall.Message); yield break; }
+                yield return null;
+            }
         }
 
         private void Update()
@@ -48,24 +72,30 @@ namespace FFXU.Runtime
 
         private IEnumerator Run(GameHost host)
         {
+            StartCoroutine(WatchStages());
+            Stage("popin settle", 60, "the field to settle");
             double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 420);
             bool Late() => Time.realtimeSinceStartupAsDouble > deadline;
             while (!Late() && !Settled(host)) yield return null;
             if (Late()) { Finish(false, "the field never settled"); yield break; }
             Directory.CreateDirectory(_dir);
+            Stage("popin play measurement", 15, "the play frame-time measurement");
             yield return Measure(host, "play", 2.5f);
             var screen = LoadingScreen.Instance;
             for (double until = Time.realtimeSinceStartupAsDouble + 6; Time.realtimeSinceStartupAsDouble < until && screen?.SpareReady.Length == 0;)
                 yield return null;
             Debug.Log($"ffx popin: spare '{screen?.SpareReady}' staged in {screen?.SpareMs:F1} ms, "
                 + $"memory {((screen?.SpareBytes ?? 0) / 1048576.0):F1} MB (delta {((screen?.SpareDelta ?? 0) / 1048576.0):F1} MB)");
+            Stage("popin after-spare measurement", 15, "the second frame-time measurement");
             yield return Measure(host, "play-after-spare", 3f);
             // Map jumps are refused. Developer save 8 is the lodge. The classic walk mesh (the room-animation
             // check's) leaves it for the village, a hut, then a temple side room (42/84, then 146).
             Debug.Log($"ffx popin: settled in {host.View.Current?.World.Level} (map {host.View.Current?.World.Map})");
             StateView3D.Instance?.PopIns.Clear();
+            Stage("popin walk hut", 90, "the walk to the hut");
             yield return WalkTo(host, "hut", level => level.Contains("/bsvr/") && !level.Contains("bsvr00") && !level.Contains("bsvr02"), Late);
             if (_error != null) { Finish(false, _error); yield break; }
+            Stage("popin walk temple", 90, "the walk to the temple");
             yield return WalkTo(host, "temple", level => level.Contains("/bsyt/") && !level.Contains("bsyt00"), Late);
             if (_error != null) { Finish(false, _error); yield break; }
             // A developer save far from Besaid (not a map jump, which the game refuses): the loading screen comes up,
@@ -75,6 +105,7 @@ namespace FFXU.Runtime
             string left = host.View.Current?.World.Level ?? "";
             if (host.Game!.RequestDevSave(33))
             {
+                Stage("popin loading screen", 60, "the loading screen's first frame");
                 yield return Watch(host, left, "loading", Late, false);
                 if (_error != null) { Finish(false, _error); yield break; }
                 screenOk = _sawScreen && _screenHadModel && _screenModel.Length > 0;
@@ -377,6 +408,8 @@ namespace FFXU.Runtime
 
         private void Finish(bool pass, string why)
         {
+            if (_finished) return;
+            _finished = true;
             Debug.Log($"ffx popin: {(pass ? "PASS" : "FAIL")} ({why})");
             StartCoroutine(Exit(pass));
         }
