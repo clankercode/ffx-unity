@@ -28,6 +28,8 @@ namespace FFXU.Runtime
         // second, so these carry the per-update costs) and on the frames between, which only interpolate
         public BenchDist work_update_frames = new(), work_between_frames = new();
         public string[] slowest_frames = Array.Empty<string>();
+        // lane B76: the effects capture's size over the window (draws and vertices a frame, means), so runs compare
+        public double fx_draws_mean = -1, fx_vertices_mean = -1, fx_indices_mean = -1;
     }
 
     [Serializable]
@@ -38,6 +40,9 @@ namespace FFXU.Runtime
         public int sampled_frames;
         // lane B71: the system's own p99 over the frames it ran (ms), -1 when not kept
         public double p99_ms = -1;
+        // lane B76: a probe's time on the frames that took a game update and on the frames between (ms, 0 where it
+        // did not run; probes only)
+        public BenchDist update_frames = new(), between_frames = new();
         // lane B77: p95 and update-frame vs between-frame splits (ms), -1 when not kept
         public double p95_ms = -1;
         public double update_mean_ms = -1, update_p95_ms = -1, update_p99_ms = -1;
@@ -58,6 +63,8 @@ namespace FFXU.Runtime
         private readonly float[] _values;
         public int Count { get; private set; }
         public BenchSeries(int capacity) => _values = new float[capacity];
+        /// <summary>Resets the series without reallocating its backing array.</summary>
+        public void Clear() => Count = 0;
 
         /// <summary>Adds one sample (ms); negatives, NaN and infinities are dropped. False when full.</summary>
         public bool Add(double ms)
@@ -136,22 +143,42 @@ namespace FFXU.Runtime
         private static int _frames, _updateFrames, _betweenFrames;
         internal static void Reset() { Spans.Clear(); _frames = 0; _updateFrames = 0; _betweenFrames = 0; }
 
+        /// <summary>Clears recorded samples while keeping already-allocated span buffers (warmed during settle).</summary>
+        internal static void ClearSamples()
+        {
+            _frames = 0; _updateFrames = 0; _betweenFrames = 0;
+            foreach (var span in Spans.Values)
+            {
+                span.Ticks = 0;
+                span.ThisFrame = 0;
+                span.Seen = false;
+                span.Series.Clear();
+                span.Update.Clear();
+                span.Between.Clear();
+            }
+        }
+
         internal sealed class Span
         {
             internal long Ticks, ThisFrame;
+            internal bool Seen;
             internal BenchSeries Series = new(BenchSamples.Capacity);
-            internal BenchSeries UpdateSeries = new(BenchSamples.Capacity);
-            internal BenchSeries BetweenSeries = new(BenchSamples.Capacity);
+            // lane B76: the same samples split by the frame's kind (a 10 s window at up to 6500 fps)
+            internal BenchSeries Update = new(SplitCapacity), Between = new(SplitCapacity);
         }
+        private const int SplitCapacity = 65536;
 
         private static Span GetOrAdd(string name)
         {
-            if (Spans.TryGetValue(name, out var span)) return span;
-            span = new Span();
-            for (int i = 0; i < _frames; i++) span.Series.Add(0);
-            for (int i = 0; i < _updateFrames; i++) span.UpdateSeries.Add(0);
-            for (int i = 0; i < _betweenFrames; i++) span.BetweenSeries.Add(0);
-            Spans.Add(name, span);
+            if (!Spans.TryGetValue(name, out var span))
+            {
+                span = new Span();
+                for (int i = 0; i < _frames; i++) span.Series.Add(0);
+                for (int i = 0; i < _updateFrames; i++) span.Update.Add(0);
+                for (int i = 0; i < _betweenFrames; i++) span.Between.Add(0);
+                Spans.Add(name, span);
+            }
+            span.Seen = true;
             return span;
         }
 
@@ -171,7 +198,7 @@ namespace FFXU.Runtime
             GetOrAdd(name).ThisFrame += ticks;
         }
 
-        /// <summary>Appends this frame's spans of at least <paramref name="minMs"/> (before <see cref="EndFrame(bool)"/>).</summary>
+        /// <summary>Appends this frame's spans of at least <paramref name="minMs"/> (before <see cref="EndFrame(bool?)"/>).</summary>
         internal static void Describe(System.Text.StringBuilder into, double minMs)
         {
             foreach (var kv in Spans)
@@ -182,19 +209,19 @@ namespace FFXU.Runtime
         }
 
         /// <summary>Closes a frame: every span's time this frame becomes one sample (0 where it did not run).</summary>
-        internal static void EndFrame() => EndFrame(false);
-
-        /// <summary>Lane B77: closes a frame, recording each span into the all-frame series and the update or between series.</summary>
-        internal static void EndFrame(bool isUpdate)
+        /// <remarks>Lane B76/B77: with <paramref name="update"/>, the sample also counts as an update frame's (true) or a
+        /// frame between's (false).</remarks>
+        internal static void EndFrame(bool? update = null)
         {
             _frames++;
-            if (isUpdate) _updateFrames++;
-            else _betweenFrames++;
+            if (update == true) _updateFrames++;
+            else if (update == false) _betweenFrames++;
             foreach (var span in Spans.Values)
             {
                 double ms = span.ThisFrame * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
                 span.Series.Add(ms);
-                (isUpdate ? span.UpdateSeries : span.BetweenSeries).Add(ms);
+                if (update == true) span.Update.Add(ms);
+                else if (update == false) span.Between.Add(ms);
                 span.Ticks += span.ThisFrame;
                 span.ThisFrame = 0;
             }
@@ -204,9 +231,10 @@ namespace FFXU.Runtime
         {
             foreach (var kv in Spans)
             {
+                if (!kv.Value.Seen) continue;
                 var all = kv.Value.Series.Dist();
-                var upd = kv.Value.UpdateSeries.Dist();
-                var btw = kv.Value.BetweenSeries.Dist();
+                var upd = kv.Value.Update.Dist();
+                var btw = kv.Value.Between.Dist();
                 into.Add(new BenchCost
                 {
                     marker = "probe/" + kv.Key,
@@ -214,6 +242,8 @@ namespace FFXU.Runtime
                     sampled_frames = kv.Value.Series.Count,
                     p95_ms = all.p95,
                     p99_ms = all.p99,
+                    update_frames = upd,
+                    between_frames = btw,
                     update_mean_ms = upd.mean,
                     update_p95_ms = upd.p95,
                     update_p99_ms = upd.p99,
