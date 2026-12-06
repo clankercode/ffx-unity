@@ -109,7 +109,23 @@ namespace FFXU.Tests.EditMode
             var soilM = new FoliageMeasures { Cut = false, UprightShare = .05f, Triangles = 96 };
             FoliageRules.MeasureTexture(soil, size, .5f, ref soilM);
             Assert.That(soilM.AxisStructure, Is.LessThan(FoliageRules.GroundMaxAxisStructure), "organic grass noise has low axis structure");
+            Assert.That(soilM.MirrorSymmetry, Is.LessThan(FoliageRules.GroundMaxMirrorSymmetry), "organic grass noise has low bilateral symmetry");
             Assert.AreEqual(FoliageKind.Ground, FoliageRules.Classify(soilM), "organic green soil remains grassy ground");
+
+            // lane B100: bilateral chevron carpets (ptkl13 #60, ptkl16 #63) have low axis structure because their
+            // stripes are diagonal, but strong bilateral mirror correlation (>= 0.53)
+            var chevron = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    int dx = Mathf.Abs(x - size / 2);
+                    bool stripe = Mathf.Abs(y - (8 + dx)) <= 2;
+                    chevron[y * size + x] = stripe ? new Color32(190, 165, 85, 255) : new Color32(55, 110, 42, 255);
+                }
+            var chevronM = new FoliageMeasures { Cut = false, UprightShare = .10f, Triangles = 48 };
+            FoliageRules.MeasureTexture(chevron, size, .5f, ref chevronM);
+            Assert.That(chevronM.MirrorSymmetry, Is.GreaterThanOrEqualTo(FoliageRules.GroundMaxMirrorSymmetry), "bilateral chevron carpet scores high on mirror symmetry");
+            Assert.AreEqual(FoliageKind.None, FoliageRules.Classify(chevronM), "chevron carpet is never grassy ground");
         }
 
         [Test]

@@ -40,6 +40,11 @@ namespace FFXU.Runtime.Looks.Foliage
         /// Organic soil/grass noise is low (&lt;= 0.35); made rugs, mats, striped awnings, and planks score high (&gt;= 0.45).
         /// </summary>
         public float AxisStructure;
+        /// <summary>
+        /// Maximum horizontal or vertical bilateral mirror correlation (0..1) of kept-texel luminance.
+        /// Organic soil/grass noise stays low (&lt;= 0.48); painted chevron carpets, woven mats, and bordered rugs score high (&gt;= 0.55).
+        /// </summary>
+        public float MirrorSymmetry;
         /// <summary>The area-weighted share of the material's faces that stand upright (a level normal).</summary>
         public float UprightShare;
         /// <summary>The height of the material's geometry, metres (the game's map units).</summary>
@@ -59,7 +64,7 @@ namespace FFXU.Runtime.Looks.Foliage
         public const float MinCutShare = .15f, MinRagged = 3, MinGreenish = .35f, GrassUpright = .6f, GrassGreenish = .6f,
             GrassMaxHeight = 4.5f, FrondSaturation = .25f, SeaPlantSaturation = .18f, SeaPlantGreenish = .25f,
             GroundGreenish = .45f, GroundGreen = .15f, GroundSaturation = .35f, GroundMaxUpright = .35f,
-            GroundMaxAxisStructure = .42f;
+            GroundMaxAxisStructure = .42f, GroundMaxMirrorSymmetry = .53f;
 
         public static FoliageKind Classify(in FoliageMeasures m)
         {
@@ -74,7 +79,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 return FoliageKind.SeaPlant;
             if (!m.Cut && m.YellowGreenShare > GroundGreenish && m.GreenShare > GroundGreen
                 && m.Saturation > GroundSaturation && m.UprightShare < GroundMaxUpright
-                && m.AxisStructure < GroundMaxAxisStructure)
+                && m.AxisStructure < GroundMaxAxisStructure && m.MirrorSymmetry < GroundMaxMirrorSymmetry)
                 return FoliageKind.Ground;
             return FoliageKind.None;
         }
@@ -95,20 +100,25 @@ namespace FFXU.Runtime.Looks.Foliage
             var colSum = new float[size];
             var rowCnt = new int[size];
             var colCnt = new int[size];
+            var lumMap = new float[n];
+            var keptMask = new bool[n];
             float lumSum = 0f, lumSqSum = 0f;
             for (int y = 0; y < size; y++)
                 for (int x = 0; x < size; x++)
                 {
-                    var c = texels[y * size + x];
+                    int idx = y * size + x;
+                    var c = texels[idx];
                     if (c.a < cut) continue;
                     kept++;
                     float lum = .299f * c.r + .587f * c.g + .114f * c.b;
+                    lumMap[idx] = lum;
+                    keptMask[idx] = true;
                     lumSum += lum;
                     lumSqSum += lum * lum;
                     rowSum[y] += lum; rowCnt[y]++;
                     colSum[x] += lum; colCnt[x]++;
-                    if (x + 1 < size && texels[y * size + x + 1].a < cut || x > 0 && texels[y * size + x - 1].a < cut
-                        || y + 1 < size && texels[(y + 1) * size + x].a < cut || y > 0 && texels[(y - 1) * size + x].a < cut) edge++;
+                    if (x + 1 < size && texels[idx + 1].a < cut || x > 0 && texels[idx - 1].a < cut
+                        || y + 1 < size && texels[idx + size].a < cut || y > 0 && texels[idx - size].a < cut) edge++;
                     Color.RGBToHSV(c, out float h, out float s, out float v);
                     float hue = h * 360;
                     if (s > .18f && v > .08f)
@@ -137,8 +147,24 @@ namespace FFXU.Runtime.Looks.Foliage
                     if (colCnt[i] > 0) { float d = colSum[i] / colCnt[i] - meanLum; colVar += d * d * colCnt[i]; }
                 }
                 m.AxisStructure = Mathf.Clamp01(Mathf.Max(rowVar, colVar) / (k * totVar));
+                float hCov = 0f, vCov = 0f;
+                int hN = 0, vN = 0;
+                for (int y = 0; y < size; y++)
+                    for (int x = 0; x < size; x++)
+                    {
+                        int idx = y * size + x;
+                        if (!keptMask[idx]) continue;
+                        float d = lumMap[idx] - meanLum;
+                        int hx = y * size + (size - 1 - x);
+                        if (keptMask[hx]) { hCov += d * (lumMap[hx] - meanLum); hN++; }
+                        int vy = (size - 1 - y) * size + x;
+                        if (keptMask[vy]) { vCov += d * (lumMap[vy] - meanLum); vN++; }
+                    }
+                float hCorr = hN > 0 ? hCov / (hN * totVar) : 0f;
+                float vCorr = vN > 0 ? vCov / (vN * totVar) : 0f;
+                m.MirrorSymmetry = Mathf.Clamp01(Mathf.Max(hCorr, vCorr));
             }
-            else m.AxisStructure = 0f;
+            else { m.AxisStructure = 0f; m.MirrorSymmetry = 0f; }
         }
 
         /// <summary>The upright share, the height and the triangle count of a set of triangles (any space; y is up).</summary>

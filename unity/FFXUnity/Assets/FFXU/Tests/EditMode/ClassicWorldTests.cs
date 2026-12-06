@@ -141,9 +141,9 @@ namespace FFXU.Tests
                 + "{\"pass\":\"Transparent\",\"cull\":\"FRONT\",\"front_ccw\":false,\"depth_write\":true,\"blend\":{\"src\":\"SRC_ALPHA\",\"dst\":\"INV_SRC_ALPHA\"},\"ps_reads\":[\"MaterialColour\"]},"
                 + "{\"pass\":\"TransparentNoMSAA\",\"cull\":\"FRONT\",\"front_ccw\":false,\"depth_write\":true,\"blend\":{\"src\":\"SRC_ALPHA\",\"dst\":\"INV_SRC_ALPHA\"},\"ps_reads\":[\"AlphaThreshold\",\"MaterialColour\"]}"
                 + "]}}]}");
-            var ignoreClip = GltfExtras.Parse("{\"materials\":[{\"alphaMode\":\"OPAQUE\",\"extras\":{"
+            var ignoreClip = GltfExtras.Parse("{\"materials\":[{\"alphaMode\":\"MASK\",\"extras\":{"
                 + "\"ffx_effect\":\"PS3Data/Shaders/PhyreDefaultLitShader.fx#00\","
-                + "\"ffx_parameters\":{\"AlphaThreshold\":[0.0]},"
+                + "\"ffx_parameters\":{\"AlphaThreshold\":[0.5]},"
                 + "\"ffx_passes\":[{\"pass\":\"TransparentNoMSAA\",\"cull\":\"FRONT\",\"front_ccw\":false,\"depth_write\":true,\"blend\":{\"src\":\"SRC_ALPHA\",\"dst\":\"INV_SRC_ALPHA\"},\"ps_reads\":[\"MaterialColour\"]}]}}]}");
             var zeroThreshold = GltfExtras.Parse("{\"materials\":[{\"alphaMode\":\"OPAQUE\",\"extras\":{"
                 + "\"ffx_effect\":\"PS3Data/Shaders/PhyreDefaultLitShader.fx#00\","
