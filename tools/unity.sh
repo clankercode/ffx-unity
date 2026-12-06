@@ -368,6 +368,13 @@ import hashlib, pathlib, sys
 root = pathlib.Path(sys.argv[1])
 assets = root / "Assets"
 h = hashlib.sha256()
+# Every project setting changes the player (quality levels, graphics APIs, the scene list, tags and layers, input), not
+# only ProjectSettings.asset; project_inputs_hash covers that one and the packages.
+settings = root / "ProjectSettings"
+if settings.is_dir():
+    for p in sorted(settings.iterdir()):
+        if p.is_file():
+            h.update(b"settings\0" + p.name.encode() + b"\0" + p.read_bytes() + b"\0")
 if assets.is_dir():
     for p in sorted(assets.rglob("*")):
         if not p.is_file() or p.suffix == ".cs":
@@ -399,6 +406,7 @@ write_player_build_state() {
         printf 'platform linux64\n'
         printf 'release %s\n' "${FFXU_RELEASE:-0}"
         printf 'backend %s\n' "$(standalone_backend)"
+        printf 'ffxu-backend %s\n' "${FFXU_BACKEND:-mono}"
         printf 'full %s\n' "$full"
         printf 'scripts %s\n' "$scripts"
     } > "$tmp" && mv -f -- "$tmp" "$state"
@@ -406,7 +414,7 @@ write_player_build_state() {
 # 0 = the player was updated (or already was current), 1 = a compiler error, 75 = use the full Unity build.
 # The caller holds the quick lock and has synced the mirror when it uses one.
 try_scripts_only_build() {
-    local state recorded_project="" platform="" release="" backend="" full="" scripts="" key value reason=""
+    local state recorded_project="" platform="" release="" backend="" ffxu_backend="" full="" scripts="" key value
     local current_full current_scripts
     scripts_only_reason=""
     if [[ ${FFXU_UNITY_SOURCE:-tree} == head ]]; then
@@ -432,6 +440,7 @@ try_scripts_only_build() {
             platform) platform=$value ;;
             release) release=$value ;;
             backend) backend=$value ;;
+            ffxu-backend) ffxu_backend=$value ;;
             full) full=$value ;;
             scripts) scripts=$value ;;
         esac
@@ -440,7 +449,9 @@ try_scripts_only_build() {
         scripts_only_reason="the recorded player was made for another project, platform or build flavour"
         return 75
     fi
-    if [[ $(standalone_backend) != 0 || $backend != 0 ]]; then
+    # FFXU_BACKEND=il2cpp builds an IL2CPP player while ProjectSettings stays Mono (B78): a state from before this
+    # field, or from an IL2CPP build, is not a Mono player.
+    if [[ $(standalone_backend) != 0 || $backend != 0 || $ffxu_backend != mono ]]; then
         scripts_only_reason="only the Mono backend can be patched scripts-only"
         return 75
     fi
