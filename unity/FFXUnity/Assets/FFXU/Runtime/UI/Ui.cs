@@ -216,7 +216,8 @@ namespace FFXU.Runtime.UI
             InstallFonts(root);
             // lane B30: under the field menu's windows (and Ui.SafeArea), over the world
             _fieldBackdrop = new FieldMenuBackdrop(root);
-            // lane B11: the safe area every screen places its windows in (clamped 4:3..21:9, 9:16..3:4 portrait)
+            // lane B11 / B84: the safe area every screen places its windows in (landscape width follows Settings › Display › UI layout)
+            UI.SafeArea.SetLayout((UI.UiLayout)UserSettings.Effective().UiLayout);
             SafeArea = UI.SafeArea.Create(root);
             Flash = new FlashScreens();
             _hud = new BattleHudView(root);

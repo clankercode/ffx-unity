@@ -188,9 +188,9 @@ namespace FFXU.Runtime.SelfTests
                     var frame = Viewport.Current;
                     var safe = Ui.Instance?.SafeArea?.layout ?? Rect.zero;
                     Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                        "ffx aspects: {0} {1}x{2}{3} aspect {4:F3} scaleY {5:F3} cap {6:F3} capShown {7:F2} safe ({8:F0},{9:F0} {10:F0}x{11:F0}) mean {12:F1} -> {13}",
+                        "ffx aspects: {0} {1}x{2}{3} aspect {4:F3} scaleY {5:F3} cap {6:F3} capShown {7:F2} uiLayout {8} safe ({9:F0},{10:F0} {11:F0}x{12:F0}) mean {13:F1} -> {14}",
                         _scene, Screen.width, Screen.height, reached ? "" : $" (asked {size.x}x{size.y})", frame.WindowAspect, frame.ScaleY,
-                        frame.CapWidth, CutsceneCap.Shown, safe.x, safe.y, safe.width, safe.height, mean, file));
+                        frame.CapWidth, CutsceneCap.Shown, SafeArea.CurrentLayout, safe.x, safe.y, safe.width, safe.height, mean, file));
                     if (_costSeconds > 0) yield return Cost();
                 }
             }
