@@ -522,6 +522,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   - Clicking an exit walks out of the room: document it, or refuse those clicks.
   - A live touch-tap self-test; multi-finger and pad-cursor walking.
 
+- **B119 `movie-fsr3` follow-ups** (landed cc86c4de, owner check 116; review
+  `.scratch/landed/movie-fsr3/REVIEW.md`): (1) the owner's pick in the gallery
+  `http://xsm:10435/ffxu/movie-fsr3/index.html` (live FSR 3, an offline RIFE cache, both or neither) decides whether
+  it stays experimental or becomes the default; (2) once the owner's silent AV1 movies go through the replacement
+  path, try one 640×480 and one 1280×720 movie with `--movie-fg=fsr3`.
+
 - **Zanarkand sky, FFXU's own name entry, Ctrl+Shift+Right skip** (owner, 2026-12-04): given to ffx-unity-agy1 as
   lanes `znkd-sky`, `name-entry` and `cutscene-skip` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`).
 - **A movie Unity can't play, and the game won't let FFXU skip, stays black with its sound** (movie-speed,

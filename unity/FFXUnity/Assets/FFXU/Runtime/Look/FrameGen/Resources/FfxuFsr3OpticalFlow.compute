@@ -1,0 +1,713 @@
+// Ported from AMD FidelityFX SDK v2.4.0 (FSR 3 Optical Flow v5) for Unity ComputeShader.
+// Source files: Kits/FidelityFX/framegeneration/fsr3/include/gpu/opticalflow/
+//   ffx_opticalflow_prepare_luma.h
+//   ffx_opticalflow_compute_luminance_pyramid.h
+//   ffx_opticalflow_generate_scd_histogram.h
+//   ffx_opticalflow_compute_scd_divergence.h
+//   ffx_opticalflow_compute_optical_flow_v5.h
+//   ffx_opticalflow_filter_optical_flow_v5.h
+//   ffx_opticalflow_scale_optical_flow_advanced_v5.h
+//   ffx_opticalflow_common.h
+//
+// Copyright (C) 2026 Advanced Micro Devices, Inc.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files(the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and /or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions :
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+// THE SOFTWARE.
+
+#pragma kernel PrepareLuma
+#pragma kernel DownsampleLuma2x
+#pragma kernel ClearScdBuffers
+#pragma kernel GenerateSCDHistogram
+#pragma kernel ComputeSCDDivergence
+#pragma kernel ComputeLumaMad
+#pragma kernel ComputeOpticalFlowV5
+#pragma kernel FilterOpticalFlowV5
+#pragma kernel ScaleOpticalFlowV5
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
+
+// Common parameters
+int2 _InputSize;
+int2 _LumaSize;
+int2 _NextLumaSize;
+int2 _OfSize;
+int2 _CoarseOfSize;
+uint _PyramidLevel;
+uint _PyramidLevelCount;
+uint _FrameIndex;
+float _InputIsLinear;
+float _ScdThreshold;
+float _MadThreshold;
+float _ScdMadMinThreshold;
+
+// Textures & buffers
+Texture2D<float4> _InputColor;
+Texture2D<uint> _LumaCurr;
+Texture2D<uint> _LumaPrev;
+RWTexture2D<uint> _LumaOut;
+
+Texture2D<int2> _FlowIn;
+RWTexture2D<int2> _FlowOut;
+
+// SCD buffers:
+//   _ScdHistogram: 256 * 9 = 2304 uints (cleared each frame)
+//   _ScdPrevHistIn / _ScdPrevHistOut: 256 * 9 = 2304 floats (ping-ponged to avoid workgroup race)
+//   _ScdTemp: 3 uints (cleared each frame)
+//   _ScdOutput: 8 uints:
+//     [0] = asuint(sceneChangeValue) (KL divergence 0..1)
+//     [1] = history bits
+//     [2] = completed workgroups counter (cleared each frame)
+//     [3] = asuint(lumaMad) (normalized mean abs luma diff 0..1)
+//     [4] = cut flag (1 = cut / first frame, 0 = normal)
+RWStructuredBuffer<uint> _ScdHistogram;
+StructuredBuffer<float> _ScdPrevHistIn;
+RWStructuredBuffer<float> _ScdPrevHistOut;
+globallycoherent RWStructuredBuffer<uint> _ScdTemp;
+globallycoherent RWStructuredBuffer<uint> _ScdOutput;
+
+#define SCD_SLOT_DIVERGENCE 0
+#define SCD_SLOT_HISTORY    1
+#define SCD_SLOT_COMPLETED  2
+#define SCD_SLOT_LUMA_MAD   3
+#define SCD_SLOT_IS_CUT     4
+
+// ---------------------------------------------------------------------------
+// 1. PrepareLuma (2x2 pixels per thread, perceptual sRGB Rec.709 luma 0..255)
+// ---------------------------------------------------------------------------
+[numthreads(16, 16, 1)]
+void PrepareLuma(uint3 dtid : SV_DispatchThreadID)
+{
+    int2 basePos = int2(dtid.xy) * 2;
+    [unroll]
+    for (int y = 0; y < 2; y++)
+    {
+        [unroll]
+        for (int x = 0; x < 2; x++)
+        {
+            int2 pos = basePos + int2(x, y);
+            if (pos.x < _InputSize.x && pos.y < _InputSize.y)
+            {
+                float3 rgb = _InputColor[pos].rgb;
+                if (_InputIsLinear > 0.5)
+                    rgb = LinearToSRGB(max(rgb, 0.0));
+                rgb = saturate(rgb);
+                float luma = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b;
+                _LumaOut[pos] = (uint)(luma * 255.0 + 0.5);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. DownsampleLuma2x (exact 2x2 box average, matching AMD SpdReduce4)
+// ---------------------------------------------------------------------------
+[numthreads(8, 8, 1)]
+void DownsampleLuma2x(uint3 dtid : SV_DispatchThreadID)
+{
+    int2 dst = int2(dtid.xy);
+    if (dst.x >= _NextLumaSize.x || dst.y >= _NextLumaSize.y)
+        return;
+
+    int2 src = dst * 2;
+    int2 p0 = min(src + int2(0, 0), _LumaSize - 1);
+    int2 p1 = min(src + int2(1, 0), _LumaSize - 1);
+    int2 p2 = min(src + int2(0, 1), _LumaSize - 1);
+    int2 p3 = min(src + int2(1, 1), _LumaSize - 1);
+
+    uint sum = _LumaCurr[p0] + _LumaCurr[p1] + _LumaCurr[p2] + _LumaCurr[p3];
+    _LumaOut[dst] = (sum + 2u) >> 2;
+}
+
+// ---------------------------------------------------------------------------
+// 3. ClearScdBuffers (zeroes per-frame histogram, temp and counter slots)
+// ---------------------------------------------------------------------------
+[numthreads(256, 1, 1)]
+void ClearScdBuffers(uint3 dtid : SV_DispatchThreadID)
+{
+    uint idx = dtid.x;
+    if (idx < 2304u)
+        _ScdHistogram[idx] = 0u;
+    if (idx < 3u)
+        _ScdTemp[idx] = 0u;
+    if (idx == 0u)
+    {
+        _ScdOutput[SCD_SLOT_COMPLETED] = 0u;
+        _ScdOutput[SCD_SLOT_DIVERGENCE] = 0u;
+        _ScdOutput[SCD_SLOT_LUMA_MAD] = 0u;
+        _ScdOutput[SCD_SLOT_IS_CUT] = (_FrameIndex == 0u) ? 1u : 0u;
+        if (_FrameIndex == 0u)
+            _ScdOutput[SCD_SLOT_HISTORY] = 0u;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. GenerateSCDHistogram (AMD 3x3 spatial grid, 256 luma bins)
+// ---------------------------------------------------------------------------
+#define LBASE 10
+groupshared uint gScdBuffer[256 * LBASE];
+
+[numthreads(32, 8, 1)]
+void GenerateSCDHistogram(uint3 iGlobalId : SV_DispatchThreadID,
+                          uint3 iLocalId : SV_GroupThreadID,
+                          uint  iLocalIndex : SV_GroupIndex)
+{
+    const uint HistogramsPerDim = 3u;
+    uint divX = (uint)_InputSize.x / HistogramsPerDim;
+    uint divY = (uint)_InputSize.y / HistogramsPerDim;
+
+    uint nx = iGlobalId.z % HistogramsPerDim;
+    uint ny = iGlobalId.z / HistogramsPerDim;
+    uint startX = divX * nx;
+    uint startY = divY * ny;
+    uint stopX = startX + divX;
+    uint stopY = startY + divY;
+
+    const uint bufferOffset = iLocalIndex * LBASE;
+    for (uint i = 0; i < LBASE; i++)
+        gScdBuffer[bufferOffset + i] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+
+    uint2 coord = uint2(startX + (4u * iGlobalId.x), startY + iGlobalId.y);
+    if (coord.x + 3u < stopX)
+    {
+        for (; coord.y < stopY; coord.y += 128u)
+        {
+            uint4 c = uint4(
+                min(_LumaCurr[int2(coord.x + 0u, coord.y)], 255u),
+                min(_LumaCurr[int2(coord.x + 1u, coord.y)], 255u),
+                min(_LumaCurr[int2(coord.x + 2u, coord.y)], 255u),
+                min(_LumaCurr[int2(coord.x + 3u, coord.y)], 255u)
+            );
+            c *= LBASE;
+            uint scramble = iLocalIndex % LBASE;
+            InterlockedAdd(gScdBuffer[c.x + scramble], 1u);
+            InterlockedAdd(gScdBuffer[c.y + scramble], 1u);
+            InterlockedAdd(gScdBuffer[c.z + scramble], 1u);
+            InterlockedAdd(gScdBuffer[c.w + scramble], 1u);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    uint value = 0u;
+    for (uint j = 0; j < LBASE; j++)
+        value += gScdBuffer[bufferOffset + j];
+
+    uint histogramStart = 256u * iGlobalId.z;
+    if (value > 0u)
+        InterlockedAdd(_ScdHistogram[histogramStart + iLocalIndex], value);
+}
+
+// ---------------------------------------------------------------------------
+// 5. ComputeSCDDivergence (AMD 11-tap Gaussian + symmetric KL divergence)
+// ---------------------------------------------------------------------------
+groupshared float gSourceHist[256];
+groupshared float gFilteredHist[256];
+groupshared float gTempScalar[256];
+groupshared float2 gTempVec2[256];
+
+[numthreads(256, 1, 1)]
+void ComputeSCDDivergence(uint3 iGlobalId : SV_DispatchThreadID,
+                          uint  iLocalIndex : SV_GroupIndex)
+{
+    const float Factor = 1000000.0;
+    const uint WhereToStop = 3u * 9u - 1u;
+    const float HistogramCount = 9.0;
+
+    const float Kernel[6] = {
+        0.0088122291, 0.027143577, 0.065114059, 0.12164907, 0.17699835, 0.20056541
+    };
+
+    gSourceHist[iLocalIndex] = (float)_ScdHistogram[iGlobalId.x];
+    GroupMemoryBarrierWithGroupSync();
+
+    int idx0 = (int)iLocalIndex - 5;
+    float val = 0.0;
+    val += Kernel[0] * gSourceHist[clamp(idx0 + 0,  0, 255)];
+    val += Kernel[1] * gSourceHist[clamp(idx0 + 1,  0, 255)];
+    val += Kernel[2] * gSourceHist[clamp(idx0 + 2,  0, 255)];
+    val += Kernel[3] * gSourceHist[clamp(idx0 + 3,  0, 255)];
+    val += Kernel[4] * gSourceHist[clamp(idx0 + 4,  0, 255)];
+    val += Kernel[5] * gSourceHist[clamp(idx0 + 5,  0, 255)];
+    val += Kernel[4] * gSourceHist[clamp(idx0 + 6,  0, 255)];
+    val += Kernel[3] * gSourceHist[clamp(idx0 + 7,  0, 255)];
+    val += Kernel[2] * gSourceHist[clamp(idx0 + 8,  0, 255)];
+    val += Kernel[1] * gSourceHist[clamp(idx0 + 9,  0, 255)];
+    val += Kernel[0] * gSourceHist[clamp(idx0 + 10, 0, 255)];
+    val += 1.0;
+
+    if (iGlobalId.y == 0u)
+    {
+        if (iLocalIndex == 0u) gFilteredHist[255] = 1.0;
+        else gFilteredHist[iLocalIndex - 1u] = val;
+    }
+    else if (iGlobalId.y == 1u)
+    {
+        gFilteredHist[iLocalIndex] = val;
+    }
+    else
+    {
+        if (iLocalIndex == 255u) gFilteredHist[0] = 1.0;
+        else gFilteredHist[iLocalIndex + 1u] = val;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    gTempScalar[iLocalIndex] = gFilteredHist[iLocalIndex];
+    GroupMemoryBarrierWithGroupSync();
+    if (iLocalIndex < 128u) gTempScalar[iLocalIndex] += gTempScalar[iLocalIndex + 128u];
+    GroupMemoryBarrierWithGroupSync();
+    if (iLocalIndex < 64u)  gTempScalar[iLocalIndex] += gTempScalar[iLocalIndex + 64u];
+    GroupMemoryBarrierWithGroupSync();
+    if (iLocalIndex < 32u)  gTempScalar[iLocalIndex] += gTempScalar[iLocalIndex + 32u];
+    GroupMemoryBarrierWithGroupSync();
+    if (iLocalIndex < 16u)  gTempScalar[iLocalIndex] += gTempScalar[iLocalIndex + 16u];
+    GroupMemoryBarrierWithGroupSync();
+    if (iLocalIndex < 8u)   gTempScalar[iLocalIndex] += gTempScalar[iLocalIndex + 8u];
+    GroupMemoryBarrierWithGroupSync();
+    if (iLocalIndex < 4u)   gTempScalar[iLocalIndex] += gTempScalar[iLocalIndex + 4u];
+    GroupMemoryBarrierWithGroupSync();
+    if (iLocalIndex < 2u)   gTempScalar[iLocalIndex] += gTempScalar[iLocalIndex + 2u];
+    GroupMemoryBarrierWithGroupSync();
+    if (iLocalIndex < 1u)   gTempScalar[iLocalIndex] += gTempScalar[iLocalIndex + 1u];
+    GroupMemoryBarrierWithGroupSync();
+
+    float curNorm = gFilteredHist[iLocalIndex] / max(gTempScalar[0], 1e-6);
+    float prevNorm = _ScdPrevHistIn[iGlobalId.x];
+
+    if (_FrameIndex == 0u || prevNorm <= 1e-7)
+    {
+        gTempVec2[iLocalIndex] = float2(0.0, 0.0);
+    }
+    else
+    {
+        float cSafe = max(curNorm, 1e-7);
+        float pSafe = max(prevNorm, 1e-7);
+        gTempVec2[iLocalIndex] = float2(
+            cSafe * log(cSafe / pSafe),
+            pSafe * log(pSafe / cSafe)
+        );
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (iLocalIndex < 128u) gTempVec2[iLocalIndex] += gTempVec2[iLocalIndex + 128u];
+    GroupMemoryBarrierWithGroupSync();
+    if (iLocalIndex < 64u)  gTempVec2[iLocalIndex] += gTempVec2[iLocalIndex + 64u];
+    GroupMemoryBarrierWithGroupSync();
+    if (iLocalIndex < 32u)  gTempVec2[iLocalIndex] += gTempVec2[iLocalIndex + 32u];
+    GroupMemoryBarrierWithGroupSync();
+    if (iLocalIndex < 16u)  gTempVec2[iLocalIndex] += gTempVec2[iLocalIndex + 16u];
+    GroupMemoryBarrierWithGroupSync();
+    if (iLocalIndex < 8u)   gTempVec2[iLocalIndex] += gTempVec2[iLocalIndex + 8u];
+    GroupMemoryBarrierWithGroupSync();
+    if (iLocalIndex < 4u)   gTempVec2[iLocalIndex] += gTempVec2[iLocalIndex + 4u];
+    GroupMemoryBarrierWithGroupSync();
+    if (iLocalIndex < 2u)   gTempVec2[iLocalIndex] += gTempVec2[iLocalIndex + 2u];
+    GroupMemoryBarrierWithGroupSync();
+
+    if (iLocalIndex == 0u)
+    {
+        float2 sum = gTempVec2[0] + gTempVec2[1];
+        float resFloat = 1.0 - exp(-(abs(sum.x) + abs(sum.y)));
+        uint resUInt = (uint)((resFloat / HistogramCount) * Factor);
+        InterlockedAdd(_ScdTemp[iGlobalId.y], resUInt);
+        AllMemoryBarrier();
+
+        uint oldFinished;
+        InterlockedAdd(_ScdOutput[SCD_SLOT_COMPLETED], 1u, oldFinished);
+        if (oldFinished == WhereToStop)
+        {
+            AllMemoryBarrier();
+            uint r0 = _ScdTemp[0];
+            uint r1 = _ScdTemp[1];
+            uint r2 = _ScdTemp[2];
+            float scdVal = (_FrameIndex == 0u) ? 1.0 : ((float)min(r0, min(r1, r2)) / Factor);
+            uint history = _ScdOutput[SCD_SLOT_HISTORY] << 1;
+            if (scdVal > _ScdThreshold)
+                history |= 1u;
+            _ScdOutput[SCD_SLOT_DIVERGENCE] = asuint(scdVal);
+            _ScdOutput[SCD_SLOT_HISTORY] = history;
+        }
+    }
+
+    if (iGlobalId.y == 1u)
+        _ScdPrevHistOut[iGlobalId.x] = curNorm;
+}
+
+// ---------------------------------------------------------------------------
+// 6. ComputeLumaMad (single workgroup over level-3 160x90 luma pyramid)
+//    Pairs AMD's histogram KL divergence with pixel-wise normalized MAD so
+//    same-brightness shot cuts (e.g. close-ups) are always caught cleanly.
+// ---------------------------------------------------------------------------
+groupshared uint gMadSum[256];
+
+[numthreads(16, 16, 1)]
+void ComputeLumaMad(uint3 lid : SV_GroupThreadID, uint localIdx : SV_GroupIndex)
+{
+    uint acc = 0u;
+    if (_FrameIndex > 0u)
+    {
+        for (int y = (int)lid.y; y < _LumaSize.y; y += 16)
+        {
+            for (int x = (int)lid.x; x < _LumaSize.x; x += 16)
+            {
+                int c = (int)_LumaCurr[int2(x, y)];
+                int p = (int)_LumaPrev[int2(x, y)];
+                acc += (uint)abs(c - p);
+            }
+        }
+    }
+
+    gMadSum[localIdx] = acc;
+    GroupMemoryBarrierWithGroupSync();
+    if (localIdx < 128u) gMadSum[localIdx] += gMadSum[localIdx + 128u];
+    GroupMemoryBarrierWithGroupSync();
+    if (localIdx < 64u)  gMadSum[localIdx] += gMadSum[localIdx + 64u];
+    GroupMemoryBarrierWithGroupSync();
+    if (localIdx < 32u)  gMadSum[localIdx] += gMadSum[localIdx + 32u];
+    GroupMemoryBarrierWithGroupSync();
+    if (localIdx < 16u)  gMadSum[localIdx] += gMadSum[localIdx + 16u];
+    GroupMemoryBarrierWithGroupSync();
+    if (localIdx < 8u)   gMadSum[localIdx] += gMadSum[localIdx + 8u];
+    GroupMemoryBarrierWithGroupSync();
+    if (localIdx < 4u)   gMadSum[localIdx] += gMadSum[localIdx + 4u];
+    GroupMemoryBarrierWithGroupSync();
+    if (localIdx < 2u)   gMadSum[localIdx] += gMadSum[localIdx + 2u];
+    GroupMemoryBarrierWithGroupSync();
+    if (localIdx == 0u)
+    {
+        uint total = gMadSum[0] + gMadSum[1];
+        float denom = max(1.0, (float)(_LumaSize.x * _LumaSize.y) * 255.0);
+        float mad = (_FrameIndex == 0u) ? 1.0 : ((float)total / denom);
+        float scdVal = asfloat(_ScdOutput[SCD_SLOT_DIVERGENCE]);
+        uint isCut = (_FrameIndex == 0u || (scdVal > _ScdThreshold && mad > _ScdMadMinThreshold) || mad > _MadThreshold) ? 1u : 0u;
+        _ScdOutput[SCD_SLOT_LUMA_MAD] = asuint(mad);
+        _ScdOutput[SCD_SLOT_IS_CUT] = isCut;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Helpers from AMD ffx_opticalflow_common.h & ffx_opticalflow_callbacks_hlsl.h
+// ---------------------------------------------------------------------------
+uint GetPackedLuma(int width, int x, uint l0, uint l1, uint l2, uint l3)
+{
+    uint packed = (l0 & 0xffu) | ((l1 & 0xffu) << 8) | ((l2 & 0xffu) << 16) | ((l3 & 0xffu) << 24);
+    if (x < 0)
+    {
+        uint fill = packed & 0xffu;
+        if (x <= -1) packed = (packed << 8) | fill;
+        if (x <= -2) packed = (packed << 8) | fill;
+        if (x <= -3) packed = (packed << 8) | fill;
+    }
+    else if (x > width - 4)
+    {
+        uint fill = packed & 0xff000000u;
+        if (x >= width - 3) packed = (packed >> 8) | fill;
+        if (x >= width - 2) packed = (packed >> 8) | fill;
+        if (x >= width - 1) packed = (packed >> 8) | fill;
+    }
+    return packed;
+}
+
+uint LoadFirstImagePackedLuma(int2 pos)
+{
+    int w = _LumaSize.x;
+    int h = _LumaSize.y;
+    int2 adj = int2(clamp(pos.x, 0, max(0, w - 4)), clamp(pos.y, 0, max(0, h - 1)));
+    uint l0 = _LumaCurr[int2(min(adj.x + 0, w - 1), adj.y)];
+    uint l1 = _LumaCurr[int2(min(adj.x + 1, w - 1), adj.y)];
+    uint l2 = _LumaCurr[int2(min(adj.x + 2, w - 1), adj.y)];
+    uint l3 = _LumaCurr[int2(min(adj.x + 3, w - 1), adj.y)];
+    return GetPackedLuma(w, pos.x, l0, l1, l2, l3);
+}
+
+uint LoadSecondImagePackedLuma(int2 pos)
+{
+    int w = _LumaSize.x;
+    int h = _LumaSize.y;
+    int2 adj = int2(clamp(pos.x, 0, max(0, w - 4)), clamp(pos.y, 0, max(0, h - 1)));
+    uint l0 = _LumaPrev[int2(min(adj.x + 0, w - 1), adj.y)];
+    uint l1 = _LumaPrev[int2(min(adj.x + 1, w - 1), adj.y)];
+    uint l2 = _LumaPrev[int2(min(adj.x + 2, w - 1), adj.y)];
+    uint l3 = _LumaPrev[int2(min(adj.x + 3, w - 1), adj.y)];
+    return GetPackedLuma(w, pos.x, l0, l1, l2, l3);
+}
+
+uint Sad4(uint a, uint b)
+{
+    return (uint)abs((int)((a >> 0)  & 0xffu) - (int)((b >> 0)  & 0xffu)) +
+           (uint)abs((int)((a >> 8)  & 0xffu) - (int)((b >> 8)  & 0xffu)) +
+           (uint)abs((int)((a >> 16) & 0xffu) - (int)((b >> 16) & 0xffu)) +
+           (uint)abs((int)((a >> 24) & 0xffu) - (int)((b >> 24) & 0xffu));
+}
+
+uint4 QSad4(uint a0, uint a1, uint b)
+{
+    uint4 s;
+    s.x = Sad4(a0, b);
+    a0 = (a0 >> 8) | ((a1 & 0xffu) << 24);
+    a1 >>= 8;
+    s.y = Sad4(a0, b);
+    a0 = (a0 >> 8) | ((a1 & 0xffu) << 24);
+    a1 >>= 8;
+    s.z = Sad4(a0, b);
+    a0 = (a0 >> 8) | ((a1 & 0xffu) << 24);
+    s.w = Sad4(a0, b);
+    return s;
+}
+
+uint ABfe(uint src, uint off, uint bits)
+{
+    uint mask = (1u << bits) - 1u;
+    return (src >> off) & mask;
+}
+
+uint EncodeSearchCoord(int2 coord)
+{
+    uint2 absCoord = uint2(abs(coord - 8));
+    return (absCoord.y << 12) | (absCoord.x << 8) | ((uint)coord.y << 4) | (uint)coord.x;
+}
+
+int2 DecodeSearchCoord(uint bits)
+{
+    int dx = (int)(bits & 0xfu) - 8;
+    int dy = (int)((bits >> 4) & 0xfu) - 8;
+    return int2(dx, dy);
+}
+
+// ---------------------------------------------------------------------------
+// 7. ComputeOpticalFlowV5 (AMD FSR 3 v5 block-matching search, 8x8 blocks)
+// ---------------------------------------------------------------------------
+#define OF_COMPARE_SIZE 8
+#define OF_SEARCH_RADIUS 8
+#define OF_SEARCH_BUF_X 6
+#define OF_SEARCH_BUF_Y 24
+
+groupshared uint gPixels[OF_COMPARE_SIZE][2];
+groupshared uint gSearchBuffer[OF_SEARCH_BUF_Y * OF_SEARCH_BUF_X];
+groupshared uint gSadMap[4][16][5]; // bankBreaker = 1
+groupshared uint gReduce64[64];
+
+uint GroupSum64(uint val, uint localIdx)
+{
+    gReduce64[localIdx] = val;
+    GroupMemoryBarrierWithGroupSync();
+    if (localIdx < 32u) gReduce64[localIdx] += gReduce64[localIdx + 32u];
+    GroupMemoryBarrierWithGroupSync();
+    if (localIdx < 16u) gReduce64[localIdx] += gReduce64[localIdx + 16u];
+    GroupMemoryBarrierWithGroupSync();
+    if (localIdx < 8u)  gReduce64[localIdx] += gReduce64[localIdx + 8u];
+    GroupMemoryBarrierWithGroupSync();
+    if (localIdx < 4u)  gReduce64[localIdx] += gReduce64[localIdx + 4u];
+    GroupMemoryBarrierWithGroupSync();
+    if (localIdx < 2u)  gReduce64[localIdx] += gReduce64[localIdx + 2u];
+    GroupMemoryBarrierWithGroupSync();
+    if (localIdx < 1u)  gReduce64[localIdx] += gReduce64[localIdx + 1u];
+    GroupMemoryBarrierWithGroupSync();
+    return gReduce64[0];
+}
+
+uint GroupMin64(uint val, uint localIdx)
+{
+    gReduce64[localIdx] = val;
+    GroupMemoryBarrierWithGroupSync();
+    if (localIdx < 32u) gReduce64[localIdx] = min(gReduce64[localIdx], gReduce64[localIdx + 32u]);
+    GroupMemoryBarrierWithGroupSync();
+    if (localIdx < 16u) gReduce64[localIdx] = min(gReduce64[localIdx], gReduce64[localIdx + 16u]);
+    GroupMemoryBarrierWithGroupSync();
+    if (localIdx < 8u)  gReduce64[localIdx] = min(gReduce64[localIdx], gReduce64[localIdx + 8u]);
+    GroupMemoryBarrierWithGroupSync();
+    if (localIdx < 4u)  gReduce64[localIdx] = min(gReduce64[localIdx], gReduce64[localIdx + 4u]);
+    GroupMemoryBarrierWithGroupSync();
+    if (localIdx < 2u)  gReduce64[localIdx] = min(gReduce64[localIdx], gReduce64[localIdx + 2u]);
+    GroupMemoryBarrierWithGroupSync();
+    if (localIdx < 1u)  gReduce64[localIdx] = min(gReduce64[localIdx], gReduce64[localIdx + 1u]);
+    GroupMemoryBarrierWithGroupSync();
+    return gReduce64[0];
+}
+
+[numthreads(64, 1, 1)]
+void ComputeOpticalFlowV5(uint3 iGroupId3 : SV_GroupID,
+                          uint  iLocalIndex : SV_GroupIndex)
+{
+    int2 iGroupId = int2(iGroupId3.xy);
+    int2 iSearchId = int2((int)ABfe(iLocalIndex, 0u, 2u), (int)ABfe(iLocalIndex, 2u, 4u));
+    int iLaneToBlockId = (int)(ABfe(iLocalIndex, 1u, 1u) | (ABfe(iLocalIndex, 5u, 1u) << 1u));
+    int2 iPxPos = (iGroupId << 4) + iSearchId * int2(4, 1);
+
+    int2 ofGroupOffset = iGroupId << 1;
+    int2 pixelGroupOffset = iGroupId << 4;
+    bool isCut = (_ScdOutput[SCD_SLOT_IS_CUT] != 0u);
+    bool usePred = (_PyramidLevel != _PyramidLevelCount - 1u);
+    uint packedCurr = LoadFirstImagePackedLuma(iPxPos);
+    uint packedPrevZero = LoadSecondImagePackedLuma(iPxPos);
+    uint zeroSad4 = Sad4(packedCurr, packedPrevZero);
+
+    for (int by = 0; by < 2; by++)
+    {
+        for (int bx = 0; bx < 2; bx++)
+        {
+            int2 blockId = int2(bx, by);
+            int2 ofPos = ofGroupOffset + blockId;
+            int2 currentVector = int2(0, 0);
+            if (usePred && ofPos.x < _OfSize.x && ofPos.y < _OfSize.y)
+                currentVector = _FlowOut[ofPos];
+
+            if (iLaneToBlockId == by * 2 + bx)
+                gPixels[iSearchId.y & 7][iSearchId.x & 1] = packedCurr;
+
+            int2 shifted = pixelGroupOffset + blockId * 8 + currentVector;
+            int baseX = shifted.x - OF_SEARCH_RADIUS;
+            int baseY = shifted.y - OF_SEARCH_RADIUS;
+            for (uint id = iLocalIndex; id < (uint)(OF_SEARCH_BUF_X * OF_SEARCH_BUF_Y); id += 64u)
+            {
+                int sx = (int)(id % (uint)OF_SEARCH_BUF_X);
+                int sy = (int)(id / (uint)OF_SEARCH_BUF_X);
+                gSearchBuffer[id] = LoadSecondImagePackedLuma(int2(baseX + sx * 4, baseY + sy));
+            }
+            GroupMemoryBarrierWithGroupSync();
+
+            uint4 qsad = uint4(0u, 0u, 0u, 0u);
+            [unroll]
+            for (int dy = 0; dy < OF_COMPARE_SIZE; dy++)
+            {
+                int rowOff = (iSearchId.y + dy) * OF_SEARCH_BUF_X;
+                uint a0 = gSearchBuffer[rowOff + iSearchId.x];
+                uint a1 = gSearchBuffer[rowOff + iSearchId.x + 1];
+                uint a2 = gSearchBuffer[rowOff + iSearchId.x + 2];
+                qsad += QSad4(a0, a1, gPixels[dy][0]);
+                qsad += QSad4(a1, a2, gPixels[dy][1]);
+            }
+
+            gSadMap[0][iSearchId.y][iSearchId.x] = (qsad.x << 16) | EncodeSearchCoord(int2(iSearchId.x * 4 + 0, iSearchId.y));
+            gSadMap[1][iSearchId.y][iSearchId.x] = (qsad.y << 16) | EncodeSearchCoord(int2(iSearchId.x * 4 + 1, iSearchId.y));
+            gSadMap[2][iSearchId.y][iSearchId.x] = (qsad.z << 16) | EncodeSearchCoord(int2(iSearchId.x * 4 + 2, iSearchId.y));
+            gSadMap[3][iSearchId.y][iSearchId.x] = (qsad.w << 16) | EncodeSearchCoord(int2(iSearchId.x * 4 + 3, iSearchId.y));
+            GroupMemoryBarrierWithGroupSync();
+
+            uint m01 = min(gSadMap[0][iSearchId.y][iSearchId.x], gSadMap[1][iSearchId.y][iSearchId.x]);
+            uint m23 = min(gSadMap[2][iSearchId.y][iSearchId.x], gSadMap[3][iSearchId.y][iSearchId.x]);
+            uint minSad = GroupMin64(min(m01, m23), iLocalIndex);
+
+            int2 newVector = currentVector + DecodeSearchCoord(minSad);
+
+            uint laneBlockSad = (iLaneToBlockId == bx + by * 2) ? zeroSad4 : 0u;
+            uint blockSadSum = GroupSum64(laneBlockSad, iLocalIndex);
+            if (_PyramidLevel == 0u && blockSadSum <= (minSad >> 16))
+                newVector = int2(0, 0);
+
+            if (iLocalIndex == 0u && ofPos.x < _OfSize.x && ofPos.y < _OfSize.y)
+                _FlowOut[ofPos] = isCut ? int2(0, 0) : newVector;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 8. FilterOpticalFlowV5 (AMD 3x3 L2-distance vector median filter)
+// ---------------------------------------------------------------------------
+[numthreads(16, 4, 1)]
+void FilterOpticalFlowV5(uint3 dtid : SV_DispatchThreadID)
+{
+    int2 pos = int2(dtid.xy);
+    if (pos.x >= _OfSize.x || pos.y >= _OfSize.y)
+        return;
+
+    int2 tmpMV[9];
+    int idx = 0;
+    [unroll]
+    for (int xx = -1; xx <= 1; xx++)
+    {
+        [unroll]
+        for (int yy = -1; yy <= 1; yy++)
+        {
+            int2 p = clamp(pos + int2(xx, yy), int2(0, 0), _OfSize - 1);
+            tmpMV[idx] = _FlowIn[p];
+            idx++;
+        }
+    }
+
+    uint ret = 0xFFFFFFFFu;
+    [unroll]
+    for (int i = 0; i < 9; ++i)
+    {
+        uint tmp = 0u;
+        [unroll]
+        for (int j = 0; j < 9; ++j)
+        {
+            int2 delta = tmpMV[i] - tmpMV[j];
+            tmp += (uint)(delta.x * delta.x + delta.y * delta.y);
+        }
+        ret = min((tmp << 4) | (uint)i, ret);
+    }
+
+    _FlowOut[pos] = tmpMV[ret & 0xFu];
+}
+
+// ---------------------------------------------------------------------------
+// 9. ScaleOpticalFlowV5 (AMD 4-candidate SAD-guided 2x coarse-to-fine upscale)
+// ---------------------------------------------------------------------------
+groupshared int2 gNearestVectors[4][4][4];
+groupshared uint gLocalRegion[4][4][4];
+groupshared uint gScaleSads[4][4][4];
+
+[numthreads(4, 4, 4)]
+void ScaleOpticalFlowV5(uint3 iGlobalId3 : SV_DispatchThreadID,
+                        uint3 iLocalId3 : SV_GroupThreadID)
+{
+    int2 gxy = int2(iGlobalId3.xy);
+    int lx = (int)iLocalId3.x;
+    int ly = (int)iLocalId3.y;
+    int lz = (int)iLocalId3.z;
+    bool isCut = (_ScdOutput[SCD_SLOT_IS_CUT] != 0u);
+
+    int xOffset = (int)(iLocalId3.z & 1u) - 1 + (int)(iGlobalId3.x & 1u);
+    int yOffset = (int)(iLocalId3.z >> 1u) - 1 + (int)(iGlobalId3.y & 1u);
+    int2 srcOFPos = clamp(int2((int)(iGlobalId3.x >> 1u) + xOffset, (int)(iGlobalId3.y >> 1u) + yOffset), int2(0, 0), _CoarseOfSize - 1);
+
+    int2 nearestVector = _FlowIn[srcOFPos];
+    gNearestVectors[lz][ly][lx] = nearestVector * 2;
+
+    int2 lumaPos0 = int2(gxy.x * 4, gxy.y * 4 + lz);
+    gLocalRegion[lz][ly][lx] = LoadFirstImagePackedLuma(lumaPos0);
+    GroupMemoryBarrierWithGroupSync();
+
+    uint sad = 0u;
+    [unroll]
+    for (int n = 0; n < 4; n++)
+    {
+        int2 lumaPos = int2(gxy.x * 4, gxy.y * 4 + n) + nearestVector;
+        uint secondPix = LoadSecondImagePackedLuma(lumaPos);
+        sad += Sad4(gLocalRegion[n][ly][lx], secondPix);
+    }
+    gScaleSads[lz][ly][lx] = sad;
+    GroupMemoryBarrierWithGroupSync();
+
+    if (lz == 0 && gxy.x < _OfSize.x && gxy.y < _OfSize.y)
+    {
+        uint bestSad = 0xFFFFFFFFu;
+        int bestId = 0;
+        [unroll]
+        for (int k = 0; k < 4; k++)
+        {
+            if (gScaleSads[k][ly][lx] < bestSad)
+            {
+                bestSad = gScaleSads[k][ly][lx];
+                bestId = k;
+            }
+        }
+        _FlowOut[gxy] = isCut ? int2(0, 0) : gNearestVectors[bestId][ly][lx];
+    }
+}

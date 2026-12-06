@@ -808,6 +808,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     panel read well at your UI scale, and does anything you type reach the game? The Esc menu's first open is still
     slow (lane B123).
     Result:
+116. **60 fps movies, live FSR 3 (experimental)** (lane B119 `movie-fsr3`; landed cc86c4de; next build). You picked
+    "(b) a live FSR 3 trial". Settings › Graphics › Movies › "60 fps movies (experimental)", Remastered only, default
+    Off. Turn it on and watch two or three movies with talking (the opening, Wakka and Lulu at Besaid, a Sin attack):
+    is motion smoother with no smearing at cuts or on faces, and do the lips stay in time? It falls back to 30 fps
+    above ×1 speed. The gallery with matched clips is http://xsm:10435/ffxu/movie-fsr3/index.html.
+    Result:
 
 ## Done
 
