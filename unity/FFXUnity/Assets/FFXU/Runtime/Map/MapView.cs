@@ -48,7 +48,9 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>The map's own hold on the game (lane B31): releasing it never unpauses another owner's hold.</summary>
         private static readonly PauseHolds.Owner PauseOwner = new PauseHolds.Owner("the room map");
         private MapRenderer? _renderer;
+        private MapBackdrop? _backdrop;
         private MapSettings? _run;
+        private bool? _roomNumberOverride;
         private bool _automated, _holding, _captured, _pauseRefused, _wasActive, _available;
 
         // the room
@@ -62,6 +64,7 @@ namespace FFXU.Runtime.RoomMap
         private Bounds _bounds;
         private bool _roomReady;
         private readonly List<Renderer> _found = new();
+        private readonly List<long?> _foundKinds = new();
 
         // the cameras
         private float _yaw, _yawVelocity, _shown, _userYaw, _userPitch = RoomPitch, _zoom = 1, _zoomTarget = 1, _openYaw;
@@ -101,7 +104,10 @@ namespace FFXU.Runtime.RoomMap
         // the UI
         private VisualElement? _root, _dim, _corner, _chrome, _head, _compass, _pins, _caption, _pill;
         private Picture? _picture;
-        private Label? _captionText, _title, _you;
+        private Label? _captionText, _title, _roomId, _you;
+        private int _roomIdMap = int.MinValue;
+        private string _roomIdLevel = "";
+        private bool _roomIdVisible;
         private readonly Label[] _labels = new Label[MaxLabels];
         private int _labelCount;
         private RenderTexture? _icons;
@@ -160,6 +166,7 @@ namespace FFXU.Runtime.RoomMap
             _automated = FpsHud.IsAutomated(args) && !own && GameSettings.Arg("minimap") != "on";
             foreach (var arg in args)
                 if (arg.StartsWith("--minimap", StringComparison.Ordinal)) { _run = UserSettings.Current.Minimap.WithOverrides(GameSettings.Arg); break; }
+            _roomNumberOverride = MapSettings.ParseSwitch(GameSettings.Arg("minimap-room-number"));
             if (own) gameObject.AddComponent<MapSelfTest>();
             // lane B44: the room map in the debug launcher (~); it opens where its own key would
             DebugTools.LauncherEntries.Add("room-map", "Room map (" + OpenKeyName + ")", "The room from above: you, people, exits and treasure.",
@@ -184,10 +191,11 @@ namespace FFXU.Runtime.RoomMap
 
         private void Tick()
         {
-            if (_automated || GameHost.Instance is not { Started: true, Game: { } game } host || host.Error.Length != 0) return;
-            if (host.View.Current is not { } s || !BuildUi()) return;
+            if (_automated || GameHost.Instance is not { Started: true, Game: { } game } host || host.Error.Length != 0) { _backdrop?.Off(); return; }
+            if (host.View.Current is not { } s || !BuildUi()) { _backdrop?.Off(); return; }
             _renderer ??= new MapRenderer();
-            if (!_renderer.Ready) return;
+            if (!_renderer.Ready) { _backdrop?.Off(); return; }
+            _backdrop ??= new MapBackdrop();
             float dt = Mathf.Min(Time.unscaledDeltaTime, .1f);
             double now = Time.realtimeSinceStartupAsDouble;
             var settings = Settings;
@@ -196,6 +204,7 @@ namespace FFXU.Runtime.RoomMap
 
             LoadRoom(game, s);
             Place(game, s);
+            UpdateRoomId();
             bool field = _roomReady && MapPrefetch.IsMapLevel(s.World.Level) && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
                 && !s.World.Battle && !s.World.Paused && !s.World.MapChange && !s.World.SceneLoading && !menu
                 && s.Menus.MainMask == 0 && s.Menus.SaveState == 0 && !s.SphereGrid.Open && !ForceOff;
@@ -221,10 +230,10 @@ namespace FFXU.Runtime.RoomMap
             bool wanted = available && (settings.Enabled || _state.Active);
             _shown = Mathf.MoveTowards(_shown, wanted ? 1 : 0, dt / .18f);
             if (!available && !_state.Active) _snap = true;
-            if (_shown <= 0 || _root == null || _renderer == null || !_roomReady) { Show(0, 0, settings); return; }
+            if (_shown <= 0 || _root == null || _renderer == null || !_roomReady) { Show(0, 0, settings, menu); return; }
 
             float w = _root.resolvedStyle.width, h = _root.resolvedStyle.height;
-            if (float.IsNaN(w) || w <= 0 || h <= 0) return;
+            if (float.IsNaN(w) || w <= 0 || h <= 0) { _backdrop?.Off(); return; }
             float scale = Screen.height / h, e = _state.Eased;
             if (_cornerSize != settings.Size) { _cornerSize = settings.Size; _corner!.style.width = _corner.style.height = settings.Size; }
 
@@ -300,7 +309,7 @@ namespace FFXU.Runtime.RoomMap
             _picture!.Set(_renderer.Picture, _renderer.PictureUv(pw, ph), rect);
             _pictureRect = rect;
             Chrome(rect, e, scale, pose.Yaw); // the title and legend ride the growing frame, never outside it
-            Show(_shown, e, settings);
+            Show(_shown, e, settings, menu);
         }
 
         /// <summary>The room map's panel on a root of that size.</summary>
@@ -374,16 +383,33 @@ namespace FFXU.Runtime.RoomMap
             (_data, _walk) = done.IsCompletedSuccessfully ? done.Result : (null, null);
             _renderer ??= new MapRenderer();
             _found.Clear();
-            string name = "map " + level;
-            var parent = world.transform;
-            for (int i = 0; i < parent.childCount; i++)
+            _foundKinds.Clear();
+            var parts = world.MapParts;
+            if (parts.Count > 0)
             {
-                var child = parent.GetChild(i);
-                if (!child.gameObject.activeSelf || child.name != name) continue;
-                child.GetComponentsInChildren(true, _found);
-                break;
+                var skies = world.SkyRenderers;
+                for (int i = 0; i < parts.Count; i++)
+                {
+                    var part = parts[i];
+                    if (part.Renderer == null || IsSkyRenderer(skies, part.Renderer)) continue;
+                    _found.Add(part.Renderer);
+                    _foundKinds.Add(part.Meta.DobjKind);
+                }
+                _renderer.SetRoom(_found.ToArray(), _foundKinds.ToArray());
             }
-            _renderer.SetRoom(_found.ToArray());
+            else
+            {
+                string name = "map " + level;
+                var parent = world.transform;
+                for (int i = 0; i < parent.childCount; i++)
+                {
+                    var child = parent.GetChild(i);
+                    if (!child.gameObject.activeSelf || child.name != name) continue;
+                    child.GetComponentsInChildren(true, _found);
+                    break;
+                }
+                _renderer.SetRoom(_found.ToArray());
+            }
             _renderer.SetWalk(_walk);
             _bounds = _walk?.Bounds ?? RoomBounds();
             // the map still draws the ground and walls around the floor: frame those too, as far as they go
@@ -397,12 +423,23 @@ namespace FFXU.Runtime.RoomMap
             Debug.Log($"ffx: map: {level}: {_renderer.RoomParts} room part(s) with {_renderer.RoomLayers} blended layer(s), {_renderer.FloorTriangles} floor triangle(s), {_data?.Exits.Length ?? 0} exit(s)");
         }
 
+        internal static bool IsSkyRenderer(IReadOnlyList<Renderer>? skies, Renderer renderer)
+        {
+            if (skies == null || renderer == null) return false;
+            for (int i = 0; i < skies.Count; i++)
+                if (ReferenceEquals(skies[i], renderer)) return true;
+            return false;
+        }
+
         private Bounds RoomBounds()
         {
+            if (_renderer?.RoomShell is { } shell) return shell;
             var b = new Bounds(_player, Vector3.one * 200);
             bool any = false;
-            foreach (var r in _found)
+            for (int i = 0; i < _found.Count; i++)
             {
+                if (i < _foundKinds.Count && MapSurfaces.IsSky(_foundKinds[i])) continue;
+                var r = _found[i];
                 if (!any) { b = r.bounds; any = true; } else b.Encapsulate(r.bounds);
             }
             return b;
@@ -414,6 +451,7 @@ namespace FFXU.Runtime.RoomMap
             _level = ""; _map = -1; _data = null; _walk = null; _roomReady = false; _labelCount = 0; _exitNames = Array.Empty<string?>();
             _renderer?.SetRoom(null);
             _renderer?.SetWalk(null);
+            _backdrop?.Off();
             if (_state.Active) _state.Reset();
         }
 
@@ -439,6 +477,35 @@ namespace FFXU.Runtime.RoomMap
                 _exitNames[i] = text;
                 _labelCount++;
             }
+        }
+
+        /// <summary>
+        /// Lane B96: formats the small room identifier shown beside the room map's title
+        /// (e.g. <c>"Map 53 · ptkl10"</c>, <c>"Map 43 · ptkl01"</c>). Empty when no map is loaded.
+        /// </summary>
+        public static string RoomNumberText(int map, string? level)
+        {
+            if (map < 0) return "";
+            string key = MapData.ShortLevel(level);
+            return key.Length > 0 ? $"Map {map} · {key}" : $"Map {map}";
+        }
+
+        private bool ShowsRoomNumber => _roomNumberOverride ?? UserSettings.Current.Minimap.ShowsRoomNumber(BuildFlavor.IsDev);
+
+        private void UpdateRoomId()
+        {
+            if (_roomId == null) return;
+            bool show = _roomReady && _map >= 0 && ShowsRoomNumber;
+            if (show != _roomIdVisible)
+            {
+                _roomIdVisible = show;
+                _roomId.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
+            }
+            if (!show) return;
+            if (_map == _roomIdMap && _level == _roomIdLevel) return;
+            _roomIdMap = _map;
+            _roomIdLevel = _level;
+            _roomId.text = RoomNumberText(_map, _level);
         }
 
         /// <summary>
@@ -772,7 +839,10 @@ namespace FFXU.Runtime.RoomMap
             _chrome = Element(_root, "map-chrome");
             _head = Element(_chrome, "map-head");
             Text(_head, "map-kicker", "ROOM MAP");
-            _title = Text(_head, "map-title", "");
+            var titleRow = Element(_head, "map-title-row");
+            _title = Text(titleRow, "map-title", "");
+            _roomId = Text(titleRow, "map-room-id", "");
+            _roomId.style.display = DisplayStyle.None;
             Text(_chrome, "map-badge", "GAME HELD");
             var compass = _compass = Element(_chrome, "map-compass");
             _needle = new Needle();
@@ -805,7 +875,7 @@ namespace FFXU.Runtime.RoomMap
             }
             var hints = Element(foot, "map-row");
             Hint(hints, "Drag", "Orbit"); Hint(hints, "Wheel", "Zoom"); Hint(hints, "Right-drag", "Pan"); Hint(hints, "M", "Close");
-            Show(0, 0, Settings);
+            Show(0, 0, Settings, false);
             return true;
         }
 
@@ -847,6 +917,8 @@ namespace FFXU.Runtime.RoomMap
                 _chromeRect = room;
                 var style = _chrome.style;
                 style.left = room.x; style.top = room.y; style.width = room.width; style.height = room.height;
+                // Keep the title block (place name + optional room number pill) clear of the top-right badge & compass.
+                if (_head != null) _head.style.maxWidth = HeadMaxWidth(room.width);
             }
             if (e < .9f) { _chromeKey = 0; return; }
             // what a label and its line must not touch: the player's arrow, its tag, the markers, and what was placed before
@@ -948,6 +1020,9 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>The badge and the compass together.</summary>
         public static Rect CornerBox(Vector2 panel) => Rect.MinMaxRect(panel.x * .5f - 28 - 110, -panel.y * .5f + 22, panel.x * .5f - 20, -panel.y * .5f + 124);
 
+        /// <summary>Maximum width of the title block so a long place name + room number stays clear of the top-right badge.</summary>
+        internal static float HeadMaxWidth(float roomWidth) => Mathf.Max(120f, roomWidth - 172f);
+
         /// <summary>The kicker and the title, as large as they were laid out (<paramref name="head"/>).</summary>
         public static Rect HeadBox(Vector2 panel, Vector2 head) => new Rect(-panel.x * .5f + 16, -panel.y * .5f + 12, head.x + 4, head.y + 4);
 
@@ -959,7 +1034,9 @@ namespace FFXU.Runtime.RoomMap
         private Vector2 HeadSize()
         {
             float w = _head!.resolvedStyle.width, h = _head.resolvedStyle.height;
-            return float.IsNaN(w) || w <= 0 || float.IsNaN(h) || h <= 0 ? new Vector2(Mathf.Max(90, _title!.text.Length * 16), 56) : new Vector2(w, h);
+            return float.IsNaN(w) || w <= 0 || float.IsNaN(h) || h <= 0
+                ? new Vector2(Mathf.Max(90, _title!.text.Length * 16 + (_roomIdVisible ? 130 : 0)), 56)
+                : new Vector2(w, h);
         }
 
         /// <summary>The "YOU" tag's box on the panel: below (1), above (-1), right (2) or left (-2) of the arrow.</summary>
@@ -1003,11 +1080,12 @@ namespace FFXU.Runtime.RoomMap
             if (Mathf.Abs(old.x.value - at.x) > .05f || Mathf.Abs(old.y.value - at.y) > .05f) pin.style.translate = new Translate(at.x, at.y);
         }
 
-        private void Show(float shown, float e, MapSettings settings)
+        private void Show(float shown, float e, MapSettings settings, bool menu)
         {
             if (_root == null) return;
             Fade(_picture!, ref _pictureShown, shown * Mathf.Lerp(settings.Opacity, 1, e));
-            Fade(_dim!, ref _dimShown, shown * e * .7f);
+            float dimAlpha = _backdrop != null ? _backdrop.Sync(shown * e, menu) : shown * e * MapBackdrop.FallbackDim;
+            Fade(_dim!, ref _dimShown, dimAlpha);
             Fade(_chrome!, ref _chromeShown, shown * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.78f, 1, e)));
             Fade(_pins!, ref _pinsShown, Mathf.InverseLerp(.9f, 1, e));
             // gone as the panel starts to grow: its edge reaches the caption within a frame
@@ -1103,6 +1181,8 @@ namespace FFXU.Runtime.RoomMap
             }
         }
 
+        private void OnDisable() => _backdrop?.Off();
+
         private void OnDestroy()
         {
             // let go of the map's own hold (another owner's stays)
@@ -1110,6 +1190,8 @@ namespace FFXU.Runtime.RoomMap
             if (_captured) GameHost.Instance?.Capture(this, false);
             _root?.RemoveFromHierarchy();
             if (_icons != null) { _icons.Release(); Destroy(_icons); }
+            _backdrop?.Dispose();
+            _backdrop = null;
             _renderer?.Dispose();
             if (Instance == this) Instance = null;
         }
