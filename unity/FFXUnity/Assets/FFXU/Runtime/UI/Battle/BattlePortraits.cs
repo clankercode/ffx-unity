@@ -1145,8 +1145,13 @@ namespace FFXU.Runtime.UI.Battle
                 }
                 _lists.Add(list = new DrawList { Model = model, Built = -100, First = now });
             }
-            // materials may be replaced under us (other looks): look again now and then
-            if (now - list.Built < 2) return list;
+            // materials may be replaced under us (other looks): look again now and then, and at once when one of the
+            // kept materials or renderers was destroyed meanwhile (a fade's clone, a look switch: lane B130, CachedDraws)
+            if (now - list.Built < 2)
+            {
+                if (!CachedDraws.Stale(list.Draws, DrawRendererOf, DrawMaterialOf)) return list;
+                CachedDraws.CountRebuild("battle portraits");
+            }
             list.Built = now;
             list.Draws.Clear();
             foreach (var part in model.Parts)
@@ -1171,6 +1176,10 @@ namespace FFXU.Runtime.UI.Battle
             _materials.Clear();
             return list;
         }
+        private static readonly System.Func<Draw, Renderer?> DrawRendererOf = d => d.Renderer;
+        private static readonly System.Func<Draw, Material?> DrawMaterialOf = d => d.Material;
+        /// <summary>For the checks: the kept draw list of <paramref name="model"/> as <see cref="DrawCell"/> would use it.</summary>
+        internal IReadOnlyList<Draw> DrawsFor(ClassicLibrary.Instance model, double now) => ListOf(model, now).Draws;
 
         /// <summary>
         /// Stable insertion sort by <see cref="Draw.Queue"/> so opaque submeshes (2000) always draw into the canvas
