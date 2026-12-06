@@ -5,6 +5,14 @@ entry, move it into that lane's brief and delete it here.
 
 ## Dev tools
 
+- **EditMode tests that read the live look or the saved settings must pin them** (lead, 2026-12-07, after B114
+  landed): `ShadowRuleTests.ParseEffectiveLabelAndUserSettingsOverride` failed on the main tree because
+  `ShadowSettings.ChangesPipeline` reads `LiveLook.Classic`, which loads the editor's saved `ClassicLook` (true on
+  this machine); the reviewer's tree had Remastered saved, so it passed there. Fixed in 17eeeca8 with
+  `LiveLook.ResetForTest`. The class: (1) find every test that reaches `LiveLook.Classic`, `UserSettings.Current` or
+  another static loaded from the real settings without pinning it, and pin it (a `[SetUp]`/`[TearDown]` like
+  `LiveLookTests`); (2) find which test writes the editor's real `settings.json` during a run (it changed at 02:57
+  during a filtered run) and point it at a temp folder.
 - **Far less CPU and GPU while minimized or in the background** (owner, 2026-12-06 02:20: "i have a minimized
   version of FFXU atm and it is using 75% of a core and i think still rendering at 90fps. When minimized, the game
   client should use significantly fewer resources. It can lower fps, render at lower resolution, etc."). Cause:
