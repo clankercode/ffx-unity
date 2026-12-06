@@ -510,7 +510,8 @@ namespace FFXU.Runtime.Effects.Remaster
             {
                 float tAge = k * s.Step;
                 float u = dt > 1e-6f ? Mathf.Clamp01((tAge - prevAge) / dt) : 1f;
-                PushPlacedSample(ref s, baseIdx, Vector3.Lerp(prevPos, pos, u), tAge, Mathf.Lerp(prevLight, clampedLight, u));
+                Vector3 samplePos = IsFinite(prevPos) ? Vector3.Lerp(prevPos, pos, u) : pos;
+                PushPlacedSample(ref s, baseIdx, samplePos, tAge, Mathf.Lerp(prevLight, clampedLight, u));
                 s.LastStepIdx = k;
             }
             _meshDirty = true;
@@ -755,11 +756,11 @@ namespace FFXU.Runtime.Effects.Remaster
                     ref readonly var s = ref _placed[i];
                     if (!s.Active) continue;
                     BuildPlacedTrail(in s, i, eyeAt, forward, pxPerDist, minDepth);
-                    if (s.Light <= 0.002f) continue;
+                    if (!(s.Light > 0.002f)) continue;
                     float depth = Vector3.Dot(s.Position - eyeAt, forward);
-                    if (depth <= minDepth) continue;
+                    if (!(depth > minDepth) || !IsFinite(s.Position)) continue;
                     float px = depth * pxPerDist;
-                    if (px <= 1e-6f) continue;
+                    if (!(px > 1e-6f)) continue;
                     float worldRadius = 0.5f * s.Scale * s.HeroBoost;
                     float vanillaPx = worldRadius / px;
                     float quadPx = Mathf.Clamp(vanillaPx * 4.4f * s.Size, 13f, 34f);
@@ -807,6 +808,11 @@ namespace FFXU.Runtime.Effects.Remaster
             EmitRibbon(n, age, PyreFlight.History, b.Radius, f.Hue, f.Seed, eyeAt, forward, pxPerDist, 3f, 7f);
         }
 
+        private static bool IsFinite(Vector3 v) =>
+            !float.IsNaN(v.x) && !float.IsInfinity(v.x)
+            && !float.IsNaN(v.y) && !float.IsInfinity(v.y)
+            && !float.IsNaN(v.z) && !float.IsInfinity(v.z);
+
         private static Vector3 ApplyPlacedDrift(Vector3 pos, float madeAge, float curAge, float driftScale, float phaseY)
         {
             float since = Mathf.Max(0f, curAge - madeAge);
@@ -825,6 +831,7 @@ namespace FFXU.Runtime.Effects.Remaster
             int n = 0;
 
             Vector3 newerRawPos = s.Position;
+            if (!IsFinite(newerRawPos)) return;
             float newerAge = newestAge;
             float newerLight = s.LightEndAge >= 0f ? 0f : s.Light;
 
@@ -842,6 +849,7 @@ namespace FFXU.Runtime.Effects.Remaster
             {
                 int ri = (s.RingHead - r + PlacedMaxSamples) % PlacedMaxSamples;
                 ref readonly var smp = ref _placedSamples[baseIdx + ri];
+                if (!IsFinite(smp.Position)) { closedTail = true; break; }
                 if (smp.Age >= newestAge - room) continue;
                 if (smp.Age <= oldestAge + room)
                 {
@@ -894,7 +902,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 if (oldestRi != lastValidRingIdx)
                 {
                     ref readonly var smp = ref _placedSamples[baseIdx + oldestRi];
-                    if (smp.Age < _ages[n - 1] - room)
+                    if (smp.Age < _ages[n - 1] - room && IsFinite(smp.Position))
                     {
                         Vector3 pt = ApplyPlacedDrift(smp.Position, smp.Age, s.Age, s.DriftScale, s.PhaseY);
                         _trail[n] = pt;

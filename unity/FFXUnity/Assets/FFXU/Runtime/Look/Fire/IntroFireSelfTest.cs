@@ -564,6 +564,8 @@ namespace FFXU.Runtime.Looks.Fire
             return tex != null && tex.IndexOf("14592_19_0_0_512_256", StringComparison.Ordinal) >= 0;
         }
 
+        private static float SafeJsonFloat(float v) => float.IsNaN(v) || float.IsInfinity(v) ? 0f : v;
+
         private static void WriteCameraJson(StringBuilder sb, Camera? cam)
         {
             if (cam == null) { sb.Append("null"); return; }
@@ -594,7 +596,7 @@ namespace FFXU.Runtime.Looks.Fire
                 if (i > 0) sb.Append(',');
                 var p = _snapBuf[i].FlyPos;
                 if (EffectDrawView.ValidPoint(p))
-                    sb.Append(string.Format(CultureInfo.InvariantCulture, "[{0:F3},{1:F3},{2:F3},{3:F3}]", p.x, p.y, p.z, _snapBuf[i].FlyAlpha));
+                    sb.Append(string.Format(CultureInfo.InvariantCulture, "[{0:F3},{1:F3},{2:F3},{3:F3}]", p.x, p.y, p.z, SafeJsonFloat(_snapBuf[i].FlyAlpha)));
                 else
                     sb.Append("null");
             }
@@ -614,7 +616,7 @@ namespace FFXU.Runtime.Looks.Fire
                 if (i > 0) sb.Append(',');
                 var p = _cardBuf[i].HeadPos;
                 if (EffectDrawView.ValidPoint(p))
-                    sb.Append(string.Format(CultureInfo.InvariantCulture, "[{0:F3},{1:F3},{2:F3},{3:F3}]", p.x, p.y, p.z, _cardBuf[i].Alpha));
+                    sb.Append(string.Format(CultureInfo.InvariantCulture, "[{0:F3},{1:F3},{2:F3},{3:F3}]", p.x, p.y, p.z, SafeJsonFloat(_cardBuf[i].Alpha)));
                 else
                     sb.Append("null");
             }
@@ -622,20 +624,22 @@ namespace FFXU.Runtime.Looks.Fire
             w.WriteLine(sb.ToString());
         }
 
-        private static void WriteCardCaptureLine(StreamWriter w, EffectDrawView draw, FFXU.Api.Snapshot snap, Camera? cam)
+        private static void WriteCardCaptureLine(StreamWriter w, EffectDrawView draw, FFXU.Api.Snapshot snap, Camera? cam) =>
+            WriteCardCaptureLine(w, draw.Capture, draw.IdOf, draw.Revision, snap.World.Map, snap.World.EventFrame, Time.realtimeSinceStartupAsDouble, cam);
+
+        internal static void WriteCardCaptureLine(TextWriter w, EffectDrawView.Frame frame, Func<int, string?> idOf, int revision, int map, uint eventFrame, double t, Camera? cam)
         {
-            var frame = draw.Capture;
             var sb = new StringBuilder(4096);
             sb.Append(string.Format(CultureInfo.InvariantCulture,
                 "{{\"rev\":{0},\"update\":{1},\"map\":{2},\"ef\":{3},\"t\":{4:F4},\"cam\":",
-                draw.Revision, frame.Update, snap.World.Map, snap.World.EventFrame, Time.realtimeSinceStartupAsDouble));
+                revision, frame.Update, map, eventFrame, t));
             WriteCameraJson(sb, cam);
             sb.Append(",\"draws\":[");
             bool firstDraw = true;
             for (int i = 0; i < frame.Draws.Count; i++)
             {
                 var d = frame.Draws[i];
-                string? id = draw.IdOf(i);
+                string? id = idOf(i);
                 if (!IsPyreflyCardDraw(id, d.Texture)) continue;
                 if (!firstDraw) sb.Append(',');
                 firstDraw = false;
@@ -661,18 +665,22 @@ namespace FFXU.Runtime.Looks.Fire
                         sb.Append("null");
                 }
                 sb.Append("],\"col\":[");
-                for (int v = d.First; v < vEnd; v++)
+                int cEnd = Math.Min(vEnd, frame.Colours.Length);
+                for (int v = d.First; v < cEnd; v++)
                 {
                     if (v > d.First) sb.Append(',');
                     var c = frame.Colours[v];
-                    sb.Append(string.Format(CultureInfo.InvariantCulture, "[{0:F3},{1:F3},{2:F3},{3:F3}]", c.r, c.g, c.b, c.a));
+                    sb.Append(string.Format(CultureInfo.InvariantCulture, "[{0:F3},{1:F3},{2:F3},{3:F3}]",
+                        SafeJsonFloat(c.r), SafeJsonFloat(c.g), SafeJsonFloat(c.b), SafeJsonFloat(c.a)));
                 }
                 sb.Append("],\"uv\":[");
-                for (int v = d.First; v < vEnd; v++)
+                int uvEnd = Math.Min(vEnd, frame.Uvs.Length);
+                for (int v = d.First; v < uvEnd; v++)
                 {
                     if (v > d.First) sb.Append(',');
                     var uv = frame.Uvs[v];
-                    sb.Append(string.Format(CultureInfo.InvariantCulture, "[{0:F4},{1:F4}]", uv.x, uv.y));
+                    sb.Append(string.Format(CultureInfo.InvariantCulture, "[{0:F4},{1:F4}]",
+                        SafeJsonFloat(uv.x), SafeJsonFloat(uv.y)));
                 }
                 sb.Append("]}");
             }

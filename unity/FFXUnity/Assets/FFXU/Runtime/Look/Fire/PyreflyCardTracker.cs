@@ -629,23 +629,45 @@ namespace FFXU.Runtime.Looks.Fire
             if (vBase < 0 || vBase + maxLocal > frame.Positions.Length || vBase + maxLocal > frame.Colours.Length)
                 return false;
 
-            Vector3 pa0 = frame.Positions[vBase + i0];
-            Vector3 pa1 = frame.Positions[vBase + i1];
-            Vector3 pa2 = frame.Positions[vBase + i2];
-            Vector3 pb0 = frame.Positions[vBase + i3];
-            Vector3 pb1 = frame.Positions[vBase + i4];
-            Vector3 pb2 = frame.Positions[vBase + i5];
-            if (!EffectDrawView.ValidPoint(pa0) || !EffectDrawView.ValidPoint(pa1) || !EffectDrawView.ValidPoint(pa2)
-                || !EffectDrawView.ValidPoint(pb0) || !EffectDrawView.ValidPoint(pb1) || !EffectDrawView.ValidPoint(pb2))
-                return false;
-
-            float area2 = Vector3.Cross(pa1 - pa0, pa2 - pa0).magnitude + Vector3.Cross(pb1 - pb0, pb2 - pb0).magnitude;
+            Vector3 pa0 = default, pa1 = default, pa2 = default;
+            Vector3 pb0 = default, pb1 = default, pb2 = default;
+            float area2 = 0f;
+            if (!triADegen)
+            {
+                pa0 = frame.Positions[vBase + i0];
+                pa1 = frame.Positions[vBase + i1];
+                pa2 = frame.Positions[vBase + i2];
+                if (!EffectDrawView.ValidPoint(pa0) || !EffectDrawView.ValidPoint(pa1) || !EffectDrawView.ValidPoint(pa2))
+                    return false;
+                area2 += Vector3.Cross(pa1 - pa0, pa2 - pa0).magnitude;
+            }
+            if (!triBDegen)
+            {
+                pb0 = frame.Positions[vBase + i3];
+                pb1 = frame.Positions[vBase + i4];
+                pb2 = frame.Positions[vBase + i5];
+                if (!EffectDrawView.ValidPoint(pb0) || !EffectDrawView.ValidPoint(pb1) || !EffectDrawView.ValidPoint(pb2))
+                    return false;
+                area2 += Vector3.Cross(pb1 - pb0, pb2 - pb0).magnitude;
+            }
             if (!(area2 > MinArea2)) return false;
 
-            int u0 = i0, u1 = i1, u2 = i2, u3 = -1;
-            if (i3 != u0 && i3 != u1 && i3 != u2) u3 = i3;
-            else if (i4 != u0 && i4 != u1 && i4 != u2) u3 = i4;
-            else if (i5 != u0 && i5 != u1 && i5 != u2) u3 = i5;
+            int u0, u1, u2;
+            int u3 = -1;
+            if (triADegen)
+            {
+                u0 = i3; u1 = i4; u2 = i5;
+            }
+            else
+            {
+                u0 = i0; u1 = i1; u2 = i2;
+                if (!triBDegen)
+                {
+                    if (i3 != u0 && i3 != u1 && i3 != u2) u3 = i3;
+                    else if (i4 != u0 && i4 != u1 && i4 != u2) u3 = i4;
+                    else if (i5 != u0 && i5 != u1 && i5 != u2) u3 = i5;
+                }
+            }
 
             Color c0 = frame.Colours[vBase + u0];
             if (!IsFiniteColor(c0)) return false;
@@ -668,7 +690,7 @@ namespace FFXU.Runtime.Looks.Fire
             }
             else
             {
-                centroid = (pa0 + pa1 + pa2) * (1f / 3f);
+                centroid = (!triADegen ? (pa0 + pa1 + pa2) : (pb0 + pb1 + pb2)) * (1f / 3f);
                 width = Mathf.Sqrt(0.5f * area2);
             }
             color = c0;

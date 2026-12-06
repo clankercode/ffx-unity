@@ -451,6 +451,135 @@ namespace FFXU.Tests
             finally { baseline.Dispose(); combined.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
         }
 
+        [Test]
+        public void PlacedFlyRejectsStaleHandlesAfterReleaseAndClearAndCullsNanSafely()
+        {
+            var go = new GameObject("PyreSmokeTests stale+nan camera");
+            var smoke = new PyreSmoke(null);
+            try
+            {
+                var camera = go.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(new Vector3(0, 0, -40), Quaternion.identity);
+                var tick60 = new EffectContext(1f / 60f, 0, null, camera, true, null, Matrix4x4.identity);
+                var tick30 = new EffectContext(1f / 30f, 0, null, camera, true, null, Matrix4x4.identity);
+
+                static bool Finite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+                static void AssertAllFinite(List<Vector3> pos, List<Vector4> a, List<Vector4> b, List<Vector2> c)
+                {
+                    for (int i = 0; i < pos.Count; i++)
+                    {
+                        Assert.That(Finite(pos[i].x) && Finite(pos[i].y) && Finite(pos[i].z), Is.True, $"pos[{i}] finite");
+                        Assert.That(Finite(a[i].x) && Finite(a[i].y) && Finite(a[i].z) && Finite(a[i].w), Is.True, $"a[{i}] finite");
+                        Assert.That(Finite(b[i].x) && Finite(b[i].y) && Finite(b[i].z) && Finite(b[i].w), Is.True, $"b[{i}] finite");
+                        Assert.That(Finite(c[i].x) && Finite(c[i].y), Is.True, $"c[{i}] finite");
+                    }
+                }
+
+                // 1. Stale generation rejection after ReleasePlaced finishes and the slot is re-allocated.
+                var h1 = smoke.SpawnPlaced(new Vector3(0, 0, 0), 0.9f, 1.5f, 10u, history: 0.4f, group: 0x15D);
+                Assert.That(h1.IsValid, Is.True);
+                smoke.ReleasePlaced(h1);
+                int guard = 0;
+                while (smoke.PlacedShowing > 0 && guard++ < 120) smoke.Tick(null, tick30);
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(0));
+
+                var h2 = smoke.SpawnPlaced(new Vector3(2, 1, 0), 0.85f, 1.5f, 20u, history: 0.4f, group: 0x15D);
+                Assert.That(h2.IsValid, Is.True);
+                Assert.That(h2.Index, Is.EqualTo(h1.Index), "released slot is reused");
+                Assert.That(h2.Generation, Is.Not.EqualTo(h1.Generation), "reused slot advances generation");
+                Assert.That(h2, Is.Not.EqualTo(h1));
+
+                for (int i = 1; i <= 4; i++)
+                    smoke.UpdatePlaced(h2, new Vector3(2f + i * 0.2f, 1f + i * 0.1f, 0f), 0.85f, 1.5f, 1f / 60f);
+                smoke.FlushForTest(camera, gamma: true);
+
+                var posA = new List<Vector3>(); var aA = new List<Vector4>(); var bA = new List<Vector4>(); var cA = new List<Vector2>(); var idxA = new List<ushort>();
+                var posB = new List<Vector3>(); var aB = new List<Vector4>(); var bB = new List<Vector4>(); var cB = new List<Vector2>(); var idxB = new List<ushort>();
+                smoke.SnapshotMeshForTest(posA, aA, bA, cA, idxA);
+                Assert.That(posA.Count, Is.GreaterThan(4));
+
+                // Stale h1 calls must be silently ignored and never alter or release h2.
+                var staleSeed = new[] { new Vector3(90, 90, 0), new Vector3(85, 85, 0) };
+                smoke.UpdatePlaced(h1, new Vector3(99, 99, 0), 0.05f, 6f, 1f / 60f);
+                smoke.SeedPlacedTrail(h1, staleSeed, staleSeed.Length, 0.1f);
+                smoke.ReleasePlaced(h1);
+                smoke.FlushForTest(camera, gamma: true);
+                smoke.SnapshotMeshForTest(posB, aB, bB, cB, idxB);
+                Assert.That(posB, Is.EqualTo(posA), "stale handle after ReleasePlaced cannot mutate re-allocated slot");
+                Assert.That(aB, Is.EqualTo(aA));
+                Assert.That(bB, Is.EqualTo(bA));
+                Assert.That(cB, Is.EqualTo(cA));
+                Assert.That(idxB, Is.EqualTo(idxA));
+                for (int i = 0; i < 60; i++) smoke.Tick(null, tick30);
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(1), "stale ReleasePlaced must not release h2");
+
+                // 2. Stale generation rejection after ClearPlaced and re-allocation of the same slot.
+                smoke.ClearPlaced(0x15D);
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(0));
+                var h3 = smoke.SpawnPlaced(new Vector3(-3, 2, 0), 0.8f, 1.4f, 30u, history: 0.4f, group: 0x15D);
+                Assert.That(h3.Index, Is.EqualTo(h2.Index), "cleared slot is reused");
+                Assert.That(h3.Generation, Is.Not.EqualTo(h2.Generation), "cleared slot advances generation");
+
+                for (int i = 1; i <= 4; i++)
+                    smoke.UpdatePlaced(h3, new Vector3(-3f + i * 0.2f, 2f + i * 0.1f, 0f), 0.8f, 1.4f, 1f / 60f);
+                smoke.FlushForTest(camera, gamma: true);
+                smoke.SnapshotMeshForTest(posA, aA, bA, cA, idxA);
+
+                smoke.UpdatePlaced(h2, new Vector3(-99, 99, 0), 0.05f, 5f, 1f / 60f);
+                smoke.ReleasePlaced(h2);
+                smoke.FlushForTest(camera, gamma: true);
+                smoke.SnapshotMeshForTest(posB, aB, bB, cB, idxB);
+                Assert.That(posB, Is.EqualTo(posA), "stale handle after ClearPlaced cannot mutate re-allocated slot");
+                Assert.That(idxB, Is.EqualTo(idxA));
+                for (int i = 0; i < 60; i++) smoke.Tick(null, tick30);
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(1), "stale ReleasePlaced after ClearPlaced must not release h3");
+
+                // 3. NaN / Infinity positions passed to UpdatePlaced are safely culled and never corrupt the mesh.
+                smoke.ClearPlaced();
+                var hNan = smoke.SpawnPlaced(new Vector3(0, 0, 0), 0.9f, 1.5f, 77u, history: 0.5f, group: 0x15D);
+                for (int i = 1; i <= 6; i++)
+                    smoke.UpdatePlaced(hNan, new Vector3(i * 0.25f, i * 0.1f, 0f), 0.9f, 1.5f, 1f / 60f);
+                smoke.FlushForTest(camera, gamma: true);
+                Assert.That(smoke.Vertices, Is.GreaterThan(8));
+
+                smoke.UpdatePlaced(hNan, new Vector3(float.NaN, 0f, 0f), 0.9f, 1.5f, 1f / 60f);
+                smoke.FlushForTest(camera, gamma: true);
+                Assert.That(smoke.Vertices, Is.EqualTo(0), "NaN placed fly emits zero vertices");
+                Assert.That(smoke.Indices, Is.EqualTo(0));
+
+                // A valid sibling fly still renders cleanly alongside a NaN / Infinity fly, with all finite vertices.
+                var hGood = smoke.SpawnPlaced(new Vector3(4, 1, 0), 0.9f, 1.5f, 88u, history: 0.5f, group: 0x15D);
+                for (int i = 1; i <= 5; i++)
+                {
+                    smoke.Tick(null, tick60);
+                    smoke.UpdatePlaced(hGood, new Vector3(4f + i * 0.2f, 1f + i * 0.1f, 0f), 0.9f, 1.5f, 1f / 60f);
+                }
+                smoke.FlushForTest(camera, gamma: true);
+                smoke.SnapshotMeshForTest(posA, aA, bA, cA, idxA);
+                Assert.That(posA.Count, Is.GreaterThan(8), "sibling fly renders cleanly");
+                AssertAllFinite(posA, aA, bA, cA);
+
+                // Infinity along camera forward is culled safely too.
+                smoke.UpdatePlaced(hNan, new Vector3(0f, 0f, float.PositiveInfinity), 0.9f, 1.5f, 1f / 60f);
+                smoke.FlushForTest(camera, gamma: true);
+                smoke.SnapshotMeshForTest(posB, aB, bB, cB, idxB);
+                Assert.That(posB.Count, Is.EqualTo(posA.Count), "Infinity placed fly is culled without adding bad geometry");
+                AssertAllFinite(posB, aB, bB, cB);
+
+                // Recovering hNan to finite positions keeps every vertex finite.
+                for (int i = 1; i <= 5; i++)
+                {
+                    smoke.Tick(null, tick60);
+                    smoke.UpdatePlaced(hNan, new Vector3(-2f + i * 0.2f, i * 0.1f, 0f), 0.9f, 1.5f, 1f / 60f);
+                }
+                smoke.FlushForTest(camera, gamma: true);
+                smoke.SnapshotMeshForTest(posB, aB, bB, cB, idxB);
+                Assert.That(posB.Count, Is.GreaterThan(posA.Count), "recovered fly resumes rendering cleanly");
+                AssertAllFinite(posB, aB, bB, cB);
+            }
+            finally { smoke.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
+        }
+
         private static byte[] Words(params uint[] words)
         {
             var bytes = new byte[words.Length * 4];
