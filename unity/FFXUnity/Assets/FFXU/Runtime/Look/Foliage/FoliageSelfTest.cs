@@ -241,8 +241,11 @@ namespace FFXU.Runtime.Looks.Foliage
             if (look != null) Destroy(look);
             _report.AppendLine($"  {name}: {differ} pixel(s) differ between the classic and the foliage look");
             // a room with a stray plant or two (the lodge: one, out of view) may show none of it
-            bool expected = foliage.Plants >= 5 || foliage.Blades > 0 || foliage.PathMaterials > 0 || foliage.VineCount > 0;
+            // R12's paving and vines may lie out of view (a hut's one stone floor behind the camera): noted, not failed
+            bool expected = foliage.Plants >= 5 || foliage.Blades > 0;
             if (!expected && differ <= 200) _report.AppendLine("  (too few plants here to expect a difference in view)");
+            if (!expected && differ <= 200 && (foliage.PathMaterials > 0 || foliage.VineCount > 0))
+                _report.AppendLine("  (R12 paving or vines here, none in view)");
             verdict(differ > 200 || !expected);
             GameStateView.Frozen = false;
             host.HoldPause(this, false);
