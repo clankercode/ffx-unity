@@ -287,6 +287,10 @@ namespace FFXU.Runtime.UI
             Choice(GamePage, "Item pickups", () => PickupsLabel(_prefs, Looks.LiveLook.Classic, PickupToasts.Forced),
                 _ => { if (Looks.LiveLook.Classic && PickupToasts.Forced != true) return; _prefs.ClassicPickups = !_prefs.ClassicPickups; },
                 "pickups", enabledWhen: () => !(Looks.LiveLook.Classic && PickupToasts.Forced != true));
+            // lane B98 (msg-skip): Fast (1/10) (default) cuts unvoiced dialogue locks to 1/10 with a 0.15 s floor; Classic keeps the game's own
+            Choice(GamePage, "Message skip", () => MessageSkip.Label(MessageSkipFastEffective()),
+                _ => { if (MessageSkipOverridden) return; _prefs.ClassicMessageSkip = !_prefs.ClassicMessageSkip; },
+                commandLine: MessageSkipOverridden);
             // lane B33 (cloister-skip): Ask (default) offers the panel on entering an unfinished Cloister of Trials; Off hides it
             Choice(3, "Cloister of Trials", () => Cloister.CloisterRules.AskEnabled ? "Ask" : "Off",
                 _ => _prefs.CloisterSkipAsk = !_prefs.CloisterSkipAsk, "cloister-skip");
@@ -373,6 +377,10 @@ namespace FFXU.Runtime.UI
         private bool SkipFmvEffective() => SkipFmvArgForTest != null
             ? SkipFmvButton.SettingEnabled(_prefs.SkipFmvButton, SkipFmvArgForTest)
             : Run().SkipFmvButton;
+
+        internal static string MessageSkipArgForTest;
+        private static bool MessageSkipOverridden => MessageSkip.ParseClassic(MessageSkipArgForTest ?? GameSettings.Arg("message-skip")).HasValue;
+        private bool MessageSkipFastEffective() => MessageSkip.IsFast(_prefs.ClassicMessageSkip, MessageSkipArgForTest ?? GameSettings.Arg("message-skip"));
 
         private string RenderScaleText()
         {
@@ -1249,6 +1257,7 @@ namespace FFXU.Runtime.UI
         {
             _gameVolumes = -1;
             ApplyAudio(UserSettings.Effective());
+            game?.SetMessageSkip(MessageSkip.Active);
         }
     }
 
