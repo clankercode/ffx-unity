@@ -423,15 +423,17 @@ namespace FFXU.Runtime
             internal readonly List<Mesh> SkirtMeshes = new();
             internal bool SkirtsBuilt;
             internal Color HorizonFallback = FarScenerySkirt.DefaultFallbackColour;
+            internal FarScenerySkirt.OpaqueSeal HorizonSeal;
             public Instance(GameObject root) => Root = root;
             internal void DisposeCloth() => Effects.ClothView.Unbind(Cloth);
             internal void DisposeSkirts()
             {
                 for (int i = 0; i < SkirtMeshes.Count; i++)
-                    if (SkirtMeshes[i] != null) UnityEngine.Object.Destroy(SkirtMeshes[i]);
+                    if (SkirtMeshes[i] != null) CoreUtils.Destroy(SkirtMeshes[i]);
                 SkirtMeshes.Clear();
                 Skirts.Clear();
                 SkirtsBuilt = false;
+                HorizonSeal = default;
             }
         }
         internal readonly struct Part

@@ -35,6 +35,8 @@ namespace FFXU.Runtime
         private readonly Material _material;
         private bool _active, _registered;
         private Color _fallback = FarScenerySkirt.DefaultFallbackColour;
+        private Transform? _mapRoot;
+        private FarScenerySkirt.OpaqueSeal _seal;
 
         private HorizonFillPass(Material material)
         {
@@ -63,9 +65,22 @@ namespace FFXU.Runtime
         internal static bool ShouldBeActive(CameraMode drawn, bool skyHidden, bool layersOnly, bool hasMap, bool disabled) =>
             !disabled && drawn != CameraMode.Game && !skyHidden && !layersOnly && hasMap;
 
-        internal void Sync(bool active, Color fallback)
+        /// <summary>
+        /// Whether any ray inside the camera frustum reaches down to or below the horizon fade band (<c>ray.y &lt;= 0.004</c>).
+        /// When false (camera pitched upward), the entire fill pass can be skipped without scheduling a RenderGraph pass.
+        /// </summary>
+        internal static bool FrustumSeesBelowHorizon(Vector3 fwd, Vector3 right, Vector3 up, float tanX, float tanY)
+        {
+            float minCornerY = fwd.y - Mathf.Abs(right.y) - Mathf.Abs(up.y);
+            float maxRayLen = Mathf.Sqrt(1f + tanX * tanX + tanY * tanY);
+            return minCornerY <= 0.0045f * maxRayLen;
+        }
+
+        internal void Sync(bool active, Color fallback, Transform? mapRoot = null, FarScenerySkirt.OpaqueSeal seal = default)
         {
             _fallback = fallback;
+            _mapRoot = active ? mapRoot : null;
+            _seal = active ? seal : default;
             _active = active;
             if (_active && !_registered) { Looks.LookPasses.Add(this); _registered = true; }
             else if (!_active && _registered) { Looks.LookPasses.Remove(this); _registered = false; }
@@ -98,6 +113,8 @@ namespace FFXU.Runtime
             var fwd = t.forward;
             var right = t.right * tanX;
             var up = t.up * tanY;
+            if (!FrustumSeesBelowHorizon(fwd, right, up, tanX, tanY)) return;
+            if (_seal.Valid && _mapRoot != null && _seal.ContainsCamera(_mapRoot.InverseTransformPoint(t.position))) return;
 
             using (var builder = graph.AddRasterRenderPass<PassData>("FFX horizon fill", out var data))
             {

@@ -330,5 +330,43 @@ namespace FFXU.Tests
             Assert.That(FarScenerySkirt.IsAboveLowerPerimeterShell(farBackground: true, water: false, 28.7f, -92.4f, 338f), Is.False);
             Assert.That(FarScenerySkirt.IsAboveLowerPerimeterShell(farBackground: false, water: true, -27.0f, -180.2f, 1380f), Is.False);
         }
+
+        [Test]
+        public void HorizonFillSkipsWhenFrustumLooksAboveHorizonOrInsideOpaqueSeal()
+        {
+            float tanY = Mathf.Tan(50f * 0.5f * Mathf.Deg2Rad);
+            float tanX = tanY * (16f / 9f);
+            // Pitched 35 deg upward: bottom edge of 50-deg FOV is +10 deg above horizon -> skip
+            var upRot = Quaternion.Euler(-35f, 0f, 0f);
+            Assert.That(HorizonFillPass.FrustumSeesBelowHorizon(upRot * Vector3.forward, upRot * Vector3.right * tanX, upRot * Vector3.up * tanY, tanX, tanY), Is.False);
+            // Level or pitched downward -> active
+            var levelRot = Quaternion.identity;
+            Assert.That(HorizonFillPass.FrustumSeesBelowHorizon(levelRot * Vector3.forward, levelRot * Vector3.right * tanX, levelRot * Vector3.up * tanY, tanX, tanY), Is.True);
+            var downRot = Quaternion.Euler(15f, 180f, 0f);
+            Assert.That(HorizonFillPass.FrustumSeesBelowHorizon(downRot * Vector3.forward, downRot * Vector3.right * tanX, downRot * Vector3.up * tanY, tanX, tanY), Is.True);
+
+            // Closed 360-deg opaque cylinder builds a valid OpaqueSeal; partial arc does not
+            var full = MakeCylinder(16, 16, 1200f, -100f, 80f, 0.95f, 0.1f, 255, 255);
+            var arc = MakeCylinder(16, 8, 1200f, -100f, 80f, 0.95f, 0.1f, 255, 255);
+            Mesh? fullSkirt = null;
+            Mesh? arcSkirt = null;
+            try
+            {
+                fullSkirt = FarScenerySkirt.BuildSkirtMesh(full, 0, -2000f, isWater: false, blended: false, Matrix4x4.identity, out _, out var fullSeal);
+                arcSkirt = FarScenerySkirt.BuildSkirtMesh(arc, 0, -2000f, isWater: false, blended: false, Matrix4x4.identity, out _, out var arcSeal);
+                Assert.That(fullSeal.Valid, Is.True);
+                Assert.That(arcSeal.Valid, Is.False);
+                Assert.That(fullSeal.ContainsCamera(new Vector3(0f, 10f, 0f)), Is.True, "camera inside seal skips fill pass");
+                Assert.That(fullSeal.ContainsCamera(new Vector3(0f, 120f, 0f)), Is.False, "camera above top rim still runs fill pass");
+                Assert.That(fullSeal.ContainsCamera(new Vector3(1150f, 10f, 0f)), Is.False, "camera outside inner radius still runs fill pass");
+            }
+            finally
+            {
+                Object.DestroyImmediate(full);
+                Object.DestroyImmediate(arc);
+                if (fullSkirt != null) Object.DestroyImmediate(fullSkirt);
+                if (arcSkirt != null) Object.DestroyImmediate(arcSkirt);
+            }
+        }
     }
 }

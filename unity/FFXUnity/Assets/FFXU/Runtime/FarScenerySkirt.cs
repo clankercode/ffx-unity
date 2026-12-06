@@ -44,6 +44,40 @@ namespace FFXU.Runtime
         /// <summary>Default dark neutral fallback for <see cref="HorizonFillPass"/> when a room has no active fog.</summary>
         internal static readonly Color DefaultFallbackColour = new Color(0.05f, 0.05f, 0.06f, 1f);
 
+        /// <summary>
+        /// Watertight 360° opaque depth-writing skirt envelope in map units. When the camera lies strictly inside
+        /// this volume and its source shell renderer is active, every below-horizon ray hits opaque geometry and
+        /// <see cref="HorizonFillPass"/> can be skipped completely.
+        /// </summary>
+        internal readonly struct OpaqueSeal
+        {
+            public readonly bool Valid;
+            public readonly Renderer? Source;
+            public readonly float CenterX, CenterZ, InnerRadius, BottomY, TopY;
+
+            public OpaqueSeal(Renderer? source, float centerX, float centerZ, float innerRadius, float bottomY, float topY)
+            {
+                Valid = innerRadius > 0f && topY > bottomY + 5f;
+                Source = source;
+                CenterX = centerX;
+                CenterZ = centerZ;
+                InnerRadius = innerRadius;
+                BottomY = bottomY;
+                TopY = topY;
+            }
+
+            public bool ContainsCamera(Vector3 mapPos)
+            {
+                if (!Valid) return false;
+                if (Source != null && (!Source.enabled || !Source.gameObject.activeInHierarchy || Source.forceRenderingOff))
+                    return false;
+                if (mapPos.y <= BottomY + 5f || mapPos.y >= TopY - 1f) return false;
+                float dx = mapPos.x - CenterX, dz = mapPos.z - CenterZ;
+                float r = InnerRadius * 0.9f;
+                return dx * dx + dz * dz < r * r;
+            }
+        }
+
         private readonly struct QuantizedPos : IEquatable<QuantizedPos>
         {
             public readonly int X, Y, Z;
@@ -140,6 +174,14 @@ namespace FFXU.Runtime
             return false;
         }
 
+        private static bool MaterialWritesOpaqueDepth(Material? m)
+        {
+            if (m == null || MaterialIsBlended(m)) return false;
+            if (m.HasProperty("_ZWrite") && m.GetFloat("_ZWrite") < 0.5f) return false;
+            if (m.IsKeywordEnabled("FFX_ALPHA_TEST")) return false;
+            return true;
+        }
+
         /// <summary>
         /// Whether an unmarked (<c>DobjKind != 1</c>) non-water shell sits strictly above another wide, centered
         /// perimeter shell in the room (e.g. S.S. Liki <c>slik11</c>'s upper sky dome resting on top of a lower
@@ -210,9 +252,15 @@ namespace FFXU.Runtime
         /// <paramref name="source"/>), bottom rim, and downward extrusion in map space via <paramref name="localToMap"/>,
         /// then maps output vertices back into <paramref name="source"/>'s local space.
         /// </summary>
-        internal static Mesh? BuildSkirtMesh(Mesh source, int submesh, float yBottom, bool isWater, bool blended, Matrix4x4 localToMap, out int triangleCount)
+        internal static Mesh? BuildSkirtMesh(Mesh source, int submesh, float yBottom, bool isWater, bool blended, Matrix4x4 localToMap, out int triangleCount) =>
+            BuildSkirtMesh(source, submesh, yBottom, isWater, blended, localToMap, out triangleCount, out _);
+
+        internal static Mesh? BuildSkirtMesh(
+            Mesh source, int submesh, float yBottom, bool isWater, bool blended, Matrix4x4 localToMap,
+            out int triangleCount, out OpaqueSeal seal)
         {
             triangleCount = 0;
+            seal = default;
             if (source == null || submesh < 0 || submesh >= source.subMeshCount) return null;
             if (Mathf.Abs(localToMap.determinant) < 1e-6f) return null;
             var tris = source.GetTriangles(submesh);
@@ -268,7 +316,10 @@ namespace FFXU.Runtime
             float cx = 0.5f * (minX + maxX);
             float cz = 0.5f * (minZ + maxZ);
             var rim = new List<RimEdge>();
+            var rimVertexDegree = new Dictionary<QuantizedPos, int>();
             int sectorMask = 0;
+            float topOpenMinY = maxY;
+            float rimMaxY = float.NegativeInfinity;
             foreach (var pair in edgeInfo)
             {
                 if (!edgeCount.TryGetValue(pair.Key, out int cnt) || cnt != 1) continue;
@@ -276,13 +327,23 @@ namespace FFXU.Runtime
                 var va = mapVerts[e.A];
                 var vb = mapVerts[e.B];
                 var vc = mapVerts[e.C];
-                if (Mathf.Max(va.y, vb.y) > yThresh) continue;
-                float midY = 0.5f * (va.y + vb.y);
-                if (vc.y <= midY + 1e-3f) continue; // triangle must sit above the bottom rim in map space
                 float dx = vb.x - va.x, dz = vb.z - va.z;
                 float horizLen = Mathf.Sqrt(dx * dx + dz * dz);
-                if (horizLen < 0.5f * Mathf.Abs(vb.y - va.y) || horizLen < 1e-3f) continue;
+                bool isRim = Mathf.Max(va.y, vb.y) <= yThresh
+                    && vc.y > 0.5f * (va.y + vb.y) + 1e-3f
+                    && horizLen >= 0.5f * Mathf.Abs(vb.y - va.y)
+                    && horizLen >= 1e-3f;
+                if (!isRim)
+                {
+                    float lo = Mathf.Min(va.y, vb.y);
+                    if (lo < topOpenMinY) topOpenMinY = lo;
+                    continue;
+                }
                 rim.Add(e);
+                float hi = Mathf.Max(va.y, vb.y);
+                if (hi > rimMaxY) rimMaxY = hi;
+                rimVertexDegree[pair.Key.A] = rimVertexDegree.TryGetValue(pair.Key.A, out int da) ? da + 1 : 1;
+                rimVertexDegree[pair.Key.B] = rimVertexDegree.TryGetValue(pair.Key.B, out int db) ? db + 1 : 1;
                 float mx = 0.5f * (va.x + vb.x) - cx;
                 float mz = 0.5f * (va.z + vb.z) - cz;
                 float ang = Mathf.Atan2(mx, mz);
@@ -466,6 +527,29 @@ namespace FFXU.Runtime
             if (outUv1 != null) mesh.uv2 = outUv1;
             if (outCols != null) mesh.colors32 = outCols;
             mesh.SetTriangles(outIndices, 0, true);
+            if (!blended && addCap && sectorCount == 16 && topOpenMinY > rimMaxY + 1e-2f)
+            {
+                bool closedLoop = rimVertexDegree.Count > 0;
+                foreach (var deg in rimVertexDegree.Values)
+                    if (deg < 2) { closedLoop = false; break; }
+                if (closedLoop)
+                {
+                    float minR2 = float.PositiveInfinity;
+                    for (int i = 0; i < tris.Length; i++)
+                    {
+                        int vi = tris[i];
+                        if (vi < 0 || vi >= mapVerts.Length) continue;
+                        var v = mapVerts[vi];
+                        if (v.y > topOpenMinY + 1e-3f) continue;
+                        float dx = v.x - cx, dz = v.z - cz;
+                        float r2 = dx * dx + dz * dz;
+                        if (r2 < minR2) minR2 = r2;
+                    }
+                    if (float.IsFinite(minR2) && minR2 > 1f)
+                        seal = new OpaqueSeal(null, cx, cz, Mathf.Sqrt(minR2), yBottom, topOpenMinY);
+                }
+            }
+
             mesh.RecalculateBounds();
             triangleCount = outIndices.Length / 3;
             return mesh;
@@ -625,6 +709,7 @@ namespace FFXU.Runtime
             }
 
             int totalTris = 0;
+            OpaqueSeal bestSeal = default;
             for (int i = 0; i < candidates.Count; i++)
             {
                 var c = candidates[i];
@@ -634,7 +719,7 @@ namespace FFXU.Runtime
 
                 float yBot = SkirtBottomY(c.MinY, roomMinY, c.Width);
                 bool blended = MaterialIsBlended(c.Material);
-                var skirtMesh = BuildSkirtMesh(c.Part.Mesh, c.Submesh, yBot, c.Water, blended, c.LocalToMap, out int tris);
+                var skirtMesh = BuildSkirtMesh(c.Part.Mesh, c.Submesh, yBot, c.Water, blended, c.LocalToMap, out int tris, out var subSeal);
                 if (skirtMesh == null || tris == 0) continue;
 
                 var go = new GameObject($"FFXU Skirt {c.Part.Renderer.name}#{c.Submesh}");
@@ -648,10 +733,17 @@ namespace FFXU.Runtime
                 mr.receiveShadows = false;
                 mr.forceRenderingOff = true;
 
+                if (subSeal.Valid && !c.Water && MaterialWritesOpaqueDepth(c.Material)
+                    && (!bestSeal.Valid || subSeal.InnerRadius > bestSeal.InnerRadius))
+                {
+                    bestSeal = new OpaqueSeal(c.Part.Renderer, subSeal.CenterX, subSeal.CenterZ, subSeal.InnerRadius, subSeal.BottomY, subSeal.TopY);
+                }
+
                 model.Skirts.Add(mr);
                 model.SkirtMeshes.Add(skirtMesh);
                 totalTris += tris;
             }
+            model.HorizonSeal = bestSeal;
 
             if (model.Skirts.Count > 0)
                 Debug.Log($"ffx: clear-gaps: {level}: {model.Skirts.Count} far-scenery skirt(s), {totalTris} tris");
