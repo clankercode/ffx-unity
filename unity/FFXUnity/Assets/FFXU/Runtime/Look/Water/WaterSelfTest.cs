@@ -214,6 +214,9 @@ namespace FFXU.Runtime.Looks.Water
             Color32[]? first = null;
             yield return Grab(c => first = c);
             WaterRuntime.MirrorHeld = false;
+            // the mirror's own checks (it draws, Classic after it, every speed) run with the visibility test off: they
+            // test the mirror wherever the camera is, even where the scene hides the water; the test has its own checks
+            runtime.VisibilityGate = false;
             if (plane != null && MirrorWanted(world))
             {
                 Use(runtime, Options[3]);
@@ -296,6 +299,7 @@ namespace FFXU.Runtime.Looks.Water
 
             // ---- lane B127: the mirror only where the water shows ------------------------------------------------------
             bool visChecked = false;
+            runtime.VisibilityGate = GateDefault;
             if (plane != null && MirrorWanted(world) && runtime.VisibilityGate && _dir == null)
             {
                 string? fail = null;
@@ -380,6 +384,21 @@ namespace FFXU.Runtime.Looks.Water
             float open = r.VisibleShare;
             Log(FormattableString.Invariant($"visibility: open view, water in {open:P1} of the view, {r.VisibilityResults} results"));
             if (r.VisibilityResults == 0) { fail("no visibility results came back"); yield break; }
+            if (open < WaterRules.MinScreenCoverage * .5f)
+            {
+                // the scene itself hides the water here (a deck, a floor): the mirror must have stopped by itself
+                yield return Frames(WaterRules.HideAfter + 4, "vis-scene-hidden");
+                int drawnHere = 0;
+                for (int i = 0; i < 30; i++)
+                {
+                    yield return null;
+                    Progress("vis-scene-hidden");
+                    if (r.MirrorFrame >= Time.frameCount - 1) drawnHere++;
+                }
+                Log(FormattableString.Invariant($"visibility: the scene hides the water ({r.VisibleShare:P1} of the view), the mirror drew in {drawnHere} of 30"));
+                if (drawnHere > 0) fail(FormattableString.Invariant($"the scene hides the water but the mirror drew in {drawnHere} of 30 frames"));
+                yield break;
+            }
             if (!r.VisibilityState.Shown || r.MirrorFrame < Time.frameCount - 1) { fail("the water shows but the mirror did not draw"); yield break; }
 
             // hidden: the whole view behind a card
@@ -434,17 +453,21 @@ namespace FFXU.Runtime.Looks.Water
             Cover(0);
             int back = -1;
             float first = -1;
+            var endOfFrame = new WaitForEndOfFrame();
             for (int i = 1; i <= 20; i++)
             {
-                yield return null;
+                yield return endOfFrame;
                 Progress("vis-back");
-                if (r.MirrorFrame >= Time.frameCount - 1 && back < 0)
+                // never a stale picture: after the frame is drawn, the water's "mirror drawn" flag must say exactly
+                // whether the mirror was drawn this frame
+                bool drawnNow = r.MirrorFrame == Time.frameCount;
+                bool flagged = Shader.GetGlobalVector("_FfxuWaterPlane").y > .5f;
+                if (flagged != drawnNow)
                 {
-                    back = i;
-                    first = r.MirrorStrength;
-                    // never a stale picture: the water may read the mirror only on a frame it was drawn
-                    if (r.MirrorFrame != Time.frameCount) { fail("back: the mirror read on a frame it was not drawn"); yield break; }
+                    fail($"back: frame {i}: the water's mirror flag is {(flagged ? "on" : "off")} but the mirror was {(drawnNow ? "" : "not ")}drawn");
+                    yield break;
                 }
+                if (drawnNow && back < 0) { back = i; first = r.MirrorStrength; }
             }
             if (back < 0) { fail("back: the mirror did not draw again within 20 frames"); yield break; }
             yield return Seconds(WaterRules.FadeIn + .1, "vis-fade");
