@@ -18,12 +18,12 @@ namespace FFXU.Runtime.DebugTools
         public const int Layer = 29;
         public const float CameraDepth = 50f;
 
-        private static readonly Color32 BgSeaColor = new Color32(0x06, 0x13, 0x1c, 255);
-        private static readonly Color32 OceanCenter = new Color32(0x0b, 0x24, 0x33, 255);
+        private static readonly Color32 BgSeaColor = new Color32(0x05, 0x11, 0x1a, 255);
+        private static readonly Color32 OceanCenter = new Color32(0x09, 0x20, 0x2f, 255);
         private static readonly Color32 OceanEdge = new Color32(0x05, 0x11, 0x1a, 255);
-        private static readonly Color32 GridLineCol = new Color32(0x1b, 0x45, 0x54, 72);
-        private static readonly Color32 MainlandRidgeCol = new Color32(0x12, 0x2d, 0x38, 255);
-        private static readonly Color32 CoastShallowCol = new Color32(0x14, 0x44, 0x52, 90);
+        private static readonly Color32 GridLineCol = new Color32(0x1b, 0x45, 0x54, 62);
+        private static readonly Color32 MainlandRidgeCol = new Color32(0x16, 0x39, 0x46, 255);
+        private static readonly Color32 CoastShallowCol = new Color32(0x1a, 0x56, 0x66, 115);
         private static readonly Color32 CurrentGold = new Color32(0xff, 0xd8, 0x6b, 255);
         private static readonly Color32 CurrentHaloCol = new Color32(0xff, 0xd8, 0x6b, 128);
         private static readonly Color32 CursorCyan = new Color32(0x5c, 0xfa, 0xeb, 240);
@@ -180,14 +180,14 @@ namespace FFXU.Runtime.DebugTools
 
             Bounds wb = layout3D.WorldBounds;
             Vector3 c = wb.center;
-            float spanX = Mathf.Max(wb.size.x * 1.45f, 180f);
-            float spanZ = Mathf.Max(wb.size.z * 1.45f, 140f);
+            float spanX = Mathf.Max(wb.size.x * 2.8f, 360f);
+            float spanZ = Mathf.Max(wb.size.z * 2.8f, 300f);
 
-            // 1. Stylized ocean plane with radial coastal-to-deep-sea gradient.
+            // 1. Stylized ocean plane with radial coastal-to-deep-sea gradient seamlessly blending into BgSeaColor.
             AddOceanPlane(_opaqueBuf, c.x, c.z, spanX, spanZ);
 
             // 2. Nautical coordinate grid slightly above ocean Y=0.
-            AddOceanGrid(_transBuf, c.x, c.z, spanX * 0.88f, spanZ * 0.88f, step: 10f, y: 0.04f);
+            AddOceanGrid(_transBuf, c.x, c.z, Mathf.Max(wb.size.x * 1.45f, 190f), Mathf.Max(wb.size.z * 1.45f, 150f), step: 10f, y: 0.04f);
 
             // 3. Mainland continental bridges between neighbouring mainland regions.
             for (int i = 0; i < MainlandBridges.Length; i++)
@@ -480,13 +480,13 @@ namespace FFXU.Runtime.DebugTools
 
             Color accent = reg.Info.Color;
             Color32 topCol = ToColor32(new Color(
-                Mathf.Lerp(0.08f, accent.r, 0.22f),
-                Mathf.Lerp(0.17f, accent.g, 0.22f),
-                Mathf.Lerp(0.22f, accent.b, 0.22f), 1f), 255);
+                Mathf.Lerp(0.11f, accent.r, 0.26f),
+                Mathf.Lerp(0.22f, accent.g, 0.26f),
+                Mathf.Lerp(0.28f, accent.b, 0.26f), 1f), 255);
             Color32 sideCol = ToColor32(new Color(
-                Mathf.Lerp(0.09f, accent.r, 0.14f),
-                Mathf.Lerp(0.22f, accent.g, 0.14f),
-                Mathf.Lerp(0.27f, accent.b, 0.14f), 1f), 255);
+                Mathf.Lerp(0.12f, accent.r, 0.18f),
+                Mathf.Lerp(0.28f, accent.g, 0.18f),
+                Mathf.Lerp(0.34f, accent.b, 0.18f), 1f), 255);
 
             // Chamfered 8-vertex octagon footprint (gives a natural stylized island/terrace silhouette).
             Span<Vector2> topPoly = stackalloc Vector2[8];

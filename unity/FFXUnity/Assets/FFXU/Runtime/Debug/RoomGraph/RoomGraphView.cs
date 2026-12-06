@@ -50,7 +50,7 @@ namespace FFXU.Runtime.DebugTools
         private const float TriggerDeadzone = 0.12f;
 
         // Palette (harmonized with FFXU's dark-teal / cream / gold pc-menu styling).
-        private static readonly Color BgColor = new Color32(0x0b, 0x1b, 0x24, 248);
+        private static readonly Color BgColor = new Color32(0x0b, 0x1b, 0x24, 255);
         private static readonly Color BarBgColor = new Color32(0x10, 0x2c, 0x38, 255);
         private static readonly Color BarBorderColor = new Color32(0x3e, 0x6c, 0x73, 255);
         // opaque: room labels under the hover and details cards must not show through (review B64)
@@ -1509,9 +1509,10 @@ namespace FFXU.Runtime.DebugTools
             bar.Add(_statsLabel);
 
             _searchField = new TextField { name = "room-graph-search", focusable = false };
-            _searchField.style.width = 240;
+            _searchField.style.width = 195;
             _searchField.style.height = 28;
-            _searchField.style.marginRight = 12;
+            _searchField.style.marginRight = 8;
+            _searchField.style.flexShrink = 1;
             _searchField.style.marginTop = _searchField.style.marginBottom = 0;
             _searchField.style.fontSize = 13;
             _searchField.textEdition.placeholder = "Search place, level, or map #…";
@@ -1557,16 +1558,16 @@ namespace FFXU.Runtime.DebugTools
             spacer.style.flexGrow = 1;
             bar.Add(spacer);
 
-            // Legend strip (lock state + current marker).
-            AddLegendChip(bar, "━━", EdgeHiTwoWay, "Open");
-            AddLegendChip(bar, "──▶", EdgeIntraOneWay, "One-way");
-            AddLegendChip(bar, "━━", EdgeLockedColor, "Locked");
-            AddLegendChip(bar, "━━", EdgeUnknownColor, "Unknown");
+            // Legend strip (lock state + current marker; compact & flexShrink=0 so chips never overlap).
+            AddLegendChip(bar, "━", EdgeHiTwoWay, "Open");
+            AddLegendChip(bar, "▸", EdgeIntraOneWay, "1-way");
+            AddLegendChip(bar, "━", EdgeLockedColor, "Locked");
+            AddLegendChip(bar, "━", EdgeUnknownColor, "Unknown");
             AddLegendChip(bar, "◉", CurrentGold, "Current");
 
             _modeToggleButton = MakeBarButton(_is3D ? "2D (Tab)" : "3D (Tab)", ToggleViewMode);
             _modeToggleButton.name = "room-graph-mode-toggle";
-            _modeToggleButton.style.marginLeft = 8;
+            _modeToggleButton.style.marginLeft = 6;
             bar.Add(_modeToggleButton);
 
             var currentBtn = MakeBarButton("Current (C)", () => CenterOnCurrentOrFit(immediate: false));
@@ -1599,11 +1600,12 @@ namespace FFXU.Runtime.DebugTools
             var chip = new VisualElement { pickingMode = PickingMode.Ignore };
             chip.style.flexDirection = FlexDirection.Row;
             chip.style.alignItems = Align.Center;
-            chip.style.marginRight = 10;
+            chip.style.flexShrink = 0;
+            chip.style.marginRight = 8;
             var g = new Label(glyph) { pickingMode = PickingMode.Ignore };
             g.style.fontSize = 12;
             g.style.color = glyphColor;
-            g.style.marginRight = 4;
+            g.style.marginRight = 3;
             g.style.unityFontStyleAndWeight = FontStyle.Bold;
             var t = new Label(caption) { pickingMode = PickingMode.Ignore };
             t.style.fontSize = 11;
@@ -1616,6 +1618,7 @@ namespace FFXU.Runtime.DebugTools
         private static Button MakeBarButton(string text, Action onClick)
         {
             var b = new Button(onClick) { text = text, focusable = false };
+            b.style.flexShrink = 0;
             b.style.height = 28;
             b.style.paddingLeft = 10; b.style.paddingRight = 10;
             b.style.paddingTop = 2; b.style.paddingBottom = 2;
@@ -3177,9 +3180,9 @@ namespace FFXU.Runtime.DebugTools
                 else
                 {
                     if (visit == RoomVisitState.Unrecorded)
-                        c = Color.Lerp(c, new Color(0.28f, 0.36f, 0.42f, 1f), 0.45f);
+                        c = Color.Lerp(c, new Color(0.32f, 0.42f, 0.48f, 1f), 0.30f);
                     if (dimmed && !isHovered && !isSelected && !isCursor && !isNeighbor)
-                        c = new Color(c.r * 0.45f, c.g * 0.45f, c.b * 0.45f, 0.72f);
+                        c = new Color(c.r * 0.55f, c.g * 0.55f, c.b * 0.55f, 0.80f);
                     else if (isNeighbor || isHovered || isSelected || isCursor)
                         c = Color.Lerp(c, Color.white, 0.25f);
                 }
@@ -3416,7 +3419,7 @@ namespace FFXU.Runtime.DebugTools
                 string text = zoomLevel == RoomGraphZoomLevel.Spira
                     ? reg.Info.Name
                     : $"{reg.Info.Name} ({reg.RoomMaps.Count})";
-                float estW = Mathf.Clamp(EstimateLabelWidth(text, regionFont) + 14f, 40f, 190f);
+                float estW = Mathf.Clamp(EstimateLabelWidth(text, regionFont) + 24f, 48f, 210f);
                 float estH = regionFont + 6f;
                 float lx = Mathf.Clamp(sp.x - estW * 0.5f, 4f, Mathf.Max(4f, viewSize.x - estW - 4f));
                 float ly = Mathf.Clamp(sp.y - estH * 0.5f, 4f, Mathf.Max(4f, viewSize.y - estH - 28f));

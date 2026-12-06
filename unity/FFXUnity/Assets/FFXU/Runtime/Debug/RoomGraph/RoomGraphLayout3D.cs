@@ -452,13 +452,13 @@ namespace FFXU.Runtime.DebugTools
 
             float radiusX = Mathf.Max(worldBounds.extents.x, 12f);
             float radiusZ = Mathf.Max(worldBounds.extents.z, 10f);
-            // Project footprint onto tilted camera plane at pitch 52° for a clean full-Spira view.
+            // Project footprint onto tilted camera plane at pitch 52° with bottom margin clear of the hint bar.
             float pitch = 52f;
-            float distH = (radiusX * 1.12f) / tanH;
-            float distV = (radiusZ * 1.18f * Mathf.Sin(pitch * Mathf.Deg2Rad)) / tanV + radiusZ * 0.35f;
+            float distH = (radiusX * 1.18f) / tanH;
+            float distV = (radiusZ * 1.32f * Mathf.Sin(pitch * Mathf.Deg2Rad)) / tanV + radiusZ * 0.42f;
             float dist = Mathf.Clamp(Mathf.Max(distH, distV), RegionZoomThreshold + 6f, MaxDistance);
 
-            DesiredTarget = new Vector3(worldBounds.center.x, worldBounds.center.y * 0.5f, worldBounds.center.z);
+            DesiredTarget = new Vector3(worldBounds.center.x, worldBounds.center.y * 0.45f, worldBounds.center.z - 2.4f);
             DesiredYawDeg = DefaultYawDeg;
             DesiredPitchDeg = pitch;
             DesiredDistance = dist;

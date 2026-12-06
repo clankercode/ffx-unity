@@ -69,8 +69,8 @@ Shader "FFXU/Debug/RoomGraph3DOpaque"
                 half fillDiff = saturate(dot(n, fillDir));
                 half hemi = n.y * 0.5h + 0.5h;
 
-                half3 ambient = lerp(half3(0.24, 0.32, 0.40), half3(0.56, 0.64, 0.70), hemi);
-                half3 light = ambient + keyDiff * half3(0.55, 0.53, 0.48) + fillDiff * half3(0.18, 0.24, 0.30);
+                half3 ambient = lerp(half3(0.34, 0.44, 0.52), half3(0.58, 0.66, 0.72), hemi);
+                half3 light = ambient + keyDiff * half3(0.54, 0.52, 0.48) + fillDiff * half3(0.22, 0.28, 0.34);
 
                 // Subtle specular + fresnel rim for crisp 3D crystal & ridge separation.
                 half3 halfVec = normalize(keyDir + v);
