@@ -83,12 +83,14 @@ Shader "FFXU/Look/FallingWater"
                 float foam = part < 1.5 ? smoothstep(.82, 1, down) * Noise2(float2(i.fall.x * .06, i.fall.y * .05 - _FwTime * 2.2)) : 0;
                 c.rgb = lerp(c.rgb, float3(.95, .97, 1), foam * .6);
                 c.a = saturate(c.a + foam * .25);
-                // the game's blend, as one premultiplied blend: added draws put no alpha into the target
-                bool additive = i.kind.y > .5;
-                bool byAlpha = i.kind.y < 1.5;
+                // the game's blend, as one premultiplied blend (0 SrcAlpha/InvSrcAlpha, 1 SrcAlpha/One,
+                // 2 One/One, 3 One/InvSrcAlpha, 4 One/Zero): added draws put no alpha into the target
+                float b = i.kind.y;
+                bool byAlpha = b < 1.5;
                 float3 rgb = byAlpha ? c.rgb * c.a : c.rgb;
+                float outA = (b > .5 && b < 2.5) ? 0 : (b > 3.5 ? 1 : c.a);
                 // a flipbook frame's share of the steady blend
-                return float4(rgb, additive ? 0 : c.a) * i.address.z;
+                return float4(rgb, outA) * i.address.z;
             }
             ENDHLSL
         }
