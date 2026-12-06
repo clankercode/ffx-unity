@@ -30,9 +30,15 @@ jobs_args=(-job-worker-count "${FFXU_UNITY_JOB_WORKERS:-2}")
 # land under .build/ and .scratch/. FFXU_UNITY_MIRROR=0 forces the live folder;
 # FFXU_UNITY_SOURCE=head checks the committed HEAD instead of the working tree.
 live_project_open() {
-    local pid
-    for pid in $(pgrep -f -- "-projectpath $project( |\$)" 2>/dev/null || true); do
-        [[ -r /proc/$pid/cmdline ]] && return 0
+    local pid args i
+    # Never pgrep -f (it can match this shell's own command line): inspect the Unity processes' exact arguments.
+    for pid in $(pgrep -x Unity 2>/dev/null || true); do
+        [[ -r /proc/$pid/cmdline ]] || continue
+        args=()
+        mapfile -d '' -t args < "/proc/$pid/cmdline" 2>/dev/null || continue
+        for ((i=0; i+1<${#args[@]}; i++)); do
+            [[ ${args[i]} == -projectpath && ${args[i+1]} == "$project" ]] && return 0
+        done
     done
     return 1
 }

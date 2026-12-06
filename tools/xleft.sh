@@ -284,7 +284,11 @@ set -euo pipefail
 remote=$1 all=$2
 case $remote in */ffxu-runs/?*) ;; *) echo "Not a lane folder: $remote" >&2; exit 2 ;; esac
 [[ -d $remote ]] || { echo "Nothing on the box at $remote"; exit 0; }
-if pgrep -f -- "$remote/player/FFXUnity.x86_64" >/dev/null; then echo "A player from $remote is running; not cleaning." >&2; exit 3; fi
+running=0
+for pid in $(pgrep -x FFXUnity.x86_64 2>/dev/null || true); do
+    if tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | grep -qxF -- "$remote/player/FFXUnity.x86_64"; then running=1; break; fi
+done
+if (( running )); then echo "A player from $remote is running; not cleaning." >&2; exit 3; fi
 size=$(du -sh "$remote" | cut -f1)
 if [[ $all == 1 ]]; then rm -rf -- "$remote"; echo "Removed $remote ($size)"
 else rm -rf -- "$remote/.scratch"; mkdir -p "$remote/.scratch"; echo "Emptied $remote/.scratch (the folder was $size)"; fi
