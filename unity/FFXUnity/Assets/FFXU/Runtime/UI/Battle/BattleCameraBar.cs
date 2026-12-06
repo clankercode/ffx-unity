@@ -169,7 +169,7 @@ namespace FFXU.Runtime.UI.Battle
         {
             var c = _cameras;
             _game = game;
-            if (_lookRevision != Looks.LiveLook.Revision)
+            if (s.World.Battle && _lookRevision != Looks.LiveLook.Revision)
             {
                 _lookRevision = Looks.LiveLook.Revision;
                 _tool.EnableInClassList("cam-classic", Looks.LiveLook.Classic);

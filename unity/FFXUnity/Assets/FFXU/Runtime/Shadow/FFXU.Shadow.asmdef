@@ -1,0 +1,14 @@
+{
+    "name": "FFXU.Shadow",
+    "rootNamespace": "FFXU.Shadow",
+    "references": [
+        "FFXU.Api",
+        "FFXU.Interop",
+        "FFXU.Runtime",
+        "FFXU.Game.Archive",
+        "FFXU.Game.Atel",
+        "FFXU.Game.Data",
+        "FFXU.Game.Saves"
+    ],
+    "autoReferenced": false
+}
