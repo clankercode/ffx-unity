@@ -1,0 +1,133 @@
+// FFXU (lane R12, kilika-woods): alpha-cut hanging & climbing vines shader with distance fade,
+// area-matched wind drift (slow calm breath in Kilika/Macalania woods), translucency and R7 shadows.
+Shader "Hidden/FFXU/Look/FloraVine"
+{
+    Properties
+    {
+        _FloraVineAtlas("Vine leaf atlas", 2D) = "white" {}
+        _MaxDistance("Fade distance", Float) = 380
+        [Toggle] _AlphaToMask("Alpha to coverage", Float) = 0
+    }
+    HLSLINCLUDE
+    #include "Assets/FFXU/Runtime/Shaders/ClassicSurface.hlsl"
+    #include "Assets/FFXU/Runtime/Look/Foliage/Foliage.hlsl"
+
+    TEXTURE2D(_FloraVineAtlas); SAMPLER(sampler_FloraVineAtlas);
+    float _MaxDistance;
+
+    struct VineAttributes
+    {
+        float3 p : POSITION;
+        float3 n : NORMAL;
+        float2 uv : TEXCOORD0;
+        float4 wind : TEXCOORD1; // x bendWeight, y seed, z amplitude, w isStem (1 stem, 0 leaf)
+        float4 c : COLOR;        // rgb room lighting colour, a AO
+    };
+
+    struct VineVaryings
+    {
+        float4 clip : SV_POSITION;
+        float3 world : TEXCOORD0;
+        float2 uv : TEXCOORD1;
+        float4 colour : TEXCOORD2; // rgb lit colour, a isStem
+        float fade : TEXCOORD3;
+    };
+
+    VineVaryings VineVert(VineAttributes i)
+    {
+        VineVaryings o;
+        float3 world = i.p;
+        float far = length(world - GetCameraPositionWS());
+        float fade = saturate((_MaxDistance - far) / (.28 * _MaxDistance));
+        fade *= fade * (3.0 - 2.0 * fade);
+
+        // Hanging vines & catenary arcs sway slowly (stiffness 0.72); in Kilika woods (_FoliageWind.z=0.10, calm=1)
+        // this produces a subtle, serene sheltered-canopy drift with zero flutter.
+        world += FoliageWindOffsetEx(world, i.wind.x, i.wind.y, i.wind.z, .72);
+
+        float3 n = normalize(i.n);
+        float sunWrap = saturate(dot(n, _FoliageLight.xyz) * .45 + .64);
+        float isStem = i.wind.w;
+        float3 baseRgb = i.c.rgb * i.c.a * lerp(.78, 1.16, sunWrap);
+        if (isStem < .5)
+            baseRgb = FoliageShade(baseRgb, world, n, i.wind.x, i.wind.y, 1, .52, .65);
+        else
+            baseRgb *= float3(.36, .42, .20); // dark olive-woody vine stem
+
+        o.world = world;
+        o.uv = i.uv;
+        o.colour = float4(baseRgb, isStem);
+        o.fade = fade;
+        o.clip = TransformWorldToHClip(world);
+        if (fade <= .01) o.clip = float4(2, 2, 2, 1);
+        return o;
+    }
+
+    float4 VineFrag(VineVaryings i) : SV_Target
+    {
+        SeeThroughClip(i.world, i.clip);
+        float3 c = i.colour.rgb;
+        if (i.colour.a < .5)
+        {
+            float4 t = SAMPLE_TEXTURE2D(_FloraVineAtlas, sampler_FloraVineAtlas, i.uv);
+            clip(t.a * i.fade - .40);
+            c *= t.rgb * 1.24;
+        }
+        else
+        {
+            clip(i.fade - .15);
+        }
+        float depth = -TransformWorldToView(i.world).z;
+        c *= FfxuMapShadow(c, i.world, float3(0, 1, 0));
+        c = Fog(c, depth);
+        c = Curve(c * _ffx_colour_scale);
+        return saturate(float4(OutputColour(c), 1));
+    }
+
+    float4 VineDepthFrag(VineVaryings i) : SV_Target
+    {
+        SeeThroughClip(i.world, i.clip);
+        if (i.colour.a < .5)
+        {
+            float4 t = SAMPLE_TEXTURE2D(_FloraVineAtlas, sampler_FloraVineAtlas, i.uv);
+            clip(t.a * i.fade - .40);
+        }
+        else
+        {
+            clip(i.fade - .15);
+        }
+        return 0;
+    }
+    ENDHLSL
+
+    SubShader
+    {
+        Tags { "RenderPipeline"="UniversalPipeline" "RenderType"="Opaque" "Queue"="Geometry" }
+        Pass
+        {
+            Tags { "LightMode"="UniversalForward" }
+            Cull Off
+            ZWrite On
+            AlphaToMask [_AlphaToMask]
+            HLSLPROGRAM
+            #pragma vertex VineVert
+            #pragma fragment VineFrag
+            #pragma target 3.5
+            #pragma multi_compile_fragment _ FFXU_SHADOWS // lane R7: real-time shadows (Remastered)
+            ENDHLSL
+        }
+        Pass
+        {
+            Tags { "LightMode"="DepthOnly" }
+            Cull Off
+            ZWrite On
+            ColorMask 0
+            AlphaToMask [_AlphaToMask]
+            HLSLPROGRAM
+            #pragma vertex VineVert
+            #pragma fragment VineDepthFrag
+            #pragma target 3.5
+            ENDHLSL
+        }
+    }
+}

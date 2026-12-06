@@ -642,6 +642,20 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     holder: hover outlines them both, and a click walks you to the person and talks to them. Try Kilika's workers by
     the houses (your save 79), both looks.
     Result:
+94. **Kilika woods: still air, vines, and stone paths with relief** (lane R12 `kilika-woods`; landed 6e47a0f5; next
+    build). Remastered. The woods' plants no longer sway in a sea breeze (the trees shelter them; Besaid's wind is
+    unchanged). Vines hang from branches and climb trunks where there is headroom over the path. The paved path
+    has stone relief from the game's own path texture, with small plants in its joints. Settings › Graphics ›
+    "Vines" and "Path detail" turn each off. Walk the woods (your save 86): does it read as a still jungle? Vines in
+    the way? Known: Djose highroad's smooth rock floor also gets the paving relief; say if that's unwanted there.
+    Result:
+95. **Underwater: Kilika's inn and tavern dry, and a choice of looks** (lane B93 `underwater-2`; landed c654fe64;
+    next build). Kilika's inn and tavern no longer look underwater. In real underwater rooms and battles (Besaid's
+    lagoon fight, Sinspawn Echuilles), Remastered hides the game's own underwater overlays and draws its own:
+    Settings › Graphics › Underwater: Clear (default: far fog, gentle blue-green, soft caustics), Atmospheric (deeper,
+    nearer fog) or Off. Classic is unchanged. Pick a look in the gallery
+    (http://xsm:10435/ffxu/underwater-2/index.html) or here.
+    Result:
 
 ## Done
 
