@@ -544,7 +544,7 @@ namespace FFXU.Runtime.UI
                     if (!ActorGroup.Disabled)
                     {
                         _heldSlots.Clear();
-                        ActorGroup.CollectHeldSlots(s.Actors, a.Slot, _heldSlots);
+                        ActorGroup.CollectHeldSlots(s.Actors, a.Slot, _heldSlots, BattleData.Shared.View);
                         var weaponList = other ? _otherWeaponBodies : _weaponBodies;
                         for (int h = 0; h < _heldSlots.Count; h++)
                         {

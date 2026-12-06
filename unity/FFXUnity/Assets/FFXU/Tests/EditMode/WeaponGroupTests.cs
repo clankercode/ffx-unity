@@ -580,5 +580,65 @@ namespace FFXU.Tests.EditMode
 
             Assert.That(slots, Is.EqualTo(new ushort[] { 20 }));
         }
+
+        [Test]
+        public void BattleGrouping_SeparateBattlerBoundViaParentIsNotSwallowedAndKeepsOwnWeapon()
+        {
+            // Boss body (slot 20) has Part B (slot 21) and grabbed Tidus (slot 1) bound to it via MsBindChrToChr
+            // (Actor.Parent = 20); Tidus still holds his sword (slot 11, Parent = 1), and the boss holds a prop (slot 25, Parent = 20).
+            var actors = new List<Actor>
+            {
+                MakeActor(20, -1, 1, "m090"),
+                MakeActor(21, 20, 1, "m091"),
+                MakeActor(1, 20, 0, "c001"),
+                MakeActor(11, 1, 4, "w001"),
+                MakeActor(25, 20, 4, "w099"),
+            };
+            var battle = new BattleView { InBattle = true, BattlerCount = 3 };
+            battle.Battlers[0] = new BattlerInfo { Index = 20, Slot = 20, Flags = 0x11 };
+            battle.Battlers[1] = new BattlerInfo { Index = 21, Slot = 21, Flags = 0x11 };
+            battle.Battlers[2] = new BattlerInfo { Index = 0, Slot = 1, Flags = 0x11 };
+
+            Assert.That(ActorGroup.HolderOf(actors, 21, battle), Is.EqualTo(21), "bound boss part stays its own root");
+            Assert.That(ActorGroup.HolderOf(actors, 1, battle), Is.EqualTo(1), "grabbed party member stays its own root");
+            Assert.That(ActorGroup.HolderOf(actors, 11, battle), Is.EqualTo(1), "grabbed party member keeps its weapon");
+            Assert.That(ActorGroup.HolderOf(actors, 25, battle), Is.EqualTo(20), "boss keeps its own non-battler prop");
+
+            var bossHeld = new List<ushort>();
+            ActorGroup.CollectHeldSlots(actors, 20, bossHeld, battle);
+            Assert.That(bossHeld, Is.EqualTo(new ushort[] { 25 }));
+
+            var tidusHeld = new List<ushort>();
+            ActorGroup.CollectHeldSlots(actors, 1, tidusHeld, battle);
+            Assert.That(tidusHeld, Is.EqualTo(new ushort[] { 11 }));
+
+            var partHeld = new List<ushort>();
+            ActorGroup.CollectHeldSlots(actors, 21, partHeld, battle);
+            Assert.That(partHeld, Is.Empty);
+        }
+
+        [Test]
+        public void GroupHelper_LassoCycleAndOutOfRangeParentAreSafe()
+        {
+            // Tail 10 -> 2 -> 3 -> 2 (lasso into cycle), and 4 -> 999 (missing/out-of-range parent).
+            var actors = new List<Actor>
+            {
+                MakeActor(2, 3, 4, "w001"),
+                MakeActor(3, 2, 4, "w002"),
+                MakeActor(10, 2, 4, "w003"),
+                MakeActor(4, 999, 4, "w004"),
+                MakeActor(5, 4, 4, "w005"),
+            };
+
+            Assert.That(ActorGroup.HolderOf(actors, 2), Is.EqualTo(2));
+            Assert.That(ActorGroup.HolderOf(actors, 3), Is.EqualTo(3));
+            Assert.That(ActorGroup.HolderOf(actors, 10), Is.EqualTo(10));
+            Assert.That(ActorGroup.HolderOf(actors, 4), Is.EqualTo(4));
+            Assert.That(ActorGroup.HolderOf(actors, 5), Is.EqualTo(4));
+
+            var heldBy2 = new List<ushort>();
+            ActorGroup.CollectHeldSlots(actors, 2, heldBy2);
+            Assert.That(heldBy2, Is.Empty);
+        }
     }
 }

@@ -307,6 +307,15 @@ namespace FFXU.Runtime.UI.Battle
             return null;
         }
 
+        /// <summary>Whether <paramref name="slot"/> belongs to a battle actor in <see cref="Battlers"/>.</summary>
+        public bool HasSlot(int slot)
+        {
+            if (slot < 0) return false;
+            for (int i = 0; i < BattlerCount; i++)
+                if (Battlers[i].Slot == slot) return true;
+            return false;
+        }
+
         /// <summary>The list shown: the command's preview while one is being chosen, as the game's window.</summary>
         public TurnInfo[] Shown => HasPreview ? Preview : Order;
 
