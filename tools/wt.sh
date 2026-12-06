@@ -32,11 +32,11 @@ seed_warm_library() {
             exec 7>&-; return 0
         fi
     fi
-    mkdir -p -- "$dst"
-    if cp -a --reflink=auto "$src/." "$dst/"; then
+    # Copy beside it and rename when complete, so a copy cut short (killed, disk full) never leaves a partial Library.
+    if mkdir -p -- "$dir/.scratch" && cp -a --reflink=auto "$src" "$dir/.scratch/library-seed.$$" && mv -T -- "$dir/.scratch/library-seed.$$" "$dst"; then
         printf 'Warm Library: seeded from the main-tree mirror (copy-on-write).\n'
     else
-        rm -rf -- "$dst"
+        rm -rf -- "$dir/.scratch/library-seed.$$"
         printf 'Warm Library: copy failed; the first check will import.\n' >&2
     fi
     exec 7>&- 2>/dev/null || true
