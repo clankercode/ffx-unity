@@ -725,17 +725,12 @@ impl Importer {
         let bytes = self.read(path)?;
         let model =
             ffx_phyre::Model::parse(&bytes).map_err(|e| Error::Model(format!("{path}: {e}")))?;
-        let mut pngs: HashMap<String, Option<Vec<u8>>> = HashMap::new();
+        let mut pngs = self.encode_model_textures(&model);
         let glb = model.to_glb_with(
             false,
             |t| {
                 pngs.entry(t.archive_path())
-                    .or_insert_with_key(|p| {
-                        let entry = self.archive.find(p)?;
-                        let texture =
-                            ffx_phyre::Texture::parse(self.archive.read(entry).ok()?).ok()?;
-                        Some(texture.to_png())
-                    })
+                    .or_insert_with_key(|p| self.encode_texture_png(p))
                     .clone()
             },
             animations,
@@ -765,6 +760,124 @@ impl Importer {
             add_ids(&model, &part_ids, doc);
         })
         .ok_or_else(|| Error::Model(format!("{path}: bad glTF from the export")))
+    }
+
+    fn encode_texture_png(&self, archive_path: &str) -> Option<Vec<u8>> {
+        let entry = self.archive.find(archive_path)?;
+        let texture = ffx_phyre::Texture::parse(self.archive.read(entry).ok()?).ok()?;
+        Some(texture.to_png())
+    }
+
+    /// Lane B95: decode and PNG-encode a model's unique textures in parallel (up to 4 threads total
+    /// including the caller, bounded globally so concurrent character+map imports never oversubscribe)
+    /// before `Model::to_glb_with` writes the `.glb`, producing byte-for-byte identical output.
+    fn encode_model_textures(
+        &self,
+        model: &ffx_phyre::Model,
+    ) -> HashMap<String, Option<Vec<u8>>> {
+        use std::collections::HashSet;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        const MAX_GLOBAL_HELPERS: usize = 3;
+        static ACTIVE_HELPERS: AtomicUsize = AtomicUsize::new(0);
+
+        struct HelperGuard(usize);
+        impl Drop for HelperGuard {
+            fn drop(&mut self) {
+                if self.0 > 0 {
+                    ACTIVE_HELPERS.fetch_sub(self.0, Ordering::Release);
+                }
+            }
+        }
+
+        let mut unique: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut add = |t: &ffx_phyre::MaterialTexture| {
+            let p = t.archive_path();
+            if seen.insert(p.clone()) {
+                unique.push(p);
+            }
+        };
+        for m in &model.materials {
+            if let Some(t) = m.base_color() {
+                add(t);
+            }
+            if let Some(t) = m.texture("NormalMapSampler") {
+                add(t);
+            }
+            if let Some(t) = m.texture("EmissionMapSampler") {
+                add(t);
+            }
+        }
+        if unique.len() < 4 {
+            return unique
+                .into_iter()
+                .map(|p| {
+                    let png = self.encode_texture_png(&p);
+                    (p, png)
+                })
+                .collect();
+        }
+        let desired_helpers = std::thread::available_parallelism()
+            .map_or(1, std::num::NonZeroUsize::get)
+            .clamp(1, 4)
+            - 1;
+        let mut helpers = 0;
+        for _ in 0..desired_helpers {
+            let mut cur = ACTIVE_HELPERS.load(Ordering::Acquire);
+            while cur < MAX_GLOBAL_HELPERS {
+                match ACTIVE_HELPERS.compare_exchange_weak(
+                    cur,
+                    cur + 1,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                ) {
+                    Ok(_) => {
+                        helpers += 1;
+                        break;
+                    }
+                    Err(actual) => cur = actual,
+                }
+            }
+            if cur >= MAX_GLOBAL_HELPERS {
+                break;
+            }
+        }
+        let _guard = HelperGuard(helpers);
+        if helpers == 0 {
+            return unique
+                .into_iter()
+                .map(|p| {
+                    let png = self.encode_texture_png(&p);
+                    (p, png)
+                })
+                .collect();
+        }
+        let next = AtomicUsize::new(0);
+        let run_worker = || {
+            let mut local = Vec::new();
+            loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(p) = unique.get(i) else { break };
+                local.push((i, self.encode_texture_png(p)));
+            }
+            local
+        };
+        let mut out: HashMap<String, Option<Vec<u8>>> = HashMap::with_capacity(unique.len());
+        std::thread::scope(|s| {
+            let handles: Vec<_> = (0..helpers).map(|_| s.spawn(run_worker)).collect();
+            for (i, png) in run_worker() {
+                out.insert(unique[i].clone(), png);
+            }
+            for handle in handles {
+                if let Ok(entries) = handle.join() {
+                    for (i, png) in entries {
+                        out.insert(unique[i].clone(), png);
+                    }
+                }
+            }
+        });
+        out
     }
 
     /// Adds to the export's JSON what gd-ffx draws the model with:
