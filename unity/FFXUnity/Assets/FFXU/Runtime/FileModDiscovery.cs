@@ -199,11 +199,19 @@ namespace FFXU.Runtime
             return line;
         }
 
+        private static readonly HashSet<string> Mounted = new HashSet<string>(StringComparer.Ordinal);
+
+        /// <summary>Whether mod <paramref name="id"/>'s game files were handed to the game at this boot (review B134: they
+        /// stay mounted until a restart, whatever its switch says since).</summary>
+        public static bool MountedAtBoot(string id) => Mounted.Contains(id);
+
         /// <summary>Configures native file mods right before <see cref="FfxGame.Start"/> and logs each mod and its file count.</summary>
         internal static Plan ConfigureBeforeStart(UserSettings settings)
         {
             var plan = BuildPlan(settings, GameSettings.Arg, GameSettings.Flag, UserSettings.Automated, BuildFlavor.IsDev);
             FfxGame.ConfigureMods(plan.Roots, plan.EnabledFileModIds, plan.AllowLiveOverlay);
+            Mounted.Clear();
+            Mounted.UnionWith(plan.EnabledFileModIds);
             if (plan.EnabledFileMods.Count > 0)
             {
                 int total = 0;
