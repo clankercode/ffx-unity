@@ -7,7 +7,10 @@
 //   - light shafts from the surface: a short march along the view ray through columns of light that run along the
 //     light's direction;
 //   - depth fog whose colour falls off over distance (red first, then green; blue carries furthest);
-//   - a gentle refraction wobble of the picture.
+//   - a gentle colour (a multiply and a small lift, lane B93): a light blue-green, never a dark wash;
+//   - a refraction wobble of the far water only (lane B93: none in a battle; beyond _UwWobble.w elsewhere, and a bent
+//     pixel never takes a nearer pixel's colour, so the fighters, their outlines and the UI are never bent). With
+//     _UwWobble.w at 0 it bends the whole picture, as lane R8 did.
 // Pass 1 (instanced quads): drifting motes in a box around the camera, depth-tested against the world's depth.
 //
 // Every moving term is a function of _UwTime, the game's clock interpolated between updates (UnderwaterRuntime), so
@@ -33,7 +36,9 @@ Shader "FFXU/Look/Underwater"
         float4 _UwLight;        // xyz: towards the light (world, unit); w: unused
         float4 _UwCaustic;      // x: field units per world unit; y: strength; z: tint mix; w: up-facing exponent
         float4 _UwShafts;       // x: strength; y: column scale (per world unit); z: march length (world); w: samples
-        float4 _UwWobble;       // x: amplitude (fraction of the height); y: waves across the height; z: speed
+        float4 _UwWobble;       // x: amplitude (fraction of the height); y: waves across the height; z: speed; w: start distance (0: everywhere)
+        float4 _UwGrade;        // rgb: the colour's multiply (linear; 1 leaves it)
+        float4 _UwLift;         // rgb: a small cool lift added after it (linear)
         float4 _UwLightColour;  // rgb: the light's colour (linear)
         float _UwDebug;         // 1: the world point (frac), 2: the normal, 3: the caustics alone
 
@@ -89,11 +94,26 @@ Shader "FFXU/Look/Underwater"
             float k = 6.2831853 * _UwWobble.y / size.y;
             float2 bend = float2(sin(pixel.y * k + t) + .5 * sin(pixel.y * k * 2.3 - t * 1.3),
                                  sin(pixel.x * k * .8 + t * .9) + .5 * sin(pixel.x * k * 1.9 + t * 1.7));
-            float2 at = clamp(pixel + bend * _UwWobble.x * size.y * _UwStrength, .5, size - .5);
-            float4 source = SAMPLE_TEXTURE2D_X(_UwSource, sampler_LinearClamp, at / size);
-            float raw = LOAD_TEXTURE2D_X(_UwDepth, uint2(at)).r;
-            float3 colour = ToLinear(source.rgb);
+            float2 at = pixel;
+            float raw = LOAD_TEXTURE2D_X(_UwDepth, uint2(pixel)).r;
             float3 eye = GetCameraPositionWS();
+            if (_UwWobble.x > 0)
+            {
+                float amount = 1;
+                if (_UwWobble.w > 0)
+                {
+                    // far water only: a pixel nearer than the start is never bent, and the bend eases in over 10 m
+                    float near = IsSky(raw) ? 1e5 : length(WorldAt(pixel, raw) - eye);
+                    amount = saturate((near - _UwWobble.w) / 100);
+                }
+                float2 bent = clamp(pixel + bend * _UwWobble.x * size.y * _UwStrength * amount, .5, size - .5);
+                float bentRaw = LOAD_TEXTURE2D_X(_UwDepth, uint2(bent)).r;
+                // never take a nearer pixel's colour (a fighter's edge smeared into the water behind it)
+                float bentDist = IsSky(bentRaw) ? 1e5 : length(WorldAt(bent, bentRaw) - eye);
+                if (amount > 0 && (_UwWobble.w <= 0 || bentDist >= _UwWobble.w)) { at = bent; raw = bentRaw; }
+            }
+            float4 source = SAMPLE_TEXTURE2D_X(_UwSource, sampler_LinearClamp, at / size);
+            float3 colour = ToLinear(source.rgb);
             bool sky = IsSky(raw);
             float3 w = WorldAt(at, sky ? lerp(raw, UNITY_RAW_FAR_CLIP_VALUE, .999) : raw);
             float3 ray = w - eye;
@@ -113,6 +133,8 @@ Shader "FFXU/Look/Underwater"
             if (_UwDebug > 2.5) return float4(caustic.xxx, 1);
             float3 light = _UwLightColour.rgb;
             colour += colour * light * caustic * _UwCaustic.y + light * caustic * _UwCaustic.y * _UwCaustic.z * .15;
+            // the water's gentle colour (lane B93): red a little down, a small cool lift; (1, 1, 1) and 0 leave it
+            colour = colour * _UwGrade.rgb + _UwLift.rgb;
 
             // depth fog, each channel absorbed at its own rate; the far colour is the water's. Clear up to the fog's
             // start (a few metres: the fighters keep their warmth and contrast), then eased in over as much again

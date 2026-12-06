@@ -39,7 +39,7 @@ namespace FFXU.Runtime.Effects
         internal string IdOf(int draw) => _owners.IdAt(draw, _level);
         /// <summary>Lane R8: the shown capture's draws of the game's underwater overlay (drawn or left out).</summary>
         internal int UnderwaterDraws { get; private set; }
-        private bool _underwaterReplaces;
+        private bool _underwaterReplaces, _underwaterWet;
         internal uint FxOwner(int draw) => _fxOwnersLength >= 8 + 4 * draw && U32(_fxOwners, 0) == Capture.Draws.Count ? U32(_fxOwners, 4 + 4 * draw) : 0;
         private static int _frameBufferLogged;
         // One line per run: the UVs a FrameBuffer draw actually carries, so a shifted sample can be told from a flip.
@@ -190,6 +190,9 @@ namespace FFXU.Runtime.Effects
             if (!blend && _blend.Stop()) _pending = true;
             // lane R8: rebuild the shown capture when Underwater flips (Settings live preview while paused, or frame 0)
             if (UnderwaterDraws > 0 && _underwaterReplaces != Looks.Underwater.UnderwaterRuntime.Replaces) _pending = true;
+            // lane B93: and when the game's flags turn wet or dry (the overlay found by kind counts only while wet)
+            bool wet = Looks.Underwater.UnderwaterRuntime.Instance?.Sense.WetByFlags ?? false;
+            if (wet != _underwaterWet) { _underwaterWet = wet; _pending = true; }
             // lane B67: a look switch decides again which draws a recreated effect stands in for (a paused game too)
             bool lookChanged = _lookRevision != Looks.LiveLook.Revision;
             if (lookChanged) { _lookRevision = Looks.LiveLook.Revision; _pending = true; }
@@ -335,8 +338,9 @@ namespace FFXU.Runtime.Effects
                     continue;
                 // lane B43: drawn on its own clock (EffectDrawView.AtOne)
                 if (AtOneSkips(id)) continue;
-                // lane R8: the game's underwater overlay; FFXU's underwater look stands in for it (Remastered, setting On)
-                if (Looks.Underwater.UnderwaterSense.IsOverlay(id)) { UnderwaterDraws++; if (Looks.Underwater.UnderwaterRuntime.Replaces) continue; }
+                // lanes R8 and B93: the game's underwater overlay, listed or found by kind; FFXU's underwater look stands
+                // in for it (Remastered, setting On)
+                if (IsUnderwaterOverlay(id, d)) { UnderwaterDraws++; if (Looks.Underwater.UnderwaterRuntime.Replaces) continue; }
                 if (Remaster.EffectReplacements.Skips(id, fxOwner))
                 {
                     Remaster.EffectReplacements.NoteSkipped(id, Capture.Positions, d.First, d.Vertices);
@@ -382,6 +386,48 @@ namespace FFXU.Runtime.Effects
             long upload = BenchProbe.Begin();
             Upload(_mesh, Capture.Positions, Capture.Colours, Capture.Uvs, Capture.VertexCount, _indices, _parts);
             BenchProbe.End("fx.upload", upload);
+        }
+
+        /// <summary>
+        /// Lane B93: whether a draw is the game's underwater overlay: a listed id (<see cref="Looks.Underwater.UnderwaterSense.Overlays"/>),
+        /// or, under water by the game's flags, a map effect over a large share of the view (found once a room, then
+        /// kept for the room; <see cref="Looks.Underwater.UnderwaterSense.ByKind"/>). Without the runtime (Classic) only
+        /// the list counts, for <see cref="UnderwaterDraws"/>; nothing is hidden then.
+        /// </summary>
+        private bool IsUnderwaterOverlay(string id, Draw d)
+        {
+            if (Looks.Underwater.UnderwaterSense.IsOverlay(id)) return true;
+            var sense = Looks.Underwater.UnderwaterRuntime.Instance?.Sense;
+            // only while the game's flags say under water (with the sense's short hold): a room whose flags go dry gives
+            // its overlay back, and a found overlay never keeps the look on by itself
+            if (sense == null || id == null || _level == null || !sense.WetByFlags) return false;
+            if (sense.Found(_level, id)) return true;
+            if (d.Pass != PassMain || d.Vertices > 4096 || !Looks.Underwater.UnderwaterSense.IsMapEffect(id)) return false;
+            float area = ViewShare(Capture, d);
+            if (!Looks.Underwater.UnderwaterSense.ByKind(id, d.Pass, area, true)) return false;
+            sense.Note(_level, id, area, d.Vertices, d.Texture);
+            return true;
+        }
+
+        /// <summary>
+        /// Lane B93: the share of the view (0..1) a draw's points in front of the camera span: their screen box, cut to
+        /// the view (as <c>--underwater-probe</c> measures it).
+        /// </summary>
+        internal static float ViewShare(Frame capture, Draw d)
+        {
+            var camera = StateView3D.ClassicCamera;
+            if (camera == null || d.Vertices <= 0) return 0;
+            float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f; int front = 0;
+            int end = Math.Min(d.First + d.Vertices, capture.VertexCount);
+            for (int k = d.First; k < end; k++)
+            {
+                var v = camera.WorldToViewportPoint(capture.Positions[k]);
+                if (!(v.z > 0)) continue;
+                front++;
+                if (v.x < x0) x0 = v.x; if (v.x > x1) x1 = v.x; if (v.y < y0) y0 = v.y; if (v.y > y1) y1 = v.y;
+            }
+            if (front == 0) return 0;
+            return Math.Max(0, Math.Min(x1, 1) - Math.Max(x0, 0)) * Math.Max(0, Math.Min(y1, 1) - Math.Max(y0, 0));
         }
 
         /// <summary>

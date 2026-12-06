@@ -1,9 +1,10 @@
-# Underwater (lane R8)
+# Underwater (lanes R8 and B93)
 
-FFXU's own underwater look for the Remastered look. Under water, the game lays an overlay over the whole screen: in
-underwater battles, in some cutscenes, and at Baaj with the Sahagin. In Remastered that overlay goes, and FFXU's own
-look takes its place: caustics on the world, depth fog whose colour falls off over distance, light shafts from the
-surface, drifting motes and a gentle refraction wobble. Classic keeps the game's overlay exactly as it is.
+FFXU's own underwater look for the Remastered look. Under water, the game lays an overlay over the screen: a murky
+sheet and a sheet of light in every underwater battle, a haze at Baaj, a murk in Via Purifico. In Remastered those
+overlays go, and FFXU's own look takes their place: soft caustics on the world, a light blue-green colour, fog only
+beyond the scene's own distance, subtle light shafts and a few drifting motes. A battle stays as easy to read as on
+land: its fighters keep full contrast, and the picture is never bent. Classic keeps the game's overlay exactly as it is.
 
 Nothing here reads the game's files: every pattern is computed (FFXU's caustics field, sines and hashes).
 
@@ -23,6 +24,47 @@ of the view, in the Besaid underwater fight (dev save 7, formation 3) and at Baa
 Leaving each out (`--underwater-skip=ID,...`) and comparing the pictures confirmed it: without `bjyt02-fp22` Baaj
 loses its grey haze and nothing else; the bubbles (other `bjyt02` effects) and the Sahagin scene's own effect
 (`magic-0176`) stay.
+
+### Every overlay (lane B93)
+
+The owner saw the game's caustics sheet still drawn in the Sinspawn Echuilles fight (2026-12-06): R8 hid only the ids
+it listed. Lane B93 probed every underwater battle (the formation's own `underwater` flag, from `ffx battle list` and
+`ffx battle export`) and the underwater field rooms with `--underwater-probe` (build 062, local-box). The overlays are the
+same kind of draw everywhere: **a map's own effect (`level-fpN`) in the main effect pass, laid over a large share of
+the view**, a murk sheet (128×128, alpha blended) and a light sheet (additive), with ids that differ per map:
+
+| Scene | How reached | Overlay (share of the view) | Found by | Hidden in Remastered |
+| --- | --- | --- | --- | --- |
+| Sinspawn Echuilles (`slik02_01`, level `slik11`) | dev save 12, `--battle=9,1,0` | `slik11-fp1` murk (1.00), `fp0` light (1.00) | kind | yes (R8: no) |
+| Besaid's fight (`cdsp00_a`) | dev save 7, `--battle=3,0,0` | `cdsp00_a-fp1` murk, `fp0` light (1.00) | list, kind | yes |
+| Besaid's random fights (`bsil03_a`) | dev save 7, `--battle=5,0,0` | `bsil03_a-fp0`, `fp1` (1.00) | list, kind | yes (R8: no) |
+| Gagazet's underwater passage (`mtgz07_a`) | dev save 7, `--battle=67,0,0` | `mtgz07_a-fp0`, `fp1` (1.00) | list, kind | yes (R8: no) |
+| Via Purifico's fights (`stbv00_a`) | dev save 7, `--battle=55,0,0` | `stbv00_a-fp3`, `fp4` (1.00) | list, kind | yes (R8: no) |
+| The Extractor (Moonflow, `genk09`) | dev save 7, `--battle=32,0,0` | `genk09-fp3` murk (1.00), `fp4` light (0.6-1.00) | kind | yes (R8: no) |
+| Luca's Sahagin Chiefs (`lchb08`) | dev save 7, `--battle=16,0,0` | `lchb08-fp1` (1.00), `fp2`-`fp4` light (0.50) | kind | yes (R8: no) |
+| Tros (`cdsp07`) | dev save 7, `--battle=4,0,0` | `cdsp07-fp11` light (0.27-0.40, as the camera turns) | kind | yes, once over a quarter of the view, then for the room |
+| Baaj's Sahagin and Geosgaeno (`bjyt02`) | dev save 7, `--battle=1,0,0` / `1,0,1` | none over a quarter of the view (the swim grid only) | - | nothing to hide |
+| Evrae Altana (`stbv00` group 1) | dev save 7, `--battle=55,1,0` | none (a spell's `magic-013b` light) | - | nothing to hide; spells stay |
+| Baaj, the field (`bjyt02`) | owner save 30 | `bjyt02-fp22` haze (0.27) | list (the game's flags read dry) | yes |
+| Via Purifico, the field (`stbv00`) | dev save 76 | `stbv00-fp37` murk (1.00), and the swim grid tinted blue | kind | yes; the grid's tint too (its ripple stays) |
+| S.S. Liki deck (`slik04`), Gagazet's pool (`mtgz06`), Via Purifico 2 (`stbv01`), Besaid's lagoon (`bsil00`), Kilika/Besaid shores (`cdsp00`, `cdsp07`) | dev saves 12, 93, 78, 6, 3/5, 4 | no overlay: the flags read dry and the big draws are the rooms' own light (`cdsp00-fp4`, `bsil00-fp0`, drawn on land too) | - | not touched |
+
+**How it is found.** While the game's flags say under water (`UnderwaterSense.WetByFlags`: the battle's
+`MsBattleWater`, or the field's `g_AtelInWater`), a map effect (`level-fpN`, never a spell's `magic-N`) drawn in the
+main pass whose points span at least a quarter of the view (`UnderwaterSense.KindArea`, the screen box of its points in
+front of the camera, as the probe measures it) is the overlay (`UnderwaterSense.ByKind`). Once found it is kept for the
+room (it may fade or turn away without flickering back) and forgotten on the next room. Each one found is logged once
+(`ffx underwater: overlay found by kind: ID in LEVEL (..., covers 1.00 of the view ...); not in the list`).
+
+**The list stays as the fallback** (`UnderwaterSense.Overlays`): Baaj's haze (the flags read dry there, and it covers
+only about a quarter of the view) and the battle-only levels (`btlmap/*_a`). A listed overlay drawing is itself a sign
+of water (Baaj); field maps' ids are left out of the list for that reason (a dry room's light sheet must never turn the
+look on), and the rule by kind takes them only under the flags.
+
+**Classic, both versions.** The owner saw the overlay "in both gfx versions". In Classic it is the game's own overlay,
+drawn exactly as before (Classic never creates the runtime: the sweep proves it). In Remastered, before lane B93, the
+Echuilles fight drew the same overlay under R8's own look as well, because its ids were not listed: that is what the
+owner saw in Remastered.
 
 It is not the field's distortion grid (`yiScreff`), though that was the first guess. In the fight the grid is not
 shown at all. At Baaj and in the other swimming rooms (`bsil00`) the grid is shown with a plain white tint (alpha 0):
@@ -72,27 +114,51 @@ its place. Under the Classic look (`--look=classic`, the sweep)
 `UnderwaterRuntime` is never created, so `Replaces` is always false and every draw is as before. With the setting
 Off, the same holds in Remastered. The distortion grid is never touched.
 
-## The look
+## The look (lane B93: clear)
 
 One full-screen pass (`Resources/UnderwaterLook.shader`, pass 0) runs after the world's geometry and the footprints,
 and before the game's Main effects. The game's own bubbles, spells and particles therefore still draw on top, as they
-did over the classic overlay. It reads the world's colour (a copy) and depth, rebuilds each pixel's world point, and
-writes the result back. A second draw in the same pass (pass 1) adds the motes. The look eases in and out over a
-quarter of a second.
+did over the classic overlay, and the battle UI, damage numbers and outlines draw after it, unbent. It reads the
+world's colour (a copy) and depth, rebuilds each pixel's world point, and writes the result back. A second draw in the
+same pass (pass 1) adds the motes. The look eases in and out over a quarter of a second.
 
-| Part | How | Cost target (1080p, test-box) |
+The owner (2026-12-06): "the underwater look should stay fairly clear btw and easy to see for battle screens". R8's
+look washed the fighters out: its fog started at 6 m and a battle's camera sits 15-40 m away, so every fighter was
+seen through the full murk, and its wobble bent the whole picture while the outlines (lane B85) and the UI were drawn
+unbent. Lane B93's numbers (`UnderwaterParams.For(preset, battle)`):
+
+| Part | Battle, Clear (default) | Field, Clear | Atmospheric (battle / field) | R8 as landed |
+| --- | --- | --- | --- | --- |
+| Fog | from 45 m, at most 55% of the water's colour | from 18 m, 70% | from 30 m, 75% / from 10 m, 90% | from 6 m, 100% |
+| Water's colour | a lighter blue-green (0.02, 0.07, 0.085) | same | deeper (0.012, 0.045, 0.065) | near-black blue (0.004, 0.02, 0.036) |
+| Colour | red ×0.95, a small cool lift | red ×0.93 | red ×0.90 / ×0.87 | none |
+| Caustics on the world | 0.45 (soft) | 0.6 | 0.7 / 0.85 | 0.9 |
+| Light shafts | 0.035, 4 steps | 0.05, 4 steps | 0.06 / 0.09 | 0.10, 6 steps |
+| Wobble | none | none | none / far water only (beyond 30 m) | the whole picture |
+| Motes | 110 | 160 | 180 / 260 | 320 |
+
+Why it reads clear: nothing between the camera and the fighters is fogged, so they keep their own colours and
+contrast; the tint is a gentle multiply, never a wash; the caustics are light on surfaces that face the surface
+(projected on the world, never a screen texture); and nothing bends where the UI and outlines sit. The far walls and
+the open water still fall off into a lighter blue-green, which is what reads as "under water".
+
+**The wobble, far water only.** With `_UwWobble.w` above 0 a pixel nearer than that distance is never bent (it eases in
+over 10 m), and a bent pixel never takes a nearer pixel's colour (no fighter's edge smeared into the water behind).
+Battles use none, so the outlines (B85) always match the bodies.
+
+**The swim grid's tint.** Under water in Remastered with the look on, the game's distortion grid (the swim ripple)
+keeps its bend but is drawn untinted (`DistortionView`, `UnderwaterRuntime.NeutralGrid`): Via Purifico's field tints it
+(0.89, 1.21, 1.50), which multiplies the whole picture (a cast over everything). Elsewhere and in Classic it is the
+game's.
+
+| Part | How | Cost |
 | --- | --- | --- |
-| Caustics on the world | FFXU's caustics field (`Look/Caustics/Caustics.hlsl`) at each pixel's world point, projected along the light's direction, on surfaces facing the light (the normal from the depth's slope), fading with depth below the surface. Map and characters alike | in the pass: about 0.1 ms |
-| Depth fog, colour falling off | Each channel absorbed at its own rate with distance (red first, then green; blue carries furthest), towards the water's colour. Clear for the first 6 m and eased in over the next 6 m, so the fighters near the camera keep their warmth and contrast | in the pass: a few instructions |
-| Light shafts | A 6-step march (10 before the cost trim) along the view ray through slowly drifting columns of light that run along the light's direction, dimmer with depth and distance | in the pass: about 0.2 ms |
-| Drifting motes | 320 instanced quads in a box that follows the camera, each on its own slow path upward, twinkling, depth-tested against the world | about 0.05 ms |
-| Refraction wobble | The picture and its depth read through a slow, small (0.2% of the height) sine bend | in the pass |
-| In all | One copy of the picture, one full-screen pass, one instanced draw | **under 0.6 ms** at 1080p; the budget is a guide |
-
-Caustics went into the screen pass rather than a keyword in `ClassicSurface.hlsl`, for three reasons:
-- the pass lights the map and the characters alike, with no change to their materials;
-- it keeps clear of the shadows lane's lines (R7) in that file;
-- Classic compiles nothing new.
+| Caustics on the world | FFXU's caustics field (`Look/Caustics/Caustics.hlsl`) at each pixel's world point, projected along the light's direction, on surfaces facing the light (the normal from the depth's slope), fading with depth below the surface. Map and characters alike | in the pass |
+| Fog, colour falling off | Each channel absorbed at its own rate with distance (red first, then green; blue carries furthest), towards the water's colour, from the start distance and eased in over as much again | a few instructions |
+| Colour | `colour * grade + lift` (linear) | a few instructions |
+| Light shafts | A 4-step march along the view ray through slowly drifting columns of light | most of the pass |
+| Drifting motes | Instanced quads in a box that follows the camera, depth-tested against the world | one instanced draw |
+| Refraction wobble | Far water only, or none (above) | in the pass |
 
 ### Smooth at every frame rate and speed
 
@@ -111,13 +177,17 @@ a menu over a paused game still finishes it.
 
 ## Settings and flags
 
-- Settings › Graphics › **Underwater: On / Off** (`UserSettings.Underwater`, On by default). On: FFXU's look under
-  water in Remastered. Off: the game's overlay. Under `--look=classic` it reads "Off (classic look)".
-- `--underwater=off|on`: the setting for one run (before-and-after pictures).
-- Dev builds: `--underwater-probe` logs the frame's screen layers once a second and whenever they change (the fade,
-  the grid and its tint, the filters, every effect draw over a quarter of the view, the water bits).
-  `--underwater-skip=ID,...` leaves effects out by id (to find an overlay). `--underwater-debug=1|2|3` shows
-  the rebuilt world point, the normal, or the caustics alone. `--selftest-underwater` is the live check (below).
+- Settings › Graphics › **Underwater: Clear / Atmospheric / Off (the game's)** (`UserSettings.Underwater`; Clear by
+  default, saved as R8's `On`, so an older settings file keeps its meaning). Clear: FFXU's clear look under water in
+  Remastered. Atmospheric: moodier water (deeper colour, nearer fog, the far water bends in the field), still clear in
+  battle. Off: the game's overlay. Under `--look=classic` it reads "Off (classic look)".
+- `--underwater=off|clear|atmospheric` (`on` = clear): the setting for one run.
+- Dev builds: `--underwater-preset=r8|clear|atmospheric` draws that set of numbers whatever the setting (`r8`: R8's
+  look as it landed, for before-and-after pictures). `--underwater-probe` logs the frame's screen layers once a second
+  and whenever they change (the fade, the grid and its tint, the filters, every effect draw over a quarter of the
+  view, the water bits). `--underwater-skip=ID,...` leaves effects out by id (to find an overlay).
+  `--underwater-debug=1|2|3` shows the rebuilt world point, the normal, or the caustics alone. `--selftest-underwater`
+  is the live check (below); with `--battle=F,G,N` it starts that fight (Echuilles: dev save 12, `--battle=9,1,0`).
 
 ## Files
 
