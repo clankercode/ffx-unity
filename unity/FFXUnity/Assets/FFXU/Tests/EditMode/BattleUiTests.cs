@@ -1062,10 +1062,34 @@ namespace FFXU.Tests
             Assert.That(ending.InBattle, Is.True);
             Assert.That(ending.BattleActive, Is.False);
             Assert.That(ending.HasTargetLists, Is.False);
-            // Older FXBV v3/v4 keeps BattleActive == InBattle and HasTargetLists == false.
-            var old = Parse(Battle());
-            Assert.That(old.BattleActive, Is.True);
-            Assert.That(old.HasTargetLists, Is.False);
+            // Older FXBV v3 and v4 (gear-compare) keep BattleActive == InBattle and HasTargetLists == false.
+            var oldV3 = Parse(Battle());
+            Assert.That(oldV3.BattleActive, Is.True);
+            Assert.That(oldV3.HasTargetLists, Is.False);
+            var r4 = Battle();
+            r4.Version = 4;
+            r4.Compare = (0, 3, new[] { 0x5005, 0, 0x0b, 0x0022, 20, 6, 4, 0x8002, 0xff, 0xff, 0xff },
+                new[] { 0x5003, 0, 1, 0x0011, 16, 3, 2, 0x8001, 0xff, 0xff, 0xff });
+            var oldV4 = Parse(r4);
+            Assert.That(oldV4.BattleActive, Is.True);
+            Assert.That(oldV4.HasTargetLists, Is.False);
+            Assert.That(oldV4.Compare.Open, Is.True);
+            Assert.That(oldV4.Compare.Selected.Id, Is.EqualTo(0x5005));
+            // FXBV v5 carrying both gear comparison (v4 payload) and target masks (v5 payload) chains offsets cleanly.
+            r4.Version = 5;
+            r4.HasTargetLists = true;
+            r4.BattleActive = true;
+            r4.PartyTargets.Add(1u << 0);
+            r4.MonsterTargets.AddRange(new[] { 1u << 21, 1u << 20 });
+            var both = Parse(r4);
+            Assert.That(both.Compare.Open, Is.True);
+            Assert.That(both.Compare.Selected.Id, Is.EqualTo(0x5005));
+            Assert.That(both.Compare.Worn.Id, Is.EqualTo(0x5003));
+            Assert.That(both.HasTargetLists, Is.True);
+            Assert.That(both.PartyTargetCount, Is.EqualTo(1));
+            Assert.That(both.MonsterTargetCount, Is.EqualTo(2));
+            Assert.That(both.MonsterTargets[0], Is.EqualTo(1u << 21));
+            Assert.That(both.MonsterTargets[1], Is.EqualTo(1u << 20));
         }
 
         [Test]

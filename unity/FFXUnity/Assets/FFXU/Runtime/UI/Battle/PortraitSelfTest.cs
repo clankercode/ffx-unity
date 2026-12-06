@@ -227,7 +227,7 @@ namespace FFXU.Runtime.UI.Battle
             for (int i = 0; i < v.BattlerCount; i++)
             {
                 var b = v.Battlers[i];
-                if (b.Dead || b.Slot < 0 || (!b.Shown && !b.InOrder && portraits.CellOf(b.Index) < 0)) continue;
+                if (b.Dead || (!b.Shown && !b.InOrder && portraits.CellOf(b.Index) < 0)) continue;
                 string name = text != null ? data.Name(s, text, b.Index) : b.Index.ToString();
                 int cell = portraits.CellOf(b.Index);
                 if (cell < 0 || !portraits.Ready(cell)) { missing++; line.Append($"; {name} ({b.Index}): no picture"); continue; }
