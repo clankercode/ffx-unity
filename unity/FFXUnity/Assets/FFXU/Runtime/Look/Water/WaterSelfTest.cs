@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Threading;
+using System.Linq;
 using FFXU.Runtime.Looks.FallingWater;
 using Unity.Profiling;
 using UnityEngine;
@@ -21,14 +22,17 @@ namespace FFXU.Runtime.Looks.Water
     /// <item>the room's water materials and plane are found; Classic leaves every material without the Remastered
     /// keyword and draws no mirror; Clear sets it; Clear with reflections draws the mirror each frame and hides the
     /// game's own mirrored copy; F7's Classic gives everything back the next frame;</item>
-    /// <item>at ×1, ×2 and ×4 the mirror is drawn on every frame (smooth at every speed).</item>
+    /// <item>Classic looks the same after the mirror has drawn as before, from the picture itself (a picture taken while no
+/// mirror had ever been drawn, and one after, at the same held moment);</item>
+/// <item>at ×1, ×2 and ×4 the mirror is drawn on every frame (smooth at every speed).</item>
     /// </list>
     /// <c>--water-shots=DIR</c> keeps a still of each option (<c>DIR/&lt;option&gt;.png</c>: the game's water, two
     /// clarity levels, reflections planar high and low, screen space, and the floor/reflection share views), and with
     /// <c>--water-clip=S</c>, S seconds of 60 fps frames of each (<c>DIR/&lt;option&gt;/0000.jpg</c>).
     /// <c>--water-cost=S</c> measures S seconds of each option uncapped: main-thread work minus its waits, the render
     /// thread and the GPU, mean, p95 and p99 (<c>ffx water cost:</c> lines, <c>DIR/cost.txt</c>). <c>--water-cam=
-    /// fx,fy,fz,ax,ay,az</c> puts the camera (else the game's own view). Every step fails after 5 s without progress.
+    /// fx,fy,fz,ax,ay,az</c> puts the camera (else the game's own view). <c>--water-warp=MAP</c> jumps to another room
+    /// first, by map number or by its code (<c>lchb02</c>). Every step fails after 5 s without progress.
     /// </summary>
     internal sealed class WaterSelfTest : MonoBehaviour
     {
@@ -38,6 +42,7 @@ namespace FFXU.Runtime.Looks.Water
         private static void Install()
         {
             if (!Wanted || GameHost.Instance == null) return;
+            WaterRuntime.MirrorHeld = true;
             var go = new GameObject("FFXU water check");
             DontDestroyOnLoad(go);
             go.AddComponent<WaterSelfTest>();
@@ -126,11 +131,13 @@ namespace FFXU.Runtime.Looks.Water
             bool Late() => Time.realtimeSinceStartupAsDouble > deadline;
             yield return _place.Reach(host, gameObject, Late);
             if (_place.Error != null) { Finish(false, _place.Error); yield break; }
-            if (GameSettings.Int("water-warp", -1) is int warp && warp >= 0)
+            if (GameSettings.Arg("water-warp") is { Length: > 0 } warpArg)
             {
                 string? error = null;
-                yield return Warp(host, warp, Late, e => error = e);
-                if (error != null) { Finish(false, $"warp to map {warp}: {error}"); yield break; }
+                int map = -1;
+                yield return Room(warpArg, Late, m => map = m, e => error = e);
+                if (error == null) yield return Warp(host, map, Late, e => error = e);
+                if (error != null) { Finish(false, $"warp to {warpArg}: {error}"); yield break; }
             }
             var world = StateView3D.Instance;
             // the room shown whole (lane B95): no load hold, the game not loading, every model placed
@@ -150,12 +157,47 @@ namespace FFXU.Runtime.Looks.Water
                 + (plane is { } p
                     ? FormattableString.Invariant($"y {p.Height:F1}, {p.Area.width:F0}x{p.Area.height:F0}, {p.Covered:F0} covered")
                     : "none"));
+            if (StateView3D.ClassicCamera is { } eye)
+            {
+                var at = eye.transform.position + eye.transform.forward * 30;
+                Log(FormattableString.Invariant($"camera: at {eye.transform.position:F1}, looking at {at:F1}; plane centre ({plane?.Area.center.x:F1}, {plane?.Height:F1}, {plane?.Area.center.y:F1})"));
+            }
             if (ParseCam(GameSettings.Arg("water-cam")) is { } cam)
             {
                 world.CloseUp = cam;
                 Log(FormattableString.Invariant($"camera: from {cam.From:F1} at {cam.At:F1}"));
             }
             if (_dir != null) HideUi();
+
+            // ---- Classic before the mirror and after it ---------------------------------------------------------------
+            // The first picture is taken while no mirror has ever been drawn in this run (the mirror is held from the
+            // start). Then the mirror draws, and Classic must look as before: whatever the mirror, the keyword or a render
+            // state it left behind would show here. (The mirror's inverted culling once stayed on for the main camera, and
+            // every one-sided face vanished, Classic included; no state check saw it.)
+            Use(runtime, Options[0]);
+            yield return Frames(3, "classic-first");
+            host.View.HoldAtCurrent();
+            yield return Frames(2, "classic-first");
+            Color32[]? first = null;
+            yield return Grab(c => first = c);
+            WaterRuntime.MirrorHeld = false;
+            if (plane != null && MirrorWanted(world))
+            {
+                Use(runtime, Options[3]);
+                yield return Frames(20, "mirror-first");
+                if (runtime.MirrorFrame < Time.frameCount - 1) { GameStateView.Frozen = false; Finish(false, "the mirror did not draw"); yield break; }
+            }
+            Use(runtime, Options[0]);
+            yield return Frames(3, "classic-again");
+            Color32[]? again = null;
+            yield return Grab(c => again = c);
+            double changed = Changed(first, again);
+            bool inverted = GL.invertCulling;
+            GameStateView.Frozen = false;
+            Log(FormattableString.Invariant($"classic after the mirror: {changed:P2} of the picture differs from before it")
+                + (inverted ? "; the culling is still inverted" : ""));
+            if (inverted) { Finish(false, "Classic after the mirror: the culling is still inverted"); yield break; }
+            if (changed > .04) { Finish(false, FormattableString.Invariant($"Classic after the mirror: {changed:P0} of the picture changed")); yield break; }
 
             // ---- the switch -------------------------------------------------------------------------------------------
             Use(runtime, Options[0]);
@@ -254,6 +296,79 @@ namespace FFXU.Runtime.Looks.Water
             while (Time.realtimeSinceStartupAsDouble < settle) { Progress("warp-settle"); yield return null; }
             if (late()) fail("timed out");
             else Log(FormattableString.Invariant($"warped to map {map} ({host.View.Current?.World.Level})"));
+        }
+
+        /// <summary>
+        /// A room by the warp argument: its map number (<c>104</c>), or its code or level (<c>lchb02</c>,
+        /// <c>/map/lchb/lchb02/</c>) looked up in the room graph's catalogue.
+        /// </summary>
+        private IEnumerator Room(string arg, Func<bool> late, Action<int> found, Action<string> fail)
+        {
+            if (int.TryParse(arg, out int map)) { found(map); yield break; }
+            var host = GameHost.Instance!;
+            if (host.Game is not { } game) { fail("the game is not running"); yield break; }
+            string language = host.View.Current is { } snap ? FFXU.Runtime.UI.MessageView.LanguageCode(snap.World.Language) : "us";
+            var task = FFXU.Runtime.DebugTools.RoomGraphData.LoadAsync(game, host.GameDirectory ?? Paths.Game, Paths.Data, language);
+            while (!task.IsCompleted && !late()) { Progress("warp-lookup"); yield return null; }
+            if (!task.IsCompleted) { fail("timed out"); yield break; }
+            FFXU.Runtime.DebugTools.RoomNode? room = null;
+            try
+            {
+                room = task.Result.Model.Rooms.FirstOrDefault(r =>
+                    string.Equals(r.Code, arg, StringComparison.OrdinalIgnoreCase)
+                    || r.Level.IndexOf(arg, StringComparison.OrdinalIgnoreCase) >= 0);
+            }
+            catch (Exception e) { fail(e.Message); yield break; }
+            if (room == null) { fail($"no field room is named '{arg}'"); yield break; }
+            Log($"warp target {arg}: map {room.Map} ({room.Level})");
+            found(room.Map);
+        }
+
+        /// <summary>The picture as one colour per 16×16 block: a torch's flame or the water's scroll then hardly moves one.</summary>
+        private static Color32[] Blocks()
+        {
+            var t = ScreenCapture.CaptureScreenshotAsTexture();
+            try
+            {
+                const int size = 16, area = size * size;
+                var px = t.GetPixels32();
+                int w = t.width / size, h = t.height / size, stride = t.width;
+                var blocks = new Color32[w * h];
+                for (int by = 0; by < h; by++)
+                    for (int bx = 0; bx < w; bx++)
+                    {
+                        int r = 0, g = 0, b = 0;
+                        for (int y = by * size, yEnd = y + size; y < yEnd; y++)
+                            for (int x = bx * size, xEnd = x + size; x < xEnd; x++)
+                            {
+                                var c = px[y * stride + x];
+                                r += c.r; g += c.g; b += c.b;
+                            }
+                        blocks[by * w + bx] = new Color32((byte)(r / area), (byte)(g / area), (byte)(b / area), 255);
+                    }
+                return blocks;
+            }
+            finally { Destroy(t); }
+        }
+
+        /// <summary>The share of blocks whose colour moved by more than 32/255 in a channel (1 when the sizes differ).</summary>
+        private static double Changed(Color32[]? a, Color32[]? b)
+        {
+            if (a == null || b == null || a.Length != b.Length || a.Length == 0) return 1;
+            int moved = 0;
+            for (int i = 0; i < a.Length; i++)
+            {
+                var p = a[i]; var q = b[i];
+                int d = Math.Max(Math.Abs(p.r - q.r), Math.Max(Math.Abs(p.g - q.g), Math.Abs(p.b - q.b)));
+                if (d > 32) moved++;
+            }
+            return (double)moved / a.Length;
+        }
+
+        private IEnumerator Grab(Action<Color32[]> into)
+        {
+            yield return new WaitForEndOfFrame();
+            into(Blocks());
         }
 
         /// <summary>Whether the eye is above the plane (the mirror is only drawn then).</summary>
@@ -496,6 +611,8 @@ namespace FFXU.Runtime.Looks.Water
             StopAllCoroutines();
             _host?.Game?.SetSpeed(1);
             if (StateView3D.Instance is { } w) w.CloseUp = null;
+            WaterRuntime.MirrorHeld = false;
+            GameStateView.Frozen = false;
             if (WaterRuntime.Instance is { } r)
             {
                 r.Override = null; r.MethodOverride = null; r.QualityOverride = null; r.ClarityOverride = null; r.DebugView = 0; r.F0Override = null;
