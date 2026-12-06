@@ -153,10 +153,17 @@ namespace FFXU.Tests.EditMode
             Assert.That(AmbientOcclusionSettings.TryParse("low", out _), Is.False);
             Assert.That(AmbientOcclusionSettings.TryParse("high", out _), Is.False);
 
+            AmbientOcclusionSettings.ResetWarningForTest();
             UnityEngine.TestTools.LogAssert.Expect(UnityEngine.LogType.Warning, new System.Text.RegularExpressions.Regex("--ao=unknown is not on or off"));
             Assert.That(AmbientOcclusionSettings.Parse("unknown", true), Is.True);
             UnityEngine.TestTools.LogAssert.Expect(UnityEngine.LogType.Warning, new System.Text.RegularExpressions.Regex("--ao=unknown is not on or off"));
             Assert.That(AmbientOcclusionSettings.Parse("unknown", false), Is.False);
+            // repeated calls with the same unknown token and fallback warn only once (WithOverrides runs many times a session)
+            UnityEngine.TestTools.LogAssert.Expect(UnityEngine.LogType.Warning, new System.Text.RegularExpressions.Regex("--ao=low is not on or off"));
+            Assert.That(AmbientOcclusionSettings.Parse("low", true), Is.True);
+            Assert.That(AmbientOcclusionSettings.Parse("low", true), Is.True);
+            UnityEngine.TestTools.LogAssert.NoUnexpectedReceived();
+            AmbientOcclusionSettings.ResetWarningForTest();
             Assert.That(AmbientOcclusionSettings.Parse("off", true), Is.False);
             Assert.That(AmbientOcclusionSettings.Parse("on", false), Is.True);
         }
