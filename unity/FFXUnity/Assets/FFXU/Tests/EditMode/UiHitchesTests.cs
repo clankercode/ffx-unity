@@ -185,5 +185,29 @@ namespace FFXU.Tests.EditMode
                 UnityEngine.Object.DestroyImmediate(texC);
             }
         }
+
+        [Test]
+        public void BugReportCostsComputesMeanP95P99AndLongestAcrossAllThreeThreads()
+        {
+            var work = new System.Collections.Generic.List<double>();
+            var render = new System.Collections.Generic.List<double>();
+            var gpu = new System.Collections.Generic.List<double>();
+            for (int i = 1; i <= 100; i++)
+            {
+                work.Add(i * 0.1);
+                render.Add(i * 0.02);
+                gpu.Add(i * 0.05);
+            }
+            var costs = new BugReports.Costs(1.0, 2.0, 3.0, 0.5, 0.8, 0.2, work, render, gpu, 500, 1.5, "", "box +3", "detail");
+            Assert.That(costs.Mean, Is.EqualTo(5.05).Within(0.01));
+            Assert.That(costs.P95, Is.EqualTo(9.6).Within(0.01));
+            Assert.That(costs.P99, Is.EqualTo(10.0).Within(0.01));
+            Assert.That(costs.Longest, Is.EqualTo(10.0).Within(0.01));
+            Assert.That(costs.RenderP99, Is.EqualTo(2.0).Within(0.01));
+            Assert.That(costs.GpuP99, Is.EqualTo(5.0).Within(0.01));
+            Assert.That(costs.Line(), Does.Contain("p99 10.000"));
+            Assert.That(costs.Line(), Does.Contain("render thread mean"));
+            Assert.That(costs.Line(), Does.Contain("GPU mean"));
+        }
     }
 }

@@ -59,6 +59,21 @@ namespace FFXU.Runtime
         internal string LastFolder { get; private set; } = "";
         internal string LastError { get; private set; } = "";
         internal Costs LastCosts { get; private set; }
+        internal bool Busy => _state != State.Idle;
+        internal bool BenchMapReady => _state == State.Open && _shown && _mapAsked && !_mapRead.HasValue;
+        internal double LastStillMs => _stillMs;
+        internal bool StartBenchReport(GameHost host, FfxGame game)
+        {
+            if (_state != State.Idle || host == null || game == null) return false;
+            Begin(host, game);
+            return true;
+        }
+        internal void SubmitBenchReport(string text)
+        {
+            if (_state != State.Open) return;
+            _input?.SetValueWithoutNotify(text);
+            Submit();
+        }
 
         private State _state;
         private int _shieldUntil = -1, _showAt;
@@ -140,7 +155,8 @@ namespace FFXU.Runtime
         /// <summary>What filing the last report cost, in ms of work (not the gaps between frames).</summary>
         internal readonly struct Costs
         {
-            internal readonly double Gather, Dump, KeyFrame, Box, Submit, Done, Longest, Mean, P95, RenderLongest, GpuLongest, Wall;
+            internal readonly double Gather, Dump, KeyFrame, Box, Submit, Done, Longest, Mean, P95, P99,
+                RenderMean, RenderP95, RenderP99, RenderLongest, GpuMean, GpuP95, GpuP99, GpuLongest, Wall;
             /// <summary>The key's own work in its frame (gathering, the hold, the picture asked for), and what else was heavy: the
             /// frames over 20 ms of work and where the report's stages fell, counted in frames after the key.</summary>
             internal readonly double Begin;
@@ -152,22 +168,32 @@ namespace FFXU.Runtime
             {
                 Gather = gather; Dump = dump; KeyFrame = keyFrame; Box = box; Submit = submit; Done = done; Wall = wall;
                 Begin = begin; Heavy = heavy; Stages = stages; Detail = detail;
-                Frames = work.Count; Longest = 0; Mean = 0; P95 = 0; RenderLongest = 0; GpuLongest = 0;
-                if (work.Count == 0) return;
-                work.Sort();
-                foreach (double w in work) Mean += w;
-                Mean /= work.Count;
-                Longest = work[work.Count - 1];
-                P95 = work[Math.Min(work.Count - 1, (int)(.95 * work.Count))];
-                foreach (double r in render) if (r > RenderLongest) RenderLongest = r;
-                foreach (double g in gpu) if (g > GpuLongest) GpuLongest = g;
+                Frames = work.Count;
+                Percentiles(work, out Mean, out P95, out P99, out Longest);
+                Percentiles(render, out RenderMean, out RenderP95, out RenderP99, out RenderLongest);
+                Percentiles(gpu, out GpuMean, out GpuP95, out GpuP99, out GpuLongest);
+            }
+
+            internal static void Percentiles(List<double> values, out double mean, out double p95, out double p99, out double max)
+            {
+                mean = p95 = p99 = max = 0;
+                if (values == null || values.Count == 0) return;
+                values.Sort();
+                for (int i = 0; i < values.Count; i++) mean += values[i];
+                mean /= values.Count;
+                int n = values.Count;
+                max = values[n - 1];
+                p95 = values[Math.Min(n - 1, (int)(.95 * n))];
+                p99 = values[Math.Min(n - 1, (int)(.99 * n))];
             }
 
             internal string Line() => string.Format(CultureInfo.InvariantCulture,
                 "main-thread work: the key's frame {0:F2} ms (gathering {1:F2}, the snapshot dump {2:F2}), the box's first frame {3:F2} ms, " +
                 "the submit frame {4:F2} ms, the toast's frame {5:F2} ms; over the {6} frames from the key to the toast: longest {7:F2} ms, " +
-                "mean {8:F3}, p95 {9:F3}; render thread longest {10:F2} ms, GPU longest {11:F2} ms; {12:F0} ms from the key to the toast",
-                KeyFrame, Gather, Dump, Box, Submit, Done, Frames, Math.Max(Longest, Done), Mean, P95, RenderLongest, GpuLongest, Wall)
+                "mean {8:F3}, p95 {9:F3}, p99 {10:F3}; render thread mean {11:F3}, p95 {12:F3}, p99 {13:F3}, longest {14:F2} ms; " +
+                "GPU mean {15:F3}, p95 {16:F3}, p99 {17:F3}, longest {18:F2} ms; {19:F0} ms from the key to the toast",
+                KeyFrame, Gather, Dump, Box, Submit, Done, Frames, Math.Max(Longest, Done), Mean, P95, P99,
+                RenderMean, RenderP95, RenderP99, RenderLongest, GpuMean, GpuP95, GpuP99, GpuLongest, Wall)
                 + string.Format(CultureInfo.InvariantCulture,
                     "; the key's own work in its frame {0:F2} ms ({3}); the stages, in frames after the key: {1}; frames over 20 ms of work (frame: ms): {2}",
                     Begin, Stages.Length == 0 ? "-" : Stages, Heavy.Length == 0 ? "none" : Heavy, Detail);
