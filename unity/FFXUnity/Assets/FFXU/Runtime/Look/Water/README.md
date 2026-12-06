@@ -8,10 +8,13 @@ water exactly. Nothing here reads the game's files. The look shades with the tex
 already has (its two textures, two normal maps and its reflection cube) and with the camera's own depth and colour.
 
 **Settings › Graphics › Water:** Classic, Clear, or Clear with reflections (the default in Remastered).
-**Reflection quality:** High (the mirror at half the view's size) or Low (a quarter). Both rows are read every
-frame, so a change shows on the next frame. Under the Classic look (F7, or `--look=classic`) the game's water draws
-as before, whatever the rows say. Command line, for the run:
-- `--water=classic|clear|reflections` and `--water-quality=low|high`;
+The row is read every frame, so a change shows on the next frame. Reflections on or off is this row's choice
+between Clear and Clear with reflections. Lane B127 removed R11's second row, "Reflection quality" (Low drew the mirror
+at a quarter size). Low cost no less than High on x-left: the second camera's own work dominates, and an empty mirror
+already costs most of it. Under the Classic look (F7, or `--look=classic`) the game's water draws as before, whatever
+the row says. Command line, for the run:
+- `--water=classic|clear|reflections`;
+- `--water-quality=low|high` (the gallery's Low: a quarter-size mirror that also leaves out parts under 4 pixels);
 - for the gallery: `--water-reflect=planar|ssr` and `--water-clarity=default|clearer`;
 - `--water-debug=floor|reflection` draws the share of the floor or the share of the reflection as grey;
 - `--water-f0=F` sets the reflectance looking straight down (0.04).
@@ -40,7 +43,8 @@ mirrored land: 2 parts hidden while the mirror draws) and `mcyt00`.
 | Besaid falls battle | `bsil05_a` | water at y −9 | yes | none |
 | Underwater battle | `cdsp00_a` | refraction at y 30 (seen from below) | n/a | none |
 | Gagazet pools | `mtgz06/07` | small pools | yes | none |
-| Domes and skies | `slik00`, `lchb08`, `lchb18` | water shaders on domes or cylinders (not level) | n/a | never mirrors |
+| Domes and skies | `lchb08` | water shaders on domes or cylinders (not level) | n/a | none: Clear only, no mirror |
+| S.S. Liki, Luca harbour | `slik00`, `lchb18` | a level sea or harbour sheet beside non-level domes | n/a | none; the level sheet gets the planar mirror |
 
 The game's water: two scrolling textures, two scrolling normal maps that tilt the reflection cube, a specular term,
 and with `REFRACTION_ENABLED` a premultiplied layer drawn after the transparent queue (3800) that shifts the picture
@@ -76,7 +80,7 @@ The rules are in `WaterRules` (EditMode tests: `WaterRulesTests`). The shader do
 
 - **Planar mirror (chosen).** A second camera, mirrored about the room's main water plane, draws the room before the
   world camera. `WaterRules.FindPlane` picks the height whose level water covers the most ground.
-  - It draws at half (High) or a quarter (Low) of the view's size.
+  - It draws at half of the view's size (a quarter with `--water-quality=low`).
   - It uses an oblique near plane on the water and inverted culling.
   - It draws no SSAO, no shadows and no post effects.
   - The 2D layers and the water itself are left out (`_FfxuWaterMirror`).
@@ -91,6 +95,29 @@ The rules are in `WaterRules` (EditMode tests: `WaterRulesTests`). The shader do
   under the water. While the planar mirror is on, those parts are hidden so nothing is doubled; they come back with
   Clear, Classic or F7. The test is lane B65's `FloraUnderwater.MirroredShare`: a part is the game's mirror at 0.6 or
   more.
+
+### Skipping the mirror where the water is hidden (lane B127)
+
+One rule for every room, with no per-room list:
+- **The test.** After the world camera's opaque pass, `WaterVisibility.shader` fills a 128×72 grid. Each cell reads
+  the scene's depth and marks 1 where the view ray meets the water plane inside one of the room's level sheets before
+  it meets the scene. A deck, a floor or a wall in front of the water hides it. The grid comes back by
+  `AsyncGPUReadback`, a frame or two late.
+- **Hysteresis** (`WaterRules.NextVisibility`). A share of seen cells at or above `MinScreenCoverage` shows the mirror at
+  once. Only 8 results in a row under half of that hide it; a share in between keeps the state.
+- **Coming back.** A camera cut (`WaterRules.CameraCut`) starts the state over as shown. A mirror that starts again
+  after being hidden fades in over 0.25 s (`WaterRules.Fade`), so it is never stale or black.
+- **The mirror's view.** The mirror camera culls only the part of the view the water covers: its culling matrix is
+  narrowed to the water's screen rectangle plus a margin (`WaterRules.ScreenRect`, `CullingFor`).
+- **What the mirror leaves out.** On both qualities, it leaves out parts made only of water and parts wholly under
+  the water. With `--water-quality=low` it also leaves out parts smaller than 4 pixels in its own picture
+  (`WaterRules.MirrorSkips`).
+
+Flags:
+- `--water-vis=off` turns the test off;
+- `--water-low-cull=PX` sets Low's pixel size;
+- `--water-census=S` turns the room's camera a full circle over S seconds, once with the test off and once on. It
+  logs the mirror frames, the frames skipped as hidden and the mirror's main-thread work for each pass.
 
 Gallery, pictures, clips and cost: see `.scratch/water/REPORT.md` and the choice gallery linked there.
 

@@ -189,6 +189,86 @@ namespace FFXU.Runtime.Looks.Water
         /// <summary>Minimum unoccluded screen share below which the planar mirror is skipped (0.2% of the viewport).</summary>
         public const float MinScreenCoverage = .002f;
 
+        // ---- lane B127: is the water seen at all (a deck, a floor or a wall in front of it)? --------------------------
+
+        /// <summary>
+        /// Whether the mirror is drawn, from the visibility test's results (the share of a coarse grid of the view where
+        /// the water plane lies in front of the scene's depth; read back a frame or two late). <see cref="HiddenRun"/>:
+        /// results in a row that saw too little water.
+        /// </summary>
+        public readonly struct Visibility
+        {
+            public readonly bool Shown;
+            public readonly int HiddenRun;
+            public Visibility(bool shown, int hiddenRun) { Shown = shown; HiddenRun = hiddenRun; }
+            /// <summary>The start in a room, after a camera cut or with no result yet: drawn (never a missing mirror).</summary>
+            public static readonly Visibility Unknown = new Visibility(true, 0);
+        }
+
+        /// <summary>Results in a row with too little water before the mirror stops (about 0.15 s at 60 fps).</summary>
+        public const int HideAfter = 8;
+
+        /// <summary>
+        /// One visibility result. Enough water (<see cref="MinScreenCoverage"/>) shows the mirror at once. Under half of
+        /// that counts as hidden, and the mirror stops after <see cref="HideAfter"/> such results in a row. Between the two
+        /// (a sliver) keeps the state, so a deck's edge does not switch the mirror on and off.
+        /// </summary>
+        public static Visibility NextVisibility(in Visibility v, float share, int hideAfter = HideAfter)
+        {
+            if (float.IsNaN(share) || share >= MinScreenCoverage) return new Visibility(true, 0);
+            if (share >= MinScreenCoverage * .5f) return new Visibility(v.Shown, 0);
+            int run = v.HiddenRun + 1;
+            return new Visibility(v.Shown && run < hideAfter, run);
+        }
+
+        /// <summary>
+        /// Whether the camera jumped between two frames (a cut, a room's new view): the old results say nothing about the
+        /// new view, so the state goes back to <see cref="Visibility.Unknown"/>.
+        /// </summary>
+        public static bool CameraCut(Vector3 fromPos, Vector3 fromFwd, Vector3 toPos, Vector3 toFwd) =>
+            (toPos - fromPos).sqrMagnitude > CutMove * CutMove || Vector3.Dot(fromFwd.normalized, toFwd.normalized) < CutTurn;
+
+        /// <summary>A cut: the eye moved more than 3 m, or turned more than about 18°, in one frame.</summary>
+        public const float CutMove = 30, CutTurn = .95f;
+
+        /// <summary>How long the mirror takes to fade in when it starts again after being skipped (seconds).</summary>
+        public const float FadeIn = .25f;
+
+        /// <summary>
+        /// The timestamp at which the mirror began showing (for <see cref="Fade"/>): <see cref="float.NaN"/> while
+        /// hidden; on the first visible frame after a room load or camera cut (<paramref name="fadeIn"/> false),
+        /// <see cref="float.NegativeInfinity"/> (full strength immediately, kept on subsequent frames); on the first
+        /// visible frame after being hidden (<paramref name="fadeIn"/> true), <paramref name="now"/> (fades in from 0).
+        /// </summary>
+        public static float ShownSince(float current, bool fadeIn, float now) =>
+            float.IsNaN(current) ? (fadeIn ? now : float.NegativeInfinity) : current;
+
+        /// <summary>The mirror's strength <paramref name="seconds"/> after it started again (0 to 1, smooth).</summary>
+        public static float Fade(float seconds)
+        {
+            float t = Mathf.Clamp01(seconds / FadeIn);
+            return t * t * (3 - 2 * t);
+        }
+
+        /// <summary>
+        /// The visibility test's question for one view ray: is the water plane (height <paramref name="height"/>) in
+        /// front of the scene point <paramref name="scene"/> seen from <paramref name="eye"/>, and inside one of the water
+        /// sheets <paramref name="areas"/> there? The sky (no depth) hides nothing. A scene point at the plane counts as the
+        /// water's own (<paramref name="tolerance"/> units). The shader does the same per grid cell.
+        /// </summary>
+        public static bool WaterSeen(Vector3 eye, Vector3 scene, bool sky, float height, IReadOnlyList<Rect> areas,
+            float tolerance = 1)
+        {
+            var dir = scene - eye;
+            if (eye.y <= height || dir.y >= 0) return false;
+            if (!sky && scene.y > height + tolerance) return false;
+            float t = (height - eye.y) / dir.y;
+            var hit = eye + dir * t;
+            var p = new Vector2(hit.x, hit.z);
+            for (int i = 0; i < areas.Count; i++) if (areas[i].Contains(p)) return true;
+            return false;
+        }
+
         /// <summary>
         /// Unoccluded fraction (0..1) of the viewport covered by the horizontal rectangle <paramref name="area"/> at
         /// world height <paramref name="height"/> under <paramref name="viewProjection"/>. Clips the 4 corners in
@@ -224,6 +304,76 @@ namespace FFXU.Runtime.Looks.Water
             }
             // NDC spans [-1, 1] x [-1, 1] (area 4); |twice| is 2 * NDC area
             return Mathf.Clamp01(Mathf.Abs(twice) * .125f);
+        }
+
+        /// <summary>
+        /// Lane B127: the part of the view (NDC, -1..1 each way: xMin, yMin, xMax, yMax) the horizontal rectangle
+        /// <paramref name="area"/> at <paramref name="height"/> covers, clipped to the view; widened into
+        /// <paramref name="into"/> (start it with <see cref="EmptyRect"/>). False when nothing of it is in view.
+        /// </summary>
+        public static bool ScreenRect(Matrix4x4 viewProjection, Rect area, float height, ref Vector4 into,
+            Vector4[]? scratchA = null, Vector4[]? scratchB = null)
+        {
+            if (area.width <= 0 || area.height <= 0) return false;
+            var a = scratchA != null && scratchA.Length >= 16 ? scratchA : new Vector4[16];
+            var b = scratchB != null && scratchB.Length >= 16 ? scratchB : new Vector4[16];
+            a[0] = viewProjection * new Vector4(area.xMin, height, area.yMin, 1);
+            a[1] = viewProjection * new Vector4(area.xMax, height, area.yMin, 1);
+            a[2] = viewProjection * new Vector4(area.xMax, height, area.yMax, 1);
+            a[3] = viewProjection * new Vector4(area.xMin, height, area.yMax, 1);
+            int n = 4;
+            for (int plane = 0; plane < 6; plane++)
+            {
+                n = ClipPlane(a, n, b, plane);
+                if (n < 3) return false;
+                var tmp = a; a = b; b = tmp;
+            }
+            for (int i = 0; i < n; i++)
+            {
+                var p = a[i];
+                if (p.w <= 1e-6f) continue;
+                float x = Mathf.Clamp(p.x / p.w, -1, 1), y = Mathf.Clamp(p.y / p.w, -1, 1);
+                into = new Vector4(Mathf.Min(into.x, x), Mathf.Min(into.y, y), Mathf.Max(into.z, x), Mathf.Max(into.w, y));
+            }
+            return into.z > into.x && into.w > into.y;
+        }
+
+        /// <summary>
+        /// Lane B127, Low's coarser cull: whether a map part (bounding sphere at <paramref name="center"/>, radius
+        /// <paramref name="radius"/>) is left out of the mirror. A part wholly under the water never shows in it (the
+        /// mirror's near plane is the water); a part smaller than <paramref name="minPixels"/> in the mirror's picture
+        /// (<paramref name="pixelsPerUnit"/>: the picture's height over twice the tangent of half the field of view, so a
+        /// unit at distance 1) is too small to matter in a rippled reflection.
+        /// </summary>
+        public static bool MirrorSkips(Vector3 center, float radius, Vector3 eye, float height, float pixelsPerUnit, float minPixels)
+        {
+            if (center.y + radius < height) return true;
+            if (minPixels <= 0) return false;
+            var mirrored = new Vector3(center.x, 2 * height - center.y, center.z);
+            float distance = Mathf.Max((mirrored - eye).magnitude - radius, 1e-3f);
+            return 2 * radius * pixelsPerUnit / distance < minPixels;
+        }
+
+        /// <summary>The start of <see cref="ScreenRect"/>'s union: nothing.</summary>
+        public static readonly Vector4 EmptyRect = new Vector4(float.MaxValue, float.MaxValue, float.MinValue, float.MinValue);
+
+        /// <summary>How far past the water's own part of the view the mirror still draws (NDC): the ripple's shift.</summary>
+        public const float RectMargin = .15f;
+
+        /// <summary>
+        /// The mirror's culling: a projection that keeps only the part of the view <paramref name="rect"/> (NDC, widened
+        /// by <see cref="RectMargin"/> and clamped to the view) covers, so the mirror draws only what can show in the
+        /// water. Its own picture keeps the whole view's projection; only the culling uses this.
+        /// </summary>
+        public static Matrix4x4 CullingFor(Vector4 rect, Matrix4x4 projection)
+        {
+            float x0 = Mathf.Max(-1, rect.x - RectMargin), y0 = Mathf.Max(-1, rect.y - RectMargin);
+            float x1 = Mathf.Min(1, rect.z + RectMargin), y1 = Mathf.Min(1, rect.w + RectMargin);
+            if (x1 - x0 < 1e-3f || y1 - y0 < 1e-3f) return projection;
+            var s = Matrix4x4.identity;
+            s.m00 = 2 / (x1 - x0); s.m03 = -(x1 + x0) / (x1 - x0);
+            s.m11 = 2 / (y1 - y0); s.m13 = -(y1 + y0) / (y1 - y0);
+            return s * projection;
         }
 
         private static int ClipPlane(Vector4[] src, int count, Vector4[] dst, int plane)

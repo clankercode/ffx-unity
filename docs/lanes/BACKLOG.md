@@ -1147,6 +1147,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     less (no shadows, nearer cull) or drop the row.
   - `Runtime/Look/Water/README.md:43` is wrong about `slik00` and `lchb18`; water settings could be readable from Lua
     once game settings reach mods.
+  **Done by B127 `water-2`, landed a316aa75** (owner check 124; agy Neon review: land, 5 fixes: frame-2 fade drop,
+  OpenGL depth remap, read-back errors and lost targets, mode/viewport resets, resolved depth under MSAA). Gallery
+  re-taken (47 assets, ids kept); one visibility rule for every room (128x72 grid, hysteresis, fade-in): `lchb05`
+  game camera main -0.50 ms, render -0.15, GPU -0.30, gate cost +0.02-0.06 ms where water shows; Reflection quality
+  row dropped (an empty mirror costs 0.46-0.69 ms); README fixed. Left: water settings from Lua (with the Lua API
+  lane).
 
 - **SSAO likely draws nothing: no FFXU shader has a DepthNormals pass** (found by R11 `water`'s review, 2026-12-06
   23:30). `Settings/PC_Renderer.asset` runs URP's `ScreenSpaceAmbientOcclusion` with `AfterOpaque: 0` and
