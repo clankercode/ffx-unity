@@ -209,12 +209,12 @@ namespace FFXU.Runtime.UI
             var theme = Resources.Load<StyleSheet>("ffxu");
             if (theme != null) root.styleSheets.Add(theme);
             InstallFonts(root);
+            // lane B30: under the field menu's windows (and Ui.SafeArea), over the world
+            _fieldBackdrop = new FieldMenuBackdrop(root);
             // lane B11: the safe area every screen places its windows in (clamped 4:3..21:9, 9:16..3:4 portrait)
             SafeArea = UI.SafeArea.Create(root);
             Flash = new FlashScreens();
             _hud = new BattleHudView(root);
-            // lane B30: under the field menu's windows, over the world (FieldMenuView adds its panels after this)
-            _fieldBackdrop = new FieldMenuBackdrop(root);
             _field = new FieldMenuView(root, this);
             Battle = new BattleMenuView(root, this);
             _legacySaves = new SaveLoadView(root, this);
