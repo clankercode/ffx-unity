@@ -54,7 +54,9 @@ namespace FFXU.Runtime.Effects.Remaster
         /// <summary>
         /// When the <paramref name="index"/>th of <paramref name="count"/> flies leaves the body (burst seconds): the
         /// first after 0.06 s, the others over about 1.2 s in uneven gaps (short ones, now and then a pause), the last
-        /// two later still. Increasing with the index.
+        /// two later still. Increasing with the index. A larger death spreads the same uneven pattern over longer:
+        /// the whole release is scaled by sqrt(count / 12), so the approved 12-fly timing is unchanged and 64 flies
+        /// take about 2.31 times as long to leave.
         /// </summary>
         public static float LeaveAt(uint seed, int index, int count)
         {
@@ -64,7 +66,7 @@ namespace FFXU.Runtime.Effects.Remaster
             for (int g = 1; g < main; g++) { float gap = Gap(g); total += gap; if (g <= index) upTo += gap; }
             float at = 0.06f + (total > 0 ? 1.15f * upTo / total : 0);
             if (index >= main) at += (index - main + 1) * (0.25f + 0.2f * Rand(seed, (uint)index, 41));
-            return at;
+            return at * Mathf.Sqrt(Mathf.Max(1, count) / (float)PyreSmoke.Flies);
         }
 
         /// <summary>The <paramref name="index"/>th of <paramref name="count"/> flies of a burst at <paramref name="centre"/>.</summary>
