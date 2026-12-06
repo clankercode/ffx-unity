@@ -83,135 +83,374 @@ run_method() {
         return 1
     fi
 }
-mkdir -p "$scratch" "$shared/.scratch"
-# One lock for the whole command: the mirror sync, the editor run, the build of the
-# generated projects and the log checks. Lanes in the main tree share its mirror; without
-# this, another lane's sync could replace the sources between this sync and this editor's
-# start. The lock is the main tree's from every worktree too: one heavy Unity job at a
-# time on the machine (each worktree has its own mirror and Library).
-# The machine-wide build slot first (FFXU_BUILD_SLOTS, tools/shared.sh), then a Unity slot.
-# One editor per checkout as well: two jobs must not sync this checkout's mirror at once.
-take_build_lock
-take_unity_lock
-export FFXU_PLAYER_DIR="${FFXU_PLAYER_DIR:-$root/.build/player}"
-# the .NET SDK for quickbuild: PATH, else ~/tools/dotnet-sdk-*
-if ! command -v dotnet >/dev/null; then
-    for sdk in "$HOME"/tools/dotnet-sdk-1[0-9]; do
-        [[ -x $sdk/dotnet ]] && { export PATH="$sdk:$PATH" DOTNET_ROOT="$sdk"; break; }
-    done
-fi
-# A passing EditMode run at HEAD leaves a stamp that a progress build may reuse (tools/release.sh, tools/shared.sh's
-# editmode_key). Its key is taken before the sources are copied, and only when they are HEAD's: the committed project
-# (FFXU_UNITY_SOURCE=head) or a working tree without changes under unity/FFXUnity.
-stamp_key=""
-if [[ ${1:-} == test && ${2:-EditMode} == EditMode ]] \
-    && { [[ ${FFXU_UNITY_SOURCE:-tree} == head ]] || [[ -z $(git -C "$root" status --porcelain -- unity/FFXUnity) ]]; }; then
-    stamp_key=$(editmode_key)
-fi
-case ${1:-} in
-    check|build|test|csproj|settings|configure-splash|open)
-        if use_mirror; then
-            [[ ${1:-} == configure-splash ]] && { printf 'configure-splash edits settings: close the open editor first.\n' >&2; exit 1; }
-            sync_mirror
-        fi ;;
-    quickbuild)
-        # The project files are generated into the folder the editor ran in. Bring the
-        # mirror's sources to this caller's tree (or HEAD) first: another lane's sync since
-        # this caller's `csproj` would otherwise be what gets compiled (a false pass).
-        if use_mirror; then sync_mirror; fi ;;
-esac
-case ${1:-} in
-    check) [[ $# == 1 ]] || usage; run_method CompileAll 'compile ok' ;;
-    build)
-        [[ $# == 2 ]] || usage
-        export FFXU_RELEASE="${FFXU_RELEASE:-0}"
-        case $2 in
-            win64) run_method BuildWindows64 'build win64: Succeeded' ;;
-            linux64) run_method BuildLinux64 'build linux64: Succeeded' ;;
-            *) usage ;;
-        esac ;;
-    test)
-        mode=${2:-EditMode}
-        # An optional third argument runs only the tests whose names match it (the CLI's --filter, e.g. a class name
-        # `BattleUiTests` or `BattleUiTests|LiveLookTests`): what a small lane runs. A filtered run is never stamped.
-        filter=${3:-}
-        [[ $# -le 3 && ( $mode == EditMode || $mode == PlayMode ) ]] || usage
-        filter_args=()
-        if [[ -n $filter ]]; then filter_args=(--filter "$filter"); stamp_key=""; fi
-        results=$(mktemp --suffix=.xml "$scratch/unity-$mode.XXXXXXXX")
-        printf '%s results: %s\n' "$mode" "$results"
-        # Unity sometimes writes its results and then hangs in shutdown, holding the machine-wide
-        # lock (2026-12-04: nine minutes, every lane queued behind it). Once the results file
-        # stops growing, give the editor FFXU_UNITY_EXIT_GRACE seconds (default 120) to exit,
-        # then end it. Only the editor whose command line names this run's results file.
-        (
-            grace=${FFXU_UNITY_EXIT_GRACE:-120} size=-1 still=0
-            ours() {  # the Unity editor processes whose command line names this run's results file
-                local pid
-                for pid in $(pgrep -x Unity || true); do
-                    tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | grep -qxF -- "$results" && printf '%s ' "$pid"
-                done
-            }
-            while sleep 10; do
-                pids=$(ours)
-                now=$(stat -c %s -- "$results" 2>/dev/null || echo 0)
-                if [[ $now -gt 0 && $now == "$size" ]]; then still=$((still + 10)); else still=0; fi
-                size=$now
-                if [[ $now -eq 0 ]] || ! grep -q '</test-run>' -- "$results" 2>/dev/null; then
-                    [[ -z $pids && $now -gt 0 ]] && break
-                    continue
-                fi
-                [[ -z $pids ]] && break
-                if [[ $still -ge $grace ]]; then
-                    printf 'tools/unity.sh: the editor wrote %s but has not exited after %ss; ending it (PID %s)\n' \
-                        "$results" "$grace" "$pids" >&2
-                    kill $pids 2>/dev/null || true; sleep 10
-                    pids=$(ours)
-                    [[ -n $pids ]] && kill -9 $pids 2>/dev/null || true
-                    break
-                fi
-            done
-        ) &
-        watchdog=$!
-        status=0
-        editor test "$project" --mode "$mode" "${filter_args[@]}" --output "$results" -- -nographics "${jobs_args[@]}" \
-            || status=$?
-        kill "$watchdog" 2>/dev/null || true
-        wait "$watchdog" 2>/dev/null || true
-        # A finished run whose editor had to be ended still has its results: judge by the file.
-        if [[ $status -ne 0 ]] && grep -q '</test-run>' -- "$results" 2>/dev/null; then
-            failed=$(grep -o '<test-run [^>]*' -- "$results" | grep -o 'failed="[0-9]*"' | grep -o '[0-9]*' || echo 1)
-            [[ ${failed:-1} == 0 ]] && status=0
-        fi
-        if [[ $status == 0 && -n $stamp_key ]] && grep -q '</test-run>' -- "$results" 2>/dev/null; then
-            counts=$(grep -o '<test-run [^>]*' -- "$results" | grep -oE '(total|passed|failed|skipped)="[0-9]+"' | tr '\n' ' ')
-            # the same inputs after the run as before it: HEAD didn't move (a landing), the plug-in wasn't replaced and,
-            # for a working-tree run, nothing under unity/FFXUnity changed meanwhile
-            if [[ $counts == *'failed="0"'* && $counts != *'total="0"'* && $(editmode_key) == "$stamp_key" ]] \
-                && { [[ ${FFXU_UNITY_SOURCE:-tree} == head ]] || [[ -z $(git -C "$root" status --porcelain -- unity/FFXUnity) ]]; }; then
-                mkdir -p "$proven"
-                printf '%s %s %s\n' "$(git -C "$root" rev-parse --short HEAD)" "$results" "$counts" > "$proven/editmode-$stamp_key"
-                printf 'EditMode passed at HEAD: stamp %s\n' "$proven/editmode-$stamp_key"
-            fi
-        fi
-        exit "$status" ;;
-    csproj) [[ $# == 1 ]] || usage; run_method GenerateProjectFiles 'generated project files' ;;
-    quickbuild)
-        [[ $# == 1 ]] || usage
-        command -v dotnet >/dev/null || { printf '.NET SDK is required on PATH.\n' >&2; exit 1; }
-        # (the lock taken at the top covers the loop: an editor run in the same folder
-        # rewrites the project files and clears Temp/obj)
-        for assembly in Api Gd Interop Runtime Editor Tests.EditMode Tests.PlayMode; do
-            file="$project/FFXU.$assembly.csproj"
-            [[ -f $file ]] || { printf 'Missing %s; run tools/unity.sh csproj.\n' "$file" >&2; exit 1; }
+# The quick check's lock: one dotnet build per checkout, with no machine-wide build or Unity slot. Editor commands
+# take it too (after their heavy slots), so a dotnet build never races an editor over the same project files/Temp.
+take_light_lock() {
+    [[ ${FFXU_LIGHT_LOCKED:-} == 1 ]] && return 0
+    mkdir -p "$scratch"
+    exec 8>"$scratch/quickbuild.lock"
+    if ! flock --exclusive --nonblock 8; then
+        printf 'Waiting for the other quick build in this checkout (%s/.scratch/quickbuild.lock)...\n' "$scratch" >&2
+        flock --exclusive 8
+    fi
+    FFXU_LIGHT_LOCKED=1
+    trap unity_exit EXIT
+}
+drop_light_lock() {
+    [[ ${FFXU_LIGHT_LOCKED:-} == 1 ]] || return 0
+    flock --unlock 8 2>/dev/null || true
+    exec 8>&-
+    unset FFXU_LIGHT_LOCKED
+}
+unity_exit() {
+    trap - EXIT
+    drop_light_lock 2>/dev/null || true
+    build_lock_exit 2>/dev/null || true
+}
+# A stamp for the generated .csproj files. It covers what can change Unity's generated project contents: the source
+# file set, asmdef/asmref/rsp files, the package resolution and the project settings. Editing a .cs file does not make
+# a csproj stale (the file is compiled in place); adding or removing one does. The stamp lives outside the Unity
+# project, keyed by its path, so a mirror can be re-synced without losing it.
+project_state_file() {
+    printf '%s/project-state/%s.csproj.state\n' "$scratch" "$(printf '%s' "$project" | sha256sum | cut -c1-20)"
+}
+project_inputs_hash() {
+    python3 -I - "$project" <<'PY'
+import hashlib, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+h = hashlib.sha256()
+def add(label, path, contents):
+    h.update(label.encode() + b"\0" + path.encode() + b"\0")
+    if contents:
+        h.update(pathlib.Path(path).read_bytes() if pathlib.Path(path).is_absolute() else (root / path).read_bytes())
+        h.update(b"\0")
+assets = root / "Assets"
+files = []
+if assets.is_dir():
+    for p in assets.rglob("*"):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(root).as_posix()
+        # Unity ignores dot-files and folders ending in ~.
+        parts = p.relative_to(assets).parts
+        if any(part.startswith(".") or part.endswith("~") for part in parts):
+            continue
+        if p.suffix in (".cs", ".asmdef", ".asmref") or p.name in ("csc.rsp", "mcs.rsp", "smcs.rsp"):
+            files.append((rel, p))
+for rel, p in sorted(files):
+    add("source", rel, p.suffix != ".cs")
+for rel in ("Packages/manifest.json", "Packages/packages-lock.json", "ProjectSettings/ProjectSettings.asset",
+            "ProjectSettings/ProjectVersion.txt"):
+    p = root / rel
+    if p.is_file():
+        add("project", rel, True)
+    else:
+        add("missing", rel, False)
+print(h.hexdigest())
+PY
+}
+project_artifacts_hash() {
+    (cd -- "$project" && find . -maxdepth 1 -type f \( -name '*.csproj' -o -name '*.sln' \) -printf '%P\n' | LC_ALL=C sort | while read -r f; do sha256sum -- "$f"; done) | sha256sum | cut -c1-20
+}
+generated_projects_hash() {
+    (cd -- "$project" && find . -maxdepth 1 -type f -name '*.csproj' -printf '%f\n' | LC_ALL=C sort) | sha256sum | cut -c1-20
+}
+project_asmdefs_covered() {
+    python3 -I - "$project" <<'PY'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+assets = root / "Assets"
+missing = []
+if assets.is_dir():
+    for p in sorted(assets.rglob("*.asmdef")):
+        parts = p.relative_to(assets).parts
+        if any(part.startswith(".") or part.endswith("~") for part in parts):
+            continue
+        try:
+            name = json.loads(p.read_text()).get("name") or p.stem
+        except Exception as e:
+            print(f"{p.relative_to(root)}: {e}")
+            sys.exit(2)
+        if not (root / (name + ".csproj")).is_file():
+            missing.append(name)
+if missing:
+    print(", ".join(missing))
+    sys.exit(1)
+PY
+}
+write_csproj_state() {
+    local inputs=${1:-} state tmp
+    [[ -n $inputs ]] || inputs=$(project_inputs_hash)
+    state=$(project_state_file)
+    mkdir -p -- "$(dirname -- "$state")"
+    tmp=$state.$$
+    {
+        printf 'project %s\n' "$project"
+        printf 'inputs %s\n' "$inputs"
+        printf 'projects %s\n' "$(generated_projects_hash)"
+        printf 'artifacts %s\n' "$(project_artifacts_hash)"
+    } > "$tmp" && mv -f -- "$tmp" "$state"
+}
+project_files_current() {
+    project_stale_reason=""
+    local state recorded_project="" recorded_inputs="" recorded_projects="" recorded_artifacts="" key value current
+    state=$(project_state_file)
+    if [[ ! -f $state ]]; then
+        project_stale_reason="no project-file stamp (run tools/unity.sh csproj)"
+        return 1
+    fi
+    while read -r key value; do
+        case $key in
+            project) recorded_project=$value ;;
+            inputs) recorded_inputs=$value ;;
+            projects) recorded_projects=$value ;;
+            artifacts) recorded_artifacts=$value ;;
+        esac
+    done < "$state"
+    if [[ $recorded_project != "$project" ]]; then
+        project_stale_reason="the project-file stamp belongs to another folder"
+        return 1
+    fi
+    if [[ ! -f $project/FFXU.Runtime.csproj || ! -f $project/FFXUnity.sln ]]; then
+        project_stale_reason="generated solution/projects are missing"
+        return 1
+    fi
+    current=$(generated_projects_hash)
+    if [[ $current != "$recorded_projects" ]]; then
+        project_stale_reason="the generated project file set changed"
+        return 1
+    fi
+    if ! current=$(project_asmdefs_covered); then
+        project_stale_reason="the generated projects do not cover every asmdef (${current:-unreadable asmdef})"
+        return 1
+    fi
+    current=$(project_artifacts_hash)
+    if [[ $current != "$recorded_artifacts" ]]; then
+        project_stale_reason="a generated project file changed since csproj"
+        return 1
+    fi
+    current=$(project_inputs_hash)
+    if [[ $current != "$recorded_inputs" ]]; then
+        project_stale_reason="source files, asmdefs, packages or project settings changed"
+        return 1
+    fi
+    return 0
+}
+dotnet_build_projects() {
+    local start=$SECONDS count=0 status=0
+    if [[ -f $project/FFXUnity.sln ]]; then
+        count=$(find "$project" -maxdepth 1 -type f -name '*.csproj' | wc -l)
+        "$root/tools/capped.sh" nice -n 15 dotnet build "$project/FFXUnity.sln" --nologo --verbosity quiet \
+            --disable-build-servers -maxcpucount:1 -p:LangVersion=9.0 || status=$?
+    else
+        local file
+        for file in "$project"/*.csproj; do
+            [[ -f $file ]] || continue
+            count=$((count + 1))
             "$root/tools/capped.sh" nice -n 15 dotnet build "$file" --nologo --verbosity quiet \
-                --disable-build-servers -maxcpucount:1 -p:LangVersion=9.0
-        done ;;
-    settings) [[ $# == 1 ]] || usage; run_method PrintSettings 'settings:' ;;
-    configure-splash) [[ $# == 1 ]] || usage; run_method ConfigureSplash 'settings:' ;;
-    open)
-        [[ $# == 1 ]] || usage
-        # --wait keeps the lock until the Editor process actually exits.
-        editor open "$project" --batchmode --wait --args=-nographics ;;
-    *) usage ;;
-esac
+                --disable-build-servers -maxcpucount:1 -p:LangVersion=9.0 || { status=$?; break; }
+        done
+    fi
+    (( status == 0 )) || return "$status"
+    printf 'FFXU compile ok (dotnet: %s projects, %ss)\n' "$count" "$((SECONDS - start))"
+}
+# 0 = compiled, 1 = a real compiler error (do not fall back), 75 = the quick path is unavailable/stale.
+quick_check() {
+    local log status
+    if ! command -v dotnet >/dev/null; then
+        project_stale_reason=".NET SDK not found"
+        return 75
+    fi
+    if ! project_files_current; then return 75; fi
+    printf 'Quick compile: dotnet over the generated project files (no build or Unity slot)\n'
+    log=$(mktemp "$scratch/unity-quickcheck.XXXXXXXX.log")
+    set -o pipefail
+    dotnet_build_projects 2>&1 | tee "$log"
+    status=${PIPESTATUS[0]}
+    if (( status == 0 )); then return 0; fi
+    if grep -qE 'error (CS|MSB)[0-9]+' "$log"; then
+        printf 'Quick compile found compiler errors; see %s\n' "$log" >&2
+        return 1
+    fi
+    project_stale_reason="dotnet could not run the generated projects"
+    return 75
+}
+main() {
+    local cmd=${1:-} mode filter_args results watchdog status stamp_key pre_csproj_inputs=""
+    local check_mode=${FFXU_UNITY_CHECK_MODE:-auto}
+    [[ $check_mode =~ ^(auto|quick|editor)$ ]] || { printf 'FFXU_UNITY_CHECK_MODE: auto, quick or editor\n' >&2; exit 2; }
+    mkdir -p "$scratch" "$shared/.scratch"
+    export FFXU_PLAYER_DIR="${FFXU_PLAYER_DIR:-$root/.build/player}"
+    # the .NET SDK for quickbuild: PATH, else ~/tools/dotnet-sdk-*
+    if ! command -v dotnet >/dev/null; then
+        for sdk in "$HOME"/tools/dotnet-sdk-1[0-9]; do
+            [[ -x $sdk/dotnet ]] && { export PATH="$sdk:$PATH" DOTNET_ROOT="$sdk"; break; }
+        done
+    fi
+    case $cmd in
+        check)
+            [[ $# == 1 ]] || usage
+            if [[ $check_mode != editor ]]; then
+                take_light_lock
+                if use_mirror; then sync_mirror; fi
+                status=0
+                quick_check || status=$?
+                if (( status == 0 )); then exit 0; fi
+                if (( status != 75 )); then exit "$status"; fi
+                if [[ $check_mode == quick ]]; then
+                    printf 'Quick compile unavailable: %s (FFXU_UNITY_CHECK_MODE=quick)\n' "$project_stale_reason" >&2
+                    exit 1
+                fi
+                printf 'Quick compile unavailable (%s): falling back to the Unity editor (build and Unity slots).\n' \
+                    "$project_stale_reason" >&2
+                drop_light_lock
+            fi
+            take_build_lock
+            take_unity_lock
+            take_light_lock
+            if use_mirror; then sync_mirror; fi
+            run_method CompileAll 'compile ok'
+            ;;
+        quickbuild)
+            [[ $# == 1 ]] || usage
+            command -v dotnet >/dev/null || { printf '.NET SDK is required on PATH.\n' >&2; exit 1; }
+            take_light_lock
+            # Bring the mirror's sources to this caller's tree (or HEAD) first: another lane's sync since this caller's
+            # csproj would otherwise be what gets compiled (a false pass).
+            if use_mirror; then sync_mirror; fi
+            if ! project_files_current; then
+                printf 'quickbuild: warning: %s; run tools/unity.sh csproj if it misses new files.\n' "$project_stale_reason" >&2
+            fi
+            dotnet_build_projects
+            ;;
+        csproj)
+            [[ $# == 1 ]] || usage
+            take_build_lock
+            take_unity_lock
+            take_light_lock
+            if use_mirror; then
+                sync_mirror
+                # The mirror's ProjectSettings/Library may be re-saved by the editor. Stamp the source as synced,
+                # not the editor's re-save: the next check syncs the same source back.
+                pre_csproj_inputs=$(project_inputs_hash)
+            fi
+            run_method GenerateProjectFiles 'generated project files'
+            write_csproj_state "$pre_csproj_inputs"
+            ;;
+        build)
+            [[ $# == 2 ]] || usage
+            export FFXU_RELEASE="${FFXU_RELEASE:-0}"
+            case $2 in win64|linux64) ;; *) usage ;; esac
+            take_build_lock
+            take_unity_lock
+            take_light_lock
+            if use_mirror; then sync_mirror; fi
+            case $2 in
+                win64) run_method BuildWindows64 'build win64: Succeeded' ;;
+                linux64) run_method BuildLinux64 'build linux64: Succeeded' ;;
+            esac
+            ;;
+        test)
+            mode=${2:-EditMode}
+            filter=${3:-}
+            [[ $# -le 3 && ( $mode == EditMode || $mode == PlayMode ) ]] || usage
+            take_build_lock
+            take_unity_lock
+            take_light_lock
+            if use_mirror; then sync_mirror; fi
+            # A passing EditMode run at HEAD leaves a stamp that a progress build may reuse. Its key is taken before the
+            # sources are copied, and only when they are HEAD's: the committed project or a working tree without changes.
+            stamp_key=""
+            if [[ $mode == EditMode ]] \
+                && { [[ ${FFXU_UNITY_SOURCE:-tree} == head ]] || [[ -z $(git -C "$root" status --porcelain -- unity/FFXUnity) ]]; }; then
+                stamp_key=$(editmode_key)
+            fi
+            filter_args=()
+            if [[ -n $filter ]]; then filter_args=(--filter "$filter"); stamp_key=""; fi
+            results=$(mktemp --suffix=.xml "$scratch/unity-$mode.XXXXXXXX")
+            printf '%s results: %s\n' "$mode" "$results"
+            # Unity sometimes writes its results and then hangs in shutdown, holding the machine-wide lock (2026-12-04:
+            # nine minutes, every lane queued behind it). Once the results file stops growing, give the editor
+            # FFXU_UNITY_EXIT_GRACE seconds (default 120) to exit, then end it. Only the editor whose command line names
+            # this run's results file.
+            (
+                grace=${FFXU_UNITY_EXIT_GRACE:-120} size=-1 still=0
+                ours() {
+                    local pid
+                    for pid in $(pgrep -x Unity || true); do
+                        tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | grep -qxF -- "$results" && printf '%s ' "$pid"
+                    done
+                }
+                while sleep 10; do
+                    pids=$(ours)
+                    now=$(stat -c %s -- "$results" 2>/dev/null || echo 0)
+                    if [[ $now -gt 0 && $now == "$size" ]]; then still=$((still + 10)); else still=0; fi
+                    size=$now
+                    if [[ $now -eq 0 ]] || ! grep -q '</test-run>' -- "$results" 2>/dev/null; then
+                        [[ -z $pids && $now -gt 0 ]] && break
+                        continue
+                    fi
+                    [[ -z $pids ]] && break
+                    if [[ $still -ge $grace ]]; then
+                        printf 'tools/unity.sh: the editor wrote %s but has not exited after %ss; ending it (PID %s)\n' \
+                            "$results" "$grace" "$pids" >&2
+                        kill $pids 2>/dev/null || true; sleep 10
+                        pids=$(ours)
+                        [[ -n $pids ]] && kill -9 $pids 2>/dev/null || true
+                        break
+                    fi
+                done
+            ) &
+            watchdog=$!
+            status=0
+            editor test "$project" --mode "$mode" "${filter_args[@]}" --output "$results" -- -nographics "${jobs_args[@]}" \
+                || status=$?
+            kill "$watchdog" 2>/dev/null || true
+            wait "$watchdog" 2>/dev/null || true
+            # A finished run whose editor had to be ended still has its results: judge by the file.
+            if [[ $status -ne 0 ]] && grep -q '</test-run>' -- "$results" 2>/dev/null; then
+                failed=$(grep -o '<test-run [^>]*' -- "$results" | grep -o 'failed="[0-9]*"' | grep -o '[0-9]*' || echo 1)
+                [[ ${failed:-1} == 0 ]] && status=0
+            fi
+            if [[ $status == 0 && -n $stamp_key ]] && grep -q '</test-run>' -- "$results" 2>/dev/null; then
+                counts=$(grep -o '<test-run [^>]*' -- "$results" | grep -oE '(total|passed|failed|skipped)="[0-9]+"' | tr '\n' ' ')
+                # The same inputs after the run as before it: HEAD didn't move, the plug-in wasn't replaced and, for a
+                # working-tree run, nothing under unity/FFXUnity changed meanwhile.
+                if [[ $counts == *'failed="0"'* && $counts != *'total="0"'* && $(editmode_key) == "$stamp_key" ]] \
+                    && { [[ ${FFXU_UNITY_SOURCE:-tree} == head ]] || [[ -z $(git -C "$root" status --porcelain -- unity/FFXUnity) ]]; }; then
+                    mkdir -p "$proven"
+                    printf '%s %s %s\n' "$(git -C "$root" rev-parse --short HEAD)" "$results" "$counts" > "$proven/editmode-$stamp_key"
+                    printf 'EditMode passed at HEAD: stamp %s\n' "$proven/editmode-$stamp_key"
+                fi
+            fi
+            exit "$status"
+            ;;
+        settings)
+            [[ $# == 1 ]] || usage
+            take_build_lock; take_unity_lock; take_light_lock
+            if use_mirror; then sync_mirror; fi
+            run_method PrintSettings 'settings:'
+            ;;
+        configure-splash)
+            [[ $# == 1 ]] || usage
+            take_build_lock; take_unity_lock; take_light_lock
+            if use_mirror; then
+                printf 'configure-splash edits settings: close the open editor first.\n' >&2
+                exit 1
+            fi
+            run_method ConfigureSplash 'settings:'
+            ;;
+        open)
+            [[ $# == 1 ]] || usage
+            take_build_lock; take_unity_lock; take_light_lock
+            if use_mirror; then sync_mirror; fi
+            # --wait keeps the lock until the Editor process actually exits.
+            editor open "$project" --batchmode --wait --args=-nographics
+            ;;
+        *) usage ;;
+    esac
+}
+if [[ ${FFXU_UNITY_LIB_ONLY:-} == 1 ]]; then
+    return 0 2>/dev/null || exit 0
+fi
+main "$@"
