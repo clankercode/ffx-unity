@@ -15,6 +15,10 @@
 #   tools/xleft.sh run [--headless] [--exclusive] [--timeout S] [--fresh] [--size WxH] [--api vulkan|glcore] -- ARGS
 #                                              run it there with ARGS; its log comes back to .scratch/xleft/.
 #                                              --fresh: an empty data folder (no shared import cache linked in)
+#                                              --size WxH: sets -screen-width/-screen-height (default 1280x720 headless;
+#                                                omitted on windowed runs so the desktop's default size stays comparable;
+#                                                windowed sizes larger than the desktop work area are clamped by the
+#                                                compositor — use --headless --size WxH for larger virtual displays)
 #   tools/xleft.sh sweep all|N...              the developer-save sweep (tools/sweep.py) on the box; results back in
 #                                              .scratch/sweep/ (sync the player first)
 #   tools/xleft.sh fetch PATH...               copy files a run wrote back (PATH is STAMP/..., e.g. STAMP/data/x.png)
@@ -66,7 +70,7 @@ game=${FFXU_XLEFT_GAME:-$base/ffx-game}
 lane=$(basename -- "$root")
 remote=${FFXU_XLEFT_DIR:-$base/ffxu-runs/$lane}
 local_out=$root/.scratch/xleft
-usage() { sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 # A run uses whatever player the box has: say which build that is, and warn when this checkout has built a newer one
 # since its last sync (a lane once spent its GPU turn on the old player, 2026-12-04). Never stops the run.
 player_check() {
@@ -100,7 +104,7 @@ case ${1:-} in
     check) player_check ;;
     run)
         shift
-        timeout=300 link_cache=1 headless=0 size=1280x720 api=vulkan exclusive=0
+        timeout=300 link_cache=1 headless=0 size=1280x720 size_set=0 api=vulkan exclusive=0
         while [[ ${1:-} == --* && ${1:-} != -- ]]; do
             case $1 in
                 --timeout) timeout=$2; shift 2 ;;
@@ -108,7 +112,7 @@ case ${1:-} in
                 --api) api=$2; shift 2 ;;         # a GPU run's graphics API: vulkan (default) or glcore
                 --fresh) link_cache=0; shift ;;   # an empty data folder, no import cache (some save checks need one)
                 --headless) headless=1; shift ;;
-                --size) size=$2; shift 2 ;;
+                --size) size=$2; size_set=1; shift 2 ;;
                 *) usage ;;
             esac
         done
@@ -121,6 +125,17 @@ case ${1:-} in
         player_check
         # Vulkan runs as a Wayland client; OpenGL core (what the player picks on many Linux desktops) through XWayland
         if [[ $api == glcore ]]; then gpu_flags='-force-glcore'; else gpu_flags='-force-vulkan -force-wayland'; fi
+        win_size_flags=""
+        if [[ $size_set == 1 ]]; then
+            win_size_flags="-screen-width ${size%x*} -screen-height ${size#*x}"
+            has_mode=0
+            for a in "$@"; do
+                case $a in -screen-fullscreen|--window-mode=*|--fullscreen=*) has_mode=1; break ;; esac
+            done
+            (( has_mode )) || win_size_flags="$win_size_flags -screen-fullscreen 0"
+        fi
+        gpu_lock=""
+        if [[ -n ${FFXU_XLEFT_GPU_LOCK:-} ]]; then gpu_lock=$(printf '%q' "$FFXU_XLEFT_GPU_LOCK"); fi
         if [[ $gpu == 0 && $headless == 0 ]]; then printf '%s has no GPU or desktop: add --headless, or use x-left.\n' "$host" >&2; exit 2; fi
         stamp=$(date +%Y%m%d-%H%M%S)-$$
         mkdir -p "$local_out"
@@ -222,7 +237,7 @@ else
     # normal GPU run holds it shared, so several play at once. A benchmark (--exclusive, at most 300 s) holds it
     # alone. A shared run queues behind an exclusive holder, and doesn't start while an exclusive run waits, so a
     # benchmark gets its turn (tmc's slot runs take turns the same way).
-    exclusive=$exclusive lockf=\$HOME/x-left-gpu.lock
+    exclusive=$exclusive lockf=${gpu_lock:-\$HOME/x-left-gpu.lock}
     exec 8>"\$lockf"
     if [[ \$exclusive == 1 ]]; then
         flock -n -x 8 || { echo 'Waiting for the GPU to itself (other GPU runs on the box)...' >&2; flock -x 8; }
@@ -255,7 +270,7 @@ else
     export WAYLAND_DISPLAY=\${WAYLAND_DISPLAY:-wayland-0} DISPLAY=\${DISPLAY:-:0}
     # the desktop's XWayland (display :0) takes mutter's auth file; Vulkan runs don't need it
     for auth in /run/user/\$(id -u)/.mutter-Xwaylandauth.*; do [[ -f \$auth ]] && export XAUTHORITY=\$auth; done
-    timeout --kill-after=10 "\$timeout" nice -n 15 player/FFXUnity.x86_64 $gpu_flags \
+    timeout --kill-after=10 "\$timeout" nice -n 15 player/FFXUnity.x86_64 $gpu_flags $win_size_flags \
         -logFile "\$PWD/\$run/player.log" --data-dir="\$PWD/\$run/data" $quoted || status=\$?
     if [[ -n \$watcher ]]; then
         kill \$watcher 2>/dev/null || true; wait \$watcher 2>/dev/null || true
