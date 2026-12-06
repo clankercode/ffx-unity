@@ -1766,8 +1766,10 @@ mod tests {
         assert_eq!((b[68], b[69], b[70], b[71]), (2, 2, 0, 3));
         let tail = &b[b.len() - 16..];
         let words: Vec<u32> = tail
-            .chunks_exact(4)
-            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| u32::from_le_bytes(*c))
             .collect();
         assert_eq!(words, [1 << 0, 1 << 1, 1 << 21, 1 << 20]);
 
