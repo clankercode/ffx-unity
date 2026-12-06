@@ -62,7 +62,7 @@ namespace FFXU.Runtime.DebugTools
             if (GameHost.Instance is not { Started: true } host || host.StartupPackPending) return false;
             if (host.View.Current is not { } s) return false;
             if (Ui.Instance is not { Pause: { Warm: true } }) return false;
-            if (s.World.MapChange || !s.World.PlayerControl || s.World.Battle || s.World.Menu || s.Menus.BattleEnd.Open) return false;
+            if (s.World.MapChange || !s.World.PlayerControl || s.World.Battle || s.Menus.MainMask != 0 || s.Menus.EscMenu || s.Menus.BattleEnd.Open) return false;
             if (string.IsNullOrEmpty(s.World.Level) || !s.World.Level.StartsWith("/map/", StringComparison.Ordinal)) return false;
             return StateView3D.Instance is { LoadHolding: false } sv && sv.MapLevel == s.World.Level;
         }
