@@ -669,7 +669,7 @@ namespace FFXU.Runtime.UI
                 _saves.Operation(true, "Saving…");
                 StartQuickSave(game);
             };
-            _saves.LoadPrompt = entry => SaveRules.LoadPrompt(PromptName(entry), KeepsProgress(), UnsavedProgress);
+            _saves.LoadPrompt = entry => SaveRules.LoadPrompt(SaveRules.PromptName(entry), KeepsProgress(), UnsavedProgress);
             _saveController.NumberedSaved += () => _progress.Saved(_saveScreen == 2 ? "sphere save" : "save", -1);
             _saveController.LoadQueued += () =>
             {
@@ -678,12 +678,12 @@ namespace FFXU.Runtime.UI
             };
             _saveController.QuickSaveDone += entry =>
             {
-                if (entry != null) _progress.Saved("quick save", -1);
+                if (entry != null) _progress.Saved(entry.ShortName.Length != 0 ? $"quick save {entry.ShortName}" : "quick save", -1);
                 if (_quitAfterSave)
                 {
                     _quitAfterSave = false;
                     if (entry == null) { Pause.QuitNote(SaveNotice); return; }
-                    Debug.Log("ffx: saves: quick save made; quitting");
+                    Debug.Log($"ffx: saves: quick save {(entry.ShortName.Length != 0 ? entry.ShortName + " " : "")}made; quitting");
                     Application.Quit();
                     return;
                 }
@@ -698,17 +698,15 @@ namespace FFXU.Runtime.UI
                 if (_menuSaves)
                 {
                     // the page highlights the new row; the toast with its picture shows over the page as well
-                    _saves.ShowQuick(entry.Id, "Saved here.");
-                    ShowSaveNotice("Saved here.", SaveNoticeSeconds);
+                    string notice = SaveRules.QuickSavedNotice(entry);
+                    _saves.ShowQuick(entry.Id, notice);
+                    ShowSaveNotice(notice, SaveNoticeSeconds);
                     _pageToast = true;
                     PlaceNotice(_saves.PanelBounds);
                 }
                 ShowNoticePicture(_saveController.LastPicture);
             };
         }
-
-        private static string PromptName(SaveEntry entry) =>
-            entry is { Stock: true, Id: "0" } ? "the autosave" : entry.Label == SaveLibrary.QuickLabel ? "this quick save" : $"“{entry.Label}”";
 
         /// <summary>"Undo a load": whether a load from the Saves page first keeps the current progress as a quick save.</summary>
         private bool KeepsProgress() => GameHost.Instance?.Game is { } game
@@ -721,7 +719,7 @@ namespace FFXU.Runtime.UI
             _saves.Operation(true, "Keeping your progress…");
             _saveController.Library.QuickSlots = UserSettings.Current.QuickSlots;
             _loadAfterSave = true;
-            _saveController.SaveThenLoad(game, MenuPicture, SaveRules.BeforeLoadingLabel(entry.Label), entry);
+            _saveController.SaveThenLoad(game, MenuPicture, SaveRules.BeforeLoadingLabel(entry), entry);
             if (!_saveController.Busy) _loadAfterSave = false; // refused: the notice says why, and nothing is loaded
         }
 
