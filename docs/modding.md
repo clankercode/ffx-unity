@@ -127,6 +127,7 @@ read the update. They never run during a reload or while another mod runs.
 | --- | --- | --- |
 | `map` | 1 | the map (room) id, -1 before the game runs |
 | `map_name` | 1 | the place's name as the save screens show it ("" where there is none) |
+| `room` | 1 | read-only table for the current room: `id` (same as `map`), `level` (e.g. `"/map/ptkl/ptkl10/"`), `key` (short level name, e.g. `"ptkl10"`), `name` (same as `map_name`) |
 | `update` | 1 | the game update the state is from |
 | `game_time` | 1 | the game's clock, seconds |
 | `speed` | 1 | the game speed asked for (1 = normal) |

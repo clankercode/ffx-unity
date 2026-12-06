@@ -120,12 +120,17 @@ entry, move it into that lane's brief and delete it here.
     then passed; by 12:00 it had failed four times that day, always passing on a rerun. Count steps or instructions
     instead of time, or widen the budget.
 
-- **IL2CPP for the Linux and Windows players** (lane B71 `frame-audit`, 2026-12-06). The players run on Mono (only
-  the Mono Linux module is installed), and the update-frame spike is plain C# loops over bones, vertices and cloth
-  points (`docs/performance.md`, "Unity's frame at HEAD (lane B71)"). Install the Linux IL2CPP module, build both
-  players with it, bench every scene on x-left (`--exclusive`) against the Mono build, and check that the native
-  plug-in calls, Lua mods and reflection-based settings survive code stripping (`link.xml`). Expected the biggest
-  single cut to each update frame's work. Owner files: the build settings and `tools/unity.sh`'s build step.
+- **IL2CPP for production builds only (the owner, 2026-12-06)** (lane B78 `il2cpp`, landed 45fafb49). The owner:
+  "Any builds we have to do often should use the fastest build method. We can use the IL2CPP backend for
+  production/release builds." So the hourly progress builds and lanes' players stay Mono (52 s warm; B105's
+  scripts-only path 24 s), and IL2CPP (`FFXU_BACKEND=il2cpp tools/unity.sh build linux64`; 13-minute first compile per
+  build tree, about 33 s warm) is for a production build. Gain at HEAD, Classic Besaid on x-left: 357 vs 332 fps
+  (+8%), work 2.55 vs 2.75 ms, p99 3.87 vs 4.42 ms (`.scratch/landed/il2cpp/REVIEW.md`). Before the first production
+  build, from that REVIEW: a `tools/release.sh` backend switch that excludes
+  `*_BackUpThisFolder_ButDontShipItWithYourGame` from the publish rsync and widens the post-publish check to `*DontShip*`, the Lua mods self-test in its checks
+  (MoonSharp is most at risk under AOT), a kept `Library/Bee`, and `tools/xleft.sh` dating an IL2CPP player by
+  `GameAssembly.so` (it has no `FFXU.Runtime.dll`). A Mono-only build won't catch an AOT break (RULES, "IL2CPP-safe
+  code"), so an occasional IL2CPP smoke build is worth keeping. Windows IL2CPP needs a Windows build machine.
 
 ## Battle UI
 
@@ -247,6 +252,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## UI polish
 
+- **Room map: animated textures stop after F7 or a Foliage change in the same room** (B96 review follow-up,
+  2026-12-06). `MapRenderer._textured` keeps the material instances `FloraMoss`/`FoliageRuntime` swapped in when the
+  room loaded, so after F7 to Classic (or a Foliage Quality change) without a room change, animated textures on those
+  surfaces stop refreshing on the map until the next room load. No crash or blank map. Fix: re-read the room's
+  materials on a look or foliage change (`LiveLook` already signals it). `.scratch/landed/minimap-kilika/REVIEW.md`.
 - **An item's name came out in Japanese on an English run** (review-cloister, 2026-12-05). The cloister skip's
   "Prize taken" line showed "ワイズロッド" (Rod of Wisdom) on an x-left run whose system language was en_US. The name
   comes from `Ui.PickupName` (`_text.Raw(c.Name)`), the same lookup the pickup toasts use, so the toasts may do it
