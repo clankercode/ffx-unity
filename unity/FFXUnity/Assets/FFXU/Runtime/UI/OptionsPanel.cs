@@ -183,6 +183,10 @@ namespace FFXU.Runtime.UI
             Choice(GraphicsPage, "Foliage", () => Looks.Foliage.FoliageRuntime.Label(_prefs),
                 d => { if (Looks.LiveLook.Classic) return; _prefs.Foliage = (Looks.Foliage.FoliageQuality)Cycle((int)_prefs.Foliage, d, 3); },
                 "foliage", enabledWhen: () => !Looks.LiveLook.Classic);
+            // lane R12 (kilika-woods): live-switchable path relief & joint plants (Remastered only; greyed in Classic)
+            Choice(GraphicsPage, "Path detail", () => Looks.Foliage.FoliageRuntime.PathDetailLabel(_prefs),
+                _ => { if (Looks.LiveLook.Classic || Looks.Foliage.FoliageRuntime.ForcedPathDetail.HasValue) return; _prefs.PathDetail = !_prefs.PathDetail; },
+                "path-detail", enabledWhen: () => !Looks.LiveLook.Classic);
             // lane R7 / B75: real-time shadows (Remastered); applied at once, greyed and unchangeable while Classic is on
             Choice(GraphicsPage, "Shadows", () => Looks.ShadowSettings.Label((_run ?? Run()).Shadows, Looks.LiveLook.Classic, GameSettings.Arg("shadows") != null), d =>
             { if (Looks.LiveLook.Classic) return; _prefs.Shadows = Cycle(_prefs.Shadows, d, 3); ApplyGraphics(Run()); },
