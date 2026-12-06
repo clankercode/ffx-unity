@@ -79,5 +79,23 @@ Shader "FFXU/Classic/ProjectedLayer"
             #include "../ClassicSurface.hlsl"
             ENDHLSL
         }
+        Pass
+        {
+            Name "DepthNormals"
+            Tags { "LightMode"="DepthNormals" }
+            Cull [_Cull]
+            ZTest [_ZTest]
+            ZWrite [_ZWrite]
+            AlphaToMask [_AlphaToMask]
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma target 3.5
+            #define FFXU_DEPTH_NORMALS 1
+            #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
+            #define FFX_PROJECTEDLAYER 1
+            #include "../ClassicSurface.hlsl"
+            ENDHLSL
+        }
     }
 }

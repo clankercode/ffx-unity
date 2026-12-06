@@ -98,6 +98,20 @@ Shader "Hidden/FFXU/Look/FloraVine"
         }
         return 0;
     }
+    float4 VineDepthNormalsFrag(VineVaryings i) : SV_Target
+    {
+        SeeThroughClip(i.world, i.clip);
+        if (i.colour.a < .5)
+        {
+            float4 t = SAMPLE_TEXTURE2D(_FloraVineAtlas, sampler_FloraVineAtlas, i.uv);
+            clip(t.a * i.fade - .40);
+        }
+        else
+        {
+            clip(i.fade - .15);
+        }
+        return FfxuEncodeDepthNormal(i.world, float3(0, 0, 0));
+    }
     ENDHLSL
 
     SubShader
@@ -127,6 +141,20 @@ Shader "Hidden/FFXU/Look/FloraVine"
             #pragma vertex VineVert
             #pragma fragment VineDepthFrag
             #pragma target 3.5
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "DepthNormals"
+            Tags { "LightMode"="DepthNormals" }
+            Cull Off
+            ZWrite On
+            AlphaToMask [_AlphaToMask]
+            HLSLPROGRAM
+            #pragma vertex VineVert
+            #pragma fragment VineDepthNormalsFrag
+            #pragma target 3.5
+            #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
             ENDHLSL
         }
     }
