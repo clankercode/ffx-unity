@@ -1,1 +1,1 @@
-ready 291590f6 (step 6): filtered tests take a small-job ticket; ordinary waiters hold back while a ticket is live, within the same two slots and 18 GB cap, with release priority still highest.
+ready 9b0e90e1 (step 7): documentation for the quick check, lock log/holders, small-job priority, scripts-only player reuse, checksum sync and warm worktrees (docs/building.md, docs/dev-tools.md, docs/lanes/RULES.md). Also 7996a331 makes lock logs name the full command.
