@@ -1,1 +1,1 @@
-ready 24a31927 (step 5): new worktrees copy-on-write seed the main mirror's Library (and generated projects/stamp only when they validate against the lane), so the first check avoids a cold import and can use the quick path.
+ready 291590f6 (step 6): filtered tests take a small-job ticket; ordinary waiters hold back while a ticket is live, within the same two slots and 18 GB cap, with release priority still highest.
