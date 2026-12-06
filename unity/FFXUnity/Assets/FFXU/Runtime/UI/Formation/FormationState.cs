@@ -61,7 +61,7 @@ namespace FFXU.Runtime.UI.Formation
             (uint)row < ListMax2 && (MemberFlags[row] & PlyFlagFix) != 0;
 
         public bool IsLocked(int row) =>
-            (uint)row < ListMax2 && (!IsJoinable(row) || IsStoryFixed(row));
+            (uint)row < ListMax2 && (row >= ListMax || !IsJoinable(row) || IsStoryFixed(row));
 
         public void Clear()
         {

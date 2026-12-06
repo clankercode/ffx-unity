@@ -350,11 +350,19 @@ namespace FFXU.Runtime.SelfTests
                 yield return WaitUntil(() => host.View.Current is { } cs && (cs.Menus.MainMask & (1u << 3)) != 0 && !form.Open,
                     "Items section opens unaffected");
                 if (_done) yield break;
-                yield return WaitSeconds(0.45);
-                host.TapUpdates(CancelScan);
-                yield return WaitUntil(() => host.View.Current is { } cs && (cs.Menus.MainMask & (1u << 3)) == 0,
-                    "Items section closes");
-                if (_done) yield break;
+                // Items opens its Use/Sort sub-menu first, so close by sending Cancel until slot 3 clears.
+                double closeStart = Time.realtimeSinceStartupAsDouble;
+                while (host.View.Current is { } cs && (cs.Menus.MainMask & (1u << 3)) != 0)
+                {
+                    if (Time.realtimeSinceStartupAsDouble - closeStart > StallSeconds)
+                    {
+                        Finish(false, "stalled >5s waiting for Items section to close");
+                        yield break;
+                    }
+                    yield return WaitSeconds(0.4);
+                    if (host.View.Current is { } cs2 && (cs2.Menus.MainMask & (1u << 3)) != 0)
+                        host.TapUpdates(CancelScan);
+                }
             }
 
             // Close main menu back to field play.
