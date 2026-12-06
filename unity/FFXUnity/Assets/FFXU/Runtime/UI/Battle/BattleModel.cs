@@ -290,6 +290,13 @@ namespace FFXU.Runtime.UI.Battle
         public readonly CommandList List = new();
         /// <summary>Lane B80: the gear comparison while a Weapon or Armor list is open (version 4 on).</summary>
         public readonly GearCompare Compare = new();
+        /// <summary>
+        /// Lane B107: the pending gear spoil model ids (<c>0x4000 | n</c>) of the same update, filled by
+        /// <see cref="BattleData"/> from <c>ffxu_battle_spoil_models</c> (not part of the "FXBV" bytes).
+        /// </summary>
+        public const int MaxSpoilModels = 8;
+        public int SpoilModelCount;
+        public readonly ushort[] SpoilModels = new ushort[MaxSpoilModels];
 
         public BattleView()
         {
@@ -303,7 +310,7 @@ namespace FFXU.Runtime.UI.Battle
             TargetMode = PartyTargetCount = MonsterTargetCount = 0;
             PreviewActor = ActingActor = NoActor;
             PreviewCommand = ActingCommand = 0xffff;
-            BattlerCount = TurnCount = Overkills = GearCount = WindowCount = ReserveCount = 0;
+            BattlerCount = TurnCount = Overkills = GearCount = WindowCount = ReserveCount = SpoilModelCount = 0;
             GearKana = false;
             Water = -1;
             CursorType = -1;
