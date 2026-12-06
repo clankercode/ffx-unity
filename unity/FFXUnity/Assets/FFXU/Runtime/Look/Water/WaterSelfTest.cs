@@ -132,9 +132,14 @@ namespace FFXU.Runtime.Looks.Water
                 yield return Warp(host, warp, Late, e => error = e);
                 if (error != null) { Finish(false, $"warp to map {warp}: {error}"); yield break; }
             }
+            var world = StateView3D.Instance;
+            // the room shown whole (lane B95): no load hold, the game not loading, every model placed
+            while (!Late() && world != null && (world.LoadHolding || world.ModelsPending > 0
+                || host.View.Current is not { } now || now.World.MapLoading || now.World.SceneLoading || now.World.MapChange
+                || world.MapLevel != now.World.Level))
+            { Progress("room-shown"); yield return null; }
             Progress("reached");
             var runtime = WaterRuntime.Instance;
-            var world = StateView3D.Instance;
             if (runtime == null || world == null) { Finish(false, "no water runtime (pinned Classic?)"); yield break; }
             if (LiveLook.Classic) { Finish(false, "the run starts in the Classic look: give --look=remastered"); yield break; }
             yield return Frames(4, "scan");
