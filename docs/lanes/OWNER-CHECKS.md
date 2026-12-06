@@ -710,6 +710,24 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     window (battles won, fled and lost, gil from battles). Mods cost 0.05 ms a frame. Play a few battles with it on:
     do its numbers match what happened, and does anything a mod draws get in your way?
     Result:
+104. **Water you can see into, with reflections** (lane R11 `water`; landed 205aac67; next build). In the
+    Remastered look, still water (Kilika's dock, Besaid's lagoon, Luca's harbour, the Kilika woods river) is clear:
+    you see the seabed, pilings and plants under it, fading with depth, and the shore and the sky reflect in it.
+    Settings › Graphics › Water: Classic, Clear, or Clear with reflections (the default); Reflection quality: High or
+    Low. F7's Classic look draws the game's own water as before. Cost on x-left at Kilika's dock: Clear +0.03 ms GPU;
+    reflections +0.5 ms GPU and +0.8 ms main thread. Walk those four places in both looks and try each Water row:
+    does the water look right (no dark edges at the shore, no reflections of things that aren't there), and is
+    anything under the water that shouldn't show?
+    Result:
+105. **Won weapons and armour turn in 3D on the results screen** (lane B107 `drops-3d`; landed 193e5775; next
+    build). In the Remastered look, gear a battle drops shows as small slowly turning 3D models under "Equipment
+    won", made from the game's own models, beside the list. With many rows (six members, eight pieces) the models
+    give way instead of covering rows: none at 16:9 and 21:9, 6 of 8 with "+2 more" at 4:3. Settings › Interface ›
+    3D spoils turns them off. Classic keeps the game's list for now; Classic on by default and the game's 2D item
+    icons are the next lane, as you asked. Cost on x-left with the results open: +0.08 ms main thread, +0.05 ms
+    render, +0.08 ms GPU. Win a few battles that drop gear (Luca's Garuda, Mushroom Rock Road): do the models match
+    the items, and do they read well at your window size? Tiles under 64 px cut their names short.
+    Result:
 
 ## Done
 

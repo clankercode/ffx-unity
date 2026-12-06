@@ -121,6 +121,14 @@ namespace FFXU.Runtime
         // --look=classic keeps the game's falls whatever this says. Command line: --falling-water=classic|remastered.
         public Looks.FallingWater.FallingWaterLook FallingWater = Looks.FallingWater.FallingWaterLook.Remastered;
 
+        // Lane R11 (water): "Water: Classic / Clear / Clear with reflections" on the Graphics page (the last by default):
+        // in the Remastered look the game's water lets the floor show through by depth and shows real reflections
+        // (Looks.Water); Classic keeps the game's water. --look=classic keeps it whatever this says. Command line:
+        // --water=classic|clear|reflections. "Reflection quality: Low / High" (0, 1): the mirrored view at a quarter or
+        // half of the picture's size (--water-quality=low|high).
+        public Looks.Water.WaterLook Water = Looks.Water.WaterLook.ClearReflections;
+        public int WaterQuality = 1;
+
         // lane B14 (save-anywhere): Anywhere saves on or off (off: a pure run; hides Quick save, Keep as a save and the
         // quick save key, never the save list or Load), and how many quick saves rotate
         public bool AnywhereSaves = true;
@@ -195,6 +203,12 @@ namespace FFXU.Runtime
         // Scales the F12 / Shift+F12 developer panel and F9 frame-time panel on top of DevPanelScale.BaseScale.
         // Command line: --dev-panel-scale=75%|100%|125%|150% (or 0.75..1.5).
         public float DeveloperPanelScale = DevPanelScale.DefaultMultiplier;
+
+        // lane B107 (drops-3d): Settings › Interface › "3D spoils". True (the default): battle results show slowly
+        // turning 3D models for dropped equipment (weapons and armour) in Remastered; Classic keeps them off unless
+        // the command line says --spoils-3d=on, which wins in both looks.
+        // Command line: --spoils-3d=on|off.
+        public bool Spoils3D = true;
 
         /// <remarks>The opening plays by default in every build (the owner, 2026-12-04); a saved value still wins.</remarks>
         public static UserSettings Load(string directory)
@@ -273,6 +287,7 @@ namespace FFXU.Runtime
             run.UnfocusedFrameLimit = BackgroundPolicy.ParseUnfocusedFps(arg("unfocused-fps")) ?? UnfocusedFrameLimit;
             run.BattleCameras = Switch(arg("battle-cameras"), BattleCameras);
             run.ClickToMove = Switch(arg("click-to-move"), ClickToMove);
+            run.Spoils3D = Switch(arg("spoils-3d"), Spoils3D);
             run.MenuBackground = MenuBackground.WithOverrides(arg);
             run.Upscale = (Upscale ?? new Looks.Upscale.UpscaleSettings()).WithOverrides(arg, flag);
             if (Viewport.ParseCutsceneWidth(arg("cutscene-width")) is { } cap) run.CutsceneWidth = (int)cap;
@@ -324,6 +339,9 @@ namespace FFXU.Runtime
             Shadows = Mathf.Clamp(Shadows, 0, 2);
             if (Underwater < Looks.Underwater.UnderwaterLook.Off || Underwater > Looks.Underwater.UnderwaterLook.Atmospheric)
                 Underwater = Looks.Underwater.UnderwaterLook.On;
+            if (Water < Looks.Water.WaterLook.Classic || Water > Looks.Water.WaterLook.ClearReflections)
+                Water = Looks.Water.WaterLook.ClearReflections;
+            WaterQuality = Mathf.Clamp(WaterQuality, 0, 1);
             CutsceneWidth = Mathf.Clamp(CutsceneWidth, 0, 2);
             UiLayout = Mathf.Clamp(UiLayout, 0, UI.SafeArea.LayoutNames.Length - 1);
             TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);

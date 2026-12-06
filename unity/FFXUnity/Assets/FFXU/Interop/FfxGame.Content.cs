@@ -21,6 +21,13 @@ namespace FFXU.Interop
         public string KernelName(int id, string language) => ReadText((b, n) => ffxu_kernel_name(_game, id, language, b, n));
         public static long GearRecord(GearSpoil g) => g.Used ? g.NameId | (long)g.Character << 16 | (g.Kana ? 1L : 0L) << 24 : -1;
         public string WeaponName(long record, string language) => ReadText((b, n) => ffxu_weapon_name(_game, record, language, b, n));
+        /// <summary>Lane B107: a piece of gear's 3D model id (0x4000 | n, weapon or armour) from <c>w_name.bin</c>; 0 if unavailable.</summary>
+        public int WeaponModel(long record)
+        {
+            if (record < 0) return 0;
+            try { return ffxu_weapon_model(_game, record); }
+            catch (EntryPointNotFoundException) { return 0; }
+        }
         public string LocText(int index, string language) => ReadText((b, n) => ffxu_loc_text(_game, index, language, b, n));
         public string LocTextUtf8(int index, string language) => ReadText((b, n) => ffxu_loc_text_utf8(_game, index, language, b, n));
         public string LocalizedText(uint index, string language, bool flash) =>
