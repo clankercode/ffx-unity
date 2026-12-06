@@ -671,6 +671,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     new pause or stutter at a room change? Known: on a preloaded room the game may run a few frames (with sound)
     behind the old room's picture.
     Result:
+98. **Shops: an FFXU shop window you can click** (lane B102 `shop`; landed ca760ab0; next build). Item and weapon
+    shops now open in FFXU's own window (Remastered and Classic): Buy / Sell tabs, rows with price and how many you
+    hold, the amount window, the compare pane for gear, and "Equip it now?". Click a row to buy or sell; the game
+    still does every buy and sell itself (FFXU never writes gil or items), and keyboard and pad work as before. Try
+    the Kilika weapon shop (your quick save 23), O'aka, and Rin: does it read well, and does any click do something
+    you didn't ask for? Known: not yet tried at Wantz.
+    Result:
 
 ## Done
 
