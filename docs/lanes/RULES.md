@@ -210,15 +210,31 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   - The lead removes a finished lane's worktree with `tools/wt.sh rm <lane>` (it refuses while
     anything is uncommitted or unlanded), and runs `tools/clean.sh` (dry run first) for the main
     tree after each progress build.
+- **Lua first where it fits, and grow the Lua API (the owner, 2026-12-06).** The Lua mods (`docs/modding.md`,
+  `Runtime/Modding/`, lane B62) reload live, without a rebuild or a restart. When a lane builds UI, a HUD element,
+  a toast, a rule or a tunable behaviour that doesn't need C#'s speed or engine access, consider writing it as a
+  bundled Lua mod over the API, or making its layout and values readable from Lua. When a lane needs something the
+  API can't do yet, add it to the API (a new `ffxu.*` call or event, documented in `docs/modding.md` under the next
+  API version, sandboxed and budgeted like the rest, with an EditMode test) rather than working around it. Say in
+  your report what you exposed to Lua, or why the work stayed in C#.
 - **Progress builds** are made with `tools/release.sh NNN SLUG`, then `tools/release.sh --publish NNN SLUG`
   (`docs/dev-tools.md`, "Progress builds"), never with a copied script. It reuses native and EditMode results that are
   proven for the same sources, so run `tools/unity.sh test` at a clean HEAD after a landing (its pass is stamped). A
   waiting release takes the build lock before newly queued lane jobs ("a progress build goes first"); nothing running
   is interrupted.
 
+- **Test only what you touched (the owner, 2026-12-06).** The full EditMode suite (1400+ tests, behind the shared
+  Unity lock) is not a lane's routine check. Run `tools/unity.sh check` (compile) and only the test classes for the
+  code you changed or added: `tools/unity.sh test EditMode <filter>` (a name filter such as `BattleUiTests` or
+  `BattleUiTests|LiveLookTests`). Run the whole suite only when you change shared code many systems use (`GameHost`,
+  `Ui.cs`, `SafeArea`, `UserSettings`, the native seams, the look passes, saves) or the brief asks for it; the lead runs
+  it once after each landing anyway. A **small task** (a colour, a label, a position, one setting row) gets: compile,
+  its own test class if it has one, and one live picture. No sweep, no clip, no review round, no full suite.
+
 ## Definition of done (a lane's deliverable)
 
-1. It builds and its tests pass through the project's check commands (listed in the brief).
+1. It builds and the tests for the code it touched pass (`tools/unity.sh check`, `tools/unity.sh test EditMode
+   <filter>`; the whole suite only as the rule above says).
 2. The privacy check passes: `python3 -I tools/check-privacy.py` (no home paths, user names or
    e-mail addresses in tracked files).
 3. Its files are committed (path-scoped), with third-party code listed in `THIRD-PARTY-NOTICES.md`.
