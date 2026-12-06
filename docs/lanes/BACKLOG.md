@@ -1049,6 +1049,20 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Items 3, 4 and 6 (blob shadows, the 61 ms foliage room set-up, `Actors()`) went to lane B83 `frame-leftovers`
   (agy, 2026-12-06 12:20).
 
+- **Water, after R11 `water` landed 205aac67** (owner check 104; agy Gemini review: land with follow-ups, 6 fixes:
+  the scene depth was empty in every room (now copied for water before transparents), Clear's depth ray was 20× too
+  long, mirror state leaked into other cameras, mixed water/land meshes and tiny slivers, setting clamps, a self-test
+  leak; 70 of 203 cached maps get the mirror, 13 Clear only; sweep exact 3/3; Clear +0.03 ms GPU, reflections
+  +0.5 ms GPU and +0.8 ms main at Kilika's dock). Left:
+  - Re-capture the owner's water gallery (`~/served-html/ffxu/water/`): its Clear, Clearer and SSR stills predate the
+    depth fixes, so they showed no depth and a dark Besaid shoreline.
+  - Luca's docks (`lchb05`): the mirror still renders when an opaque deck hides the water below; skip it there with
+    an occlusion query or a coarse depth test.
+  - Low reflection quality saves almost nothing (the mirror's cost is drawing the scene, not pixels): make Low draw
+    less (no shadows, nearer cull) or drop the row.
+  - `Runtime/Look/Water/README.md:43` is wrong about `slik00` and `lchb18`; water settings could be readable from Lua
+    once game settings reach mods.
+
 - **SSAO likely draws nothing: no FFXU shader has a DepthNormals pass** (found by R11 `water`'s review, 2026-12-06
   23:30). `Settings/PC_Renderer.asset` runs URP's `ScreenSpaceAmbientOcclusion` with `AfterOpaque: 0` and
   `Source: 1` (DepthNormals), so URP draws a DepthNormals prepass into `_CameraDepthTexture` and skips its
