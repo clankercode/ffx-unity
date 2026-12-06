@@ -344,6 +344,20 @@ public sealed class ShadowTests
     }
 
     [Test]
+    public void ASummaryDisassemblyGivesCountsWithoutInstructions()
+    {
+        // lane C2: roomScript asks for summary: (counts, entries, labels) instead of every instruction's text
+        var d = AtelScriptData.ParseJson("{\"ready\":true,\"workers\":[{\"index\":0,\"kind\":2,"
+            + "\"entries\":[{\"index\":0,\"offset\":16}],\"labels\":[],\"instructionCount\":42}]}")!;
+        Assert.That(d.Workers[0].Instructions, Is.Empty);
+        Assert.That(d.Workers[0].InstructionCount, Is.EqualTo(42));
+        var full = AtelScriptData.ParseJson("{\"ready\":true,\"workers\":[{\"index\":0,\"kind\":2,"
+            + "\"entries\":[],\"labels\":[],\"instructions\":[{\"offset\":0,\"text\":\"nop\"}]}]}")!;
+        Assert.That(full.Workers[0].InstructionCount, Is.EqualTo(1));
+        Assert.That(RoomScriptCheckpoint.Summary, Is.EqualTo("summary:"));
+    }
+
+    [Test]
     public void TheBattleCheckpointAsksOnceAfterSteadyControl()
     {
         var r = new ShadowReport();

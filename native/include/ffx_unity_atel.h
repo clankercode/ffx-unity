@@ -14,6 +14,9 @@
  *            entries:[{index,offset}], labels:[{index,offset}],
  *            instructions:[{offset,text,native?,nativeId?}]}],
  *  reason?}.
+ * "summary:" before any form (lane C2) gives each worker an instructionCount
+ * in place of its instructions (no text, no native names): the shadow's
+ * roomScript check, which compares counts only.
  * Built once per script and cached; a room change drops the cache.
  * Standard FFXU text buffer convention: returns UTF-8 byte length excluding NUL
  * (also when buf is NULL or cap is insufficient), or negative on error. */
