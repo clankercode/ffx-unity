@@ -51,13 +51,24 @@ namespace FFXU.Runtime.Looks
             { "zkrn00", new Entry(strength: .25f) },
         };
 
+        private sealed class KeyCache
+        {
+            public readonly string Input, Key;
+            public KeyCache(string input, string key) { Input = input; Key = key; }
+        }
+        private static KeyCache? _keyCache;
+
         /// <summary>The level's short name: <c>/map/bsil/bsil00/</c> is <c>bsil00</c>.</summary>
         public static string Key(string level)
         {
             if (string.IsNullOrEmpty(level)) return "";
+            var cached = _keyCache;
+            if (cached != null && string.Equals(cached.Input, level, StringComparison.Ordinal)) return cached.Key;
             string t = level.TrimEnd('/');
             int slash = t.LastIndexOf('/');
-            return slash >= 0 ? t.Substring(slash + 1) : t;
+            string key = slash >= 0 ? t.Substring(slash + 1) : t;
+            _keyCache = new KeyCache(level, key);
+            return key;
         }
 
         /// <summary>The height of a travel direction above the horizon, degrees (a light going down is positive).</summary>
