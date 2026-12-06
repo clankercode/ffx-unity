@@ -106,10 +106,63 @@ namespace FFXU.Runtime.Field.ClickToMove
                     $"ffx click-props: talk worker {t.WorkerId} type {t.WorkerType} slot {t.ActorSlot} at {MapData.World(t.PosX, t.PosY, t.PosZ):F1} reach {t.Reach:F1}{drawn}"));
             }
 
-            // the first held prop on screen whose holder the game can talk to (else any held prop on screen)
+            // the first held prop on screen whose holder the game can talk to (else any held prop on screen); none on
+            // screen: walk toward the nearest talkable holder (as a player would) and look again
             GameStateView.ActorFrame? prop = null, holder = null;
             Vector2 propScreen = default;
             int holderWorker = -1;
+            for (int approach = 0; approach < 3; approach++)
+            {
+                FindProp(ctrl, world, cam, host.View.Actors(), out prop, out holder, out propScreen, out holderWorker);
+                if (prop != null) break;
+                Vector3 me = PlayerPos(host);
+                Vector3? goal = null;
+                float best = float.PositiveInfinity;
+                foreach (var f in host.View.Actors())
+                {
+                    if (f.Actor.Parent < 0 || f.Actor.Player) continue;
+                    foreach (var g in host.View.Actors())
+                    {
+                        if (g.Actor.Slot != f.Actor.Parent) continue;
+                        float d = Flat(g.Root.Origin - me);
+                        if (d < best) { best = d; goal = g.Root.Origin; }
+                    }
+                }
+                if (goal is not { } hp || ctrl.Nav == null) break;
+                // stop about 30 units short, on the player's side, so the holder and its prop are in view
+                Vector3 toMe = me - hp; toMe.y = 0;
+                Vector3 stand = hp + (toMe.sqrMagnitude > 1f ? toMe.normalized * 30f : Vector3.zero);
+                if (!ctrl.Nav.NearestOpenPoint(stand, 40f, out Vector3 open, out _) || !ctrl.StartWalkToWorldPoint(open)) break;
+                Debug.Log(FormattableString.Invariant($"ffx click-props: walking toward the holder at {hp:F1} (to {open:F1}) to bring its prop on screen"));
+                Vector3 last = me; double moved = Time.realtimeSinceStartupAsDouble;
+                while (!Late() && ctrl.IsWalking)
+                {
+                    yield return null;
+                    Vector3 p = PlayerPos(host);
+                    if (Flat(p - last) > 1.2f) { last = p; moved = Time.realtimeSinceStartupAsDouble; }
+                    else if (Time.realtimeSinceStartupAsDouble - moved > StallSeconds) { ctrl.StopWalk(WalkCancelReason.Stuck); break; }
+                }
+                // the game's camera follows a while after the walk
+                double still = Time.realtimeSinceStartupAsDouble + 2.5;
+                while (Time.realtimeSinceStartupAsDouble < still) yield return null;
+                cam = StateView3D.ClassicCamera!;
+                ctrl.WarmUpNow();
+                yield return null;
+            }
+            if (prop is not { } pf || holder is not { } hfr)
+            {
+                Finish(false, "no held prop on screen (no character bound to another one and drawn apart from it)");
+                yield break;
+            }
+            Debug.Log(FormattableString.Invariant(
+                $"ffx click-props: held prop #{pf.Actor.Slot} {pf.Actor.Model} kind {pf.Actor.Kind} on #{hfr.Actor.Slot} {hfr.Actor.Model} element {pf.Actor.ParentBone} (holder's talk worker {holderWorker}), prop at screen ({propScreen.x:F0},{propScreen.y:F0})"));
+            yield return HoverAndClick(host, ctrl, cam, pf, hfr, propScreen, holderWorker, Late);
+        }
+
+        private void FindProp(ClickToMoveController ctrl, StateView3D world, Camera cam, List<GameStateView.ActorFrame> actors,
+            out GameStateView.ActorFrame? prop, out GameStateView.ActorFrame? holder, out Vector2 propScreen, out int holderWorker)
+        {
+            prop = null; holder = null; propScreen = default; holderWorker = -1;
             for (int pass = 0; pass < 2 && prop == null; pass++)
                 foreach (var f in actors)
                 {
@@ -125,14 +178,11 @@ namespace FFXU.Runtime.Field.ClickToMove
                     prop = f; holder = hf; propScreen = ps; holderWorker = worker;
                     break;
                 }
-            if (prop is not { } pf || holder is not { } hfr)
-            {
-                Finish(false, "no held prop on screen (no character bound to another one and drawn apart from it)");
-                yield break;
-            }
-            Debug.Log(FormattableString.Invariant(
-                $"ffx click-props: held prop #{pf.Actor.Slot} {pf.Actor.Model} kind {pf.Actor.Kind} on #{hfr.Actor.Slot} {hfr.Actor.Model} element {pf.Actor.ParentBone} (holder's talk worker {holderWorker}), prop at screen ({propScreen.x:F0},{propScreen.y:F0})"));
+        }
 
+        private IEnumerator HoverAndClick(GameHost host, ClickToMoveController ctrl, Camera cam, GameStateView.ActorFrame pf,
+            GameStateView.ActorFrame hfr, Vector2 propScreen, int holderWorker, Func<bool> Late)
+        {
             // 1. hover the prop
             Move(propScreen - new Vector2(5f, 5f));
             yield return Frames(2);
