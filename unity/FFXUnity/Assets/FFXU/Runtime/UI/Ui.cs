@@ -413,6 +413,7 @@ namespace FFXU.Runtime.UI
             }
             // First and on its own: a claimed pickup window is hidden, so its close must never wait on the rest.
             TickPickups(host, game);
+            ItemIcons.Tick();
             // lane B98 (msg-skip): push the Fast/Classic setting into the native core on startup and live changes.
             bool msgSkipFast = MessageSkip.Active;
             if (_messageSkipFast != msgSkipFast) { _messageSkipFast = msgSkipFast; game.SetMessageSkip(msgSkipFast); }

@@ -99,6 +99,9 @@ int32_t ffxu_weapon_name(ffxu_game *g, int64_t record, const char *language, cha
 /* Lane B107: a piece of gear's 3D model id (0x4000 | n, weapon or armour) from
  * w_name.bin (+0x38 + 2 * character) for the same record key as ffxu_weapon_name; 0 if unknown. */
 int32_t ffxu_weapon_model(ffxu_game *g, int64_t record);
+/* Lane B121: an item's 2D menu icon index (sheet 0x3dc0, menu_us/d3d11/icon.dds.phyre) from
+ * item.bin byte +0x14 for item ids 0x2000..0x2fff; -1 when unknown or not an item. */
+int32_t ffxu_item_icon(ffxu_game *g, int64_t id);
 int32_t ffxu_loc_text(ffxu_game *g, int64_t index, const char *language, char *buf, uint32_t cap);
 int32_t ffxu_loc_text_utf8(ffxu_game *g, int64_t index, const char *language, char *buf, uint32_t cap);
 

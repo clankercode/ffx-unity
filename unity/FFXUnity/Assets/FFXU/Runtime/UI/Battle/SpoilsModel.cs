@@ -142,9 +142,8 @@ namespace FFXU.Runtime.UI.Battle
     }
 
     /// <summary>
-    /// Lane B107: when the results screen shows 3D spoil models. On by default in Remastered (Settings › Interface ›
-    /// "3D spoils"); off in Classic unless the command line asks for them (<c>--spoils-3d=on</c>, which wins in both
-    /// looks; <c>--spoils-3d=off</c> turns them off in both).
+    /// Lane B107 / B121: when the results screen shows 3D spoil models. On by default in both Remastered and Classic
+    /// (Settings › Interface › "3D spoils"); <c>--spoils-3d=on|off</c> wins in both looks.
     /// </summary>
     public static class SpoilsModelRules
     {
@@ -173,7 +172,7 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         public static bool Enabled(bool setting, bool classic, bool? cliOverride) =>
-            cliOverride ?? (!classic && setting);
+            cliOverride ?? setting;
 
         public static bool Active(UserSettings? prefs = null, bool? classicOverride = null, Func<string, string?>? arg = null)
         {
@@ -186,7 +185,6 @@ namespace FFXU.Runtime.UI.Battle
         {
             bool classic = classicOverride ?? Looks.LiveLook.Classic;
             bool? over = CliOverride(arg);
-            if (classic && over == null) return "Off (Classic look)";
             return Enabled(prefs.Spoils3D, classic, over) ? "On" : "Off";
         }
     }
@@ -201,6 +199,7 @@ namespace FFXU.Runtime.UI.Battle
         public const int MaxSlots = 6;
         public const int MaxColumns = 3;
         public const float MinTileSize = 52f;
+        public const float MinCaptionTileSize = 64f;
         public const float MaxTileSize = 112f;
         public const float Gap = 8f;
         public const float CaptionHeight = 16f;
@@ -298,6 +297,8 @@ namespace FFXU.Runtime.UI.Battle
             float maxTileH = (availH - TopMargin - extraH - (rows - 1) * Gap - rows * captionH) / rows;
             float tile = Mathf.Floor(Mathf.Min(MaxTileSize, Mathf.Min(maxTileW, maxTileH)));
             if (tile < MinTileSize) return false;
+            // Omit captions on small tiles (< 64 px) so labels do not truncate to a few characters (B107 review).
+            if (captionH > 0f && tile < MinCaptionTileSize) return false;
             float totalH = TopMargin + rows * (tile + captionH) + (rows - 1) * Gap + extraH;
             if (totalH > availH + 0.5f) return false;
             plan = new Plan(visible, cols, rows, tile, captionH, extra, totalH);

@@ -55,7 +55,7 @@ namespace FFXU.Runtime.Looks.Water
         /// behind that ever shows (shallows never vanish entirely); <c>Floor</c> the path beyond which the scene behind
         /// counts as no floor (the game's look stays).
         /// </summary>
-        public readonly struct Clarity
+        public readonly struct Clarity : IEquatable<Clarity>
         {
             public readonly float Length, Most, Floor;
             public Clarity(float length, float most, float floor) { Length = length; Most = most; Floor = floor; }
@@ -64,6 +64,9 @@ namespace FFXU.Runtime.Looks.Water
             /// <summary>The gallery's clearer step: about 6 m.</summary>
             public static readonly Clarity Clearer = new Clarity(60, .9f, 900);
             public Vector4 ToShader() => new Vector4(1f / Mathf.Max(Length, .01f), Most, Floor, 0);
+            public bool Equals(Clarity other) => Length.Equals(other.Length) && Most.Equals(other.Most) && Floor.Equals(other.Floor);
+            public override bool Equals(object? obj) => obj is Clarity other && Equals(other);
+            public override int GetHashCode() => HashCode.Combine(Length, Most, Floor);
         }
 
         /// <summary>
