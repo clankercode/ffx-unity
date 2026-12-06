@@ -197,7 +197,8 @@ namespace FFXU.Runtime
         public float DeveloperPanelScale = DevPanelScale.DefaultMultiplier;
 
         // lane B107 (drops-3d): Settings › Interface › "3D spoils". True (the default): battle results show slowly
-        // turning 3D models for dropped equipment (weapons and armour) in Remastered; Classic keeps them off.
+        // turning 3D models for dropped equipment (weapons and armour) in Remastered; Classic keeps them off unless
+        // the command line says --spoils-3d=on, which wins in both looks.
         // Command line: --spoils-3d=on|off.
         public bool Spoils3D = true;
 
