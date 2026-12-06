@@ -21,6 +21,7 @@ namespace FFXU.Runtime.Media
         private FfxGame? _game;
         private int _revision = -1;
         private long _update = -1;
+        private bool _levelsSeeded;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install() => new GameObject("AudioReplacementView").AddComponent<AudioReplacementView>();
@@ -53,6 +54,7 @@ namespace FFXU.Runtime.Media
                 _game = game;
                 _revision = -1;
                 _update = -1;
+                _levelsSeeded = false;
             }
 
             if (_revision != AudioReplacements.Revision)
@@ -75,7 +77,12 @@ namespace FFXU.Runtime.Media
             bool anyActive = false;
             for (int i = 0; i < _channels.Count; i++)
                 if (_channels[i].Cue != null) { anyActive = true; break; }
-            if (!anyActive) return;
+            if (!anyActive)
+            {
+                if (!_levelsSeeded) { _levelsSeeded = true; RefreshLevels(game); }
+                return;
+            }
+            _levelsSeeded = true;
             RefreshLevels(game);
             foreach (var c in _channels)
             {
