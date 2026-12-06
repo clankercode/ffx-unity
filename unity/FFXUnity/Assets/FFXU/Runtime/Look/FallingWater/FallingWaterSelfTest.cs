@@ -159,6 +159,22 @@ namespace FFXU.Runtime.Looks.FallingWater
                 why = null;
                 yield return Rate(runtime, speed, r => why = r);
                 if (why != null) { Finish(false, why); yield break; }
+                // at >1x with Always 1x on, verify switching to Classic and back updates AtOne without vanishing or double-drawing
+                if (speed > 2 && draw.AtOneActive)
+                {
+                    if (draw.AtOneShown().Draws != 0)
+                    { Finish(false, $"x{speed}: AtOne still drew {draw.AtOneShown().Draws} fall draw(s) while Remastered was on"); yield break; }
+                    runtime.Override = FallingWaterLook.Classic;
+                    yield return Frames(2, $"x{speed}-classic");
+                    if (draw.AtOneShown().Draws == 0 && !GameFalls(draw) || runtime.Drawn >= Time.frameCount - 1)
+                    { Finish(false, $"x{speed}: Classic switch lost the game's falls or the look still drew"); yield break; }
+                    runtime.Override = FallingWaterLook.Remastered;
+                    yield return Frames(2, $"x{speed}-back");
+                    why = Remastered(runtime, draw);
+                    if (draw.AtOneShown().Draws != 0 || why != null)
+                    { Finish(false, $"x{speed}: back to Remastered failed ({why ?? "AtOne still drew " + draw.AtOneShown().Draws})"); yield break; }
+                    Log($"x{speed}: switch with Always 1x active refreshed AtOne without vanish or double-draw");
+                }
                 if (_dir != null && clip > 0)
                 {
                     runtime.Override = FallingWaterLook.Classic;
