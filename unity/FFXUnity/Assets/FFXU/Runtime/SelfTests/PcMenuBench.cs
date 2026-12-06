@@ -411,9 +411,10 @@ namespace FFXU.Runtime
             _pass &= ok;
             if (!hasFiles) _failures.Add("bug_report files missing" + (reports.LastError.Length > 0 ? ": " + reports.LastError : ""));
             if (!timeOk) _failures.Add(string.Format(c, "bug_report longest_ms={0:F2}>{1:F1}", longest, ReportGateMs));
+            string heavy = r.Heavy.Length > 0 ? $" heavy=[{r.Heavy}]" : "";
             Debug.Log(string.Format(c,
-                "ffx pc-menu bug_report: longest_ms={0:F3} mean_ms={1:F3} p95_ms={2:F3} p99_ms={3:F3} map_ms={4:F3} render_mean_ms={5:F3} render_p95_ms={6:F3} render_p99_ms={7:F3} gpu_mean_ms={8:F3} gpu_p95_ms={9:F3} gpu_p99_ms={10:F3} wall_ms={11:F0} gate={12}",
-                longest, r.Mean, r.P95, r.P99, reports.LastStillMs, r.RenderMean, r.RenderP95, r.RenderP99, r.GpuMean, r.GpuP95, r.GpuP99, r.Wall, ok ? "pass" : "fail"));
+                "ffx pc-menu bug_report: longest_ms={0:F3} mean_ms={1:F3} p95_ms={2:F3} p99_ms={3:F3} key_ms={4:F2} box_ms={5:F2} submit_ms={6:F2} dump_ms={7:F2} map_ms={8:F3} render_mean_ms={9:F3} render_p95_ms={10:F3} render_p99_ms={11:F3} gpu_mean_ms={12:F3} gpu_p95_ms={13:F3} gpu_p99_ms={14:F3} wall_ms={15:F0}{16} gate={17}",
+                longest, r.Mean, r.P95, r.P99, r.KeyFrame, r.Box, r.Submit, r.Dump, reports.LastStillMs, r.RenderMean, r.RenderP95, r.RenderP99, r.GpuMean, r.GpuP95, r.GpuP99, r.Wall, heavy, ok ? "pass" : "fail"));
         }
 
         /// <summary>

@@ -558,26 +558,16 @@ namespace FFXU.Runtime
                     if (result.hasError) { if (current) _shotRead = true; asked.TrySetResult(null); return; }
                     var data = result.GetData<byte>();
                     if (current) { _shotBlank = Blank(data); _shotRead = true; }
-                    var pixels = new byte[data.Length];
-                    data.CopyTo(pixels);
+                    // Lane B129: copy into unmanaged NativeArray so a 1920x1080 capture (~8.3 MB) never allocates on
+                    // the managed Boehm GC heap on the main thread (which could trigger a 15-25 ms stop-the-world pause).
+                    var copy = new NativeArray<byte>(data.Length, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+                    NativeArray<byte>.Copy(data, copy);
                     _ = Task.Run(() =>
                     {
                         byte[]? png = null;
-                        try
-                        {
-                            // CaptureScreenshotIntoRenderTexture writes top-down when graphicsUVStartsAtTop is true (Vulkan, D3D)
-                            // and bottom-up on OpenGL; EncodeArrayToPNG expects bottom-up. The frame's alpha is not coverage.
-                            byte[] encode = pixels;
-                            if (flip)
-                            {
-                                int row = width * 4;
-                                encode = new byte[pixels.Length];
-                                for (int y = 0; y < height; y++) Buffer.BlockCopy(pixels, (height - 1 - y) * row, encode, y * row, row);
-                            }
-                            for (int j = 3; j < encode.Length; j += 4) encode[j] = 255;
-                            png = ImageConversion.EncodeArrayToPNG(encode, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, (uint)width, (uint)height);
-                        }
+                        try { png = PrepareAndEncodePng(copy, width, height, flip); }
                         catch (Exception error) { Debug.LogWarning($"ffx: report: a picture was not encoded ({error.Message})"); }
+                        finally { copy.Dispose(); }
                         asked.TrySetResult(png);
                     });
                 });
@@ -663,21 +653,44 @@ namespace FFXU.Runtime
             {
                 if (result.hasError) { done.TrySetResult(null); return; }
                 var data = result.GetData<byte>();
-                var pixels = new byte[data.Length];
-                data.CopyTo(pixels);
+                var copy = new NativeArray<byte>(data.Length, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+                NativeArray<byte>.Copy(data, copy);
                 _ = Task.Run(() =>
                 {
                     byte[]? png = null;
-                    try
-                    {
-                        // the still's alpha is not coverage (the frame's corners): the picture is opaque
-                        for (int i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
-                        png = ImageConversion.EncodeArrayToPNG(pixels, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, (uint)width, (uint)height);
-                    }
+                    try { png = PrepareAndEncodePng(copy, width, height, flip: false); }
                     catch (Exception error) { Debug.LogWarning($"ffx: report: the room map was not encoded ({error.Message})"); }
+                    finally { copy.Dispose(); }
                     done.TrySetResult(png);
                 });
             });
+        }
+
+        /// <summary>
+        /// Lane B129: flips rows in-place when <paramref name="flip"/> is true (Vulkan/D3D top-down capture vs PNG
+        /// bottom-up), forces opaque alpha, and PNG-encodes from unmanaged memory on a worker thread without touching
+        /// the managed GC heap for the full RGBA frame buffer.
+        /// </summary>
+        internal static byte[] PrepareAndEncodePng(NativeArray<byte> pixels, int width, int height, bool flip)
+        {
+            if (flip && height > 1)
+            {
+                int row = width * 4;
+                var scratch = new byte[row];
+                int half = height / 2;
+                for (int y = 0; y < half; y++)
+                {
+                    int top = y * row;
+                    int bottom = (height - 1 - y) * row;
+                    NativeArray<byte>.Copy(pixels, top, scratch, 0, row);
+                    NativeArray<byte>.Copy(pixels, bottom, pixels, top, row);
+                    NativeArray<byte>.Copy(scratch, 0, pixels, bottom, row);
+                }
+            }
+            for (int j = 3; j < pixels.Length; j += 4) pixels[j] = 255;
+            using var encoded = ImageConversion.EncodeNativeArrayToPNG(
+                pixels, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, (uint)width, (uint)height);
+            return encoded.ToArray();
         }
 
         private void Show()

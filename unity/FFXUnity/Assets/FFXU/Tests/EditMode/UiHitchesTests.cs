@@ -209,5 +209,55 @@ namespace FFXU.Tests.EditMode
             Assert.That(costs.Line(), Does.Contain("render thread mean"));
             Assert.That(costs.Line(), Does.Contain("GPU mean"));
         }
+
+        [Test]
+        public void BugReportPrepareAndEncodePngRunsOnWorkerThreadWithFlipAndOpaqueAlpha()
+        {
+            // 2x2 RGBA: row 0 = red with alpha 10, row 1 = blue with alpha 20.
+            var pixels = new NativeArray<byte>(2 * 2 * 4, Allocator.Persistent);
+            try
+            {
+                byte[] init =
+                {
+                    255, 0, 0, 10,   255, 0, 0, 10,
+                    0, 0, 255, 20,   0, 0, 255, 20,
+                };
+                pixels.CopyFrom(init);
+                byte[] png = System.Threading.Tasks.Task.Run(() => BugReports.PrepareAndEncodePng(pixels, 2, 2, flip: true))
+                    .GetAwaiter().GetResult();
+                Assert.That(png, Is.Not.Null.And.Length.GreaterThan(8));
+                // PNG magic signature
+                Assert.That(png[0], Is.EqualTo(0x89));
+                Assert.That(png[1], Is.EqualTo((byte)'P'));
+                Assert.That(png[2], Is.EqualTo((byte)'N'));
+                Assert.That(png[3], Is.EqualTo((byte)'G'));
+                // Row 0 and row 1 swapped in-place and alpha forced to 255.
+                Assert.That(pixels[0], Is.EqualTo(0));
+                Assert.That(pixels[2], Is.EqualTo(255));
+                Assert.That(pixels[3], Is.EqualTo(255));
+                Assert.That(pixels[8], Is.EqualTo(255));
+                Assert.That(pixels[10], Is.EqualTo(0));
+                Assert.That(pixels[11], Is.EqualTo(255));
+            }
+            finally
+            {
+                pixels.Dispose();
+            }
+        }
+
+        [Test]
+        public void SaveThumbnailOpaqueForcesAlphaInNativeArray()
+        {
+            var pixels = new NativeArray<byte>(new byte[] { 10, 20, 30, 0, 40, 50, 60, 128 }, Allocator.Persistent);
+            try
+            {
+                FFXU.Runtime.Saves.SaveThumbnail.Opaque(pixels);
+                Assert.That(pixels.ToArray(), Is.EqualTo(new byte[] { 10, 20, 30, 255, 40, 50, 60, 255 }));
+            }
+            finally
+            {
+                pixels.Dispose();
+            }
+        }
     }
 }

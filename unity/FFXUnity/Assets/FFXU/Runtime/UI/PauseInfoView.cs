@@ -47,6 +47,10 @@ namespace FFXU.Runtime.UI
             _block.Add(_frame);
             _place = Line("pc-info-place");
             _info = Line("");
+            // Lane B129: reserve each label's single-line height before the first open so StillSize() matches the
+            // flex-shrunk frame size at high UI scales (e.g. 1.25x) even before Show() populates the text.
+            _place.text = Kept.ToString();
+            _info.text = Kept.ToString();
             rail.Add(_block);
         }
 
