@@ -1127,10 +1127,10 @@ namespace FFXU.Runtime
         }
 
         /// <summary>Actors the snapshot no longer has go back to the pool before the new room rents.</summary>
-        private void RetireUnseen(List<GameStateView.ActorFrame> actors)
+        private void RetireUnseen(IReadOnlyList<GameStateView.ActorFrame> actors)
         {
             _liveSlots.Clear();
-            foreach (var f in actors) _liveSlots.Add(f.Actor.Slot);
+            for (int i = 0; i < actors.Count; i++) _liveSlots.Add(actors[i].Actor.Slot);
             _missing.Clear();
             foreach (var pair in _actors)
                 if (!_liveSlots.Contains(pair.Key)) _missing.Add(pair.Key);

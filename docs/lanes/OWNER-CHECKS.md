@@ -592,6 +592,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     a battle: does only the sky go (sea, palms, distant city and far scenery stay)? Rooms worth a look: Luca's stadium
     outskirts (ptkl02/06) and Zanarkand (znkd05).
     Result:
+84. **Quick saves get short names** (lane B103 `quick-names`; landed 16c4261e; next build). Each quick save is now
+    called Q-1, Q-2, … in order, and a number is never reused, even after old quick saves are rotated out or deleted.
+    The name shows in the load list, the "Quick saved: Q-24" note, the details pane, the Keep and Rename prompts and the
+    "Before loading" undo saves. Quick-save a few times, then open the load list: can you tell them apart and refer to
+    one by its name (e.g. "Q-52")? Older quick saves made before this build have no number and keep their old label.
+    Result:
 
 ## Done
 
