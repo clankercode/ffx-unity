@@ -63,7 +63,7 @@ namespace FFXU.Runtime
                 double now = Time.realtimeSinceStartupAsDouble;
                 bool stalled = _progressSeen
                     ? _stall.Check(now, _where, _progressVersion, "the camera check to advance")
-                    : _stall.Check(now, "boot", 0, 120, "the developer save and the field");
+                    : _stall.Check(now, "boot", 0, SelfTestProgress.BootStallSeconds, "the developer save and the field");
                 if (stalled) { Finish(false, _stall.Message); yield break; }
                 yield return null;
             }

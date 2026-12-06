@@ -74,7 +74,7 @@ namespace FFXU.Runtime.SelfTests
             if (GameHost.Instance is not { Started: true, Game: { } game } host || host.View.Current is not { } s || Ui.Instance is not { } ui)
                 return;
             // Phase 0 is the developer save/load (a long wait); later phases must keep the game's update moving.
-            double limit = _phase == 0 ? 60 : 0;
+            double limit = _phase == 0 ? SelfTestProgress.BootStallSeconds : 0;
             long motion = _phase == 0 ? 0 : s.Update;
             bool stalled = limit > 0
                 ? _stall.Check(now, _phase, motion, limit, "the field with player control (use --devsave=6)")

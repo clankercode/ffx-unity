@@ -156,7 +156,7 @@ namespace FFXU.Runtime.SelfTests
                     Finish(false, $"timed out waiting for field control (map={s0?.World.Map}, level={s0?.World.Level}, ctrl={s0?.World.PlayerControl})");
                     yield break;
                 }
-                if (_stall.Check(Time.realtimeSinceStartupAsDouble, "shop field", 0, 60, "field control and the room shown"))
+                if (_stall.Check(Time.realtimeSinceStartupAsDouble, "shop field", 0, SelfTestProgress.BootStallSeconds, "field control and the room shown"))
                 { Finish(false, _stall.Message); yield break; }
                 yield return null;
             }

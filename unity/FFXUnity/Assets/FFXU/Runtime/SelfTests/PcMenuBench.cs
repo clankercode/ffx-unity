@@ -97,7 +97,7 @@ namespace FFXU.Runtime
             _frames++;
             if (_step == Step.WaitField)
             {
-                if (_stall.Check(Time.realtimeSinceStartupAsDouble, (int)_step, 0, 15, "the room map for the cold menu open"))
+                if (_stall.Check(Time.realtimeSinceStartupAsDouble, (int)_step, 0, SelfTestProgress.BootStallSeconds, "the field, its models and the room map for the cold menu open"))
                 { Finish(false, _stall.Message); return; }
             }
             else if (_stall.Check(Time.realtimeSinceStartupAsDouble, (int)_step, Time.frameCount, "the PC-menu benchmark to advance"))

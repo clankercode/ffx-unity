@@ -163,7 +163,7 @@ namespace FFXU.Runtime.UI
                 {
                     step = "Ux: developer save / field ready";
                     waiting = "developer save 7 on Besaid beach with player control (use --devsave=7)";
-                    limit = 60; // a developer save and its room load are the documented long wait
+                    limit = SelfTestProgress.BootStallSeconds; // a developer save and its room load are the documented long wait
                 }
                 else if (_phase == 0)
                 {
@@ -197,7 +197,7 @@ namespace FFXU.Runtime.UI
                         2 => "the Items row to be selected",
                         _ => "the item screen and its items",
                     };
-                    if (_phase == 0) limit = 60;
+                    if (_phase == 0) limit = SelfTestProgress.BootStallSeconds;
                     else limit = 15; // the field menu's first open and the item screen can hitch on a cold run
                     break;
                 case Check.Battle:
@@ -209,7 +209,7 @@ namespace FFXU.Runtime.UI
                         2 => "the target selection",
                         _ => "damage numbers after the battle command",
                     };
-                    if (_phase == 0) limit = 60;
+                    if (_phase == 0) limit = SelfTestProgress.BootStallSeconds;
                     else if (_phase == 1) limit = 30;
                     else limit = 20; // battle animations
                     break;
@@ -221,7 +221,7 @@ namespace FFXU.Runtime.UI
                         1 => "the new-game choice to open by touch",
                         _ => "the new-game choice and its text",
                     };
-                    if (_phase == 0) limit = 60;
+                    if (_phase == 0) limit = SelfTestProgress.BootStallSeconds;
                     break;
                 case Check.Speed:
                     step = $"speed phase {_phase}";
@@ -232,7 +232,7 @@ namespace FFXU.Runtime.UI
                         21 => "the speed setting to be saved",
                         _ => "the speed to return and the notice to hide",
                     };
-                    if (_phase < 20) limit = 60;
+                    if (_phase < 20) limit = SelfTestProgress.BootStallSeconds;
                     break;
                 default:
                     return;

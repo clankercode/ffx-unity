@@ -164,7 +164,7 @@ namespace FFXU.Runtime
             {
                 step = $"load-hold devsave {_devsaveActive}";
                 waiting = "the requested developer save to show its room";
-                limit = 60;
+                limit = SelfTestProgress.BootStallSeconds;
             }
             else if (_targetShownAt < 0)
             {

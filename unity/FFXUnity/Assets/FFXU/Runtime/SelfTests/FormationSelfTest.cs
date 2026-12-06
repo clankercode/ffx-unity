@@ -83,7 +83,7 @@ namespace FFXU.Runtime.SelfTests
                     Finish(false, "timed out waiting for field control");
                     yield break;
                 }
-                if (_stall.Check(Time.realtimeSinceStartupAsDouble, "formation boot", 0, 90, "field control"))
+                if (_stall.Check(Time.realtimeSinceStartupAsDouble, "formation boot", 0, SelfTestProgress.BootStallSeconds, "field control"))
                 { Finish(false, _stall.Message); yield break; }
                 yield return null;
             }
