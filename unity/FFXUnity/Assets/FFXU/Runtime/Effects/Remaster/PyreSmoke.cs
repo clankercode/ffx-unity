@@ -25,17 +25,26 @@ namespace FFXU.Runtime.Effects.Remaster
     public sealed class PyreSmoke : EffectReplacement
     {
         public const string ShaderName = "FFXU/Remaster/PyreSmoke";
-        /// <summary>The fiends that can be dying at once (a battle has at most eight), and the lights of each.</summary>
+        /// <summary>The fiends that can be dying at once (a battle has at most eight), and the lights of a small fiend's death.</summary>
         public const int Bursts = 8, Flies = 12;
+        /// <summary>
+        /// The most flies one death may release, and the most all active death bursts share at once: three max-size
+        /// deaths. A 64-fly burst costs about 4 ms of GPU on test-box at 1080p, so three plus the fight stay within a
+        /// 60 fps frame; a fourth big death ends the oldest burst early instead of going over.
+        /// </summary>
+        public const int MaxFlies = 64, MaxBurstFlies = 3 * MaxFlies;
+        /// <summary>Body radii up to this keep the approved dozen; larger bodies add three flies per world unit, to MaxFlies.</summary>
+        public const float CountRadius = 12f, FliesPerRadius = 3f;
         /// <summary>Body points a burst picks its lights' starts from.</summary>
         public const int Points = 256;
         /// <summary>The body's size when the fiend's model cannot be read (world units).</summary>
         public const float FallbackRadius = 9;
-        public const int BurstMaxVertices = Bursts * (Flies * (PyreFlight.MaxSamples * 2 + 4) + 4);
-        public const int BurstMaxIndices = Bursts * (Flies * ((PyreFlight.MaxSamples - 1) * 6 + 6) + 6);
+        public const int BurstMaxVertices = MaxBurstFlies * (PyreFlight.MaxSamples * 2 + 4) + Bursts * 4;
+        public const int BurstMaxIndices = MaxBurstFlies * ((PyreFlight.MaxSamples - 1) * 6 + 6) + Bursts * 6;
         /// <summary>Maximum individually placed flies active at once (opening scene pyreflies, etc.) and trail points per fly.</summary>
         public const int MaxPlaced = 128;
         public const int PlacedMaxSamples = 40;
+        private const int TrailScratch = PyreFlight.MaxSamples > PlacedMaxSamples ? PyreFlight.MaxSamples : PlacedMaxSamples;
         public const int PlacedMaxVertices = MaxPlaced * (PlacedMaxSamples * 2 + 4);
         public const int PlacedMaxIndices = MaxPlaced * ((PlacedMaxSamples - 1) * 6 + 6);
         public const int MaxVertices = BurstMaxVertices + PlacedMaxVertices;
@@ -84,12 +93,14 @@ namespace FFXU.Runtime.Effects.Remaster
 
         private sealed class Burst
         {
-            public readonly PyreFly[] Flies = new PyreFly[PyreSmoke.Flies];
+            public readonly PyreFly[] Flies = new PyreFly[PyreSmoke.MaxFlies];
             public double Time;
+            public long Order;
             public float End, Radius;
             public Vector3 Centre;
             public uint Seed;
             public bool Active;
+            public int Count = PyreSmoke.Flies;
         }
 
         private struct Vertex
@@ -108,10 +119,10 @@ namespace FFXU.Runtime.Effects.Remaster
         private readonly Burst[] _bursts = new Burst[Bursts];
         private readonly Vector3[] _points = new Vector3[Points];
         private readonly BodySampler _sampler = new();
-        private readonly float[] _ages = new float[PyreFlight.MaxSamples];
-        private readonly float[] _lights = new float[PyreFlight.MaxSamples];
-        private readonly Vector3[] _trail = new Vector3[PyreFlight.MaxSamples], _side = new Vector3[PyreFlight.MaxSamples];
-        private readonly float[] _half = new float[PyreFlight.MaxSamples];
+        private readonly float[] _ages = new float[TrailScratch];
+        private readonly float[] _lights = new float[TrailScratch];
+        private readonly Vector3[] _trail = new Vector3[TrailScratch], _side = new Vector3[TrailScratch];
+        private readonly float[] _half = new float[TrailScratch];
         private readonly Vertex[] _vertices = new Vertex[MaxVertices];
         private readonly ushort[] _indices = new ushort[MaxIndices];
         private PlacedSlot[] _placed;
@@ -132,6 +143,7 @@ namespace FFXU.Runtime.Effects.Remaster
         private Camera _camera;
         private UniversalAdditionalCameraData _cameraData;
         private int _started, _fromBody;
+        private long _nextOrder;
         private Vector3 _lastCentre;
         private float _lastRadius;
         private double _clock;
@@ -142,6 +154,19 @@ namespace FFXU.Runtime.Effects.Remaster
         internal int Indices => _indexCount;
         internal long Builds { get; private set; }
         public int MostLights { get; private set; }
+        /// <summary>The last burst's body radius (world units) and the number of flies it released.</summary>
+        public float LastBodyRadius { get; private set; }
+        public int LastFlyCount { get; private set; }
+        /// <summary>The flies of all active death bursts (the cap's accounting; placed flies are separate).</summary>
+        public int ActiveFlies
+        {
+            get
+            {
+                int n = 0;
+                foreach (var b in _bursts) if (b != null && b.Active) n += b.Count;
+                return n;
+            }
+        }
         /// <summary>The developer's sandbox's camera (<see cref="FxSandbox"/>), drawn for as the game's is; null in a game.</summary>
         internal static Camera SandboxCamera;
 
@@ -192,8 +217,8 @@ namespace FFXU.Runtime.Effects.Remaster
 
         public override string Describe() => !_looked ? "not used yet" : !Available ? "the shader is not in this build or does not run here"
             : _placedActiveCount == 0
-                ? $"{Showing} burst(s) of {_started}, {_fromBody} from body points, last at {_lastCentre} flight {_lastRadius:F1}, {_vertexCount} vertices, own pass in {PassFrames} frame(s), at most {MostLights} light(s) at once"
-                : $"{Showing} burst(s) of {_started}, {_fromBody} from body points, {_placedActiveCount} placed, last at {_lastCentre} flight {_lastRadius:F1}, {_vertexCount} vertices, own pass in {PassFrames} frame(s), at most {MostLights} light(s) at once";
+                ? $"{Showing} burst(s) of {_started}, {_fromBody} from body points, {ActiveFlies}/{MaxBurstFlies} active flies, last body {LastBodyRadius:F1} -> {LastFlyCount} flies, at {_lastCentre} flight {_lastRadius:F1}, {_vertexCount} vertices, own pass in {PassFrames} frame(s), at most {MostLights} light(s) at once"
+                : $"{Showing} burst(s) of {_started}, {_fromBody} from body points, {_placedActiveCount} placed, {ActiveFlies}/{MaxBurstFlies} active flies, last body {LastBodyRadius:F1} -> {LastFlyCount} flies, at {_lastCentre} flight {_lastRadius:F1}, {_vertexCount} vertices, own pass in {PassFrames} frame(s), at most {MostLights} light(s) at once";
 
         /// <summary>A fiend's death: the battle's actors from 0x14 on (the party's own deaths are not this effect).</summary>
         public static bool IsFiendDeath(in FxEvent e) => e.Kind == FxEvent.Death && e.BattleActor >= 0x14;
@@ -209,6 +234,19 @@ namespace FFXU.Runtime.Effects.Remaster
             if (count > 0) { centre = _sampler.Centre; radius = Mathf.Max(_sampler.Radius, 1); _fromBody++; }
             else { radius = FallbackRadius; centre = e.Position + Vector3.up * radius; }
             Play(centre, radius, seed, count, 0, FlightScale(radius, centre, c.Camera));
+        }
+
+        /// <summary>
+        /// How many pyreflies a fiend's body releases: the approved dozen up to a Dingo-sized body, then three more
+        /// for every world unit of the body sampler's radius, capped so a crowd of big deaths stays within budget.
+        /// </summary>
+        public static int CountForRadius(float radius)
+        {
+            if (float.IsNaN(radius) || radius <= CountRadius) return Flies;
+            if (!IsFinite(radius)) return MaxFlies;
+            float extra = (radius - CountRadius) * FliesPerRadius;
+            if (!IsFinite(extra) || extra >= MaxFlies - Flies) return MaxFlies;
+            return Mathf.Clamp(Flies + Mathf.FloorToInt(extra), Flies, MaxFlies);
         }
 
         /// <summary>
@@ -248,23 +286,54 @@ namespace FFXU.Runtime.Effects.Remaster
         {
             _looked = true;
             var b = Take();
-            b.Active = true; b.Time = time; b.Centre = centre; b.Radius = flight; b.Seed = seed; b.End = 0;
-            for (int i = 0; i < Flies; i++)
+            // a reused slot gives its old flies back before the budget is counted
+            if (b.Active) b.Active = false;
+            int count = Mathf.Min(CountForRadius(radius), MaxBurstFlies);
+            float safeRadius = IsFinite(radius) && radius > 0f ? radius : FallbackRadius;
+            float safeFlight = IsFinite(flight) && flight > 0f ? flight : safeRadius;
+            MakeRoom(count);
+            b.Active = true; b.Time = time; b.Order = ++_nextOrder; b.Centre = centre; b.Radius = safeFlight; b.Seed = seed; b.End = 0; b.Count = count;
+            for (int i = 0; i < b.Count; i++)
             {
                 Vector3 start;
-                if (points > 0) start = _points[(int)((i * (long)points) / Flies + PyreFlight.Hash(seed, (uint)i, 99) % (uint)Math.Max(1, points / Flies)) % points];
+                if (points > 0) start = _points[(int)((i * (long)points) / b.Count + PyreFlight.Hash(seed, (uint)i, 99) % (uint)Math.Max(1, points / b.Count)) % points];
                 else
                 {
                     // round the centre: a point in the body's sphere, a little flattened
                     float u = PyreFlight.Rand(seed, (uint)i, 90) * 2 - 1, phi = PyreFlight.Rand(seed, (uint)i, 91) * 2 * Mathf.PI;
-                    float s = Mathf.Sqrt(1 - u * u), r = radius * 0.7f * Mathf.Pow(PyreFlight.Rand(seed, (uint)i, 92), 0.33f);
+                    float s = Mathf.Sqrt(1 - u * u), r = safeRadius * 0.7f * Mathf.Pow(PyreFlight.Rand(seed, (uint)i, 92), 0.33f);
                     start = centre + r * new Vector3(s * Mathf.Cos(phi), u * 0.8f, s * Mathf.Sin(phi));
                 }
-                b.Flies[i] = PyreFlight.Make(centre, flight, start, seed, i, Flies);
+                b.Flies[i] = PyreFlight.Make(centre, safeFlight, start, seed, i, b.Count);
                 b.End = Mathf.Max(b.End, PyreFlight.End(b.Flies[i]));
             }
-            _started++; _lastCentre = centre; _lastRadius = flight;
+            _started++; _lastCentre = centre; _lastRadius = safeFlight;
+            LastBodyRadius = radius; LastFlyCount = b.Count;
             _builtValid = false;
+        }
+
+        private static bool IsOlder(Burst candidate, Burst current) =>
+            candidate.Time > current.Time || (candidate.Time == current.Time && candidate.Order < current.Order);
+
+        // A burst takes fly slots from the shared budget; a new death past MaxBurstFlies ends the oldest burst
+        // early (the same oldest-first reuse as the eighth slot), rather than growing the mesh or the frame cost.
+        private void MakeRoom(int count)
+        {
+            while (ActiveFlies + count > MaxBurstFlies)
+            {
+                Burst oldest = null;
+                foreach (var b in _bursts)
+                    if (b != null && b.Active && (oldest == null || IsOlder(b, oldest))) oldest = b;
+                if (oldest == null) break;
+                oldest.Active = false;
+            }
+        }
+
+        /// <summary>For EditMode checks: seeds of currently active death bursts.</summary>
+        internal void ActiveSeedsForTest(System.Collections.Generic.List<uint> into)
+        {
+            into.Clear();
+            foreach (var b in _bursts) if (b != null && b.Active) into.Add(b.Seed);
         }
 
         /// <summary>
@@ -294,7 +363,7 @@ namespace FFXU.Runtime.Effects.Remaster
             at = default;
             if ((uint)burst >= Bursts || _bursts[burst] is not { Active: true } b) return false;
             int n = 0;
-            for (int i = 0; i < Flies; i++)
+            for (int i = 0; i < b.Count; i++)
                 if (Head(burst, i, out var head)) { at += head; n++; }
             if (n == 0) { at = b.Centre; return true; }
             at /= n;
@@ -305,7 +374,7 @@ namespace FFXU.Runtime.Effects.Remaster
         internal bool Head(int burst, int fly, out Vector3 at)
         {
             at = default;
-            if ((uint)burst >= Bursts || (uint)fly >= Flies || _bursts[burst] is not { Active: true } b) return false;
+            if ((uint)burst >= Bursts || _bursts[burst] is not { Active: true } b || (uint)fly >= b.Count) return false;
             float age = (float)b.Time - b.Flies[fly].Delay;
             if (PyreFlight.Light(b.Flies[fly], age) <= 0) return false;
             at = PyreFlight.Head(b.Flies[fly], b.Centre, b.Radius, age);
@@ -318,14 +387,14 @@ namespace FFXU.Runtime.Effects.Remaster
         // a free burst, else the oldest
         private Burst Take()
         {
-            int pick = 0; double oldest = -1;
+            Burst oldest = null;
             for (int i = 0; i < _bursts.Length; i++)
             {
                 if (_bursts[i] == null) return _bursts[i] = new Burst();
                 if (!_bursts[i].Active) return _bursts[i];
-                if (_bursts[i].Time > oldest) { oldest = _bursts[i].Time; pick = i; }
+                if (oldest == null || IsOlder(_bursts[i], oldest)) oldest = _bursts[i];
             }
-            return _bursts[pick];
+            return oldest;
         }
 
         // ---- placed-fly pool (for non-death world-space pyreflies such as the opening scene) -----------------------
@@ -761,7 +830,7 @@ namespace FFXU.Runtime.Effects.Remaster
                     float k = time / PyreFlight.Flash;
                     Quad(b.Centre, right, up, b.Radius * (1.4f + 0.6f * k), new Vector4(0, 0, time, 2), new Vector4(PyreFlight.Rand(b.Seed, 0, 50), PyreFlight.Rand(b.Seed, 0, 51), 1, 0));
                 }
-                for (int i = 0; i < Flies; i++)
+                for (int i = 0; i < b.Count; i++)
                 {
                     ref var f = ref b.Flies[i];
                     float age = time - f.Delay;
@@ -829,6 +898,11 @@ namespace FFXU.Runtime.Effects.Remaster
             _vertexCount += 4;
         }
 
+        // Per-fly ribbon width stays crisp on giant bosses instead of scaling linearly with body radius (which drove
+        // 400+ px-wide ribbons and heavy overdraw); small fiends up to CountRadius are unchanged.
+        internal static float SmokeWidthScale(float flight) =>
+            flight <= CountRadius ? flight : CountRadius + Mathf.Min(2.5f, (flight - CountRadius) * 0.1f);
+
         // the smoke the fly left: a ribbon facing the camera through the trail's points, widening with its age
         private void Trail(in PyreFly f, Burst b, float age, Vector3 eyeAt, Vector3 forward, float pxPerDist)
         {
@@ -839,7 +913,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 _trail[i] = PyreFlight.Smoke(f, b.Centre, b.Radius, _ages[i], age);
                 _lights[i] = PyreFlight.Light(f, _ages[i]);
             }
-            EmitRibbon(n, age, PyreFlight.History, b.Radius, f.Hue, f.Seed, eyeAt, forward, pxPerDist, 3f, 7f);
+            EmitRibbon(n, age, PyreFlight.History, SmokeWidthScale(b.Radius), f.Hue, f.Seed, eyeAt, forward, pxPerDist, 3f, 7f);
         }
 
         private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
@@ -992,33 +1066,48 @@ namespace FFXU.Runtime.Effects.Remaster
             float minPxTail)
         {
             int first = _vertexCount;
+            float invHistory = 1f / history;
             Vector3 lastSide = Vector3.zero;
             // first each point's side and half-width, then both smoothed along the trail: a half-width that jumps
             // from point to point (the turn's cap is a hard limit) or a side that swings saw-tooths the ribbon's edges
             for (int i = 0; i < n; i++)
             {
                 var p = _trail[i];
-                var along = _trail[Math.Max(0, i - 1)] - _trail[Math.Min(n - 1, i + 1)];
+                var along = _trail[i > 0 ? i - 1 : 0] - _trail[i < n - 1 ? i + 1 : n - 1];
                 var view = p - eyeAt;
                 var side = Vector3.Cross(along, view);
-                float length = side.magnitude;
-                side = length > 1e-6f ? side / length : lastSide != Vector3.zero ? lastSide : Vector3.Cross(Vector3.up, view).normalized;
+                float sqrLen = side.sqrMagnitude;
+                if (sqrLen > 1e-12f) side *= 1f / Mathf.Sqrt(sqrLen);
+                else side = lastSide != Vector3.zero ? lastSide : Vector3.Cross(Vector3.up, view).normalized;
                 // no flip from one point to the next (a ribbon turned inside out shows as a fan)
-                if (lastSide != Vector3.zero && Vector3.Dot(side, lastSide) < 0) side = -side;
+                if (lastSide != Vector3.zero && Vector3.Dot(side, lastSide) < 0f) side = -side;
                 lastSide = side;
                 _side[i] = side;
-                float since = age - _ages[i], share = Mathf.Clamp01(since / history);
-                float half = widthScale * (0.035f + 0.24f * Mathf.Pow(share, 0.75f));
+                float share = Mathf.Clamp01((age - _ages[i]) * invHistory);
+                float sr = Mathf.Sqrt(share);
+                float half = widthScale * (0.035f + 0.24f * (sr * Mathf.Sqrt(sr)));
                 // no wider than the turn is tight (wider, the inner edge folds back on itself and shows as a fan of spikes)
                 if (i > 0 && i < n - 1)
                 {
-                    // the turn as the camera sees it: the ribbon folds on the screen, not in the world
-                    Vector3 d0 = Vector3.ProjectOnPlane(_trail[i] - _trail[i - 1], view), d1 = Vector3.ProjectOnPlane(_trail[i + 1] - _trail[i], view);
-                    float l0 = d0.magnitude, l1 = d1.magnitude;
-                    if (l0 > 1e-5f && l1 > 1e-5f)
+                    float viewSqr = view.sqrMagnitude;
+                    if (viewSqr > 1e-10f)
                     {
-                        float turn = Vector3.Angle(d0, d1) * Mathf.Deg2Rad;
-                        if (turn > 1e-3f) half = Mathf.Min(half, 0.6f * 0.5f * (l0 + l1) / turn);
+                        float invViewSqr = 1f / viewSqr;
+                        // the turn as the camera sees it: the ribbon folds on the screen, not in the world
+                        var s0 = p - _trail[i - 1];
+                        var s1 = _trail[i + 1] - p;
+                        var d0 = s0 - view * (Vector3.Dot(s0, view) * invViewSqr);
+                        var d1 = s1 - view * (Vector3.Dot(s1, view) * invViewSqr);
+                        float l0 = d0.magnitude, l1 = d1.magnitude;
+                        if (l0 > 1e-5f && l1 > 1e-5f)
+                        {
+                            float cos = Mathf.Clamp(Vector3.Dot(d0, d1) / (l0 * l1), -1f, 1f);
+                            if (cos < 0.999999f)
+                            {
+                                float turn = Mathf.Acos(cos);
+                                if (turn > 1e-3f) half = Mathf.Min(half, 0.3f * (l0 + l1) / turn);
+                            }
+                        }
                     }
                 }
                 _half[i] = half;
@@ -1031,15 +1120,16 @@ namespace FFXU.Runtime.Effects.Remaster
             for (int i = 1; i < n - 1; i++)
             {
                 var here = _side[i];
-                var mean = before + 2 * here + _side[i + 1];
-                _side[i] = mean.sqrMagnitude > 1e-8f ? mean.normalized : here;
+                var mean = before + 2f * here + _side[i + 1];
+                float mSqr = mean.sqrMagnitude;
+                _side[i] = mSqr > 1e-8f ? mean * (1f / Mathf.Sqrt(mSqr)) : here;
                 before = here;
             }
             for (int i = 0; i < n; i++)
             {
                 var p = _trail[i];
                 var view = p - eyeAt;
-                float since = age - _ages[i], share = Mathf.Clamp01(since / history);
+                float share = Mathf.Clamp01((age - _ages[i]) * invHistory);
                 float dist = Mathf.Max(0.5f, Vector3.Dot(view, forward));
                 // never thinner on the screen than a few pixels, more as the smoke spreads (a far fiend's smoke keeps a body)
                 float half = Mathf.Max(_half[i], (minPxHead + minPxTail * Mathf.Sqrt(share)) * dist * pxPerDist);
@@ -1053,10 +1143,14 @@ namespace FFXU.Runtime.Effects.Remaster
                 // the age the trail spans per world unit here, as the camera sees it (from the neighbouring points,
                 // across the view: a trail running toward the camera packs much more age into a pixel, and its
                 // smoke's detail must give way there or it aliases)
-                int i0 = Math.Max(0, i - 1), i1 = Math.Min(n - 1, i + 1);
-                float span = Vector3.ProjectOnPlane(_trail[i0] - _trail[i1], view).magnitude;
+                int i0 = i > 0 ? i - 1 : 0, i1 = i < n - 1 ? i + 1 : n - 1;
+                var delta = _trail[i0] - _trail[i1];
+                float viewSqr = view.sqrMagnitude;
+                float span = viewSqr > 1e-10f
+                    ? (delta - view * (Vector3.Dot(delta, view) / viewSqr)).magnitude
+                    : delta.magnitude;
                 float ageSpan = Mathf.Abs(_ages[i0] - _ages[i1]);
-                var cc = new Vector2(ageSpan / Mathf.Max(span, 1e-4f * (1 + ageSpan)), 0);
+                var cc = new Vector2(ageSpan / Mathf.Max(span, 1e-4f * (1f + ageSpan)), 0f);
                 _vertices[_vertexCount++] = new Vertex { Position = p - side * half, A = a, B = bb, C = cc };
                 a.x = half;
                 _vertices[_vertexCount++] = new Vertex { Position = p + side * half, A = a, B = bb, C = cc };
