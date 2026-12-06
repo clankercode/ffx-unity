@@ -524,9 +524,7 @@ namespace FFXU.Runtime
             Looks.ModelDetail.ModelDetailSettings.ResolveModel(gameModel, inBattle);
 
         private static string PoolKeyOf(string gameModel, string visualModel) =>
-            string.Equals(gameModel, visualModel, StringComparison.OrdinalIgnoreCase)
-                ? visualModel
-                : gameModel + ">" + visualModel;
+            Looks.ModelDetail.ModelDetailSettings.PoolKey(gameModel, visualModel);
 
         private static (string GameModel, string VisualModel) SplitPoolKey(string key)
         {

@@ -40,6 +40,19 @@ namespace FFXU.Runtime.Looks.ModelDetail
             ["c008"] = "c108", // Seymour
         };
 
+        /// <summary>Pre-allocated pool/cache keys for swapped party models to avoid per-frame string allocations.</summary>
+        private static readonly Dictionary<string, string> SwappedPoolKeys = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["c001"] = "c001>c101",
+            ["c002"] = "c002>c102",
+            ["c003"] = "c003>c103",
+            ["c004"] = "c004>c104",
+            ["c005"] = "c005>c105",
+            ["c006"] = "c006>c106",
+            ["c007"] = "c007>c107",
+            ["c008"] = "c008>c108",
+        };
+
         /// <summary>
         /// Bitmask of all body model_ids defined on each low-poly <c>c00x</c> character. Used to tell a
         /// partial part-toggle (e.g. Auron's tucked-arm sleeve) apart from hiding the entire character.
@@ -150,6 +163,23 @@ namespace FFXU.Runtime.Looks.ModelDetail
             if (inBattle || !enabled || classic || string.IsNullOrEmpty(gameModel))
                 return gameModel;
             return HighPolyMap.TryGetValue(gameModel, out var high) ? high : gameModel;
+        }
+
+        /// <summary>
+        /// Stable pool/cache key distinguishing swapped <c>c00x&gt;c10x</c> instances from native <c>c10x</c>
+        /// cutscene models without allocating per frame for known party swaps.
+        /// </summary>
+        public static string PoolKey(string gameModel, string visualModel)
+        {
+            if (string.Equals(gameModel, visualModel, StringComparison.OrdinalIgnoreCase))
+                return visualModel;
+            if (HighPolyMap.TryGetValue(gameModel, out var expectedHigh)
+                && string.Equals(expectedHigh, visualModel, StringComparison.OrdinalIgnoreCase)
+                && SwappedPoolKeys.TryGetValue(gameModel, out var cached))
+            {
+                return cached;
+            }
+            return gameModel + ">" + visualModel;
         }
 
         /// <summary>

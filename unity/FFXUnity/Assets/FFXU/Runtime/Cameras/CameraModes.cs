@@ -630,9 +630,7 @@ namespace FFXU.Runtime.Cameras
         {
             var world = StateView3D.Instance;
             string visual = world?.VisualModelName(a.Slot) ?? a.Model;
-            string cacheKey = string.Equals(a.Model, visual, StringComparison.OrdinalIgnoreCase)
-                ? visual
-                : a.Model + ">" + visual;
+            string cacheKey = Looks.ModelDetail.ModelDetailSettings.PoolKey(a.Model, visual);
             if (_skinnedElements.TryGetValue(cacheKey, out var used)) return used;
             if (world?.ActorRoot(a.Slot) is not { } root) return null;
             root.GetComponentsInChildren(true, _skins);
