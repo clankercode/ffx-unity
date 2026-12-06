@@ -1,5 +1,6 @@
 using System.Globalization;
 using FFXU.Runtime.UI;
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
@@ -17,6 +18,13 @@ namespace FFXU.Runtime
     {
         private const int Settle = 120, Window = 300, Baseline = 60, AfterOpen = 30;
         private const double OpenGateMs = 1.0;
+        /// <summary>
+        /// Lane B123: the open gate for this run. 1 ms on test-box's GPU; <c>--pc-menu-gate-ms=N</c> sets another for runs on a
+        /// noisier box (the release check runs hidden on local-box, where a quiet open's own share still varies by a few ms; the
+        /// regression it is there to catch, a big layer moved at the first open, cost 14-33 ms there).
+        /// </summary>
+        private static readonly double GateMs = double.TryParse(GameSettings.Arg("pc-menu-gate-ms"), NumberStyles.Float,
+            CultureInfo.InvariantCulture, out var gate) && gate > 0 ? gate : OpenGateMs;
         private enum Step { WaitField, SettleEdge, PauseEdge, Reference, Settle, OpenCold, AfterOpenCold, IdleCold, NavigateHome, Navigate, Close1, Settle2, OpenWarm, AfterOpenWarm, IdleWarm, Close2, Done }
         private Step _step;
         private int _frames, _pressFrame = -1, _nav;
@@ -29,6 +37,12 @@ namespace FFXU.Runtime
         // Made once: KeyboardState(params Key[]) allocates its array on every call.
         private KeyboardState _none, _escape, _down, _up, _right, _left, _enter, _warmKey;
         private PcMenuMeasurements.Window _w;
+        // Lane B123: the open frames as RULES asks (frame time is work, not the gap): the main thread less its waits, the
+        // render thread, the GPU; each the profiler's last finished frame, read in the frame after.
+        private ProfilerRecorder _main, _present, _fps, _render, _gpu;
+        private double _work0, _render0, _gpu0;
+        private static double Ms(ProfilerRecorder r) => r.Valid && r.LastValue > 0 ? r.LastValue * 1e-6 : 0;
+        private double WorkMs => System.Math.Max(0, Ms(_main) - Ms(_present) - Ms(_fps));
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -50,6 +64,11 @@ namespace FFXU.Runtime
             _left = new KeyboardState(Key.LeftArrow);
             _enter = new KeyboardState(Key.Enter);
             _warmKey = new KeyboardState(Key.F6);
+            _main = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread");
+            _present = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
+            _fps = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "WaitForTargetFPS");
+            _render = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Render Thread Frame Time");
+            _gpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time");
             Debug.Log($"ffx pc-menu bench: {SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType}), {Screen.width}x{Screen.height}");
         }
 
@@ -151,6 +170,7 @@ namespace FFXU.Runtime
                     if (Time.frameCount - ui.Pause.OpenedAt == 1)
                     {
                         _open0 = m.LastFrameMs; _panel0 = m.LastPanelMs;
+                        _work0 = WorkMs; _render0 = Ms(_render); _gpu0 = Ms(_gpu);
                         // Kept, not logged: a log inside frame +1 would be counted in it.
                         _slow0 = m.SlowSystems(_step == Step.OpenCold ? "open_cold_frame0" : "open_warm_frame0");
                     }
@@ -262,10 +282,13 @@ namespace FFXU.Runtime
             double still = ui.Pause.InfoDrawMs, frame1Without = System.Math.Max(0, frame1 - still);
             double worst = System.Math.Max(_open0, frame1Without), delta = worst - _baseline, menu = delta - _pauseEdge;
             var c = CultureInfo.InvariantCulture;
-            bool ok = _open0 > 0 && menu <= OpenGateMs;
+            bool ok = _open0 > 0 && menu <= GateMs;
             _pass &= ok;
             Debug.Log(string.Format(c, "ffx pc-menu {0}: frame0_ms={1:F3} frame1_ms={2:F3} baseline_ms={3:F3} delta_ms={4:F3} pause_edge_ms={5:F3} menu_ms={6:F3} panel0_ms={7:F3} panel1_ms={8:F3} open_call_ms={9:F3} first_tick_ms={10:F3} still_ms={11:F3} gate={12}",
                 name, _open0, frame1, _baseline, delta, _pauseEdge, menu, _panel0, panel1, ui.Pause.OpenCallMs, ui.Pause.FirstTickMs, still, ok ? "pass" : "fail"));
+            // lane B123: the same two frames as the profiler counts them (main thread less its waits, render thread, GPU)
+            Debug.Log(string.Format(c, "ffx pc-menu {0}_threads: work0_ms={1:F3} work1_ms={2:F3} render0_ms={3:F3} render1_ms={4:F3} gpu0_ms={5:F3} gpu1_ms={6:F3}",
+                name, _work0, WorkMs, _render0, Ms(_render), _gpu0, Ms(_gpu)));
             _open0 = _panel0 = 0;
         }
 
@@ -319,11 +342,15 @@ namespace FFXU.Runtime
 
         private void Next(Step step) { _step = step; _frames = 0; }
 
+        private void OnDestroy() { _main.Dispose(); _present.Dispose(); _fps.Dispose(); _render.Dispose(); _gpu.Dispose(); }
+
         private void Finish(bool pass, string why)
         {
             _step = Step.Done;
             if (_keys != null) { InputSystem.QueueStateEvent(_keys, _none); InputSystem.RemoveDevice(_keys); _keys = null; }
             Debug.Log($"ffx pc-menu bench: {(pass ? "PASS" : "FAIL")} ({why})");
+            // lane B123: the line every self-check ends with, which tools/release.sh's checks read
+            Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} (pc-menu-bench: {why})");
             Application.Quit(pass ? 0 : 1);
         }
     }
