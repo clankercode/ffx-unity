@@ -72,7 +72,8 @@ namespace FFXU.Runtime
         {
             if (!isMapLevel || targetLevel == shownLevel)
             {
-                if (_timedOutLevel.Length > 0 && targetLevel != _timedOutLevel) _timedOutLevel = "";
+                // The timed-out room is shown (or left): forget it, so a shown room costs no hold check per frame.
+                _timedOutLevel = "";
                 _level = targetLevel;
                 _enterUpdate = -1;
                 _readyWaitSince = -1;
