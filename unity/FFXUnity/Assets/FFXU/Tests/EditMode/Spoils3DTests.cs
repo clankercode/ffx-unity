@@ -144,6 +144,7 @@ namespace FFXU.Tests.EditMode
                 view = new PauseView(new UnityEngine.UIElements.VisualElement(), ui);
                 view.OpenForTest();
                 var options = view.Options;
+                options.SuppressSaveForTest = true;
                 options.Show(null, null);
                 options.SetCategory(OptionsPanel.InterfacePage);
 
@@ -160,11 +161,11 @@ namespace FFXU.Tests.EditMode
             }
             finally
             {
-                view?.Dispose();
-                if (host != null) UnityEngine.Object.DestroyImmediate(host);
                 prefs.ClassicLook = savedClassic;
                 prefs.Spoils3D = savedSpoils;
-                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: savedClassic, pinned: false);
+                view?.Dispose();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+                FFXU.Runtime.Looks.LiveLook.ForgetForTest();
             }
         }
 
@@ -645,9 +646,9 @@ namespace FFXU.Tests.EditMode
             Assert.That(ShadowRule.Key("/map/luca/luca01/"), Is.EqualTo("luca01"));
             Assert.That(ShadowRule.Key(""), Is.EqualTo(""));
 
-            var savedClassic = LiveLook.Classic;
             var savedQuality = ShadowSettings.Quality;
             var savedSun = RenderSettings.sun;
+            UnityEngine.Light? createdSun = null;
             GameObject? cam1Go = null, cam2Go = null, otherLightGo = null;
             try
             {
@@ -669,6 +670,8 @@ namespace FFXU.Tests.EditMode
                 Assert.That(cam1.GetUniversalAdditionalCameraData().renderShadows, Is.True);
                 Assert.That(RenderSettings.sun, Is.Not.Null);
                 var shadowSun = RenderSettings.sun;
+                if (shadowSun != savedSun && shadowSun != null && shadowSun.gameObject.name == "FFXU shadow light")
+                    createdSun = shadowSun;
 
                 // External RenderSettings.sun change must be recovered on the next Tick.
                 RenderSettings.sun = otherLight;
@@ -687,9 +690,10 @@ namespace FFXU.Tests.EditMode
             }
             finally
             {
-                LiveLook.ResetForTest(classic: savedClassic, pinned: false);
+                LiveLook.ForgetForTest();
                 ShadowSettings.Apply(new UserSettings { Shadows = (int)savedQuality }, null);
                 RenderSettings.sun = savedSun;
+                if (createdSun != null) UnityEngine.Object.DestroyImmediate(createdSun.gameObject);
                 if (cam1Go != null) UnityEngine.Object.DestroyImmediate(cam1Go);
                 if (cam2Go != null) UnityEngine.Object.DestroyImmediate(cam2Go);
                 if (otherLightGo != null) UnityEngine.Object.DestroyImmediate(otherLightGo);
