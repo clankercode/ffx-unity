@@ -192,8 +192,8 @@ namespace FFXU.Runtime.UI.Battle
                     Shot(_shotDir!, $"real-drop-{look}-{aspect}");
                     _shotFrame = _frame;
                     Debug.Log($"ffx drops-3d: shot real-drop-{look}-{aspect} (ready={view.ModelsStage.ReadyCount}, "
-                        + $"draws={view.ModelsStage.AtlasDraws}, fallback={view.ModelsStage.FallbackDraws}, fit={view.SpoilsFit}, clear={view.SpoilTilesClearText}, "
-                        + $"menuBackground={PcMenuBackdrop.Settings.Mode})");
+                        + $"draws={view.ModelsStage.AtlasDraws}, fallback={view.ModelsStage.FallbackDraws}, fit={view.SpoilsFit}, "
+                        + $"clear={view.SpoilTilesClearText}, " + Geometry(view) + $", menuBackground={PcMenuBackdrop.Settings.Mode})");
                     _phase = 4;
                     break;
                 }
@@ -303,7 +303,8 @@ namespace FFXU.Runtime.UI.Battle
                     { Finish(false, $"survey opt A layout failed (fit={view.SpoilsFit}, clear={view.SpoilTilesClearText})"); break; }
                     Shot(_surveyDir!, Stress ? "stress-remastered" : "survey-opt-a-nothing");
                     Debug.Log($"ffx drops-3d: staged drop (stress={Stress}): tiles={view.VisibleSpoilTiles} of {view.SpoilModelCount}, "
-                        + $"shown={view.ModelsShown}, fit={view.SpoilsFit}, clear={view.SpoilTilesClearText}, rows={view.Staged?.Rows.Count}");
+                        + $"shown={view.ModelsShown}, fit={view.SpoilsFit}, clear={view.SpoilTilesClearText}, rows={view.Staged?.Rows.Count}, "
+                        + Geometry(view));
                     _shotFrame = _frame;
                     _phase = 31;
                     break;
@@ -347,7 +348,7 @@ namespace FFXU.Runtime.UI.Battle
                     { Finish(false, $"staged exchange failed (open={view.ExchangeOpen}, fit={view.SpoilsFit}, clear={view.SpoilTilesClearText})"); break; }
                     Shot(_surveyDir!, Stress ? "stress-exchange" : "staged-exchange-remastered");
                     Debug.Log($"ffx drops-3d: staged exchange (stress={Stress}): tiles={view.VisibleSpoilTiles} of {view.SpoilModelCount}, "
-                        + $"shown={view.ModelsShown}, fit={view.SpoilsFit}, clear={view.SpoilTilesClearText}");
+                        + $"shown={view.ModelsShown}, fit={view.SpoilsFit}, clear={view.SpoilTilesClearText}, " + Geometry(view));
                     _shotFrame = _frame;
                     _phase = 37;
                     break;
@@ -506,6 +507,15 @@ namespace FFXU.Runtime.UI.Battle
         /// gear-full exchange with 6; without it the three survey screens are staged as before.
         /// </summary>
         private static bool Stress => GameSettings.Flag("drops-3d-stress");
+
+        /// <summary>
+        /// Where the equipment rows end and the tray sits (world px) for a staged log: the tray starts at or below the rows.
+        /// </summary>
+        private static string Geometry(BattleEndView view)
+        {
+            var g = view.SpoilLayout;
+            return $"y: rows..{g.Rows:F0}, tray {g.TrayTop:F0}..{g.TrayBottom:F0}, column..{g.Column:F0}";
+        }
         private static readonly (ushort Name, byte Character)[] StressGear =
         {
             (0x5001, 0), (0x504d, 0), (0x504a, 1), (0x504a, 0), (0x5001, 0), (0x504d, 0), (0x504a, 1), (0x504a, 0),

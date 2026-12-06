@@ -191,6 +191,27 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void EquipmentColumnKeepsItsRowsSoOnlyTheTrayGivesWay()
+        {
+            // Review (six members, eight rows of equipment at 1861x1024): the panel was full, so flex shrank the
+            // equipment list to make room for the tray. The tray was laid out under the list's box, over the rows that
+            // still drew below it, and the layout and its check both took that box for the rows' end. Now only the tray
+            // gives way: the stylesheet keeps every other child of the column at its height.
+            string uss = System.IO.File.ReadAllText("Assets/FFXU/Runtime/UI/Resources/ffxu-battle-results.uss");
+            Assert.That(uss, Does.Contain($".{BattleEndView.GearColumnClass} > * {{ flex-shrink: 0; }}"),
+                "the gear column's title and list must never shrink");
+
+            // with too little room under the rows the solver shows nothing rather than cover them. Eight models: the
+            // smallest tray is one row of three at the minimum size without captions, plus the '+N more' line (78).
+            Assert.That(SpoilsModelLayout.Compute(8, 304f, 77f).Empty, Is.True);
+            var least = SpoilsModelLayout.Compute(8, 304f, 78f);
+            Assert.That(least.Empty, Is.False);
+            Assert.That(least.VisibleCount, Is.EqualTo(3));
+            Assert.That(least.TileSize, Is.EqualTo(SpoilsModelLayout.MinTileSize));
+            Assert.That(least.TotalHeight, Is.LessThanOrEqualTo(78.5f));
+        }
+
+        [Test]
         public void BattleViewBytesNeverCarrySpoilModels()
         {
             // Review (B92/B85 merge): header byte 71 and the bytes after the compare block belong to other lanes
