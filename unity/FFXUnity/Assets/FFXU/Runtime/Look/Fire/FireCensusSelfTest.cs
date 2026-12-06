@@ -1,0 +1,618 @@
+// FFXU (lane B110, kilika-road): whole-game fire, position-accuracy, setup-churn & VFX-cull census.
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using FFXU.Runtime.Cameras;
+using FFXU.Runtime.Effects;
+using FFXU.Runtime.Effects.Remaster;
+using FFXU.Runtime.Looks.Foliage;
+using UnityEngine;
+
+namespace FFXU.Runtime.Looks.Fire
+{
+    internal sealed class FireCensusSelfTest : MonoBehaviour
+    {
+        private const int TitleMap = 0x17;
+        private const int MemoCheckMap = 0x15c;
+        private const int LoopDemoMap = 0x15d;
+
+        private struct Entry
+        {
+            public bool IsWarp;
+            public int DevSave;
+            public int WarpMap;
+            public int WarpEntrance;
+            public string Label => IsWarp ? $"warp:{DevSave}->{WarpMap}" : $"devsave:{DevSave}";
+        }
+
+        private string _outDir = "";
+        private readonly List<Entry> _entries = new List<Entry>();
+        private readonly HashSet<int> _shotMaps = new HashSet<int>();
+        private float _dwellSeconds = 2.5f;
+        private float _panSeconds = 2.0f;
+        private float _returnSeconds = 0.75f;
+        private bool _legacy;
+        private bool _done;
+        private readonly FireSource[] _srcBuf = new FireSource[1 + FireDetector.MaxDetected];
+
+        internal static void Install(FireRuntime runtime)
+        {
+            if (!BuildFlavor.IsDev) return;
+            string? dir = GameSettings.Arg("selftest-fire-census");
+            if (string.IsNullOrEmpty(dir)) return;
+
+            var test = runtime.gameObject.AddComponent<FireCensusSelfTest>();
+            test._outDir = Path.GetFullPath(Path.Combine(Paths.Data, dir));
+            test._legacy = GameSettings.Flag("fire-census-legacy");
+            if (float.TryParse(GameSettings.Arg("fire-census-dwell"), NumberStyles.Float, CultureInfo.InvariantCulture, out float d) && d > 0f)
+                test._dwellSeconds = d;
+            if (float.TryParse(GameSettings.Arg("fire-census-pan"), NumberStyles.Float, CultureInfo.InvariantCulture, out float p) && p >= 0f)
+                test._panSeconds = p;
+            if (float.TryParse(GameSettings.Arg("fire-census-return"), NumberStyles.Float, CultureInfo.InvariantCulture, out float r) && r >= 0f)
+                test._returnSeconds = r;
+
+            if (GameSettings.Arg("fire-census-saves") is { Length: > 0 } savesArg)
+            {
+                foreach (var tok in savesArg.Split(','))
+                {
+                    if (ParseInt(tok, out int s) && s > 0)
+                        test._entries.Add(new Entry { IsWarp = false, DevSave = s });
+                }
+            }
+            if (GameSettings.Arg("fire-census-warps") is { Length: > 0 } warpsArg)
+            {
+                foreach (var tok in warpsArg.Split(','))
+                {
+                    var parts = tok.Trim().Split(':');
+                    if (parts.Length >= 2 && ParseInt(parts[0], out int s) && ParseInt(parts[1], out int m))
+                    {
+                        int ent = parts.Length >= 3 && ParseInt(parts[2], out int e) ? e : 0;
+                        test._entries.Add(new Entry { IsWarp = true, DevSave = s, WarpMap = m, WarpEntrance = ent });
+                    }
+                }
+            }
+            if (GameSettings.Arg("fire-census-shot") is { Length: > 0 } shotArg)
+            {
+                foreach (var tok in shotArg.Split(','))
+                    if (ParseInt(tok, out int m)) test._shotMaps.Add(m);
+            }
+        }
+
+        private static bool ParseInt(string s, out int v)
+        {
+            s = s.Trim();
+            if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                return int.TryParse(s.Substring(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out v);
+            return int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out v);
+        }
+
+        private void Start() => StartCoroutine(Run());
+
+        private static void HideHudOverlays()
+        {
+            foreach (var o in FindObjectsByType<StateOverlay>(FindObjectsSortMode.None)) o.enabled = false;
+            foreach (var o in FindObjectsByType<FpsOverlay>(FindObjectsSortMode.None)) o.enabled = false;
+        }
+
+        private IEnumerator Run()
+        {
+            double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 600);
+            bool Late() => Time.realtimeSinceStartupAsDouble > deadline;
+
+            if (_legacy)
+            {
+                FireDetector.LegacyDetection = true;
+                CameraModes.ForceNoVfxCullBypass = true;
+            }
+
+            try
+            {
+                while (!Late() && (GameHost.Instance is not { Started: true } h || h.StartupPackPending || h.View.Current == null))
+                    yield return null;
+                var host = GameHost.Instance;
+                var effects = EffectsRuntime.Instance;
+                var fireRt = FireRuntime.Instance;
+                if (host?.Game == null || effects == null || fireRt == null || Late())
+                {
+                    Finish(false, "host/effects/fire runtime missing or startup timed out");
+                    yield break;
+                }
+
+                HideHudOverlays();
+                Directory.CreateDirectory(_outDir);
+
+                while (!Late())
+                {
+                    var s = host.View.Current;
+                    var w = StateView3D.Instance;
+                    if (s != null && !s.World.MapChange && w != null && w.MapLevel == s.World.Level && w.ModelsPending == 0
+                        && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
+                        && s.World.Map != TitleMap && s.World.Map != MemoCheckMap && s.World.Map != LoopDemoMap)
+                        break;
+                    yield return null;
+                }
+                if (Late()) { Finish(false, "timed out waiting for initial room"); yield break; }
+
+                if (_entries.Count == 0)
+                    _entries.Add(new Entry { IsWarp = false, DevSave = -1 });
+
+                var tsv = new StringBuilder(8192);
+                tsv.AppendLine("source\tmap\tlevel\tctrl\telapsed_s\texpected_fires\texpected_types\tdrawn_game_max\tdrawn_third_max\tdoubled\tmissing\tpos_checked\toff_pos\tmax_pos_err_rad\tunique_fires\ttotal_setups\textra_setups\tsetups_per_fire\tsetups_per_fire_per_min\tvfx_bypassed\twater_level\tunderwater\tfire_ids\tstatus");
+
+                var modes = CameraModes.Instance;
+                int roomsChecked = 0, roomsUnreachable = 0, roomsWithFires = 0, roomsWithExtraSetups = 0;
+                int roomsWithVfxBypass = 0, roomsWithUnderwater = 0;
+                int totalExpectedFires = 0, totalDoubled = 0, totalMissing = 0, totalOffPos = 0;
+                int totalUniqueFires = 0, totalSetupsAll = 0, totalExtraSetupsAll = 0;
+                var fireRoomSummary = new StringBuilder();
+                var unreachableSummary = new StringBuilder();
+
+                for (int idx = 0; idx < _entries.Count; idx++)
+                {
+                    if (Late())
+                    {
+                        unreachableSummary.AppendLine($"{_entries[idx].Label}: global timeout");
+                        roomsUnreachable++;
+                        continue;
+                    }
+
+                    var entry = _entries[idx];
+                    FireLook.Override = null;
+                    modes?.Ask(CameraMode.Game);
+                    yield return null;
+
+                    string? loadErr = null;
+                    if (entry.DevSave > 0)
+                    {
+                        yield return LoadDevSave(host, entry.DevSave, Late, err => loadErr = err);
+                        if (loadErr != null)
+                        {
+                            tsv.AppendLine($"{entry.Label}\t-1\t\t0\t0\t0\t\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\tnone\t0\t\tunreachable:{loadErr}");
+                            unreachableSummary.AppendLine($"{entry.Label}: {loadErr}");
+                            roomsUnreachable++;
+                            Debug.LogWarning($"ffxu fire-census: {entry.Label} UNREACHABLE ({loadErr})");
+                            continue;
+                        }
+                    }
+
+                    if (entry.IsWarp)
+                    {
+                        double ctrlEnd = Time.realtimeSinceStartupAsDouble + 3.0;
+                        while (!Late() && Time.realtimeSinceStartupAsDouble < ctrlEnd && host.View.Current is { } cs && !cs.World.PlayerControl)
+                            yield return null;
+
+                        yield return WarpToMap(host, entry.WarpMap, entry.WarpEntrance, Late, err => loadErr = err);
+                        if (loadErr != null)
+                        {
+                            tsv.AppendLine($"{entry.Label}\t{entry.WarpMap}\t\t0\t0\t0\t\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\tnone\t0\t\tunreachable:{loadErr}");
+                            unreachableSummary.AppendLine($"{entry.Label}: {loadErr}");
+                            roomsUnreachable++;
+                            Debug.LogWarning($"ffxu fire-census: {entry.Label} UNREACHABLE ({loadErr})");
+                            continue;
+                        }
+                    }
+
+                    var snap = host.View.Current;
+                    var world = StateView3D.Instance;
+                    if (snap == null || world == null || !snap.World.Level.StartsWith("/map/", StringComparison.Ordinal))
+                    {
+                        tsv.AppendLine($"{entry.Label}\t{snap?.World.Map ?? -1}\t{snap?.World.Level ?? ""}\t0\t0\t0\t\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\tnone\t0\t\tunreachable:not_a_map");
+                        unreachableSummary.AppendLine($"{entry.Label}: landed outside /map/ ({snap?.World.Level})");
+                        roomsUnreachable++;
+                        continue;
+                    }
+
+                    int mapId = snap.World.Map;
+                    string level = snap.World.Level;
+                    string levelKey = FireCatalogue.LevelKeyOf(level);
+                    double tStart = Time.realtimeSinceStartupAsDouble;
+                    int activeGameMax = 0, activeThirdMax = 0;
+                    ulong vfxBypassed = 0;
+                    bool hadCtrl = snap.World.PlayerControl;
+
+                    // Phase 1: Stand still in Game camera.
+                    double tGameEnd = tStart + _dwellSeconds;
+                    while (!Late() && Time.realtimeSinceStartupAsDouble < tGameEnd)
+                    {
+                        yield return null;
+                        var cur = host.View.Current;
+                        if (cur == null || cur.World.Level != level) break;
+                        if (cur.World.PlayerControl) hadCtrl = true;
+                        int af = fireRt.Fire?.ActiveFires ?? 0;
+                        if (af > activeGameMax) activeGameMax = af;
+                    }
+
+                    var fol = FoliageRuntime.Instance;
+                    double folWait = Time.realtimeSinceStartupAsDouble + 2.0;
+                    while (!Late() && fol != null && !fol.Ready && Time.realtimeSinceStartupAsDouble < folWait)
+                    {
+                        yield return null;
+                        int af = fireRt.Fire?.ActiveFires ?? 0;
+                        if (af > activeGameMax) activeGameMax = af;
+                    }
+
+                    bool wantShot = _shotMaps.Contains(mapId);
+                    if (wantShot)
+                        yield return CapturePng(Path.Combine(_outDir, $"shot-map{mapId}-{levelKey}-remastered.png"));
+
+                    // Phase 2: 360-degree camera pan in Third person when PlayerControl is available.
+                    if (_panSeconds > 0f && modes != null && hadCtrl && host.View.Current is { } s2 && s2.World.Level == level)
+                    {
+                        ulong bc0 = host.Game.FxCullBypassed;
+                        modes.Ask(CameraMode.Third);
+                        yield return null;
+                        float startYaw = modes.OrbitYaw;
+                        double pStart = Time.realtimeSinceStartupAsDouble;
+                        while (!Late())
+                        {
+                            double el = Time.realtimeSinceStartupAsDouble - pStart;
+                            if (el >= _panSeconds) break;
+                            if (host.View.Current is not { } sc || sc.World.Level != level) break;
+                            modes.OrbitYaw = startYaw + (float)(360.0 * (el / _panSeconds));
+                            yield return null;
+                            int af = fireRt.Fire?.ActiveFires ?? 0;
+                            if (af > activeThirdMax) activeThirdMax = af;
+                        }
+                        vfxBypassed += host.Game.FxCullBypassed - bc0;
+
+                        // Phase 3: Return to Game camera.
+                        modes.Ask(CameraMode.Game);
+                        double rEnd = Time.realtimeSinceStartupAsDouble + _returnSeconds;
+                        while (!Late() && Time.realtimeSinceStartupAsDouble < rEnd)
+                        {
+                            yield return null;
+                            if (host.View.Current is not { } sc || sc.World.Level != level) break;
+                            int af = fireRt.Fire?.ActiveFires ?? 0;
+                            if (af > activeGameMax) activeGameMax = af;
+                        }
+
+                        // Phase 4: Re-enter Third person briefly (opposite yaw) to check zero re-setups.
+                        if (host.View.Current is { } s4 && s4.World.Level == level)
+                        {
+                            ulong bc1 = host.Game.FxCullBypassed;
+                            modes.Ask(CameraMode.Third);
+                            modes.OrbitYaw = startYaw + 180f;
+                            double r2End = Time.realtimeSinceStartupAsDouble + 0.5;
+                            while (!Late() && Time.realtimeSinceStartupAsDouble < r2End)
+                            {
+                                yield return null;
+                                if (host.View.Current is not { } sc || sc.World.Level != level) break;
+                                int af = fireRt.Fire?.ActiveFires ?? 0;
+                                if (af > activeThirdMax) activeThirdMax = af;
+                            }
+                            vfxBypassed += host.Game.FxCullBypassed - bc1;
+                            modes.Ask(CameraMode.Game);
+                        }
+                    }
+
+                    // Snapshot setup metrics BEFORE any Classic toggle!
+                    double elapsed = Math.Max(0.1, Time.realtimeSinceStartupAsDouble - tStart);
+                    int uniqueFires = fireRt.RoomUniqueFireCount;
+                    int totalSetups = fireRt.RoomSetupCount;
+                    int extraSetups = Math.Max(0, totalSetups - uniqueFires);
+                    double setupsPerFire = uniqueFires > 0 ? totalSetups / (double)uniqueFires : 0.0;
+                    double setupsPerFirePerMin = uniqueFires > 0 ? setupsPerFire * (60.0 / elapsed) : 0.0;
+                    var idList = new List<string>(fireRt.RoomSeenIds);
+                    idList.Sort(StringComparer.Ordinal);
+                    string idsJoined = string.Join(",", idList);
+
+                    // Count expected active catalogued game fire instances by FireType directly from live g_FpData.
+                    var expectedByType = new Dictionary<FireType, int>();
+                    var expectedIds = new HashSet<string>(StringComparer.Ordinal);
+                    var fpEntries = fireRt.LiveFpEntries;
+                    for (int i = 0; i < fpEntries.Count; i++)
+                    {
+                        var fe = fpEntries[i];
+                        if (!fe.IsActive) continue;
+                        if (!FireCatalogue.TryMatch(levelKey, fe.ProgIndex, out var rule)) continue;
+                        if (rule.HideOnly) continue;
+                        bool mirroredHalf = false;
+                        for (int p = 0; p < i; p++)
+                        {
+                            var prev = fpEntries[p];
+                            if (prev.ProgIndex == fe.ProgIndex && prev.IsActive
+                                && (prev.Pos - fe.Pos).sqrMagnitude < 2.5f * 2.5f)
+                            {
+                                mirroredHalf = true;
+                                break;
+                            }
+                        }
+                        if (mirroredHalf) continue;
+                        expectedByType[rule.Type] = expectedByType.TryGetValue(rule.Type, out int c) ? c + 1 : 1;
+                        expectedIds.Add($"{levelKey}-fp{fe.EntryIndex}");
+                    }
+                    int expectedFires = expectedIds.Count;
+                    var typeParts = new List<string>();
+                    foreach (var kv in expectedByType) typeParts.Add($"{kv.Key}:{kv.Value}");
+                    typeParts.Sort(StringComparer.Ordinal);
+                    string typesStr = string.Join(",", typeParts);
+
+                    // Snapshot currently drawn Remastered fires by id (via Seed hash) to check doubled, missing, and position error.
+                    int activeNow = fireRt.Fire != null ? fireRt.Fire.CopyActiveSources(_srcBuf) : 0;
+                    var drawnById = new Dictionary<string, FireSource>(StringComparer.Ordinal);
+                    var seedToId = new Dictionary<uint, string>();
+                    seedToId[0x5A4E4B44u] = FireReplacement.CampfireKey;
+                    foreach (var eid in expectedIds) seedToId[FireDetector.HashId(eid)] = eid;
+                    foreach (var sid in idList) seedToId[FireDetector.HashId(sid)] = sid;
+                    for (int i = 0; i < activeNow; i++)
+                    {
+                        if (seedToId.TryGetValue(_srcBuf[i].Seed, out var id))
+                            drawnById[id] = _srcBuf[i];
+                    }
+
+                    int drawnMax = Math.Max(activeGameMax, activeThirdMax);
+                    int missing = 0;
+                    foreach (var eid in expectedIds)
+                    {
+                        bool present = drawnById.ContainsKey(eid)
+                            || (eid == FireReplacement.CampfireKey && fireRt.Fire != null && fireRt.Fire.TryGetCampfire(out _));
+                        if (!present) missing++;
+                    }
+                    int doubled = Math.Max(0, drawnMax - expectedFires);
+                    // Also detect spatial doubling: two active Remastered fires sitting on the exact same emitter (< 2.5u).
+                    int spatialDoubles = 0;
+                    for (int a = 0; a < activeNow; a++)
+                    {
+                        for (int b = a + 1; b < activeNow; b++)
+                        {
+                            if (Vector3.Distance(_srcBuf[a].Base, _srcBuf[b].Base) < 2.5f)
+                                spatialDoubles++;
+                        }
+                    }
+                    if (spatialDoubles > doubled) doubled = spatialDoubles;
+
+                    // Position accuracy check & optional Classic screenshot: briefly reveal Classic cards on fire/shot rooms.
+                    int posChecked = 0, offPos = 0;
+                    float maxPosErrRad = 0f;
+                    if ((expectedFires > 0 || wantShot || drawnMax > 0) && host.View.Current is { } sC && sC.World.Level == level)
+                    {
+                        FireLook.Override = false;
+                        EffectReplacements.SetEnabled(FireLook.Setting, false);
+                        int startRev = effects.Draw?.Revision ?? -1;
+                        double waitRev = Time.realtimeSinceStartupAsDouble + 1.0;
+                        while (!Late() && Time.realtimeSinceStartupAsDouble < waitRev)
+                        {
+                            yield return null;
+                            if (effects.Draw != null && effects.Draw.Revision >= startRev + 2) break;
+                        }
+                        if (wantShot)
+                            yield return CapturePng(Path.Combine(_outDir, $"shot-map{mapId}-{levelKey}-classic.png"));
+
+                        // Measure XZ centroid of each catalogued fire's Classic draws vs our Remastered fire Base.
+                        if (effects.Draw != null && drawnById.Count > 0)
+                        {
+                            var classicBounds = MeasureClassicDrawCenters(effects.Draw, drawnById.Keys);
+                            foreach (var kv in classicBounds)
+                            {
+                                if (!drawnById.TryGetValue(kv.Key, out var fs)) continue;
+                                Vector3 cCenter = kv.Value;
+                                // Compare horizontal XZ offset (plus vertical span check) against fire radius.
+                                float dx = fs.Base.x - cCenter.x;
+                                float dz = fs.Base.z - cCenter.z;
+                                float errRad = Mathf.Sqrt(dx * dx + dz * dz) / Mathf.Max(1.0f, fs.Radius);
+                                posChecked++;
+                                if (errRad > maxPosErrRad) maxPosErrRad = errRad;
+                                if (errRad > 1.0f) offPos++;
+                            }
+                        }
+
+                        FireLook.Override = null;
+                        EffectReplacements.SetEnabled(FireLook.Setting, FireLook.On);
+                        yield return null;
+                    }
+
+                    string waterLevelStr = fol?.WaterLevel is { } wl
+                        ? wl.ToString("F2", CultureInfo.InvariantCulture)
+                        : "none";
+                    int underwaterCount = fol?.UnderwaterCount ?? 0;
+
+                    roomsChecked++;
+                    if (expectedFires > 0 || uniqueFires > 0 || drawnMax > 0)
+                    {
+                        roomsWithFires++;
+                        totalExpectedFires += expectedFires;
+                        totalDoubled += doubled;
+                        totalMissing += missing;
+                        totalOffPos += offPos;
+                        totalUniqueFires += uniqueFires;
+                        totalSetupsAll += totalSetups;
+                        totalExtraSetupsAll += extraSetups;
+                        if (extraSetups > 0) roomsWithExtraSetups++;
+                        fireRoomSummary.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                            "  {0,-14} map={1,-4} {2,-18} exp={3,-2} [{4,-18}] drawn={5}/{6} dbl={7} miss={8} pos={9}(off={10},max={11:F2}r) setups={12}/{13}(+{14}) spfpm={15:F1} byp={16}",
+                            entry.Label, mapId, level, expectedFires, typesStr, activeGameMax, activeThirdMax,
+                            doubled, missing, posChecked, offPos, maxPosErrRad,
+                            totalSetups, uniqueFires, extraSetups, setupsPerFirePerMin, vfxBypassed));
+                    }
+                    if (vfxBypassed > 0) roomsWithVfxBypass++;
+                    if (underwaterCount > 0) roomsWithUnderwater++;
+
+                    string row = string.Format(CultureInfo.InvariantCulture,
+                        "{0}\t{1}\t{2}\t{3}\t{4:F2}\t{5}\t{6}\t{7}\t{8}\t{9}\t{10}\t{11}\t{12}\t{13:F3}\t{14}\t{15}\t{16}\t{17:F3}\t{18:F2}\t{19}\t{20}\t{21}\t{22}\tok",
+                        entry.Label, mapId, level, hadCtrl ? 1 : 0, elapsed,
+                        expectedFires, typesStr, activeGameMax, activeThirdMax, doubled, missing,
+                        posChecked, offPos, maxPosErrRad,
+                        uniqueFires, totalSetups, extraSetups, setupsPerFire, setupsPerFirePerMin,
+                        vfxBypassed, waterLevelStr, underwaterCount, idsJoined);
+                    tsv.AppendLine(row);
+                    Debug.Log($"ffxu fire-census [{idx + 1}/{_entries.Count}]: {entry.Label} map={mapId} {level} exp={expectedFires} drawn={activeGameMax}/{activeThirdMax} dbl={doubled} miss={missing} offPos={offPos} setups={totalSetups}/{uniqueFires}(+{extraSetups}) byp={vfxBypassed} uw={underwaterCount}");
+                }
+
+                File.WriteAllText(Path.Combine(_outDir, "census.tsv"), tsv.ToString());
+                var summary = new StringBuilder();
+                summary.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "mode={0} catalogue_rooms={1} rooms_checked={2} rooms_unreachable={3} rooms_with_fires={4} expected_fires={5} doubled={6} missing={7} off_pos={8} rooms_with_extra_setups={9} total_setups={10} total_unique={11} total_extra={12} rooms_with_vfx_bypass={13} rooms_with_underwater={14}",
+                    _legacy ? "legacy" : "source-1to1", FireCatalogue.RoomCount, roomsChecked, roomsUnreachable, roomsWithFires,
+                    totalExpectedFires, totalDoubled, totalMissing, totalOffPos, roomsWithExtraSetups,
+                    totalSetupsAll, totalUniqueFires, totalExtraSetupsAll, roomsWithVfxBypass, roomsWithUnderwater));
+                summary.AppendLine("Fire rooms:");
+                summary.Append(fireRoomSummary);
+                if (unreachableSummary.Length > 0)
+                {
+                    summary.AppendLine("Unreachable:");
+                    summary.Append(unreachableSummary);
+                }
+                File.WriteAllText(Path.Combine(_outDir, "census-summary.txt"), summary.ToString());
+                Debug.Log("ffxu fire-census summary:\n" + summary);
+
+                Finish(roomsChecked > 0, $"mode={(_legacy ? "legacy" : "source-1to1")} checked={roomsChecked} unreachable={roomsUnreachable} fireRooms={roomsWithFires} exp={totalExpectedFires} dbl={totalDoubled} miss={totalMissing} offPos={totalOffPos} extraSetups={totalExtraSetupsAll}");
+            }
+            finally
+            {
+                FireLook.Override = null;
+                FireDetector.LegacyDetection = false;
+                CameraModes.ForceNoVfxCullBypass = false;
+                CameraModes.Instance?.Ask(CameraMode.Game);
+            }
+        }
+
+        private static Dictionary<string, Vector3> MeasureClassicDrawCenters(EffectDrawView draw, IEnumerable<string> targetIds)
+        {
+            var wanted = new HashSet<string>(targetIds, StringComparer.Ordinal);
+            var mins = new Dictionary<string, Vector3>(StringComparer.Ordinal);
+            var maxs = new Dictionary<string, Vector3>(StringComparer.Ordinal);
+            var frame = draw.Capture;
+            int vertLimit = Math.Min(frame.VertexCount, frame.Positions.Length);
+            for (int i = 0; i < frame.Draws.Count; i++)
+            {
+                var d = frame.Draws[i];
+                if (d.Pass != EffectDrawView.PassMain || d.Vertices == 0) continue;
+                string? id = draw.IdOf(i);
+                if (id == null || !wanted.Contains(id)) continue;
+                int idxEnd = Math.Min(d.IndexFirst + d.IndexCount, frame.Indices.Length);
+                for (int k = d.IndexFirst; k + 2 < idxEnd; k += 3)
+                {
+                    int i0 = frame.Indices[k], i1 = frame.Indices[k + 1], i2 = frame.Indices[k + 2];
+                    if (i0 == i1 || i1 == i2 || i0 == i2) continue;
+                    if ((uint)i0 >= (uint)d.Vertices || (uint)i1 >= (uint)d.Vertices || (uint)i2 >= (uint)d.Vertices) continue;
+                    int v0 = d.First + i0, v1 = d.First + i1, v2 = d.First + i2;
+                    if ((uint)v0 >= (uint)vertLimit || (uint)v1 >= (uint)vertLimit || (uint)v2 >= (uint)vertLimit) continue;
+                    var p0 = frame.Positions[v0]; var p1 = frame.Positions[v1]; var p2 = frame.Positions[v2];
+                    if (!EffectDrawView.ValidPoint(p0) || !EffectDrawView.ValidPoint(p1) || !EffectDrawView.ValidPoint(p2)) continue;
+                    if (Mathf.Abs(p0.x) > 1e4f || Mathf.Abs(p0.y) > 1e4f || Mathf.Abs(p0.z) > 1e4f) continue;
+                    if (Mathf.Abs(p1.x) > 1e4f || Mathf.Abs(p1.y) > 1e4f || Mathf.Abs(p1.z) > 1e4f) continue;
+                    if (Mathf.Abs(p2.x) > 1e4f || Mathf.Abs(p2.y) > 1e4f || Mathf.Abs(p2.z) > 1e4f) continue;
+                    if (Vector3.Cross(p1 - p0, p2 - p0).sqrMagnitude <= 1e-8f) continue;
+                    var c0 = frame.Colours[v0]; var c1 = frame.Colours[v1]; var c2 = frame.Colours[v2];
+                    if (EffectDrawView.Unset(c0) || EffectDrawView.Unset(c1) || EffectDrawView.Unset(c2)) continue;
+                    if (!mins.TryGetValue(id, out var mn))
+                    {
+                        mins[id] = Vector3.Min(p0, Vector3.Min(p1, p2));
+                        maxs[id] = Vector3.Max(p0, Vector3.Max(p1, p2));
+                    }
+                    else
+                    {
+                        mins[id] = Vector3.Min(mn, Vector3.Min(p0, Vector3.Min(p1, p2)));
+                        maxs[id] = Vector3.Max(maxs[id], Vector3.Max(p0, Vector3.Max(p1, p2)));
+                    }
+                }
+            }
+            var centers = new Dictionary<string, Vector3>(mins.Count, StringComparer.Ordinal);
+            foreach (var kv in mins)
+                centers[kv.Key] = (kv.Value + maxs[kv.Key]) * 0.5f;
+            return centers;
+        }
+
+        private static IEnumerator LoadDevSave(GameHost host, int save, Func<bool> late, Action<string?> onError)
+        {
+            var game = host.Game!;
+            string? prevLevel = host.View.Current?.World.Level;
+            if (!game.RequestDevSave(save))
+            {
+                onError($"refused:{game.LastError}");
+                yield break;
+            }
+
+            double startT = Time.realtimeSinceStartupAsDouble;
+            double beginWait = startT + 2.5;
+            bool sawTransition = false;
+            while (!late() && Time.realtimeSinceStartupAsDouble < beginWait)
+            {
+                var s = host.View.Current;
+                if (s != null && (s.World.MapChange || s.World.Level != prevLevel))
+                {
+                    sawTransition = true;
+                    break;
+                }
+                yield return null;
+            }
+
+            double loadDeadline = Time.realtimeSinceStartupAsDouble + 12.0;
+            while (!late() && Time.realtimeSinceStartupAsDouble < loadDeadline)
+            {
+                var s = host.View.Current;
+                var w = StateView3D.Instance;
+                if (s != null && !s.World.MapChange && w != null && w.MapLevel == s.World.Level && w.ModelsPending == 0
+                    && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
+                    && s.World.Map != TitleMap && s.World.Map != MemoCheckMap && s.World.Map != LoopDemoMap
+                    && (sawTransition || Time.realtimeSinceStartupAsDouble - startT >= 1.5))
+                {
+                    onError(null);
+                    yield break;
+                }
+                yield return null;
+            }
+            onError($"timeout_at_{host.View.Current?.World.Map}_{host.View.Current?.World.Level}");
+        }
+
+        private static IEnumerator WarpToMap(GameHost host, int targetMap, int entrance, Func<bool> late, Action<string?> onError)
+        {
+            var game = host.Game!;
+            if (host.View.Current?.World.Map == targetMap)
+            {
+                onError(null);
+                yield break;
+            }
+            if (!game.RequestMapJump(targetMap, entrance))
+            {
+                onError($"jump_refused:{game.LastError}");
+                yield break;
+            }
+            double loadDeadline = Time.realtimeSinceStartupAsDouble + 12.0;
+            while (!late() && Time.realtimeSinceStartupAsDouble < loadDeadline)
+            {
+                var s = host.View.Current;
+                var w = StateView3D.Instance;
+                if (s != null && s.World.Map == targetMap && !s.World.MapChange && w != null && w.MapLevel == s.World.Level && w.ModelsPending == 0)
+                {
+                    onError(null);
+                    yield break;
+                }
+                yield return null;
+            }
+            onError($"jump_timeout_at_{host.View.Current?.World.Map}_{host.View.Current?.World.Level}");
+        }
+
+        private static IEnumerator CapturePng(string path)
+        {
+            yield return new WaitForEndOfFrame();
+            var tex = ScreenCapture.CaptureScreenshotAsTexture();
+            var px = tex.GetPixels32();
+            var rgb = new Texture2D(tex.width, tex.height, TextureFormat.RGB24, false);
+            rgb.SetPixels32(px);
+            rgb.Apply();
+            File.WriteAllBytes(path, rgb.EncodeToPNG());
+            Destroy(rgb);
+            Destroy(tex);
+        }
+
+        private void Finish(bool pass, string why)
+        {
+            if (_done) return;
+            _done = true;
+            Debug.Log($"ffx selftest fire-census: {(pass ? "PASS" : "FAIL")} ({why})");
+            StartCoroutine(QuitSoon(pass));
+        }
+
+        private static IEnumerator QuitSoon(bool pass)
+        {
+            yield return new WaitForEndOfFrame();
+            yield return null;
+            Application.Quit(pass ? 0 : 1);
+        }
+    }
+}

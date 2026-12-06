@@ -6,11 +6,8 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-#[cfg(not(ffx_host_heap_used))]
 use ffx_bridge::Mem as _;
-use ffx_host::arena::Arena;
-#[cfg(not(ffx_host_heap_used))]
-use ffx_host::arena::ArenaMem;
+use ffx_host::arena::{Arena, ArenaMem};
 use ffx_host::exec::Shared;
 use ffx_host::imports::Heap;
 use serde_json::json;
@@ -139,6 +136,39 @@ fn heap(arena: &Arc<Arena>, heap: &Mutex<Heap>) -> (HeapReading, &'static str) {
     (reading, "host")
 }
 
+/// `Phyre_PRenderInterface` (`0x00c94f00`) `+0x1340` (`getTextureQuality` / `setTextureQuality`):
+/// `TQ_HIGH` = 0, `TQ_MEDIUM` = 1, `TQ_LOW` = 2. Guarded by bit 0 of `0x00c9628c`.
+const RENDER_INTERFACE_QUALITY: u32 = 0x00c9_6240;
+const RENDER_INTERFACE_GUARD: u32 = 0x00c9_628c;
+/// `g_Settings` (`*0x022fb504`): `+0x0c` is `Quality` (0=VQ_LOW..3=VQ_CUSTOM),
+/// `+0x34` is `TextureQuality` (0=TQ_HIGH, 1=TQ_MEDIUM, 2=TQ_LOW).
+const SETTINGS_PTR: u32 = 0x022f_b504;
+const SETTINGS_QUALITY: u32 = 0x0c;
+const SETTINGS_TEXTURE_QUALITY: u32 = 0x34;
+
+/// Reads the live texture-quality fields from the game's memory:
+/// `(render_texture_quality, settings_quality, settings_texture_quality)`, each `-1` when not ready.
+pub(crate) fn texture_quality_reading(arena: &Arc<Arena>) -> (i64, i64, i64) {
+    let mem = ArenaMem {
+        arena: Arc::clone(arena),
+    };
+    let read_u32 = |at: u32| arena.is_mapped(at, 4).then(|| mem.read::<u32>(at));
+    let render_q = read_u32(RENDER_INTERFACE_GUARD)
+        .filter(|&guard| guard & 1 != 0)
+        .and_then(|_| read_u32(RENDER_INTERFACE_QUALITY))
+        .map_or(-1, i64::from);
+    let settings = read_u32(SETTINGS_PTR).filter(|&p| p != 0);
+    let settings_quality = settings
+        .and_then(|p| p.checked_add(SETTINGS_QUALITY))
+        .and_then(read_u32)
+        .map_or(-1, i64::from);
+    let settings_tq = settings
+        .and_then(|p| p.checked_add(SETTINGS_TEXTURE_QUALITY))
+        .and_then(read_u32)
+        .map_or(-1, i64::from);
+    (render_q, settings_quality, settings_tq)
+}
+
 /// The host's memory use as JSON (see [`ffxu_host_memory`]).
 pub(crate) fn host_memory(shared: &Shared) -> String {
     let arena = shared.arena();
@@ -157,12 +187,17 @@ pub(crate) fn host_memory(shared: &Shared) -> String {
         .count();
     let (h, from) = heap(arena, &shared.heap);
     let (cloth_setups, cloth_empty) = crate::cloth_note::counts();
+    let (render_texture_quality, settings_quality, settings_texture_quality) =
+        texture_quality_reading(arena);
     json!({
         "heap_size": h.size, "heap_used": h.used, "heap_from": from,
         "heap_blocks": h.blocks, "heap_largest": h.largest,
         "regions": regions.len(), "mapped": mapped, "largest_gap": gap,
         "overlays": overlays, "virtual_allocs": named("VirtualAlloc"),
         "cloth_setups": cloth_setups, "cloth_empty": cloth_empty,
+        "render_texture_quality": render_texture_quality,
+        "settings_quality": settings_quality,
+        "settings_texture_quality": settings_texture_quality,
     })
     .to_string()
 }
@@ -174,7 +209,10 @@ pub(crate) fn host_memory(shared: &Shared) -> String {
 /// says it itself, those two then 0) and the 4 GB address space (`regions`,
 /// `mapped` bytes, `largest_gap`, `overlays` mapped so far,
 /// `virtual_allocs`), and the cloth set-ups the game has built
-/// (`cloth_setups`, `cloth_empty` those with a piece without vertices).
+/// (`cloth_setups`, `cloth_empty` those with a piece without vertices),
+/// and the live texture-quality fields (`render_texture_quality` from
+/// `Phyre_PRenderInterface +0x1340`, `settings_quality` from `*g_Settings +0x0c`,
+/// `settings_texture_quality` from `*g_Settings +0x34`; each `-1` before init).
 /// Empty before the game runs; still answered after the game thread has
 /// ended, which a full heap brings about. A walk goes on from where the last
 /// one ended and the host's own figure is one lock: cheap, but meant for a
@@ -292,5 +330,27 @@ mod tests {
             assert!(then.used < first.used);
         }
         let _ = (a, b);
+    }
+
+    #[test]
+    fn texture_quality_reading_handles_unmapped_and_live_values() {
+        let arena = Arc::new(Arena::new().unwrap());
+        assert_eq!(texture_quality_reading(&arena), (-1, -1, -1));
+        arena.map(0x00c9_0000, 0x10000, "render-iface").unwrap();
+        arena.map(0x022f_0000, 0x10000, "settings-ptr").unwrap();
+        arena.map(0x0300_0000, 0x1000, "settings-obj").unwrap();
+        let mut mem = ArenaRef(&arena);
+        // Guard bit 0 clear and g_Settings null => still -1.
+        assert_eq!(texture_quality_reading(&arena), (-1, -1, -1));
+        mem.write(RENDER_INTERFACE_GUARD, 1u32);
+        mem.write(RENDER_INTERFACE_QUALITY, 2u32);
+        mem.write(SETTINGS_PTR, 0x0300_0100u32);
+        mem.write(0x0300_0100u32 + SETTINGS_QUALITY, 0u32);
+        mem.write(0x0300_0100u32 + SETTINGS_TEXTURE_QUALITY, 2u32);
+        assert_eq!(texture_quality_reading(&arena), (2, 0, 2));
+        mem.write(RENDER_INTERFACE_QUALITY, 0u32);
+        mem.write(0x0300_0100u32 + SETTINGS_QUALITY, 3u32);
+        mem.write(0x0300_0100u32 + SETTINGS_TEXTURE_QUALITY, 0u32);
+        assert_eq!(texture_quality_reading(&arena), (0, 3, 0));
     }
 }

@@ -1,16 +1,16 @@
-// FFXU (lanes B41, B104): scenery between the third-person camera and the leader goes mostly see-through.
-// A screen-door fade: pixels inside an on-screen aspect-matched ellipse centred on the leader's chest (covering a
-// chosen share of the view at any zoom, field of view or aspect) are dropped in a 4x4 ordered pattern, keeping about
-// a quarter of what is in the way, with soft edges. Upward-facing ground near or below the leader's feet stays whole,
-// and the passes stay opaque (no sorting, depth still written). Off (radius 0) in every other camera, so Game mode
-// draws exactly as before.
+// FFXU (lanes B41, B104, B115): scenery between the third-person camera and the leader goes mostly see-through.
+// A screen-door fade: pixels inside a pixel-round on-screen circle centred on the leader's chest (sized in leader
+// heights at the leader's depth and clamped on screen, round at every aspect ratio) are dropped in a 4x4 ordered
+// pattern, keeping about a quarter of what is in the way, with soft edges. Upward-facing ground near or below the
+// leader's feet stays whole, and the passes stay opaque (no sorting, depth still written). Off (radius 0) in every
+// other camera, so Game mode draws exactly as before.
 #ifndef FFXU_SEE_THROUGH
 #define FFXU_SEE_THROUGH
-// xyz: camera eye in world space, w: on-screen NDC ellipse radius (sqrt(4 * share / pi); 0: off).
+// xyz: camera eye in world space, w: on-screen circle radius in half-height units (1 = half viewport height; 0: off).
 float4 _ffxu_see_from;
-// xyz: camera right / tanX (NDC X basis), w: leader chest screen X.
+// xyz: camera right / tanY (height-normalized screen X basis), w: leader chest screen X.
 float4 _ffxu_see_right;
-// xyz: camera up / tanY (NDC Y basis), w: leader chest screen Y.
+// xyz: camera up / tanY (height-normalized screen Y basis), w: leader chest screen Y.
 float4 _ffxu_see_up;
 // xyz: camera forward (unit), w: depth stop along forward (leader chest depth minus margin).
 float4 _ffxu_see_fwd;
@@ -27,7 +27,7 @@ float SeeThroughBayer(float2 pixel)
     return (m[p.y * 4 + p.x] + .5) / 16;
 }
 
-// How much of a pixel at world point w with surface normal n stays: 1 outside the on-screen ellipse, at or behind the
+// How much of a pixel at world point w with surface normal n stays: 1 outside the on-screen circle, at or behind the
 // leader less the margin, or on upward-facing floor near or below the leader's feet; down to _ffxu_see_params.x at the
 // centre. Keeps the same arithmetic as ThirdPersonView.SeeThroughKeep.
 float SeeThroughKeep(float3 w, float3 n)
