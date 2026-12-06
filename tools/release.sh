@@ -12,7 +12,8 @@
 #   or tests) when only the plug-in differs.
 # - EditMode: skipped when tools/unity.sh test passed on the same Unity project tree with the same plug-in.
 # - The player build and the smoke checks always run. (No separate compile check: EditMode or the player build
-#   compiles every assembly.) Each step is logged in
+#   compiles every assembly.) A check fails when its player log has an exception or error repeated more than 10
+#   times (tools/log-scan.py, lane B130), even if the self-test passed. Each step is logged in
 # .scratch/release-NNN.log ("== HH:MM:SS step"), and a table of step times ends it. The player is built into
 # .build/release-NNN/linux64; the commit goes to .scratch/release-NNN-commit, and a passing build leaves
 # .scratch/release-NNN.ok, which --publish requires. Each smoke check's output and player log are kept in
@@ -32,7 +33,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 FFXU_LOCK_COMMAND="$0 $*"
 # shellcheck source=tools/shared.sh
 . "$root/tools/shared.sh"
-usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 mode=build dry=0 full=0
 args=()
@@ -298,7 +299,7 @@ run_check() {
         while :; do
             rc=0
             # shellcheck disable=SC2086 # the arguments are words
-            tools/xleft.sh --host "$host" run --headless --fresh --timeout "$timeout" -- $pargs > "$out" 2>&1 || rc=$?
+            FFXU_LOG_SCAN=off tools/xleft.sh --host "$host" run --headless --fresh --timeout "$timeout" -- $pargs > "$out" 2>&1 || rc=$?
             if [[ $rc != 75 ]] || ! grep -q 'launch is in progress' "$out" || (( ++tries >= 24 )); then break; fi
             plog=$(sed -n 's/^Log: //p' "$out" | tail -1); [[ -n $plog ]] && rm -f -- "$plog"
             sleep 5
@@ -310,6 +311,14 @@ run_check() {
         if [[ $rc == 0 ]] && { ! grep -a -q '^ffx selftest: PASS' "${plog:-/dev/null}" 2>/dev/null \
             || grep -a -q '^ffx selftest: FAIL' "${plog:-/dev/null}" 2>/dev/null; }; then
             rc=1
+        fi
+        # lane B130: an exception or error repeated more than 10 times fails the check (tools/log-scan.py; its
+        # allowed native lines and their reasons are listed there). A crash-free, PASSing run can still be broken.
+        rm -f -- "$keep/$name.scan"
+        if [[ $rc == 0 && -n $plog && -f $plog ]]; then
+            local scan_rc=0
+            python3 -I tools/log-scan.py --quiet "$plog" > "$keep/$name.scan" 2>&1 || scan_rc=$?
+            if [[ $scan_rc == 1 ]]; then rc=1; fi
         fi
         [[ $rc == 0 ]] && break
         if (( attempt < max_attempts )); then
@@ -324,8 +333,11 @@ run_check() {
             "$( (( retried )) && printf ' (retried once)' || true )" "${plog:-no log}"
         grep -a -h -E '^ffx selftest(: | ops-cameras(-quick)?: FAIL)|^ffx pc-menu (pause_edge|open_cold|open_warm)|GPU during|Waiting|tmc was busy|launch is in progress' \
             "${plog:-/dev/null}" "$out" 2>/dev/null | cut -c1-400 | head -20 || true
+        if [[ -f $keep/$name.scan ]]; then cut -c1-400 "$keep/$name.scan" | head -8 || true; fi
     } > "$keep/$name.summary"   # (|| true: no match, or head closing the pipe, must not end the check under set -e)
-    if [[ $rc != 0 ]] && ! grep -a -q '^ffx selftest: FAIL' "${plog:-/dev/null}" 2>/dev/null; then
+    if [[ $rc != 0 ]] && grep -q '^log-scan: FAIL' "$keep/$name.scan" 2>/dev/null; then
+        printf -- '-- %s: failed on repeated exceptions (log-scan; fix the cause, see docs/dev-tools.md "Log scan")\n' "$name" >> "$keep/$name.summary"
+    elif [[ $rc != 0 ]] && ! grep -a -q '^ffx selftest: FAIL' "${plog:-/dev/null}" 2>/dev/null; then
         printf -- '-- %s: failed without a "ffx selftest: FAIL" line (crash, timeout, or missing PASS)\n' "$name" >> "$keep/$name.summary"
     fi
     if [[ $name == menu-open && $rc != 0 ]]; then
@@ -354,7 +366,7 @@ begin "checks (${#checks[@]} at once)"
 names=() pids=()
 for c in "${checks[@]}"; do
     IFS='|' read -r name host pargs <<<"$c"
-    rm -f -- "$keep/$name".{out,log,secs,summary}
+    rm -f -- "$keep/$name".{out,log,secs,summary,scan}
     run_check "$name" "$host" "$pargs" & pids+=($!) names+=("$name")
     step "started $name on $host (PID $!)"
     sleep 4   # tmc launches one at a time on a box

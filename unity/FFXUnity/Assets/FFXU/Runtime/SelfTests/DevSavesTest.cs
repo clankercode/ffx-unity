@@ -20,6 +20,7 @@ namespace FFXU.Runtime
     internal sealed class DevSavesTest : MonoBehaviour
     {
         private const double Limit = 180, SettleSeconds = 3, SaveSeconds = 20, PanelSeconds = 6;
+        private readonly SelfTestProgress _stall = new("DevSaves");
         private bool _panel;
         private int _panelStage;
         private double _stageAt;
@@ -51,6 +52,29 @@ namespace FFXU.Runtime
             if (now - _started > Limit) { Finish(false, _requested ? "no new save appeared" : "never reached free control in the field"); return; }
             if (GameHost.Instance is not { Started: true, Game: { } game } host || host.View.Current is not { } s
                 || Ui.Instance is not { } ui) return;
+            string stallStep;
+            double stallLimit;
+            string stallWait;
+            if (_requested)
+            {
+                stallStep = "dev-save write";
+                stallLimit = SaveSeconds + 1; // the specific 20 s check below reports first
+                stallWait = "the new numbered save to appear";
+            }
+            else if (_panel)
+            {
+                stallStep = $"dev-panel stage {_panelStage}";
+                stallLimit = PanelSeconds + 2;
+                stallWait = "the panel frame-time measurement to advance";
+            }
+            else
+            {
+                stallStep = "dev-save field";
+                stallLimit = SettleSeconds + 7;
+                stallWait = "free field control before Save now";
+            }
+            if (_stall.Check(now, stallStep, 0, stallLimit, stallWait))
+            { Finish(false, _stall.Message); return; }
             if (!_requested)
             {
                 bool field = s.World.PlayerControl && !s.World.Battle && !s.World.MapLoading && !s.World.Paused;

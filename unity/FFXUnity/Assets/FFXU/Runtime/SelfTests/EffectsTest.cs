@@ -22,6 +22,7 @@ namespace FFXU.Runtime
         private uint _lastShotUpdate;
         private double _lastInput, _effectMs, _clothMs;
         private long _allocated;
+        private readonly SelfTestProgress _stall = new("Effects");
         private EffectsTest(EffectsRuntime runtime) => _runtime = runtime;
         internal static EffectsTest Create(EffectsRuntime runtime) =>
             GameSettings.Flag("selftest-effects") || GameSettings.Flag("selftest-effects-battle") ? new EffectsTest(runtime) : null;
@@ -34,6 +35,8 @@ namespace FFXU.Runtime
             var s = host.View.Current;
             if (_battle)
             {
+                if (_stall.Check(now, $"effects battle phase {_phase} captured {_captured}", 0, _phase == 0 ? SelfTestProgress.BootStallSeconds : 30, _phase == 0 ? "the field, then the battle" : "the battle effect and its picture"))
+                { Finish(false, _stall.Message); return; }
                 if (_phase == 0 && (s.World.Battle || (s.World.Map == 70 && s.World.PlayerControl && world.Posed.Models > 0 && host.Game.RequestBattle(3, 0, 0))))
                     _phase = 1;
                 if (_phase == 0 || !s.World.Battle || !world.MapLevel.StartsWith("/btlmap/", StringComparison.Ordinal) || world.Posed.Models < 2) return;
@@ -48,6 +51,8 @@ namespace FFXU.Runtime
             }
             if (s.World.Map != 70 || !s.World.PlayerControl || world.ModelsPending != 0 || _runtime.Draw.Shown.Textured == 0 ||
                 !_runtime.Draw.Ids.Contains(_glow) || _runtime.Cloth.TidusMovingUpdates < 3 || _runtime.Cloth.Shown.Unmatched != 0) return;
+            if (_stall.Check(now, $"effects beach sample {_samples}", 0, 30, "the beach effect sample to advance"))
+            { Finish(false, _stall.Message); return; }
             // Wait for the F3 rolling window to fill with the live Besaid sample.
             if (++_samples < 240) return;
             long bytes = _runtime.AllocatedBytes;

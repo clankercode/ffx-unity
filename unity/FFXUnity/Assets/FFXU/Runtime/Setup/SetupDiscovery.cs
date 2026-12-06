@@ -121,8 +121,7 @@ namespace FFXU.Runtime.Setup
             for (int i = 1; i < args.Count; i++)
             {
                 if (args[i].Equals("-batchmode", StringComparison.OrdinalIgnoreCase)) return true;
-                foreach (var flag in Boot.SelfEndingFlags)
-                    if (args[i].StartsWith(flag, StringComparison.Ordinal)) return true;
+                if (Boot.IsSelfEndingArg(args[i])) return true;
             }
             return false;
         }

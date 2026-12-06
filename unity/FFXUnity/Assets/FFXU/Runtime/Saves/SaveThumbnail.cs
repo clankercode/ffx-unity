@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Threading.Tasks;
+using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.RenderGraphModule;
@@ -32,7 +33,6 @@ namespace FFXU.Runtime.Saves
         private int _frame = -2, _pending, _trackedFrom = int.MaxValue;
         private SceneStamp _capturedScene;
         private bool _disposed;
-        private byte[] _pixels = Array.Empty<byte>();
         internal bool Tracking { get; private set; }
 
         internal SaveThumbnail() => _pass = new CapturePass(this);
@@ -122,32 +122,42 @@ namespace FFXU.Runtime.Saves
             {
                 AsyncGPUReadback.Request(_small, 0, TextureFormat.RGBA32, result =>
                 {
-                    byte[]? png = null;
+                    NativeArray<byte> copy = default;
                     try
                     {
                         if (!result.hasError && !_disposed)
                         {
-                            // The camera picture's alpha isn't coverage: blended layers and glow leave it below 1, and
-                            // the PNG showed those parts see-through (the owner's quicksaves, 2026-12-04). A thumbnail
-                            // is opaque.
-                            // One buffer for every readback (the readback's own array may be read-only): a freeze
-                            // runs each time the field gives way to a menu, not only on a save. Readbacks complete
-                            // on the main thread, one at a time.
                             var data = result.GetData<byte>();
-                            if (_pixels.Length != data.Length) _pixels = new byte[data.Length];
-                            data.CopyTo(_pixels);
-                            Opaque(_pixels);
-                            png = ImageConversion.EncodeArrayToPNG(_pixels,
-                                UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, Width, Height);
+                            copy = new NativeArray<byte>(data.Length, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+                            NativeArray<byte>.Copy(data, copy);
                         }
                     }
-                    catch (Exception e) { Debug.LogWarning($"Could not encode save thumbnail: {e.Message}"); }
+                    catch (Exception e) { Debug.LogWarning($"Could not read save thumbnail: {e.Message}"); }
                     finally
                     {
-                        completion.TrySetResult(png);
                         --_pending;
                         if (_disposed) ReleaseTexture();
                     }
+                    if (!copy.IsCreated) { completion.TrySetResult(null); return; }
+                    // Lane B129: PNG-encode off the main thread from unmanaged memory so post-open frames never hitch
+                    // or allocate on the managed heap inside EarlyUpdate.UpdateAsyncReadbackManager.
+                    _ = Task.Run(() =>
+                    {
+                        byte[]? png = null;
+                        try
+                        {
+                            // The camera picture's alpha isn't coverage: blended layers and glow leave it below 1, and
+                            // the PNG showed those parts see-through (the owner's quicksaves, 2026-12-04). A thumbnail
+                            // is opaque.
+                            Opaque(copy);
+                            using var encoded = ImageConversion.EncodeNativeArrayToPNG(copy,
+                                UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, Width, Height);
+                            png = encoded.ToArray();
+                        }
+                        catch (Exception e) { Debug.LogWarning($"Could not encode save thumbnail: {e.Message}"); }
+                        finally { copy.Dispose(); }
+                        completion.TrySetResult(png);
+                    });
                 });
             }
             catch (Exception e)
@@ -187,6 +197,11 @@ namespace FFXU.Runtime.Saves
 
         /// <summary>Sets every pixel's alpha (RGBA32's fourth byte) to fully opaque.</summary>
         internal static void Opaque(byte[] rgba)
+        {
+            for (int i = 3; i < rgba.Length; i += 4) rgba[i] = 255;
+        }
+
+        internal static void Opaque(NativeArray<byte> rgba)
         {
             for (int i = 3; i < rgba.Length; i += 4) rgba[i] = 255;
         }

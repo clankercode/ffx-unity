@@ -30,6 +30,8 @@ namespace FFXU.Runtime
 
         private readonly SelfTestInput _input = new SelfTestInput();
         private bool _finished;
+        private int _waitSerial;
+        private readonly SelfTestProgress _stall = new("HotkeyCapture");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -81,6 +83,20 @@ namespace FFXU.Runtime
             GameHost.Instance is { Started: true } host && !host.StartupPackPending && host.View.Current is { } s
             && s.World.PlayerControl && !s.World.Battle && !s.World.MapChange && Ui.Instance is { Pause: { Warm: true } };
 
+        private IEnumerator WaitUntil(Func<bool> condition, string step, double limit = 0)
+        {
+            int serial = ++_waitSerial;
+            while (!condition())
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                bool stalled = limit > 0
+                    ? _stall.Check(now, step, serial, limit, $"{step} to complete")
+                    : _stall.Check(now, step, serial, $"{step} to complete");
+                if (stalled) { Finish(false, _stall.Message); yield break; }
+                yield return null;
+            }
+        }
+
         private IEnumerator Run()
         {
             double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 150);
@@ -90,6 +106,8 @@ namespace FFXU.Runtime
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (now > deadline) { Finish(false, "the field with player control never came"); yield break; }
                 if (GameHost.Instance is { Error: { Length: > 0 } error }) { Finish(false, $"the game failed: {error}"); yield break; }
+                if (_stall.Check(now, "hotkey-capture boot", 0, SelfTestProgress.BootStallSeconds, "the field with player control"))
+                { Finish(false, _stall.Message); yield break; }
                 if (Ready()) { if (readySince < 0) readySince = now; } else readySince = -1;
                 if (readySince >= 0 && now - readySince > 1.5) break;
                 yield return null;
@@ -137,12 +155,8 @@ namespace FFXU.Runtime
             // 1. Open debug launcher with ~ and walk to Room graph via keyboard.
             Say("in field; opening debug launcher via ~");
             yield return Tap(Key.Backquote);
-            double began = Time.realtimeSinceStartupAsDouble;
-            while (!launcher.IsOpen)
-            {
-                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "~ did not open debug launcher"); yield break; }
-                yield return null;
-            }
+            yield return WaitUntil(() => launcher.IsOpen, "the debug launcher to open");
+            if (_finished) yield break;
 
             int entries = LauncherEntries.Entries.Count;
             int steps = 0;
@@ -154,32 +168,20 @@ namespace FFXU.Runtime
             if ((uint)launcher.Cursor >= (uint)entries || LauncherEntries.Entries[launcher.Cursor].Id != "room-graph")
             { Finish(false, "could not navigate debug launcher to 'room-graph'"); yield break; }
             yield return Tap(Key.Enter);
-
-            began = Time.realtimeSinceStartupAsDouble;
-            while (!graph.IsOpen)
-            {
-                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "Enter did not open Room graph"); yield break; }
-                yield return null;
-            }
-            began = Time.realtimeSinceStartupAsDouble;
-            while (graph.IsLoading || graph.Model == null || graph.Layout == null)
-            {
-                if (!string.IsNullOrEmpty(graph.LoadError)) { Finish(false, $"room graph load error: {graph.LoadError}"); yield break; }
-                if (Time.realtimeSinceStartupAsDouble - began > LoadLimit) { Finish(false, "room graph load timed out"); yield break; }
-                yield return null;
-            }
+            yield return WaitUntil(() => graph.IsOpen, "the Room graph to open");
+            if (_finished) yield break;
+            yield return WaitUntil(() => !string.IsNullOrEmpty(graph.LoadError) || !(graph.IsLoading || graph.Model == null || graph.Layout == null),
+                "the Room graph to load", LoadLimit);
+            if (_finished) yield break;
+            if (!string.IsNullOrEmpty(graph.LoadError)) { Finish(false, $"room graph load error: {graph.LoadError}"); yield break; }
             if (!host.Captured || host.HotkeysFree)
             { Finish(false, $"expected captured/blocked hotkeys while room graph open (captured={host.Captured}, free={host.HotkeysFree})"); yield break; }
             Say("ok   room graph open and capturing input");
 
             // 2. Focus search via /, then type "m-" and press R3, F8, F9 through InputSystem devices.
             yield return Tap(Key.Slash);
-            began = Time.realtimeSinceStartupAsDouble;
-            while (graph.InputState != RoomGraphInputState.Search)
-            {
-                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "/ did not focus room graph search"); yield break; }
-                yield return null;
-            }
+            yield return WaitUntil(() => graph.InputState == RoomGraphInputState.Search, "the Room graph search to take focus");
+            if (_finished) yield break;
             if (!FfxuKeys.TextFieldFocused())
             { Finish(false, "FfxuKeys.TextFieldFocused() was false while search TextField had focus"); yield break; }
 
@@ -250,18 +252,15 @@ namespace FFXU.Runtime
 
             // 3. First Esc exits search; second Esc closes graph while holding M (verifies held-key release block).
             yield return Tap(Key.Escape);
-            began = Time.realtimeSinceStartupAsDouble;
-            while (graph.InputState == RoomGraphInputState.Search)
-            {
-                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "first Esc did not leave search"); yield break; }
-                yield return null;
-            }
+            yield return WaitUntil(() => graph.InputState != RoomGraphInputState.Search, "the first Esc to leave search");
+            if (_finished) yield break;
 
             // Hold M while pressing and releasing Escape to close the graph.
             Press(Key.M, Key.Escape);
             yield return _input.WaitSeconds(SelfTestInput.DefaultHoldSeconds);
             Press(Key.M);
-            yield return _input.WaitUntil(() => !graph.IsOpen && !RoomGraphView.Open && !host.Captured, StepLimit);
+            yield return WaitUntil(() => !graph.IsOpen && !RoomGraphView.Open && !host.Captured, "the Room graph to close and release capture");
+            if (_finished) yield break;
             if (graph.IsOpen || RoomGraphView.Open || host.Captured)
             { Finish(false, "second Esc did not close room graph / release capture"); yield break; }
             // Keep M held for a short real-time window after release: room map must NOT open from the held key.
@@ -274,32 +273,20 @@ namespace FFXU.Runtime
 
             // 4. Fresh M press now opens the room map again.
             yield return Tap(Key.M);
-            began = Time.realtimeSinceStartupAsDouble;
-            while (!roomMap.State.HoldsGame)
-            {
-                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "fresh M after closing graph did not open room map"); yield break; }
-                yield return null;
-            }
+            yield return WaitUntil(() => roomMap.State.HoldsGame, "the fresh M press to open the room map");
+            if (_finished) yield break;
             Say("ok   fresh M opened room map");
 
             // Cleanly close room map before checking Settings > Controls key binding.
             yield return Tap(Key.Escape);
-            began = Time.realtimeSinceStartupAsDouble;
-            while (roomMap.State.HoldsGame || host.Captured)
-            {
-                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "Esc did not close room map"); yield break; }
-                yield return null;
-            }
+            yield return WaitUntil(() => !roomMap.State.HoldsGame && !host.Captured, "Esc to close the room map");
+            if (_finished) yield break;
 
             // 5. Open Settings with F10, walk to Controls and start a key bind via keyboard: F7 must stay quiet.
             var ui = Ui.Instance!;
             yield return Tap(Key.F10);
-            began = Time.realtimeSinceStartupAsDouble;
-            while (ui.Pause.Screen != "Options")
-            {
-                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, $"F10 did not open Settings (screen '{ui.Pause.Screen}')"); yield break; }
-                yield return null;
-            }
+            yield return WaitUntil(() => ui.Pause.Screen == "Options", "F10 to open Settings");
+            if (_finished) yield break;
             for (int step = 0; step < 10 && ui.Pause.Options.Category != OptionsPanel.ControlsPage; step++)
                 yield return Tap(Key.DownArrow);
             if (ui.Pause.Options.Category != OptionsPanel.ControlsPage)
@@ -310,12 +297,8 @@ namespace FFXU.Runtime
             if (ui.Pause.Options.SelectedColumnForTest < 0)
             { Finish(false, "could not navigate Controls rows to a binding row"); yield break; }
             yield return Tap(Key.Enter);      // start waiting for a key bind
-            began = Time.realtimeSinceStartupAsDouble;
-            while (!ui.Pause.Options.Editing)
-            {
-                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "Enter on Controls row did not start key-bind capture"); yield break; }
-                yield return null;
-            }
+            yield return WaitUntil(() => ui.Pause.Options.Editing, "Controls key-bind capture to start");
+            if (_finished) yield break;
 
             bool lookBeforeBind = LiveLook.Classic;
             yield return Tap(Key.F7);
@@ -327,12 +310,8 @@ namespace FFXU.Runtime
             // Cancel bind and close Settings via Escape.
             for (int step = 0; step < 6 && ui.Pause.Blocking; step++)
                 yield return Tap(Key.Escape);
-            began = Time.realtimeSinceStartupAsDouble;
-            while (ui.Pause.Blocking)
-            {
-                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "Esc did not close Settings"); yield break; }
-                yield return null;
-            }
+            yield return WaitUntil(() => !ui.Pause.Blocking, "Esc to close Settings");
+            if (_finished) yield break;
 
             if (!LiveLook.Pinned)
             {

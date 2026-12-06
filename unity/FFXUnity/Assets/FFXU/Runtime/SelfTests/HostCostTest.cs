@@ -31,12 +31,36 @@ namespace FFXU.Runtime
         private bool _started;
         private double _lastInput;
         private ClipWriter? _clip;
+        private readonly SelfTestProgress _stall = new("HostCost");
+        private string _stage = "host-cost start", _stageWait = "the host-cost setup";
+        private double _stageLimit = 60;
+        private int _stageVersion;
+        private bool _finished;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
             if (GameSettings.Arg("selftest-host-cost") is not { Length: > 0 } plan || GameHost.Instance == null) return;
             new GameObject("Host cost check").AddComponent<HostCostTest>()._plan = plan;
+        }
+
+        private void Stage(string stage, double limit, string waiting)
+        {
+            _stage = stage;
+            _stageLimit = limit;
+            _stageWait = waiting;
+            _stageVersion++;
+        }
+
+        private IEnumerator Watch()
+        {
+            while (!_finished)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (_stall.Check(now, _stage, _stageVersion, _stageLimit, _stageWait))
+                { Finish(false, _stall.Message); yield break; }
+                yield return null;
+            }
         }
 
         private void Update()
@@ -60,6 +84,8 @@ namespace FFXU.Runtime
 
         private IEnumerator Run(GameHost host)
         {
+            StartCoroutine(Watch());
+            Stage("host-cost first save", 60, "the first developer save to settle");
             double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 240);
             bool Late() => Time.realtimeSinceStartupAsDouble > deadline;
             var game = host.Game!;
@@ -92,6 +118,7 @@ namespace FFXU.Runtime
                     yield break;
                 }
                 game.SetSpeed(1);
+                Stage($"host-cost {entry} load", 60, "the requested developer save to settle");
                 if (save != loaded || (!battle && host.View.Current is { World: { Battle: true } }))
                 {
                     if (!game.RequestDevSave(save)) { Finish(false, $"developer save {save} was refused: {game.LastError}"); yield break; }
@@ -103,6 +130,7 @@ namespace FFXU.Runtime
                 }
                 if (battle && host.View.Current is { World: { Battle: false } })
                 {
+                    Stage($"host-cost {entry} battle", 60, "the battle to start");
                     var b = (GameSettings.Arg("host-cost-battle") ?? "3,0,0").Split(',');
                     if (b.Length != 3 || !int.TryParse(b[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int field)
                         || !int.TryParse(b[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int group)
@@ -120,6 +148,7 @@ namespace FFXU.Runtime
                 game.SetSpeed(speed);
                 yield return Wait(.75, () => Fight(host));
                 string name = FormattableString.Invariant($"save{save}{(battle ? "b" : "")}-x{speed:0.##}");
+                Stage($"host-cost {name} measure", Math.Max(15, seconds + 10), "the host-cost measurement");
                 var measured = new List<string>();
                 yield return Measure(host, name, seconds, measured);
                 string line = measured.Count > 0 ? measured[0] : "";
@@ -201,6 +230,7 @@ namespace FFXU.Runtime
 
         private void Finish(bool pass, string why)
         {
+            _finished = true;
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} (host-cost: {why})");
             StartCoroutine(Quit(pass));
         }
