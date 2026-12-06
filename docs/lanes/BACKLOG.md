@@ -895,6 +895,15 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     - EditMode test: F7 while Settings is closed, then `Show`: the Game/Graphics rows show the new look's labels.
     - Isolated 20-38 ms player-loop frames away from any press (about 1 in 2200 frames, both looks, pinned too):
       not from this lane; worth a profile.
+    - F12 panel: the "Host memory" status line runs past the panel's right edge at 2580×1343 (seen in B101's after-f12
+      picture, 2026-12-06): wrap it or split it over two lines (`Runtime/Debug/StateOverlay.cs`).
+    - B87 portrait-outline review follow-ups (2026-12-06): skip a portrait cell's redraw when paused or nothing changed,
+      and work out fiend pose/framing once per game update (`BattlePortraits.cs:565-637`); separate alpha blend for
+      overlapping glass in `ClassicCharacter.shader:54`; `Ui.OnDestroy` should dispose the battle HUD's portraits too
+      (`Ui.cs:222,852`).
+    - Room foliage and moss shader variants aren't warmed (from B83's review, 2026-12-06): since B83 sets foliage up
+      over several frames, `LiveLookWarmup.CheckRoom` (`LiveLookWarmup.cs:153-173`) runs before `FoliageRuntime.Ready`
+      and skips `FFXU/Foliage/Map` and `FFXU/Flora/MossMap`. Wait for `FoliageRuntime.Ready` (or its reveal) first.
   - The wipe view: designed in `docs/dev-tools.md`, not built.
   - Settings › Game rows for remaster parts (KO'd fighters, Item pickups) say "(Classic look)" in Classic: done by
     B75.
