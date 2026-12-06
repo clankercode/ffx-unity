@@ -20,3 +20,5 @@ Reviewed `d7fa7ee0` (merged `ffxu-dev` at `9fe2c277`, head `84a298eb`). Six real
 ## Follow-ups
 
 - None blocking. Documented limit: until every active lane merges B125, a concurrent pre-B125 EditMode run (or a live player on the default data folder) writing `settings.json` directly can still trip the real-data snapshot.
+
+Merged ffxu-dev at 67e3ad3f (B122 fire tests kept with the look pin); IntroFireTests|FireCatalogue|RealDataIsolationTests 38/38.
