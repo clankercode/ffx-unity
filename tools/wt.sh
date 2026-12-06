@@ -7,7 +7,8 @@
 #   tools/wt.sh new <lane> [base]   create ../ffx-unity-wt/<lane> on lane/<lane> from base (ffxu-dev)
 #   tools/wt.sh sync <lane>         merge ffxu-dev into the lane's branch (in its worktree)
 #   tools/wt.sh land <lane> [commit] merge lane/<lane> (or one of its commits) into ffxu-dev (the lead runs it)
-#   tools/wt.sh rm <lane>           remove the worktree (the branch stays until it has landed)
+#   tools/wt.sh rm <lane>           keep .scratch/<lane>/ in .scratch/landed/<lane>/, remove the worktree
+#                                   (the branch stays until it has landed)
 #   tools/wt.sh list
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -15,7 +16,7 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 main=$(cd -- "$(git -C "$here" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)
 wt_root="$(dirname -- "$main")/$(basename -- "$main")-wt"
 integration=ffxu-dev
-usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 lane_ok() { [[ $1 =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]] || { printf 'Lane names: lowercase, digits, dashes.\n' >&2; exit 2; }; }
 
 # A new lane's first check should not import the whole project. Seed the ignored Library and, when they are
@@ -70,6 +71,18 @@ seed_project_files() {
     fi
 }
 
+# Before a worktree goes, keep the lane's own run folder (.scratch/<lane>/: prompt, report, review, logs,
+# pictures) in the main tree's .scratch/landed/<lane>/. Only that folder: a worktree's .scratch also holds
+# every earlier lane's tracked REPORT/REVIEW copies, the Unity Library seed and build caches, which copying
+# the whole .scratch duplicated into six landed folders (2026-12-07). Files already kept are not overwritten.
+keep_evidence() {
+    local src="$dir/.scratch/$lane" dst="$main/.scratch/landed/$lane"
+    [[ -d $src ]] || { printf 'Evidence: no %s; nothing kept.\n' "$src"; return 0; }
+    mkdir -p -- "$dst"
+    rsync -a --ignore-existing -- "$src/" "$dst/" \
+        || { printf 'Evidence: copying %s failed; the worktree is kept.\n' "$src" >&2; exit 1; }
+    printf 'Evidence: %s -> %s (%s)\n' "$src" "$dst" "$(du -sh -- "$dst" | cut -f1)"
+}
 
 case ${1:-} in
     new)
@@ -145,6 +158,7 @@ case ${1:-} in
             printf '%s has uncommitted or untracked files (git status); commit or remove them first.\n' "$dir" >&2
             exit 1
         fi
+        keep_evidence
         git -C "$main" worktree remove --force "$dir"
         if git -C "$main" merge-base --is-ancestor "lane/$lane" "$integration"; then
             git -C "$main" branch -d "lane/$lane"
