@@ -134,10 +134,118 @@ namespace FFXU.Interop
         /// <summary>Copies the newest pair; omit copying its previous packet when already decoded.</summary>
         public SnapshotPair SnapshotsHeld(ref byte[] previous, ref byte[] current, long alreadyDecoded = -1)
         {
-            JsonUtility.FromJsonOverwrite(ReadText(_snapshotResult), _timing);
+            ReadSnapshotTiming(_timing);
             int currentLength = CopyInto(_curr, ref current);
             int previousLength = _timing.previous_update == alreadyDecoded ? 0 : CopyInto(_prev, ref previous);
             return new SnapshotPair(_timing, previousLength, currentLength);
+        }
+
+        private void ReadSnapshotTiming(SnapshotTiming into)
+        {
+            var pool = ArrayPool<byte>.Shared;
+            var buffer = pool.Rent(1024);
+            try
+            {
+                while (true)
+                {
+                    buffer[0] = 0;
+                    int length = ffxu_snapshots_held(_game, out _prev, out _curr, buffer, (uint)buffer.Length);
+                    if (length < 0) throw new InvalidOperationException(ErrorText(buffer, "native text call failed"));
+                    if (length < buffer.Length)
+                    {
+                        if (!TryParseTiming(buffer.AsSpan(0, length), into))
+                            JsonUtility.FromJsonOverwrite(Encoding.UTF8.GetString(buffer, 0, length), into);
+                        return;
+                    }
+                    var larger = pool.Rent(checked(length + 1));
+                    pool.Return(buffer);
+                    buffer = larger;
+                }
+            }
+            finally { pool.Return(buffer); }
+        }
+
+        private static readonly byte[] KUpdate = Encoding.ASCII.GetBytes("\"update\":");
+        private static readonly byte[] KPrevUpdate = Encoding.ASCII.GetBytes("\"previous_update\":");
+        private static readonly byte[] KTimestamp = Encoding.ASCII.GetBytes("\"timestamp_usec\":");
+        private static readonly byte[] KAge = Encoding.ASCII.GetBytes("\"age\":");
+        private static readonly byte[] KInterval = Encoding.ASCII.GetBytes("\"interval\":");
+
+        public static bool TryParseTiming(
+            ReadOnlySpan<byte> json,
+            out long update,
+            out long previousUpdate,
+            out long timestampUsec,
+            out double age,
+            out double interval)
+        {
+            update = previousUpdate = timestampUsec = 0;
+            age = interval = 0;
+            while (json.Length > 0 && IsJsonSpace(json[0])) json = json.Slice(1);
+            while (json.Length > 0 && IsJsonSpace(json[json.Length - 1])) json = json.Slice(0, json.Length - 1);
+            if (json.Length < 2 || json[0] != (byte)'{' || json[json.Length - 1] != (byte)'}')
+                return false;
+            if (!TryFieldInt64(json, KUpdate, out long u)
+                || !TryFieldInt64(json, KPrevUpdate, out long pu)
+                || !TryFieldInt64(json, KTimestamp, out long ts)
+                || !TryFieldDouble(json, KAge, out double a)
+                || !TryFieldDouble(json, KInterval, out double iv))
+                return false;
+            update = u;
+            previousUpdate = pu;
+            timestampUsec = ts;
+            age = a;
+            interval = iv;
+            return true;
+        }
+
+        private static bool TryParseTiming(ReadOnlySpan<byte> json, SnapshotTiming into)
+        {
+            if (!TryParseTiming(json, out long u, out long pu, out long ts, out double age, out double interval))
+                return false;
+            into.update = u;
+            into.previous_update = pu;
+            into.timestamp_usec = ts;
+            into.age = age;
+            into.interval = interval;
+            return true;
+        }
+
+        private static bool IsJsonSpace(byte b) =>
+            b == (byte)' ' || b == (byte)'\t' || b == (byte)'\r' || b == (byte)'\n';
+
+        private static bool IsJsonValueEnd(byte b) =>
+            b == (byte)',' || b == (byte)'}' || IsJsonSpace(b);
+
+        private static bool TryFieldInt64(ReadOnlySpan<byte> json, ReadOnlySpan<byte> key, out long value)
+        {
+            int i = json.IndexOf(key);
+            if (i < 0) { value = 0; return false; }
+            var tail = json.Slice(i + key.Length);
+            while (tail.Length > 0 && IsJsonSpace(tail[0])) tail = tail.Slice(1);
+            if (!System.Buffers.Text.Utf8Parser.TryParse(tail, out value, out int consumed)
+                || consumed <= 0 || consumed >= tail.Length || !IsJsonValueEnd(tail[consumed]))
+            {
+                value = 0;
+                return false;
+            }
+            return true;
+        }
+
+        private static bool TryFieldDouble(ReadOnlySpan<byte> json, ReadOnlySpan<byte> key, out double value)
+        {
+            int i = json.IndexOf(key);
+            if (i < 0) { value = 0; return false; }
+            var tail = json.Slice(i + key.Length);
+            while (tail.Length > 0 && IsJsonSpace(tail[0])) tail = tail.Slice(1);
+            if (!System.Buffers.Text.Utf8Parser.TryParse(tail, out value, out int consumed)
+                || consumed <= 0 || consumed >= tail.Length || !IsJsonValueEnd(tail[consumed])
+                || !double.IsFinite(value))
+            {
+                value = 0;
+                return false;
+            }
+            return true;
         }
 
         public SnapshotPair Snapshots(ref byte[] previous, ref byte[] current) => SnapshotsHeld(ref previous, ref current);

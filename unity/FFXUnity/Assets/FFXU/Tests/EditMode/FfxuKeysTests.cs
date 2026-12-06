@@ -11,6 +11,16 @@ namespace FFXU.Tests
 {
     public sealed class FfxuKeysTests
     {
+        // The Controls page tests use the game's and FFXU's default bindings; pin them instead of the machine's rebinds.
+        [SetUp]
+        public void DefaultBindings()
+        {
+            var prefs = UserSettings.Current;
+            prefs.Keys = Array.Empty<int>();
+            prefs.PadButtons = Array.Empty<int>();
+            prefs.FfxuKeyBindings = Array.Empty<FfxuKeyBinding>();
+        }
+
         [Test]
         public void TheTableHasEveryActionOnceInOrderWithUniqueIds()
         {
