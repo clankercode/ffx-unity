@@ -534,8 +534,12 @@ namespace FFXU.Runtime.Looks
                     int fm = bp.Length > 2 ? int.Parse(bp[2], System.Globalization.CultureInfo.InvariantCulture) : 0;
                     if (GameHost.Instance?.Game?.RequestBattle(f, g, fm) != true) { Finish(false, $"battle {GameSettings.Arg("battle")} refused"); yield break; }
                     while (!Late() && !(GameHost.Instance is { Started: true } h && h.View.Current is { World: { Battle: true } }
-                        && UI.Ui.Instance is { BattleHudShown: true } uiWait && uiWait.Battle is { PanelOpen: true })) yield return null;
-                    if (Late()) { Finish(false, "battle command window never opened"); yield break; }
+                        && UI.Ui.Instance is { BattleHudShown: true })) yield return null;
+                    if (Late()) { Finish(false, "battle never started"); yield break; }
+                    // Wait up to 8 s for the command window to open (scripted tutorial battles like 8,0,4 may hold on intro lines).
+                    double panelWait = Time.realtimeSinceStartupAsDouble + 8.0;
+                    while (!Late() && Time.realtimeSinceStartupAsDouble < panelWait
+                        && UI.Ui.Instance?.Battle is not { PanelOpen: true }) yield return null;
                 }
                 else
                 {
