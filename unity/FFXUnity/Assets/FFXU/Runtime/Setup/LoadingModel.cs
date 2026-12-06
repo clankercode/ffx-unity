@@ -299,4 +299,74 @@ namespace FFXU.Runtime.Setup
             return -1;
         }
     }
+
+    /// <summary>
+    /// Decides whether <see cref="LoadingScreen"/> should count a wait on the current frame (lane B106).
+    /// The loading screen shows only when the player would otherwise look at a frozen or empty world between two
+    /// rooms: never while the welcome, a movie, or the battle results screen (including its closing backdrop fade)
+    /// covers the screen, and never when returning from a battle arena (<c>/btlmap/</c>) back to the same field room
+    /// (<c>/map/</c>) shown before the battle (victory, flee, or a battle-end cutscene in the same room). Real room
+    /// changes (a door, a warp, a save load, a story battle leading to a different room, or game over to a cold room)
+    /// still wait once no covering screen is up. The return to the pre-battle room is let off only for
+    /// <see cref="ReturnGrace"/> of uncovered time: a restore that runs on (a slow import, a room-load hold, a save of
+    /// the same room loaded from a battle) counts as a wait after that, so the screen still comes up instead of a
+    /// frozen battle frame.
+    /// </summary>
+    public sealed class LoadingWaitRule
+    {
+        /// <summary>Uncovered seconds a return to the pre-battle room may take before it counts as a wait.</summary>
+        public const double ReturnGrace = 0.5;
+        private string _preBattleField = "";
+        private double _returnSince = -1;
+
+        /// <summary>The field room remembered from before the current or most recent battle, if any.</summary>
+        public string PreBattleField => _preBattleField;
+
+        public static bool IsBattleLevel(string? level) =>
+            !string.IsNullOrEmpty(level) && level.StartsWith("/btlmap/", StringComparison.OrdinalIgnoreCase);
+
+        public static bool IsFieldLevel(string? level) =>
+            !string.IsNullOrEmpty(level) && level.StartsWith("/map/", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Evaluates whether the loading screen should wait on this frame and updates the remembered pre-battle field.
+        /// </summary>
+        public bool ShouldWait(
+            string? shownLevel,
+            string? targetLevel,
+            bool isMapLevel,
+            bool inBattle,
+            bool resultsCovering,
+            bool setupCovering,
+            bool movieCovering,
+            double now = 0)
+        {
+            string shown = shownLevel ?? "";
+            string target = targetLevel ?? "";
+            bool same = shown == target;
+
+            // Remember the field room shown outside battle so returning to that same room never flashes.
+            // A battle arena or an active battle never overwrites the remembered pre-battle field.
+            if (same && !inBattle && IsFieldLevel(shown))
+                _preBattleField = shown;
+
+            if (same || !isMapLevel || setupCovering || movieCovering || resultsCovering)
+            {
+                _returnSince = -1;
+                return false;
+            }
+
+            // Returning from a battle arena back to the same field room: victory (even if results closed early at
+            // high speed), flee (no results screen), or a battle-end cutscene in the same room. Only for a short
+            // uncovered time: a restore that runs on is a real wait.
+            if (IsBattleLevel(shown) && IsFieldLevel(target) && _preBattleField.Length > 0 && target == _preBattleField)
+            {
+                if (_returnSince < 0) _returnSince = now;
+                return now - _returnSince >= ReturnGrace;
+            }
+
+            _returnSince = -1;
+            return true;
+        }
+    }
 }

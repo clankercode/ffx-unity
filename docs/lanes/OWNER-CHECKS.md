@@ -656,6 +656,35 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     nearer fog) or Off. Classic is unchanged. Pick a look in the gallery
     (http://xsm:10435/ffxu/underwater-2/index.html) or here.
     Result:
+96. **Damage numbers on Sin's Fin, and a UI width choice for wide screens** (lane B84 `battle-hud`; landed
+    9bf27aaf; next build). On very large or displaced targets (Sin's Fin, your save 69) the damage numbers were
+    buried off the bottom of the screen; now they sit on the visible body, and hits off screen or behind the camera
+    are pulled inside the edges. Settings › Display › "UI layout": Full width (default, as now), Wide HUD with 21:9
+    menus, a 21:9 box, or a 16:9 box. Try save 69 (Wakka's Attack, Lulu's Thunder) in both looks, and each layout
+    on your wide screen.
+    Result:
+97. **Kilika dock: the cutscene starts in view, not behind "Preparing the next area"** (lane B95 `load-hold`; landed
+    95a39a1f; next build). Arriving at Kilika (your saves 71 and 72), the dock cutscene used to play its first ~2.7 s
+    (camera pan, voices) behind the loading screen. Now the game waits for the room before it starts, and nearby rooms
+    are loaded ahead of time, so the room shows at the cutscene's first frames (save 71: 7.6 s → 0.4 s after the
+    room change; save 72: 5.3 s → 2.1 s). Try saves 71 and 72 and a few room changes: do cutscenes start in view? Any
+    new pause or stutter at a room change? Known: on a preloaded room the game may run a few frames (with sound)
+    behind the old room's picture.
+    Result:
+98. **Shops: an FFXU shop window you can click** (lane B102 `shop`; landed ca760ab0; next build). Item and weapon
+    shops now open in FFXU's own window (Remastered and Classic): Buy / Sell tabs, rows with price and how many you
+    hold, the amount window, the compare pane for gear, and "Equip it now?". Click a row to buy or sell; the game
+    still does every buy and sell itself (FFXU never writes gil or items), and keyboard and pad work as before. Try
+    the Kilika weapon shop (your quick save 23), O'aka, and Rin: does it read well, and does any click do something
+    you didn't ask for? Known: not yet tried at Wantz.
+    Result:
+99. **No loading screen flashing up at a battle's end** (lane B106 `results-load-flash`; landed d21c7d6f; next build).
+    After a battle, "Preparing the next area" used to flash up over the results screen or on the way back to the
+    room (5 of 10 battles). Now it stays hidden while the results cover the screen and for half a second on the way
+    back; a slower return (a first visit, ×4) still shows it after about a second instead of a frozen battle picture.
+    Fight a few battles at ×1 and ×4, win and flee, both looks: any flash left? Known: a story battle that ends in
+    another room and a game over were checked in tests only.
+    Result:
 
 ## Done
 

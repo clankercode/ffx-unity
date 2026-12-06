@@ -9,7 +9,12 @@ using System.Threading.Tasks;
 using System.Collections.Generic;
 using FFXU.Interop;
 using GLTFast;
+using GLTFast.Addons;
+using GLTFast.Logging;
+using GLTFast.Materials;
+using Unity.Collections;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 
 namespace FFXU.Runtime
@@ -26,6 +31,8 @@ namespace FFXU.Runtime
         internal TextureFetcher TextureRequests => _textures;
         /// <summary>The textures this library reads as it loads a model (B8's loading screen lists them). Main thread.</summary>
         internal Setup.LoadLog Log { get; } = new();
+        /// <summary>Optional diagnostics hook for map load stages (null outside self-checks).</summary>
+        internal static Action<string, string, string>? MapTrace;
         public bool Open { get; }
         public (int Ready, int Failed, int Waiting) Counts => (_paths.Count, _errors.Count, _pending.Count);
 
@@ -47,7 +54,11 @@ namespace FFXU.Runtime
                 if (!string.IsNullOrEmpty(d.path))
                 {
                     _paths[key] = d.path;
-                    if (d.kind == "map") Debug.Log($"ffx: classic map {d.name} imported at {Time.realtimeSinceStartupAsDouble:F2}s");
+                    if (d.kind == "map")
+                    {
+                        Debug.Log($"ffx: classic map {d.name} imported at {Time.realtimeSinceStartupAsDouble:F2}s");
+                        MapTrace?.Invoke("imported", d.name, d.path);
+                    }
                 }
                 else
                 {
@@ -62,10 +73,13 @@ namespace FFXU.Runtime
             if (_paths.TryGetValue(key, out var path)) return path;
             if (!Open || _errors.Contains(key) || !_pending.Add(key)) return null;
             if (quiet) _quiet.Add(key);
+            if (kind == "map") MapTrace?.Invoke("import-request", name, "");
             if (!_game.ClassicRequest(kind, name)) { _pending.Remove(key); _errors.Add(key); }
             return null;
         }
         public bool Failed(string kind, string name) => _errors.Contains((kind, name));
+        internal bool HasPath(string kind, string name) => _paths.ContainsKey((kind, name));
+        internal bool HasPending(string kind, string name) => _pending.Contains((kind, name));
 
         /// <summary>The loaded model <c>kind name</c> if this library already holds it; never starts an import (B8's showcase).</summary>
         internal Asset? Held(string kind, string name) =>
@@ -85,12 +99,14 @@ namespace FFXU.Runtime
         /// is shown or kept (gd-ffx frees a map's scene with its resources when it is dropped). The
         /// characters' imports stay: their models are pooled across maps.
         /// </summary>
-        internal void Unload(string kind, string name)
+        internal bool Unload(string kind, string name)
         {
             var key = (kind, name);
-            if (!_assets.TryGetValue(key, out var task) || !task.IsCompleted) return;
+            if (!_assets.TryGetValue(key, out var task)) return true;
+            if (!task.IsCompleted) return false;
             _assets.Remove(key);
             if (task.IsCompletedSuccessfully) task.Result?.Dispose();
+            return true;
         }
 
         private async Task<Asset?> LoadFile(string path, string kind, string name, CancellationToken cancel)
@@ -101,33 +117,39 @@ namespace FFXU.Runtime
             // the screen lists Unity's read of the model too (its glTF and pictures), after the native import
             Log.Note(kind, name, "running");
             double began = Time.realtimeSinceStartupAsDouble;
+            if (kind == "map") MapTrace?.Invoke("read-start", name, "");
             try
             {
                 var extras = await Task.Run(() => GltfExtras.Read(path), cancel);
                 names = TextureNames(extras, kind, name);
                 foreach (var n in names) if (n != null) Log.Note("texture", n, "asked");
-                import = new GltfImport();
-                if (!await import.Load(new Uri(path), new ImportSettings { NodeNameMethod = NameImportMethod.Original }, cancel))
-                    throw new InvalidDataException("glTFast could not load the model");
-                asset = new Asset(import, extras, kind, name, _textures);
-                using var file = new BinaryReader(File.OpenRead(path));
-                for (int i = 0; i < extras.TextureImages.Length; i++)
+                var defer = new BudgetDeferAgent(kind == "map" || kind == "map2d" ? 0.014 : 0.004);
+                import = new GltfImport(deferAgent: defer, materialGenerator: NoopMaterialGenerator.Instance);
+                import.AddImportAddonInstance(new ClassicTextureLoader(Log, names, extras.Images.Length));
+                var settings = new ImportSettings
                 {
-                    var image = extras.TextureImages[i];
-                    if (image < 0 || image >= extras.Images.Length || extras.ImageBytes(file, image) is not { } png) { Note(names, i, "failed"); continue; }
-                    Note(names, i, "running");
-                    var tex = new Texture2D(2, 2, TextureFormat.RGBA32, true, true);
-                    if (!ImageConversion.LoadImage(tex, png, true)) { UnityEngine.Object.Destroy(tex); Note(names, i, "failed"); continue; }
-                    Note(names, i, "done");
-                    var source = import.GetTexture(i);
-                    if (source != null) { tex.wrapModeU = source.wrapModeU; tex.wrapModeV = source.wrapModeV; tex.filterMode = source.filterMode; }
-                    tex.anisoLevel = 4;
-                    asset.Textures.Add(i, tex);
-                    if (i % 8 == 7) await Awaitable.NextFrameAsync(cancel);
+                    NodeNameMethod = NameImportMethod.Original,
+                    GenerateMipMaps = true,
+                    AnisotropicFilterLevel = 4,
+                };
+                if (!await import.Load(new Uri(path), settings, cancel))
+                    throw new InvalidDataException("glTFast could not load the model");
+                int loadedTextures = 0;
+                for (int i = 0; i < names.Length; i++)
+                {
+                    bool has = import.GetTexture(i) != null;
+                    if (has) loadedTextures++;
+                    if (names[i] is { } n && Log.Unfinished("texture", n))
+                        Log.Note("texture", n, has ? "done" : "failed");
                 }
+                asset = new Asset(import, extras, kind, name, _textures);
                 Log.Note(kind, name, "done");
                 if (kind == "map")
-                    Debug.Log($"ffx: classic map {name} read in {Time.realtimeSinceStartupAsDouble - began:F2}s ({asset.Textures.Count} textures) at {Time.realtimeSinceStartupAsDouble:F2}s");
+                {
+                    double took = Time.realtimeSinceStartupAsDouble - began;
+                    Debug.Log($"ffx: classic map {name} read in {took:F2}s ({loadedTextures} textures) at {Time.realtimeSinceStartupAsDouble:F2}s");
+                    MapTrace?.Invoke("read-done", name, $"{took:F3}s ({loadedTextures} textures)");
+                }
                 return asset;
             }
             catch (Exception e)
@@ -158,9 +180,134 @@ namespace FFXU.Runtime
             return names;
         }
 
-        private void Note(string?[] names, int index, string state)
+        private sealed class BudgetDeferAgent : IDeferAgent
         {
-            if (index < names.Length && names[index] is { } n) Log.Note("texture", n, state);
+            private readonly double _budgetSeconds;
+            private int _frame = -1;
+            private double _start;
+
+            internal BudgetDeferAgent(double budgetSeconds) => _budgetSeconds = budgetSeconds;
+
+            private double Elapsed()
+            {
+                int f = Time.frameCount;
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (f != _frame) { _frame = f; _start = now; }
+                return now - _start;
+            }
+
+            public bool ShouldDefer() => Application.isPlaying && Elapsed() >= _budgetSeconds;
+            public bool ShouldDefer(float duration) => Application.isPlaying && Elapsed() + duration >= _budgetSeconds;
+            public Task BreakPoint() => ShouldDefer() ? YieldOnce() : Task.CompletedTask;
+            public Task BreakPoint(float duration) => ShouldDefer(duration) ? YieldOnce() : Task.CompletedTask;
+
+            private static async Task YieldOnce() => await Task.Yield();
+        }
+
+        private sealed class NoopMaterialGenerator : IMaterialGenerator
+        {
+            internal static readonly NoopMaterialGenerator Instance = new();
+            public UnityEngine.Material GetDefaultMaterial(bool pointsSupport = false) => null!;
+            public UnityEngine.Material GenerateMaterial(GLTFast.Schema.MaterialBase gltfMaterial, IGltfReadable gltf, bool pointsSupport = false) => null!;
+            public void SetLogger(ICodeLogger logger) { }
+        }
+
+        private readonly struct DecodedImage
+        {
+            internal readonly int Width, Height;
+            internal readonly byte[]? Rgba;
+            internal DecodedImage(int width, int height, byte[] rgba) { Width = width; Height = height; Rgba = rgba; }
+        }
+
+        /// <summary>
+        /// Lane B95: decodes embedded glTF PNGs once, in parallel on worker threads into linear RGBA32 textures,
+        /// removing both glTFast's throwaway sRGB decode and the second main-thread ImageConversion pass.
+        /// </summary>
+        private sealed class ClassicTextureLoader : ImportAddonInstance, ITextureImageLoader
+        {
+            private readonly Setup.LoadLog _log;
+            private readonly string?[] _names;
+            private readonly int _imageCount;
+            private readonly HashSet<int> _seenImages = new();
+            private readonly Queue<string?> _loadNames = new();
+            private int _probeIndex;
+
+            internal ClassicTextureLoader(Setup.LoadLog log, string?[] names, int imageCount)
+            {
+                _log = log;
+                _names = names;
+                _imageCount = imageCount;
+            }
+
+            public override bool SupportsGltfExtension(string extensionName) => false;
+            public override void Inject(GltfImportBase gltfImport) { }
+            public override void Inject(IInstantiator instantiator) { }
+            public override void Dispose() { }
+
+            public bool IsAbleToLoad(GLTFast.Schema.TextureBase texture, out int imageIndex)
+            {
+                imageIndex = texture.source;
+                int texIndex = _probeIndex++;
+                if (imageIndex < 0 || imageIndex >= _imageCount) return false;
+                if (_seenImages.Add(imageIndex))
+                    _loadNames.Enqueue(texIndex < _names.Length ? _names[texIndex] : null);
+                return true;
+            }
+
+            public bool IsAbleToLoad(ReadOnlySpan<byte> data) => false;
+
+            public async Task<ImageResult> LoadImage(
+                NativeArray<byte>.ReadOnly data,
+                bool linear,
+                bool readable,
+                bool generateMipMaps,
+                CancellationToken cancellationToken)
+            {
+                string? texName = _loadNames.Count > 0 ? _loadNames.Dequeue() : null;
+                if (texName != null) _log.Note("texture", texName, "running");
+                byte[] bytes = data.AsReadOnlySpan().ToArray();
+                var decoded = await Task.Run(() =>
+                {
+                    if (PngDecoder.TryDecodeRgbaBottomUp(bytes, out int w, out int h, out byte[] rgba))
+                        return new DecodedImage(w, h, rgba);
+                    return default;
+                }, cancellationToken);
+
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    if (texName != null) _log.Note("texture", texName, "failed");
+                    return ImageResult.Null;
+                }
+
+                Texture2D? tex;
+                bool ok;
+                if (decoded.Rgba != null)
+                {
+                    var flags = TextureCreationFlags.DontUploadUponCreate | TextureCreationFlags.DontInitializePixels;
+                    if (generateMipMaps) flags |= TextureCreationFlags.MipChain;
+                    tex = new Texture2D(decoded.Width, decoded.Height, GraphicsFormat.R8G8B8A8_UNorm, flags);
+                    try
+                    {
+                        tex.SetPixelData(decoded.Rgba, 0);
+                        tex.Apply(generateMipMaps, !readable);
+                        ok = true;
+                    }
+                    catch
+                    {
+                        UnityEngine.Object.Destroy(tex);
+                        throw;
+                    }
+                }
+                else
+                {
+                    tex = new Texture2D(2, 2, TextureFormat.RGBA32, generateMipMaps, true);
+                    ok = ImageConversion.LoadImage(tex, bytes, !readable);
+                    if (!ok) { UnityEngine.Object.Destroy(tex); tex = null; }
+                }
+
+                if (texName != null) _log.Note("texture", texName, ok ? "done" : "failed");
+                return ok && tex != null ? new ImageResult(tex, isYFlipped: false) : ImageResult.Null;
+            }
         }
 
         internal sealed class Asset : IDisposable
@@ -169,18 +316,18 @@ namespace FFXU.Runtime
             private readonly GltfExtras _extras;
             private readonly string _kind, _name;
             private readonly TextureFetcher _fetch;
-            private readonly Dictionary<(int, long), Material> _materials = new();
-            internal readonly Dictionary<int, Texture2D> Textures = new();
+            private readonly Dictionary<(int, long), UnityEngine.Material> _materials = new();
             internal Asset(GltfImport import, GltfExtras extras, string kind, string name, TextureFetcher fetch)
             { _import = import; _extras = extras; _kind = kind; _name = name; _fetch = fetch; }
 
-            private Material MaterialFor(int index, long order)
+            private UnityEngine.Material MaterialFor(int index, long order)
             {
                 if (_kind != "map") order = 0;
                 if (_materials.TryGetValue((index, order), out var m)) return m;
                 bool valid = index >= 0 && index < _extras.Materials.Length;
                 var x = valid ? _extras.Materials[index] : new MaterialExtras();
-                Textures.TryGetValue(valid ? _extras.BaseTextures[index] : -1, out var tex);
+                int texIndex = valid && index < _extras.BaseTextures.Length ? _extras.BaseTextures[index] : -1;
+                var tex = texIndex >= 0 ? _import.GetTexture(texIndex) : null;
                 m = ClassicMaterials.Apply(x, tex, order, _kind == "chr", _kind == "map2d");
                 Looks.ShadowSettings.Material(m, _kind); // lane R7: casts and receives (Remastered only)
                 if (ClassicMaterials.IsWater(x)) _fetch.BindWater(m, x, _name);
@@ -188,7 +335,7 @@ namespace FFXU.Runtime
             }
 
             /// <summary>Lane B19: adds the materials made so far for glTF material <paramref name="index"/> (a 3D map has one per render order).</summary>
-            internal void MaterialsOf(int index, List<Material> into)
+            internal void MaterialsOf(int index, List<UnityEngine.Material> into)
             {
                 foreach (var made in _materials) if (made.Key.Item1 == index) into.Add(made.Value);
             }
@@ -230,7 +377,7 @@ namespace FFXU.Runtime
                             return;
                         }
                     }
-                    var mats = new Material[mesh.materialIndices.Length];
+                    var mats = new UnityEngine.Material[mesh.materialIndices.Length];
                     long order = ClassicMaterials.EffectiveRenderOrder(meta.RenderOrder ?? 0, meta.DobjKind ?? 0);
                     for (int i = 0; i < mats.Length; i++) mats[i] = MaterialFor(mesh.materialIndices[i], order);
                     r.sharedMaterials = mats;
@@ -259,7 +406,6 @@ namespace FFXU.Runtime
             public void Dispose()
             {
                 foreach (var m in _materials.Values) UnityEngine.Object.Destroy(m);
-                foreach (var t in Textures.Values) UnityEngine.Object.Destroy(t);
                 _import.Dispose();
             }
         }
