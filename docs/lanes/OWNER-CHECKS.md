@@ -850,6 +850,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     and the Saves page over it: does it open smoothly, and does everything that should be on top stay on top?
     Result:
 
+122. **No grass in paving indoors, or on towns, ships, snow and ruins** (lane B126 `indoor-tufts`; landed 13c06381;
+    next build). The tufts, moss cushions and ferns that grew in path joints now follow one rule: only open natural
+    rooms keep them (13 of 224 rooms: Besaid, Kilika's woods and road, Mi'ihen, Luca's park, Mushroom Rock's edge).
+    Look at the Besaid temple, the Kilika cloister, Luca, Mt. Gagazet and Mushroom Rock Road (`kino07`): no plants in
+    the paving there; and Besaid's or Kilika's paths still green. Does any place now look too bare, or still wrong?
+    Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
