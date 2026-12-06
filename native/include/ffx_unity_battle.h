@@ -84,6 +84,13 @@
  * Actors are 0xff and commands 0xffff when there is none.
  * Returns 1 with bytes, 0 without a game. */
 int32_t ffxu_battle_view(ffxu_game *g, ffxu_buf *out);
+/* ffxu_battle_spoil_models (lane B107): the newest update's pending gear spoil model ids
+ * (0x4000 | n, chr/wep/wNNN) from g_BtlCountsBattle (0x02310ea0: i8 count at +0xd2, eight 22-byte
+ * records from +0xfe, in use at +2, model at +0xc), filled as monsters die so the results screen can
+ * import the models ahead. Writes up to 8 u16s to out (cap must be at least 8). Returns how many
+ * (0 outside a battle or without a game), -1 when out is null or cap is below 8. Kept out of
+ * ffxu_battle_view's bytes so its header and tail stay other lanes'. */
+int32_t ffxu_battle_spoil_models(ffxu_game *g, uint16_t *out, uint32_t cap);
 /* A battler's name in the game's encoding, NUL-terminated (not UTF-8: decode
  * with ffxu_decode_text). Returns its byte length, 0 for none. */
 int32_t ffxu_battler_name(ffxu_game *g, int32_t index, char *buf, uint32_t cap);
