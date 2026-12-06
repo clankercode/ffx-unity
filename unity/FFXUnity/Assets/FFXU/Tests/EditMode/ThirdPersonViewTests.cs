@@ -495,5 +495,57 @@ namespace FFXU.Tests
             }
             Assert.That(prev, Is.EqualTo(1f).Within(1e-5f), "reaches 1 past radius");
         }
+
+        [Test]
+        public void InvalidInputsAndLeaderBehindOrInsideMarginProduceOffWithoutNaN()
+        {
+            var eye = new Vector3(0, 10, -90);
+            var chest = new Vector3(0, 10, 0);
+
+            Assert.That(ThirdPersonView.SeeCircleRadius(float.NaN, 18f, 90f, .5f, 16f / 9f, .11f), Is.EqualTo(0f));
+            Assert.That(ThirdPersonView.SeeCircleRadius(6f, float.NaN, 90f, .5f, 16f / 9f, .11f), Is.EqualTo(0f));
+            Assert.That(ThirdPersonView.SeeCircleRadius(6f, 18f, float.NaN, .5f, 16f / 9f, .11f), Is.EqualTo(0f));
+            Assert.That(ThirdPersonView.SeeCircleRadius(6f, 18f, 90f, float.NaN, 16f / 9f, .11f), Is.EqualTo(0f));
+            Assert.That(ThirdPersonView.SeeCircleRadius(6f, 18f, 90f, .5f, float.PositiveInfinity, .11f), Is.EqualTo(0f));
+
+            var nanChest = ThirdPersonView.MakeSeeThrough(eye, Vector3.right, Vector3.up, Vector3.forward,
+                50f, 16f / 9f, new Vector3(float.NaN, 10, 0), 0f, 18f, SeeThroughSize.Normal);
+            Assert.That(nanChest.From.w, Is.EqualTo(0f), "NaN chest turns off");
+
+            var badFov = ThirdPersonView.MakeSeeThrough(eye, Vector3.right, Vector3.up, Vector3.forward,
+                180f, 16f / 9f, chest, 0f, 18f, SeeThroughSize.Normal);
+            Assert.That(badFov.From.w, Is.EqualTo(0f), "FOV >= 180 turns off");
+
+            var behind = ThirdPersonView.MakeSeeThrough(eye, Vector3.right, Vector3.up, Vector3.forward,
+                50f, 16f / 9f, eye - Vector3.forward * 5f, 0f, 18f, SeeThroughSize.Normal);
+            Assert.That(behind.From.w, Is.EqualTo(0f), "leader behind camera turns off");
+
+            var atCam = ThirdPersonView.MakeSeeThrough(eye, Vector3.right, Vector3.up, Vector3.forward,
+                50f, 16f / 9f, eye, 0f, 18f, SeeThroughSize.Normal);
+            Assert.That(atCam.From.w, Is.EqualTo(0f), "leader at camera turns off");
+
+            var insideMargin = ThirdPersonView.MakeSeeThrough(eye, Vector3.right, Vector3.up, Vector3.forward,
+                50f, 16f / 9f, eye + Vector3.forward * (18f * ThirdPersonView.SeeMarginHeights * .5f), 0f, 18f, SeeThroughSize.Normal);
+            Assert.That(insideMargin.From.w, Is.EqualTo(0f), "leader closer than chest margin turns off");
+
+            var nanFrame = new ThirdPersonView.SeeThroughFrame(new Vector4(0, 0, 0, float.NaN), default, default, default, default, default);
+            Assert.That(ThirdPersonView.SeeThroughKeep(Vector3.zero, Vector3.back, nanFrame), Is.EqualTo(1f), "NaN radius keeps 1");
+        }
+
+        [Test]
+        public void SmallNormalLargeStayStrictlyOrderedAcrossZoomsAndAspects()
+        {
+            foreach (float aspect in new[] { 16f / 9f, 21f / 9f, 4f / 3f, 9f / 16f })
+            {
+                foreach (float zoom in new[] { ThirdPersonView.MinZoom, 1f, 2f, 3f, 5f, ThirdPersonView.MaxZoom })
+                {
+                    var s = MakeCamera(zoom: zoom, fov: 50f, aspect: aspect, pitchDeg: 15f, size: SeeThroughSize.Small);
+                    var n = MakeCamera(zoom: zoom, fov: 50f, aspect: aspect, pitchDeg: 15f, size: SeeThroughSize.Normal);
+                    var l = MakeCamera(zoom: zoom, fov: 50f, aspect: aspect, pitchDeg: 15f, size: SeeThroughSize.Large);
+                    Assert.That(s.From.w, Is.GreaterThan(0f).And.LessThan(n.From.w), $"aspect {aspect:F2} zoom {zoom}: Small < Normal");
+                    Assert.That(n.From.w, Is.LessThan(l.From.w), $"aspect {aspect:F2} zoom {zoom}: Normal < Large");
+                }
+            }
+        }
     }
 }

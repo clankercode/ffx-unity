@@ -90,6 +90,8 @@ namespace FFXU.Runtime.Cameras
         /// wall right in front of the leader never stays opaque at extreme zoom-out or wide field of view.</summary>
         public const float SeeMinScreenRadius = .08f;
 
+        private static bool Finite(Vector3 v) => float.IsFinite(v.x) && float.IsFinite(v.y) && float.IsFinite(v.z);
+
         /// <summary>On-screen circle radius in half-height units (1 = half the viewport height, round in pixels at every
         /// aspect ratio) for a circle of <paramref name="diameterHeights"/> leader heights at depth
         /// <paramref name="chestDepth"/>, clamped between <see cref="SeeMinScreenRadius"/> and the circle covering
@@ -97,14 +99,17 @@ namespace FFXU.Runtime.Cameras
         public static float SeeCircleRadius(float diameterHeights, float leaderHeight, float chestDepth, float tanY,
             float aspect, float maxScreenShare)
         {
-            if (diameterHeights <= 0 || leaderHeight <= 0 || chestDepth <= 1e-2f || tanY <= 1e-5f || aspect <= 0
+            if (!float.IsFinite(diameterHeights) || !float.IsFinite(leaderHeight) || !float.IsFinite(chestDepth)
+                || !float.IsFinite(tanY) || !float.IsFinite(aspect) || !float.IsFinite(maxScreenShare)
+                || diameterHeights <= 0 || leaderHeight <= 0 || chestDepth <= 1e-2f || tanY <= 1e-5f || aspect <= 0
                 || maxScreenShare <= 0)
                 return 0;
             float worldRadius = diameterHeights * .5f * leaderHeight / (chestDepth * tanY);
             float edgeLimit = Mathf.Min(1f, aspect);
             float maxRadius = Mathf.Min(Mathf.Sqrt(4f * maxScreenShare * aspect / Mathf.PI), edgeLimit);
             float minRadius = Mathf.Min(SeeMinScreenRadius * edgeLimit, maxRadius);
-            return Mathf.Clamp(worldRadius, minRadius, maxRadius);
+            float radius = Mathf.Clamp(worldRadius, minRadius, maxRadius);
+            return float.IsFinite(radius) ? radius : 0;
         }
 
         /// <summary>The six shader vectors fed to <c>SeeThrough.hlsl</c> and evaluated by <see cref="SeeThroughKeep"/>.</summary>
@@ -128,22 +133,31 @@ namespace FFXU.Runtime.Cameras
             float verticalFovDegrees, float aspect, Vector3 chest, float feetY, float leaderHeight,
             float diameterHeights, float maxScreenShare, float keep = SeeKeep, float edgeShare = SeeEdge)
         {
-            if (diameterHeights <= 0 || maxScreenShare <= 0 || leaderHeight <= 0 || verticalFovDegrees <= 0 || aspect <= 0)
+            if (!Finite(eye) || !Finite(right) || !Finite(up) || !Finite(forward) || !Finite(chest)
+                || !float.IsFinite(feetY) || !float.IsFinite(verticalFovDegrees) || !float.IsFinite(aspect)
+                || !float.IsFinite(leaderHeight) || !float.IsFinite(diameterHeights) || !float.IsFinite(maxScreenShare)
+                || !float.IsFinite(keep) || !float.IsFinite(edgeShare)
+                || diameterHeights <= 0 || maxScreenShare <= 0 || leaderHeight <= 0
+                || verticalFovDegrees <= 0 || verticalFovDegrees >= 180f || aspect <= 0)
+                return SeeThroughFrame.Off;
+            if (forward.sqrMagnitude <= 1e-8f || right.sqrMagnitude <= 1e-8f || up.sqrMagnitude <= 1e-8f)
                 return SeeThroughFrame.Off;
             var f = forward.normalized;
             var dChest = chest - eye;
             float zc = Vector3.Dot(dChest, f);
-            if (zc <= 1e-2f) return SeeThroughFrame.Off;
+            if (!float.IsFinite(zc) || zc <= 1e-2f) return SeeThroughFrame.Off;
+            float margin = leaderHeight * SeeMarginHeights;
+            float stop = zc - margin;
+            if (!float.IsFinite(stop) || stop <= 1e-3f) return SeeThroughFrame.Off;
             float tanY = Mathf.Tan(verticalFovDegrees * .5f * Mathf.Deg2Rad);
-            if (tanY <= 1e-5f) return SeeThroughFrame.Off;
+            if (!float.IsFinite(tanY) || tanY <= 1e-5f) return SeeThroughFrame.Off;
             float radius = SeeCircleRadius(diameterHeights, leaderHeight, zc, tanY, aspect, maxScreenShare);
-            if (radius <= 0) return SeeThroughFrame.Off;
+            if (!(radius > 0)) return SeeThroughFrame.Off;
             var rx = right.normalized / tanY;
             var uy = up.normalized / tanY;
             float cx = Vector3.Dot(dChest, rx) / zc;
             float cy = Vector3.Dot(dChest, uy) / zc;
-            float margin = leaderHeight * SeeMarginHeights;
-            float stop = zc - margin;
+            if (!float.IsFinite(cx) || !float.IsFinite(cy)) return SeeThroughFrame.Off;
             float floorY = feetY + leaderHeight * SeeFloorHeights;
             float floorBand = leaderHeight * SeeFloorBandHeights;
             return new SeeThroughFrame(
@@ -168,11 +182,11 @@ namespace FFXU.Runtime.Cameras
         public static float SeeThroughKeep(Vector3 w, Vector3 n, in SeeThroughFrame frame)
         {
             float radius = frame.From.w;
-            if (radius <= 0) return 1;
+            if (!(radius > 0)) return 1;
             var v = w - new Vector3(frame.From.x, frame.From.y, frame.From.z);
             float z = Vector3.Dot(v, new Vector3(frame.Fwd.x, frame.Fwd.y, frame.Fwd.z));
             float stop = frame.Fwd.w;
-            if (z <= 1e-3f || z >= stop) return 1;
+            if (!(z > 1e-3f && z < stop)) return 1;
             var screen = new Vector2(
                 Vector3.Dot(v, new Vector3(frame.Right.x, frame.Right.y, frame.Right.z)),
                 Vector3.Dot(v, new Vector3(frame.Up.x, frame.Up.y, frame.Up.z))) / z;
