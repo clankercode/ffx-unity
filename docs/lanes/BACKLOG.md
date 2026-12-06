@@ -1254,6 +1254,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
 
+- **Rejoin after a failed resume** (ffx-multiplayer, 2026-12-07, mod main d349770; spec `docs/design.md` §3.11; no
+  wire change, vectors byte-equal, relay unchanged). After a cut longer than the relay's resume grace, the desktop
+  client redials for up to 120 s with backoff and jitter, on network failures only, and rejoins its room on the
+  Welcome; a relay error or a 4xx ends the rejoin at once. Mirror it only when FFXU builds a client with a reconnect
+  path.
+
 - **G5b Wakka Slots hold** (ffx-multiplayer, 2026-12-07, mod main 725c593; spec `docs/design.md` G5b; no wire or
   vector change). Behind `FFXMP_G5B_HOLD` (unset = no change). On: a shared battle holds Wakka's reel result for one
   ordered proposal (the owner proposes, the others park); deadline the turn timeout + 5 s, or 15 s with no turn
