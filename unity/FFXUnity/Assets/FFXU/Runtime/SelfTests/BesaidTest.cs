@@ -13,8 +13,8 @@ namespace FFXU.Runtime
     {
         private readonly StateView3D _world;
         private readonly string? _shot;
-        private readonly bool _besaid, _hold;
-        private readonly double _deadline;
+        private readonly bool _besaid, _hold, _logTexSizes;
+        private readonly double _deadline, _createdAt;
         private readonly long _absoluteHold;
         private bool _pauseRequested;
         private long _holdAt = -1;
@@ -24,8 +24,10 @@ namespace FFXU.Runtime
         {
             _world = world; _shot = shot; _besaid = besaid;
             _hold = shot != null && GameSettings.Flag("hold-shot");
+            _logTexSizes = GameSettings.Flag("log-tex-sizes");
+            _createdAt = Time.realtimeSinceStartupAsDouble;
             _absoluteHold = _hold && long.TryParse(GameSettings.Arg("hold-update"), out var update) ? update : -1;
-            _deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 180);
+            _deadline = _createdAt + GameSettings.Int("selftest-timeout", 180);
         }
         internal static bool WantsShot => GameSettings.Arg("shot") != null;
         internal static BesaidTest? Create(StateView3D world)
@@ -66,6 +68,7 @@ namespace FFXU.Runtime
                 }
                 if (time < _heldSince + .5) return;
             }
+            if (_logTexSizes) LogTexAuditSummary(host, s.World.Level, time - _createdAt);
             string note = $"{s.World.Level} shown, {_world.Posed.Models} character model(s) posed ({_world.Posed.PosedBones} bones), "
                 + $"{_world.ObjectsPlaced} object mesh(es) placed by the game ({_world.ObjectsUnmatched} without a mesh), "
                 + $"{_world.Morphed.Meshes} morphing mesh(es) ({_world.Morphed.Moved} with a weight)";
@@ -145,6 +148,85 @@ namespace FFXU.Runtime
                 if (rgb != null) UnityEngine.Object.Destroy(rgb);
             }
         }
+        private static void LogTexAuditSummary(GameHost host, string level, double elapsedSeconds)
+        {
+            var r = host.Game != null ? HostMemoryWatch.Parse(host.Game.HostMemory) : null;
+            if (r != null)
+            {
+                Debug.Log($"ffxu tex-audit: readback render_q={r.render_texture_quality} settings_quality={r.settings_quality} " +
+                    $"settings_tq={r.settings_texture_quality} heap_mb={r.heap_used / 1048576.0:F2} mapped_mb={r.mapped / 1048576.0:F2}");
+            }
+            Debug.Log($"ffxu tex-audit: room_ready level={level} elapsed_s={elapsedSeconds:F3}");
+            long rssKb = -1, hwmKb = -1, vramKib = -1, gttKib = -1, cardVramBytes = -1;
+#if UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
+            try
+            {
+                foreach (var line in File.ReadLines("/proc/self/status"))
+                {
+                    if (line.StartsWith("VmRSS:", StringComparison.Ordinal)) rssKb = ParseFirstLong(line);
+                    else if (line.StartsWith("VmHWM:", StringComparison.Ordinal)) hwmKb = ParseFirstLong(line);
+                }
+                var seenClients = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+                long vramSum = 0, gttSum = 0;
+                bool anyDrm = false;
+                if (Directory.Exists("/proc/self/fdinfo"))
+                {
+                    foreach (var fd in Directory.EnumerateFiles("/proc/self/fdinfo"))
+                    {
+                        string clientId = "";
+                        long vram = -1, gtt = -1;
+                        try
+                        {
+                            foreach (var line in File.ReadLines(fd))
+                            {
+                                if (line.StartsWith("drm-client-id:", StringComparison.Ordinal)) clientId = line.Substring(14).Trim();
+                                else if (line.StartsWith("drm-memory-vram:", StringComparison.Ordinal)) vram = ParseMemoryKib(line);
+                                else if (line.StartsWith("drm-memory-gtt:", StringComparison.Ordinal)) gtt = ParseMemoryKib(line);
+                            }
+                        }
+                        catch { }
+                        if (clientId.Length > 0 && (vram >= 0 || gtt >= 0) && seenClients.Add(clientId))
+                        {
+                            anyDrm = true;
+                            if (vram > 0) vramSum += vram;
+                            if (gtt > 0) gttSum += gtt;
+                        }
+                    }
+                }
+                if (anyDrm) { vramKib = vramSum; gttKib = gttSum; }
+                if (Directory.Exists("/sys/class/drm"))
+                {
+                    foreach (var card in Directory.EnumerateDirectories("/sys/class/drm", "card*"))
+                    {
+                        var p = Path.Combine(card, "device", "mem_info_vram_used");
+                        if (File.Exists(p) && long.TryParse(File.ReadAllText(p).Trim(), out long b)) { cardVramBytes = b; break; }
+                    }
+                }
+            }
+            catch (Exception e) { Debug.LogWarning($"ffxu tex-audit: proc_mem: {e.Message}"); }
+#endif
+            Debug.Log($"ffxu tex-audit: proc_mem rss_kb={rssKb} hwm_kb={hwmKb} vram_kib={vramKib} gtt_kib={gttKib} card_vram_bytes={cardVramBytes}");
+        }
+
+        private static long ParseFirstLong(string line)
+        {
+            int i = 0;
+            while (i < line.Length && !char.IsDigit(line[i])) i++;
+            int start = i;
+            while (i < line.Length && char.IsDigit(line[i])) i++;
+            return i > start && long.TryParse(line.Substring(start, i - start), out long v) ? v : -1;
+        }
+
+        private static long ParseMemoryKib(string line)
+        {
+            long v = ParseFirstLong(line);
+            if (v < 0) return -1;
+            if (line.IndexOf("MiB", StringComparison.OrdinalIgnoreCase) >= 0) return v * 1024;
+            if (line.IndexOf("GiB", StringComparison.OrdinalIgnoreCase) >= 0) return v * 1024 * 1024;
+            if (line.IndexOf("KiB", StringComparison.OrdinalIgnoreCase) >= 0 || line.IndexOf("kB", StringComparison.OrdinalIgnoreCase) >= 0) return v;
+            return v / 1024;
+        }
+
         private void Finish(bool success, string note)
         {
             _done = true;
