@@ -14,6 +14,11 @@ editor() {
     # the script holds .scratch/unity.lock (fd 9) from before the mirror sync to the end
     "$root/tools/capped.sh" nice -n 15 unity "$@"
 }
+# With the Linux IL2CPP module installed (lane B78), the editor adds com.unity.toolchain.linux-x86_64-linux and
+# com.unity.sdk.linux-x86_64 to Packages/manifest.json whenever it opens on the Linux target (its "automatic toolchain
+# installation"), which rewrote every lane's manifest once the Hub was signed in. The project doesn't use them
+# (FFXU_BACKEND=il2cpp builds without them): this environment variable is Unity's own switch for it.
+export UNITY_DISABLE_LINUX_AUTO_TOOLCHAIN_INSTALLATION=1
 # A batch editor starts a job worker per core whatever its CPU quota: about 30 runnable threads on this machine, which
 # other projects' load gates count (2026-12-04, load 56). Batch runs need few: two by default.
 jobs_args=(-job-worker-count "${FFXU_UNITY_JOB_WORKERS:-2}")
