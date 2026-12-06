@@ -120,12 +120,16 @@ entry, move it into that lane's brief and delete it here.
     then passed; by 12:00 it had failed four times that day, always passing on a rerun. Count steps or instructions
     instead of time, or widen the budget.
 
-- **IL2CPP for the Linux and Windows players** (lane B71 `frame-audit`, 2026-12-06). The players run on Mono (only
-  the Mono Linux module is installed), and the update-frame spike is plain C# loops over bones, vertices and cloth
-  points (`docs/performance.md`, "Unity's frame at HEAD (lane B71)"). Install the Linux IL2CPP module, build both
-  players with it, bench every scene on x-left (`--exclusive`) against the Mono build, and check that the native
-  plug-in calls, Lua mods and reflection-based settings survive code stripping (`link.xml`). Expected the biggest
-  single cut to each update frame's work. Owner files: the build settings and `tools/unity.sh`'s build step.
+- **IL2CPP: switch the progress builds over (the owner decides)** (lane B78 `il2cpp`, landed 45fafb49, 2026-12-06).
+  `FFXU_BACKEND=il2cpp tools/unity.sh build linux64` builds an IL2CPP player; the project and every other build stay
+  Mono. At HEAD, Classic Besaid on x-left: IL2CPP 357 fps vs Mono 332 (+8%), work mean 2.55 vs 2.75 ms, p99 3.87 vs 4.42
+  ms (−12%); render thread and GPU flat (`.scratch/landed/il2cpp/REVIEW.md`). The release.sh switch is written out in
+  that REVIEW ("the exact release.sh switch"): build with `FFXU_BACKEND=il2cpp`, exclude
+  `*_BackUpThisFolder_ButDontShipItWithYourGame` from the publish rsync and widen the post-publish check to
+  `*DontShip*`, add the Lua mods self-test (MoonSharp is most at risk under AOT), and keep the release tree's
+  `Library/Bee` (cold compile 14 min, warm about a minute). Also: `tools/xleft.sh` dates the player by
+  `FFXU.Runtime.dll`, which an IL2CPP player lacks (fall back to `GameAssembly.so`); a failed IL2CPP build leaves the
+  1.8 GB symbols folder in `linux64/`. B105 build-speed owns release.sh and xleft.sh. Windows IL2CPP not tried.
 
 ## Battle UI
 
@@ -895,6 +899,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     - EditMode test: F7 while Settings is closed, then `Show`: the Game/Graphics rows show the new look's labels.
     - Isolated 20-38 ms player-loop frames away from any press (about 1 in 2200 frames, both looks, pinned too):
       not from this lane; worth a profile.
+    - F12 panel: the "Host memory" status line runs past the panel's right edge at 2580×1343 (seen in B101's after-f12
+      picture, 2026-12-06): wrap it or split it over two lines (`Runtime/Debug/StateOverlay.cs`).
+    - B87 portrait-outline review follow-ups (2026-12-06): skip a portrait cell's redraw when paused or nothing changed,
+      and work out fiend pose/framing once per game update (`BattlePortraits.cs:565-637`); separate alpha blend for
+      overlapping glass in `ClassicCharacter.shader:54`; `Ui.OnDestroy` should dispose the battle HUD's portraits too
+      (`Ui.cs:222,852`).
     - Room foliage and moss shader variants aren't warmed (from B83's review, 2026-12-06): since B83 sets foliage up
       over several frames, `LiveLookWarmup.CheckRoom` (`LiveLookWarmup.cs:153-173`) runs before `FoliageRuntime.Ready`
       and skips `FFXU/Foliage/Map` and `FFXU/Flora/MossMap`. Wait for `FoliageRuntime.Ready` (or its reveal) first.

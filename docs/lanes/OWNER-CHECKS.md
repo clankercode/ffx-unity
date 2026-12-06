@@ -604,6 +604,22 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     319 fps on the test box). Walk between Besaid's village and beach in Remastered, and through Kilika's woods: is the
     step into each room smooth, and do the plants still appear?
     Result:
+86. **A comparison pane when you change weapons or armour in battle** (lane B80 `gear-compare`; landed 52327977; next
+    build). In a battle, open Equip › Weapon (or Armor) and move the cursor: a small pane beside the command window
+    shows the piece you wear and the one under the cursor, with the abilities it adds (+, green) or drops (−, red), and
+    power or crit when they differ. Try both looks and a large Interface scale (130%): is it readable, and does it stay
+    clear of the party panel, help line and CTB bar?
+    Result:
+87. **CTB avatars outlined from what is drawn, not by colour** (lane B87 `portrait-outline`; landed 478ccbb7; next
+    build). Lulu's hair pins used to lose their outline on some frames. Avatars are now drawn at twice the size with
+    smoothing and outlined from their real shape. In a battle with Lulu, watch her CTB avatar for a while: do the pins
+    keep their outline every frame, and does any avatar look blurred or doubled at your screen size?
+    Result:
+88. **The F12 and F9 developer panels are a sensible size again** (lane B101 `dev-panel-scale`; landed 3026098b; next
+    build). Since 062 they grew to about twice their size on large screens. They now stay at their 1080p size and grow
+    gently above it (×1.12 at 2580×1343). Open F12, Shift+F12 and F9 at your usual window size: right size, sharp text?
+    (Known: the long "Host memory" line can run past the F12 panel's edge; noted for a fix.)
+    Result:
 
 ## Done
 
