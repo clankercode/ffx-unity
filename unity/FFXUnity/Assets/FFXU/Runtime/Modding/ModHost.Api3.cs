@@ -38,9 +38,14 @@ namespace FFXU.Modding
             }
         }
 
+        /// <summary>The steps one <c>ffxu.data.monster</c> read costs: it parses the monster file and up to six kernel
+        /// tables natively (milliseconds, not microseconds), so a few reads use up <see cref="ModBudget.FreeSteps"/> and
+        /// the call's wall-clock budget applies after that.</summary>
+        public const long MonsterReadSteps = 4096;
+
         private DynValue DataMonster(Mod m, CallbackArguments a)
         {
-            m.Budget.Charge(64);
+            m.Budget.Charge(MonsterReadSteps);
             double raw = a.AsType(0, "monster", DataType.Number).Number;
             if (double.IsNaN(raw) || double.IsInfinity(raw) || raw < 0 || raw > 1000 || raw != Math.Floor(raw))
                 return DynValue.NewTuple(DynValue.Nil, DynValue.NewString("monster id must be a whole number 0..1000"));
