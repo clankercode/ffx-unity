@@ -1,1 +1,1 @@
-ready e39a8253 (step 4): C#-only Linux builds reuse the last full Mono player (dotnet rebuild, only changed managed DLLs copied) with a full-build fallback for any non-C# input; xleft sync is checksum-based so only changed files, including the native plugin on a hash change, transfer.
+ready 24a31927 (step 5): new worktrees copy-on-write seed the main mirror's Library (and generated projects/stamp only when they validate against the lane), so the first check avoids a cold import and can use the quick path.
