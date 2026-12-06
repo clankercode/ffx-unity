@@ -260,6 +260,7 @@ namespace FFXU.Runtime.Effects
             long probe = BenchProbe.Begin();
             _blend.Starts(Capture);
             BenchProbe.End("fx.starts", probe);
+            if (Verify) VerifyStarts();
             probe = BenchProbe.Begin();
             Upload(_mesh, Capture.Positions, Capture.Colours, Capture.Uvs, Capture.VertexCount, _indices, _parts,
                 _blend.StartPositions, _blend.StartColours);
@@ -293,6 +294,7 @@ namespace FFXU.Runtime.Effects
             probe = BenchProbe.Begin();
             bool decoded = Capture.Decode(_bytes, bytes);
             BenchProbe.End("fx.read-decode", probe);
+            if (Verify) VerifyDecode(_bytes, bytes, decoded);
             if (!decoded) return false;
             if (topologyLength < 0 || Capture.ApplyTopologies(_topologies, topologyLength)) return true;
             Capture.Clear();
@@ -307,6 +309,8 @@ namespace FFXU.Runtime.Effects
             _startsUploaded = false;
             int used = 0, drawn = 0, textured = 0;
             Grow(ref _indices, Capture.IndexCount);
+            // lane B76: what each vertex is, from the decode (one pass, not a check per primitive corner)
+            byte[] flags = Capture.VertexFlags();
             for (int i = 0; i < Capture.Draws.Count; i++)
             {
                 var d = Capture.Draws[i];
@@ -330,8 +334,9 @@ namespace FFXU.Runtime.Effects
                 if (state.Mask == 0) continue;
                 int first = used;
                 long probe = BenchProbe.Begin();
-                used = AppendPrimitives(Capture, d, _indices, used);
+                used = AppendPrimitives(Capture, d, _indices, used, flags);
                 BenchProbe.End("fx.build-primitives", probe);
+                if (Verify) VerifyPrimitives(d, first, used);
                 if (used == first) continue;
                 bool fb = d.Texture == FrameBufferName;
                 string textureKey = state.Textured ? d.Texture : "";
@@ -354,9 +359,11 @@ namespace FFXU.Runtime.Effects
             Shown = (drawn, textured, update);
             _usedIndices = used;
             if (used == 0) return;
+            if (Verify) VerifySanitiseBefore();
             long sanitise = BenchProbe.Begin();
-            Sanitise(Capture.Positions, Capture.VertexCount);
+            Capture.SanitisePositions();
             BenchProbe.End("fx.sanitise", sanitise);
+            if (Verify) VerifySanitiseAfter();
             if (_blend.Blending) { UploadBlended(alpha); return; }
             long upload = BenchProbe.Begin();
             Upload(_mesh, Capture.Positions, Capture.Colours, Capture.Uvs, Capture.VertexCount, _indices, _parts);
@@ -396,7 +403,8 @@ namespace FFXU.Runtime.Effects
             else
             {
                 Grow(ref _colourStarts, vertices);
-                for (int i = 0; i < vertices; i++) _colourStarts[i] = colours[i];
+                // Color and Vector4 are the same four floats: one block copy (lane B76), not a conversion per vertex
+                MemoryMarshal.Cast<Color, Vector4>(colours.AsSpan(0, vertices)).CopyTo(_colourStarts);
                 mesh.SetUVs(2, _colourStarts, 0, vertices, UploadFlags);
             }
             mesh.indexFormat = IndexFormat.UInt32;
@@ -437,11 +445,45 @@ namespace FFXU.Runtime.Effects
             return used;
         }
 
+        /// <summary>
+        /// Lane B76: <see cref="AppendPrimitives(Frame, Draw, int[], int)"/> with each vertex's flags worked out before
+        /// (<see cref="Frame.VertexFlags"/>): the same primitives, in the same order.
+        /// </summary>
+        internal static int AppendPrimitives(Frame capture, Draw d, int[] indices, int used, byte[] flags)
+        {
+            int stride = d.LineList ? 2 : 3;
+            int need = KeepUnset ? Frame.PointValid : Frame.PointValid | Frame.ColourSet;
+            int[] wire = capture.Indices;
+            int vertices = d.Vertices, first = d.First, end = d.IndexFirst + d.IndexCount - stride;
+            for (int k = d.IndexFirst; k <= end; k += stride)
+            {
+                int a = wire[k], b = wire[k + 1];
+                if (a >= vertices || b >= vertices || a == b) continue;
+                a += first; b += first;
+                if ((flags[a] & need) != need || (flags[b] & need) != need) continue;
+                if (d.LineList)
+                {
+                    indices[used++] = a; indices[used++] = b;
+                }
+                else
+                {
+                    int c = wire[k + 2];
+                    if (c >= vertices) continue;
+                    c += first;
+                    if (a == c || b == c || (flags[c] & need) != need) continue;
+                    indices[used++] = a; indices[used++] = c; indices[used++] = b; // X mirror reverses winding.
+                }
+            }
+            return used;
+        }
+
         private static bool ValidVertex(Frame capture, int i) =>
             ValidPoint(capture.Positions[i]) && (KeepUnset || !Unset(capture.Colours[i]));
 
         /// <summary>Lane B27: a kept vertex the effects' blend may start from (what <see cref="ValidVertex"/> draws).</summary>
         internal static bool Blendable(Vector3 p, Color c) => ValidPoint(p) && (KeepUnset || !Unset(c));
+        /// <summary>Lane B76: the <see cref="Frame.VertexFlags"/> a vertex needs to be <see cref="Blendable"/> (and drawn).</summary>
+        internal static int BlendableFlags => KeepUnset ? Frame.PointValid : Frame.PointValid | Frame.ColourSet;
 
         internal static bool ValidPoint(Vector3 p) => Mathf.Abs(p.x) < 1e7f && Mathf.Abs(p.y) < 1e7f && Mathf.Abs(p.z) < 1e7f;
 
