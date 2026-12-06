@@ -1336,10 +1336,11 @@ namespace FFXU.Runtime
             posed += _poseBatch.Execute();
             // lane B116: procedural eyelid-bone blink on swapped c10x field models (after PoseBatch writes rest poses).
             float dt = Time.unscaledDeltaTime;
+            bool worldPaused = view.Current?.World.Paused == true;
             foreach (var n in _actors.Values)
             {
                 if (n.Blink != null && n.Root != null && n.Root.activeSelf)
-                    n.Blink.Tick(gameUpdate, dt);
+                    n.Blink.Tick(gameUpdate, dt, worldPaused);
             }
             // lane B19: a room whose 2D layers are not shown yet, or whose animations' frame textures are still
             // read, is not complete either (a held picture taken before shows the room without its layers, or the
