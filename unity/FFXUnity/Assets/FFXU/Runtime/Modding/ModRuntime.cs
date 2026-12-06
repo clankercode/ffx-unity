@@ -60,6 +60,8 @@ namespace FFXU.Modding
         public static string BundledFolder => GameSettings.Flag("no-bundled-mods") ? null : BundledOverride ?? Path.Combine(Application.streamingAssetsPath, "mods");
         /// <summary>The self-test's own bundled folder (a copy it may edit).</summary>
         internal static string BundledOverride;
+        /// <summary>The self-test's own folder for kept stores (a fresh one each run).</summary>
+        internal static string StoreOverride;
         /// <summary>The mods' folder for this run.</summary>
         public static string Folder => FolderOverride ?? (GameSettings.Arg("mods-dir") is { Length: > 0 } dir ? Path.GetFullPath(dir) : Path.Combine(Paths.Data, "mods"));
         /// <summary>The self-test's own mods folder (set before the game starts).</summary>
@@ -74,6 +76,25 @@ namespace FFXU.Modding
         public int Reloads { get; private set; }
         /// <summary>The text of a mod's panel, for the self-test.</summary>
         public string PanelText(string id) => _panels?.Text(id);
+        /// <summary>A mod's open window by its id, or null (for the self-test).</summary>
+        public ModWindow Window(string modId, string windowId)
+        {
+            if (_host?.Find(modId) is not { } m) return null;
+            foreach (var w in m.OpenWindows) if (w.Id == windowId) return w;
+            return null;
+        }
+        /// <summary>The title a mod's window shows on screen now ("" none), or null when it isn't drawn (for the
+        /// self-test).</summary>
+        public string DrawnTitle(string modId, string windowId) =>
+            _windows != null && Window(modId, windowId) is { } w ? _windows.Drawn(w) : null;
+        /// <summary>Where an element of a window is drawn, in Input System screen pixels (for the self-test's clicks).</summary>
+        public bool ScreenPoint(ModWindow w, int index, int row, out Vector2 at)
+        {
+            at = default;
+            return _windows != null && _windows.ScreenPoint(w, index, row, out at);
+        }
+        /// <summary>The mods' log lines (ffxu.log), the last 128, for the self-test.</summary>
+        public readonly List<string> Logs = new List<string>();
         /// <summary>The windows shown now (for the self-test).</summary>
         public int WindowsShown => _windows?.Shown ?? 0;
         /// <summary>The pointer is over a mod's window that takes clicks (click-to-move leaves the click alone).</summary>
@@ -98,7 +119,7 @@ namespace FFXU.Modding
         private void Awake()
         {
             Instance = this;
-            _host = new ModHost(this, _state, Choice, () => Time.realtimeSinceStartupAsDouble) { StoreFolder = Path.Combine(Paths.Data, "mod-stores") };
+            _host = new ModHost(this, _state, Choice, () => Time.realtimeSinceStartupAsDouble) { StoreFolder = StoreOverride ?? Path.Combine(Paths.Data, "mod-stores") };
             PublishPage();
         }
 
@@ -411,7 +432,7 @@ namespace FFXU.Modding
                 foreach (var num in s.Effects.Numbers)
                 {
                     if (num.Age >= num.Life) continue;
-                    var key = (num.Battler, num.Value, num.Word, num.Colour);
+                    var key = ((int)num.Battler, num.Value, (int)num.Word, (int)num.Colour);
                     _nowNumbers.Add(key);
                     if (num.Age <= 2 && !_seenNumbers.Contains(key))
                         _host.Fire(ModEvent.Damage, num.Battler, num.Value, NumberKind(num.Word, num.Colour));
@@ -690,6 +711,8 @@ namespace FFXU.Modding
         {
             if (error) Debug.LogWarning($"[mod {modId}] {text}");
             else Debug.Log($"[mod {modId}] {text}");
+            Logs.Add(modId + ": " + text);
+            if (Logs.Count > 128) Logs.RemoveAt(0);
         }
 
         public void Toast(string modId, string text, bool error)

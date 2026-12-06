@@ -24,6 +24,10 @@ namespace FFXU.Modding
         {
             /// <summary>Loaded from FFXU's own mods (StreamingAssets/mods), not the player's folder.</summary>
             public bool Bundled;
+            /// <summary>The work its last call did, in budget steps (<see cref="ModBudget.Steps"/>), for the tests.</summary>
+            public long BudgetSteps => Budget.Steps;
+            /// <summary>Its windows now (for the tests and the self-test).</summary>
+            public IReadOnlyList<ModWindow> OpenWindows => Windows;
             /// <summary>Its settings: mod.toml's [settings] with settings.toml over them.</summary>
             internal Dictionary<string, object> Settings;
             internal Table Store;

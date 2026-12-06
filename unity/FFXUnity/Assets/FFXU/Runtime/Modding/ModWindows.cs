@@ -375,7 +375,7 @@ namespace FFXU.Modding
                 b.style.marginLeft = 0; b.style.marginRight = 0; b.style.marginTop = 0; b.style.marginBottom = 0;
                 b.style.paddingTop = 3; b.style.paddingBottom = 3; b.style.paddingLeft = 8;
                 b.style.borderLeftWidth = 3; b.style.borderRightWidth = 0; b.style.borderTopWidth = 0;
-                b.style.borderBottomWidth = 1; b.style.borderBottomColor = new Color32(52, 89, 96, 255);
+                b.style.borderBottomWidth = 1; b.style.borderBottomColor = (Color)new Color32(52, 89, 96, 255);
                 b.style.fontSize = 15;
                 b.style.backgroundColor = new Color(0, 0, 0, 0);
                 b.RegisterCallback<PointerEnterEvent>(_ => { if (b.userData is not true) b.style.backgroundColor = ButtonHover; });
@@ -460,6 +460,26 @@ namespace FFXU.Modding
                 if (!_views.ContainsKey(w)) return;
             }
         }
+
+        /// <summary>Where element <paramref name="index"/> of <paramref name="w"/> (row <paramref name="row"/> of a list,
+        /// 1-based) is drawn, in screen pixels from the bottom left as the Input System counts them; false when it isn't
+        /// drawn (for the self-test's clicks).</summary>
+        internal bool ScreenPoint(ModWindow w, int index, int row, out Vector2 at)
+        {
+            at = default;
+            if (!_views.TryGetValue(w, out var v) || !v.Shown || index < 0 || index >= v.Items.Count) return false;
+            VisualElement e = v.Items[index];
+            if (row > 0) { if (row > e.childCount) return false; e = e[row - 1]; }
+            if (e.panel == null) return false;
+            var bound = e.worldBound;
+            var root = e.panel.visualTree.worldBound;
+            if (bound.width < 1 || bound.height < 1 || root.width < 1 || root.height < 1) return false;
+            at = new Vector2(bound.center.x * Screen.width / root.width, Screen.height - bound.center.y * Screen.height / root.height);
+            return true;
+        }
+
+        /// <summary>The title a window shows now, or null when it isn't drawn (for the self-test).</summary>
+        internal string Drawn(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown ? v.Title.text : null;
 
         /// <summary>The pointer is over a window that takes it (click-to-move and the game leave the click alone).</summary>
         internal bool PointerOver => _hover != null && _hover.Shown && _hover.Window.Interactive;
