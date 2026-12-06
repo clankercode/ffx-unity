@@ -1,5 +1,5 @@
 // FFXU (lane B116, hands-smooth): lightweight procedural eyelid-bone blink for swapped high-detail
-// cutscene models (c101..c105, c108) driven by low-poly c00x motions.
+// cutscene models (c101..c106, c108) driven by low-poly c00x motions.
 // Pure C# implementation (MIT OR Apache-2.0).
 #nullable enable
 using System;
@@ -115,8 +115,11 @@ namespace FFXU.Runtime.Looks.ModelDetail
         /// Advances blink timing at real-time speed across any render framerate (freezing once the game's 30 Hz
         /// simulation stops advancing for &gt;= 150 ms) and applies eyelid local rotation after <see cref="StateView3D.BoneDriver"/>.
         /// </summary>
-        internal void Tick(uint gameUpdate, float deltaTime)
+        internal void Tick(uint gameUpdate, float deltaTime, bool paused = false)
         {
+            if (paused)
+                return;
+
             if (!_hasUpdate || gameUpdate != _lastUpdate)
             {
                 _hasUpdate = true;
