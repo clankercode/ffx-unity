@@ -49,6 +49,11 @@ namespace FFXU.Runtime.Looks.Flora
         public const float MaxUpright = .44f;
         public const float MaxHeightWorld = 350f;
         public const float MinWalkShare = .20f;
+        /// <summary>
+        /// Level area (m²) that must lie on the walk mesh: a share alone let small props through (review: the top of a
+        /// clay pot in Besaid's hut bsvr02 was "paving", a few level triangles all within reach of the floor).
+        /// </summary>
+        public const float MinWalkAreaM2 = 4f;
         public const float MaxAnisotropy = 1.55f;
         public const float MaxWarmWood = .45f;
         public const float MaxBlue = .25f;
@@ -141,18 +146,21 @@ namespace FFXU.Runtime.Looks.Flora
         /// <summary>
         /// Classifies a material as <see cref="PathKind.PavedStone"/>, <see cref="PathKind.OvergrownPath"/>, or
         /// <see cref="PathKind.None"/>. Pass <paramref name="onWalkShare"/> in 0..1 when walk-mesh contact has been
-        /// measured, or a negative value when no walk mesh exists in the room.
+        /// measured, or a negative value when no walk mesh exists in the room; <paramref name="onWalkAreaM2"/> is the level
+        /// area on the walk mesh in m² (negative when not measured).
         /// </summary>
         public static PathKind Classify(in FoliageMeasures fm, in PathTextureMeasures pm, bool opaqueDepth, bool emissive,
-            float heightWorld, float onWalkShare = 1f)
+            float heightWorld, float onWalkShare = 1f, float onWalkAreaM2 = -1f)
         {
             if (fm.Water || fm.Cut || fm.Triangles < 10) return PathKind.None;
             if (!opaqueDepth || emissive) return PathKind.None;
             if (heightWorld > MaxHeightWorld) return PathKind.None;
             // Exclude walls, cliffs, tree trunks and steep vertical trim
             if (fm.UprightShare >= MaxUpright) return PathKind.None;
-            // Require contact with the walkable floor when walk geometry is known
+            // Require contact with the walkable floor when walk geometry is known: a share of the level faces and enough
+            // area to walk on (a prop's top is never a path)
             if (onWalkShare >= 0f && onWalkShare < MinWalkShare) return PathKind.None;
+            if (onWalkShare >= 0f && onWalkAreaM2 >= 0f && onWalkAreaM2 < MinWalkAreaM2) return PathKind.None;
             // Exclude wooden bridges/boardwalks/planks (high directional anisotropy or dominant warm wood/sand) and sky/water
             if (pm.Anisotropy >= MaxAnisotropy || pm.WarmWoodShare > MaxWarmWood || pm.BlueShare >= MaxBlue)
                 return PathKind.None;

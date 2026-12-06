@@ -1226,6 +1226,8 @@ namespace FFXU.Runtime.Looks.Foliage
                 {
                     var walkOn = new int[matCount];
                     var walkTot = new int[matCount];
+                    // Level area on the walk mesh (world units²): a share alone let a prop's top through
+                    var walkArea = new float[matCount];
                     if (floor != null)
                     {
                         var r = floor.FieldRect;
@@ -1255,7 +1257,11 @@ namespace FFXU.Runtime.Looks.Foliage
                                     float dx = Mathf.Max(0f, Mathf.Max(r.x - ctr.x, ctr.x - (r.x + r.z)));
                                     float dz = Mathf.Max(0f, Mathf.Max(r.y - ctr.z, ctr.z - (r.y + r.w)));
                                     float away = f.x + Mathf.Sqrt(dx * dx + dz * dz);
-                                    if (away <= 24f && Mathf.Abs(ctr.y - f.y) <= 14f) walkOn[mi]++;
+                                    if (away <= 24f && Mathf.Abs(ctr.y - f.y) <= 14f)
+                                    {
+                                        walkOn[mi]++;
+                                        walkArea[mi] += mag * .5f;
+                                    }
                                 }
                             }
                         }
@@ -1269,8 +1275,11 @@ namespace FFXU.Runtime.Looks.Foliage
                         var texels = tileCache[info.TextureIndex]!;
                         bool emissive = Mathf.Max(info.Emissiveness.x, Mathf.Max(info.Emissiveness.y, info.Emissiveness.z)) > .25f;
                         float walkShare = floor == null ? -1f : (walkTot[mi] > 0 ? walkOn[mi] / (float)walkTot[mi] : 0f);
+                        float walkAreaM2 = floor == null ? -1f
+                            : walkArea[mi] / (FoliageGrass.UnitsPerMetre * FoliageGrass.UnitsPerMetre);
                         var ptm = PathPavingRules.MeasureTexture(texels, ProbeSize);
-                        var pKind = PathPavingRules.Classify(output.MatMeasures[mi], ptm, true, emissive, output.MatMaxY[mi] - output.MatMinY[mi], walkShare);
+                        var pKind = PathPavingRules.Classify(output.MatMeasures[mi], ptm, true, emissive,
+                            output.MatMaxY[mi] - output.MatMinY[mi], walkShare, walkAreaM2);
                         if (pKind != PathKind.None)
                         {
                             output.MatPathKinds[mi] = pKind;
