@@ -305,7 +305,10 @@ namespace FFXU.Runtime
             if (ui.Pause.Options.Category != OptionsPanel.ControlsPage)
             { Finish(false, $"could not navigate Settings to Controls (category={ui.Pause.Options.Category})"); yield break; }
             yield return Tap(Key.RightArrow); // into the Controls rows
-            yield return Tap(Key.DownArrow);  // first Gameplay action row (Up)
+            for (int step = 0; step < 10 && ui.Pause.Options.SelectedColumnForTest < 0; step++)
+                yield return Tap(Key.DownArrow);  // skip top toggle rows to first Gameplay action row (Up)
+            if (ui.Pause.Options.SelectedColumnForTest < 0)
+            { Finish(false, "could not navigate Controls rows to a binding row"); yield break; }
             yield return Tap(Key.Enter);      // start waiting for a key bind
             began = Time.realtimeSinceStartupAsDouble;
             while (!ui.Pause.Options.Editing)
