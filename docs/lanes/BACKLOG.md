@@ -528,6 +528,13 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   it stays experimental or becomes the default; (2) once the owner's silent AV1 movies go through the replacement
   path, try one 640×480 and one 1280×720 movie with `--movie-fg=fsr3`.
 
+- **B116 `hands-smooth` follow-ups** (landed 8796b7e1, owner check 117; review
+  `.scratch/landed/hands-smooth/REVIEW.md`): (1) Kimahri `c004->c104` fingers: `ModelRetarget.TryMapFingers` finds
+  0 fingers on `c104`; broaden the wrist-descendant search so his fingers animate; (2) spring cloth for the swapped
+  `c10x` models' wide sleeves and skirts (they stay in bind pose; `HighDetailClothDrape` covers strips and straps
+  only); (3) `--md-room-leak`: take the baseline after one warm F7 cycle, so High-detail On does not count the
+  one-time `c001..c007` asset loads (+21 meshes) as drift.
+
 - **Zanarkand sky, FFXU's own name entry, Ctrl+Shift+Right skip** (owner, 2026-12-04): given to ffx-unity-agy1 as
   lanes `znkd-sky`, `name-entry` and `cutscene-skip` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`).
 - **A movie Unity can't play, and the game won't let FFXU skip, stays black with its sound** (movie-speed,
