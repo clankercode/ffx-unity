@@ -2298,6 +2298,17 @@ public sealed class IntroFireTests
             rt.StepDetection("/map/znkd/znkd06/", "/map/znkd/znkd06/", true, emptyFrame, emptyIdOf, rev++, assumeMaster: true, fpEntries: znkd06);
             rt.Fire.Tick(null, ctx);
             Assert.That(rt.Fire.ActiveFires, Is.EqualTo(0), "znkd06-fp0 stays on FireReplacement's dedicated CampfireKey path");
+
+            // Review: more live fires than fire slots: the ones past the cap keep the game's own card (never a hidden
+            // card with nothing drawn in its place).
+            var crowded = new List<FpEntry>();
+            for (ushort i = 0; i < FireDetector.MaxDetected + 2; i++)
+                crowded.Add(new FpEntry { EntryIndex = i, ProgIndex = 3, StateFlags = FpEntry.FlagActive, Pos = new Vector3(i * 10f, 0f, 0f), Scale = Vector3.one });
+            rt.StepDetection("/map/azit/azit03/", "/map/azit/azit03/", true, emptyFrame, emptyIdOf, rev++, assumeMaster: true, fpEntries: crowded);
+            rt.Fire.Tick(null, ctx);
+            Assert.That(rt.Fire.ActiveFires, Is.EqualTo(FireDetector.MaxDetected));
+            Assert.That(rt.HiddenCards, Is.EqualTo(FireDetector.MaxDetected), "one hidden card per drawn fire");
+            Assert.That(EffectReplacements.IsRegistered($"azit03-fp{FireDetector.MaxDetected}"), Is.False, "past the cap the game's card stays");
         }
         finally
         {

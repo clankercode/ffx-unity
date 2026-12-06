@@ -263,8 +263,11 @@ namespace FFXU.Runtime.Looks.Fire
                     if (!_fpIdCache.TryGetValue(e.EntryIndex, out string? id))
                         _fpIdCache[e.EntryIndex] = id = $"{levelKey}-fp{e.EntryIndex}";
 
-                    if (_hideSet.Add(id)) _hideIds.Add(id);
-                    if (rule.HideOnly || _detected.Count >= FireDetector.MaxDetected) continue;
+                    if (rule.HideOnly)
+                    {
+                        if (_hideSet.Add(id)) _hideIds.Add(id);
+                        continue;
+                    }
 
                     // General mirrored-half rule (e.g. guad03 fireplace fp3/fp4): two active entries of the exact same
                     // program sitting within 2.5u of each other are two halves of one single fire; hide both cards and
@@ -280,8 +283,15 @@ namespace FFXU.Runtime.Looks.Fire
                             break;
                         }
                     }
-                    if (mirroredHalf) continue;
+                    if (mirroredHalf)
+                    {
+                        if (_hideSet.Add(id)) _hideIds.Add(id);
+                        continue;
+                    }
 
+                    // no free fire slot: leave the game's own card drawn rather than hide it with nothing in its place
+                    if (_detected.Count >= FireDetector.MaxDetected) continue;
+                    if (_hideSet.Add(id)) _hideIds.Add(id);
                     _detectedIds.Add(id);
                     _detected.Add(FireCatalogue.BuildSource(in e, in rule, id));
                 }
