@@ -1,0 +1,461 @@
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using FFXU.Api;
+using FFXU.Runtime.Media;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace FFXU.Runtime.UI.Battle
+{
+    /// <summary>
+    /// Lane B84's damage-number check:
+    /// <list type="bullet">
+    /// <item><c>--selftest-damage-numbers --loadpack=SAVE [--damage-shots=DIR] [--damage-probe-only]</c>: advances
+    /// through the S.S. Liki cutscene/movies into Sin's Fin, casts Lulu's Thunder and Wakka's Attack on Sin's Fin
+    /// (<c>m113</c>), logs every <see cref="BattleNumber"/> with its actor, world/viewport position, renderer bounds
+    /// and placed label box, and captures a picture of each hit.</item>
+    /// <item><c>--selftest-damage-numbers --devsave=7 --battle=F,G,N [--damage-shots=DIR]</c>: requests a normal
+    /// battle, confirms Attack on the first foe, logs the damage number placement, and captures a picture.</item>
+    /// </list>
+    /// </summary>
+    [DefaultExecutionOrder(200)]
+    internal sealed class BattleDamageSelfTest : MonoBehaviour
+    {
+        private const int Confirm = 0x1c, Cancel = 0x2d, Up = 0xc8, Down = 0xd0, Left = 0xcb, Right = 0xcd, SwitchParty = 0x1e, Defend = 0x2f;
+        private const int Wakka = 4, Lulu = 5;
+
+        private string _dir = "", _look = "remastered";
+        private bool _sinFinMode, _probeOnly, _finish;
+        private bool _battleRequested, _dumpedBattle, _wakkaDone, _luluDone, _normalDone;
+        private bool _wakkaShot, _luluShot, _normalShot;
+        private int _finIndex = -1;
+        private string _action = "";
+        private double _started, _nextTap, _nextSkip, _battleEnteredAt = -1, _aimRequestedAt = -1, _lastUpdateAt = -1;
+        private uint _lastLoggedUpdate = uint.MaxValue, _lastSeenUpdate = uint.MaxValue;
+        private int _aimRequestedFor = -1;
+        private int _finNumbersSeen, _finNumbersVisible, _normalNumbersSeen, _normalNumbersVisible;
+        private readonly List<Renderer> _renderers = new List<Renderer>();
+        private bool _capturing;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (!GameSettings.Flag("selftest-damage-numbers")) return;
+            new GameObject("Battle damage number check").AddComponent<BattleDamageSelfTest>();
+        }
+
+        private void Awake()
+        {
+            string dir = GameSettings.Arg("damage-shots") ?? "damage-shots";
+            _dir = Path.IsPathRooted(dir) ? dir : Path.Combine(Paths.Data, dir);
+            Directory.CreateDirectory(_dir);
+            _sinFinMode = GameSettings.Arg("loadpack") != null || GameSettings.Arg("damage-mode") == "sinfin";
+            _probeOnly = GameSettings.Flag("damage-probe-only");
+            _look = Looks.LiveLook.Classic ? "classic" : "remastered";
+            _started = Time.realtimeSinceStartupAsDouble;
+        }
+
+        private void LateUpdate()
+        {
+            if (_finish || Ui.Instance is not { } ui || GameHost.Instance is not { } host) return;
+            if (host.Error.Length != 0) { Finish(false, host.Error); return; }
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (now - _started > GameSettings.Int("selftest-timeout", 210))
+            {
+                var st = host.View.Current;
+                Finish(false, $"timed out (sinFin={_sinFinMode} battle={st?.World.Battle} map={st?.World.Level} action={_action} wakka={_wakkaDone}/{_wakkaShot} lulu={_luluDone}/{_luluShot} normal={_normalDone}/{_normalShot})");
+                return;
+            }
+            if (host.StartupPackPending || host.Game == null || host.View.Current is not { } s) return;
+
+            if (MovieView.Instance is { IsActive: true } movie)
+            {
+                if (now >= _nextSkip) { movie.Skip(); _nextSkip = now + 0.35; }
+                return;
+            }
+
+            if (!s.World.Battle)
+            {
+                if (_sinFinMode)
+                {
+                    if (!s.World.MapChange && !s.World.SceneLoading && now >= _nextTap)
+                    {
+                        host.TapUpdates(Confirm, 2);
+                        _nextTap = now + 0.45;
+                    }
+                    return;
+                }
+                if (!_battleRequested && s.World.PlayerControl && !s.World.MapChange && !s.World.SceneLoading)
+                {
+                    string[] parts = (GameSettings.Arg("battle") ?? "3,0,0").Split(',');
+                    if (parts.Length != 3 || !int.TryParse(parts[0], out int f) || !int.TryParse(parts[1], out int g) || !int.TryParse(parts[2], out int n)
+                        || !host.Game.RequestBattle(f, g, n))
+                    {
+                        Finish(false, "cannot request battle");
+                        return;
+                    }
+                    _battleRequested = true;
+                    Debug.Log($"ffx dmg: requested battle {f},{g},{n}");
+                }
+                return;
+            }
+
+            if (_battleEnteredAt < 0) { _battleEnteredAt = now; _lastUpdateAt = now; _lastSeenUpdate = s.Update; }
+            if (s.Update != _lastSeenUpdate) { _lastSeenUpdate = s.Update; _lastUpdateAt = now; }
+            else if (now - _lastUpdateAt > 5.0)
+            {
+                Finish(false, $"battle update stalled at {s.Update} for >5s (action={_action})");
+                return;
+            }
+            var hud = BattleHudView.Current;
+            var data = BattleData.Shared;
+
+            // Log any damage numbers produced by the game on every new update.
+            if (s.Effects.Numbers.Count > 0 && s.Update != _lastLoggedUpdate && hud != null)
+            {
+                _lastLoggedUpdate = s.Update;
+                LogNumbers(s, ui, hud, data);
+            }
+
+            if (_capturing) return;
+
+            if (_sinFinMode && _luluDone && _wakkaDone)
+            {
+                bool ok = _probeOnly || (_finNumbersSeen >= 2 && _finNumbersVisible == _finNumbersSeen && _luluShot && _wakkaShot);
+                Finish(ok, $"sinfin ({_look}): finNumbers={_finNumbersSeen} visible={_finNumbersVisible} luluShot={_luluShot} wakkaShot={_wakkaShot}");
+                return;
+            }
+            if (!_sinFinMode && _normalDone)
+            {
+                bool ok = _probeOnly || (_normalNumbersSeen >= 1 && _normalNumbersVisible == _normalNumbersSeen && _normalShot);
+                Finish(ok, $"normal ({_look}): numbers={_normalNumbersSeen} visible={_normalNumbersVisible} shot={_normalShot}");
+                return;
+            }
+
+            // Dismiss any mid-battle dialogue boxes (e.g. Sin's Fin intro talk).
+            if (s.Messages.Count > 0)
+            {
+                if (now >= _nextTap) { host.TapUpdates(Confirm, 2); _nextTap = now + 0.45; }
+                return;
+            }
+
+            if (data.View.ActingActor != BattleView.NoActor) return;
+            if (!ui.Battle.PanelOpen) return;
+
+            if (!_dumpedBattle && now - _battleEnteredAt > 1.0)
+            {
+                _dumpedBattle = true;
+                DumpBattle(s, data);
+            }
+
+            if (_sinFinMode) DriveSinFin(host, s, ui, data, now);
+            else DriveNormal(host, s, ui, data, now);
+        }
+
+        private void DumpBattle(Snapshot s, BattleData data)
+        {
+            var cam = Ui.Camera;
+            var world = StateView3D.Instance;
+            Debug.Log($"ffx dmg: === BATTLE DUMP level={s.World.Level} update={s.Update} screen={Screen.width}x{Screen.height} cam={(cam != null ? cam.transform.position.ToString("F1") : "null")} ===");
+            for (int i = 0; i < data.View.BattlerCount; i++)
+            {
+                var bi = data.View.Battlers[i];
+                var a = BattleHudView.ActorOf(s, bi.Index);
+                if (a != null && a.Model == "m113") _finIndex = bi.Index;
+                string headStr = bi.HasHead ? $"head=({bi.HeadX:F1},{bi.HeadY:F1},{bi.HeadZ:F1}) feet={bi.Feet:F1}" : "no-head";
+                string actorStr = "ActorOf=null";
+                if (a != null)
+                {
+                    var bp = StateView3D.BodyPoint(a);
+                    var p14 = bp + 14f * Vector3.up;
+                    var vp = cam != null ? cam.WorldToViewportPoint(p14) : Vector3.zero;
+                    _renderers.Clear();
+                    int rc = world != null && world.Renderers(a.Slot, _renderers) ? _renderers.Count : 0;
+                    string bStr = "no-bounds";
+                    if (rc > 0)
+                    {
+                        var b = _renderers[0].bounds;
+                        for (int k = 1; k < rc; k++) b.Encapsulate(_renderers[k].bounds);
+                        var vc = cam != null ? cam.WorldToViewportPoint(b.center) : Vector3.zero;
+                        bStr = $"renderers={rc} boundsCenter={b.center:F1} size={b.size:F1} vpCenter=({vc.x:F3},{vc.y:F3},{vc.z:F1})";
+                    }
+                    actorStr = $"actor slot={a.Slot} id=0x{a.Id:x} model={a.Model} drawn={a.Drawn} body={bp:F1} vp14=({vp.x:F3},{vp.y:F3},{vp.z:F1}) {bStr}";
+                }
+                Debug.Log($"ffx dmg: battler[{bi.Index}] slot={bi.Slot} id=0x{bi.Id:x} monster={bi.Monster} flags=0x{bi.Flags:x} {headStr} | {actorStr}");
+            }
+            foreach (var b in s.Battlers)
+                if (b.Exists) Debug.Log($"ffx dmg: snapBattler[{b.Index}] hp={b.Hp}/{b.MaxHp} mp={b.Mp}/{b.MaxMp} dead={b.Dead}");
+            if (_finIndex < 0)
+            {
+                foreach (var b in s.Battlers)
+                    if (b.Exists && !b.Dead && b.Index >= BattleHudView.FirstMonster) { _finIndex = b.Index; break; }
+            }
+            Debug.Log($"ffx dmg: selected finIndex={_finIndex}");
+        }
+
+        private void LogNumbers(Snapshot s, Ui ui, BattleHudView hud, BattleData data)
+        {
+            var cam = Ui.Camera;
+            var world = StateView3D.Instance;
+            var rootLayout = ui.SafeArea?.parent?.layout ?? default;
+            var safeLayout = ui.SafeArea?.layout ?? default;
+            for (int i = 0; i < s.Effects.Numbers.Count; i++)
+            {
+                var n = s.Effects.Numbers[i];
+                var a = BattleHudView.ActorOf(s, n.Battler);
+                var bi = data.View.Find(n.Battler);
+                string posInfo = "ActorOf=null";
+                if (a != null && cam != null)
+                {
+                    var bp = StateView3D.BodyPoint(a);
+                    var p14 = bp + 14f * Vector3.up;
+                    var vp = cam.WorldToViewportPoint(p14);
+                    _renderers.Clear();
+                    int rc = world != null && world.Renderers(a.Slot, _renderers) ? _renderers.Count : 0;
+                    string bStr = "no-bounds";
+                    if (rc > 0)
+                    {
+                        var b = _renderers[0].bounds;
+                        for (int k = 1; k < rc; k++) b.Encapsulate(_renderers[k].bounds);
+                        var vc = cam.WorldToViewportPoint(b.center);
+                        bStr = $"rc={rc} bCenter={b.center:F1} bSize={b.size:F1} vpC=({vc.x:F3},{vc.y:F3},{vc.z:F1})";
+                    }
+                    posInfo = $"slot={a.Slot} model={a.Model} body={bp:F1} vp14=({vp.x:F3},{vp.y:F3},{vp.z:F1}) {bStr}";
+                }
+                string popStr = "no-pop";
+                bool onScreen = false;
+                for (int p = 0; p < hud.VisibleNumbers; p++)
+                {
+                    if (!hud.PopInfo(p, out int pb, out string pt, out bool pshown, out Rect pbound, out float pleft, out float ptop)) continue;
+                    if (pb != n.Battler) continue;
+                    bool inSafe = pshown && safeLayout.width > 0
+                        && pleft >= safeLayout.xMin + BattleLayout.Margin - 1f
+                        && pleft + Mathf.Max(1f, pbound.width) <= safeLayout.xMax - BattleLayout.Margin + 1f
+                        && ptop >= safeLayout.yMin + BattleLayout.Margin - 1f
+                        && ptop + Mathf.Max(1f, pbound.height) <= safeLayout.yMax - BattleLayout.Margin + 1f;
+                    onScreen = inSafe;
+                    popStr = $"pop='{pt}' shown={pshown} left={pleft:F1} top={ptop:F1} bound=({pbound.x:F1},{pbound.y:F1},{pbound.width:F1}x{pbound.height:F1}) inSafe={inSafe}";
+                    break;
+                }
+                Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                    "ffx dmg: NUM u={0} act={1} battler={2} val={3} digits={4} word=0x{5:x} col={6} style=0x{7:x} age={8}/{9} delay={10} ps2=({11},{12}) biSlot={13} | {14} | {15} | root={16:F0}x{17:F0} safe=({18:F0},{19:F0} {20:F0}x{21:F0})",
+                    s.Update, _action, n.Battler, n.Value, n.Digits, n.Word, n.Colour, n.Style, n.Age, n.Life, n.Delay, n.X, n.Y,
+                    bi?.Slot ?? -99, posInfo, popStr, rootLayout.width, rootLayout.height, safeLayout.x, safeLayout.y, safeLayout.width, safeLayout.height));
+
+                if (_sinFinMode && n.Battler == _finIndex && n.Age >= 4 && n.Age < n.Life - 4)
+                {
+                    if (_action == "lulu-thunder" && !_luluShot)
+                    {
+                        _luluShot = true;
+                        _finNumbersSeen++;
+                        if (onScreen) _finNumbersVisible++;
+                        StartCoroutine(Capture($"sinfin-lulu-thunder-{_look}.png", () => _luluDone = true));
+                    }
+                    else if (_action == "wakka-attack" && !_wakkaShot)
+                    {
+                        _wakkaShot = true;
+                        _finNumbersSeen++;
+                        if (onScreen) _finNumbersVisible++;
+                        StartCoroutine(Capture($"sinfin-wakka-attack-{_look}.png", () => _wakkaDone = true));
+                    }
+                }
+                else if (!_sinFinMode && n.Battler >= BattleHudView.FirstMonster && n.Age >= 4 && n.Age < n.Life - 4 && !_normalShot)
+                {
+                    _normalShot = true;
+                    _normalNumbersSeen++;
+                    if (onScreen) _normalNumbersVisible++;
+                    StartCoroutine(Capture($"normal-battle-damage-{_look}.png", () => _normalDone = true));
+                }
+            }
+        }
+
+        private IEnumerator Capture(string fileName, Action onDone)
+        {
+            _capturing = true;
+            yield return new WaitForEndOfFrame();
+            var tex = ScreenCapture.CaptureScreenshotAsTexture();
+            string path = Path.Combine(_dir, fileName);
+            File.WriteAllBytes(path, tex.EncodeToPNG());
+            Destroy(tex);
+            Debug.Log($"ffx dmg: saved {path}");
+            _capturing = false;
+            onDone();
+        }
+
+        private void DriveNormal(GameHost host, Snapshot s, Ui ui, BattleData data, double now)
+        {
+            if (now < _nextTap) return;
+            _action = "normal-attack";
+            host.TapUpdates(Confirm, 2);
+            _nextTap = now + 0.55;
+        }
+
+        private void DriveSinFin(GameHost host, Snapshot s, Ui ui, BattleData data, double now)
+        {
+            if (now < _nextTap) return;
+            var m = s.Menus;
+            var cmds = ui.Battle.Commands;
+
+            if (m.BattleTarget.Open)
+            {
+                if (_action == "lulu-thunder" || _action == "wakka-attack")
+                {
+                    if (m.BattleTarget.Character == _finIndex)
+                    {
+                        Debug.Log($"ffx dmg: confirming {_action} on fin battler {_finIndex}");
+                        host.TapUpdates(Confirm, 2);
+                        _aimRequestedFor = -1;
+                        _nextTap = now + 0.65;
+                        return;
+                    }
+                    if (_aimRequestedFor != _finIndex || now - _aimRequestedAt > 2.0)
+                    {
+                        _aimRequestedFor = _finIndex;
+                        _aimRequestedAt = now;
+                        Debug.Log($"ffx dmg: aiming at fin battler {_finIndex} (current {m.BattleTarget.Character})");
+                        if (BattleData.Shared.PickTarget != null) BattleData.Shared.PickTarget(_finIndex, false);
+                        else host.TapUpdates(Right, 2);
+                        _nextTap = now + 0.4;
+                    }
+                }
+                else
+                {
+                    host.TapUpdates(Cancel, 2);
+                    _nextTap = now + 0.45;
+                }
+                return;
+            }
+            _aimRequestedFor = -1;
+
+            int who = m.BattleCharacter;
+            bool needWakka = !_wakkaDone;
+            bool needLulu = !_luluDone;
+
+            if (m.BattleDepth == 0)
+            {
+                if (who == Wakka && needWakka)
+                {
+                    _action = "wakka-attack";
+                    int key = m.BattleCursor == 0 ? Confirm : Up;
+                    host.TapUpdates(key, 2);
+                    _nextTap = now + 0.45;
+                    return;
+                }
+                if (who == Lulu && needLulu)
+                {
+                    _action = "lulu-thunder";
+                    int row = FindRow(cmds, "Black Magic");
+                    if (row < 0) row = FindRow(cmds, "Magic");
+                    if (row < 0) row = 1;
+                    int cur = cmds.Cursor;
+                    int key = cur == row ? Confirm : cur < row ? Down : Up;
+                    host.TapUpdates(key, 2);
+                    _nextTap = now + 0.45;
+                    return;
+                }
+                // If Wakka or Lulu is still needed and not in the active party, press L1 to switch them in.
+                if ((needWakka && !IsActive(s, Wakka)) || (needLulu && !IsActive(s, Lulu)))
+                {
+                    _action = "switch";
+                    host.TapUpdates(SwitchParty, 2);
+                    _nextTap = now + 0.55;
+                    return;
+                }
+                // Otherwise defend to pass the turn quickly without ending the fight.
+                _action = "defend";
+                host.TapUpdates(Defend, 2);
+                _nextTap = now + 0.6;
+                return;
+            }
+
+            // Depth >= 1: either Black Magic grid (find Thunder) or Switch list (find Wakka/Lulu).
+            if (who == Lulu && needLulu)
+            {
+                int thunder = FindListCell(m, data, "Thunder");
+                if (thunder >= 0)
+                {
+                    var list = data.View.List;
+                    int cols = list.Open && list.Depth == m.BattleDepth ? Math.Max(1, list.Columns) : 1;
+                    int total = list.Open && list.Depth == m.BattleDepth && list.Count > 0 ? list.Count : m.BattleIds.Length / 2;
+                    int cur = list.Open && list.Depth == m.BattleDepth ? list.Cursor : m.BattleCursor;
+                    int key = cur == thunder ? Confirm : CommandList.Step(cur, thunder, cols, total);
+                    Debug.Log($"ffx dmg: Lulu submenu cur={cur} thunder={thunder} cols={cols} key=0x{key:x}");
+                    host.TapUpdates(key, 2);
+                    _nextTap = now + 0.4;
+                    return;
+                }
+            }
+
+            int wantBattler = needWakka && !IsActive(s, Wakka) ? Wakka : needLulu && !IsActive(s, Lulu) ? Lulu : -1;
+            if (wantBattler >= 0)
+            {
+                int idx = FindRawId(m, wantBattler);
+                if (idx >= 0)
+                {
+                    int cur = m.BattleCursor;
+                    int key = cur == idx ? Confirm : cur < idx ? Down : Up;
+                    Debug.Log($"ffx dmg: switching in battler {wantBattler} row={idx} cur={cur}");
+                    host.TapUpdates(key, 2);
+                    _nextTap = now + 0.45;
+                    return;
+                }
+            }
+
+            host.TapUpdates(Cancel, 2);
+            _nextTap = now + 0.45;
+        }
+
+        private static bool IsActive(Snapshot s, int battler)
+        {
+            foreach (var b in s.Battlers)
+                if (b.Index == battler && b.Exists && !b.Dead) return true;
+            return false;
+        }
+
+        private static int FindRow(MenuList list, string contains)
+        {
+            for (int i = 0; i < list.ShownRows; i++)
+                if (list.RowText(i).IndexOf(contains, StringComparison.OrdinalIgnoreCase) >= 0) return i;
+            return -1;
+        }
+
+        private static int FindRawId(Menus m, int id)
+        {
+            int count = m.BattleIds.Length / 2;
+            for (int i = 0; i < count; i++)
+                if ((m.BattleIds[2 * i] | (m.BattleIds[2 * i + 1] << 8)) == id) return i;
+            return -1;
+        }
+
+        private static int FindListCell(Menus m, BattleData data, string exact)
+        {
+            var uiText = Ui.Instance?.GameText;
+            var s = GameHost.Instance?.View.Current;
+            if (uiText == null || s == null) return -1;
+            var list = data.View.List;
+            bool known = list.Open && list.Depth == m.BattleDepth && list.Count > 0;
+            int total = known ? list.Count : m.BattleIds.Length / 2;
+            for (int i = 0; i < total; i++)
+            {
+                int id = known ? list.Cells[i].Id : (m.BattleIds[2 * i] | (m.BattleIds[2 * i + 1] << 8));
+                if (id == ListCell.Empty) continue;
+                string name = BattleMenuView.RowName(s, uiText, id);
+                if (string.Equals(name, exact, StringComparison.OrdinalIgnoreCase)) return i;
+            }
+            return -1;
+        }
+
+        private void Finish(bool ok, string why)
+        {
+            _finish = true;
+            string line = $"ffx selftest: {(ok ? "PASS" : "FAIL")} (selftest-damage-numbers: {why})";
+            if (ok) Debug.Log(line); else Debug.LogError(line);
+            Application.Quit(ok ? 0 : 1);
+            enabled = false;
+        }
+    }
+}

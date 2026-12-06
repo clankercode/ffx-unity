@@ -196,6 +196,8 @@ pub(crate) struct Game {
     pub(crate) parts: Vec<u8>,
     /// Lane B68: `ffxu_atel_workers`' held binary buffer (only filled while Atel view is open).
     pub(crate) atel_workers: Vec<u8>,
+    /// Lane B102: `ffxu_shop_state`'s held binary buffer (only filled while a shop is open).
+    pub(crate) shop: Vec<u8>,
     pub(crate) fx: Vec<u8>,
     pub(crate) fx_topologies: Arc<[u8]>,
     pub(crate) cloth: Vec<u8>,
@@ -355,6 +357,7 @@ impl Game {
             shatter: Vec::new(),
             parts: Vec::new(),
             atel_workers: Vec::new(),
+            shop: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
@@ -416,6 +419,7 @@ impl Game {
         crate::cloister::reset();
         crate::map_jump::reset();
         crate::hidden::reset();
+        crate::shop::reset();
         true
     }
 
@@ -870,6 +874,8 @@ fn run_game(
     crate::sphere_grid::observe(s);
     // lane B48: Sensor and Scan (Libra) state, stored before the snapshot it goes with is published
     crate::sensor::observe(s);
+    // lane B102: active item/weapon shop state, stored before the snapshot it goes with is published
+    crate::shop::observe(s);
     crate::snapshots::observe(s);
     crate::battle::observe(s);
     crate::texanim::observe(s); // lane B19: the frame each texture animation shows
@@ -937,6 +943,7 @@ mod tests {
             shatter: Vec::new(),
             parts: Vec::new(),
             atel_workers: Vec::new(),
+            shop: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
