@@ -1,0 +1,1447 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// FFXU (lane B98, msg-skip): fast dismiss of unvoiced field dialogue lines,
+// plus opt-in `--msg-trace` / `FFXU_MSG_TRACE=1` lock diagnostics.
+//
+// Step 1 live traces on Kilika map 46 (`ptkl1300[6]` & `[7]`), Besaid Village
+// (`bsvr0200[171]` & `[172]`), and Besaid Beach (`bsil0000` Keepa) proved that
+// the game's lock on unvoiced dialogue is `TOTextScrollStep` (`0x008ded60`)
+// crawling `+0xa0` up to `+0xa8` at 2 chars/tick (`SCALE_PAIR * +0xac / 30`),
+// compounded by `{01}` page breaks that FFXU's `MessageView` already displays
+// in one box from tick 0 (`message_text.rs` reads `+0x5c` to `0x00`, and
+// `MessageView.Markup` strips `{01}`). While `+0x2c != 2`, `TOGetControlPadStatus`
+// drops Confirm; after each `{01}` page finishes crawling, `+0x2e` stalls at `2`
+// until Confirm flips to the next page and crawls it from zero; only after the
+// last page reaches `+0x2e == 3` do `Native_MsgIsReady` and `Native_MsgWait`
+// allow Confirm to close the window.
+//
+// Seam:
+// - With no Confirm press, zero bytes are written to guest memory and zero
+//   return values change (so the 3-save sweep is bit-exact).
+// - In Classic mode (`set_fast_enabled(false)`), zero bytes are written and
+//   zero return values change.
+// - In Fast mode (default) on an eligible unvoiced field dialogue window:
+//   - Lock = `ceil(classic_ticks / 10)` game ticks (counted per actual
+//     `TOControlMessageWindow` tick so pauses never drift and game speed scales
+//     linearly), with a `FLOOR_MS` (150 ms) real-time floor so a quick double
+//     press cannot skip two consecutive lines.
+//   - Confirm inside the lock finishes the current page's text crawl (`+0xa0 =
+//     +0xa8`, `+0xb0 = 0`, `+0xb4 = 0`) while holding the window open until
+//     both the tick lock and real-time floor expire.
+//   - Confirm once unlocked fast-forwards any remaining `{01}` pages via
+//     `TOMessageCallF8` to `+0x2e = 3` and lets the game's own
+//     `Atel_RunCtrlWorkers` -> `Native_MsgIsReady` -> `Native_MsgWait` ->
+//     `Msg_CloseWindow` flow close the window cleanly on that press.
+
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
+
+use ffx_bridge::Mem;
+use ffx_host::exec::{Exec, Next};
+use ffx_host::table::{Args, Conv, Link, Ret, Table};
+
+// Game function addresses (ffx.sym / upstream ffx-rust).
+const TO_CONTROL_MESSAGE_WINDOW: u32 = 0x008a_b910;
+const TO_OPEN_WINDOW_AND_MESSAGE: u32 = 0x008a_de10;
+const TO_GET_CONTROL_PAD_STATUS: u32 = 0x008b_6b70;
+const TO_GET_MESSAGE_STATUS: u32 = 0x008b_7ca0;
+const TO_FUNC_PAD_MESSAGE_NORMAL: u32 = 0x008b_64a0;
+const TO_MESSAGE_CALL_F8: u32 = 0x008b_8ca0;
+const TEXT_SCROLL_DONE: u32 = 0x008e_02c0;
+const MSG_CLOSE_WINDOW: u32 = 0x0086_40f0;
+const TK_MENU_MESSAGE_LAYOUT: u32 = 0x008d_e370;
+const TK_MENU_MESSAGE_LAYOUT2: u32 = 0x008d_e5d0;
+const ATEL_RUN_CTRL_WORKERS: u32 = 0x0086_7950;
+const ATEL_WINDOWS_BUSY: u32 = 0x0086_c8b0;
+const PAD_MAP_BUTTONS: u32 = 0x0088_8c40;
+const SND_GET_STREAM_STATE: u32 = 0x0088_64b0;
+
+// Game globals.
+const BTL_STATUS: u32 = 0x0112_a8e0;
+const MENU_MAIN_MASK: u32 = 0x0184_08ec;
+const MESSAGE_WINDOW_MODE: u32 = 0x0186_59bc;
+const MENU_DUMMY_CONTROLER_FLAG: u32 = 0x0186_a430;
+const ATEL_BANK: u32 = 0x0132_6b82;
+const ATEL_MSG_WINDOWS: u32 = 0x0132_6d70;
+const ATEL_MSG_STRIDE: u32 = 0x2c;
+const TO_WINDOWS: u32 = 0x0187_6da8;
+const TO_MSG_WINDOWS: u32 = 0x0186_76f0;
+const SCRIPT_CONTEXT: u32 = 0x0132_6b28;
+const SCALE_PAIR: u32 = 0x0132_5b98;
+const ATEL_PAD_PRESSED: u32 = 0x0132_70d0;
+const TO_PAD_HELD: u32 = 0x025d_09d2;
+const TO_PAD_TRIG: u32 = 0x025d_09d4;
+const VOICE_STANDBY_FLAG: u32 = 0x0132_5ad4;
+const VOICE_START_FLAG: u32 = 0x0132_5adc;
+const VOICE_PLAYING_FLAG: u32 = 0x0132_5ae4;
+const SOUND_WAIT_FLAG: u32 = 0x0132_5aec;
+const SND_VOICE_FLAGS: u32 = 0x0132_ff10;
+const CURRENT_MAP_NO: u32 = 0x012f_bc40;
+
+/// Unvoiced dialogue flag bit (`0x3002` / `0x7002` Al Bhed; clear on `0x2002`
+/// voiced lines and cutscene captions).
+const ATEL_TYPE_UNVOICED_DIALOGUE: u32 = 0x1000;
+/// Auto-advance flag bit (`TOSetMessageType` sets `mw + 0x12 = 1`, making
+/// `TkMenuMessageCb_008e02c0` advance pages automatically with no press).
+const ATEL_TYPE_AUTO_ADVANCE: u32 = 0x0400;
+/// `g_AtelMsgWindows +0x1d` bits for choice (`0x20`/`0x02`) and number entry (`0x40`).
+const ATEL_MODE_CHOICE_OR_NUMBER: u8 = 0x62;
+/// `g_AtelMsgWindows +0x1d` bit set by `Native_MsgWait` / `Native_MsgWaitEx`.
+const ATEL_MODE_WAITING: u8 = 0x10;
+/// Confirm button bit in mapped pad flags.
+const PAD_CONFIRM: u32 = 0x20;
+/// Size of `TO_MSG_WINDOWS` record read by our checks (`+0x00..+0x120`).
+const MSG_WINDOW_RECORD_LEN: usize = 0x120;
+/// Maximum `{01}` pages scanned or fast-forwarded per window.
+const MAX_PAGES: usize = 32;
+/// Maximum bytes scanned per page when estimating total lock ticks.
+const MAX_PAGE_BYTES: u32 = 2048;
+/// Estimated glyph count for unexpanded group-3 macros when estimating segments.
+const ESTIMATED_MACRO_CHARS: u32 = 4;
+
+/// Divisor cutting the game's lock to 1/10 in game ticks.
+pub const FAST_LOCK_DIVISOR: u32 = 10;
+/// Real-time floor in milliseconds so an instant double press cannot skip two lines.
+pub const FLOOR_MS: u64 = 150;
+
+static START: OnceLock<Instant> = OnceLock::new();
+static TRACE: OnceLock<bool> = OnceLock::new();
+static FAST_ENABLED: AtomicBool = AtomicBool::new(true);
+static TRACE_TAIL: AtomicU32 = AtomicU32::new(0);
+static STATE: Mutex<Tracker> = Mutex::new(Tracker::new());
+
+/// Sets fast message skip on (`true`, default) or off (`false`, Classic).
+pub fn set_fast_enabled(fast: bool) {
+    FAST_ENABLED.store(fast, Ordering::Release);
+}
+
+/// Whether fast message skip is currently active.
+#[must_use]
+pub fn fast_enabled() -> bool {
+    FAST_ENABLED.load(Ordering::Acquire)
+}
+
+/// Clears per-session window tracking on game stop/restart (keeps setting).
+pub fn reset() {
+    TRACE_TAIL.store(0, Ordering::Relaxed);
+    *lock() = Tracker::new();
+}
+
+fn wall_ms() -> u64 {
+    let start = START.get_or_init(Instant::now);
+    u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+fn trace_enabled() -> bool {
+    *TRACE.get_or_init(|| {
+        std::env::var_os("FFXU_MSG_TRACE").is_some_and(|v| v == "1")
+            || std::env::args().any(|a| a == "--msg-trace")
+    })
+}
+
+fn lock() -> std::sync::MutexGuard<'static, Tracker> {
+    STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Computes the Fast-mode lock in game ticks from the game's own lock `classic_ticks`:
+/// `ceil(classic_ticks / 10)` (`0` stays `0`).
+#[must_use]
+pub const fn compute_fast_lock_ticks(classic_ticks: u32) -> u32 {
+    if classic_ticks == 0 {
+        0
+    } else {
+        classic_ticks.div_ceil(FAST_LOCK_DIVISOR)
+    }
+}
+
+/// Computes the crawl ticks for one speed segment (without the page's `+ 1`
+/// `TOTextScrollStep` completion tick).
+#[must_use]
+fn segment_crawl_ticks(
+    chars: u32,
+    pause_ticks: u32,
+    scale: f32,
+    step_ac: i32,
+    per_line: u32,
+) -> (u32, bool) {
+    if step_ac <= 0 || chars == 0 {
+        return (pause_ticks, false);
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let num = (f64::from(scale) * f64::from(step_ac))
+        .trunc()
+        .clamp(1.0, f64::from(u32::MAX)) as u32;
+    let per = per_line.max(1);
+    let crawl = chars.saturating_mul(per).div_ceil(num);
+    (crawl.saturating_add(pause_ticks), true)
+}
+
+/// Computes the game's crawl ticks for a single uniform-speed page matching
+/// `TOTextScrollStep` + `TOTextScrollTick` (which checks `pos >= end && b4 == 0`
+/// before adding `trunc(scale * step_ac) / per_line` each tick, hence the `+ 1`
+/// completion tick whenever the page crawls any characters).
+#[must_use]
+pub fn page_crawl_ticks(
+    chars: u32,
+    pause_ticks: u32,
+    scale: f32,
+    step_ac: i32,
+    per_line: u32,
+) -> u32 {
+    let (ticks, crawled) = segment_crawl_ticks(chars, pause_ticks, scale, step_ac, per_line);
+    ticks.saturating_add(u32::from(crawled))
+}
+
+/// Pure read-only scan of all `{01}` pages in a message buffer to estimate the
+/// game's total crawl lock in game ticks (zero writes to guest memory). Handles
+/// mid-page `{09:n}` speed changes by accumulating each speed segment separately.
+#[allow(clippy::too_many_arguments)]
+pub fn estimate_message_lock_ticks(
+    read_byte: impl Fn(u32) -> u8,
+    start_ptr: u32,
+    page1_pos: i32,
+    page1_end: i32,
+    initial_ac: i32,
+    initial_b4: u32,
+    scale: f32,
+    per_line: u32,
+) -> u32 {
+    let page1_lead = u32::try_from(page1_pos.max(0)).unwrap_or(0);
+    let page1_rem = u32::try_from(page1_end.saturating_sub(page1_pos).max(0)).unwrap_or(0);
+    if start_ptr == 0 {
+        return page_crawl_ticks(page1_rem, initial_b4, scale, initial_ac, per_line);
+    }
+    let mut p = start_ptr;
+    let mut ac = initial_ac;
+    let mut total = 0u32;
+    for page_idx in 0..MAX_PAGES {
+        let mut scanned = 0u32;
+        let mut seg_words = 0u32;
+        let mut seg_pause = if page_idx == 0 { initial_b4 } else { 0 };
+        let mut page_ticks = 0u32;
+        let mut page_crawled = false;
+        let mut changed_ac_on_page = false;
+        let mut lead_left = if page_idx == 0 { page1_lead } else { 0 };
+        let mut term = 0u8;
+        while scanned < MAX_PAGE_BYTES {
+            let b0 = read_byte(p);
+            if b0 <= 2 {
+                term = b0;
+                break;
+            }
+            let len = ffx_system::msg::skip_code(|i| read_byte(p.wrapping_add(i)));
+            if len == 0 {
+                term = 0;
+                break;
+            }
+            if b0 == 0x09 && len >= 2 {
+                let arg = read_byte(p.wrapping_add(1));
+                if arg >= 0xc0 {
+                    seg_pause = seg_pause.saturating_add(u32::from(arg - 0xc0));
+                    // `TOCountMessageWords` counts `{09:c0+}` as 1 word.
+                    seg_words = seg_words.saturating_add(1);
+                } else {
+                    let chars = seg_words.saturating_sub(lead_left);
+                    lead_left = lead_left.saturating_sub(seg_words);
+                    let (t, crawled) = segment_crawl_ticks(chars, seg_pause, scale, ac, per_line);
+                    page_ticks = page_ticks.saturating_add(t);
+                    page_crawled |= crawled;
+                    seg_words = 0;
+                    seg_pause = 0;
+                    changed_ac_on_page = true;
+                    ac = if arg == 0x30 {
+                        0
+                    } else {
+                        i32::from(arg.saturating_sub(0x30))
+                    };
+                }
+            } else {
+                let grp = ffx_system::msg::group(u32::from(b0));
+                if grp == 4 || b0 == 0x0b {
+                    seg_words = seg_words.saturating_add(1);
+                } else if grp == 3
+                    || (b0 == 0x10
+                        && len >= 2
+                        && (0x50..0x60).contains(&read_byte(p.wrapping_add(1))))
+                {
+                    seg_words = seg_words.saturating_add(ESTIMATED_MACRO_CHARS);
+                }
+            }
+            p = p.wrapping_add(len);
+            scanned = scanned.saturating_add(len);
+        }
+        if page_idx == 0 && !changed_ac_on_page {
+            // Exact word count already computed by `TkMenuMessageLayout`/`Layout2`.
+            let (t, crawled) = segment_crawl_ticks(page1_rem, seg_pause, scale, ac, per_line);
+            page_ticks = page_ticks.saturating_add(t);
+            page_crawled |= crawled;
+        } else {
+            let chars = seg_words.saturating_sub(lead_left);
+            let (t, crawled) = segment_crawl_ticks(chars, seg_pause, scale, ac, per_line);
+            page_ticks = page_ticks.saturating_add(t);
+            page_crawled |= crawled;
+        }
+        total = total.saturating_add(page_ticks.saturating_add(u32::from(page_crawled)));
+        if term == 0 {
+            break;
+        }
+        p = p.wrapping_add(1);
+    }
+    total
+}
+
+/// All inputs that determine whether an open message window is an eligible
+/// unvoiced field dialogue line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Eligibility {
+    pub fast_mode: bool,
+    pub in_battle: bool,
+    pub menu_active: bool,
+    pub voice_active: bool,
+    pub movie_subtitle: bool,
+    pub dummy_controller: bool,
+    pub bank: u8,
+    pub atel_state: u16,
+    pub atel_flags: u16,
+    pub atel_type: u32,
+    pub atel_mode: u8,
+    pub msg_in_use: u16,
+    pub msg_auto_12: u16,
+    pub msg_sel_1e: u16,
+    pub msg_sel_1c: u16,
+    pub pad_fn_is_normal: bool,
+    pub classic_ticks: u32,
+}
+
+/// Returns `true` only for unvoiced field dialogue lines whose crawl lock may
+/// be shortened. Excludes Classic mode, battle messages (`0x7043`/`0x70a9` and
+/// `TODrawAMES*`), menus/tutorials (`TkMenuCtrlTuto`), movie subtitles, dummy
+/// controller demos, auto-advance windows (`0x0400` / `+0x12`), voiced lines,
+/// timed auto-close captions (`0x2002`), choice windows, number entry, and
+/// instant `{09:30}` popups (`classic_ticks == 0`).
+#[must_use]
+pub const fn is_eligible(e: Eligibility) -> bool {
+    e.fast_mode
+        && !e.in_battle
+        && !e.menu_active
+        && !e.voice_active
+        && !e.movie_subtitle
+        && !e.dummy_controller
+        && e.bank == 0
+        && (e.atel_state == 1 || e.atel_state == 2)
+        && (e.atel_type & ATEL_TYPE_UNVOICED_DIALOGUE) != 0
+        && (e.atel_type & ATEL_TYPE_AUTO_ADVANCE) == 0
+        && (e.atel_flags >> 8) == 0
+        && (e.atel_flags & 0x0f) == 0
+        && (e.atel_mode & ATEL_MODE_CHOICE_OR_NUMBER) == 0
+        && e.msg_in_use == 1
+        && e.msg_auto_12 == 0
+        && e.msg_sel_1e == 0
+        && e.msg_sel_1c == 0
+        && e.pad_fn_is_normal
+        && e.classic_ticks > 0
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PressOutcome {
+    /// Window is ineligible (or Classic/voiced/etc.): leave completely untouched.
+    Ignore,
+    /// Confirm arrived inside the 1/10 tick lock or 150 ms real-time floor:
+    /// finish the text crawl on the current page and do not close yet.
+    FinishCrawlAndHold,
+    /// Unlocked, and the game is still crawling or on an earlier `{01}` page
+    /// or waiting on `Native_MsgIsReady`: fast-forward to final page (`st2e = 3`)
+    /// and let this Confirm press close the window cleanly.
+    FastForwardAndDismiss,
+    /// Unlocked, and the game already reached `st2e = 3` inside `Native_MsgWait`:
+    /// the game's own path closes it with no writes needed.
+    NaturalDismiss,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Slot {
+    pub active: bool,
+    pub eligible: bool,
+    pub saw_voice: bool,
+    pub crawl_finished: bool,
+    /// Actual `TOControlMessageWindow` ticks elapsed since this window opened
+    /// (freezes across pauses and scales accurately with `EXEC_FRAMES`).
+    pub ticks_open: u32,
+    pub opened_ms: u64,
+    pub text_ptr: u32,
+    pub classic_ticks: u32,
+    pub fast_ticks: u32,
+}
+
+impl Slot {
+    #[must_use]
+    pub const fn unlocked(&self, now_ms: u64) -> bool {
+        let ms = now_ms.saturating_sub(self.opened_ms);
+        self.ticks_open >= self.fast_ticks && ms >= FLOOR_MS
+    }
+
+    #[must_use]
+    pub const fn decide_press(
+        &self,
+        now_ms: u64,
+        st2e: u16,
+        end_b: u8,
+        atel_mode: u8,
+    ) -> PressOutcome {
+        if !self.active || !self.eligible || self.saw_voice {
+            return PressOutcome::Ignore;
+        }
+        if !self.unlocked(now_ms) {
+            return PressOutcome::FinishCrawlAndHold;
+        }
+        if st2e == 3 && end_b == 0 && (atel_mode & ATEL_MODE_WAITING) != 0 {
+            return PressOutcome::NaturalDismiss;
+        }
+        PressOutcome::FastForwardAndDismiss
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ForceBusy {
+    pass_id: u32,
+    win: u32,
+    text_ptr: u32,
+}
+
+#[derive(Debug)]
+struct Tracker {
+    slots: [Slot; 8],
+    /// Monotonic counter incremented per `Atel_RunCtrlWorkers` input pass so
+    /// per-pass flags never collide across pauses or multi-step frames.
+    pass_id: u32,
+    /// One-shot override for `Atel_WindowsBusy` (consumed on first call so
+    /// `Atel_RunCtrlWorkers`'s rerun loop cannot re-arm `ctrl_b0 |= 4`).
+    force_busy: Option<ForceBusy>,
+    /// Whether `Atel_WindowsBusy` should return 2 for the current input pass
+    /// (only set when an eligible window held AND no window is dismissing).
+    block_busy_pass: Option<u32>,
+    /// Per-window bitmask of slots whose `TOGetControlPadStatus` should drop
+    /// pad input on the current tick (cleared at the end of `TOControlMessageWindow`).
+    block_pad_mask: u8,
+}
+
+impl Tracker {
+    const fn new() -> Self {
+        Self {
+            slots: [Slot {
+                active: false,
+                eligible: false,
+                saw_voice: false,
+                crawl_finished: false,
+                ticks_open: 0,
+                opened_ms: 0,
+                text_ptr: 0,
+                classic_ticks: 0,
+                fast_ticks: 0,
+            }; 8],
+            pass_id: 0,
+            force_busy: None,
+            block_busy_pass: None,
+            block_pad_mask: 0,
+        }
+    }
+
+    fn mark_all_voiced(&mut self) {
+        for s in &mut self.slots {
+            if s.active {
+                s.saw_voice = true;
+                s.eligible = false;
+            }
+        }
+    }
+}
+
+pub fn register(table: &mut Table) {
+    let _ = START.get_or_init(Instant::now);
+    for (at, hook) in [
+        (TO_OPEN_WINDOW_AND_MESSAGE, Link::Rust(on_open_window_and_message)),
+        (TO_CONTROL_MESSAGE_WINDOW, Link::Rust(on_control_message_window)),
+        (ATEL_RUN_CTRL_WORKERS, Link::Rust(on_run_ctrl_workers)),
+        (ATEL_WINDOWS_BUSY, Link::Rust(on_atel_windows_busy)),
+        (TO_GET_MESSAGE_STATUS, Link::Rust(on_get_message_status)),
+        (TO_GET_CONTROL_PAD_STATUS, Link::Rust(on_get_control_pad_status)),
+        (SND_GET_STREAM_STATE, Link::Rust(on_snd_get_stream_state)),
+    ] {
+        assert!(table.chain(at, hook), "missing msg_skip port {at:#x}");
+    }
+    if trace_enabled() {
+        for (at, hook) in [
+            (TO_FUNC_PAD_MESSAGE_NORMAL, Link::Rust(on_func_pad_message_normal)),
+            (MSG_CLOSE_WINDOW, Link::Rust(on_msg_close_window)),
+            (TK_MENU_MESSAGE_LAYOUT, Link::Rust(on_layout)),
+            (TK_MENU_MESSAGE_LAYOUT2, Link::Rust(on_layout2)),
+        ] {
+            assert!(table.chain(at, hook), "missing msg_skip trace port {at:#x}");
+        }
+    }
+}
+
+fn tick_and_update(e: &Exec) -> (u32, u32) {
+    (crate::media::updates(), e.shared().clock.frame())
+}
+
+fn read_mapped_u8(e: &Exec, addr: u32) -> u8 {
+    if addr != 0 && e.shared().arena().is_mapped(addr, 1) {
+        e.mem().read::<u8>(addr)
+    } else {
+        0
+    }
+}
+
+fn is_voice_active(mem: &impl Mem) -> bool {
+    if mem.read::<u32>(VOICE_STANDBY_FLAG) != 0
+        || mem.read::<u32>(VOICE_START_FLAG) != 0
+        || mem.read::<u32>(VOICE_PLAYING_FLAG) != 0
+        || mem.read::<u32>(SOUND_WAIT_FLAG) != 0
+    {
+        return true;
+    }
+    for i in 0..4u32 {
+        if mem.read::<u32>(SND_VOICE_FLAGS + i * 4) != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+fn read_eligibility(e: &Exec, win: u32, classic_ticks: u32, fast_mode: bool) -> Eligibility {
+    let mem = e.mem();
+    let arena = e.shared().arena();
+    let bank = mem.read::<i8>(ATEL_BANK).clamp(0, 1).cast_unsigned();
+    let aw = ATEL_MSG_WINDOWS + (u32::from(bank) * 8 + win.min(7)) * ATEL_MSG_STRIDE;
+    let atel_state = mem.read::<u16>(aw + 0x14);
+    let atel_flags = mem.read::<u16>(aw + 0x16);
+    let atel_type = mem.read::<u32>(aw + 0x18);
+    let atel_mode = mem.read::<u8>(aw + 0x1d);
+    let mw: u32 = mem.read(TO_MSG_WINDOWS + win.min(7) * 4);
+    let (msg_in_use, msg_auto_12, msg_sel_1c, msg_sel_1e, pad_fn) =
+        if mw != 0 && arena.is_mapped(mw, MSG_WINDOW_RECORD_LEN) {
+            (
+                mem.read::<u16>(mw),
+                mem.read::<u16>(mw + 0x12),
+                mem.read::<u16>(mw + 0x1c),
+                mem.read::<u16>(mw + 0x1e),
+                mem.read::<u32>(mw + 0xfc),
+            )
+        } else {
+            (0, 0, 0, 0, 0)
+        };
+    Eligibility {
+        fast_mode,
+        in_battle: mem.read::<u8>(BTL_STATUS) != 0,
+        menu_active: mem.read::<u32>(MENU_MAIN_MASK) != 0,
+        voice_active: is_voice_active(&mem),
+        movie_subtitle: mem.read::<u32>(MESSAGE_WINDOW_MODE) == 1,
+        dummy_controller: mem.read::<u8>(MENU_DUMMY_CONTROLER_FLAG) != 0,
+        bank,
+        atel_state,
+        atel_flags,
+        atel_type,
+        atel_mode,
+        msg_in_use,
+        msg_auto_12,
+        msg_sel_1e,
+        msg_sel_1c,
+        pad_fn_is_normal: pad_fn == mem.rebase(TO_FUNC_PAD_MESSAGE_NORMAL),
+        classic_ticks,
+    }
+}
+
+fn any_window_open(e: &Exec) -> bool {
+    let mem = e.mem();
+    let arena = e.shared().arena();
+    let bank = mem.read::<i8>(ATEL_BANK).clamp(0, 1).cast_unsigned();
+    for i in 0..8u32 {
+        let aw = ATEL_MSG_WINDOWS + (u32::from(bank) * 8 + i) * ATEL_MSG_STRIDE;
+        if mem.read::<u16>(aw + 0x14) != 0 {
+            return true;
+        }
+        let mw: u32 = mem.read(TO_MSG_WINDOWS + i * 4);
+        if mw != 0 && arena.is_mapped(mw, 2) && mem.read::<u16>(mw) != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+fn on_snd_get_stream_state(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let ret = next.call(e, args);
+    if e.is_main() && ret.eax != 0 {
+        lock().mark_all_voiced();
+    }
+    ret
+}
+
+fn on_open_window_and_message(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let win = args.arg(Conv::Cdecl, 0);
+    let ret = next.call(e, args);
+    if !e.is_main() || win >= 8 {
+        return ret;
+    }
+    let (tick, upd) = tick_and_update(e);
+    let now_ms = wall_ms();
+    // Pre-check structural eligibility before scanning guest text so Classic/battle/
+    // menu/voiced/caption windows never touch guest text bytes.
+    let pre = read_eligibility(e, win, 1, true);
+    let mem = e.mem();
+    let arena = e.shared().arena();
+    let aw = ATEL_MSG_WINDOWS + (u32::from(pre.bank) * 8 + win) * ATEL_MSG_STRIDE;
+    let text_ptr = mem.read::<u32>(aw + 8);
+    let mw: u32 = mem.read(TO_MSG_WINDOWS + win * 4);
+    let classic_ticks = if is_eligible(pre) && mw != 0 && arena.is_mapped(mw, MSG_WINDOW_RECORD_LEN)
+    {
+        let start_ptr = mem.read::<u32>(mw + 0x94);
+        let page1_pos = mem.read::<i32>(mw + 0xa0);
+        let page1_end = mem.read::<i32>(mw + 0xa8);
+        let ac = mem.read::<i32>(mw + 0xac);
+        let b4 = mem.read::<u32>(mw + 0xb4);
+        let english = usize::from(ffx_battle::getmem::bridge::ms_get_save_config_english() != 0);
+        let scale = mem.read::<f32>(SCALE_PAIR + u32::try_from(english * 4).unwrap_or(0));
+        let per_line = if ffx_system::config::bridge::video_mode(&mem) == 0 {
+            30
+        } else {
+            25
+        };
+        estimate_message_lock_ticks(
+            |addr| {
+                if addr != 0 && arena.is_mapped(addr, 1) {
+                    mem.read::<u8>(addr)
+                } else {
+                    0
+                }
+            },
+            start_ptr,
+            page1_pos,
+            page1_end,
+            ac,
+            b4,
+            scale,
+            per_line,
+        )
+    } else {
+        0
+    };
+    let fast_ticks = compute_fast_lock_ticks(classic_ticks);
+    let eligible = is_eligible(Eligibility {
+        classic_ticks,
+        ..pre
+    });
+    let slot = Slot {
+        active: true,
+        eligible,
+        saw_voice: pre.voice_active,
+        crawl_finished: false,
+        ticks_open: 0,
+        opened_ms: now_ms,
+        text_ptr,
+        classic_ticks,
+        fast_ticks,
+    };
+    lock().slots[win as usize] = slot;
+
+    if trace_enabled() {
+        let map = mem.read::<u32>(CURRENT_MAP_NO);
+        eprintln!(
+            "ffxu msg-trace: OPEN tick={tick} upd={upd} ms={now_ms} map={map} w={win} bank={} atel_flags={:#x} atel_type={:#x} atel_mode={:#x} classic_ticks={classic_ticks} fast_ticks={fast_ticks} eligible={eligible} fast_mode={}",
+            pre.bank,
+            pre.atel_flags,
+            pre.atel_type,
+            pre.atel_mode,
+            fast_enabled()
+        );
+    }
+    ret
+}
+
+fn on_get_message_status(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let mut ret = next.call(e, args);
+    if !e.is_main() || !fast_enabled() {
+        return ret;
+    }
+    let win = args.arg(Conv::Cdecl, 0);
+    if win >= 8 || ret.eax < 3 {
+        return ret;
+    }
+    let now_ms = wall_ms();
+    let slot = lock().slots[win as usize];
+    if slot.active && slot.eligible && !slot.saw_voice && slot.crawl_finished && !slot.unlocked(now_ms)
+    {
+        // Confirm finished the crawl while still inside the lock: keep Native_MsgIsReady
+        // gated until both the 1/10 tick lock and 150 ms real-time floor expire.
+        ret.eax = 2;
+    }
+    ret
+}
+
+fn on_atel_windows_busy(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let mut ret = next.call(e, args);
+    if !e.is_main() || !fast_enabled() {
+        return ret;
+    }
+    let (block, force) = {
+        let mut t = lock();
+        let pass = t.pass_id;
+        let block = t.block_busy_pass == Some(pass);
+        let force = if !block && ret.eax == 0 && t.force_busy.is_some_and(|f| f.pass_id == pass) {
+            // Consume on first use so `Atel_RunCtrlWorkers`'s rerun loop never re-arms `ctrl_b0 |= 4`.
+            t.force_busy.take()
+        } else {
+            None
+        };
+        (block, force)
+    };
+    if block {
+        // Return 2 (busy-other) so ctrl_pass_input neither sets ctrl_b0 |= 4
+        // nor triggers a field talk while the confirm press is held by the lock.
+        ret.eax = 2;
+    } else if let Some(fb) = force {
+        let mem = e.mem();
+        let bank = mem.read::<i8>(ATEL_BANK).clamp(0, 1).cast_unsigned();
+        let aw = ATEL_MSG_WINDOWS + (u32::from(bank) * 8 + fb.win.min(7)) * ATEL_MSG_STRIDE;
+        if bank == 0 && mem.read::<u16>(aw + 0x14) == 2 && mem.read::<u32>(aw + 8) == fb.text_ptr {
+            // Return 1 so ctrl_pass_input sets ctrl_b0 |= 4 for the single-page line
+            // (`atel_flags == 0`, `atel_mode == 0`) that we just fast-forwarded to ready.
+            ret.eax = 1;
+        }
+    }
+    ret
+}
+
+fn on_get_control_pad_status(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let win = args.arg(Conv::Cdecl, 0);
+    if e.is_main() && fast_enabled() && win < 8 {
+        let bit = 1u8 << win;
+        if (lock().block_pad_mask & bit) != 0 {
+            return Ret::eax(win);
+        }
+    }
+    if e.is_main() && trace_enabled() && win < 8 {
+        let mem = e.mem();
+        let arena = e.shared().arena();
+        let trig = mem.read::<u16>(TO_PAD_TRIG);
+        if trig & 0x20 != 0 {
+            let (tick, upd) = tick_and_update(e);
+            let mw: u32 = mem.read(TO_MSG_WINDOWS + win * 4);
+            let valid = mw != 0 && arena.is_mapped(mw, MSG_WINDOW_RECORD_LEN);
+            let st2c = if valid { mem.read::<u16>(mw + 0x2c) } else { 0 };
+            let st2e = if valid { mem.read::<u16>(mw + 0x2e) } else { 0 };
+            let f_fc = if valid { mem.read::<u32>(mw + 0xfc) } else { 0 };
+            let pos = if valid { mem.read::<i32>(mw + 0xa0) } else { 0 };
+            let end = if valid { mem.read::<i32>(mw + 0xa8) } else { 0 };
+            let action = if st2c != 2 { "DROP(2c!=2)" } else { "PASS" };
+            eprintln!(
+                "ffxu msg-trace: PAD_CTRL {action} tick={tick} upd={upd} ms={} w={win} trig={trig:#x} st2c={st2c} st2e={st2e} pos={pos}/{end} fn_fc={f_fc:#x}",
+                wall_ms()
+            );
+        }
+    }
+    next.call(e, args)
+}
+
+fn handle_confirm_press_before_ctrl_workers(e: &mut Exec, pass_id: u32, tick: u32, upd: u32) {
+    if !fast_enabled() {
+        return;
+    }
+    // Fast path: with no pad press (including 100% of the 3-save sweep), do nothing.
+    let (raw_pad, input_blocked, candidate_exists) = {
+        let mem = e.mem();
+        let raw_pad = mem.read::<u16>(ATEL_PAD_PRESSED);
+        let blocked = mem.read::<i32>(SCRIPT_CONTEXT + 8) >= 2;
+        let has_cand = raw_pad != 0
+            && !blocked
+            && lock()
+                .slots
+                .iter()
+                .any(|s| s.active && s.eligible && !s.saw_voice);
+        (raw_pad, blocked, has_cand)
+    };
+    if !candidate_exists || input_blocked {
+        return;
+    }
+    let mapped = e
+        .call_cdecl(PAD_MAP_BUTTONS, &[0, 0, u32::from(raw_pad)])
+        .unwrap_or(0)
+        & 0xffff;
+    if mapped & PAD_CONFIRM == 0 {
+        return;
+    }
+    let now_ms = wall_ms();
+    let slots_snapshot = lock().slots;
+    let mut any_held = false;
+    let mut any_dismissing = false;
+    let mut held_pad_mask = 0u8;
+    let mut force_busy_candidate: Option<ForceBusy> = None;
+
+    for (idx, mut slot) in slots_snapshot.into_iter().enumerate() {
+        if !slot.active || !slot.eligible || slot.saw_voice {
+            continue;
+        }
+        let win = u32::try_from(idx).unwrap_or(0);
+        // Re-verify live eligibility from guest memory before touching anything.
+        let elig = read_eligibility(e, win, slot.classic_ticks, true);
+        if elig.voice_active {
+            lock().mark_all_voiced();
+            return;
+        }
+        let (text_ptr, mw, st2e, end_b) = {
+            let mem = e.mem();
+            let arena = e.shared().arena();
+            let aw = ATEL_MSG_WINDOWS + (u32::from(elig.bank) * 8 + win) * ATEL_MSG_STRIDE;
+            let text_ptr = mem.read::<u32>(aw + 8);
+            let mw: u32 = mem.read(TO_MSG_WINDOWS + win * 4);
+            let valid = mw != 0 && arena.is_mapped(mw, MSG_WINDOW_RECORD_LEN);
+            let st2e = if valid { mem.read::<u16>(mw + 0x2e) } else { 0 };
+            let end_ptr = if valid { mem.read::<u32>(mw + 0x98) } else { 0 };
+            let end_b = if end_ptr != 0 && arena.is_mapped(end_ptr, 1) {
+                mem.read::<u8>(end_ptr)
+            } else {
+                0
+            };
+            (text_ptr, if valid { mw } else { 0 }, st2e, end_b)
+        };
+        // Only act once the window is fully open (`a14 == 2`) and matches the tracked text.
+        if !is_eligible(elig) || elig.atel_state != 2 || text_ptr != slot.text_ptr || mw == 0 {
+            continue;
+        }
+        match slot.decide_press(now_ms, st2e, end_b, elig.atel_mode) {
+            PressOutcome::Ignore => {}
+            PressOutcome::NaturalDismiss => {
+                any_dismissing = true;
+            }
+            PressOutcome::FinishCrawlAndHold => {
+                // Press inside the lock: finish the current page's text crawl visually/internally
+                // without closing the window, and hold close until the lock expires.
+                {
+                    let mut mem = e.mem();
+                    let st2c = mem.read::<u16>(mw + 0x2c);
+                    if st2c == 1 && !slot.crawl_finished {
+                        let end = mem.read::<i32>(mw + 0xa8);
+                        mem.write(mw + 0xa0, end);
+                        mem.write(mw + 0xb0, 0u32);
+                        mem.write(mw + 0xb4, 0u32);
+                        slot.crawl_finished = true;
+                    }
+                }
+                lock().slots[idx].crawl_finished = slot.crawl_finished;
+                any_held = true;
+                held_pad_mask |= 1u8 << win;
+                if trace_enabled() {
+                    eprintln!(
+                        "ffxu msg-trace: HOLD_LOCK tick={tick} upd={upd} ms={now_ms} w={win} elapsed_ticks={}/{} elapsed_ms={}/{FLOOR_MS} crawl_finished={}",
+                        slot.ticks_open,
+                        slot.fast_ticks,
+                        now_ms.saturating_sub(slot.opened_ms),
+                        slot.crawl_finished
+                    );
+                }
+            }
+            PressOutcome::FastForwardAndDismiss => {
+                // Advance through any remaining `{01}` pages using the game's own layout handler.
+                for _ in 0..MAX_PAGES {
+                    let (end_ptr, cur_end_b, f8) = {
+                        let mem = e.mem();
+                        let arena = e.shared().arena();
+                        let ep = mem.read::<u32>(mw + 0x98);
+                        let eb = if ep != 0 && arena.is_mapped(ep, 1) {
+                            mem.read::<u8>(ep)
+                        } else {
+                            0
+                        };
+                        let f8 = mem.read::<u32>(mw + 0xf8);
+                        (ep, eb, f8)
+                    };
+                    if end_ptr == 0 || cur_end_b == 0 || f8 == 0 {
+                        break;
+                    }
+                    let _ = e.call_cdecl(TO_MESSAGE_CALL_F8, &[win]);
+                    let next_ep = e.mem().read::<u32>(mw + 0x98);
+                    if next_ep == end_ptr {
+                        break;
+                    }
+                }
+                // Check final terminator before promoting `+0x2e` to `3` ("text shown").
+                let reached_last_page = {
+                    let mem = e.mem();
+                    let arena = e.shared().arena();
+                    let ep = mem.read::<u32>(mw + 0x98);
+                    ep == 0 || !arena.is_mapped(ep, 1) || mem.read::<u8>(ep) == 0
+                };
+                {
+                    let mut mem = e.mem();
+                    let end = mem.read::<i32>(mw + 0xa8);
+                    let done = mem.rebase(TEXT_SCROLL_DONE);
+                    mem.write(mw + 0xa0, end);
+                    mem.write(mw + 0xb0, 0u32);
+                    mem.write(mw + 0xb4, 0u32);
+                    mem.write(mw + 0x2c, 0x0002_0002u32);
+                    if reached_last_page {
+                        mem.write(mw + 0x2e, 3u16);
+                    }
+                    mem.write(mw + 0x114, done);
+                }
+                if reached_last_page {
+                    any_dismissing = true;
+                    if elig.atel_flags == 0
+                        && (elig.atel_mode & ATEL_MODE_WAITING) == 0
+                        && force_busy_candidate.is_none()
+                    {
+                        force_busy_candidate = Some(ForceBusy {
+                            pass_id,
+                            win,
+                            text_ptr,
+                        });
+                    }
+                }
+                if trace_enabled() {
+                    eprintln!(
+                        "ffxu msg-trace: FAST_DISMISS tick={tick} upd={upd} ms={now_ms} w={win} elapsed_ticks={}/{} (classic={}) elapsed_ms={}/{FLOOR_MS} final={reached_last_page}",
+                        slot.ticks_open,
+                        slot.fast_ticks,
+                        slot.classic_ticks,
+                        now_ms.saturating_sub(slot.opened_ms)
+                    );
+                }
+            }
+        }
+    }
+
+    if held_pad_mask != 0 || any_held || force_busy_candidate.is_some() {
+        let mut t = lock();
+        t.block_pad_mask |= held_pad_mask;
+        // Only block Atel_WindowsBusy when at least one window held AND no window is dismissing.
+        if any_held && !any_dismissing {
+            t.block_busy_pass = Some(pass_id);
+        } else if let Some(fb) = force_busy_candidate {
+            t.force_busy = Some(fb);
+        }
+    }
+}
+
+fn on_run_ctrl_workers(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let input = args.arg(Conv::Cdecl, 1);
+    let event = args.arg(Conv::Cdecl, 0);
+    let (pass_id, tick, upd) = if e.is_main() && input != 0 {
+        let pass_id = {
+            let mut t = lock();
+            t.pass_id = t.pass_id.wrapping_add(1);
+            t.pass_id
+        };
+        let (tick, upd) = tick_and_update(e);
+        handle_confirm_press_before_ctrl_workers(e, pass_id, tick, upd);
+        (pass_id, tick, upd)
+    } else {
+        (0, 0, 0)
+    };
+    let trace = e.is_main() && trace_enabled() && input != 0 && any_window_open(e);
+    let (pad_before, b0_before) = if trace {
+        let mem = e.mem();
+        (mem.read::<u16>(ATEL_PAD_PRESSED), mem.read::<u8>(event))
+    } else {
+        (0, 0)
+    };
+    let ret = next.call(e, args);
+    if e.is_main() && input != 0 {
+        let mut t = lock();
+        if t.force_busy.is_some_and(|f| f.pass_id == pass_id) {
+            t.force_busy = None;
+        }
+        if t.block_busy_pass == Some(pass_id) {
+            t.block_busy_pass = None;
+        }
+    }
+    if trace {
+        let mem = e.mem();
+        let b0_after = mem.read::<u8>(event);
+        if pad_before != 0 || (b0_before & 4) != 0 || (b0_after & 4) != 0 {
+            eprintln!(
+                "ffxu msg-trace: CTRL_WORKERS tick={tick} upd={upd} ms={} pad_atel={pad_before:#x} ctrl_b0={b0_before:#x}->{b0_after:#x}",
+                wall_ms()
+            );
+        }
+    }
+    ret
+}
+
+fn on_control_message_window(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let ret = next.call(e, args);
+    if !e.is_main() {
+        return ret;
+    }
+    let (tick, upd) = tick_and_update(e);
+    // Keep per-window tracking synchronized (read-only on guest memory).
+    {
+        let mem = e.mem();
+        let arena = e.shared().arena();
+        let voice = is_voice_active(&mem);
+        let in_battle = mem.read::<u8>(BTL_STATUS) != 0;
+        let menu_active = mem.read::<u32>(MENU_MAIN_MASK) != 0;
+        let movie_sub = mem.read::<u32>(MESSAGE_WINDOW_MODE) == 1;
+        let dummy_ctrl = mem.read::<u8>(MENU_DUMMY_CONTROLER_FLAG) != 0;
+        let bank = mem.read::<i8>(ATEL_BANK).clamp(0, 1).cast_unsigned();
+        let mut t = lock();
+        t.block_pad_mask = 0;
+        if voice {
+            t.mark_all_voiced();
+        }
+        for (i, slot) in t.slots.iter_mut().enumerate() {
+            if !slot.active {
+                continue;
+            }
+            let win = u32::try_from(i).unwrap_or(0);
+            let aw = ATEL_MSG_WINDOWS + (u32::from(bank) * 8 + win) * ATEL_MSG_STRIDE;
+            let atel_st = mem.read::<u16>(aw + 0x14);
+            let mw: u32 = mem.read(TO_MSG_WINDOWS + win * 4);
+            let msg_use = if mw != 0 && arena.is_mapped(mw, 2) {
+                mem.read::<u16>(mw)
+            } else {
+                0
+            };
+            if (atel_st == 0 || atel_st == 4) && msg_use == 0 {
+                *slot = Slot::default();
+                continue;
+            }
+            slot.ticks_open = slot.ticks_open.saturating_add(1);
+            if in_battle || menu_active || movie_sub || dummy_ctrl || bank != 0 {
+                slot.eligible = false;
+                continue;
+            }
+            let atel_flags = mem.read::<u16>(aw + 0x16);
+            let atel_mode = mem.read::<u8>(aw + 0x1d);
+            if (atel_flags >> 8) != 0
+                || (atel_flags & 0x0f) != 0
+                || (atel_mode & ATEL_MODE_CHOICE_OR_NUMBER) != 0
+            {
+                slot.eligible = false;
+            }
+        }
+    }
+
+    if !trace_enabled() {
+        return ret;
+    }
+    let open = any_window_open(e);
+    if open {
+        TRACE_TAIL.store(2, Ordering::Relaxed);
+    } else {
+        let tail = TRACE_TAIL.load(Ordering::Relaxed);
+        if tail == 0 {
+            return ret;
+        }
+        TRACE_TAIL.store(tail - 1, Ordering::Relaxed);
+    }
+    let mem = e.mem();
+    let arena = e.shared().arena();
+    let bank = mem.read::<i8>(ATEL_BANK).clamp(0, 1).cast_unsigned();
+    let scale0 = mem.read::<f32>(SCALE_PAIR);
+    let scale1 = mem.read::<f32>(SCALE_PAIR + 4);
+    let pad_h = mem.read::<u16>(TO_PAD_HELD);
+    let pad_t = mem.read::<u16>(TO_PAD_TRIG);
+    let pad_a = mem.read::<u16>(ATEL_PAD_PRESSED);
+    let ctx: u32 = mem.read(SCRIPT_CONTEXT);
+    let ctrl0 = if ctx != 0 && arena.is_mapped(ctx, 1) {
+        mem.read::<u8>(ctx)
+    } else {
+        0
+    };
+    let v_play = mem.read::<u32>(VOICE_PLAYING_FLAG);
+    let v_wait = mem.read::<u32>(SOUND_WAIT_FLAG);
+    let v_snd = mem.read::<u32>(SND_VOICE_FLAGS);
+    for i in 0..8u32 {
+        let aw = ATEL_MSG_WINDOWS + (u32::from(bank) * 8 + i) * ATEL_MSG_STRIDE;
+        let atel_st = mem.read::<u16>(aw + 0x14);
+        let atel_mode = mem.read::<u8>(aw + 0x1d);
+        let atel_fl16 = mem.read::<u16>(aw + 0x16);
+        let atel_fl32 = mem.read::<u32>(aw + 0x18);
+        let ww: u32 = mem.read(TO_WINDOWS + i * 4);
+        let win_st = if ww != 0 && arena.is_mapped(ww, 10) {
+            mem.read::<i16>(ww + 8)
+        } else {
+            -1
+        };
+        let mw: u32 = mem.read(TO_MSG_WINDOWS + i * 4);
+        let valid_mw = mw != 0 && arena.is_mapped(mw, MSG_WINDOW_RECORD_LEN);
+        let msg_use = if valid_mw { mem.read::<u16>(mw) } else { 0 };
+        if atel_st == 0 && msg_use == 0 {
+            continue;
+        }
+        let kind = if valid_mw { mem.read::<u32>(mw + 8) } else { 0 };
+        let fl_c = if valid_mw { mem.read::<u16>(mw + 0xc) } else { 0 };
+        let fl_12 = if valid_mw { mem.read::<u16>(mw + 0x12) } else { 0 };
+        let st2c = if valid_mw { mem.read::<u16>(mw + 0x2c) } else { 0 };
+        let st2e = if valid_mw { mem.read::<u16>(mw + 0x2e) } else { 0 };
+        let pos = if valid_mw { mem.read::<i32>(mw + 0xa0) } else { 0 };
+        let drawn = if valid_mw { mem.read::<i32>(mw + 0xa4) } else { 0 };
+        let end = if valid_mw { mem.read::<i32>(mw + 0xa8) } else { 0 };
+        let ac = if valid_mw { mem.read::<i32>(mw + 0xac) } else { 0 };
+        let b0 = if valid_mw { mem.read::<i32>(mw + 0xb0) } else { 0 };
+        let b4 = if valid_mw { mem.read::<u32>(mw + 0xb4) } else { 0 };
+        let end_ptr = if valid_mw { mem.read::<u32>(mw + 0x98) } else { 0 };
+        let end_b = if end_ptr != 0 && arena.is_mapped(end_ptr, 1) {
+            mem.read::<u8>(end_ptr)
+        } else {
+            0xff
+        };
+        let fn114 = if valid_mw { mem.read::<u32>(mw + 0x114) } else { 0 };
+        eprintln!(
+            "ffxu msg-trace: TICK tick={tick} upd={upd} ms={} w={i} a14={atel_st} amode={atel_mode:#x} afl={atel_fl16:#x}/{atel_fl32:#x} win8={win_st} use={msg_use} k={kind} c={fl_c} f12={fl_12} st2c={st2c} st2e={st2e} pos={pos}/{end} drawn={drawn} ac={ac} b0={b0} b4={b4} sc={scale0:.2}/{scale1:.2} eb={end_b:#04x} fn={fn114:#x} pad_h={pad_h:#x} pad_t={pad_t:#x} pad_a={pad_a:#x} ctrl0={ctrl0:#x} v={v_play}/{v_wait}/{v_snd}",
+            wall_ms()
+        );
+    }
+    ret
+}
+
+fn log_layout(e: &Exec, tag: &str, m: u32) {
+    let (tick, upd) = tick_and_update(e);
+    let mem = e.mem();
+    if m == 0 || !e.shared().arena().is_mapped(m, MSG_WINDOW_RECORD_LEN) {
+        return;
+    }
+    let id = mem.read::<i16>(m + 4);
+    let pos = mem.read::<i32>(m + 0xa0);
+    let end = mem.read::<i32>(m + 0xa8);
+    let ac = mem.read::<i32>(m + 0xac);
+    let b4 = mem.read::<u32>(m + 0xb4);
+    let start_ptr: u32 = mem.read(m + 0x94);
+    let end_ptr: u32 = mem.read(m + 0x98);
+    let end_byte = if end_ptr != 0 {
+        read_mapped_u8(e, end_ptr)
+    } else {
+        0xff
+    };
+    eprintln!(
+        "ffxu msg-trace: {tag} tick={tick} upd={upd} ms={} w={id} pos={pos}/{end} ac={ac} b4={b4} start={start_ptr:#x} end={end_ptr:#x} end_b={end_byte:#04x}",
+        wall_ms()
+    );
+}
+
+fn on_layout(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let m = args.arg(Conv::Cdecl, 0);
+    let ret = next.call(e, args);
+    if e.is_main() {
+        log_layout(e, "LAYOUT1", m);
+    }
+    ret
+}
+
+fn on_layout2(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let m = args.arg(Conv::Cdecl, 0);
+    let ret = next.call(e, args);
+    if e.is_main() {
+        log_layout(e, "LAYOUT2", m);
+    }
+    ret
+}
+
+fn on_func_pad_message_normal(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if e.is_main() {
+        let win = args.arg(Conv::Cdecl, 0);
+        let mem = e.mem();
+        let arena = e.shared().arena();
+        let trig = mem.read::<u16>(TO_PAD_TRIG);
+        if trig & 0x20 != 0 && win < 8 {
+            let (tick, upd) = tick_and_update(e);
+            let mw: u32 = mem.read(TO_MSG_WINDOWS + win * 4);
+            let end_ptr = if mw != 0 && arena.is_mapped(mw, MSG_WINDOW_RECORD_LEN) {
+                mem.read::<u32>(mw + 0x98)
+            } else {
+                0
+            };
+            let end_b = if end_ptr != 0 && arena.is_mapped(end_ptr, 1) {
+                mem.read::<u8>(end_ptr)
+            } else {
+                0xff
+            };
+            eprintln!(
+                "ffxu msg-trace: PAD_NORMAL_CONFIRM tick={tick} upd={upd} ms={} w={win} end_b={end_b:#04x} (advances_page={})",
+                wall_ms(),
+                end_b != 0
+            );
+        }
+    }
+    next.call(e, args)
+}
+
+fn on_msg_close_window(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let win = args.arg(Conv::Cdecl, 0);
+    let ret = next.call(e, args);
+    if e.is_main() && ret.eax != 0 {
+        let (tick, upd) = tick_and_update(e);
+        eprintln!(
+            "ffxu msg-trace: CLOSE tick={tick} upd={upd} ms={} w={win}",
+            wall_ms()
+        );
+    }
+    ret
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base_eligible() -> Eligibility {
+        Eligibility {
+            fast_mode: true,
+            in_battle: false,
+            menu_active: false,
+            voice_active: false,
+            movie_subtitle: false,
+            dummy_controller: false,
+            bank: 0,
+            atel_state: 2,
+            atel_flags: 0x80,
+            atel_type: 0x3002,
+            atel_mode: 0,
+            msg_in_use: 1,
+            msg_auto_12: 0,
+            msg_sel_1e: 0,
+            msg_sel_1c: 0,
+            pad_fn_is_normal: true,
+            classic_ticks: 85,
+        }
+    }
+
+    #[test]
+    fn fast_lock_ticks_is_one_tenth_ceiling() {
+        assert_eq!(compute_fast_lock_ticks(0), 0);
+        assert_eq!(compute_fast_lock_ticks(1), 1);
+        assert_eq!(compute_fast_lock_ticks(10), 1);
+        assert_eq!(compute_fast_lock_ticks(30), 3);
+        assert_eq!(compute_fast_lock_ticks(85), 9);
+        assert_eq!(compute_fast_lock_ticks(100), 10);
+        assert_eq!(compute_fast_lock_ticks(110), 11);
+    }
+
+    #[test]
+    fn page_crawl_matches_kilika_and_besaid_traces() {
+        // Kilika map 46 ptkl1300[6]: 76 + 90 chars -> 39 + 46 = 85 ticks
+        assert_eq!(page_crawl_ticks(76, 0, 2.0, 30, 30), 39);
+        assert_eq!(page_crawl_ticks(90, 0, 2.0, 30, 30), 46);
+        // Kilika map 46 ptkl1300[7]: 58 chars -> 30 ticks
+        assert_eq!(page_crawl_ticks(58, 0, 2.0, 30, 30), 30);
+        // Besaid Keepa: 56 chars after 6-char speaker prefix -> 29 ticks
+        assert_eq!(page_crawl_ticks(56, 0, 2.0, 30, 30), 29);
+        // Instant {09:30} popup (`ac = 0`): 0 ticks
+        assert_eq!(page_crawl_ticks(40, 0, 2.0, 0, 30), 0);
+    }
+
+    #[test]
+    fn multipage_estimator_counts_all_01_pages_and_midpage_time_codes() {
+        // Page 1 (76 words via layout) + 0x01 + Page 2 (90 glyph bytes) + 0x00.
+        let mut buf = vec![0x50u8; 76];
+        buf.push(0x01);
+        buf.extend(std::iter::repeat_n(0x50u8, 90));
+        buf.push(0x00);
+        let read = |addr: u32| buf.get((addr - 0x1000) as usize).copied().unwrap_or(0);
+        let total = estimate_message_lock_ticks(read, 0x1000, 0, 76, 30, 0, 2.0, 30);
+        assert_eq!(total, 85);
+        assert_eq!(compute_fast_lock_ticks(total), 9);
+
+        // {09:30} at start of page -> instant (0 ticks).
+        let instant = [0x09u8, 0x30, 0x50, 0x50, 0x00];
+        let read_inst = |addr: u32| instant.get((addr - 0x2000) as usize).copied().unwrap_or(0);
+        assert_eq!(
+            estimate_message_lock_ticks(read_inst, 0x2000, 0, 2, 30, 0, 2.0, 30),
+            0
+        );
+
+        // Mid-page {09:30}: 40 crawling chars (20 ticks) + {09:30} + 40 instant chars (0 ticks) + 1 = 21 ticks.
+        let mut mid_instant = vec![0x50u8; 40];
+        mid_instant.extend_from_slice(&[0x09, 0x30]);
+        mid_instant.extend(std::iter::repeat_n(0x50u8, 40));
+        mid_instant.push(0x00);
+        let read_mid = |addr: u32| mid_instant.get((addr - 0x2800) as usize).copied().unwrap_or(0);
+        assert_eq!(
+            estimate_message_lock_ticks(read_mid, 0x2800, 0, 80, 30, 0, 2.0, 30),
+            21
+        );
+
+        // Instant prefix {09:30} + 40 chars + {09:4e} (ac=30) + 40 crawling chars -> 20 + 1 = 21 ticks.
+        let mut inst_then_crawl = vec![0x09u8, 0x30];
+        inst_then_crawl.extend(std::iter::repeat_n(0x50u8, 40));
+        inst_then_crawl.extend_from_slice(&[0x09, 0x4e]);
+        inst_then_crawl.extend(std::iter::repeat_n(0x50u8, 40));
+        inst_then_crawl.push(0x00);
+        let read_ic = |addr: u32| {
+            inst_then_crawl
+                .get((addr - 0x2c00) as usize)
+                .copied()
+                .unwrap_or(0)
+        };
+        assert_eq!(
+            estimate_message_lock_ticks(read_ic, 0x2c00, 0, 80, 30, 0, 2.0, 30),
+            21
+        );
+
+        // Inline {09:fc} pause adds 60 ticks (0xfc - 0xc0 = 60).
+        let paused = [0x50u8, 0x50, 0x09, 0xfc, 0x00];
+        let read_pause = |addr: u32| paused.get((addr - 0x3000) as usize).copied().unwrap_or(0);
+        assert_eq!(
+            estimate_message_lock_ticks(read_pause, 0x3000, 0, 3, 30, 0, 2.0, 30),
+            63
+        );
+    }
+
+    #[test]
+    fn eligibility_excludes_classic_voiced_captions_choices_numbers_tutorials_and_battle() {
+        assert!(is_eligible(base_eligible()));
+        // Al Bhed unvoiced dialogue (0x7002 = 0x4000 | 0x3002) is eligible.
+        assert!(is_eligible(Eligibility {
+            atel_type: 0x7002,
+            ..base_eligible()
+        }));
+        // Classic mode.
+        assert!(!is_eligible(Eligibility {
+            fast_mode: false,
+            ..base_eligible()
+        }));
+        // Voiced line (voice active OR 0x2002 without 0x1000).
+        assert!(!is_eligible(Eligibility {
+            voice_active: true,
+            ..base_eligible()
+        }));
+        assert!(!is_eligible(Eligibility {
+            atel_type: 0x2002,
+            ..base_eligible()
+        }));
+        // Auto-advance (`0x0400` / `mw + 0x12`), movie subtitles, dummy controller demos.
+        assert!(!is_eligible(Eligibility {
+            atel_type: 0x3402,
+            ..base_eligible()
+        }));
+        assert!(!is_eligible(Eligibility {
+            msg_auto_12: 1,
+            ..base_eligible()
+        }));
+        assert!(!is_eligible(Eligibility {
+            movie_subtitle: true,
+            ..base_eligible()
+        }));
+        assert!(!is_eligible(Eligibility {
+            dummy_controller: true,
+            ..base_eligible()
+        }));
+        // Battle message (including 0x7043/0x70a9 AMES captions).
+        assert!(!is_eligible(Eligibility {
+            in_battle: true,
+            ..base_eligible()
+        }));
+        // Menu / tutorial (`TkMenuCtrlTuto`).
+        assert!(!is_eligible(Eligibility {
+            menu_active: true,
+            ..base_eligible()
+        }));
+        // Choice window (high byte of atel_flags, mode 0x20/0x02, sel_1e, non-normal pad fn).
+        assert!(!is_eligible(Eligibility {
+            atel_flags: 0x0200,
+            ..base_eligible()
+        }));
+        assert!(!is_eligible(Eligibility {
+            atel_mode: 0x20,
+            ..base_eligible()
+        }));
+        assert!(!is_eligible(Eligibility {
+            msg_sel_1e: 1,
+            ..base_eligible()
+        }));
+        assert!(!is_eligible(Eligibility {
+            pad_fn_is_normal: false,
+            ..base_eligible()
+        }));
+        // Number entry (low nibble of atel_flags, mode 0x40, sel_1c = 2).
+        assert!(!is_eligible(Eligibility {
+            atel_flags: 0x0004,
+            ..base_eligible()
+        }));
+        assert!(!is_eligible(Eligibility {
+            atel_mode: 0x40,
+            ..base_eligible()
+        }));
+        assert!(!is_eligible(Eligibility {
+            msg_sel_1c: 2,
+            ..base_eligible()
+        }));
+        // Instant `{09:30}` popup (`classic_ticks == 0`).
+        assert!(!is_eligible(Eligibility {
+            classic_ticks: 0,
+            ..base_eligible()
+        }));
+    }
+
+    #[test]
+    fn press_decision_enforces_tick_lock_floor_and_double_press_guard() {
+        let mut kilika = Slot {
+            active: true,
+            eligible: true,
+            saw_voice: false,
+            crawl_finished: false,
+            ticks_open: 3,
+            opened_ms: 5000,
+            text_ptr: 0x1234,
+            classic_ticks: 85,
+            fast_ticks: 9,
+        };
+        // Press inside tick lock and floor: finish crawl and hold.
+        assert_eq!(
+            kilika.decide_press(5080, 1, 1, 0),
+            PressOutcome::FinishCrawlAndHold
+        );
+        // Past 150 ms floor but still before 9 game ticks (e.g. x1 at 200 ms = 6 ticks): hold.
+        kilika.ticks_open = 6;
+        assert_eq!(
+            kilika.decide_press(5200, 1, 1, 0),
+            PressOutcome::FinishCrawlAndHold
+        );
+        // Past 9 game ticks (e.g. x4 at 75 ms) but inside 150 ms floor: hold.
+        kilika.ticks_open = 9;
+        assert_eq!(
+            kilika.decide_press(5075, 1, 1, 0),
+            PressOutcome::FinishCrawlAndHold
+        );
+        // Both >= 9 ticks and >= 150 ms while crawling: fast-forward and dismiss!
+        assert_eq!(
+            kilika.decide_press(5150, 1, 1, 0),
+            PressOutcome::FastForwardAndDismiss
+        );
+        // Already at st2e=3 inside Native_MsgWait: natural dismiss (no writes).
+        kilika.ticks_open = 90;
+        assert_eq!(
+            kilika.decide_press(7800, 3, 0, ATEL_MODE_WAITING),
+            PressOutcome::NaturalDismiss
+        );
+
+        // Consecutive short line (classic 30 -> fast 3 ticks): a second press 50 ms after
+        // line 1 closed lands < 50 ms after line 2 opened, blocked by the 150 ms floor.
+        let line2 = Slot {
+            active: true,
+            eligible: true,
+            saw_voice: false,
+            crawl_finished: false,
+            ticks_open: 3,
+            opened_ms: 5183,
+            text_ptr: 0x5678,
+            classic_ticks: 30,
+            fast_ticks: 3,
+        };
+        assert_eq!(
+            line2.decide_press(5200, 3, 0, ATEL_MODE_WAITING),
+            PressOutcome::FinishCrawlAndHold
+        );
+        assert_eq!(
+            line2.decide_press(5333, 1, 0, 0),
+            PressOutcome::FastForwardAndDismiss
+        );
+    }
+
+    #[test]
+    fn register_chains_all_ports() {
+        let mut table = ffx_host::ports::table();
+        register(&mut table);
+    }
+}
