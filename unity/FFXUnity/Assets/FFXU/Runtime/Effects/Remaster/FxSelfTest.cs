@@ -357,6 +357,7 @@ namespace FFXU.Runtime.Effects.Remaster
         {
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = 60;
+            _gpuMeasured[0].Clear(); _gpuMeasured[1].Clear();
             _gpuRecorder = Recorder(ProfilerCategory.Render, "GPU Frame Time");
             _allocRecorder = Recorder(ProfilerCategory.Memory, "GC Allocated In Frame");
             _mainRecorder = Recorder(ProfilerCategory.Internal, "Main Thread");
@@ -447,7 +448,6 @@ namespace FFXU.Runtime.Effects.Remaster
             }
             _anyClock = _firstMemoryClock == null;
             _workMeasured[0].Clear(); _workMeasured[1].Clear(); _renderMeasured[0].Clear(); _renderMeasured[1].Clear();
-            _gpuMeasured[0].Clear(); _gpuMeasured[1].Clear();
             for (int i = 0; i < _segs.Count; i++)
             {
                 var g = _segs[i];
