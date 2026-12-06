@@ -427,7 +427,8 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
   `w001..w065` and 33 party armour models `w066..w098`, resolved at run time
   from `w_name.bin` via `ffxu_weapon_model`) in a tray strictly below the gear
   text rows. Pending drops are pre-imported during the battle victory sequence
-  via `BattleView.SpoilModels` (header byte 71 of `ffxu_battle_view`), loaded
+  via `BattleView.SpoilModels` (`ffxu_battle_spoil_models`, a call of its own so
+  the `ffxu_battle_view` bytes stay as other lanes extend them), loaded
   and instantiated asynchronously through `ClassicLibrary`, and drawn into one
   shared 4× MSAA render-texture atlas by a `CommandBuffer` on
   `RenderPipelineManager.beginContextRendering` (studio lighting matching

@@ -1019,8 +1019,7 @@ pub fn encode(v: &View) -> Vec<u8> {
             + 4 * WINDOW_ROWS
             + GEAR * v.gear.len()
             + CELL * v.list.as_ref().map_or(0, |l| l.cells.len())
-            + COMPARE
-            + 2 * v.spoil_models.len().min(8),
+            + COMPARE,
     );
     b.extend(MAGIC.to_le_bytes());
     b.extend(VERSION.to_le_bytes());
@@ -1065,10 +1064,8 @@ pub fn encode(v: &View) -> Vec<u8> {
     b.extend(list.cursor.to_le_bytes());
     b.extend(u16::try_from(list.cells.len()).unwrap_or(0).to_le_bytes());
     b.extend([CELL as u8, list.page]);
-    // version 4 (lane B80): the gear comparison block after the cells, when the list has one;
-    // byte 71 (lane B107): count of pending spoil model ids (u16 LE each) appended at the end.
-    let spoil_count = v.spoil_models.len().min(8);
-    b.extend([u8::from(list.compare.is_some()), COMPARE as u8, PIECE as u8, spoil_count as u8]);
+    // version 4 (lane B80): the gear comparison block after the cells, when the list has one
+    b.extend([u8::from(list.compare.is_some()), COMPARE as u8, PIECE as u8, 0]);
     debug_assert_eq!(b.len(), HEADER);
     for x in &v.battlers {
         let start = b.len();
@@ -1124,10 +1121,19 @@ pub fn encode(v: &View) -> Vec<u8> {
             }
         }
     }
-    for &model in v.spoil_models.iter().take(spoil_count) {
-        b.extend(model.to_le_bytes());
-    }
     b
+}
+
+/// Lane B107: the most pending gear spoil model ids [`encode_spoil_models`] hands out
+/// (`g_BtlCountsBattle` keeps eight gear records).
+pub const MAX_SPOIL_MODELS: usize = 8;
+
+/// Lane B107: [`View::spoil_models`] for `ffxu_battle_spoil_models`, kept out of the
+/// "FXBV" bytes so no other lane's header byte or tail is shared: at most
+/// [`MAX_SPOIL_MODELS`] u16 LE ids (`0x4000 | n`), nothing outside a battle.
+#[must_use]
+pub fn encode_spoil_models(v: &View) -> Vec<u8> {
+    v.spoil_models.iter().take(MAX_SPOIL_MODELS).flat_map(|m| m.to_le_bytes()).collect()
 }
 
 fn newest() -> &'static Mutex<Arc<View>> {
@@ -1875,10 +1881,33 @@ mod tests {
         m.put(SPOILS + GEAR_RECORDS + GEAR_RECORD + 0xc, &0x4042u16.to_le_bytes());
         let v = read(&m, 0, &mut Overkills::default());
         assert_eq!(v.spoil_models, vec![0x4001, 0x4042]);
+        // the battle view's bytes stay as they were (byte 71 spare, nothing after the cells)
         let b = encode(&v);
-        assert_eq!(b[71], 2);
-        let tail = &b[b.len() - 4..];
-        assert_eq!(u16::from_le_bytes([tail[0], tail[1]]), 0x4001);
-        assert_eq!(u16::from_le_bytes([tail[2], tail[3]]), 0x4042);
+        assert_eq!(b[71], 0);
+        assert_eq!(b, encode(&View { spoil_models: Vec::new(), ..v.clone() }));
+        assert_eq!(encode_spoil_models(&v), [0x01, 0x40, 0x42, 0x40]);
+    }
+
+    #[test]
+    fn spoil_models_skip_free_records_and_zero_models_and_cap_at_eight() {
+        use ffx_battle::reward::bridge::{GEAR_RECORD, GEAR_RECORDS, SPOILS};
+        let m = battle();
+        // a count past the game's eight records is clamped
+        m.put(SPOILS + 0xd2, &[10]);
+        for i in 0..10u32 {
+            let at = SPOILS + GEAR_RECORDS + i * GEAR_RECORD;
+            // record 1 is free, record 2 has no model; the rest are 0x4001 + i
+            m.put(at + 2, &[u8::from(i != 1)]);
+            let model = if i == 2 { 0 } else { 0x4001 + u16::try_from(i).unwrap() };
+            m.put(at + 0xc, &model.to_le_bytes());
+        }
+        let v = read(&m, 0, &mut Overkills::default());
+        assert_eq!(v.spoil_models, vec![0x4001, 0x4004, 0x4005, 0x4006, 0x4007, 0x4008]);
+        // a negative count (the game's i8) is none
+        m.put(SPOILS + 0xd2, &[0xff]);
+        assert!(read(&m, 0, &mut Overkills::default()).spoil_models.is_empty());
+        let many = View { spoil_models: (0..12).map(|i| 0x4001 + i).collect(), ..View::default() };
+        assert_eq!(encode_spoil_models(&many).len(), 2 * MAX_SPOIL_MODELS);
+        assert!(encode_spoil_models(&View::default()).is_empty());
     }
 }
