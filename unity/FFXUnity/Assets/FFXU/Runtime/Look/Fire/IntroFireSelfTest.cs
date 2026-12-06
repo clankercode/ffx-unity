@@ -29,6 +29,8 @@ namespace FFXU.Runtime.Looks.Fire
         private string? _outDir;
         private string? _clipMode;
         private string? _benchFile;
+        private string? _pyreflyBenchFile;
+        private string? _dumpCardsFile;
         private bool _done;
 
         private readonly ConcurrentQueue<(string Path, byte[] Pixels, int Width, int Height)> _queue =
@@ -38,16 +40,23 @@ namespace FFXU.Runtime.Looks.Fire
         private Thread? _encoder;
         private volatile bool _stop;
         private int _pending;
+        private readonly PyreflyCardTracker.TrackedSnapshot[] _snapBuf = new PyreflyCardTracker.TrackedSnapshot[PyreflyCardTracker.MaxTracked];
+        private readonly PyreflyCardTracker.ObservedCard[] _cardBuf = new PyreflyCardTracker.ObservedCard[PyreflyCardTracker.MaxObserved];
+        private readonly PyreflyCardTracker _scratchExtractor = new PyreflyCardTracker();
 
         internal static void Install(FireRuntime runtime)
         {
             string? dir = GameSettings.Arg("selftest-intro-fire");
             string? bench = GameSettings.Arg("intro-fire-bench");
-            if (string.IsNullOrEmpty(dir) && string.IsNullOrEmpty(bench)) return;
+            string? pyreflyBench = GameSettings.Arg("intro-pyrefly-bench");
+            string? dumpCards = GameSettings.Arg("intro-dump-cards");
+            if (string.IsNullOrEmpty(dir) && string.IsNullOrEmpty(bench) && string.IsNullOrEmpty(pyreflyBench) && string.IsNullOrEmpty(dumpCards)) return;
             var test = runtime.gameObject.AddComponent<IntroFireSelfTest>();
             test._outDir = string.IsNullOrEmpty(dir) ? null : Path.GetFullPath(Path.Combine(Paths.Data, dir));
             test._clipMode = GameSettings.Arg("intro-clip-mode");
             test._benchFile = string.IsNullOrEmpty(bench) ? null : Path.GetFullPath(Path.Combine(Paths.Data, bench));
+            test._pyreflyBenchFile = string.IsNullOrEmpty(pyreflyBench) ? null : Path.GetFullPath(Path.Combine(Paths.Data, pyreflyBench));
+            test._dumpCardsFile = string.IsNullOrEmpty(dumpCards) ? null : Path.GetFullPath(Path.Combine(Paths.Data, dumpCards));
         }
 
         private void Start() => StartCoroutine(Run());
@@ -198,6 +207,15 @@ namespace FFXU.Runtime.Looks.Fire
                 yield break;
             }
 
+            // Mode A2: Exclusive unpaused GPU cost benchmark for opening pyreflies (classic vs remastered).
+            if (!string.IsNullOrEmpty(_pyreflyBenchFile))
+            {
+                yield return RunPyreflyBench(host, effects, fireRt, Late);
+                if (Late()) { Finish(false, "timed out during pyrefly benchmark"); yield break; }
+                Finish(true, $"pyrefly bench written to {_pyreflyBenchFile}");
+                yield break;
+            }
+
             // Mode B: 60 fps clip capture (fire x1/x2 on New Game campfire, or opening pyreflies on loopdemo/campfire).
             if (!string.IsNullOrEmpty(_clipMode))
             {
@@ -215,6 +233,15 @@ namespace FFXU.Runtime.Looks.Fire
                 double drainEnd = Time.realtimeSinceStartupAsDouble + 60.0;
                 while (_pending > 0 && Time.realtimeSinceStartupAsDouble < drainEnd) yield return null;
                 Finish(true, $"clip mode {_clipMode} complete in {_outDir}");
+                yield break;
+            }
+
+            // Mode B2: Standalone card capture dump (when --intro-dump-cards is given without clip mode).
+            if (!string.IsNullOrEmpty(_dumpCardsFile))
+            {
+                yield return DumpCardsStandalone(host, effects, fireRt, Late);
+                if (Late()) { Finish(false, "timed out dumping opening pyrefly cards"); yield break; }
+                Finish(true, $"card dump written to {_dumpCardsFile}");
                 yield break;
             }
 
@@ -252,6 +279,19 @@ namespace FFXU.Runtime.Looks.Fire
             yield return CapturePng("02-halfway-fade.png", c => halfMean = c);
             Debug.Log($"ffxu intro-fire: 02-halfway-fade ef={efHalf} alpha={effects.Fade.OverlayBlackAlpha:F3} ui2d={effects.Fade.Ui2dDrawCount} mean={halfMean.r}/{halfMean.g}/{halfMean.b}");
 
+            // 2b. Verify 1:1 opening pyrefly placement against live game cards while loopdemo pyreflies are active.
+            string pyreSummary = "pyreflies=classic";
+            if (EffectReplacements.Master && EffectReplacements.IsEnabled(RemasterRuntime.PyrefliesSetting) && PyreSmoke.Available && fireRt.Pyreflies != null)
+            {
+                while (!late() && host.View.Current!.World.EventFrame < 440)
+                    yield return null;
+                if (late()) { Finish(false, $"never reached ef=440 for opening pyreflies check (ef={host.View.Current?.World.EventFrame})"); yield break; }
+
+                bool pyreOk = false;
+                yield return VerifyOpeningPyreflies(effects, fireRt, late, (ok, summary) => { pyreOk = ok; pyreSummary = summary; });
+                if (!pyreOk) { Finish(false, pyreSummary); yield break; }
+            }
+
             // 3. Enter New Game (znkd0600, map 0x15d) so the party gathered around the campfire is front and center.
             yield return EnterNewGameCampfire(host, effects, fireRt, late);
             if (late()) { Finish(false, "never reached New Game campfire in frame"); yield break; }
@@ -283,7 +323,97 @@ namespace FFXU.Runtime.Looks.Fire
 
             if (!blackIsDark) { Finish(false, $"black overlay was not dark (mean={blackMean.r}/{blackMean.g}/{blackMean.b})"); yield break; }
             if (!fireDrawn) { Finish(false, "Remastered fire passes did not draw"); yield break; }
-            Finish(true, $"black ef={efBlack} dark={blackIsDark}, halfway ef={efHalf} brighter={halfIsBrighter}, campfire ef={efCamp} passes={fireRt.Fire?.FlamePassFrames}/{fireRt.Fire?.LightPassFrames}");
+            Finish(true, $"black ef={efBlack} dark={blackIsDark}, halfway ef={efHalf} brighter={halfIsBrighter}, {pyreSummary}, campfire ef={efCamp} passes={fireRt.Fire?.FlamePassFrames}/{fireRt.Fire?.LightPassFrames}");
+        }
+
+        private IEnumerator VerifyOpeningPyreflies(EffectsRuntime effects, FireRuntime fireRt, Func<bool> late, Action<bool, string> onDone)
+        {
+            var pyreflies = fireRt.Pyreflies!;
+            // Wait up to 4s for live cards to be ingested.
+            double waitEnd = Time.realtimeSinceStartupAsDouble + 4.0;
+            while (!late() && Time.realtimeSinceStartupAsDouble < waitEnd && pyreflies.LiveCardCount == 0)
+                yield return null;
+
+            if (late() || pyreflies.LiveCardCount == 0)
+            {
+                onDone(false, $"opening pyreflies saw no live cards (live={pyreflies.LiveCardCount}, active={pyreflies.ActiveFlyCount})");
+                yield break;
+            }
+
+            var distances = new List<double>(512);
+            int samples = 0;
+            int minCards = int.MaxValue, maxCards = 0;
+            int minFlies = int.MaxValue, maxFlies = 0;
+            int maxDiff = 0;
+            int nanCount = 0;
+            int lastRev = -1;
+
+            double tEnd = Time.realtimeSinceStartupAsDouble + 1.5;
+            while (!late() && Time.realtimeSinceStartupAsDouble < tEnd)
+            {
+                int rev = effects.Draw.Revision;
+                if (rev != lastRev)
+                {
+                    lastRev = rev;
+                    int liveCards = pyreflies.CopyObservedCards(_cardBuf);
+                    int activeFlies = pyreflies.CopyTrackedSnapshot(_snapBuf);
+                    if (liveCards > 0)
+                    {
+                        samples++;
+                        if (liveCards < minCards) minCards = liveCards;
+                        if (liveCards > maxCards) maxCards = liveCards;
+                        if (activeFlies < minFlies) minFlies = activeFlies;
+                        if (activeFlies > maxFlies) maxFlies = activeFlies;
+                        int diff = Math.Abs(activeFlies - liveCards);
+                        if (diff > maxDiff) maxDiff = diff;
+
+                        for (int f = 0; f < activeFlies; f++)
+                        {
+                            var fp = _snapBuf[f].FlyPos;
+                            if (!EffectDrawView.ValidPoint(fp) || float.IsNaN(_snapBuf[f].FlyAlpha))
+                                nanCount++;
+                        }
+
+                        for (int c = 0; c < liveCards; c++)
+                        {
+                            var cp = _cardBuf[c].HeadPos;
+                            double best = double.MaxValue;
+                            for (int f = 0; f < activeFlies; f++)
+                            {
+                                var fp = _snapBuf[f].FlyPos;
+                                if (!EffectDrawView.ValidPoint(fp)) continue;
+                                double d = Vector3.Distance(cp, fp);
+                                if (d < best) best = d;
+                            }
+                            if (best < double.MaxValue) distances.Add(best);
+                            else distances.Add(999.0);
+                        }
+                    }
+                }
+                yield return null;
+            }
+
+            distances.Sort();
+            double medDist = distances.Count > 0 ? distances[distances.Count / 2] : 999.0;
+            double p95Dist = distances.Count > 0 ? distances[Math.Min(distances.Count - 1, (int)(distances.Count * 0.95))] : 999.0;
+            double maxDist = distances.Count > 0 ? distances[distances.Count - 1] : 999.0;
+            long passFrames = (EffectReplacements.Find(EffectReplacements.DeathKey) as PyreSmoke)?.PassFrames ?? 0;
+
+            string summary = string.Format(CultureInfo.InvariantCulture,
+                "pyreflies samples={0} cards={1}..{2} flies={3}..{4} maxDiff={5} distMed={6:F3}u distP95={7:F3}u distMax={8:F3}u nan={9} passFrames={10}",
+                samples, minCards == int.MaxValue ? 0 : minCards, maxCards,
+                minFlies == int.MaxValue ? 0 : minFlies, maxFlies,
+                maxDiff, medDist, p95Dist, maxDist, nanCount, passFrames);
+            Debug.Log($"ffxu intro-fire: verify {summary}");
+
+            bool ok = samples >= 10
+                && maxCards > 0
+                && maxDiff <= 2
+                && medDist <= 0.6
+                && maxDist <= 2.0
+                && nanCount == 0
+                && passFrames > 0;
+            onDone(ok, ok ? summary : $"opening pyreflies check failed ({summary})");
         }
 
         private static IEnumerator ApplyFireState(GameHost host, EffectsRuntime effects, FireRuntime fireRt, bool fireOn)
@@ -348,11 +478,369 @@ namespace FFXU.Runtime.Looks.Fire
 
             uint actualEf = host.View.Current!.World.EventFrame;
             Debug.Log($"ffxu intro-fire: recording pyreflies clip at ef={actualEf}, pyrefliesOn={EffectReplacements.IsEnabled(RemasterRuntime.PyrefliesSetting)}, fireOn={FireLook.On}");
-            yield return RecordFrames(Path.Combine(_outDir!, "pyreflies"), framesPerClip, scale);
+            StreamWriter? cardWriter = null;
+            StreamWriter? frameWriter = null;
+            int lastRev = -1;
+            int dumpedCaps = 0;
+            try
+            {
+                if (!string.IsNullOrEmpty(_dumpCardsFile))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(_dumpCardsFile)!);
+                    cardWriter = new StreamWriter(_dumpCardsFile, false, Encoding.UTF8);
+                    frameWriter = new StreamWriter(_dumpCardsFile + ".frames.jsonl", false, Encoding.UTF8);
+                }
+                yield return RecordFrames(Path.Combine(_outDir!, "pyreflies"), framesPerClip, scale, f =>
+                {
+                    if (cardWriter == null) return;
+                    var draw = effects.Draw;
+                    var snap = host.View.Current;
+                    var cam = StateView3D.ClassicCamera;
+                    if (draw != null && draw.Revision != lastRev && snap != null)
+                    {
+                        lastRev = draw.Revision;
+                        WriteCardCaptureLine(cardWriter, draw, snap, cam);
+                        dumpedCaps++;
+                    }
+                    if (frameWriter != null && draw != null && snap != null)
+                        WriteClipFrameLine(frameWriter, f, draw, host.View, snap, cam, fireRt);
+                });
+            }
+            finally
+            {
+                cardWriter?.Dispose();
+                frameWriter?.Dispose();
+            }
+            if (!string.IsNullOrEmpty(_dumpCardsFile))
+                Debug.Log($"ffxu intro-fire: dumped {dumpedCaps} card captures to {_dumpCardsFile}");
             Debug.Log($"ffxu intro-fire: finished pyreflies clip at ef={host.View.Current!.World.EventFrame}");
         }
 
-        private IEnumerator RecordFrames(string dir, int count, int scale)
+        private IEnumerator DumpCardsStandalone(GameHost host, EffectsRuntime effects, FireRuntime fireRt, Func<bool> late)
+        {
+            int startEf = GameSettings.Int("intro-clip-start-ef", 440);
+            int maxCaptures = GameSettings.Int("intro-dump-captures", 240);
+            bool newGame = GameSettings.Flag("intro-from-newgame");
+            if (newGame)
+            {
+                yield return EnterNewGameCampfire(host, effects, fireRt, late);
+                if (late()) yield break;
+            }
+            else
+            {
+                while (!late() && host.View.Current!.World.EventFrame < (uint)startEf)
+                    yield return null;
+                if (late()) yield break;
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(_dumpCardsFile!)!);
+            using var writer = new StreamWriter(_dumpCardsFile!, false, Encoding.UTF8);
+            int lastRev = -1;
+            int count = 0;
+            uint startEfActual = host.View.Current!.World.EventFrame;
+            Debug.Log($"ffxu intro-fire: dumping up to {maxCaptures} captures from ef={startEfActual} to {_dumpCardsFile}");
+            while (!late() && count < maxCaptures)
+            {
+                var draw = effects.Draw;
+                var snap = host.View.Current;
+                if (draw != null && snap != null && draw.Revision != lastRev)
+                {
+                    lastRev = draw.Revision;
+                    WriteCardCaptureLine(writer, draw, snap, StateView3D.ClassicCamera);
+                    count++;
+                }
+                yield return null;
+            }
+            Debug.Log($"ffxu intro-fire: dumped {count} captures to {_dumpCardsFile} (end ef={host.View.Current!.World.EventFrame})");
+        }
+
+        private static bool IsPyreflyCardDraw(string? id, string? tex)
+        {
+            if (id != null)
+            {
+                for (int i = 0; i < OpeningPyreflies.Keys.Length; i++)
+                    if (string.Equals(id, OpeningPyreflies.Keys[i], StringComparison.Ordinal)) return true;
+            }
+            return tex != null && tex.IndexOf("14592_19_0_0_512_256", StringComparison.Ordinal) >= 0;
+        }
+
+        private static float SafeJsonFloat(float v) => float.IsNaN(v) || float.IsInfinity(v) ? 0f : v;
+
+        private static void WriteCameraJson(StringBuilder sb, Camera? cam)
+        {
+            if (cam == null) { sb.Append("null"); return; }
+            var p = cam.transform.position;
+            var f = cam.transform.forward;
+            var u = cam.transform.up;
+            var r = cam.transform.right;
+            sb.Append(string.Format(CultureInfo.InvariantCulture,
+                "{{\"pos\":[{0:F4},{1:F4},{2:F4}],\"fwd\":[{3:F5},{4:F5},{5:F5}],\"up\":[{6:F5},{7:F5},{8:F5}],\"right\":[{9:F5},{10:F5},{11:F5}],\"fov\":{12:F3},\"aspect\":{13:F4}",
+                p.x, p.y, p.z, f.x, f.y, f.z, u.x, u.y, u.z, r.x, r.y, r.z, cam.fieldOfView, cam.aspect));
+            sb.Append('}');
+        }
+
+        private void WriteClipFrameLine(StreamWriter w, int frameIdx, EffectDrawView draw, GameStateView view, FFXU.Api.Snapshot snap, Camera? cam, FireRuntime fireRt)
+        {
+            var sb = new StringBuilder(512);
+            sb.Append(string.Format(CultureInfo.InvariantCulture,
+                "{{\"frame\":{0},\"rev\":{1},\"update\":{2},\"map\":{3},\"ef\":{4},\"t\":{5:F4},\"alpha\":{6:F4},\"cut\":{7},\"pyre\":\"{8}\",\"cam\":",
+                frameIdx, draw.Revision, draw.Capture.Update, snap.World.Map, snap.World.EventFrame,
+                Time.realtimeSinceStartupAsDouble, view.Alpha, view.Cut ? "true" : "false",
+                (fireRt.Pyreflies?.Describe() ?? "").Replace("\"", "'")));
+            WriteCameraJson(sb, cam);
+
+            int flyCount = fireRt.Pyreflies != null ? fireRt.Pyreflies.CopyTrackedSnapshot(_snapBuf) : 0;
+            sb.Append(",\"flies\":[");
+            for (int i = 0; i < flyCount; i++)
+            {
+                if (i > 0) sb.Append(',');
+                var p = _snapBuf[i].FlyPos;
+                if (EffectDrawView.ValidPoint(p))
+                    sb.Append(string.Format(CultureInfo.InvariantCulture, "[{0:F3},{1:F3},{2:F3},{3:F3}]", p.x, p.y, p.z, SafeJsonFloat(_snapBuf[i].FlyAlpha)));
+                else
+                    sb.Append("null");
+            }
+            sb.Append(']');
+
+            int cardCount;
+            if (fireRt.Pyreflies != null && fireRt.Pyreflies.LiveCardCount > 0)
+                cardCount = fireRt.Pyreflies.CopyObservedCards(_cardBuf);
+            else
+            {
+                _scratchExtractor.Extract(draw.Capture, draw.IdOf);
+                cardCount = _scratchExtractor.CopyObservedCards(_cardBuf);
+            }
+            sb.Append(",\"cards\":[");
+            for (int i = 0; i < cardCount; i++)
+            {
+                if (i > 0) sb.Append(',');
+                var p = _cardBuf[i].HeadPos;
+                if (EffectDrawView.ValidPoint(p))
+                    sb.Append(string.Format(CultureInfo.InvariantCulture, "[{0:F3},{1:F3},{2:F3},{3:F3}]", p.x, p.y, p.z, SafeJsonFloat(_cardBuf[i].Alpha)));
+                else
+                    sb.Append("null");
+            }
+            sb.Append("]}");
+            w.WriteLine(sb.ToString());
+        }
+
+        private static void WriteCardCaptureLine(StreamWriter w, EffectDrawView draw, FFXU.Api.Snapshot snap, Camera? cam) =>
+            WriteCardCaptureLine(w, draw.Capture, draw.IdOf, draw.Revision, snap.World.Map, snap.World.EventFrame, Time.realtimeSinceStartupAsDouble, cam);
+
+        internal static void WriteCardCaptureLine(TextWriter w, EffectDrawView.Frame frame, Func<int, string?> idOf, int revision, int map, uint eventFrame, double t, Camera? cam)
+        {
+            var sb = new StringBuilder(4096);
+            sb.Append(string.Format(CultureInfo.InvariantCulture,
+                "{{\"rev\":{0},\"update\":{1},\"map\":{2},\"ef\":{3},\"t\":{4:F4},\"cam\":",
+                revision, frame.Update, map, eventFrame, t));
+            WriteCameraJson(sb, cam);
+            sb.Append(",\"draws\":[");
+            bool firstDraw = true;
+            for (int i = 0; i < frame.Draws.Count; i++)
+            {
+                var d = frame.Draws[i];
+                string? id = idOf(i);
+                if (!IsPyreflyCardDraw(id, d.Texture)) continue;
+                if (!firstDraw) sb.Append(',');
+                firstDraw = false;
+                sb.Append(string.Format(CultureInfo.InvariantCulture,
+                    "{{\"drawIdx\":{0},\"id\":\"{1}\",\"key\":{2},\"flags\":{3},\"tex\":\"{4}\",\"pass\":{5},\"line\":{6},\"verts\":{7},\"idxCount\":{8},\"indices\":[",
+                    i, id ?? "", d.Key, d.Flags, (d.Texture ?? "").Replace("\\", "/").Replace("\"", "'"),
+                    d.Pass, d.LineList ? "true" : "false", d.Vertices, d.IndexCount));
+                int idxEnd = Math.Min(d.IndexFirst + d.IndexCount, frame.Indices.Length);
+                for (int k = d.IndexFirst; k < idxEnd; k++)
+                {
+                    if (k > d.IndexFirst) sb.Append(',');
+                    sb.Append(frame.Indices[k]);
+                }
+                sb.Append("],\"pos\":[");
+                int vEnd = Math.Min(d.First + d.Vertices, frame.Positions.Length);
+                for (int v = d.First; v < vEnd; v++)
+                {
+                    if (v > d.First) sb.Append(',');
+                    var p = frame.Positions[v];
+                    if (EffectDrawView.ValidPoint(p))
+                        sb.Append(string.Format(CultureInfo.InvariantCulture, "[{0:F3},{1:F3},{2:F3}]", p.x, p.y, p.z));
+                    else
+                        sb.Append("null");
+                }
+                sb.Append("],\"col\":[");
+                int cEnd = Math.Min(vEnd, frame.Colours.Length);
+                for (int v = d.First; v < cEnd; v++)
+                {
+                    if (v > d.First) sb.Append(',');
+                    var c = frame.Colours[v];
+                    sb.Append(string.Format(CultureInfo.InvariantCulture, "[{0:F3},{1:F3},{2:F3},{3:F3}]",
+                        SafeJsonFloat(c.r), SafeJsonFloat(c.g), SafeJsonFloat(c.b), SafeJsonFloat(c.a)));
+                }
+                sb.Append("],\"uv\":[");
+                int uvEnd = Math.Min(vEnd, frame.Uvs.Length);
+                for (int v = d.First; v < uvEnd; v++)
+                {
+                    if (v > d.First) sb.Append(',');
+                    var uv = frame.Uvs[v];
+                    sb.Append(string.Format(CultureInfo.InvariantCulture, "[{0:F4},{1:F4}]",
+                        SafeJsonFloat(uv.x), SafeJsonFloat(uv.y)));
+                }
+                sb.Append("]}");
+            }
+            sb.Append("]}");
+            w.WriteLine(sb.ToString());
+        }
+
+        // Mono's GetAllocatedBytesForCurrentThread reads 0 in players; Boehm's running total (Linux player) is exact.
+        private static bool _boehm = Application.platform == RuntimePlatform.LinuxPlayer;
+        [System.Runtime.InteropServices.DllImport("libmonobdwgc-2.0.so", EntryPoint = "GC_get_total_bytes")]
+        private static extern UIntPtr BoehmTotalBytes();
+        private static long AllocatedBytes()
+        {
+            if (!_boehm) return -1;
+            try { return (long)BoehmTotalBytes(); }
+            catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { _boehm = false; return -1; }
+        }
+
+        private IEnumerator RunPyreflyBench(GameHost host, EffectsRuntime effects, FireRuntime fireRt, Func<bool> late)
+        {
+            int startEf = GameSettings.Int("intro-clip-start-ef", 440);
+            bool newGame = GameSettings.Flag("intro-from-newgame");
+            bool singlePhase = GameSettings.Flag("intro-bench-single");
+            if (newGame)
+            {
+                yield return EnterNewGameCampfire(host, effects, fireRt, late);
+                if (late()) yield break;
+            }
+            else
+            {
+                while (!late() && host.View.Current!.World.EventFrame < (uint)startEf)
+                    yield return null;
+                if (late()) yield break;
+            }
+
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+            float seconds = GameSettings.Int("intro-bench-seconds", 6);
+            bool savedRemasteredPyreflies = UserSettings.Current.RemasteredPyreflies;
+
+            using var recMain = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread");
+            using var recWaitPresent = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
+            using var recWaitFps = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "WaitForTargetFPS");
+            using var recRender = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Render Thread Frame Time");
+            using var recGpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time");
+
+            var phases = singlePhase
+                ? new[] { (EffectReplacements.IsEnabled(RemasterRuntime.PyrefliesSetting) ? "pyreflies_remastered" : "pyreflies_classic", EffectReplacements.IsEnabled(RemasterRuntime.PyrefliesSetting)) }
+                : new[] { ("pyreflies_classic", false), ("pyreflies_remastered", true), ("pyreflies_classic_again", false) };
+
+            var sb = new StringBuilder();
+            sb.Append("{\n");
+            sb.Append(string.Format(CultureInfo.InvariantCulture,
+                "  \"gpu\": \"{0}\", \"api\": \"{1}\", \"width\": {2}, \"height\": {3}, \"new_game\": {4},\n  \"phases\": [\n",
+                SystemInfo.graphicsDeviceName, SystemInfo.graphicsDeviceType, Screen.width, Screen.height, newGame ? "true" : "false"));
+
+            var mainSamples = new List<double>(4096);
+            var renderSamples = new List<double>(4096);
+            var gpuSamples = new List<double>(4096);
+            var wallSamples = new List<double>(4096);
+
+            double[] gpuMeans = new double[phases.Length];
+            double[] mainMeans = new double[phases.Length];
+            double[] renderMeans = new double[phases.Length];
+            double[] wallMeans = new double[phases.Length];
+            double[] gcBytesPerFrame = new double[phases.Length];
+
+            try
+            {
+                for (int p = 0; p < phases.Length; p++)
+                {
+                    if (!singlePhase)
+                    {
+                        UserSettings.Current.RemasteredPyreflies = phases[p].Item2;
+                        EffectReplacements.SetEnabled(RemasterRuntime.PyrefliesSetting, phases[p].Item2);
+                    }
+                    // 1.5s warmup while the game runs unpaused
+                    for (double t0 = Time.realtimeSinceStartupAsDouble; Time.realtimeSinceStartupAsDouble - t0 < 1.5;)
+                        yield return null;
+
+                    mainSamples.Clear();
+                    renderSamples.Clear();
+                    gpuSamples.Clear();
+                    wallSamples.Clear();
+                    int frames = 0;
+                    uint efStart = host.View.Current!.World.EventFrame;
+                    long gcBefore = AllocatedBytes();
+                    double start = Time.realtimeSinceStartupAsDouble;
+                    while (Time.realtimeSinceStartupAsDouble - start < seconds)
+                    {
+                        yield return null;
+                        frames++;
+                        wallSamples.Add(Time.unscaledDeltaTime * 1000.0);
+                        if (recMain.Valid && recMain.LastValue > 0)
+                        {
+                            double mainMs = recMain.LastValue * 1e-6;
+                            double waitP = recWaitPresent.Valid && recWaitPresent.LastValue > 0 ? recWaitPresent.LastValue * 1e-6 : 0.0;
+                            double waitF = recWaitFps.Valid && recWaitFps.LastValue > 0 ? recWaitFps.LastValue * 1e-6 : 0.0;
+                            mainSamples.Add(Math.Max(0.0, mainMs - waitP - waitF));
+                        }
+                        if (recRender.Valid && recRender.LastValue > 0)
+                            renderSamples.Add(recRender.LastValue * 1e-6);
+                        if (recGpu.Valid && recGpu.LastValue > 0)
+                            gpuSamples.Add(recGpu.LastValue * 1e-6);
+                    }
+                    long gcAfter = AllocatedBytes();
+                    uint efEnd = host.View.Current!.World.EventFrame;
+
+                    Stats(mainSamples, out double mMean, out double mP95, out double mP99);
+                    Stats(renderSamples, out double rMean, out double rP95, out double rP99);
+                    Stats(gpuSamples, out double gMean, out double gP95, out double gP99);
+                    Stats(wallSamples, out double wMean, out double wP95, out double wP99);
+                    double gcBpf = gcBefore >= 0 && gcAfter >= gcBefore && frames > 0 ? (double)(gcAfter - gcBefore) / frames : -1.0;
+                    mainMeans[p] = mMean;
+                    renderMeans[p] = rMean;
+                    gpuMeans[p] = gMean;
+                    wallMeans[p] = wMean;
+                    gcBytesPerFrame[p] = gcBpf;
+                    string desc = (fireRt.Pyreflies?.Describe() ?? "").Replace("\"", "'");
+
+                    sb.Append(string.Format(CultureInfo.InvariantCulture,
+                        "    {{\"phase\": \"{0}\", \"ef_start\": {1}, \"ef_end\": {2}, \"frames\": {3}, \"pyreflies\": \"{4}\", \"gc_bytes_per_frame\": {5:F1}, \"main_work_ms\": {{\"mean\": {6:F4}, \"p95\": {7:F4}, \"p99\": {8:F4} }}, \"render_ms\": {{\"mean\": {9:F4}, \"p95\": {10:F4}, \"p99\": {11:F4} }}, \"gpu_ms\": {{\"mean\": {12:F4}, \"p95\": {13:F4}, \"p99\": {14:F4} }}, \"wall_ms\": {{\"mean\": {15:F4}, \"p95\": {16:F4}, \"p99\": {17:F4} }} }}{18}\n",
+                        phases[p].Item1, efStart, efEnd, frames, desc, gcBpf,
+                        mMean, mP95, mP99, rMean, rP95, rP99, gMean, gP95, gP99, wMean, wP95, wP99,
+                        p + 1 < phases.Length ? "," : ""));
+                    Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                        "ffxu intro-pyrefly bench {0} (ef={1}..{2}, {3}): frames={4} gc={5:F1}B/f mainWork={6:F3}/{7:F3}/{8:F3}ms render={9:F3}/{10:F3}/{11:F3}ms gpu={12:F3}/{13:F3}/{14:F3}ms wall={15:F3}/{16:F3}ms (mean/p95/p99)",
+                        phases[p].Item1, efStart, efEnd, desc, frames, gcBpf, mMean, mP95, mP99, rMean, rP95, rP99, gMean, gP95, gP99, wMean, wP95));
+                }
+            }
+            finally
+            {
+                UserSettings.Current.RemasteredPyreflies = savedRemasteredPyreflies;
+            }
+
+            sb.Append("  ]");
+            if (phases.Length == 3)
+            {
+                double baseMain = 0.5 * (mainMeans[0] + mainMeans[2]);
+                double baseRender = 0.5 * (renderMeans[0] + renderMeans[2]);
+                double baseGpu = 0.5 * (gpuMeans[0] + gpuMeans[2]);
+                double gcDelta = gcBytesPerFrame[0] >= 0 && gcBytesPerFrame[1] >= 0 && gcBytesPerFrame[2] >= 0
+                    ? gcBytesPerFrame[1] - 0.5 * (gcBytesPerFrame[0] + gcBytesPerFrame[2])
+                    : -1.0;
+                sb.Append(",\n  \"delta_remastered_minus_classic\": ");
+                sb.Append(string.Format(CultureInfo.InvariantCulture,
+                    "{{\"main_work_ms\": {0:F4}, \"render_ms\": {1:F4}, \"gpu_ms\": {2:F4}, \"gc_bytes_per_frame\": {3:F1}",
+                    mainMeans[1] - baseMain, renderMeans[1] - baseRender, gpuMeans[1] - baseGpu, gcDelta));
+                sb.Append('}');
+                Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                    "ffxu intro-pyrefly bench delta (remastered - avg(classic)): mainWork={0:+0.000;-0.000}ms render={1:+0.000;-0.000}ms gpu={2:+0.000;-0.000}ms gc={3:+0.0;-0.0}B/f",
+                    mainMeans[1] - baseMain, renderMeans[1] - baseRender, gpuMeans[1] - baseGpu, gcDelta));
+            }
+            sb.Append("\n}\n");
+
+            Directory.CreateDirectory(Path.GetDirectoryName(_pyreflyBenchFile!)!);
+            File.WriteAllText(_pyreflyBenchFile!, sb.ToString());
+        }
+
+        private IEnumerator RecordFrames(string dir, int count, int scale, Action<int>? onFrame = null)
         {
             Directory.CreateDirectory(dir);
             RenderTexture? rt = null;
@@ -363,6 +851,7 @@ namespace FFXU.Runtime.Looks.Fire
                 for (int f = 0; f < count; f++)
                 {
                     yield return new WaitForEndOfFrame();
+                    onFrame?.Invoke(f);
                     int w = Screen.width, h = Screen.height;
                     if (rt == null || rt.width != w || rt.height != h)
                     {
