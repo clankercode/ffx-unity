@@ -52,10 +52,140 @@ namespace FFXU.Tests
             Assert.That(clockwise, Is.InRange(1, PyreSmoke.Flies - 1), "some turn each way");
         }
 
+        [TestCase(-5f, 12)]
+        [TestCase(0f, 12)]
+        [TestCase(6f, 12)]
+        [TestCase(12f, 12)]
+        [TestCase(16f, 24)]
+        [TestCase(24f, 48)]
+        [TestCase(30f, 64)]
+        [TestCase(200f, 64)]
+        [TestCase(1e38f, 64)]
+        [TestCase(float.MaxValue, 64)]
+        [TestCase(float.NaN, 12)]
+        [TestCase(float.PositiveInfinity, 64)]
+        [TestCase(float.NegativeInfinity, 12)]
+        public void TheBodyRadiusSetsTheFlyCount(float radius, int expected) =>
+            Assert.That(PyreSmoke.CountForRadius(radius), Is.EqualTo(expected));
+
+        [Test]
+        public void TheBodyOpacityFollowsTheGamesActorAlpha()
+        {
+            var current = new FFXU.Api.Actor { Alpha = .25f };
+            var previous = new FFXU.Api.Actor { Alpha = .75f };
+            Assert.That(ActorFader.Opacity(current, previous, .5f, false), Is.EqualTo(.5f).Within(1e-5f));
+            Assert.That(ActorFader.Opacity(current, previous, 1f, true), Is.EqualTo(.25f), "a cut uses the current update");
+            current.Alpha = 2f;
+            Assert.That(ActorFader.Opacity(current, null, 0f, false), Is.EqualTo(1f), "the game's alpha stays in range");
+        }
+
+        [Test]
+        public void ABodyAtZeroActorAlphaIsNotDrawn()
+        {
+            var actor = new FFXU.Api.Actor { Drawn = true, Alpha = 1f };
+            actor.World[0] = 1f;
+            Assert.That(GameStateView.Drawn(actor), Is.True);
+            actor.Alpha = 0f;
+            Assert.That(GameStateView.Drawn(actor), Is.False);
+        }
+
+        [Test]
+        public void ActorFaderDestroysClonedMaterialsOnRestoreRootSwitchAndDispose()
+        {
+            var shader = Shader.Find("FFXU/Classic/Character");
+            Assert.That(shader, Is.Not.Null, "FFXU/Classic/Character shader is in Resources");
+            var original = new Material(shader) { name = "test-char" };
+            var goA = new GameObject("ActorFaderTestA");
+            var goB = new GameObject("ActorFaderTestB");
+            var fader = new ActorFader();
+            try
+            {
+                var rA = goA.AddComponent<MeshRenderer>();
+                rA.sharedMaterial = original;
+                var rB = goB.AddComponent<MeshRenderer>();
+                rB.sharedMaterial = original;
+                var instA = new ClassicLibrary.Instance(goA);
+                var instB = new ClassicLibrary.Instance(goB);
+
+                // Fade below 1: clones material, leaves original untouched.
+                fader.Apply(instA, 0.5f);
+                Assert.That(fader.CloneCount, Is.EqualTo(1));
+                var cloneA = rA.sharedMaterial;
+                Assert.That(cloneA, Is.Not.SameAs(original));
+                Assert.That(cloneA.GetFloat("_ActorAlpha"), Is.EqualTo(0.5f).Within(1e-5f));
+
+                // Returning to opaque restores original AND destroys the clone immediately.
+                fader.Apply(instA, 1f);
+                Assert.That(fader.CloneCount, Is.EqualTo(0));
+                Assert.That(rA.sharedMaterial, Is.SameAs(original));
+                Assert.That(cloneA == null, Is.True, "clone destroyed on restore");
+
+                // Switching to a different root destroys the previous root's clone instead of leaking it.
+                fader.Apply(instA, 0.4f);
+                var cloneA2 = rA.sharedMaterial;
+                fader.Apply(instB, 0.3f);
+                Assert.That(cloneA2 == null, Is.True, "old root's clone destroyed on root switch");
+                Assert.That(rA.sharedMaterial, Is.SameAs(original));
+                Assert.That(fader.CloneCount, Is.EqualTo(1));
+                var cloneB = rB.sharedMaterial;
+
+                // Disposing mid-fade restores original AND destroys the clone.
+                fader.Dispose();
+                Assert.That(fader.CloneCount, Is.EqualTo(0));
+                Assert.That(rB.sharedMaterial, Is.SameAs(original));
+                Assert.That(cloneB == null, Is.True, "clone destroyed on Dispose");
+            }
+            finally
+            {
+                fader.Dispose();
+                UnityEngine.Object.DestroyImmediate(goA);
+                UnityEngine.Object.DestroyImmediate(goB);
+                UnityEngine.Object.DestroyImmediate(original);
+            }
+        }
+
+        [Test]
+        public void ABiggerBurstSpreadsItsReleaseOverLonger()
+        {
+            const uint seed = 4242u;
+            float small = PyreFlight.LeaveAt(seed, 11, PyreSmoke.Flies);
+            float big = PyreFlight.LeaveAt(seed, 63, PyreSmoke.MaxFlies);
+            Assert.That(big, Is.GreaterThan(small * 1.8f), "many more flies leave over a longer release");
+            float ordinary = PyreFlight.LeaveAt(seed, 0, PyreSmoke.Flies);
+            float scaled = PyreFlight.LeaveAt(seed, 0, PyreSmoke.MaxFlies);
+            Assert.That(ordinary, Is.EqualTo(0.06f).Within(1e-6f), "the first of the approved dozen still leaves at 0.06 s");
+            Assert.That(scaled / ordinary, Is.EqualTo(Mathf.Sqrt(PyreSmoke.MaxFlies / (float)PyreSmoke.Flies)).Within(1e-4f),
+                "the same gap pattern, stretched by sqrt(count / 12)");
+        }
+
+        [Test]
+        public void EightSimultaneousBigDeathsKeepTheNewestWithinTheSharedCap()
+        {
+            var smoke = new PyreSmoke(null);
+            try
+            {
+                // Eight simultaneous big deaths at the exact same time: oldest-first tie-breaking by start order
+                // must never end a burst that just started, even after slot 0 is reused.
+                for (int i = 0; i < PyreSmoke.Bursts; i++)
+                    smoke.Play(new Vector3(i * 20, 0, 0), 30, (uint)(500 + i), 0, 0);
+                Assert.That(smoke.Started, Is.EqualTo(PyreSmoke.Bursts));
+                Assert.That(smoke.LastFlyCount, Is.EqualTo(PyreSmoke.MaxFlies));
+                int maxBursts = PyreSmoke.MaxBurstFlies / PyreSmoke.MaxFlies;
+                Assert.That(smoke.Showing, Is.EqualTo(maxBursts), "oldest bursts ended early when new big deaths arrived");
+                Assert.That(smoke.ActiveFlies, Is.EqualTo(PyreSmoke.MaxBurstFlies));
+                var seeds = new List<uint>();
+                smoke.ActiveSeedsForTest(seeds);
+                seeds.Sort();
+                var expected = new List<uint>();
+                for (int i = PyreSmoke.Bursts - maxBursts; i < PyreSmoke.Bursts; i++) expected.Add((uint)(500 + i));
+                Assert.That(seeds, Is.EqualTo(expected), "the newest bursts always survive; oldest-first never evicts a burst that just started");
+            }
+            finally { smoke.Dispose(); }
+        }
+
         [Test]
         public void TheSameBurstIsTheSameEveryTime()
-        {
-            var a = Fly(5); var b = Fly(5);
+        {            var a = Fly(5); var b = Fly(5);
             Assert.That(PyreFlight.Head(a, Centre, Radius, 1.7f), Is.EqualTo(PyreFlight.Head(b, Centre, Radius, 1.7f)));
             Assert.That(PyreFlight.Make(Centre, Radius, Centre, 1u, 0, 12).Hue, Is.Not.EqualTo(PyreFlight.Make(Centre, Radius, Centre, 2u, 0, 12).Hue), "another death, other flies");
         }
@@ -188,6 +318,26 @@ namespace FFXU.Tests
                 FFXU.Tests.Allocations.None("a burst's frame", () => { smoke.Play(Vector3.zero, 9, 5, 0, 1); smoke.Tick(null, tick); smoke.Kill(); });
             }
             finally { smoke.Dispose(); }
+        }
+
+        [Test]
+        public void ABigDeathBuildsAllItsFlies()
+        {
+            Assert.That(PyreSmoke.Available, Is.True, "Effects/Resources/FfxuPyreSmoke.shader is in the project and compiles");
+            var go = new GameObject("PyreSmokeTests big camera");
+            var smoke = new PyreSmoke(null);
+            try
+            {
+                var camera = go.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(new Vector3(0, 0, -100), Quaternion.identity);
+                smoke.Play(Vector3.zero, 24, 991u, 0, 2.5f);
+                smoke.Tick(null, new EffectContext(1f / 60, 0, null, camera, true, null, Matrix4x4.identity));
+                Assert.That(smoke.LastFlyCount, Is.EqualTo(48));
+                Assert.That(smoke.MostLights, Is.GreaterThan(PyreSmoke.Flies), "the mesh build walks the big burst's whole array");
+                Assert.That(smoke.Vertices, Is.LessThanOrEqualTo(PyreSmoke.MaxVertices));
+                Assert.That(smoke.Indices, Is.LessThanOrEqualTo(PyreSmoke.MaxIndices));
+            }
+            finally { smoke.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
         }
 
         [Test]
@@ -719,9 +869,9 @@ namespace FFXU.Tests
                 handles[100] = h129;
                 handles[5] = h130;
 
-                // Worst-case combined load: 8 active full-trail death bursts + 128 active full-trail placed flies.
+                // Combined peak: big death bursts up to the shared fly budget, plus 128 active full-trail placed flies.
                 for (int k = 0; k < PyreSmoke.Bursts; k++)
-                    smoke.Play(new Vector3(k * 15f - 50f, -8f, 0f), 9f, (uint)(k * 7919 + 3), 0, 2.5f);
+                    smoke.Play(new Vector3(k * 15f - 50f, -8f, 0f), 30f, (uint)(k * 7919 + 3), 0, 2.5f);
                 for (int step = 1; step <= 30; step++)
                 {
                     smoke.Tick(null, tick);

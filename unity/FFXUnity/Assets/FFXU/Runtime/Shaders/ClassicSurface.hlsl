@@ -19,6 +19,7 @@ float4 _SceneTan, _LayerRect, _LayerUV;
 float4x4 _SceneView;
 float _FogEffect, _AlphaThreshold, _UvMorphSet, _Morph, _HasCube, _Shininess, _MultiTexBlend, _MapPanY;
 float _ShadowReceive; // lane R7: 1 on the surfaces that take real-time shadows (Look/Shadows)
+float _ActorAlpha; // the game's actor fade (1: opaque; set on a character's own fade material)
 // lane R11 (water, Remastered only, FFXU_WATER_CLEAR): x 1/clear length (per world unit), y most of the scene behind shown,
 // z the path beyond which there is no floor (the game's look stays), w the game's blend (0 premultiplied, 1 by alpha, 2 other)
 float4 _WaterClarity;
@@ -169,9 +170,9 @@ float4 Frag(Varyings i):SV_Target {
     #if FFX_CHAR_GLASS
     // the game's Transparent pass of an ALPHA_ENABLED variant: alpha = texture a x MaterialColour a, blended over the
     // picture (SRC_ALPHA, INV_SRC_ALPHA) after the alpha test (lane B40: Rikku's goggle lenses, alpha .51..1)
-    return float4(OutputColour(lit),saturate(c.a*_MaterialColour.a));
+    return float4(OutputColour(lit),saturate(c.a*_MaterialColour.a*_ActorAlpha));
     #else
-    return float4(OutputColour(lit),1);
+    return float4(OutputColour(lit),_ActorAlpha);
     #endif
 #elif FFX_LAYER || FFX_PROJECTEDLAYER
     if (_FfxuWaterMirror>.5) clip(-1); // lane R11: not in the water's mirrored view
