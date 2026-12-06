@@ -208,6 +208,7 @@ namespace FFXU.Runtime
             Debug.Log($"ffxu tex-audit: proc_mem rss_kb={rssKb} hwm_kb={hwmKb} vram_kib={vramKib} gtt_kib={gttKib} card_vram_bytes={cardVramBytes}");
         }
 
+#if UNITY_STANDALONE_LINUX || UNITY_EDITOR_LINUX
         private static long ParseFirstLong(string line)
         {
             int i = 0;
@@ -226,6 +227,7 @@ namespace FFXU.Runtime
             if (line.IndexOf("KiB", StringComparison.OrdinalIgnoreCase) >= 0 || line.IndexOf("kB", StringComparison.OrdinalIgnoreCase) >= 0) return v;
             return v / 1024;
         }
+#endif
 
         private void Finish(bool success, string note)
         {

@@ -21,7 +21,7 @@ namespace FFXU.Runtime
         {
             public long heap_size, heap_used, heap_blocks, heap_largest, regions, mapped, largest_gap, overlays, virtual_allocs;
             public long cloth_setups, cloth_empty;
-            public int render_texture_quality = -1, settings_quality = -1, settings_texture_quality = -1;
+            public long render_texture_quality = -1, settings_quality = -1, settings_texture_quality = -1;
             public double HeapShare => heap_size > 0 ? (double)heap_used / heap_size : 0;
         }
 

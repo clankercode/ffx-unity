@@ -159,10 +159,12 @@ pub(crate) fn texture_quality_reading(arena: &Arc<Arena>) -> (i64, i64, i64) {
         .map_or(-1, i64::from);
     let settings = read_u32(SETTINGS_PTR).filter(|&p| p != 0);
     let settings_quality = settings
-        .and_then(|p| read_u32(p.wrapping_add(SETTINGS_QUALITY)))
+        .and_then(|p| p.checked_add(SETTINGS_QUALITY))
+        .and_then(read_u32)
         .map_or(-1, i64::from);
     let settings_tq = settings
-        .and_then(|p| read_u32(p.wrapping_add(SETTINGS_TEXTURE_QUALITY)))
+        .and_then(|p| p.checked_add(SETTINGS_TEXTURE_QUALITY))
+        .and_then(read_u32)
         .map_or(-1, i64::from);
     (render_q, settings_quality, settings_tq)
 }
@@ -207,7 +209,10 @@ pub(crate) fn host_memory(shared: &Shared) -> String {
 /// says it itself, those two then 0) and the 4 GB address space (`regions`,
 /// `mapped` bytes, `largest_gap`, `overlays` mapped so far,
 /// `virtual_allocs`), and the cloth set-ups the game has built
-/// (`cloth_setups`, `cloth_empty` those with a piece without vertices).
+/// (`cloth_setups`, `cloth_empty` those with a piece without vertices),
+/// and the live texture-quality fields (`render_texture_quality` from
+/// `Phyre_PRenderInterface +0x1340`, `settings_quality` from `*g_Settings +0x0c`,
+/// `settings_texture_quality` from `*g_Settings +0x34`; each `-1` before init).
 /// Empty before the game runs; still answered after the game thread has
 /// ended, which a full heap brings about. A walk goes on from where the last
 /// one ended and the host's own figure is one lock: cheap, but meant for a

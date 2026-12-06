@@ -19,7 +19,7 @@ thread_local! {
 }
 
 pub fn register(table: &mut Table) {
-    if std::env::var_os("FFXU_LOG_TEX_SIZES").is_none() {
+    if std::env::var("FFXU_LOG_TEX_SIZES").ok().as_deref() != Some("1") {
         return;
     }
     for (at, link) in [
