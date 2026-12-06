@@ -332,6 +332,11 @@ namespace FFXU.Runtime.DebugTools
                 SetStatus("Already in a battle — finish or win it before starting another.");
                 return false;
             }
+            if (host.View.Current is { World: { MapChange: true } } || host.View.Current is { World: { PlayerControl: false } })
+            {
+                SetStatus("Wait until the field finishes loading before starting a battle.");
+                return false;
+            }
             if (!game.RequestBattle(field, group, formation))
             {
                 SetStatus($"Fight it ({field},{group},{formation}) failed: {game.LastError}");

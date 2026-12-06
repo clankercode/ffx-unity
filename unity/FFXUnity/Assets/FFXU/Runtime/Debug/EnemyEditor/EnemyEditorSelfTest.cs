@@ -62,7 +62,9 @@ namespace FFXU.Runtime.DebugTools
             if (GameHost.Instance is not { Started: true } host || host.StartupPackPending) return false;
             if (host.View.Current is not { } s) return false;
             if (Ui.Instance is not { Pause: { Warm: true } }) return false;
-            return !s.World.MapChange && s.World.PlayerControl && !s.World.Battle;
+            if (s.World.MapChange || !s.World.PlayerControl || s.World.Battle) return false;
+            if (string.IsNullOrEmpty(s.World.Level) || !s.World.Level.StartsWith("/map/", StringComparison.Ordinal)) return false;
+            return StateView3D.Instance is { LoadHolding: false } sv && sv.MapLevel == s.World.Level;
         }
 
         private static bool TryGetEnemies(out List<(int Index, int Hp, int MaxHp)> enemies)
