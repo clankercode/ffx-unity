@@ -39,15 +39,20 @@ namespace FFXU.Runtime.Looks.Flora
         /// </summary>
         public static bool IsCandidate(in FoliageMeasures m, Material mat, float heightWorld)
         {
+            float dstBlend = mat.GetFloat("_DstBlend");
+            float zWrite = mat.GetFloat("_ZWrite");
+            Vector4 emissive = mat.HasProperty("_Emissiveness") ? mat.GetVector("_Emissiveness") : Vector4.zero;
+            return IsCandidate(m, dstBlend, zWrite, emissive, heightWorld);
+        }
+
+        /// <summary>Thread-safe overload operating on pre-extracted material values (lane B83).</summary>
+        public static bool IsCandidate(in FoliageMeasures m, float dstBlend, float zWrite, Vector4 emissiveness, float heightWorld)
+        {
             if (m.Water || m.Cut || m.Triangles == 0) return false;
-            if (mat.GetFloat("_DstBlend") > .5f || mat.GetFloat("_ZWrite") < .5f) return false;
+            if (dstBlend > .5f || zWrite < .5f) return false;
             // skip sky domes and huge backdrop cylinders
             if (heightWorld > 700f) return false;
-            if (mat.HasProperty("_Emissiveness"))
-            {
-                var e = mat.GetVector("_Emissiveness");
-                if (Mathf.Max(e.x, Mathf.Max(e.y, e.z)) > .25f) return false;
-            }
+            if (Mathf.Max(emissiveness.x, Mathf.Max(emissiveness.y, emissiveness.z)) > .25f) return false;
             return true;
         }
 
