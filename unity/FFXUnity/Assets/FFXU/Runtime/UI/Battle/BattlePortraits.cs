@@ -360,7 +360,11 @@ namespace FFXU.Runtime.UI.Battle
             Release();
             _lists.Clear();
             for (int i = 0; i < _offscreen.Count; i++)
-                if (_offscreen[i] != null) _offscreen[i].updateWhenOffscreen = false;
+                if (_offscreen[i] != null)
+                {
+                    _offscreen[i].updateWhenOffscreen = false;
+                    _offscreen[i].forceMatrixRecalculationPerRender = false;
+                }
             _offscreen.Clear();
             if (any) Version++;
         }
@@ -707,8 +711,13 @@ namespace FFXU.Runtime.UI.Battle
             for (int i = 0; i < draws.Count; i++)
             {
                 var d = draws[i];
-                if (d.Renderer != null && d.Renderer.enabled && d.Renderer.gameObject.activeInHierarchy)
-                    cmd.DrawRenderer(d.Renderer, d.Material, d.Submesh, d.Pass);
+                if (d.Renderer == null || !d.Renderer.enabled || !d.Renderer.gameObject.activeInHierarchy) continue;
+                // lane B108: Unity skips updating bone skinning matrices for off-screen SkinnedMeshRenderers drawn via
+                // CommandBuffer.DrawRenderer unless forceMatrixRecalculationPerRender is set; enable it only when the
+                // renderer is off-camera so on-camera actors do no redundant matrix work.
+                if (d.Renderer is SkinnedMeshRenderer skin)
+                    skin.forceMatrixRecalculationPerRender = !OffscreenFreeze && (!skin.isVisible || culled);
+                cmd.DrawRenderer(d.Renderer, d.Material, d.Submesh, d.Pass);
             }
             if (c.Shown > c.Size) _shrunkMask |= 1 << cell;
             c.Drawn = now; c.Shown = c.Size;
