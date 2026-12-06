@@ -312,14 +312,14 @@ namespace FFXU.Runtime.UI.Shop
                 off += WornBytes;
             }
 
-            if (!ReadBytes(span, ref off, ref Help)) return false;
+            if (!ReadBytes(span, ref off, ref Help)) { Clear(); return false; }
             for (int i = 0; i < 3; i++)
-                if (!ReadBytes(span, ref off, ref CmdLabels[i])) return false;
-            if (!ReadBytes(span, ref off, ref DialogText)) return false;
-            if (!ReadBytes(span, ref off, ref DialogYes)) return false;
-            if (!ReadBytes(span, ref off, ref DialogNo)) return false;
+                if (!ReadBytes(span, ref off, ref CmdLabels[i])) { Clear(); return false; }
+            if (!ReadBytes(span, ref off, ref DialogText)) { Clear(); return false; }
+            if (!ReadBytes(span, ref off, ref DialogYes)) { Clear(); return false; }
+            if (!ReadBytes(span, ref off, ref DialogNo)) { Clear(); return false; }
 
-            if (off + (buyCount + sellCount) * EntryBytes > length) return false;
+            if (off + (long)(buyCount + sellCount) * EntryBytes > length) { Clear(); return false; }
             Buy.Clear();
             for (int i = 0; i < buyCount; i++)
             {

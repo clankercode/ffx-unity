@@ -327,7 +327,6 @@ namespace FFXU.Runtime.UI.Shop
         /// <summary>Updates view state on a new decoded game snapshot.</summary>
         internal void Render(Snapshot s, FfxGame game, UiText text)
         {
-            SyncLook();
             bool shopMaskUp = s.Save.Valid && !s.World.Battle && s.Menus.SaveState == 0 && !s.Menus.EscMenu
                 && (s.Menus.MainMask & ShopMask) != 0;
             if (!shopMaskUp)
@@ -335,6 +334,7 @@ namespace FFXU.Runtime.UI.Shop
                 Hide(s.Save.Valid ? s.Save.Gil : _state.Gil);
                 return;
             }
+            SyncLook();
 
             int len = game.ShopState(ref _buffer);
             if (len <= 0 || !_state.Parse(_buffer, len) || !_state.Open || !_state.Ready || _state.Page == ShopPage.Closed)
@@ -372,9 +372,10 @@ namespace FFXU.Runtime.UI.Shop
         /// <summary>Pumps planned mouse-click scan codes into the game (B29: only while open and not blocked).</summary>
         internal void Pump(GameHost host, Snapshot s, bool blocked, double now)
         {
+            if (!_open && !_driver.Busy) return;
             bool shopMaskUp = _open && s.Save.Valid && !s.World.Battle && s.Menus.SaveState == 0
                 && !s.Menus.EscMenu && (s.Menus.MainMask & ShopMask) != 0;
-            bool playerActed = !blocked && PlayerActedThisFrame();
+            bool playerActed = !blocked && _driver.Busy && PlayerActedThisFrame();
             int scan = _driver.NextScan(_state, shopMaskUp, blocked || host.Captured, playerActed, now);
             if (scan != 0) host.TapUpdates(scan);
         }
