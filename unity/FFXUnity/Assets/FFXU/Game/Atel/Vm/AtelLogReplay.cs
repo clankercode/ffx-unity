@@ -49,8 +49,8 @@ namespace FFXU.Game.Atel.Vm
                     case 'A': Need(log, p, 4 + Line); r.Add(new AtelLogRecord(t, Word(log, p), 0, 0, 0, p + 4, Line, 0)); i = p + 4 + Line; break;
                     case 'I':
                     case 'E': Need(log, p, 4); r.Add(new AtelLogRecord(t, Word(log, p), 0, 0, 0, 0, 0, 0)); i = p + 4; break;
-                    case 'N':
-                    case 'F': Need(log, p, 16); r.Add(new AtelLogRecord(t, Word(log, p), Word(log, p + 4), Word(log, p + 8), Word(log, p + 12), 0, 0, 0)); i = p + 16; break;
+                    case 'N': Need(log, p, 20); r.Add(new AtelLogRecord(t, Word(log, p), Word(log, p + 4), Word(log, p + 8), Word(log, p + 12), 0, 0, Word(log, p + 16))); i = p + 20; break;
+                    case 'F': Need(log, p, 21); r.Add(new AtelLogRecord(t, Word(log, p), Word(log, p + 4), Word(log, p + 8), Word(log, p + 12), 0, log[p + 16], Word(log, p + 17))); i = p + 21; break;
                     case 'P': Need(log, p, 13); r.Add(new AtelLogRecord(t, Word(log, p), Word(log, p + 4), Word(log, p + 8), 0, 0, 0, log[p + 12])); i = p + 13; break;
                     case 'C':
                     {
@@ -524,10 +524,12 @@ namespace FFXU.Game.Atel.Vm
             return (byte)r.Result;
         }
 
-        public void NativeFinish(uint id, uint w, uint args, uint stack)
+        public (NativeResultKind Kind, uint Value) NativeFinish(uint id, uint w, uint args, uint stack)
         {
-            Native('F', id, w, args, stack);
+            var r = Native('F', id, w, args, stack);
             NativesReplayed++;
+            Last.ResultFields++;
+            return ((NativeResultKind)r.Count, r.Result);
         }
 
         private AtelLogRecord Native(char tag, uint id, uint w, uint args, uint stack)

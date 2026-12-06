@@ -25,12 +25,13 @@ public sealed class AtelReplayTests
         Assert.Equal(9, replay.Instructions);
         Assert.Equal(1, replay.NativesReplayed);
         Assert.True(replay.LinesCompared > 0);
-        // what the VM proved itself vs. what it took: the interpreter's writes are all computed; the native's push
-        // (7 and the depth, onto a stack line run 2 first touches after the poll) is taken as changed outside
+        // what the VM proved itself vs. what it took: the native handler writes nothing here, and Script_FinishNative's
+        // push of its result (7) is the interpreter's own, so nothing is taken from calls or from outside the run
         var t = replay.Last;
         Assert.True(t.ComputedBytes > 0);
         Assert.True(t.NewBytes > 0);
-        Assert.True(t.CallBytes + t.OutsideBytes > 0);
+        Assert.Equal(0, t.CallBytes + t.OutsideBytes);
+        Assert.True(t.ResultFields > 0);
         Assert.Equal(0, t.ResyncBytes);
         Assert.Equal(0, t.OverlapBytes);
         Assert.Equal(9, t.InstructionFields);
@@ -66,9 +67,10 @@ public sealed class AtelReplayTests
         a[5 + 8] = 6;
         int n = Find(log, (byte)'N');
         var edited = new byte[log.Length + a.Length];
-        Array.Copy(log, edited, n + 17);
-        a.CopyTo(edited, n + 17);
-        Array.Copy(log, n + 17, edited, n + 17 + a.Length, log.Length - n - 17);
+        const int nLen = 1 + 20; // N: tag, id, worker, args, stack, EAX
+        Array.Copy(log, edited, n + nLen);
+        a.CopyTo(edited, n + nLen);
+        Array.Copy(log, n + nLen, edited, n + nLen + a.Length, log.Length - n - nLen);
         var replay = new AtelLogReplay();
         Assert.True(replay.Replay(edited, edited.Length), string.Join("; ", replay.LastMismatches));
         Assert.Equal(1, replay.Last.OverlapBytes);
