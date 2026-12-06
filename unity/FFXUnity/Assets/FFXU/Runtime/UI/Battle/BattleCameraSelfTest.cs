@@ -745,7 +745,7 @@ namespace FFXU.Runtime.UI.Battle
                 long t0 = System.Diagnostics.Stopwatch.GetTimestamp(), b0 = Allocated();
                 for (int i = 0; i < updates; i++) Update();
                 double took = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1e6 / System.Diagnostics.Stopwatch.Frequency / updates;
-                long allocated = Allocated() - b0;
+                long allocated = AllocCounter.Since(b0); // -1 when not measurable, never -1 - -1 = 0
                 if (took < best) best = took;
                 if (allocated >= 0 && allocated < least) least = allocated;
             }
@@ -755,7 +755,7 @@ namespace FFXU.Runtime.UI.Battle
             long f0 = System.Diagnostics.Stopwatch.GetTimestamp(), fb = Allocated();
             for (int i = 0; i < frames; i++) hud.CameraBar.Place(host);
             double perFrame = (System.Diagnostics.Stopwatch.GetTimestamp() - f0) * 1e6 / System.Diagnostics.Stopwatch.Frequency / frames;
-            long frameBytes = Allocated() - fb;
+            long frameBytes = AllocCounter.Since(fb);
             return FormattableString.Invariant(
                 $"{(on ? "on" : "off")} {best:F2} us per update ({Bytes(least < 0 ? -1 : (least + updates / 2) / updates)}), {perFrame:F3} us per frame ({Bytes(frameBytes < 0 ? -1 : (frameBytes + frames / 2) / frames)})");
         }
