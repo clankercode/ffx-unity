@@ -691,6 +691,33 @@ pub(crate) fn capture(
     })
 }
 
+/// Expands a game-encoded string at guest address `at` using window 0's macro
+/// table (`TkMn2SetMacroParam`, e.g. shop help lines and weapon-shop sell
+/// confirm prompts) over a read-only overlay.
+pub(crate) fn expand_game_text(reader: &dyn Reader, language: u8, at: u32, limit: u32) -> Vec<u8> {
+    if at == 0 || limit == 0 {
+        return Vec::new();
+    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut mem = Overlay {
+            reader,
+            writes: BTreeMap::new(),
+            language,
+            albhed: false,
+            reads: RefCell::default(),
+            tracking: false,
+        };
+        let Some(raw) = read_game_text(&mem, at, limit) else {
+            return Vec::new();
+        };
+        let mut out = Vec::with_capacity(raw.len());
+        let mut budget = MAX_MACROS;
+        expand(&mut mem, 0, &raw, 0, &mut budget, &mut out);
+        out
+    }))
+    .unwrap_or_default()
+}
+
 fn capture_inner(reader: &dyn Reader, snapshot: &Snapshot, cache: &mut TextCache) -> FrameText {
     let mut mem = Overlay {
         reader,
