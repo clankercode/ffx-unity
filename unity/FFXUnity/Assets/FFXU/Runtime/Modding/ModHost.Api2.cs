@@ -187,6 +187,7 @@ namespace FFXU.Modding
 
         private void ReadItem(Mod m, ModWindow w, ModItem item, Table t, int index)
         {
+            m.Budget.Charge(8);
             string where = $"ffxu.ui.window: item {index}";
             var kindValue = t.Get(1);
             if (kindValue.Type != DataType.String) throw new ScriptRuntimeException($"{where}: the first value must be its kind ({string.Join(", ", KindNames)})");
@@ -224,7 +225,7 @@ namespace FFXU.Modding
                     break;
                 case ModItemKind.List:
                     handler = Function(t, "on_select", where);
-                    changed |= Rows(item, t.Get(2), where);
+                    changed |= Rows(m, item, t.Get(2), where);
                     int selected = (int)Clamp(Number(t, "selected", 0), 0, MaxListRows);
                     if (selected != item.Selected) { item.Selected = selected; changed = true; }
                     break;
@@ -241,10 +242,11 @@ namespace FFXU.Modding
             if (changed) { item.Dirty = true; w.Dirty = true; }
         }
 
-        private static bool Rows(ModItem item, DynValue rows, string where)
+        private static bool Rows(Mod m, ModItem item, DynValue rows, string where)
         {
             if (rows.Type != DataType.Table) throw new ScriptRuntimeException($"{where}: a list's second value must be a table of rows");
             int n = Math.Min(rows.Table.Length, MaxListRows);
+            m.Budget.Charge(n * 4L);
             bool changed = n != item.Rows.Count;
             for (int i = 0; i < n; i++)
             {
@@ -260,6 +262,7 @@ namespace FFXU.Modding
         private static string ImagePath(Mod m, string file, string where)
         {
             if (file.Length == 0) return "";
+            m.Budget.Charge(1024);
             if (!file.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || file.Length > 200 || Path.IsPathRooted(file)
                 || file.Contains(":") || file.StartsWith("/", StringComparison.Ordinal) || file.StartsWith("\\", StringComparison.Ordinal))
                 throw new ScriptRuntimeException($"{where}: '{file}' is not a .png file inside the mod's folder");
@@ -306,7 +309,7 @@ namespace FFXU.Modding
                             int sel = (int)Clamp(value.Number, 0, MaxListRows);
                             changed = sel != item.Selected; item.Selected = sel;
                         }
-                        else changed = Rows(item, value, where);
+                        else changed = Rows(m, item, value, where);
                         break;
                     case ModItemKind.Image:
                     {
@@ -744,8 +747,12 @@ namespace FFXU.Modding
             var show = ModShow.None;
             if (v.Type == DataType.String) show = ShowName(v.String);
             else if (v.Type == DataType.Table)
-                for (int i = 1; i <= v.Table.Length; i++)
+            {
+                int n = v.Table.Length;
+                if (n > 16) throw Bad();
+                for (int i = 1; i <= n; i++)
                     show |= v.Table.Get(i).Type == DataType.String ? ShowName(v.Table.Get(i).String) : throw Bad();
+            }
             else throw Bad();
             return show;
 
