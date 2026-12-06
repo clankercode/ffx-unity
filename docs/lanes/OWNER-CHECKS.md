@@ -746,6 +746,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     expect, and does the page read well in both looks? One known quirk is the game's own: the keyboard can still swap
     a locked member where the mouse refuses.
     Result:
+108. **Only the game's high textures** (lane B112 `texture-high`; landed d1d72427; next build). The game's core loaded
+    its textures at a quarter size (Tidus 256×256 instead of 1024×1024) because FFXU's private settings file said
+    Low. FFXU now writes High into that file on every boot and keeps your other lines (language, volume). The
+    pictures FFXU draws already used the full-size textures, so nothing should look different; frame time, load
+    time and memory stayed the same (Besaid 3.37 ms main thread, 2.41 ms GPU). Start the build once with your usual
+    language and volume: are they still as you left them?
+    Result:
 
 ## Done
 
