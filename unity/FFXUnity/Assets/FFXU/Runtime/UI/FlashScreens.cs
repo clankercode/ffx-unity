@@ -22,14 +22,8 @@ namespace FFXU.Runtime.UI
                 foreach (var call in game.FlashCalls()) Apply(call, now);
             if (now < _moviesAt) return;
             _moviesAt = now + 0.25;
-            int newest = _lastSequence;
-            foreach (var movie in game.FlashMovies())
-            {
-                newest = Math.Max(newest, movie.Seq);
-                if (movie.Seq <= _lastSequence) continue;
-                if (movie.Name == "chocobo.swf") { AutosaveSeq = movie.Seq; AutosaveUntil = now + 3; }
-            }
-            _lastSequence = newest;
+            _lastSequence = game.PollFlashMovies(_lastSequence, out int chocoboSeq);
+            if (chocoboSeq > 0) { AutosaveSeq = chocoboSeq; AutosaveUntil = now + 3; }
         }
 
         private void Apply(FlashCall c, double now)

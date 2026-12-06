@@ -117,7 +117,30 @@ namespace FFXU.Interop
         public int[] AudioEvents() => Words(Bytes(ffxu_audio_events(_game, out var b), b));
         public void SetAudioReplaced(int kind, int[] ids) => ffxu_set_audio_replaced(_game, kind, ids, (uint)ids.Length);
         public int[] AudioSeen(int kind) => Words(Bytes(ffxu_audio_seen(_game, kind, out var b), b));
-        public MovieEvent[] MovieEvents() => ParseArray<MovieEvent>(ReadText((b, n) => ffxu_movie_events(_game, b, n)));
+        public MovieEvent[] MovieEvents()
+        {
+            var pool = System.Buffers.ArrayPool<byte>.Shared;
+            var buffer = pool.Rent(1024);
+            try
+            {
+                while (true)
+                {
+                    buffer[0] = 0;
+                    int length = ffxu_movie_events(_game, buffer, (uint)buffer.Length);
+                    if (length < 0) throw new InvalidOperationException(ErrorText(buffer, "native text call failed"));
+                    if (length < buffer.Length)
+                    {
+                        if (length == 0 || (length == 2 && buffer[0] == (byte)'[' && buffer[1] == (byte)']'))
+                            return Array.Empty<MovieEvent>();
+                        return ParseArray<MovieEvent>(System.Text.Encoding.UTF8.GetString(buffer, 0, length));
+                    }
+                    var larger = pool.Rent(checked(length + 1));
+                    pool.Return(buffer);
+                    buffer = larger;
+                }
+            }
+            finally { pool.Return(buffer); }
+        }
         /// <summary>Asks for the skip of the manager's movie (its player and open <c>seq</c>, from
         /// <see cref="MovieEvent"/>); a request never applies to a later movie on the same player.</summary>
         public bool RequestMovieSkip(uint player, uint seq) => ffxu_request_movie_skip(_game, player, seq) != 0;
@@ -143,8 +166,94 @@ namespace FFXU.Interop
             return (r.waiting, r.finish_sent, r.ended, r.timed_out);
         }
         public void OpeningFinish() => ffxu_opening_finish(_game);
-        public (string Name, int Seq, long Draws)[] FlashMovies() => Array.ConvertAll(
-            ParseArray<FlashMovie>(ReadText((b, n) => ffxu_flash_movies(_game, b, n))), r => (r.name, r.seq, r.draws));
+        private byte[] _flashMoviesRaw = Array.Empty<byte>();
+        private int _flashMoviesRawLen = -1;
+        private (string Name, int Seq, long Draws)[] _flashMoviesCache = Array.Empty<(string, int, long)>();
+
+        private static readonly byte[] KFlashSeq = System.Text.Encoding.ASCII.GetBytes("\"seq\":");
+        private static readonly byte[] KFlashName = System.Text.Encoding.ASCII.GetBytes("\"name\":\"chocobo.swf\"");
+
+        /// <summary>
+        /// Scans active Flash movies for the highest sequence id and whether <c>chocobo.swf</c> appeared with
+        /// <c>seq &gt; afterSeq</c>, without allocating strings or JSON objects per poll.
+        /// </summary>
+        public int PollFlashMovies(int afterSeq, out int chocoboSeq)
+        {
+            chocoboSeq = 0;
+            int newest = afterSeq;
+            var pool = System.Buffers.ArrayPool<byte>.Shared;
+            var buffer = pool.Rent(1024);
+            try
+            {
+                while (true)
+                {
+                    buffer[0] = 0;
+                    int length = ffxu_flash_movies(_game, buffer, (uint)buffer.Length);
+                    if (length < 0) throw new InvalidOperationException(ErrorText(buffer, "native text call failed"));
+                    if (length < buffer.Length)
+                    {
+                        var span = buffer.AsSpan(0, length);
+                        int pos = 0;
+                        while (pos < span.Length)
+                        {
+                            int objStart = span.Slice(pos).IndexOf((byte)'{');
+                            if (objStart < 0) break;
+                            objStart += pos;
+                            int objEnd = span.Slice(objStart).IndexOf((byte)'}');
+                            if (objEnd < 0) break;
+                            var obj = span.Slice(objStart, objEnd + 1);
+                            pos = objStart + objEnd + 1;
+                            int si = obj.IndexOf(KFlashSeq);
+                            if (si < 0) continue;
+                            var tail = obj.Slice(si + KFlashSeq.Length);
+                            while (tail.Length > 0 && (tail[0] == (byte)' ' || tail[0] == (byte)'\t')) tail = tail.Slice(1);
+                            if (!System.Buffers.Text.Utf8Parser.TryParse(tail, out int seq, out _)) continue;
+                            if (seq > newest) newest = seq;
+                            if (seq > afterSeq && obj.IndexOf(KFlashName) >= 0) chocoboSeq = seq;
+                        }
+                        return newest;
+                    }
+                    var larger = pool.Rent(checked(length + 1));
+                    pool.Return(buffer);
+                    buffer = larger;
+                }
+            }
+            finally { pool.Return(buffer); }
+        }
+
+        public (string Name, int Seq, long Draws)[] FlashMovies()
+        {
+            var pool = System.Buffers.ArrayPool<byte>.Shared;
+            var buffer = pool.Rent(1024);
+            try
+            {
+                while (true)
+                {
+                    buffer[0] = 0;
+                    int length = ffxu_flash_movies(_game, buffer, (uint)buffer.Length);
+                    if (length < 0) throw new InvalidOperationException(ErrorText(buffer, "native text call failed"));
+                    if (length < buffer.Length)
+                    {
+                        if (length == _flashMoviesRawLen
+                            && buffer.AsSpan(0, length).SequenceEqual(_flashMoviesRaw.AsSpan(0, length)))
+                            return _flashMoviesCache;
+                        if (_flashMoviesRaw.Length < length) _flashMoviesRaw = new byte[Math.Max(length, 256)];
+                        if (length > 0) System.Buffer.BlockCopy(buffer, 0, _flashMoviesRaw, 0, length);
+                        _flashMoviesRawLen = length;
+                        if (length == 0 || (length == 2 && buffer[0] == (byte)'[' && buffer[1] == (byte)']'))
+                            return _flashMoviesCache = Array.Empty<(string, int, long)>();
+                        _flashMoviesCache = Array.ConvertAll(
+                            ParseArray<FlashMovie>(System.Text.Encoding.UTF8.GetString(buffer, 0, length)),
+                            r => (r.name, r.seq, r.draws));
+                        return _flashMoviesCache;
+                    }
+                    var larger = pool.Rent(checked(length + 1));
+                    pool.Return(buffer);
+                    buffer = larger;
+                }
+            }
+            finally { pool.Return(buffer); }
+        }
         public int FlashCallsPending() => (int)ffxu_flash_calls_pending(_game);
         public FlashCall[] FlashCalls() => Parse<FlashCallBatch>(ReadText((b, n) => ffxu_flash_calls(_game, b, n))).calls;
         public (float Width, float Height, float Fps, int Frames)? FlashInfo(string movie)
