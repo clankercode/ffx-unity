@@ -267,6 +267,18 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   clash retries the next free slot instead of failing; (3) EditMode tests: two keepers on one folder copy one
   autosave once; a save written between the pick and the move. Also worth a startup note when another FFXU game is
   already running on the same save folder. Small; group with B111 (saves and reports) or the next saves lane.
+- **Shop follow-ups** (review of B102 `shop`, landed ca760ab0, 2026-12-06): (1) the shop self-test's talk harness
+  (`ShopSelfTest.OpenShop`) can pick the wrong choice row under load (a queued greeting Confirm reaches the choice
+  menu); wait for the choice menu to settle before tapping; (2) Wantz (devsave 91) and Rin (devsave 56) not rerun in
+  review; (3) 21:9 only from the lane's pictures, no very-large-gil picture; (4) the item sell list's `usable` byte
+  (+3) is untested for key items; (5) clean whole-frame cost needs an `--exclusive` run (the shop view itself is
+  0.03 ms open, 0 shut).
+- **Room-load hold follow-ups** (review of B95 `load-hold`, landed 95a39a1f, 2026-12-06): (1) on a prefetched room
+  the hold can let go ~160 ms before the room shows (save 71: 6 updates with sound behind the old room's picture);
+  holding longer risks freezing the game mid character placement, so decide with a test; (2) the game clock jumps by
+  the held time across any pause (the Esc menu too), giving one update a 9-tick span in effect blending; (3) the
+  loading screen's texture names assume in-order loads (at worst mislabelled); (4) cap the parallel PNG decode near
+  the core count for small machines; (5) re-measure cold room-change worst frames with x-left alone.
 - **The Formation page of the Triangle (field) menu** (owner, 2026-12-06: "implement the formation menu (in triangle
   menu)"). FFXU draws the field menu (`Runtime/UI/FieldMenuView.cs`); its Formation section (bit 5) only lists the
   party members today, with no way to change the order. Build it as the game's own: the active three and the

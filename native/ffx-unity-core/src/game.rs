@@ -854,6 +854,7 @@ fn run_game(
     crate::host_cost::register(&mut table); // lane N3: only with FFXU_HOST_COST=1
     crate::world_skip::register(&mut table); // lane N3: the game's world draw, which FFXU never shows
     crate::hidden::register(&mut table); // lane B69: the draw's leaves skipped while minimized
+    crate::atel_shadow::register(&mut table); // lane C2: only after ffxu_enable_atel_shadow
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,
         Err(e) => return format!("boot: {e}"),
@@ -884,6 +885,7 @@ fn run_game(
     crate::parts::observe(s); // lane B22: the parts of each character the game hides
     crate::atel_breaks::install_hooks(); // lane B73: story-progress watch and 0x40 breakpoint hooks
     crate::atel_stall::observe(s, atel_stall); // lane B68: shared frame-boundary worker sampler + stall check
+    crate::atel_shadow::observe(s); // lane C2: files the update's Atel record before the lockstep park
     if std::env::var_os("FFX_NO_VFX").is_none() {
         s.vfx.set_enabled(true);
         crate::fxowner::observe(s);
