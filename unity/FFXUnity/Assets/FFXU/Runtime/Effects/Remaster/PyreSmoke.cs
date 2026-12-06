@@ -134,6 +134,8 @@ namespace FFXU.Runtime.Effects.Remaster
         private int _started, _fromBody;
         private Vector3 _lastCentre;
         private float _lastRadius;
+        private float _lastBodyRadius;
+        private int _lastFlyCount;
         private double _clock;
         /// <summary>For the checks: frames this class's pass drew in, and the most lights drawn in one frame.</summary>
         public long PassFrames { get; private set; }
@@ -142,6 +144,9 @@ namespace FFXU.Runtime.Effects.Remaster
         internal int Indices => _indexCount;
         internal long Builds { get; private set; }
         public int MostLights { get; private set; }
+        /// <summary>The last burst's body radius (world units) and the number of flies it released.</summary>
+        public float LastBodyRadius => _lastBodyRadius;
+        public int LastFlyCount => _lastFlyCount;
         /// <summary>The developer's sandbox's camera (<see cref="FxSandbox"/>), drawn for as the game's is; null in a game.</summary>
         internal static Camera SandboxCamera;
 
@@ -192,8 +197,8 @@ namespace FFXU.Runtime.Effects.Remaster
 
         public override string Describe() => !_looked ? "not used yet" : !Available ? "the shader is not in this build or does not run here"
             : _placedActiveCount == 0
-                ? $"{Showing} burst(s) of {_started}, {_fromBody} from body points, last at {_lastCentre} flight {_lastRadius:F1}, {_vertexCount} vertices, own pass in {PassFrames} frame(s), at most {MostLights} light(s) at once"
-                : $"{Showing} burst(s) of {_started}, {_fromBody} from body points, {_placedActiveCount} placed, last at {_lastCentre} flight {_lastRadius:F1}, {_vertexCount} vertices, own pass in {PassFrames} frame(s), at most {MostLights} light(s) at once";
+                ? $"{Showing} burst(s) of {_started}, {_fromBody} from body points, last body {_lastBodyRadius:F1} -> {_lastFlyCount} flies, at {_lastCentre} flight {_lastRadius:F1}, {_vertexCount} vertices, own pass in {PassFrames} frame(s), at most {MostLights} light(s) at once"
+                : $"{Showing} burst(s) of {_started}, {_fromBody} from body points, {_placedActiveCount} placed, last body {_lastBodyRadius:F1} -> {_lastFlyCount} flies, at {_lastCentre} flight {_lastRadius:F1}, {_vertexCount} vertices, own pass in {PassFrames} frame(s), at most {MostLights} light(s) at once";
 
         /// <summary>A fiend's death: the battle's actors from 0x14 on (the party's own deaths are not this effect).</summary>
         public static bool IsFiendDeath(in FxEvent e) => e.Kind == FxEvent.Death && e.BattleActor >= 0x14;
@@ -264,6 +269,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 b.End = Mathf.Max(b.End, PyreFlight.End(b.Flies[i]));
             }
             _started++; _lastCentre = centre; _lastRadius = flight;
+            _lastBodyRadius = radius; _lastFlyCount = Flies;
             _builtValid = false;
         }
 
