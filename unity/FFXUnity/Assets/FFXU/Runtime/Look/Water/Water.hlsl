@@ -126,10 +126,13 @@ float4 FfxuWater(float3 world, float3 normal, float3 tangent, float4 uvs, float4
 #if FFX_REFRACTION
     float2 nv = mul((float3x3)UNITY_MATRIX_V, normalize(n * float3(8, 1, 8))).xy;
     float2 offset = clamp(float2(-.0125 * nv.x, .00625 * dot(n, v) * nv.y) / max(depth, 10), -.05, .05);
-    P = c.a * c.rgb + (1 - c.a) * (SampleSceneColor(screen + offset) - SampleSceneColor(screen));
+    float3 refractDiff = SampleSceneColor(screen + offset) - SampleSceneColor(screen);
+    P = c.a * c.rgb + (1 - c.a) * refractDiff;
 #else
     P = mode < .5 ? c.rgb : c.rgb * c.a;
 #endif
+    // feathered shoreline edges (vertex alpha fading to 0) keep their soft border without a hard mirror or clear step
+    float edgeAlpha = mode < 1.5 ? smoothstep(0, .18, c.a) : 1;
 
     // ---- 2. reflections -----------------------------------------------------------------------------------------------
     float facing = saturate(dot(-v, flatN));
@@ -140,49 +143,72 @@ float4 FfxuWater(float3 world, float3 normal, float3 tangent, float4 uvs, float4
     float method = _FfxuWaterReflect.x;
     if (method > .5 && method < 1.5)
     {
-        if (_FfxuWaterPlane.y > .5 && abs(world.y - _FfxuWaterPlane.x) < _FfxuWaterPlane.z)
-            mirror = float4(SAMPLE_TEXTURE2D(_FfxuWaterReflection, sampler_FfxuWaterReflection, saturate(screen + ripple)).rgb, 1);
+        float dist = abs(world.y - _FfxuWaterPlane.x);
+        if (_FfxuWaterPlane.y > .5 && dist < _FfxuWaterPlane.z)
+        {
+            float planeFade = saturate((_FfxuWaterPlane.z - dist) / max(_FfxuWaterPlane.z * .25, 1e-3));
+            mirror = float4(SAMPLE_TEXTURE2D(_FfxuWaterReflection, sampler_FfxuWaterReflection, saturate(screen + ripple)).rgb, planeFade);
+        }
     }
     else if (method > 1.5)
         mirror = FfxuScreenReflect(world, reflect(v, n));
     // R: how much of the reflection lies over the water; where it covers, the game's cube highlight gives way to it
-    float R = saturate(fres * _FfxuWaterPlane.w * mirror.a);
-    if (R > 0)
-    {
-        float3 under = mode < .5 || mode > 1.5 ? body : body * a;
-        // premultiplied "over": the reflection over the water body (the cube's share of P goes with it)
-        float3 Pbody = mode > 1.5 ? body : (mode < .5 ? lerp(under, P, 1 - R) : lerp(under, P, 1 - R));
-        P = R * mirror.rgb + (1 - R) * Pbody;
-        if (mode < 1.5) a = R + (1 - R) * a;
-    }
+    float R = saturate(fres * _FfxuWaterPlane.w * mirror.a) * edgeAlpha;
 
     // ---- 3. the scene under the surface -------------------------------------------------------------------------------
     float s = 0;
     float3 below = 0;
-    if (_FfxuWaterClear.x > .5 && mode < 1.5 && _WaterClarity.y > 0)
+    if (_FfxuWaterClear.x > .5 && mode < 1.5 && _WaterClarity.y > 0 && edgeAlpha > 0)
     {
         bool sky;
-        float2 refr = screen + ripple * .5;
+        float2 refr = saturate(screen + ripple * .5);
         float scene = FfxuSceneEyeDepth(refr, sky);
-        // a bent sample that lands in front of the water is the wrong pixel: take the straight one
-        if (!sky && scene < depth) { refr = screen; scene = FfxuSceneEyeDepth(refr, sky); }
-        float rayPerDepth = 1 / max(dot(v, -GetViewForwardDir()), .05);
+        // a bent sample that lands on the sky or in front of the water is the wrong pixel: take the straight one
+        if (sky || scene < depth) { refr = screen; scene = FfxuSceneEyeDepth(refr, sky); }
+        // v and GetViewForwardDir() both point along the view (from camera into the scene)
+        float rayPerDepth = 1 / max(dot(v, GetViewForwardDir()), .05);
         float path = (scene - depth) * rayPerDepth;
         if (!sky && path > 0 && path < _WaterClarity.z)
         {
             float through = exp(-path * _WaterClarity.x);
             float edge = saturate((_WaterClarity.z - path) / (_WaterClarity.z * .2));
-            s = _WaterClarity.y * through * (1 - fres) * edge;
+            s = _WaterClarity.y * through * (1 - fres) * edge * edgeAlpha;
             below = SampleSceneColor(refr);
-            // what lies deeper takes the water's own colour (its hue at full brightness), shallow keeps its own
-            float3 hue = saturate(body / max(max(body.r, max(body.g, body.b)), 1e-3));
+            // what lies deeper takes the water's own colour (its hue at full brightness); untextured refraction
+            // sheets (e.g. Besaid's lagoon) have black bodyRaw and carry their colour in c.rgb
+            float3 bodyPos = max(body, 0);
+            float bodyPeak = max(bodyPos.r, max(bodyPos.g, bodyPos.b));
+            float3 cPos = max(c.rgb, 0);
+            float cPeak = max(cPos.r, max(cPos.g, cPos.b));
+            float3 hue = bodyPeak > .02 ? saturate(bodyPos / bodyPeak)
+                : cPeak > .02 ? saturate(cPos / cPeak) : 1;
             below *= lerp(1, lerp(hue, 1, through), _FfxuWaterClear.y);
         }
     }
     if (_FfxuWaterReflect.w > .5) return float4(_FfxuWaterReflect.w > 1.5 ? R.xxx : s.xxx, 1);
-    // final = (1 - s) (P + (1 - a) dst) + s below: the same blend with a larger coverage
-    P = (1 - s) * P + s * below;
-    a = 1 - (1 - s) * (1 - a);
+
+    // Clear applies to the water body under the surface reflection (so shallow water keeps its Fresnel reflection
+    // rather than attenuating R by 1 - s); total weights R + (1 - R)*sIn + (1 - R)*(1 - sIn) = 1.
+    if (R > 0)
+    {
+#if FFX_REFRACTION
+        float3 under = body * a + (1 - a) * refractDiff;
+#else
+        float3 under = mode < .5 || mode > 1.5 ? body : body * a;
+#endif
+        P = mode > 1.5 ? body : lerp(under, P, 1 - R);
+    }
+    if (s > 0)
+    {
+        float sIn = saturate(s / max(1 - R, 1e-4));
+        P = (1 - sIn) * P + sIn * below;
+        a = 1 - (1 - sIn) * (1 - a);
+    }
+    if (R > 0)
+    {
+        P = R * mirror.rgb + (1 - R) * P;
+        if (mode < 1.5) a = R + (1 - R) * a;
+    }
     if (mode > 1.5) return float4(P, c.a);
     if (mode > .5) return float4(P / max(a, 1e-4), a);
     return float4(P, a);
