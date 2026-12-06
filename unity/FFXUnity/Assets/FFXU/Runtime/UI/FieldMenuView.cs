@@ -57,7 +57,8 @@ namespace FFXU.Runtime.UI
         internal void Render(Snapshot s, FfxGame game, UiText text)
         {
             _mask = s.Menus.MainMask;
-            bool field = s.Save.Valid && !s.World.Battle && s.Menus.SaveState == 0 && !s.Menus.EscMenu;
+            bool field = s.Save.Valid && !s.World.Battle && !s.World.MapLoading && !s.World.MapChange
+                && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState) && !s.Menus.EscMenu;
             bool main = field && (_mask & 2) != 0;
             int bit = 0;
             string title = "";

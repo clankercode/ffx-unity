@@ -21,6 +21,12 @@ namespace FFXU.Runtime.UI.Formation
         private const int MaxActiveSlots = 3;
         private const int MaxReserveSlots = FormationState.MaxRows;
         private const float StickDeadzone = 0.55f;
+        private const byte TapMaskUp = 0x01;
+        private const byte TapMaskDown = 0x02;
+        private const byte TapMaskConfirm = 0x04;
+        private const byte TapMaskCancel = 0x08;
+        private const byte TapMaskNav = TapMaskUp | TapMaskDown | TapMaskConfirm;
+        private const byte TapMaskAll = TapMaskNav | TapMaskCancel;
 
         private readonly VisualElement _layer, _panel, _activeSection, _reserveSection;
         private readonly Label _title, _countSummary, _prompt, _help, _hint;
@@ -38,6 +44,8 @@ namespace FFXU.Runtime.UI.Formation
         private bool _wasOpenLogged;
         private ulong _lastChangeKey;
         private bool _hasChangeKey;
+        private GameHost? _lastHost;
+        private byte _ownedTapMask;
 
         /// <summary>Main-thread cost hooks for self-checks (stopwatch ticks per Render / Pump call).</summary>
         internal static Action<long>? RenderCost;
@@ -204,7 +212,7 @@ namespace FFXU.Runtime.UI.Formation
 
         private bool RenderCore(Snapshot s, FfxGame? game, UiText text, bool allowOpen)
         {
-            if (!allowOpen || game == null)
+            if (!allowOpen || game == null || s.World.MapLoading || s.World.MapChange || s.World.SceneLoading)
             {
                 if (_open) Hide();
                 return false;
@@ -256,7 +264,7 @@ namespace FFXU.Runtime.UI.Formation
         /// <summary>Pumps planned mouse-click scan codes into the game (B29: only while open and not blocked).</summary>
         internal void Pump(GameHost host, Snapshot s, bool blocked, double now)
         {
-            if (!_open && !_driver.Busy) return;
+            if (!_open && !_driver.Busy && _ownedTapMask == 0) return;
             if (PumpCost == null) { PumpCore(host, s, blocked, now); return; }
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             PumpCore(host, s, blocked, now);
@@ -265,12 +273,44 @@ namespace FFXU.Runtime.UI.Formation
 
         private void PumpCore(GameHost host, Snapshot s, bool blocked, double now)
         {
-            if (!_open && !_driver.Busy) return;
-            bool menuOpen = _open && s.Save.Valid && !s.World.Battle && s.Menus.SaveState == 0
+            if (!_open && !_driver.Busy && _ownedTapMask == 0) return;
+            bool menuOpen = _open && s.Save.Valid && !s.World.Battle && !s.World.MapLoading && !s.World.MapChange
+                && !s.World.SceneLoading && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState)
                 && !s.Menus.EscMenu && (s.Menus.MainMask & 2u) != 0 && _state.Open;
-            bool playerActed = !blocked && _driver.Busy && PlayerActedThisFrame();
-            int scan = _driver.NextScan(_state, menuOpen, blocked || host.Captured, playerActed, now);
-            if (scan != 0) host.TapUpdates(scan);
+            bool effectiveBlocked = blocked || host.Captured || RoomMap.MapView.Active || StateOverlay.FullOpen;
+            bool playerActed = !effectiveBlocked && (_driver.Busy || _ownedTapMask != 0) && PlayerActedThisFrame();
+            if (!menuOpen || effectiveBlocked)
+                ClearOwnedTaps(host, TapMaskAll);
+            else if (playerActed)
+                ClearOwnedTaps(host, TapMaskNav);
+            int scan = _driver.NextScan(_state, menuOpen, effectiveBlocked, playerActed, now);
+            if (scan != 0)
+            {
+                RecordOwnedTap(host, scan);
+                host.TapUpdates(scan);
+            }
+        }
+
+        private void RecordOwnedTap(GameHost host, int scan)
+        {
+            _lastHost = host;
+            if (scan == FormationDriver.ScanUp) _ownedTapMask |= TapMaskUp;
+            else if (scan == FormationDriver.ScanDown) _ownedTapMask |= TapMaskDown;
+            else if (scan == FormationDriver.ScanConfirm) _ownedTapMask |= TapMaskConfirm;
+            else if (scan == FormationDriver.ScanCancel) _ownedTapMask |= TapMaskCancel;
+        }
+
+        private void ClearOwnedTaps(GameHost? host, byte clearMask)
+        {
+            byte toClear = (byte)(_ownedTapMask & clearMask);
+            if (toClear == 0) return;
+            _ownedTapMask = (byte)(_ownedTapMask & ~toClear);
+            var h = host ?? _lastHost;
+            if (h == null) return;
+            if ((toClear & TapMaskUp) != 0) h.ClearTap(FormationDriver.ScanUp);
+            if ((toClear & TapMaskDown) != 0) h.ClearTap(FormationDriver.ScanDown);
+            if ((toClear & TapMaskConfirm) != 0) h.ClearTap(FormationDriver.ScanConfirm);
+            if ((toClear & TapMaskCancel) != 0) h.ClearTap(FormationDriver.ScanCancel);
         }
 
         private void Hide()
@@ -278,6 +318,7 @@ namespace FFXU.Runtime.UI.Formation
             _open = false;
             _hasChangeKey = false;
             _driver.Reset();
+            ClearOwnedTaps(null, TapMaskAll);
             Ui.Show(_layer, false);
             if (_wasOpenLogged)
             {
