@@ -8,7 +8,7 @@
 .gc-columns { flex-direction: row; }
 .gc-column { width: 50%; overflow: hidden; }
 .gc-column-worn { padding-right: 10px; border-right-width: 1px; border-right-color: #345960; }
-.gc-column-worn ~ .gc-column { padding-left: 10px; }
+.gc-column-selected { padding-left: 10px; }
 .gc-head { margin: 0; padding: 0; height: 18px; font-size: 13px; color: #9fbfb8; -unity-font-style: bold; }
 .gc-name {
     margin: 0 0 4px 0; padding: 0; height: 26px; font-size: 18px; color: #ffe1aa;

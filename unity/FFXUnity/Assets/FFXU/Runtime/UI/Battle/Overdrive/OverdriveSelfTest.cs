@@ -357,21 +357,21 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             var m = pane.Model;
             string look = Looks.LiveLook.Classic ? "classic" : "remastered";
             string where = $"compare {(_compareStep == 0 ? "on the worn piece" : "on another piece")} (cell {want})";
-            if (!pane.Shown) { Finish(false, $"{where}: the pane is not shown (view compare open {c.Open}, selected {c.HasSelected}, worn {c.HasWorn})"); return; }
-            if (text == null) { Finish(false, "no game text to check the pane against"); return; }
+            if (!pane.Shown) { CompareFail($"{where}: the pane is not shown (view compare open {c.Open}, selected {c.HasSelected}, worn {c.HasWorn})"); return; }
+            if (text == null) { CompareFail("no game text to check the pane against"); return; }
             bool onWorn = _compareStep == 0;
-            if (c.OnWorn != onWorn) { Finish(false, $"{where}: the view says on-worn {c.OnWorn}"); return; }
+            if (c.OnWorn != onWorn) { CompareFail($"{where}: the view says on-worn {c.OnWorn}"); return; }
             string wornName = text.GearName(c.Worn.Name);
-            if (wornName.Length == 0 || pane.WornName != wornName) { Finish(false, $"{where}: the Equipped column names \"{pane.WornName}\", the game's worn piece is \"{wornName}\""); return; }
+            if (wornName.Length == 0 || pane.WornName != wornName) { CompareFail($"{where}: the Equipped column names \"{pane.WornName}\", the game's worn piece is \"{wornName}\""); return; }
             if (onWorn)
             {
-                if (pane.OnWornText.Length == 0) { Finish(false, $"{where}: the pane doesn't say the cursor is on the piece worn"); return; }
+                if (pane.OnWornText.Length == 0) { CompareFail($"{where}: the pane doesn't say the cursor is on the piece worn"); return; }
             }
             else
             {
                 string selName = text.GearName(list.Cells[want].Gear);
-                if (selName.Length == 0 || pane.SelectedName != selName) { Finish(false, $"{where}: the selected column names \"{pane.SelectedName}\", the cell is \"{selName}\""); return; }
-                if (pane.OnWornText.Length != 0) { Finish(false, $"{where}: the pane says \"Equipped\" on another piece"); return; }
+                if (selName.Length == 0 || pane.SelectedName != selName) { CompareFail($"{where}: the selected column names \"{pane.SelectedName}\", the cell is \"{selName}\""); return; }
+                if (pane.OnWornText.Length != 0) { CompareFail($"{where}: the pane says \"Equipped\" on another piece"); return; }
             }
             // each ability row: the game's name of the view's ability, with the mark the model gives
             string Check(GearPiece p, bool selectedSide)
@@ -391,26 +391,33 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                 return "";
             }
             string bad = Check(c.Worn, false);
-            if (bad.Length > 0) { Finish(false, $"{where}: Equipped column: {bad}"); return; }
-            if (!onWorn) { bad = Check(c.Selected, true); if (bad.Length > 0) { Finish(false, $"{where}: selected column: {bad}"); return; } }
+            if (bad.Length > 0) { CompareFail($"{where}: Equipped column: {bad}"); return; }
+            if (!onWorn) { bad = Check(c.Selected, true); if (bad.Length > 0) { CompareFail($"{where}: selected column: {bad}"); return; } }
             // the pane must stay clear of the help line, the CTB bar and the party panel, and on screen
             var box = pane.Root.worldBound;
             var help = view.HelpBox.worldBound;
             var panel = view.Panel.worldBound;
-            if (box.Overlaps(help) || box.Overlaps(panel)) { Finish(false, $"{where}: the pane {box} overlaps the help line {help} or the window {panel}"); return; }
+            if (box.Overlaps(help) || box.Overlaps(panel)) { CompareFail($"{where}: the pane {box} overlaps the help line {help} or the window {panel}"); return; }
             var tree = pane.Root.panel?.visualTree;
             foreach (var other in new[] { tree?.Q("battle-party"), tree?.Q(className: "ctb-bar") })
                 if (other != null && other.resolvedStyle.display != DisplayStyle.None && box.Overlaps(other.worldBound))
-                { Finish(false, $"{where}: the pane {box} overlaps {other.name}{(other.name.Length == 0 ? "the CTB bar" : "")} {other.worldBound}"); return; }
+                { CompareFail($"{where}: the pane {box} overlaps {other.name}{(other.name.Length == 0 ? "the CTB bar" : "")} {other.worldBound}"); return; }
             var screen = pane.Root.panel?.visualTree.worldBound ?? box;
-            if (box.xMin < screen.xMin || box.xMax > screen.xMax || box.yMin < screen.yMin || box.yMax > screen.yMax) { Finish(false, $"{where}: the pane {box} leaves the screen {screen}"); return; }
+            if (box.xMin < screen.xMin || box.xMax > screen.xMax || box.yMin < screen.yMin || box.yMax > screen.yMax) { CompareFail($"{where}: the pane {box} leaves the screen {screen}"); return; }
             if (_compareStep == 0) _paneSize = box.size;
-            else if ((box.size - _paneSize).sqrMagnitude > 0.25f) { Finish(false, $"{where}: the pane changed size from {_paneSize} to {box.size} as the cursor moved"); return; }
+            else if ((box.size - _paneSize).sqrMagnitude > 0.25f) { CompareFail($"{where}: the pane changed size from {_paneSize} to {box.size} as the cursor moved"); return; }
             Log($"compare {(onWorn ? "worn" : "other")}: Equipped \"{pane.WornName}\" [{GearCompareModel.Describe(m.Worn)}], selected \"{pane.SelectedName}\" [{GearCompareModel.Describe(m.Selected)}]{(pane.OnWornText.Length > 0 ? " (on the worn piece)" : "")} {pane.StatsText.Trim()} {pane.FormulaText.Trim()}; pane {box} at {Screen.width}x{Screen.height}");
             ScreenCapture.CaptureScreenshot(Path.Combine(Paths.Data, $"gear-{_name.ToLowerInvariant()}-{(onWorn ? "worn" : "other")}-{look}-{Screen.width}x{Screen.height}.png"));
             _compareStep++; _compareAt = now; _compareSettled = 0;
         }
         private Vector2 _paneSize;
+
+        /// <summary>A compare check failed: the screen as it was, then the failure.</summary>
+        private void CompareFail(string message)
+        {
+            ScreenCapture.CaptureScreenshot(Path.Combine(Paths.Data, $"gear-{_name.ToLowerInvariant()}-FAIL-{(Looks.LiveLook.Classic ? "classic" : "remastered")}-{Screen.width}x{Screen.height}.png"));
+            Finish(false, message);
+        }
 
         // --gear-cost (lane B80): with the list still open on the other piece, 1 s to settle then 4 s with the pane
         // shown and 4 s with it off: the whole frame's work (main thread less its waits, render thread, GPU; mean and
