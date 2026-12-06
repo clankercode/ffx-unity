@@ -1,0 +1,312 @@
+#nullable enable
+// FFXU (lane R12, kilika-woods): EditMode tests for paving rules, height/joint relief extraction,
+// vine placement & headroom clearance, and Vines/Path detail settings.
+using System.Collections.Generic;
+using FFXU.Runtime;
+using FFXU.Runtime.Looks;
+using FFXU.Runtime.Looks.Flora;
+using FFXU.Runtime.Looks.Foliage;
+using FFXU.Runtime.UI;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace FFXU.Tests.EditMode
+{
+    public sealed class KilikaWoodsTests
+    {
+        [TearDown] public void TearDown() => LiveLook.ForgetForTest();
+
+        internal static Color32[] MakeSyntheticPavingTexture(int size = 64, bool withMossyEdges = false)
+        {
+            var px = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                int rowBlock = y / 16;
+                int ly = y % 16;
+                for (int x = 0; x < size; x++)
+                {
+                    int xShift = (x + (rowBlock % 2) * 8) % size;
+                    int lx = xShift % 16;
+                    bool isJoint = lx <= 1 || lx >= 14 || ly <= 1 || ly >= 14;
+                    bool isEdgeMoss = withMossyEdges && (x < 8 || x >= size - 8);
+                    if (isEdgeMoss)
+                        px[y * size + x] = new Color32(45, 92, 34, 255);
+                    else if (isJoint)
+                        px[y * size + x] = new Color32(28, 30, 26, 255);
+                    else
+                        px[y * size + x] = new Color32(148, 146, 138, 255);
+                }
+            }
+            return px;
+        }
+
+        internal static Color32[] MakeSyntheticWoodPlanks(int size = 64)
+        {
+            var px = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                    px[y * size + x] = (x % 8 == 0) ? new Color32(48, 32, 18, 255) : new Color32(142, 102, 58, 255);
+            return px;
+        }
+
+        private static FFXU.Runtime.RoomMap.WalkGeometry MakeFlatWalkFloor(float size = 200f)
+        {
+            var walk = new FFXU.Runtime.RoomMap.WalkMesh
+            {
+                Vertices = new float[] { 0, 0, 0, size, 0, 0, size, 0, size, 0, 0, size },
+                Triangles = new[] { 0, 1, 2, -1, -1, 1, 0, 0, 2, 3, 0, -1, -1, 0 },
+            };
+            return FFXU.Runtime.RoomMap.WalkGeometry.Build(walk, null, 64);
+        }
+
+        [Test]
+        public void NewR12ShadersCompileWithoutErrors()
+        {
+            string[] names = { "PathReliefBake", "FloraPathMap", "FloraVine", "FloraJointPlant" };
+            foreach (var name in names)
+            {
+                var shader = Resources.Load<Shader>(name);
+                Assert.That(shader, Is.Not.Null, $"Resources/{name}.shader");
+                foreach (var msg in UnityEditor.ShaderUtil.GetShaderMessages(shader))
+                    Assert.That(msg.severity, Is.Not.EqualTo(UnityEditor.Rendering.ShaderCompilerMessageSeverity.Error),
+                        $"{name}: {msg.message} ({msg.file}:{msg.line})");
+                Assert.That(UnityEditor.ShaderUtil.ShaderHasError(shader), Is.False, name);
+            }
+        }
+
+        [Test]
+        public void PathClassifierPicksStonePavingAndRejectsWallsWoodAndOffPath()
+        {
+            var pavingTex = MakeSyntheticPavingTexture(64, withMossyEdges: true);
+            var woodTex = MakeSyntheticWoodPlanks(64);
+            var pavingPm = PathPavingRules.MeasureTexture(pavingTex, 64);
+            var woodPm = PathPavingRules.MeasureTexture(woodTex, 64);
+
+            var levelFloor = new FoliageMeasures { Cut = false, Water = false, UprightShare = .08f, Triangles = 240 };
+            var steepWall = new FoliageMeasures { Cut = false, Water = false, UprightShare = .78f, Triangles = 240 };
+
+            Assert.That(PathPavingRules.Classify(levelFloor, pavingPm, opaqueDepth: true, emissive: false, heightWorld: 20f, onWalkShare: .8f),
+                Is.EqualTo(PathKind.PavedStone), "overgrown stone paving on walk mesh");
+            Assert.That(PathPavingRules.Classify(steepWall, pavingPm, opaqueDepth: true, emissive: false, heightWorld: 40f, onWalkShare: .8f),
+                Is.EqualTo(PathKind.None), "vertical stone wall rejected");
+            Assert.That(PathPavingRules.Classify(levelFloor, woodPm, opaqueDepth: true, emissive: false, heightWorld: 10f, onWalkShare: .9f),
+                Is.EqualTo(PathKind.None), "wooden planks/boardwalk rejected");
+            Assert.That(PathPavingRules.Classify(levelFloor, pavingPm, opaqueDepth: true, emissive: false, heightWorld: 20f, onWalkShare: .02f),
+                Is.EqualTo(PathKind.None), "off-path ledge/roof rejected");
+            Assert.That(PathPavingRules.Classify(levelFloor, pavingPm, opaqueDepth: true, emissive: false, heightWorld: 600f, onWalkShare: .8f),
+                Is.EqualTo(PathKind.None), "huge sky dome rejected");
+            // Review: a prop's top (a clay pot in a hut) sits all on the walk mesh but is too small to walk on
+            Assert.That(PathPavingRules.Classify(levelFloor, pavingPm, opaqueDepth: true, emissive: false, heightWorld: 8f,
+                    onWalkShare: 1f, onWalkAreaM2: .6f),
+                Is.EqualTo(PathKind.None), "small prop top on the walk mesh rejected");
+            Assert.That(PathPavingRules.Classify(levelFloor, pavingPm, opaqueDepth: true, emissive: false, heightWorld: 20f,
+                    onWalkShare: .8f, onWalkAreaM2: 60f),
+                Is.EqualTo(PathKind.PavedStone), "a real path's area passes");
+        }
+
+        [Test]
+        public void PathReliefRaisesStonesAndSinksJointsWithAlignedNormals()
+        {
+            var px = MakeSyntheticPavingTexture(64, withMossyEdges: false);
+            var relief = PathRelief.Analyze(px, 64);
+
+            Vector2 stoneCenter = new Vector2(8.5f / 64f, 8.5f / 64f);
+            Vector2 mortarJoint = new Vector2(0.5f / 64f, 8.5f / 64f);
+            Assert.That(relief.SampleHeight(stoneCenter), Is.GreaterThan(.65f), "stone centre should be raised");
+            Assert.That(relief.SampleHeight(mortarJoint), Is.LessThan(.35f), "mortar joint should be sunk");
+            Assert.That(relief.SampleJoint(stoneCenter), Is.LessThan(.05f), "stone top must have near-zero joint mask");
+            Assert.That(relief.SampleJoint(mortarJoint), Is.GreaterThan(.60f), "mortar joint must have strong joint mask");
+
+            Vector2 leftBevel = relief.SampleNormalXY(new Vector2(2.5f / 64f, 8.5f / 64f));
+            Vector2 rightBevel = relief.SampleNormalXY(new Vector2(13.5f / 64f, 8.5f / 64f));
+            Assert.That(leftBevel.x, Is.LessThan(-.15f), "left stone edge normal faces -u");
+            Assert.That(rightBevel.x, Is.GreaterThan(.15f), "right stone edge normal faces +u");
+        }
+
+        [Test]
+        public void JointFinderPlacesTuftsOnlyInJointsNeverOnStoneTops()
+        {
+            var px = MakeSyntheticPavingTexture(64, withMossyEdges: false);
+            var relief = PathRelief.Analyze(px, 64);
+
+            // Flat 10x10 m paving quad (100x100 world units) with UV 0..2 so blocks & joints tile cleanly
+            var verts = new[]
+            {
+                new Vector3(0, 0, 0), new Vector3(0, 0, 10),
+                new Vector3(10, 0, 0), new Vector3(10, 0, 10),
+            };
+            var norms = new[] { Vector3.up, Vector3.up, Vector3.up, Vector3.up };
+            var uvs = new[] { new Vector2(0, 0), new Vector2(0, 2), new Vector2(2, 0), new Vector2(2, 2) };
+            var tris = new[] { 0, 1, 2, 2, 1, 3 };
+            var root = Matrix4x4.Scale(Vector3.one * 10f);
+
+            var tufts = new List<FloraJointPlants.JointItem>();
+            var moss = new List<FloraJointPlants.JointItem>();
+            var ferns = new List<FloraJointPlants.JointItem>();
+            FloraJointPlants.Scatter(verts, uvs, null, norms, tris, root, relief, PathKind.PavedStone,
+                density: 80f, floor: null, waterLevel: null, groundFilter: null, budget: 2000, tufts, moss, ferns);
+
+            int total = tufts.Count + moss.Count + ferns.Count;
+            Assert.That(total, Is.GreaterThan(40), "should place tufts/moss/ferns in the synthetic joints");
+
+            void CheckAll(List<FloraJointPlants.JointItem> list, string kindName)
+            {
+                foreach (var it in list)
+                {
+                    float h = relief.SampleHeight(it.Uv);
+                    float j = relief.SampleJoint(it.Uv);
+                    Assert.That(h, Is.LessThanOrEqualTo(FloraJointPlants.MaxStoneTopHeight), $"{kindName} landed on raised stone top");
+                    Assert.That(j, Is.GreaterThanOrEqualTo(FloraJointPlants.MinJointMask), $"{kindName} outside joint mask");
+                }
+            }
+            CheckAll(tufts, "tuft");
+            CheckAll(moss, "moss");
+            CheckAll(ferns, "fern");
+
+            // Walking-line center (edgeFactor=0) produces strictly fewer plants than path edges (edgeFactor=0.9) and no ferns
+            uint rngA = 12345u, rngB = 12345u;
+            int centerHits = 0, edgeHits = 0;
+            Vector2 jointUv = new Vector2(0.5f / 64f, 8.5f / 64f);
+            for (int i = 0; i < 400; i++)
+            {
+                if (FloraJointPlants.EvaluateJointSample(relief, jointUv, edgeFactor: 0f, PathKind.PavedStone, ref rngA, out int k, out _))
+                {
+                    Assert.That(k, Is.Not.EqualTo(2), "no ferns in the middle of the walking line");
+                    centerHits++;
+                }
+                if (FloraJointPlants.EvaluateJointSample(relief, jointUv, edgeFactor: .9f, PathKind.PavedStone, ref rngB, out _, out _))
+                    edgeHits++;
+            }
+            Assert.That(edgeHits, Is.GreaterThan(centerHits * 2), "path edges should be much denser than walking center");
+        }
+
+        [Test]
+        public void VinePlacementHangsFromSurfacesClearsWalkPathHeadroomAndNeverFloats()
+        {
+            var floor = MakeFlatWalkFloor(200f);
+            var walkCentre = FFXU.Runtime.RoomMap.MapData.World(100, 0, 100);
+            float floorY = floor.SampleField(walkCentre.x, walkCentre.z).y;
+
+            // 1. Over the walk path: an overhead branch at +60 (6 m) can hang at most 60 - 36 = 24 world units
+            Vector3 highBranch = new Vector3(walkCentre.x, floorY + 60f, walkCentre.z);
+            float len = FloraVines.SafeHangingLength(highBranch, desiredLength: 50f, floor, waterLevel: null);
+            Assert.That(len, Is.GreaterThanOrEqualTo(FloraVines.MinHangingLength));
+            Assert.That(highBranch.y - len, Is.GreaterThanOrEqualTo(floorY + FloraVines.WalkPathMinHeadroom - 1e-3f),
+                "hanging vine over walk path must preserve full head room");
+
+            // 2. Low branch right over walk path (+40 = 4 m): available headroom (40 - 36 = 4) < MinHangingLength -> rejected
+            Vector3 lowBranch = new Vector3(walkCentre.x, floorY + 40f, walkCentre.z);
+            Assert.That(FloraVines.SafeHangingLength(lowBranch, desiredLength: 30f, floor, waterLevel: null), Is.EqualTo(0f),
+                "low branch over walk path must not drop vines into character head room");
+
+            // 3. Catenary spanning across the walk path clears headroom at its sagging midpoint
+            Vector3 catA = new Vector3(walkCentre.x - 25f, floorY + 58f, walkCentre.z);
+            Vector3 catB = new Vector3(walkCentre.x + 25f, floorY + 58f, walkCentre.z);
+            Assert.IsTrue(FloraVines.TryFitCatenary(catA, catB, floor, waterLevel: null, out float sag));
+            Assert.That(58f - sag, Is.GreaterThanOrEqualTo(FloraVines.WalkPathMinHeadroom - 1e-3f),
+                "catenary sag midpoint must clear walk path head room");
+
+            // 4. Low catenary directly over the walk path is rejected
+            Vector3 lowA = new Vector3(walkCentre.x - 25f, floorY + 38f, walkCentre.z);
+            Vector3 lowB = new Vector3(walkCentre.x + 25f, floorY + 38f, walkCentre.z);
+            Assert.IsFalse(FloraVines.TryFitCatenary(lowA, lowB, floor, waterLevel: null, out _));
+
+            // 5. Climbing vine hugs a vertical wall and stops cleanly when the wall ends (never floats into empty air)
+            var wallTris = new List<FloraVines.SteepTri>();
+            for (int row = 0; row < 5; row++)
+            {
+                float y0 = row * 6f, y1 = y0 + 6f;
+                var a = new Vector3(0, y0, 0); var b = new Vector3(10, y0, 0);
+                var c = new Vector3(10, y1, 0); var d = new Vector3(0, y1, 0);
+                wallTris.Add(new FloraVines.SteepTri { A = a, B = b, C = c, Normal = Vector3.back, Centre = (a + b + c) / 3f, Colour = Color.white, Area = 30f });
+                wallTris.Add(new FloraVines.SteepTri { A = a, B = c, C = d, Normal = Vector3.back, Centre = (a + c + d) / 3f, Colour = Color.white, Area = 30f });
+            }
+            const float cell = 18f;
+            var grid = new Dictionary<(int, int, int), List<int>>();
+            for (int i = 0; i < wallTris.Count; i++)
+            {
+                var ctr = wallTris[i].Centre;
+                var key = (Mathf.FloorToInt(ctr.x / cell), Mathf.FloorToInt(ctr.y / cell), Mathf.FloorToInt(ctr.z / cell));
+                if (!grid.TryGetValue(key, out var list)) grid[key] = list = new List<int>();
+                list.Add(i);
+            }
+            uint rng = 777u;
+            Assert.IsTrue(FloraVines.TryTraceClimbing(wallTris[0], grid, wallTris, cell, ref rng, out var vine));
+            Assert.That(vine.Points.Count, Is.GreaterThanOrEqualTo(4));
+            foreach (var pt in vine.Points)
+            {
+                Assert.That(pt.y, Is.LessThanOrEqualTo(30.5f), "climbing vine stops at wall top and never floats above it");
+                Assert.That(Mathf.Abs(pt.z - (-.35f)), Is.LessThan(.5f), "climbing vine stays flush against wall surface");
+            }
+
+            // 6. Sheltered woods grow vines; open coastal beaches, towns and harbours do not
+            Assert.That(FloraVines.ShouldPopulate("/map/klyt/klyt00/", 4000, 12), Is.True);
+            Assert.That(FloraVines.ShouldPopulate("/map/mcfr/mcfr00/", 2000, 4), Is.True);
+            Assert.That(FloraVines.ShouldPopulate("/map/bsil/bsil00/", 7500, 10), Is.False, "open sandy beach excluded");
+            Assert.That(FloraVines.ShouldPopulate("/map/ptkl/ptkl13/", 4000, 12), Is.False, "harbour town excluded");
+            Assert.That(FloraVines.ShouldPopulate("/map/luca/luca00/", 4000, 12), Is.False, "city excluded");
+        }
+
+        [Test]
+        public void VinesAndPathDetailSettingsFollowLiveLookAndGraphicsRows()
+        {
+            var prefs = UserSettings.Current;
+            bool savedLook = prefs.ClassicLook, savedVines = prefs.Vines, savedPath = prefs.PathDetail;
+            GameObject? host = null;
+            PauseView? view = null;
+            try
+            {
+                LiveLook.ResetForTest(classic: false, pinned: false);
+                prefs.ClassicLook = false;
+                prefs.Vines = true;
+                prefs.PathDetail = true;
+                Assert.That(FoliageRuntime.VinesEffective(prefs), Is.True);
+                Assert.That(FoliageRuntime.PathDetailEffective(prefs), Is.True);
+
+                host = new GameObject("R12 options test");
+                var ui = host.AddComponent<Ui>();
+                view = new PauseView(new VisualElement(), ui);
+                view.OpenForTest();
+                var options = view.Options;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.GraphicsPage);
+
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GraphicsPage, "Vines", out string vOn), Is.True);
+                Assert.That(vOn, Does.Contain("On"));
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GraphicsPage, "Path detail", out string pOn), Is.True);
+                Assert.That(pOn, Does.Contain("On"));
+
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "Vines", 1), Is.True);
+                Assert.That(prefs.Vines, Is.False);
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "Path detail", 1), Is.True);
+                Assert.That(prefs.PathDetail, Is.False);
+
+                prefs.Vines = true;
+                prefs.PathDetail = true;
+                LiveLook.Toggle("test");
+                options.LookChanged(true);
+                Assert.That(FoliageRuntime.VinesEffective(prefs), Is.False);
+                Assert.That(FoliageRuntime.PathDetailEffective(prefs), Is.False);
+                foreach (var row in new[] { "Vines", "Path detail" })
+                {
+                    Assert.That(options.TryRowEnabledForTest(OptionsPanel.GraphicsPage, row, out bool en, out bool grey), Is.True, row);
+                    Assert.That(en, Is.False, $"{row} disabled in Classic");
+                    Assert.That(grey, Is.True, $"{row} greyed in Classic");
+                }
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "Vines", 1), Is.True);
+                Assert.That(prefs.Vines, Is.True, "Classic blocks Vines mutation");
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "Path detail", 1), Is.True);
+                Assert.That(prefs.PathDetail, Is.True, "Classic blocks Path detail mutation");
+            }
+            finally
+            {
+                prefs.ClassicLook = savedLook;
+                prefs.Vines = savedVines;
+                prefs.PathDetail = savedPath;
+                view?.Dispose();
+                if (host != null) Object.DestroyImmediate(host);
+            }
+        }
+    }
+}
