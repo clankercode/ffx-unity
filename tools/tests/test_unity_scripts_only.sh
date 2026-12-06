@@ -49,10 +49,22 @@ status=0
 try_scripts_only_build || status=$?
 [[ $status == 75 && $scripts_only_reason == *'no earlier full player build'* ]]
 
-# Record the full build, then change only C#: both matching managed DLLs are replaced and the state advances.
+# Record the full build, then change only C#: by default the DLLs are not patched (a dotnet compile has no Unity IL
+# post-processing and the player's startup lists stay old), so the full build is asked for and nothing is compiled.
 write_player_build_state full scripts-old
 : > "$tmp/calls"
-try_scripts_only_build > "$tmp/patch.out"
+status=0
+try_scripts_only_build > "$tmp/patch-off.out" 2>&1 || status=$?
+[[ $status == 75 && $scripts_only_reason == *'patching the player'*'is off'* ]]
+[[ ! -s $tmp/calls ]]
+grep -q 'old runtime' "$FFXU_PLAYER_DIR/linux64/FFXUnity_Data/Managed/FFXU.Runtime.dll"
+grep -q '^scripts scripts-old$' "$(player_state_file)"
+
+# Opted in (FFXU_UNITY_PATCH_DLLS=1): both matching managed DLLs are replaced and the state advances.
+export FFXU_UNITY_PATCH_DLLS=1
+: > "$tmp/calls"
+try_scripts_only_build > "$tmp/patch.out" 2>"$tmp/patch.err"
+grep -q 'will not' "$tmp/patch.err"
 grep -qx dotnet "$tmp/calls"
 grep -q 'new runtime' "$FFXU_PLAYER_DIR/linux64/FFXUnity_Data/Managed/FFXU.Runtime.dll"
 grep -q 'new api' "$FFXU_PLAYER_DIR/linux64/FFXUnity_Data/Managed/FFXU.Api.dll"

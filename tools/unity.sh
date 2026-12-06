@@ -680,6 +680,18 @@ try_scripts_only_build() {
         printf 'FFXU build linux64: up to date (no C# change since the last player build)\n'
         return 0
     fi
+    # A dotnet compile is not Unity's player compile, even with the player's defines: Unity post-processes the IL
+    # (ILPostProcessor: FFXU.Runtime gains __JobReflectionRegistrationOutput__* for the Burst ComputeLocalsJob, named
+    # in RuntimeInitializeOnLoads.json) and writes the player's RuntimeInitializeOnLoads.json, ScriptingAssemblies.json
+    # and lib_burst_generated.so from the compiled code. Copying DLLs keeps the old lists: a new or renamed
+    # [RuntimeInitializeOnLoadMethod] never runs in the patched player, and job registration is gone (review of B105).
+    # Off unless asked for; the "up to date" reuse above is safe and stays.
+    if [[ ${FFXU_UNITY_PATCH_DLLS:-0} != 1 ]]; then
+        scripts_only_reason="C# changed; patching the player's DLLs is off (no Unity IL post-processing or startup lists)"
+        return 75
+    fi
+    printf '%s\n' 'Scripts-only build (FFXU_UNITY_PATCH_DLLS=1): new [RuntimeInitializeOnLoadMethod]s and Burst jobs' \
+        'will not be registered in this player.' >&2
     if ! command -v dotnet >/dev/null; then
         scripts_only_reason=".NET SDK not found"
         return 75
@@ -845,8 +857,10 @@ main() {
             if [[ $2 == linux64 && -n $pre_editor_inputs ]]; then
                 # A mirror is re-synced from the same source before the next build, so stamp the source as synced.
                 pre_player_full=$(player_full_inputs_hash)
-                pre_player_scripts=$(source_cs_hash)
             fi
+            # The C# the editor compiles is the C# before it starts: Unity never re-saves .cs files, and a lane that
+            # edits C# while its build runs must not have the next build called "up to date" (review of B105).
+            [[ $2 == linux64 ]] && pre_player_scripts=$(source_cs_hash)
             # FFXU_BACKEND=il2cpp (lane B78): this build only uses IL2CPP (BuildChecks.BackendForThisBuild); the
             # project, every other build and tools/release.sh stay on Mono. Linux only: the Windows IL2CPP module
             # isn't installed.
@@ -888,7 +902,6 @@ main() {
                         # the next build will see, not the pre-editor bytes, or every build would look like an
                         # asset change and fall back to a full player.
                         pre_player_full=$(player_full_inputs_hash)
-                        pre_player_scripts=$(source_cs_hash)
                     fi
                     write_player_build_state "$pre_player_full" "$pre_player_scripts"
                     ;;
