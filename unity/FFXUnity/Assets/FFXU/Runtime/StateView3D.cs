@@ -653,7 +653,7 @@ namespace FFXU.Runtime
             ClaimForHold(view);
         }
 
-        private const int HiddenLayer = 31;
+        internal const int HiddenLayer = 31;
 
         /// <summary>Claims a staged or pooled instance for each shown slot. The old picture keeps its own nodes.</summary>
         private void ClaimForHold(GameStateView view)
@@ -718,10 +718,15 @@ namespace FFXU.Runtime
             else Destroy(n.Root);
         }
 
+        private static readonly List<Transform> LayerTransforms = new(64);
+
         private static void SetLayer(GameObject root, int layer)
         {
-            foreach (var t in root.GetComponentsInChildren<Transform>(true))
-                t.gameObject.layer = layer;
+            LayerTransforms.Clear();
+            root.GetComponentsInChildren(true, LayerTransforms);
+            for (int i = 0; i < LayerTransforms.Count; i++)
+                LayerTransforms[i].gameObject.layer = layer;
+            LayerTransforms.Clear();
         }
 
         private void StartStage(string model, ClassicLibrary.Asset asset)

@@ -545,6 +545,9 @@ public sealed class GameStateView
     /// Lane B108: whether an actor in battle is hidden only by <see cref="BattleCameraHideBits"/> (e.g.
     /// <c>MsSetChrVisibleCamera</c> during a battle camera cut or action) with live bones and non-zero alpha/world,
     /// so its CTB avatar can keep posing and animating on <c>HiddenLayer</c> while staying hidden on the main camera.
+    /// Note that <c>msSetChrVisibleReq</c> uses <c>0x12</c> for all battle visibility requests (camera, appear, monster,
+    /// and weapon hides), so callers must gate this on CTB-active <c>Shown &amp;&amp; !Dead</c> battlers (and never use it
+    /// for main-camera visibility or for weapons whose holder is already drawn).
     /// </summary>
     public static bool HiddenByBattleCamera(Actor a, int magic)
     {

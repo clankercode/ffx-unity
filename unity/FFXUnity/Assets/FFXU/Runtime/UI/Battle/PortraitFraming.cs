@@ -17,7 +17,7 @@ namespace FFXU.Runtime.UI.Battle
         Humanoid,
         /// <summary>The head and the front of the body: a long body with its head at one end (wolves, serpents, birds).</summary>
         Quadruped,
-        /// <summary>The middle 80% of the body each way, centred on it: round or odd bodies (the Larva).</summary>
+        /// <summary>Most of the body with breathing room at the top (~84% height fill, keeping the upper silhouette and outline inside the disc).</summary>
         Midpoint,
         /// <summary>All of the body: sparse or blocky fiends (the elementals, whose parts float apart).</summary>
         FrameAll,

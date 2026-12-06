@@ -18,7 +18,7 @@ using Debug = UnityEngine.Debug;
 namespace FFXU.Runtime.UI.Battle
 {
     /// <summary>
-    /// Lane B108 self-check (<c>--selftest-weapon-group=battle|field</c>): verifies that held weapons/props are drawn
+    /// Lane B108 self-check (<c>--selftest-weapon-group=battle|field|boss|offscreen</c>): verifies that held weapons/props are drawn
     /// and outlined with their holder in CTB avatars, battle target/hover outlines, and field hover, without shifting
     /// or shrinking avatar framing. Captures before/after pictures (toggling <see cref="ActorGroup.Disabled"/>) in one
     /// or both looks (<c>--wg-both-looks</c>), and optionally measures A/B frame-work cost (<c>--wg-cost=S</c>) for
@@ -131,30 +131,17 @@ namespace FFXU.Runtime.UI.Battle
             bool battleRequested = false;
             string battleArg = GameSettings.Arg("battle") ?? "3,0,0";
             int settleFrames = 0;
-            double inBattleSince = -1;
-            double nextIntroTap = 0;
             while (CheckAlive())
             {
                 var s = host.View.Current;
                 if (s != null && s.World.Battle && BattleHudView.Current is { } hud && Ui.Instance is { } ui && BattleData.Shared.View.InBattle)
                 {
-                    if (inBattleSince < 0) inBattleSince = Time.realtimeSinceStartupAsDouble;
                     if (ui.Battle.Commands.Cursor >= 0 && hud.Bar.Rows > 0 && hud.Bar.Animating == 0
                         && hud.Portraits.InUseCount > 0 && hud.Portraits.Pending == 0)
                     {
                         if (++settleFrames >= 30) break;
                     }
-                    else
-                    {
-                        settleFrames = 0;
-                        // Advance battle-start dialogue (e.g. Sinspawn Echuilles intro) once in battle > 3s.
-                        double nowT = Time.realtimeSinceStartupAsDouble;
-                        if (nowT - inBattleSince > 3.0 && nowT >= nextIntroTap)
-                        {
-                            host.TapUpdates(Confirm, 2);
-                            nextIntroTap = nowT + 1.2;
-                        }
-                    }
+                    else settleFrames = 0;
                 }
                 else if (s != null && !s.World.Battle && !battleRequested && battleArg != "here"
                     && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
@@ -785,9 +772,9 @@ namespace FFXU.Runtime.UI.Battle
                     else
                     {
                         settleFrames = 0;
-                        // Advance battle-start dialogue (e.g. Sinspawn Echuilles intro) once in battle > 3s.
+                        // Advance battle-start dialogue (e.g. Sinspawn Echuilles intro) only while command cursor is closed.
                         double nowT = Time.realtimeSinceStartupAsDouble;
-                        if (nowT - inBattleSince > 3.0 && nowT >= nextIntroTap)
+                        if (ui.Battle.Commands.Cursor < 0 && nowT - inBattleSince > 3.0 && nowT >= nextIntroTap)
                         {
                             host.TapUpdates(Confirm, 2);
                             nextIntroTap = nowT + 1.2;
@@ -929,30 +916,17 @@ namespace FFXU.Runtime.UI.Battle
             bool battleRequested = false;
             string battleArg = GameSettings.Arg("battle") ?? "3,0,0";
             int settleFrames = 0;
-            double inBattleSince = -1;
-            double nextIntroTap = 0;
             while (CheckAlive())
             {
                 var s = host.View.Current;
                 if (s != null && s.World.Battle && BattleHudView.Current is { } hud && Ui.Instance is { } ui && BattleData.Shared.View.InBattle)
                 {
-                    if (inBattleSince < 0) inBattleSince = Time.realtimeSinceStartupAsDouble;
                     if (ui.Battle.Commands.Cursor >= 0 && hud.Bar.Rows > 0 && hud.Bar.Animating == 0
                         && hud.Portraits.InUseCount > 0 && hud.Portraits.Pending == 0)
                     {
                         if (++settleFrames >= 30) break;
                     }
-                    else
-                    {
-                        settleFrames = 0;
-                        // Advance battle-start dialogue (e.g. Sinspawn Echuilles intro) once in battle > 3s.
-                        double nowT = Time.realtimeSinceStartupAsDouble;
-                        if (nowT - inBattleSince > 3.0 && nowT >= nextIntroTap)
-                        {
-                            host.TapUpdates(Confirm, 2);
-                            nextIntroTap = nowT + 1.2;
-                        }
-                    }
+                    else settleFrames = 0;
                 }
                 else if (s != null && !s.World.Battle && !battleRequested && battleArg != "here"
                     && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
