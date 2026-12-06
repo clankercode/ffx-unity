@@ -1260,6 +1260,13 @@ namespace FFXU.Tests.EditMode
             broken.RoomNumber = -99;
             broken.Clamp();
             Assert.That(broken.RoomNumber, Is.EqualTo(-1));
+
+            // Upgrade compatibility: older settings.json without RoomNumber keeps default -1.
+            var upgraded = new UserSettings();
+            JsonUtility.FromJsonOverwrite("{\"Minimap\":{\"Enabled\":true}}", upgraded);
+            Assert.That(upgraded.Minimap.RoomNumber, Is.EqualTo(-1));
+            Assert.That(upgraded.Minimap.ShowsRoomNumber(devTools: true), Is.True);
+            Assert.That(upgraded.Minimap.ShowsRoomNumber(devTools: false), Is.False);
         }
 
         // ---- room map blurred backdrop (lane B96) -----------------------------------------------------------------
@@ -1305,9 +1312,27 @@ namespace FFXU.Tests.EditMode
             using var backdrop = new MapBackdrop();
             Assert.That(backdrop.Sync(0f, blockedByMenu: false), Is.EqualTo(0f));
             Assert.That(backdrop.Active, Is.False, "closed / minimap keeps blur pass off");
+            float openDim = backdrop.Sync(1f, blockedByMenu: false);
+            Assert.That(openDim, Is.GreaterThan(0f));
+            Assert.That(backdrop.Strength, Is.EqualTo(1f));
+            backdrop.Off();
+            Assert.That(backdrop.Strength, Is.EqualTo(0f));
+            Assert.That(backdrop.Active, Is.False);
             Assert.That(backdrop.Sync(1f, blockedByMenu: true), Is.EqualTo(0f));
             Assert.That(backdrop.Active, Is.False, "menu active cuts the room map's backdrop off");
             Assert.That(FFXU.Runtime.Looks.LookPasses.Count, Is.EqualTo(passesBefore));
+
+            // Easing-out menu backdrop glass is cut cleanly so two blurs never stack.
+            var menuRoot = new UnityEngine.UIElements.VisualElement();
+            var menuBackdrop = new FFXU.Runtime.UI.PcMenuBackdrop(menuRoot);
+            try
+            {
+                menuBackdrop.EaseOutForTest(0.6f);
+                Assert.That(menuBackdrop.GlassFade, Is.GreaterThan(0f));
+                FFXU.Runtime.UI.PcMenuBackdrop.CutEasingGlass();
+                Assert.That(menuBackdrop.GlassFade, Is.EqualTo(0f));
+            }
+            finally { menuBackdrop.Dispose(); }
         }
     }
 }

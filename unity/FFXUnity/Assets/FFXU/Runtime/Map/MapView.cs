@@ -901,6 +901,8 @@ namespace FFXU.Runtime.RoomMap
                 _chromeRect = room;
                 var style = _chrome.style;
                 style.left = room.x; style.top = room.y; style.width = room.width; style.height = room.height;
+                // Keep the title block (place name + optional room number pill) clear of the top-right badge & compass.
+                if (_head != null) _head.style.maxWidth = Mathf.Max(200f, room.width - 168f);
             }
             if (e < .9f) { _chromeKey = 0; return; }
             // what a label and its line must not touch: the player's arrow, its tag, the markers, and what was placed before
@@ -1159,6 +1161,8 @@ namespace FFXU.Runtime.RoomMap
                 mesh.SetNextIndex(2); mesh.SetNextIndex(3); mesh.SetNextIndex(0);
             }
         }
+
+        private void OnDisable() => _backdrop?.Off();
 
         private void OnDestroy()
         {

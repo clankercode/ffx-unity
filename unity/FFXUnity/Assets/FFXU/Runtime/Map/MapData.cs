@@ -55,14 +55,16 @@ namespace FFXU.Runtime.RoomMap
         /// <summary>A field-space point in Unity space (the same mapping the actors use).</summary>
         public static Vector3 World(float x, float y, float z) => GameStateView.FieldPoint(new Vector3(x, y, z));
 
+        private static readonly char[] PathSeparators = { '/', '\\' };
+
         /// <summary>
         /// Short room key from a full level path (e.g. <c>"/map/ptkl/ptkl10/"</c> -&gt; <c>"ptkl10"</c>).
         /// </summary>
         public static string ShortLevel(string? level)
         {
             if (string.IsNullOrWhiteSpace(level)) return "";
-            string trimmed = level!.Trim().TrimEnd('/', '\\');
-            int slash = trimmed.LastIndexOfAny(new[] { '/', '\\' });
+            string trimmed = level!.Trim().TrimEnd(PathSeparators);
+            int slash = trimmed.LastIndexOfAny(PathSeparators);
             return slash >= 0 ? trimmed.Substring(slash + 1) : trimmed;
         }
 

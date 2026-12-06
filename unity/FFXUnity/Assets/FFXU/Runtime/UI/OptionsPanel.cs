@@ -316,7 +316,7 @@ namespace FFXU.Runtime.UI
                 {
                     if (roomNumberArg.HasValue) return;
                     _prefs.Minimap.RoomNumber = _prefs.Minimap.ShowsRoomNumber(BuildFlavor.IsDev) ? 0 : 1;
-                }, "minimap-room-number", commandLine: roomNumberArg.HasValue);
+                }, overrideArg: null, commandLine: roomNumberArg.HasValue);
             BuildModsPage(); // lane B62
             if (DeveloperPageIndex >= 0)
             {
