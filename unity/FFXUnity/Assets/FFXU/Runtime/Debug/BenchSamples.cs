@@ -59,6 +59,8 @@ namespace FFXU.Runtime
         private readonly float[] _values;
         public int Count { get; private set; }
         public BenchSeries(int capacity) => _values = new float[capacity];
+        /// <summary>Resets the series without reallocating its backing array.</summary>
+        public void Clear() => Count = 0;
 
         /// <summary>Adds one sample (ms); negatives, NaN and infinities are dropped. False when full.</summary>
         public bool Add(double ms)
@@ -136,9 +138,24 @@ namespace FFXU.Runtime
         private static readonly System.Collections.Generic.Dictionary<string, Span> Spans = new(System.StringComparer.Ordinal);
         internal static void Reset() => Spans.Clear();
 
+        /// <summary>Clears recorded samples while keeping already-allocated span buffers (warmed during settle).</summary>
+        internal static void ClearSamples()
+        {
+            foreach (var span in Spans.Values)
+            {
+                span.Ticks = 0;
+                span.ThisFrame = 0;
+                span.Seen = false;
+                span.Series.Clear();
+                span.Update.Clear();
+                span.Between.Clear();
+            }
+        }
+
         internal sealed class Span
         {
             internal long Ticks, ThisFrame;
+            internal bool Seen;
             internal BenchSeries Series = new(BenchSamples.Capacity);
             // lane B76: the same samples split by the frame's kind (a 10 s window at up to 6500 fps)
             internal BenchSeries Update = new(SplitCapacity), Between = new(SplitCapacity);
@@ -152,6 +169,7 @@ namespace FFXU.Runtime
             if (!On || start == 0) return;
             long ticks = System.Diagnostics.Stopwatch.GetTimestamp() - start;
             if (!Spans.TryGetValue(name, out var span)) Spans.Add(name, span = new Span());
+            span.Seen = true;
             span.ThisFrame += ticks;
         }
 
@@ -184,10 +202,13 @@ namespace FFXU.Runtime
         internal static void Report(System.Collections.Generic.List<BenchCost> into, int frames)
         {
             foreach (var kv in Spans)
+            {
+                if (!kv.Value.Seen) continue;
                 into.Add(new BenchCost { marker = "probe/" + kv.Key,
                     ms_per_frame = kv.Value.Ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / System.Math.Max(frames, 1),
                     sampled_frames = kv.Value.Series.Count, p99_ms = kv.Value.Series.Dist().p99,
                     update_frames = kv.Value.Update.Dist(), between_frames = kv.Value.Between.Dist() });
+            }
         }
     }
 }

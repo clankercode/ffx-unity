@@ -266,6 +266,9 @@ namespace FFXU.Runtime
                 {
                     _ready = ready ? now : -1;
                     _level = ready ? state.World.Level : "";
+                    // warm probe span buffers during settle so their backing arrays are not allocated inside the window
+                    if (ready) { BenchProbe.Reset(); BenchProbe.On = true; }
+                    else BenchProbe.On = false;
                     return;
                 }
                 if (now - _ready < (_scene == "summon" ? 0.5 : SettleSeconds)) return;
@@ -274,11 +277,11 @@ namespace FFXU.Runtime
                 Application.targetFrameRate = -1;
                 _loadStart = LoadAverage();
                 _window = _previous = Time.realtimeSinceStartupAsDouble;
+                BenchProbe.ClearSamples();
+                BenchProbe.On = true;
                 _gc0 = GC.CollectionCount(0); _gc1 = GC.CollectionCount(1); _gc2 = GC.CollectionCount(2);
                 _allocStart = GC.GetAllocatedBytesForCurrentThread();
                 _decodedSeen = host.View.Decoded;
-                BenchProbe.Reset();
-                BenchProbe.On = true;
                 Debug.Log($"ffx bench: window starts in {state.World.Level} (map {state.World.Map}) at update {state.Update}");
                 if (_scene == "besaid-walk")
                 {
@@ -440,6 +443,7 @@ namespace FFXU.Runtime
                     sampled_frames = timing.Samples, p99_ms = timing.Series!.Dist().p99 });
             BenchProbe.On = false;
             BenchProbe.Report(costs, report.frames);
+            BenchProbe.Reset();
             costs.Sort((a, b) => b.ms_per_frame.CompareTo(a.ms_per_frame));
             report.main_thread_costs = costs.ToArray();
             report.gc_gen0 = GC.CollectionCount(0) - _gc0;
@@ -503,6 +507,8 @@ namespace FFXU.Runtime
         private void OnDestroy()
         {
             if (_walking) Walk(false);
+            BenchProbe.On = false;
+            BenchProbe.Reset();
             if (_loopInstalled) PlayerLoop.SetPlayerLoop(_originalLoop);
             _main.Dispose(); _draws.Dispose(); _gpu.Dispose(); _render.Dispose(); _gcAlloc.Dispose(); _presentWait.Dispose();
             foreach (var timing in _timings) timing.Recorder.Dispose();
