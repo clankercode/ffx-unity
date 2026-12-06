@@ -47,7 +47,7 @@ namespace FFXU.Runtime
         // person is at the head
         private const float ThirdFollowLimit = Cameras.CameraModes.ThirdBoomHeights + 1.3f, FirstFollowLimit = 1f, WalkAngleLimit = 30;
         private const int FrameRate = 60;
-        private Keyboard? _keys;
+        private readonly SelfTestInput _input = new SelfTestInput();
         private string? _clipDir;
         private int _costSeconds;
         private bool _finish;
@@ -72,12 +72,13 @@ namespace FFXU.Runtime
             _costSeconds = GameSettings.Int("ops-cost", 0);
             // lane B41: --ops-pull-in checks the old way ("Scenery in the way: pull the camera in")
             if (GameSettings.Flag("ops-pull-in")) CameraModes.PullInAtScenery = true;
-            QualitySettings.vSyncCount = 0;
-            Application.targetFrameRate = FrameRate;
+            SelfTestInput.ApplyFrameCap(FrameRate);
             if (_clipDir != null) { _clip = new ClipWriter(Path.GetFullPath(_clipDir)); StartCoroutine(ClipFrames()); }
             StartCoroutine(Run());
             StartCoroutine(Watch());
         }
+
+        private void OnDestroy() => _input.Dispose();
 
         private void Progress(string where) { _where = where; _progress = Time.realtimeSinceStartupAsDouble; }
 
@@ -105,34 +106,15 @@ namespace FFXU.Runtime
         private static GameHost Host => GameHost.Instance!;
         private static Api.Snapshot? State => GameHost.Instance?.View.Current;
 
-        private void Press(params Key[] keys)
-        {
-            if (_keys == null)
-            {
-                // a desktop run can lose the focus to another window; Unity then disables a plain keyboard and drops the
-                // check's keys (BattleWalkCheck's fix): while the check runs, input flows without focus
-                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
-                _keys = InputSystem.AddDevice<Keyboard>();
-            }
-            _keys.MakeCurrent();
-            InputSystem.QueueStateEvent(_keys, new KeyboardState(keys));
-        }
+        private void Press(params Key[] keys) => _input.Press(keys);
 
         private IEnumerator Frames(int n) { for (int i = 0; i < n; i++) yield return null; }
 
-        private IEnumerator Seconds(double seconds, string where)
-        {
-            double end = Time.realtimeSinceStartupAsDouble + seconds;
-            while (Time.realtimeSinceStartupAsDouble < end) { Progress(where); yield return null; }
-        }
+        private IEnumerator Seconds(double seconds, string where) =>
+            _input.WaitSeconds(seconds, () => Progress(where));
 
-        private IEnumerator Tap(Key key, int hold = 3)
-        {
-            Press(key);
-            yield return Frames(hold);
-            Press();
-            yield return Frames(2);
-        }
+        private IEnumerator Tap(Key key, double holdSeconds = SelfTestInput.DefaultHoldSeconds) =>
+            _input.Tap(key, holdSeconds, SelfTestInput.DefaultReleaseSeconds);
 
         private static Vector3? Leader(Api.Snapshot s)
         {
@@ -199,9 +181,8 @@ namespace FFXU.Runtime
 
             // ---- 2. a double tap opens; the arrows and Enter stay the menu's; a double tap closes ----
             before = GameInput.PressesSent[OperationsMenu.BackslashScan];
-            yield return Tap(Key.Backslash);
-            yield return Tap(Key.Backslash);
-            yield return Frames(2);
+            yield return _input.DoubleTapAndWait(Key.Backslash, () => OperationsMenu.Open, StallSeconds,
+                onFrame: () => Progress("opening the operations menu"));
             int sentByDouble = GameInput.PressesSent[OperationsMenu.BackslashScan] - before;
             Verdict(OperationsMenu.Open, $"a double tap of \\ opened the menu (the first press went to the game as a single tap does: {sentByDouble} press sent, the second withheld)");
             Verdict(sentByDouble == 1, $"the double tap's second press was kept from the game ({sentByDouble} of 2 presses sent)");
@@ -223,16 +204,16 @@ namespace FFXU.Runtime
             yield return Tap(Key.DownArrow);
             Verdict(flipped && overlay!.CompactShown == shown, $"Enter applied the menu's row {last} (the state overlay shown, then hidden again)");
             yield return Seconds(.6, "menu open, past the double-tap window");
-            yield return Tap(Key.Backslash);
-            yield return Tap(Key.Backslash);
-            yield return Frames(6);
+            yield return _input.DoubleTapAndWait(Key.Backslash, () => !OperationsMenu.Open && !Host.Captured, StallSeconds,
+                onFrame: () => Progress("closing the operations menu"));
             Verdict(!OperationsMenu.Open && GameInput.PressesSent[0x1c] == enters, $"a second double tap closed it (open: {OperationsMenu.Open}); no Enter reached the game ({GameInput.PressesSent[0x1c] - enters})");
             yield return Seconds(.6, "after closing");
 
             // ---- 3. Free: the camera moves, the game is held ----
             _clip?.Start("free", 240);
             modes.Ask(CameraMode.Free);
-            yield return Frames(4);
+            yield return _input.WaitUntil(() => modes.Drawn == CameraMode.Free && Host.Game!.IsPaused, StallSeconds,
+                () => Progress("waiting for Free camera and game pause"));
             long held = State!.Update;
             var cam = StateView3D.ClassicCamera!;
             var from = cam.transform.position;
@@ -525,25 +506,25 @@ namespace FFXU.Runtime
             // menu button are tried after the talk.
             var sent = new int[256];
             Array.Copy(GameInput.PressesSent, sent, 256);
-            yield return Tap(Key.R, 3);
+            yield return Tap(Key.R, SelfTestInput.GameHoldSeconds);
             yield return Seconds(.6, "b41: R pressed");
             bool menu = State!.Menus.MainMask != 0;
             Verdict(GameInput.PressesSent[GameInput.TriangleAction] > sent[GameInput.TriangleAction] && GameInput.PressesSent[0x13] == sent[0x13],
                 $"b41: R reached the game as triangle (V presses {GameInput.PressesSent[GameInput.TriangleAction] - sent[GameInput.TriangleAction]}, R's own {GameInput.PressesSent[0x13] - sent[0x13]}; field menu open: {menu})");
             Shot("b41-r-menu");
-            yield return Tap(Key.Q, 3);
+            yield return Tap(Key.Q, SelfTestInput.GameHoldSeconds);
             yield return Seconds(1.2, "b41: Q pressed");
             Verdict(GameInput.PressesSent[GameInput.CancelAction] > sent[GameInput.CancelAction] && GameInput.PressesSent[0x10] == sent[0x10],
                 $"b41: Q reached the game as cancel (X presses {GameInput.PressesSent[GameInput.CancelAction] - sent[GameInput.CancelAction]}, Q's own {GameInput.PressesSent[0x10] - sent[0x10]}; field menu open after: {State!.Menus.MainMask != 0})");
             // close whatever is left of the menu before the talk
-            for (int i = 0; i < 6 && !_finish && State!.Menus.MainMask != 0; i++) { yield return Tap(Key.Q, 3); yield return Seconds(.5, "b41: closing the field menu"); }
+            for (int i = 0; i < 6 && !_finish && State!.Menus.MainMask != 0; i++) { yield return Tap(Key.Q, SelfTestInput.GameHoldSeconds); yield return Seconds(.5, "b41: closing the field menu"); }
             yield return Seconds(1, "b41: back in the field");
             if (_finish) yield break;
 
             // Tab: the lock on, and the line that says so
             bool lockWas = CameraModes.CameraLocked;
-            yield return Tap(Key.Tab, 3);
-            yield return Frames(2);
+            yield return _input.TapAndWait(Key.Tab, () => CameraModes.CameraLocked != lockWas, StallSeconds,
+                onFrame: () => Progress("b41: Tab lock toggle"));
             Verdict(CameraModes.CameraLocked != lockWas && CameraNotice.Shown.Contains(CameraModes.CameraLocked ? "Camera locked" : "Camera follows"),
                 $"b41: Tab turned the camera lock {(CameraModes.CameraLocked ? "on" : "off")} and the line says \"{CameraNotice.Shown}\"; no Tab reached the game ({GameInput.PressesSent[0x0f] - sent[0x0f]})");
             if (!CameraModes.CameraLocked) CameraModes.SetLock(true);
@@ -552,11 +533,12 @@ namespace FFXU.Runtime
 
             // lock on: E talks to the save sphere; Third person stays through the talk, the cursor locked at its choice
             int confirms = GameInput.PressesSent[GameInput.ConfirmAction];
-            yield return Tap(Key.E, 3);
+            yield return Tap(Key.E, SelfTestInput.GameHoldSeconds);
             Verdict(GameInput.PressesSent[GameInput.ConfirmAction] > confirms && GameInput.PressesSent[0x12] == sent[0x12],
                 $"b41: E reached the game as confirm (C presses {GameInput.PressesSent[GameInput.ConfirmAction] - confirms}, E's own {GameInput.PressesSent[0x12] - sent[0x12]})");
             bool talked = false, held = true;
             double until = Time.realtimeSinceStartupAsDouble + 8;
+            double nextPlainTap = 0;
             while (!_finish && Time.realtimeSinceStartupAsDouble < until)
             {
                 Progress("b41 lock on: waiting for the talk's choice");
@@ -565,7 +547,12 @@ namespace FFXU.Runtime
                 if (talked && modes.Drawn != CameraMode.Third && !st.World.Battle && !MenuOver(st)) held = false;
                 if (UI.Ui.Instance?.Messages?.Choices != null) break;
                 // the plain line before the choice: confirm it with E, as a player would
-                if (talked && !UI.CutsceneSkip.HasChoice(st) && UI.CutsceneSkip.FindWaitingPlainWindow(st, 0) >= 0 && Time.frameCount % 20 == 0) yield return Tap(Key.E, 3);
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (talked && !UI.CutsceneSkip.HasChoice(st) && UI.CutsceneSkip.FindWaitingPlainWindow(st, 0) >= 0 && now >= nextPlainTap)
+                {
+                    nextPlainTap = now + 0.35;
+                    yield return Tap(Key.E, SelfTestInput.GameHoldSeconds);
+                }
                 yield return null;
             }
             bool choiceUp = UI.Ui.Instance?.Messages?.Choices != null;
@@ -583,20 +570,22 @@ namespace FFXU.Runtime
             Verdict(GameInput.Turn == GameInput.TurnIdentity, $"b41 lock on: no input turn at the choice ({GameInput.Turn})");
             double moveBy = Time.realtimeSinceStartupAsDouble + 4;
             while (!_finish && UI.Ui.Instance?.Messages?.Choices is { } c && c.Cursor != last && Time.realtimeSinceStartupAsDouble < moveBy)
-            { Progress("b41 lock on: moving to the last row"); yield return Tap(Key.DownArrow, 3); yield return Seconds(.3, "b41 lock on: moving to the last row"); }
+            { Progress("b41 lock on: moving to the last row"); yield return Tap(Key.DownArrow, SelfTestInput.GameHoldSeconds); yield return Seconds(.3, "b41 lock on: moving to the last row"); }
             Verdict(UI.Ui.Instance?.Messages?.Choices?.Cursor == last, $"b41 lock on: Down moved the choice's cursor to its last row ({UI.Ui.Instance?.Messages?.Choices?.Cursor})");
-            yield return Tap(Key.E, 3);
+            yield return Tap(Key.E, SelfTestInput.GameHoldSeconds);
             yield return AnswerAndWait(Key.Q, "b41 lock on");
             if (_finish) yield break;
 
             // lock off: the talk gives way to the game's camera, the choice frees the cursor, the mouse answers it
-            yield return Tap(Key.Tab, 3);
+            yield return _input.TapAndWait(Key.Tab, () => !CameraModes.CameraLocked, StallSeconds,
+                onFrame: () => Progress("b41: Tab lock off"));
             Verdict(!CameraModes.CameraLocked, "b41: Tab turned the camera lock off");
             yield return Seconds(1.2, "b41 lock off: settling");
-            yield return Tap(Key.E, 3);
+            yield return Tap(Key.E, SelfTestInput.GameHoldSeconds);
             talked = false;
             bool gaveWay = false;
             until = Time.realtimeSinceStartupAsDouble + 8;
+            nextPlainTap = 0;
             while (!_finish && Time.realtimeSinceStartupAsDouble < until)
             {
                 Progress("b41 lock off: waiting for the talk's choice");
@@ -604,7 +593,12 @@ namespace FFXU.Runtime
                 if (!st.World.PlayerControl) talked = true;
                 if (talked && modes.Drawn == CameraMode.Game) gaveWay = true;
                 if (UI.Ui.Instance?.Messages?.Choices != null) break;
-                if (talked && !UI.CutsceneSkip.HasChoice(st) && UI.CutsceneSkip.FindWaitingPlainWindow(st, 0) >= 0 && Time.frameCount % 20 == 0) yield return Tap(Key.E, 3);
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (talked && !UI.CutsceneSkip.HasChoice(st) && UI.CutsceneSkip.FindWaitingPlainWindow(st, 0) >= 0 && now >= nextPlainTap)
+                {
+                    nextPlainTap = now + 0.35;
+                    yield return Tap(Key.E, SelfTestInput.GameHoldSeconds);
+                }
                 yield return null;
             }
             var choices = UI.Ui.Instance?.Messages?.Choices;
@@ -669,7 +663,7 @@ namespace FFXU.Runtime
                     Finish(false, $"{tag}: the talk did not end in 15 s (control {st.World.PlayerControl}, messages {st.Messages.Count}, first state {m?.State} mode 0x{m?.Mode:x} choice {m?.Choice}, menus 0x{st.Menus.MainMask:x}, save state {st.Menus.SaveState}, own save screen {UI.Ui.Instance?.OwnedSaveKind})");
                     yield break;
                 }
-                yield return Tap(UI.Ui.Instance?.OwnedSaveKind != 0 ? Key.Escape : UI.CutsceneSkip.HasChoice(st) ? key : Key.E, 3);
+                yield return Tap(UI.Ui.Instance?.OwnedSaveKind != 0 ? Key.Escape : UI.CutsceneSkip.HasChoice(st) ? key : Key.E, SelfTestInput.GameHoldSeconds);
                 yield return Seconds(.4, $"{tag}: leaving the talk");
             }
         }
@@ -758,7 +752,7 @@ namespace FFXU.Runtime
                     }
                 }
                 SeeThroughFade.Suppressed = false;
-                Application.targetFrameRate = FrameRate;
+                SelfTestInput.ApplyFrameCap(FrameRate);
                 Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx selftest ops-cameras: b41 see-through cost: frame {0:F3} ms with the fade ({1} frames), {2:F3} ms without ({3} frames): {4:+0.000;-0.000} ms",
                     onSum * 1000 / Math.Max(1, onN), onN, offSum * 1000 / Math.Max(1, offN), offN, (onSum / Math.Max(1, onN) - offSum / Math.Max(1, offN)) * 1000));
             }
@@ -1179,7 +1173,7 @@ namespace FFXU.Runtime
                     string tag = $"m{State!.World.Map}-{look}-y{Mathf.RoundToInt(yaw):000}";
                     if (allSizes)
                     {
-                        foreach (var (sz, suffix) in new[] { (SeeThroughSize.Small, "small"), (SeeThroughSize.Half, "half"), (SeeThroughSize.Large, "large") })
+                        foreach (var (sz, suffix) in new[] { (SeeThroughSize.Small, "small"), (SeeThroughSize.Normal, "normal"), (SeeThroughSize.Large, "large") })
                         {
                             CameraModes.SeeThroughSize = sz;
                             yield return Frames(3);
@@ -1202,13 +1196,13 @@ namespace FFXU.Runtime
                 }
                 if (GameSettings.Flag("ops-menu-shot"))
                 {
-                    yield return Tap(Key.Backslash);
-                    yield return Tap(Key.Backslash);
-                    yield return Frames(6);
-                    yield return Picture(Path.Combine(dir, $"menu-{look}.png"));
-                    yield return Tap(Key.Backslash);
-                    yield return Tap(Key.Backslash);
+                    yield return _input.DoubleTapAndWait(Key.Backslash, () => OperationsMenu.Open, StallSeconds,
+                        onFrame: () => Progress("ops-menu-shot: opening menu"));
                     yield return Frames(4);
+                    yield return Picture(Path.Combine(dir, $"menu-{look}.png"));
+                    yield return _input.DoubleTapAndWait(Key.Backslash, () => !OperationsMenu.Open && !Host.Captured, StallSeconds,
+                        onFrame: () => Progress("ops-menu-shot: closing menu"));
+                    yield return Frames(2);
                 }
                 yield break;
             }
@@ -1276,7 +1270,7 @@ namespace FFXU.Runtime
             if (_finish) return;
             _finish = true;
             CameraModes.Instance?.Ask(CameraMode.Game);
-            if (_keys != null) InputSystem.QueueStateEvent(_keys, new KeyboardState());
+            _input.Dispose();
             string line = $"ffx selftest: {(pass ? "PASS" : "FAIL")} (selftest-ops-cameras: {why})";
             if (pass) Debug.Log(line); else Debug.LogError(line);
             StartCoroutine(Exit(pass));

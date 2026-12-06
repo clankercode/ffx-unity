@@ -226,7 +226,7 @@ fn push_menu_text(mem: &impl Mem, id: u32, out: &mut Vec<Vec<u8>>) {
 
 /// Active status names for `chr` as `TOBtlSetInfoWinParam` (`0x00899fd0`)
 /// collects them.
-fn read_active_statuses(mem: &impl Mem, chr: u32) -> Vec<Vec<u8>> {
+pub(crate) fn read_active_statuses(mem: &impl Mem, chr: u32) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     let bits = ms_get_chr_status_bits(mem, chr) & 0xffff;
     for i in 0..12u32 {

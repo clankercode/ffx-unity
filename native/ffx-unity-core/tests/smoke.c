@@ -13,6 +13,10 @@ int ffxu_c_smoke(void) {
     if (ffxu_fx_hooks() != 0 || ffxu_fx_events(NULL, &held) != 0) return 5;
     if (ffxu_fx_owned_update() != -1) return 7;
     if (ffxu_fx_draw_owners(NULL, 1, &held) != 0 || ffxu_fx_events(NULL, NULL) != 0) return 6;
+    /* lane B110: field-effect cull bypass starts at 0 and toggles safely */
+    ffxu_fx_set_cull_bypass(1);
+    ffxu_fx_set_cull_bypass(0);
+    if (ffxu_fx_cull_bypassed() != 0) return 10;
     /* lane B10: no name and no battle view without a game */
     if (ffxu_battler_name(NULL, 0, buf, sizeof buf) >= 0 || !*buf) return 7;
     ffxu_buf view = { (const uint8_t *)buf, 1 };
@@ -22,5 +26,9 @@ int ffxu_c_smoke(void) {
     /* lane B102: no shop state without a game */
     ffxu_buf shop = { (const uint8_t *)buf, 1 };
     if (ffxu_shop_state(NULL, &shop) != 0 || shop.ptr != NULL || shop.len != 0) return 10;
+    /* lane B117: no formation state without a game */
+    uint8_t formation[192];
+    if (ffxu_formation_state(NULL, formation, sizeof formation) != 0) return 11;
+    if (ffxu_formation_state(NULL, NULL, sizeof formation) != 0) return 12;
     return 0;
 }

@@ -333,5 +333,65 @@ namespace FFXU.Tests.EditMode
             Assert.That(bushes.BushCount, Is.EqualTo(1), "only the grounded leaf bush is placed");
             Assert.That(bushes.FernCount, Is.EqualTo(0), "frond and floating leaf are rejected");
         }
+
+        [Test]
+        public void UnderwaterFloraRequiresActualWaterSurfaceAboveSpot()
+        {
+            // Curved horizon ocean bowl (like klyt01: 12000 u wide, 372 u tall) must not pass as a flat water plane.
+            var horizonBowl = new Bounds(new Vector3(0, -84, 560), new Vector3(11860, 372, 12686));
+            Assert.IsFalse(FloraUnderwater.IsLevelWaterBounds(horizonBowl), "curved horizon ocean bowl must be rejected");
+            // Real flat water sheet (lagoon, dock, temple river) passes.
+            var flatLagoon = new Bounds(new Vector3(0, -5, 0), new Vector3(400, 0.4f, 400));
+            Assert.IsTrue(FloraUnderwater.IsLevelWaterBounds(flatLagoon), "flat lagoon water sheet passes");
+
+            // Water surface covers ONLY x in [0, 80], z in [0, 80] at y = 0; a second lower pool sits at x in [120, 200], z in [0, 80] at y = -50.
+            // A dry terrace sits inside the combined bounding box at x in [85, 115], z in [0, 80], y = -20 (below y=0, no water overhead!).
+            var waterSurface = new FloraUnderwater.WaterSurface();
+            waterSurface.AddMesh(
+                new[]
+                {
+                    new Vector3(0, 0, 0), new Vector3(0, 0, 80), new Vector3(80, 0, 80), new Vector3(80, 0, 0),
+                    new Vector3(120, -50, 0), new Vector3(120, -50, 80), new Vector3(200, -50, 80), new Vector3(200, -50, 0),
+                },
+                new[] { 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 },
+                Matrix4x4.identity);
+
+            Assert.IsTrue(waterSurface.TryWaterAbove(40, -20, 40, 4.5f, out float wyUpper));
+            Assert.That(wyUpper, Is.EqualTo(0f).Within(1e-3f));
+            Assert.IsFalse(waterSurface.TryWaterAbove(100, -20, 40, 4.5f, out _), "dry gap between pools has no water overhead");
+            Assert.IsFalse(waterSurface.TryWaterAbove(160, -20, 40, 4.5f, out _), "point above lower pool has no water overhead");
+            Assert.IsTrue(waterSurface.TryWaterAbove(160, -70, 40, 4.5f, out float wyLower));
+            Assert.That(wyLower, Is.EqualTo(-50f).Within(1e-3f));
+
+            // Dry ground slab at x in [85, 115], y = -20 (inside the room's bounding box [0..200] x [0..80], below top water y=0).
+            var dryPart = new FloraUnderwater.ExtractedSeabedPart
+            {
+                Verts = new[] { new Vector3(85, -20, 0), new Vector3(85, -20, 80), new Vector3(115, -20, 80), new Vector3(115, -20, 0) },
+                Norms = new[] { Vector3.up, Vector3.up, Vector3.up, Vector3.up },
+                Cols = new[] { Color.white, Color.white, Color.white, Color.white },
+                OpaqueSubmeshes = new List<(int[], Vector4)> { (new[] { 0, 1, 2, 0, 2, 3 }, Vector4.one) },
+                ToWorld = Matrix4x4.identity,
+                MinY = -20f,
+                MaxY = -20f,
+            };
+            var dryResult = FloraUnderwater.ComputeData(new[] { dryPart }, 0f, Rect.MinMaxRect(0, 0, 200, 80), true, waterSurface);
+            Assert.That(dryResult.AllItems.Count, Is.EqualTo(0), "spot outside actual water surface gets 0 underwater plants");
+
+            // Real seabed slab directly under the upper lagoon [0..80] x [0..80] at y = -25 gets underwater plants, all strictly inside [0..80].
+            var wetPart = new FloraUnderwater.ExtractedSeabedPart
+            {
+                Verts = new[] { new Vector3(0, -25, 0), new Vector3(0, -25, 80), new Vector3(80, -25, 80), new Vector3(80, -25, 0) },
+                Norms = new[] { Vector3.up, Vector3.up, Vector3.up, Vector3.up },
+                Cols = new[] { Color.white, Color.white, Color.white, Color.white },
+                OpaqueSubmeshes = new List<(int[], Vector4)> { (new[] { 0, 1, 2, 0, 2, 3 }, Vector4.one) },
+                ToWorld = Matrix4x4.identity,
+                MinY = -25f,
+                MaxY = -25f,
+            };
+            var wetResult = FloraUnderwater.ComputeData(new[] { wetPart, dryPart }, 0f, Rect.MinMaxRect(0, 0, 200, 80), true, waterSurface);
+            Assert.That(wetResult.AllItems.Count, Is.GreaterThan(50), "real submerged seabed keeps underwater flora");
+            foreach (var item in wetResult.AllItems)
+                Assert.That(item.Position.x, Is.LessThanOrEqualTo(80.01f), "no plant escapes onto dry ground");
+        }
     }
 }

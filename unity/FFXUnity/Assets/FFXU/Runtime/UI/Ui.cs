@@ -347,6 +347,7 @@ namespace FFXU.Runtime.UI
             if (Pause is { Blocking: true }) why.Append("Esc menu; ");
             if (NameEntry is { Open: true }) why.Append("name entry; ");
             if (Shop is { Open: true }) why.Append("shop; ");
+            if (_field is { FormationOpen: true }) why.Append("formation; ");
             if (_saveScreen != 0) why.Append($"save screen {_saveScreen}; ");
             if (_menuSaves) why.Append("Saves page; ");
             if (RoomMap.MapView.Active) why.Append("map; ");
@@ -354,15 +355,16 @@ namespace FFXU.Runtime.UI
             if (GameHost.Instance is not { Started: true } host) why.Append("no running game; ");
             else if (host.Captured) why.Append("input captured; ");
             if (Battle?.End is { Open: true }) why.Append("spoils; ");
+            if (Battle is { ReserveOpen: true }) why.Append("battle-party; ");
             for (int i = 0; i < _menus.Count; i++)
                 if (_menus[i].Shown) why.Append($"list {_menus[i].Root.name}; ");
             return why.Length == 0 ? "none" : why.ToString();
         }
         private bool MenuUp()
         {
-            if (Pause is { Blocking: true } || NameEntry is { Open: true } || Shop is { Open: true } || _saveScreen != 0 || _menuSaves || RoomMap.MapView.Active || StateOverlay.FullOpen) return true;
+            if (Pause is { Blocking: true } || NameEntry is { Open: true } || Shop is { Open: true } || _field is { FormationOpen: true } || _saveScreen != 0 || _menuSaves || RoomMap.MapView.Active || StateOverlay.FullOpen) return true;
             if (GameHost.Instance is not { Started: true } host || host.Captured) return true;
-            if (Battle?.End is { Open: true }) return true;
+            if (Battle?.End is { Open: true } || Battle is { ReserveOpen: true }) return true;
             for (int i = 0; i < _menus.Count; i++)
                 if (_menus[i].Shown) return true;
             return false;
@@ -434,7 +436,7 @@ namespace FFXU.Runtime.UI
                     _decoded = host.View.Decoded;
                     _lookRevision = Looks.LiveLook.Revision;
                     _hud.Render(s, _text);
-                    _field.Render(s, _text);
+                    _field.Render(s, game, _text);
                     Shop.Render(s, game, _text);
                     Battle.Render(s, _text);
                     long renderBegan = MessageCost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
@@ -446,6 +448,7 @@ namespace FFXU.Runtime.UI
                     // lane B67: F7 while paused/held updates battle UI look classes on the press frame
                     _lookRevision = Looks.LiveLook.Revision;
                     _hud.Render(s, _text);
+                    _field.SyncLook();
                     Shop.SyncLook();
                     Battle.Render(s, _text);
                 }
@@ -509,6 +512,7 @@ namespace FFXU.Runtime.UI
                 if (!Pause.Blocking) _pauseThumbnail = null;
                 for (int i = 0; i < _menus.Count; i++)
                     if (!saveBlocking) _menus[i].Pump(host, now, Pause.Blocking);
+                _field.Pump(host, s, Pause.Blocking || saveBlocking || NameEntry.Open, now);
                 Shop.Pump(host, s, Pause.Blocking || saveBlocking || NameEntry.Open, now);
             }
             catch (Exception e)

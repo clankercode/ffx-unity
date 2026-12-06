@@ -728,6 +728,47 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     render, +0.08 ms GPU. Win a few battles that drop gear (Luca's Garuda, Mushroom Rock Road): do the models match
     the items, and do they read well at your window size? Tiles under 64 px cut their names short.
     Result:
+106. **Kilika's road and temple: fires, plants and the white cone** (lane B110 `kilika-road`; landed 665d66dc; next
+    build). Your saves 90-92. Every Remastered fire now sits on the game's own fire, one for one, in every room that
+    has one: no doubled, missing or moving flames (the check counted 187 of 187 in 24 rooms; about 100 were missing
+    before). Fires no longer vanish when you turn the camera in Third or First person. Sea plants no longer cover the
+    dry pilgrimage road (map 65), and the white cone in the temple courtyard is gone (it was one of 8 rooms with that
+    fault). Walk the Kilika road and temple in both looks and both cameras: is every brazier lit once, in place, and
+    does anything still float, flicker or vanish? Fire sizes are still set by hand per room; making them follow each
+    fire's own size is the next fire lane.
+    Result:
+107. **The Formation page in the Triangle menu** (lane B117 `formation`; landed ed6bf998; next build). FFXU now
+    draws the game's Formation page in both looks: the active three on top, the reserve below, with HP, MP, a low-HP
+    tint and a SWAP mark on the member you picked. Locked members (the story's fixed ones) and absent members are
+    greyed and can't be swapped. Pick one, then another, to swap them with the keyboard, pad or mouse; Back cancels a
+    pick, then closes the page. It works at 16:9 and 21:9. Cost on x-left: nothing while it's shut, about +0.6 ms GPU
+    while it's open. Open it in a few places (early with two members, later with seven): do the swaps land where you
+    expect, and does the page read well in both looks? One known quirk is the game's own: the keyboard can still swap
+    a locked member where the mouse refuses.
+    Result:
+108. **Only the game's high textures** (lane B112 `texture-high`; landed d1d72427; next build). The game's core loaded
+    its textures at a quarter size (Tidus 256×256 instead of 1024×1024) because FFXU's private settings file said
+    Low. FFXU now writes High into that file on every boot and keeps your other lines (language, volume). The
+    pictures FFXU draws already used the full-size textures, so nothing should look different; frame time, load
+    time and memory stayed the same (Besaid 3.37 ms main thread, 2.41 ms GPU). Start the build once with your usual
+    language and volume: are they still as you left them?
+    Result:
+109. **Battle targeting, the Party button and a Back tab** (lane B85 `battle-menu-ux`, your 14:45 and 18:52 notes;
+    landed 597020bd; next build). Hovering a body, a target row or an order-bar portrait only lights it (ice white);
+    clicking aims, and clicking the aimed one again confirms. Once you confirm, nothing else can move the aim, so a
+    Cure meant for the party can't drift onto an enemy (live: Cure 10 of 10 on the party, Attack 3 of 3 on the enemy).
+    Picking is by the body's own pixels, so cloth, Lulu's braids, hidden parts and Sin's fin all count, and outlines
+    follow bodies under water. A Party button at the right of the tabs opens the swap list (greyed, with the reason,
+    when there's nobody to swap), and a ‹ Back tab steps back one level in every sub-menu. Cost with outlines on:
+    +0.19 ms GPU, +0.11 ms render. Try a few battles with the mouse (Besaid, Sin's fin, Echuilles under water): does
+    the outline sit on the body, and does every click do what you meant?
+    Result:
+110. **A round see-through window** (lane B115 `see-through-circle`; landed ba04cc05; next build). In Third person,
+    the window that shows the leader through walls is now a true circle at every window shape, sized by the
+    leader's height: operations menu › Camera › See-through, Small, Normal (the default) or Large. Walk behind a few
+    walls and pillars (Kilika's houses, Besaid's village and lodge) with each size, at 16:9 and a wide window: is the
+    circle round, and is Normal the right default size?
+    Result:
 
 ## Done
 
