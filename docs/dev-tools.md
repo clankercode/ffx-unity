@@ -352,20 +352,32 @@ Background), within 15% (`ffx focus-audio:` lines in the log).
 tools/test-box.sh (not published) run --timeout 240 -- --devsave=7 --language=en --audio --selftest-focus-audio --selftest-timeout=200
 ```
 
-## In the background (lane B61)
+## In the background (lanes B61, B69, B81)
 
-Settings › Display › "In the background": **Save power** (the default) or **Full speed**; `--background=full|save` for
-one run. With Save power, Unity's frame is paced down while the window isn't in front, and only the frame: the game runs
-on its own thread in the native core, its mix is pulled on Unity's audio thread, and the autosave is the game's, so game
-time, music, ambience, a movie's sound and the autosave keep their pace.
+Settings › Display has three rows for background behaviour:
 
-- **Minimized or hidden:** the player loop runs at 10 Hz and draws one picture a second (`OnDemandRendering`; 30 Hz,
-  still one picture a second, while a movie is open, whose decoder Unity's frame paces).
-- **Minimized, the game's own draw (lane B69):** the native core stops its picture work too (`ffxu_set_hidden`: the
-  particle fills, mesh draws and shadow pass that feed the null device; docs/performance.md). Its update, clock, mix and
-  autosave run on. A save made while minimized keeps the last picture drawn in the same stretch of field play, up to
-  two pictures (about 2 s) old, as its thumbnail.
-- **Behind another window:** at most 30 fps, VSync off.
+- **"In the background"**: **Save power** (default) or **Full speed**; `--background=full|save` for one run.
+- **"Pause while minimized"** (lane B81): **Off** (default) or **On**; `--minimized=pause|run` for one run.
+- **"Frame limit when unfocused"** (lane B81): **30 fps** (default; choices 15, 30, 60, 90, Unlimited); `--unfocused-fps=N|unlimited` for one run.
+
+With Save power and Pause while minimized Off (the defaults), Unity's frame is paced down while the window isn't in
+front, and the game runs on: its thread in the native core, its mix on Unity's audio thread, and its autosave keep
+their pace.
+
+- **Minimized or hidden (Pause Off):** Unity's player loop runs at 10 Hz and draws one picture a second
+  (`OnDemandRendering`; 30 Hz, still one picture a second, while a movie is open, whose decoder Unity's frame paces).
+  With Save power, the native core stops its picture work too (`ffxu_set_hidden`, lane B69: the particle fills, mesh
+  draws and shadow pass that feed the null device; docs/performance.md). A save made while minimized keeps the last
+  picture drawn in the same stretch of field play, up to two pictures (about 2 s) old, as its thumbnail.
+- **Minimized or hidden (Pause On, lane B81):** while `WindowState.Hidden` (minimized only — never unfocused/visible),
+  the game is held at its update boundary (`GameHost.HoldPause`, shared with the Esc menu, F12 and Free camera) and its
+  sound is held in place (`AudioPause`, shared with the Esc menu for both `AudioListener.pause` and
+  `FfxGame.SetAudioPaused`). Both release at once on restore; any other active holder (such as an open Esc menu or F12)
+  keeps its hold. Under Save power Unity's loop stays at 10 Hz / 1 picture per second (including during a paused movie),
+  and `ffxu_set_hidden` is not set because 0 updates run while parked.
+- **Behind another window (Unfocused, visible):** with Save power, capped to "Frame limit when unfocused" (default
+  30 fps, never above the player's own Frame limit; Unlimited keeps the player's own limit and VSync), VSync off when
+  capped. Never paused.
 - **Focused:** the player's frame limit and VSync, untouched. Coming back restores them in the same frame; no resolution
   is changed, so there is nothing to flash, and the last picture stays up until the next one.
 
@@ -373,36 +385,42 @@ time, music, ambience, a movie's sound and the autosave keep their pace.
 on X11 and XWayland a private xcb connection reads the window's `WM_STATE` (Iconic) and `_NET_WM_STATE_HIDDEN`, and the
 root's `_NET_ACTIVE_WINDOW`; on Windows `IsIconic` and the foreground window. A native Wayland window
 (`-force-wayland`, test-box's Vulkan runs) can't be read: there only Unity's focus counts, so minimized runs as
-"behind another window" (30 fps). Unity's focus counts too, but a "focus lost" throttles only after 0.5 s, never while
+"behind another window". Unity's focus counts too, but a "focus lost" throttles only after 0.5 s, never while
 the window system says the window is active, and never within 2 s of a key, click, pad button or stick in the window
 (the KDE focus flaps of lane B20). A frame limit or VSync another part of FFXU sets (a bench, a check) while focused
 becomes the pace to come back to. A "focus gained" or a key restores at once. Self-checks, benches and picture
 checks (`--look-bench`, `--map-bench`, `--screen-bench`, `--look-test`, ...), `--assume-focus` runs, the editor and
-batch mode never throttle unless the run passes `--background=` or
-`--selftest-background` (an unknown `--background=` value is ignored with a warning). The log's `ffx: background:` lines give each change.
+batch mode never throttle unless the run passes `--background=`, `--minimized=`, `--unfocused-fps=` or
+`--selftest-background` (an unknown value is ignored with a warning). The log's `ffx: background:` lines give each change.
 
-`--selftest-background --devsave=7 --language=en --frame-limit=90 [--background=full|save] [--background-seconds=S]
-[--background-sim]` (a windowed run on test-box, no `--assume-focus`) measures S seconds (30) each of focused, unfocused
-(focus lost through GameHost, the window system set to "another window active") and minimized (the player asks the
-window manager to iconify its own window, as `xdotool windowminimize` does, and the watch must see it; simulated when it
-can't, or with `--background-sim`; the PASS line says which), then restores it. Each phase (`ffx background: phase`)
-logs the process's CPU from `/proc/self/stat` (% of a core) and its busiest threads, frames and pictures a second, the
-main thread's work (less the limiter's sleep and the present wait), the render thread's and the GPU's time per drawn
-picture (the frame-timing counters or `FrameTimingManager`; "n/a" where the player has none, as OpenGL gives no GPU
-time), the game's update rate, update count and clock, the mix pulled a second, and the game's picture work (frames run
-hidden; fills, mesh draws and shadow passes skipped), with wall-clock stamps to match the GPU log. With Save power it
-fails when unfocused runs above 30 fps, minimized above 10 frames or 1.5 pictures a second, the game's update rate or
-clock moves more than 1% from focused while minimized (2% unfocused) or the mix more than 2%, underruns appear, the
-game doesn't skip its picture work on nearly every minimized update or skips any while shown, the first picture after
-the restore isn't the next
-frame, at the player's pace, within a frame time plus the focused phase's p99 frame work (at least 5 ms) of the change,
-or a real restore is seen later than 400 ms after asking. The PASS line names the minimize (real or simulated), the
-restore's delays, and whether the mix was checked (not under `--mute`, where the mix isn't pulled). With
-`--background=full` it only measures (the "before").
+`--selftest-background --devsave=7 --language=en --frame-limit=90 [--background=full|save] [--minimized=pause|run]
+[--unfocused-fps=N|unlimited] [--background-seconds=S] [--background-sim]` (a windowed run on test-box, no
+`--assume-focus`) measures S seconds (30) each of focused, unfocused (focus lost through GameHost, the window system
+set to "another window active") and minimized (the player asks the window manager to iconify its own window, as
+`xdotool windowminimize` does, and the watch must see it; simulated when it can't, or with `--background-sim`; the PASS
+line says which), then restores it. Each phase (`ffx background: phase`) logs the process's CPU from `/proc/self/stat`
+(% of a core) and its busiest threads, frames and pictures a second, the main thread's work (less the limiter's sleep
+and the present wait), the render thread's and the GPU's time per drawn picture (the frame-timing counters or
+`FrameTimingManager`; "n/a" where the player has none, as OpenGL gives no GPU time), the game's update rate, update
+count, clock and pause state, the mix pulled a second, heard frames and underruns, and the game's picture work (frames
+run hidden; fills, mesh draws and shadow passes skipped), with wall-clock stamps to match the GPU log. With Save power
+it fails when unfocused runs above the configured unfocused limit (default 30, never above the player's limit), when
+unfocused is paused, when minimized runs above 10 frames or 1.5 pictures a second, when the first picture after the
+restore isn't the next frame, at the player's pace, within a frame time plus the focused phase's p99 frame work (at
+least 5 ms) of the change, or when a real restore is seen later than 400 ms after asking. With `--minimized=run`
+(default), it fails if the game's update rate or clock moves more than 1% from focused while minimized (2% unfocused)
+or the mix more than 2%, underruns appear, or the game doesn't skip its picture work on nearly every minimized update
+(or skips any while shown). With `--minimized=pause`, it fails if more than 1 in-flight game update runs while
+minimized, if underruns appear or the heard position moves, or if game updates and audio don't release on the restore
+frame and resume promptly. The PASS line names the minimize (real or simulated), the restore's delays, and whether the
+mix was checked (not under `--mute`, where the mix isn't pulled). With `--background=full` it only measures the frame
+pace.
 
 ```
-tools/test-box.sh (not published) run --timeout 300 -- --devsave=7 --language=en --frame-limit=90 --selftest-background
-tools/test-box.sh (not published) run --timeout 300 -- --devsave=7 --language=en --frame-limit=90 --selftest-background --background=full
+tools/test-box.sh (not published) run --api glcore --timeout 300 -- --devsave=7 --language=en --frame-limit=90 --selftest-background
+tools/test-box.sh (not published) run --api glcore --timeout 300 -- --devsave=7 --language=en --frame-limit=90 --selftest-background --minimized=pause
+tools/test-box.sh (not published) run --api glcore --timeout 300 -- --devsave=7 --language=en --frame-limit=90 --selftest-background --unfocused-fps=15
+tools/test-box.sh (not published) run --api glcore --timeout 300 -- --devsave=7 --language=en --frame-limit=90 --selftest-background --background=full
 ```
 
 ## Characters ready before a room shows

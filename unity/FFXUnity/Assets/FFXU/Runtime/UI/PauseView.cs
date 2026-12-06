@@ -514,9 +514,10 @@ namespace FFXU.Runtime.UI
             {
                 if (_skip.Active) CancelSkip(game, CutsceneSkip.StopReason.Ui);
                 host.CapturePcMenu(true);
-                AudioListener.pause = true;
-                // the game's own mix plays on under the listener pause (an OnAudioFilterRead source): hold it in place
-                _audioHeld = FfxGame.SetAudioPaused(true);
+                // Shared sound hold (lane B81): pauses Unity's listener and holds the native mix in place without
+                // releasing another holder (e.g. Pause while minimized).
+                AudioPause.Hold(_audioOwner, true);
+                _audioHeld = true;
                 PcMenuCore.Pause(host, true);
                 _background.Start();
             }
@@ -722,12 +723,14 @@ namespace FFXU.Runtime.UI
                     break;
             }
         }
-        /// <summary>The menu holds the game's native sound (it set the hold and has not let it go).</summary>
+        /// <summary>This menu's shared sound-hold owner (lane B81).</summary>
+        private readonly PauseHolds.Owner _audioOwner = new PauseHolds.Owner("the Esc menu");
+        /// <summary>The menu holds the game's sound (it took a hold and has not let it go).</summary>
         private bool _audioHeld;
 
         private void ReleaseAudio()
         {
-            FfxGame.SetAudioPaused(false);
+            AudioPause.Hold(_audioOwner, false);
             _audioHeld = false;
         }
 
@@ -736,7 +739,7 @@ namespace FFXU.Runtime.UI
         {
             if (!_open) return;
             // the game's sound first: nothing below may leave it held (Tick also lets it go on any closed frame)
-            if (!dry) { AudioListener.pause = false; ReleaseAudio(); }
+            if (!dry) ReleaseAudio();
             if (_page == Page.Saves) { SavesPage?.Invoke(false); _page = Page.Home; }
             if (_page == Page.Quit) LeftQuit?.Invoke(); // lane B14
             _open = false; _options.Hide(); _dim.pickingMode = PickingMode.Ignore;
