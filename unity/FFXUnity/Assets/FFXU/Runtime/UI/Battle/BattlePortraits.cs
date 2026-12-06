@@ -213,14 +213,20 @@ namespace FFXU.Runtime.UI.Battle
             ResetOffscreenSkins();
         }
 
-        private void ResetOffscreenSkins()
+        private void ClearForcedSkins()
         {
+            if (_forcedSkins.Count == 0 && _forcedSkinsPrev.Count == 0) return;
             for (int i = 0; i < _forcedSkins.Count; i++)
                 if (_forcedSkins[i] != null) _forcedSkins[i].forceMatrixRecalculationPerRender = false;
             _forcedSkins.Clear();
             for (int i = 0; i < _forcedSkinsPrev.Count; i++)
                 if (_forcedSkinsPrev[i] != null) _forcedSkinsPrev[i].forceMatrixRecalculationPerRender = false;
             _forcedSkinsPrev.Clear();
+        }
+
+        private void ResetOffscreenSkins()
+        {
+            ClearForcedSkins();
             for (int i = 0; i < _offscreen.Count; i++)
                 if (_offscreen[i] != null)
                 {
@@ -228,6 +234,16 @@ namespace FFXU.Runtime.UI.Battle
                     _offscreen[i].forceMatrixRecalculationPerRender = false;
                 }
             _offscreen.Clear();
+        }
+
+        /// <summary>
+        /// Lane B108: stops off-camera portrait posing and clears any forced skinning flags when the CTB bar is hidden
+        /// (e.g. during Overdrives, Summons, battle cutscenes, or the victory/results screen).
+        /// </summary>
+        internal void StopOffscreen()
+        {
+            StateView3D.Instance?.ClearPortraitSlots();
+            ClearForcedSkins();
         }
 
         /// <summary>
@@ -267,6 +283,7 @@ namespace FFXU.Runtime.UI.Battle
                 if (OffscreenFreeze || SkipRender || !v.InBattle)
                 {
                     world.ClearPortraitSlots();
+                    ClearForcedSkins();
                 }
                 else
                 {
@@ -294,7 +311,7 @@ namespace FFXU.Runtime.UI.Battle
             // another view's own render (a map, a preview) may come first: wait for the frame's
             if (StateView3D.ClassicCamera is { } main && !cameras.Contains(main)) return;
             _request = null;
-            if (SkipRender) return;
+            if (SkipRender) { ClearForcedSkins(); return; }
             long ticks = 0, bytes = 0;
             if (Measure) { ticks = System.Diagnostics.Stopwatch.GetTimestamp(); bytes = System.GC.GetAllocatedBytesForCurrentThread(); }
             Render(context, s, v, _requestAt);
@@ -549,9 +566,9 @@ namespace FFXU.Runtime.UI.Battle
             _now = now;
             InUseCount = DrawnLast = CulledDrawnLast = 0;
             // the world shows the battle once its map is up: until then the models stand where they last were
-            if (_big == 0 || !v.InBattle || StateView3D.Instance is not { } world || world.MapLevel != s.World.Level) return;
+            if (_big == 0 || !v.InBattle || StateView3D.Instance is not { } world || world.MapLevel != s.World.Level) { ClearForcedSkins(); return; }
             for (int i = 0; i < Cells; i++) if (InUse(_cells[i])) InUseCount++;
-            if (InUseCount == 0) return;
+            if (InUseCount == 0) { ClearForcedSkins(); return; }
             EnsureTargets();
             Sides(s, v);
             var cmd = _commands!;
@@ -794,7 +811,7 @@ namespace FFXU.Runtime.UI.Battle
                 // off-frustum skins already update via updateWhenOffscreen = true without per-draw recalculation.
                 if (d.Renderer is SkinnedMeshRenderer skin)
                 {
-                    bool force = !OffscreenFreeze && culled;
+                    bool force = !OffscreenFreeze && d.Renderer.gameObject.layer == StateView3D.HiddenLayer;
                     skin.forceMatrixRecalculationPerRender = force;
                     if (force && !_forcedSkins.Contains(skin)) _forcedSkins.Add(skin);
                 }
