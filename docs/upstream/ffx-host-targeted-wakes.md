@@ -21,6 +21,11 @@ with wake counters (Besaid, save 7, x-boss hidden, 10 s windows) measured:
 - about ten blocked game threads. Each was woken 200-430 times a second, and 75-100% of those wake-ups found nothing
   ready. Four job workers share one semaphore (handle `0x1bc`); the other threads each wait on their own handle.
 
+How much CPU that cost was smaller than the counts suggest. A futile wake takes the lock, checks a hash map and sleeps
+again: a few microseconds. Lane B69 had put the whole ~33% of a core that `game thread 0x1*` uses while minimized down
+to these wake-ups. The numbers below show that most of it is the game's real job work (four job workers running about
+40 jobs a second each). The wake-ups were a few points of a core.
+
 ## What the patch does
 
 - **One condition variable per blocked wait.** A wait that blocks makes a `Waiter` (the thread, whether it waits for
@@ -71,11 +76,55 @@ a thread's waits were woken by a change, not by their slices.
 - `stop_wakes_every_wait`: event, wait-for-all, timed semaphore and section waits all end; `blocked` is clear.
 - `timeouts_still_time_out_while_other_handles_are_signalled`.
 
-NUMBERS_TESTS
+With all four carried patches applied (`.build/ffx-rust-patched/0bdfabe4005b-d3968d42ccb2`):
+- `cargo test -p ffx-host --no-default-features`: 165 lib tests passed (15 in `sync`), plus 9 integration tests; 0
+  failed;
+- `cargo clippy -p ffx-host --no-default-features --lib --tests` (ffx-rust's pedantic lints): no warnings in `sync.rs`;
+- `rustfmt --check` clean;
+- FFXU's `tools/native.sh test`: 288 passed, 0 failed, 2 ignored. `tools/native.sh clippy`: clean.
 
 ## Numbers
 
-NUMBERS_RUNTIME
+Before is the same commit without this patch. The plug-in is the only difference between the two players.
+
+**Wake-ups per game thread**, from a scratch build that counts them (never committed). Each side ran the same
+instrumentation, hidden on x-boss, Besaid (save 7), the 30 s unfocused phase of `--selftest-background`; per thread:
+
+| thread (waits on) | before: woken for nothing / s | after | CPU before → after (% of a core) |
+|---|---|---|---|
+| 0x1008, 0x1024, 0x1030 (idle) | 262-264 | 0 | 0.1-0.3 → 0.0-0.1 |
+| 0x100c | 231 | 0 | 1.5 → 2.7 |
+| 0x1010-0x101c (job workers, one semaphore) | 165-168 each | 0 | 2.4-2.5 → 2.4-3.0 each |
+| 0x102c, 0x1034 | 223-262 | 0 | 0.4-0.5 → 0.2-0.4 |
+| 0x1004 (the game's main thread) | 0 | 0 | 20.8 → 19.8 |
+
+About 2,000 futile wake-ups a second went to 0. The job workers' CPU follows their real jobs (30 → 41 a second in
+these two windows, which aren't the same seconds of play), not the wake-ups.
+
+**Minimized** (x-left, windowed on OpenGL so the window manager really iconifies it; `--selftest-background
+--background-seconds=60`, Save power; % of a core over the 60 s phase):
+
+| run | whole process | `game thread 0x1*` | `ffx-game` | box CPU |
+|---|---|---|---|---|
+| before 1 / 2 | 86.6 / 88.3 | 32.2 / 32.7 | 45.1 / 46.0 | 28% / 18% |
+| after 1 / 2 | 85.3 / 83.6 | 29.2 / 30.1 | 46.8 / 44.6 | 25% / 40% |
+
+So 2-4 points of a core less while minimized. Focused in the same runs (90 fps cap), `game thread 0x1*` went from 74.0 /
+76.5% to 66.5 / 67.5%. The floor that is left is the game's own job work and the update (`ffx-game`), not wake-ups.
+
+**Focused**, x-left `--exclusive`, Classic Besaid (`--bench=besaid --bench-seconds=30 --look=classic`, 1861×1024,
+Vulkan, RX 5700 XT). Others' GPU share was 0.5-0.7% in every run. The table keeps only the runs with the box's CPU at
+22-27% (three other runs were at 40-41% and slower on both sides). Main-thread work (less its waits), render thread,
+GPU, in ms, mean/p95/p99:
+
+| run | work | render | GPU | fps (beside it only) |
+|---|---|---|---|---|
+| before (3 runs) | 3.41-3.42 / 7.36-7.41 / 7.97-8.01 | 0.72-0.73 / 0.96-0.97 / 1.03-1.06 | 1.84-1.85 / 1.86-1.87 / 1.87-1.89 | 270-271 |
+| after (4 runs) | 3.40 / 7.23-7.39 / 7.87-7.90 | 0.72-0.74 / 0.96-0.97 / 1.05 | 1.83-1.85 / 1.85-1.88 / 1.86-1.89 | 272 |
+
+About 0.1 ms off the work p99, nothing measurable on the mean, render or GPU. **The game's update** (`--selftest-host-cost=7@1
+--host-cost-seconds=60`, x-left exclusive) is unchanged: `update_ms` mean 13.2-13.5 both ways, p95 17.4-18.0 before and
+17.5-17.9 after; the main thread's CPU per frame 17.1-17.4 ms before and 16.9-17.1 after.
 
 ## Dropping it
 
