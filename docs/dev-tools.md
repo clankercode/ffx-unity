@@ -826,3 +826,9 @@ Item shops (MainMask `0x2000`, slot `0xd`) and weapon/armour shops (MainMask `0x
 - `--selftest-shop=weapon [--loadpack=PATH|--devsave=N] [--shop-choice=N[,M]] [--shop-warp=MAP] [--shop-actor=ID|--shop-npc=X,Y,Z] [--shop-via=X,Y,Z] [--shop-shots=DIR] [--shop-no-sell]`: opens a weapon/armour shop, verifies compare pane & both looks, buys 1 affordable weapon (handling `BuyConfirm` + `EquipConfirm` without bleed), checks exact gil & equipment-count delta, checks Sell tab & sells bought gear back, and exits cleanly.
 - `--selftest-shop=clip-mouse` / `--selftest-shop=clip-pad` with `--shop-clip=DIR --frame-limit=60`: records every frame (`FrameClip`) of a full purchase by mouse or by virtual gamepad for 60 fps MP4 encoding.
 - `--selftest-shop=probe`: logs actors, talk choices, and shop stock for merchant discovery. Every wait enforces a 5 s stall fail guard.
+
+## Formation (lane B117)
+
+Triangle-menu Formation (option menu id 6; `MainMask & 2` with `TkMenuCtrlMain` states `0x0a..=0x18`) reads live menu state via `ffxu_formation_state` (`"FXFM"` v1, `native/include/ffx_unity_formation.h`), separates state/model/driver (`Runtime/UI/Formation/FormationState.cs`, `FormationModel.cs`, `FormationDriver.cs`) from UI Toolkit drawing (`FormationView.cs`, `Resources/ffxu-formation.uss`), and reorders the party strictly through the game's scan-code inputs.
+
+- `--selftest-formation --devsave=N [--party=HEX] [--formation-shots=DIR] [--formation-cost=S]`: opens Triangle › Formation, checks panel bounds and both looks (Remastered & Classic), swaps front↔reserve (when reserve exists) with keyboard and mouse click-pairs, swaps two front members by mouse, cancels a pending pick with Back then closes the page, verifies `Snapshot.Save.Frontline` matches the drawn active order after closing, checks Items opens unaffected, and optionally measures shut vs open main-thread work. Every wait enforces a 5 s stall fail guard.
