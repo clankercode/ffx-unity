@@ -273,13 +273,13 @@ namespace FFXU.Runtime.Looks.FrameGen
                             SaveTexturePng(fg.PreviousFrame!, Path.Combine(outDir, $"{ex.Slug}-prev.png"));
                             SaveTexturePng(fg.CurrentFrame!, Path.Combine(outDir, $"{ex.Slug}-curr.png"));
 
-                            // Mode 0: Stock FSR 3 FI with zero game MVs (run twice: once warm, using steady-state fiFrameIndex)
-                            var stockOut = fg.RunDirectBenchmark(fg.PreviousFrame!, fg.CurrentFrame!, MovieFrameGenMode.Fsr3StockFi, includeLumaPrepare: true);
+                            // Mode 0: Stock FSR 3 FI with zero game MVs (steady-state)
+                            var stockOut = fg.RunDirectOnCurrentPair(MovieFrameGenMode.Fsr3StockFi, includeLumaPrepare: false);
                             if (stockOut != null)
                                 SaveTexturePng(stockOut, Path.Combine(outDir, $"{ex.Slug}-stock-fsr3fi.png"));
 
                             // Mode 1: FSR 3 Optical Flow v5 + Optical Flow Vector Field + flow-warped blend
-                            var flowOut = fg.RunDirectBenchmark(fg.PreviousFrame!, fg.CurrentFrame!, MovieFrameGenMode.Fsr3, includeLumaPrepare: true);
+                            var flowOut = fg.RunDirectOnCurrentPair(MovieFrameGenMode.Fsr3, includeLumaPrepare: false);
                             if (flowOut != null)
                                 SaveTexturePng(flowOut, Path.Combine(outDir, $"{ex.Slug}-fsr3-of-blend.png"));
 
@@ -331,21 +331,31 @@ namespace FFXU.Runtime.Looks.FrameGen
                 double firstEnd = Time.realtimeSinceStartupAsDouble + 10.0;
                 while ((vp.texture == null || vp.frame < 5) && Time.realtimeSinceStartupAsDouble < firstEnd) yield return null;
 
-                // Grab two consecutive frames into resident RTs
-                long f0 = vp.frame;
-                fg.IngestSourceFrame(vp.texture!, false);
-                while (vp.frame == f0 && Time.realtimeSinceStartupAsDouble < firstEnd + 5.0) yield return null;
-                fg.IngestSourceFrame(vp.texture!, true);
+                // Grab two consecutive non-cut frames into resident RTs (skip first 2 frames so SCD history is warm)
+                fg.ResetHistory();
+                long lastF = -1;
+                int ingested = 0;
+                while (ingested < 3 && Time.realtimeSinceStartupAsDouble < firstEnd + 5.0)
+                {
+                    if (vp.texture != null && vp.frame != lastF && vp.frame >= 0)
+                    {
+                        bool consec = lastF >= 0 && vp.frame == lastF + 1;
+                        fg.IngestSourceFrame(vp.texture, consec);
+                        lastF = vp.frame;
+                        ingested++;
+                    }
+                    yield return null;
+                }
                 vp.Pause();
 
                 QualitySettings.vSyncCount = 0;
                 Application.targetFrameRate = -1;
                 yield return null;
 
-                // Prime resident pair once (luma + SCD + OF)
-                fg.RunDirectBenchmark(fg.PreviousFrame!, fg.CurrentFrame!, MovieFrameGenMode.Fsr3, includeLumaPrepare: true);
+                // Prime resident pair once
+                fg.RunDirectOnCurrentPair(MovieFrameGenMode.Fsr3, includeLumaPrepare: false);
 
-                // Baseline (0 repeats) vs 8 repeats per frame -> exact GPU ms per generated frame!
+                // Baseline (0 repeats) vs 8 repeats per frame -> exact isolated GPU ms per generated frame at locked clocks!
                 yield return MeasureIsolatedRepeats(fg, 0, 2.0, "baseline");
                 yield return MeasureIsolatedRepeats(fg, 8, 3.0, "fsr3_8x");
 
@@ -385,7 +395,7 @@ namespace FFXU.Runtime.Looks.FrameGen
             while (Time.realtimeSinceStartupAsDouble < warmUntil)
             {
                 for (int r = 0; r < repeats; r++)
-                    fg.RunDirectBenchmark(fg.PreviousFrame!, fg.CurrentFrame!, MovieFrameGenMode.Fsr3, includeLumaPrepare: false);
+                    fg.RunDirectOnCurrentPair(MovieFrameGenMode.Fsr3, includeLumaPrepare: true);
                 yield return null;
             }
 
@@ -395,7 +405,7 @@ namespace FFXU.Runtime.Looks.FrameGen
             while (Time.realtimeSinceStartupAsDouble < endAt)
             {
                 for (int r = 0; r < repeats; r++)
-                    fg.RunDirectBenchmark(fg.PreviousFrame!, fg.CurrentFrame!, MovieFrameGenMode.Fsr3, includeLumaPrepare: false);
+                    fg.RunDirectOnCurrentPair(MovieFrameGenMode.Fsr3, includeLumaPrepare: true);
                 yield return null;
                 rec.Record(sample);
             }
@@ -469,8 +479,13 @@ namespace FFXU.Runtime.Looks.FrameGen
                     if (isNew && fgOn)
                     {
                         fg.IngestSourceFrame(vp.texture, consec);
-                        if (consec && fg.TryReadLastScdForTest(out _, out _, out bool isCut) && isCut)
+                        if (consec && fg.TryReadLastScdForTest(out float scdV, out float madV, out bool isCut) && isCut)
+                        {
                             cutsDetected++;
+                            if (cutsDetected <= 12)
+                                Debug.Log(FormattableString.Invariant(
+                                    $"ffx: movie-fg-cut: excerpt={ex.Slug} frame={vf} t={(vf / fps - ex.StartSeconds):F2}s scd={scdV:F3} mad={madV:F3}"));
+                        }
                     }
                     lastDecoderFrame = vf;
 
@@ -786,7 +801,10 @@ namespace FFXU.Runtime.Looks.FrameGen
                 double wp = _waitPresent.Valid && _waitPresent.Count > 0 && _waitPresent.LastValue >= 0 ? _waitPresent.LastValue * 1e-6 : 0;
                 double wg = _gfxWait.Valid && _gfxWait.Count > 0 && _gfxWait.LastValue >= 0 ? _gfxWait.LastValue * 1e-6 : 0;
                 double wf = _targetFps.Valid && _targetFps.Count > 0 && _targetFps.LastValue >= 0 ? _targetFps.LastValue * 1e-6 : 0;
-                if (m > 0) dst.MainWork.Add(Math.Max(0.0, m - (Math.Max(wp, wg) + wf)));
+                // In Unity 6.3, CPU Main Thread Present Wait Time (wp) already includes WaitForTargetFPS (wf)
+                // when Application.targetFrameRate is set; taking Max(wp, wg + wf) avoids double-subtracting the cap sleep.
+                double wait = Math.Max(wp, wg + wf);
+                if (m > 0) dst.MainWork.Add(Math.Max(0.0, m - wait));
                 if (_render.Valid && _render.Count > 0 && _render.LastValue > 0) dst.Render.Add(_render.LastValue * 1e-6);
                 double g = _gpu.Valid && _gpu.Count > 0 && _gpu.LastValue > 0 ? _gpu.LastValue * 1e-6 : -1;
                 if (g <= 0)

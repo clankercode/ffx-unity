@@ -165,47 +165,31 @@ namespace FFXU.Runtime.Looks.FrameGen
         }
 
         /// <summary>
-        /// Direct benchmark entry point: runs the full FSR 3 optical flow + SCD + interpolation pipeline
-        /// on two resident textures (used by <see cref="MovieFrameGenSelfTest"/> for isolated GPU timing
-        /// and spike still capture).
+        /// Direct benchmark/diagnostic entry point operating on the already-ingested
+        /// (<see cref="PreviousFrame"/>, <see cref="CurrentFrame"/>) pair without reallocating or aliasing
+        /// internal history targets.
         /// </summary>
-        internal RenderTexture? RunDirectBenchmark(Texture prev, Texture curr, MovieFrameGenMode mode, bool includeLumaPrepare = true)
+        internal RenderTexture? RunDirectOnCurrentPair(MovieFrameGenMode mode, bool includeLumaPrepare)
         {
-            if (prev == null || curr == null || !MovieFrameGenResources.IsSupported) return null;
-            EnsureResources(curr.width, curr.height, curr.graphicsFormat);
+            if (!_hasPrevColor || !_hasCurrColor || _output == null || !MovieFrameGenResources.IsSupported)
+                return null;
 
-            int prevIdx = 0;
-            int currIdx = 1;
+            int currIdx = _currSlot;
+            int prevIdx = 1 - _currSlot;
+            var prevColor = _colorHistory[prevIdx]!;
+            var currColor = _colorHistory[currIdx]!;
             int interpMode = mode == MovieFrameGenMode.Fsr3StockFi ? 0 : 1;
 
-            if (includeLumaPrepare)
-            {
-                var prevActive = RenderTexture.active;
-                Graphics.Blit(prev, _colorHistory[prevIdx]!);
-                Graphics.Blit(curr, _colorHistory[currIdx]!);
-                RenderTexture.active = prevActive;
-
-                _ofFrameIndex = 0;
-                _cmd.Clear();
-                RecordPrepareLumaAndScd(_cmd, _colorHistory[prevIdx]!, prevIdx);
-                Graphics.ExecuteCommandBuffer(_cmd);
-                _histParity = 1 - _histParity;
-                _ofFrameIndex = 1;
-
-                _cmd.Clear();
-                RecordPrepareLumaAndScd(_cmd, _colorHistory[currIdx]!, currIdx);
-                Graphics.ExecuteCommandBuffer(_cmd);
-                _histParity = 1 - _histParity;
-                _ofFrameIndex = 2;
-                _fiFrameIndex = 12; // past stock FSR 3's 10-frame reset ramp for steady-state measurement
-            }
-
+            _fiFrameIndex = 12; // steady-state (past stock FSR 3's 10-frame reset ramp)
             _cmd.Clear();
             _cmd.BeginSample("FFXU Movie FSR3 FG");
             if (includeLumaPrepare)
-                RecordOpticalFlowAndInterpolate(_cmd, _colorHistory[prevIdx]!, _colorHistory[currIdx]!, prevIdx, currIdx, interpMode);
-            else
-                RecordFullPassOnResidentPair(_cmd, _colorHistory[prevIdx]!, _colorHistory[currIdx]!, prevIdx, currIdx, interpMode);
+            {
+                // Run the complete per-source-frame GPU workload (PrepareLuma + 6 pyramid levels + SCD + MAD + 7-level OF + FI).
+                // Keep _histParity fixed so repeated benchmark iterations execute the exact same non-cut work.
+                RecordPrepareLumaAndScd(_cmd, currColor, currIdx);
+            }
+            RecordOpticalFlowAndInterpolate(_cmd, prevColor, currColor, prevIdx, currIdx, interpMode);
             _cmd.EndSample("FFXU Movie FSR3 FG");
             Graphics.ExecuteCommandBuffer(_cmd);
 
@@ -229,15 +213,6 @@ namespace FFXU.Runtime.Looks.FrameGen
             lumaMad = BitConverter.Int32BitsToSingle(unchecked((int)raw[3]));
             isCut = raw[4] != 0u;
             return true;
-        }
-
-        private void RecordFullPassOnResidentPair(CommandBuffer cmd, RenderTexture prevColor, RenderTexture currColor,
-            int prevIdx, int currIdx, int interpMode)
-        {
-            // Used for repeated GPU-timing loops where both frames are already copied; runs the complete
-            // per-source-frame GPU work (PrepareLuma + 6 pyramid downsamples + SCD + LumaMAD + 7-level OF + FI).
-            RecordPrepareLumaAndScd(cmd, currColor, currIdx);
-            RecordOpticalFlowAndInterpolate(cmd, prevColor, currColor, prevIdx, currIdx, interpMode);
         }
 
         private void RecordPrepareLumaAndScd(CommandBuffer cmd, RenderTexture currColor, int currIdx)
@@ -399,7 +374,7 @@ namespace FFXU.Runtime.Looks.FrameGen
         private void EnsureResources(int width, int height, GraphicsFormat sourceFormat)
         {
             GraphicsFormat colorFmt = UpscalerResources.OutputFormatFor(sourceFormat, needsUav: true);
-            if (_output != null && _width == width && _height == height && _colorFormat == colorFmt && _sourceFormat == sourceFormat)
+            if (_output != null && _width == width && _height == height && _colorFormat == colorFmt)
                 return;
 
             ReleaseWorkingRts();
