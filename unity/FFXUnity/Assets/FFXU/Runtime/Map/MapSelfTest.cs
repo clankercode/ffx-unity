@@ -503,15 +503,24 @@ namespace FFXU.Runtime.RoomMap
 
         // ---- cost --------------------------------------------------------------------------------------------------
 
+        private static ProfilerRecorder TryRecorder(ProfilerCategory category, string name)
+        {
+            try { return ProfilerRecorder.StartNew(category, name, 1); }
+            catch (ArgumentException) { return default; }
+        }
+
         private IEnumerator Bench(MapView map, GameHost host, string file)
         {
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = -1;
-            using var recMain = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread");
-            using var recWaitPresent = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
-            using var recWaitFps = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "WaitForTargetFPS");
-            using var recRender = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Render Thread Frame Time");
-            using var gpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time");
+            using var recMain = TryRecorder(ProfilerCategory.Render, "CPU Main Thread Frame Time");
+            using var recMainFallback = TryRecorder(ProfilerCategory.Internal, "Main Thread");
+            using var recWaitPresent = TryRecorder(ProfilerCategory.Render, "CPU Main Thread Present Wait Time");
+            using var recGfxWait = TryRecorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
+            using var recWaitFps = TryRecorder(ProfilerCategory.Internal, "WaitForTargetFPS");
+            using var recRender = TryRecorder(ProfilerCategory.Render, "CPU Render Thread Frame Time");
+            using var gpu = TryRecorder(ProfilerCategory.Render, "GPU Frame Time");
+            var timings = new FrameTiming[1];
             var report = new StringBuilder("{\n");
             report.Append($"  \"gpu\": \"{SystemInfo.graphicsDeviceName}\", \"api\": \"{SystemInfo.graphicsDeviceType}\", \"width\": {Screen.width}, \"height\": {Screen.height},\n");
             report.Append($"  \"room\": \"{map.Summary}\",\n  \"phases\": [\n");
@@ -525,7 +534,7 @@ namespace FFXU.Runtime.RoomMap
                 ("room map", false, 1f, false, false), ("room map, room redrawn every frame", false, 1f, true, true),
                 ("held, no map", true, null, false, false)
             };
-            double[] gpuMs = new double[phases.Length], frameMs = new double[phases.Length];
+            double[] gpuMs = new double[phases.Length];
             double perTick = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             var mainWorkSamples = new List<double>(2048);
             var renderSamples = new List<double>(2048);
@@ -549,17 +558,25 @@ namespace FFXU.Runtime.RoomMap
                     yield return null;
                     frames++;
                     gapSamples.Add(Time.unscaledDeltaTime * 1000.0);
-                    if (recMain.Valid && recMain.LastValue > 0)
+                    double main = recMain.Valid && recMain.Count > 0 && recMain.LastValue > 0 ? recMain.LastValue * 1e-6
+                        : recMainFallback.Valid && recMainFallback.Count > 0 && recMainFallback.LastValue > 0 ? recMainFallback.LastValue * 1e-6 : -1;
+                    if (main > 0)
                     {
-                        double main = recMain.LastValue * 1e-6;
-                        double waitP = recWaitPresent.Valid && recWaitPresent.LastValue > 0 ? recWaitPresent.LastValue * 1e-6 : 0.0;
-                        double waitF = recWaitFps.Valid && recWaitFps.LastValue > 0 ? recWaitFps.LastValue * 1e-6 : 0.0;
-                        mainWorkSamples.Add(Math.Max(0.0, main - waitP - waitF));
+                        double waitP = recWaitPresent.Valid && recWaitPresent.Count > 0 && recWaitPresent.LastValue >= 0 ? recWaitPresent.LastValue * 1e-6 : 0.0;
+                        double waitG = recGfxWait.Valid && recGfxWait.Count > 0 && recGfxWait.LastValue >= 0 ? recGfxWait.LastValue * 1e-6 : 0.0;
+                        double waitF = recWaitFps.Valid && recWaitFps.Count > 0 && recWaitFps.LastValue >= 0 ? recWaitFps.LastValue * 1e-6 : 0.0;
+                        mainWorkSamples.Add(Math.Max(0.0, main - (Math.Max(waitP, waitG) + waitF)));
                     }
-                    if (recRender.Valid && recRender.LastValue > 0) renderSamples.Add(recRender.LastValue * 1e-6);
-                    if (gpu.Valid && gpu.LastValue > 0) gpuSamples.Add(gpu.LastValue * 1e-6);
+                    if (recRender.Valid && recRender.Count > 0 && recRender.LastValue > 0) renderSamples.Add(recRender.LastValue * 1e-6);
+                    double g = gpu.Valid && gpu.Count > 0 && gpu.LastValue > 0 ? gpu.LastValue * 1e-6 : -1;
+                    if (g <= 0)
+                    {
+                        FrameTimingManager.CaptureFrameTimings();
+                        if (FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].gpuFrameTime > 0)
+                            g = timings[0].gpuFrameTime;
+                    }
+                    if (g > 0) gpuSamples.Add(g);
                 }
-                double elapsed = Time.realtimeSinceStartupAsDouble - start;
                 map.Measure = false;
                 if (heldBaseline) host.Game!.SetPaused(false);
                 var cost = map.Cost;
@@ -569,7 +586,7 @@ namespace FFXU.Runtime.RoomMap
                 Stats(renderSamples, out double rMean, out double rP95, out double rP99);
                 Stats(gpuSamples, out double gMean, out double gP95, out double gP99);
                 Stats(gapSamples, out double fMean, out double fP95, out double fP99);
-                gpuMs[p] = gMean; frameMs[p] = elapsed / frames * 1000;
+                gpuMs[p] = gMean;
                 double cpu = cost.Frames > 0 ? cost.Ticks * perTick / cost.Frames : 0, bytes = cost.Frames > 0 ? (double)cost.Bytes / cost.Frames : 0;
                 report.Append(string.Format(CultureInfo.InvariantCulture,
                     "    {{\"phase\": \"{0}\", \"gpu_ms\": {1:F4}, \"gpu_p95_ms\": {11:F4}, \"gpu_p99_ms\": {12:F4}, "

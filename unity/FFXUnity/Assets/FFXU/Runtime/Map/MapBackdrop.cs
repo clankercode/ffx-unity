@@ -22,6 +22,7 @@ namespace FFXU.Runtime.RoomMap
         private CausticGlass? _glass;
         private MaskedBlurPass? _blur;
         private float _strength;
+        private int _frame = -1;
         private bool _glassOn, _blurOn, _disposed;
 
         /// <summary>True when a blur pass is currently registered in <see cref="LookPasses"/>.</summary>
@@ -79,7 +80,7 @@ namespace FFXU.Runtime.RoomMap
         public float Sync(float strength, bool blockedByMenu)
         {
             if (_disposed) return 0f;
-            bool blocked = blockedByMenu || UI.PcMenuBackdrop.Current != null;
+            bool blocked = blockedByMenu || UI.PcMenuBackdrop.Current != null || UI.PcMenuBackdrop.AnyWarming;
             _strength = blocked ? 0f : Mathf.Clamp01(strength);
             if (_strength <= 0f)
             {
@@ -100,7 +101,9 @@ namespace FFXU.Runtime.RoomMap
 
         private void BeforeRender()
         {
-            if (_disposed || _strength <= 0f || UI.PcMenuBackdrop.Current != null)
+            if (_frame == Time.frameCount) return;
+            _frame = Time.frameCount;
+            if (_disposed || _strength <= 0f || UI.PcMenuBackdrop.Current != null || UI.PcMenuBackdrop.AnyWarming)
             {
                 GlassOff();
                 BlurOff();
@@ -110,6 +113,7 @@ namespace FFXU.Runtime.RoomMap
             var mode = EffectiveMode(settings.Mode, CausticGlass.Supported, MaskedBlur.Supported);
             if (mode == MenuBackground.Glass)
             {
+                UI.PcMenuBackdrop.CutEasingGlass();
                 BlurOff();
                 _glass ??= new CausticGlass();
                 _glass.Pass.Source = null;
@@ -121,6 +125,7 @@ namespace FFXU.Runtime.RoomMap
             }
             if (mode == MenuBackground.Blur)
             {
+                UI.PcMenuBackdrop.CutEasingGlass();
                 GlassOff();
                 _blur ??= new MaskedBlurPass();
                 _blur.Mask = null;

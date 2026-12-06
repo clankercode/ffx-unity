@@ -31,6 +31,27 @@ namespace FFXU.Runtime.UI
         /// that starts cuts the others' glass, which may still be easing out from a menu that closed a moment ago.
         /// </summary>
         private static readonly System.Collections.Generic.List<PcMenuBackdrop> All = new();
+
+        /// <summary>Lane B96: true while any menu backdrop is warming up its blur/glass passes.</summary>
+        internal static bool AnyWarming
+        {
+            get
+            {
+                for (int i = 0; i < All.Count; i++)
+                    if (All[i]._warming || All[i]._glassWarm > 0) return true;
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Lane B96: cuts any non-active menu backdrop's glass that is still easing out, so the room map's backdrop
+        /// never stacks a second full-screen blur in <see cref="LookPasses"/>.
+        /// </summary>
+        internal static void CutEasingGlass()
+        {
+            for (int i = 0; i < All.Count; i++)
+                if (All[i] != Current) All[i].CutGlass();
+        }
         private readonly VisualElement _image;
         private RTHandle _texture;
         private Camera _camera;

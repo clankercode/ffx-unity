@@ -769,11 +769,13 @@ end";
             m.State.Set(key, now ? DynValue.True : DynValue.False);
         }
 
+        private static readonly char[] PathSeparators = { '/', '\\' };
+
         private static string ShortLevel(string level)
         {
             if (string.IsNullOrWhiteSpace(level)) return "";
-            string trimmed = level.Trim().TrimEnd('/', '\\');
-            int slash = trimmed.LastIndexOfAny(new[] { '/', '\\' });
+            string trimmed = level.Trim().TrimEnd(PathSeparators);
+            int slash = trimmed.LastIndexOfAny(PathSeparators);
             return slash >= 0 ? trimmed.Substring(slash + 1) : trimmed;
         }
     }

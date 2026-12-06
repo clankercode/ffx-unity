@@ -376,10 +376,14 @@ namespace FFXU.Tests
                 Assert.That(UserSettings.Current.Minimap.RoomNumber, Is.EqualTo(BuildFlavor.IsDev ? 0 : 1));
                 Assert.That(options.TryRowTextForTest(OptionsPanel.InterfacePage, "Show room number", out string after), Is.True);
                 Assert.That(after, Does.Contain(BuildFlavor.IsDev ? "Off" : "On"));
+                // Step back so settings.json is not left mutated from the initial state.
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Show room number", 1), Is.True);
             }
             finally
             {
                 UserSettings.Current.Minimap.RoomNumber = saved;
+                try { UserSettings.Current.Save(Paths.Data); }
+                catch (System.IO.IOException) { }
             }
         }
     }
