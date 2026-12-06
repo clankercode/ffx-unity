@@ -105,6 +105,34 @@ Varyings Vert(Attributes i) {
 #endif
     return o;
 }
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Packing.hlsl"
+float4 FfxuEncodeDepthNormal(float3 world, float3 normal)
+{
+    float3 n = normal;
+#if FFX_LAYER
+    n = normalize(-UNITY_MATRIX_V[2].xyz);
+#else
+    float nLenSq = dot(n, n);
+    if (nLenSq > 1e-6)
+        n *= rsqrt(nLenSq);
+    else
+    {
+        float3 gn = cross(ddy(world), ddx(world));
+        float gLenSq = dot(gn, gn);
+        n = gLenSq > 1e-12 ? gn * rsqrt(gLenSq) : float3(0, 1, 0);
+    }
+    // Flip back-facing normals (Cull Off / double-sided floors, leaves, cloth) toward the camera
+    float3 viewDir = GetWorldSpaceNormalizeViewDir(world);
+    if (dot(n, viewDir) < 0) n = -n;
+#endif
+#if defined(_GBUFFER_NORMALS_OCT)
+    float2 octNormalWS = PackNormalOctQuadEncode(n);
+    float2 remappedOctNormalWS = saturate(octNormalWS * 0.5 + 0.5);
+    return float4(PackFloat2To888(remappedOctNormalWS), 0.0);
+#else
+    return float4(n, 0.0);
+#endif
+}
 #if FFX_WATER && FFXU_WATER_CLEAR
 // lane R11: the Remastered water (after Curve, Fog and Scroll, which it uses)
 #include "Assets/FFXU/Runtime/Look/Water/Water.hlsl"
@@ -146,6 +174,29 @@ float4 Frag(Varyings i):SV_Target {
     clip(SAMPLE_TEXTURE2D(_Tex,sampler_Tex,uv).a-_AlphaThreshold);
     #endif
     return 0;
+#endif
+#if FFXU_DEPTH_NORMALS
+    #if FFX_PROJECTEDLAYER
+    float3 pv=mul(_SceneView,float4(i.world,1)).xyz;
+    clip(-pv.z-.001);
+    float2 pndc=pv.xy/(-pv.z*_SceneTan.xy); pndc.y-=_MapPanY;
+    float2 ppx=float2(256+256*pndc.x,224-224*pndc.y);
+    float2 pt=(ppx-_LayerRect.xy)/max(_LayerRect.zw-_LayerRect.xy,.001);
+    clip(min(pt,1-pt)); uv=lerp(_LayerUV.xy,_LayerUV.zw,pt);
+    #endif
+    #if FFX_LAYER || FFX_PROJECTEDLAYER
+    if (_FfxuWaterMirror>.5) clip(-1);
+    float4 lc=SAMPLE_TEXTURE2D(_Tex,sampler_Tex,uv)*_MaterialColour;
+    #if FFX_LAYER
+    lc*=i.colour;
+    #else
+    lc*=_VertexColour;
+    #endif
+    clip(lc.a-_AlphaThreshold);
+    #elif FFX_ALPHA_TEST || FFX_CHARACTER
+    clip(SAMPLE_TEXTURE2D(_Tex,sampler_Tex,uv).a-_AlphaThreshold);
+    #endif
+    return FfxuEncodeDepthNormal(i.world, i.normal);
 #endif
 #if FFX_PROJECTEDLAYER
     float3 v=mul(_SceneView,float4(i.world,1)).xyz;
