@@ -569,8 +569,8 @@ namespace FFXU.Runtime.Looks.Fire
             return false;
         }
 
-        /// <summary>Lane B122: reads the current Classic-draw measurement for <paramref name="entryIndex"/> (census/tests).</summary>
-        internal bool TryGetMeasuredSize(ushort entryIndex, out FireMeasuredSize size, out int samples)
+        /// <summary>Lane B122/B131: reads the current Classic-draw measurement for <paramref name="entryIndex"/> (with prog-sibling fallback for culled entries).</summary>
+        internal bool TryGetMeasuredSize(ushort entryIndex, out FireMeasuredSize size, out int samples, ushort progIndex = ushort.MaxValue, in FpEntry entry = default)
         {
             if (_measuredByEntry.TryGetValue(entryIndex, out int slotIdx))
             {
@@ -581,6 +581,24 @@ namespace FFXU.Runtime.Looks.Fire
                     samples = slot.SampleCount;
                     return true;
                 }
+            }
+            if (progIndex != ushort.MaxValue && _measuredByProg.TryGetValue(progIndex, out var prog))
+            {
+                float sXZ = Mathf.Max(0.02f, (Mathf.Abs(entry.Scale.x) + Mathf.Abs(entry.Scale.z)) * 0.5f);
+                float sY = Mathf.Max(0.02f, Mathf.Abs(entry.Scale.y));
+                size = new FireMeasuredSize
+                {
+                    Radius = prog.RadiusPerSxz * sXZ,
+                    Height = prog.HeightPerSy * sY,
+                    OffsetY = prog.OffsetYPerSy * sY,
+                    RawHoriz = prog.RawHorizPerSxz * sXZ,
+                    RawSpanY = prog.RawSpanYPerSy * sY,
+                    RawMinY = entry.Pos.y + prog.OffsetYPerSy * sY,
+                    Look = prog.Look,
+                    HasLook = prog.HasLook,
+                };
+                samples = 0;
+                return true;
             }
             size = default;
             samples = 0;

@@ -165,7 +165,7 @@ namespace FFXU.Runtime.Looks.Fire
                 var sizesTsv = new StringBuilder(8192);
                 sizesTsv.AppendLine("source\tmap\tlevel\tlevel_key\tentry_index\tprog_index\tfire_type\tscale_x\tscale_y\tscale_z\tpos_x\tpos_y\tpos_z\tsamples\traw_horiz\traw_span_y\traw_min_y\tradius\theight\toffset_y");
                 var looksTsv = new StringBuilder(16384);
-                looksTsv.AppendLine("source\tmap\tlevel_key\tentry_index\tprog_index\tfire_type\tsamples\tcl_mean_lum\tcl_peak_lum\tcl_opacity\tcl_r\tcl_g\tcl_b\tcl_warmth\tcl_smoke\tcl_flicker\tcl_hflicker\tcl_aspect\tcl_fquads\tcl_squads\trm_mean_lum\trm_peak_lum\trm_opacity\trm_r\trm_g\trm_b\trm_warmth\trm_smoke\trm_flicker\trm_aspect\trm_intensity\trm_light");
+                looksTsv.AppendLine("source\tmap\tlevel_key\tentry_index\tprog_index\tfire_type\tsamples\tcl_mean_lum\tcl_peak_lum\tcl_opacity\tcl_r\tcl_g\tcl_b\tcl_warmth\tcl_smoke\tcl_flicker\tcl_hflicker\tcl_aspect\tcl_fquads\tcl_squads\trm_mean_lum\trm_peak_lum\trm_opacity\trm_r\trm_g\trm_b\trm_warmth\trm_smoke\trm_flicker\trm_aspect\trm_intensity\trm_alpha\trm_light\trm_embers");
                 var inspectLog = new StringBuilder(4096);
                 var drawDumpLog = new StringBuilder(8192);
                 byte[] inspectFpBuf = new byte[4096];
@@ -385,7 +385,7 @@ namespace FFXU.Runtime.Looks.Fire
                         if (rule.HideOnly) continue;
                         string fid = $"{levelKey}-fp{fe.EntryIndex}";
                         if (!expectedIds.Contains(fid)) continue;
-                        fireRt.TryGetMeasuredSize(fe.EntryIndex, out var ms, out int samples);
+                        fireRt.TryGetMeasuredSize(fe.EntryIndex, out var ms, out int samples, fe.ProgIndex, in fe);
                         drawnById.TryGetValue(fid, out var fs);
                         float effOffY = fs.Base.y - fe.Pos.y;
                         sizesTsv.AppendLine(string.Format(CultureInfo.InvariantCulture,
@@ -400,12 +400,12 @@ namespace FFXU.Runtime.Looks.Fire
                             cl = campLook;
                         FireLookMetrics rm = FireReplacement.MeasureRemasteredFire(in fs);
                         looksTsv.AppendLine(string.Format(CultureInfo.InvariantCulture,
-                            "{0}\t{1}\t{2}\t{3}\t{4}\t{5}\t{6}\t{7:F3}\t{8:F3}\t{9:F3}\t{10:F3}\t{11:F3}\t{12:F3}\t{13:F3}\t{14:F3}\t{15:F3}\t{16:F3}\t{17:F3}\t{18}\t{19}\t{20:F3}\t{21:F3}\t{22:F3}\t{23:F3}\t{24:F3}\t{25:F3}\t{26:F3}\t{27:F3}\t{28:F3}\t{29:F3}\t{30:F3}\t{31:F3}",
+                            "{0}\t{1}\t{2}\t{3}\t{4}\t{5}\t{6}\t{7:F3}\t{8:F3}\t{9:F3}\t{10:F3}\t{11:F3}\t{12:F3}\t{13:F3}\t{14:F3}\t{15:F3}\t{16:F3}\t{17:F3}\t{18}\t{19}\t{20:F3}\t{21:F3}\t{22:F3}\t{23:F3}\t{24:F3}\t{25:F3}\t{26:F3}\t{27:F3}\t{28:F3}\t{29:F3}\t{30:F3}\t{31:F3}\t{32:F3}\t{33}",
                             entry.Label, mapId, levelKey, fe.EntryIndex, fe.ProgIndex, rule.Type, samples,
                             cl.MeanLum, cl.PeakLum, cl.Opacity, cl.ColorR, cl.ColorG, cl.ColorB,
                             cl.Warmth, cl.SmokeShare, cl.Flicker, cl.HeightFlicker, cl.Aspect, cl.FlameQuads, cl.SmokeQuads,
                             rm.MeanLum, rm.PeakLum, rm.Opacity, rm.ColorR, rm.ColorG, rm.ColorB,
-                            rm.Warmth, rm.SmokeShare, rm.Flicker, rm.Aspect, fs.Intensity, fs.LightPower));
+                            rm.Warmth, rm.SmokeShare, rm.Flicker, rm.Aspect, fs.Intensity, fs.Alpha, fs.LightPower, fs.EmberCount));
                     }
 
                     int drawnMax = Math.Max(activeGameMax, activeThirdMax);
@@ -455,11 +455,14 @@ namespace FFXU.Runtime.Looks.Fire
                         if (effects.Draw != null && (_dumpDraws || wantInspect))
                         {
                             Func<int, string?> drawIdOf = effects.Draw.IdOf;
+                            inspectFpList.Clear();
+                            int len = host.Game.FxFpEntriesInto(effects.Draw.Capture.Update, ref inspectFpBuf);
+                            if (len >= 4) FpEntry.Decode(inspectFpBuf, len, inspectFpList);
                             if (_dumpDraws)
                             {
-                                for (int i = 0; i < fpEntries.Count; i++)
+                                for (int i = 0; i < inspectFpList.Count; i++)
                                 {
-                                    var fe = fpEntries[i];
+                                    var fe = inspectFpList[i];
                                     if (!fe.IsActive) continue;
                                     if (!FireCatalogue.TryMatch(levelKey, fe.ProgIndex, out var rule)) continue;
                                     if (rule.HideOnly) continue;
@@ -471,9 +474,6 @@ namespace FFXU.Runtime.Looks.Fire
                             }
                             if (wantInspect)
                             {
-                                inspectFpList.Clear();
-                                int len = host.Game.FxFpEntriesInto(effects.Draw.Capture.Update, ref inspectFpBuf);
-                                if (len >= 4) FpEntry.Decode(inspectFpBuf, len, inspectFpList);
                                 for (int i = 0; i < inspectFpList.Count; i++)
                                 {
                                     var fe = inspectFpList[i];

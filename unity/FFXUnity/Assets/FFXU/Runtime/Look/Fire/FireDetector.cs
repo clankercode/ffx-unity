@@ -21,6 +21,25 @@ namespace FFXU.Runtime.Looks.Fire
         public float Intensity;
         public float LightPower;
         public uint Seed;
+        // Lane B131: Classic-driven strength/opacity/smoke/ember/flicker and archetype style.
+        /// <summary>Effective opacity/alpha scale (0..1; defaults to 1 when <see cref="HasLookStyle"/> is false).</summary>
+        public float Alpha;
+        /// <summary>Core temperature scale (0.44..0.96; low values keep faint fires warm translucent orange without white blowout).</summary>
+        public float TempScale;
+        /// <summary>Smoke share (0..0.65): drives alpha-blended dark smoke wisps rising through/above the flame.</summary>
+        public float SmokeShare;
+        /// <summary>Temporal flicker amplitude (0.04..0.28).</summary>
+        public float FlickerAmp;
+        /// <summary>Flame shape taper from archetype style (0.35 broad billowing .. 0.85 slim candle).</summary>
+        public float FlameTaper;
+        /// <summary>Flame turbulence scale from archetype style (0.45 calm .. 1.15 ragged).</summary>
+        public float Turbulence;
+        /// <summary>Ember size scale from archetype style.</summary>
+        public float EmberScale;
+        /// <summary>Active ember count (0..18) driven by measured strength and archetype ember style.</summary>
+        public int EmberCount;
+        /// <summary>True when look/style fields were populated by <see cref="FireCatalogue.ApplyStrengthRule"/>.</summary>
+        public bool HasLookStyle;
     }
 
     /// <summary>Per-draw summary used by <see cref="MeasureCataloguedFire"/> (zero allocation).</summary>
@@ -1010,7 +1029,7 @@ namespace FFXU.Runtime.Looks.Fire
                 float radius = legacyEmit ? Mathf.Clamp(horiz * 0.50f, 2.0f, 8.0f) : Mathf.Clamp(horiz * 0.42f, 2.0f, 16.0f);
                 float height = legacyEmit ? Mathf.Clamp(spanY, 4.0f, 18.0f) : Mathf.Clamp(spanY, 4.0f, 72.0f);
                 var obs = FireObservation.FromBounds(bk.Min, bk.Max, 0.12f, radius, height);
-                output.Add(new FireSource
+                var detSrc = new FireSource
                 {
                     Base = obs.Base,
                     Radius = radius,
@@ -1018,10 +1037,29 @@ namespace FFXU.Runtime.Looks.Fire
                     LightRadius = LightRadiusFor(radius),
                     // lane B65: the pass stops short, as the campfire's does (the cube covered the screen near a brazier)
                     LightReach = LightReachFor(radius),
-                    Intensity = 0.65f,
-                    LightPower = 0.45f,
                     Seed = HashId(bk.Id)
-                });
+                };
+                float meanA = Mathf.Clamp01((bk.AllA / bk.AllVerts) * 2f);
+                float meanR = Mathf.Clamp01((bk.AllR / bk.AllVerts) * 2f);
+                float meanG = Mathf.Clamp01((bk.AllG / bk.AllVerts) * 2f);
+                float meanB = Mathf.Clamp01((bk.AllB / bk.AllVerts) * 2f);
+                float meanL = Luminance(meanR * meanA, meanG * meanA, meanB * meanA);
+                var detLook = new FireLookMetrics
+                {
+                    MeanLum = meanL,
+                    PeakLum = Mathf.Clamp01(meanL * 1.6f),
+                    Opacity = meanA,
+                    ColorR = meanR,
+                    ColorG = meanG,
+                    ColorB = meanB,
+                    Warmth = WarmthOf(meanR, meanG, meanB),
+                    SmokeShare = 0f,
+                    Flicker = 0.08f,
+                    Aspect = horiz > 1e-3f ? spanY / horiz : 1.4f,
+                    FlameQuads = Math.Max(1, bk.WarmVerts / 6),
+                };
+                FireCatalogue.ApplyStrengthRule(ref detSrc, in detLook, FireCatalogue.RecipeOf(FireType.TempleBrazier));
+                output.Add(detSrc);
                 ids?.Add(bk.Id);
                 observations?.Add(obs);
             }
