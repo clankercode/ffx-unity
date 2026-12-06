@@ -325,6 +325,24 @@ namespace FFXU.Modding
             // the self-test wins its battle (Auto battle, Enter each turn): battle_end must say so
             if (!CounterLine(mods).Contains("Won / fled / lost 1 / 0 / 0"))
             { Finish(false, $"the counter didn't count a win: {CounterLine(mods)}"); yield break; }
+            // its gil: the results screen adds the battle's gil to the party's as it closes (Enter)
+            for (double tap = 0; CounterLine(mods).Contains("Gil from battles 0,");)
+            {
+                if (Time.realtimeSinceStartupAsDouble - back > 30)
+                { Finish(false, $"the counter didn't count the battle's gil: {CounterLine(mods)}"); yield break; }
+                if (host.View.Current is { } r && r.Menus.BattleEnd.Open && Time.realtimeSinceStartupAsDouble >= tap)
+                { tap = Time.realtimeSinceStartupAsDouble + .5; host.TapUpdates(0x1c, 2); }
+                yield return null;
+            }
+            // close the results (Enter) and wait for the field; the game keeps updating meanwhile, so a time limit
+            for (double tap = 0, closeBy = Time.realtimeSinceStartupAsDouble + 30;
+                 !Settled(host) || host.View.Current is { Menus: { BattleEnd: { Open: true } } };)
+            {
+                if (Time.realtimeSinceStartupAsDouble > closeBy) { Finish(false, "the results screen never closed"); yield break; }
+                if (host.View.Current is { Menus: { BattleEnd: { Open: true } } } && Time.realtimeSinceStartupAsDouble >= tap)
+                { tap = Time.realtimeSinceStartupAsDouble + .5; host.TapUpdates(0x1c, 2); }
+                yield return null;
+            }
             for (int i = 0; i < 10; i++) yield return null;
             yield return Shot("field-after-battle");
             Debug.Log($"ffx selftest mods: check ok: after the battle the counter reads {CounterLine(mods)}; {battleEvents}");
@@ -366,21 +384,30 @@ namespace FFXU.Modding
             var all = mods.Window(Widgets, "all");
             var done = new bool[1];
             int logs = mods.Logs.Count;
-            yield return Click(mods, all, 8, 0, done);
-            if (!done[0]) { Finish(false, "widgets' button is not drawn"); yield break; }
-            since = Time.realtimeSinceStartupAsDouble;
-            while (LogIndex(mods, logs, "widgets: clicked 1") < 0)
+            // a virtual click can be dropped on a busy shared desktop (the UI picks the button, no click event follows):
+            // one that reached nothing is tried again, at most 3 times, and each retry is logged
+            for (int attempt = 1; ; attempt++)
             {
-                if (Time.realtimeSinceStartupAsDouble - since > 2) { Finish(false, $"the click on widgets' button never reached Lua (pointer over a window: {ModRuntime.PointerOverWindow}; at {_clickAt} of {Screen.width}x{Screen.height} the UI picks {mods.PickedAt(_clickAt)}; widgets: '{mods.Host.Find(Widgets)?.Error}')"); yield break; }
-                yield return null;
+                yield return Click(mods, all, 8, 0, done);
+                if (!done[0]) { Finish(false, "widgets' button is not drawn"); yield break; }
+                since = Time.realtimeSinceStartupAsDouble;
+                while (LogIndex(mods, logs, "widgets: clicked") < 0 && Time.realtimeSinceStartupAsDouble - since <= 2) yield return null;
+                if (LogIndex(mods, logs, "widgets: clicked") >= 0) break;
+                string why = $"pointer over a window: {ModRuntime.PointerOverWindow}; at {_clickAt} of {Screen.width}x{Screen.height} the UI picks {mods.PickedAt(_clickAt)}; widgets: '{mods.Host.Find(Widgets)?.Error}'";
+                if (attempt == 3) { Finish(false, $"the click on widgets' button never reached Lua in 3 tries ({why})"); yield break; }
+                Debug.Log($"ffx selftest mods: click {attempt} on widgets' button reached nothing ({why}); again");
             }
-            yield return Click(mods, all, 7, 2, done);
-            if (!done[0]) { Finish(false, "widgets' list is not drawn"); yield break; }
-            since = Time.realtimeSinceStartupAsDouble;
-            while (LogIndex(mods, logs, "widgets: picked Classic look") < 0 || all.Items[7].Selected != 2)
+            if (LogIndex(mods, logs, "widgets: clicked 1") < 0) { Finish(false, "widgets' button counted more than one click"); yield break; }
+            for (int attempt = 1; ; attempt++)
             {
-                if (Time.realtimeSinceStartupAsDouble - since > 2) { Finish(false, $"the list's row 2 was not picked (selected {all.Items[7].Selected})"); yield break; }
-                yield return null;
+                yield return Click(mods, all, 7, 2, done);
+                if (!done[0]) { Finish(false, "widgets' list is not drawn"); yield break; }
+                since = Time.realtimeSinceStartupAsDouble;
+                while ((LogIndex(mods, logs, "widgets: picked Classic look") < 0 || all.Items[7].Selected != 2)
+                       && Time.realtimeSinceStartupAsDouble - since <= 2) yield return null;
+                if (LogIndex(mods, logs, "widgets: picked Classic look") >= 0 && all.Items[7].Selected == 2) break;
+                if (attempt == 3) { Finish(false, $"the list's row 2 was not picked in 3 tries (selected {all.Items[7].Selected})"); yield break; }
+                Debug.Log($"ffx selftest mods: click {attempt} on widgets' list row 2 reached nothing; again");
             }
             InputSystem.QueueStateEvent(_mouse, new MouseState { position = new Vector2(Screen.width * .5f, Screen.height * .5f) });
             for (int i = 0; i < 6; i++) yield return null;

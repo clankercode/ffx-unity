@@ -92,12 +92,12 @@ ffxu.on("battle_end", function(seconds, result)
   labelled, labelKeys = {}, {}
 end)
 
--- the battle's gil is counted into the party's on the results screen, after battle_end
+-- the battle's gil is counted into the party's on the results screen, after battle_end (and only when the player
+-- closes it): count the first rise after the battle; the next battle starts a new count
 ffxu.on("update", function()
-  if gil_at_start and not ffxu.state.battle and not ffxu.state.menu then
+  if gil_at_start and not ffxu.state.battle then
     local got = ffxu.state.gil - gil_at_start
-    if got > 0 then store.gil = store.gil + got end
-    gil_at_start = nil
+    if got > 0 then store.gil = store.gil + got gil_at_start = nil end
   end
   if ffxu.state.battle then labels() else draw() end
 end)
