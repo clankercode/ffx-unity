@@ -1,6 +1,7 @@
 #nullable enable
 // FFXU (lane R12, kilika-woods): EditMode tests for paving rules, height/joint relief extraction,
-// and Path detail settings (extended with Vines and joint plants in subsequent steps).
+// vine placement & headroom clearance, and Vines/Path detail settings.
+using System.Collections.Generic;
 using FFXU.Runtime;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.Looks.Flora;
@@ -49,10 +50,20 @@ namespace FFXU.Tests.EditMode
             return px;
         }
 
-        [Test]
-        public void PathReliefShadersCompileWithoutErrors()
+        private static FFXU.Runtime.RoomMap.WalkGeometry MakeFlatWalkFloor(float size = 200f)
         {
-            string[] names = { "PathReliefBake", "FloraPathMap" };
+            var walk = new FFXU.Runtime.RoomMap.WalkMesh
+            {
+                Vertices = new float[] { 0, 0, 0, size, 0, 0, size, 0, size, 0, 0, size },
+                Triangles = new[] { 0, 1, 2, -1, -1, 1, 0, 0, 2, 3, 0, -1, -1, 0 },
+            };
+            return FFXU.Runtime.RoomMap.WalkGeometry.Build(walk, null, 64);
+        }
+
+        [Test]
+        public void NewR12ShadersCompileWithoutErrors()
+        {
+            string[] names = { "PathReliefBake", "FloraPathMap", "FloraVine" };
             foreach (var name in names)
             {
                 var shader = Resources.Load<Shader>(name);
@@ -107,20 +118,87 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void PathDetailSettingFollowsLiveLookAndGraphicsRow()
+        public void VinePlacementHangsFromSurfacesClearsWalkPathHeadroomAndNeverFloats()
+        {
+            var floor = MakeFlatWalkFloor(200f);
+            var walkCentre = FFXU.Runtime.RoomMap.MapData.World(100, 0, 100);
+            float floorY = floor.SampleField(walkCentre.x, walkCentre.z).y;
+
+            // 1. Over the walk path: an overhead branch at +60 (6 m) can hang at most 60 - 36 = 24 world units
+            Vector3 highBranch = new Vector3(walkCentre.x, floorY + 60f, walkCentre.z);
+            float len = FloraVines.SafeHangingLength(highBranch, desiredLength: 50f, floor, waterLevel: null);
+            Assert.That(len, Is.GreaterThanOrEqualTo(FloraVines.MinHangingLength));
+            Assert.That(highBranch.y - len, Is.GreaterThanOrEqualTo(floorY + FloraVines.WalkPathMinHeadroom - 1e-3f),
+                "hanging vine over walk path must preserve full head room");
+
+            // 2. Low branch right over walk path (+40 = 4 m): available headroom (40 - 36 = 4) < MinHangingLength -> rejected
+            Vector3 lowBranch = new Vector3(walkCentre.x, floorY + 40f, walkCentre.z);
+            Assert.That(FloraVines.SafeHangingLength(lowBranch, desiredLength: 30f, floor, waterLevel: null), Is.EqualTo(0f),
+                "low branch over walk path must not drop vines into character head room");
+
+            // 3. Catenary spanning across the walk path clears headroom at its sagging midpoint
+            Vector3 catA = new Vector3(walkCentre.x - 25f, floorY + 58f, walkCentre.z);
+            Vector3 catB = new Vector3(walkCentre.x + 25f, floorY + 58f, walkCentre.z);
+            Assert.IsTrue(FloraVines.TryFitCatenary(catA, catB, floor, waterLevel: null, out float sag));
+            Assert.That(58f - sag, Is.GreaterThanOrEqualTo(FloraVines.WalkPathMinHeadroom - 1e-3f),
+                "catenary sag midpoint must clear walk path head room");
+
+            // 4. Low catenary directly over the walk path is rejected
+            Vector3 lowA = new Vector3(walkCentre.x - 25f, floorY + 38f, walkCentre.z);
+            Vector3 lowB = new Vector3(walkCentre.x + 25f, floorY + 38f, walkCentre.z);
+            Assert.IsFalse(FloraVines.TryFitCatenary(lowA, lowB, floor, waterLevel: null, out _));
+
+            // 5. Climbing vine hugs a vertical wall and stops cleanly when the wall ends (never floats into empty air)
+            var wallTris = new List<FloraVines.SteepTri>();
+            for (int row = 0; row < 5; row++)
+            {
+                float y0 = row * 6f, y1 = y0 + 6f;
+                var a = new Vector3(0, y0, 0); var b = new Vector3(10, y0, 0);
+                var c = new Vector3(10, y1, 0); var d = new Vector3(0, y1, 0);
+                wallTris.Add(new FloraVines.SteepTri { A = a, B = b, C = c, Normal = Vector3.back, Centre = (a + b + c) / 3f, Colour = Color.white, Area = 30f });
+                wallTris.Add(new FloraVines.SteepTri { A = a, B = c, C = d, Normal = Vector3.back, Centre = (a + c + d) / 3f, Colour = Color.white, Area = 30f });
+            }
+            const float cell = 18f;
+            var grid = new Dictionary<(int, int, int), List<int>>();
+            for (int i = 0; i < wallTris.Count; i++)
+            {
+                var ctr = wallTris[i].Centre;
+                var key = (Mathf.FloorToInt(ctr.x / cell), Mathf.FloorToInt(ctr.y / cell), Mathf.FloorToInt(ctr.z / cell));
+                if (!grid.TryGetValue(key, out var list)) grid[key] = list = new List<int>();
+                list.Add(i);
+            }
+            uint rng = 777u;
+            Assert.IsTrue(FloraVines.TryTraceClimbing(wallTris[0], grid, wallTris, cell, ref rng, out var vine));
+            Assert.That(vine.Points.Count, Is.GreaterThanOrEqualTo(4));
+            foreach (var pt in vine.Points)
+            {
+                Assert.That(pt.y, Is.LessThanOrEqualTo(30.5f), "climbing vine stops at wall top and never floats above it");
+                Assert.That(Mathf.Abs(pt.z - (-.35f)), Is.LessThan(.5f), "climbing vine stays flush against wall surface");
+            }
+
+            // 6. Towns and harbours never grow vines even if they have ornamental trees
+            Assert.That(FloraVines.ShouldPopulate("/map/klyt/klyt00/", 4000, 12), Is.True);
+            Assert.That(FloraVines.ShouldPopulate("/map/ptkl/ptkl13/", 4000, 12), Is.False, "harbour town excluded");
+            Assert.That(FloraVines.ShouldPopulate("/map/luca/luca00/", 4000, 12), Is.False, "city excluded");
+        }
+
+        [Test]
+        public void VinesAndPathDetailSettingsFollowLiveLookAndGraphicsRows()
         {
             var prefs = UserSettings.Current;
-            bool savedLook = prefs.ClassicLook, savedPath = prefs.PathDetail;
+            bool savedLook = prefs.ClassicLook, savedVines = prefs.Vines, savedPath = prefs.PathDetail;
             GameObject? host = null;
             PauseView? view = null;
             try
             {
                 LiveLook.ResetForTest(classic: false, pinned: false);
                 prefs.ClassicLook = false;
+                prefs.Vines = true;
                 prefs.PathDetail = true;
+                Assert.That(FoliageRuntime.VinesEffective(prefs), Is.True);
                 Assert.That(FoliageRuntime.PathDetailEffective(prefs), Is.True);
 
-                host = new GameObject("R12 path options test");
+                host = new GameObject("R12 options test");
                 var ui = host.AddComponent<Ui>();
                 view = new PauseView(new VisualElement(), ui);
                 view.OpenForTest();
@@ -128,24 +206,37 @@ namespace FFXU.Tests.EditMode
                 options.Show(null, null);
                 options.SetCategory(OptionsPanel.GraphicsPage);
 
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GraphicsPage, "Vines", out string vOn), Is.True);
+                Assert.That(vOn, Does.Contain("On"));
                 Assert.That(options.TryRowTextForTest(OptionsPanel.GraphicsPage, "Path detail", out string pOn), Is.True);
                 Assert.That(pOn, Does.Contain("On"));
+
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "Vines", 1), Is.True);
+                Assert.That(prefs.Vines, Is.False);
                 Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "Path detail", 1), Is.True);
                 Assert.That(prefs.PathDetail, Is.False);
 
+                prefs.Vines = true;
                 prefs.PathDetail = true;
                 LiveLook.Toggle("test");
                 options.LookChanged(true);
+                Assert.That(FoliageRuntime.VinesEffective(prefs), Is.False);
                 Assert.That(FoliageRuntime.PathDetailEffective(prefs), Is.False);
-                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GraphicsPage, "Path detail", out bool en, out bool grey), Is.True);
-                Assert.That(en, Is.False, "Path detail disabled in Classic");
-                Assert.That(grey, Is.True, "Path detail greyed in Classic");
+                foreach (var row in new[] { "Vines", "Path detail" })
+                {
+                    Assert.That(options.TryRowEnabledForTest(OptionsPanel.GraphicsPage, row, out bool en, out bool grey), Is.True, row);
+                    Assert.That(en, Is.False, $"{row} disabled in Classic");
+                    Assert.That(grey, Is.True, $"{row} greyed in Classic");
+                }
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "Vines", 1), Is.True);
+                Assert.That(prefs.Vines, Is.True, "Classic blocks Vines mutation");
                 Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "Path detail", 1), Is.True);
                 Assert.That(prefs.PathDetail, Is.True, "Classic blocks Path detail mutation");
             }
             finally
             {
                 prefs.ClassicLook = savedLook;
+                prefs.Vines = savedVines;
                 prefs.PathDetail = savedPath;
                 view?.Dispose();
                 if (host != null) Object.DestroyImmediate(host);
