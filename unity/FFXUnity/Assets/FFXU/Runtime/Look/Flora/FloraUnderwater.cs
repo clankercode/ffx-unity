@@ -68,13 +68,180 @@ namespace FFXU.Runtime.Looks.Flora
         }
 
         /// <summary>
-        /// Scans all opaque, non-water, up-facing triangles below <paramref name="waterLevel"/> inside
-        /// <paramref name="waterArea"/> and scatters sea grass, kelp ribbons, small corals and drifting plant motes.
+        /// Lane B110: maximum vertical thickness (world units) of a flat water plane. Real flat water surfaces across
+        /// all FFX rooms span &lt;= 1 u in Y, whereas distant curved horizon ocean bowls (klyt01 372 u, ptkl01 487 u,
+        /// bsil00 881 u, bsil03 1243 u, lchb04 722 u) curve far above dry land while still passing a pure aspect check.
         /// </summary>
-        public void Build(IReadOnlyList<ClassicLibrary.Part> parts, float waterLevel, Rect waterArea, bool highQuality)
+        internal const float MaxLevelWaterSpanY = 25f;
+
+        /// <summary>True when a water renderer's world bounds describe a flat water surface, not a curved horizon bowl or waterfall.</summary>
+        internal static bool IsLevelWaterBounds(Bounds b) =>
+            b.size.y <= MaxLevelWaterSpanY && b.size.y < .05f * Mathf.Max(b.size.x, b.size.z);
+
+        /// <summary>
+        /// Lane B110: 2D XZ triangle index of a room's flat water meshes, answering whether an actual water surface
+        /// triangle sits vertically above a candidate seabed point with at least <c>minDepth</c> headroom.
+        /// </summary>
+        internal sealed class WaterSurface
+        {
+            private const float CellSize = 40f;
+            private const int MaxCellsPerTriangle = 25;
+
+            private struct Tri
+            {
+                public Vector3 A, B, C;
+                public float MinX, MaxX, MinZ, MaxZ, MaxY;
+                public float InvDet;
+            }
+
+            private readonly List<Tri> _tris = new List<Tri>();
+            private readonly Dictionary<long, List<int>> _cells = new Dictionary<long, List<int>>();
+            private readonly List<int> _large = new List<int>();
+            private float _minX = float.PositiveInfinity, _maxX = float.NegativeInfinity;
+            private float _minZ = float.PositiveInfinity, _maxZ = float.NegativeInfinity;
+            private float _maxY = float.NegativeInfinity;
+
+            internal bool HasTriangles => _tris.Count > 0;
+            internal float MaxY => _maxY;
+
+            private static long CellKey(int cx, int cz) => ((long)cx << 32) ^ (uint)cz;
+
+            internal void AddMesh(Vector3[] vertices, int[] triangles, Matrix4x4 localToWorld)
+            {
+                if (vertices == null || triangles == null) return;
+                for (int t = 0; t + 2 < triangles.Length; t += 3)
+                {
+                    var a = localToWorld.MultiplyPoint3x4(vertices[triangles[t]]);
+                    var b = localToWorld.MultiplyPoint3x4(vertices[triangles[t + 1]]);
+                    var c = localToWorld.MultiplyPoint3x4(vertices[triangles[t + 2]]);
+                    var cross = Vector3.Cross(b - a, c - a);
+                    float len = cross.magnitude;
+                    if (len < 1e-6f || Mathf.Abs(cross.y) < .5f * len) continue;
+                    float det = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z);
+                    if (Mathf.Abs(det) < 1e-6f) continue;
+
+                    float minX = Mathf.Min(a.x, Mathf.Min(b.x, c.x));
+                    float maxX = Mathf.Max(a.x, Mathf.Max(b.x, c.x));
+                    float minZ = Mathf.Min(a.z, Mathf.Min(b.z, c.z));
+                    float maxZ = Mathf.Max(a.z, Mathf.Max(b.z, c.z));
+                    float maxY = Mathf.Max(a.y, Mathf.Max(b.y, c.y));
+
+                    int idx = _tris.Count;
+                    _tris.Add(new Tri
+                    {
+                        A = a, B = b, C = c,
+                        MinX = minX, MaxX = maxX, MinZ = minZ, MaxZ = maxZ, MaxY = maxY,
+                        InvDet = 1f / det,
+                    });
+                    if (minX < _minX) _minX = minX;
+                    if (maxX > _maxX) _maxX = maxX;
+                    if (minZ < _minZ) _minZ = minZ;
+                    if (maxZ > _maxZ) _maxZ = maxZ;
+                    if (maxY > _maxY) _maxY = maxY;
+
+                    int x0 = Mathf.FloorToInt(minX / CellSize), x1 = Mathf.FloorToInt(maxX / CellSize);
+                    int z0 = Mathf.FloorToInt(minZ / CellSize), z1 = Mathf.FloorToInt(maxZ / CellSize);
+                    long span = (long)(x1 - x0 + 1) * (z1 - z0 + 1);
+                    if (span > MaxCellsPerTriangle)
+                    {
+                        _large.Add(idx);
+                    }
+                    else
+                    {
+                        for (int cx = x0; cx <= x1; cx++)
+                            for (int cz = z0; cz <= z1; cz++)
+                            {
+                                long key = CellKey(cx, cz);
+                                if (!_cells.TryGetValue(key, out var list))
+                                {
+                                    list = new List<int>(4);
+                                    _cells.Add(key, list);
+                                }
+                                list.Add(idx);
+                            }
+                    }
+                }
+            }
+
+            internal bool TryWaterAbove(float x, float y, float z, float minDepth, out float waterY)
+            {
+                waterY = 0f;
+                if (_tris.Count == 0 || x < _minX || x > _maxX || z < _minZ || z > _maxZ || y > _maxY - minDepth)
+                    return false;
+                float minRequired = y + minDepth;
+                float best = float.PositiveInfinity;
+                bool found = false;
+
+                int cx = Mathf.FloorToInt(x / CellSize), cz = Mathf.FloorToInt(z / CellSize);
+                if (_cells.TryGetValue(CellKey(cx, cz), out var cell))
+                    TestList(cell, x, z, minRequired, ref best, ref found);
+                if (_large.Count > 0)
+                    TestList(_large, x, z, minRequired, ref best, ref found);
+
+                if (found) waterY = best;
+                return found;
+            }
+
+            private void TestList(List<int> list, float x, float z, float minRequired, ref float best, ref bool found)
+            {
+                const float eps = -1e-4f;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var tr = _tris[list[i]];
+                    if (tr.MaxY < minRequired || x < tr.MinX || x > tr.MaxX || z < tr.MinZ || z > tr.MaxZ) continue;
+                    float px = x - tr.A.x, pz = z - tr.A.z;
+                    float bx = tr.B.x - tr.A.x, bz = tr.B.z - tr.A.z;
+                    float cx = tr.C.x - tr.A.x, cz = tr.C.z - tr.A.z;
+                    float u = (px * cz - cx * pz) * tr.InvDet;
+                    if (u < eps) continue;
+                    float v = (bx * pz - px * bz) * tr.InvDet;
+                    if (v < eps || u + v > 1f - eps) continue;
+                    float w = 1f - u - v;
+                    float wy = w * tr.A.y + u * tr.B.y + v * tr.C.y;
+                    if (wy >= minRequired && wy < best)
+                    {
+                        best = wy;
+                        found = true;
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Scans all opaque, non-water, up-facing triangles below <paramref name="waterLevel"/> inside
+        /// <paramref name="waterArea"/> (and under an actual water surface triangle when <paramref name="waterSurface"/>
+        /// is supplied or water meshes exist in <paramref name="parts"/>) and scatters sea grass, kelp ribbons,
+        /// small corals and drifting plant motes.
+        /// </summary>
+        public void Build(IReadOnlyList<ClassicLibrary.Part> parts, float waterLevel, Rect waterArea, bool highQuality,
+            WaterSurface? waterSurface = null)
         {
             Clear();
-            if (parts == null || parts.Count == 0 || waterArea.width <= 1f || waterArea.height <= 1f) return;
+            if (parts == null || parts.Count == 0) return;
+            if (waterSurface == null)
+            {
+                WaterSurface? built = null;
+                foreach (var p in parts)
+                {
+                    var r = p.Renderer;
+                    if (r == null || p.Mesh == null || !p.Mesh.isReadable) continue;
+                    if (!IsLevelWaterBounds(r.bounds)) continue;
+                    var shared = r.sharedMaterials;
+                    Vector3[]? wv = null;
+                    for (int s = 0; s < p.Mesh.subMeshCount && s < shared.Length; s++)
+                    {
+                        var m = shared[s];
+                        if (m == null || m.shader == null || m.shader.name != "FFXU/Classic/Water") continue;
+                        wv ??= p.Mesh.vertices;
+                        built ??= new WaterSurface();
+                        built.AddMesh(wv, p.Mesh.GetTriangles(s), r.localToWorldMatrix);
+                    }
+                }
+                if (built != null && built.HasTriangles) waterSurface = built;
+            }
+            if (waterSurface == null && (waterArea.width <= 1f || waterArea.height <= 1f)) return;
+            if (waterSurface != null && !waterSurface.HasTriangles) return;
+            float maxWaterY = waterSurface != null ? waterSurface.MaxY : waterLevel;
 
             var grassList = new List<SeaItem>();
             var kelpList = new List<SeaItem>();
@@ -96,7 +263,7 @@ namespace FFXU.Runtime.Looks.Flora
                 var r = p.Renderer;
                 if (r == null || p.Mesh == null || !p.Mesh.isReadable) continue;
                 var b = r.bounds;
-                if (b.min.y > waterLevel - 2.5f) continue;
+                if (b.min.y > maxWaterY - 2.5f) continue;
                 var shared = r.sharedMaterials;
                 Vector3[]? verts = null, norms = null;
                 Color[]? cols = null;
@@ -113,10 +280,10 @@ namespace FFXU.Runtime.Looks.Flora
                     cols ??= p.Mesh.colors;
                     var tris = p.Mesh.GetTriangles(s);
                     var matCol = m.HasProperty("_MaterialColour") ? m.GetVector("_MaterialColour") : Vector4.one;
-                    float area = SeabedArea(verts, tris, norms, toWorld, waterLevel, waterArea);
+                    float area = SeabedArea(verts, tris, norms, toWorld, waterLevel, waterArea, waterSurface);
                     if (area <= 0f) continue;
                     above ??= VerticesAbove(parts, waterLevel);
-                    float mirrored = MirroredShare(verts, norms, tris, toWorld, waterLevel, waterArea, above);
+                    float mirrored = MirroredShare(verts, norms, tris, toWorld, waterLevel, waterArea, above, waterSurface);
                     bool reflection = mirrored >= ReflectionShare;
                     if (SeabedLog) LogSeabedPart(p, r, s, verts, norms, tris, toWorld, waterLevel, area, mirrored, reflection);
                     if (reflection) continue;
@@ -134,7 +301,7 @@ namespace FFXU.Runtime.Looks.Flora
 
             foreach (var src in seabed)
             {
-                ScatterSeabed(src.V, src.C, src.N, src.Tris, src.M, src.MatCol, waterLevel, waterArea,
+                ScatterSeabed(src.V, src.C, src.N, src.Tris, src.M, src.MatCol, waterLevel, waterArea, waterSurface,
                     grassDensity, kelpDensity, coralDensity, moteDensity, grassList, kelpList, coralList, moteList,
                     maxGrass, maxKelp, maxCoral, maxMotes);
             }
@@ -172,10 +339,20 @@ namespace FFXU.Runtime.Looks.Flora
 
         /// <summary>Lane B83: thread-safe worker computation of underwater flora over pre-extracted parts.</summary>
         internal static BuiltData ComputeData(
-            IReadOnlyList<ExtractedSeabedPart> parts, float waterLevel, Rect waterArea, bool highQuality)
+            IReadOnlyList<ExtractedSeabedPart> parts, float waterLevel, Rect waterArea, bool highQuality,
+            WaterSurface? waterSurface = null)
         {
             var result = new BuiltData();
-            if (parts == null || parts.Count == 0 || waterArea.width <= 1f || waterArea.height <= 1f) return result;
+            if (parts == null || parts.Count == 0) return result;
+            if (waterSurface != null)
+            {
+                if (!waterSurface.HasTriangles) return result;
+            }
+            else if (waterArea.width <= 1f || waterArea.height <= 1f)
+            {
+                return result;
+            }
+            float maxWaterY = waterSurface != null ? waterSurface.MaxY : waterLevel;
 
             var grassList = new List<SeaItem>();
             var kelpList = new List<SeaItem>();
@@ -194,11 +371,11 @@ namespace FFXU.Runtime.Looks.Flora
             for (int pi = 0; pi < parts.Count; pi++)
             {
                 var p = parts[pi];
-                if (p.MinY > waterLevel - 2.5f || p.OpaqueSubmeshes.Count == 0) continue;
+                if (p.MinY > maxWaterY - 2.5f || p.OpaqueSubmeshes.Count == 0) continue;
                 for (int si = 0; si < p.OpaqueSubmeshes.Count; si++)
                 {
                     var sub = p.OpaqueSubmeshes[si];
-                    float area = SeabedArea(p.Verts, sub.Tris, p.Norms, p.ToWorld, waterLevel, waterArea);
+                    float area = SeabedArea(p.Verts, sub.Tris, p.Norms, p.ToWorld, waterLevel, waterArea, waterSurface);
                     if (area <= 0f) continue;
                     if (above == null)
                     {
@@ -210,7 +387,7 @@ namespace FFXU.Runtime.Looks.Flora
                             AddAbove(above, ap.Verts, ap.ToWorld, waterLevel);
                         }
                     }
-                    float mirrored = MirroredShare(p.Verts, p.Norms, sub.Tris, p.ToWorld, waterLevel, waterArea, above);
+                    float mirrored = MirroredShare(p.Verts, p.Norms, sub.Tris, p.ToWorld, waterLevel, waterArea, above, waterSurface);
                     if (mirrored >= ReflectionShare) continue;
                     totalArea += area;
                     seabed.Add((p.Verts, p.Norms, p.Cols, sub.Tris, p.ToWorld, sub.MatCol));
@@ -226,7 +403,7 @@ namespace FFXU.Runtime.Looks.Flora
 
             foreach (var src in seabed)
             {
-                ScatterSeabed(src.V, src.C, src.N, src.Tris, src.M, src.MatCol, waterLevel, waterArea,
+                ScatterSeabed(src.V, src.C, src.N, src.Tris, src.M, src.MatCol, waterLevel, waterArea, waterSurface,
                     grassDensity, kelpDensity, coralDensity, moteDensity, grassList, kelpList, coralList, moteList,
                     maxGrass, maxKelp, maxCoral, maxMotes);
             }
@@ -311,7 +488,7 @@ namespace FFXU.Runtime.Looks.Flora
         /// plants grew); its triangles mirror the banks vertex for vertex. A real seabed mirrors onto nothing.
         /// </summary>
         internal static float MirroredShare(Vector3[] vertices, Vector3[]? normals, int[] triangles, Matrix4x4 localToWorld,
-            float waterLevel, Rect waterArea, HashSet<long> above)
+            float waterLevel, Rect waterArea, HashSet<long> above, WaterSurface? waterSurface = null)
         {
             if (above.Count == 0) return 0f;
             bool hasNorm = normals != null && normals.Length == vertices.Length;
@@ -320,10 +497,10 @@ namespace FFXU.Runtime.Looks.Flora
             for (int t = 0; t + 2 < triangles.Length; t += 3)
             {
                 if (!SeabedTriangle(vertices, triangles, t, hasNorm ? normals : null, localToWorld, nm, waterLevel, waterArea,
-                        out var a, out var b, out var c, out _)) continue;
+                        out var a, out var b, out var c, out _, waterSurface, out float localWaterY)) continue;
                 seabed++;
-                if (NearAbove(above, Mirror(a, waterLevel)) && NearAbove(above, Mirror(b, waterLevel))
-                    && NearAbove(above, Mirror(c, waterLevel))) mirrored++;
+                if (NearAbove(above, Mirror(a, localWaterY)) && NearAbove(above, Mirror(b, localWaterY))
+                    && NearAbove(above, Mirror(c, localWaterY))) mirrored++;
             }
             return seabed == 0 ? 0f : mirrored / (float)seabed;
         }
@@ -366,7 +543,7 @@ namespace FFXU.Runtime.Looks.Flora
         }
 
         private static float SeabedArea(Vector3[] vertices, int[] triangles, Vector3[] normals, Matrix4x4 localToWorld,
-            float waterLevel, Rect waterArea)
+            float waterLevel, Rect waterArea, WaterSurface? waterSurface = null)
         {
             float area = 0f;
             bool hasNorm = normals != null && normals.Length == vertices.Length;
@@ -375,25 +552,56 @@ namespace FFXU.Runtime.Looks.Flora
             for (int t = 0; t + 2 < triangles.Length; t += 3)
             {
                 if (!SeabedTriangle(vertices, triangles, t, hasNorm ? normals : null, localToWorld, nm, waterLevel, waterArea,
-                        out _, out _, out _, out float a)) continue;
-                area += a * invUnit2;
+                        out var a, out var b, out var c, out float aWorld, waterSurface, out _)) continue;
+                if (waterSurface != null)
+                {
+                    var mid = (a + b + c) * (1f / 3f);
+                    int under = 0;
+                    if (waterSurface.TryWaterAbove(mid.x, mid.y, mid.z, 4.5f, out _)) under++;
+                    if (waterSurface.TryWaterAbove(a.x, a.y, a.z, 4.5f, out _)) under++;
+                    if (waterSurface.TryWaterAbove(b.x, b.y, b.z, 4.5f, out _)) under++;
+                    if (waterSurface.TryWaterAbove(c.x, c.y, c.z, 4.5f, out _)) under++;
+                    if (under == 0) continue;
+                    aWorld *= under * 0.25f;
+                }
+                area += aWorld * invUnit2;
             }
             return area;
         }
 
         internal static bool SeabedTriangle(Vector3[] vertices, int[] triangles, int t, Vector3[]? normals,
             Matrix4x4 localToWorld, Matrix4x4 normalMatrix, float waterLevel, Rect waterArea,
-            out Vector3 a, out Vector3 b, out Vector3 c, out float worldArea)
+            out Vector3 a, out Vector3 b, out Vector3 c, out float worldArea) =>
+            SeabedTriangle(vertices, triangles, t, normals, localToWorld, normalMatrix, waterLevel, waterArea,
+                out a, out b, out c, out worldArea, null, out _);
+
+        internal static bool SeabedTriangle(Vector3[] vertices, int[] triangles, int t, Vector3[]? normals,
+            Matrix4x4 localToWorld, Matrix4x4 normalMatrix, float waterLevel, Rect waterArea,
+            out Vector3 a, out Vector3 b, out Vector3 c, out float worldArea,
+            WaterSurface? waterSurface, out float localWaterY)
         {
             int i0 = triangles[t], i1 = triangles[t + 1], i2 = triangles[t + 2];
             a = localToWorld.MultiplyPoint3x4(vertices[i0]);
             b = localToWorld.MultiplyPoint3x4(vertices[i1]);
             c = localToWorld.MultiplyPoint3x4(vertices[i2]);
             worldArea = 0f;
-            float avgY = (a.y + b.y + c.y) * (1f / 3f);
-            if (avgY > waterLevel - 4.5f) return false;
+            localWaterY = waterLevel;
             var mid = (a + b + c) * (1f / 3f);
-            if (!waterArea.Contains(new Vector2(mid.x, mid.z))) return false;
+            if (waterSurface != null)
+            {
+                float minY = Mathf.Min(a.y, Mathf.Min(b.y, c.y));
+                if (minY > waterSurface.MaxY - 4.5f) return false;
+                if (!waterSurface.TryWaterAbove(mid.x, mid.y, mid.z, 4.5f, out localWaterY)
+                    && !waterSurface.TryWaterAbove(a.x, a.y, a.z, 4.5f, out localWaterY)
+                    && !waterSurface.TryWaterAbove(b.x, b.y, b.z, 4.5f, out localWaterY)
+                    && !waterSurface.TryWaterAbove(c.x, c.y, c.z, 4.5f, out localWaterY))
+                    return false;
+            }
+            else
+            {
+                if (mid.y > waterLevel - 4.5f) return false;
+                if (!waterArea.Contains(new Vector2(mid.x, mid.z))) return false;
+            }
             var cross = Vector3.Cross(b - a, c - a);
             float len = cross.magnitude;
             if (len < 1e-6f) return false;
@@ -410,7 +618,7 @@ namespace FFXU.Runtime.Looks.Flora
         }
 
         private static void ScatterSeabed(Vector3[] vertices, Color[] colours, Vector3[] normals, int[] triangles,
-            Matrix4x4 localToWorld, Vector4 matCol, float waterLevel, Rect waterArea,
+            Matrix4x4 localToWorld, Vector4 matCol, float waterLevel, Rect waterArea, WaterSurface? waterSurface,
             float grassDensity, float kelpDensity, float coralDensity, float moteDensity,
             List<SeaItem> grassList, List<SeaItem> kelpList, List<SeaItem> coralList, List<SeaItem> moteList,
             int maxGrass, int maxKelp, int maxCoral, int maxMotes)
@@ -422,7 +630,7 @@ namespace FFXU.Runtime.Looks.Flora
             for (int t = 0; t + 2 < triangles.Length; t += 3)
             {
                 if (!SeabedTriangle(vertices, triangles, t, hasNorm ? normals : null, localToWorld, nm, waterLevel, waterArea,
-                        out var a, out var b, out var c, out float worldArea)) continue;
+                        out var a, out var b, out var c, out float worldArea, waterSurface, out _)) continue;
                 float areaM2 = worldArea * invUnit2;
                 var centre = (a + b + c) * (1f / 3f);
                 uint state = FloraRng.SeedAt(centre, t + 911);
@@ -439,7 +647,12 @@ namespace FFXU.Runtime.Looks.Flora
                         float r1 = Mathf.Sqrt(FloraRng.Next(ref state)), r2 = FloraRng.Next(ref state);
                         float wa = 1f - r1, wb = r1 * (1f - r2), wc = r1 * r2;
                         var pos = a * wa + b * wb + c * wc;
-                        float depthUnder = waterLevel - pos.y;
+                        float localWaterY = waterLevel;
+                        if (waterSurface != null)
+                        {
+                            if (!waterSurface.TryWaterAbove(pos.x, pos.y, pos.z, 4.5f, out localWaterY)) continue;
+                        }
+                        float depthUnder = localWaterY - pos.y;
                         if (depthUnder < 4.5f) continue;
                         float seed = FloraRng.Next(ref state);
                         float bedNoise = FloraRng.PatchNoise(pos.x, pos.z, .016f, 23);
