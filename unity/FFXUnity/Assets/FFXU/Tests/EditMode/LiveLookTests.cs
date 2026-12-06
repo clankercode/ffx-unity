@@ -580,5 +580,87 @@ namespace FFXU.Tests
                 if (host != null) UnityEngine.Object.DestroyImmediate(host);
             }
         }
+
+        // ---- lane B86: F7 status toast ------------------------------------------------------------------------------
+
+        [Test]
+        public void LookToastFormatsClassicRemasteredAndPinnedMessages()
+        {
+            Assert.That(LookToast.Message(classic: false, pinned: false), Is.EqualTo("Look: Remastered"));
+            Assert.That(LookToast.Message(classic: true, pinned: false), Is.EqualTo("Look: Classic"));
+            Assert.That(LookToast.Message(classic: true, pinned: true), Is.EqualTo("Look: Classic (set by the command line)"));
+            Assert.That(LookToast.Message(classic: false, pinned: true), Is.EqualTo("Look: Remastered (set by the command line)"));
+            Assert.That(LookToast.KeyHint, Is.EqualTo("F7"));
+        }
+
+        [Test]
+        public void LookToastReplacesOnSecondPressAndHidesAfterDuration()
+        {
+            var parent = new VisualElement();
+            var toast = new LookToast(parent);
+            Assert.That(toast.Shown, Is.False);
+            Assert.That(toast.Text, Is.Empty);
+            Assert.That(toast.Key, Is.EqualTo("F7"));
+            Assert.That(toast.Host.childCount, Is.EqualTo(1));
+
+            // First press: Classic
+            toast.Show(classic: true, pinned: false, now: 10.0);
+            Assert.That(toast.Shown, Is.True);
+            Assert.That(toast.Text, Is.EqualTo("Look: Classic"));
+            Assert.That(toast.Host.childCount, Is.EqualTo(1), "single toast box, no stack");
+
+            // Still up before expiry
+            toast.Tick(11.0);
+            Assert.That(toast.Shown, Is.True);
+
+            // Second press while still showing: replaces text in place and extends the timer
+            toast.Show(classic: false, pinned: false, now: 11.2);
+            Assert.That(toast.Shown, Is.True);
+            Assert.That(toast.Text, Is.EqualTo("Look: Remastered"));
+            Assert.That(toast.Host.childCount, Is.EqualTo(1), "second press replaces, never stacks");
+
+            // Past the first press's deadline (12.0), still showing because the second press reset the timer to 13.2
+            toast.Tick(12.5);
+            Assert.That(toast.Shown, Is.True);
+            Assert.That(toast.Text, Is.EqualTo("Look: Remastered"));
+
+            // At the second press's deadline (13.2), hides
+            toast.Tick(13.2);
+            Assert.That(toast.Shown, Is.False);
+            Assert.That(toast.Text, Is.Empty);
+
+            // Pinned press: shows command-line status and hides after DurationSeconds
+            toast.Show(classic: true, pinned: true, now: 20.0);
+            Assert.That(toast.Shown, Is.True);
+            Assert.That(toast.Text, Is.EqualTo("Look: Classic (set by the command line)"));
+            Assert.That(toast.Host.childCount, Is.EqualTo(1));
+
+            toast.Show(classic: false, pinned: true, now: 20.5);
+            Assert.That(toast.Shown, Is.True);
+            Assert.That(toast.Text, Is.EqualTo("Look: Remastered (set by the command line)"));
+            Assert.That(toast.Host.childCount, Is.EqualTo(1));
+
+            toast.Tick(22.5);
+            Assert.That(toast.Shown, Is.False);
+        }
+
+        [Test]
+        public void LookToastAllocatesNothingWhileShowing()
+        {
+            var parent = new VisualElement();
+            var toast = new LookToast(parent);
+            // Warm up all three accent branches and both Show/Tick paths
+            toast.Show(classic: true, pinned: false, now: 1.0);
+            toast.Show(classic: false, pinned: false, now: 1.1);
+            toast.Show(classic: true, pinned: true, now: 1.2);
+            toast.Tick(1.5);
+            toast.Tick(5.0);
+
+            toast.Show(classic: true, pinned: false, now: 10.0);
+            long beforeTick = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 120; i++) toast.Tick(10.0 + i * 0.01);
+            long tickBytes = GC.GetAllocatedBytesForCurrentThread() - beforeTick;
+            Assert.That(tickBytes, Is.Zero, "steady display frames allocate nothing");
+        }
     }
 }
