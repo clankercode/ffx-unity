@@ -34,6 +34,8 @@ namespace FFXU.Runtime
         private TextureAnimations? _animations;
         private ClassicLibrary? _lib;
         internal TextureAnimations? Animations => _animations;
+        /// <summary>Lane B11: true while this room has 2D painted layers (so CutsceneCap stays off).</summary>
+        internal bool HasLayers => _layers.Count > 0;
         internal bool Ready(string level) => level == _ready;
         /// <summary>
         /// Lane B19: the layers of <paramref name="level"/> are still imported or read, or are read and not shown yet.
@@ -79,6 +81,16 @@ namespace FFXU.Runtime
             if (scaleX >= 1f - 1e-4f) return false;
             var (leftX, rightX) = PaintingBoundsNdcFromScale(scaleX, shiftX);
             return leftX > -1f || rightX < 1f;
+        }
+        /// <summary>Lane B11: the painting's vertical clip-space edges (bottomY, topY) from <see cref="LayerWindow(GameStateView.CameraFrame, float)"/>.</summary>
+        internal static (float BottomY, float TopY) PaintingVerticalBoundsNdc(Vector4 window) =>
+            ((-1f + window.w) * window.y + window.x, (1f + window.w) * window.y + window.x);
+        /// <summary>Lane B11: true when side strips (Hor+) or top/bottom strips (Vert- below 4:3) are exposed outside the painting.</summary>
+        internal static bool NeedsFill(float windowAspect, Vector4 window)
+        {
+            if (NeedsSideFill(windowAspect, window.z)) return true;
+            var (bottomY, topY) = PaintingVerticalBoundsNdc(window);
+            return bottomY > -1f + 1e-4f || topY < 1f - 1e-4f;
         }
         /// <summary>
         /// Maps a 2D layer PS2 pixel (<paramref name="px"/> in 0..512, <paramref name="py"/> in 0..448) to logical
@@ -180,10 +192,11 @@ namespace FFXU.Runtime
                 r.enabled = on;
                 if (on) _visible.Add(r);
             }
-            if (_visible.Count > 0 && NeedsSideFill(aspect, c.Shift.x))
+            if (_visible.Count > 0 && NeedsFill(aspect, window))
             {
+                var (bottomY, topY) = PaintingVerticalBoundsNdc(window);
                 _sideFill ??= RoomSideFill.Create();
-                _sideFill?.SetActive(_visible, scaleX, window);
+                _sideFill?.SetActive(_visible, scaleX, window, bottomY, topY);
             }
             else _sideFill?.SetInactive();
         }

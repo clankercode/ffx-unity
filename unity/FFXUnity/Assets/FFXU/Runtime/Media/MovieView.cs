@@ -370,7 +370,9 @@ namespace FFXU.Runtime.Media
                 {
                     // one 48×27 blit per decoded frame (bilinear), the only cost of the fill
                     if (_fillSmall == null) { _fillSmall = new RenderTexture(48, 27, 0, RenderTextureFormat.ARGB32) { name = "FFXU movie fill" }; _fillSmall.Create(); }
+                    var prevActive = RenderTexture.active;
                     Graphics.Blit(_video.texture, _fillSmall);
+                    RenderTexture.active = prevActive;
                     _fill.image = _fillSmall;
                     _fillFrame = _video.frame;
                 }
