@@ -26,12 +26,14 @@ namespace FFXU.Runtime.Looks
         /// <summary>Number of characters with ground shadows prepared this frame.</summary>
         public static int CasterCount { get; private set; }
 
-        /// <summary>Diagnostics/checks: frames the pass actually rendered and boxes drawn.</summary>
+        /// <summary>Diagnostics/checks: frames the pass actually rendered, boxes drawn, and shape cache hits/rebuilds.</summary>
         public static long FramesDrawn { get; private set; }
         public static long BoxesDrawn { get; private set; }
+        public static long ShapesRebuilt { get; private set; }
+        public static long ShapesReused { get; private set; }
 
         /// <summary>Resets diagnostic counters (used by self-tests between phases).</summary>
-        public static void ResetCounters() { FramesDrawn = 0; BoxesDrawn = 0; }
+        public static void ResetCounters() { FramesDrawn = 0; BoxesDrawn = 0; ShapesRebuilt = 0; ShapesReused = 0; }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -42,10 +44,54 @@ namespace FFXU.Runtime.Looks
             go.AddComponent<Driver>();
         }
 
-        private struct Caster
+        private sealed class CasterCache
         {
+            public ClassicLibrary.Instance? Model;
+            public Transform? Root;
+            public GroundShadowBoneSelection Selection;
+            public Transform? FootL, FootR, PelvisA, PelvisB, TorsoA, TorsoB, HeadA, HeadB, Top;
+            public bool SkeletonSampled;
+            public int ResampleAttempts;
+            public readonly List<Renderer> Renderers = new List<Renderer>(8);
+            public bool RenderersCached;
+
+            public bool HasShape;
+            public bool HasBox;
+            public long Decoded = long.MinValue;
+            public Vector3 RootPos;
+            public Vector3 RootRight;
+            public Vector3 RootUp;
+            public Vector3 RootScale;
+            public Vector3 LightTravel;
             public GroundShadowShape Shape;
             public GroundShadowBox Box;
+
+            public readonly MaterialPropertyBlock Block = new MaterialPropertyBlock();
+            public bool BlockValid;
+            public float BlockFade = -1f;
+            public float BlockDirStrength = -1f;
+            public float BlockContactStrength = -1f;
+
+            public void ResetModel(ClassicLibrary.Instance? model, Transform root)
+            {
+                Model = model;
+                Root = root;
+                Selection = default;
+                FootL = FootR = PelvisA = PelvisB = TorsoA = TorsoB = HeadA = HeadB = Top = null;
+                SkeletonSampled = false;
+                ResampleAttempts = 0;
+                Renderers.Clear();
+                RenderersCached = false;
+                HasShape = false;
+                HasBox = false;
+                Decoded = long.MinValue;
+                BlockValid = false;
+            }
+        }
+
+        private struct Caster
+        {
+            public CasterCache Cache;
             public float Fade;
         }
 
@@ -53,6 +99,7 @@ namespace FFXU.Runtime.Looks
         {
             public ushort Slot;
             public Transform Root;
+            public Vector3 RootPos;
             public float DistanceSq;
             public float Alpha;
         }
@@ -76,13 +123,13 @@ namespace FFXU.Runtime.Looks
             private readonly bool _cliDisabled = GameSettings.Flag("no-blob-shadows");
             private readonly Caster[] _casters = new Caster[GroundShadowRule.MaxCasters];
             private readonly Candidate[] _candidates = new Candidate[64];
+            private readonly Dictionary<ushort, CasterCache> _cache = new Dictionary<ushort, CasterCache>(32);
             private readonly List<Transform> _bones = new List<Transform>(96);
             private readonly List<int> _parents = new List<int>(96);
             private readonly List<int> _elements = new List<int>(96);
             private readonly List<Matrix4x4> _rests = new List<Matrix4x4>(96);
             private readonly List<Vector3> _bonePositions = new List<Vector3>(96);
             private readonly List<Renderer> _renderers = new List<Renderer>(16);
-            private readonly MaterialPropertyBlock _block = new MaterialPropertyBlock();
 
             private Material? _material;
             private Mesh? _box;
@@ -118,6 +165,14 @@ namespace FFXU.Runtime.Looks
                 GroundShadowRule.ShouldCast(0, true, 1f, 0, -1, "warm");
                 GroundShadowRule.DistanceFade(100f);
                 var shape = GroundShadowRule.BuildShape(Vector3.zero, Vector3.right, _bonePositions, null);
+                var sel = GroundShadowRule.SelectSampledBones(Vector3.zero, Vector3.right, _bonePositions);
+                GroundShadowRule.BuildShapeFromSampled(
+                    Vector3.zero, Vector3.right, sel,
+                    true, _bonePositions[1], true, _bonePositions[2],
+                    true, _bonePositions[3], true, _bonePositions[4],
+                    true, _bonePositions[5], true, _bonePositions[5]);
+                GroundShadowRule.ShouldRebuildShape(true, 1, 1, Vector3.zero, Vector3.zero, Vector3.right, Vector3.right, Vector3.up, Vector3.up, Vector3.one, Vector3.one);
+                GroundShadowRule.ShouldRebuildBox(true, false, _travel, _travel);
                 GroundShadowRule.BuildBox(shape, _travel);
                 GroundShadowRule.RoomStrengths(new ShadowLight(_travel, _strength), out _, out _);
                 _bonePositions.Clear();
@@ -128,6 +183,8 @@ namespace FFXU.Runtime.Looks
                 SetRegistered(false);
                 Active = false;
                 CasterCount = 0;
+                _cache.Clear();
+                _level = "";
                 if (_material != null) Destroy(_material);
                 if (_box != null) Destroy(_box);
                 _material = null;
@@ -191,6 +248,11 @@ namespace FFXU.Runtime.Looks
                             break;
                         }
                     }
+                    if (host == null || !host.Started || world == null || string.IsNullOrEmpty(world.MapLevel))
+                    {
+                        _cache.Clear();
+                        _level = "";
+                    }
                     _count = 0;
                     Active = false;
                     CasterCount = 0;
@@ -213,6 +275,7 @@ namespace FFXU.Runtime.Looks
                     _level = world.MapLevel;
                     _travel = wantLight.Travel;
                     _strength = wantLight.Strength;
+                    _cache.Clear();
                 }
                 else
                 {
@@ -235,7 +298,8 @@ namespace FFXU.Runtime.Looks
                         continue;
                     var root = world.ActorRoot(actor.Slot);
                     if (root == null || !root.gameObject.activeInHierarchy) continue;
-                    float distSq = (root.position - camPos).sqrMagnitude;
+                    Vector3 rootPos = root.position;
+                    float distSq = (rootPos - camPos).sqrMagnitude;
                     if (distSq >= maxDistSq) continue;
                     if (candCount < _candidates.Length)
                     {
@@ -243,6 +307,7 @@ namespace FFXU.Runtime.Looks
                         {
                             Slot = actor.Slot,
                             Root = root,
+                            RootPos = rootPos,
                             DistanceSq = distSq,
                             Alpha = Mathf.Clamp01(actor.Alpha),
                         };
@@ -265,6 +330,7 @@ namespace FFXU.Runtime.Looks
                     }
                 }
 
+                long decoded = host.View.Decoded;
                 int take = Math.Min(candCount, GroundShadowRule.MaxCasters);
                 int built = 0;
                 for (int i = 0; i < take; i++)
@@ -274,37 +340,168 @@ namespace FFXU.Runtime.Looks
                     float fade = distFade * cand.Alpha;
                     if (fade <= 0.005f) continue;
 
-                    _bonePositions.Clear();
-                    if (world.Skeleton(cand.Slot, _bones, _parents, _elements, _rests) && _bones.Count > 0)
+                    var model = world.ActorModel(cand.Slot);
+                    if (!_cache.TryGetValue(cand.Slot, out var entry))
                     {
-                        for (int b = 0; b < _bones.Count; b++)
+                        entry = new CasterCache();
+                        _cache[cand.Slot] = entry;
+                    }
+                    if (!ReferenceEquals(entry.Model, model) || entry.Root != cand.Root)
+                        entry.ResetModel(model, cand.Root);
+
+                    Vector3 rootPos = cand.RootPos;
+                    Vector3 rootRight = cand.Root.right;
+                    Vector3 rootUp = cand.Root.up;
+                    Vector3 rootScale = cand.Root.localScale;
+                    bool forceRebuild = world.OverrideOf(cand.Slot) != null;
+
+                    bool needsSample = !entry.SkeletonSampled
+                        || ((!entry.Selection.Valid || entry.FootL == null || entry.FootR == null)
+                            && entry.ResampleAttempts < 8
+                            && entry.Decoded != decoded);
+
+                    bool rebuildShape = needsSample || GroundShadowRule.ShouldRebuildShape(
+                        entry.HasShape, entry.Decoded, decoded,
+                        entry.RootPos, rootPos, entry.RootRight, rootRight, entry.RootUp, rootUp, entry.RootScale, rootScale, forceRebuild);
+
+                    if (rebuildShape)
+                    {
+                        if (needsSample)
+                            SampleCasterModel(world, cand.Slot, rootPos, rootRight, entry);
+
+                        if (entry.Selection.Valid)
                         {
-                            var bt = _bones[b];
-                            if (bt != null) _bonePositions.Add(bt.position);
+                            entry.Shape = BuildFromCachedBones(rootPos, rootRight, entry);
                         }
+                        else
+                        {
+                            Bounds? fallback = ReadFallbackBounds(world, cand.Slot, entry);
+                            entry.Shape = GroundShadowRule.BuildShape(rootPos, rootRight, null, fallback);
+                        }
+                        entry.Decoded = decoded;
+                        entry.RootPos = rootPos;
+                        entry.RootRight = rootRight;
+                        entry.RootUp = rootUp;
+                        entry.RootScale = rootScale;
+                        entry.HasShape = true;
+                        entry.BlockValid = false;
+                        ShapesRebuilt++;
+                    }
+                    else
+                    {
+                        ShapesReused++;
                     }
 
-                    Bounds? fallback = null;
-                    if (_bonePositions.Count < 4)
+                    bool rebuildBox = GroundShadowRule.ShouldRebuildBox(entry.HasBox, rebuildShape, entry.LightTravel, _travel);
+                    if (rebuildBox)
                     {
-                        _renderers.Clear();
-                        if (world.Renderers(cand.Slot, _renderers) && _renderers.Count > 0)
-                        {
-                            var combined = _renderers[0].bounds;
-                            for (int r = 1; r < _renderers.Count; r++) combined.Encapsulate(_renderers[r].bounds);
-                            fallback = combined;
-                        }
+                        entry.Box = GroundShadowRule.BuildBox(entry.Shape, _travel);
+                        entry.LightTravel = _travel;
+                        entry.HasBox = true;
+                        entry.BlockValid = false;
                     }
 
-                    var shape = GroundShadowRule.BuildShape(cand.Root.position, cand.Root.right, _bonePositions, fallback);
-                    var box = GroundShadowRule.BuildBox(shape, _travel);
-                    _casters[built++] = new Caster { Shape = shape, Box = box, Fade = fade };
+                    _casters[built++] = new Caster { Cache = entry, Fade = fade };
                 }
 
                 _count = built;
                 CasterCount = built;
                 Active = built > 0;
                 SetRegistered(built > 0);
+            }
+
+            private void SampleCasterModel(StateView3D world, ushort slot, Vector3 rootPos, Vector3 rootRight, CasterCache entry)
+            {
+                entry.SkeletonSampled = true;
+                entry.ResampleAttempts++;
+                _bonePositions.Clear();
+                if (world.Skeleton(slot, _bones, _parents, _elements, _rests) && _bones.Count > 0)
+                {
+                    for (int b = 0; b < _bones.Count; b++)
+                    {
+                        var bt = _bones[b];
+                        _bonePositions.Add(bt != null ? bt.position : new Vector3(float.NaN, float.NaN, float.NaN));
+                    }
+                    var sel = GroundShadowRule.SelectSampledBones(rootPos, rootRight, _bonePositions);
+                    if (sel.Valid && (!entry.Selection.Valid || (sel.FootL >= 0 && sel.FootR >= 0)))
+                    {
+                        entry.Selection = sel;
+                        entry.FootL = sel.FootL >= 0 && sel.FootL < _bones.Count ? _bones[sel.FootL] : null;
+                        entry.FootR = sel.FootR >= 0 && sel.FootR < _bones.Count ? _bones[sel.FootR] : null;
+                        entry.PelvisA = sel.PelvisA >= 0 && sel.PelvisA < _bones.Count ? _bones[sel.PelvisA] : null;
+                        entry.PelvisB = sel.PelvisB >= 0 && sel.PelvisB < _bones.Count ? _bones[sel.PelvisB] : null;
+                        entry.TorsoA = sel.TorsoA >= 0 && sel.TorsoA < _bones.Count ? _bones[sel.TorsoA] : null;
+                        entry.TorsoB = sel.TorsoB >= 0 && sel.TorsoB < _bones.Count ? _bones[sel.TorsoB] : null;
+                        entry.HeadA = sel.HeadA >= 0 && sel.HeadA < _bones.Count ? _bones[sel.HeadA] : null;
+                        entry.HeadB = sel.HeadB >= 0 && sel.HeadB < _bones.Count ? _bones[sel.HeadB] : null;
+                        entry.Top = sel.Top >= 0 && sel.Top < _bones.Count ? _bones[sel.Top] : null;
+                    }
+                }
+                _bones.Clear(); _parents.Clear(); _elements.Clear(); _rests.Clear(); _bonePositions.Clear();
+            }
+
+            private static GroundShadowShape BuildFromCachedBones(Vector3 rootPos, Vector3 rootRight, CasterCache entry)
+            {
+                bool hasFootL = entry.FootL != null;
+                Vector3 footL = hasFootL ? entry.FootL!.position : default;
+                bool hasFootR = entry.FootR != null;
+                Vector3 footR = hasFootR ? entry.FootR!.position : default;
+                bool hasPelvis = ReadAnchor(rootPos, entry.PelvisA, entry.PelvisB, out var pelvis);
+                bool hasTorso = ReadAnchor(rootPos, entry.TorsoA, entry.TorsoB, out var torso);
+                bool hasHead = ReadAnchor(rootPos, entry.HeadA, entry.HeadB, out var head);
+                bool hasTop;
+                Vector3 top;
+                if (entry.Top == null) { hasTop = false; top = default; }
+                else if (ReferenceEquals(entry.Top, entry.HeadA) && entry.HeadB == null && hasHead) { hasTop = true; top = head; }
+                else { hasTop = true; top = entry.Top.position; }
+
+                return GroundShadowRule.BuildShapeFromSampled(
+                    rootPos, rootRight, entry.Selection,
+                    hasFootL, footL, hasFootR, footR,
+                    hasPelvis, pelvis, hasTorso, torso,
+                    hasHead, head, hasTop, top);
+            }
+
+            private static bool ReadAnchor(Vector3 rootPos, Transform? a, Transform? b, out Vector3 pos)
+            {
+                bool validA = a != null && GroundShadowRule.IsValidBone(rootPos, a.position);
+                Vector3 pa = validA ? a!.position : default;
+                bool validB = b != null && GroundShadowRule.IsValidBone(rootPos, b.position);
+                Vector3 pb = validB ? b!.position : default;
+                if (validA && validB) { pos = (pa + pb) * 0.5f; return true; }
+                if (validA) { pos = pa; return true; }
+                if (validB) { pos = pb; return true; }
+                pos = default;
+                return false;
+            }
+
+            private static Bounds? ReadFallbackBounds(StateView3D world, ushort slot, CasterCache entry)
+            {
+                if (!entry.RenderersCached)
+                {
+                    entry.Renderers.Clear();
+                    if (entry.Model != null)
+                    {
+                        var parts = entry.Model.Parts;
+                        for (int i = 0; i < parts.Count; i++)
+                            if (parts[i].Renderer != null) entry.Renderers.Add(parts[i].Renderer);
+                        entry.RenderersCached = true;
+                    }
+                    else if (world.Renderers(slot, entry.Renderers))
+                    {
+                        entry.RenderersCached = true;
+                    }
+                }
+                bool any = false;
+                Bounds combined = default;
+                for (int r = 0; r < entry.Renderers.Count; r++)
+                {
+                    var rend = entry.Renderers[r];
+                    if (rend == null || !rend.enabled || !rend.gameObject.activeInHierarchy) continue;
+                    if (!any) { combined = rend.bounds; any = true; }
+                    else combined.Encapsulate(rend.bounds);
+                }
+                return any ? combined : (Bounds?)null;
             }
 
             private void Draw(RasterCommandBuffer cmd)
@@ -317,15 +514,34 @@ namespace FFXU.Runtime.Looks
                 for (int i = 0; i < _count; i++)
                 {
                     ref readonly var c = ref _casters[i];
-                    _block.SetMatrix(WorldToBoxId, c.Box.WorldToBox);
-                    _block.SetVector(RootId, new Vector4(c.Shape.Root.x, c.Shape.Root.y, c.Shape.Root.z, c.Shape.GroundY));
-                    _block.SetVector(FootLId, c.Shape.FootL);
-                    _block.SetVector(FootRId, c.Shape.FootR);
-                    _block.SetVector(PelvisId, c.Shape.Pelvis);
-                    _block.SetVector(TorsoId, c.Shape.Torso);
-                    _block.SetVector(HeadId, c.Shape.Head);
-                    _block.SetVector(ParamsId, new Vector4(dirStrength, contactStrength, c.Fade, c.Shape.Height));
-                    cmd.DrawMesh(_box, c.Box.ToWorld, _material, 0, 0, _block);
+                    var entry = c.Cache;
+                    var block = entry.Block;
+                    if (!entry.BlockValid)
+                    {
+                        ref readonly var shape = ref entry.Shape;
+                        block.SetMatrix(WorldToBoxId, entry.Box.WorldToBox);
+                        block.SetVector(RootId, new Vector4(shape.Root.x, shape.Root.y, shape.Root.z, shape.GroundY));
+                        block.SetVector(FootLId, shape.FootL);
+                        block.SetVector(FootRId, shape.FootR);
+                        block.SetVector(PelvisId, shape.Pelvis);
+                        block.SetVector(TorsoId, shape.Torso);
+                        block.SetVector(HeadId, shape.Head);
+                        block.SetVector(ParamsId, new Vector4(dirStrength, contactStrength, c.Fade, shape.Height));
+                        entry.BlockValid = true;
+                        entry.BlockFade = c.Fade;
+                        entry.BlockDirStrength = dirStrength;
+                        entry.BlockContactStrength = contactStrength;
+                    }
+                    else if (entry.BlockDirStrength != dirStrength
+                        || entry.BlockContactStrength != contactStrength
+                        || Math.Abs(entry.BlockFade - c.Fade) > 1e-4f)
+                    {
+                        block.SetVector(ParamsId, new Vector4(dirStrength, contactStrength, c.Fade, entry.Shape.Height));
+                        entry.BlockFade = c.Fade;
+                        entry.BlockDirStrength = dirStrength;
+                        entry.BlockContactStrength = contactStrength;
+                    }
+                    cmd.DrawMesh(_box, entry.Box.ToWorld, _material, 0, 0, block);
                     BoxesDrawn++;
                 }
             }

@@ -374,6 +374,52 @@ pub struct Cell {
     pub gear: u32,
 }
 
+/// A piece of gear's equipment record (`g_Equipment`, 22 bytes; ffx-rust's
+/// kernel schema, `EQUIPMENT_FIELDS`) as the comparison pane needs it (lane
+/// B80).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Piece {
+    /// The ID (`0x5000 +` the slot).
+    pub id: u16,
+    /// Its name record as a [`Cell::gear`] carries it (`w_name` record |
+    /// character << 16 | kana << 24 | 1 << 31).
+    pub name: u32,
+    /// `+5`: 0 weapon, 1 armour.
+    pub armor: u8,
+    /// `+8`, `+9`: the weapon's damage formula and power (the actor's
+    /// `+0x5c1`, `+0x5c7`).
+    pub formula: u8,
+    pub power: u8,
+    /// `+0xa`: the crit bonus (weapon and armour add up into `+0x5d8`).
+    pub crit: u8,
+    /// `+0xb`: ability slots.
+    pub slots: u8,
+    /// `+0xe..+0x15`: the auto-abilities, `0x8000 +` an `a_ability` ID;
+    /// `0xff` (or 0) an empty slot.
+    pub abilities: [u16; 4],
+}
+
+/// Lane B80: while the battle's Weapon or Armor list is open, the piece
+/// under its cursor and the one the choosing character wears of that kind.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Compare {
+    /// 0 weapon, 1 armour (the kind of the piece under the cursor).
+    pub armor: u8,
+    /// The piece under the cursor (`None`: the cursor is on an empty cell).
+    pub selected: Option<Piece>,
+    /// The piece worn (`ply_save` `+0x2d` weapon, `+0x2e` armour; `None`
+    /// when nothing of that kind is worn).
+    pub worn: Option<Piece>,
+}
+
+impl Compare {
+    /// The cursor is on the piece worn.
+    #[must_use]
+    pub fn on_worn(&self) -> bool {
+        matches!((self.selected, self.worn), (Some(s), Some(w)) if s.id == w.id)
+    }
+}
+
 /// The open command list as the game lays it out (`g_BtlActionDepth`'s
 /// record).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -397,6 +443,9 @@ pub struct List {
     /// HP, 6 MP (`cmdwin`'s `Part`), 0 none.
     pub value: u8,
     pub cells: Vec<Cell>,
+    /// Lane B80: the gear comparison while the list is a Weapon or Armor
+    /// list with its cursor on a cell (`None` otherwise).
+    pub compare: Option<Compare>,
 }
 
 /// A reserve party member eligible to be swapped in (`MsGetSaveWindow(actor, 0xa)`:
@@ -630,6 +679,55 @@ fn gear_record(mem: &mut impl Mem, id: u16) -> u32 {
     name | character << 16 | kana << 24 | 1 << 31
 }
 
+/// Lane B80: the equipment record of gear ID `id` (`0x5000 + slot`, or a
+/// worn slot byte from `ply_save`), read through `MsGetSaveWeapon`; `None`
+/// for 0xff, another kind of ID or a free slot.
+fn piece(mem: &mut impl Mem, id: u16) -> Option<Piece> {
+    if id == 0xff || (id >> 12 != 5 && id >> 12 != 0) {
+        return None;
+    }
+    let slot = ffx_battle::save::bridge::ms_get_save_weapon(mem, u32::from(id), 0);
+    if slot == 0 || mem.read::<u8>(slot.wrapping_add(2)) == 0 {
+        return None;
+    }
+    let r: [u8; 22] = mem.read(slot);
+    let mut abilities = [0xffu16; 4];
+    for (k, a) in abilities.iter_mut().enumerate() {
+        *a = u16::from_le_bytes([r[0xe + 2 * k], r[0xf + 2 * k]]);
+    }
+    let id = 0x5000 | (id & 0xfff);
+    Some(Piece {
+        id,
+        name: gear_record(mem, id),
+        armor: r[5],
+        formula: r[8],
+        power: r[9],
+        crit: r[0xa],
+        slots: r[0xb],
+        abilities,
+    })
+}
+
+/// Lane B80: the comparison for a list whose cursor is on cell `cursor` of
+/// `cells`, for party actor `actor`: only when that cell is a piece of gear
+/// (the Weapon and Armor lists' `0x5000 + slot`); the piece worn is the
+/// actor's `ply_save` `+0x2d` (weapon) or `+0x2e` (armour), as
+/// `MsSetRamChrParam` reads them.
+fn compare(mem: &mut impl Mem, actor: u32, cursor: i16, cells: &[Cell]) -> Option<Compare> {
+    let cell = cells.get(usize::try_from(cursor).ok()?)?;
+    if cell.id >> 12 != 5 || actor >= FIRST_MONSTER {
+        return None;
+    }
+    let selected = piece(mem, cell.id);
+    // the list's kind from the piece under the cursor; a free slot under it says nothing, so any other gear cell's
+    let armor = selected.map(|p| p.armor).or_else(|| {
+        cells.iter().filter(|c| c.id >> 12 == 5 && c.id != cell.id).find_map(|c| piece(mem, c.id).map(|p| p.armor))
+    })?;
+    let save = PLY_SAVE + actor * PLY_SAVE_SIZE;
+    let worn = piece(mem, u16::from(mem.read::<u8>(save + 0x2d + u32::from(armor.min(1)))));
+    Some(Compare { armor: armor.min(1), selected, worn })
+}
+
 /// Whether actor `actor`'s right page lists a command, as Right on the main
 /// page asks (`TOBtlGetMainPad`): `MsGetSaveWindow(actor, 0xd, &n)` with its
 /// trailing empty (0xff) entries not counted.
@@ -857,6 +955,8 @@ fn command_list(mem: &mut impl Mem) -> Option<List> {
         });
     }
     let byte = |v: i16| u8::try_from(v.clamp(0, 255)).unwrap_or(0);
+    let cursor: i16 = mem.read(w + 0x42);
+    let compare = compare(mem, actor, cursor, &cells);
     Some(List {
         depth,
         kind: mem.read(w + 2),
@@ -866,9 +966,10 @@ fn command_list(mem: &mut impl Mem) -> Option<List> {
         columns: byte(mem.read::<i16>(w + 0x38)),
         rows: byte(mem.read::<i16>(w + 0x3a)),
         first: mem.read(w + 0x40),
-        cursor: mem.read(w + 0x42),
+        cursor,
         value,
         cells,
+        compare,
     })
 }
 
@@ -1006,11 +1107,15 @@ fn water<M: Mem>(mem: &M, battle: bool) -> u8 {
 }
 
 pub const MAGIC: u32 = u32::from_le_bytes(*b"FXBV");
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 const HEADER: usize = 72;
 const BATTLER: usize = 72;
 const GEAR: usize = 8;
 const CELL: usize = 12;
+/// Lane B80: a piece of the gear comparison, and the block (4 bytes, then
+/// the selected piece and the worn one).
+const PIECE: usize = 20;
+const COMPARE: usize = 4 + 2 * PIECE;
 
 /// The view as bytes (little-endian; `native/include/ffx_unity_battle.h`).
 #[must_use]
@@ -1023,7 +1128,8 @@ pub fn encode(v: &View) -> Vec<u8> {
             + 12 * 18
             + 4 * WINDOW_ROWS
             + GEAR * v.gear.len()
-            + CELL * v.list.as_ref().map_or(0, |l| l.cells.len()),
+            + CELL * v.list.as_ref().map_or(0, |l| l.cells.len())
+            + COMPARE,
     );
     b.extend(MAGIC.to_le_bytes());
     b.extend(VERSION.to_le_bytes());
@@ -1073,9 +1179,10 @@ pub fn encode(v: &View) -> Vec<u8> {
     b.extend(list.cursor.to_le_bytes());
     b.extend(u16::try_from(list.cells.len()).unwrap_or(0).to_le_bytes());
     b.extend([CELL as u8, list.page]);
+    // version 4 (lane B80): gear comparison block after the cells; byte 71 (lane B85): reserve member count
     let reserve_count = v.reserve.len().min(MAX_RESERVE);
     #[allow(clippy::cast_possible_truncation)] // clamped to MAX_RESERVE
-    b.extend([reserve_count as u8, 0, 0, 0]);
+    b.extend([u8::from(list.compare.is_some()), COMPARE as u8, PIECE as u8, reserve_count as u8]);
     debug_assert_eq!(b.len(), HEADER);
     for x in &v.battlers {
         let start = b.len();
@@ -1116,6 +1223,20 @@ pub fn encode(v: &View) -> Vec<u8> {
         b.extend([c.usable.cast_unsigned(), u8::from(c.value.is_some()) | u8::from(c.overdrive) << 1]);
         b.extend(c.value.unwrap_or(0).to_le_bytes());
         b.extend(c.gear.to_le_bytes());
+    }
+    if let Some(c) = &list.compare {
+        let flags = u8::from(c.selected.is_some()) | u8::from(c.worn.is_some()) << 1 | u8::from(c.on_worn()) << 2;
+        b.extend([c.armor, flags, 0, 0]);
+        for p in [c.selected, c.worn] {
+            let p = p.unwrap_or_default();
+            b.extend(p.id.to_le_bytes());
+            b.extend([p.armor, p.formula]);
+            b.extend(p.name.to_le_bytes());
+            b.extend([p.power, p.crit, p.slots, 0]);
+            for a in p.abilities {
+                b.extend(a.to_le_bytes());
+            }
+        }
     }
     for r in v.reserve.iter().take(reserve_count) {
         let status_count = r.statuses.len().min(MAX_RESERVE_STATUSES);
@@ -1465,9 +1586,10 @@ mod tests {
         assert_eq!(&wolf[12..16], b"Wolf");
         let turns = &b[HEADER + 4 * BATTLER..];
         assert_eq!((turns[4], turns[6]), (20, 3));
-        assert_eq!((b[4], b[34], b[42], b[43], b[48]), (3, 0, 0, 8, 16));
-        // no command list open
+        assert_eq!((b[4], b[34], b[42], b[43], b[48]), (VERSION as u8, 0, 0, 8, 16));
+        // no command list open, so no gear comparison either (lane B80)
         assert_eq!((b[52], b[64], b[66]), (0, 0, CELL as u8));
+        assert_eq!(&b[68..72], &[0, COMPARE as u8, PIECE as u8, 0]);
     }
 
     #[test]
@@ -1741,8 +1863,99 @@ mod tests {
         assert_eq!(gear, [(0x5002, 0x1234 | 1 << 16 | 1 << 24 | 1 << 31), (0x5005, 0), (0x3001, 0)]);
         let b = encode(&v);
         assert_eq!(b[66], 12, "a cell is 12 bytes");
-        let first = b.len() - 3 * CELL;
+        // lane B80: the cursor (0) is on a piece, so the gear comparison follows the cells
+        assert_eq!(b[68], 1);
+        let first = b.len() - COMPARE - 3 * CELL;
         assert_eq!(u32::from_le_bytes(b[first + 8..first + 12].try_into().unwrap()), 0x1234 | 1 << 16 | 1 << 24 | 1 << 31);
+    }
+
+    /// A 22-byte equipment slot: name, owner, kind (1 armour), worn by,
+    /// formula, power, crit, slots, abilities.
+    #[allow(clippy::too_many_arguments)]
+    fn equip(m: &Fake, slot: u32, name: u16, character: u8, armor: u8, worn: u8, stats: [u8; 4], abilities: [u16; 4]) {
+        let mut r = Vec::new();
+        r.extend(name.to_le_bytes());
+        r.extend([1, 0, character, armor, worn, 0]);
+        r.extend(stats);
+        r.extend([0, 0]);
+        for a in abilities {
+            r.extend(a.to_le_bytes());
+        }
+        assert_eq!(r.len(), 22);
+        m.put(0x0113_0f2c + slot * 22, &r);
+    }
+
+    /// The Weapon list of party actor 0 open with its cursor on `cursor`.
+    fn gear_list(m: &Fake, ids: &[u16], cursor: i16) {
+        let list = 0x3500_0000u32;
+        let bytes: Vec<u8> = ids.iter().flat_map(|i| i.to_le_bytes()).collect();
+        m.put(list, &bytes);
+        let w = BTL_LEVELS + BTL_LEVEL;
+        m.put(BTL_ACTION_DEPTH, &[1]);
+        m.u32(w + 0x20, list);
+        m.put(w + 6, &[7, 0]);
+        m.put(w + 8, &[0, 0]);
+        m.put(w + 0x42, &cursor.to_le_bytes());
+        m.put(w + 0x44, &u16::try_from(ids.len()).unwrap().to_le_bytes());
+    }
+
+    #[test]
+    fn the_gear_lists_compare_the_piece_under_the_cursor_with_the_one_worn() {
+        let m = battle();
+        // actor 0 wears weapon slot 3 and armour slot 9 (ply_save +0x2d, +0x2e)
+        m.put(PLY_SAVE + 0x2d, &[3, 9]);
+        equip(&m, 3, 0x0011, 0, 0, 0, [1, 16, 3, 2], [0x8001, 0x8002, 0x00ff, 0x00ff]);
+        equip(&m, 5, 0x0022, 0, 0, 0xff, [0x0b, 20, 6, 4], [0x8002, 0x8007, 0x8009, 0x00ff]);
+        equip(&m, 9, 0x0033, 0, 1, 0, [0, 0, 1, 1], [0x8010, 0x00ff, 0x00ff, 0x00ff]);
+        equip(&m, 10, 0x0044, 0, 1, 0xff, [0, 0, 0, 2], [0x00ff; 4]);
+        // the Weapon list: the worn one, the other, an empty cell; cursor on the other
+        gear_list(&m, &[0x5003, 0x5005, 0xff], 1);
+        let before = m.0.borrow().clone();
+        let v = read(&m, 0, &mut Overkills::default());
+        assert_eq!(*m.0.borrow(), before, "the read wrote into the game");
+        let c = v.list.as_ref().and_then(|l| l.compare).expect("a comparison while the weapon list is open");
+        let (sel, worn) = (c.selected.unwrap(), c.worn.unwrap());
+        assert_eq!(c.armor, 0);
+        assert_eq!((sel.id, sel.formula, sel.power, sel.crit, sel.slots), (0x5005, 0x0b, 20, 6, 4));
+        assert_eq!(sel.abilities, [0x8002, 0x8007, 0x8009, 0x00ff]);
+        assert_eq!(sel.name & 0xffff, 0x0022);
+        assert_eq!((worn.id, worn.power, worn.abilities[0]), (0x5003, 16, 0x8001));
+        assert!(!c.on_worn());
+        let b = encode(&v);
+        assert_eq!((u16::from_le_bytes([b[4], b[5]]), u16::from_le_bytes([b[6], b[7]])), (VERSION, HEADER as u16));
+        assert_eq!(&b[68..72], &[1, COMPARE as u8, PIECE as u8, 0]);
+        let block = &b[b.len() - COMPARE..];
+        assert_eq!(&block[..2], &[0, 3], "a weapon; both pieces present, not the worn one");
+        let p = &block[4..4 + PIECE];
+        assert_eq!(u16::from_le_bytes([p[0], p[1]]), 0x5005);
+        assert_eq!((p[2], p[3], p[8], p[9], p[10]), (0, 0x0b, 20, 6, 4));
+        assert_eq!(u16::from_le_bytes([p[16], p[17]]), 0x8009);
+        // the cursor on the worn piece itself
+        gear_list(&m, &[0x5003, 0x5005, 0xff], 0);
+        let c = read(&m, 1, &mut Overkills::default()).list.and_then(|l| l.compare).unwrap();
+        assert!(c.on_worn());
+        assert_eq!(encode(&read(&m, 1, &mut Overkills::default())).iter().rev().nth(COMPARE - 2), Some(&7));
+        // on a blank cell (0xff, not gear): no comparison at all, the pane hides
+        gear_list(&m, &[0x5003, 0x5005, 0xff], 2);
+        let v = read(&m, 2, &mut Overkills::default());
+        assert_eq!(v.list.as_ref().unwrap().compare, None, "the cursor on a cell that isn't gear");
+        assert_eq!(encode(&v)[68], 0);
+        // a free slot in the list (0x5006 never filled) under the cursor: the worn weapon only
+        gear_list(&m, &[0x5003, 0x5006], 1);
+        let c = read(&m, 3, &mut Overkills::default()).list.and_then(|l| l.compare).unwrap();
+        assert_eq!((c.armor, c.selected, c.worn.map(|p| p.id)), (0, None, Some(0x5003)));
+        // the Armor list: the worn armour (slot 9) against slot 10
+        gear_list(&m, &[0x5009, 0x500a], 1);
+        let c = read(&m, 4, &mut Overkills::default()).list.and_then(|l| l.compare).unwrap();
+        assert_eq!((c.armor, c.selected.unwrap().id, c.worn.unwrap().id), (1, 0x500a, 0x5009));
+        assert_eq!(c.worn.unwrap().abilities, [0x8010, 0xff, 0xff, 0xff]);
+        // nothing worn of that kind (0xff): no worn piece
+        m.put(PLY_SAVE + 0x2e, &[0xff]);
+        let c = read(&m, 5, &mut Overkills::default()).list.and_then(|l| l.compare).unwrap();
+        assert_eq!(c.worn, None);
+        // another list (a command list) has none
+        gear_list(&m, &[0x3001, 0x3002], 0);
+        assert_eq!(read(&m, 6, &mut Overkills::default()).list.unwrap().compare, None);
     }
 
     #[test]
@@ -1795,7 +2008,7 @@ mod tests {
         assert_eq!(v.swap_status, SWAP_NO_RESERVE);
         assert!(v.reserve.is_empty());
         assert_eq!(encode(&v)[51], 0x80 | SWAP_NO_RESERVE);
-        assert_eq!(encode(&v)[68], 0);
+        assert_eq!(encode(&v)[71], 0);
 
         // Add reserve member 3 (Kimahri): joined (+0x10=1), not on field (+0xdc8=0, +0xdcd=0), HP 644/844, MP 78/118, OD 50/100
         let k = TOP + 3 * SIZE;
@@ -1818,7 +2031,7 @@ mod tests {
         assert_eq!((r.hp, r.max_hp, r.mp, r.max_mp), (644, 844, 78, 118));
         let wire = encode(&v);
         assert_eq!(wire[51], 0x80 | SWAP_ALLOWED);
-        assert_eq!(wire[68], 1);
+        assert_eq!(wire[71], 1);
         let tail = wire.len() - 24;
         assert_eq!(&wire[tail..tail + 4], &[3, 4, 50, 100]);
         assert_eq!(i32::from_le_bytes(wire[tail + 8..tail + 12].try_into().unwrap()), 644);
