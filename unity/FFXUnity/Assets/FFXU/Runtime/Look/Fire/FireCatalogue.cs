@@ -237,10 +237,15 @@ namespace FFXU.Runtime.Looks.Fire
 
         /// <summary>
         /// All catalogued orange-fire field programs across Final Fantasy X (41 maps: 40 field maps + 1 battle stage).
-        /// Non-orange magical flames (Macalania blue ice flames, Bevelle cyan flames, Kilika green wall sconces) and
-        /// static 1-frame lamp/lens glows (S.S. Liki/Winno, Zanarkand streetlights, Bevelle lamps) are deliberately
-        /// excluded so they stay true to the game's art direction.
-        /// Sizes and vertical offsets are measured live from each fire's own Classic draws once per room visit.
+        /// Deliberately excluded so they stay true to the game's art direction:
+        /// - Non-orange magical flames (Macalania blue ice flames, Bevelle cyan flames, Kilika green/teal sconces
+        ///   including <c>klyt05</c> p1/p2 and <c>klyt09</c> p2).
+        /// - Static 1-frame lamp/lens glows (S.S. Liki/Winno, Zanarkand streetlights, Bevelle lamps).
+        /// - Multi-emitter room-wide rings anchored at (0,0,0) (<c>bsyt05</c> p1/p2/p3 184u sanctuary sconce ring).
+        /// - Cutscene infernos and scripted puzzle/glyph effects (<c>sins06</c> p0 292x501u arena inferno &amp; inactive p8,
+        ///   <c>bika04</c> p13 inactive 0.08u origin spark, <c>klyt10</c> p13/p14 burning doorways &amp; p28 0.01u glyph sparks).
+        /// Sizes, vertical offsets, and visual strength/opacity/smoke/flicker are measured live from each fire's own
+        /// Classic draws once per room visit.
         /// </summary>
         internal static readonly FireRule[] Rules =
         {
@@ -283,9 +288,8 @@ namespace FFXU.Runtime.Looks.Fire
             new FireRule("bsyt03", 0, FireType.Candle, expectedCount: 5),
             new FireRule("bsyt04", 0, FireType.Candle, expectedCount: 5),
             new FireRule("bsyt05", 0, FireType.TempleBrazier, expectedCount: 2),
-            new FireRule("bsyt05", 1, FireType.TempleBrazier, expectedCount: 1),
-            new FireRule("bsyt05", 2, FireType.TempleBrazier, hideOnly: true, expectedCount: 1), // co-located cloister layer
-            new FireRule("bsyt05", 3, FireType.TempleBrazier, hideOnly: true, expectedCount: 1), // co-located cloister layer
+            // bsyt05 p1/p2/p3 (fp2/3/4 at (0,0,0)) draw a 184u multi-emitter ring of upper sanctuary wall sconces:
+            // dropped from the catalogue so Classic keeps every background sconce lit instead of hiding them into one fire.
 
             // --- Luca (harbour docks & port torches) ---
             new FireRule("lchb00", 5, FireType.Torch, expectedCount: 2),
