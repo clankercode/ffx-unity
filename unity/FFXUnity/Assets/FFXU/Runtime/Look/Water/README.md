@@ -105,6 +105,7 @@ Further flags:
 - `--water-cost=S` measures each option uncapped: main-thread work minus its waits, the render thread and the GPU,
   mean, p95 and p99.
 - `--water-cam=fx,fy,fz,ax,ay,az` places the camera.
+- `--water-warp=MAP` jumps to that room first, as the room graph does (Luca: `--devsave=7 --water-warp=104`).
 
 ## Lua
 
