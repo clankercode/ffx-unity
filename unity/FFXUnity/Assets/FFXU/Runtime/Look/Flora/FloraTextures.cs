@@ -17,6 +17,7 @@ namespace FFXU.Runtime.Looks.Flora
 
         public static double PixelBuildMs { get; private set; }
         public static double UploadMs { get; private set; }
+        public static bool IsReady { get { if (_atlas != null) return true; lock (PrebuildLock) return _prebuild is { IsCompleted: true }; } }
 
         /// <summary>Starts synthesizing the 512x512 RGBA pixel buffer on a worker thread so the first room load does not hitch.</summary>
         public static void StartPrebuild()

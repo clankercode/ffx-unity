@@ -34,6 +34,35 @@ build_lock_next_alive() {
 }
 # drop this shell's place in line (a release that got the lock, or ends early: its EXIT trap)
 build_lock_next_clear() { [[ $(cat "$shared/.scratch/build.lock.next" 2>/dev/null) == "$(build_lock_me)" ]] && rm -f -- "$shared/.scratch/build.lock.next"; return 0; }
+# Small jobs (filtered tests) get a turn before ordinary build slots: each small waiter leaves a live ticket and
+# ordinary takers hold back while one exists. The slot count and the memory cap do not change: at most the same two
+# editors run, but a quick test need not sit behind a chain of player builds. The progress build's --priority is
+# still above this queue.
+build_lock_small_add() {
+    local dir="$shared/.scratch/build-small-next" tmp
+    mkdir -p -- "$dir"
+    tmp=$dir/.$$.tmp
+    build_lock_me > "$tmp" && mv -f -- "$tmp" "$dir/$$" || rm -f -- "$tmp"
+}
+build_lock_small_clear() {
+    local f
+    for f in "$shared/.scratch/build-small-next/"*; do
+        [[ -f $f ]] || continue
+        [[ $(cat "$f" 2>/dev/null) == "$(build_lock_me)" ]] && rm -f -- "$f"
+    done
+    return 0
+}
+# true when a live small-job ticket belongs to another process; stale tickets (a killed lane) are removed.
+build_lock_small_alive() {
+    local f pid start
+    for f in "$shared/.scratch/build-small-next/"*; do
+        [[ -f $f ]] || continue
+        { read -r pid start < "$f"; } 2>/dev/null || { rm -f -- "$f"; continue; }
+        if _lock_pid_alive "$pid" "$start" && [[ $pid != "$$" ]]; then return 0; fi
+        [[ $pid == "$$" ]] || rm -f -- "$f"
+    done
+    return 1
+}
 # How many heavy builds at once. One number: build slots and Unity slots both use it.
 FFXU_BUILD_SLOTS=${FFXU_BUILD_SLOTS:-2}
 # One machine-wide history of slot waits and holds. FFXU_BUILD_LOCK_LOG moves it for tests.
@@ -42,8 +71,12 @@ FFXU_BUILD_LOCK_LOG=${FFXU_BUILD_LOCK_LOG:-$shared/.scratch/build-lock.log}
 # Who is waiting or holding. The command is one line and never includes Unity's access token.
 _lock_command() {
     local text
-    text=$(printf '%q ' "${FFXU_LOCK_COMMAND:-$0}" "$@")
-    text=${text% }
+    if [[ -n ${FFXU_LOCK_COMMAND:-} ]]; then
+        text=$FFXU_LOCK_COMMAND
+    else
+        text=$(printf '%q ' "$0" "$@")
+        text=${text% }
+    fi
     text=$(printf '%s' "$text" | sed -E 's/(-accessToken|-hubSessionId)(=| )[^ ]+/\1\2[redacted]/g')
     printf '%s' "${text:0:300}"
 }
@@ -77,9 +110,10 @@ _lock_drop_owner() {
 # covers jobs started before this logging existed. One process can hold a lock through several inherited fds:
 # list each PID once.
 print_lock_holders() {
-    local prefix=$1 now pid start acquired worktree command owner slot path seen=" "
+    local prefix=$1 now pid start acquired worktree command owner slot path seen=" " i
     now=$(date +%s)
-    for owner in "$shared/.scratch/${prefix}".*.owner; do
+    for ((i=1; i<=FFXU_BUILD_SLOTS; i++)); do
+        owner=$shared/.scratch/${prefix}.${i}.owner
         [[ -f $owner ]] || continue
         {
             read -r pid; read -r start; read -r acquired; read -r worktree; read -r command
@@ -91,12 +125,16 @@ print_lock_holders() {
     command -v lslocks >/dev/null 2>&1 || return 0
     while read -r pid path; do
         [[ $pid =~ ^[0-9]+$ && $path == "$shared/.scratch/${prefix}".* ]] || continue
+        slot=${path##*.}
+        [[ $slot =~ ^[0-9]+$ && $slot -le $FFXU_BUILD_SLOTS ]] || continue
         [[ $seen == *" $pid "* ]] && continue
-        slot=${path##*.}; owner=$shared/.scratch/${prefix}.${slot}.owner
+        owner=$shared/.scratch/${prefix}.${slot}.owner
         [[ -f $owner ]] && continue
         worktree=$(readlink -- "/proc/$pid/cwd" 2>/dev/null || printf '?')
         command=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | sed -E 's/(-accessToken|-hubSessionId)(=| )[^ ]+/\1\2[redacted]/g')
         command=${command:-?}
+        command=${command//$'\n'/ }
+        command=${command//$'\t'/ }
         printf '  %s: %s (PID %s, holder from before lock logging)\n' "${worktree:-?}" "${command:0:300}" "$pid" >&2
         seen+="$pid "
     done < <(lslocks -n -o PID,PATH 2>/dev/null)
@@ -129,6 +167,7 @@ _slot_try() {
 build_lock_exit() {
     trap - EXIT
     build_lock_next_clear 2>/dev/null || true
+    build_lock_small_clear 2>/dev/null || true
     drop_unity_lock 2>/dev/null || true
     drop_build_lock 2>/dev/null || true
 }
@@ -138,13 +177,17 @@ _lock_exit_trap() {
 
 take_build_lock() {
     [[ -n ${FFXU_BUILD_LOCKED:-} ]] && return 0
-    local next=$shared/.scratch/build.lock.next said=0 next_pid="" priority=0 waited=0 command
-    [[ ${1:-} == --priority ]] && priority=1
+    local next=$shared/.scratch/build.lock.next said=0 next_pid="" priority=0 small=0 waited=0 command
+    case ${1:-} in
+        --priority) priority=1 ;;
+        --small) small=1 ;;
+    esac
     mkdir -p "$shared/.scratch"
     _lock_exit_trap
     command=$(_lock_command "$@")
     FFXU_BUILD_HELD_COMMAND=$command
     _lock_log queued build.lock - - - "$command"
+    if (( small )); then build_lock_small_add; fi
     if (( priority )); then
         build_lock_me > "$next"
     fi
@@ -157,10 +200,20 @@ take_build_lock() {
             (( said++ )) || true
             sleep 2; waited=$((waited + 2)); continue
         fi
+        if (( ! priority && ! small )) && build_lock_small_alive; then
+            if (( said == 0 || said % 15 == 0 )); then
+                printf 'Waiting: a small filtered test goes first (small-job tickets in %s/.scratch/build-small-next)...\n' "$shared" >&2
+                _wait_report build.lock "$waited"
+            fi
+            (( said++ )) || true
+            sleep 2; waited=$((waited + 2)); continue
+        fi
         _slot_try build.lock FFXU_BUILD_LOCK_FD && break
         if (( said == 0 || said % 15 == 0 )); then
             if (( priority )); then
                 printf 'Waiting for a free FFXU build slot; this release goes next (%s, %s slots)...\n' "$next" "$FFXU_BUILD_SLOTS" >&2
+            elif (( small )); then
+                printf 'Waiting for a free FFXU build slot for a filtered test (%s, %s slots)...\n' "$shared" "$FFXU_BUILD_SLOTS" >&2
             else
                 printf 'Waiting for another FFXU build (%s/.scratch/build.lock.*, %s slots)...\n' "$shared" "$FFXU_BUILD_SLOTS" >&2
             fi
@@ -169,6 +222,7 @@ take_build_lock() {
         (( said++ )) || true
         sleep 2; waited=$((waited + 2))
     done
+    if (( small )); then build_lock_small_clear; fi
     (( priority )) && build_lock_next_clear
     FFXU_BUILD_HELD_SLOT=$_slot_last_index
     FFXU_BUILD_HELD_AT=$SECONDS
@@ -213,8 +267,11 @@ take_unity_lock() {
 # Give a slot back before the calling script ends (a release does this for its build lock before its smoke checks).
 drop_build_lock() {
     [[ ${FFXU_BUILD_LOCKED:-} == 1 ]] || return 0
+    local held
     _lock_drop_owner build.lock "${FFXU_BUILD_HELD_SLOT:-}"
-    _lock_log released build.lock "${FFXU_BUILD_HELD_SLOT:--}" - "$(( SECONDS - ${FFXU_BUILD_HELD_AT:-$SECONDS} ))" "${FFXU_BUILD_HELD_COMMAND:--}"
+    held=$(( SECONDS - ${FFXU_BUILD_HELD_AT:-$SECONDS} ))
+    (( held >= 0 )) || held=0
+    _lock_log released build.lock "${FFXU_BUILD_HELD_SLOT:--}" - "$held" "${FFXU_BUILD_HELD_COMMAND:--}"
     if [[ -n ${FFXU_BUILD_LOCK_FD:-} ]]; then
         flock --unlock "$FFXU_BUILD_LOCK_FD" 2>/dev/null || true
         eval "exec ${FFXU_BUILD_LOCK_FD}>&-"
@@ -223,8 +280,11 @@ drop_build_lock() {
 }
 drop_unity_lock() {
     [[ ${FFXU_UNITY_LOCKED:-} == 1 ]] || return 0
+    local held
     _lock_drop_owner unity.lock "${FFXU_UNITY_HELD_SLOT:-}"
-    _lock_log released unity.lock "${FFXU_UNITY_HELD_SLOT:--}" - "$(( SECONDS - ${FFXU_UNITY_HELD_AT:-$SECONDS} ))" "${FFXU_UNITY_HELD_COMMAND:--}"
+    held=$(( SECONDS - ${FFXU_UNITY_HELD_AT:-$SECONDS} ))
+    (( held >= 0 )) || held=0
+    _lock_log released unity.lock "${FFXU_UNITY_HELD_SLOT:--}" - "$held" "${FFXU_UNITY_HELD_COMMAND:--}"
     if [[ -n ${FFXU_UNITY_LOCK_FD:-} ]]; then
         flock --unlock "$FFXU_UNITY_LOCK_FD" 2>/dev/null || true
         eval "exec ${FFXU_UNITY_LOCK_FD}>&-"

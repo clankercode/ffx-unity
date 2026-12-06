@@ -577,6 +577,58 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     ×4: does the water flow without steps or flashing, and does the mist look soft, not like discs?
     Result:
 
+81. **F7 says which look you switched to** (lane B86 `look-toast`; landed 32912938; in build 063). Pressing F7 shows
+    a short note at the top centre, "F7 Look: Remastered" or "F7 Look: Classic", for about 2 seconds, over the field,
+    battles, menus and movies. Press F7 a few times in the field, in a battle and with a menu open: is the note easy
+    to read, out of the way, and gone soon enough?
+    Result:
+82. **Party HP turns orange when it's low** (lane B94 `hp-orange`; landed 9dcea8a0; next build). In battle, a party
+    member's HP number and bar turn orange below half their HP and a deeper red-orange at a quarter or less; KO keeps
+    its own colour. Let an enemy hit someone down past half, then a quarter, and heal them back: are the two colours
+    easy to tell apart from each other and from KO, and readable on the panel?
+    Result:
+83. **A developer switch that hides the sky** (lane B88 `sky-toggle`; landed 55a0dd64; next build). F12 › "Hide the sky"
+    (or start with `--no-sky`) takes the sky away and leaves flat grey behind the room. Try it at Besaid's falls and in
+    a battle: does only the sky go (sea, palms, distant city and far scenery stay)? Rooms worth a look: Luca's stadium
+    outskirts (ptkl02/06) and Zanarkand (znkd05).
+    Result:
+84. **Quick saves get short names** (lane B103 `quick-names`; landed 16c4261e; next build). Each quick save is now
+    called Q-1, Q-2, … in order, and a number is never reused, even after old quick saves are rotated out or deleted.
+    The name shows in the load list, the "Quick saved: Q-24" note, the details pane, the Keep and Rename prompts and the
+    "Before loading" undo saves. Quick-save a few times, then open the load list: can you tell them apart and refer to
+    one by its name (e.g. "Q-52")? Older quick saves made before this build have no number and keep their old label.
+    Result:
+85. **Room changes no longer stutter on plants, and Classic runs faster** (lane B83 `frame-leftovers`; landed 9aa7cf91;
+    next build). Remastered rooms with plants used to freeze for 60-80 ms while the grass and ferns were set up; that
+    work now spreads over a few frames (worst frame about 5 ms). Classic does less work every frame (Kilika temple 273 →
+    319 fps on the test box). Walk between Besaid's village and beach in Remastered, and through Kilika's woods: is the
+    step into each room smooth, and do the plants still appear?
+    Result:
+86. **A comparison pane when you change weapons or armour in battle** (lane B80 `gear-compare`; landed 52327977; next
+    build). In a battle, open Equip › Weapon (or Armor) and move the cursor: a small pane beside the command window
+    shows the piece you wear and the one under the cursor, with the abilities it adds (+, green) or drops (−, red), and
+    power or crit when they differ. Try both looks and a large Interface scale (130%): is it readable, and does it stay
+    clear of the party panel, help line and CTB bar?
+    Result:
+87. **CTB avatars outlined from what is drawn, not by colour** (lane B87 `portrait-outline`; landed 478ccbb7; next
+    build). Lulu's hair pins used to lose their outline on some frames. Avatars are now drawn at twice the size with
+    smoothing and outlined from their real shape. In a battle with Lulu, watch her CTB avatar for a while: do the pins
+    keep their outline every frame, and does any avatar look blurred or doubled at your screen size?
+    Result:
+88. **The F12 and F9 developer panels are a sensible size again** (lane B101 `dev-panel-scale`; landed 3026098b; next
+    build). Since 062 they grew to about twice their size on large screens. They now stay at their 1080p size and grow
+    gently above it (×1.12 at 2580×1343). Open F12, Shift+F12 and F9 at your usual window size: right size, sharp text?
+    (Known: the long "Host memory" line can run past the F12 panel's edge; noted for a fix.)
+    Result:
+89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
+    try. FFXU can now build an IL2CPP player (C# compiled ahead of time) besides the usual Mono one. On the test box
+    the same commit ran Classic Besaid at 357 fps with IL2CPP against 332 with Mono (main-thread work 2.55 against
+    2.75 ms, p99 3.87 against 4.42 ms). Costs: the first IL2CPP build takes about 13 minutes (later ones about 33 s,
+    Mono 52 s), the player is 251 MB instead of 171, and a 1.8 GB symbols folder is made beside it (never shipped).
+    Lua mods passed their self-test under IL2CPP. Answer "switch" or "stay on Mono"; the steps to switch are in
+    `docs/lanes/BACKLOG.md` (IL2CPP entry).
+    Result:
+
 ## Done
 
 (None yet.)

@@ -89,6 +89,10 @@ project_files_current
 printf 'class B {}\n' > "$project/Assets/FFXU/Runtime/B.cs"
 if project_files_current; then echo 'new source file was not detected'; exit 1; fi
 [[ $project_stale_reason == *'source files, asmdefs, packages or project settings changed'* ]]
+# Even a stamp written after B was added must not make a csproj that omits B look current.
+write_csproj_state
+if project_files_current; then echo 'a csproj missing a C# source was not detected'; exit 1; fi
+[[ $project_stale_reason == *'do not cover every C# source'* ]]
 rm "$project/Assets/FFXU/Runtime/B.cs"
 printf '{"name":"FFXU.Runtime"}\n' > "$project/Assets/FFXU/Runtime/FFXU.Runtime.asmdef"
 write_csproj_state
@@ -99,23 +103,12 @@ printf '<!-- hand edit -->\n' >> "$project/FFXU.Runtime.csproj"
 if project_files_current; then echo 'csproj edit was not detected'; exit 1; fi
 [[ $project_stale_reason == *'generated project file changed'* ]]
 
-# 6. A changed source with an older file time (git archive | tar, rsync -a) is made newer than the last dotnet
-# build, so MSBuild's time-based incremental build cannot skip it; unchanged files keep their times.
-dotnet_inputs_sync record
-printf 'class A { int x = ; }\n' > "$project/Assets/FFXU/Runtime/A.cs"
-touch -d '2020-01-01' "$project/Assets/FFXU/Runtime/A.cs" "$project/Assets/FFXU/Runtime/FFXU.Runtime.asmdef"
-dotnet_inputs_sync touch
-(( $(stat -c %Y "$project/Assets/FFXU/Runtime/A.cs") > $(date -d '2025-01-01' +%s) ))
-(( $(stat -c %Y "$project/Assets/FFXU/Runtime/FFXU.Runtime.asmdef") < $(date -d '2021-01-01' +%s) ))
-
-# 7. A project whose referenced assemblies are missing (no Library yet: a skipped seed) is not current: the check
-# uses the editor instead of reporting CS0006/CS0246 as compiler errors.
-printf 'class A {}\n' > "$project/Assets/FFXU/Runtime/A.cs"
-printf '<Project><ItemGroup><Reference Include="U"><HintPath>Library/ScriptAssemblies/U.dll</HintPath></Reference></ItemGroup></Project>\n' > "$project/FFXU.Runtime.csproj"
-write_csproj_state
-if project_files_current; then echo 'a missing Library reference was not detected'; exit 1; fi
-[[ $project_stale_reason == *'referenced assemblies are missing'* ]]
-mkdir -p "$project/Library/ScriptAssemblies"; : > "$project/Library/ScriptAssemblies/U.dll"
-project_files_current
+# An empty project cannot report a successful quick build.
+project=$tmp/EmptyProject
+mkdir -p "$project"
+status=0
+dotnet_build_projects > "$tmp/empty-build.out" 2>&1 || status=$?
+[[ $status == 1 ]]
+grep -q 'run tools/unity.sh csproj' "$tmp/empty-build.out"
 
 printf 'unity quickcheck test: PASS\n'

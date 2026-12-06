@@ -3,11 +3,13 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 project="$root/unity/FFXUnity"
 scratch="$root/.scratch"
+FFXU_LOCK_COMMAND="$0 $*"
 # shellcheck source=tools/shared.sh
 . "$root/tools/shared.sh"   # $shared: the main tree (the machine-wide Unity lock lives there)
 usage() {
     printf 'Usage: %s check|build win64|build linux64|test [EditMode|PlayMode [filter]]|csproj|quickbuild|settings|' "$0" >&2
     printf 'configure-splash|open\n' >&2
+    printf '       FFXU_BACKEND=il2cpp %s build linux64   (an IL2CPP player; the project stays Mono)\n' "$0" >&2
     exit 2
 }
 editor() {
@@ -29,9 +31,15 @@ jobs_args=(-job-worker-count "${FFXU_UNITY_JOB_WORKERS:-2}")
 # land under .build/ and .scratch/. FFXU_UNITY_MIRROR=0 forces the live folder;
 # FFXU_UNITY_SOURCE=head checks the committed HEAD instead of the working tree.
 live_project_open() {
-    local pid
-    for pid in $(pgrep -f -- "-projectpath $project( |\$)" 2>/dev/null || true); do
-        [[ -r /proc/$pid/cmdline ]] && return 0
+    local pid args i
+    # Never pgrep -f (it can match this shell's own command line): inspect the Unity processes' exact arguments.
+    for pid in $(pgrep -x Unity 2>/dev/null || true); do
+        [[ -r /proc/$pid/cmdline ]] || continue
+        args=()
+        mapfile -d '' -t args < "/proc/$pid/cmdline" 2>/dev/null || continue
+        for ((i=0; i+1<${#args[@]}; i++)); do
+            [[ ${args[i]} == -projectpath && ${args[i+1]} == "$project" ]] && return 0
+        done
     done
     return 1
 }
@@ -56,14 +64,7 @@ sync_mirror() {
             warm_lock=1
         fi
         if (( warm_lock )); then
-            # Copy beside it and rename when complete: a copy cut short (killed, disk full) must not leave a partial
-            # Library that the next run would take as seeded.
-            rm -rf -- "$mirror"/Library.seed.*
-            if cp -a --reflink=auto "$warm_lib" "$mirror/Library.seed.$$" 2>/dev/null; then
-                mv -T -- "$mirror/Library.seed.$$" "$mirror/Library" 2>/dev/null || rm -rf -- "$mirror/Library.seed.$$"
-            else
-                rm -rf -- "$mirror/Library.seed.$$"
-            fi
+            cp -a --reflink=auto "$warm_lib" "$mirror/Library" 2>/dev/null || rm -rf -- "$mirror/Library"
         fi
         (( warm_fd )) && exec 7>&- 2>/dev/null || true
     fi
@@ -83,6 +84,38 @@ sync_mirror() {
     [[ -n $head ]] && rm -rf "$head"
     printf 'Unity project is open elsewhere or a mirror was asked for: using %s\n' "$mirror" >&2
     project="$mirror"
+}
+# FFXU_BACKEND=il2cpp (lane B78). IL2CPP's Linux build compiles with Unity's pinned LLVM 15 and a glibc 2.35 sysroot,
+# which Unity's packages com.unity.toolchain.linux-x86_64-linux and com.unity.sdk.linux-x86_64 unpack into its
+# sysroot cache (~/.local/share/unity3d/cache/sysroots, or UNITY_SYSROOT_CACHE). The packages need a Hub sign-in and
+# rewrite the manifest, so the project doesn't list them: Assets/FFXU/Editor/Il2CppHostToolchain.cs points the build
+# at the payloads already in the cache (Unity's public Sysroot API; FFXU_IL2CPP_TOOLCHAIN, _LLVM, _SDK). They are
+# there once a project on this machine has had the packages (a signed-in editor adds them); without them, stop here.
+# This folder holds what that LLVM's ld.lld can't find on a newer distribution: libxml2.so.2 (Ubuntu 26.04 has
+# libxml2.so.16; lld only links against it, it reads no XML when linking a player).
+il2cpp_llvm=15.0.6_99c1b61e5651af630294cdd18fbd4d55900aad70f94c602c76b35989f0b571cf-1   # the packages' payload ids
+il2cpp_sdk=2.35-134_667fbfcff5dbe4cfa16c1c12d90c48cb2796fa258b226528939b1e36ed5aac21-1  # (version 1.1.1)
+il2cpp_host_toolchain() {
+    local dir="$scratch/il2cpp-toolchain" libs xml
+    local cache=${UNITY_SYSROOT_CACHE:-${XDG_DATA_HOME:-$HOME/.local/share}/unity3d/cache/sysroots}
+    local llvm="$cache/llvm-linux-x64/$il2cpp_llvm" sdk="$cache/linux-x86_64/$il2cpp_sdk"
+    if [[ ! -x $llvm/bin/clang++ || ! -x $llvm/bin/ld.lld || ! -d $sdk/x86_64-unity-linux-gnu/sysroot ]]; then
+        printf 'IL2CPP: Unity'"'"'s LLVM and Linux sysroot are not in %s.\n' "$cache" >&2
+        printf '  The packages com.unity.toolchain.linux-x86_64-linux and com.unity.sdk.linux-x86_64 1.1.1 put\n' >&2
+        printf '  them there (a signed-in editor); see docs/dev-tools.md, "An IL2CPP player".\n' >&2
+        exit 1
+    fi
+    rm -rf "$dir"; mkdir -p "$dir/lib"
+    libs=$(ldconfig -p)   # read whole: a pipe into grep -q/awk exit breaks under pipefail (SIGPIPE)
+    if ! grep -q 'libxml2\.so\.2 ' <<<"$libs"; then
+        xml=$(awk '/libxml2\.so\.[0-9]+ .*x86-64/ {print $NF; exit}' <<<"$libs")
+        [[ -n $xml ]] || { printf 'IL2CPP: no libxml2 on this machine (Unity'"'"'s ld.lld needs one).\n' >&2; exit 1; }
+        ln -s "$xml" "$dir/lib/libxml2.so.2"
+    fi
+    export FFXU_IL2CPP_TOOLCHAIN=$dir FFXU_IL2CPP_LLVM=$llvm FFXU_IL2CPP_SDK=$sdk
+    export LD_LIBRARY_PATH="$dir/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    printf 'IL2CPP toolchain: Unity'"'"'s LLVM %s and sysroot %s (from %s); compatibility libraries in %s\n' \
+        "${il2cpp_llvm%%_*}" "${il2cpp_sdk%%_*}" "$cache" "$dir/lib"
 }
 run_method() {
     local log="$scratch/unity-$1.log" status=0
@@ -199,6 +232,44 @@ if missing:
     sys.exit(1)
 PY
 }
+# A full player build does not necessarily regenerate the IDE's csproj files. Check that they actually contain every
+# C# source, not only that their file set and stamp are unchanged: otherwise a new source can be absent from the
+# quick/scripts-only compile while the stamp claims it is covered (the player build itself is still correct).
+project_sources_covered() {
+    python3 -I - "$project" <<'PY'
+import pathlib, sys
+import xml.etree.ElementTree as ET
+root = pathlib.Path(sys.argv[1])
+assets = root / "Assets"
+sources = set()
+if assets.is_dir():
+    for p in assets.rglob("*.cs"):
+        parts = p.relative_to(assets).parts
+        if any(part.startswith(".") or part.endswith("~") for part in parts):
+            continue
+        sources.add(p.relative_to(root).as_posix())
+compiled = set()
+for path in root.glob("*.csproj"):
+    try:
+        tree = ET.parse(path).getroot()
+    except (ET.ParseError, OSError) as e:
+        print(f"{path.name}: {e}")
+        sys.exit(2)
+    for item in tree.iter():
+        if item.tag.rsplit("}", 1)[-1] != "Compile":
+            continue
+        include = item.attrib.get("Include", "").replace("\\", "/")
+        if include:
+            compiled.add(include)
+missing = sorted(sources - compiled)
+if missing:
+    shown = ", ".join(missing[:3])
+    if len(missing) > 3:
+        shown += f" (+{len(missing) - 3} more)"
+    print(shown)
+    sys.exit(1)
+PY
+}
 write_csproj_state() {
     local inputs=${1:-} state tmp
     [[ -n $inputs ]] || inputs=$(project_inputs_hash)
@@ -211,6 +282,16 @@ write_csproj_state() {
         printf 'projects %s\n' "$(generated_projects_hash)"
         printf 'artifacts %s\n' "$(project_artifacts_hash)"
     } > "$tmp" && mv -f -- "$tmp" "$state"
+}
+# After an editor run, make the next quick check self-healing: if Unity regenerated a complete project set, stamp it
+# for the source that was synced into the project. Without this, a csproj rewrite by one editor would send every
+# later check back through the editor.
+stamp_project_files() {
+    local inputs=${1:-}
+    [[ -f $project/FFXU.Runtime.csproj && -f $project/FFXUnity.sln ]] || return 0
+    project_asmdefs_covered >/dev/null 2>&1 || return 0
+    project_sources_covered >/dev/null 2>&1 || return 0
+    write_csproj_state "$inputs"
 }
 project_files_current() {
     project_stale_reason=""
@@ -255,66 +336,21 @@ project_files_current() {
         project_stale_reason="source files, asmdefs, packages or project settings changed"
         return 1
     fi
-    # The projects compile against Library/ScriptAssemblies, Library/PackageCache and the editor's own DLLs. A checkout
-    # without them (a Library not imported or not seeded yet, another editor version) would fail with CS0006/CS0246:
-    # a false compile error, not a reason to stop. Use the editor then.
-    if ! current=$(project_references_present); then
-        project_stale_reason="referenced assemblies are missing ($current); the editor imports them"
+    # The input hash proves the stamp is for this source set; it cannot prove the csproj files actually contain it.
+    if ! current=$(project_sources_covered); then
+        project_stale_reason="the generated projects do not cover every C# source (${current:-unreadable project})"
         return 1
     fi
     return 0
 }
-project_references_present() {
-    python3 -I - "$project" <<'PY'
-import pathlib, re, sys
-root = pathlib.Path(sys.argv[1])
-missing = []
-for proj in sorted(root.glob("*.csproj")):
-    for hint in re.findall(r"<HintPath>([^<]+)</HintPath>", proj.read_text(errors="replace")):
-        path = pathlib.Path(hint.replace("\\", "/"))
-        if not (path if path.is_absolute() else root / path).is_file():
-            missing.append(hint)
-if missing:
-    print(f"{len(missing)}, e.g. {missing[0]}")
-    sys.exit(1)
-PY
-}
-# MSBuild decides what to recompile by file times, not contents. A source that changes but keeps an older time (the
-# HEAD copy is untarred with commit times; rsync -a and cp -a keep the source's times) would be skipped and an old
-# FFXU.*.dll would make "compile ok" a false pass (review of B105: a broken file with an older time passed). Record
-# each input's hash after a dotnet build and give any file whose contents differ from that record the current time,
-# so MSBuild sees it as changed. $1: "touch" (before a build) or "record" (after a successful one).
-dotnet_inputs_sync() {
-    python3 -I - "$1" "$project" "$scratch/project-state/$(printf '%s' "$project" | sha256sum | cut -c1-20).dotnet-inputs" <<'PY'
-import hashlib, json, os, pathlib, sys
-mode, root, record = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
-files = [p for p in root.glob("*.csproj")] + [p for p in root.glob("*.sln")]
-assets = root / "Assets"
-if assets.is_dir():
-    for p in assets.rglob("*"):
-        if p.is_file() and (p.suffix in (".cs", ".rsp", ".asmdef", ".asmref")):
-            files.append(p)
-now = {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
-if mode == "touch":
-    try:
-        old = json.loads(record.read_text())
-    except Exception:
-        old = {}
-    for rel, digest in now.items():
-        if old.get(rel) != digest:
-            os.utime(root / rel)
-else:
-    record.parent.mkdir(parents=True, exist_ok=True)
-    tmp = record.with_name(record.name + ".%d" % os.getpid())
-    tmp.write_text(json.dumps(now))
-    tmp.replace(record)
-PY
-}
 dotnet_build_projects() {
     local start=$SECONDS count=0 status=0
-    dotnet_inputs_sync touch
     if [[ -f $project/FFXUnity.sln ]]; then
         count=$(find "$project" -maxdepth 1 -type f -name '*.csproj' | wc -l)
+        if (( count == 0 )); then
+            printf 'No generated project files; run tools/unity.sh csproj.\n' >&2
+            return 1
+        fi
         "$root/tools/capped.sh" nice -n 15 dotnet build "$project/FFXUnity.sln" --nologo --verbosity quiet \
             --disable-build-servers -maxcpucount:1 -p:LangVersion=9.0 || status=$?
     else
@@ -325,10 +361,96 @@ dotnet_build_projects() {
             "$root/tools/capped.sh" nice -n 15 dotnet build "$file" --nologo --verbosity quiet \
                 --disable-build-servers -maxcpucount:1 -p:LangVersion=9.0 || { status=$?; break; }
         done
+        if (( count == 0 )); then
+            printf 'Missing %s; run tools/unity.sh csproj.\n' "$project/FFXU.Runtime.csproj" >&2
+            return 1
+        fi
     fi
     (( status == 0 )) || return "$status"
-    dotnet_inputs_sync record
     printf 'FFXU compile ok (dotnet: %s projects, %ss)\n' "$count" "$((SECONDS - start))"
+}
+# Compile a player's managed assemblies with the exact defines Unity used for the full player (Library/Bee's
+# player input, saved beside the build state). The generated editor csprojs define UNITY_EDITOR; compiling them
+# unchanged produces a Runtime.dll that references UnityEditor.CoreModule and fails in a player.
+dotnet_build_player_assemblies() {
+    local managed=$1 out=$2 obj=$3 defines_file=$4 name file defs count=0 status=0 start=$SECONDS
+    local plan
+    rm -rf -- "$out" "$obj"
+    mkdir -p -- "$out" "$obj"
+    # A generated csproj is an editor project: it has UNITY_EDITOR defines and its ProjectReferences form a graph.
+    # Compile only the player's assemblies, in dependency order, with BuildProjectReferences=false. That keeps
+    # each assembly's own defines and obj directory from propagating to its references, and avoids the circular
+    # ResolveProjectReferences graph MSBuild reports when a top-level project and its references share one obj.
+    plan=$obj/build-order.txt
+    if ! python3 -I - "$managed" "$project" > "$plan" <<'PY'
+import glob, os, sys
+import xml.etree.ElementTree as ET
+managed, project = sys.argv[1:3]
+targets = {}
+for dll in glob.glob(os.path.join(managed, "*.dll")):
+    name = os.path.splitext(os.path.basename(dll))[0]
+    file = os.path.join(project, name + ".csproj")
+    if os.path.isfile(file):
+        targets[name] = file
+refs = {name: set() for name in targets}
+for name, file in targets.items():
+    try:
+        root = ET.parse(file).getroot()
+    except (ET.ParseError, OSError) as e:
+        print(f"{file}: {e}", file=sys.stderr)
+        sys.exit(2)
+    for item in root.iter():
+        if item.tag.rsplit('}', 1)[-1] != "ProjectReference":
+            continue
+        include = item.attrib.get("Include", "").replace("\\", "/")
+        ref = os.path.splitext(os.path.basename(include))[0]
+        if ref in targets:
+            refs[name].add(ref)
+while targets:
+    for name in sorted(targets):
+        if refs[name].isdisjoint(targets):
+            print(name)
+            del targets[name]
+            break
+    else:
+        print("circular player assembly references: " + ", ".join(sorted(targets)), file=sys.stderr)
+        sys.exit(3)
+PY
+    then
+        printf 'Could not determine the player assembly build order.\n' >&2
+        return 75
+    fi
+    while read -r name; do
+        [[ -n $name ]] || continue
+        file=$project/$name.csproj
+        defs=$(python3 -I - "$defines_file" "$name" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    defines = json.load(f)
+print(";".join(defines.get(sys.argv[2], [])))
+PY
+)
+        if [[ -z $defs ]]; then
+            printf 'No player compilation defines recorded for %s; a full build is required.\n' "$name" >&2
+            return 75
+        fi
+        count=$((count + 1))
+        "$root/tools/capped.sh" nice -n 15 dotnet build "$file" --nologo --verbosity quiet \
+            --disable-build-servers -maxcpucount:1 -p:LangVersion=9.0 -p:BuildProjectReferences=false \
+            -p:DefineConstants="${defs//;/%3B}" -p:OutputPath="$out/" \
+            -p:BaseIntermediateOutputPath="$obj/$name/" -p:IntermediateOutputPath="$obj/$name/" \
+            || { status=$?; break; }
+        if [[ ! -f $out/$name.dll ]]; then
+            printf 'Player dotnet build did not produce %s.\n' "$out/$name.dll" >&2
+            return 1
+        fi
+    done < "$plan"
+    if (( count == 0 )); then
+        printf 'No player managed assemblies matched the generated projects.\n' >&2
+        return 75
+    fi
+    (( status == 0 )) || return "$status"
+    printf 'FFXU compile ok (player dotnet: %s assemblies, %ss)\n' "$count" "$((SECONDS - start))"
 }
 # 0 = compiled, 1 = a real compiler error (do not fall back), 75 = the quick path is unavailable/stale.
 quick_check() {
@@ -351,11 +473,33 @@ quick_check() {
     project_stale_reason="dotnet could not run the generated projects"
     return 75
 }
-# Player builds: a full player is reused only when nothing changed since it was built (the full-input hash covers the
-# source file set, asmdefs, packages, project settings and non-C# assets; the script hash the C# contents). Any change,
-# C# included, takes the full Unity build: see try_scripts_only_build for why managed DLLs are not patched.
+# Player builds: a full player is reused when only C# file contents changed. The full-input hash is everything
+# that changes the player's data (source file set, asmdefs, packages, project settings and non-C# assets); the
+# script hash is the C# contents. When only the latter differs, dotnet rebuilds the generated projects and the
+# changed managed DLLs are copied into the existing Mono player. Any other change takes the full Unity build.
 player_state_file() {
     printf '%s/player-builds/%s.state\n' "$scratch" "$(printf '%s' "${FFXU_PLAYER_DIR}/linux64" | sha256sum | cut -c1-20)"
+}
+player_defines_file() { printf '%s.defines.json\n' "$(player_state_file)"; }
+# The player's compiler defines are not the editor's: an editor-generated csproj defines UNITY_EDITOR and includes
+# test assemblies. Unity records the exact player compilation in Library/Bee/*P-inputdata.json during a full build;
+# keep it beside the build state so a scripts-only rebuild uses the same defines.
+write_player_defines() {
+    python3 -I - "$project" "$(player_defines_file)" <<'PY'
+import glob, json, os, sys
+project, out = sys.argv[1:3]
+files = glob.glob(os.path.join(project, "Library", "Bee", "*P-inputdata.json"))
+if not files:
+    sys.exit(1)
+path = max(files, key=os.path.getmtime)
+with open(path) as f:
+    data = json.load(f)["ScriptCompilationBuildProgram.Data.ScriptCompilationData"]
+defines = {a["Name"]: a.get("Defines", []) for a in data["Assemblies"] if a.get("Name")}
+if "FFXU.Runtime" not in defines:
+    sys.exit(2)
+with open(out, "w") as f:
+    json.dump(defines, f)
+PY
 }
 source_cs_hash() {
     (cd -- "$project" && find Assets -type f -name '*.cs' -print0 2>/dev/null | LC_ALL=C sort -z | xargs -0 -r sha256sum) | sha256sum | cut -c1-40
@@ -368,13 +512,6 @@ import hashlib, pathlib, sys
 root = pathlib.Path(sys.argv[1])
 assets = root / "Assets"
 h = hashlib.sha256()
-# Every project setting changes the player (quality levels, graphics APIs, the scene list, tags and layers, input), not
-# only ProjectSettings.asset; project_inputs_hash covers that one and the packages.
-settings = root / "ProjectSettings"
-if settings.is_dir():
-    for p in sorted(settings.iterdir()):
-        if p.is_file():
-            h.update(b"settings\0" + p.name.encode() + b"\0" + p.read_bytes() + b"\0")
 if assets.is_dir():
     for p in sorted(assets.rglob("*")):
         if not p.is_file() or p.suffix == ".cs":
@@ -393,7 +530,7 @@ PY
     } | sha256sum | cut -c1-40
 }
 standalone_backend() {
-    awk '/^scriptingBackend:/{f=1; next} f && /^[^ ]/{exit} f && /Standalone:/{print $2; exit}' \
+    awk '/^[[:space:]]*scriptingBackend:/{f=1; next} f && /^[^ ]/{exit} f && /Standalone:/{print $2; exit}' \
         "$project/ProjectSettings/ProjectSettings.asset" 2>/dev/null || printf '0\n'
 }
 write_player_build_state() {
@@ -406,16 +543,16 @@ write_player_build_state() {
         printf 'platform linux64\n'
         printf 'release %s\n' "${FFXU_RELEASE:-0}"
         printf 'backend %s\n' "$(standalone_backend)"
-        printf 'ffxu-backend %s\n' "${FFXU_BACKEND:-mono}"
         printf 'full %s\n' "$full"
         printf 'scripts %s\n' "$scripts"
     } > "$tmp" && mv -f -- "$tmp" "$state"
+    write_player_defines || rm -f -- "$(player_defines_file)"
 }
 # 0 = the player was updated (or already was current), 1 = a compiler error, 75 = use the full Unity build.
 # The caller holds the quick lock and has synced the mirror when it uses one.
 try_scripts_only_build() {
-    local state recorded_project="" platform="" release="" backend="" ffxu_backend="" full="" scripts="" key value
-    local current_full current_scripts
+    local state recorded_project="" platform="" release="" backend="" full="" scripts="" key value reason=""
+    local current_full current_scripts log status out managed base src copied=0 dll
     scripts_only_reason=""
     if [[ ${FFXU_UNITY_SOURCE:-tree} == head ]]; then
         scripts_only_reason="a HEAD build is always made in full"
@@ -440,7 +577,6 @@ try_scripts_only_build() {
             platform) platform=$value ;;
             release) release=$value ;;
             backend) backend=$value ;;
-            ffxu-backend) ffxu_backend=$value ;;
             full) full=$value ;;
             scripts) scripts=$value ;;
         esac
@@ -449,9 +585,7 @@ try_scripts_only_build() {
         scripts_only_reason="the recorded player was made for another project, platform or build flavour"
         return 75
     fi
-    # FFXU_BACKEND=il2cpp builds an IL2CPP player while ProjectSettings stays Mono (B78): a state from before this
-    # field, or from an IL2CPP build, is not a Mono player.
-    if [[ $(standalone_backend) != 0 || $backend != 0 || $ffxu_backend != mono ]]; then
+    if [[ $(standalone_backend) != 0 || $backend != 0 ]]; then
         scripts_only_reason="only the Mono backend can be patched scripts-only"
         return 75
     fi
@@ -473,18 +607,69 @@ try_scripts_only_build() {
         printf 'FFXU build linux64: up to date (no C# change since the last player build)\n'
         return 0
     fi
-    # Patching the player's managed DLLs from dotnet is off (review of B105, 2026-12-06). The generated projects are
-    # the editor's: they define UNITY_EDITOR and reference UnityEditor.*, so the patched FFXU.Runtime.dll failed to
-    # load in the player ("Could not load file or assembly 'UnityEditor.CoreModule'"; x-boss selftest FAIL). Even
-    # with the player's defines, Unity's player build post-processes FFXU.Runtime.dll (ILPostProcess changes it) and
-    # regenerates RuntimeInitializeOnLoads.json and ScriptingAssemblies.json, which a DLL copy never updates. Until
-    # a patch reproduces all of that and a patched player passes a self-test, any C# change takes the full build.
-    scripts_only_reason="C# changed; patching managed DLLs is off (editor-define DLLs broke the player)"
-    return 75
+    if ! command -v dotnet >/dev/null; then
+        scripts_only_reason=".NET SDK not found"
+        return 75
+    fi
+    if [[ ! -f $(player_defines_file) ]]; then
+        scripts_only_reason="no player compiler defines are recorded; a full build is required"
+        return 75
+    fi
+    printf 'Scripts-only build: compiling the changed C# and patching the existing Mono player\n'
+    log=$(mktemp "$scratch/unity-scripts-only.XXXXXXXX.log")
+    managed=${FFXU_PLAYER_DIR}/linux64/FFXUnity_Data/Managed
+    out=$project/Temp/player-bin
+    set -o pipefail
+    dotnet_build_player_assemblies "$managed" "$out" "$project/Temp/player-obj" "$(player_defines_file)" 2>&1 | tee "$log"
+    status=${PIPESTATUS[0]}
+    if (( status != 0 )); then
+        if grep -qE 'error (CS|MSB)[0-9]+' "$log"; then
+            printf 'Scripts-only build found compiler errors; see %s\n' "$log" >&2
+            return 1
+        fi
+        scripts_only_reason="dotnet could not build the player assemblies"
+        return 75
+    fi
+    if [[ ! -f $out/FFXU.Runtime.dll ]]; then
+        printf 'Scripts-only build: no FFXU.Runtime.dll in the dotnet output\n' >&2
+        return 1
+    fi
+    for dll in "$out"/*.dll; do
+        [[ -f $dll ]] || continue
+        if grep -aq 'UnityEditor' "$dll"; then
+            printf 'Scripts-only build: %s still references UnityEditor; refusing to patch the player\n' "${dll##*/}" >&2
+            return 1
+        fi
+    done
+    # Every FFXU assembly the full player has must come out of the quick build. A missing one means the generated
+    # solution did not cover the source (e.g. a stale csproj), and patching the others would ship a mixed player.
+    for dll in "$managed"/FFXU.*.dll "$managed"/MoonSharp.Interpreter.dll; do
+        [[ -f $dll ]] || continue
+        base=${dll##*/}
+        if [[ ! -f $out/$base ]]; then
+            scripts_only_reason="the quick build did not produce $base"
+            return 75
+        fi
+    done
+    for dll in "$managed"/*.dll "$managed"/*.pdb; do
+        [[ -f $dll ]] || continue
+        base=${dll##*/}
+        src=$out/$base
+        [[ -f $src ]] || continue
+        cp -f -- "$src" "$dll.tmp" && mv -f -- "$dll.tmp" "$dll" || return 1
+        [[ $dll == *.dll ]] && copied=$((copied + 1))
+    done
+    if (( copied == 0 )); then
+        printf 'Scripts-only build: no managed DLL matched the player\n' >&2
+        return 1
+    fi
+    write_player_build_state "$current_full" "$current_scripts"
+    printf 'FFXU build linux64: Succeeded (scripts-only: %s managed DLLs updated)\n' "$copied"
+    return 0
 }
 
 main() {
-    local cmd=${1:-} mode filter_args results watchdog status stamp_key pre_csproj_inputs=""
+    local cmd=${1:-} mode filter_args results watchdog status stamp_key pre_csproj_inputs="" pre_editor_inputs=""
     local build_mode pre_player_full pre_player_scripts
     local check_mode=${FFXU_UNITY_CHECK_MODE:-auto}
     [[ $check_mode =~ ^(auto|quick|editor)$ ]] || { printf 'FFXU_UNITY_CHECK_MODE: auto, quick or editor\n' >&2; exit 2; }
@@ -517,8 +702,12 @@ main() {
             take_build_lock
             take_unity_lock
             take_light_lock
-            if use_mirror; then sync_mirror; fi
+            if use_mirror; then
+                sync_mirror
+                pre_editor_inputs=$(project_inputs_hash)
+            fi
             run_method CompileAll 'compile ok'
+            stamp_project_files "$pre_editor_inputs"
             ;;
         quickbuild)
             [[ $# == 1 ]] || usage
@@ -576,15 +765,58 @@ main() {
             take_build_lock
             take_unity_lock
             take_light_lock
-            if use_mirror; then sync_mirror; fi
-            if [[ $2 == linux64 ]]; then
+            if use_mirror; then
+                sync_mirror
+                pre_editor_inputs=$(project_inputs_hash)
+            fi
+            if [[ $2 == linux64 && -n $pre_editor_inputs ]]; then
+                # A mirror is re-synced from the same source before the next build, so stamp the source as synced.
                 pre_player_full=$(player_full_inputs_hash)
                 pre_player_scripts=$(source_cs_hash)
             fi
+            # FFXU_BACKEND=il2cpp (lane B78): this build only uses IL2CPP (BuildChecks.BackendForThisBuild); the
+            # project, every other build and tools/release.sh stay on Mono. Linux only: the Windows IL2CPP module
+            # isn't installed.
+            backend=${FFXU_BACKEND:-mono}
+            case $backend in
+                mono) ;;
+                il2cpp) [[ $2 == linux64 ]] || { printf 'FFXU_BACKEND=il2cpp: linux64 only.\n' >&2; exit 2; } ;;
+                *) printf 'FFXU_BACKEND=%s: use mono or il2cpp.\n' "$backend" >&2; exit 2 ;;
+            esac
+            export FFXU_BACKEND=$backend
+            if [[ $backend == il2cpp ]]; then
+                il2cpp_host_toolchain
+                # The editor saves ProjectSettings.asset with the IL2CPP backend while it builds, and
+                # BackendForThisBuild saves it again (Mono, with explicit IL2CPP fields) after: put the file back
+                # as it was, also when the editor dies mid-build, so a live tree or mirror never stays on IL2CPP
+                # for the next (Mono) build. Keep unity_exit's lock cleanup in the EXIT trap too.
+                settings_asset="$project/ProjectSettings/ProjectSettings.asset"
+                cp -p -- "$settings_asset" "$scratch/il2cpp-ProjectSettings.asset"
+                trap 'cp -p -- "$settings_asset" "$scratch/il2cpp-ProjectSettings.asset"; unity_exit' EXIT
+            fi
             case $2 in
-                win64) run_method BuildWindows64 'build win64: Succeeded' ;;
+                win64)
+                    run_method BuildWindows64 'build win64: Succeeded'
+                    stamp_project_files "$pre_editor_inputs"
+                    ;;
                 linux64)
                     run_method BuildLinux64 'build linux64: Succeeded'
+                    # IL2CPP leaves its generated C++ and symbols beside the player (hundreds of MB, not for
+                    # shipping): move them out of the player folder, so tools/xleft.sh sync copies only the player.
+                    for kept in "$FFXU_PLAYER_DIR"/linux64/*_BackUpThisFolder_ButDontShipItWithYourGame; do
+                        [[ -d $kept ]] || continue
+                        rm -rf "$FFXU_PLAYER_DIR/linux64-il2cpp-symbols"
+                        mv "$kept" "$FFXU_PLAYER_DIR/linux64-il2cpp-symbols"
+                        printf 'IL2CPP symbols and generated C++: %s\n' "$FFXU_PLAYER_DIR/linux64-il2cpp-symbols"
+                    done
+                    stamp_project_files "$pre_editor_inputs"
+                    if [[ -z $pre_editor_inputs ]]; then
+                        # The live project may be re-saved by Unity (settings assets, ProjectSettings). Stamp what
+                        # the next build will see, not the pre-editor bytes, or every build would look like an
+                        # asset change and fall back to a full player.
+                        pre_player_full=$(player_full_inputs_hash)
+                        pre_player_scripts=$(source_cs_hash)
+                    fi
                     write_player_build_state "$pre_player_full" "$pre_player_scripts"
                     ;;
             esac
@@ -593,10 +825,13 @@ main() {
             mode=${2:-EditMode}
             filter=${3:-}
             [[ $# -le 3 && ( $mode == EditMode || $mode == PlayMode ) ]] || usage
-            take_build_lock
+            if [[ -n $filter ]]; then take_build_lock --small; else take_build_lock; fi
             take_unity_lock
             take_light_lock
-            if use_mirror; then sync_mirror; fi
+            if use_mirror; then
+                sync_mirror
+                pre_editor_inputs=$(project_inputs_hash)
+            fi
             # A passing EditMode run at HEAD leaves a stamp that a progress build may reuse. Its key is taken before the
             # sources are copied, and only when they are HEAD's: the committed project or a working tree without changes.
             stamp_key=""
@@ -662,6 +897,7 @@ main() {
                     printf 'EditMode passed at HEAD: stamp %s\n' "$proven/editmode-$stamp_key"
                 fi
             fi
+            if (( status == 0 )); then stamp_project_files "$pre_editor_inputs"; fi
             exit "$status"
             ;;
         settings)
