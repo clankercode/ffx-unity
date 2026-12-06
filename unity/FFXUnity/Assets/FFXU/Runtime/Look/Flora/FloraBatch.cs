@@ -133,13 +133,14 @@ namespace FFXU.Runtime.Looks.Flora
         }
     }
 
-    /// <summary>One procedural GPU-instanced draw command queued into <see cref="FloraDrawPass"/>.</summary>
+    /// <summary>One procedural draw command queued into <see cref="FloraDrawPass"/>.</summary>
     internal struct FloraDrawCall
     {
         public Mesh Mesh;
         public Material Material;
         public int Count;
         public MaterialPropertyBlock Block;
+        public bool NonInstanced;
     }
 
     /// <summary>
@@ -174,6 +175,12 @@ namespace FFXU.Runtime.Looks.Flora
             _calls.Add(new FloraDrawCall { Mesh = mesh, Material = material, Count = count, Block = block });
         }
 
+        public void AddMesh(Mesh mesh, Material material, MaterialPropertyBlock block)
+        {
+            if (mesh == null || material == null) return;
+            _calls.Add(new FloraDrawCall { Mesh = mesh, Material = material, Count = 1, Block = block, NonInstanced = true });
+        }
+
         public void Submit()
         {
             if (_camera == null || _calls.Count == 0) return;
@@ -195,7 +202,10 @@ namespace FFXU.Runtime.Looks.Flora
             for (int i = 0; i < _calls.Count; i++)
             {
                 var c = _calls[i];
-                if (c.Mesh != null && c.Material != null && c.Count > 0)
+                if (c.Mesh == null || c.Material == null || c.Count <= 0) continue;
+                if (c.NonInstanced)
+                    cmd.DrawMesh(c.Mesh, Matrix4x4.identity, c.Material, 0, 0, c.Block);
+                else
                     cmd.DrawMeshInstancedProcedural(c.Mesh, 0, c.Material, 0, c.Count, c.Block);
             }
         }

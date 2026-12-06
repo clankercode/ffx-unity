@@ -70,6 +70,11 @@ namespace FFXU.Runtime
         private string _revealLevel = "";
         private const double HoldLimit = 8;
         public string MapLevel { get; private set; } = "";
+        /// <summary>
+        /// The room is drawn from the game's 2D layers only, without a 3D map: a painted backdrop without depth, with
+        /// B11's side fills beside it (Kilika's inn, ptkl14; lane B93: no underwater look there).
+        /// </summary>
+        public bool LayersOnly => _map == null && _layers.HasLayers;
         /// <summary>Lane B26: the drawn room's parts (none while no room is drawn), for the third-person camera's
         /// view past the scenery.</summary>
         /// <summary>Lane B88: the shown map's sky renderers (<see cref="SkyToggle"/>), for the check.</summary>
