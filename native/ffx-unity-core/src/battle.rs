@@ -1775,7 +1775,7 @@ mod tests {
         let c = read(&m, 1, &mut Overkills::default()).list.and_then(|l| l.compare).unwrap();
         assert!(c.on_worn());
         assert_eq!(encode(&read(&m, 1, &mut Overkills::default())).iter().rev().nth(COMPARE - 2), Some(&7));
-        // on the empty cell: no piece selected, the kind from the list's other gear, the worn one still read
+        // on a blank cell (0xff, not gear): no comparison at all, the pane hides
         gear_list(&m, &[0x5003, 0x5005, 0xff], 2);
         let v = read(&m, 2, &mut Overkills::default());
         assert_eq!(v.list.as_ref().unwrap().compare, None, "the cursor on a cell that isn't gear");

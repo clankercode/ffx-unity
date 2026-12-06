@@ -30,6 +30,7 @@
  *        0xd the right one, another a main page command's list), 0 at the main page
  *   version 4 on (lane B80), the gear comparison while a Weapon or Armor list is open:
  *     68 u8 1: the comparison block follows the cells   69 u8 its bytes (44)   70 u8 piece bytes (20)
+ *     71 u8 0 (spare)
  *   B battlers (72 bytes; a reader takes byte 40's size, so the fields after 54 are optional)
  *      0 u8 index (0..0x13 party and aeons, 0x14.. monsters)
  *      1 u8 flags: 1 in the order, 2 KO, 4 haste, 8 slow, 0x10 shown, 0x20 stone

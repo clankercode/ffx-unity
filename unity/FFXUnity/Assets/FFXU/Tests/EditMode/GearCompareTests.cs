@@ -121,6 +121,37 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheStatsLineIsBetterOnlyWhenNothingGetsWorse()
+        {
+            var c = Weapons();
+            var m = new M();
+            m.From(c);
+            Assert.That(m.StatsUp, Is.True, "power up, crit the same");
+            c.Selected.Crit = 1;
+            m.From(c);
+            Assert.That((m.PowerDiffers, m.CritDiffers, m.StatsUp), Is.EqualTo((true, true, false)), "power up but crit down");
+            c.Selected.Power = 10; c.Selected.Crit = 3;
+            m.From(c);
+            Assert.That(m.StatsUp, Is.False, "power down");
+        }
+
+        [Test]
+        public void BothUnusualFormulasAreNamedWhenOneWouldBeLost()
+        {
+            var c = Weapons();
+            c.Selected.Formula = 2; c.Worn.Formula = 0x17;
+            var m = new M();
+            m.From(c);
+            Assert.That(m.FormulaLine, Is.EqualTo("Ignores defence · Loses: Always 9999 damage"));
+            c.Worn.Formula = 1;
+            m.From(c);
+            Assert.That(m.FormulaLine, Is.EqualTo("Ignores defence"));
+            c.Selected.Formula = 1;
+            m.From(c);
+            Assert.That(m.FormulaLine, Is.Empty);
+        }
+
+        [Test]
         public void ThePanesStyleSheetImportsWithoutErrors()
         {
             // a USS error drops the whole sheet in the player (a `~` selector once did: the pane lost its styling)
