@@ -109,6 +109,8 @@ namespace FFXU.Runtime.Looks.Fire
         private bool _campfireActive;
         private FireAnchor _campfireAnchor;
         private FireSource _campfire;
+        private FireLookMetrics _campfireLook;
+        private bool _hasCampfireLook;
         private int _sourceCount;
         private int _vertexCount;
         private int _indexCount;
@@ -125,6 +127,11 @@ namespace FFXU.Runtime.Looks.Fire
         {
             basePos = _campfire.Base;
             return _campfireActive;
+        }
+        internal bool TryGetCampfireLook(out FireLookMetrics look)
+        {
+            look = _campfireLook;
+            return _hasCampfireLook;
         }
         internal int CopyActiveSources(FireSource[] dest)
         {
@@ -180,6 +187,8 @@ namespace FFXU.Runtime.Looks.Fire
             _campfireActive = false;
             _campfireAnchor.Reset();
             _lastCampfireRevision = -1;
+            _hasCampfireLook = false;
+            _campfireLook = default;
             ClearExtraFires();
             _sourceCount = 0;
             _vertexCount = _indexCount = 0;
@@ -434,6 +443,11 @@ namespace FFXU.Runtime.Looks.Fire
                     {
                         _lastCampfireRevision = draw.Revision;
                         _campfireAnchor.Observe(obs, latchBottom: false);
+                        if (obs.HasLook)
+                        {
+                            _campfireLook = obs.Look;
+                            _hasCampfireLook = true;
+                        }
                     }
                 }
             }
@@ -630,6 +644,142 @@ namespace FFXU.Runtime.Looks.Fire
             h = (h ^ (h >> 13)) * 1274126177u;
             h ^= h >> 16;
             return (h & 0xFFFFu) / 65535f;
+        }
+
+        /// <summary>
+        /// Lane B131: evaluates a Remastered <see cref="FireSource"/> with the exact same visual metrics as
+        /// <see cref="FireDetector.MeasureCataloguedFire"/> (mean/peak quad luminance, opacity, RGB, warmth,
+        /// smoke share, temporal flicker over 18 ticks at 30 Hz, and height/width aspect) using
+        /// <c>FfxuRemasterFire.shader</c>'s flame ramp, layer stacking, soft-clip, and flicker equations.
+        /// Diagnostic/census/test helper only (never called per frame during gameplay).
+        /// </summary>
+        internal static FireLookMetrics MeasureRemasteredFire(in FireSource s)
+        {
+            float seedF = (s.Seed & 0xFFFFu) / 65535f;
+            float intensity = Mathf.Max(0f, s.Intensity);
+            const int timeSteps = FireRuntime.MeasuredSettleSamples;
+            float[] frameMeanLums = new float[timeSteps];
+            float totalR = 0f, totalG = 0f, totalB = 0f, totalLum = 0f, totalAlpha = 0f;
+            float peakLum = 0f;
+            int totalSamples = 0;
+
+            for (int ti = 0; ti < timeSteps; ti++)
+            {
+                float t = 1.0f + ti * (1f / 30f);
+                float fLumSum = 0f;
+                int fCount = 0;
+                for (int iy = 0; iy < 5; iy++)
+                {
+                    float v = 0.16f + iy * 0.17f; // 0.16 .. 0.84
+                    float edgeTop = Smoothstep(1.0f, 0.62f, v);
+                    float edgeBot = Smoothstep(0.0f, 0.16f, v);
+                    float baseWidth = Mathf.Lerp(0.76f, 0.18f, Mathf.Pow(Mathf.Clamp01(v), 0.72f));
+                    for (int ix = 0; ix < 5; ix++)
+                    {
+                        float u = -0.56f + ix * 0.28f; // -0.56 .. +0.56
+                        float edgeX = Smoothstep(1.0f, 0.42f, Mathf.Abs(u));
+                        float window = edgeX * edgeTop * edgeBot;
+                        if (window <= 0.001f) continue;
+
+                        float sumR = 0f, sumG = 0f, sumB = 0f;
+                        for (int l = 0; l < FlameLayers; l++)
+                        {
+                            float layerNorm = l / (float)(FlameLayers - 1);
+                            float speed = 0.85f + 0.40f * Hash01(s.Seed, (uint)l, 3);
+                            float layerSeed = seedF + l * 0.317f;
+                            float layerInt = intensity * (l == 0 ? 0.50f : 0.28f);
+                            float lt = t * speed;
+                            float sway = (0.14f * Mathf.Sin(lt * 2.1f + layerSeed * 6.2832f + v * 2.6f)
+                                + 0.07f * Mathf.Sin(lt * 4.7f + layerSeed * 13.1f)) * v * v;
+                            float x = (u - sway) / Mathf.Max(baseWidth, 0.08f);
+                            // Analytical mean tongue (~0.18) matching Fbm2 envelope in FfxuRemasterFire.shader.
+                            float r2 = x * x + Mathf.Pow(Mathf.Max(0f, v - 0.14f), 1.55f) * 0.75f;
+                            float shape = 1.0f - r2 + 0.15f * (0.55f + 0.65f * v);
+                            float density = Smoothstep(0.02f, 0.68f, shape);
+                            float core = Mathf.Exp(-(x * x * 2.4f + Mathf.Pow(Mathf.Clamp01(v - 0.18f), 2.0f) * 5.0f)) * 0.90f;
+                            float wisp = Smoothstep(0.18f, 0.78f, shape) * Smoothstep(0.25f, 0.88f, v) * 0.42f;
+                            float temp = Mathf.Clamp01(density * 0.72f + core * 0.65f - v * 0.42f + layerNorm * 0.12f);
+                            float flicker = 0.90f + 0.10f * Mathf.Sin(lt * 5.3f + layerSeed * 19.0f) * Mathf.Sin(lt * 8.7f + layerSeed * 7.0f);
+                            Vector3 ramp = EvalFireRamp(temp);
+                            float gain = (density * 0.95f + core * 0.85f + wisp) * window * layerInt * flicker;
+                            // Shader soft-clip per layer before additive Blend One One:
+                            sumR += 1.0f - Mathf.Exp(-ramp.x * gain * 1.15f);
+                            sumG += 1.0f - Mathf.Exp(-ramp.y * gain * 1.15f);
+                            sumB += 1.0f - Mathf.Exp(-ramp.z * gain * 1.15f);
+                        }
+                        float cr = Mathf.Clamp01(sumR);
+                        float cg = Mathf.Clamp01(sumG);
+                        float cb = Mathf.Clamp01(sumB);
+                        float lum = FireDetector.Luminance(cr, cg, cb);
+                        if (lum > 0.005f)
+                        {
+                            totalR += cr; totalG += cg; totalB += cb;
+                            totalLum += lum;
+                            totalAlpha += Mathf.Max(cr, Mathf.Max(cg, cb));
+                            if (lum > peakLum) peakLum = lum;
+                            fLumSum += lum;
+                            fCount++;
+                            totalSamples++;
+                        }
+                    }
+                }
+                frameMeanLums[ti] = fCount > 0 ? fLumSum / fCount : 0f;
+            }
+
+            float meanLum = totalSamples > 0 ? totalLum / totalSamples : 0f;
+            float mr = totalSamples > 0 ? totalR / totalSamples : 0f;
+            float mg = totalSamples > 0 ? totalG / totalSamples : 0f;
+            float mb = totalSamples > 0 ? totalB / totalSamples : 0f;
+            float mOp = totalSamples > 0 ? totalAlpha / totalSamples : 0f;
+            float flSum = 0f;
+            for (int ti = 0; ti < timeSteps; ti++) flSum += frameMeanLums[ti];
+            float flMean = flSum / timeSteps;
+            float flVar = 0f;
+            for (int ti = 0; ti < timeSteps; ti++)
+            {
+                float d = frameMeanLums[ti] - flMean;
+                flVar += d * d;
+            }
+            float flickerCv = flMean > 1e-4f ? Mathf.Sqrt(flVar / timeSteps) / flMean : 0f;
+
+            // Bounding box aspect matching FireReplacement's 5-quad radial spread (~2.4x Radius width) and ~1.12x Height.
+            float effWidth = Mathf.Max(0.01f, s.Radius * 2.4f);
+            float effHeight = s.Height * 1.12f;
+            return new FireLookMetrics
+            {
+                MeanLum = meanLum,
+                PeakLum = peakLum,
+                Opacity = mOp,
+                ColorR = mr,
+                ColorG = mg,
+                ColorB = mb,
+                Warmth = FireDetector.WarmthOf(mr, mg, mb),
+                SmokeShare = 0f,
+                Flicker = flickerCv,
+                HeightFlicker = 0f,
+                Aspect = effHeight / effWidth,
+                FlameQuads = FlameLayers,
+                SmokeQuads = 0,
+            };
+        }
+
+        private static float Smoothstep(float edge0, float edge1, float x)
+        {
+            float t = Mathf.Clamp01((x - edge0) / (edge1 - edge0));
+            return t * t * (3f - 2f * t);
+        }
+
+        private static Vector3 EvalFireRamp(float temp)
+        {
+            float t = Mathf.Clamp01(temp);
+            Vector3 c0 = new Vector3(0.55f, 0.05f, 0.004f);
+            Vector3 c1 = new Vector3(0.98f, 0.26f, 0.02f);
+            Vector3 c2 = new Vector3(1.00f, 0.58f, 0.11f);
+            Vector3 c3 = new Vector3(1.00f, 0.90f, 0.62f);
+            Vector3 col = Vector3.Lerp(c0, c1, Smoothstep(0f, 0.38f, t));
+            col = Vector3.Lerp(col, c2, Smoothstep(0.32f, 0.72f, t));
+            col = Vector3.Lerp(col, c3, Smoothstep(0.70f, 1.0f, t));
+            return col;
         }
 
         private static Mesh MakeUnitCube()

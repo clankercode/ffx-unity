@@ -33,6 +33,8 @@ namespace FFXU.Runtime.Looks.Fire
         private readonly List<Entry> _entries = new List<Entry>();
         private readonly HashSet<int> _shotMaps = new HashSet<int>();
         private readonly HashSet<string> _shotLevels = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _inspectProgs = new HashSet<string>(StringComparer.Ordinal);
+        private bool _dumpDraws;
         private float _dwellSeconds = 2.5f;
         private float _panSeconds = 2.0f;
         private float _returnSeconds = 0.75f;
@@ -89,6 +91,15 @@ namespace FFXU.Runtime.Looks.Fire
                     if (k.Length > 0) test._shotLevels.Add(k);
                 }
             }
+            if (GameSettings.Arg("fire-census-inspect-progs") is { Length: > 0 } inspectArg)
+            {
+                foreach (var tok in inspectArg.Split(','))
+                {
+                    var k = tok.Trim();
+                    if (k.Length > 0) test._inspectProgs.Add(k);
+                }
+            }
+            test._dumpDraws = GameSettings.Flag("fire-census-dump-draws");
         }
 
         private static bool ParseInt(string s, out int v)
@@ -153,6 +164,12 @@ namespace FFXU.Runtime.Looks.Fire
                 tsv.AppendLine("source\tmap\tlevel\tctrl\telapsed_s\texpected_fires\texpected_types\tdrawn_game_max\tdrawn_third_max\tdoubled\tmissing\tpos_checked\toff_pos\tmax_pos_err_rad\tunique_fires\ttotal_setups\textra_setups\tsetups_per_fire\tsetups_per_fire_per_min\tvfx_bypassed\twater_level\tunderwater\tfire_ids\tstatus");
                 var sizesTsv = new StringBuilder(8192);
                 sizesTsv.AppendLine("source\tmap\tlevel\tlevel_key\tentry_index\tprog_index\tfire_type\tscale_x\tscale_y\tscale_z\tpos_x\tpos_y\tpos_z\tsamples\traw_horiz\traw_span_y\traw_min_y\tradius\theight\toffset_y");
+                var looksTsv = new StringBuilder(16384);
+                looksTsv.AppendLine("source\tmap\tlevel_key\tentry_index\tprog_index\tfire_type\tsamples\tcl_mean_lum\tcl_peak_lum\tcl_opacity\tcl_r\tcl_g\tcl_b\tcl_warmth\tcl_smoke\tcl_flicker\tcl_hflicker\tcl_aspect\tcl_fquads\tcl_squads\trm_mean_lum\trm_peak_lum\trm_opacity\trm_r\trm_g\trm_b\trm_warmth\trm_smoke\trm_flicker\trm_aspect\trm_intensity\trm_light");
+                var inspectLog = new StringBuilder(4096);
+                var drawDumpLog = new StringBuilder(8192);
+                byte[] inspectFpBuf = new byte[4096];
+                var inspectFpList = new List<FpEntry>(64);
 
                 var modes = CameraModes.Instance;
                 int roomsChecked = 0, roomsUnreachable = 0, roomsWithFires = 0, roomsWithExtraSetups = 0;
@@ -358,7 +375,8 @@ namespace FFXU.Runtime.Looks.Fire
                             drawnById[id] = _srcBuf[i];
                     }
 
-                    // Lane B122: record per-fire Classic-draw measurements vs live FireSource for the size census.
+                    // Lane B122/B131: record per-fire Classic-draw measurements vs live FireSource for the size & look census.
+                    var loggedDrawProg = new HashSet<ushort>();
                     for (int i = 0; i < fpEntries.Count; i++)
                     {
                         var fe = fpEntries[i];
@@ -375,6 +393,19 @@ namespace FFXU.Runtime.Looks.Fire
                             entry.Label, mapId, level, levelKey, fe.EntryIndex, fe.ProgIndex, rule.Type,
                             fe.Scale.x, fe.Scale.y, fe.Scale.z, fe.Pos.x, fe.Pos.y, fe.Pos.z,
                             samples, ms.RawHoriz, ms.RawSpanY, ms.RawMinY, fs.Radius, fs.Height, effOffY));
+
+                        FireLookMetrics cl = ms.HasLook ? ms.Look : default;
+                        if (!ms.HasLook && fid == FireReplacement.CampfireKey && fireRt.Fire != null
+                            && fireRt.Fire.TryGetCampfireLook(out var campLook))
+                            cl = campLook;
+                        FireLookMetrics rm = FireReplacement.MeasureRemasteredFire(in fs);
+                        looksTsv.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                            "{0}\t{1}\t{2}\t{3}\t{4}\t{5}\t{6}\t{7:F3}\t{8:F3}\t{9:F3}\t{10:F3}\t{11:F3}\t{12:F3}\t{13:F3}\t{14:F3}\t{15:F3}\t{16:F3}\t{17:F3}\t{18}\t{19}\t{20:F3}\t{21:F3}\t{22:F3}\t{23:F3}\t{24:F3}\t{25:F3}\t{26:F3}\t{27:F3}\t{28:F3}\t{29:F3}\t{30:F3}\t{31:F3}",
+                            entry.Label, mapId, levelKey, fe.EntryIndex, fe.ProgIndex, rule.Type, samples,
+                            cl.MeanLum, cl.PeakLum, cl.Opacity, cl.ColorR, cl.ColorG, cl.ColorB,
+                            cl.Warmth, cl.SmokeShare, cl.Flicker, cl.HeightFlicker, cl.Aspect, cl.FlameQuads, cl.SmokeQuads,
+                            rm.MeanLum, rm.PeakLum, rm.Opacity, rm.ColorR, rm.ColorG, rm.ColorB,
+                            rm.Warmth, rm.SmokeShare, rm.Flicker, rm.Aspect, fs.Intensity, fs.LightPower));
                     }
 
                     int drawnMax = Math.Max(activeGameMax, activeThirdMax);
@@ -398,10 +429,15 @@ namespace FFXU.Runtime.Looks.Fire
                     }
                     if (spatialDoubles > doubled) doubled = spatialDoubles;
 
-                    // Position accuracy check & optional Classic screenshot: briefly reveal Classic cards on fire/shot rooms.
+                    // Position accuracy check & optional Classic screenshot: briefly reveal Classic cards on fire/shot/inspect rooms.
                     int posChecked = 0, offPos = 0;
                     float maxPosErrRad = 0f;
-                    if ((expectedFires > 0 || wantShot || drawnMax > 0) && host.View.Current is { } sC && sC.World.Level == level)
+                    bool wantInspect = false;
+                    foreach (var ip in _inspectProgs)
+                    {
+                        if (ip.StartsWith(levelKey + ":", StringComparison.Ordinal)) { wantInspect = true; break; }
+                    }
+                    if ((expectedFires > 0 || wantShot || drawnMax > 0 || wantInspect) && host.View.Current is { } sC && sC.World.Level == level)
                     {
                         FireLook.Override = false;
                         EffectReplacements.SetEnabled(FireLook.Setting, false);
@@ -414,6 +450,47 @@ namespace FFXU.Runtime.Looks.Fire
                         }
                         if (wantShot)
                             yield return CapturePng(Path.Combine(_outDir, $"shot-map{mapId}-{levelKey}-classic.png"));
+
+                        // Lane B131: optional raw draw dump per catalogued program + triage program inspection in Classic.
+                        if (effects.Draw != null && (_dumpDraws || wantInspect))
+                        {
+                            Func<int, string?> drawIdOf = effects.Draw.IdOf;
+                            if (_dumpDraws)
+                            {
+                                for (int i = 0; i < fpEntries.Count; i++)
+                                {
+                                    var fe = fpEntries[i];
+                                    if (!fe.IsActive) continue;
+                                    if (!FireCatalogue.TryMatch(levelKey, fe.ProgIndex, out var rule)) continue;
+                                    if (rule.HideOnly) continue;
+                                    if (!loggedDrawProg.Add(fe.ProgIndex)) continue;
+                                    string fid = $"{levelKey}-fp{fe.EntryIndex}";
+                                    string desc = FireDetector.DescribeProgramDraws(effects.Draw.Capture, drawIdOf, fid);
+                                    drawDumpLog.AppendLine($"{levelKey} p{fe.ProgIndex} ({rule.Type}) {fid} scale=({fe.Scale.x:F2},{fe.Scale.y:F2},{fe.Scale.z:F2}) pos=({fe.Pos.x:F1},{fe.Pos.y:F1},{fe.Pos.z:F1}): {desc}");
+                                }
+                            }
+                            if (wantInspect)
+                            {
+                                inspectFpList.Clear();
+                                int len = host.Game.FxFpEntriesInto(effects.Draw.Capture.Update, ref inspectFpBuf);
+                                if (len >= 4) FpEntry.Decode(inspectFpBuf, len, inspectFpList);
+                                for (int i = 0; i < inspectFpList.Count; i++)
+                                {
+                                    var fe = inspectFpList[i];
+                                    string key = $"{levelKey}:{fe.ProgIndex}";
+                                    if (!_inspectProgs.Contains(key)) continue;
+                                    string fid = $"{levelKey}-fp{fe.EntryIndex}";
+                                    bool measOk = FireDetector.MeasureCataloguedFire(effects.Draw.Capture, drawIdOf, fid, fe.Pos, out var ms);
+                                    string desc = FireDetector.DescribeProgramDraws(effects.Draw.Capture, drawIdOf, fid);
+                                    inspectLog.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                                        "{0} p{1} fp{2} active={3} hidden={4} ended={5} hasObj={6} pos=({7:F1},{8:F1},{9:F1}) scale=({10:F2},{11:F2},{12:F2}) meas={13} h={14:F1} y={15:F1} asp={16:F2} lum={17:F2}/{18:F2} op={19:F2} warm={20:F2} smoke={21:F2} :: {22}",
+                                        levelKey, fe.ProgIndex, fe.EntryIndex, fe.IsActive ? 1 : 0, fe.IsHidden ? 1 : 0, fe.IsEnded ? 1 : 0, fe.HasObjects ? 1 : 0,
+                                        fe.Pos.x, fe.Pos.y, fe.Pos.z, fe.Scale.x, fe.Scale.y, fe.Scale.z,
+                                        measOk ? 1 : 0, ms.RawHoriz, ms.RawSpanY, ms.Look.Aspect,
+                                        ms.Look.MeanLum, ms.Look.PeakLum, ms.Look.Opacity, ms.Look.Warmth, ms.Look.SmokeShare, desc));
+                                }
+                            }
+                        }
 
                         // Measure XZ centroid of each catalogued fire's Classic draws vs our Remastered fire Base.
                         if (effects.Draw != null && drawnById.Count > 0)
@@ -477,6 +554,11 @@ namespace FFXU.Runtime.Looks.Fire
 
                 File.WriteAllText(Path.Combine(_outDir, "census.tsv"), tsv.ToString());
                 File.WriteAllText(Path.Combine(_outDir, "fire-sizes.tsv"), sizesTsv.ToString());
+                File.WriteAllText(Path.Combine(_outDir, "fire-looks.tsv"), looksTsv.ToString());
+                if (inspectLog.Length > 0)
+                    File.WriteAllText(Path.Combine(_outDir, "fire-inspect.txt"), inspectLog.ToString());
+                if (drawDumpLog.Length > 0)
+                    File.WriteAllText(Path.Combine(_outDir, "fire-draws.txt"), drawDumpLog.ToString());
                 var summary = new StringBuilder();
                 summary.AppendLine(string.Format(CultureInfo.InvariantCulture,
                     "mode={0} catalogue_rooms={1} rooms_checked={2} rooms_unreachable={3} rooms_with_fires={4} expected_fires={5} doubled={6} missing={7} off_pos={8} rooms_with_extra_setups={9} total_setups={10} total_unique={11} total_extra={12} rooms_with_vfx_bypass={13} rooms_with_underwater={14}",

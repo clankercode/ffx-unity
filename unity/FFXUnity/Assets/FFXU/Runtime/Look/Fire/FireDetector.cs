@@ -28,14 +28,23 @@ namespace FFXU.Runtime.Looks.Fire
     {
         public int DrawIndex;
         public bool Additive;
+        public bool Subtractive;
         public bool Warm;
         public bool Visible;
         public bool MultiQuad;
         public bool OversizedHalo;
         public bool DisplacedSingle;
         public bool RelativeHalo;
+        public bool IsSmoke;
         public float DHoriz;
         public float SpanY;
+        public float MeanLum;
+        public float PeakLum;
+        public float MeanEffR;
+        public float MeanEffG;
+        public float MeanEffB;
+        public float MeanEffA;
+        public int QuadCount;
     }
 
     internal static class FireDetector
@@ -49,6 +58,11 @@ namespace FFXU.Runtime.Looks.Fire
         private static readonly float[] MeasureCx = new float[MaxMeasureTris];
         private static readonly float[] MeasureCy = new float[MaxMeasureTris];
         private static readonly float[] MeasureCz = new float[MaxMeasureTris];
+        private static readonly float[] MeasureTriR = new float[MaxMeasureTris];
+        private static readonly float[] MeasureTriG = new float[MaxMeasureTris];
+        private static readonly float[] MeasureTriB = new float[MaxMeasureTris];
+        private static readonly float[] MeasureTriA = new float[MaxMeasureTris];
+        private static readonly float[] MeasureTriLum = new float[MaxMeasureTris];
         private static readonly float[] MeasureSort = new float[MaxMeasureTris];
 
         /// <summary>
@@ -149,7 +163,58 @@ namespace FFXU.Runtime.Looks.Fire
         }
 
         /// <summary>
-        /// Lane B97: full observation (bounds bottom, base offset, radius, height) for <see cref="FireAnchor"/>.
+        /// Lane B131: computes the effective RGBA and emitted RGB contribution of a Classic effect vertex using
+        /// <c>ClassicEffect.shader</c>'s exact PS2 2x multiplier, <c>_Form</c>, and source blend factor.
+        /// </summary>
+        internal static void EffectiveClassicColor(in Color c, in EffectDrawView.Look look,
+            out float er, out float eg, out float eb, out float ea,
+            out float emitR, out float emitG, out float emitB)
+        {
+            float r2 = Mathf.Clamp01(c.r * 2f);
+            float g2 = Mathf.Clamp01(c.g * 2f);
+            float b2 = Mathf.Clamp01(c.b * 2f);
+            float a2 = Mathf.Clamp01(c.a * 2f);
+            if (look.Form == 1)
+            {
+                er = r2; eg = g2; eb = b2; ea = a2;
+                emitR = r2 * a2; emitG = g2 * a2; emitB = b2 * a2;
+            }
+            else if (look.Form == 2)
+            {
+                ea = Mathf.Clamp01(c.a);
+                er = Mathf.Clamp01(2f * c.a * c.r);
+                eg = Mathf.Clamp01(2f * c.a * c.g);
+                eb = Mathf.Clamp01(2f * c.a * c.b);
+                emitR = er; emitG = eg; emitB = eb;
+            }
+            else if (look.Form == 3)
+            {
+                ea = a2;
+                er = Mathf.Clamp01(2f * c.a * c.r);
+                eg = Mathf.Clamp01(2f * c.a * c.g);
+                eb = Mathf.Clamp01(2f * c.a * c.b);
+                emitR = er; emitG = eg; emitB = eb;
+            }
+            else
+            {
+                er = r2; eg = g2; eb = b2; ea = a2;
+                float mul = look.Src == BlendMode.SrcAlpha ? a2 : 1f;
+                emitR = r2 * mul; emitG = g2 * mul; emitB = b2 * mul;
+            }
+        }
+
+        internal static float Luminance(float r, float g, float b) => 0.2126f * r + 0.7152f * g + 0.0722f * b;
+
+        /// <summary>Warmth of an effective RGB colour: 0 = neutral grey/white/cool, 1 = saturated orange-amber.</summary>
+        internal static float WarmthOf(float r, float g, float b)
+        {
+            if (r <= 1e-4f || r <= b || g > r * 1.15f) return 0f;
+            return Mathf.Clamp01((r - b) / r);
+        }
+
+        /// <summary>
+        /// Lane B97/B131: full observation (bounds bottom, base offset, radius, height, and Classic look metrics)
+        /// for <see cref="FireAnchor"/> and <see cref="FireReplacement"/>.
         /// Ignores unset-colour and degenerate-triangle particle slots so culled slots cannot pull bounds to the origin.
         /// </summary>
         internal static bool MeasureEffect(EffectDrawView.Frame frame, Func<int, string?> idOf, string targetId, out FireObservation observation)
@@ -161,6 +226,10 @@ namespace FFXU.Runtime.Looks.Fire
             Vector3 allMax = addMax;
             bool foundAdd = false, foundAll = false;
 
+            float addR = 0f, addG = 0f, addB = 0f, addA = 0f, addLum = 0f, addPeakLum = 0f;
+            float allR = 0f, allG = 0f, allB = 0f, allA = 0f, allLum = 0f, allPeakLum = 0f;
+            int addVerts = 0, allVerts = 0, flameQuads = 0, smokeQuads = 0;
+
             int vertLimit = Math.Min(frame.Positions.Length, frame.Colours.Length);
             for (int i = 0; i < frame.Draws.Count; i++)
             {
@@ -168,7 +237,11 @@ namespace FFXU.Runtime.Looks.Fire
                 if (d.Pass > EffectDrawView.PassDtt || d.Vertices == 0 || d.First < 0) continue;
                 if (!string.Equals(idOf(i), targetId, StringComparison.Ordinal)) continue;
                 var look = EffectDrawView.LookOf(d, frame.Blends);
-                bool additive = (d.Flags & 2) != 0 || (look.Dst == BlendMode.One && look.Op == BlendOp.Add);
+                bool subtractive = look.Op == BlendOp.ReverseSubtract || look.Op == BlendOp.Subtract;
+                bool additive = !subtractive && ((d.Flags & 2) != 0 || (look.Dst == BlendMode.One && look.Op == BlendOp.Add));
+
+                float dr = 0f, dg = 0f, db = 0f, da = 0f, dLum = 0f, dPeak = 0f;
+                int dVerts = 0, dTris = 0;
 
                 int idxEnd = d.IndexFirst >= 0 ? Math.Min(d.IndexFirst + d.IndexCount, frame.Indices.Length) : 0;
                 if (!d.LineList && d.IndexCount >= 3 && d.IndexFirst >= 0 && idxEnd >= d.IndexFirst + 3)
@@ -183,10 +256,15 @@ namespace FFXU.Runtime.Looks.Fire
                         var p0 = frame.Positions[v0]; var p1 = frame.Positions[v1]; var p2 = frame.Positions[v2];
                         if (!EffectDrawView.ValidPoint(p0) || !EffectDrawView.ValidPoint(p1) || !EffectDrawView.ValidPoint(p2)) continue;
                         if (Vector3.Cross(p1 - p0, p2 - p0).sqrMagnitude <= 1e-8f) continue;
-                        if (EffectDrawView.Unset(frame.Colours[v0]) || EffectDrawView.Unset(frame.Colours[v1]) || EffectDrawView.Unset(frame.Colours[v2])) continue;
+                        var c0 = frame.Colours[v0]; var c1 = frame.Colours[v1]; var c2 = frame.Colours[v2];
+                        if (EffectDrawView.Unset(c0) || EffectDrawView.Unset(c1) || EffectDrawView.Unset(c2)) continue;
                         AccumulateBounds(p0, additive, ref allMin, ref allMax, ref addMin, ref addMax, ref foundAll, ref foundAdd);
                         AccumulateBounds(p1, additive, ref allMin, ref allMax, ref addMin, ref addMax, ref foundAll, ref foundAdd);
                         AccumulateBounds(p2, additive, ref allMin, ref allMax, ref addMin, ref addMax, ref foundAll, ref foundAdd);
+                        AccumulateLookVertex(c0, look, subtractive, ref dr, ref dg, ref db, ref da, ref dLum, ref dPeak, ref dVerts);
+                        AccumulateLookVertex(c1, look, subtractive, ref dr, ref dg, ref db, ref da, ref dLum, ref dPeak, ref dVerts);
+                        AccumulateLookVertex(c2, look, subtractive, ref dr, ref dg, ref db, ref da, ref dLum, ref dPeak, ref dVerts);
+                        dTris++;
                     }
                 }
                 else
@@ -195,9 +273,31 @@ namespace FFXU.Runtime.Looks.Fire
                     for (int v = d.First; v < end; v++)
                     {
                         var p = frame.Positions[v];
-                        if (!EffectDrawView.ValidPoint(p) || EffectDrawView.Unset(frame.Colours[v])) continue;
+                        var c = frame.Colours[v];
+                        if (!EffectDrawView.ValidPoint(p) || EffectDrawView.Unset(c)) continue;
                         AccumulateBounds(p, additive, ref allMin, ref allMax, ref addMin, ref addMax, ref foundAll, ref foundAdd);
+                        AccumulateLookVertex(c, look, subtractive, ref dr, ref dg, ref db, ref da, ref dLum, ref dPeak, ref dVerts);
                     }
+                    dTris = dVerts / 3;
+                }
+
+                if (dVerts > 0)
+                {
+                    int qCount = Math.Max(1, dTris / 2);
+                    float mr = dr / dVerts, mg = dg / dVerts, mb = db / dVerts, ma = da / dVerts;
+                    bool isSmoke = ma >= MeasureMinAlpha && (subtractive || (!additive && (WarmthOf(mr, mg, mb) < 0.25f || Luminance(mr, mg, mb) < 0.45f)));
+                    if (isSmoke)
+                    {
+                        smokeQuads += qCount;
+                    }
+                    else if (additive)
+                    {
+                        addR += dr; addG += dg; addB += db; addA += da; addLum += dLum; addVerts += dVerts;
+                        if (dPeak > addPeakLum) addPeakLum = dPeak;
+                        flameQuads += qCount;
+                    }
+                    allR += dr; allG += dg; allB += db; allA += da; allLum += dLum; allVerts += dVerts;
+                    if (dPeak > allPeakLum) allPeakLum = dPeak;
                 }
             }
 
@@ -207,10 +307,52 @@ namespace FFXU.Runtime.Looks.Fire
             float spanX = max.x - min.x;
             float spanY = max.y - min.y;
             float spanZ = max.z - min.z;
-            float radius = Mathf.Clamp(Mathf.Max(spanX, spanZ) * 0.32f, 1.9f, 3.1f);
+            float horiz = Mathf.Max(spanX, spanZ);
+            float radius = Mathf.Clamp(horiz * 0.32f, 1.9f, 3.1f);
             float height = Mathf.Clamp(spanY * 0.50f, 4.2f, 6.8f);
             observation = FireObservation.FromBounds(min, max, 0.08f, radius, height);
+            int useV = addVerts > 0 ? addVerts : allVerts;
+            if (useV > 0)
+            {
+                float cr = (addVerts > 0 ? addR : allR) / useV;
+                float cg = (addVerts > 0 ? addG : allG) / useV;
+                float cb = (addVerts > 0 ? addB : allB) / useV;
+                float ca = (addVerts > 0 ? addA : allA) / useV;
+                float ml = (addVerts > 0 ? addLum : allLum) / useV;
+                float pl = addVerts > 0 ? addPeakLum : allPeakLum;
+                int fq = flameQuads > 0 ? flameQuads : Math.Max(1, useV / 6);
+                observation.Look = new FireLookMetrics
+                {
+                    MeanLum = ml,
+                    PeakLum = pl,
+                    Opacity = ca,
+                    ColorR = cr,
+                    ColorG = cg,
+                    ColorB = cb,
+                    Warmth = WarmthOf(cr, cg, cb),
+                    SmokeShare = smokeQuads / (float)Math.Max(1, fq + smokeQuads),
+                    Flicker = 0f,
+                    HeightFlicker = 0f,
+                    Aspect = horiz > 1e-3f ? spanY / horiz : 1f,
+                    FlameQuads = fq,
+                    SmokeQuads = smokeQuads,
+                };
+                observation.HasLook = true;
+            }
             return true;
+        }
+
+        private static void AccumulateLookVertex(in Color c, in EffectDrawView.Look look, bool subtractive,
+            ref float rSum, ref float gSum, ref float bSum, ref float aSum,
+            ref float lumSum, ref float peakLum, ref int count)
+        {
+            EffectiveClassicColor(c, look, out float er, out float eg, out float eb, out float ea,
+                out float emitR, out float emitG, out float emitB);
+            float lum = subtractive ? 0f : Luminance(emitR, emitG, emitB);
+            rSum += er; gSum += eg; bSum += eb; aSum += ea;
+            lumSum += lum;
+            if (lum > peakLum) peakLum = lum;
+            count++;
         }
 
         /// <summary>
@@ -241,12 +383,14 @@ namespace FFXU.Runtime.Looks.Fire
                     continue;
 
                 var look = EffectDrawView.LookOf(d, frame.Blends);
-                bool additive = (d.Flags & 2) != 0 || (look.Dst == BlendMode.One && look.Op == BlendOp.Add);
+                bool subtractive = look.Op == BlendOp.ReverseSubtract || look.Op == BlendOp.Subtract;
+                bool additive = !subtractive && ((d.Flags & 2) != 0 || (look.Dst == BlendMode.One && look.Op == BlendOp.Add));
 
                 Vector3 dMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
                 Vector3 dMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
                 float rSum = 0f, gSum = 0f, bSum = 0f, aSum = 0f;
-                int valid = 0;
+                float erSum = 0f, egSum = 0f, ebSum = 0f, eaSum = 0f, lumSum = 0f, peakLum = 0f;
+                int valid = 0, lookVerts = 0, validTris = 0;
 
                 int idxEnd = d.IndexFirst >= 0 ? Math.Min(d.IndexFirst + d.IndexCount, frame.Indices.Length) : 0;
                 if (!d.LineList && d.IndexCount >= 3 && d.IndexFirst >= 0 && idxEnd >= d.IndexFirst + 3)
@@ -266,6 +410,10 @@ namespace FFXU.Runtime.Looks.Fire
                         AccumulateDrawVertex(p0, c0, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref aSum, ref valid);
                         AccumulateDrawVertex(p1, c1, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref aSum, ref valid);
                         AccumulateDrawVertex(p2, c2, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref aSum, ref valid);
+                        AccumulateLookVertex(c0, look, subtractive, ref erSum, ref egSum, ref ebSum, ref eaSum, ref lumSum, ref peakLum, ref lookVerts);
+                        AccumulateLookVertex(c1, look, subtractive, ref erSum, ref egSum, ref ebSum, ref eaSum, ref lumSum, ref peakLum, ref lookVerts);
+                        AccumulateLookVertex(c2, look, subtractive, ref erSum, ref egSum, ref ebSum, ref eaSum, ref lumSum, ref peakLum, ref lookVerts);
+                        validTris++;
                     }
                 }
                 else
@@ -277,11 +425,15 @@ namespace FFXU.Runtime.Looks.Fire
                         var c = frame.Colours[v];
                         if (!ValidMeasurePoint(p) || EffectDrawView.Unset(c)) continue;
                         AccumulateDrawVertex(p, c, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref aSum, ref valid);
+                        AccumulateLookVertex(c, look, subtractive, ref erSum, ref egSum, ref ebSum, ref eaSum, ref lumSum, ref peakLum, ref lookVerts);
                     }
+                    validTris = valid / 3;
                 }
                 if (valid < 3) continue;
 
                 float r = rSum / valid, g = gSum / valid, b = bSum / valid, a = aSum / valid;
+                float mer = erSum / lookVerts, meg = egSum / lookVerts, meb = ebSum / lookVerts, mea = eaSum / lookVerts;
+                float mlum = lumSum / lookVerts;
                 float spanX = dMax.x - dMin.x;
                 float spanY = dMax.y - dMin.y;
                 float spanZ = dMax.z - dMin.z;
@@ -298,19 +450,30 @@ namespace FFXU.Runtime.Looks.Fire
                 bool halo = (!multiQuad && dHoriz > MaxFlameHoriz && spanY < dHoriz * MeasureOversizedHaloMaxAspect)
                     || (dHoriz > MeasureFlatRingMinHoriz && spanY < dHoriz * MeasureFlatRingMaxAspect);
                 bool displacedSingle = !multiQuad && offXZ > Mathf.Max(MeasureDisplacedMinDist, dHoriz * MeasureDisplacedHorizRatio);
+                bool isSmoke = visible && !halo && !displacedSingle
+                    && (subtractive || (!additive && (WarmthOf(mer, meg, meb) < 0.25f || Luminance(mer, meg, meb) < 0.45f)));
 
                 MeasureDraws[drawCount++] = new FireDrawStat
                 {
                     DrawIndex = i,
                     Additive = additive,
+                    Subtractive = subtractive,
                     Warm = warm,
                     Visible = visible,
                     MultiQuad = multiQuad,
                     OversizedHalo = halo,
                     DisplacedSingle = displacedSingle,
                     RelativeHalo = false,
+                    IsSmoke = isSmoke,
                     DHoriz = dHoriz,
                     SpanY = spanY,
+                    MeanLum = mlum,
+                    PeakLum = peakLum,
+                    MeanEffR = mer,
+                    MeanEffG = meg,
+                    MeanEffB = meb,
+                    MeanEffA = mea,
+                    QuadCount = Math.Max(1, validTris / 2),
                 };
 
                 if (!multiQuad && visible && !halo && !displacedSingle && dHoriz > MeasureRelativeHaloMinHoriz)
@@ -375,6 +538,7 @@ namespace FFXU.Runtime.Looks.Fire
                 if (!keep) continue;
 
                 var d = frame.Draws[st.DrawIndex];
+                var dLook = EffectDrawView.LookOf(d, frame.Blends);
                 int idxEnd = d.IndexFirst >= 0 ? Math.Min(d.IndexFirst + d.IndexCount, frame.Indices.Length) : 0;
                 if (!d.LineList && d.IndexCount >= 3 && d.IndexFirst >= 0 && idxEnd >= d.IndexFirst + 3)
                 {
@@ -388,14 +552,9 @@ namespace FFXU.Runtime.Looks.Fire
                         var p0 = frame.Positions[v0]; var p1 = frame.Positions[v1]; var p2 = frame.Positions[v2];
                         if (!ValidMeasurePoint(p0) || !ValidMeasurePoint(p1) || !ValidMeasurePoint(p2)) continue;
                         if (Vector3.Cross(p1 - p0, p2 - p0).sqrMagnitude <= 1e-8f) continue;
-                        if (EffectDrawView.Unset(frame.Colours[v0]) || EffectDrawView.Unset(frame.Colours[v1]) || EffectDrawView.Unset(frame.Colours[v2])) continue;
-                        MeasureP0[triCount] = p0;
-                        MeasureP1[triCount] = p1;
-                        MeasureP2[triCount] = p2;
-                        MeasureCx[triCount] = (p0.x + p1.x + p2.x) * (1f / 3f);
-                        MeasureCy[triCount] = (p0.y + p1.y + p2.y) * (1f / 3f);
-                        MeasureCz[triCount] = (p0.z + p1.z + p2.z) * (1f / 3f);
-                        triCount++;
+                        var c0 = frame.Colours[v0]; var c1 = frame.Colours[v1]; var c2 = frame.Colours[v2];
+                        if (EffectDrawView.Unset(c0) || EffectDrawView.Unset(c1) || EffectDrawView.Unset(c2)) continue;
+                        RecordMeasureTri(triCount++, p0, p1, p2, c0, c1, c2, dLook, st.Subtractive);
                     }
                 }
                 else if (!d.LineList && d.Vertices >= 3)
@@ -406,14 +565,9 @@ namespace FFXU.Runtime.Looks.Fire
                         var p0 = frame.Positions[v]; var p1 = frame.Positions[v + 1]; var p2 = frame.Positions[v + 2];
                         if (!ValidMeasurePoint(p0) || !ValidMeasurePoint(p1) || !ValidMeasurePoint(p2)) continue;
                         if (Vector3.Cross(p1 - p0, p2 - p0).sqrMagnitude <= 1e-8f) continue;
-                        if (EffectDrawView.Unset(frame.Colours[v]) || EffectDrawView.Unset(frame.Colours[v + 1]) || EffectDrawView.Unset(frame.Colours[v + 2])) continue;
-                        MeasureP0[triCount] = p0;
-                        MeasureP1[triCount] = p1;
-                        MeasureP2[triCount] = p2;
-                        MeasureCx[triCount] = (p0.x + p1.x + p2.x) * (1f / 3f);
-                        MeasureCy[triCount] = (p0.y + p1.y + p2.y) * (1f / 3f);
-                        MeasureCz[triCount] = (p0.z + p1.z + p2.z) * (1f / 3f);
-                        triCount++;
+                        var c0 = frame.Colours[v]; var c1 = frame.Colours[v + 1]; var c2 = frame.Colours[v + 2];
+                        if (EffectDrawView.Unset(c0) || EffectDrawView.Unset(c1) || EffectDrawView.Unset(c2)) continue;
+                        RecordMeasureTri(triCount++, p0, p1, p2, c0, c1, c2, dLook, st.Subtractive);
                     }
                 }
             }
@@ -450,6 +604,7 @@ namespace FFXU.Runtime.Looks.Fire
             Vector3 min = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
             Vector3 max = new Vector3(float.MinValue, float.MinValue, float.MinValue);
             int keptTris = 0;
+            float keptR = 0f, keptG = 0f, keptB = 0f, keptA = 0f, keptLum = 0f, keptPeakLum = 0f;
             for (int t = 0; t < triCount; t++)
             {
                 if (triCount > 4)
@@ -460,9 +615,24 @@ namespace FFXU.Runtime.Looks.Fire
                 }
                 min = Vector3.Min(min, Vector3.Min(MeasureP0[t], Vector3.Min(MeasureP1[t], MeasureP2[t])));
                 max = Vector3.Max(max, Vector3.Max(MeasureP0[t], Vector3.Max(MeasureP1[t], MeasureP2[t])));
+                keptR += MeasureTriR[t];
+                keptG += MeasureTriG[t];
+                keptB += MeasureTriB[t];
+                keptA += MeasureTriA[t];
+                float tl = MeasureTriLum[t];
+                keptLum += tl;
+                if (tl > keptPeakLum) keptPeakLum = tl;
                 keptTris++;
             }
             if (keptTris == 0) return false;
+
+            int smokeQuads = 0;
+            for (int di = 0; di < drawCount; di++)
+            {
+                if (MeasureDraws[di].IsSmoke)
+                    smokeQuads += MeasureDraws[di].QuadCount;
+            }
+            int flameQuads = Math.Max(1, keptTris / 2);
 
             float cx = (min.x + max.x) * 0.5f;
             float cz = (min.z + max.z) * 0.5f;
@@ -489,6 +659,11 @@ namespace FFXU.Runtime.Looks.Fire
             if (horiz < MeasureCollapsedAxis) horiz = spanYVal * MeasureFallbackWidthRatio;
             if (spanYVal < MeasureCollapsedAxis) spanYVal = horiz * MeasureFallbackHeightRatio;
 
+            float invKept = 1f / keptTris;
+            float cr = keptR * invKept;
+            float cg = keptG * invKept;
+            float cb = keptB * invKept;
+            float ca = keptA * invKept;
             measured = new FireMeasuredSize
             {
                 Radius = horiz * MeasuredRadiusFactor,
@@ -497,8 +672,95 @@ namespace FFXU.Runtime.Looks.Fire
                 RawHoriz = horiz,
                 RawSpanY = spanYVal,
                 RawMinY = min.y,
+                HasLook = true,
+                Look = new FireLookMetrics
+                {
+                    MeanLum = keptLum * invKept,
+                    PeakLum = keptPeakLum,
+                    Opacity = ca,
+                    ColorR = cr,
+                    ColorG = cg,
+                    ColorB = cb,
+                    Warmth = WarmthOf(cr, cg, cb),
+                    SmokeShare = smokeQuads / (float)Math.Max(1, flameQuads + smokeQuads),
+                    Flicker = 0f,
+                    HeightFlicker = 0f,
+                    Aspect = horiz > 1e-3f ? spanYVal / horiz : 1f,
+                    FlameQuads = flameQuads,
+                    SmokeQuads = smokeQuads,
+                },
             };
             return true;
+        }
+
+        private static void RecordMeasureTri(int idx, in Vector3 p0, in Vector3 p1, in Vector3 p2,
+            in Color c0, in Color c1, in Color c2, in EffectDrawView.Look look, bool subtractive)
+        {
+            MeasureP0[idx] = p0;
+            MeasureP1[idx] = p1;
+            MeasureP2[idx] = p2;
+            MeasureCx[idx] = (p0.x + p1.x + p2.x) * (1f / 3f);
+            MeasureCy[idx] = (p0.y + p1.y + p2.y) * (1f / 3f);
+            MeasureCz[idx] = (p0.z + p1.z + p2.z) * (1f / 3f);
+
+            EffectiveClassicColor(c0, look, out float r0, out float g0, out float b0, out float a0, out float er0, out float eg0, out float eb0);
+            EffectiveClassicColor(c1, look, out float r1, out float g1, out float b1, out float a1, out float er1, out float eg1, out float eb1);
+            EffectiveClassicColor(c2, look, out float r2, out float g2, out float b2, out float a2, out float er2, out float eg2, out float eb2);
+            MeasureTriR[idx] = (r0 + r1 + r2) * (1f / 3f);
+            MeasureTriG[idx] = (g0 + g1 + g2) * (1f / 3f);
+            MeasureTriB[idx] = (b0 + b1 + b2) * (1f / 3f);
+            MeasureTriA[idx] = (a0 + a1 + a2) * (1f / 3f);
+            if (subtractive)
+                MeasureTriLum[idx] = 0f;
+            else
+                MeasureTriLum[idx] = (Luminance(er0, eg0, eb0) + Luminance(er1, eg1, eb1) + Luminance(er2, eg2, eb2)) * (1f / 3f);
+        }
+
+        /// <summary>
+        /// Lane B131 diagnostic helper (census/triage only, never called in gameplay): formats every draw belonging to
+        /// <paramref name="targetId"/> with its blend mode, vertex RGBA, effective luminance, bounds, and texture name.
+        /// </summary>
+        internal static string DescribeProgramDraws(EffectDrawView.Frame frame, Func<int, string?> idOf, string targetId)
+        {
+            var sb = new System.Text.StringBuilder(256);
+            int vertLimit = Math.Min(frame.Positions.Length, frame.Colours.Length);
+            int matched = 0;
+            for (int i = 0; i < frame.Draws.Count; i++)
+            {
+                var d = frame.Draws[i];
+                if (d.Pass > EffectDrawView.PassDtt || d.Vertices == 0 || d.First < 0) continue;
+                if (!string.Equals(idOf(i), targetId, StringComparison.Ordinal)) continue;
+                var look = EffectDrawView.LookOf(d, frame.Blends);
+                bool subtractive = look.Op == BlendOp.ReverseSubtract || look.Op == BlendOp.Subtract;
+                bool additive = !subtractive && ((d.Flags & 2) != 0 || (look.Dst == BlendMode.One && look.Op == BlendOp.Add));
+                Vector3 mn = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+                Vector3 mx = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+                float rr = 0f, rg = 0f, rb = 0f, ra = 0f, er = 0f, eg = 0f, eb = 0f, ea = 0f, lum = 0f, peak = 0f;
+                int vCnt = 0, lCnt = 0;
+                int end = Math.Min(d.First + d.Vertices, vertLimit);
+                for (int v = d.First; v < end; v++)
+                {
+                    var p = frame.Positions[v];
+                    var c = frame.Colours[v];
+                    if (!ValidMeasurePoint(p) || EffectDrawView.Unset(c)) continue;
+                    AccumulateDrawVertex(p, c, ref mn, ref mx, ref rr, ref rg, ref rb, ref ra, ref vCnt);
+                    AccumulateLookVertex(c, look, subtractive, ref er, ref eg, ref eb, ref ea, ref lum, ref peak, ref lCnt);
+                }
+                if (vCnt == 0) continue;
+                float horiz = Mathf.Sqrt((mx.x - mn.x) * (mx.x - mn.x) + (mx.z - mn.z) * (mx.z - mn.z));
+                float spanY = mx.y - mn.y;
+                string blend = subtractive ? "sub" : (additive ? "add" : "alpha");
+                if (matched > 0) sb.Append(" | ");
+                sb.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,
+                    "d#{0}[{1},f{2},v{3},i{4} raw=({5:F2},{6:F2},{7:F2},{8:F2}) eff=({9:F2},{10:F2},{11:F2},{12:F2}) lum={13:F2}/{14:F2} h={15:F1} y={16:F1} tex={17}]",
+                    i, blend, look.Form, d.Vertices, d.IndexCount,
+                    rr / vCnt, rg / vCnt, rb / vCnt, ra / vCnt,
+                    er / lCnt, eg / lCnt, eb / lCnt, ea / lCnt,
+                    lum / lCnt, peak, horiz, spanY,
+                    string.IsNullOrEmpty(d.Texture) ? "-" : System.IO.Path.GetFileName(d.Texture));
+                matched++;
+            }
+            return matched > 0 ? sb.ToString() : "(no draws)";
         }
 
         private static bool ValidMeasurePoint(in Vector3 p) =>
