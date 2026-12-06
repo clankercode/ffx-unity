@@ -639,6 +639,8 @@ other builds and `tools/release.sh` are unchanged. Set `FFXU_PLAYER_DIR` to keep
   `unity.sh` stops with a message when they're missing. On this machine they are there (since 2026-12-06); a new build
   machine needs the packages once (add both to a scratch project's manifest while signed in, open it, remove them).
   `unity.sh` adds a `libxml2.so.2` link for that LLVM's `ld.lld` when the distribution has only a newer libxml2.
+- **Settings.** The editor saves `ProjectSettings.asset` with IL2CPP while it builds; `unity.sh` puts the file back
+  when the build ends, also after a crash, so the project stays Mono.
 - **Time.** The first build compiles the C++ for about 13 minutes; a rebuild with few changes takes under a minute.
 - **Out:** `GameAssembly.so` beside the player (needs glibc 2.34 or newer), and the symbols folder Unity writes
   (`*_BackUpThisFolder_ButDontShipItWithYourGame`, 1.8 GB) moved to `$FFXU_PLAYER_DIR/linux64-il2cpp-symbols` so a sync

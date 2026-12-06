@@ -166,7 +166,15 @@ case ${1:-} in
             *) printf 'FFXU_BACKEND=%s: use mono or il2cpp.\n' "$backend" >&2; exit 2 ;;
         esac
         export FFXU_BACKEND=$backend
-        [[ $backend == il2cpp ]] && il2cpp_host_toolchain
+        if [[ $backend == il2cpp ]]; then
+            il2cpp_host_toolchain
+            # The editor saves ProjectSettings.asset with the IL2CPP backend while it builds, and BackendForThisBuild
+            # saves it again (Mono, with explicit IL2CPP fields) after: put the file back as it was, also when the
+            # editor dies mid-build, so a live tree or a mirror never stays on IL2CPP for the next (Mono) build.
+            settings_asset="$project/ProjectSettings/ProjectSettings.asset"
+            cp -p -- "$settings_asset" "$scratch/il2cpp-ProjectSettings.asset"
+            trap 'cp -p -- "$scratch/il2cpp-ProjectSettings.asset" "$settings_asset"' EXIT
+        fi
         case $2 in
             win64) run_method BuildWindows64 'build win64: Succeeded' ;;
             linux64)
