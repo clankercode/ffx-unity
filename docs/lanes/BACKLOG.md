@@ -255,6 +255,16 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## UI polish
 
+- **The PC (Esc) menu's open is a visible stutter again** (found by B111 `pause-info`, 2026-12-07, on ffxu-dev
+  build 071, x-left): `--selftest-pc-menu-bench --devsave=7` fails its own gates (`PcMenuBench.OpenGateMs` = 1 ms):
+  cold open 18.8 ms, warm opens 5.2-8.0 ms. B7's review had both under the gate (2934d08f), so something since
+  added first-call or per-open work (Saves page, pause info, results/backdrop captures, Lua windows are suspects).
+  Bisect with the bench on x-left (`--exclusive`, short), fix the cause for every FFXU panel that opens the same
+  way (RULES: the class, not the instance), and add the bench to the release checks so it can't drift again.
+  Start after B111 lands (it changes the menu's open path).
+- **"Light.shadowResolution is compatible only with the Built-In Render Pipeline"** logged about 1,300 times per
+  20 s run (`ShadowView.Light()`, every call): B114 `char-shadows` (in review) removes the line; check the log is
+  quiet after it lands.
 - **Every autosave copied twice, and "ffx_091 already exists"** (owner, 2026-12-06: "autosaves being copied twice to
   a new save each time when enabled in f12 menu"). Cause (lead, from the owner's two logs): two FFXU games were
   running at once (build 062 from 14:57 and build 065 from 18:15, same save folder), both with F12 "Copy every new
