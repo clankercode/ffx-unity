@@ -55,12 +55,13 @@ namespace FFXU.Runtime.Effects
             // ColourSet (not Unset). Known only for a decoded capture (Clear forgets them); any other frame works
             // them out when asked (VertexFlags).
             internal const byte PointValid = 1, ColourSet = 2;
-            private byte[] _flags = new byte[64];
+            // (empty until a decode needs them: the always-1x list keeps up to 160 frames that are never decoded)
+            private byte[] _flags = Array.Empty<byte>();
             private bool _flagsKnown;
             // decoded vertices whose point is out of range: Sanitise's work (0: nothing to do)
             private int _invalidPoints;
             // the decode's scratch for a draw's 16-bit indices
-            private ushort[] _wireIndices = new ushort[1024];
+            private ushort[] _wireIndices = Array.Empty<ushort>();
 
             public Frame() : this(8192, 16384) { }
 
