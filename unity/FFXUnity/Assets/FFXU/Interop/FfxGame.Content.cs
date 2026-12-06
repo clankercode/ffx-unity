@@ -200,7 +200,7 @@ namespace FFXU.Interop
             finally { pool.Return(buffer); }
         }
 
-        internal static int ParseFlashMovies(ReadOnlySpan<byte> span, int afterSeq, out int chocoboSeq)
+        public static int ParseFlashMovies(ReadOnlySpan<byte> span, int afterSeq, out int chocoboSeq)
         {
             chocoboSeq = 0;
             int newest = afterSeq;
