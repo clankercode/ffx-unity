@@ -36,6 +36,7 @@ mod sensor; // lane B48 (sensor)
 mod snapshots;
 mod state;
 mod stretch;
+mod talk_targets; // lane B70 (click-to-move)
 mod texanim; // lane B19 (room-animations)
 mod world_skip; // lane N3 (host-cost): the game's unseen world draw skipped
 mod world_audit; // lane N3 (host-cost): the world skip's proof, only with FFXU_AUDIT
