@@ -101,6 +101,12 @@ namespace FFXU.Runtime.Looks.Fire
             basePos = _campfire.Base;
             return _campfireActive;
         }
+        internal int CopyActiveSources(FireSource[] dest)
+        {
+            int n = Math.Min(_sourceCount, dest.Length);
+            Array.Copy(_sources, dest, n);
+            return n;
+        }
         public override int Started => _started;
         public override int Showing => _sourceCount;
         public override string Describe() => $"{_sourceCount} fire(s) base={_campfire.Base} r={_campfire.Radius:F2} h={_campfire.Height:F2}, {_vertexCount} verts, flame passes {FlamePassFrames}, light passes {LightPassFrames}";
