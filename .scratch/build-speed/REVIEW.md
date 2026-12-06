@@ -113,6 +113,40 @@ Follow-ups (not blockers):
   age cap.
 - **Holder list.** It shows an inherited-fd `sleep 60` as a "holder from before lock logging" (cosmetic).
 
+## Release builds: a faster path for C#-only changes? (lead's question, owner rule 18:26)
+
+Short answer: **no safe one-line change; follow-up only.** Frequent builds stay Mono, as they already are.
+
+- **B105's scripts-only path must not be used by `tools/release.sh`.** It is exactly finding 1: new
+  `[RuntimeInitializeOnLoadMethod]`s and the Burst job registration go missing, and the devsave selftest still says
+  PASS. A published progress build could quietly lose startup code. `release.sh` sets `FFXU_UNITY_SOURCE=head`, so it
+  always makes a full build; leave it so.
+- **The saving would be small anyway.** Step times from `.scratch/release-NNN.log` ("== step times"):
+
+  | release | EditMode | linux64 | x-boss/x-left checks | total |
+  |---|---|---|---|---|
+  | 065 | 0:44 | 0:49 | 6:33 | 8:12 |
+  | 066 | 0:35 | 0:53 | 3:04 | 4:53 |
+  | 067 | 0:49 | 5:10 | 2:54 | 9:00 |
+
+  With a warm release mirror Unity's script compile is ~1 s (0.92 s in 067) and the whole linux64 step ~50 s. A perfect
+  C#-only shortcut saves at most ~30-40 s of a 5-9 minute release. The checks dominate.
+- **067's 5:10 was shaders, not C#.** B104 changed `SeeThrough.hlsl`, which many FFXU shaders include; the build
+  recompiled 62 shader passes with no cache hits (`FFXU/Flora/MossMap` passes ~64-67 s each, `FFXU/Foliage/Map` ~37 s;
+  495 s of pass time in parallel). A C#-only release never pays this, and no scripts-only path would help here.
+- **Faster safe options, if wanted** (none is one line):
+  1. Unity's own `BuildOptions.BuildScriptsOnly` in the same warm release mirror: Unity runs its IL post-processing and
+     rewrites RuntimeInitializeOnLoads.json/ScriptingAssemblies.json. It needs a `BuildChecks.BuildLinux64ScriptsOnly`
+     entry, a guard that only C# changed since the last full release build (same rule as the player state key: ProjectSettings,
+     Packages, assets, shaders, Unity version, backend), and a verification run first: add a probe startup method, diff
+     RuntimeInitializeOnLoads.json against a full build, and see the probe logged on x-boss. Expected gain ~20-40 s.
+  2. Cut the checks instead (the 3-6.5 min). They already run at once (3 on x-left, the walk on x-boss), so the
+     longest one sets the time: 065's x-boss walk took 6:21. Shorten or split that walk self-test.
+  3. EditMode is already skipped when the same tree passed (`editmode_decide`); landing post-checks could stamp it more
+     often so releases hit the skip.
+  4. Keep the release mirror warm (it is: 066/067 compile in ~1 s) and avoid releasing right after a shared `.hlsl`
+     change when time matters, or pre-warm the shader cache in the post-land check.
+
 ## Measured
 
 Quick check vs the editor check, review head with fixes, this worktree, `FFXU_BUILD_SLOTS=3`, x-boss busy with other
