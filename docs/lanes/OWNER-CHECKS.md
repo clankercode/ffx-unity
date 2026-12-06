@@ -620,6 +620,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     gently above it (×1.12 at 2580×1343). Open F12, Shift+F12 and F9 at your usual window size: right size, sharp text?
     (Known: the long "Host memory" line can run past the F12 panel's edge; noted for a fix.)
     Result:
+89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
+    try. FFXU can now build an IL2CPP player (C# compiled ahead of time) besides the usual Mono one. On the test box
+    the same commit ran Classic Besaid at 357 fps with IL2CPP against 332 with Mono (main-thread work 2.55 against
+    2.75 ms, p99 3.87 against 4.42 ms). Costs: the first IL2CPP build takes about 13 minutes (later ones about 33 s,
+    Mono 52 s), the player is 251 MB instead of 171, and a 1.8 GB symbols folder is made beside it (never shipped).
+    Lua mods passed their self-test under IL2CPP. Answer "switch" or "stay on Mono"; the steps to switch are in
+    `docs/lanes/BACKLOG.md` (IL2CPP entry).
+    Result:
 
 ## Done
 
