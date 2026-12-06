@@ -1,0 +1,737 @@
+/* FFXU (lane B102, shop): item shops and weapon/armour shops (Remastered teal & Classic PS2 navy). */
+
+.shop-layer {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    justify-content: center;
+    align-items: center;
+}
+
+.shop-panel {
+    position: relative;
+    width: 94%;
+    max-width: 1120px;
+    max-height: 94%;
+    padding: 12px 18px 10px 18px;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+/* ---- top header bar (title, tabs, equip slots, gil) ---- */
+.shop-header {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    padding-bottom: 8px;
+    margin-bottom: 6px;
+    border-bottom-width: 1px;
+    border-bottom-color: #345960;
+}
+
+.shop-title-group {
+    flex-direction: row;
+    align-items: center;
+    margin-right: 14px;
+    flex-shrink: 0;
+}
+
+.shop-title {
+    margin: 0;
+    padding: 0;
+    font-size: 20px;
+    color: #ffe1aa;
+    -unity-font-style: bold;
+    white-space: nowrap;
+}
+
+.shop-ratio-badge {
+    margin: 0 0 0 8px;
+    padding: 1px 7px;
+    font-size: 12px;
+    -unity-font-style: bold;
+    color: #102026;
+    background-color: #f3c787;
+    border-radius: 3px;
+    white-space: nowrap;
+}
+
+.shop-tabs {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+}
+
+Button.shop-tab {
+    margin: 0 6px 0 0;
+    padding: 4px 14px;
+    font-size: 16px;
+    color: #b1dccc;
+    background-color: rgba(20, 46, 56, 0.9);
+    border-width: 1px 1px 3px 1px;
+    border-color: #426a70;
+    border-bottom-color: #345960;
+    border-radius: 4px 4px 0 0;
+    white-space: nowrap;
+}
+
+Button.shop-tab:hover {
+    color: #f4f5ec;
+    background-color: #27535b;
+    border-color: #84c8ba;
+}
+
+Button.shop-tab-active {
+    color: #ffe1aa;
+    background-color: #21464d;
+    border-color: #84c8ba;
+    border-bottom-color: #f3c787;
+    -unity-font-style: bold;
+}
+
+Button.shop-tab-focused {
+    border-color: #f3c787;
+    border-bottom-color: #ffe1aa;
+    background-color: #2c5b63;
+}
+
+.shop-wallet {
+    margin-left: auto;
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+}
+
+.shop-equip-slots {
+    margin: 0 14px 0 0;
+    padding: 2px 8px;
+    font-size: 14px;
+    color: #b1dccc;
+    background-color: rgba(9, 26, 33, 0.85);
+    border-width: 1px;
+    border-color: #345960;
+    border-radius: 3px;
+    white-space: nowrap;
+}
+
+.shop-gil {
+    margin: 0;
+    padding: 2px 10px;
+    font-size: 18px;
+    -unity-font-style: bold;
+    color: #ffe1aa;
+    background-color: rgba(9, 26, 33, 0.85);
+    border-width: 1px;
+    border-color: #5a8a86;
+    border-radius: 3px;
+    white-space: nowrap;
+}
+
+/* ---- main two-column body ---- */
+.shop-body {
+    flex-direction: row;
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.shop-list-pane {
+    flex-basis: 56%;
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    min-height: 0;
+    padding-right: 12px;
+    border-right-width: 1px;
+    border-right-color: #345960;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.shop-col-head {
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+    flex-shrink: 0;
+    padding: 0 10px 4px 10px;
+    border-bottom-width: 1px;
+    border-bottom-color: #2a4a52;
+    margin-bottom: 2px;
+}
+
+.shop-col-label {
+    margin: 0;
+    padding: 0;
+    font-size: 13px;
+    -unity-font-style: bold;
+    color: #84c8ba;
+    white-space: nowrap;
+}
+
+.shop-more {
+    margin: 0;
+    padding: 1px 6px;
+    font-size: 12px;
+    color: #9fbfb8;
+    -unity-text-align: middle-center;
+    flex-shrink: 0;
+}
+
+.shop-list-host {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.shop-empty {
+    margin: 18px 8px;
+    padding: 0;
+    font-size: 16px;
+    color: #9fbfb8;
+    -unity-text-align: middle-center;
+}
+
+/* Compact row typography so 10 rows fit comfortably even at 130% UI scale. */
+.shop-panel .ui-row {
+    min-height: 30px;
+    padding: 2px 10px 2px 8px;
+    overflow: hidden;
+}
+
+.shop-panel .ui-row > Label {
+    font-size: 16px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex-shrink: 1;
+    min-width: 0;
+}
+
+.shop-panel .ui-row > .ui-cursor {
+    min-width: 18px;
+    flex-shrink: 0;
+    overflow: visible;
+    text-overflow: clip;
+}
+
+.shop-panel .ui-row > .ui-count {
+    font-size: 14px;
+    flex-shrink: 0;
+    overflow: visible;
+    text-overflow: clip;
+    padding-left: 8px;
+}
+
+.shop-panel .ui-grid > .ui-row {
+    padding-left: 5px;
+    padding-right: 6px;
+}
+
+.shop-panel .ui-grid > .ui-row > Label {
+    font-size: 14px;
+}
+
+.shop-panel .ui-grid > .ui-row > .ui-cursor {
+    min-width: 14px;
+}
+
+.shop-panel .ui-grid > .ui-row > .ui-count {
+    font-size: 13px;
+    padding-left: 4px;
+}
+
+/* ---- right detail + compare pane ---- */
+.shop-detail-pane {
+    flex-basis: 44%;
+    flex-grow: 0;
+    flex-shrink: 1;
+    min-width: 0;
+    min-height: 0;
+    padding-left: 14px;
+    flex-direction: column;
+    justify-content: space-between;
+    overflow: hidden;
+}
+
+.shop-detail-top {
+    flex-shrink: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.shop-sel-title {
+    margin: 0 0 3px 0;
+    padding: 0;
+    font-size: 19px;
+    -unity-font-style: bold;
+    color: #ffe1aa;
+    white-space: normal;
+}
+
+.shop-sel-meta {
+    margin: 0 0 4px 0;
+    padding: 0;
+    font-size: 14px;
+    color: #cfe6e0;
+    white-space: normal;
+}
+
+.shop-sel-warn {
+    margin: 0 0 6px 0;
+    padding: 3px 8px;
+    font-size: 13px;
+    color: #ffb89e;
+    background-color: rgba(74, 30, 26, 0.55);
+    border-left-width: 3px;
+    border-left-color: #ef6a6a;
+    white-space: normal;
+}
+
+/* Equipment comparison pane (B80 semantics) */
+.shop-compare {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top-width: 1px;
+    border-top-color: #345960;
+    flex-direction: column;
+}
+
+.shop-compare-head {
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 5px;
+}
+
+.shop-compare-owner {
+    margin: 0;
+    padding: 0;
+    font-size: 13px;
+    -unity-font-style: bold;
+    color: #84c8ba;
+}
+
+.shop-compare-note {
+    margin: 0;
+    padding: 0;
+    font-size: 12px;
+    color: #f3c787;
+}
+
+.shop-compare-cols {
+    flex-direction: row;
+}
+
+.shop-compare-col {
+    flex-basis: 50%;
+    flex-grow: 1;
+    min-width: 0;
+    padding: 6px 8px;
+    background-color: rgba(9, 26, 33, 0.72);
+    border-width: 1px;
+    border-color: #2c4c53;
+    border-radius: 3px;
+}
+
+.shop-compare-col-left {
+    margin-right: 4px;
+}
+
+.shop-compare-col-right {
+    margin-left: 4px;
+    border-color: #4c777a;
+}
+
+.shop-compare-tag {
+    margin: 0 0 2px 0;
+    padding: 0;
+    font-size: 11px;
+    -unity-font-style: bold;
+    color: #8fb3ad;
+}
+
+.shop-compare-name {
+    margin: 0 0 3px 0;
+    padding: 0;
+    font-size: 14px;
+    -unity-font-style: bold;
+    color: #f4f5ec;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.shop-compare-stats {
+    margin: 0 0 2px 0;
+    padding: 0;
+    font-size: 12px;
+    color: #b1dccc;
+    white-space: nowrap;
+}
+
+.shop-compare-formula {
+    margin: 0 0 4px 0;
+    padding: 0;
+    font-size: 11px;
+    color: #e4d6f5;
+    white-space: normal;
+}
+
+.shop-ability-list {
+    margin-top: 2px;
+}
+
+.shop-ability {
+    margin: 1px 0;
+    padding: 1px 4px;
+    font-size: 13px;
+    color: #d8ebe5;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border-radius: 2px;
+}
+
+.shop-ability-empty {
+    color: #6b868b;
+    -unity-font-style: italic;
+}
+
+.shop-ability-added {
+    color: #a4ecb6;
+    background-color: rgba(36, 94, 62, 0.35);
+    -unity-font-style: bold;
+}
+
+.shop-ability-dropped {
+    color: #ffa696;
+    background-color: rgba(102, 38, 34, 0.35);
+}
+
+.shop-detail-bottom {
+    flex-shrink: 0;
+    padding-top: 8px;
+}
+
+.shop-action-row {
+    flex-direction: row;
+    align-items: center;
+    margin-bottom: 4px;
+}
+
+Button.shop-action-btn {
+    min-width: 110px;
+    padding: 5px 16px;
+    font-size: 16px;
+    -unity-font-style: bold;
+    color: #ffe1aa;
+    background-color: #21464d;
+    border-width: 1px;
+    border-color: #84c8ba;
+    border-radius: 4px;
+}
+
+Button.shop-action-btn:hover {
+    background-color: #2c5b63;
+    border-color: #f3c787;
+}
+
+Button.shop-action-btn:disabled {
+    opacity: 0.45;
+    color: #9bb0b3;
+    border-color: #426a70;
+    background-color: #162b30;
+}
+
+.shop-hint {
+    margin: 0;
+    padding: 0;
+    font-size: 12px;
+    color: #8fb3ad;
+    white-space: normal;
+}
+
+/* ---- footer help bar ---- */
+.shop-footer {
+    flex-shrink: 0;
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top-width: 1px;
+    border-top-color: #345960;
+    min-height: 26px;
+}
+
+.shop-help {
+    margin: 0;
+    padding: 0;
+    font-size: 15px;
+    color: #c3ddd4;
+    white-space: normal;
+}
+
+/* ---- modals (quantity picker + confirm / notice) ---- */
+.shop-modal-scrim {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    background-color: rgba(4, 14, 20, 0.65);
+    justify-content: center;
+    align-items: center;
+}
+
+.shop-modal-card {
+    position: relative;
+    width: 460px;
+    max-width: 90%;
+    padding: 16px 22px 14px 22px;
+    flex-direction: column;
+}
+
+.shop-modal-title {
+    margin: 0 0 4px 0;
+    padding: 0;
+    font-size: 20px;
+    -unity-font-style: bold;
+    color: #ffe1aa;
+    white-space: normal;
+}
+
+.shop-modal-sub {
+    margin: 0 0 10px 0;
+    padding: 0;
+    font-size: 15px;
+    color: #b1dccc;
+    white-space: normal;
+}
+
+.shop-qty-row {
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    margin: 4px 0 12px 0;
+}
+
+Button.shop-qty-btn {
+    min-width: 48px;
+    height: 36px;
+    margin: 0 4px;
+    padding: 2px 8px;
+    font-size: 16px;
+    -unity-font-style: bold;
+    color: #f4f5ec;
+    background-color: #142e38;
+    border-width: 1px;
+    border-color: #426a70;
+    border-radius: 4px;
+}
+
+Button.shop-qty-btn:hover {
+    background-color: #27535b;
+    border-color: #84c8ba;
+}
+
+Button.shop-qty-btn:disabled {
+    opacity: 0.4;
+}
+
+.shop-qty-value {
+    min-width: 140px;
+    margin: 0 8px;
+    padding: 4px 8px;
+    font-size: 20px;
+    -unity-font-style: bold;
+    color: #ffe1aa;
+    -unity-text-align: middle-center;
+    background-color: rgba(9, 26, 33, 0.9);
+    border-width: 1px;
+    border-color: #5a8a86;
+    border-radius: 4px;
+}
+
+.shop-qty-summary {
+    margin-bottom: 12px;
+    padding: 8px 10px;
+    background-color: rgba(9, 26, 33, 0.78);
+    border-width: 1px;
+    border-color: #2c4c53;
+    border-radius: 4px;
+}
+
+.shop-qty-line {
+    margin: 1px 0;
+    padding: 0;
+    font-size: 15px;
+    color: #cfe6e0;
+}
+
+.shop-qty-total {
+    color: #ffe1aa;
+    -unity-font-style: bold;
+    font-size: 17px;
+}
+
+.shop-modal-buttons {
+    flex-direction: row;
+    justify-content: flex-end;
+    align-items: center;
+    margin-top: 4px;
+}
+
+Button.shop-modal-btn {
+    min-width: 100px;
+    margin-left: 8px;
+    padding: 6px 16px;
+    font-size: 16px;
+    color: #f4f5ec;
+    background-color: #142e38;
+    border-width: 1px;
+    border-color: #426a70;
+    border-radius: 4px;
+}
+
+Button.shop-modal-btn:hover {
+    background-color: #27535b;
+    border-color: #84c8ba;
+}
+
+Button.shop-modal-btn-selected {
+    color: #ffe1aa;
+    background-color: #2c5b63;
+    border-width: 2px;
+    border-color: #f3c787;
+    -unity-font-style: bold;
+}
+
+.shop-modal-hint {
+    margin: 8px 0 0 0;
+    padding: 0;
+    font-size: 12px;
+    color: #8fb3ad;
+}
+
+/* ---- Classic look (PS2 navy windows, square corners, yellow selection) ---- */
+.shop-classic .ui-panel {
+    background-color: rgba(10, 14, 40, 0.94);
+    border-color: #8a8fb8;
+    border-top-color: #c9cde8;
+    border-radius: 0;
+}
+
+.shop-classic .shop-header,
+.shop-classic .shop-list-pane,
+.shop-classic .shop-col-head,
+.shop-classic .shop-compare,
+.shop-classic .shop-footer {
+    border-color: #5a5f88;
+}
+
+.shop-classic .shop-title,
+.shop-classic .shop-gil,
+.shop-classic .shop-sel-title,
+.shop-classic .shop-modal-title,
+.shop-classic .shop-qty-value,
+.shop-classic .shop-qty-total {
+    color: #fff27a;
+}
+
+.shop-classic .shop-ratio-badge {
+    border-radius: 0;
+    background-color: #fff27a;
+    color: #0a0e28;
+}
+
+.shop-classic .shop-equip-slots,
+.shop-classic .shop-gil,
+.shop-classic .shop-compare-col,
+.shop-classic .shop-qty-summary,
+.shop-classic .shop-qty-value {
+    border-radius: 0;
+    background-color: rgba(6, 8, 24, 0.88);
+    border-color: #5a5f88;
+}
+
+.shop-classic .shop-col-label,
+.shop-classic .shop-compare-owner,
+.shop-classic .shop-compare-tag,
+.shop-classic .shop-more,
+.shop-classic .shop-hint,
+.shop-classic .shop-modal-hint {
+    color: #c9cde8;
+}
+
+.shop-classic Button.shop-tab {
+    border-radius: 0;
+    color: #c9cde8;
+    background-color: rgba(14, 18, 52, 0.9);
+    border-color: #5a5f88;
+}
+
+.shop-classic Button.shop-tab:hover {
+    color: #ffffff;
+    background-color: rgba(38, 48, 114, 0.95);
+    border-color: #c9cde8;
+}
+
+.shop-classic Button.shop-tab-active,
+.shop-classic Button.shop-tab-focused {
+    color: #fff27a;
+    background-color: rgba(34, 44, 104, 0.96);
+    border-color: #c9cde8;
+    border-bottom-color: #fff27a;
+}
+
+.shop-classic .ui-row {
+    border-bottom-color: #3a3f6b;
+}
+
+.shop-classic .ui-row:hover {
+    background-color: rgba(42, 52, 120, 0.85);
+}
+
+.shop-classic .ui-row-selected {
+    border-left-color: #fff27a;
+    background-color: rgba(34, 44, 104, 0.95);
+}
+
+.shop-classic .ui-row-selected > Label,
+.shop-classic .ui-row-selected > .ui-count {
+    color: #fff27a;
+}
+
+.shop-classic .ui-row-disabled.ui-row-selected {
+    border-left-color: #7c81a6;
+    background-color: rgba(42, 46, 74, 0.75);
+}
+
+.shop-classic .ui-row-disabled.ui-row-selected > Label,
+.shop-classic .ui-row-disabled.ui-row-selected > .ui-count {
+    color: #a4a8c4;
+}
+
+.shop-classic Button.shop-action-btn,
+.shop-classic Button.shop-qty-btn,
+.shop-classic Button.shop-modal-btn {
+    border-radius: 0;
+    color: #ffffff;
+    background-color: rgba(24, 30, 78, 0.92);
+    border-color: #8a8fb8;
+}
+
+.shop-classic Button.shop-action-btn:hover,
+.shop-classic Button.shop-qty-btn:hover,
+.shop-classic Button.shop-modal-btn:hover {
+    background-color: rgba(48, 58, 128, 0.95);
+    border-color: #ffffff;
+}
+
+.shop-classic Button.shop-modal-btn-selected {
+    color: #fff27a;
+    border-color: #fff27a;
+    background-color: rgba(42, 54, 122, 0.96);
+}
