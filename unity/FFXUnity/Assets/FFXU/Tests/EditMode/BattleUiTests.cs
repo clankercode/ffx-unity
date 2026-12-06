@@ -30,7 +30,12 @@ namespace FFXU.Tests
             public bool ListOpen;
             public int Columns = 2, ListCursor, ListDepth = 1, ListWindow = 6, ListPage;
             public int Version = 3;
-            /// <summary>Lane B92 (version 4): game target lists and active-battle status bit.</summary>
+            /// <summary>
+            /// Lane B80 (version 4): the gear comparison block: kind, flags (1 selected, 2 worn, 4 on the worn one) and
+            /// the two pieces (id, kind, formula, name record, power, crit, slots, four abilities).
+            /// </summary>
+            public (int Kind, int Flags, int[] Selected, int[] Worn)? Compare;
+            /// <summary>Lane B92 (version 5): game target lists and active-battle status bit.</summary>
             public bool HasTargetLists, BattleActive = true;
             public int TargetMode;
             public readonly List<uint> PartyTargets = new(), MonsterTargets = new();
@@ -40,7 +45,7 @@ namespace FFXU.Tests
                 var b = new List<byte>();
                 void U16(int v) { b.Add((byte)v); b.Add((byte)(v >> 8)); }
                 void U32(uint v) { U16((int)(v & 0xffff)); U16((int)(v >> 16)); }
-                U32(0x56425846); U16(Version); U16(Version >= 4 ? 72 : Version >= 3 ? 68 : Version >= 2 ? 52 : 48); U32(77);
+                U32(0x56425846); U16(Version); U16(Version >= 5 ? 76 : Version >= 4 ? 72 : Version >= 3 ? 68 : Version >= 2 ? 52 : 48); U32(77);
                 b.Add((byte)(InBattle ? 1 : 0)); b.Add((byte)(HasPreview ? 1 : 0)); b.Add((byte)PreviewActor); b.Add((byte)Rank);
                 U32(Targets); U16(0x3000); b.Add((byte)Acting); b.Add(0);
                 U32(0); U16(0xffff); b.Add((byte)Battlers.Count); b.Add(32);
@@ -54,8 +59,8 @@ namespace FFXU.Tests
                     b.Add((byte)(ListOpen ? 1 : 0)); b.Add((byte)ListDepth); b.Add(0); b.Add((byte)ListWindow); b.Add(0); b.Add((byte)Columns); b.Add(4); b.Add(2);
                     U16(0); U16(ListCursor); U16(ListOpen ? Cells.Count : 0); b.Add((byte)(GearCells.Count > 0 ? 12 : 8)); b.Add((byte)ListPage);
                 }
-                bool hasV4 = Version >= 4;
-                if (hasV4)
+                if (Version >= 4) { b.Add((byte)(Compare != null ? 1 : 0)); b.Add(44); b.Add(20); b.Add(0); }
+                if (Version >= 5)
                 {
                     b.Add((byte)(HasTargetLists ? PartyTargets.Count : 0));
                     b.Add((byte)(HasTargetLists ? MonsterTargets.Count : 0));
@@ -100,7 +105,18 @@ namespace FFXU.Tests
                         b.Add((byte)((c.Value >= 0 ? 1 : 0) | (OverdriveCells.Contains(k) ? 2 : 0))); U32((uint)Math.Max(0, c.Value));
                         if (GearCells.Count > 0) U32(GearCells.TryGetValue(k, out var g) ? g : 0);
                     }
-                if (hasV4 && HasTargetLists)
+                if (Version >= 4 && Compare is { } cmp)
+                {
+                    b.Add((byte)cmp.Kind); b.Add((byte)cmp.Flags); U16(0);
+                    foreach (var p in new[] { cmp.Selected, cmp.Worn })
+                    {
+                        // id, kind, formula, name record, power, crit, slots, abilities x4
+                        U16(p[0]); b.Add((byte)p[1]); b.Add((byte)p[2]); U32((uint)p[3]);
+                        b.Add((byte)p[4]); b.Add((byte)p[5]); b.Add((byte)p[6]); b.Add(0);
+                        for (int i = 0; i < 4; i++) U16(p[7 + i]);
+                    }
+                }
+                if (Version >= 5 && HasTargetLists)
                 {
                     foreach (uint m in PartyTargets) U32(m);
                     foreach (uint m in MonsterTargets) U32(m);
@@ -551,6 +567,41 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheGearComparisonIsDecodedFromAVersionFourView()
+        {
+            // lane B80: a Weapon list open with its cursor on a piece; the block after the cells carries it and the
+            // piece the character wears
+            var r = Battle();
+            r.Version = 4;
+            r.ListOpen = true; r.ListDepth = 2; r.ListWindow = 7; r.ListCursor = 1;
+            r.Cells.Add((0x5003, 6, -1)); r.Cells.Add((0x5005, 6, -1));
+            r.GearCells[0] = 0x0011u | 1u << 31; r.GearCells[1] = 0x0022u | 1u << 31;
+            r.Compare = (0, 3,
+                new[] { 0x5005, 0, 0x0b, unchecked((int)(0x0022u | 1u << 31)), 20, 6, 4, 0x8002, 0x8007, 0x8009, 0xff },
+                new[] { 0x5003, 0, 1, unchecked((int)(0x0011u | 1u << 31)), 16, 3, 2, 0x8001, 0x8002, 0xff, 0xff });
+            var v = Parse(r);
+            var c = v.Compare;
+            Assert.That((c.Open, c.Kind, c.HasSelected, c.HasWorn, c.OnWorn), Is.EqualTo((true, 0, true, true, false)));
+            Assert.That((c.Selected.Id, c.Selected.Formula, c.Selected.Power, c.Selected.Crit, c.Selected.Slots), Is.EqualTo((0x5005, 0x0b, 20, 6, 4)));
+            Assert.That(c.Selected.Name, Is.EqualTo(0x0022L));
+            Assert.That(c.Selected.Abilities, Is.EqualTo(new[] { 0x8002, 0x8007, 0x8009, 0xff }));
+            Assert.That((c.Worn.Id, c.Worn.Power, c.Worn.Abilities[0]), Is.EqualTo((0x5003, 16, 0x8001)));
+            Assert.That(v.List.Count, Is.EqualTo(2), "the cells come before the block");
+            // cut off inside the block: refused
+            var bytes = r.Bytes();
+            Assert.That(new BattleView().Parse(bytes, bytes.Length - 1), Is.False);
+            // the armour list with the cursor on the piece worn
+            r.Compare = (1, 7, new[] { 0x5009, 1, 0, 0, 0, 1, 1, 0x8010, 0xff, 0xff, 0xff }, new[] { 0x5009, 1, 0, 0, 0, 1, 1, 0x8010, 0xff, 0xff, 0xff });
+            c = Parse(r).Compare;
+            Assert.That((c.Kind, c.OnWorn, c.Selected.Name), Is.EqualTo((1, true, -1L)), "no name record (bit 31 clear): none");
+            // no block (another list), and a version 3 view: no comparison
+            r.Compare = null;
+            Assert.That(Parse(r).Compare.Open, Is.False);
+            r.Version = 3;
+            Assert.That(Parse(r).Compare.Open, Is.False);
+        }
+
+        [Test]
         public void ThePageTabLitIsTheGamesOwnPage()
         {
             // the page byte is level 1's window kind: the left page 0xc, the right page 0xd, else a main page list
@@ -981,10 +1032,10 @@ namespace FFXU.Tests
         // ---- lane B92: multi-part & spawning battles (target lists, CTB avatars, win shortcut) --------------------
 
         [Test]
-        public void FxbvV4ParsesTargetListsAndBattleActiveFlag()
+        public void FxbvV5ParsesTargetListsAndBattleActiveFlag()
         {
             var r = Battle();
-            r.Version = 4;
+            r.Version = 5;
             r.HasTargetLists = true;
             r.BattleActive = true;
             r.TargetMode = 0;
@@ -998,7 +1049,7 @@ namespace FFXU.Tests
             Assert.That(v.MonsterTargetCount, Is.EqualTo(3));
             Assert.That(v.SideTargetMask(0), Is.EqualTo((1u << 0) | (1u << 4)));
             Assert.That(v.SideTargetMask(1), Is.EqualTo((1u << 20) | (1u << 21) | (1u << 22)));
-            // Truncated trailing target masks and truncated v4 header (48 <= len < 72) are both refused safely.
+            // Truncated trailing target masks and truncated v5 header (48 <= len < 76) are both refused safely.
             var bytes = r.Bytes();
             Assert.That(new BattleView().Parse(bytes, bytes.Length - 1), Is.False);
             var shortHeader = new byte[60];
@@ -1011,7 +1062,7 @@ namespace FFXU.Tests
             Assert.That(ending.InBattle, Is.True);
             Assert.That(ending.BattleActive, Is.False);
             Assert.That(ending.HasTargetLists, Is.False);
-            // Older FXBV v3 keeps BattleActive == InBattle and HasTargetLists == false.
+            // Older FXBV v3/v4 keeps BattleActive == InBattle and HasTargetLists == false.
             var old = Parse(Battle());
             Assert.That(old.BattleActive, Is.True);
             Assert.That(old.HasTargetLists, Is.False);
@@ -1021,7 +1072,7 @@ namespace FFXU.Tests
         public void TargetListFollowsGameCursorOrderAndIncludesMinionsWithExistFlagCleared()
         {
             // Sinspawn Echuilles (20, Exists=true) + 4 Sinscales A..D (21..24, Exists=false because m115 clears +0xdd2).
-            var r = new Recorded { Version = 4, HasTargetLists = true, BattleActive = true, TargetMode = 0 };
+            var r = new Recorded { Version = 5, HasTargetLists = true, BattleActive = true, TargetMode = 0 };
             r.Battlers.Add((0, 0x11, 0, 0, 0, 14, "Tidus"));
             r.Battlers.Add((20, 0x11, 0, 0x1072, 5, 13, "Sinspawn Echuilles"));
             r.Battlers.Add((21, 0x01, 0, 0x1073, 6, 15, "Sinscale"));
@@ -1066,7 +1117,7 @@ namespace FFXU.Tests
         {
             // Sin's Fin (23) out of melee range: only Sinscales 20..22 are in the game's monster target list.
             var r = Battle();
-            r.Version = 4; r.HasTargetLists = true;
+            r.Version = 5; r.HasTargetLists = true;
             r.PartyTargets.AddRange(new[] { 1u << 0, 1u << 4 });
             r.MonsterTargets.AddRange(new[] { 1u << 20, 1u << 21, 1u << 22 });
             var view = Parse(r);

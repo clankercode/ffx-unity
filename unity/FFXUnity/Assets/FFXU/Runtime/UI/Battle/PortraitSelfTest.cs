@@ -1,11 +1,16 @@
 #nullable enable
 using System;
 using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using FFXU.Api;
 using Unity.Collections;
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.Rendering;
+using Debug = UnityEngine.Debug;
 
 namespace FFXU.Runtime.UI.Battle
 {
@@ -40,6 +45,11 @@ namespace FFXU.Runtime.UI.Battle
         private string? _clipDir;
         private System.IO.StreamWriter? _csv;
         private int _clipFrame, _clipPending, _clipTail = -1;
+        private int _seqFrames;
+        private string _seqActor = "lulu";
+        private double _costSeconds;
+        private float _uiScale;
+        private bool _uiScaleApplied;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -60,6 +70,13 @@ namespace FFXU.Runtime.UI.Battle
             _started = Time.realtimeSinceStartupAsDouble;
             BattlePortraits.ToneLog = Debug.Log;
             BattlePortraits.AllLarge = GameSettings.Flag("portrait-large");
+            _seqFrames = GameSettings.Int("portrait-frames", 0);
+            if (_seqFrames > 0) BattlePortraits.KeepDiagnostics = true;
+            if (GameSettings.Arg("portrait-actor") is { Length: > 0 } actor) _seqActor = actor;
+            if (double.TryParse(GameSettings.Arg("portrait-cost"), NumberStyles.Float, CultureInfo.InvariantCulture, out double costS) && costS > 0)
+                _costSeconds = costS;
+            if (float.TryParse(GameSettings.Arg("portrait-ui-scale"), NumberStyles.Float, CultureInfo.InvariantCulture, out float uiScale) && uiScale > 0)
+                _uiScale = Mathf.Clamp(uiScale, 0.8f, 1.3f);
             if (GameSettings.Arg("portrait-clip") is { } clip)
             {
                 _clipDir = Path.IsPathRooted(clip) ? clip : Path.Combine(Paths.Data, clip);
@@ -117,6 +134,7 @@ namespace FFXU.Runtime.UI.Battle
         private void LateUpdate()
         {
             if (_finish || Ui.Instance is not { } ui || GameHost.Instance is not { } host) return;
+            if (_uiScale > 0 && !_uiScaleApplied) { _uiScaleApplied = true; ui.SetScale(_uiScale); }
             if (host.Error.Length != 0) { Finish(false, host.Error); return; }
             double now = Time.realtimeSinceStartupAsDouble;
             if (now - _started > GameSettings.Int("selftest-timeout", 150)) { Finish(false, $"timed out in phase {_phase}"); return; }
@@ -218,10 +236,366 @@ namespace FFXU.Runtime.UI.Battle
                 var fill = SaveCell(portraits, cell, Path.Combine(_dir, $"{_label}-{b.Index:00}-{slug}.png"));
                 saved++;
                 line.Append($"; {name} ({b.Index}, {(b.Monster ? "fiend" : "party")}): {portraits.Size(cell)} px, model fills {fill.Share:P0} of the disc ({fill}); {BattlePortraits.Where(s, b)}");
+                LogMaterials(name, b);
             }
             Debug.Log($"ffx portraits: battle {_label}: {saved} saved{line}");
             if (saved == 0) { Finish(false, "no avatar was saved"); yield break; }
+            if (_seqFrames > 0)
+            {
+                yield return CaptureSequence(s, hud, data);
+                if (_finish) yield break;
+            }
+            if (_costSeconds > 0)
+            {
+                yield return MeasureCost(hud, _costSeconds);
+                if (_finish) yield break;
+            }
             Finish(missing == 0, $"battle {_label}: {saved} avatar(s) saved, {missing} without a picture, in {_dir}");
+        }
+
+        private static void LogMaterials(string name, BattlerInfo b)
+        {
+            if (b.Slot < 0 || StateView3D.Instance?.ActorModel((ushort)b.Slot) is not { } model) return;
+            var sb = new System.Text.StringBuilder();
+            var mats = new List<Material>();
+            int total = 0;
+            foreach (var part in model.Parts)
+            {
+                if (part.Renderer == null || !part.Renderer.enabled) continue;
+                part.Renderer.GetSharedMaterials(mats);
+                foreach (var m in mats)
+                {
+                    if (m == null) continue;
+                    total++;
+                    string sh = m.shader != null ? m.shader.name : "?";
+                    float zw = m.HasProperty("_ZWrite") ? m.GetFloat("_ZWrite") : -1;
+                    float sbld = m.HasProperty("_SrcBlend") ? m.GetFloat("_SrcBlend") : -1;
+                    float dbld = m.HasProperty("_DstBlend") ? m.GetFloat("_DstBlend") : -1;
+                    float cut = m.HasProperty("_AlphaThreshold") ? m.GetFloat("_AlphaThreshold") : -1;
+                    bool glass = m.IsKeywordEnabled("FFX_CHAR_GLASS");
+                    sb.Append($" [{sh} zw={zw:0} b={sbld:0}/{dbld:0} cut={cut:F2}{(glass ? " GLASS" : "")}]");
+                }
+            }
+            Debug.Log($"ffx portraits: materials {name} ({b.Index}, {total} draws):{sb}");
+        }
+
+        private IEnumerator CaptureSequence(Snapshot s, BattleHudView hud, BattleData data)
+        {
+            var portraits = hud.Portraits;
+            var v = data.View;
+            var text = data.Text;
+            int battlerIndex = -1;
+            string actorName = "";
+            for (int i = 0; i < v.BattlerCount; i++)
+            {
+                var b = v.Battlers[i];
+                if (b.Dead || (!b.Shown && !b.InOrder && portraits.CellOf(b.Index) < 0)) continue;
+                string name = text != null ? data.Name(s, text, b.Index) : b.Index.ToString();
+                if (name.IndexOf(_seqActor, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    battlerIndex = b.Index;
+                    actorName = name;
+                    break;
+                }
+            }
+            if (battlerIndex < 0)
+            {
+                Finish(false, $"actor '{_seqActor}' not shown in battle {_label}");
+                yield break;
+            }
+            int cell = portraits.CellOf(battlerIndex);
+            if (cell < 0 || !portraits.Ready(cell))
+            {
+                Finish(false, $"actor '{actorName}' ({battlerIndex}) has no ready portrait slot");
+                yield break;
+            }
+            var slugBuilder = new System.Text.StringBuilder();
+            foreach (char c in actorName) if (char.IsLetterOrDigit(c)) slugBuilder.Append(char.ToLowerInvariant(c));
+            string slug = slugBuilder.ToString();
+            int size = portraits.Size(cell);
+            int w = portraits.Width, h = portraits.Height;
+            var uv = portraits.Uv(cell);
+            int x0 = Mathf.RoundToInt(uv.x * w), y0 = Mathf.RoundToInt(uv.y * h);
+            var back = portraits.Backdrop(cell);
+            var outlineCol = BattlePortraits.OutlineColour.linear;
+            outlineCol.a = BattlePortraits.OutlineColour.a;
+
+            int prevRate = Application.targetFrameRate, prevSync = QualitySettings.vSyncCount;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = 60;
+
+            var end = new WaitForEndOfFrame();
+            var readTex = new Texture2D(size, size, TextureFormat.RGBAFloat, false, true);
+            int cols = 15, rows = (_seqFrames + cols - 1) / cols;
+            var postSheet = new Texture2D(cols * size, rows * size, TextureFormat.RGBA32, false);
+            var preSheet = new Texture2D(cols * size, rows * size, TextureFormat.RGBA32, false);
+            var clear = new Color32[cols * size * rows * size];
+            postSheet.SetPixels32(clear);
+            preSheet.SetPixels32(clear);
+
+            string prefix = Path.Combine(_dir, $"{_label}-seq-{slug}");
+            using var postBin = new BinaryWriter(File.Create(prefix + "-post.f32"));
+            using var preBin = new BinaryWriter(File.Create(prefix + "-pre.f32"));
+            using var maskBin = new BinaryWriter(File.Create(prefix + "-mask.f32"));
+            using var meta = new StreamWriter(prefix + "-meta.txt");
+            meta.WriteLine(FormattableString.Invariant($"actor={actorName}"));
+            meta.WriteLine(FormattableString.Invariant($"battler={battlerIndex}"));
+            meta.WriteLine(FormattableString.Invariant($"cell={cell}"));
+            meta.WriteLine(FormattableString.Invariant($"size={size}"));
+            meta.WriteLine(FormattableString.Invariant($"tex_width={w}"));
+            meta.WriteLine(FormattableString.Invariant($"tex_height={h}"));
+            meta.WriteLine(FormattableString.Invariant($"canvas_width={portraits.CanvasWidth}"));
+            meta.WriteLine(FormattableString.Invariant($"canvas_height={portraits.CanvasHeight}"));
+            meta.WriteLine(FormattableString.Invariant($"mask_mode=Alpha"));
+            meta.WriteLine(FormattableString.Invariant($"canvas_format={portraits.ActiveCanvasFormat}"));
+            meta.WriteLine(FormattableString.Invariant($"msaa={portraits.ActiveMsaa}"));
+            meta.WriteLine(FormattableString.Invariant($"x0={x0}"));
+            meta.WriteLine(FormattableString.Invariant($"y0={y0}"));
+            meta.WriteLine(FormattableString.Invariant($"frames={_seqFrames}"));
+            meta.WriteLine(FormattableString.Invariant($"backdrop={back.r:G9},{back.g:G9},{back.b:G9},{back.a:G9}"));
+            meta.WriteLine(FormattableString.Invariant($"outline={outlineCol.r:G9},{outlineCol.g:G9},{outlineCol.b:G9},{outlineCol.a:G9}"));
+            meta.WriteLine(FormattableString.Invariant($"outline_width={BattlePortraits.OutlineWidth:G9}"));
+            meta.WriteLine(FormattableString.Invariant($"uv_starts_at_top={SystemInfo.graphicsUVStartsAtTop}"));
+            meta.WriteLine(FormattableString.Invariant($"graphics_api={SystemInfo.graphicsDeviceType}"));
+            meta.WriteLine(FormattableString.Invariant($"look={(Looks.LiveLook.Classic ? "classic" : "remastered")}"));
+            meta.WriteLine(FormattableString.Invariant($"screen={Screen.width}x{Screen.height}"));
+            meta.WriteLine("frame,update,real_time_s,redrawn,has_pre");
+
+            double lastDrawn = portraits.DrawnAt(cell);
+            int captured = 0, redrawnCount = 0;
+            bool hadPre = false;
+            var host = GameHost.Instance;
+            for (int f = 0; f < _seqFrames; f++)
+            {
+                yield return end;
+                if (_finish) break;
+                if (Application.targetFrameRate != 60) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = 60; }
+                if (portraits.Texture == null) { Finish(false, "avatar texture lost during sequence"); break; }
+                int curCell = portraits.CellOf(battlerIndex);
+                if (curCell != cell || portraits.Size(curCell) != size)
+                {
+                    Debug.LogWarning($"ffx portraits: sequence slot changed at frame {f} (cell {cell}->{curCell}, size {size}->{portraits.Size(curCell)})");
+                    break;
+                }
+                double drawnAt = portraits.DrawnAt(cell);
+                bool redrawn = drawnAt != lastDrawn;
+                if (redrawn) redrawnCount++;
+                lastDrawn = drawnAt;
+
+                var active = RenderTexture.active;
+                RenderTexture.active = portraits.Texture;
+                readTex.ReadPixels(new Rect(x0, y0, size, size), 0, 0, false);
+                var postPixels = readTex.GetPixels();
+                for (int k = 0; k < postPixels.Length; k++)
+                {
+                    var p = postPixels[k];
+                    postBin.Write(p.r); postBin.Write(p.g); postBin.Write(p.b); postBin.Write(p.a);
+                }
+
+                var preTex = portraits.PreOutlineTexture;
+                bool hasPre = preTex != null && preTex.width == w && preTex.height == h;
+                Color[] prePixels;
+                if (hasPre)
+                {
+                    hadPre = true;
+                    RenderTexture.active = preTex;
+                    readTex.ReadPixels(new Rect(x0, y0, size, size), 0, 0, false);
+                    prePixels = readTex.GetPixels();
+                }
+                else
+                {
+                    prePixels = new Color[postPixels.Length];
+                }
+                RenderTexture.active = active;
+
+                for (int k = 0; k < prePixels.Length; k++)
+                {
+                    var p = prePixels[k];
+                    preBin.Write(p.r); preBin.Write(p.g); preBin.Write(p.b); preBin.Write(p.a);
+                    maskBin.Write(p.a);
+                }
+
+                int col = f % cols, row = rows - 1 - f / cols;
+                var postCell32 = new Color32[size * size];
+                var preCell32 = new Color32[size * size];
+                for (int k = 0; k < postPixels.Length; k++)
+                {
+                    var g = postPixels[k].gamma; g.a = 1;
+                    postCell32[k] = g;
+                    var gp = prePixels[k].gamma; gp.a = 1;
+                    preCell32[k] = gp;
+                }
+                postSheet.SetPixels32(col * size, row * size, size, size, postCell32);
+                preSheet.SetPixels32(col * size, row * size, size, size, preCell32);
+
+                uint upd = host?.View.Current?.Update ?? 0;
+                meta.WriteLine(FormattableString.Invariant($"{f},{upd},{Time.realtimeSinceStartupAsDouble:F4},{(redrawn ? 1 : 0)},{(hasPre ? 1 : 0)}"));
+                captured++;
+            }
+
+            postSheet.Apply(false);
+            preSheet.Apply(false);
+            File.WriteAllBytes(prefix + "-post-sheet.png", postSheet.EncodeToPNG());
+            if (hadPre) File.WriteAllBytes(prefix + "-pre-sheet.png", preSheet.EncodeToPNG());
+            Destroy(readTex);
+            Destroy(postSheet);
+            Destroy(preSheet);
+            Application.targetFrameRate = prevRate;
+            QualitySettings.vSyncCount = prevSync;
+
+            Debug.Log($"ffx portraits: sequence for {actorName} ({battlerIndex}, cell {cell}, {size}px): {captured}/{_seqFrames} frames captured ({redrawnCount} redrawn, hasPre={hadPre}) in {prefix}-*");
+            if (captured < _seqFrames) Finish(false, $"sequence ended early at {captured}/{_seqFrames} frames");
+        }
+
+        private static ProfilerRecorder TryRecorder(ProfilerCategory cat, string name)
+        {
+            try { return ProfilerRecorder.StartNew(cat, name); }
+            catch (ArgumentException) { return default; }
+        }
+
+        private static string FormatStats(List<double> values, out double mean, out double p95, out double p99)
+        {
+            if (values.Count == 0) { mean = p95 = p99 = -1; return "n/a"; }
+            double sum = 0;
+            for (int i = 0; i < values.Count; i++) sum += values[i];
+            mean = sum / values.Count;
+            var sorted = new List<double>(values);
+            sorted.Sort();
+            p95 = sorted[Mathf.Clamp((int)Math.Ceiling(sorted.Count * 0.95) - 1, 0, sorted.Count - 1)];
+            p99 = sorted[Mathf.Clamp((int)Math.Ceiling(sorted.Count * 0.99) - 1, 0, sorted.Count - 1)];
+            return FormattableString.Invariant($"mean {mean:F3}ms / p95 {p95:F3}ms / p99 {p99:F3}ms (n={sorted.Count})");
+        }
+
+        private IEnumerator MeasureCost(BattleHudView hud, double secondsPerSegment)
+        {
+            var portraits = hud.Portraits;
+            int prevSync = QualitySettings.vSyncCount, prevRate = Application.targetFrameRate;
+            bool prevSkip = BattlePortraits.SkipRender, prevNoOutline = BattlePortraits.NoOutline;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+
+            var mainRec = TryRecorder(ProfilerCategory.Render, "CPU Main Thread Frame Time");
+            var waitRec = TryRecorder(ProfilerCategory.Render, "CPU Main Thread Present Wait Time");
+            var gfxWaitRec = TryRecorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
+            var targetFpsRec = TryRecorder(ProfilerCategory.Internal, "WaitForTargetFPS");
+            var renderRec = TryRecorder(ProfilerCategory.Render, "CPU Render Thread Frame Time");
+            var gpuRec = TryRecorder(ProfilerCategory.Render, "GPU Frame Time");
+            var timings = new FrameTiming[1];
+
+            var phases = new (string Name, bool Skip, bool NoOutline)[]
+            {
+                ("off-1", true, false),
+                ("no-outline-1", false, true),
+                ("on-1", false, false),
+                ("off-2", true, false),
+                ("no-outline-2", false, true),
+                ("on-2", false, false),
+            };
+            var byMode = new Dictionary<string, (List<double> MainWork, List<double> Render, List<double> Gpu, List<double> Gap, double OwnMsSum, double ExecMsSum, double BytesSum, int Frames)>
+            {
+                ["off"] = (new List<double>(4096), new List<double>(4096), new List<double>(4096), new List<double>(4096), 0, 0, 0, 0),
+                ["no-outline"] = (new List<double>(4096), new List<double>(4096), new List<double>(4096), new List<double>(4096), 0, 0, 0, 0),
+                ["on"] = (new List<double>(4096), new List<double>(4096), new List<double>(4096), new List<double>(4096), 0, 0, 0, 0),
+            };
+
+            try
+            {
+                foreach (var p in phases)
+                {
+                    BattlePortraits.SkipRender = p.Skip;
+                    BattlePortraits.NoOutline = p.NoOutline;
+                    BattlePortraits.Measure = false;
+                    // 1.5 s warmup
+                    double warmEnd = Time.realtimeSinceStartupAsDouble + 1.5;
+                    while (Time.realtimeSinceStartupAsDouble < warmEnd && !_finish) yield return null;
+                    if (_finish) yield break;
+
+                    BattlePortraits.Ticks = BattlePortraits.ExecuteTicks = BattlePortraits.Bytes = 0;
+                    BattlePortraits.Measure = !p.Skip;
+                    long drawnStart = portraits.Drawn;
+
+                    var mainWork = new List<double>(2048);
+                    var render = new List<double>(2048);
+                    var gpu = new List<double>(2048);
+                    var gap = new List<double>(2048);
+
+                    double end = Time.realtimeSinceStartupAsDouble + secondsPerSegment;
+                    while (Time.realtimeSinceStartupAsDouble < end && !_finish)
+                    {
+                        yield return null;
+                        if (_finish) yield break;
+                        gap.Add(Time.unscaledDeltaTime * 1000.0);
+                        double m = mainRec.Valid && mainRec.Count > 0 && mainRec.LastValue > 0 ? mainRec.LastValue * 1e-6 : -1;
+                        double wPresent = waitRec.Valid && waitRec.Count > 0 && waitRec.LastValue >= 0 ? waitRec.LastValue * 1e-6 : 0;
+                        double wGfx = gfxWaitRec.Valid && gfxWaitRec.Count > 0 && gfxWaitRec.LastValue >= 0 ? gfxWaitRec.LastValue * 1e-6 : 0;
+                        double wFps = targetFpsRec.Valid && targetFpsRec.Count > 0 && targetFpsRec.LastValue >= 0 ? targetFpsRec.LastValue * 1e-6 : 0;
+                        double w = Math.Max(wPresent, wGfx) + wFps;
+                        if (m > 0) mainWork.Add(Math.Max(0.0, m - w));
+                        if (renderRec.Valid && renderRec.Count > 0 && renderRec.LastValue > 0)
+                            render.Add(renderRec.LastValue * 1e-6);
+                        double g = gpuRec.Valid && gpuRec.Count > 0 && gpuRec.LastValue > 0 ? gpuRec.LastValue * 1e-6 : -1;
+                        if (g <= 0)
+                        {
+                            FrameTimingManager.CaptureFrameTimings();
+                            if (FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].gpuFrameTime > 0)
+                                g = timings[0].gpuFrameTime;
+                        }
+                        if (g > 0) gpu.Add(g);
+                    }
+
+                    BattlePortraits.Measure = false;
+                    int frames = Math.Max(1, gap.Count);
+                    double ownMs = (double)BattlePortraits.Ticks / Stopwatch.Frequency * 1000.0;
+                    double execMs = (double)BattlePortraits.ExecuteTicks / Stopwatch.Frequency * 1000.0;
+                    double bytes = BattlePortraits.Bytes;
+                    double avatarsPerFrame = (portraits.Drawn - drawnStart) / (double)frames;
+
+                    string mode = p.Skip ? "off" : p.NoOutline ? "no-outline" : "on";
+                    var agg = byMode[mode];
+                    agg.MainWork.AddRange(mainWork);
+                    agg.Render.AddRange(render);
+                    agg.Gpu.AddRange(gpu);
+                    agg.Gap.AddRange(gap);
+                    agg.OwnMsSum += ownMs;
+                    agg.ExecMsSum += execMs;
+                    agg.BytesSum += bytes;
+                    agg.Frames += frames;
+                    byMode[mode] = agg;
+
+                    Debug.Log(FormattableString.Invariant(
+                        $"ffx portrait-cost segment {p.Name} ({Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType}, tex {portraits.Width}x{portraits.Height}, avatars/f {avatarsPerFrame:F2}): mainWork {FormatStats(mainWork, out _, out _, out _)} | render {FormatStats(render, out _, out _, out _)} | gpu {FormatStats(gpu, out _, out _, out _)} | gap {FormatStats(gap, out _, out _, out _)} | own {ownMs / frames:F4}ms (exec {execMs / frames:F4}ms, {bytes / frames:F1}B/f)"));
+                }
+
+                var off = byMode["off"];
+                var noOut = byMode["no-outline"];
+                var on = byMode["on"];
+                string sOffM = FormatStats(off.MainWork, out double offMM, out double offMP95, out double offMP99);
+                string sOffR = FormatStats(off.Render, out double offRM, out double offRP95, out double offRP99);
+                string sOffG = FormatStats(off.Gpu, out double offGM, out double offGP95, out double offGP99);
+                string sNoM = FormatStats(noOut.MainWork, out double noMM, out _, out _);
+                string sNoR = FormatStats(noOut.Render, out double noRM, out double noRP95, out double noRP99);
+                string sNoG = FormatStats(noOut.Gpu, out double noGM, out double noGP95, out double noGP99);
+                string sOnM = FormatStats(on.MainWork, out double onMM, out double onMP95, out double onMP99);
+                string sOnR = FormatStats(on.Render, out double onRM, out double onRP95, out double onRP99);
+                string sOnG = FormatStats(on.Gpu, out double onGM, out double onGP95, out double onGP99);
+                string summary = string.Join("\n",
+                    FormattableString.Invariant($"ffx portrait-cost SUMMARY ({Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceName} {SystemInfo.graphicsDeviceType}, tex {portraits.Width}x{portraits.Height}):"),
+                    FormattableString.Invariant($"  off        : mainWork {sOffM} | render {sOffR} | gpu {sOffG}"),
+                    FormattableString.Invariant($"  no-outline : mainWork {sNoM} | render {sNoR} | gpu {sNoG} | own {noOut.OwnMsSum / Math.Max(1, noOut.Frames):F4}ms ({noOut.BytesSum / Math.Max(1, noOut.Frames):F1}B/f)"),
+                    FormattableString.Invariant($"  on         : mainWork {sOnM} | render {sOnR} | gpu {sOnG} | own {on.OwnMsSum / Math.Max(1, on.Frames):F4}ms ({on.BytesSum / Math.Max(1, on.Frames):F1}B/f)"),
+                    FormattableString.Invariant($"  DELTA on-off        : mainWork {onMM - offMM:+0.000;-0.000}ms (p95 {onMP95 - offMP95:+0.000;-0.000} p99 {onMP99 - offMP99:+0.000;-0.000}) | render {onRM - offRM:+0.000;-0.000}ms (p95 {onRP95 - offRP95:+0.000;-0.000} p99 {onRP99 - offRP99:+0.000;-0.000}) | gpu {onGM - offGM:+0.000;-0.000}ms (p95 {onGP95 - offGP95:+0.000;-0.000} p99 {onGP99 - offGP99:+0.000;-0.000})"),
+                    FormattableString.Invariant($"  DELTA on-no-outline : mainWork {onMM - noMM:+0.000;-0.000}ms | render {onRM - noRM:+0.000;-0.000}ms (p95 {onRP95 - noRP95:+0.000;-0.000} p99 {onRP99 - noRP99:+0.000;-0.000}) | gpu {onGM - noGM:+0.000;-0.000}ms (p95 {onGP95 - noGP95:+0.000;-0.000} p99 {onGP99 - noGP99:+0.000;-0.000})"));
+                Debug.Log(summary);
+            }
+            finally
+            {
+                mainRec.Dispose(); waitRec.Dispose(); gfxWaitRec.Dispose(); targetFpsRec.Dispose(); renderRec.Dispose(); gpuRec.Dispose();
+                BattlePortraits.SkipRender = prevSkip;
+                BattlePortraits.NoOutline = prevNoOutline;
+                BattlePortraits.Measure = false;
+                QualitySettings.vSyncCount = prevSync;
+                Application.targetFrameRate = prevRate;
+            }
         }
 
         /// <summary>
@@ -326,6 +700,7 @@ namespace FFXU.Runtime.UI.Battle
 
         private IEnumerator Exit(bool pass)
         {
+            BattlePortraits.KeepDiagnostics = false;
             yield return new WaitForEndOfFrame();
             yield return null;
             if (_csv != null)

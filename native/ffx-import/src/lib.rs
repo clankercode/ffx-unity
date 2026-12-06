@@ -415,7 +415,8 @@ impl Importer {
 
     /// The name of the battle command, item or monster ability `id` (the
     /// battle menu's ids: `id >> 12` 2 an item, 3 a command, 4 and 6 a
-    /// monster's; the low 12 bits the record) in `language`, encoded (the
+    /// monster's, 8 an auto-ability (equipment's `0x8000 + a_ability` ID,
+    /// lane B80); the low 12 bits the record) in `language`, encoded (the
     /// kernel tables' first string; docs/formats/kernel.md in ffx-rust);
     /// `None` for an id of another kind or without a record.
     #[must_use]
@@ -425,6 +426,7 @@ impl Importer {
             3 => "command",
             4 => "monmagic1",
             6 => "monmagic2",
+            8 => "a_ability",
             _ => return None,
         };
         let t = self.kernel_table(language, table)?;
@@ -2244,6 +2246,9 @@ mod tests {
         // the first battle command is Attack
         let attack = imp.kernel_name("us", 0x3000).unwrap();
         assert_eq!(cs.decode(&attack), "Attack");
+        // lane B80: an auto-ability (0x8000 + a_ability ID) has a name; 0xff (an empty slot) none
+        assert!(!cs.decode(&imp.kernel_name("us", 0x8000).unwrap()).is_empty());
+        assert_eq!(imp.kernel_name("us", 0x00ff), None);
         // gear names (MsWeaponName): w_name record 0 is each character's
         // strongest weapon; string k is character k's
         let w = |name, chr| cs.decode(&imp.weapon_name("us", name, chr, false).unwrap());
