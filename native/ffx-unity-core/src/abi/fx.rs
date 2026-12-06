@@ -55,3 +55,17 @@ pub unsafe extern "C" fn ffxu_fx_draw_owners(g: *mut Game, update: i64, out: *mu
         })
     }
 }
+
+/// Lane B110: bypasses the game's field-effect camera-frustum cull
+/// (`pppCheckViewCylinder`) while an FFXU camera mode is drawing (`on != 0`),
+/// or restores the game's own visibility test (`on == 0`, Game camera).
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_fx_set_cull_bypass(on: i32) {
+    crate::vfx_cull::set_bypass(on != 0);
+}
+
+/// Lane B110: how many `pppCheckViewCylinder` checks were bypassed since boot.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_fx_cull_bypassed() -> u64 {
+    crate::vfx_cull::bypassed()
+}

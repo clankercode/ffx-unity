@@ -47,4 +47,12 @@ int32_t ffxu_fx_draw_owners(ffxu_game *g, int64_t update, ffxu_buf *out);
  * A reader that needs them then asks for this update's capture. */
 int64_t ffxu_fx_owned_update(void);
 
+/* Lane B110: bypass the game's field-effect camera-frustum cull
+ * (pppCheckViewCylinder) while an own camera draws (on != 0), or restore the
+ * game's exact visibility test (on == 0, Game camera). */
+void ffxu_fx_set_cull_bypass(int32_t on);
+
+/* Lane B110: number of pppCheckViewCylinder checks bypassed since boot. */
+uint64_t ffxu_fx_cull_bypassed(void);
+
 #endif
