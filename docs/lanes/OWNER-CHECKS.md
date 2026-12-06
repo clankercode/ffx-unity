@@ -631,6 +631,17 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     on their bowls at every speed. Walk Kilika's dock at ×1, ×2 and ×4: do the flames stay on their torches, and does
     F7 to Classic and back leave them in place?
     Result:
+92. **Third person: a bigger see-through window round you, and a size setting** (lane B104 `see-through-size`; landed
+    e39c7fc6; next build). In Third person, scenery between the camera and Tidus now fades in an oval round him on
+    screen instead of a small cone, the floor under him stays whole, and other characters never fade. Operations
+    menu (`\` twice) › Camera › "See-through size": Small (20% of the view), Half (default) or Large (75%). Walk
+    Besaid village and Kilika's houses in Third person at each size: right size? Does anything underfoot vanish?
+    Result:
+93. **Clicking a worker's hammer talks to the worker** (lane B99 `click-props`; landed 8be0328b; next build). In
+    Kilika, clicking a hammer (or any prop a person holds) walked you to an odd spot. Now a held prop belongs to its
+    holder: hover outlines them both, and a click walks you to the person and talks to them. Try Kilika's workers by
+    the houses (your save 79), both looks.
+    Result:
 
 ## Done
 
