@@ -676,7 +676,7 @@ namespace FFXU.Runtime.Field.ClickToMove
                     for (int i = 0; i < actors.Count; i++)
                     {
                         var af = actors[i];
-                        if (!af.Shown || af.Actor.Player) continue;
+                        if (!af.Shown || af.Actor.Player || af.Actor.Parent >= 0) continue;
                         if (talkSlot >= 0 && af.Actor.Slot == talkSlot) continue;
                         Vector3 ap = af.Root.Origin;
                         if (Mathf.Abs(ap.y - playerPos.y) > 16f) continue;
@@ -890,8 +890,8 @@ namespace FFXU.Runtime.Field.ClickToMove
                 bool hit = false;
                 float dist = float.PositiveInfinity;
                 // lane B99: a held prop's own worker is no target (the game keeps its place where the prop was made, not
-                // in the hand: the walk went there); the prop is picked as part of its holder below
-                if (props && ClickToMoveMath.IsPropTarget(t, actors)) continue;
+                // in the hand: the walk went there); the prop is picked as part of its holder below. Nor is the leader.
+                if (props && (ClickToMoveMath.IsPropTarget(t, actors) || (t.WorkerType == 1 && ClickToMoveMath.IsPlayerSlot(actors, t.ActorSlot)))) continue;
 
                 if (t.WorkerType == 1)
                 {

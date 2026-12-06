@@ -340,29 +340,39 @@ namespace FFXU.Runtime.Field.ClickToMove
 
         /// <summary>
         /// Lane B99: the character a held prop belongs to. Follows <see cref="FFXU.Api.Actor.Parent"/> (a weapon or prop
-        /// bound to a holder's bone) up to the character that holds it all; <paramref name="slot"/> itself when nothing
-        /// holds it, -1 when the slot isn't in <paramref name="actors"/>. A broken chain (a parent missing, a loop) stops at
-        /// the last slot found.
+        /// bound to a holder's bone) up to <see cref="MaxHoldDepth"/> steps to the character that holds it all;
+        /// <paramref name="slot"/> itself when nothing holds it, -1 when the slot isn't in <paramref name="actors"/>.
+        /// A missing parent stops at the last slot found; a loop returns <paramref name="slot"/> so neither actor in a
+        /// corrupt cycle claims the other.
         /// </summary>
         public static int HolderOf(IReadOnlyList<FFXU.Api.Actor> actors, int slot)
         {
+            if (actors == null || slot < 0) return -1;
+            FFXU.Api.Actor? cur = FindActor(actors, slot);
+            if (cur == null) return -1;
+            Span<int> seen = stackalloc int[MaxHoldDepth + 1];
+            seen[0] = slot;
             int at = slot;
-            bool found = false;
-            for (int depth = 0; depth <= MaxHoldDepth; depth++)
+            for (int step = 0; step < MaxHoldDepth; step++)
             {
-                FFXU.Api.Actor? a = null;
-                for (int i = 0; i < actors.Count; i++)
-                    if (actors[i].Slot == at) { a = actors[i]; break; }
-                if (a == null) return found ? at : -1;
-                found = true;
-                if (a.Parent < 0 || a.Parent == at) return at;
-                bool parentThere = false;
-                for (int i = 0; i < actors.Count; i++)
-                    if (actors[i].Slot == a.Parent) { parentThere = true; break; }
-                if (!parentThere) return at;
-                at = a.Parent;
+                int parent = cur.Parent;
+                if (parent < 0 || parent == at) return at;
+                for (int k = 0; k <= step; k++)
+                    if (seen[k] == parent) return slot;
+                FFXU.Api.Actor? next = FindActor(actors, parent);
+                if (next == null) return at;
+                cur = next;
+                at = parent;
+                seen[step + 1] = at;
             }
             return at;
+        }
+
+        private static FFXU.Api.Actor? FindActor(IReadOnlyList<FFXU.Api.Actor> actors, int slot)
+        {
+            for (int i = 0; i < actors.Count; i++)
+                if (actors[i].Slot == slot) return actors[i];
+            return null;
         }
 
         /// <summary>Lane B99: whether the character in <paramref name="slot"/> is a prop someone holds.</summary>
@@ -372,16 +382,21 @@ namespace FFXU.Runtime.Field.ClickToMove
             return holder >= 0 && holder != slot;
         }
 
+        /// <summary>Lane B99: whether the character in <paramref name="slot"/> is the party leader.</summary>
+        public static bool IsPlayerSlot(IReadOnlyList<FFXU.Api.Actor> actors, int slot) =>
+            actors != null && slot >= 0 && FindActor(actors, slot) is { Player: true };
+
         /// <summary>
         /// Lane B99: which of <paramref name="targets"/> a click on the character in <paramref name="slot"/> talks to.
-        /// A held prop belongs to its holder: the holder's talk target, or -1 when the holder has none (a prop's own
-        /// worker is never the target: the game keeps its place where the prop was made, not in the holder's hand).
-        /// Returns the index into <paramref name="targets"/>.
+        /// A held prop belongs to its holder: the holder's talk target, or -1 when the holder has none or is the party
+        /// leader (a prop's own worker is never the target: the game keeps its place where the prop was made, not in the
+        /// holder's hand). Returns the index into <paramref name="targets"/>.
         /// </summary>
         public static int TalkIndexForSlot(IReadOnlyList<TalkTargetInfo> targets, int count, IReadOnlyList<FFXU.Api.Actor> actors, int slot)
         {
             int holder = HolderOf(actors, slot);
             if (holder < 0) holder = slot;
+            if (IsPlayerSlot(actors, holder)) return -1;
             for (int i = 0; i < count && i < targets.Count; i++)
                 if (targets[i].WorkerType == 1 && targets[i].ActorSlot == holder) return i;
             return -1;

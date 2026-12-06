@@ -10,8 +10,8 @@ namespace FFXU.Tests.EditMode
     /// <summary>Lane B99: a prop a character holds belongs to that character for hover and click.</summary>
     public sealed class ClickPropsTests
     {
-        private static Actor A(ushort slot, short parent = -1, byte kind = 2) =>
-            new Actor { Slot = slot, Parent = parent, Kind = kind, Model = $"m{slot}" };
+        private static Actor A(ushort slot, short parent = -1, byte kind = 2, bool player = false) =>
+            new Actor { Slot = slot, Parent = parent, Kind = kind, Player = player, Model = $"m{slot}" };
 
         private static TalkTargetInfo Worker(ushort id, int slot) =>
             new TalkTargetInfo { WorkerId = id, WorkerType = 1, ActorSlot = slot, Reach = 18f, HeightBand = 20f, AngleTol = 1f };
@@ -26,6 +26,7 @@ namespace FFXU.Tests.EditMode
             Assert.That(ClickToMoveMath.HolderOf(actors, 3), Is.EqualTo(3), "a character holds itself");
             Assert.That(ClickToMoveMath.HolderOf(actors, 4), Is.EqualTo(4));
             Assert.That(ClickToMoveMath.HolderOf(actors, 12), Is.EqualTo(-1), "not in the room");
+            Assert.That(ClickToMoveMath.HolderOf(actors, -1), Is.EqualTo(-1), "negative slot");
             Assert.That(ClickToMoveMath.IsHeld(actors, 7), Is.True);
             Assert.That(ClickToMoveMath.IsHeld(actors, 3), Is.False);
         }
@@ -33,16 +34,59 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void HolderOf_StopsOnBrokenOrLoopingChains()
         {
-            // the holder left the room: the prop stands for itself
-            var gone = new List<Actor> { A(7, 3, 5) };
+            // the holder left the room or parent index is out of range: the prop stands for itself
+            var gone = new List<Actor> { A(7, 3, 5), A(8, 999, 5), A(9, short.MaxValue, 5), A(10, short.MinValue, 5) };
             Assert.That(ClickToMoveMath.HolderOf(gone, 7), Is.EqualTo(7));
             Assert.That(ClickToMoveMath.IsHeld(gone, 7), Is.False);
-            // a loop (bad data) ends within the depth limit
-            var loop = new List<Actor> { A(1, 2), A(2, 1) };
-            int h = ClickToMoveMath.HolderOf(loop, 1);
-            Assert.That(h == 1 || h == 2, Is.True);
+            Assert.That(ClickToMoveMath.HolderOf(gone, 8), Is.EqualTo(8));
+            Assert.That(ClickToMoveMath.HolderOf(gone, 9), Is.EqualTo(9));
+            Assert.That(ClickToMoveMath.HolderOf(gone, 10), Is.EqualTo(10));
+            // loops of any length return the queried slot symmetrically (neither member claims the other)
+            var loop2 = new List<Actor> { A(1, 2), A(2, 1) };
+            Assert.That(ClickToMoveMath.HolderOf(loop2, 1), Is.EqualTo(1));
+            Assert.That(ClickToMoveMath.HolderOf(loop2, 2), Is.EqualTo(2));
+            Assert.That(ClickToMoveMath.IsHeld(loop2, 1), Is.False);
+            Assert.That(ClickToMoveMath.IsHeld(loop2, 2), Is.False);
+            var loop3 = new List<Actor> { A(1, 2), A(2, 3), A(3, 1), A(9, 1, 5) };
+            Assert.That(ClickToMoveMath.HolderOf(loop3, 1), Is.EqualTo(1));
+            Assert.That(ClickToMoveMath.HolderOf(loop3, 9), Is.EqualTo(9), "lasso into a loop has no valid holder");
             var self = new List<Actor> { A(5, 5) };
             Assert.That(ClickToMoveMath.HolderOf(self, 5), Is.EqualTo(5));
+        }
+
+        [Test]
+        public void HolderOf_RespectsExactMaxHoldDepth()
+        {
+            // 9-link chain: 9 -> 8 -> ... -> 0
+            var chain = new List<Actor> { A(0) };
+            for (ushort i = 1; i <= 9; i++) chain.Add(A(i, (short)(i - 1), 5));
+            Assert.That(ClickToMoveMath.HolderOf(chain, 8), Is.EqualTo(0), "8 steps reaches root 0");
+            Assert.That(ClickToMoveMath.HolderOf(chain, 9), Is.EqualTo(1), "capped at MaxHoldDepth (8) steps");
+        }
+
+        [Test]
+        public void PropHeldByPartyLeader_IsNeverATalkTarget()
+        {
+            // Tidus (#0, Player=true) holds a sword (#6); neither the sword nor Tidus may be a talk target
+            var actors = new List<Actor> { A(0, -1, 0, player: true), A(6, 0, 4), A(3, -1, 2) };
+            var targets = new[] { Worker(10, 6), Worker(1, 0), Worker(3, 3) };
+            Assert.That(ClickToMoveMath.HolderOf(actors, 6), Is.EqualTo(0));
+            Assert.That(ClickToMoveMath.IsPropTarget(targets[0], actors), Is.True);
+            Assert.That(ClickToMoveMath.TalkIndexForSlot(targets, targets.Length, actors, 6), Is.EqualTo(-1));
+            Assert.That(ClickToMoveMath.TalkIndexForSlot(targets, targets.Length, actors, 0), Is.EqualTo(-1));
+            Assert.That(ClickToMoveMath.TalkIndexForSlot(targets, targets.Length, actors, 3), Is.EqualTo(2));
+        }
+
+        [Test]
+        public void StandaloneWorldProps_StayClickableTargets()
+        {
+            // Chest (f002, kind 5) and save sphere (f001, kind 5) have Parent = -1 and remain clickable
+            var actors = new List<Actor> { A(0, -1, 0, player: true), A(11, -1, 5), A(13, -1, 5) };
+            var targets = new[] { Worker(15, 11), Worker(18, 13) };
+            Assert.That(ClickToMoveMath.IsPropTarget(targets[0], actors), Is.False);
+            Assert.That(ClickToMoveMath.IsPropTarget(targets[1], actors), Is.False);
+            Assert.That(ClickToMoveMath.TalkIndexForSlot(targets, targets.Length, actors, 11), Is.EqualTo(0));
+            Assert.That(ClickToMoveMath.TalkIndexForSlot(targets, targets.Length, actors, 13), Is.EqualTo(1));
         }
 
         [Test]
