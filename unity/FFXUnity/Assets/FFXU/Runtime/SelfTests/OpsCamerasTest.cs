@@ -1169,13 +1169,28 @@ namespace FFXU.Runtime
             modes.Zoom = zoom;
             if (GameSettings.Arg("ops-yaws") is { } yawsArg && yawsArg.Length > 0)
             {
+                bool allSizes = GameSettings.Flag("ops-sizes");
+                var prevSize = CameraModes.SeeThroughSize;
                 foreach (var part in yawsArg.Split(','))
                 {
                     if (!float.TryParse(part.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float yaw)) continue;
                     modes.OrbitYaw = yaw;
                     yield return Seconds(.5, $"see-shots: yaw {yaw:F0}");
                     string tag = $"m{State!.World.Map}-{look}-y{Mathf.RoundToInt(yaw):000}";
-                    yield return Picture(Path.Combine(dir, tag + ".png"));
+                    if (allSizes)
+                    {
+                        foreach (var (sz, suffix) in new[] { (SeeThroughSize.Small, "small"), (SeeThroughSize.Half, "half"), (SeeThroughSize.Large, "large") })
+                        {
+                            CameraModes.SeeThroughSize = sz;
+                            yield return Frames(3);
+                            yield return Picture(Path.Combine(dir, $"{tag}-{suffix}.png"));
+                        }
+                        CameraModes.SeeThroughSize = prevSize;
+                    }
+                    else
+                    {
+                        yield return Picture(Path.Combine(dir, tag + ".png"));
+                    }
                     if (GameSettings.Flag("ops-with-off"))
                     {
                         SeeThroughFade.Suppressed = true;
@@ -1184,6 +1199,16 @@ namespace FFXU.Runtime
                         SeeThroughFade.Suppressed = false;
                         yield return Frames(2);
                     }
+                }
+                if (GameSettings.Flag("ops-menu-shot"))
+                {
+                    yield return Tap(Key.Backslash);
+                    yield return Tap(Key.Backslash);
+                    yield return Frames(6);
+                    yield return Picture(Path.Combine(dir, $"menu-{look}.png"));
+                    yield return Tap(Key.Backslash);
+                    yield return Tap(Key.Backslash);
+                    yield return Frames(4);
                 }
                 yield break;
             }
