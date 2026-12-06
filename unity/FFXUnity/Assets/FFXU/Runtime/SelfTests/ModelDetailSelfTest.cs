@@ -128,9 +128,12 @@ namespace FFXU.Runtime
             }
             if (host.Game == null || host.View.Current is not { } s || StateView3D.Instance is not { } world) return;
 
-            // A game update is motion; while the room's models load, the frame count is (the old check did not fail a load).
-            long motion = world.MapLevel.Length == 0 || world.ModelsPending > 0 ? Time.frameCount : s.Update;
-            if (_stall.Check(now, _phase, motion, "the model-detail step to advance (game update or room load)"))
+            // A game update is motion. A room load is its own step with the boot limit (a frame count would move
+            // whether or not the load did, so a load that never ends would run to the overall timeout).
+            bool loading = world.MapLevel.Length == 0 || world.ModelsPending > 0;
+            if (loading
+                ? _stall.Check(now, $"{_phase} room load", 0, SelfTestProgress.BootStallSeconds, "the room and its models to load")
+                : _stall.Check(now, _phase, s.Update, "the model-detail step to advance (game update)"))
             { Finish(false, _stall.Message); return; }
 
             if (_phase == 0)
