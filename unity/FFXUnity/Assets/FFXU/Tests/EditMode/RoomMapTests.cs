@@ -1130,5 +1130,91 @@ namespace FFXU.Tests.EditMode
             int sigOpened = mesh.Signature;
             Assert.That(sigOpened, Is.Not.EqualTo(sigClosed), "opening a chest changes the marker mesh signature so the map redraws");
         }
+
+        // ---- Kilika geometry, Remastered MossMap surfaces and sky parts (lane B96) --------------------------------
+
+        [Test]
+        public void RemasteredMossMapSurfacesAreDrawnAsSolids()
+        {
+            var mossShader = Resources.Load<Shader>("FloraMossMap");
+            Assert.That(mossShader, Is.Not.Null, "FloraMossMap shader must be present");
+            var classic = World("{\"ffx_effect\":\"PhyreDefaultLitShader.fx#2\",\"ffx_passes\":[{\"pass\":\"OpaqueNoMSAA\",\"depth_write\":true,\"depth_test\":true,\"cull\":\"FRONT\"}]}");
+            var moss = new Material(mossShader);
+            try
+            {
+                moss.CopyPropertiesFromMaterial(classic);
+                Assert.That(MapSurfaces.Of(moss), Is.EqualTo(SurfaceKind.Solid), "Remastered FloraMossMap opaque docks, walkways, stairs and buildings stay solid");
+            }
+            finally
+            {
+                Object.DestroyImmediate(moss);
+                Object.DestroyImmediate(classic);
+            }
+        }
+
+        [Test]
+        public void StiltedWalkwaysAndRoofsFollowTheClipRules()
+        {
+            // Kilika's wooden docks sit on stilts 10-35 units below the walkable floor; never cut.
+            float reach = WalkGeometry.Reach(new Bounds(Vector3.zero, new Vector3(256.8f, 14.8f, 271.2f)));
+            Assert.That(reach, Is.GreaterThan(110f), "medium outdoor rooms like Kilika's ruined square reach the adjacent buildings");
+            Assert.That(MapSurfaces.Kept(height: -20f, away: 5f, reach: reach, topHeight: 70f, twoSided: false, cutHeight: 22f), Is.True, "stilts under a walkway stay visible");
+            Assert.That(MapSurfaces.Kept(height: -20f, away: 0f, reach: reach, topHeight: 70f, twoSided: true, cutHeight: 22f), Is.True, "two-sided struts below floor stay visible");
+            // Roofs over the player are cut; a hut's roof beside the path is kept.
+            Assert.That(MapSurfaces.Kept(height: 40f, away: 0f, reach: reach, topHeight: 70f, twoSided: true, cutHeight: 22f), Is.False, "roof over the walkable path is cut");
+            Assert.That(MapSurfaces.Kept(height: 40f, away: 20f, reach: reach, topHeight: 70f, twoSided: true, cutHeight: 22f), Is.True, "hut roof beside the path stays whole");
+            // Beyond reach or above the vertical cap is cut.
+            Assert.That(MapSurfaces.Kept(height: 0f, away: reach + 1f, reach: reach, topHeight: 70f, twoSided: false, cutHeight: 22f), Is.False);
+            Assert.That(MapSurfaces.Kept(height: 75f, away: 20f, reach: reach, topHeight: 70f, twoSided: false, cutHeight: 22f), Is.False);
+        }
+
+        [Test]
+        public void SkyPartsAreNeverDrawnAndNeverWidenTheRoomShell()
+        {
+            Assert.That(MapSurfaces.IsSky(1), Is.True);
+            Assert.That(MapSurfaces.IsSky(0), Is.False);
+            Assert.That(MapSurfaces.IsSky(null), Is.False);
+
+            var mossShader = Resources.Load<Shader>("FloraMossMap");
+            var dockMat = new Material(mossShader);
+            var skyMat = World("{\"ffx_effect\":\"PhyreDefaultLitShader.fx#2\",\"ffx_passes\":[{\"pass\":\"OpaqueNoMSAA\",\"depth_write\":true,\"depth_test\":true,\"cull\":\"FRONT\"}]}");
+            var dockGo = new GameObject("dock");
+            var skyGo = new GameObject("sky");
+            var dockMesh = new Mesh();
+            dockMesh.SetVertices(new[] { new Vector3(0, 0, 0), new Vector3(20, 0, 0), new Vector3(0, 0, 20) });
+            dockMesh.SetIndices(new[] { 0, 1, 2 }, MeshTopology.Triangles, 0);
+            dockMesh.RecalculateBounds();
+            var skyMesh = new Mesh();
+            skyMesh.SetVertices(new[] { new Vector3(-6000, -300, -6000), new Vector3(6000, 800, 0), new Vector3(0, 800, 6000) });
+            skyMesh.SetIndices(new[] { 0, 1, 2 }, MeshTopology.Triangles, 0);
+            skyMesh.RecalculateBounds();
+            try
+            {
+                dockMat.SetFloat("_DstBlend", 0);
+                dockMat.SetFloat("_ZWrite", 1);
+                dockGo.AddComponent<MeshFilter>().sharedMesh = dockMesh;
+                var dockRenderer = dockGo.AddComponent<MeshRenderer>();
+                dockRenderer.sharedMaterial = dockMat;
+
+                skyGo.AddComponent<MeshFilter>().sharedMesh = skyMesh;
+                var skyRenderer = skyGo.AddComponent<MeshRenderer>();
+                skyRenderer.sharedMaterial = skyMat;
+
+                using var renderer = new MapRenderer();
+                renderer.SetRoom(new Renderer[] { skyRenderer, dockRenderer }, new long?[] { 1, 0 });
+                Assert.That(renderer.RoomParts, Is.EqualTo(1), "only the dock is accepted; the DobjKind == 1 sky dome is skipped");
+                Assert.That(renderer.RoomShell.HasValue, Is.True);
+                Assert.That(renderer.RoomShell!.Value.size.x, Is.LessThan(100f), "sky dome bounds must not stretch RoomShell");
+            }
+            finally
+            {
+                Object.DestroyImmediate(dockGo);
+                Object.DestroyImmediate(skyGo);
+                Object.DestroyImmediate(dockMesh);
+                Object.DestroyImmediate(skyMesh);
+                Object.DestroyImmediate(dockMat);
+                Object.DestroyImmediate(skyMat);
+            }
+        }
     }
 }

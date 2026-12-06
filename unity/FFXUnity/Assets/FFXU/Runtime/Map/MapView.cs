@@ -374,14 +374,27 @@ namespace FFXU.Runtime.RoomMap
             (_data, _walk) = done.IsCompletedSuccessfully ? done.Result : (null, null);
             _renderer ??= new MapRenderer();
             _found.Clear();
-            string name = "map " + level;
-            var parent = world.transform;
-            for (int i = 0; i < parent.childCount; i++)
+            var parts = world.MapParts;
+            if (parts.Count > 0)
             {
-                var child = parent.GetChild(i);
-                if (!child.gameObject.activeSelf || child.name != name) continue;
-                child.GetComponentsInChildren(true, _found);
-                break;
+                for (int i = 0; i < parts.Count; i++)
+                {
+                    var part = parts[i];
+                    if (part.Renderer == null || MapSurfaces.IsSky(part.Meta.DobjKind)) continue;
+                    _found.Add(part.Renderer);
+                }
+            }
+            else
+            {
+                string name = "map " + level;
+                var parent = world.transform;
+                for (int i = 0; i < parent.childCount; i++)
+                {
+                    var child = parent.GetChild(i);
+                    if (!child.gameObject.activeSelf || child.name != name) continue;
+                    child.GetComponentsInChildren(true, _found);
+                    break;
+                }
             }
             _renderer.SetRoom(_found.ToArray());
             _renderer.SetWalk(_walk);
