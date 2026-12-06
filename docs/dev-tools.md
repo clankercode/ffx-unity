@@ -41,6 +41,16 @@ A chosen resolution, window mode and monitor are kept in `settings.json` (`Width
 
 `--selftest-display --no-game --data-dir=DIR` logs `ffx: display: window WxH` once the window has settled. `--display-choose=1600x900` saves that size the way Settings does. `--display-shot` also writes `load-prompt.png` in the data folder (Load selected). A load confirmation starts on Load; Esc and B still cancel. Delete, overwrite and rename still start on Cancel.
 
+## Window shape and live resize (lane B11)
+
+`Runtime/Viewport.cs` holds the one aspect policy. At 16:9 the picture is the game's own frame, unchanged. Wider windows show more at the sides (Hor+); windows narrower than 4:3 keep the 4:3 box's width and show more above and below (Vert-). The PS2's 4:3 box is always on screen. 2D rooms follow the same rule through `MapLayers` (layer scale, side fill). In a cutscene on a window wider than Settings › Display › Cutscene width (16:9, 21:9 or Full; `--cutscene-width=16:9|21:9|full` for one run), the strips past that width are dimmed and blurred (`CutsceneCap`, a post pass on the world camera). The projection does not change, so nothing pops when a cutscene starts or ends. Movies narrower than the window get a dim, soft wash of the movie behind their bars (the frame shrunk to 48×27 and stretched) (`--movie-fill=off` gives plain black). The UI lays out in a safe area, clamped to 4:3..21:9 (portrait 9:16..3:4); see `Runtime/UI/README.md`.
+
+A live resize used to show black frames on Linux. Unity's X11 window keeps ForgetGravity, so the X server clears the window on each configure until Unity draws at the new size. `ResizeGuard` sets NorthWest bit gravity and background None on our window, through its own xcb connection, at start and after a window-mode change. The log says `ffx: display: resize guard: window 0x… bit gravity 0 -> 1 and background None`. `--resize-guard=off` leaves it as Unity sets it.
+
+Player check: `--selftest-resize --devsave=7 --assume-focus [--resize-count=100] [--resize-via=wm|unity] [--resize-drag] [--resize-guard=off] [--resize-strict] [--resize-shots=DIR]`. It waits for a lit scene, then resizes the window N times, either jumping through six sizes or dragging in 33 ms steps. It watches two things. Unity's own frame: each end-of-frame capture is read back at 64×36. The X window: the middle row is read every 1 ms through xcb. It fails on any black frame on either. A dark strip at a growing edge (the area the window gains, until Unity draws at the new size) is counted and logged; `--resize-strict` fails it too. Removing it would need `_NET_WM_SYNC_REQUEST`, which Unity's X11 window doesn't implement. It works only on an X11/XWayland window (x-boss hidden runs, or `--api glcore`), not under `-force-wayland`.
+
+Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field|battle|esc|movie|cutscene [--devsave=N] [--battle=F,G,N] [--aspect-sizes=WxH,...] [--aspect-shots=DIR]`. It waits for the scene, then sets each size in turn and saves `SCENE-WxH.png` (in DIR, which is relative to the data folder unless absolute; `aspect-shots` by default). The default sizes are 4:3, 16:9, 21:9, 32:9, 1:2 and 9:16, at most 1920×1080. Each size logs an `ffx aspects:` line with the viewport frame, the safe area and the cutscene cap's strength. Field, battle and Esc pictures hold the game, so every shape shows the same moment. For the welcome screen, use `--selftest-firstrun=shots` with `--size`.
+
 ## Character pose check
 
 `--selftest-pose --devsave=N` waits for the field and logs, per character, what the snapshot gives its model (`ffx pose:` lines): shown or hidden, position, the root matrix's scale, which bones are posed, which cloth surfaces the cloth frame matches, what a weapon is bound to, and where the character is in the camera's view. Each report also logs the pose time, the host's memory, and the people and objects the game itself has hidden, with its flags and their positions (`not shown by the game`): a model missing from a report has its reason there. Options:
@@ -196,6 +206,22 @@ Lane B71 added:
 - **BenchProbe.** `BenchProbe.Begin()`/`End(name, t)` (`Runtime/Debug/BenchSamples.cs`) times a named main-thread
   span during a bench (reported as `probe/NAME`). The release player has no per-script profiler markers, so a
   diagnosis wraps the suspects in probes in a scratch build and removes them after.
+
+Lane B76 added:
+- **Battle with effects.** `battle` takes `--battle=F,G,N` (default 3,0,0), and `--bench-auto-battle` lets the
+  game's auto-battle fight it, so the window holds attacks and their effects (`--devsave=7 --battle=8,0,4`).
+- **Probes by frame kind.** Each `probe/NAME` entry has `update_frames` and `between_frames`
+  (`{samples, mean, p50, p95, p99, max}`), the span's time on the frames that took a game update and on the frames
+  between. `fx_draws_mean`, `fx_vertices_mean` and `fx_indices_mean` give the effects capture's size, so runs of a
+  scene can be compared.
+- **Effects capture probes.** `EffectDrawView` keeps its probes (one branch each while no bench runs): `fx.tick` (the
+  whole Tick), `fx.read-native`, `fx.read-decode`, `fx.owners`, `fx.blend-begin`, `fx.build-all` (`Build`, with
+  `fx.build-primitives`, `fx.build-material`, `fx.sanitise`, `fx.starts` and `fx.upload` inside it),
+  `fx.atone-frame` and `fx.atone-take`.
+- **`--fx-verify`.** Runs the effects capture's steps as they were before lane B76 beside the fast ones on every
+  capture (the decode, each draw's primitives, Sanitise, the blend's starts) and compares them bit for bit. It logs
+  `ffx fx-verify: N captures, M blended starts, K mismatches` every 120 captures and `ffx fx-verify: MISMATCH ...`
+  for the first 20 that differ. A check, not a bench: it costs what the old paths did.
 
 ## Developer-save sweep
 
@@ -353,20 +379,32 @@ Background), within 15% (`ffx focus-audio:` lines in the log).
 tools/xleft.sh run --timeout 240 -- --devsave=7 --language=en --audio --selftest-focus-audio --selftest-timeout=200
 ```
 
-## In the background (lane B61)
+## In the background (lanes B61, B69, B81)
 
-Settings › Display › "In the background": **Save power** (the default) or **Full speed**; `--background=full|save` for
-one run. With Save power, Unity's frame is paced down while the window isn't in front, and only the frame: the game runs
-on its own thread in the native core, its mix is pulled on Unity's audio thread, and the autosave is the game's, so game
-time, music, ambience, a movie's sound and the autosave keep their pace.
+Settings › Display has three rows for background behaviour:
 
-- **Minimized or hidden:** the player loop runs at 10 Hz and draws one picture a second (`OnDemandRendering`; 30 Hz,
-  still one picture a second, while a movie is open, whose decoder Unity's frame paces).
-- **Minimized, the game's own draw (lane B69):** the native core stops its picture work too (`ffxu_set_hidden`: the
-  particle fills, mesh draws and shadow pass that feed the null device; docs/performance.md). Its update, clock, mix and
-  autosave run on. A save made while minimized keeps the last picture drawn in the same stretch of field play, up to
-  two pictures (about 2 s) old, as its thumbnail.
-- **Behind another window:** at most 30 fps, VSync off.
+- **"In the background"**: **Save power** (default) or **Full speed**; `--background=full|save` for one run.
+- **"Pause while minimized"** (lane B81): **Off** (default) or **On**; `--minimized=pause|run` for one run.
+- **"Frame limit when unfocused"** (lane B81): **30 fps** (default; choices 15, 30, 60, 90, Unlimited); `--unfocused-fps=N|unlimited` for one run.
+
+With Save power and Pause while minimized Off (the defaults), Unity's frame is paced down while the window isn't in
+front, and the game runs on: its thread in the native core, its mix on Unity's audio thread, and its autosave keep
+their pace.
+
+- **Minimized or hidden (Pause Off):** Unity's player loop runs at 10 Hz and draws one picture a second
+  (`OnDemandRendering`; 30 Hz, still one picture a second, while a movie is open, whose decoder Unity's frame paces).
+  With Save power, the native core stops its picture work too (`ffxu_set_hidden`, lane B69: the particle fills, mesh
+  draws and shadow pass that feed the null device; docs/performance.md). A save made while minimized keeps the last
+  picture drawn in the same stretch of field play, up to two pictures (about 2 s) old, as its thumbnail.
+- **Minimized or hidden (Pause On, lane B81):** while `WindowState.Hidden` (minimized only — never unfocused/visible),
+  the game is held at its update boundary (`GameHost.HoldPause`, shared with the Esc menu, F12 and Free camera) and its
+  sound is held in place (`AudioPause`, shared with the Esc menu for both `AudioListener.pause` and
+  `FfxGame.SetAudioPaused`). Both release at once on restore; any other active holder (such as an open Esc menu or F12)
+  keeps its hold. Under Save power Unity's loop stays at 10 Hz / 1 picture per second (including during a paused movie),
+  and `ffxu_set_hidden` is not set because 0 updates run while parked.
+- **Behind another window (Unfocused, visible):** with Save power, capped to "Frame limit when unfocused" (default
+  30 fps, never above the player's own Frame limit; Unlimited keeps the player's own limit and VSync), VSync off when
+  capped. Never paused.
 - **Focused:** the player's frame limit and VSync, untouched. Coming back restores them in the same frame; no resolution
   is changed, so there is nothing to flash, and the last picture stays up until the next one.
 
@@ -374,36 +412,42 @@ time, music, ambience, a movie's sound and the autosave keep their pace.
 on X11 and XWayland a private xcb connection reads the window's `WM_STATE` (Iconic) and `_NET_WM_STATE_HIDDEN`, and the
 root's `_NET_ACTIVE_WINDOW`; on Windows `IsIconic` and the foreground window. A native Wayland window
 (`-force-wayland`, x-left's Vulkan runs) can't be read: there only Unity's focus counts, so minimized runs as
-"behind another window" (30 fps). Unity's focus counts too, but a "focus lost" throttles only after 0.5 s, never while
+"behind another window". Unity's focus counts too, but a "focus lost" throttles only after 0.5 s, never while
 the window system says the window is active, and never within 2 s of a key, click, pad button or stick in the window
 (the KDE focus flaps of lane B20). A frame limit or VSync another part of FFXU sets (a bench, a check) while focused
 becomes the pace to come back to. A "focus gained" or a key restores at once. Self-checks, benches and picture
 checks (`--look-bench`, `--map-bench`, `--screen-bench`, `--look-test`, ...), `--assume-focus` runs, the editor and
-batch mode never throttle unless the run passes `--background=` or
-`--selftest-background` (an unknown `--background=` value is ignored with a warning). The log's `ffx: background:` lines give each change.
+batch mode never throttle unless the run passes `--background=`, `--minimized=`, `--unfocused-fps=` or
+`--selftest-background` (an unknown value is ignored with a warning). The log's `ffx: background:` lines give each change.
 
-`--selftest-background --devsave=7 --language=en --frame-limit=90 [--background=full|save] [--background-seconds=S]
-[--background-sim]` (a windowed run on x-left, no `--assume-focus`) measures S seconds (30) each of focused, unfocused
-(focus lost through GameHost, the window system set to "another window active") and minimized (the player asks the
-window manager to iconify its own window, as `xdotool windowminimize` does, and the watch must see it; simulated when it
-can't, or with `--background-sim`; the PASS line says which), then restores it. Each phase (`ffx background: phase`)
-logs the process's CPU from `/proc/self/stat` (% of a core) and its busiest threads, frames and pictures a second, the
-main thread's work (less the limiter's sleep and the present wait), the render thread's and the GPU's time per drawn
-picture (the frame-timing counters or `FrameTimingManager`; "n/a" where the player has none, as OpenGL gives no GPU
-time), the game's update rate, update count and clock, the mix pulled a second, and the game's picture work (frames run
-hidden; fills, mesh draws and shadow passes skipped), with wall-clock stamps to match the GPU log. With Save power it
-fails when unfocused runs above 30 fps, minimized above 10 frames or 1.5 pictures a second, the game's update rate or
-clock moves more than 1% from focused while minimized (2% unfocused) or the mix more than 2%, underruns appear, the
-game doesn't skip its picture work on nearly every minimized update or skips any while shown, the first picture after
-the restore isn't the next
-frame, at the player's pace, within a frame time plus the focused phase's p99 frame work (at least 5 ms) of the change,
-or a real restore is seen later than 400 ms after asking. The PASS line names the minimize (real or simulated), the
-restore's delays, and whether the mix was checked (not under `--mute`, where the mix isn't pulled). With
-`--background=full` it only measures (the "before").
+`--selftest-background --devsave=7 --language=en --frame-limit=90 [--background=full|save] [--minimized=pause|run]
+[--unfocused-fps=N|unlimited] [--background-seconds=S] [--background-sim]` (a windowed run on x-left, no
+`--assume-focus`) measures S seconds (30) each of focused, unfocused (focus lost through GameHost, the window system
+set to "another window active") and minimized (the player asks the window manager to iconify its own window, as
+`xdotool windowminimize` does, and the watch must see it; simulated when it can't, or with `--background-sim`; the PASS
+line says which), then restores it. Each phase (`ffx background: phase`) logs the process's CPU from `/proc/self/stat`
+(% of a core) and its busiest threads, frames and pictures a second, the main thread's work (less the limiter's sleep
+and the present wait), the render thread's and the GPU's time per drawn picture (the frame-timing counters or
+`FrameTimingManager`; "n/a" where the player has none, as OpenGL gives no GPU time), the game's update rate, update
+count, clock and pause state, the mix pulled a second, heard frames and underruns, and the game's picture work (frames
+run hidden; fills, mesh draws and shadow passes skipped), with wall-clock stamps to match the GPU log. With Save power
+it fails when unfocused runs above the configured unfocused limit (default 30, never above the player's limit), when
+unfocused is paused, when minimized runs above 10 frames or 1.5 pictures a second, when the first picture after the
+restore isn't the next frame, at the player's pace, within a frame time plus the focused phase's p99 frame work (at
+least 5 ms) of the change, or when a real restore is seen later than 400 ms after asking. With `--minimized=run`
+(default), it fails if the game's update rate or clock moves more than 1% from focused while minimized (2% unfocused)
+or the mix more than 2%, underruns appear, or the game doesn't skip its picture work on nearly every minimized update
+(or skips any while shown). With `--minimized=pause`, it fails if more than 1 in-flight game update runs while
+minimized, if underruns appear or the heard position moves, or if game updates and audio don't release on the restore
+frame and resume promptly. The PASS line names the minimize (real or simulated), the restore's delays, and whether the
+mix was checked (not under `--mute`, where the mix isn't pulled). With `--background=full` it only measures the frame
+pace.
 
 ```
-tools/xleft.sh run --timeout 300 -- --devsave=7 --language=en --frame-limit=90 --selftest-background
-tools/xleft.sh run --timeout 300 -- --devsave=7 --language=en --frame-limit=90 --selftest-background --background=full
+tools/xleft.sh run --api glcore --timeout 300 -- --devsave=7 --language=en --frame-limit=90 --selftest-background
+tools/xleft.sh run --api glcore --timeout 300 -- --devsave=7 --language=en --frame-limit=90 --selftest-background --minimized=pause
+tools/xleft.sh run --api glcore --timeout 300 -- --devsave=7 --language=en --frame-limit=90 --selftest-background --unfocused-fps=15
+tools/xleft.sh run --api glcore --timeout 300 -- --devsave=7 --language=en --frame-limit=90 --selftest-background --background=full
 ```
 
 ## Characters ready before a room shows
