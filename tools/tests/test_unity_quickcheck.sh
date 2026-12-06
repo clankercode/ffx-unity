@@ -99,4 +99,13 @@ printf '<!-- hand edit -->\n' >> "$project/FFXU.Runtime.csproj"
 if project_files_current; then echo 'csproj edit was not detected'; exit 1; fi
 [[ $project_stale_reason == *'generated project file changed'* ]]
 
+# 6. A changed source with an older file time (git archive | tar, rsync -a) is made newer than the last dotnet
+# build, so MSBuild's time-based incremental build cannot skip it; unchanged files keep their times.
+dotnet_inputs_sync record
+printf 'class A { int x = ; }\n' > "$project/Assets/FFXU/Runtime/A.cs"
+touch -d '2020-01-01' "$project/Assets/FFXU/Runtime/A.cs" "$project/Assets/FFXU/Runtime/FFXU.Runtime.asmdef"
+dotnet_inputs_sync touch
+(( $(stat -c %Y "$project/Assets/FFXU/Runtime/A.cs") > $(date -d '2025-01-01' +%s) ))
+(( $(stat -c %Y "$project/Assets/FFXU/Runtime/FFXU.Runtime.asmdef") < $(date -d '2021-01-01' +%s) ))
+
 printf 'unity quickcheck test: PASS\n'
