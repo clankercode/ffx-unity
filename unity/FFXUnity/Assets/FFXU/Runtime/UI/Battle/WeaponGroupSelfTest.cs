@@ -80,6 +80,8 @@ namespace FFXU.Runtime.UI.Battle
             _started = true;
             Directory.CreateDirectory(_dir);
             if (_mode == "field") StartCoroutine(RunField(host));
+            else if (_mode == "boss") StartCoroutine(RunBoss(host));
+            else if (_mode == "offscreen") StartCoroutine(RunOffscreen(host));
             else StartCoroutine(RunBattle(host));
         }
 
@@ -726,11 +728,336 @@ namespace FFXU.Runtime.UI.Battle
             }
         }
 
+        private IEnumerator RunBoss(GameHost host)
+        {
+            double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 240);
+            uint lastUpdate = 0;
+            double lastProgress = Time.realtimeSinceStartupAsDouble;
+
+            bool CheckAlive()
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (host.Error.Length != 0) { Finish(false, host.Error); return false; }
+                if (now > deadline) { Finish(false, "timed out in boss check"); return false; }
+                if (host.View.Current is { } cur)
+                {
+                    if (cur.Update != lastUpdate) { lastUpdate = cur.Update; lastProgress = now; }
+                    else if (now - lastProgress > StallSeconds) { Finish(false, $"game stalled at update {cur.Update}"); return false; }
+                }
+                return true;
+            }
+
+            bool battleRequested = false;
+            string battleArg = GameSettings.Arg("battle") ?? "11,0,0";
+            string prefix = GameSettings.Arg("wg-prefix") ?? ("boss-" + battleArg.Replace(',', '-'));
+            bool openGeneaux = GameSettings.Flag("wg-geneaux-open");
+            int settleFrames = 0;
+            while (CheckAlive())
+            {
+                var s = host.View.Current;
+                if (s != null && s.World.Battle && BattleHudView.Current is { } hud && Ui.Instance is { } ui && BattleData.Shared.View.InBattle)
+                {
+                    if (ui.Battle.Commands.Cursor >= 0 && hud.Bar.Rows > 0 && hud.Bar.Animating == 0
+                        && hud.Portraits.InUseCount > 0 && hud.Portraits.Pending == 0)
+                    {
+                        if (++settleFrames >= 30) break;
+                    }
+                    else settleFrames = 0;
+                }
+                else if (s != null && !s.World.Battle && !battleRequested && battleArg != "here"
+                    && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
+                    && !s.World.MapLoading && !s.World.SceneLoading && s.World.PlayerControl
+                    && StateView3D.Instance is { } w && w.MapLevel == s.World.Level && w.ModelsPending == 0)
+                {
+                    if (++settleFrames >= 20)
+                    {
+                        string[] parts = battleArg.Split(',');
+                        if (parts.Length != 3 || !int.TryParse(parts[0], out int f) || !int.TryParse(parts[1], out int g) || !int.TryParse(parts[2], out int fm))
+                        { Finish(false, "invalid --battle=F,G,N"); yield break; }
+                        if (GameSettings.Arg("party") is { Length: 16 } party)
+                        {
+                            var bytes = new byte[8];
+                            for (int i = 0; i < 8; i++) bytes[i] = Convert.ToByte(party.Substring(2 * i, 2), 16);
+                            host.Game!.SetBattleParty(bytes);
+                        }
+                        if (!host.Game!.RequestBattle(f, g, fm)) { Finish(false, $"battle {battleArg} not requested"); yield break; }
+                        battleRequested = true;
+                        settleFrames = 0;
+                    }
+                }
+                yield return null;
+            }
+            if (_finish) yield break;
+
+            var portraits = BattleHudView.Current!.Portraits;
+            yield return CaptureBossPair(portraits, prefix + "-start");
+
+            if (openGeneaux)
+            {
+                // Kill both tentacles (battler indices > 20) so Sinspawn Geneaux opens its shell, then capture again.
+                double fightDeadline = Time.realtimeSinceStartupAsDouble + 90.0;
+                double nextAction = 0;
+                while (CheckAlive() && Time.realtimeSinceStartupAsDouble < fightDeadline)
+                {
+                    var v = BattleData.Shared.View;
+                    int aliveTentacles = 0;
+                    int targetTentacle = -1;
+                    for (int i = 0; i < v.BattlerCount; i++)
+                    {
+                        var b = v.Battlers[i];
+                        if (!b.Monster || b.Index == 20 || !b.Shown || b.Dead) continue;
+                        aliveTentacles++;
+                        if (targetTentacle < 0) targetTentacle = b.Index;
+                    }
+                    if (aliveTentacles == 0)
+                    {
+                        // Wait for Geneaux's open animation and next command window to settle.
+                        if (Ui.Instance is { } ui2 && ui2.Battle.Commands.Cursor >= 0 && portraits.Pending == 0)
+                        {
+                            yield return WaitFrames(60);
+                            break;
+                        }
+                    }
+                    else if (Time.realtimeSinceStartupAsDouble >= nextAction)
+                    {
+                        var curS = host.View.Current;
+                        if (curS?.Menus.BattleTarget is { Open: true })
+                        {
+                            BattleData.Shared.PickTarget?.Invoke(targetTentacle, true);
+                            nextAction = Time.realtimeSinceStartupAsDouble + 1.0;
+                        }
+                        else if (Ui.Instance is { } ui2 && ui2.Battle.Commands.Cursor >= 0)
+                        {
+                            host.TapUpdates(Confirm, 2);
+                            nextAction = Time.realtimeSinceStartupAsDouble + 0.6;
+                        }
+                    }
+                    yield return null;
+                }
+                if (_finish) yield break;
+                yield return CaptureBossPair(portraits, prefix + "-open");
+            }
+
+            PortraitFraming.LegacyMidpoint = false;
+            Finish(true, $"boss check passed ({prefix})");
+        }
+
+        private IEnumerator CaptureBossPair(BattlePortraits portraits, string tag)
+        {
+            PortraitFraming.LegacyMidpoint = true;
+            double waitBefore = Time.realtimeSinceStartupAsDouble + 1.4;
+            while (Time.realtimeSinceStartupAsDouble < waitBefore) yield return null;
+            Debug.Log($"ffx weapon-group boss {tag} BEFORE: {portraits.Describe()}");
+            portraits.Save(Path.Combine(_dir, tag + "-portraits-before.png"));
+            yield return CaptureScreen(tag + "-before");
+
+            PortraitFraming.LegacyMidpoint = false;
+            double waitAfter = Time.realtimeSinceStartupAsDouble + 1.4;
+            while (Time.realtimeSinceStartupAsDouble < waitAfter) yield return null;
+            Debug.Log($"ffx weapon-group boss {tag} AFTER: {portraits.Describe()}");
+            portraits.Save(Path.Combine(_dir, tag + "-portraits-after.png"));
+            yield return CaptureScreen(tag + "-after");
+        }
+
+        private IEnumerator RunOffscreen(GameHost host)
+        {
+            double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 240);
+            uint lastUpdate = 0;
+            double lastProgress = Time.realtimeSinceStartupAsDouble;
+
+            bool CheckAlive()
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (host.Error.Length != 0) { Finish(false, host.Error); return false; }
+                if (now > deadline) { Finish(false, "timed out in offscreen check"); return false; }
+                if (host.View.Current is { } cur)
+                {
+                    if (cur.Update != lastUpdate) { lastUpdate = cur.Update; lastProgress = now; }
+                    else if (now - lastProgress > StallSeconds) { Finish(false, $"game stalled at update {cur.Update}"); return false; }
+                }
+                return true;
+            }
+
+            bool battleRequested = false;
+            string battleArg = GameSettings.Arg("battle") ?? "3,0,0";
+            int settleFrames = 0;
+            while (CheckAlive())
+            {
+                var s = host.View.Current;
+                if (s != null && s.World.Battle && BattleHudView.Current is { } hud && Ui.Instance is { } ui && BattleData.Shared.View.InBattle)
+                {
+                    if (ui.Battle.Commands.Cursor >= 0 && hud.Bar.Rows > 0 && hud.Bar.Animating == 0
+                        && hud.Portraits.InUseCount > 0 && hud.Portraits.Pending == 0)
+                    {
+                        if (++settleFrames >= 30) break;
+                    }
+                    else settleFrames = 0;
+                }
+                else if (s != null && !s.World.Battle && !battleRequested && battleArg != "here"
+                    && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
+                    && !s.World.MapLoading && !s.World.SceneLoading && s.World.PlayerControl
+                    && StateView3D.Instance is { } w && w.MapLevel == s.World.Level && w.ModelsPending == 0)
+                {
+                    if (++settleFrames >= 20)
+                    {
+                        string[] parts = battleArg.Split(',');
+                        if (parts.Length != 3 || !int.TryParse(parts[0], out int f) || !int.TryParse(parts[1], out int g) || !int.TryParse(parts[2], out int fm))
+                        { Finish(false, "invalid --battle=F,G,N"); yield break; }
+                        if (!host.Game!.RequestBattle(f, g, fm)) { Finish(false, $"battle {battleArg} not requested"); yield break; }
+                        battleRequested = true;
+                        settleFrames = 0;
+                    }
+                }
+                yield return null;
+            }
+            if (_finish) yield break;
+
+            var portraits = BattleHudView.Current!.Portraits;
+            var view = BattleData.Shared.View;
+
+            // Open target picker and aim at a party member so the battle camera turns to the party (putting enemies off-camera).
+            int firstParty = -1;
+            for (int i = 0; i < view.BattlerCount; i++)
+                if (!view.Battlers[i].Monster && view.Battlers[i].Shown && !view.Battlers[i].Dead) { firstParty = view.Battlers[i].Index; break; }
+            host.TapUpdates(Confirm, 2);
+            double openWait = Time.realtimeSinceStartupAsDouble + 4.0;
+            while (CheckAlive() && Time.realtimeSinceStartupAsDouble < openWait && host.View.Current?.Menus.BattleTarget is not { Open: true })
+                yield return null;
+            if (firstParty >= 0) BattleData.Shared.PickTarget?.Invoke(firstParty, false);
+
+            // Wait up to 8 s for any enemy to be off-camera (CulledByGameCamera or outside camera frustum)
+            int offEnemy = -1;
+            bool enemyCulledByGame = false;
+            double scanEnd = Time.realtimeSinceStartupAsDouble + 8.0;
+            while (CheckAlive() && Time.realtimeSinceStartupAsDouble < scanEnd)
+            {
+                var cur = host.View.Current!;
+                var cam = StateView3D.ClassicCamera;
+                var planes = cam != null ? GeometryUtility.CalculateFrustumPlanes(cam) : null;
+                for (int i = 0; i < view.BattlerCount; i++)
+                {
+                    var b = view.Battlers[i];
+                    if (!b.Monster || b.Slot < 0 || !b.Shown || b.Dead) continue;
+                    foreach (var a in cur.Actors)
+                    {
+                        if (a.Slot != b.Slot) continue;
+                        bool culled = GameStateView.CulledByGameCamera(a, cur.Effects.Magic);
+                        bool offFrustum = planes != null && !GeometryUtility.TestPlanesAABB(planes, new Bounds(GameStateView.FieldPoint(a.Position) + Vector3.up * 5f, Vector3.one * 8f));
+                        if (culled || offFrustum)
+                        {
+                            offEnemy = b.Index;
+                            enemyCulledByGame = culled;
+                            Debug.Log($"ffx weapon-group offscreen: enemy battler {b.Index} slot {a.Slot} ({a.Model}) drawn={a.Drawn} hidden=0x{a.Hidden:x} flags=0x{a.Flags:x} culledByGame={culled} offFrustum={offFrustum}");
+                            break;
+                        }
+                    }
+                    if (offEnemy >= 0) break;
+                }
+                if (offEnemy >= 0 && enemyCulledByGame) break;
+                yield return WaitFrames(5);
+            }
+            if (_finish) yield break;
+
+            // Log all battlers' cull states
+            var snapNow = host.View.Current!;
+            for (int i = 0; i < view.BattlerCount; i++)
+            {
+                var b = view.Battlers[i];
+                if (b.Slot < 0 || !b.Shown || b.Dead) continue;
+                foreach (var a in snapNow.Actors)
+                {
+                    if (a.Slot != b.Slot) continue;
+                    Debug.Log($"ffx weapon-group offscreen state: battler {b.Index} ({a.Model}) monster={b.Monster} drawn={a.Drawn} hidden=0x{a.Hidden:x} flags=0x{a.Flags:x} culled={GameStateView.CulledByGameCamera(a, snapNow.Effects.Magic)}");
+                    break;
+                }
+            }
+
+            if (offEnemy < 0)
+            {
+                for (int i = 0; i < view.BattlerCount; i++)
+                    if (view.Battlers[i].Monster && view.Battlers[i].Shown && !view.Battlers[i].Dead) { offEnemy = view.Battlers[i].Index; break; }
+            }
+
+            int cell = offEnemy >= 0 ? portraits.CellOf(offEnemy) : -1;
+            if (cell < 0) { Finish(false, "no enemy avatar cell found"); yield break; }
+
+            // Measure pixel motion with OffscreenFreeze=true (BEFORE) vs OffscreenFreeze=false (AFTER)
+            BattlePortraits.OffscreenFreeze = true;
+            yield return WaitFrames(6);
+            var befA = ReadCellPixels(portraits, cell);
+            yield return CaptureScreen("offscreen-before-t0");
+            double wait1 = Time.realtimeSinceStartupAsDouble + 0.6;
+            while (Time.realtimeSinceStartupAsDouble < wait1) yield return null;
+            var befB = ReadCellPixels(portraits, cell);
+            yield return CaptureScreen("offscreen-before-t1");
+            float diffBefore = MeanRgbDiff(befA, befB);
+
+            BattlePortraits.OffscreenFreeze = false;
+            yield return WaitFrames(6);
+            var aftA = ReadCellPixels(portraits, cell);
+            portraits.Save(Path.Combine(_dir, "offscreen-portraits-t0.png"));
+            yield return CaptureScreen("offscreen-after-t0");
+            double wait2 = Time.realtimeSinceStartupAsDouble + 0.6;
+            while (Time.realtimeSinceStartupAsDouble < wait2) yield return null;
+            var aftB = ReadCellPixels(portraits, cell);
+            portraits.Save(Path.Combine(_dir, "offscreen-portraits-t1.png"));
+            yield return CaptureScreen("offscreen-after-t1");
+            float diffAfter = MeanRgbDiff(aftA, aftB);
+
+            Debug.Log(FormattableString.Invariant(
+                $"ffx weapon-group offscreen motion battler {offEnemy} (culledByGame={enemyCulledByGame}, culledDrawnLast={portraits.CulledDrawnLast}): before diff={diffBefore:F5}, after diff={diffAfter:F5}"));
+
+            if (_costSeconds > 0)
+            {
+                yield return MeasureAB("offscreen-pose", _costSeconds,
+                    setup: isAfter => { BattlePortraits.OffscreenFreeze = !isAfter; },
+                    beginMeasure: () => { BattlePortraits.Ticks = BattlePortraits.ExecuteTicks = BattlePortraits.Bytes = 0; BattlePortraits.Measure = true; },
+                    endMeasure: () => { BattlePortraits.Measure = false; return ((double)BattlePortraits.Ticks / Stopwatch.Frequency * 1000.0, BattlePortraits.Bytes); });
+            }
+
+            BattlePortraits.OffscreenFreeze = false;
+            if (enemyCulledByGame && diffAfter <= 0.0002f)
+            {
+                Finish(false, $"off-camera enemy battler {offEnemy} did not animate (diffAfter={diffAfter:F5})");
+                yield break;
+            }
+            Finish(true, $"offscreen check passed (battler {offEnemy}, culled={enemyCulledByGame}, before={diffBefore:F5}, after={diffAfter:F5})");
+        }
+
+        private static Color[] ReadCellPixels(BattlePortraits portraits, int cell)
+        {
+            if (portraits.Texture == null) return Array.Empty<Color>();
+            int size = portraits.Size(cell);
+            var uv = portraits.Uv(cell);
+            int x0 = Mathf.RoundToInt(uv.x * portraits.Width);
+            int y0 = Mathf.RoundToInt(uv.y * portraits.Height);
+            var prev = RenderTexture.active;
+            RenderTexture.active = portraits.Texture;
+            var tex = new Texture2D(size, size, TextureFormat.RGBAFloat, false, true);
+            tex.ReadPixels(new Rect(x0, y0, size, size), 0, 0);
+            RenderTexture.active = prev;
+            var px = tex.GetPixels();
+            UnityEngine.Object.Destroy(tex);
+            return px;
+        }
+
+        private static float MeanRgbDiff(Color[] a, Color[] b)
+        {
+            int n = Mathf.Min(a.Length, b.Length);
+            if (n == 0) return 0f;
+            double sum = 0;
+            for (int i = 0; i < n; i++)
+                sum += Mathf.Abs(a[i].r - b[i].r) + Mathf.Abs(a[i].g - b[i].g) + Mathf.Abs(a[i].b - b[i].b);
+            return (float)(sum / (3.0 * n));
+        }
+
         private void Finish(bool ok, string message)
         {
             if (_finish) return;
             _finish = true;
             ActorGroup.Disabled = false;
+            BattlePortraits.OffscreenFreeze = false;
+            PortraitFraming.LegacyMidpoint = false;
             ReleaseMouse();
             Debug.Log(ok ? $"ffx weapon-group PASS: {message}" : $"ffx weapon-group FAIL: {message}");
             if (!ok) Debug.LogError($"ffx weapon-group FAIL: {message}");
