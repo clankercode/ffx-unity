@@ -90,8 +90,9 @@ setting on (Settings › Game, the default) it runs at the normal rate, as the g
 so a fast game doesn't race the water; with it off it follows the game speed. It holds still while the game is
 paused, held or under the Esc menu.
 
-**Cost** (x-left, 1920×1080, `--exclusive`): see the lane report; the budget was 0.2 ms of GPU time and under 0.1 ms
-of main-thread work.
+**Cost** (x-left, 1920×1080, Vulkan, `--exclusive`, Besaid's field falls, on against off, 2 × 8 s each): GPU +0.20 ms
+mean (+0.69 ms p95), main-thread work +0.12 ms mean (+0.64 ms p95), render thread unchanged. The budget (a guide) was 0.2 ms of GPU time and under
+0.1 ms of main-thread work.
 
 ## Checks
 
