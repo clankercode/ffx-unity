@@ -23,6 +23,8 @@ switches, its mesh bounds, whether it is level, and the opaque parts below it. T
 game's units are ten times larger (`--selftest-water` logs the plane in those: the Kilika dock's 2575×2388 at y 4.1).
 Luca's own rooms (`luca00`, `luca01`, `luca06`) hold no water: the harbour is `lchb02` and `lchb05`. It found no `CubeMapSampler`
 texture in any of them: the cube is the map's own `tex/reflection*.dds`, bound when the room loads.
+The rooms with water that the checks reached by room code: `ptkl01`, `bsil00`, `bsil01`, `lchb05`, `klyt00` (the game's
+mirrored land: 2 parts hidden while the mirror draws) and `mcyt00`.
 
 | Place | Map | Water | Floor modelled | The game's own mirror |
 | --- | --- | --- | --- | --- |
@@ -33,7 +35,8 @@ texture in any of them: the cube is the map's own `tex/reflection*.dds`, bound w
 | Besaid beach and lagoon | `bsil00` | a refraction lagoon at y 0, 331×298; the open sea is a cylinder 603×603 (not level) | 13 parts below the lagoon | none |
 | Besaid, by the falls | `bsil01` | refraction, 658×711 | yes | none |
 | Luca harbour (`lchb` is Luca's prefix in the room graph) | `lchb02`, `lchb05` | `lchb05`: one flat sheet, 295×288 and 642×613; `lchb02`: 295×288 at y −2 | partly | none |
-| Macalania lake | `mcyt00` | flat at y −73, 1784×1203 | yes (the lake floor) | none |
+| Macalania, the road over the lake | `mcyt00` | flat at y −73, 1784×1203: the lake far below the path | yes (the lake floor) | none |
+| Lake Macalania | `maca00/02/03` | no water material: the lake is ice there. `maca04` (the lake bottom) has one sheet, seen from above it | n/a | none |
 | Besaid falls battle | `bsil05_a` | water at y −9 | yes | none |
 | Underwater battle | `cdsp00_a` | refraction at y 30 (seen from below) | n/a | none |
 | Gagazet pools | `mtgz06/07` | small pools | yes | none |
@@ -116,7 +119,7 @@ Further flags:
   to place one). Several cameras, separated by `;`: the first gives every option's still, each further one only the
   game's water and the planar mirror (`<option>-cam2.png`), to look for a view.
 - `--water-warp=MAP` jumps to that room first, as the room graph does, by map number (`104`) or by room code, looked up
-  in the room graph's catalogue (`lchb02`, Luca's harbour).
+  in the room graph's catalogue (`lchb05`, Luca's Number 5 Dock; `klyt00`, the Kilika woods river).
 - With `--look=classic` and `--water-shots=DIR` the check only takes `DIR/look-classic.png`: the game's whole Classic
   look at that place and camera, for the survey's pairs.
 
