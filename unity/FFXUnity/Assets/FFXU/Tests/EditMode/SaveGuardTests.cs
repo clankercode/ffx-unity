@@ -295,7 +295,7 @@ namespace FFXU.Tests.EditMode
             library.CopyAutosave(true);
 
             string quickRoot = Path.Combine(Anywhere, "quick");
-            Assert.That(Names(quickRoot), Is.EqualTo(new[] { quick.Id }));
+            Assert.That(Names(quickRoot), Is.EqualTo(new[] { SaveLibrary.CounterFile, quick.Id }.OrderBy(n => n, StringComparer.Ordinal).ToArray()));
             Assert.That(Names(Path.Combine(quickRoot, quick.Id)), Is.EqualTo(new[] { "ffx_001", "preview.png", "save.json" }));
             Assert.That(File.ReadAllBytes(Path.Combine(quickRoot, quick.Id, "ffx_001")), Is.EqualTo(Save(1)));
             Assert.That(library.ReadManagedEntries().Single().Kept, Is.True);
