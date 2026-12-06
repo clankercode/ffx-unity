@@ -94,6 +94,8 @@ namespace FFXU.Runtime.Field.ClickToMove
         private string _talkLevel = "";
         private readonly List<Renderer> _boundsScratch = new List<Renderer>(16);
         private int _hoveredIndex = -1;
+        private uint _hoverSnapshotUpdate = uint.MaxValue;
+        private bool _hoverClassic;
         private Vector2 _lastMousePos = new Vector2(-1f, -1f);
         private bool _hadMousePos;
 
@@ -258,9 +260,8 @@ namespace FFXU.Runtime.Field.ClickToMove
 
             if (_phase == Phase.Idle && !_hasPendingClick && !mousePressed && !mouseHeld && !mouseMoved && !touchActive)
             {
-                // Still clear hover if a menu just opened or control was lost while pointer stayed still.
-                if (_hoveredIndex >= 0 && !CanAcceptFieldPointer(isTouch: false, out _, out _, out _))
-                    ClearHover();
+                // Still keep an active hover in sync (gate lost, F7 look switch, or prop drop/swap on a new snapshot).
+                if (_hoveredIndex >= 0) RefreshStationaryHover(game, s, mousePos);
                 return;
             }
 
@@ -320,6 +321,11 @@ namespace FFXU.Runtime.Field.ClickToMove
                     {
                         if (overUi) ClearHover();
                         else UpdateHover(game, s, cam!, mousePos);
+                    }
+                    else if (_hoveredIndex >= 0 && !mouseHeld)
+                    {
+                        if (overUi) ClearHover();
+                        else RefreshStationaryHover(game, s, mousePos);
                     }
                 }
             }
@@ -483,6 +489,7 @@ namespace FFXU.Runtime.Field.ClickToMove
             if (_nav.Raycast(ray, out WalkRayHit hit, WalkMeshNav.DefaultSnapRadius, playerPos.y))
             {
                 bool walked = BeginFloorWalk(playerPos, hit.Point, hit.Triangle, false, default);
+                if (walked) ClearHover();
                 Debug.Log(FormattableString.Invariant(
                     $"ffx click-move: click at ({screenPos.x:F0},{screenPos.y:F0}) on the floor at {hit.Point:F1} (triangle {hit.Triangle}{(hit.Snapped ? ", snapped" : "")}): {(walked ? $"walk, {_waypoints.Count} corners" : "no path")}"));
             }
@@ -551,9 +558,11 @@ namespace FFXU.Runtime.Field.ClickToMove
             if (PickTalkTarget(ray, out int idx))
             {
                 _hoveredIndex = idx;
+                _hoverSnapshotUpdate = s.Update;
                 var target = _talkBuf[idx];
                 EnsureVisuals();
                 bool classic = GameSettings.ForceClassic;
+                _hoverClassic = classic;
                 _hoverOutline?.SetHover(target.ActorSlot, true, classic, OldPropClick ? null : CurrentActors());
                 if (target.ActorSlot < 0)
                 {
@@ -571,9 +580,37 @@ namespace FFXU.Runtime.Field.ClickToMove
             }
         }
 
+        private void RefreshStationaryHover(FfxGame game, Snapshot s, Vector2 mousePos)
+        {
+            if (!CanAcceptFieldPointer(isTouch: false, out var cam, out _, out _)
+                || !InsideScreen(mousePos) || IsPointerOverUi(mousePos))
+            {
+                ClearHover();
+                return;
+            }
+            bool classic = GameSettings.ForceClassic;
+            if (s.Update != _hoverSnapshotUpdate)
+            {
+                UpdateHover(game, s, cam!, mousePos);
+                return;
+            }
+            if (classic != _hoverClassic)
+            {
+                _hoverClassic = classic;
+                _hoverOutline?.SetLook(classic);
+                if (_hoveredIndex >= 0 && _hoveredIndex < _talkCount && _talkBuf[_hoveredIndex].ActorSlot < 0)
+                {
+                    var target = _talkBuf[_hoveredIndex];
+                    Vector3 worldPos = MapData.World(target.PosX, target.PosY, target.PosZ);
+                    _hoverTriggerMarker?.Show(worldPos, TriggerHoverRadius, true, classic, 0f);
+                }
+            }
+        }
+
         private void ClearHover()
         {
             _hoveredIndex = -1;
+            _hoverSnapshotUpdate = uint.MaxValue;
             _hoverOutline?.Clear();
             _hoverTriggerMarker?.Hide();
         }

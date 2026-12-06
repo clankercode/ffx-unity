@@ -387,6 +387,21 @@ namespace FFXU.Runtime.Field.ClickToMove
             actors != null && slot >= 0 && FindActor(actors, slot) is { Player: true };
 
         /// <summary>
+        /// Lane B99: collects the slots of every prop held by <paramref name="holderSlot"/> (directly or through
+        /// intermediate props) into <paramref name="into"/> without clearing it.
+        /// </summary>
+        public static void CollectHeldSlots(IReadOnlyList<FFXU.Api.Actor> actors, int holderSlot, List<ushort> into)
+        {
+            if (actors == null || holderSlot < 0) return;
+            for (int i = 0; i < actors.Count; i++)
+            {
+                var a = actors[i];
+                if (a.Parent >= 0 && a.Slot != holderSlot && HolderOf(actors, a.Slot) == holderSlot)
+                    into.Add(a.Slot);
+            }
+        }
+
+        /// <summary>
         /// Lane B99: which of <paramref name="targets"/> a click on the character in <paramref name="slot"/> talks to.
         /// A held prop belongs to its holder: the holder's talk target, or -1 when the holder has none or is the party
         /// leader (a prop's own worker is never the target: the game keeps its place where the prop was made, not in the

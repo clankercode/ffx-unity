@@ -121,5 +121,47 @@ namespace FFXU.Tests.EditMode
             var box = new TalkTargetInfo { WorkerId = 30, WorkerType = 3, ActorSlot = -1, Reach = 8f };
             Assert.That(ClickToMoveMath.IsPropTarget(box, actors), Is.False);
         }
+
+        [Test]
+        public void CollectHeldSlots_TracksDropSwapAndMultiLevelProps()
+        {
+            // Worker #3 holds hammer #7 and plank #9 (on #7); worker #4 holds mallet #8
+            var hammer = A(7, 3, 5);
+            var plank = A(9, 7, 5);
+            var mallet = A(8, 4, 5);
+            var actors = new List<Actor> { A(3), A(4), hammer, plank, mallet };
+            var held = new List<ushort>();
+
+            ClickToMoveMath.CollectHeldSlots(actors, 3, held);
+            Assert.That(held, Is.EquivalentTo(new ushort[] { 7, 9 }));
+
+            // Worker #3 drops hammer #7: neither #7 nor #9 (still on #7) belongs to #3 anymore
+            hammer.Parent = -1;
+            held.Clear();
+            ClickToMoveMath.CollectHeldSlots(actors, 3, held);
+            Assert.That(held, Is.Empty);
+
+            // Worker #3 swaps to mallet #8 (reparented from #4 to #3)
+            mallet.Parent = 3;
+            held.Clear();
+            ClickToMoveMath.CollectHeldSlots(actors, 3, held);
+            Assert.That(held, Is.EquivalentTo(new ushort[] { 8 }));
+            held.Clear();
+            ClickToMoveMath.CollectHeldSlots(actors, 4, held);
+            Assert.That(held, Is.Empty);
+        }
+
+        [Test]
+        public void TalkHoverOutline_SwitchesPaletteOnLookToggleAndClearsCleanly()
+        {
+            Assert.That(TalkHoverOutline.ColourFor(true), Is.Not.EqualTo(TalkHoverOutline.ColourFor(false)));
+            using var outline = new TalkHoverOutline();
+            outline.SetLook(false);
+            Assert.That(outline.Colour, Is.EqualTo(TalkHoverOutline.ColourFor(false)));
+            outline.SetLook(true);
+            Assert.That(outline.Colour, Is.EqualTo(TalkHoverOutline.ColourFor(true)));
+            outline.Clear();
+            Assert.That(outline.HoveredSlot, Is.EqualTo(-1));
+        }
     }
 }

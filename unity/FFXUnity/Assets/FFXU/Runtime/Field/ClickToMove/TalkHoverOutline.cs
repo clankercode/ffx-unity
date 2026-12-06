@@ -28,6 +28,7 @@ namespace FFXU.Runtime.Field.ClickToMove
         private readonly Pass _pass;
         private readonly Action<ScriptableRenderContext, Camera> _enqueue;
         private readonly List<Renderer> _renderers = new List<Renderer>(16);
+        private readonly List<ushort> _propSlots = new List<ushort>(8);
         private Texture2D? _talkCursor;
         private bool _cursorApplied;
         private Color _colour;
@@ -35,7 +36,9 @@ namespace FFXU.Runtime.Field.ClickToMove
         private bool _disposed;
 
         internal int HoveredSlot => _hoveredSlot;
+        internal Color Colour => _colour;
         internal long FramesDrawn { get; private set; }
+        internal static Color ColourFor(bool classic) => classic ? ClassicColour : RemasterColour;
 
         internal TalkHoverOutline()
         {
@@ -56,20 +59,30 @@ namespace FFXU.Runtime.Field.ClickToMove
             if (_disposed) return;
             _renderers.Clear();
             _hoveredSlot = -1;
-            if (actorSlot >= 0 && _material != null && StateView3D.Instance is { } world
-                && world.Renderers((ushort)actorSlot, _renderers))
+            if (actorSlot >= 0 && _material != null && StateView3D.Instance is { } world)
             {
-                _hoveredSlot = actorSlot;
-                _colour = classic ? ClassicColour : RemasterColour;
+                world.Renderers((ushort)actorSlot, _renderers);
                 if (actors != null)
-                    for (int i = 0; i < actors.Count; i++)
-                    {
-                        var a = actors[i];
-                        if (a.Parent >= 0 && a.Slot != actorSlot && ClickToMoveMath.HolderOf(actors, a.Slot) == actorSlot)
-                            world.Renderers(a.Slot, _renderers);
-                    }
+                {
+                    _propSlots.Clear();
+                    ClickToMoveMath.CollectHeldSlots(actors, actorSlot, _propSlots);
+                    for (int i = 0; i < _propSlots.Count; i++)
+                        world.Renderers(_propSlots[i], _renderers);
+                }
+                if (_renderers.Count > 0)
+                {
+                    _hoveredSlot = actorSlot;
+                    _colour = ColourFor(classic);
+                }
             }
             ApplyCursor(showTalkCursor);
+        }
+
+        /// <summary>Updates the active outline's palette immediately on a live Classic/Remastered switch (F7).</summary>
+        internal void SetLook(bool classic)
+        {
+            if (_disposed) return;
+            _colour = ColourFor(classic);
         }
 
         internal void Clear()
