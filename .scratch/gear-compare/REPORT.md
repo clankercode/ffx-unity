@@ -1,6 +1,6 @@
 # B80 gear-compare: report
 
-Lane `lane/gear-compare`; ffxu-dev last merged at 2358bbfa. The owner asked (2026-12-06): "When changing weapons in
+Lane `lane/gear-compare`; ffxu-dev last merged at 10210f7d (code last changed at ab460829). The owner asked (2026-12-06): "When changing weapons in
 battle, we should show a small comparison pane between currently equiped and what's selected."
 
 ## What the pane shows, and how
@@ -41,13 +41,13 @@ Battle view FXBV **version 3 → 4** (`native/include/ffx_unity_battle.h`, `nati
 
 C# reads it in `BattleView` (`GearCompare`/`GearPiece`); older views (v3) leave the pane hidden.
 
-## Checks (merged tree 2358bbfa unless said)
+## Checks (merged tree; commit given per line)
 
 | Check | Result |
 |---|---|
-| native build + install-unity + test + clippy | 292 passed, 0 failed, 3 ignored; clippy clean; plug-in installed "built at 2358bbfa" |
-| `tools/unity.sh check` | FFXU compile ok |
-| `tools/unity.sh test` (EditMode) | 1434 total, 1427 passed, **0 failed**, 7 skipped (13 GearCompareTests) |
+| native build + install-unity + test + clippy (2358bbfa) | 292 passed, 0 failed, 3 ignored; clippy clean; plug-in installed "built at 2358bbfa" |
+| `tools/unity.sh check` | FFXU compile ok (98e0806d) |
+| `tools/unity.sh test` (EditMode) | full suite at 2358bbfa: 1434 total, 1427 passed, **0 failed**, 7 skipped; `test EditMode GearCompareTests` at 10210f7d: 13/13 passed (later merges only docs/look-toast) |
 | privacy check | clean on every commit |
 | live self-test, x-left, player ab460829 | **12/12 PASS** (below) |
 | sweep `tools/xleft.sh sweep 7 15 27` (ab460829) | 3/3 self-checks PASS, 3 exact map/update matches, 3/3 within 12/255 (median/worst 6.901/9.169) |
