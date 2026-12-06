@@ -125,7 +125,7 @@ namespace FFXU.Runtime
                 foreach (var n in names) if (n != null) Log.Note("texture", n, "asked");
                 var defer = new BudgetDeferAgent(kind == "map" || kind == "map2d" ? 0.014 : 0.004);
                 import = new GltfImport(deferAgent: defer, materialGenerator: NoopMaterialGenerator.Instance);
-                import.AddImportAddonInstance(new ClassicTextureLoader(Log, names));
+                import.AddImportAddonInstance(new ClassicTextureLoader(Log, names, extras.Images.Length));
                 var settings = new ImportSettings
                 {
                     NodeNameMethod = NameImportMethod.Original,
@@ -196,8 +196,8 @@ namespace FFXU.Runtime
                 return now - _start;
             }
 
-            public bool ShouldDefer() => Elapsed() >= _budgetSeconds;
-            public bool ShouldDefer(float duration) => Elapsed() + duration >= _budgetSeconds;
+            public bool ShouldDefer() => Application.isPlaying && Elapsed() >= _budgetSeconds;
+            public bool ShouldDefer(float duration) => Application.isPlaying && Elapsed() + duration >= _budgetSeconds;
             public Task BreakPoint() => ShouldDefer() ? YieldOnce() : Task.CompletedTask;
             public Task BreakPoint(float duration) => ShouldDefer(duration) ? YieldOnce() : Task.CompletedTask;
 
@@ -227,14 +227,16 @@ namespace FFXU.Runtime
         {
             private readonly Setup.LoadLog _log;
             private readonly string?[] _names;
+            private readonly int _imageCount;
             private readonly HashSet<int> _seenImages = new();
             private readonly Queue<string?> _loadNames = new();
             private int _probeIndex;
 
-            internal ClassicTextureLoader(Setup.LoadLog log, string?[] names)
+            internal ClassicTextureLoader(Setup.LoadLog log, string?[] names, int imageCount)
             {
                 _log = log;
                 _names = names;
+                _imageCount = imageCount;
             }
 
             public override bool SupportsGltfExtension(string extensionName) => false;
@@ -246,7 +248,7 @@ namespace FFXU.Runtime
             {
                 imageIndex = texture.source;
                 int texIndex = _probeIndex++;
-                if (imageIndex < 0) return false;
+                if (imageIndex < 0 || imageIndex >= _imageCount) return false;
                 if (_seenImages.Add(imageIndex))
                     _loadNames.Enqueue(texIndex < _names.Length ? _names[texIndex] : null);
                 return true;
@@ -284,9 +286,17 @@ namespace FFXU.Runtime
                     var flags = TextureCreationFlags.DontUploadUponCreate | TextureCreationFlags.DontInitializePixels;
                     if (generateMipMaps) flags |= TextureCreationFlags.MipChain;
                     tex = new Texture2D(decoded.Width, decoded.Height, GraphicsFormat.R8G8B8A8_UNorm, flags);
-                    tex.LoadRawTextureData(decoded.Rgba);
-                    tex.Apply(generateMipMaps, !readable);
-                    ok = true;
+                    try
+                    {
+                        tex.SetPixelData(decoded.Rgba, 0);
+                        tex.Apply(generateMipMaps, !readable);
+                        ok = true;
+                    }
+                    catch
+                    {
+                        UnityEngine.Object.Destroy(tex);
+                        throw;
+                    }
                 }
                 else
                 {

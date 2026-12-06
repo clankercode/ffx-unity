@@ -17,8 +17,17 @@ namespace FFXU.Runtime
         /// <summary>Maximum wall seconds one room load may hold the game before releasing and showing what there is.</summary>
         internal const double DefaultLimitSeconds = 15.0;
 
-        /// <summary>Fallback wait for the room's setup tick if a room never sets EventFrame, PlayerControl, or actors.</summary>
-        internal const double InitWaitSeconds = 0.15;
+        /// <summary>
+        /// Fallback wait once the room has advanced at least one game update if it never sets a non-zero camera,
+        /// places actors, or grants PlayerControl (e.g. a 2D-only room).
+        /// </summary>
+        internal const double InitWaitAfterTickSeconds = 0.15;
+
+        /// <summary>
+        /// Absolute safety fallback if a room stalls on its very first update without setting camera/actors/control.
+        /// Longer than observed single-tick setup hitches (~283 ms on klyt00) so we do not park on eye=(0,0,0).
+        /// </summary>
+        internal const double InitWaitSameTickSeconds = 0.50;
 
         internal enum Decision
         {
@@ -31,6 +40,7 @@ namespace FFXU.Runtime
         internal readonly double LimitSeconds;
         private string _level = "";
         private string _timedOutLevel = "";
+        private long _enterUpdate = -1;
         private double _heldSince = -1;
         private double _readyWaitSince = -1;
 
@@ -57,12 +67,14 @@ namespace FFXU.Runtime
             bool roomInitialized,
             bool waitingForAssets,
             bool suppressed,
+            long update,
             double now)
         {
             if (!isMapLevel || targetLevel == shownLevel)
             {
                 if (_timedOutLevel.Length > 0 && targetLevel != _timedOutLevel) _timedOutLevel = "";
                 _level = targetLevel;
+                _enterUpdate = -1;
                 _readyWaitSince = -1;
                 return Stop(now, timedOut: false);
             }
@@ -70,6 +82,7 @@ namespace FFXU.Runtime
             if (_level != targetLevel)
             {
                 _level = targetLevel;
+                _enterUpdate = update;
                 _readyWaitSince = -1;
                 if (_timedOutLevel != targetLevel) _timedOutLevel = "";
                 if (Holding)
@@ -86,12 +99,13 @@ namespace FFXU.Runtime
                 return Stop(now, timedOut: false);
             }
 
-            // Let the room's own setup tick run once after TkInitScene so its actors and opening camera exist
-            // (fallback after InitWaitSeconds for rooms that never advance EventFrame or place actors).
+            // Let the room's own setup tick run once after TkInitScene so its placed actors and opening camera
+            // exist (fallback after InitWaitAfterTickSeconds once an update passes, or InitWaitSameTickSeconds).
             if (!roomInitialized)
             {
                 if (_readyWaitSince < 0) _readyWaitSince = now;
-                if (now - _readyWaitSince < InitWaitSeconds) return Stop(now, timedOut: false);
+                double limit = update != _enterUpdate ? InitWaitAfterTickSeconds : InitWaitSameTickSeconds;
+                if (now - _readyWaitSince < limit) return Stop(now, timedOut: false);
             }
 
             if (!Holding)
