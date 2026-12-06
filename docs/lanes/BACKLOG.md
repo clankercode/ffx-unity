@@ -815,7 +815,7 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   is given (keep 1861×1024 as the default so cost numbers stay comparable), check what KWin does to a window larger than
   the work area, and test on a scratch lock. Until then, take sized pictures with `run --headless --size WxH`.
 - **Self-tests that tap keys count frames, not time** (release 070's first run, 2026-12-06 23:25; lane B118
-  `test-timing`, from 23:40).
+  `test-timing`, from 23:35).
   `OpsCamerasQuickTest.Tap` holds a key 3 frames and releases it for 2, but the operations menu's double tap is
   0.35 s of real time (`DoubleTap.DefaultWindow`). On a loaded x-left at about 17 fps, two taps took longer than
   the window and the check failed ("a double tap of \ opened the operations menu"); the same player passed on
