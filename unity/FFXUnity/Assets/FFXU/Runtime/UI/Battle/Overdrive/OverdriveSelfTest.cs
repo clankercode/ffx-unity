@@ -337,6 +337,7 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             }
             if (_compareStep >= _compareCells.Count)
             {
+                if (_gearCost && !GearCost(now)) return;
                 Finish(true, $"{_name}: {_passed} turn(s) passed; {_log}");
                 return;
             }
@@ -410,6 +411,47 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             _compareStep++; _compareAt = now; _compareSettled = 0;
         }
         private Vector2 _paneSize;
+
+        // --gear-cost (lane B80): with the list still open on the other piece, 1 s to settle then 4 s with the pane
+        // shown and 4 s with it off: the whole frame's work (main thread less its waits, render thread, GPU; mean and
+        // p95) both ways, and the pane's own code per frame
+        private readonly bool _gearCost = GameSettings.Flag("gear-cost");
+        private FFXU.Runtime.Field.ClickToMove.ClickToMoveSelfTest.WorkRecorders? _work;
+        private readonly FFXU.Runtime.Field.ClickToMove.ClickToMoveSelfTest.FrameWorkSample _workOn = new(), _workOff = new();
+        private double _gearCostAt = -1;
+        private long _paneTicks;
+        private int _paneFrames;
+
+        private bool GearCost(double now)
+        {
+            if (_gearCostAt < 0)
+            {
+                QualitySettings.vSyncCount = 0; Application.targetFrameRate = 60;
+                _work = new FFXU.Runtime.Field.ClickToMove.ClickToMoveSelfTest.WorkRecorders();
+                _gearCostAt = now;
+                return false;
+            }
+            double t = now - _gearCostAt;
+            _progressAt = now;
+            if (t < 1) return false;
+            if (t < 5)
+            {
+                if (!GearComparePane.Measure) { GearComparePane.Measure = true; GearComparePane.Ticks = 0; _paneFrames = 0; }
+                else { _work!.Record(_workOn); _paneFrames++; }
+                return false;
+            }
+            if (!GearComparePane.Off) { _paneTicks = GearComparePane.Ticks; GearComparePane.Measure = false; GearComparePane.Off = true; return false; }
+            if (t < 6) return false;
+            if (t < 10) { _work!.Record(_workOff); return false; }
+            GearComparePane.Off = false;
+            _work!.Dispose(); _work = null;
+            Application.targetFrameRate = -1;
+            double own = _paneTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / Math.Max(1, _paneFrames);
+            Log(FormattableString.Invariant($"COST {_name} list open: pane shown {_workOn.Format()}"));
+            Log(FormattableString.Invariant($"COST {_name} list open: pane off {_workOff.Format()}"));
+            Log(FormattableString.Invariant($"COST the pane's own code {own:F4} ms a frame over {_paneFrames} frames, {GearComparePane.Refreshes} text refresh(es) in the run"));
+            return true;
+        }
 
         /// <summary>
         /// Lane B28's tab check, on the character's own turn: each click of <see cref="TabPlan"/> in turn, with the

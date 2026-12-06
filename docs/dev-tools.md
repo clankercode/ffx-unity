@@ -621,10 +621,12 @@ comparison changes.
 
 The data is the battle view's version 4 block (`native/include/ffx_unity_battle.h`): both pieces' `g_Equipment` records,
 read through ffx-rust's `MsGetSaveWeapon`, the worn one from `ply_save` `+0x2d`/`+0x2e`; `ffxu_kernel_name` names
-`0x8000 +` an `a_ability` id. `--selftest-overdrive=weapon|armor [--gear-actor=N]` (N a party member, Tidus by default) checks it live after the list check: it walks the
-game's cursor to the worn piece and to another one and compares the pane's columns with the view and the game's text,
-its size, and its overlap with the help line, the window, the CTB bar and the party panel; pictures
-`gear-<kind>-<worn|other>-<look>-<W>x<H>.png` go to the data folder.
+`0x8000 +` an `a_ability` id. `--selftest-overdrive=weapon|armor [--gear-actor=N]` (N a party member, Tidus by default)
+checks it live after the list check: it walks the game's cursor to the worn piece and to another one and compares the
+pane's columns with the view and the game's text, its size, and its overlap with the help line, the window, the CTB bar
+and the party panel; pictures `gear-<kind>-<worn|other>-<look>-<W>x<H>.png` go to the data folder. `--gear-cost` then
+holds the list open 4 s with the pane and 4 s with it switched off and logs `COST` lines: main-thread work less its
+waits, the render thread and the GPU (mean and p95) both ways, and the pane's own code per frame.
 
 ```
 tools/xleft.sh run --timeout 240 -- --devsave=7 --language=en --assume-focus --selftest-overdrive=weapon --battle=8,0,4
