@@ -121,6 +121,14 @@ namespace FFXU.Runtime
         // --look=classic keeps the game's falls whatever this says. Command line: --falling-water=classic|remastered.
         public Looks.FallingWater.FallingWaterLook FallingWater = Looks.FallingWater.FallingWaterLook.Remastered;
 
+        // Lane R11 (water): "Water: Classic / Clear / Clear with reflections" on the Graphics page (the last by default):
+        // in the Remastered look the game's water lets the floor show through by depth and shows real reflections
+        // (Looks.Water); Classic keeps the game's water. --look=classic keeps it whatever this says. Command line:
+        // --water=classic|clear|reflections. "Reflection quality: Low / High" (0, 1): the mirrored view at a quarter or
+        // half of the picture's size (--water-quality=low|high).
+        public Looks.Water.WaterLook Water = Looks.Water.WaterLook.ClearReflections;
+        public int WaterQuality = 1;
+
         // Lane B116 (hands-smooth): "Smooth hands: On / Off" (default On) and "High-detail field models (experimental)"
         // (default Off) on the Graphics page. Remastered only (--look=classic keeps the game's meshes); live-switchable.
         // High-detail field models applies to field rooms only; battle always uses the normal battle models.
@@ -337,6 +345,9 @@ namespace FFXU.Runtime
             Shadows = Mathf.Clamp(Shadows, 0, 2);
             if (Underwater < Looks.Underwater.UnderwaterLook.Off || Underwater > Looks.Underwater.UnderwaterLook.Atmospheric)
                 Underwater = Looks.Underwater.UnderwaterLook.On;
+            if (Water < Looks.Water.WaterLook.Classic || Water > Looks.Water.WaterLook.ClearReflections)
+                Water = Looks.Water.WaterLook.ClearReflections;
+            WaterQuality = Mathf.Clamp(WaterQuality, 0, 1);
             CutsceneWidth = Mathf.Clamp(CutsceneWidth, 0, 2);
             UiLayout = Mathf.Clamp(UiLayout, 0, UI.SafeArea.LayoutNames.Length - 1);
             TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);

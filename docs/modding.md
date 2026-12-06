@@ -3,7 +3,9 @@
 FFXU runs small Lua mods beside the game: they read the game's state, react to its events, draw a panel or a toast,
 and ask for the few things the F12 panel can already ask for (speed, pause, a quick save). A mod cannot read or write
 files, start programs, use the network or change the game's memory. A changed file reloads its mod while the game
-runs. This is **mod API version 1** (lane B62); later versions add to it, and a mod says which version it needs.
+runs. **Mod API version 1** came with lane B62; **version 2** (lane B91, [below](#api-version-2)) adds windows built
+from Lua, key binds, the battle's battlers, more events and `ffxu.store`. A mod says which version it needs; an API 1
+mod runs on as before and doesn't see the API 2 calls.
 
 The engine is [MoonSharp](https://github.com/moonsharp-devs/moonsharp) 2.0 (Lua 5.2, BSD 3-Clause), vendored in
 `unity/FFXUnity/Assets/Plugins/MoonSharp/`. The C# side is its own assembly, `Runtime/Modding/` (`FFXU.Modding`); the
@@ -28,9 +30,10 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 1; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 2; a higher number is refused)
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
+keep_store = false       # optional (API 2): save ffxu.store beside settings.json, read at the next start
 
 [settings]               # optional: the mod's settings and their defaults (ffxu.settings)
 title = "Hello FFXU"
@@ -53,6 +56,10 @@ toast, and the other mods run on. Saving a fix (or Reload on the Mods page) star
 - **Automated runs** (self-tests, benchmarks, shots, the sweep, any `--devsave` run) have mods off unless they pass
   `--mods` or `--selftest-mods`, so a mod in the data folder never changes a test.
 - **`--mods-dir=PATH`** loads another folder for one run.
+- **Bundled mods** (API 2): FFXU ships its own mods in the player's `StreamingAssets/mods/` (`FFXUnity_Data/StreamingAssets`
+  on Linux and Windows) and loads them after the player's folder; a player's mod of the same id wins. They are off until
+  Settings › Mods turns them on (their `mod.toml` says `enabled = false`), and they reload live like any other.
+  `--no-bundled-mods` leaves them out.
 
 ## The sandbox
 
@@ -73,6 +80,10 @@ Changed from plain Lua:
 handler 2 ms, any other handler 4 ms. A hook counts the interpreter's instructions and reads the clock every 256 of
 them. Over the budget, the call is stopped with an error that `pcall` cannot catch, and the mod stops ("stopped
 after 4 ms (its budget): an endless loop?"). A `while true do end` costs the frame its budget and no more.
+A mod's first three calls after it loads or reloads get the loading budget, since they also pay one-time warm-up
+(the runtime compiling the paths they take, a first window build) that a busy machine can stretch past 4 ms.
+A call over its time that has done little work (under 20,000 steps) is not stopped: the time went to the host (a
+garbage collection, a loaded CPU), not the mod. A loop passes that much work in well under a millisecond.
 
 **Limits.** A panel shows 16 lines of up to 120 characters under a 64-character title, and a toast up to 120
 characters. The log takes 50 lines a second per mod; the rest are dropped, with one line saying so.
@@ -83,7 +94,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (1) |
+| `ffxu.api` | 1 | the API version this FFXU runs (2) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -127,7 +138,7 @@ read the update. They never run during a reload or while another mod runs.
 | `paused`, `battle`, `movie` | 1 | true while the game is held, in a battle, or a movie plays |
 | `menu`, `control` | 1 | true while a menu is open, or the player has the control |
 | `party[i]` | 1 | the front line in order: `name`, `index`, `hp`, `max_hp`, `mp`, `max_mp` |
-| `battlers[i]` | 1 | active battle actors (empty outside battle): `index`, `name` (with letter suffix for same-named foes), `letter` (`"A"`.. or `""`), `enemy`, `dead`, `targetable` (while picking a target in active combat, matches the game's live target list for the open command) |
+| `battlers[i]` | 1 | the battle's battlers (empty outside battle): see [`ffxu.state.battlers`](#ffxustatebattlers) |
 | `leader.x`, `.y`, `.z` | 1 | the leader's position in the field (nil when there is none) |
 
 A party member's `index` is the character (0 Tidus, 1 Yuna, ...); in a battle its HP and MP are the live values.
@@ -140,14 +151,149 @@ menu, a movie, the map, the F12 panel, a save screen or the name entry is up. A 
 `ffxu.ui.panel` again replaces its text. Only changed lines are redrawn, so calling it each update with the same text
 costs little.
 
+## API version 2
+
+`api = 2` in `mod.toml`. Everything in API 1 stays; these are added. The sandbox, the time budgets and the limits of
+API 1 apply to every call here too; an error in a click handler or a key handler stops that mod alone, with its
+windows, its keys and its pause.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.ui.window(id, spec)` | opens or updates the mod's window `id` (below); the same spec again changes nothing |
+| `ffxu.ui.set(window, item, value)` | changes one element (by its `id`) without the rest of the spec; false if there's none |
+| `ffxu.ui.close(id)` | removes a window; false if it wasn't open |
+| `ffxu.keys.bind(name, key, label)` | binds a key nobody uses to the mod's action `name`; the `key` event gets `name` |
+| `ffxu.store` | a plain table kept across live reloads (and restarts with `keep_store = true`) |
+| `ffxu.state.enemies`, `.turn` | the battle's enemies alone (`enemies[i]`), and whose turn it is (a battler index, nil when none; `battlers` is API 1, below) |
+| `ffxu.state.story`, `.gil`, `.play_time` | the story progress, the party's gil, the play time in seconds |
+| `ffxu.state.entrance`, `.room_code` | the entrance the room was entered by, the running event's name (`"bs/bsil0300"`) |
+| `ffxu.state.look` | `"remastered"` or `"classic"` (F7) |
+
+### Windows
+
+A window is a box in FFXU's own UI style (the menus' panel, font and colours), placed in a corner, on an edge or in
+the middle, laid out top to bottom. A mod has 16 windows at most, a window 48 elements.
+
+```lua
+ffxu.ui.window("counter", {
+  title = "Encounters",
+  anchor = "top_right",      -- top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right
+  area = "safe",             -- "safe": FFXU's safe area (the box the HUD and menus use); "full": the whole window
+  x = 0, y = 60,             -- an offset from the anchor, in UI pixels (1280×720 reference)
+  width = 230,               -- 0 or none: as wide as its contents; height likewise
+  show = "field",            -- "field", "battle", "menus" (the game's own menus), "always", or a table of them
+  follow = nil,              -- a battler's index: the window floats over its head instead (area "full" suits it)
+  on_key = function(key) end, -- keys pressed while the pointer is over the window ("H", "Digit1", "Space")
+  items = {
+    {"text", "Hello", size = 18, color = "gold", bold = true, align = "center"},
+    {"row", "Battles", "3", id = "battles"},                 -- a label left, a value right
+    {"bar", 0.75, label = "HP", value = "390/520", color = "hp", height = 5},
+    {"image", "icon.png", height = 32},                      -- a PNG in the mod's folder, 1 MiB and 1024 px at most
+    {"button", "Reset", on_click = function() ... end},
+    {"list", {"one", "two", "three"}, selected = 1, on_select = function(i) ... end},
+    {"space", 8},
+  },
+})
+ffxu.ui.set("counter", "battles", 4)
+```
+
+Colours are `#rgb`, `#rrggbb`, `#rrggbbaa` or a name from FFXU's palette: `text`, `title`, `accent`, `gold`, `hp`,
+`mp`, `low`, `bad`, `good`, `muted`, `white`, `black`. Text is clipped at 200 characters, a list at 64 rows.
+
+Every window hides under the Esc menu and FFXU's PC menu, in movies, and while the map, the developer panel, a save
+screen or the name entry is up. Windows sit over the HUD and under every FFXU screen. A window with a button, a list
+or `on_key` takes the mouse where it is drawn: a click on it never walks the party (click-to-move) or reaches the game.
+
+**Cost.** The view rebuilds only what changed: a window's layout when its place, its size or its elements' kinds
+changed, an element's content when its text or value changed. Calling `ffxu.ui.window` each update with the same spec
+costs the comparison and no UI work, but building the spec's tables in Lua still counts against the handler's budget
+(2 ms for `frame`, 4 ms for `update` and the other events): on a busy machine a large window rebuilt every update can trip it. Rebuild when what the
+window shows changes (keep the last values and compare, as `samples/mods/widgets` and FFXU's own counter do), or
+change one element with `ffxu.ui.set`. **UI budget:** a mod makes 300 `ffxu.ui.*` calls a frame at most; past that it
+stops ("more than 300 UI calls this frame (its UI budget)"), and a `pcall` doesn't catch it.
+
+### Keys
+
+`ffxu.keys.bind("toggle", "H", "Show the counter")` takes H for the mod while nobody else uses it: not one of FFXU's keys
+(any mode, fixed or rebound), not one the game reads, not a modifier, not another mod's. It answers `true`, or `false`
+and who holds the key. A press (outside menus and text fields) raises the mod's `key` event with the name. The player
+picks another key in the mod's `settings.toml`:
+
+```toml
+[keys]
+toggle = "J"
+```
+
+Settings › Controls lists the mods' keys under "Mod keys", by mod; FFXU's own rebinds and the game's refuse a key a mod
+holds. A stopped mod's keys go. A mod binds 8 keys at most. Key names are the Input System's (`H`, `F5`, `Numpad7`,
+`Digit1` or `1`).
+
+### `ffxu.store`
+
+A plain table (not read-only) for what the mod wants to keep. When the mod reloads (a saved edit, Reload, the switch)
+the store's strings, numbers, booleans and tables of them are copied out and given to the new script as `ffxu.store`;
+functions and other values are left behind. With `keep_store = true` in `mod.toml` it is also written to
+`<data>/mod-stores/<id>.store.json` when the mod stops (the game quits, the mod is switched off) and read at the next
+start. A store over 64 KiB of text, 4,096 entries or 8 levels deep isn't kept (the log says why) and the mod starts with
+an empty one.
+
+```lua
+ffxu.store.battles = (ffxu.store.battles or 0) + 1   -- counts on across every reload
+```
+
+### `ffxu.state.battlers`
+
+Every mod (API 1 and 2) has it. In a battle, each battler taking part: the active party (an aeon during a summon, the
+swapped-in member after a swap) and every enemy, minions that the game keeps out of its own "exists" flag (Sinscales)
+included. Out of battle the list is empty. `ffxu.state.enemies` (API 2) lists the same tables, enemies only.
+
+| Field | What |
+| --- | --- |
+| `index` | the battle's index: 0..17 the party (Tidus 0; aeons included), 20.. the enemies |
+| `name` | as the battle shows it (fiends that share a name get A, B, C: "Sinscale A") |
+| `letter` | that letter alone (`"A"`, `"B"`, ...), or `""` |
+| `enemy`, `revealed` | an enemy; its HP shown by Sensor or Scan (party members are always revealed) |
+| `targetable` | while a target is being picked: the open command can aim at it (the game's live target list); otherwise alive and in the battle |
+| `hp`, `max_hp`, `mp`, `max_mp` | the live values; nil for an enemy not revealed |
+| `ctb`, `dead`, `haste`, `slow` | its turn counter and statuses |
+| `acting` | its turn now (`ffxu.state.turn` is the index, nil when none) |
+| `x`, `y` | its head on the screen, 0..1 from the top left; nil when it isn't in view |
+
+### Events (API 2)
+
+| Event | Arguments | When |
+| --- | --- | --- |
+| `battle_end` | seconds, `"won"`, `"fled"` or `"lost"` | API 2's event adds the result (API 1 handlers still get seconds alone): won when the results showed or every enemy seen fell (dead, at 0 HP, or gone from the battle before it ended), lost when the whole party fell, else fled |
+| `turn` | battler index, name | a battler's turn begins (its command window, or its action) |
+| `damage` | battler index, amount, kind | a damage number appears: `"hp"`, `"heal"`, `"mp"`, `"miss"`, `"immune"`, `"overkill"` (once per number shown) |
+| `room_enter` | map id, entrance, place name | a room has loaded (with `map_loaded`) |
+| `look_changed` | `"classic"` or `"remastered"` | F7 or Settings switched the look |
+| `menu_open`, `menu_close` | `"pc"`, `"esc"` or `"main"` | a menu opens or closes |
+| `item_got` | text, count, kind | a pickup: `"gil"`, `"item"`, `"equipment"`, `"key_item"` |
+| `key` | the bind's name | a key the mod bound went down |
+
+```lua
+ffxu.on("damage", function(who, amount, kind)
+  if kind == "hp" and amount >= 9999 then ffxu.ui.toast("Max damage!") end
+end)
+```
+
+### The bundled mod: Encounter counter
+
+`StreamingAssets/mods/encounters` is FFXU's first element built in Lua: a window in the field with the battles fought,
+won, fled and lost, the gil they brought and the last result, a Reset button, and in battle an HP bar over each enemy
+Sensor or Scan has shown. H shows or hides it. Its totals live in `ffxu.store` (`keep_store`), so editing its
+`main.lua` while the game runs reloads it with the counts intact. Turn it on in Settings › Mods.
+
 ## Live reload
 
-A file watcher notes a change to any file in a mod's folder; a poll of each mod folder every 2 s stands behind it,
+A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
 for when Linux's inotify watches run out. A quarter of a second after the last change (editors save in steps), at the
 start of the next frame, that mod alone is reloaded:
 
-- **gone**: its handlers, its panel, its pause hold, its Lua state (globals, upvalues, required modules);
-- **kept**: nothing of its Lua state (API 1 has no way to keep something across a reload);
+- **gone**: its handlers, its panel and windows, its key binds, its pause hold, its Lua state (globals, upvalues,
+  required modules);
+- **kept**: `ffxu.store` (API 2); nothing else of its Lua state;
 - **read again**: `mod.toml`, `settings.toml` and every script; a mod that failed gets another try;
 - **other mods** are not touched. A new folder loads; a deleted one is unloaded.
 
@@ -156,11 +302,12 @@ between frames.
 
 ## Examples
 
-The repo's `samples/mods/` holds two; they are not shipped into the data folder. Copy a folder into `<data>/mods/`
+The repo's `samples/mods/` holds three; they are not shipped into the data folder. Copy a folder into `<data>/mods/`
 to try it.
 
-- `hello-ffxu`: a panel with the map's name, each party member's HP and the game speed, redrawn when it changes.
-- `battle-log`: a toast at each battle's start and end, the end with its length and the party's HP.
+- `hello-ffxu`: a panel with the map's name, each party member's HP and the game speed, redrawn when it changes (API 1).
+- `battle-log`: a toast at each battle's start and end, the end with its length and the party's HP (API 1).
+- `widgets`: a window with every API 2 element, plus HP bars following each party member in battle (API 2).
 
 ```lua
 -- the whole of a mod that plays battles at x1 and puts the speed back after
@@ -177,7 +324,11 @@ end)
 
 ## Checks
 
-- EditMode `ModdingTests`: the TOML subset, `mod.toml` (good, each missing field, a wrong api), the sandbox (each
+- EditMode `ModdingTests`: API 2's windows (every element, the spec checks, changed-only marks, clicks), the UI budget,
+  images inside the folder, the store across reloads, its cap and its file, key binds and their refusals, the battlers
+  (read-only, unscanned enemies hidden), API 2's events, bundled mods, an API 1 mod without API 2; and API 1's: the TOML
+  subset, `mod.toml` (good, each missing field, a wrong api), the sandbox (each
   blocked library absent, a loop stopped within its budget, read-only state, `require` inside the folder), the
   order of handlers, events' arguments, reload without leaked handlers, an error stopping only its mod, the switch.
-- `--selftest-mods=samples/mods --devsave=7` (docs/dev-tools.md): the samples on the game.
+- `--selftest-mods=samples/mods --devsave=7` (docs/dev-tools.md): the samples and the bundled Encounter counter on the
+  game, with a live edit of the counter's `main.lua` that keeps its store.

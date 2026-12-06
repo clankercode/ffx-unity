@@ -28,6 +28,7 @@ Shader "FFXU/Classic/Water"
         _Shininess("Shininess", Float) = .59
         _MultiTexBlend("Water texture blend", Float) = .128
         _HasCube("Has cube", Float) = 0
+        _WaterClarity("Water clarity (lane R11, Remastered)", Vector) = (0,0,0,0)
         _SceneTan("Projection half tangents", Vector) = (.5,.375,0,0)
         _LayerRect("Layer pixel rectangle", Vector) = (0,0,512,448)
         _LayerUV("Layer UV rectangle", Vector) = (0,0,1,1)
@@ -59,6 +60,7 @@ Shader "FFXU/Classic/Water"
             #pragma multi_compile_local _ FFX_FOG
             #pragma multi_compile_local _ FFX_TEXTURE
             #pragma multi_compile_local _ FFX_REFRACTION
+            #pragma multi_compile_local _ FFXU_WATER_CLEAR
             #define FFX_WATER 1
             #include "../ClassicSurface.hlsl"
             ENDHLSL

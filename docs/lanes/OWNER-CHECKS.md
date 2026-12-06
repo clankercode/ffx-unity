@@ -702,6 +702,23 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Kilika woods entrance. Natural ground (Besaid island, Mi'ihen) keeps its grass. Walk Kilika and Luca in both
     looks: any plant left where it shouldn't be, or bare ground that should be green?
     Result:
+103. **Lua mods can draw their own windows** (lane B91 `lua-api-2`; landed 1bf846c4; next build). Mods that say
+    `api = 2` can place windows anywhere on screen (text, bars, buttons, lists, PNG pictures), bind their own keys
+    (listed under the mod in Settings › Controls), keep data across live edits, and read the battlers, gil, story,
+    room and look, with events for battles, turns, damage, rooms, menus and items. Editing a mod's file while the
+    game runs reloads it in about half a second. The bundled "Encounters" mod shows it: press H in the field for its
+    window (battles won, fled and lost, gil from battles). Mods cost 0.05 ms a frame. Play a few battles with it on:
+    do its numbers match what happened, and does anything a mod draws get in your way?
+    Result:
+104. **Water you can see into, with reflections** (lane R11 `water`; landed 205aac67; next build). In the
+    Remastered look, still water (Kilika's dock, Besaid's lagoon, Luca's harbour, the Kilika woods river) is clear:
+    you see the seabed, pilings and plants under it, fading with depth, and the shore and the sky reflect in it.
+    Settings › Graphics › Water: Classic, Clear, or Clear with reflections (the default); Reflection quality: High or
+    Low. F7's Classic look draws the game's own water as before. Cost on x-left at Kilika's dock: Clear +0.03 ms GPU;
+    reflections +0.5 ms GPU and +0.8 ms main thread. Walk those four places in both looks and try each Water row:
+    does the water look right (no dark edges at the shore, no reflections of things that aren't there), and is
+    anything under the water that shouldn't show?
+    Result:
 
 ## Done
 

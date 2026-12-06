@@ -12,6 +12,7 @@ look data).
 | Look passes | `LookPasses.cs` | The full-screen passes that are on this frame; the world camera enqueues them |
 | Test view | `LookTest.cs` | `--look-test=...`: pictures and costs (dev builds) |
 | Live look | `LiveLook/` | The one Classic / Remastered state: F7, Settings › Graphics › Look, `--look=` (lane B67) |
+| Water | `Water/` | The game's water, clear by depth and with real (planar mirror) reflections, Remastered only (lane R11) |
 | Model detail | `ModelDetail/` | Smooth hands (Loop subdivision, default On) and experimental high-detail field models (`c10x`) (lanes B90, B116) |
 
 ## Caustics
@@ -234,6 +235,7 @@ What each feature does on a switch:
 | Anti-aliasing | Post pass removed or added, MSAA samples on the pipeline copy and camera re-applied |
 | Ground blobs | Drawn in Classic (and Remastered with Shadows Off), read per frame |
 | Underwater | The look snaps off or on (no ease); the game's overlay draws come back with the rebuilt capture |
+| Water (clear, reflections) | The water materials' Remastered keyword cleared or set, the mirror stops, the game's mirrored land shown again: the next frame |
 | Recreated effects (footprints, pyreflies, fire) | Handed back at the press: running ones killed, taken events forgotten so the game's own draws return |
 | Dream filter, battle shatter | The screen passes' look is read per frame |
 | Ragdolls | A KO'd fighter lying as a ragdoll is handed back to the game's pose |
