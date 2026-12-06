@@ -57,6 +57,11 @@ namespace FFXU.Runtime.UI
         internal int Cursor => _cursor;
         internal bool RichText { get; set; }
         /// <summary>
+        /// When true (default), moving the mouse over a row selects it immediately. Set false (lanes B70/B85/B102)
+        /// for views where hover highlights visually via CSS only and clicks select/confirm.
+        /// </summary>
+        internal bool HoverSelects { get; set; } = true;
+        /// <summary>
         /// The game's index of the first row shown (a list shown a window at a time), so the walk counts in the
         /// game's own entries. Set before <see cref="Present"/>.
         /// </summary>
@@ -122,7 +127,7 @@ namespace FFXU.Runtime.UI
                 // pointer (a list opening, a help line growing) send it an enter but no move, so they don't pick.
                 row.Element.RegisterCallback<PointerMoveEvent>(e =>
                 {
-                    if (e.pointerType != PointerType.mouse) return;
+                    if (!HoverSelects || e.pointerType != PointerType.mouse) return;
                     // the same row again picks only when keys moved the game's cursor off it and no walk is under way
                     if (_hovered == i && (_cursor == i || _intent.Target >= 0)) return;
                     _hovered = i;

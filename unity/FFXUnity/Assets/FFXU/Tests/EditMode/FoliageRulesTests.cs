@@ -82,6 +82,82 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void StripedRugOrStallMatIsNotGrassGround()
+        {
+            // lane B100: Kilika merchant's stall rug (ptkl02 #64) and striped green awnings/mats have strong horizontal/vertical
+            // border bands (AxisStructure >= 0.42), whereas organic soil/grass noise stays low (<= 0.35).
+            const int size = 32;
+            var rug = new Color32[size * size];
+            var soil = new Color32[size * size];
+            uint rng = 12345u;
+            for (int y = 0; y < size; y++)
+            {
+                bool band = y < 6 || y >= size - 6 || y == 14 || y == 15;
+                for (int x = 0; x < size; x++)
+                {
+                    rug[y * size + x] = band ? new Color32(165, 175, 110, 255) : new Color32(55, 110, 42, 255);
+                    rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+                    byte v = (byte)(70 + (rng & 63));
+                    soil[y * size + x] = new Color32((byte)(v * .65f), (byte)Mathf.Min(255, v * 1.15f), (byte)(v * .38f), 255);
+                }
+            }
+            var rugM = new FoliageMeasures { Cut = false, UprightShare = .05f, Triangles = 96 };
+            FoliageRules.MeasureTexture(rug, size, .5f, ref rugM);
+            Assert.That(rugM.AxisStructure, Is.GreaterThanOrEqualTo(FoliageRules.GroundMaxAxisStructure), "striped rug has high axis structure");
+            Assert.AreEqual(FoliageKind.None, FoliageRules.Classify(rugM), "green rug/mat is never grassy ground");
+
+            var soilM = new FoliageMeasures { Cut = false, UprightShare = .05f, Triangles = 96 };
+            FoliageRules.MeasureTexture(soil, size, .5f, ref soilM);
+            Assert.That(soilM.AxisStructure, Is.LessThan(FoliageRules.GroundMaxAxisStructure), "organic grass noise has low axis structure");
+            Assert.That(soilM.MirrorSymmetry, Is.LessThan(FoliageRules.GroundMaxMirrorSymmetry), "organic grass noise has low bilateral symmetry");
+            Assert.AreEqual(FoliageKind.Ground, FoliageRules.Classify(soilM), "organic green soil remains grassy ground");
+
+            // lane B100: bilateral chevron carpets (ptkl13 #60, ptkl16 #63) have low axis structure because their
+            // stripes are diagonal, but strong bilateral mirror correlation (>= 0.53)
+            var chevron = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    int dx = Mathf.Abs(x - size / 2);
+                    bool stripe = Mathf.Abs(y - (8 + dx)) <= 2;
+                    chevron[y * size + x] = stripe ? new Color32(190, 165, 85, 255) : new Color32(55, 110, 42, 255);
+                }
+            var chevronM = new FoliageMeasures { Cut = false, UprightShare = .10f, Triangles = 48 };
+            FoliageRules.MeasureTexture(chevron, size, .5f, ref chevronM);
+            Assert.That(chevronM.MirrorSymmetry, Is.GreaterThanOrEqualTo(FoliageRules.GroundMaxMirrorSymmetry), "bilateral chevron carpet scores high on mirror symmetry");
+            Assert.AreEqual(FoliageKind.None, FoliageRules.Classify(chevronM), "chevron carpet is never grassy ground");
+        }
+
+        [Test]
+        public void GrassFadingToDirtAlongOneAxisStaysGround()
+        {
+            // review of lane B100: Mi'ihen's flowered grass (mihn05) and the Moonflow's grass-to-dirt edges (genk00, genk16)
+            // fade along one axis, so their row or column means carry most of the variance (AxisStructure >= 0.42) and a
+            // one-axis flip of a one-axis fade looks "symmetric". They have no sharp bands, so they must stay grassy ground.
+            const int size = 32;
+            var edge = new Color32[size * size];
+            uint rng = 98765u;
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    float t = x / (float)(size - 1);
+                    rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+                    float n = ((int)(rng & 31) - 16) * .8f;
+                    // dark grass (45, 120, 30) to bright dry earth (150, 130, 80): luminance rises along x
+                    float r = Mathf.Lerp(45, 150, t) + n, g = Mathf.Lerp(120, 130, t) + n, b = Mathf.Lerp(30, 80, t) + n;
+                    edge[y * size + x] = new Color32((byte)Mathf.Clamp(r, 0, 255), (byte)Mathf.Clamp(g, 0, 255),
+                        (byte)Mathf.Clamp(b, 0, 255), 255);
+                }
+            var m = new FoliageMeasures { Cut = false, UprightShare = .05f, Triangles = 471 };
+            FoliageRules.MeasureTexture(edge, size, .5f, ref m);
+            Assert.That(m.AxisStructure, Is.GreaterThanOrEqualTo(FoliageRules.GroundMaxAxisStructure), "a one-axis fade has high axis structure");
+            Assert.That(m.BandShare, Is.LessThan(FoliageRules.GroundMinBandShare), "a smooth fade has no sharp bands");
+            Assert.That(m.MirrorSymmetry, Is.LessThan(FoliageRules.GroundMaxMirrorSymmetry), "a fade is not a drawn mirror motif");
+            Assert.IsFalse(FoliageRules.IsMadeFloor(m), "a grass-to-dirt edge is not a made floor");
+            Assert.AreEqual(FoliageKind.Ground, FoliageRules.Classify(m), "a grass-to-dirt edge stays grassy ground");
+        }
+
+        [Test]
         public void WaterIsNeverFoliage()
         {
             var m = Leafy(); m.Water = true;
@@ -207,6 +283,50 @@ namespace FFXU.Tests.EditMode
             Assert.AreEqual(FoliageQuality.Low, FoliageRuntime.Parse("low"));
             Assert.IsNull(FoliageRuntime.Parse(null));
             Assert.IsNull(FoliageRuntime.Parse("maybe"));
+        }
+
+        [Test]
+        public void WindTableKeepsBesaidBreezeAndStillsDenseWoods()
+        {
+            // Besaid coast & village keep their exact R6/R9 coastal breeze
+            var besaidBeach = FoliageWindTable.ForRoom("/map/bsil/bsil00/");
+            var besaidVillage = FoliageWindTable.ForRoom("/map/bsvr/bsvr00/");
+            Assert.That(besaidBeach.Strength, Is.EqualTo(.55f).Within(1e-4f));
+            Assert.That(besaidBeach.Flutter, Is.EqualTo(1f).Within(1e-4f));
+            Assert.That(besaidBeach.Speed, Is.EqualTo(1f).Within(1e-4f));
+            Assert.That(besaidVillage.Strength, Is.EqualTo(.55f).Within(1e-4f));
+
+            // Kilika woods & Macalania woods get a near-still canopy (slow small drift, no flutter)
+            var kilikaWoods = FoliageWindTable.ForRoom("/map/klyt/klyt00/");
+            var kilikaApproach = FoliageWindTable.ForRoom("/map/klyt/klyt01/");
+            var kilikaBattle = FoliageWindTable.ForRoom("/btlmap/klyt/klyt00_a/");
+            var macalaniaWoods = FoliageWindTable.ForRoom("/map/mcfr/mcfr00/");
+            foreach (var p in new[] { kilikaWoods, kilikaApproach, kilikaBattle, macalaniaWoods })
+            {
+                Assert.That(p.Strength, Is.LessThanOrEqualTo(.12f), p.Preset);
+                Assert.That(p.Flutter, Is.EqualTo(0f).Within(1e-4f), "no flutter under dense forest canopy");
+                Assert.That(p.Speed, Is.LessThanOrEqualTo(.5f), "slow canopy drift");
+            }
+
+            // Calm Lands: open plain keeps breeze, gorge edge/valley/cavern are sheltered or still
+            var calmPlain = FoliageWindTable.ForRoom("/map/nagi/nagi00/");
+            var calmBridge = FoliageWindTable.ForRoom("/map/nagi/nagi01/");
+            var calmGorge = FoliageWindTable.ForRoom("/map/nagi/nagi04/");
+            var calmCavern = FoliageWindTable.ForRoom("/map/nagi/nagi05/");
+            Assert.That(calmPlain.Strength, Is.GreaterThan(.4f));
+            Assert.That(calmBridge.Strength, Is.LessThan(.2f));
+            Assert.That(calmGorge.Strength, Is.LessThan(.2f));
+            Assert.That(calmCavern.Strength, Is.LessThan(.08f));
+            Assert.That(calmCavern.Flutter, Is.EqualTo(0f));
+
+            // Kilika Port (open ocean harbour) keeps its harbour breeze unlike the sheltered woods
+            var kilikaPort = FoliageWindTable.ForRoom("/map/ptkl/ptkl13/");
+            Assert.That(kilikaPort.Strength, Is.GreaterThan(.4f));
+            Assert.That(kilikaPort.Strength, Is.GreaterThan(kilikaWoods.Strength * 3f));
+
+            // Unknown rooms fall back cleanly to the Besaid default
+            var unknown = FoliageWindTable.ForRoom("/map/zzzz/zzzz99/");
+            Assert.That(unknown.Strength, Is.EqualTo(FoliageWindTable.Default.Strength).Within(1e-4f));
         }
     }
 }

@@ -5,8 +5,8 @@
  * snapshot does not carry, read at each update's boundary on the game thread.
  *
  * ffxu_battle_view: held bytes (copy before the next call), little-endian:
- *   header (72 bytes)
- *      0 u32 magic "FXBV"        4 u16 version (4)       6 u16 header bytes
+ *   header (76 bytes)
+ *      0 u32 magic "FXBV"        4 u16 version (6)       6 u16 header bytes
  *      8 u32 update             12 u8 in battle         13 u8 preview set
  *     14 u8 preview actor       15 u8 preview CTB rank  16 u32 preview targets
  *     20 u16 preview command    22 u8 acting actor      23 u8 game's CTB window hidden
@@ -32,7 +32,13 @@
  *        0xd the right one, another a main page command's list), 0 at the main page
  *   version 4 on (lane B80), the gear comparison while a Weapon or Armor list is open:
  *     68 u8 1: the comparison block follows the cells   69 u8 its bytes (44)   70 u8 piece bytes (20)
- *     71 u8 reserve members R (lane B85; 0 when none or from an older library; records follow comparison)
+ *     71 u8 reserve members R (version 6 on, lane B85; 0 in v4/v5 or when none; records follow target masks)
+ *   version 5 on (lane B92), the game's live target lists (TOBtlMakeTargetTargetBit):
+ *     72 u8 party target entries P (0..=20, 0x0133d17c)
+ *     73 u8 monster target entries M (0..=8, 0x0133d1d0)
+ *     74 u8 target group mode (0x0133d0e0: 0 single/ordered, 1 group, 2 whole side, 3 self)
+ *     75 u8 flags: bit 0 target lists valid (active combat & target pick open, kind == 1),
+ *        bit 1 battle active (STATUS == 1; 0 while ending or outside battle)
  *   B battlers (72 bytes; a reader takes byte 40's size, so the fields after 54 are optional)
  *      0 u8 index (0..0x13 party and aeons, 0x14.. monsters)
  *      1 u8 flags: 1 in the order, 2 KO, 4 haste, 8 slow, 0x10 shown, 0x20 stone
@@ -75,7 +81,9 @@
  *        4 u32 name record as a cell's (bit 31 set)  8 u8 power (+9)   9 u8 crit bonus (+0xa)
  *       10 u8 ability slots (+0xb)  11 u8 0         12 u16[4] auto-abilities (+0xe: 0x8000 + a_ability
  *        id, named by ffxu_kernel_name; 0xff or 0 an empty slot)
- *   R reserve party members (lane B85; byte 71 = R, last), each 24 bytes + statuses:
+ *   P party target masks (u32 each, 0x0133d180[0..P]) then M monster target masks (u32 each,
+ *   0x0133d1d4[0..M]), in the game's exact cursor order (version 5 on, when header byte 75 bit 0 set).
+ *   R reserve party members (version 6 on, lane B85; byte 71 = R, last, after target masks), each 24 bytes + statuses:
  *      0 u8 actor (0..7)         1 u8 flags (1 KO, 2 stone, 4 haste, 8 slow)
  *      2 u8 Overdrive gauge      3 u8 Overdrive max
  *      4 i16 field character slot (-1 none)  6 u8 status count S   7 u8 pad (0)

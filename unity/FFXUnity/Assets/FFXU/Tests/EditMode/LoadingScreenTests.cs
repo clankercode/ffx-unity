@@ -198,5 +198,108 @@ namespace FFXU.Tests
             Assert.That(StateView3D.RevealNow(2, 1, 1, 0, false, false), Is.True, "a failed model is not waited on");
             Assert.That(StateView3D.RevealNow(4, 0, 0, 4, true, true), Is.True, "--no-hold shows at once");
         }
+
+        [Test]
+        public void BattleEndBackToTheSameFieldRoomNeverWaits()
+        {
+            const string field = "/map/bsil/bsil00/", arena = "/btlmap/bsil/bsil07_a/";
+            var rule = new LoadingWaitRule();
+
+            // Clean field remembered before battle.
+            Assert.That(rule.ShouldWait(field, field, true, false, false, false, false), Is.False);
+            Assert.That(rule.PreBattleField, Is.EqualTo(field));
+
+            // Entering battle: cold arena import still waits while field is shown.
+            Assert.That(rule.ShouldWait(field, arena, true, true, false, false, false), Is.True);
+            Assert.That(rule.PreBattleField, Is.EqualTo(field));
+
+            // In battle: arena drawn.
+            Assert.That(rule.ShouldWait(arena, arena, true, true, false, false, false), Is.False);
+            Assert.That(rule.PreBattleField, Is.EqualTo(field));
+
+            // Battle ends, results screen opens, field restores behind results: never waits.
+            Assert.That(rule.ShouldWait(arena, field, true, false, resultsCovering: true, false, false), Is.False,
+                "results screen covers the field restore");
+
+            // Even if results closed early (e.g. high speed) or there were no results (flee / cutscene in same room),
+            // returning from the battle arena back to the same field room never waits.
+            Assert.That(rule.ShouldWait(arena, field, true, false, resultsCovering: false, false, false), Is.False,
+                "returning from battle to the same field room never waits");
+
+            // Once the field is shown again, a subsequent real room change DOES wait.
+            Assert.That(rule.ShouldWait(field, field, true, false, false, false, false), Is.False);
+            Assert.That(rule.ShouldWait(field, "/map/bsvr/bsvr00/", true, false, false, false, false), Is.True,
+                "a real room change after the battle still waits");
+        }
+
+        [Test]
+        public void StoryBattleToDifferentRoomWaitsOnlyAfterResultsClose()
+        {
+            const string fieldA = "/map/bsil/bsil00/", fieldB = "/map/bsil/bsil02/", arena = "/btlmap/bsil/bsil07_a/";
+            var rule = new LoadingWaitRule();
+            rule.ShouldWait(fieldA, fieldA, true, false, false, false, false);
+            rule.ShouldWait(arena, arena, true, true, false, false, false);
+
+            // While results cover the screen, never show the loading screen on top of results.
+            Assert.That(rule.ShouldWait(arena, fieldB, true, false, resultsCovering: true, false, false), Is.False);
+
+            // Once results close (or if no results), moving to a DIFFERENT room IS a real room change.
+            Assert.That(rule.ShouldWait(arena, fieldB, true, false, resultsCovering: false, false, false), Is.True);
+        }
+
+        [Test]
+        public void BattleWithoutPriorFieldIsCoveredByResultsAndGameOverResetsFieldMemory()
+        {
+            const string arena = "/btlmap/bsil/bsil07_a/", field = "/map/bsil/bsil00/", title = "/map/titl/titl02/";
+            var rule = new LoadingWaitRule();
+
+            // Loaded straight into battle (no prior field seen): results screen still suppresses waiting.
+            Assert.That(rule.ShouldWait(arena, arena, true, true, false, false, false), Is.False);
+            Assert.That(rule.PreBattleField, Is.EqualTo(""));
+            Assert.That(rule.ShouldWait(arena, field, true, false, resultsCovering: true, false, false), Is.False);
+            Assert.That(rule.ShouldWait(arena, field, true, false, resultsCovering: false, false, false), Is.True,
+                "a brand new field room not seen before battle still waits once results close");
+
+            // Game over from a battle after field: title is a different room, and reaching title updates memory.
+            rule.ShouldWait(field, field, true, false, false, false, false);
+            rule.ShouldWait(arena, arena, true, true, false, false, false);
+            Assert.That(rule.ShouldWait(arena, title, true, false, false, false, false), Is.True,
+                "game over jumps to title, a different room");
+            Assert.That(rule.ShouldWait(title, title, true, false, false, false, false), Is.False);
+            Assert.That(rule.PreBattleField, Is.EqualTo(title));
+        }
+
+        [Test]
+        public void ALongReturnToThePreBattleRoomStillShowsTheScreen()
+        {
+            const string field = "/map/bsil/bsil00/", arena = "/btlmap/bsil/bsil07_a/";
+            var rule = new LoadingWaitRule();
+            rule.ShouldWait(field, field, true, false, false, false, false, 0);
+            rule.ShouldWait(arena, arena, true, true, false, false, false, 1);
+            // the results cover the restore for as long as they are up, however long
+            Assert.That(rule.ShouldWait(arena, field, true, false, true, false, false, 2), Is.False);
+            Assert.That(rule.ShouldWait(arena, field, true, false, true, false, false, 9), Is.False);
+            // closed: the grace counts from here, not from the room change
+            Assert.That(rule.ShouldWait(arena, field, true, false, false, false, false, 10), Is.False);
+            Assert.That(rule.ShouldWait(arena, field, true, false, false, false, false, 10 + LoadingWaitRule.ReturnGrace * 0.9),
+                Is.False, "a short restore after the results close is let off");
+            Assert.That(rule.ShouldWait(arena, field, true, false, false, false, false, 10 + LoadingWaitRule.ReturnGrace),
+                Is.True, "a restore that runs on (a slow import, a room-load hold) is a wait: no frozen battle frame");
+            // shown: the next return gets its own grace
+            rule.ShouldWait(field, field, true, false, false, false, false, 12);
+            rule.ShouldWait(arena, arena, true, true, false, false, false, 13);
+            Assert.That(rule.ShouldWait(arena, field, true, false, false, false, false, 14), Is.False, "flee: no results");
+        }
+
+        [Test]
+        public void RealRoomChangeSetupAndMovieGuardsStillHold()
+        {
+            const string a = "/map/bsil/bsil00/", b = "/map/bsvr/bsvr00/";
+            var rule = new LoadingWaitRule();
+            Assert.That(rule.ShouldWait(a, b, isMapLevel: true, false, false, false, false), Is.True);
+            Assert.That(rule.ShouldWait(a, b, isMapLevel: false, false, false, false, false), Is.False);
+            Assert.That(rule.ShouldWait(a, b, isMapLevel: true, false, false, setupCovering: true, false), Is.False);
+            Assert.That(rule.ShouldWait(a, b, isMapLevel: true, false, false, false, movieCovering: true), Is.False);
+        }
     }
 }

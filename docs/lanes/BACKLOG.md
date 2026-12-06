@@ -119,6 +119,9 @@ entry, move it into that lane's brief and delete it here.
     `NativeCapsStopHugeAllocationsAndPatternDos`) failed under machine load during B74's EditMode run (2026-12-06),
     then passed; by 12:00 it had failed four times that day, always passing on a rerun. Count steps or instructions
     instead of time, or widen the budget.
+  - **Shop state for Lua mods** (lane B102 `shop`, 2026-12-06): `ShopState`, `ShopModel` and `ShopDriver` are split
+    out from `ShopView` (`Runtime/UI/Shop/`); expose read-only shop state (`ffxu.state.shop`) and UI replacement
+    hooks once the Lua UI API (B91) lands.
 
 - **IL2CPP for production builds only (the owner, 2026-12-06)** (lane B78 `il2cpp`, landed 45fafb49). The owner:
   "Any builds we have to do often should use the fastest build method. We can use the IL2CPP backend for
@@ -252,6 +255,38 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## UI polish
 
+- **Every autosave copied twice, and "ffx_091 already exists"** (owner, 2026-12-06: "autosaves being copied twice to
+  a new save each time when enabled in f12 menu"). Cause (lead, from the owner's two logs): two FFXU games were
+  running at once (build 062 from 14:57 and build 065 from 18:15, same save folder), both with F12 "Copy every new
+  autosave to a new slot" on (the option is one file, `dev-autosave-copies.json`, shared by every running copy). Each
+  game's `AutosaveKeeper` (`Runtime/Saves/AutosaveKeeper.cs`) saw the same new `ffx_000` and copied it: slots 88/89
+  and 92/93 are byte-identical pairs, and slot 91 was a race the 065 game lost (`File.Move` onto the 062 game's
+  copy). `SaveLibrary.KeepAsSave`'s `lock (_gate)` only guards one process. Fix: (1) one copy per autosave write
+  across processes: take an exclusive lock file in the book's folder for the copy, and record the copied autosave's
+  stamp (write time + size, or a hash) beside it, so a second game skips a write that is already kept; (2) a slot
+  clash retries the next free slot instead of failing; (3) EditMode tests: two keepers on one folder copy one
+  autosave once; a save written between the pick and the move. Also worth a startup note when another FFXU game is
+  already running on the same save folder. Small; group with B111 (saves and reports) or the next saves lane.
+- **Shop follow-ups** (review of B102 `shop`, landed ca760ab0, 2026-12-06): (1) the shop self-test's talk harness
+  (`ShopSelfTest.OpenShop`) can pick the wrong choice row under load (a queued greeting Confirm reaches the choice
+  menu); wait for the choice menu to settle before tapping; (2) Wantz (devsave 91) and Rin (devsave 56) not rerun in
+  review; (3) 21:9 only from the lane's pictures, no very-large-gil picture; (4) the item sell list's `usable` byte
+  (+3) is untested for key items; (5) clean whole-frame cost needs an `--exclusive` run (the shop view itself is
+  0.03 ms open, 0 shut).
+- **Room-load hold follow-ups** (review of B95 `load-hold`, landed 95a39a1f, 2026-12-06): (1) on a prefetched room
+  the hold can let go ~160 ms before the room shows (save 71: 6 updates with sound behind the old room's picture);
+  holding longer risks freezing the game mid character placement, so decide with a test; (2) the game clock jumps by
+  the held time across any pause (the Esc menu too), giving one update a 9-tick span in effect blending; (3) the
+  loading screen's texture names assume in-order loads (at worst mislabelled); (4) cap the parallel PNG decode near
+  the core count for small machines; (5) re-measure cold room-change worst frames with x-left alone.
+- **The Formation page of the Triangle (field) menu** (owner, 2026-12-06: "implement the formation menu (in triangle
+  menu)"). FFXU draws the field menu (`Runtime/UI/FieldMenuView.cs`); its Formation section (bit 5) only lists the
+  party members today, with no way to change the order. Build it as the game's own: the active three and the
+  reserve, pick one then another to swap them, the game's inputs doing the change while its menu is up (B29's rule:
+  FFXU never writes the party itself), mouse (click one, click the other; hover never swaps), pad and keyboard, Back
+  as the game does. Check every party size and a member who can't be moved (story locks), both looks. Waiting to be
+  grouped with other field-menu work (owner, 2026-12-06: group related issues; only game-breaking ones go out at
+  once). Next free lane: B112.
 - **Room map: animated textures stop after F7 or a Foliage change in the same room** (B96 review follow-up,
   2026-12-06). `MapRenderer._textured` keeps the material instances `FloraMoss`/`FoliageRuntime` swapped in when the
   room loaded, so after F7 to Classic (or a Foliage Quality change) without a room change, animated textures on those

@@ -1,0 +1,289 @@
+#nullable enable
+using System;
+using FFXU.Runtime.UI.Battle;
+
+namespace FFXU.Runtime.UI.Shop
+{
+    /// <summary>
+    /// Plans and paces the game's own keyboard scan codes to drive FFX's shop from mouse/touch clicks without ever
+    /// mutating gil or inventory directly (lane B102).
+    /// <para>
+    /// Follows lane B29 (sends inputs only while the game's shop is open and ready) and lanes B70/B85 (hover never
+    /// sends inputs; first click on an unselected row moves the cursor there; second click on the selected row confirms).
+    /// </para>
+    /// </summary>
+    public sealed class ShopDriver
+    {
+        public const int ScanConfirm = 0x1c;
+        public const int ScanCancel = 0x2d;
+        public const int ScanUp = 0xc8;
+        public const int ScanDown = 0xd0;
+        public const int ScanLeft = 0xcb;
+        public const int ScanRight = 0xcd;
+
+        private enum GoalKind : byte
+        {
+            None = 0,
+            SwitchTab = 1,
+            ExitShop = 2,
+            SelectRow = 3,
+            ConfirmRow = 4,
+            SingleTap = 5,
+            AnswerDialog = 6,
+        }
+
+        private GoalKind _goal;
+        private int _target;
+        private int _targetTab;
+        private bool _targetYes;
+        private ShopPage _originPage;
+        private uint _originCtrlState;
+        private int _singleScan;
+        private int _attempts;
+        private double _startedAt;
+        private uint _sentAt;
+        private bool _waiting;
+
+        // The gate between goals (never reset by Clear or a new goal): a click starts a new goal from the snapshot it
+        // saw, which can still show the page the last tap is leaving. Without the gate a double click on the selected
+        // row (or on Yes, Confirm, a tab) sent its second Confirm/Cancel at once, and the game took it in the window
+        // the first one opened: a second buy in the amount window, Yes to "Equip it now?", or the shop closed.
+        internal const int Settle = 5;
+        internal const double CommitHold = 1.0;
+        private bool _sentAny;
+        private uint _lastSentUpdate;
+        private bool _lastWasCommit;
+        private ShopPage _commitPage;
+        private uint _commitCtrl;
+        private bool _commitDialog;
+        private double _commitAt;
+
+        public bool Busy => _goal != GoalKind.None;
+
+        public void Clear()
+        {
+            _goal = GoalKind.None;
+            _target = -1;
+            _singleScan = 0;
+            _attempts = 0;
+            _waiting = false;
+        }
+
+        /// <summary>Switches to tab 0 (Buy) or 1 (Sell), entering that list so arrow/row input works immediately.</summary>
+        public void SwitchTab(int tab, ShopState state, double now)
+        {
+            if (tab != 0 && tab != 1) return;
+            if (!state.Open || !state.Ready) return;
+            StartGoal(GoalKind.SwitchTab, tab, state, now);
+        }
+
+        /// <summary>Backs out of any sub-window and closes the shop via Cancel.</summary>
+        public void ExitShop(ShopState state, double now)
+        {
+            if (!state.Open || !state.Ready) return;
+            StartGoal(GoalKind.ExitShop, 2, state, now);
+        }
+
+        /// <summary>
+        /// B85 click rule on a list row: if not currently selected (or still on the Command bar), walks the game's
+        /// cursor to <paramref name="gameIndex"/> without confirming; if already selected on the active list and
+        /// <paramref name="allowConfirm"/> is true, confirms it.
+        /// </summary>
+        public void ClickRow(int gameIndex, bool allowConfirm, ShopState state, double now)
+        {
+            if (gameIndex < 0 || !state.Open || !state.Ready) return;
+            if (state.Page == ShopPage.Command)
+            {
+                StartGoal(GoalKind.SelectRow, gameIndex, state, now);
+                _targetTab = state.ActiveTab == 1 ? 1 : 0;
+                return;
+            }
+            if (state.Page != ShopPage.BuyList && state.Page != ShopPage.SellList) return;
+            if (state.ListCursor == gameIndex && allowConfirm)
+                StartGoal(GoalKind.ConfirmRow, gameIndex, state, now);
+            else
+                StartGoal(GoalKind.SelectRow, gameIndex, state, now);
+        }
+
+        /// <summary>Confirms the currently selected list row (explicit Buy/Sell button).</summary>
+        public void ConfirmSelected(ShopState state, double now)
+        {
+            if (!state.Open || !state.Ready) return;
+            if (state.Page != ShopPage.BuyList && state.Page != ShopPage.SellList) return;
+            if (state.ListCursor < 0) return;
+            StartGoal(GoalKind.ConfirmRow, state.ListCursor, state, now);
+        }
+
+        /// <summary>Sends a single bounded tap (e.g. quantity +/-1, +/-10, Confirm, Cancel, scroll step) while on the same page.</summary>
+        public void TapOnPage(int scan, ShopState state, double now)
+        {
+            if (scan <= 0 || !state.Open || !state.Ready) return;
+            StartGoal(GoalKind.SingleTap, 0, state, now);
+            _singleScan = scan;
+        }
+
+        /// <summary>Answers a Yes/No confirm or Notice dialog without bleeding into a subsequent dialog.</summary>
+        public void AnswerDialog(bool yes, ShopState state, double now)
+        {
+            if (!state.Open || !state.Ready || !state.DialogOpen) return;
+            StartGoal(GoalKind.AnswerDialog, 0, state, now);
+            _targetYes = yes;
+        }
+
+        private void StartGoal(GoalKind kind, int target, ShopState state, double now)
+        {
+            _goal = kind;
+            _target = target;
+            _originPage = state.Page;
+            _originCtrlState = state.CtrlState;
+            _singleScan = 0;
+            _attempts = 0;
+            _startedAt = now;
+            _waiting = false;
+        }
+
+        /// <summary>
+        /// Computes the next scan code to tap for <paramref name="state"/> (0: wait or finished).
+        /// Enforces B29: returns 0 and clears whenever <paramref name="shopMaskUp"/> or <paramref name="blocked"/>
+        /// says the game's shop cannot be driven.
+        /// </summary>
+        public int NextScan(ShopState state, bool shopMaskUp, bool blocked, bool playerActed, double now)
+        {
+            if (_goal == GoalKind.None) return 0;
+            if (blocked || playerActed || !shopMaskUp || !state.Open || !state.Ready
+                || state.Page == ShopPage.Closed || now - _startedAt > 4.0 || _attempts > 80)
+            {
+                Clear();
+                return 0;
+            }
+            if (_waiting && unchecked(state.Update - _sentAt) < 5) return 0;
+            _waiting = false;
+
+            // Never send taps while a window is fading in, transitioning states, or mid-scroll animation.
+            if (!state.InputReady || state.ListScrolling) return 0;
+
+            // Across goals: the game has had Settle updates to take the last tap, and after a Confirm/Cancel its
+            // page or state has moved on (or CommitHold passed: a press the game ignored).
+            if (_sentAny)
+            {
+                if (unchecked(state.Update - _lastSentUpdate) < Settle) return 0;
+                if (_lastWasCommit && state.Page == _commitPage && state.CtrlState == _commitCtrl
+                    && state.DialogOpen == _commitDialog && now - _commitAt < CommitHold)
+                    return 0;
+            }
+
+            ShopPage page = state.Page;
+            uint ctrl = state.CtrlState;
+            bool dialog = state.DialogOpen;
+            int scan = PlanStep(state);
+            if (scan == 0) return 0;
+
+            _attempts++;
+            _sentAt = state.Update;
+            _waiting = true;
+            _sentAny = true;
+            _lastSentUpdate = state.Update;
+            _lastWasCommit = scan == ScanConfirm || scan == ScanCancel;
+            _commitPage = page;
+            _commitCtrl = ctrl;
+            _commitDialog = dialog;
+            _commitAt = now;
+            return scan;
+        }
+
+        private int PlanStep(ShopState s)
+        {
+            switch (_goal)
+            {
+                case GoalKind.SingleTap:
+                    if (s.Page != _originPage) { Clear(); return 0; }
+                    int single = _singleScan;
+                    Clear();
+                    return single;
+
+                case GoalKind.AnswerDialog:
+                    // Abort immediately if the dialog transitioned (e.g. BuyConfirm -> EquipConfirm).
+                    if (s.Page != _originPage || s.CtrlState != _originCtrlState || !s.DialogOpen)
+                    {
+                        Clear();
+                        return 0;
+                    }
+                    if (!s.DialogIsYesNo)
+                    {
+                        Clear();
+                        return ScanConfirm;
+                    }
+                    if (!_targetYes)
+                    {
+                        Clear();
+                        return ScanCancel;
+                    }
+                    if (s.DialogCursor != 0) return ScanUp;
+                    Clear();
+                    return ScanConfirm;
+
+                case GoalKind.ExitShop:
+                    if (s.Page == ShopPage.Command)
+                    {
+                        Clear();
+                        return ScanCancel;
+                    }
+                    return ScanCancel;
+
+                case GoalKind.SwitchTab:
+                    if (s.Page == ShopPage.BuyList && _target == 0) { Clear(); return 0; }
+                    if (s.Page == ShopPage.SellList && _target == 1) { Clear(); return 0; }
+                    if (s.Page != ShopPage.Command) return ScanCancel;
+                    if (s.CmdCursor != _target)
+                    {
+                        int diff = (_target - s.CmdCursor + 3) % 3;
+                        return diff == 1 ? ScanRight : ScanLeft;
+                    }
+                    Clear();
+                    return ScanConfirm;
+
+                case GoalKind.SelectRow:
+                    if (s.Page == ShopPage.Command)
+                    {
+                        if (s.CmdCursor != _targetTab)
+                        {
+                            int diff = (_targetTab - s.CmdCursor + 3) % 3;
+                            return diff == 1 ? ScanRight : ScanLeft;
+                        }
+                        return ScanConfirm;
+                    }
+                    if (s.Page != ShopPage.BuyList && s.Page != ShopPage.SellList) { Clear(); return 0; }
+                    if (s.ListCursor < 0) { Clear(); return 0; }
+                    if (s.ListCursor == _target) { Clear(); return 0; }
+                    return StepList(s.ListCursor, _target, s.ListColumns, s.ListCount);
+
+                case GoalKind.ConfirmRow:
+                    if (s.Page != _originPage || (s.Page != ShopPage.BuyList && s.Page != ShopPage.SellList))
+                    {
+                        Clear();
+                        return 0;
+                    }
+                    if (s.ListCursor != _target)
+                    {
+                        Clear();
+                        return 0;
+                    }
+                    Clear();
+                    return ScanConfirm;
+
+                default:
+                    Clear();
+                    return 0;
+            }
+        }
+
+        private static int StepList(int current, int target, int columns, int count)
+        {
+            if (columns > 1)
+                return CommandList.Step(current, target, columns, count > 0 ? count : int.MaxValue);
+            if (current > target) return ScanUp;
+            if (current < target) return ScanDown;
+            return 0;
+        }
+    }
+}

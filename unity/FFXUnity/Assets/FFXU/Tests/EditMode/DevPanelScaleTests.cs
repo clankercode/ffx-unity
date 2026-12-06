@@ -143,8 +143,11 @@ namespace FFXU.Tests
                 Assert.That(panel.scale, Is.EqualTo(DevPanelScale.For(2580, 1343, 1.25f)).Within(1e-5f));
 
                 // Ultrawide 32:9 (3840x1080) safe area in ConstantPixelSize panel units clamps to 21:9 centered
+                // (lane B84: under the 21:9 box UI layout; the default Full width spans the window)
                 float s = DevPanelScale.For(3840, 1080, 1f);
-                var safe = SafeArea.Fit(3840f / s, 1080f / s);
+                var safe = SafeArea.Fit(3840f / s, 1080f / s, UiLayout.Box21x9);
+                var full = SafeArea.Fit(3840f / s, 1080f / s, UiLayout.FullWidth);
+                Assert.That(full.width, Is.EqualTo(3840f / s).Within(1e-3f));
                 Assert.That(safe.width / safe.height, Is.EqualTo(21f / 9f).Within(1e-4f));
                 Assert.That(safe.x, Is.GreaterThan(0f));
                 Assert.That(safe.x + safe.width / 2f, Is.EqualTo(3840f / s / 2f).Within(1e-3f));
