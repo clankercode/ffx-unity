@@ -67,10 +67,10 @@ namespace FFXU.Runtime.Looks.Fire
                     ProgIndex = BitConverter.ToUInt16(bytes, o + 2),
                     EntryId = BitConverter.ToUInt16(bytes, o + 4),
                     StateFlags = BitConverter.ToUInt16(bytes, o + 6),
-                    Pos = new Vector3(
+                    Pos = Gd.Space.Point(new Vector3(
                         BitConverter.ToSingle(bytes, o + 8),
                         BitConverter.ToSingle(bytes, o + 12),
-                        BitConverter.ToSingle(bytes, o + 16)),
+                        BitConverter.ToSingle(bytes, o + 16))),
                     Scale = new Vector3(
                         BitConverter.ToSingle(bytes, o + 20),
                         BitConverter.ToSingle(bytes, o + 24),
