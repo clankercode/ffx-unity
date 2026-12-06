@@ -32,6 +32,14 @@ namespace FFXU.Runtime
         /// <summary>The languages <c>GameSetting.ini</c>'s <c>Language=</c> takes (the game's key table).</summary>
         public static readonly string[] GameLanguages = { "jp", "en", "fr", "de", "it", "es", "kr", "ch" };
 
+        /// <summary>
+        /// The game's preset and texture-quality keys: <c>Quality=VQ_CUSTOM</c> is required for
+        /// <c>Settings_Parse</c> not to overwrite keys 11-18 with a preset, and <c>TextureQuality=TQ_HIGH</c>
+        /// keeps the full top mip level (0 levels dropped).
+        /// </summary>
+        public const string GameQualityCustom = "VQ_CUSTOM";
+        public const string GameTextureQualityHigh = "TQ_HIGH";
+
         /// <summary>The core's private-documents marker (native/ffx-unity-core/src/game.rs, prepare_documents).</summary>
         private const string SandboxMarker = ".ffxu-sandbox";
         private const string SandboxMagic = "FFX Unity private documents v1\n";
@@ -63,13 +71,29 @@ namespace FFXU.Runtime
             System.IO.Path.Combine(documents, "Square Enix", "FINAL FANTASY X&X-2 HD Remaster", "GameSetting.ini");
 
         /// <summary>
-        /// Writes the game's language (<c>Language=CODE</c>) into <c>GameSetting.ini</c> before the boot, as the
-        /// launcher does (gd-ffx's <c>--language=</c>); keeps the file's other lines. Returns an error or null.
+        /// Writes the game's language (<c>Language=CODE</c>) along with <c>Quality=VQ_CUSTOM</c> and
+        /// <c>TextureQuality=TQ_HIGH</c> into <c>GameSetting.ini</c> before the boot, keeping the file's other lines.
+        /// Returns an error or null.
         /// </summary>
         public static string? SetGameLanguage(string documents, string code)
         {
-            code = code.ToLowerInvariant();
-            if (Array.IndexOf(GameLanguages, code) < 0) return $"not a language of the game: {code}";
+            if (string.IsNullOrEmpty(code)) return "not a language of the game: ";
+            return PrepareGameSettings(documents, code);
+        }
+
+        /// <summary>
+        /// Ensures the sandbox's <c>GameSetting.ini</c> has <c>Quality=VQ_CUSTOM</c> and
+        /// <c>TextureQuality=TQ_HIGH</c> (and <c>Language=CODE</c> when <paramref name="language"/> is non-empty),
+        /// keeping every other line. Called on every boot so old sandbox files are upgraded too. Returns an error or null.
+        /// </summary>
+        public static string? PrepareGameSettings(string documents, string? language = null)
+        {
+            string? code = null;
+            if (!string.IsNullOrEmpty(language))
+            {
+                code = language.ToLowerInvariant();
+                if (Array.IndexOf(GameLanguages, code) < 0) return $"not a language of the game: {code}";
+            }
             var ini = GameSettingIni(documents);
             try
             {
@@ -80,7 +104,11 @@ namespace FFXU.Runtime
                 System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(ini)!);
                 if (!System.IO.File.Exists(ini))
                 {
-                    System.IO.File.WriteAllText(ini, $"Language={code}\r\n");
+                    var initial = new System.Collections.Generic.List<string>(3);
+                    if (code != null) initial.Add($"Language={code}");
+                    initial.Add($"Quality={GameQualityCustom}");
+                    initial.Add($"TextureQuality={GameTextureQualityHigh}");
+                    System.IO.File.WriteAllText(ini, string.Join("\r\n", initial) + "\r\n");
                     return null;
                 }
                 var text = System.IO.File.ReadAllText(ini);
@@ -88,23 +116,35 @@ namespace FFXU.Runtime
                 var lines = new System.Collections.Generic.List<string>();
                 foreach (var line in text.Split('\n')) lines.Add(line.TrimEnd('\r'));
                 if (lines.Count > 0 && lines[lines.Count - 1].Length == 0) lines.RemoveAt(lines.Count - 1);
-                bool found = false;
-                for (int i = 0; i < lines.Count; i++)
-                {
-                    int eq = lines[i].IndexOf('=');
-                    if (eq > 0 && lines[i].Substring(0, eq).Trim().Equals("Language", StringComparison.OrdinalIgnoreCase))
-                    {
-                        lines[i] = $"Language={code}";
-                        found = true;
-                    }
-                }
-                if (!found) lines.Insert(0, $"Language={code}");
+                if (code != null) SetIniKey(lines, "Language", code, insertAtStart: true);
+                SetIniKey(lines, "Quality", GameQualityCustom, insertAtStart: false);
+                SetIniKey(lines, "TextureQuality", GameTextureQualityHigh, insertAtStart: false);
                 System.IO.File.WriteAllText(ini, string.Join(nl, lines) + nl);
                 return null;
             }
             catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException)
             {
                 return e.Message;
+            }
+        }
+
+        private static void SetIniKey(System.Collections.Generic.List<string> lines, string key, string value, bool insertAtStart)
+        {
+            string entry = $"{key}={value}";
+            bool found = false;
+            for (int i = 0; i < lines.Count; i++)
+            {
+                int eq = lines[i].IndexOf('=');
+                if (eq > 0 && lines[i].Substring(0, eq).Trim().Equals(key, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!found) { lines[i] = entry; found = true; }
+                    else { lines.RemoveAt(i); i--; }
+                }
+            }
+            if (!found)
+            {
+                if (insertAtStart) lines.Insert(0, entry);
+                else lines.Add(entry);
             }
         }
     }
