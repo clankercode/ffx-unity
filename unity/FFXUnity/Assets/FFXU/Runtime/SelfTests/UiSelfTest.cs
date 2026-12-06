@@ -193,11 +193,13 @@ namespace FFXU.Runtime.UI
                     waiting = _phase switch
                     {
                         0 => "the field with player control on Besaid beach (use --devsave=7)",
+                        0 => "the field with player control on Besaid beach (use --devsave=7)",
                         1 => "the field menu to open",
                         2 => "the Items row to be selected",
                         _ => "the item screen and its items",
                     };
                     if (_phase == 0) limit = 60;
+                    else limit = 15; // the field menu's first open and the item screen can hitch on a cold run
                     break;
                 case Check.Battle:
                     step = $"battle phase {_phase}";
