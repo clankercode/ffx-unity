@@ -199,8 +199,10 @@ namespace FFXU.Runtime.Effects
                 var a = f.Actor;
                 var model = world.ActorModel(a.Slot);
                 // lane R5: a body posed away from the game's place (a ragdoll) is drawn by its skin, not at the
-                // game's cloth points (those are where the game has the character)
-                if (model != null && model.Cloth.Count != 0 && world.OverrideOf(a.Slot) is { OwnsRoot: true })
+                // game's cloth points (those are where the game has the character).
+                // lane B116: swapped high-detail field models (c00x -> c10x) have different cloth topology and stay on
+                // static skinning (draped rest pose) without matching c00x PS2 cloth segments or polluting _unmatched.
+                if (model != null && (world.IsModelSwapped(a.Slot) || (model.Cloth.Count != 0 && world.OverrideOf(a.Slot) is { OwnsRoot: true })))
                 {
                     foreach (var item in model.Cloth)
                     {
@@ -266,12 +268,7 @@ namespace FFXU.Runtime.Effects
                     if (s.Actor != a.Slot || _matched[i]) continue;
                     unmatched++;
                     if (_unmatched.Add((a.Model, s.Instance, s.Piece, s.Model, s.Count)))
-                    {
-                        if (world.IsModelSwapped(a.Slot))
-                            UnityEngine.Debug.Log($"ffx cloth: {a.Model}#{a.Slot} (swapped to {world.VisualModelName(a.Slot)}): segment of PS2 model {s.Model} piece {s.Piece} ({s.Count} vertices, instance {s.Instance}) unmatched (expected static cloth fallback)");
-                        else
-                            UnityEngine.Debug.LogWarning($"ffx cloth: {a.Model}#{a.Slot}: segment of PS2 model {s.Model} piece {s.Piece} ({s.Count} vertices, instance {s.Instance}) matches no surface");
-                    }
+                        UnityEngine.Debug.LogWarning($"ffx cloth: {a.Model}#{a.Slot}: segment of PS2 model {s.Model} piece {s.Piece} ({s.Count} vertices, instance {s.Instance}) matches no surface");
                 }
             }
             if (next != 0)
