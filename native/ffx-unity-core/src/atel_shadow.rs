@@ -7,8 +7,8 @@
 //! their table entries are chained: a top-level call on the main thread runs ffx-rust's own
 //! interpreter ([`run::script_run_traced`], [`signal::atel_decode_signal`]) over a recording host,
 //! [`Rec`], instead of the port, so it does exactly what the port does and the log says what it
-//! saw. Everything the interpreter does not do itself (the game functions it calls, the natives) is
-//! an *external call*: it ends an epoch. Per epoch the log holds the memory lines (64 bytes) the
+//! saw. Everything the interpreter does not do itself (the game functions it calls, the native
+//! handlers; not the natives' wrappers, whose table reads, flag and push it does) is an *external call*: it ends an epoch. Per epoch the log holds the memory lines (64 bytes) the
 //! interpreter touched, as they were before its first touch (`S`, the seed), the lines it wrote as
 //! they were at the epoch's end (`W`), and the call with its arguments and result. The opcodes run
 //! are logged as they run (`I`). After each external call the lines the interpreter wrote earlier in
@@ -27,8 +27,11 @@
 //! `S`/`W`/`A` line address (u32), 64 bytes;
 //! `I` opcode (u8), operand (u24): an instruction runs;
 //! `C` address (u32), word count (u8), the words, `EAX` (u32): a game function was called;
-//! `N` / `F` id, worker, args, stack (u32 each): a native started / pushed its result;
-//! `P` id, worker, args (u32 each), result (u8): a native was polled;
+//! `N` id, worker, args, stack, `EAX` (u32 each): a native's start handler ran;
+//! `P` id, worker, args (u32 each), result (u8): a native's poll handler ran;
+//! `F` id, worker, args, stack (u32 each), kind (u8: 0 none, 1 int, 2 float), value (u32): a native's
+//! finish handler ran (the push of the value is `Script_FinishNative`'s, so the interpreter's: logged
+//! as its writes, not as the call's);
 //! `E` result (u32): the call returned; `X`: the update's log was cut at [`MAX_LOG`].
 
 use std::cell::Cell;
@@ -39,7 +42,7 @@ use ffx_bridge::route::Conv;
 use ffx_bridge::{Host, Mem, RawMem};
 use ffx_host::exec::{Exec, Next, Shared};
 use ffx_host::table::{Args, Link, Ret, Table};
-use ffx_script::vm::bridge::run::{self, Natives, OriginalNatives};
+use ffx_script::vm::bridge::run::{self, Natives};
 use ffx_script::vm::bridge::signal;
 
 /// `Script_Run(worker, mode, callbacks)`.
@@ -365,29 +368,100 @@ impl<H: run::NativeHost> Host for Rec<H> {
     }
 }
 
-/// The natives, run on the game itself (not recorded inside), each an external call.
+/// The natives. The game's wrappers (`Script_CallNative`, `Script_PollNative`, `Script_FinishNative`,
+/// as ffx-rust has them in `run.rs`) are interpreter work and run here over the recording host: the
+/// table read, the group-6 `FLAGS2` write, the push of the result. Only the native handler itself
+/// runs on the game, unrecorded inside, as one external call; its `EAX` (or `ST0` as `f32` bits) is
+/// logged, so the C# VM makes the same writes itself.
 struct RecNatives;
+
+/// Native result kinds in `F`.
+const RESULT_NONE: u8 = 0;
+const RESULT_INT: u8 = 1;
+const RESULT_FLOAT: u8 = 2;
+
+/// The `ffx.sym` address of a handler at `f` (as `run.rs`'s `sym_of`).
+fn sym_of(host: &impl Mem, f: u32) -> u32 {
+    f.wrapping_sub(host.image_base()).wrapping_add(0x0040_0000)
+}
+
+/// An integer handler on the game: its Rust version or the original (as `run.rs`'s `call_int`).
+fn handler_int<H: run::NativeHost>(host: &mut H, f: u32, w: u32, args: u32, s: u32, n: usize) -> u32 {
+    use ffx_script::vm::bridge::native::{Native, find};
+    match find::<H>(sym_of(host, f)) {
+        Some(Native::Int(r)) => r(host, w, args, s),
+        _ => host.call(f, &[w, args, s][..n]),
+    }
+}
+
+/// A float handler on the game: its `ST0` stored as `f32` bits (as `Script_FinishNative` does).
+fn handler_float<H: run::NativeHost>(host: &mut H, f: u32, w: u32, args: u32, s: u32) -> u32 {
+    use ffx_script::vm::bridge::native::{Native, find};
+    let x = match find::<H>(sym_of(host, f)) {
+        Some(Native::Float(r)) => r(host, w, args, s),
+        _ => host.call_float(f, &[w, args, s]),
+    };
+    ffx_bridge::x87::store(x)
+}
 
 impl<H: run::NativeHost> Natives<Rec<H>> for RecNatives {
     fn start(&mut self, host: &mut Rec<H>, id: u32, worker: u32, args: u32, stack: u32) {
+        // Script_CallNative: the group 6 flag and the table read are the interpreter's
+        if id >> 12 == 6 {
+            let f = host.read::<u16>(worker + ffx_script::vm::worker::FLAGS2);
+            if f & 0x10 == 0 {
+                host.write(worker + ffx_script::vm::worker::FLAGS2, f | 0x20);
+            }
+        }
+        let f: u32 = host.read(run::script_native_entry(host, id));
         host.close_epoch();
-        OriginalNatives.start(&mut host.inner, id, worker, args, stack);
-        host.tag(b'N', &[id, worker, args, stack]);
+        let r = if f == 0 {
+            0
+        } else {
+            handler_int(&mut host.inner, f, worker, args, stack, 3)
+        };
+        host.tag(b'N', &[id, worker, args, stack, r]);
         host.after_external();
     }
     fn poll(&mut self, host: &mut Rec<H>, id: u32, worker: u32, args: u32) -> u8 {
+        let f: u32 = host.read(run::script_native_entry(host, id) + 4);
         host.close_epoch();
-        let p = OriginalNatives.poll(&mut host.inner, id, worker, args);
+        let p = if f == 0 {
+            5
+        } else {
+            handler_int(&mut host.inner, f, worker, args, 0, 2)
+        }
+        .to_le_bytes()[0];
         host.tag(b'P', &[id, worker, args]);
         host.st.borrow_mut().log.push(p);
         host.after_external();
         p
     }
     fn finish(&mut self, host: &mut Rec<H>, id: u32, worker: u32, args: u32, stack: u32) {
+        let e = run::script_native_entry(host, id);
+        let ff: u32 = host.read(e + 8);
+        let fi: u32 = if ff == 0 { host.read(e + 0xc) } else { 0 };
         host.close_epoch();
-        OriginalNatives.finish(&mut host.inner, id, worker, args, stack);
+        let (kind, v) = if ff != 0 {
+            (RESULT_FLOAT, handler_float(&mut host.inner, ff, worker, args, stack))
+        } else if fi != 0 {
+            (RESULT_INT, handler_int(&mut host.inner, fi, worker, args, stack, 3))
+        } else {
+            (RESULT_NONE, 0)
+        };
         host.tag(b'F', &[id, worker, args, stack]);
+        {
+            let mut s = host.st.borrow_mut();
+            s.log.push(kind);
+            s.log.extend_from_slice(&v.to_le_bytes());
+        }
         host.after_external();
+        // the push is Script_FinishNative's own (interpreter) write
+        if kind == RESULT_FLOAT {
+            ffx_script::vm::bridge::atel_push_stack_float(host, stack, v);
+        } else {
+            ffx_script::vm::bridge::atel_push_stack_integer(host, stack, v);
+        }
     }
 }
 
@@ -522,6 +596,11 @@ mod tests {
         // the native's poll and finish run before any opcode of the second run, so nothing the
         // interpreter wrote in that run is changed by a native: no `A`
         assert_eq!(count(b'A'), 0);
+        // F carries the handler's result (int 7). Its push is the interpreter's own write (logged in
+        // W lines, not as something the call changed), and 7 + 1 is the 8 stored in var 0 above.
+        let f = scan(&log).into_iter().find(|(t, _)| *t == b'F').map(|(_, at)| at).unwrap();
+        assert_eq!(log[f + 17], RESULT_INT);
+        assert_eq!(u32::from_le_bytes(log[f + 18..f + 22].try_into().unwrap()), 7);
         assert!(first.len() < log.len());
         if let Some(path) = std::env::var_os("FFXU_WRITE_ATEL_FIXTURE") {
             std::fs::write(path, &log).expect("fixture written");
@@ -546,7 +625,9 @@ mod tests {
             let t = log[i];
             out.push((t, i));
             i += 1 + match t {
-                b'R' | b'N' | b'F' => if t == b'R' { 12 } else { 16 },
+                b'R' => 12,
+                b'N' => 20,
+                b'F' => 21,
                 b'D' => 8,
                 b'S' | b'W' | b'A' => 4 + LINE as usize,
                 b'I' | b'E' => 4,

@@ -12,7 +12,7 @@ public sealed class AtelVmTests
     {
         public readonly List<string> Log = new();
         public readonly Queue<byte> Polls = new();
-        public Action<AtelVm, uint, uint>? Finish;
+        public (NativeResultKind, uint) Result = (NativeResultKind.None, 0);
         public AtelVm? Vm;
 
         public uint Call(uint addr, int count, uint a0 = 0, uint a1 = 0, uint a2 = 0, uint a3 = 0)
@@ -29,10 +29,10 @@ public sealed class AtelVmTests
             return Polls.Count > 0 ? Polls.Dequeue() : (byte)1;
         }
 
-        public void NativeFinish(uint id, uint w, uint args, uint stack)
+        public (NativeResultKind Kind, uint Value) NativeFinish(uint id, uint w, uint args, uint stack)
         {
             Log.Add($"finish {id:x4}");
-            Finish?.Invoke(Vm!, w, stack);
+            return Result;
         }
     }
 
@@ -212,7 +212,7 @@ public sealed class AtelVmTests
         uint l = t.Level(World.W0, 0);
         t.Host.Polls.Enqueue(0); // not done: the level yields here
         t.Host.Polls.Enqueue(1);
-        t.Host.Finish = (vm, w, s) => vm.PushFloat(s, 0x7f800001); // a signalling NaN
+        t.Host.Result = (NativeResultKind.Float, 0x7f800001); // a signalling NaN
         t.Program(0, Cat(Op(0x58, 0x1234), 0x3c));
         t.Run();
         Assert.Equal(1, t.M.U8(l + LevelLayout.Native));
@@ -231,10 +231,34 @@ public sealed class AtelVmTests
     {
         var t = new World();
         uint l = t.Level(World.W0, 0);
-        t.Host.Finish = (vm, w, s) => vm.PushInt(s, unchecked((uint)-7));
+        t.Host.Result = (NativeResultKind.Int, unchecked((uint)-7));
         t.Program(0, Cat(Op(0x58, 1), 0x3c));
         t.Run();
         Assert.Equal(X87.Bits(-7f), t.M.U32(l + LevelLayout.FloatAcc));
+    }
+
+    [Fact]
+    public void TheNativeWrappersWritesAreTheInterpretersOwn()
+    {
+        // Script_CallNative: a group 6 (camera) native sets flag 0x20 unless 0x10 is set; Script_FinishNative pushes
+        // integer 0 when the native has no finish handler. Both are the VM's writes, not the host's.
+        var t = new World();
+        uint l = t.Level(World.W0, 0);
+        t.Program(0, Cat(Op(0x58, 0x6001), 0x3c));
+        t.Run();
+        Assert.Equal(0x20, t.M.U16(World.W0 + WorkerLayout.Flags2));
+        Assert.Equal(X87.Bits(0f), t.M.U32(l + LevelLayout.FloatAcc));
+
+        var u = new World();
+        u.M.W16(World.W0 + WorkerLayout.Flags2, 0x10);
+        u.Program(0, Cat(Op(0x58, 0x6002), 0x3c));
+        u.Run();
+        Assert.Equal(0x10, u.M.U16(World.W0 + WorkerLayout.Flags2));
+
+        var v = new World();
+        v.Program(0, Cat(Op(0x58, 0x1001), 0x3c));
+        v.Run();
+        Assert.Equal(0, v.M.U16(World.W0 + WorkerLayout.Flags2));
     }
 
     [Fact]

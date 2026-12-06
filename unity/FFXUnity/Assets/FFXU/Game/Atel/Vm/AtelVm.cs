@@ -782,6 +782,12 @@ namespace FFXU.Game.Atel.Vm
                     {
                         case 0:
                             M.W8(l + LevelLayout.Native, 1);
+                            // Script_CallNative: a group 6 (camera) native sets flag 0x20 unless 0x10 is set
+                            if (operand >> 12 == 6)
+                            {
+                                ushort f2 = M.U16(w + WorkerLayout.Flags2);
+                                if ((f2 & 0x10) == 0) M.W16(w + WorkerLayout.Flags2, (ushort)(f2 | 0x20));
+                            }
                             Host.NativeStart(operand, w, args, s);
                             break;
                         case 1:
@@ -793,7 +799,10 @@ namespace FFXU.Game.Atel.Vm
                     if ((p & 2) != 0) r.YieldOk = 0;
                     if ((p & 4) != 0) r.Cont = 1;
                     if ((p & 1) == 0) return Next.Stay;
-                    Host.NativeFinish(operand, w, args, s);
+                    // Script_FinishNative: the handler's result, pushed by the interpreter
+                    var (kind, value) = Host.NativeFinish(operand, w, args, s);
+                    if (kind == NativeResultKind.Float) PushFloat(s, value);
+                    else PushInt(s, kind == NativeResultKind.Int ? value : 0u);
                     NativesFinished++;
                     M.W8(l + LevelLayout.Native, 0);
                     if (op == 0x58) M.W32(l + LevelLayout.FloatAcc, PopFloat(s));

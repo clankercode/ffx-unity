@@ -117,9 +117,12 @@ int32_t ffxu_atel_block_checksum(ffxu_game *g, uint32_t controller, uint64_t *ou
  *                                     the call changed, as the call left it
  *   'I' insn (u32: opcode << 24 | operand)  an instruction runs
  *   'C' addr (u32), n (u8), n words, eax (u32)  a game function was called
- *   'N' id, worker, args, stack (u32) a native started
- *   'P' id, worker, args (u32), result (u8)  a native was polled
- *   'F' id, worker, args, stack (u32) a native pushed its result
+ *   'N' id, worker, args, stack, EAX (u32)  a native's start handler ran
+ *   'P' id, worker, args (u32), result (u8)  its poll handler ran
+ *   'F' id, worker, args, stack (u32), kind (u8: 0 none, 1 int,
+ *       2 float), value (u32)  its finish handler ran; the push of the
+ *       value (Script_FinishNative's) is the interpreter's write, as is
+ *       Script_CallNative's camera FLAGS2 flag
  *   'E' result (u32)                  the call returned
  *   'X'                               the update's record was cut at 32 MiB
  * An epoch ends at each external call (C, N, P, F) and at E; its W lines come

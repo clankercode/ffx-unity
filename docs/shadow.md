@@ -102,7 +102,11 @@ ffx-rust's own interpreter over a recording host (`native/ffx-unity-core/src/ate
 nothing is hooked. The record of an update is filed at the next frame boundary under that boundary's snapshot count and
 kept for the last eight updates (`ffxu_atel_shadow_log`; the format is in `native/include/ffx_unity_atel.h`).
 
-The record splits each call into epochs at its external calls (game functions; natives' start, poll and finish). Per
+The record splits each call into epochs at its external calls: the game functions and the native handlers (a native's
+start, poll and finish function, run on the game). The game's wrappers around them, `Script_CallNative`,
+`Script_PollNative` and `Script_FinishNative`, are interpreter work and run on the recording host: the table reads,
+the camera group's `FLAGS2` flag, and the push of the finish handler's result onto the worker's stack. The record keeps
+the handler's result (`N`'s `EAX`; `F`'s kind and value), and the C# VM makes the flag and the push itself. Per
 epoch it holds every 64-byte line the interpreter touched, as it was before the first touch (`S`), every line it
 wrote, as it was at the epoch's end (`W`), the opcodes run and the external call with its arguments and result. After
 each external call it reads again every line the interpreter wrote earlier in the run and logs the ones the call
@@ -133,7 +137,7 @@ The VM takes from the record only bytes the interpreter does not write itself. E
 | bytes an external call changed | the `A` lines after it, and `S` bytes of a line the run had seen that differ from the C# memory | `takenBytes.call` |
 | bytes changed outside the interpreter before the run first touched the line (the engine between runs, or an external call of the run; the record cannot tell which) | `S` bytes of a line the run touches for the first time that differ from the C# memory | `takenBytes.outside` |
 | lines the VM never held (script code, blocks the engine loaded) | the `S` line, whole | `takenBytes.new` |
-| a call's or a poll's result | `C`'s `EAX`, `P`'s byte | `takenResults` |
+| a call's or a native handler's result | `C`'s `EAX`, `P`'s byte, `F`'s kind and value (the VM pushes it) | `takenResults` |
 | after a mismatch, the rest of that call | each line's last state in the call | `takenBytes.resync` |
 
 Everything the interpreter writes (PC, stack, levels, wait state, registers, variables) is computed and compared with
