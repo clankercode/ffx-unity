@@ -46,6 +46,10 @@ namespace FFXU.Runtime.UI
         public string PlaceDetail = "";
         /// <summary>The level path ("/map/klyt/klyt01/"), for the folder's name.</summary>
         public string Level = "";
+        /// <summary>The room of the key's frame: its map number, and the game's save-place number. A name that was still
+        /// being read in that frame is read for that place, with that room: the game can leave a room while the box is up
+        /// (an event's jump that was in flight).</summary>
+        public int Map = -1, PlaceIndex;
         public string Leader = "", Camera = "", Battle = "", Speed = "";
         public readonly List<string> Settings = new();
         /// <summary>The game-state snapshot: every section, as the F12 Snapshot page dumps it.</summary>
@@ -56,6 +60,8 @@ namespace FFXU.Runtime.UI
         /// <summary>One line each: made (with its name), or why not.</summary>
         public string QuickSave = "", LastSave = "";
         public bool HasScreenshot, HasMap;
+        /// <summary>The screenshot came back all dark (three read-backs of it did): the screen was dark, or its read-backs are.</summary>
+        public bool ScreenshotBlank;
         /// <summary>The files that were written (the report's "Files" part), filled while writing.</summary>
         public readonly List<string> Files = new();
     }
@@ -127,6 +133,12 @@ namespace FFXU.Runtime.UI
         /// <summary>"Kilika · Pilgrimage Road · map 65 `klyt01`": a report's one line for where the player is.</summary>
         internal static string Where(string? place, int map, string? level) => Join(PlaceName(place), RoomCode(map, level));
 
+        /// <summary>A report's "Where" line for where its place line comes from: the game's own place name and the level
+        /// path.</summary>
+        internal static string Detail(string? place, string? level) =>
+            (string.IsNullOrEmpty(place) ? "the game gives this spot no name" : $"the game's place name: \"{place}\"") +
+            (string.IsNullOrEmpty(level) ? "" : $", level `{level}`");
+
         /// <summary>
         /// The rail's lines. A 3D room: its name with the map number and code on the first line, the play time and the last
         /// save on the second, and its map. A 2D room: the same text, no map. A battle: "Battle" and the room it is in, no
@@ -154,6 +166,7 @@ namespace FFXU.Runtime.UI
             ScreenshotFile = "screenshot.png", MapFile = "map.png", QuickSaveFolder = "quick-save", LastSaveFolder = "last-save";
         public const string QuickSaveFolderLabel = "quick-save/", LastSaveFolderLabel = "last-save/";
         private const string ScreenshotLine = "`screenshot.png`: the game as it was in the frame the box opened (the box is not in it)";
+        private const string DarkScreenshotLine = "`screenshot.png`: all dark: the screen was dark in the frame the box opened, or its read-back came back so three times (the box is not in it)";
         private const string MapLine = "`map.png`: the room map as the Esc menu shows it (the leader, the exits)";
         private const string SnapshotLine = "`snapshot.txt`: the game-state snapshot, every section as the F12 Snapshot page dumps it";
         private const string LogLine = "`player-log-tail.txt`: the end of the player log";
@@ -298,7 +311,11 @@ namespace FFXU.Runtime.UI
                 if (d.Snapshot.Length != 0) { File.WriteAllText(Path.Combine(folder, SnapshotFile), d.Snapshot); files.Add(SnapshotLine); }
                 string? tail = Tail(logPath, 200, 64 * 1024);
                 if (tail != null) { File.WriteAllText(Path.Combine(folder, LogTailFile), tail); files.Add(LogLine); }
-                if (screenshot != null) { File.WriteAllBytes(Path.Combine(folder, ScreenshotFile), screenshot); files.Add(ScreenshotLine); }
+                if (screenshot != null)
+                {
+                    File.WriteAllBytes(Path.Combine(folder, ScreenshotFile), screenshot);
+                    files.Add(d.ScreenshotBlank ? DarkScreenshotLine : ScreenshotLine);
+                }
                 else files.Add("no screenshot: the player's capture of the frame did not arrive");
                 File.WriteAllText(Path.Combine(folder, MarkdownFile), Markdown(d), new UTF8Encoding(false));
             }

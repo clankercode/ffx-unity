@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using FFXU.Api;
 using FFXU.Runtime;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
+using Unity.Collections;
 using UnityEngine.InputSystem;
 
 namespace FFXU.Tests.EditMode
@@ -57,6 +59,19 @@ namespace FFXU.Tests.EditMode
             Assert.That(PauseInfo.RoomCode(4, null), Is.EqualTo("map 4"));
             Assert.That(PauseInfo.Clock(59), Is.EqualTo("00:59"));
             Assert.That(PauseInfo.Clock(3600), Is.EqualTo("1:00:00"));
+        }
+
+        [Test]
+        public void AReportSaysWhereItsPlaceLineComesFromAndKeepsTheRoomOfItsFrame()
+        {
+            Assert.That(PauseInfo.Detail("Kilika - Pilgrimage Road", "/map/klyt/klyt01/"),
+                Is.EqualTo("the game's place name: \"Kilika - Pilgrimage Road\", level `/map/klyt/klyt01/`"));
+            Assert.That(PauseInfo.Detail("", null), Is.EqualTo("the game gives this spot no name"));
+            // filed while an event's jump was in flight in a cutscene's room: the game reached the next room before the name came
+            var d = new BugReportData { Level = "/map/titl/titl02/", Map = 348 };
+            d.PlaceName = PauseInfo.Where("Zanarkand", d.Map, d.Level);
+            Assert.That(d.PlaceName, Is.EqualTo("Zanarkand · map 348 `titl02`"), "the key's frame's room, with the name read later");
+            Assert.That(d.PlaceName, Does.Contain(PauseInfo.RoomCode(d.Map, d.Level)), "what the self-check of a filed report looks for");
         }
 
         // ---- a report's folder and files ---------------------------------------------------------------------------------
@@ -144,6 +159,44 @@ namespace FFXU.Tests.EditMode
         }
 
         // ---- the key and the build ---------------------------------------------------------------------------------------
+
+        [Test]
+        public void AReportSaysWhenItsScreenshotIsDarkAndADarkReadBackIsToldFromAPicture()
+        {
+            using var black = new NativeArray<byte>(64 * 64 * 4, Allocator.Temp);
+            Assert.That(BugReports.Blank(black), Is.True, "nothing was read back");
+            var night = new NativeArray<byte>(64 * 64 * 4, Allocator.Temp);
+            try
+            {
+                for (int i = 0; i < night.Length; i += 4) { night[i] = 3; night[i + 1] = 3; night[i + 2] = 4; night[i + 3] = 255; }
+                Assert.That(BugReports.Blank(night), Is.True, "a dark screen");
+                for (int i = 0; i < night.Length; i++) night[i] = 40;
+                Assert.That(BugReports.Blank(night), Is.False, "a picture");
+            }
+            finally { night.Dispose(); }
+
+            var d = new BugReportData { Time = new DateTime(2026, 12, 6, 12, 0, 0), ScreenshotBlank = true };
+            string folder = Path.Combine(_root, "dark");
+            Assert.That(BugReportFiles.Write(folder, d, new List<(string, string)>(), new byte[] { 137, 80, 78, 71 }, null, null), Is.Null);
+            string files = File.ReadAllText(Path.Combine(folder, "report.md"));
+            Assert.That(files, Does.Contain("`screenshot.png`: all dark"));
+            Assert.That(files, Does.Not.Contain("the game as it was in the frame"));
+        }
+
+        [Test]
+        public void TheBugReportKeyIsAnsweredNotOpenedWhileTheGameHasNoPicture()
+        {
+            var s = new Snapshot();
+            Assert.That(BugReports.NoPicture(s), Is.False, "a room that is in");
+            foreach (var (level, mapChange, mapLoading, sceneLoading) in new[] { ("/map/bsil/bsil00/", true, false, false), ("/map/bsil/bsil00/", false, true, false),
+                ("/map/bsil/bsil00/", false, false, true), ("/map/titl/titl02/", false, false, false) })
+            {
+                s.World.Level = level; s.World.MapChange = mapChange; s.World.MapLoading = mapLoading; s.World.SceneLoading = sceneLoading;
+                Assert.That(BugReports.NoPicture(s), Is.True, $"{level} change {mapChange} loading {mapLoading} scene {sceneLoading}");
+            }
+            s.World.Level = "/2d/kami/kami01/";
+            Assert.That(BugReports.NoPicture(s), Is.False, "a 2D room is a room");
+        }
 
         [Test]
         public void TheBugReportKeyIsFree()
