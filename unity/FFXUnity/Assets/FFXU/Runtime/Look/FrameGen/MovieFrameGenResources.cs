@@ -51,6 +51,7 @@ namespace FFXU.Runtime.Looks.FrameGen
         public static readonly int IdOutputIsLinear = Shader.PropertyToID("_OutputIsLinear");
         public static readonly int IdScdThreshold = Shader.PropertyToID("_ScdThreshold");
         public static readonly int IdMadThreshold = Shader.PropertyToID("_MadThreshold");
+        public static readonly int IdScdMadMinThreshold = Shader.PropertyToID("_ScdMadMinThreshold");
 
         public static readonly int IdInputColor = Shader.PropertyToID("_InputColor");
         public static readonly int IdLumaCurr = Shader.PropertyToID("_LumaCurr");

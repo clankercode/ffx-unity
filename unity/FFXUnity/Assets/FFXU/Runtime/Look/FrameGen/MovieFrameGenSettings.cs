@@ -23,9 +23,14 @@ namespace FFXU.Runtime.Looks.FrameGen
         public const float DefaultScdThreshold = 0.45f;
 
         /// <summary>
-        /// Normalized frame-to-frame luma MAD threshold (0..1) paired with AMD's histogram divergence
-        /// so same-brightness shot cuts (e.g. close-ups) are always caught without false positives on
-        /// fast full-screen spray or leaping characters.
+        /// Minimum normalized luma MAD required alongside AMD's histogram KL divergence so highlight-bin
+        /// fluctuations (e.g. ocean spray clipping white) do not trigger false-positive cuts.
+        /// </summary>
+        public const float DefaultScdMadMinThreshold = 0.15f;
+
+        /// <summary>
+        /// Standalone normalized frame-to-frame luma MAD threshold (0..1) that catches hard cuts even when
+        /// two shots share similar luminance histograms.
         /// </summary>
         public const float DefaultMadThreshold = 0.24f;
 
@@ -97,11 +102,12 @@ namespace FFXU.Runtime.Looks.FrameGen
             float scdDivergence,
             float lumaMad,
             float scdThreshold = DefaultScdThreshold,
-            float madThreshold = DefaultMadThreshold)
+            float madThreshold = DefaultMadThreshold,
+            float scdMadMinThreshold = DefaultScdMadMinThreshold)
         {
             if (prevFrame < 0 || currFrame != prevFrame + 1) return true;
             if (float.IsNaN(scdDivergence) || float.IsNaN(lumaMad)) return true;
-            return scdDivergence > scdThreshold || lumaMad > madThreshold;
+            return (scdDivergence > scdThreshold && lumaMad > scdMadMinThreshold) || lumaMad > madThreshold;
         }
 
         /// <summary>

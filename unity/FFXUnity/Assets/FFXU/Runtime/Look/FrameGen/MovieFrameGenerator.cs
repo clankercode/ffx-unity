@@ -228,6 +228,7 @@ namespace FFXU.Runtime.Looks.FrameGen
             cmd.SetComputeFloatParam(ofCs, MovieFrameGenResources.IdInputIsLinear, colorIsLinear ? 1f : 0f);
             cmd.SetComputeFloatParam(ofCs, MovieFrameGenResources.IdScdThreshold, MovieFrameGenSettings.DefaultScdThreshold);
             cmd.SetComputeFloatParam(ofCs, MovieFrameGenResources.IdMadThreshold, MovieFrameGenSettings.DefaultMadThreshold);
+            cmd.SetComputeFloatParam(ofCs, MovieFrameGenResources.IdScdMadMinThreshold, MovieFrameGenSettings.DefaultScdMadMinThreshold);
 
             // 1. PrepareLuma (2x2 pixels per thread, 16x16 threads/group -> 32x32 px/group)
             cmd.SetComputeTextureParam(ofCs, MovieFrameGenResources.KPrepareLuma, MovieFrameGenResources.IdInputColor, currColor);

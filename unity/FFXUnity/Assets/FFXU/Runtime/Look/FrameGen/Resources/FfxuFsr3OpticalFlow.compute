@@ -53,6 +53,7 @@ uint _FrameIndex;
 float _InputIsLinear;
 float _ScdThreshold;
 float _MadThreshold;
+float _ScdMadMinThreshold;
 
 // Textures & buffers
 Texture2D<float4> _InputColor;
@@ -390,7 +391,7 @@ void ComputeLumaMad(uint3 lid : SV_GroupThreadID, uint localIdx : SV_GroupIndex)
         float denom = max(1.0, (float)(_LumaSize.x * _LumaSize.y) * 255.0);
         float mad = (_FrameIndex == 0u) ? 1.0 : ((float)total / denom);
         float scdVal = asfloat(_ScdOutput[SCD_SLOT_DIVERGENCE]);
-        uint isCut = (_FrameIndex == 0u || scdVal > _ScdThreshold || mad > _MadThreshold) ? 1u : 0u;
+        uint isCut = (_FrameIndex == 0u || (scdVal > _ScdThreshold && mad > _ScdMadMinThreshold) || mad > _MadThreshold) ? 1u : 0u;
         _ScdOutput[SCD_SLOT_LUMA_MAD] = asuint(mad);
         _ScdOutput[SCD_SLOT_IS_CUT] = isCut;
     }
