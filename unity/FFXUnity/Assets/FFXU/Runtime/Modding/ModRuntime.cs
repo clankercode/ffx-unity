@@ -7,6 +7,7 @@ using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime;
 using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Battle;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
 
@@ -108,7 +109,7 @@ namespace FFXU.Modding
             return _forcedOn.Value || _allowed.Value && UserSettings.Current.Mods;
         }
 
-        private void Update()
+        private void LateUpdate()
         {
             long bytes = Bytes();
             long began = Stopwatch.GetTimestamp();
@@ -218,6 +219,7 @@ namespace FFXU.Modding
             _state.Menu = s.Menus.MainMask != 0 || s.Menus.EscMenu || Ui.Instance is { Pause: { Blocking: true } };
             MapName(game, w, now);
             Party(game, s);
+            Battlers(s);
             _state.HasLeader = false;
             foreach (var a in s.Actors)
                 if (a.Player)
@@ -266,6 +268,41 @@ namespace FFXU.Modding
                     n++;
                 }
             if (_state.Party.Count > n) _state.Party.RemoveRange(n, _state.Party.Count - n);
+        }
+
+        /// <summary>Lane B92: the battle's active battlers (party, aeons and foes, including minions that clear +0xdd2).</summary>
+        private void Battlers(Snapshot s)
+        {
+            int n = 0;
+            var data = BattleData.Shared;
+            if (s.World.Battle && data.Available && data.View.InBattle)
+            {
+                var v = data.View;
+                var target = s.Menus.BattleTarget;
+                var text = data.Text;
+                for (int i = 0; i < v.BattlerCount; i++)
+                {
+                    var b = v.Battlers[i];
+                    if (!b.Monster && !b.Shown) continue;
+                    string name = text != null ? data.Name(s, text, b.Index) : "";
+                    bool targetable = v.BattleActive && (target.Open
+                        ? TargetList.IsTargetable(v, target, s.Battlers, b.Index)
+                        : !b.Dead && (b.Monster || b.Shown));
+                    var entry = new ModBattler
+                    {
+                        Index = b.Index,
+                        Name = name,
+                        Letter = data.Letter(b.Index),
+                        Enemy = b.Monster,
+                        Dead = b.Dead,
+                        Targetable = targetable,
+                    };
+                    if (n < _state.Battlers.Count) _state.Battlers[n] = entry;
+                    else _state.Battlers.Add(entry);
+                    n++;
+                }
+            }
+            if (_state.Battlers.Count > n) _state.Battlers.RemoveRange(n, _state.Battlers.Count - n);
         }
 
         private string MemberName(FfxGame game, int index, byte[] bytes)
