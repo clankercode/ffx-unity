@@ -55,3 +55,37 @@ pub unsafe extern "C" fn ffxu_fx_draw_owners(g: *mut Game, update: i64, out: *mu
         })
     }
 }
+
+/// Lane B110: bypasses the game's field-effect camera-frustum cull
+/// (`pppCheckViewCylinder`) while an FFXU camera mode is drawing (`on != 0`),
+/// or restores the game's own visibility test (`on == 0`, Game camera).
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_fx_set_cull_bypass(on: i32) {
+    crate::vfx_cull::set_bypass(on != 0);
+}
+
+/// Lane B110: how many `pppCheckViewCylinder` checks were bypassed since boot.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_fx_cull_bypassed() -> u64 {
+    crate::vfx_cull::bypassed()
+}
+
+/// Lane B110: the active map's field-program table (`g_FpData`) at `update`
+/// (or the newest stored update when `update < 0`), carrying each entry's
+/// source program index, live state flags, world position, and scale.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_fx_fp_entries(g: *mut Game, update: i64, out: *mut Buf) -> i32 {
+    unsafe {
+        with_game(g, |g| {
+            let owners = if update < 0 {
+                crate::fxowner::latest_owners()
+            } else {
+                u32::try_from(update).ok().and_then(crate::fxowner::owners)
+            };
+            let bytes = owners
+                .map(|o| crate::fxowner::encode_fp_entries(&o.fp_entries))
+                .unwrap_or_default();
+            held(g, out, bytes)
+        })
+    }
+}

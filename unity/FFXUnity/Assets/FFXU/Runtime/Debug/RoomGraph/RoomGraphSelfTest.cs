@@ -29,8 +29,7 @@ namespace FFXU.Runtime.DebugTools
         private const double LoadLimit = 25.0;
         private const int PanMeasureFrames = 90;
 
-        private Keyboard? _keys;
-        private Gamepad? _pad;
+        private readonly SelfTestInput _input = new SelfTestInput();
         private bool _finished;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -42,57 +41,19 @@ namespace FFXU.Runtime.DebugTools
 
         private void Start() => StartCoroutine(Run());
 
-        private void OnDestroy() => RemoveVirtualPad();
+        private void OnDestroy() => _input.Dispose();
 
         private static void Say(string what) => Debug.Log($"ffx selftest room-graph: {what}");
 
-        private void Press(params Key[] keys)
-        {
-            if (_keys == null)
-            {
-                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
-                _keys = InputSystem.AddDevice<Keyboard>();
-            }
-            _keys.MakeCurrent();
-            InputSystem.QueueStateEvent(_keys, new KeyboardState(keys));
-        }
+        private void Press(params Key[] keys) => _input.Press(keys);
 
-        private IEnumerator Tap(Key key)
-        {
-            Press(key);
-            for (int i = 0; i < 3; i++) yield return null;
-            Press();
-            for (int i = 0; i < 3; i++) yield return null;
-        }
+        private IEnumerator Tap(Key key) => _input.Tap(key);
 
-        private void SendPad(GamepadState state)
-        {
-            if (_pad == null)
-            {
-                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
-                _pad = InputSystem.AddDevice<Gamepad>();
-            }
-            _pad.MakeCurrent();
-            InputSystem.QueueStateEvent(_pad, state);
-        }
+        private void SendPad(GamepadState state) => _input.SendPad(state);
 
-        private IEnumerator TapPad(GamepadButton button)
-        {
-            SendPad(new GamepadState().WithButton(button));
-            for (int i = 0; i < 3; i++) yield return null;
-            SendPad(new GamepadState());
-            for (int i = 0; i < 3; i++) yield return null;
-        }
+        private IEnumerator TapPad(GamepadButton button) => _input.TapPad(button);
 
-        private void RemoveVirtualPad()
-        {
-            if (_pad != null)
-            {
-                InputSystem.QueueStateEvent(_pad, new GamepadState());
-                InputSystem.RemoveDevice(_pad);
-                _pad = null;
-            }
-        }
+        private void RemoveVirtualPad() => _input.RemovePad();
 
         private static bool Ready() =>
             GameHost.Instance is { Started: true } host && !host.StartupPackPending && host.View.Current is { } s
@@ -518,17 +479,17 @@ namespace FFXU.Runtime.DebugTools
             // 2. Right stick pan + trigger zoom + West (Fit) + R3 (Current).
             Vector2 panBefore = graph.Pan;
             SendPad(new GamepadState { rightStick = new Vector2(0.9f, 0f) });
-            for (int i = 0; i < 8; i++) yield return null;
+            yield return _input.WaitSeconds(0.18);
             SendPad(new GamepadState());
-            for (int i = 0; i < 2; i++) yield return null;
+            yield return _input.WaitSeconds(SelfTestInput.DefaultReleaseSeconds);
             if (Vector2.Distance(graph.Pan, panBefore) < 5f)
             { Finish(false, $"right stick did not pan camera ({panBefore} -> {graph.Pan})"); yield break; }
 
             float zoomBefore = graph.Zoom;
             SendPad(new GamepadState { rightTrigger = 0.95f });
-            for (int i = 0; i < 10; i++) yield return null;
+            yield return _input.WaitSeconds(0.22);
             SendPad(new GamepadState());
-            for (int i = 0; i < 2; i++) yield return null;
+            yield return _input.WaitSeconds(SelfTestInput.DefaultReleaseSeconds);
             if (graph.Zoom <= zoomBefore * 1.04f)
             { Finish(false, $"right trigger did not zoom in ({zoomBefore:F3} -> {graph.Zoom:F3})"); yield break; }
 
@@ -546,9 +507,9 @@ namespace FFXU.Runtime.DebugTools
             // Move back to neighbour via left stick (negate screen Y for pad stick Y).
             Vector2 stickDir = new Vector2(pick.Dir.x, -pick.Dir.y);
             SendPad(new GamepadState { leftStick = stickDir });
-            for (int i = 0; i < 4; i++) yield return null;
+            yield return _input.WaitSeconds(SelfTestInput.DefaultHoldSeconds);
             SendPad(new GamepadState());
-            for (int i = 0; i < 3; i++) yield return null;
+            yield return _input.WaitUntil(() => graph.CursorMap == pick.TargetMap, 1.0);
             if (graph.CursorMap != pick.TargetMap)
             { Finish(false, $"left stick did not select #{pick.TargetMap} (got {graph.CursorMap})"); yield break; }
 
@@ -621,6 +582,7 @@ namespace FFXU.Runtime.DebugTools
         {
             if (_finished) return;
             _finished = true;
+            _input.Dispose();
             if (pass) Debug.Log($"ffx selftest room-graph PASS: {detail}");
             else Debug.LogError($"ffx selftest room-graph FAIL: {detail}");
 #if !UNITY_EDITOR

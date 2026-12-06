@@ -5,7 +5,6 @@ using System.IO;
 using FFXU.Runtime.UI;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.InputSystem.LowLevel;
 
 namespace FFXU.Runtime.DebugTools
 {
@@ -23,7 +22,7 @@ namespace FFXU.Runtime.DebugTools
     internal sealed class LauncherSelfTest : MonoBehaviour
     {
         private const double StepLimit = 5;
-        private Keyboard? _keys;
+        private readonly SelfTestInput _input = new SelfTestInput();
         private bool _finished;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -34,26 +33,9 @@ namespace FFXU.Runtime.DebugTools
 
         private void Start() => StartCoroutine(Run());
 
+        private void OnDestroy() => _input.Dispose();
+
         private static void Say(string what) => Debug.Log($"ffx selftest debug-launcher: {what}");
-
-        private void Press(params Key[] keys)
-        {
-            if (_keys == null)
-            {
-                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
-                _keys = InputSystem.AddDevice<Keyboard>();
-            }
-            _keys.MakeCurrent();
-            InputSystem.QueueStateEvent(_keys, new KeyboardState(keys));
-        }
-
-        private IEnumerator Tap(Key key)
-        {
-            Press(key);
-            for (int i = 0; i < 3; i++) yield return null;
-            Press();
-            for (int i = 0; i < 3; i++) yield return null;
-        }
 
         private static bool Ready() =>
             GameHost.Instance is { Started: true } host && !host.StartupPackPending && host.View.Current is { } s
@@ -90,13 +72,8 @@ namespace FFXU.Runtime.DebugTools
 
             // ~ opens the launcher; the game gets none of it
             Say($"in the field (map {host.View.Current!.World.Map}); pressing ~");
-            yield return Tap(Key.Backquote);
-            double began = Time.realtimeSinceStartupAsDouble;
-            while (!launcher.IsOpen)
-            {
-                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "~ did not open the launcher"); yield break; }
-                yield return null;
-            }
+            yield return _input.TapAndWait(Key.Backquote, () => launcher.IsOpen, StepLimit);
+            if (!launcher.IsOpen) { Finish(false, "~ did not open the launcher"); yield break; }
             if (!host.Captured) { Finish(false, "the launcher is open but the game still gets the player's input"); yield break; }
             if (!GameInput.OwnKey(Key.Backquote)) { Finish(false, "~ is not withheld from the game"); yield break; }
             Say($"ok   ~ opened the launcher ({launcher.RowCount} entries; input held: {host.Captured})");
@@ -104,36 +81,18 @@ namespace FFXU.Runtime.DebugTools
             foreach (var id in new[] { "developer", "operations", "room-map", "fps-hud", "frame-times", "test-helper" })
                 if (LauncherEntries.Find(id) == null) { Finish(false, $"the launcher has no '{id}' entry"); yield break; }
             yield return Shot(shots, "launcher.png");
-            yield return Tap(Key.Backquote);
-            began = Time.realtimeSinceStartupAsDouble;
-            while (launcher.IsOpen)
-            {
-                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "a second ~ did not close the launcher"); yield break; }
-                yield return null;
-            }
-            began = Time.realtimeSinceStartupAsDouble;
-            while (DebugLauncher.Open)
-            {
-                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "the launcher kept the input after closing"); yield break; }
-                yield return null;
-            }
+            yield return _input.TapAndWait(Key.Backquote, () => !launcher.IsOpen, StepLimit);
+            if (launcher.IsOpen) { Finish(false, "a second ~ did not close the launcher"); yield break; }
+            yield return _input.WaitUntil(() => !DebugLauncher.Open, StepLimit);
+            if (DebugLauncher.Open) { Finish(false, "the launcher kept the input after closing"); yield break; }
             Say("ok   a second ~ closed it and the input went back to the game");
-            yield return Tap(Key.Backquote);
-            began = Time.realtimeSinceStartupAsDouble;
-            while (!launcher.IsOpen)
-            {
-                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "a third ~ did not open the launcher"); yield break; }
-                yield return null;
-            }
+            yield return _input.TapAndWait(Key.Backquote, () => launcher.IsOpen, StepLimit);
+            if (!launcher.IsOpen) { Finish(false, "a third ~ did not open the launcher"); yield break; }
 
             // its Test helper entry opens the helper on the Cloisters tab
             if (!launcher.Choose("test-helper")) { Finish(false, "no Test helper entry"); yield break; }
-            began = Time.realtimeSinceStartupAsDouble;
-            while (!helper.IsOpen)
-            {
-                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "the Test helper entry did not open the helper"); yield break; }
-                yield return null;
-            }
+            yield return _input.WaitUntil(() => helper.IsOpen, StepLimit);
+            if (!helper.IsOpen) { Finish(false, "the Test helper entry did not open the helper"); yield break; }
             if (launcher.IsOpen) { Finish(false, "the launcher stayed open under the helper"); yield break; }
             if (!helper.SelectTab(CloisterTab.Name)) { Finish(false, "the helper has no Cloisters tab"); yield break; }
             Say("ok   the Test helper opened on its Cloisters tab");
@@ -195,6 +154,7 @@ namespace FFXU.Runtime.DebugTools
         {
             if (_finished) return;
             _finished = true;
+            _input.Dispose();
             if (pass) Debug.Log($"ffx selftest debug-launcher PASS: {detail}");
             else Debug.LogError($"ffx selftest debug-launcher FAIL: {detail}");
 #if !UNITY_EDITOR

@@ -41,6 +41,9 @@ namespace FFXU.Runtime.UI.Battle
             int length = game == null ? 0 : game.BattleView(ref _bytes);
             Available = length > 0 && View.Parse(_bytes, length);
             if (!Available) View.Clear();
+            // lane B107: the pending spoil models come from their own call, never from the view's bytes
+            View.SpoilModelCount = Available && View.InBattle && game != null
+                ? Math.Min(game.BattleSpoilModels(View.SpoilModels), BattleView.MaxSpoilModels) : 0;
             int sensorLen = game == null ? 0 : game.BattleSensor(ref _sensorBytes);
             if (sensorLen <= 0 || !Sensor.Parse(_sensorBytes, sensorLen)) Sensor.Clear();
             if (!ReferenceEquals(_language, text.Language)) { _language = text.Language; Forget(); }

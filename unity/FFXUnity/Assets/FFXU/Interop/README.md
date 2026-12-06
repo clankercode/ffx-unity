@@ -105,7 +105,12 @@ request returns the authoritative gil plus one. N1 currently grants one update
 to run a job, publishes the result in the next snapshot, and parks again. `CloseUnexpectedPcMenu` is a
 recovery request, not a way to operate the original menu. `ShopState` (`ffxu_shop_state`,
 `FfxGame.Shop.cs`, `native/include/ffx_unity_shop.h`) copies the active item or weapon/armour shop's
-`"FXSH"` v1 snapshot into a caller-reused buffer (zero work while no shop is open). The native library
-exports 178 `ffxu_*` symbols at this revision (`nm -D`).
+`"FXSH"` v1 snapshot into a caller-reused buffer (zero work while no shop is open). `FormationState`
+(`ffxu_formation_state`, `FfxGame.Formation.cs`, `native/include/ffx_unity_formation.h`) copies the
+Triangle-menu Formation page's 192-byte `"FXFM"` v1 snapshot into a caller-reused buffer (lock-free,
+zero work while Formation is closed). `WeaponModel`
+(`ffxu_weapon_model`, `FfxGame.Content.cs`, `native/include/ffx_unity_classic.h`) maps a piece of gear's
+`w_name` + owner record to its `chr/wep/wNNN` 3D model number (zero when none). The native library
+exports 185 `ffxu_*` symbols at this revision (`nm -D`).
 
 Before game start, `CheckInstallation` (`ffxu_game_check`) and `OpenClassicForSetup` run on a worker without a game handle; the check callback reports SHA-256 bytes on that worker. `ClassicRecentJson` (`ffxu_classic_recent`, `abi/import_recent.rs`) lists the latest classic imports and their state for the loading screen; any thread.
