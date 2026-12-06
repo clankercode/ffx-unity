@@ -850,7 +850,7 @@ Each report is one folder under the data folder (`--data-dir`, else `FFXU_DATA_D
 - `screenshot.png`: the game as it was in the frame the box opened in (the box is not in it), with the UI.
 - `map.png`: the room map as the Esc menu shows it (none in a 2D room or a battle).
 - `snapshot.txt`: the game-state snapshot, every section as the F12 Snapshot page dumps it, with every record and up to 500 lines a section.
-- `player-log-tail.txt`: the last 200 lines of the player log.
+- `player-log-tail.txt`: the end of the player log: its last 1,500 lines within 1 MiB, with a line the game logged over and over said once, where it first came, with how many more times it came (one engine warning is logged about 65 times a second at the moment, and was 397 of a report's 400 lines).
 - `quick-save/`: a quick save made with the report where the game allows one; elsewhere `report.md` says why not (a battle, a cutscene, a menu; Anywhere saves off).
 - `last-save/`: a copy of the save file written last (an autosave, a numbered slot or a quick save of either book), found before the report's own quick save.
 

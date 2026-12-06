@@ -166,7 +166,9 @@ namespace FFXU.Runtime.UI
         public const string Root = "reports";
         public const string MarkdownFile = "report.md", SnapshotFile = "snapshot.txt", LogTailFile = "player-log-tail.txt",
             ScreenshotFile = "screenshot.png", MapFile = "map.png", QuickSaveFolder = "quick-save", LastSaveFolder = "last-save";
-        private const int TailLines = 400, TailBytes = 256 * 1024, TailRepeat = 6;
+        // the tail's window is wide because one line can be most of it (the shadows log theirs about 65 times a second: of 400
+        // lines, 395 were theirs, and 5 lines of log were left once it was said once)
+        private const int TailLines = 1500, TailBytes = 1024 * 1024, TailRepeat = 6;
         public const string QuickSaveFolderLabel = "quick-save/", LastSaveFolderLabel = "last-save/";
         private const string ScreenshotLine = "`screenshot.png`: the game as it was in the frame the box opened (the box is not in it)";
         private const string DarkScreenshotLine = "`screenshot.png`: all dark: the screen was dark in the frame the box opened, or its read-back came back so three times (the box is not in it)";
