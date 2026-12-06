@@ -81,6 +81,11 @@ namespace FFXU.Runtime
         private Task<SaveEntry?>? _quick;
         private Task<(string File, string Thumbnail, string Text)?>? _lastSave;
         private Task<byte[]?>? _map;
+        // Lane B129: map still read-back deferred to the frame after DrawStill (as ReadShots does), avoiding same-frame GPU flushes.
+        private (int Frame, RenderTexture Texture, TaskCompletionSource<byte[]?> Done)? _mapRead;
+        internal static bool MapReadPending => Instance != null && Instance._mapRead.HasValue;
+        /// <summary>Lane B129: an asynchronous GPU read-back is requested only on a frame after the target was drawn.</summary>
+        internal static bool ReadyForReadback(int drawnFrame, int nowFrame) => nowFrame > drawnFrame;
         // pictures of the screen: each asked for in one frame (into a render texture) and read back in the next
         private readonly List<(int Frame, RenderTexture Texture, TaskCompletionSource<byte[]?> Asked, bool Before)> _shots = new(2);
         private Task<byte[]?>? _shot, _boxShot;
@@ -183,6 +188,7 @@ namespace FFXU.Runtime
             if (_measuring) Sample();
             if (_warmUntil >= 0 && Time.frameCount >= _warmUntil) EndWarm();
             if (_shots.Count != 0) ReadShots();
+            if (_mapRead.HasValue) ReadMap();
             var host = GameHost.Instance;
             if (host == null || host.Game is not { } game)
             {
@@ -292,6 +298,14 @@ namespace FFXU.Runtime
                 RenderTexture.ReleaseTemporary(texture);
             }
             _shots.Clear();
+            DropMapRead();
+        }
+
+        private void DropMapRead()
+        {
+            if (!_mapRead.HasValue) return;
+            _mapRead.Value.Done.TrySetResult(null);
+            _mapRead = null;
         }
 
         // ---- open ---------------------------------------------------------------------------------------------------------
@@ -588,8 +602,8 @@ namespace FFXU.Runtime
         private static double Ms(long ticks) => ticks * 1000d / Stopwatch.Frequency;
 
         /// <summary>
-        /// The room map still, read back and encoded as PNG on a worker; null (the task, and its result) when the room has
-        /// no map (a 2D room, a battle).
+        /// The room map still, drawn now and queued for asynchronous GPU read-back on the next frame (<see cref="ReadMap"/>),
+        /// then encoded as PNG on a worker; null (the task, and its result) when the room has no map (a 2D room, a battle).
         /// </summary>
         private Task<byte[]?>? MapPicture()
         {
@@ -600,12 +614,31 @@ namespace FFXU.Runtime
             var map = RoomMap.MapView.Instance?.DrawStill(across, down, UI.Ui.Instance?.PanelScale ?? 1f);
             if (map == null) return null;
             var done = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!SystemInfo.supportsAsyncGPUReadback) { done.SetResult(null); return done.Task; }
+            DropMapRead();
+            _mapRead = (Time.frameCount, map, done);
+            return done.Task;
+        }
+
+        /// <summary>Lane B129: the frame after <see cref="MapPicture"/> drew the room map still, requests its GPU read-back.</summary>
+        private void ReadMap()
+        {
+            if (!_mapRead.HasValue) return;
+            var (frame, map, done) = _mapRead.Value;
+            if (!ReadyForReadback(frame, Time.frameCount)) return;
+            _mapRead = null;
+            if (done.Task.IsCompleted || map == null || !map.IsCreated())
+            {
+                done.TrySetResult(null);
+                return;
+            }
             int width = map.width, height = map.height;
             AsyncGPUReadback.Request(map, 0, TextureFormat.RGBA32, result =>
             {
                 if (result.hasError) { done.TrySetResult(null); return; }
-                var pixels = new byte[result.GetData<byte>().Length];
-                result.GetData<byte>().CopyTo(pixels);
+                var data = result.GetData<byte>();
+                var pixels = new byte[data.Length];
+                data.CopyTo(pixels);
                 _ = Task.Run(() =>
                 {
                     byte[]? png = null;
@@ -619,7 +652,6 @@ namespace FFXU.Runtime
                     done.TrySetResult(png);
                 });
             });
-            return done.Task;
         }
 
         private void Show()
@@ -710,6 +742,7 @@ namespace FFXU.Runtime
             _dumpIndex = 0;
             if (_selfTest != 0) { Fail("the box was cancelled"); return; }
             DropShot(); // the folder is made only when the report is written: nothing is on disk yet
+            DropMapRead();
             Debug.Log("ffx: report: cancelled; nothing is kept");
         }
 

@@ -209,6 +209,7 @@ namespace FFXU.Runtime.RoomMap
                 // lane B111 (pause-info): an automated run shows no minimap, but the Esc menu's still of the room needs the
                 // room read: from the menu's first open on it is, and nothing else of the map runs
                 if (_roomWanted) LoadRoom(game, s);
+                _renderer?.TickFilmProbes();
                 KeepStill();
                 return;
             }
@@ -223,6 +224,7 @@ namespace FFXU.Runtime.RoomMap
             bool menu = ui != null && ui.Pause.Blocking || s.Menus.EscMenu;
 
             LoadRoom(game, s);
+            _renderer.TickFilmProbes();
             KeepStill(); // lane B111
             Place(game, s);
             UpdateRoomId();
@@ -626,7 +628,8 @@ namespace FFXU.Runtime.RoomMap
         /// </summary>
         private void KeepStill()
         {
-            if (!_roomReady || StillSize == null) return;
+            if (!_roomReady || StillSize == null || BugReports.MapReadPending) return;
+            if (_renderer != null && _renderer.FilmProbesPending) return;
             int width = Screen.width, height = Screen.height;
             float scale = StillScale?.Invoke() ?? 1f;
             if (_stillChecks == 0)
