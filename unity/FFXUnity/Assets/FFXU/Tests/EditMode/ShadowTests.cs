@@ -271,6 +271,7 @@ public sealed class ShadowTests
         Assert.That(cs.Glyphs(bytes), Is.EqualTo("x{09:30}{10:ff}{0a:41}{01}{{"));
         Assert.That(cs.Decode(new byte[] { 0x09, 0x30 }), Is.EqualTo("{09:30}"));
         Assert.That(cs.Display(new byte[] { 0x0a, 0x41 }), Is.EqualTo("{color:41}"));
+        Assert.That(cs.Display(new byte[] { 0x09, 0x34, 0x13, 0x30, 0x19, 0x31 }), Is.EqualTo("{wait:4}{name:Tidus}{macro:6:1}"));
     }
 
     [Test]
@@ -309,6 +310,35 @@ public sealed class ShadowTests
         }
         Assert.That(r.Missing, Is.EqualTo(1));
         Assert.That(r.Fields["roomScript.workers"].FirstMissing!.Reason, Does.Contain("not yet"));
+    }
+
+    [Test]
+    public void TheRoomCheckpointDoesNotPairScriptsAcrossRooms()
+    {
+        var r = new ShadowReport();
+        var fake = new Fake
+        {
+            Disasm = "{\"ready\":true,\"battle\":false,\"map\":348,\"event\":\"other00\",\"source\":\""
+                + FFXU.Game.Atel.GameData.EventPrefix + "xx/other00/other00.ebp\",\"workers\":[]}",
+        };
+        var c = new ShadowContext(r, new ShadowSources(_ => throw new Exception("must not read mismatched room")), fake);
+        var cp = new RoomScriptCheckpoint();
+        var s = new Snapshot { Update = 1 };
+        s.World.Map = 10; s.World.Event = "aa/aaaa00";
+        c.Snapshot = s;
+        Assert.That(cp.Observe(c), Is.False, "mismatched live room must wait, not compare");
+        Assert.That((r.Checks, r.Mismatches, r.Missing), Is.EqualTo((0, 0, 0)));
+        Assert.That(RoomScriptCheckpoint.SameEvent("aa/aaaa00", "aaaa00"), Is.True);
+        Assert.That(RoomScriptCheckpoint.SameEvent("aa/aaaa00.ebp", "AAAA00"), Is.True);
+        Assert.That(RoomScriptCheckpoint.SameEvent("aa/aaaa00", "other00"), Is.False);
+        var same = new AtelScriptData(true, false, 10, "aa/aaaa00", "", "", "mem", 0, -1, 0, "", Array.Empty<AtelControllerInfo>(), Array.Empty<AtelWorkerData>());
+        var otherMap = new AtelScriptData(true, false, 20, "aa/aaaa00", "", "", "mem", 0, -1, 0, "", Array.Empty<AtelControllerInfo>(), Array.Empty<AtelWorkerData>());
+        var otherEv = new AtelScriptData(true, false, 10, "bb/bbbb00", "", "", "mem", 0, -1, 0, "", Array.Empty<AtelControllerInfo>(), Array.Empty<AtelWorkerData>());
+        var inBattle = new AtelScriptData(true, true, 10, "aa/aaaa00", "", "", "mem", 0, -1, 0, "", Array.Empty<AtelControllerInfo>(), Array.Empty<AtelWorkerData>());
+        Assert.That(RoomScriptCheckpoint.MemoryMatchesRoom(10, "aaaa00", same), Is.True);
+        Assert.That(RoomScriptCheckpoint.MemoryMatchesRoom(10, "aaaa00", otherMap), Is.False);
+        Assert.That(RoomScriptCheckpoint.MemoryMatchesRoom(10, "aaaa00", otherEv), Is.False);
+        Assert.That(RoomScriptCheckpoint.MemoryMatchesRoom(10, "aaaa00", inBattle), Is.False);
     }
 
     [Test]

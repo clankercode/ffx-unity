@@ -21,6 +21,7 @@ namespace FFXU.Shadow
         public const int ReadyLimit = 90;
 
         private string _done = "";
+        private string _doneSource = "";
         private string _waiting = "";
         private uint _since;
 
@@ -36,21 +37,33 @@ namespace FFXU.Shadow
             var at = new ShadowSample(c.Update, Id, "map " + key);
             if (c.Native == null)
             {
-                Done(c, key);
+                Done(c, key, "");
                 c.Report.MissingSample(at, "workers", "no native game");
                 return true;
             }
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var archive = AtelScriptData.ParseJson(c.Native.AtelDisasm(""));
             double nativeMs = sw.Elapsed.TotalMilliseconds;
-            if (archive is not { Ready: true } || !archive.Source.StartsWith(Game.Atel.GameData.EventPrefix, StringComparison.Ordinal))
+            bool ready = archive is { Ready: true, Battle: false }
+                && archive.Source.StartsWith(Game.Atel.GameData.EventPrefix, StringComparison.Ordinal);
+            bool matchesRoom = ready && SameEvent(w.Event, archive!.Event);
+            if (!matchesRoom)
             {
                 if (c.Update - _since < ReadyLimit) return false;
-                Done(c, key);
-                c.Report.MissingSample(at, "workers", "B68 named no archive script: " + (archive?.Reason ?? "no answer"));
+                Done(c, key, "");
+                string why = ready
+                    ? $"B68's live script ({archive!.Event}) did not match snapshot event ({w.Event})"
+                    : "B68 named no archive script: " + (archive?.Reason ?? "no answer");
+                c.Report.MissingSample(at, "workers", why);
                 return true;
             }
-            Done(c, key);
+            if (archive!.Source == _doneSource)
+            {
+                _done = key;
+                _waiting = "";
+                return false;
+            }
+            Done(c, key, archive.Source);
             at = new ShadowSample(c.Update, Id, archive.Source);
             ScriptFile file;
             sw.Restart();
@@ -71,18 +84,44 @@ namespace FFXU.Shadow
                 "roomScript {0}: native disassembly {1:0.#} ms + controller 0 {2:0.#} ms, C# read and parse {3:0.#} ms, compare {4:0.#} ms",
                 archive.Source, nativeMs, memoryMs, readMs, compareMs));
             if (memory is { Ready: true })
-                CompareWorkers(c.Report, at, "memory.", file.Script, memory);
+            {
+                if (MemoryMatchesRoom(w.Map, archive.Event, memory))
+                    CompareWorkers(c.Report, at, "memory.", file.Script, memory);
+                else
+                    c.Report.MissingSample(at, "memory.workers",
+                        $"room changed before controller 0 was read (got {(memory.Battle ? "battle" : $"{memory.Map}/{memory.Event}")})");
+            }
             else
                 c.Report.MissingSample(at, "memory.workers", "controller 0 not readable: " + (memory?.Reason ?? "no answer"));
             return true;
         }
 
-        private void Done(ShadowContext c, string key)
+        private void Done(ShadowContext c, string key, string source)
         {
             _done = key;
+            _doneSource = source;
             _waiting = "";
             c.Report.Ran(Id);
         }
+
+        /// <summary>Event file stem (matches native <c>resolve_event_script</c>: after the last slash, without <c>.ebp</c>).</summary>
+        public static string EventStem(string ev)
+        {
+            int slash = ev.LastIndexOf('/');
+            string name = slash >= 0 ? ev.Substring(slash + 1) : ev;
+            return name.EndsWith(".ebp", StringComparison.OrdinalIgnoreCase) ? name.Substring(0, name.Length - 4) : name;
+        }
+
+        /// <summary>Whether two event names (raw <c>bs/bsil0000</c> or stem <c>bsil0000</c>) name the same script.</summary>
+        public static bool SameEvent(string a, string b)
+        {
+            string sa = EventStem(a), sb = EventStem(b);
+            return sa.Length > 0 && string.Equals(sa, sb, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>Whether controller 0's live memory read still belongs to the snapshot's map and archive's event.</summary>
+        public static bool MemoryMatchesRoom(ushort map, string archiveEvent, AtelScriptData memory) =>
+            memory.Ready && !memory.Battle && memory.Map == map && SameEvent(memory.Event, archiveEvent);
 
         public void Finish(ShadowContext c) { }
 
