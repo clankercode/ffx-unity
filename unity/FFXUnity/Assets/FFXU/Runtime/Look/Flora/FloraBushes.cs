@@ -57,7 +57,9 @@ namespace FFXU.Runtime.Looks.Flora
             _fernMesh = FullFernMesh();
         }
 
-        public void Build(IReadOnlyList<FoliageRules.PlantIsland> islands, bool highQuality, Func<Vector3, bool>? onGround = null)
+        public void Build(IReadOnlyList<FoliageRules.PlantIsland> islands, bool highQuality,
+            Func<Vector3, bool>? onGround = null, Func<Vector3, float?>? groundHeight = null,
+            Action<FoliageRules.PlantIsland, string, Vector3?>? onAudit = null)
         {
             Clear();
             if (islands == null || islands.Count == 0) return;
@@ -69,26 +71,36 @@ namespace FFXU.Runtime.Looks.Flora
             for (int i = 0; i < islands.Count && bushes.Count + ferns.Count < limit; i++)
             {
                 var isl = islands[i];
-                if (isl.UnderWater) continue;
+                if (isl.UnderWater) { onAudit?.Invoke(isl, "underwater", null); continue; }
+                // lane B100: only green leaf/grass islands anchor 3D bushes & ferns — never palm/thatch fronds or coral
+                if (isl.Kind != FoliageKind.Leaf && isl.Kind != FoliageKind.Grass) { onAudit?.Invoke(isl, "kind:" + isl.Kind, null); continue; }
                 float hM = isl.HeightWorld * .1f, wM = isl.WidthWorld * .1f;
                 // ground-level bushes and ferns only (0.4 m .. 4.2 m tall); reject mid-air palm crowns & tree canopies
-                if (hM < .40f || hM > 4.2f || wM < .28f || wM > 5.8f) continue;
-                if (onGround != null && !onGround(isl.Anchor)) continue;
-                var cell = (Mathf.RoundToInt(isl.Anchor.x * .08f), Mathf.RoundToInt(isl.Anchor.y * .08f), Mathf.RoundToInt(isl.Anchor.z * .08f));
-                if (!seen.Add(cell)) continue;
+                if (hM < .40f || hM > 4.2f || wM < .28f || wM > 5.8f) { onAudit?.Invoke(isl, "size", null); continue; }
+                var pos = isl.Anchor;
+                if (groundHeight != null)
+                {
+                    var gy = groundHeight(pos);
+                    if (!gy.HasValue) { onAudit?.Invoke(isl, "no-solid-ground", null); continue; }
+                    pos.y = Mathf.Min(pos.y, gy.Value);
+                }
+                if (onGround != null && !onGround(pos)) { onAudit?.Invoke(isl, "off-walk-ground", null); continue; }
+                var cell = (Mathf.RoundToInt(pos.x * .08f), Mathf.RoundToInt(pos.y * .08f), Mathf.RoundToInt(pos.z * .08f));
+                if (!seen.Add(cell)) { onAudit?.Invoke(isl, "dedup", null); continue; }
                 bool isFern = isl.Kind == FoliageKind.Grass || (hM < 1.8f && isl.Triangles <= 16);
                 float rad = Mathf.Clamp(isl.WidthWorld * .30f, 2.0f, 9.5f);
                 float h = Mathf.Clamp(isl.HeightWorld * .55f, 2.2f, 10.0f);
                 float stiff = Mathf.Clamp(hM * .14f, .12f, .46f);
                 var a = new Anchor
                 {
-                    Position = isl.Anchor,
+                    Position = pos,
                     Seed = isl.Seed,
                     Scale = new Vector3(rad, h, stiff),
                     Kind = isFern ? 1f : 0f,
                     Colour = isl.Colour,
                 };
                 if (isFern) ferns.Add(a); else bushes.Add(a);
+                onAudit?.Invoke(isl, isFern ? "placed-fern" : "placed-bush", pos);
             }
 
             var all = new List<Anchor>(bushes.Count + ferns.Count);

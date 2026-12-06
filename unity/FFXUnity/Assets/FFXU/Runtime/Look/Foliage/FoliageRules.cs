@@ -35,6 +35,11 @@ namespace FFXU.Runtime.Looks.Foliage
         public float GreenShare, YellowGreenShare;
         /// <summary>The kept texels' mean colour's saturation (0..1) and mean sRGB channels (0..1).</summary>
         public float Saturation, MeanR, MeanG, MeanB;
+        /// <summary>
+        /// Share of texture luminance variance explained by horizontal rows or vertical columns (0..1).
+        /// Organic soil/grass noise is low (&lt;= 0.35); made rugs, mats, striped awnings, and planks score high (&gt;= 0.45).
+        /// </summary>
+        public float AxisStructure;
         /// <summary>The area-weighted share of the material's faces that stand upright (a level normal).</summary>
         public float UprightShare;
         /// <summary>The height of the material's geometry, metres (the game's map units).</summary>
@@ -53,7 +58,8 @@ namespace FFXU.Runtime.Looks.Foliage
     {
         public const float MinCutShare = .15f, MinRagged = 3, MinGreenish = .35f, GrassUpright = .6f, GrassGreenish = .6f,
             GrassMaxHeight = 4.5f, FrondSaturation = .25f, SeaPlantSaturation = .18f, SeaPlantGreenish = .25f,
-            GroundGreenish = .45f, GroundGreen = .15f, GroundSaturation = .35f, GroundMaxUpright = .35f;
+            GroundGreenish = .45f, GroundGreen = .15f, GroundSaturation = .35f, GroundMaxUpright = .35f,
+            GroundMaxAxisStructure = .42f;
 
         public static FoliageKind Classify(in FoliageMeasures m)
         {
@@ -66,7 +72,9 @@ namespace FFXU.Runtime.Looks.Foliage
             if (m.UnderWater && m.Cut && m.CutShare > MinCutShare && m.Ragged > MinRagged
                 && (m.Saturation > SeaPlantSaturation || m.YellowGreenShare > SeaPlantGreenish))
                 return FoliageKind.SeaPlant;
-            if (!m.Cut && m.YellowGreenShare > GroundGreenish && m.GreenShare > GroundGreen && m.Saturation > GroundSaturation && m.UprightShare < GroundMaxUpright)
+            if (!m.Cut && m.YellowGreenShare > GroundGreenish && m.GreenShare > GroundGreen
+                && m.Saturation > GroundSaturation && m.UprightShare < GroundMaxUpright
+                && m.AxisStructure < GroundMaxAxisStructure)
                 return FoliageKind.Ground;
             return FoliageKind.None;
         }
@@ -83,12 +91,22 @@ namespace FFXU.Runtime.Looks.Foliage
             byte cut = (byte)Mathf.Clamp(Mathf.RoundToInt(cutoff * 255), 1, 255);
             int kept = 0, edge = 0, green = 0, yellow = 0;
             float r = 0, g = 0, b = 0;
+            var rowSum = new float[size];
+            var colSum = new float[size];
+            var rowCnt = new int[size];
+            var colCnt = new int[size];
+            float lumSum = 0f, lumSqSum = 0f;
             for (int y = 0; y < size; y++)
                 for (int x = 0; x < size; x++)
                 {
                     var c = texels[y * size + x];
                     if (c.a < cut) continue;
                     kept++;
+                    float lum = .299f * c.r + .587f * c.g + .114f * c.b;
+                    lumSum += lum;
+                    lumSqSum += lum * lum;
+                    rowSum[y] += lum; rowCnt[y]++;
+                    colSum[x] += lum; colCnt[x]++;
                     if (x + 1 < size && texels[y * size + x + 1].a < cut || x > 0 && texels[y * size + x - 1].a < cut
                         || y + 1 < size && texels[(y + 1) * size + x].a < cut || y > 0 && texels[(y - 1) * size + x].a < cut) edge++;
                     Color.RGBToHSV(c, out float h, out float s, out float v);
@@ -108,6 +126,19 @@ namespace FFXU.Runtime.Looks.Foliage
             m.MeanR = r / k / 255f; m.MeanG = g / k / 255f; m.MeanB = b / k / 255f;
             Color.RGBToHSV(new Color(m.MeanR, m.MeanG, m.MeanB), out _, out float sat, out _);
             m.Saturation = sat;
+            float meanLum = lumSum / k;
+            float totVar = lumSqSum / k - meanLum * meanLum;
+            if (totVar > 1e-3f)
+            {
+                float rowVar = 0f, colVar = 0f;
+                for (int i = 0; i < size; i++)
+                {
+                    if (rowCnt[i] > 0) { float d = rowSum[i] / rowCnt[i] - meanLum; rowVar += d * d * rowCnt[i]; }
+                    if (colCnt[i] > 0) { float d = colSum[i] / colCnt[i] - meanLum; colVar += d * d * colCnt[i]; }
+                }
+                m.AxisStructure = Mathf.Clamp01(Mathf.Max(rowVar, colVar) / (k * totVar));
+            }
+            else m.AxisStructure = 0f;
         }
 
         /// <summary>The upright share, the height and the triangle count of a set of triangles (any space; y is up).</summary>

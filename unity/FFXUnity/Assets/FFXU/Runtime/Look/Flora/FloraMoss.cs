@@ -66,13 +66,24 @@ namespace FFXU.Runtime.Looks.Flora
         }
 
         /// <summary>
+        /// Lane B100 (extending R9 review fix 4b96612): whether a room has substantial natural vegetation rather than
+        /// being a town, boardwalk port, ship deck, marble lobby, or temple interior. Requires real grassy ground
+        /// (after made-floor/rug rejection) or dense wild leaf/grass foliage (&gt;= 3000 triangles across &gt;= 6 leaf/grass
+        /// materials; dry thatch fronds and underwater coral are not counted). Port Kilika's boardwalk town rooms
+        /// (<c>ptkl00/01/02/06/10/13/16</c>), Kilika Temple interiors (<c>klyt03/05/09</c>), Luca ports/stadium, and
+        /// ships all return false; Besaid, Kilika Woods (<c>klyt00/01</c>), and Mi'ihen/Djose return true.
+        /// </summary>
+        public static bool IsNaturalRoom(int plantParts, int plantTriangles, int groundParts) =>
+            groundParts > 0 || (plantTriangles >= 3000 && plantParts >= 6);
+
+        /// <summary>
         /// Computes room-wide moss wetness (0..1) from real natural vegetation rather than water alone.
-        /// Urban docks, indoor lobbies, ships and temples with few or no wild plants return 0 so moss never
-        /// paints over shipping crates, marble floors, reception desks or indoor stonework.
+        /// Urban docks, boardwalk towns (Kilika, Luca), ships, indoor lobbies and temples return 0 so moss never
+        /// paints over boardwalks, shipping crates, marble floors, reception desks or indoor stonework.
         /// </summary>
         public static float RoomWetness(bool hasWater, int plantParts, int plantTriangles, int groundParts)
         {
-            if (plantTriangles < 1500 && groundParts <= 0) return 0f;
+            if (!IsNaturalRoom(plantParts, plantTriangles, groundParts)) return 0f;
             if (hasWater) return 1.0f;
             return plantParts >= 8 || plantTriangles >= 4000 ? .78f : .52f;
         }
