@@ -24,7 +24,7 @@ namespace FFXU.Runtime.UI
         private readonly VisualElement _surface;
         private readonly Label _title, _help;
         private readonly VisualElement _panelBox;
-        private readonly List<Label> _rows = new();
+        private readonly List<PanelRow> _rows = new();
         private readonly SphereGridPanel _panel = new();
         private readonly byte[] _record = new byte[SphereGridPanel.Bytes];
         private readonly List<Vector2> _xy = new();
@@ -44,7 +44,9 @@ namespace FFXU.Runtime.UI
         private int _shownRows;
         private int _firstRow;
         private int _rowCursor = int.MinValue;
+        private int _rowIconAtlasVersion = -1;
         private readonly List<string> _rowNames = new();
+        private readonly List<int> _rowIcons = new();
         private string _panelHelp = "";
         private readonly bool _cost;
         private long _costTicks;
@@ -228,16 +230,18 @@ namespace FFXU.Runtime.UI
         private void RenderPanel(UiText text)
         {
             ulong key = PanelKey(_panel);
-            if (!_hasPanelKey || key != _panelKey)
+            if (!_hasPanelKey || key != _panelKey || (_panel.Panel == SphereGridPanel.ItemsPanel && _rowIconAtlasVersion != ItemIcons.AtlasVersion))
             {
                 _panelKey = key;
                 _hasPanelKey = true;
+                _rowIconAtlasVersion = ItemIcons.AtlasVersion;
                 _rowCursor = int.MinValue;
                 int page = Mathf.Max(1, (int)_panel.Rows) * Mathf.Max(1, (int)_panel.Columns);
                 _firstRow = Mathf.Clamp(_panel.First, 0, Mathf.Max(0, _panel.EntryCount - 1));
                 _shownRows = Mathf.Clamp(Mathf.Min(page, _panel.EntryCount - _firstRow), 0, MaxRows);
-                while (_rows.Count < _shownRows) _rows.Add(Ui.Label(_panelBox));
+                while (_rows.Count < _shownRows) _rows.Add(new PanelRow(_panelBox));
                 _rowNames.Clear();
+                _rowIcons.Clear();
                 for (int i = 0; i < _shownRows; i++)
                 {
                     int index = _firstRow + i;
@@ -248,16 +252,15 @@ namespace FFXU.Runtime.UI
                     string itemName = _panel.Panel == SphereGridPanel.ItemsPanel && entry.B != 0
                         ? text.Kernel((int)entry.B) : "";
                     _rowNames.Add(RowName(_panel.Panel, entry.A, entry.B, nativeName, abilityName, itemName));
+                    _rowIcons.Add(_panel.Panel == SphereGridPanel.ItemsPanel && entry.B != 0
+                        ? ItemIcons.IconOf((int)entry.B) : -1);
                 }
                 for (int i = 0; i < _rows.Count; i++)
                 {
-                    var label = _rows[i];
-                    Ui.Show(label, i < _shownRows);
+                    var row = _rows[i];
+                    Ui.Show(row.Root, i < _shownRows);
                     if (i >= _shownRows) continue;
-                    label.style.marginTop = 0; label.style.marginBottom = 0;
-                    label.style.paddingTop = 3; label.style.paddingBottom = 3;
-                    label.style.paddingLeft = 8; label.style.paddingRight = 8;
-                    label.style.whiteSpace = WhiteSpace.Normal;
+                    row.Icon.SetIcon(_rowIcons[i]);
                 }
             }
             if (_rowCursor != _panel.Cursor)
@@ -268,13 +271,46 @@ namespace FFXU.Runtime.UI
                     int index = _firstRow + i;
                     var entry = _panel.Entries[index];
                     bool cursor = index == _panel.Cursor;
-                    var label = _rows[i];
-                    label.text = (cursor ? "▸ " : "   ") + _rowNames[i];
-                    label.style.backgroundColor = cursor ? new Color(0.18f, 0.35f, 0.38f) : new Color(0, 0, 0, 0);
-                    label.style.color = entry.Locked ? new Color(0.55f, 0.6f, 0.6f) : new Color(0.95f, 0.96f, 0.92f);
+                    var row = _rows[i];
+                    row.Mark.text = cursor ? "▸" : "";
+                    row.Label.text = _rowNames[i];
+                    row.Root.style.backgroundColor = cursor ? new Color(0.18f, 0.35f, 0.38f) : new Color(0, 0, 0, 0);
+                    var fg = entry.Locked ? new Color(0.55f, 0.6f, 0.6f) : new Color(0.95f, 0.96f, 0.92f);
+                    row.Mark.style.color = fg;
+                    row.Label.style.color = fg;
                 }
             }
             Ui.Show(_panelBox, _panel.Shown && _panel.EntryCount > 0);
+        }
+
+        private sealed class PanelRow
+        {
+            internal readonly VisualElement Root;
+            internal readonly Label Mark, Label;
+            internal readonly ItemIconElement Icon;
+
+            internal PanelRow(VisualElement parent)
+            {
+                Root = new VisualElement { pickingMode = PickingMode.Ignore };
+                Root.style.flexDirection = FlexDirection.Row;
+                Root.style.alignItems = Align.Center;
+                Root.style.paddingTop = 3; Root.style.paddingBottom = 3;
+                Root.style.paddingLeft = 8; Root.style.paddingRight = 8;
+                Mark = Ui.Label(Root);
+                Mark.style.width = 18;
+                Mark.style.flexShrink = 0;
+                Mark.style.marginTop = 0; Mark.style.marginBottom = 0;
+                Mark.style.paddingTop = 0; Mark.style.paddingBottom = 0;
+                Icon = new ItemIconElement();
+                Root.Add(Icon);
+                Label = Ui.Label(Root);
+                Label.style.flexGrow = 1;
+                Label.style.flexShrink = 1;
+                Label.style.marginTop = 0; Label.style.marginBottom = 0;
+                Label.style.paddingTop = 0; Label.style.paddingBottom = 0;
+                Label.style.whiteSpace = WhiteSpace.Normal;
+                parent.Add(Root);
+            }
         }
 
         private void CopyGeometry(Snapshot s)

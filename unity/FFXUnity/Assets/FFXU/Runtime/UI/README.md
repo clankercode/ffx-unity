@@ -467,6 +467,14 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
   `LoadingView` and `BattlePortraits`). Closing the results screen or toggling
   the setting off releases every render texture, command buffer, and model
   instance.
+- **2D item icons** (lane B121, `ItemIcons.cs`): item rows on the battle
+  results screen (`BattleEndView`), battle Items list (`BattleMenuView`), field
+  Items menu (`FieldMenuView`), item shops (`ShopView`), and Sphere Grid
+  Use-Sphere list (`SphereGridView`) draw the game's own 2D icons from
+  `menu_us/d3d11/icon.dds.phyre` (sheet `0x3dc0`, 17 icons per row of 15 × 18
+  logical texels over 256 × 128), mapped per item id from `item.bin` byte
+  `+0x14` via `ffxu_item_icon`. The atlas is decoded once asynchronously on a
+  worker thread and cached for the session (zero per-frame decode or allocation).
   - **Check:** `--selftest-drops-3d --devsave=7 --battle=8,0,4` with
     `--drops-3d-shots=DIR`, `--drops-3d-survey=DIR`, `--drops-3d-clip=DIR`,
     `--drops-3d-cost`, or `--drops-3d-leak=20` (fastest with `--speed=4`, about

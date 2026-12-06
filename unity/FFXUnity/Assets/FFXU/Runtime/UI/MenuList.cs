@@ -124,6 +124,8 @@ namespace FFXU.Runtime.UI
         }
         internal string RowText(int i) => (uint)i < (uint)_rows.Count ? _rows[i].Text.text : "";
         internal string RowCount(int i) => (uint)i < (uint)_rows.Count && _rows[i].Count != null && i < _shownRows ? _rows[i].Count.text : "";
+        internal int RowIcon(int i) => (uint)i < (uint)_rows.Count && _rows[i].Icon != null && i < _shownRows ? _rows[i].Icon.IconIndex : -1;
+        internal bool RowIconShown(int i) => (uint)i < (uint)_rows.Count && _rows[i].Icon != null && i < _shownRows && _rows[i].Icon.Shown;
         internal bool RowActive(int i) => (uint)i < (uint)_rows.Count && i < _shownRows && _rows[i].Active;
         internal bool RowGreyed(int i) => (uint)i < (uint)_rows.Count && i < _shownRows && _rows[i].Greyed;
 
@@ -139,12 +141,12 @@ namespace FFXU.Runtime.UI
             => Present(text, cursor, scope, enabled, local, null, null);
 
         /// <summary>
-        /// As above, with <paramref name="counts"/>: a number right-aligned in each row (an item's count), "" none; and
-        /// <paramref name="greyed"/>: rows drawn as the game greys them (a locked command). The game's cursor can rest
-        /// on a greyed row, so the pointer still moves there; only a click's Confirm is held back (lane B21).
+        /// As above, with <paramref name="counts"/>: a number right-aligned in each row (an item's count), "" none;
+        /// <paramref name="greyed"/>: rows drawn as the game greys them (a locked command); and optional
+        /// <paramref name="icons"/>: 2D item icon indices from <see cref="ItemIcons"/> (<c>-1</c> none, lane B121).
         /// </summary>
         internal void Present(IReadOnlyList<string> text, int cursor, int scope, IReadOnlyList<bool> enabled, Action<int, bool> local,
-            IReadOnlyList<string> counts, IReadOnlyList<bool> greyed)
+            IReadOnlyList<string> counts, IReadOnlyList<bool> greyed, IReadOnlyList<int> icons = null)
         {
             if (_scope != scope) _hovered = -1;
             if (_scope != scope || cursor < 0) _intent.Clear();
@@ -197,6 +199,15 @@ namespace FFXU.Runtime.UI
                 row.Active = enabled == null || enabled[i];
                 row.Greyed = greyed != null && i < greyed.Count && greyed[i];
                 Ui.Text(row.Text, text[i]);
+                int icon = icons != null && i < icons.Count ? icons[i] : -1;
+                if (icon >= 0 && row.Icon == null)
+                {
+                    row.Icon = new ItemIconElement();
+                    int textIndex = row.Element.IndexOf(row.Text);
+                    if (textIndex >= 0) row.Element.Insert(textIndex, row.Icon);
+                    else row.Element.Add(row.Icon);
+                }
+                if (row.Icon != null) row.Icon.SetIcon(icon);
                 string count = counts != null && i < counts.Count ? counts[i] : "";
                 if (count.Length > 0 && row.Count == null) { row.Count = Ui.Label(row.Element, "ui-count"); }
                 if (row.Count != null) { Ui.Text(row.Count, count); Ui.Show(row.Count, count.Length > 0); }
@@ -290,6 +301,7 @@ namespace FFXU.Runtime.UI
         {
             internal readonly VisualElement Element;
             internal readonly Label Mark, Text;
+            internal ItemIconElement Icon;
             internal Label Count;
             internal bool Active, Greyed;
             internal int Touch = -1;

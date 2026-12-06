@@ -22,6 +22,8 @@
 .ui-row-disabled:focus, .ui-row-disabled.ui-row-selected { border-left-color: #6f8285; background-color: rgba(70, 84, 88, 0.45); }
 .ui-row-disabled.ui-row-selected > Label, .ui-row-disabled.ui-row-selected > .ui-count { color: #a3adae; }
 .ui-cursor { min-width: 22px; }
+/* lane B121: 2D game item icon (15:18 cell aspect from icon.dds.phyre) beside item names */
+.ui-item-icon { width: 17px; height: 20px; margin-right: 7px; flex-shrink: 0; }
 .ui-dimmer { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background-color: rgba(6,21,28,0.68); }
 .ui-pop { position: absolute; color: #f8e2ac; font-size: 30px; -unity-font-style: bold; -unity-text-outline-width: 1.5px; -unity-text-outline-color: #14272a; }
 .ui-gauge { height: 4px; margin-top: 2px; margin-bottom: 7px; background-color: #345960; }

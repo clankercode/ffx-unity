@@ -332,5 +332,96 @@ namespace FFXU.Tests.EditMode
             Assert.That(plan.VisibleCount, Is.EqualTo(0));
             Assert.That(plan.TotalHeight, Is.EqualTo(0f));
         }
+
+        [Test]
+        public void ItemIconUvMatchesSheet0x3dc0LayoutWithHalfTexelInset()
+        {
+            const int texW = 1024, texH = 512;
+            float halfX = 0.5f / texW;
+            float halfY = 0.5f / texH;
+
+            // Icon 0 (col 0, row 0): top-left cell of 256x128 logical sheet (v=1 at top in Unity Texture2D).
+            var uv0 = ItemIcons.IconUv(0, texW, texH);
+            Assert.That(uv0.xMin, Is.EqualTo(halfX).Within(1e-6f));
+            Assert.That(uv0.xMax, Is.EqualTo(15f / 256f - halfX).Within(1e-6f));
+            Assert.That(uv0.yMax, Is.EqualTo(1f - halfY).Within(1e-6f));
+            Assert.That(uv0.yMin, Is.EqualTo(1f - 18f / 128f + halfY).Within(1e-6f));
+
+            // Icon 22 (Potion: col 5, row 1) and icon 34 (Power Sphere: col 0, row 2).
+            var uvPotion = ItemIcons.IconUv(22, texW, texH);
+            Assert.That(uvPotion.xMin, Is.EqualTo(5f * 15f / 256f + halfX).Within(1e-6f));
+            Assert.That(uvPotion.yMax, Is.EqualTo(1f - 18f / 128f - halfY).Within(1e-6f));
+
+            var uvSphere = ItemIcons.IconUv(34, texW, texH);
+            Assert.That(uvSphere.xMin, Is.EqualTo(halfX).Within(1e-6f));
+            Assert.That(uvSphere.yMax, Is.EqualTo(1f - 36f / 128f - halfY).Within(1e-6f));
+
+            // Adjacent cells do not overlap.
+            var uvNext = ItemIcons.IconUv(23, texW, texH);
+            Assert.That(uvPotion.Overlaps(uvNext), Is.False);
+            Assert.That(uv0.Overlaps(uvSphere), Is.False);
+
+            // Boundary and invalid indices.
+            Assert.That(ItemIcons.IconUv(ItemIcons.MaxIconIndex, texW, texH).width, Is.GreaterThan(0f));
+            Assert.That(ItemIcons.IconUv(-1, texW, texH), Is.EqualTo(default(Rect)));
+            Assert.That(ItemIcons.IconUv(ItemIcons.MaxIconIndex + 1, texW, texH), Is.EqualTo(default(Rect)));
+            Assert.That(ItemIcons.IconUv(0, 0, texH), Is.EqualTo(default(Rect)));
+        }
+
+        [Test]
+        public void ItemIconsCachesLookupsPerSessionAndRejectsNonItems()
+        {
+            var tex = new Texture2D(1024, 512, TextureFormat.RGBA32, false);
+            int calls = 0;
+            try
+            {
+                ItemIcons.SetForTest(tex, id => { calls++; return id == 0x2000 ? 22 : id == 0x2046 ? 34 : -1; });
+                Assert.That(ItemIcons.Ready, Is.True);
+                Assert.That(ItemIcons.IconOf(0x2000), Is.EqualTo(22));
+                Assert.That(ItemIcons.IconOf(0x2000), Is.EqualTo(22));
+                Assert.That(calls, Is.EqualTo(1), "second lookup must hit session cache");
+                Assert.That(ItemIcons.IconOf(0x2046), Is.EqualTo(34));
+                Assert.That(calls, Is.EqualTo(2));
+                Assert.That(ItemIcons.IconOf(0x3000), Is.EqualTo(-1), "commands are not items");
+                Assert.That(ItemIcons.IconOf(0x2fff), Is.EqualTo(-1), "out-of-range item slot");
+                Assert.That(calls, Is.EqualTo(2), "non-items and out-of-range slots must not query native");
+            }
+            finally
+            {
+                ItemIcons.ResetForTest();
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
+        }
+
+        [Test]
+        public void MenuListShowsItemIconsOnlyOnItemRowsAndHidesWhenCleared()
+        {
+            var tex = new Texture2D(1024, 512, TextureFormat.RGBA32, false);
+            try
+            {
+                ItemIcons.SetForTest(tex, _ => -1);
+                var parent = new UnityEngine.UIElements.VisualElement();
+                var list = new MenuList(parent, "test-items", false);
+                list.Present(new[] { "Potion", "Attack", "Power Sphere" }, 0, 1, null, null,
+                    new[] { "×2", "", "×1" }, null, new[] { 22, -1, 34 });
+
+                Assert.That(list.RowIcon(0), Is.EqualTo(22));
+                Assert.That(list.RowIconShown(0), Is.True);
+                Assert.That(list.RowIcon(1), Is.EqualTo(-1));
+                Assert.That(list.RowIconShown(1), Is.False);
+                Assert.That(list.RowIcon(2), Is.EqualTo(34));
+                Assert.That(list.RowIconShown(2), Is.True);
+
+                // Re-presenting without icons hides previously shown icon elements cleanly.
+                list.Present(new[] { "Attack", "Magic" }, 0, 2);
+                Assert.That(list.RowIconShown(0), Is.False);
+                Assert.That(list.RowIconShown(1), Is.False);
+            }
+            finally
+            {
+                ItemIcons.ResetForTest();
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
+        }
     }
 }
