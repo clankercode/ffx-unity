@@ -252,6 +252,14 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## UI polish
 
+- **The Formation page of the Triangle (field) menu** (owner, 2026-12-06: "implement the formation menu (in triangle
+  menu)"). FFXU draws the field menu (`Runtime/UI/FieldMenuView.cs`); its Formation section (bit 5) only lists the
+  party members today, with no way to change the order. Build it as the game's own: the active three and the
+  reserve, pick one then another to swap them, the game's inputs doing the change while its menu is up (B29's rule:
+  FFXU never writes the party itself), mouse (click one, click the other; hover never swaps), pad and keyboard, Back
+  as the game does. Check every party size and a member who can't be moved (story locks), both looks. Waiting to be
+  grouped with other field-menu work (owner, 2026-12-06: group related issues; only game-breaking ones go out at
+  once). Next free lane: B112.
 - **Room map: animated textures stop after F7 or a Foliage change in the same room** (B96 review follow-up,
   2026-12-06). `MapRenderer._textured` keeps the material instances `FloraMoss`/`FoliageRuntime` swapped in when the
   room loaded, so after F7 to Classic (or a Foliage Quality change) without a room change, animated textures on those

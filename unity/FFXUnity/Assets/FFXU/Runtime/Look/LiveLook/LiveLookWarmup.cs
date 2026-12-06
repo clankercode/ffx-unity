@@ -28,6 +28,7 @@ namespace FFXU.Runtime.Looks
             "FFXU/Classic/Cloth",
             "FFXU/Foliage/Map",
             "FFXU/Flora/MossMap",
+            "FFXU/Flora/PathMap",
         };
 
         private static readonly string[] ShadowedResourceShaders =
@@ -36,8 +37,11 @@ namespace FFXU.Runtime.Looks
             "FloraCover",
             "FloraBush",
             "FloraDetail",
+            "FloraVine",
+            "FloraJointPlant",
             "FoliageMap",
             "FloraMossMap",
+            "FloraPathMap",
         };
 
         private static readonly string[] PlainResourceShaders =
@@ -50,6 +54,7 @@ namespace FFXU.Runtime.Looks
             "FfxuRemasterFire",
             "FfxuPyreSmoke",
             "FfxuFootprint",
+            "PathReliefBake",
         };
 
         private readonly HashSet<string> _warmedKeys = new HashSet<string>(StringComparer.Ordinal);
