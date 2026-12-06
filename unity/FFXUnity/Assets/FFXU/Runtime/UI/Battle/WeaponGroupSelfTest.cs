@@ -26,7 +26,7 @@ namespace FFXU.Runtime.UI.Battle
     /// </summary>
     internal sealed class WeaponGroupSelfTest : MonoBehaviour
     {
-        private const int Confirm = 0x1c, Cancel = 0x2d;
+        private const int Confirm = 0x1c;
         private const double StallSeconds = 6.0;
 
         private string _mode = "";
@@ -345,6 +345,18 @@ namespace FFXU.Runtime.UI.Battle
                 {
                     yield return SetLookAndSettle(classic);
                     string tag = classic ? "classic" : "remastered";
+
+                    // Reset target cursor to chosen so hoverTarget starts un-aimed for each look.
+                    MoveMouse(new Vector2(4f, 4f));
+                    BattleData.Shared.PickTarget?.Invoke(chosen.Battler, false);
+                    double resetWait = Time.realtimeSinceStartupAsDouble + 3.0;
+                    while (CheckAlive() && Time.realtimeSinceStartupAsDouble < resetWait)
+                    {
+                        var bt = host.View.Current?.Menus.BattleTarget;
+                        if (bt is { Open: true } && bt.Character == chosen.Battler) break;
+                        yield return null;
+                    }
+                    yield return WaitFrames(4);
 
                     ActorGroup.Disabled = true;
                     MoveMouse(weaponScreen + new Vector2(1f, 0f));

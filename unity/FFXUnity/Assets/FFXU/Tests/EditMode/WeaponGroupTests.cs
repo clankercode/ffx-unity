@@ -247,12 +247,12 @@ namespace FFXU.Tests.EditMode
 
             var bodyParts = new List<ClassicLibrary.Part>
             {
-                new ClassicLibrary.Part { Renderer = bodyRenderer, Mesh = bodyRenderer.GetComponent<MeshFilter>().sharedMesh },
+                new ClassicLibrary.Part(bodyRenderer, bodyRenderer.GetComponent<MeshFilter>().sharedMesh, default, 0, 0),
             };
             var combinedParts = new List<ClassicLibrary.Part>
             {
-                new ClassicLibrary.Part { Renderer = bodyRenderer, Mesh = bodyRenderer.GetComponent<MeshFilter>().sharedMesh },
-                new ClassicLibrary.Part { Renderer = longWeaponRenderer, Mesh = longWeaponRenderer.GetComponent<MeshFilter>().sharedMesh },
+                new ClassicLibrary.Part(bodyRenderer, bodyRenderer.GetComponent<MeshFilter>().sharedMesh, default, 0, 0),
+                new ClassicLibrary.Part(longWeaponRenderer, longWeaponRenderer.GetComponent<MeshFilter>().sharedMesh, default, 0, 1),
             };
 
             // 1. Party ("person") framing reads bounds strictly from the character's own model parts, never the weapon.
