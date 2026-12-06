@@ -1233,6 +1233,7 @@ namespace FFXU.Runtime.UI
         {
             _gameVolumes = -1;
             ApplyAudio(UserSettings.Effective());
+            game?.SetMessageSkip(MessageSkip.Active);
         }
     }
 
