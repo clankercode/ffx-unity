@@ -88,11 +88,14 @@ namespace FFXU.Runtime.Looks.FrameGen
 
             _stage = "wait-host";
             double deadline = Time.realtimeSinceStartupAsDouble + 45.0;
-            while (GameHost.Instance == null || GameHost.Instance.Game == null || !GameHost.Instance.Started)
+            while (GameHost.Instance == null
+                || GameHost.Instance.Game == null
+                || !GameHost.Instance.Started
+                || GameHost.Instance.View.Current?.World == null)
             {
                 if (Time.realtimeSinceStartupAsDouble > deadline)
                 {
-                    Finish(false, "GameHost did not start within 45 s");
+                    Finish(false, "GameHost / classic library did not start within 45 s");
                     yield break;
                 }
                 yield return null;
