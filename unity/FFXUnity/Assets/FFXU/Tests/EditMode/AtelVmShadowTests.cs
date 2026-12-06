@@ -74,6 +74,10 @@ public sealed class AtelVmShadowTests
         var f = r.Fields["atelVm.ctrl.worker.local"].FirstMismatch!;
         Assert.That(f.Field, Is.EqualTo("atelVm.ctrl[0].worker[0].local[0x0]"));
         Assert.That(r.Run["atelVm.firstMismatch"], Does.Contain("last instructions: 00341000"));
+        // the run total names the update the mismatch was in, and the plant is noted once
+        Assert.That(r.Run["atelVm.firstMismatch"], Does.StartWith("atelVm: first mismatch at update 5 "));
+        var json = r.ToJson();
+        Assert.That(json.Split("atelVm: planted at update").Length - 1, Is.EqualTo(1), json);
     }
 
     [Test]

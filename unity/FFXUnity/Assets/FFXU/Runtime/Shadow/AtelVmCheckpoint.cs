@@ -39,6 +39,9 @@ namespace FFXU.Shadow
         private readonly Dictionary<uint, (string Call, uint Result)> _callsThisUpdate = new();
         private long _mismatchNotes;
         private long _workerChecks;
+        /// <summary>The update of the run's first mismatch (-1: none yet), for <c>atelVm.firstMismatch</c>.</summary>
+        private long _firstMismatchUpdate = -1;
+        private bool _plantNoted;
 
         private long _updates;
         private long _overlapNotes;
@@ -82,6 +85,12 @@ namespace FFXU.Shadow
                 int r = ReplayUpdate(c, (uint)u);
                 if (r < 0) return true;
                 any |= r > 0;
+                if (!_plantNoted && _replay.Vm.Planted is { } planted)
+                {
+                    // once, with the update whose replay ran the planted instruction
+                    _plantNoted = true;
+                    c.Report.Note($"atelVm: planted at update {u}: {planted}");
+                }
             }
             _lastReplayed = c.Update;
             if (!any)
@@ -91,8 +100,6 @@ namespace FFXU.Shadow
                 return false;
             }
             if (_lockstep) CompareWorkers(c, at);
-            if (_replay.Vm.Planted is { } planted && _mismatchNotes < 9)
-                c.Report.Note($"atelVm: planted at update {c.Update}: {planted}");
             return true;
         }
 
@@ -125,6 +132,7 @@ namespace FFXU.Shadow
                 if (_overlapNotes++ < 8) c.Report.Note($"atelVm: overlap at update {update}: {o}");
             foreach (var m in _replay.LastMismatches)
             {
+                if (_firstMismatchUpdate < 0) _firstMismatchUpdate = update;
                 var where = new ShadowSample(update, Id, m.Call);
                 c.Report.Compare(where, Field(m.Field), m.CSharp, m.Native, m.Field);
                 if (_mismatchNotes++ < 8) c.Report.Note(Describe(update, m));
@@ -254,7 +262,8 @@ namespace FFXU.Shadow
             r["atelVm.workerChecks"] = _workerChecks.ToString(CultureInfo.InvariantCulture);
             r["atelVm.lockstep"] = _lockstep ? "on" : "off";
             if (_replay.Cut) c.Report.Note("atelVm: a record was cut at 32 MiB; its rest was not replayed");
-            if (_replay.First is { } m) r["atelVm.firstMismatch"] = Describe(_update, m);
+            if (_replay.First is { } m)
+                r["atelVm.firstMismatch"] = Describe(_firstMismatchUpdate >= 0 ? (uint)_firstMismatchUpdate : _update, m);
             if (_replay.Calls == 0 && !_noRecord)
                 c.Report.MissingSample(new ShadowSample(0, Id, "run"), "record", "no update had a record (was --shadow set before the boot?)");
         }
