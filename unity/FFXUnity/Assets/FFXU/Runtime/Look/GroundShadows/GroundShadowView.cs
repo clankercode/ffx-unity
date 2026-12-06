@@ -60,6 +60,7 @@ namespace FFXU.Runtime.Looks
             public long Decoded = long.MinValue;
             public Vector3 RootPos;
             public Vector3 RootRight;
+            public Vector3 RootUp;
             public Vector3 RootScale;
             public Vector3 LightTravel;
             public GroundShadowShape Shape;
@@ -170,7 +171,7 @@ namespace FFXU.Runtime.Looks
                     true, _bonePositions[1], true, _bonePositions[2],
                     true, _bonePositions[3], true, _bonePositions[4],
                     true, _bonePositions[5], true, _bonePositions[5]);
-                GroundShadowRule.ShouldRebuildShape(true, 1, 1, Vector3.zero, Vector3.zero, Vector3.right, Vector3.right, Vector3.one, Vector3.one);
+                GroundShadowRule.ShouldRebuildShape(true, 1, 1, Vector3.zero, Vector3.zero, Vector3.right, Vector3.right, Vector3.up, Vector3.up, Vector3.one, Vector3.one);
                 GroundShadowRule.ShouldRebuildBox(true, false, _travel, _travel);
                 GroundShadowRule.BuildBox(shape, _travel);
                 GroundShadowRule.RoomStrengths(new ShadowLight(_travel, _strength), out _, out _);
@@ -182,6 +183,8 @@ namespace FFXU.Runtime.Looks
                 SetRegistered(false);
                 Active = false;
                 CasterCount = 0;
+                _cache.Clear();
+                _level = "";
                 if (_material != null) Destroy(_material);
                 if (_box != null) Destroy(_box);
                 _material = null;
@@ -244,6 +247,11 @@ namespace FFXU.Runtime.Looks
                             _warmedSkeleton = true;
                             break;
                         }
+                    }
+                    if (host == null || !host.Started || world == null || string.IsNullOrEmpty(world.MapLevel))
+                    {
+                        _cache.Clear();
+                        _level = "";
                     }
                     _count = 0;
                     Active = false;
@@ -343,6 +351,7 @@ namespace FFXU.Runtime.Looks
 
                     Vector3 rootPos = cand.RootPos;
                     Vector3 rootRight = cand.Root.right;
+                    Vector3 rootUp = cand.Root.up;
                     Vector3 rootScale = cand.Root.localScale;
                     bool forceRebuild = world.OverrideOf(cand.Slot) != null;
 
@@ -353,7 +362,7 @@ namespace FFXU.Runtime.Looks
 
                     bool rebuildShape = needsSample || GroundShadowRule.ShouldRebuildShape(
                         entry.HasShape, entry.Decoded, decoded,
-                        entry.RootPos, rootPos, entry.RootRight, rootRight, entry.RootScale, rootScale, forceRebuild);
+                        entry.RootPos, rootPos, entry.RootRight, rootRight, entry.RootUp, rootUp, entry.RootScale, rootScale, forceRebuild);
 
                     if (rebuildShape)
                     {
@@ -372,6 +381,7 @@ namespace FFXU.Runtime.Looks
                         entry.Decoded = decoded;
                         entry.RootPos = rootPos;
                         entry.RootRight = rootRight;
+                        entry.RootUp = rootUp;
                         entry.RootScale = rootScale;
                         entry.HasShape = true;
                         entry.BlockValid = false;
@@ -436,9 +446,9 @@ namespace FFXU.Runtime.Looks
                 Vector3 footL = hasFootL ? entry.FootL!.position : default;
                 bool hasFootR = entry.FootR != null;
                 Vector3 footR = hasFootR ? entry.FootR!.position : default;
-                bool hasPelvis = ReadAnchor(entry.PelvisA, entry.PelvisB, out var pelvis);
-                bool hasTorso = ReadAnchor(entry.TorsoA, entry.TorsoB, out var torso);
-                bool hasHead = ReadAnchor(entry.HeadA, entry.HeadB, out var head);
+                bool hasPelvis = ReadAnchor(rootPos, entry.PelvisA, entry.PelvisB, out var pelvis);
+                bool hasTorso = ReadAnchor(rootPos, entry.TorsoA, entry.TorsoB, out var torso);
+                bool hasHead = ReadAnchor(rootPos, entry.HeadA, entry.HeadB, out var head);
                 bool hasTop;
                 Vector3 top;
                 if (entry.Top == null) { hasTop = false; top = default; }
@@ -452,22 +462,17 @@ namespace FFXU.Runtime.Looks
                     hasHead, head, hasTop, top);
             }
 
-            private static bool ReadAnchor(Transform? a, Transform? b, out Vector3 pos)
+            private static bool ReadAnchor(Vector3 rootPos, Transform? a, Transform? b, out Vector3 pos)
             {
-                if (a == null)
-                {
-                    if (b == null) { pos = default; return false; }
-                    pos = b.position;
-                    return true;
-                }
-                Vector3 pa = a.position;
-                if (b != null)
-                {
-                    pos = (pa + b.position) * 0.5f;
-                    return true;
-                }
-                pos = pa;
-                return true;
+                bool validA = a != null && GroundShadowRule.IsValidBone(rootPos, a.position);
+                Vector3 pa = validA ? a!.position : default;
+                bool validB = b != null && GroundShadowRule.IsValidBone(rootPos, b.position);
+                Vector3 pb = validB ? b!.position : default;
+                if (validA && validB) { pos = (pa + pb) * 0.5f; return true; }
+                if (validA) { pos = pa; return true; }
+                if (validB) { pos = pb; return true; }
+                pos = default;
+                return false;
             }
 
             private static Bounds? ReadFallbackBounds(StateView3D world, ushort slot, CasterCache entry)
@@ -475,8 +480,17 @@ namespace FFXU.Runtime.Looks
                 if (!entry.RenderersCached)
                 {
                     entry.Renderers.Clear();
-                    world.Renderers(slot, entry.Renderers);
-                    entry.RenderersCached = true;
+                    if (entry.Model != null)
+                    {
+                        var parts = entry.Model.Parts;
+                        for (int i = 0; i < parts.Count; i++)
+                            if (parts[i].Renderer != null) entry.Renderers.Add(parts[i].Renderer);
+                        entry.RenderersCached = true;
+                    }
+                    else if (world.Renderers(slot, entry.Renderers))
+                    {
+                        entry.RenderersCached = true;
+                    }
                 }
                 bool any = false;
                 Bounds combined = default;

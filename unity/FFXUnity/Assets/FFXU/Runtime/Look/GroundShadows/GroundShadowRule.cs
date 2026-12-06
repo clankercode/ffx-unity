@@ -124,11 +124,32 @@ namespace FFXU.Runtime.Looks
             Vector3 cachedRootPos, Vector3 currentRootPos,
             Vector3 cachedRootRight, Vector3 currentRootRight,
             Vector3 cachedRootScale, Vector3 currentRootScale,
+            bool forceRebuild = false) =>
+            ShouldRebuildShape(
+                hasCachedShape, cachedDecoded, currentDecoded,
+                cachedRootPos, currentRootPos,
+                cachedRootRight, currentRootRight,
+                Vector3.up, Vector3.up,
+                cachedRootScale, currentRootScale,
+                forceRebuild);
+
+        /// <summary>
+        /// Lane B83: full-orientation overload also checking <paramref name="currentRootUp"/> so pitch/roll rotations
+        /// around local right (swimming, diving, flying fiends) still update smoothly between 30 Hz updates.
+        /// </summary>
+        public static bool ShouldRebuildShape(
+            bool hasCachedShape,
+            long cachedDecoded, long currentDecoded,
+            Vector3 cachedRootPos, Vector3 currentRootPos,
+            Vector3 cachedRootRight, Vector3 currentRootRight,
+            Vector3 cachedRootUp, Vector3 currentRootUp,
+            Vector3 cachedRootScale, Vector3 currentRootScale,
             bool forceRebuild = false)
         {
             if (!hasCachedShape || forceRebuild || cachedDecoded != currentDecoded) return true;
             if ((currentRootPos - cachedRootPos).sqrMagnitude > MoveRebuildEpsilonSq) return true;
             if ((currentRootRight - cachedRootRight).sqrMagnitude > TurnRebuildEpsilonSq) return true;
+            if ((currentRootUp - cachedRootUp).sqrMagnitude > TurnRebuildEpsilonSq) return true;
             if ((currentRootScale - cachedRootScale).sqrMagnitude > ScaleRebuildEpsilonSq) return true;
             return false;
         }
@@ -598,7 +619,7 @@ namespace FFXU.Runtime.Looks
                 new Vector4(headPos.x, headPos.y, headPos.z, rHead));
         }
 
-        private static bool IsValidBone(Vector3 rootPos, Vector3 p) => IsFinite(p) && (p - rootPos).sqrMagnitude <= 80f * 80f;
+        internal static bool IsValidBone(Vector3 rootPos, Vector3 p) => IsFinite(p) && (p - rootPos).sqrMagnitude <= 80f * 80f;
 
         private static bool IsFinite(Vector3 v) => float.IsFinite(v.x) && float.IsFinite(v.y) && float.IsFinite(v.z);
     }
