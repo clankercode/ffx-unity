@@ -290,6 +290,9 @@ namespace FFXU.Interop
         internal static extern int ffxu_weapon_name(IntPtr g, long record, [MarshalAs(UnmanagedType.LPUTF8Str)] string language, [Out] byte[] buf, uint cap);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_weapon_model(IntPtr g, long record);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_message_text(IntPtr g, uint update, uint window, [MarshalAs(UnmanagedType.LPUTF8Str)] string language, [Out] byte[] buf, uint cap);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
