@@ -851,6 +851,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ffx-monster"
+version = "0.1.0"
+dependencies = [
+ "ffx-kernel",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
 name = "ffx-motion"
 version = "0.1.0"
 dependencies = [
@@ -1049,15 +1058,18 @@ dependencies = [
  "ffx-import",
  "ffx-kernel",
  "ffx-menu",
+ "ffx-monster",
  "ffx-pcui",
  "ffx-script",
  "ffx-sound",
  "ffx-state",
  "ffx-system",
  "ffx-text",
+ "ffx-vbf",
  "flate2",
  "libc",
  "serde_json",
+ "toml",
 ]
 
 [[package]]
