@@ -360,27 +360,35 @@ namespace FFXU.Runtime
             if (_status != null) _status.text = message;
         }
 
-        /// <summary>Writes a snapshot value as indented text, bounded: numeric arrays on one line (a 4×4 matrix as its
-        /// translation), lists as a count plus <see cref="ListPreview"/> records (or record <paramref name="pick"/> in
-        /// full, at the top level), and nothing past <see cref="MaxLines"/>.</summary>
+        /// <summary>The public sections of <see cref="Api.Snapshot"/>, cached once for <see cref="DumpAll"/> and
+        /// <see cref="DumpSection"/>.</summary>
+        internal static readonly FieldInfo[] SnapshotSections =
+            typeof(Api.Snapshot).GetFields(BindingFlags.Public | BindingFlags.Instance);
+
         /// <summary>
         /// Lane B111 (pause-info): the whole snapshot as text for a bug report: every section, dumped as the Snapshot page
         /// dumps it, with every record of a list (the page shows the first three) and up to <paramref name="linesPerSection"/>
-        /// lines each. Main thread, in the frame of the report's key: bounded by that line count.
+        /// lines each.
         /// </summary>
         internal string DumpAll(Api.Snapshot s, int linesPerSection)
         {
+            var into = new StringBuilder(64 * 1024);
+            foreach (var field in SnapshotSections) DumpSection(into, s, field, linesPerSection);
+            return into.ToString();
+        }
+
+        /// <summary>Dumps one section of <paramref name="s"/> into <paramref name="into"/> with its own
+        /// <paramref name="linesPerSection"/> budget, so a bug report can spread the dump over frames.</summary>
+        internal void DumpSection(StringBuilder into, Api.Snapshot s, FieldInfo section, int linesPerSection)
+        {
             var text = _text;
             int lines = _lines, max = _maxLines, preview = _preview;
-            _text = new StringBuilder(64 * 1024); _lines = 0; _maxLines = linesPerSection; _preview = int.MaxValue;
+            _text = into; _lines = 0; _maxLines = linesPerSection; _preview = int.MaxValue;
             try
             {
-                foreach (var field in typeof(Api.Snapshot).GetFields(BindingFlags.Public | BindingFlags.Instance))
-                {
-                    _text.Append("== ").Append(field.Name).AppendLine(" ==");
-                    Dump(field.GetValue(s), 0);
-                }
-                return _text.ToString();
+                _text.Append("== ").Append(section.Name).AppendLine(" ==");
+                Dump(section.GetValue(s), 0);
+                if (_lines >= _maxLines) _text.AppendLine($"… cut at {_maxLines} lines");
             }
             finally { _text = text; _lines = lines; _maxLines = max; _preview = preview; }
         }

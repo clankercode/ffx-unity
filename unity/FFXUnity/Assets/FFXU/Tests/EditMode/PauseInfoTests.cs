@@ -228,6 +228,25 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void SnapshotDumpResetsLineBudgetPerSection()
+        {
+            var go = new UnityEngine.GameObject("overlay-test");
+            try
+            {
+                var overlay = go.AddComponent<StateOverlay>();
+                var s = new Snapshot();
+                for (int i = 0; i < 40; i++) s.Actors.Add(new Actor { Id = (ushort)i, Model = "c001" });
+                string dumped = overlay.DumpAll(s, 30);
+                Assert.That(dumped, Does.Contain("== Actors =="));
+                Assert.That(dumped, Does.Contain("… cut at 30 lines"), "an oversized section is capped at its own limit");
+                Assert.That(dumped, Does.Contain("== FreeCamera =="), "later sections are still dumped after an earlier section hits the cap");
+                int fc = dumped.IndexOf("== FreeCamera ==", StringComparison.Ordinal);
+                Assert.That(dumped.Substring(fc), Does.Contain("Exists:"), "FreeCamera fields are present, not empty");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
         public void TheBuildIsReadFromTheFileBesideThePlayer()
         {
             var build = BuildInfo.Parse("number 069\ncommit a1b2c3d4\ndirty yes\nplatform linux64\n");

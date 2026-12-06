@@ -74,6 +74,10 @@ namespace FFXU.Runtime
         /// <summary>A dark read-back is taken again this often; one that does not come has the box up after this many frames.</summary>
         private const int ShotTries = 3, ShotFrames = 15;
         private BugReportData? _data;
+        // Incremental snapshot dump while paused (1.5 ms/frame budget, completed synchronously on Submit if still pending).
+        private StringBuilder? _dumpBuilder;
+        private int _dumpIndex;
+        private const double DumpBudgetMs = 1.5;
         private Task<SaveEntry?>? _quick;
         private Task<(string File, string Thumbnail, string Text)?>? _lastSave;
         private Task<byte[]?>? _map;
@@ -207,7 +211,11 @@ namespace FFXU.Runtime
                 // can come back all black (seen on a hidden display, lane B64): a dark one is taken again with the box still
                 // down, <see cref="ShotTries"/> times at most; then the screen was dark. One that does not come has the box
                 // up after <see cref="ShotFrames"/> frames.
-                if (!_shotRead) { if (Time.frameCount < _keyFrame + ShotFrames) return; }
+                if (!_shotRead)
+                {
+                    TickSnapshotDump(host);
+                    if (Time.frameCount < _keyFrame + ShotFrames) return;
+                }
                 else if (_shotBlank && _shotTries < ShotTries)
                 {
                     _shotRead = false; _shotTries++;
@@ -215,7 +223,7 @@ namespace FFXU.Runtime
                     Stage("shot again");
                     return;
                 }
-                if (Time.frameCount < _showAt) return;
+                if (Time.frameCount < _showAt) { TickSnapshotDump(host); return; }
                 Show(); // the frame the box came up in: still the keys pressed before
                 return;
             }
@@ -230,6 +238,10 @@ namespace FFXU.Runtime
                 if (host.View.Current is not { World: { Battle: true } }) _map = MapPicture();
                 else if (_data != null) _data.MapMissing = "a battle has no room map";
                 _stillMs = Ms(Stopwatch.GetTimestamp() - h);
+            }
+            else if (Time.frameCount > _boxAt && Time.frameCount != _mapAt)
+            {
+                TickSnapshotDump(host);
             }
             if (_selfTest != 0) { SelfTestOpen(); return; }
             var k = Keyboard.current;
@@ -271,8 +283,10 @@ namespace FFXU.Runtime
         {
             long t0 = Stopwatch.GetTimestamp(), began = t0;
             _beganAt = Time.realtimeSinceStartupAsDouble;
-            _data = Gather(host, game, GetComponent<StateOverlay>());
+            _data = Gather(host, game);
             _gatherMs = Ms(Stopwatch.GetTimestamp() - t0);
+            _dumpBuilder = host.View.Current != null && GetComponent<StateOverlay>() != null ? new StringBuilder(64 * 1024) : null;
+            _dumpIndex = 0;
             _quick = null;
             _map = null;
             _mapAsked = false;
@@ -338,8 +352,8 @@ namespace FFXU.Runtime
             if (had is VisualElement { panel: not null }) had.Focus(); // still in its panel: it gets the focus back
         }
 
-        /// <summary>Everything but the text and the saves: where, who, the camera, the battle, the settings and the snapshot.</summary>
-        private BugReportData Gather(GameHost host, FfxGame game, StateOverlay? overlay)
+        /// <summary>Everything but the text, the snapshot (dumped across frames while paused) and the saves.</summary>
+        private BugReportData Gather(GameHost host, FfxGame game)
         {
             _placeMs = _actorsMs = _dumpMs = 0;
             var ui = UI.Ui.Instance;
@@ -391,13 +405,27 @@ namespace FFXU.Runtime
             d.Camera = $"mode {Cameras.CameraModes.Asked}; the camera drawn: {drawnText}; the game's camera channel: {channel}";
             d.Battle = battle ? BattleText(s) : "none";
             if (d.Leader.Length == 0) d.Leader = "none found in the snapshot";
-            if (overlay != null)
-            {
-                long t = Stopwatch.GetTimestamp();
-                d.Snapshot = overlay.DumpAll(s, SnapshotLines);
-                _dumpMs = Ms(Stopwatch.GetTimestamp() - t);
-            }
             return d;
+        }
+
+        private void TickSnapshotDump(GameHost host, double budgetMs = DumpBudgetMs)
+        {
+            if (_dumpBuilder == null || _data == null || host.View.Current is not { } s) return;
+            var overlay = GetComponent<StateOverlay>();
+            if (overlay == null) { _dumpBuilder = null; return; }
+            var sections = StateOverlay.SnapshotSections;
+            long began = Stopwatch.GetTimestamp();
+            while (_dumpIndex < sections.Length)
+            {
+                overlay.DumpSection(_dumpBuilder, s, sections[_dumpIndex++], SnapshotLines);
+                if (budgetMs > 0 && Ms(Stopwatch.GetTimestamp() - began) >= budgetMs) break;
+            }
+            _dumpMs += Ms(Stopwatch.GetTimestamp() - began);
+            if (_dumpIndex >= sections.Length)
+            {
+                _data.Snapshot = _dumpBuilder.ToString();
+                _dumpBuilder = null;
+            }
         }
 
         /// <summary>A report with its build, its look, the game speed and the settings it names. It is made once more when
@@ -629,6 +657,7 @@ namespace FFXU.Runtime
             var d = _data;
             if (_state != State.Open || d == null) return;
             d.Text = _input?.text.Trim() ?? "";
+            if (GameHost.Instance is { } dumpHost) TickSnapshotDump(dumpHost, 0);
             Stage("submit");
             Release();
             var ui = UI.Ui.Instance;
@@ -648,6 +677,8 @@ namespace FFXU.Runtime
             Release();
             _state = State.Idle;
             _data = null;
+            _dumpBuilder = null;
+            _dumpIndex = 0;
             if (_selfTest != 0) { Fail("the box was cancelled"); return; }
             DropShot(); // the folder is made only when the report is written: nothing is on disk yet
             Debug.Log("ffx: report: cancelled; nothing is kept");
