@@ -169,6 +169,16 @@ namespace FFXU.Runtime.UI
                 LookPasses.Remove(_pass);
                 _passAdded = false;
             }
+            // Lane B129: if a results capture RT was already allocated and the screen resized while no capture is held,
+            // resize it lazily on a quiet frame instead of on the next battle-start frame.
+            if (_frame != null && _frame.rt != null && !_pending && !_hasCapture && !_inBattle)
+            {
+                var cam = Ui.Camera;
+                int tw = cam != null && cam.scaledPixelWidth > 0 ? cam.scaledPixelWidth : Screen.width;
+                int th = cam != null && cam.scaledPixelHeight > 0 ? cam.scaledPixelHeight : Screen.height;
+                if (tw > 0 && th > 0 && (_frame.rt.width != tw || _frame.rt.height != th) && PcMenuBackdrop.TryTakePrepareSlot())
+                    EnsureTarget(tw, th, _frame.rt.graphicsFormat);
+            }
             string mapLevel = StateView3D.Instance != null ? StateView3D.Instance.MapLevel : "";
             bool fadeVisible = Effects.EffectsRuntime.Instance != null && Effects.EffectsRuntime.Instance.Fade.Visible;
             var want = Observe(s, mapLevel, overlayBlocking, fadeVisible, now);

@@ -38,7 +38,7 @@ namespace FFXU.Runtime.UI.Battle
         internal const string AtlasName = "FFXU spoils 3D atlas";
         internal const string PivotPrefix = "Spoil pivot ";
 
-        private struct DrawCall
+        internal struct DrawCall
         {
             public Renderer Renderer;
             public Material Material;
@@ -401,6 +401,15 @@ namespace FFXU.Runtime.UI.Battle
             slot.View.SetRow(2, -slot.View.GetRow(2));
             slot.Projection = Matrix4x4.Perspective(Fov, 1f, Mathf.Max(0.01f, distance - radius * 1.5f), distance + radius * 1.5f);
 
+            CollectDraws(slot, model);
+            HideFromWorld();
+            model.Root.SetActive(true);
+            slot.Ready = slot.Draws.Count > 0;
+            if (!slot.Ready) slot.Failed = true;
+        }
+
+        private void CollectDraws(Slot slot, ClassicLibrary.Instance model)
+        {
             slot.Draws.Clear();
             foreach (var part in model.Parts)
             {
@@ -410,7 +419,8 @@ namespace FFXU.Runtime.UI.Battle
                 int count = Mathf.Min(_materials.Count, part.Mesh.subMeshCount);
                 for (int i = 0; i < count; i++)
                 {
-                    if (_materials[i] is not { } material) continue;
+                    var material = _materials[i];
+                    if (material == null) continue;
                     int pass = material.FindPass("UniversalForward");
                     slot.Draws.Add(new DrawCall
                     {
@@ -431,10 +441,27 @@ namespace FFXU.Runtime.UI.Battle
                 while (j >= 0 && slot.Draws[j].Queue > key.Queue) { slot.Draws[j + 1] = slot.Draws[j]; j--; }
                 slot.Draws[j + 1] = key;
             }
-            HideFromWorld();
-            model.Root.SetActive(true);
-            slot.Ready = slot.Draws.Count > 0;
-            if (!slot.Ready) slot.Failed = true;
+        }
+
+        private static readonly Func<DrawCall, Renderer?> DrawRendererOf = d => d.Renderer;
+        private static readonly Func<DrawCall, Material?> DrawMaterialOf = d => d.Material;
+
+        /// <summary>Lane B130 (CachedDraws): rebuilds a slot's kept draws at once when any renderer or material was destroyed.</summary>
+        private void RefreshDraws(Slot slot)
+        {
+            if (!CachedDraws.Stale(slot.Draws, DrawRendererOf, DrawMaterialOf)) return;
+            CachedDraws.CountRebuild("spoils 3D");
+            if (slot.Instance != null && slot.Instance.Root != null) CollectDraws(slot, slot.Instance);
+            else slot.Draws.Clear();
+        }
+
+        /// <summary>For the checks: slot 0's kept draw list for <paramref name="model"/> as <see cref="BuildCommands"/> draws it.</summary>
+        internal IReadOnlyList<DrawCall> DrawsForTest(ClassicLibrary.Instance model)
+        {
+            var slot = _slots[0];
+            if (!ReferenceEquals(slot.Instance, model)) { slot.Instance = model; CollectDraws(slot, model); }
+            else RefreshDraws(slot);
+            return slot.Draws;
         }
 
         private Bounds ComputeBounds(ClassicLibrary.Instance model)
@@ -511,6 +538,8 @@ namespace FFXU.Runtime.UI.Battle
             {
                 var slot = _slots[i];
                 if (!slot.Ready || slot.Draws.Count == 0) continue;
+                RefreshDraws(slot);
+                if (slot.Draws.Count == 0) continue;
                 var rect = new Rect((i % Columns) * stride, (i / Columns) * stride, _cellPixels, _cellPixels);
                 cmd.SetViewport(rect);
                 cmd.EnableScissorRect(rect);
@@ -518,7 +547,7 @@ namespace FFXU.Runtime.UI.Battle
                 for (int d = 0; d < slot.Draws.Count; d++)
                 {
                     var draw = slot.Draws[d];
-                    if (draw.Renderer != null && draw.Material != null && draw.Renderer.enabled && draw.Renderer.gameObject.activeInHierarchy)
+                    if (!CachedDraws.Gone(draw.Renderer, draw.Material) && draw.Renderer.enabled && draw.Renderer.gameObject.activeInHierarchy)
                         cmd.DrawRenderer(draw.Renderer, draw.Material, draw.Submesh, draw.Pass);
                 }
             }

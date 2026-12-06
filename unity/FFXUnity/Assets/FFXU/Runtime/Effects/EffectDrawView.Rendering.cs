@@ -82,8 +82,16 @@ namespace FFXU.Runtime.Effects
         private int[] _indices = new int[16384];
         private long _seen = -1;
         private string _level;
-        private bool _pending;
+        private bool _pending, _waitingRestore;
         private int _lookRevision = Looks.LiveLook.Revision;
+
+        /// <summary>Lane B129: how <see cref="EffectDrawView"/> handles frames right after window restore while waiting for the first fresh shown VFX capture.</summary>
+        internal enum RestoreAction { Normal, Hold, ClearForNewRoom, RefreshNow }
+        internal static RestoreAction PlanRestore(bool restorePending, bool wasWaiting, bool levelChanged)
+        {
+            if (restorePending) return levelChanged ? RestoreAction.ClearForNewRoom : RestoreAction.Hold;
+            return wasWaiting ? RestoreAction.RefreshNow : RestoreAction.Normal;
+        }
         internal int Revision { get; private set; }
         internal (int Draws, int Textured, uint Update) Shown { get; private set; }
         internal HashSet<string> Ids => _shownIds;
@@ -173,6 +181,29 @@ namespace FFXU.Runtime.Effects
         private void TickCapture(FfxGame game, Snapshot state, long decoded, TextureFetcher fetch, float alpha, double speed, float span)
         {
             bool levelChanged = _level != state.World.Level;
+            var restore = PlanRestore(!game.HiddenRestoreReady, _waitingRestore, levelChanged);
+            if (restore == RestoreAction.ClearForNewRoom)
+            {
+                // nothing of the room before is drawn while the new room's first capture is awaited; _level is left as
+                // it was, so the frame that resumes still sees the room change (cursor, blend, always-1x and wet state)
+                _waitingRestore = true;
+                _seen = -1;
+                _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); Array.Clear(NeedsCopy, 0, NeedsCopy.Length);
+                _cursor.Reset(); _blend.Reset();
+                AtOneReset();
+                Shown = (0, 0, 0);
+                return;
+            }
+            if (restore == RestoreAction.Hold)
+            {
+                _waitingRestore = true;
+                return;
+            }
+            if (restore == RestoreAction.RefreshNow)
+            {
+                _waitingRestore = false;
+                _seen = -1;
+            }
             if (levelChanged) { _cursor.Reset(); _blend.Reset(); }
             // lane R10: refresh whether the falling-water look hides the game's falls before AtOne runs, so
             // switching at >1x (Settings or F7) updates AtOne on this frame too (no double-draw or vanish)

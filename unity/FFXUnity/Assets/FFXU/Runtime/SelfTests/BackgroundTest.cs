@@ -257,9 +257,17 @@ namespace FFXU.Runtime.SelfTests
             bool wantAudioResume = pauseMinimized && focused.Mix > 0;
             double firstAt = -1, updateResumedAt = -1, audioResumedAt = -1;
             int firstFrame = -1, updateResumedFrame = -1, audioResumedFrame = -1;
+            double restoreWorkMs = -1, restoreRenderMs = -1, restoreGpuMs = -1;
             while (Time.realtimeSinceStartupAsDouble - changedAt < 2)
             {
                 yield return null;
+                if (restoreWorkMs < 0 && Time.frameCount == changedFrame + 1)
+                {
+                    double m = Ms(_mainRec), w = Ms(_waitFpsRec) + Ms(_waitPresentRec);
+                    restoreWorkMs = m > 0 ? Math.Max(0, m - w) : 0;
+                    restoreRenderMs = Ms(_renderRec);
+                    restoreGpuMs = Ms(_gpuRec);
+                }
                 double t = Time.realtimeSinceStartupAsDouble;
                 if (firstFrame < 0 && BackgroundPower.RenderedFrames > rendered) { firstAt = t; firstFrame = Time.frameCount; }
                 if (pauseMinimized && updateResumedFrame < 0 && gameHost.Game!.State.Updates > pausedUpdates)
@@ -281,8 +289,9 @@ namespace FFXU.Runtime.SelfTests
             bool paceBack = applied.Equals(player) && Application.targetFrameRate == player.TargetFrameRate
                 && QualitySettings.vSyncCount == player.VSyncCount && OnDemandRendering.renderFrameInterval == 1;
             Debug.Log(F("ffx background: restore: asked at frame {0}, back to Focused at frame {1} ({2:F0} ms after asking), first picture at frame {3}, "
-                + "{4:F1} ms after the change (a frame at the limit is {5:F1} ms); pace {6} (player's {7}): {8}",
-                restoreFrame, changedFrame, (changedAt - restoreAt) * 1000, firstFrame, gap * 1000, frameTime * 1000, applied, player, paceBack ? "ok" : "WRONG"));
+                + "{4:F1} ms after the change (a frame at the limit is {5:F1} ms); restore frame main work {9:F2} ms, render {10:F2} ms, GPU {11:F2} ms; pace {6} (player's {7}): {8}",
+                restoreFrame, changedFrame, (changedAt - restoreAt) * 1000, firstFrame, gap * 1000, frameTime * 1000, applied, player, paceBack ? "ok" : "WRONG",
+                Math.Max(0, restoreWorkMs), Math.Max(0, restoreRenderMs), Math.Max(0, restoreGpuMs)));
             if (pauseMinimized)
             {
                 double updateGapMs = updateResumedAt < 0 ? double.PositiveInfinity : (updateResumedAt - changedAt) * 1000;

@@ -293,6 +293,14 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   asked for in the frame that draws it: ask on the next frame, as `ReadShots` does; (2) not run on IL2CPP yet
   (P/Invokes in `SaveLocks`); (3) the cold Esc open (18.7-19.3 ms, plus 7.6 ms for the map still the first time) is
   lane B123 `menu-open`.
+  **(1) and the restore wait done by B129 `ui-hitches`, landed 015138f9** (Opus-high review: land with follow-ups,
+  4 fixes: a restore into a new room kept the room change, the cached Esc still notices moved or hidden parts, the
+  report names its longest frame, the kept still has the right size at UI scale 1.25). Bug report on Vulkan: main
+  work mean 3.4 / p99 9.2 ms; restore waits 0 ms (was 32.9). Left, from `.scratch/landed/ui-hitches/REVIEW.md`:
+  (a) the quick save's notice picture decodes on the main thread (`Ui.ShowNoticePicture` → `SaveThumbnail.Decode`,
+  the remaining 12-14 ms report frame): decode on a worker; (b) `PcMenuBench`'s 1.0 ms x-left gate fails at 1×
+  too: take a median of several opens or gate on work minus baseline; (c) `PcMenuBackdrop.WarmResting` encodes on
+  the read-back callback (warm-up, once); (d) the Vulkan restore not re-run in review.
 - **"Light.shadowResolution is compatible only with the Built-In Render Pipeline"** logged about 1,300 times per
   20 s run (`ShadowView.Light()`, every call): B114 `char-shadows` removed the line (landed 29aead62); check the
   next build's log is quiet.
@@ -322,6 +330,7 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   room loaded, so after F7 to Classic (or a Foliage Quality change) without a room change, animated textures on those
   surfaces stop refreshing on the map until the next room load. No crash or blank map. Fix: re-read the room's
   materials on a look or foliage change (`LiveLook` already signals it). `.scratch/landed/minimap-kilika/REVIEW.md`.
+  **Done by B129 `ui-hitches`, landed 015138f9** (`MapRenderer.RebindMaterials` on a look or foliage change).
 - **An item's name came out in Japanese on an English run** (review-cloister, 2026-12-05). The cloister skip's
   "Prize taken" line showed "ワイズロッド" (Rod of Wisdom) on an x-left run whose system language was en_US. The name
   comes from `Ui.PickupName` (`_text.Raw(c.Name)`), the same lookup the pickup toasts use, so the toasts may do it
@@ -1175,6 +1184,13 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Left, from `.scratch/landed/ssao-normals/REVIEW.md`: (1) `BattlePortraits.DrawCell` logs a null-material
   exception in battles (older than B124); (2) `SsaoSelfTest` uses reflection, check it under IL2CPP; (3)
   `--ao=low|high` both mean On; (4) `ClassicMap` gains 64 shader variants (build time only).
+  **(1)-(3) done by B130 `log-exceptions`, landed 268083f3** (owner check 126; review
+  `.scratch/landed/log-exceptions/REVIEW.md`): `CachedDraws` checks kept draw lists where they are drawn
+  (BattlePortraits, LoadingView, SpoilsModelStage), battles 277-304 exception lines → 0; `tools/log-scan.py` in
+  release.sh (fails on a repeat) and xleft.sh (warns); `--ao` low/high refused once; link.xml keeps URP's SSAO types.
+  Left: (a) `docs/dev-tools.md` should name SpoilsModelStage beside the other `CachedDraws` users; (b) a B105-style
+  test for release.sh's `run_check` summary path (the `set -e` exit it had); (c) the Garuda portraits self-test
+  still times out in phase 1 (scripted battle).
 - **B122 `fire-sizes` landed c39a08e9** (owner check 119; review `.scratch/landed/fire-sizes/REVIEW.md`): every
   catalogued fire is sized from its own Classic draws (no hand `scaleMul`/`offsetYMul`), `Fp_End` read, a native test
   over every `mapout.vpa` table. Follow-ups: (1) the Al Bhed Home and Bikanel wreckage fires are much brighter than
