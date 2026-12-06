@@ -950,6 +950,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   the Esc menu, the field menu, messages and subtitles, the battle UI, saves, the map and the overlays: type,
   colour, motion, sound and controller focus. Starts after the functional lanes (B7, B8, B10, B12, B13, B14) land,
   as its own lane with a written design and mock-ups for the owner first. Lane B11's safe area is its frame.
+- **B11 viewport follow-ups** (review 07dfd659, landed 7819de01; evidence `.scratch/landed/viewport/REVIEW.md`):
+  - A field-of-view preference (Classic / Wide) was in the B11 brief but not built; only Cutscene width exists.
+  - Portrait 9:16: the Esc card leaves a large empty space below its rows (B7's landscape margins); compact
+    Shift+F12 has no max width, so its `Host memory:` line overlaps F9 when both are open on a portrait window.
+  - 2D rooms in Remastered: on `kami01` R8's `UnderwaterLook` overwrites far-plane pixels where B51's `RoomSideFill`
+    draws (ZWrite Off).
   - **Its look starts from the owner's boss and fiend bars** (owner, 2026-12-04: "maybe we could have an entire UI
     designed with this kind of aesthetic"). The ff33 mod's bars: a name between gold flourish lines, a segmented bar
     with phase ticks, the numbers below, per-boss themes and titles. Effects worth rebuilding with real shaders: the
