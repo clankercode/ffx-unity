@@ -311,7 +311,20 @@ namespace FFXU.Runtime.UI.Battle
             while (CheckAlive() && Time.realtimeSinceStartupAsDouble < settleTarget) yield return null;
             if (_finish) yield break;
 
-            // Aim at chosen party member (swaps side to party automatically via AimWalk)
+            // Swap to the party side first (PickTarget(actor, false) intentionally never swaps sides by design),
+            // then aim at chosen party member.
+            if (host.View.Current?.Menus.BattleTarget is { Open: true, Side: 1, Switchable: true })
+            {
+                int swapKey = AimWalk.Keys(BattleData.Shared.View.CursorType).Swap;
+                host.TapUpdates(swapKey, 2);
+                double swapWait = Time.realtimeSinceStartupAsDouble + 2.0;
+                while (CheckAlive() && Time.realtimeSinceStartupAsDouble < swapWait)
+                {
+                    if (host.View.Current?.Menus.BattleTarget is { Open: true, Side: 0 }) break;
+                    yield return null;
+                }
+                yield return WaitFrames(8);
+            }
             BattleData.Shared.PickTarget?.Invoke(chosen.Battler, false);
             double aimWait = Time.realtimeSinceStartupAsDouble + 6.0;
             while (CheckAlive() && Time.realtimeSinceStartupAsDouble < aimWait)
@@ -981,19 +994,25 @@ namespace FFXU.Runtime.UI.Battle
                     $"ffx weapon-group offscreen PARTY motion battler {offParty} (culledByGame={partyCulled}, skinVisible={partySkinVisible}): before diff={pDiffBefore:F5}, after diff={pDiffAfter:F5}"));
             }
 
-            // Now aim at a party member so the battle camera turns to the party (putting enemies off-camera).
+            // Now swap to the party side so the battle camera turns to the party (putting enemies off-camera).
             int firstParty = -1;
             for (int i = 0; i < view.BattlerCount; i++)
                 if (!view.Battlers[i].Monster && view.Battlers[i].Shown && !view.Battlers[i].Dead) { firstParty = view.Battlers[i].Index; break; }
             if (firstParty >= 0)
             {
-                BattleData.Shared.PickTarget?.Invoke(firstParty, false);
-                double swapWait = Time.realtimeSinceStartupAsDouble + 4.0;
-                while (CheckAlive() && Time.realtimeSinceStartupAsDouble < swapWait)
+                if (host.View.Current?.Menus.BattleTarget is { Open: true, Side: 1, Switchable: true })
                 {
-                    if (host.View.Current?.Menus.BattleTarget is { Open: true, Side: 0 }) break;
-                    yield return null;
+                    int swapKey = AimWalk.Keys(BattleData.Shared.View.CursorType).Swap;
+                    host.TapUpdates(swapKey, 2);
+                    double swapWait = Time.realtimeSinceStartupAsDouble + 2.5;
+                    while (CheckAlive() && Time.realtimeSinceStartupAsDouble < swapWait)
+                    {
+                        if (host.View.Current?.Menus.BattleTarget is { Open: true, Side: 0 }) break;
+                        yield return null;
+                    }
+                    yield return WaitFrames(15);
                 }
+                BattleData.Shared.PickTarget?.Invoke(firstParty, false);
                 yield return WaitFrames(15);
             }
 
@@ -1061,6 +1080,14 @@ namespace FFXU.Runtime.UI.Battle
             Debug.Log(FormattableString.Invariant(
                 $"ffx weapon-group offscreen motion battler {offEnemy} (culledByGame={enemyCulledByGame}, skinVisible={enemySkinVisible}, culledDrawnLast={portraits.CulledDrawnLast}): before diff={diffBefore:F5}, after diff={diffAfter:F5}"));
 
+            if (_costSeconds > 0)
+            {
+                yield return MeasureAB("offscreen-pose", _costSeconds,
+                    setup: isAfter => { BattlePortraits.OffscreenFreeze = !isAfter; },
+                    beginMeasure: () => { BattlePortraits.Ticks = BattlePortraits.ExecuteTicks = BattlePortraits.Bytes = 0; BattlePortraits.Measure = true; },
+                    endMeasure: () => { BattlePortraits.Measure = false; return ((double)BattlePortraits.Ticks / Stopwatch.Frequency * 1000.0, BattlePortraits.Bytes); });
+            }
+
             // Also run one attack turn so we observe any MsSetChrVisibleCamera (hidden=0x12) frames in live battle.
             if (host.View.Current?.Menus.BattleTarget is { Open: true })
             {
@@ -1089,14 +1116,6 @@ namespace FFXU.Runtime.UI.Battle
                     yield return null;
                 }
                 Debug.Log($"ffx weapon-group offscreen action probe: camHiddenFrames={camHiddenFrames}, culledDrawnTotal={culledDrawnTotal}");
-            }
-
-            if (_costSeconds > 0)
-            {
-                yield return MeasureAB("offscreen-pose", _costSeconds,
-                    setup: isAfter => { BattlePortraits.OffscreenFreeze = !isAfter; },
-                    beginMeasure: () => { BattlePortraits.Ticks = BattlePortraits.ExecuteTicks = BattlePortraits.Bytes = 0; BattlePortraits.Measure = true; },
-                    endMeasure: () => { BattlePortraits.Measure = false; return ((double)BattlePortraits.Ticks / Stopwatch.Frequency * 1000.0, BattlePortraits.Bytes); });
             }
 
             BattlePortraits.OffscreenFreeze = false;

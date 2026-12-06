@@ -767,12 +767,12 @@ namespace FFXU.Runtime.UI.Battle
             {
                 var d = draws[i];
                 if (d.Renderer == null || !d.Renderer.enabled || !d.Renderer.gameObject.activeInHierarchy) continue;
-                // lane B108: Unity skips updating bone skinning matrices for off-screen SkinnedMeshRenderers drawn via
-                // CommandBuffer.DrawRenderer unless forceMatrixRecalculationPerRender is set; enable it only when the
-                // renderer is off-camera so on-camera actors do no redundant matrix work, and track it for cleanup.
+                // lane B108: actors posed on HiddenLayer (culled/hidden by the game camera) are excluded from every
+                // Unity Camera's cullingMask, so force skinning matrix recalculation for them here; normally-drawn
+                // off-frustum skins already update via updateWhenOffscreen = true without per-draw recalculation.
                 if (d.Renderer is SkinnedMeshRenderer skin)
                 {
-                    bool force = !OffscreenFreeze && (!skin.isVisible || culled);
+                    bool force = !OffscreenFreeze && culled;
                     skin.forceMatrixRecalculationPerRender = force;
                     if (force && !_forcedSkins.Contains(skin)) _forcedSkins.Add(skin);
                 }
