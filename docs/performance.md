@@ -252,9 +252,31 @@ run `FILL_KICK` and publish its fresh effect capture, so the first restored pict
 keeps the draw while hidden, for an A/B. `ffxu_hidden_state` gives the counters, and `--selftest-background` checks
 them (docs/dev-tools.md).
 
-The workers aren't paced. Their wake-ups come from ffx-host's one shared condition variable (every signal wakes every
-waiter), not from a spin, and with the fills gone they have little left to wake for. The main thread's frame limiter
-really sleeps.
+The workers aren't paced. With the fills gone they have little left to wake for, and since lane B82 a signal wakes
+only the waits it can satisfy (below). The main thread's frame limiter really sleeps.
+
+## Targeted wake-ups in ffx-host (lane B82)
+
+ffx-host's sync objects shared one condition variable, and every `SetEvent`, `ReleaseSemaphore` or section leave
+woke every blocked game thread. At Besaid that was about 2,000 wake-ups a second that found nothing. The carried patch
+`docs/upstream/ffx-host-targeted-wakes.patch` gives each blocked wait its own condition variable and wakes only the waits
+a change can satisfy. Futile wake-ups are now 0. The write-up has the design and the tests:
+`docs/upstream/ffx-host-targeted-wakes.md`.
+
+The saving is smaller than the counts suggest, because a futile wake costs only a few microseconds. On x-left, before
+and after, same commit otherwise:
+
+- **Minimized** (real iconify, 60 s, Save power): the whole process went from 86.6 / 88.3% to 85.3 / 83.6% of a
+  core, and `game thread 0x1*` from 32.2 / 32.7% to 29.2 / 30.1%. What's left there is the game's own job work (four
+  workers, about 40 jobs a second each) and the update (`ffx-game`, ~45%), not wake-ups.
+- **Focused, Classic Besaid** (`--exclusive`, quiet box): main-thread work (less its waits) went from
+  3.41-3.42 / 7.36-7.41 / 7.97-8.01 ms to 3.40 / 7.23-7.39 / 7.87-7.90 ms (mean / p95 / p99). Render and GPU are
+  unchanged (0.73 / 1.05 and 1.85 / 1.88 ms, mean / p99). In the same runs, at the 90 fps cap, `game thread 0x1*`
+  used 8 points of a core less (74-77% → 67-68%).
+- **The game's update** (`update_ms`) is unchanged: 13.2-13.5 ms mean, p95 17.4-18.0, both ways.
+
+So the minimized floor isn't the wake-ups. Lowering it further means less of the game's own work while hidden: B69's
+list (`PMeshInstance_updateBoundsFromSkeleton`, or slowing the update, which is the owner's call).
 
 ## What is left
 
