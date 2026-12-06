@@ -71,10 +71,11 @@ fn create_tex_2d(e: &mut Exec, args: &Args, next: Next) -> Ret {
         let mips: u32 = mem.read(this.wrapping_add(0x0c));
         let w: u32 = mem.read(this.wrapping_add(0x1c));
         let h: u32 = mem.read(this.wrapping_add(0x20));
-        let q: i64 = arena
-            .is_mapped(RENDER_INTERFACE_QUALITY, 4)
-            .then(|| i64::from(mem.read::<u32>(RENDER_INTERFACE_QUALITY)))
-            .unwrap_or(-1);
+        let q: i64 = if arena.is_mapped(RENDER_INTERFACE_QUALITY, 4) {
+            i64::from(mem.read::<u32>(RENDER_INTERFACE_QUALITY))
+        } else {
+            -1
+        };
         CLUSTER.with(|c| {
             let name = c.borrow();
             let cluster = if name.is_empty() { "<direct>" } else { name.as_str() };
