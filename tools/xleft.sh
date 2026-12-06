@@ -89,7 +89,7 @@ case ${1:-} in
         # -a's default quick check is size+mtime: a rebuilt but identical native plug-in would be copied again. --checksum
         # compares content, so a scripts-only build sends only the managed DLLs that really changed (and the native
         # plug-in only when its hash changed). Over ssh rsync still uses its delta algorithm for the changed files.
-        rsync -a --delete --checksum --partial "$player/" "$host:$remote/player/"
+        rsync -a --delete --checksum --partial --info=stats1 "$player/" "$host:$remote/player/"
         # which build this is, so a run can say so (and warn when a newer build is still only here)
         stamp_line="$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown) $(stat -c %Y "$player/FFXUnity_Data/Managed/FFXU.Runtime.dll" 2>/dev/null || echo 0)"
         ssh -o BatchMode=yes "$host" "printf '%s\n' '$stamp_line' > '$remote/player.synced'"
