@@ -108,6 +108,7 @@ namespace FFXU.Runtime.Looks.Foliage
         private FloraMoss? _moss;
         private FloraPathDetail? _pathDetail;
         private FloraVines? _vines;
+        private FloraJointPlants? _jointPlants;
         private FloraGroundCover? _cover;
         private FloraBushes? _bushes;
         private FloraUnderwater? _underwater;
@@ -136,6 +137,12 @@ namespace FFXU.Runtime.Looks.Foliage
         public int CatenaryVineCount => Ready ? (_vines?.CatenaryCount ?? 0) : 0;
         public int ClimbingVineCount => Ready ? (_vines?.ClimbingCount ?? 0) : 0;
         public int VineTriangles => Ready ? (_vines?.Triangles ?? 0) : 0;
+        public double VinesBuildMs => Ready ? (_vines?.BuildMs ?? 0) : 0;
+        public int JointPlantCount => Ready ? (_jointPlants?.Total ?? 0) : 0;
+        public int JointTuftCount => Ready ? (_jointPlants?.TuftCount ?? 0) : 0;
+        public int JointMossCount => Ready ? (_jointPlants?.MossCount ?? 0) : 0;
+        public int JointFernCount => Ready ? (_jointPlants?.FernCount ?? 0) : 0;
+        public double JointPlantsBuildMs => Ready ? (_jointPlants?.BuildMs ?? 0) : 0;
         public int BushCount => Ready ? (_bushes?.Total ?? 0) : 0;
         public int UnderwaterCount => Ready ? (_underwater?.Total ?? 0) : 0;
         public int DetailCount => Ready ? (_detail?.Total ?? 0) : 0;
@@ -198,6 +205,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 _moss = new FloraMoss();
                 _pathDetail = new FloraPathDetail();
                 _vines = new FloraVines();
+                _jointPlants = new FloraJointPlants();
                 _grass = new FoliageGrass();
                 _cover = new FloraGroundCover();
                 _bushes = new FloraBushes();
@@ -216,6 +224,7 @@ namespace FFXU.Runtime.Looks.Foliage
             _moss?.Dispose();
             _pathDetail?.Dispose();
             _vines?.Dispose();
+            _jointPlants?.Dispose();
             _cover?.Dispose();
             _bushes?.Dispose();
             _underwater?.Dispose();
@@ -352,7 +361,7 @@ namespace FFXU.Runtime.Looks.Foliage
             if (StateView3D.ClassicCamera is { } camera)
             {
                 if (_grass != null && (_on || _grassSolo) && GrassOn) _grass.Draw(camera);
-                if ((_on || _vinesActive) && _floraPass != null)
+                if ((_on || _vinesActive || _pathActive) && _floraPass != null)
                 {
                     _floraPass.BeginFrame(camera);
                     if (_on)
@@ -363,6 +372,7 @@ namespace FFXU.Runtime.Looks.Foliage
                         if (DetailOn && high) _detail?.QueueDraws(_floraPass);
                     }
                     if (_vinesActive) _vines?.QueueDraws(_floraPass);
+                    if (_pathActive) _jointPlants?.QueueDraws(_floraPass);
                     _floraPass.Submit();
                 }
             }
@@ -516,6 +526,7 @@ namespace FFXU.Runtime.Looks.Foliage
             public FloraGroundCover.BuiltData? Cover;
             public FloraDetail.BuiltData? Detail;
             public FloraVines.ComputedVineData? Vines;
+            public FloraJointPlants.ComputedJointData? JointPlants;
         }
 
         private sealed class RoomSetup
@@ -687,6 +698,7 @@ namespace FFXU.Runtime.Looks.Foliage
             _moss ??= new FloraMoss();
             _pathDetail ??= new FloraPathDetail();
             _vines ??= new FloraVines();
+            _jointPlants ??= new FloraJointPlants();
             _reads = 0;
             Ready = false;
             SetupMs = MaxSetupFrameMs = ArrivalMs = 0;
@@ -1271,11 +1283,12 @@ namespace FFXU.Runtime.Looks.Foliage
                 }
             }
 
-            // 3. Per-part plans, plant vertex bend weights + islands, ground sources, underwater, fallen-leaf & vine inputs.
+            // 3. Per-part plans, plant vertex bend weights + islands, ground sources, underwater, fallen-leaf, vine & path-joint inputs.
             var groundSources = new List<FoliageGrass.ExtractedGround>();
             var seabedParts = setup.FoliageBuilt && setup.WaterLevel != null ? new List<FloraUnderwater.ExtractedSeabedPart>() : null;
             var leafParts = setup.FoliageBuilt && setup.High ? new List<FloraDetail.ExtractedLeafPart>() : null;
             var vineParts = setup.VinesBuilt ? new List<FloraVines.ExtractedVinePart>() : null;
+            var pathSources = setup.PathDetailBuilt ? new List<FloraJointPlants.ExtractedPathSource>() : null;
 
             for (int pi = 0; pi < setup.Parts.Count; pi++)
             {
@@ -1331,6 +1344,23 @@ namespace FFXU.Runtime.Looks.Foliage
                     if (output.MatPathKinds[mi] != PathKind.None)
                     {
                         hasPath = true;
+                        if (pathSources != null && i < subCount && output.MatPathReliefs[mi] is { } relief)
+                        {
+                            var info = setup.MatInfos[mi];
+                            var uvs = info.Uv1 && md.Uv1.Length == md.Vertices.Length ? md.Uv1 : md.Uv0;
+                            pathSources.Add(new FloraJointPlants.ExtractedPathSource
+                            {
+                                MaterialIndex = mi,
+                                Verts = md.Vertices,
+                                Norms = md.Normals,
+                                Uvs = uvs,
+                                Cols = md.Colours,
+                                Tris = md.SubmeshTris[i],
+                                ToWorld = p.ToWorld,
+                                Kind = output.MatPathKinds[mi],
+                                Relief = relief,
+                            });
+                        }
                     }
                 }
 
@@ -1489,6 +1519,13 @@ namespace FFXU.Runtime.Looks.Foliage
                     !setup.FoliageBuilt || setup.High, groundFilter);
             }
 
+            ct.ThrowIfCancellationRequested();
+            if (setup.PathDetailBuilt && pathSources != null && pathSources.Count > 0)
+            {
+                output.JointPlants = FloraJointPlants.ComputeData(pathSources, floor, setup.WaterLevel,
+                    !setup.FoliageBuilt || setup.High, 9000, groundFilter);
+            }
+
             return output;
         }
 
@@ -1528,7 +1565,7 @@ namespace FFXU.Runtime.Looks.Foliage
             setup.MossMatEnd = setup.PlantMatEnd + mossMatList.Count;
             setup.PathMatEnd = setup.MossMatEnd + pathMatList.Count;
             setup.SwapEnd = setup.PathMatEnd + output.PartPlans.Count;
-            setup.AssetStepCount = setup.SwapEnd + 7;
+            setup.AssetStepCount = setup.SwapEnd + 8;
 
             setup.Splitter.Begin(setup.AssetStepCount, step => RunAssetStep(setup, step, plantMatList, mossMatList, pathMatList));
             setup.Phase = SetupPhase.CreateUnityAssets;
@@ -1717,6 +1754,16 @@ namespace FFXU.Runtime.Looks.Foliage
                     }
                     else _vines?.Clear();
                     break;
+                case 7:
+                    setup.LastAssetTag = "Assets:jointPlants";
+                    if (output.JointPlants is { AllItems: { Count: > 0 } })
+                    {
+                        _jointPlants ??= new FloraJointPlants();
+                        _jointPlants.MaxDistance = (!setup.FoliageBuilt || setup.High) ? 240f : 150f;
+                        _jointPlants.ApplyData(output.JointPlants, setup.Materials);
+                    }
+                    else _jointPlants?.Clear();
+                    break;
             }
         }
 
@@ -1782,6 +1829,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 + $"{(_cover?.Ferns ?? 0)} fern(s) + {(_cover?.Clovers ?? 0)} clover(s), {(_bushes?.BushCount ?? 0)} bush(es) + {(_bushes?.FernCount ?? 0)} bush-fern(s), "
                 + $"moss {(_moss?.MaterialCount ?? 0)} mat(s), "
                 + $"path {PathMaterials} mat(s) ({PavedStoneMaterials} stone, {OvergrownPathMaterials} overgrown, bake {PathBakeMs:F1} ms), "
+                + $"joints {JointPlantCount} ({JointTuftCount} tufts, {JointMossCount} moss, {JointFernCount} ferns), "
                 + $"vines {VineCount} ({HangingVineCount} hang, {CatenaryVineCount} cat, {ClimbingVineCount} climb, {VineTriangles} tris), "
                 + $"underwater {(_underwater?.SeaGrassCount ?? 0)} seagrass + {(_underwater?.KelpCount ?? 0)} kelp + {(_underwater?.CoralCount ?? 0)} coral + {(_underwater?.MoteCount ?? 0)} motes, "
                 + $"{(_detail?.Flowers ?? 0)} flower(s) + {(_detail?.SeedHeads ?? 0)} seed(s) + {(_detail?.FallenLeaves ?? 0)} fallen leaf(s); "
@@ -1836,8 +1884,10 @@ namespace FFXU.Runtime.Looks.Foliage
             }
         }
 
-        /// <summary>Where the generated grass stands (world space, a sample of the blades).</summary>
+        /// <summary>Where the generated grass, vines, and paving joint plants stand (world space, sampled for self-checks).</summary>
         internal IReadOnlyList<Vector3> GrassPoints => Ready ? ((IReadOnlyList<Vector3>?)_grass?.Samples ?? Array.Empty<Vector3>()) : Array.Empty<Vector3>();
+        internal IReadOnlyList<Vector3> VinePoints => Ready ? ((IReadOnlyList<Vector3>?)_vines?.Samples ?? Array.Empty<Vector3>()) : Array.Empty<Vector3>();
+        internal IReadOnlyList<Vector3> JointPlantPoints => Ready ? ((IReadOnlyList<Vector3>?)_jointPlants?.Samples ?? Array.Empty<Vector3>()) : Array.Empty<Vector3>();
 
         private static readonly int ApplySlot = LiveLookProfile.Register("FFXU.LiveLook.Foliage");
 
@@ -1908,6 +1958,7 @@ namespace FFXU.Runtime.Looks.Foliage
             _moss?.Clear();
             _pathDetail?.Clear();
             _vines?.Clear();
+            _jointPlants?.Clear();
             _cover?.Clear();
             _bushes?.Clear();
             _underwater?.Clear();
