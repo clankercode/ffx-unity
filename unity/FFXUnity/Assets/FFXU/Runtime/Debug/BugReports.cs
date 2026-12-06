@@ -510,6 +510,7 @@ namespace FFXU.Runtime
                 _shots.RemoveAt(i);
                 if (asked.Task.IsCompleted) { RenderTexture.ReleaseTemporary(texture); continue; } // dropped on the way (Esc)
                 int width = texture.width, height = texture.height;
+                bool flip = SystemInfo.graphicsUVStartsAtTop;
                 AsyncGPUReadback.Request(texture, 0, TextureFormat.RGBA32, result =>
                 {
                     RenderTexture.ReleaseTemporary(texture);
@@ -524,13 +525,17 @@ namespace FFXU.Runtime
                         byte[]? png = null;
                         try
                         {
-                            // A render texture's first row is the bottom of the picture and a PNG's is the top: the rows are
-                            // turned on the way. The frame's alpha is not coverage: the picture is opaque.
-                            int row = width * 4;
-                            var upright = new byte[pixels.Length];
-                            for (int y = 0; y < height; y++) Buffer.BlockCopy(pixels, (height - 1 - y) * row, upright, y * row, row);
-                            for (int j = 3; j < upright.Length; j += 4) upright[j] = 255;
-                            png = ImageConversion.EncodeArrayToPNG(upright, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, (uint)width, (uint)height);
+                            // CaptureScreenshotIntoRenderTexture writes top-down when graphicsUVStartsAtTop is true (Vulkan, D3D)
+                            // and bottom-up on OpenGL; EncodeArrayToPNG expects bottom-up. The frame's alpha is not coverage.
+                            byte[] encode = pixels;
+                            if (flip)
+                            {
+                                int row = width * 4;
+                                encode = new byte[pixels.Length];
+                                for (int y = 0; y < height; y++) Buffer.BlockCopy(pixels, (height - 1 - y) * row, encode, y * row, row);
+                            }
+                            for (int j = 3; j < encode.Length; j += 4) encode[j] = 255;
+                            png = ImageConversion.EncodeArrayToPNG(encode, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, (uint)width, (uint)height);
                         }
                         catch (Exception error) { Debug.LogWarning($"ffx: report: a picture was not encoded ({error.Message})"); }
                         asked.TrySetResult(png);
