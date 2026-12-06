@@ -2112,6 +2112,9 @@ namespace FFXU.Runtime.Looks.Foliage
             WaterArea = default;
             Plants = PlantTriangles = 0;
             _naturalRoom = false;
+            RoomHasSky = false;
+            RoomCeilingCoverage = 0f;
+            RoomIndoorFactor = 0f;
             Census = "";
             WaterLevel = null;
             _waterLog.Clear();
