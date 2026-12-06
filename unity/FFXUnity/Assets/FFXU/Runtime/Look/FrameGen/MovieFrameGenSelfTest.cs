@@ -780,7 +780,7 @@ namespace FFXU.Runtime.Looks.FrameGen
 
             public WorkRecorders()
             {
-                _main = TryStart(ProfilerCategory.Render, "CPU Main Thread Frame Time");
+                _main = TryStart(ProfilerCategory.Internal, "Main Thread");
                 _waitPresent = TryStart(ProfilerCategory.Render, "CPU Main Thread Present Wait Time");
                 _gfxWait = TryStart(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
                 _targetFps = TryStart(ProfilerCategory.Internal, "WaitForTargetFPS");
@@ -798,13 +798,9 @@ namespace FFXU.Runtime.Looks.FrameGen
             {
                 dst.Gap.Add(Time.unscaledDeltaTime * 1000.0);
                 double m = _main.Valid && _main.Count > 0 && _main.LastValue > 0 ? _main.LastValue * 1e-6 : -1;
-                double wp = _waitPresent.Valid && _waitPresent.Count > 0 && _waitPresent.LastValue >= 0 ? _waitPresent.LastValue * 1e-6 : 0;
                 double wg = _gfxWait.Valid && _gfxWait.Count > 0 && _gfxWait.LastValue >= 0 ? _gfxWait.LastValue * 1e-6 : 0;
                 double wf = _targetFps.Valid && _targetFps.Count > 0 && _targetFps.LastValue >= 0 ? _targetFps.LastValue * 1e-6 : 0;
-                // In Unity 6.3, CPU Main Thread Present Wait Time (wp) already includes WaitForTargetFPS (wf)
-                // when Application.targetFrameRate is set; taking Max(wp, wg + wf) avoids double-subtracting the cap sleep.
-                double wait = Math.Max(wp, wg + wf);
-                if (m > 0) dst.MainWork.Add(Math.Max(0.0, m - wait));
+                if (m > 0) dst.MainWork.Add(Math.Max(0.0, m - wg - wf));
                 if (_render.Valid && _render.Count > 0 && _render.LastValue > 0) dst.Render.Add(_render.LastValue * 1e-6);
                 double g = _gpu.Valid && _gpu.Count > 0 && _gpu.LastValue > 0 ? _gpu.LastValue * 1e-6 : -1;
                 if (g <= 0)

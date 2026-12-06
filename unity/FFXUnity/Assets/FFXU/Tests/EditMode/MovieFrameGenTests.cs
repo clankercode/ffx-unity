@@ -31,10 +31,11 @@ namespace FFXU.Tests.EditMode
             Assert.That(MovieFrameGenSettings.IsCut(100, 0, 0.01f, 0.01f), Is.True);
             Assert.That(MovieFrameGenSettings.IsCut(10, 10, 0.0f, 0.0f), Is.True);
 
-            // AMD SCD histogram divergence cut
-            Assert.That(MovieFrameGenSettings.IsCut(24, 25, MovieFrameGenSettings.DefaultScdThreshold + 0.01f, 0.05f), Is.True);
+            // AMD SCD histogram divergence cut (requires non-trivial MAD so spray/white-bin flicker doesn't false-trigger)
+            Assert.That(MovieFrameGenSettings.IsCut(24, 25, MovieFrameGenSettings.DefaultScdThreshold + 0.01f, MovieFrameGenSettings.DefaultScdMadMinThreshold + 0.02f), Is.True);
+            Assert.That(MovieFrameGenSettings.IsCut(24, 25, 0.85f, 0.06f), Is.False, "histogram spike with tiny pixel MAD (e.g. ocean spray) is not a cut");
 
-            // Same-brightness shot cut caught by luma MAD guard
+            // Same-brightness shot cut caught by standalone luma MAD guard
             Assert.That(MovieFrameGenSettings.IsCut(24, 25, 0.12f, MovieFrameGenSettings.DefaultMadThreshold + 0.01f), Is.True);
 
             // NaN values fail closed (treat as cut)
