@@ -255,9 +255,15 @@ namespace FFXU.Tests.EditMode
             Assert.That(high.DepthBias, Is.LessThan(0.25f), "calibrated for 7x7 soft PCF kernel without detaching feet");
             Assert.That(high.NormalBias, Is.LessThan(0.25f), "calibrated for 7x7 soft PCF kernel without shrinking legs");
 
-            Assert.IsFalse(ShadowSettings.ChangesPipeline(new UserSettings { Shadows = (int)ShadowLevel.Off }));
-            Assert.IsTrue(ShadowSettings.ChangesPipeline(new UserSettings { Shadows = (int)ShadowLevel.Low }));
-            Assert.IsTrue(ShadowSettings.ChangesPipeline(new UserSettings { Shadows = (int)ShadowLevel.High }));
+            // ChangesPipeline reads the live look; pin Remastered so the machine's saved look (Classic) can't decide it
+            LiveLook.ResetForTest(classic: false, pinned: false);
+            try
+            {
+                Assert.IsFalse(ShadowSettings.ChangesPipeline(new UserSettings { Shadows = (int)ShadowLevel.Off }));
+                Assert.IsTrue(ShadowSettings.ChangesPipeline(new UserSettings { Shadows = (int)ShadowLevel.Low }));
+                Assert.IsTrue(ShadowSettings.ChangesPipeline(new UserSettings { Shadows = (int)ShadowLevel.High }));
+            }
+            finally { LiveLook.ForgetForTest(); }
 
             var prefs = new UserSettings { Shadows = 2 };
             var overridden = prefs.WithOverrides(k => k == "shadows" ? "low" : null, _ => false);
