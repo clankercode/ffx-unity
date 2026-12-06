@@ -968,6 +968,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
      cloth, CTB portraits' head framing, effects that sample the body, the hand-back.
   Cost to check: retargeting every visible character every frame within the 100 fps budget (Burst jobs, no
   allocations). **Group with:** the speed/animation items (effect textures, 3D objects at speed).
+  **Spec (B132, 2026-12-07):** `docs/superpowers/specs/2026-12-07-animation-layer-design.md`. It recommends
+  canonical rigs with tool-made maps from the game's attachment points (250 of 259 people automatic) and a Burst
+  retarget at the drawn moment (2-7 µs a character); Classic stays `BoneDriver`. It proposes 10 lanes and lists 8
+  questions for the owner; the lanes wait for the owner's approval.
 
 ## Remaster look
 
