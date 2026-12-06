@@ -1389,7 +1389,8 @@ namespace FFXU.Tests.EditMode
             Assert.That(backdrop.Active, Is.False, "menu active cuts the room map's backdrop off");
             Assert.That(FFXU.Runtime.Looks.LookPasses.Count, Is.EqualTo(passesBefore));
 
-            // Easing-out menu backdrop glass is cut cleanly so two blurs never stack.
+            // Easing-out menu backdrop glass is cut cleanly so two blurs never stack;
+            // starting a menu backdrop synchronously cuts an open room map backdrop too.
             var menuRoot = new UnityEngine.UIElements.VisualElement();
             var menuBackdrop = new FFXU.Runtime.UI.PcMenuBackdrop(menuRoot);
             try
@@ -1398,6 +1399,13 @@ namespace FFXU.Tests.EditMode
                 Assert.That(menuBackdrop.GlassFade, Is.GreaterThan(0f));
                 FFXU.Runtime.UI.PcMenuBackdrop.CutEasingGlass();
                 Assert.That(menuBackdrop.GlassFade, Is.EqualTo(0f));
+
+                Assert.That(backdrop.Sync(1f, blockedByMenu: false), Is.GreaterThan(0f));
+                Assert.That(backdrop.Strength, Is.EqualTo(1f));
+                menuBackdrop.Start();
+                Assert.That(backdrop.Strength, Is.EqualTo(0f), "starting a menu backdrop cuts the room map backdrop immediately");
+                Assert.That(backdrop.Active, Is.False);
+                menuBackdrop.StopImmediate();
             }
             finally { menuBackdrop.Dispose(); }
         }
