@@ -170,14 +170,25 @@ namespace FFXU.Tests
         public void AfterTest(ITest test) => RealDataIsolation.AfterTest();
     }
 
-    /// <summary>Hashes of the machine's real data folder, for the run-level and per-test guards.</summary>
+    /// <summary>
+    /// Hashes of the machine's real data folder, for the run-level and per-test guards. Files up to 1 MiB (all
+    /// settings, saves, thumbnails, reports and mod stores) are SHA-256 hashed; larger files (such as the gigabyte-scale
+    /// classic asset cache) are fingerprinted by length and UTC write ticks so every creation, deletion or write is
+    /// still caught without hashing gigabytes three times per run.
+    /// <para>Unity's own runner/editor files (<c>TestResults*.xml</c>, <c>PerformanceTestResults.json</c>,
+    /// <c>Player*.log</c>, <c>prefs</c> and <c>Unity/</c>) are excluded so sibling Unity checks, builds and tmc players
+    /// sharing the box do not trip the guard. A concurrent non-isolated process writing directly to FFXU's own real data
+    /// files (e.g. a pre-B125 lane or an active player on the default folder) can still trip it.</para>
+    /// </summary>
     internal static class RealDataSnapshot
     {
+        private const long MaxHashBytes = 1024 * 1024;
         // The settings a test could reach through Paths.Data. Hashed around every test (cheap).
-        private static readonly string[] SettingsFiles = { "settings.json", "ui-settings.json", "setup.json" };
-        // Unity's test framework and the player's own logs, not a test's writes.
+        private static readonly string[] SettingsFiles =
+            { "settings.json", "ui-settings.json", "setup.json", "dev-autosave-copies.json" };
+        // Unity's test framework, player logs and Unity-owned session prefs, not a test's writes.
         private static readonly string[] IgnoredTopLevel =
-            { "TestResults.xml", "PerformanceTestResults.json", "Player.log", "Player-prev.log" };
+            { "TestResults.xml", "PerformanceTestResults.json", "Player.log", "Player-prev.log", "prefs" };
 
         public static Dictionary<string, string> Settings()
         {
@@ -209,8 +220,11 @@ namespace FFXU.Tests
             return lines.ToArray();
         }
 
-        private static bool IsIgnored(string relative)
+        internal static bool IsIgnored(string relative)
         {
+            if (relative.StartsWith("Unity" + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                || relative.StartsWith("Unity" + Path.AltDirectorySeparatorChar, StringComparison.Ordinal))
+                return true;
             if (relative.IndexOf(Path.DirectorySeparatorChar) >= 0
                 || relative.IndexOf(Path.AltDirectorySeparatorChar) >= 0) return false;
             if (Array.IndexOf(IgnoredTopLevel, relative) >= 0) return true;
@@ -223,7 +237,13 @@ namespace FFXU.Tests
             string path = Path.Combine(Paths.RealData, relative);
             try
             {
-                if (!File.Exists(path)) { map[relative] = "<missing>"; return; }
+                var info = new FileInfo(path);
+                if (!info.Exists) { map[relative] = "<missing>"; return; }
+                if (info.Length > MaxHashBytes)
+                {
+                    map[relative] = "stat:" + info.Length + ":" + info.LastWriteTimeUtc.Ticks;
+                    return;
+                }
                 using var sha = SHA256.Create();
                 using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
                     FileShare.ReadWrite | FileShare.Delete);
@@ -324,6 +344,25 @@ namespace FFXU.Tests
         {
             Assert.That(RealDataSnapshot.Lines(RealDataSnapshot.All()),
                 Is.EqualTo(RealDataSnapshot.Lines(RealDataIsolation.Baseline)));
+        }
+
+        [Test]
+        public void SnapshotExcludesOnlyUnityOwnedFiles()
+        {
+            Assert.That(RealDataSnapshot.IsIgnored("TestResults.xml"), Is.True);
+            Assert.That(RealDataSnapshot.IsIgnored("TestResults-123.xml"), Is.True);
+            Assert.That(RealDataSnapshot.IsIgnored("PerformanceTestResults.json"), Is.True);
+            Assert.That(RealDataSnapshot.IsIgnored("Player.log"), Is.True);
+            Assert.That(RealDataSnapshot.IsIgnored("Player-prev.log"), Is.True);
+            Assert.That(RealDataSnapshot.IsIgnored("prefs"), Is.True);
+            Assert.That(RealDataSnapshot.IsIgnored("Unity" + Path.DirectorySeparatorChar + "local.1" + Path.DirectorySeparatorChar + "Editor" + Path.DirectorySeparatorChar + "Analytics" + Path.DirectorySeparatorChar + "values"), Is.True);
+
+            Assert.That(RealDataSnapshot.IsIgnored("settings.json"), Is.False);
+            Assert.That(RealDataSnapshot.IsIgnored("setup.json"), Is.False);
+            Assert.That(RealDataSnapshot.IsIgnored("dev-autosave-copies.json"), Is.False);
+            Assert.That(RealDataSnapshot.IsIgnored("anywhere" + Path.DirectorySeparatorChar + "ffx_000"), Is.False);
+            Assert.That(RealDataSnapshot.IsIgnored("reports" + Path.DirectorySeparatorChar + "r1" + Path.DirectorySeparatorChar + "report.md"), Is.False);
+            Assert.That(RealDataSnapshot.IsIgnored("classic" + Path.DirectorySeparatorChar + "map" + Path.DirectorySeparatorChar + "bsil01.glb"), Is.False);
         }
     }
 }
