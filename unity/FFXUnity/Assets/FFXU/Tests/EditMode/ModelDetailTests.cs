@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using FFXU.Runtime;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.Looks.ModelDetail;
@@ -95,6 +96,22 @@ namespace FFXU.Tests.EditMode
                 var loaded = UserSettings.Load(dir);
                 Assert.IsTrue(loaded.SmoothHands, "Old settings.json must default SmoothHands to On.");
                 Assert.IsFalse(loaded.HighDetailFieldModels, "Old settings.json must default HighDetailFieldModels to Off.");
+                Assert.AreEqual(60, loaded.FrameLimit, "Other rows must not be reset when loading old settings.json.");
+                Assert.AreEqual(2, loaded.Shadows, "Other rows must not be reset when loading old settings.json.");
+                Assert.IsFalse(loaded.ClassicLook, "Other rows must not be reset when loading old settings.json.");
+
+                // Save and reload round-trip preserves both rows.
+                loaded.SmoothHands = false;
+                loaded.HighDetailFieldModels = true;
+                loaded.Save(dir);
+                var reloaded = UserSettings.Load(dir);
+                Assert.IsFalse(reloaded.SmoothHands, "Saved SmoothHands=false must reload.");
+                Assert.IsTrue(reloaded.HighDetailFieldModels, "Saved HighDetailFieldModels=true must reload.");
+                Assert.AreEqual(60, reloaded.FrameLimit);
+                Assert.AreEqual(2, reloaded.Shadows);
+                // Restore for label checks below.
+                loaded.SmoothHands = true;
+                loaded.HighDetailFieldModels = false;
 
                 // CLI overrides work cleanly.
                 var off = loaded.WithOverrides(k => k == "smooth-hands" ? "off" : null, _ => false);
@@ -181,16 +198,24 @@ namespace FFXU.Tests.EditMode
                     Assert.AreEqual(1, dst.GetTriangles(1).Length / 3);
                     Assert.AreEqual(4, stats.SubdividedTriangles);
 
-                    // Every vertex finite; every bone weight finite, non-negative, and sums to 1.0 (no NaN!).
+                    // Every vertex finite, within updated bounds, with finite in-range bone weights summing to 1.0.
                     var verts = dst.vertices;
                     var norms = dst.normals;
                     var bw = dst.boneWeights;
+                    int boneCount = dst.bindposes.Length;
+                    Assert.AreEqual(2, boneCount);
                     Assert.AreEqual(verts.Length, bw.Length);
+                    var bounds = dst.bounds;
                     for (int i = 0; i < verts.Length; i++)
                     {
                         Assert.IsTrue(float.IsFinite(verts[i].x) && float.IsFinite(verts[i].y) && float.IsFinite(verts[i].z));
                         Assert.IsTrue(float.IsFinite(norms[i].x) && float.IsFinite(norms[i].y) && float.IsFinite(norms[i].z));
+                        Assert.LessOrEqual(bounds.SqrDistance(verts[i]), 1e-4f, "Updated bounds must enclose all output vertices.");
                         Assert.IsFalse(float.IsNaN(bw[i].weight0) || float.IsNaN(bw[i].weight1) || float.IsNaN(bw[i].weight2) || float.IsNaN(bw[i].weight3));
+                        Assert.GreaterOrEqual(bw[i].boneIndex0, 0); Assert.Less(bw[i].boneIndex0, boneCount);
+                        Assert.GreaterOrEqual(bw[i].boneIndex1, 0); Assert.Less(bw[i].boneIndex1, boneCount);
+                        Assert.GreaterOrEqual(bw[i].boneIndex2, 0); Assert.Less(bw[i].boneIndex2, boneCount);
+                        Assert.GreaterOrEqual(bw[i].boneIndex3, 0); Assert.Less(bw[i].boneIndex3, boneCount);
                         float sum = bw[i].weight0 + bw[i].weight1 + bw[i].weight2 + bw[i].weight3;
                         Assert.AreEqual(1f, sum, 1e-4f);
                     }
@@ -284,6 +309,41 @@ namespace FFXU.Tests.EditMode
             var clean = LoopSubdivider.BlendBoneWeights(bad, bad);
             Assert.IsFalse(float.IsNaN(clean.weight0));
             Assert.AreEqual(1f, clean.weight0 + clean.weight1 + clean.weight2 + clean.weight3, 1e-5f);
+
+            // Out-of-range and negative bone indices are dropped/clamped to [0, boneCount - 1].
+            var oobA = new BoneWeight { boneIndex0 = -3, weight0 = 0.5f, boneIndex1 = 99, weight1 = 0.3f, boneIndex2 = 2, weight2 = 0.2f };
+            var oobB = new BoneWeight { boneIndex0 = 12, weight0 = 1f };
+            var san = LoopSubdivider.SanitizeBoneWeight(oobA, boneCount: 4);
+            Assert.AreEqual(2, san.boneIndex2);
+            Assert.AreEqual(1f, san.weight2, 1e-5f);
+            Assert.AreEqual(0, san.boneIndex0);
+            Assert.AreEqual(0, san.boneIndex1);
+            var blendedOob = LoopSubdivider.BlendBoneWeights(oobA, oobB, boneCount: 4);
+            Assert.AreEqual(2, blendedOob.boneIndex0);
+            Assert.AreEqual(1f, blendedOob.weight0, 1e-5f);
+            var allInvalid = LoopSubdivider.BlendBoneWeights(oobB, oobB, boneCount: 4);
+            Assert.AreEqual(0, allInvalid.boneIndex0);
+            Assert.AreEqual(1f, allInvalid.weight0, 1e-5f);
+        }
+
+        [Test]
+        public void LoopSubdividerHonorsCancellationAndPoolKeyAvoidsCollisions()
+        {
+            var src = BuildHandAndClothMesh();
+            try
+            {
+                var snap = LoopSubdivider.CaptureSnapshot(src, new[] { false, true }, new HashSet<int> { 1 });
+                using var cts = new CancellationTokenSource();
+                cts.Cancel();
+                Assert.Throws<OperationCanceledException>(() => LoopSubdivider.SubdivideHandsData(snap, cts.Token));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(src); }
+
+            string swapped = ModelDetailSettings.PoolKey("c001", "c101");
+            string native = ModelDetailSettings.PoolKey("c101", "c101");
+            Assert.AreNotEqual(swapped, native);
+            Assert.IsTrue(ReferenceEquals(swapped, ModelDetailSettings.PoolKey("c001", "c101")),
+                "Known party swap keys must return cached reference without per-frame allocations.");
         }
 
         [Test]
@@ -420,7 +480,7 @@ namespace FFXU.Tests.EditMode
             Assert.IsTrue(ProceduralBlink.Supported("c108"));
             Assert.IsFalse(ProceduralBlink.Supported("c107")); // Rikku already has txAn blinking
 
-            // Verify real-time speed at 120 fps (4 render frames per 30 Hz game update), rest restoration, and pause freeze.
+            // Verify real-time speed across 30, 60, and 144 fps, rest restoration, and pause freeze.
             var root = new GameObject("c106_test");
             var lid = new GameObject("SkeletonNode_232");
             lid.transform.SetParent(root.transform, false);
@@ -428,31 +488,47 @@ namespace FFXU.Tests.EditMode
             {
                 var blink = ProceduralBlink.TryCreate("c106", root.transform, 1);
                 Assert.IsNotNull(blink);
-                blink!.SetPhaseForTest(0.0);
-                // Advance 0.075 s at 120 fps (9 frames of 1/120 s) with gameUpdate ticking every 4 frames (30 Hz):
+                int[] fpsModes = { 30, 60, 144 };
                 uint upd = 10;
-                for (int f = 0; f < 9; f++)
+                foreach (int fps in fpsModes)
                 {
-                    if (f % 4 == 0) upd++;
-                    blink.Tick(upd, 1f / 120f);
-                }
-                // Should be at peak closure (~34 deg around +X).
-                Assert.Greater(Quaternion.Angle(Quaternion.identity, lid.transform.localRotation), 28f);
+                    float dt = 1f / fps;
+                    blink!.SetPhaseForTest(0.0);
+                    double simAccum = 0.0;
+                    int peakSteps = Mathf.RoundToInt(0.075f * fps);
+                    for (int f = 0; f < peakSteps; f++)
+                    {
+                        simAccum += dt;
+                        if (simAccum >= 1.0 / 30.0) { simAccum -= 1.0 / 30.0; upd++; }
+                        blink.Tick(upd, dt);
+                    }
+                    Assert.Greater(Quaternion.Angle(Quaternion.identity, lid.transform.localRotation), 28f,
+                        $"Blink must reach peak closure at {fps} fps.");
 
-                // Advance another 0.15 s at 120 fps -> blink finishes and restores rest rotation cleanly!
-                for (int f = 0; f < 18; f++)
-                {
-                    if (f % 4 == 0) upd++;
-                    blink.Tick(upd, 1f / 120f);
+                    int openSteps = Mathf.RoundToInt(0.15f * fps);
+                    for (int f = 0; f < openSteps; f++)
+                    {
+                        simAccum += dt;
+                        if (simAccum >= 1.0 / 30.0) { simAccum -= 1.0 / 30.0; upd++; }
+                        blink.Tick(upd, dt);
+                    }
+                    Assert.Less(Quaternion.Angle(Quaternion.identity, lid.transform.localRotation), 0.1f,
+                        $"Blink must restore rest pose after opening at {fps} fps.");
                 }
-                Assert.Less(Quaternion.Angle(Quaternion.identity, lid.transform.localRotation), 0.1f);
 
-                // Pause freeze: keep gameUpdate constant for 0.4 s during a blink -> must stop advancing past 0.15 s idle.
+                // Immediate pause freeze when World.Paused is true (zero drift from frame 0).
+                blink!.SetPhaseForTest(0.05);
+                blink.Tick(++upd, 0.016f, paused: false);
+                Quaternion atPause = lid.transform.localRotation;
+                for (int f = 0; f < 30; f++) blink.Tick(upd, 0.016f, paused: true);
+                Assert.Less(Quaternion.Angle(atPause, lid.transform.localRotation), 0.01f);
+
+                // Fallback idle freeze when gameUpdate stops advancing without World.Paused.
                 blink.SetPhaseForTest(0.0);
-                blink.Tick(upd, 0.05f); // first frame resets idle
-                for (int f = 0; f < 20; f++) blink.Tick(upd, 0.02f); // frozen at same upd -> idle hits threshold
+                blink.Tick(upd, 0.05f);
+                for (int f = 0; f < 20; f++) blink.Tick(upd, 0.02f);
                 Quaternion frozenRot = lid.transform.localRotation;
-                for (int f = 0; f < 20; f++) blink.Tick(upd, 0.02f); // still frozen -> rotation unchanged
+                for (int f = 0; f < 20; f++) blink.Tick(upd, 0.02f);
                 Assert.Less(Quaternion.Angle(frozenRot, lid.transform.localRotation), 0.01f);
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
@@ -491,6 +567,7 @@ namespace FFXU.Tests.EditMode
                 new BoneWeight { boneIndex0 = 0, weight0 = 1f },
                 new BoneWeight { boneIndex0 = 0, weight0 = 1f },
             };
+            m.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity };
             m.subMeshCount = 2;
             m.SetTriangles(new[] { 0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3 }, 0);
             m.SetTriangles(new[] { 4, 5, 6 }, 1);
