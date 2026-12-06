@@ -1,0 +1,383 @@
+// FFXU (lane B118, test-timing): one shared real-time virtual-input helper for self-tests.
+#nullable enable
+using System;
+using System.Collections;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+
+namespace FFXU.Runtime
+{
+    /// <summary>
+    /// Shared virtual keyboard / gamepad helper for self-tests. Key and button taps are timed in real seconds rather
+    /// than frame counts, so a double tap still lands inside <see cref="Operations.DoubleTap.DefaultWindow"/> (0.35 s)
+    /// on a busy 15 fps box while staying held long enough for both Unity's frame loop and the 30 Hz native core on a
+    /// fast 300 fps box.
+    /// </summary>
+    internal sealed class SelfTestInput : IDisposable
+    {
+        /// <summary>
+        /// Default key hold duration in seconds (50 ms). At 300 fps this spans ~15 frames (> 1.5 native 30 Hz ticks);
+        /// at 15 fps (66.7 ms/frame) it completes in 1 frame so two consecutive taps land ~133 ms apart (well inside
+        /// the 350 ms double-tap window).
+        /// </summary>
+        public const double DefaultHoldSeconds = 0.05;
+
+        /// <summary>
+        /// Default post-release settle duration in seconds (40 ms). Guarantees at least one frame released at low FPS
+        /// and > 1 native 30 Hz tick released at high FPS while keeping a double tap around 90–135 ms end to end.
+        /// </summary>
+        public const double DefaultReleaseSeconds = 0.04;
+
+        /// <summary>
+        /// Hold duration for a single tap meant for the 30 Hz native game core (e.g. V for the field menu, E/Q/R in
+        /// field controls): ~3.6 native updates so even a loaded core samples the press.
+        /// </summary>
+        public const double GameHoldSeconds = 0.12;
+
+        /// <summary>Default real-time timeout for <see cref="WaitUntil"/> (matches the 5 s stall rule).</summary>
+        public const double DefaultWaitTimeoutSeconds = 5.0;
+
+        /// <summary>
+        /// Optional test frame-rate cap from <c>--fps-cap=N</c> (1..1000), or null when not requested. Used by
+        /// slow-box self-test checks (e.g. <c>--fps-cap=15</c>).
+        /// </summary>
+        public static int? FpsCap => ParseFpsCap(GameSettings.Arg("fps-cap"));
+
+        private readonly string? _keyboardName;
+        private readonly string? _padName;
+        private readonly Func<double> _clock;
+        private readonly Action<Key[]>? _sendKeysOverride;
+        private readonly Action<GamepadState>? _sendPadOverride;
+
+        private Keyboard? _keys;
+        private Gamepad? _pad;
+
+        /// <summary>Creates a virtual-input helper backed by Unity InputSystem devices.</summary>
+        public SelfTestInput(string? keyboardName = null, string? padName = null)
+        {
+            _keyboardName = keyboardName;
+            _padName = padName;
+            _clock = () => Time.realtimeSinceStartupAsDouble;
+        }
+
+        /// <summary>Pure constructor for EditMode tests: custom clock and event sinks, no InputSystem devices.</summary>
+        internal SelfTestInput(Action<Key[]> sendKeys, Func<double> clock, Action<GamepadState>? sendPad = null)
+        {
+            _sendKeysOverride = sendKeys ?? throw new ArgumentNullException(nameof(sendKeys));
+            _clock = clock ?? throw new ArgumentNullException(nameof(clock));
+            _sendPadOverride = sendPad;
+        }
+
+        /// <summary>The underlying virtual keyboard (created on first use, or null in pure EditMode tests).</summary>
+        public Keyboard? Keyboard => _keys;
+
+        /// <summary>The underlying virtual gamepad (created on first use, or null in pure EditMode tests).</summary>
+        public Gamepad? Pad => _pad;
+
+        /// <summary>Parses a <c>--fps-cap=</c> value (1..1000); returns null for missing or out-of-range values.</summary>
+        internal static int? ParseFpsCap(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            if (!int.TryParse(raw.Trim(), System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out int value)) return null;
+            return value is >= 1 and <= 1000 ? value : null;
+        }
+
+        /// <summary>
+        /// Applies <paramref name="defaultFps"/> unless <c>--fps-cap=N</c> is active (in which case the command-line
+        /// cap wins). Always clears VSync so <see cref="Application.targetFrameRate"/> takes effect.
+        /// </summary>
+        public static void ApplyFrameCap(int defaultFps)
+        {
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = FpsCap ?? defaultFps;
+        }
+
+        /// <summary>
+        /// Pure wait predicate: true while <paramref name="now"/> has not yet reached
+        /// <paramref name="start"/> + <paramref name="duration"/> (with 1 µs slack for binary float rounding, and safe
+        /// against a backwards clock).
+        /// </summary>
+        internal static bool ShouldKeepWaiting(double start, double now, double duration) =>
+            duration > 0 && now >= start && now - start + 1e-6 < duration;
+
+        /// <summary>Ensures the virtual keyboard exists and returns it.</summary>
+        public Keyboard EnsureKeyboard()
+        {
+            if (_keys == null)
+            {
+                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+                _keys = string.IsNullOrEmpty(_keyboardName)
+                    ? InputSystem.AddDevice<Keyboard>()
+                    : InputSystem.AddDevice<Keyboard>(_keyboardName);
+            }
+            return _keys;
+        }
+
+        /// <summary>Ensures the virtual gamepad exists and returns it.</summary>
+        public Gamepad EnsurePad()
+        {
+            if (_pad == null)
+            {
+                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+                _pad = string.IsNullOrEmpty(_padName)
+                    ? InputSystem.AddDevice<Gamepad>()
+                    : InputSystem.AddDevice<Gamepad>(_padName);
+            }
+            return _pad;
+        }
+
+        /// <summary>Queues a virtual keyboard state with <paramref name="keys"/> pressed (or all released when empty).</summary>
+        public void Press(params Key[] keys)
+        {
+            if (_sendKeysOverride != null)
+            {
+                _sendKeysOverride(keys);
+                return;
+            }
+            var kb = EnsureKeyboard();
+            kb.MakeCurrent();
+            InputSystem.QueueStateEvent(kb, new KeyboardState(keys));
+        }
+
+        /// <summary>Releases all keys on the virtual keyboard if one has been created (or when using a test sink).</summary>
+        public void ReleaseKeys()
+        {
+            if (_sendKeysOverride != null)
+            {
+                _sendKeysOverride(Array.Empty<Key>());
+                return;
+            }
+            if (_keys == null) return;
+            _keys.MakeCurrent();
+            InputSystem.QueueStateEvent(_keys, new KeyboardState());
+        }
+
+        /// <summary>Queues a virtual gamepad state.</summary>
+        public void SendPad(GamepadState state)
+        {
+            if (_sendPadOverride != null)
+            {
+                _sendPadOverride(state);
+                return;
+            }
+            var pad = EnsurePad();
+            pad.MakeCurrent();
+            InputSystem.QueueStateEvent(pad, state);
+        }
+
+        /// <summary>Releases all buttons/sticks on the virtual gamepad if one has been created.</summary>
+        public void ReleasePad()
+        {
+            if (_sendPadOverride != null)
+            {
+                _sendPadOverride(new GamepadState());
+                return;
+            }
+            if (_pad == null) return;
+            _pad.MakeCurrent();
+            InputSystem.QueueStateEvent(_pad, new GamepadState());
+        }
+
+        /// <summary>
+        /// Taps <paramref name="key"/> using real time: presses for at least one frame and
+        /// <paramref name="holdSeconds"/>, then releases for at least one frame and <paramref name="releaseSeconds"/>.
+        /// </summary>
+        public IEnumerator Tap(Key key, double holdSeconds = DefaultHoldSeconds,
+            double releaseSeconds = DefaultReleaseSeconds, Action? onFrame = null)
+        {
+            Press(key);
+            double pressedAt = _clock();
+            do
+            {
+                yield return null;
+                onFrame?.Invoke();
+            } while (ShouldKeepWaiting(pressedAt, _clock(), holdSeconds));
+
+            ReleaseKeys();
+            double releasedAt = _clock();
+            do
+            {
+                yield return null;
+                onFrame?.Invoke();
+            } while (ShouldKeepWaiting(releasedAt, _clock(), releaseSeconds));
+        }
+
+        /// <summary>Two real-time taps of <paramref name="key"/> back to back (for double-tap bindings such as <c>\</c>).</summary>
+        public IEnumerator DoubleTap(Key key, double holdSeconds = DefaultHoldSeconds,
+            double releaseSeconds = DefaultReleaseSeconds, Action? onFrame = null)
+        {
+            var first = Tap(key, holdSeconds, releaseSeconds, onFrame);
+            while (first.MoveNext()) yield return first.Current;
+            var second = Tap(key, holdSeconds, releaseSeconds, onFrame);
+            while (second.MoveNext()) yield return second.Current;
+        }
+
+        /// <summary>
+        /// Taps <paramref name="key"/> and then waits in real time until <paramref name="landed"/> returns true (or
+        /// <paramref name="timeoutSeconds"/> elapse). Returns immediately after the tap if <paramref name="landed"/> is
+        /// already true.
+        /// </summary>
+        public IEnumerator TapAndWait(Key key, Func<bool> landed, double timeoutSeconds = DefaultWaitTimeoutSeconds,
+            double holdSeconds = DefaultHoldSeconds, double releaseSeconds = DefaultReleaseSeconds, Action? onFrame = null)
+        {
+            var tap = Tap(key, holdSeconds, releaseSeconds, onFrame);
+            while (tap.MoveNext()) yield return tap.Current;
+            var wait = WaitUntilCore(landed, timeoutSeconds, _clock, onFrame);
+            while (wait.MoveNext()) yield return wait.Current;
+        }
+
+        /// <summary>
+        /// Double-taps <paramref name="key"/> and waits in real time until <paramref name="landed"/> returns true (or
+        /// <paramref name="timeoutSeconds"/> elapse).
+        /// </summary>
+        public IEnumerator DoubleTapAndWait(Key key, Func<bool> landed, double timeoutSeconds = DefaultWaitTimeoutSeconds,
+            double holdSeconds = DefaultHoldSeconds, double releaseSeconds = DefaultReleaseSeconds, Action? onFrame = null)
+        {
+            var dt = DoubleTap(key, holdSeconds, releaseSeconds, onFrame);
+            while (dt.MoveNext()) yield return dt.Current;
+            var wait = WaitUntilCore(landed, timeoutSeconds, _clock, onFrame);
+            while (wait.MoveNext()) yield return wait.Current;
+        }
+
+        /// <summary>Taps a virtual gamepad button using real time.</summary>
+        public IEnumerator TapPad(GamepadButton button, double holdSeconds = DefaultHoldSeconds,
+            double releaseSeconds = DefaultReleaseSeconds, Action? onFrame = null)
+        {
+            SendPad(new GamepadState().WithButton(button));
+            double pressedAt = _clock();
+            do
+            {
+                yield return null;
+                onFrame?.Invoke();
+            } while (ShouldKeepWaiting(pressedAt, _clock(), holdSeconds));
+
+            ReleasePad();
+            double releasedAt = _clock();
+            do
+            {
+                yield return null;
+                onFrame?.Invoke();
+            } while (ShouldKeepWaiting(releasedAt, _clock(), releaseSeconds));
+        }
+
+        /// <summary>
+        /// Waits in real time until <paramref name="condition"/> returns true or <paramref name="timeoutSeconds"/>
+        /// elapse. Checks <paramref name="condition"/> before yielding so an already-satisfied condition costs zero
+        /// extra frames.
+        /// </summary>
+        public IEnumerator WaitUntil(Func<bool> condition, double timeoutSeconds = DefaultWaitTimeoutSeconds,
+            Action? onFrame = null) =>
+            WaitUntilCore(condition, timeoutSeconds, _clock, onFrame);
+
+        /// <summary>Static real-time wait until <paramref name="condition"/> is true or <paramref name="timeoutSeconds"/> elapse.</summary>
+        public static IEnumerator WaitFor(Func<bool> condition, double timeoutSeconds = DefaultWaitTimeoutSeconds,
+            Action? onFrame = null) =>
+            WaitUntilCore(condition, timeoutSeconds, () => Time.realtimeSinceStartupAsDouble, onFrame);
+
+        /// <summary>Waits <paramref name="seconds"/> of real time (at least one frame when positive).</summary>
+        public IEnumerator WaitSeconds(double seconds, Action? onFrame = null) =>
+            WaitSecondsCore(seconds, _clock, onFrame);
+
+        /// <summary>Static real-time wait for <paramref name="seconds"/> (at least one frame when positive).</summary>
+        public static IEnumerator DelaySeconds(double seconds, Action? onFrame = null) =>
+            WaitSecondsCore(seconds, () => Time.realtimeSinceStartupAsDouble, onFrame);
+
+        private static IEnumerator WaitUntilCore(Func<bool> condition, double timeoutSeconds, Func<double> clock, Action? onFrame)
+        {
+            double start = clock();
+            while (!condition() && ShouldKeepWaiting(start, clock(), timeoutSeconds))
+            {
+                onFrame?.Invoke();
+                yield return null;
+            }
+        }
+
+        private static IEnumerator WaitSecondsCore(double seconds, Func<double> clock, Action? onFrame)
+        {
+            if (seconds <= 0) yield break;
+            double start = clock();
+            do
+            {
+                onFrame?.Invoke();
+                yield return null;
+            } while (ShouldKeepWaiting(start, clock(), seconds));
+        }
+
+        /// <summary>Releases and removes the virtual gamepad if one has been created.</summary>
+        public void RemovePad()
+        {
+            if (_pad != null)
+            {
+                if (_pad.added)
+                {
+                    InputSystem.QueueStateEvent(_pad, new GamepadState());
+                    InputSystem.RemoveDevice(_pad);
+                }
+                _pad = null;
+            }
+        }
+
+        /// <summary>Releases and removes any virtual devices created by this helper.</summary>
+        public void Dispose()
+        {
+            if (_keys != null)
+            {
+                if (_keys.added)
+                {
+                    InputSystem.QueueStateEvent(_keys, new KeyboardState());
+                    InputSystem.RemoveDevice(_keys);
+                }
+                _keys = null;
+            }
+            RemovePad();
+        }
+    }
+
+    /// <summary>
+    /// Enforces <c>--fps-cap=N</c> for slow-box self-test runs. Installed only when the flag is passed, so normal
+    /// runs pay nothing.
+    /// </summary>
+    [DefaultExecutionOrder(2000)]
+    internal sealed class SelfTestFpsCap : MonoBehaviour
+    {
+        private int _cap;
+        private int _frames;
+        private double _startedAt;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (SelfTestInput.FpsCap is not { } cap) return;
+            var go = new GameObject("SelfTest FPS cap") { hideFlags = HideFlags.HideAndDontSave };
+            DontDestroyOnLoad(go);
+            var runner = go.AddComponent<SelfTestFpsCap>();
+            runner._cap = cap;
+        }
+
+        private void Start()
+        {
+            _startedAt = Time.realtimeSinceStartupAsDouble;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = _cap;
+            Debug.Log($"ffx selftest: fps cap {_cap} (--fps-cap={_cap})");
+        }
+
+        private void LateUpdate()
+        {
+            _frames++;
+            if (QualitySettings.vSyncCount != 0) QualitySettings.vSyncCount = 0;
+            if (Application.targetFrameRate != _cap) Application.targetFrameRate = _cap;
+        }
+
+        private void OnApplicationQuit()
+        {
+            double elapsed = Time.realtimeSinceStartupAsDouble - _startedAt;
+            if (elapsed > 0.1 && _frames > 0)
+                Debug.Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "ffx selftest: fps cap {0} observed {1:F1} fps ({2} frames in {3:F1} s)",
+                    _cap, _frames / elapsed, _frames, elapsed));
+        }
+    }
+}
