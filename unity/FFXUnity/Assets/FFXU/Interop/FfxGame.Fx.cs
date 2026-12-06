@@ -69,6 +69,9 @@ namespace FFXU.Interop
             }
         }
 
+        /// <summary>Whether the plug-in reads the live field-program table (false once an older plug-in lacks it).</summary>
+        public bool HasFxFpEntries => !_noFxFpEntries;
+
         /// <summary>
         /// Lane B110: reads the active map's live field-program table (<c>g_FpData</c>) at <paramref name="update"/>
         /// (or newest stored update when &lt; 0): LE32 count followed by 32-byte records.

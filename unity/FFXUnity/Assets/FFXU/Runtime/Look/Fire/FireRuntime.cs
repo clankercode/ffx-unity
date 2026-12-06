@@ -35,6 +35,14 @@ namespace FFXU.Runtime.Looks.Fire
         private byte[] _fpEntryBuf = new byte[2048];
         private readonly List<FpEntry> _fpEntries = new List<FpEntry>(64);
         private bool _hasFpEntries;
+        /// <summary>
+        /// Review (B110): the plug-in reads the live table but has none for this update yet (the room's first frames).
+        /// The catalogue waits for it instead of falling back to the old look-based detection for those frames.
+        /// </summary>
+        private bool _fpPending;
+        private static readonly List<FpEntry> NoFpEntries = new List<FpEntry>(0);
+        private string? _keyLevel;
+        private string _levelKey = "";
         private readonly HiddenCard _card = new HiddenCard();
         private string? _detectLevel;
         private Func<string, bool>? _isOwnCard;
@@ -104,7 +112,7 @@ namespace FFXU.Runtime.Looks.Fire
                     if (effects?.Draw != null && world != null && host?.Game != null)
                     {
                         var lvl = host.View?.Current?.World.Level;
-                        var fpList = ReadFpEntries(host, effects.Draw.Capture.Update, lvl == _detectLevel);
+                        var fpList = FireEntriesFor(host, effects.Draw.Capture.Update, lvl, master: true);
                         StepDetection(lvl, world.MapLevel, true,
                             effects.Draw.Capture, GetIdOf(effects.Draw), effects.Draw.Revision, assumeMaster: true,
                             fpEntries: FireDetector.LegacyDetection ? null : fpList);
@@ -159,15 +167,46 @@ namespace FFXU.Runtime.Looks.Fire
             {
                 var host = GameHost.Instance;
                 var lvl = host?.View?.Current?.World.Level;
-                var fpList = ReadFpEntries(host, effects.Draw.Capture.Update, lvl == _detectLevel);
+                var fpList = FireEntriesFor(host, effects.Draw.Capture.Update, lvl, EffectReplacements.Master);
                 StepDetection(lvl, world.MapLevel, host?.Game != null,
                     effects.Draw.Capture, GetIdOf(effects.Draw), effects.Draw.Revision,
                     fpEntries: FireDetector.LegacyDetection ? null : fpList);
             }
         }
 
+        /// <summary>The short room key of <paramref name="level"/>, cut once per room (no string made each frame).</summary>
+        private string LevelKeyOf(string? level)
+        {
+            if (!string.Equals(level, _keyLevel, StringComparison.Ordinal))
+            {
+                _keyLevel = level;
+                _levelKey = FireCatalogue.LevelKeyOf(level);
+            }
+            return _levelKey;
+        }
+
+        /// <summary>
+        /// The live field-program entries the catalogue needs this frame. Only a Remastered fire in a catalogued room
+        /// reads them: in Classic, with the fire off, or in a room with no catalogued fire, there is nothing to match, so
+        /// the plug-in's table is not copied and decoded each frame (an empty list: no fire, every card the game's).
+        /// </summary>
+        private List<FpEntry>? FireEntriesFor(GameHost? host, uint update, string? level, bool master)
+        {
+            if (FireDetector.LegacyDetection) return null;
+            if (host?.Game is { HasFxFpEntries: true }
+                && !(FireLook.On && master && FireCatalogue.HasRoom(LevelKeyOf(level))))
+            {
+                _hasFpEntries = false;
+                _fpPending = false;
+                _fpEntries.Clear();
+                return NoFpEntries;
+            }
+            return ReadFpEntries(host, update, level == _detectLevel);
+        }
+
         private List<FpEntry>? ReadFpEntries(GameHost? host, uint update, bool sameRoom)
         {
+            _fpPending = false;
             if (host?.Game == null) { _hasFpEntries = false; _fpEntries.Clear(); return null; }
             int len = host.Game.FxFpEntriesInto(update, ref _fpEntryBuf);
             if (len >= 4)
@@ -180,8 +219,10 @@ namespace FFXU.Runtime.Looks.Fire
             {
                 _hasFpEntries = false;
                 _fpEntries.Clear();
+                _fpPending = host.Game.HasFxFpEntries;
                 return null;
             }
+            if (!_hasFpEntries) _fpPending = host.Game.HasFxFpEntries;
             return _hasFpEntries ? _fpEntries : null;
         }
 
@@ -222,7 +263,9 @@ namespace FFXU.Runtime.Looks.Fire
                     if (!FireLook.On || !master) _lastDetectRevision = -1;
                 }
             }
-            if (FireLook.On && master && mapReady && _detectLevel == level && _lastDetectRevision != revision)
+            // the plug-in has no live table for this update yet: wait for it (next frame) rather than guess by look
+            bool waitForTable = fpEntries == null && _fpPending && !FireDetector.LegacyDetection;
+            if (FireLook.On && master && mapReady && _detectLevel == level && _lastDetectRevision != revision && !waitForTable)
             {
                 _lastDetectRevision = revision;
                 if (fpEntries != null && !FireDetector.LegacyDetection)
@@ -250,7 +293,7 @@ namespace FFXU.Runtime.Looks.Fire
             _hideIds.Clear();
             _hideSet.Clear();
 
-            string levelKey = FireCatalogue.LevelKeyOf(level);
+            string levelKey = LevelKeyOf(level);
             if (FireCatalogue.HasRoom(levelKey))
             {
                 for (int i = 0; i < fpEntries.Count; i++)
