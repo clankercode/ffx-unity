@@ -37,6 +37,9 @@ namespace FFXU.Runtime.UI.Battle
         internal string FormulaText => _formula.style.visibility == Visibility.Hidden ? "" : _formula.text;
         /// <summary>For the cost check: times the texts were set (a change of comparison), not frames drawn.</summary>
         internal static int Refreshes;
+        /// <summary>For the cost check: <see cref="Off"/> keeps the pane hidden; <see cref="Ticks"/> sums its own code.</summary>
+        internal static bool Off, Measure;
+        internal static long Ticks;
 
         internal GearComparePane(VisualElement safe, VisualElement root)
         {
@@ -85,6 +88,15 @@ namespace FFXU.Runtime.UI.Battle
         /// battle's safe area, the window at its bottom-left corner).
         /// </summary>
         internal void Render(GearCompare c, UiText text, VisualElement panel, bool classic)
+        {
+            if (Off) { Hide(); return; }
+            if (!Measure) { Draw(c, text, panel, classic); return; }
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            Draw(c, text, panel, classic);
+            Ticks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+        }
+
+        private void Draw(GearCompare c, UiText text, VisualElement panel, bool classic)
         {
             bool changed = _model.From(c);
             if (classic != _classic) { _classic = classic; _root.EnableInClassList("gc-classic", classic); }
