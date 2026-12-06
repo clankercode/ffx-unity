@@ -336,37 +336,13 @@ namespace FFXU.Runtime.Field.ClickToMove
         }
 
         /// <summary>Most links followed from a prop to its holder (a prop on a prop on a character).</summary>
-        public const int MaxHoldDepth = 8;
+        public const int MaxHoldDepth = ActorGroup.MaxHoldDepth;
 
         /// <summary>
-        /// Lane B99: the character a held prop belongs to. Follows <see cref="FFXU.Api.Actor.Parent"/> (a weapon or prop
-        /// bound to a holder's bone) up to <see cref="MaxHoldDepth"/> steps to the character that holds it all;
-        /// <paramref name="slot"/> itself when nothing holds it, -1 when the slot isn't in <paramref name="actors"/>.
-        /// A missing parent stops at the last slot found; a loop returns <paramref name="slot"/> so neither actor in a
-        /// corrupt cycle claims the other.
+        /// Lane B99 / B108: the character a held prop belongs to (shared rule in <see cref="ActorGroup.HolderOf"/>).
         /// </summary>
-        public static int HolderOf(IReadOnlyList<FFXU.Api.Actor> actors, int slot)
-        {
-            if (actors == null || slot < 0) return -1;
-            FFXU.Api.Actor? cur = FindActor(actors, slot);
-            if (cur == null) return -1;
-            Span<int> seen = stackalloc int[MaxHoldDepth + 1];
-            seen[0] = slot;
-            int at = slot;
-            for (int step = 0; step < MaxHoldDepth; step++)
-            {
-                int parent = cur.Parent;
-                if (parent < 0 || parent == at) return at;
-                for (int k = 0; k <= step; k++)
-                    if (seen[k] == parent) return slot;
-                FFXU.Api.Actor? next = FindActor(actors, parent);
-                if (next == null) return at;
-                cur = next;
-                at = parent;
-                seen[step + 1] = at;
-            }
-            return at;
-        }
+        public static int HolderOf(IReadOnlyList<FFXU.Api.Actor> actors, int slot) =>
+            ActorGroup.HolderOf(actors, slot);
 
         private static FFXU.Api.Actor? FindActor(IReadOnlyList<FFXU.Api.Actor> actors, int slot)
         {
@@ -375,31 +351,20 @@ namespace FFXU.Runtime.Field.ClickToMove
             return null;
         }
 
-        /// <summary>Lane B99: whether the character in <paramref name="slot"/> is a prop someone holds.</summary>
-        public static bool IsHeld(IReadOnlyList<FFXU.Api.Actor> actors, int slot)
-        {
-            int holder = HolderOf(actors, slot);
-            return holder >= 0 && holder != slot;
-        }
+        /// <summary>Lane B99 / B108: whether the character in <paramref name="slot"/> is a prop someone holds.</summary>
+        public static bool IsHeld(IReadOnlyList<FFXU.Api.Actor> actors, int slot) =>
+            ActorGroup.IsHeld(actors, slot);
 
         /// <summary>Lane B99: whether the character in <paramref name="slot"/> is the party leader.</summary>
         public static bool IsPlayerSlot(IReadOnlyList<FFXU.Api.Actor> actors, int slot) =>
             actors != null && slot >= 0 && FindActor(actors, slot) is { Player: true };
 
         /// <summary>
-        /// Lane B99: collects the slots of every prop held by <paramref name="holderSlot"/> (directly or through
+        /// Lane B99 / B108: collects the slots of every prop held by <paramref name="holderSlot"/> (directly or through
         /// intermediate props) into <paramref name="into"/> without clearing it.
         /// </summary>
-        public static void CollectHeldSlots(IReadOnlyList<FFXU.Api.Actor> actors, int holderSlot, List<ushort> into)
-        {
-            if (actors == null || holderSlot < 0) return;
-            for (int i = 0; i < actors.Count; i++)
-            {
-                var a = actors[i];
-                if (a.Parent >= 0 && a.Slot != holderSlot && HolderOf(actors, a.Slot) == holderSlot)
-                    into.Add(a.Slot);
-            }
-        }
+        public static void CollectHeldSlots(IReadOnlyList<FFXU.Api.Actor> actors, int holderSlot, List<ushort> into) =>
+            ActorGroup.CollectHeldSlots(actors, holderSlot, into);
 
         /// <summary>
         /// Lane B99: which of <paramref name="targets"/> a click on the character in <paramref name="slot"/> talks to.

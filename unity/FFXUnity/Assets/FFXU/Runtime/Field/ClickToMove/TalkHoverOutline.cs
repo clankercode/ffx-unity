@@ -28,7 +28,6 @@ namespace FFXU.Runtime.Field.ClickToMove
         private readonly Pass _pass;
         private readonly Action<ScriptableRenderContext, Camera> _enqueue;
         private readonly List<Renderer> _renderers = new List<Renderer>(16);
-        private readonly List<ushort> _propSlots = new List<ushort>(8);
         private Texture2D? _talkCursor;
         private bool _cursorApplied;
         private Color _colour;
@@ -51,29 +50,20 @@ namespace FFXU.Runtime.Field.ClickToMove
         }
 
         /// <summary>
-        /// Outlines the character in <paramref name="actorSlot"/>; with <paramref name="actors"/> (lane B99) also every
-        /// prop it holds (a worker's hammer, a guard's spear), so the whole character lights up whichever part is hovered.
+        /// Outlines the character in <paramref name="actorSlot"/>; with <paramref name="actors"/> (lanes B99, B108)
+        /// also every prop/weapon it holds (through <see cref="StateView3D.GroupRenderers"/>), so the whole character
+        /// lights up as one shape whichever part is hovered.
         /// </summary>
         internal void SetHover(int actorSlot, bool showTalkCursor, bool classic, IReadOnlyList<FFXU.Api.Actor>? actors = null)
         {
             if (_disposed) return;
             _renderers.Clear();
             _hoveredSlot = -1;
-            if (actorSlot >= 0 && _material != null && StateView3D.Instance is { } world)
+            if (actorSlot >= 0 && _material != null && StateView3D.Instance is { } world
+                && world.GroupRenderers((ushort)actorSlot, actors, _renderers))
             {
-                world.Renderers((ushort)actorSlot, _renderers);
-                if (actors != null)
-                {
-                    _propSlots.Clear();
-                    ClickToMoveMath.CollectHeldSlots(actors, actorSlot, _propSlots);
-                    for (int i = 0; i < _propSlots.Count; i++)
-                        world.Renderers(_propSlots[i], _renderers);
-                }
-                if (_renderers.Count > 0)
-                {
-                    _hoveredSlot = actorSlot;
-                    _colour = ColourFor(classic);
-                }
+                _hoveredSlot = actorSlot;
+                _colour = ColourFor(classic);
             }
             ApplyCursor(showTalkCursor);
         }

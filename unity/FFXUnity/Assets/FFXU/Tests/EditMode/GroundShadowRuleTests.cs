@@ -16,10 +16,14 @@ namespace FFXU.Tests.EditMode
             Assert.IsTrue(GroundShadowRule.ShouldDraw(ShadowLevel.Low, forceClassic: true, hideCharacters: false));
             Assert.IsTrue(GroundShadowRule.ShouldDraw(ShadowLevel.High, forceClassic: true, hideCharacters: false));
 
-            // Remastered draws soft ground shadows ONLY while Shadows is Off.
+            // Remastered draws soft ground shadows while Shadows is Off, or when real-time shadows request fallback.
             Assert.IsTrue(GroundShadowRule.ShouldDraw(ShadowLevel.Off, forceClassic: false, hideCharacters: false));
             Assert.IsFalse(GroundShadowRule.ShouldDraw(ShadowLevel.Low, forceClassic: false, hideCharacters: false));
             Assert.IsFalse(GroundShadowRule.ShouldDraw(ShadowLevel.High, forceClassic: false, hideCharacters: false));
+            Assert.IsTrue(GroundShadowRule.ShouldDraw(ShadowLevel.Low, forceClassic: false, hideCharacters: false, forceDisabled: false, realtimeFallback: true));
+            Assert.IsTrue(GroundShadowRule.ShouldDraw(ShadowLevel.High, forceClassic: false, hideCharacters: false, forceDisabled: false, realtimeFallback: true));
+            Assert.IsFalse(GroundShadowRule.ShouldDraw(ShadowLevel.High, forceClassic: false, hideCharacters: true, forceDisabled: false, realtimeFallback: true));
+            Assert.IsFalse(GroundShadowRule.ShouldDraw(ShadowLevel.High, forceClassic: false, hideCharacters: false, forceDisabled: true, realtimeFallback: true));
 
             // Hidden actors (--hide-actors, map-only sweep) and explicit disable suppress ground shadows in every look.
             Assert.IsFalse(GroundShadowRule.ShouldDraw(ShadowLevel.Off, forceClassic: true, hideCharacters: true));
