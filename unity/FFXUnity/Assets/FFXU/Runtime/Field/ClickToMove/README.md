@@ -22,11 +22,12 @@ Lane B70 (`click-to-move`): field pointer navigation and click-to-talk over the 
 - **Hover feedback (`TalkHoverOutline`).** Hovering a talkable actor draws a soft screen-space outline (reusing `TargetOutline`) and switches to a subtle talk cursor; hovering a non-actor examine trigger shows a ground ring.
 - **Walk, face, confirm.** Clicking a talkable target walks to an approach point inside its talk reach, turns the standing leader to face it via `FfxGame.SetPlayerHeading`, checks `ClickToMoveMath.PredictTalkWinner` against all active talk targets, and sends one Confirm press (`TapUpdates(ConfirmAction, 2)`) only when the game's own check would pick the clicked worker (`ClickToMoveMath.ConfirmTalk`). Confirm starts whatever the game picks, so when another worker (or none) would win from there the click is refused: no Confirm, a log line, and the walk stops with `TalkRefused`.
 
-## Held props belong to their holder (lane B99)
+## Held props belong to their holder (lanes B99, B108)
 
 A weapon or prop a character holds (Kilika's workers' hammers, a guard's spear) is a character of its own in the
-game (`Actor.Parent` is the holder's slot, `ParentBone` the hand). `ClickToMoveMath.HolderOf` follows that chain to
-the character holding it all.
+game (`Actor.Parent` is the holder's slot, `ParentBone` the hand). `ClickToMoveMath.HolderOf` delegates to the shared
+`ActorGroup.HolderOf` rule, and `TalkHoverOutline.SetHover` uses `StateView3D.GroupRenderers` so field hover, battle
+outlines, and CTB avatars all follow one rule.
 
 - **Hover** outlines the holder with every prop it holds (`TalkHoverOutline.SetHover` with the room's actors).
 - **Click** picks the holder: its pick box takes in the props it holds. A prop's own talk worker is never a target

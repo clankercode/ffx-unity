@@ -130,17 +130,20 @@ namespace FFXU.Tests
             var head = new Vector3(19, 34, 38);
             var direction = new Vector3(-.68f, .14f, -.72f);
             Assert.That(PortraitFraming.Fit(PortraitMode.Midpoint, body, body.Length, head, direction, out var centre, out float radius), Is.True);
-            // the middle 80% each way (a box's near corners spread further than its far ones: its extremes are uneven)
+            // lane B108: Midpoint keeps the outer silhouette (2% trim, 99th-percentile top) inside ~84% of the disc
+            // so round bodies show their top outline and backdrop instead of filling 100%, while still ignoring a
+            // floating head point above the body.
             var xs = new float[body.Length]; var ys = new float[body.Length];
             for (int i = 0; i < body.Length; i++) { var s = Seen(body[i], centre, radius, direction); xs[i] = s.x; ys[i] = s.y; }
-            PortraitFraming.Range(xs, xs.Length, .10f, float.NaN, out float x0, out float x1);
-            PortraitFraming.Range(ys, ys.Length, .10f, float.NaN, out float y0, out float y1);
+            PortraitFraming.Range(xs, xs.Length, PortraitFraming.MidpointCut, float.NaN, out float x0, out float x1);
+            PortraitFraming.Range(ys, ys.Length, PortraitFraming.MidpointCut, float.NaN, out float y0, out float y1);
             // centred on the body, not on the head point above it
-            Assert.That(Mathf.Abs(x0 + x1) * .5f, Is.LessThan(.05f));
-            Assert.That(Mathf.Abs(y0 + y1) * .5f, Is.LessThan(.05f));
-            // that middle fills the picture its longer way, and the head point is outside it (above)
-            Assert.That(Mathf.Max(x1 - x0, y1 - y0) * .5f, Is.InRange(.9f, 1.02f));
-            Assert.That(Seen(head, centre, radius, direction).y, Is.GreaterThan(1f));
+            Assert.That(Mathf.Abs(x0 + x1) * .5f, Is.LessThan(.06f));
+            Assert.That(Mathf.Abs(y0 + y1) * .5f, Is.LessThan(.06f));
+            // body fills <= ~85% of the avatar's span, leaving clear headroom around the top silhouette
+            Assert.That(Mathf.Max(x1 - x0, y1 - y0) * .5f, Is.InRange(.76f, .87f));
+            Assert.That(y1, Is.LessThanOrEqualTo(.88f));
+            Assert.That(Seen(head, centre, radius, direction).y, Is.GreaterThan(y1));
         }
 
         [Test]

@@ -26,7 +26,8 @@ namespace FFXU.Runtime.SelfTests
     /// (the waits give up after 90 s), a size wasn't reached in 3 s, or a picture is black.
     /// <c>--aspect-cost=S</c> also measures S seconds at each size, held and uncapped (VSync off): main-thread work minus
     /// the present and frame-cap waits, the render thread and the GPU, mean/p95/p99 (<c>ffx aspects: cost</c> lines; run
-    /// it on an <c>--exclusive</c> x-left GPU run). The time between frames is logged beside it.
+    /// it on an <c>--exclusive</c> x-left GPU run). The time between frames is logged beside it. With <c>esc</c>, a
+/// <c>--battle</c> opens the menu in that battle (lane B111).
     /// </summary>
     internal sealed class AspectShotsTest : MonoBehaviour
     {
@@ -94,6 +95,21 @@ namespace FFXU.Runtime.SelfTests
                     break;
                 case "esc":
                 case "settings":
+                    // lane B111 (pause-info): with --battle=F,G,N the menu is opened in that battle, asked for as for "battle"
+                    if (GameSettings.Arg("battle") is { } ask)
+                    {
+                        string[] askParts = ask.Split(',');
+                        if (askParts.Length != 3 || !int.TryParse(askParts[0], out int bf) || !int.TryParse(askParts[1], out int bg)
+                            || !int.TryParse(askParts[2], out int bn) || host.Game?.RequestBattle(bf, bg, bn) != true)
+                        { Finish(false, "the battle couldn't be asked for (use --battle=FIELD,GROUP,FORMATION)"); yield break; }
+                        while (!(host.View.Current is { } bs && bs.World.Battle && bs.Menus.BattleIds.Length >= 2
+                                 && Ui.Instance is { } bu && bu.Battle.Commands.Cursor >= 0))
+                        {
+                            if (TimedOut()) { Finish(false, "the battle's command menu never came"); yield break; }
+                            yield return null;
+                        }
+                        yield return new WaitForSeconds(1);
+                    }
                     yield return new WaitForSeconds(1);
                     // lane B84 review: the menu's blur takes its still of the world when it opens, so the room must have
                     // faded in first (devsave 7 can still be dark after 1 s; the menu itself then passes the lit check):

@@ -783,6 +783,31 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     trials, the Kilika and Besaid temple steps, Kilika woods and the Mi'ihen road: are the floors right now, and do
     carvings (the Kilika emblem) still stand out?
     Result:
+113. **Weapons belong to their holder** (lane B108 `weapon-group`; landed 7ba63910; next build). In battle, the
+    CTB avatars now draw each character's weapon in its current pose, inside the avatar's outline, and the face
+    stays framed as before (a long sword or lance is cut by the edge, not reframed). Target and hover outlines go
+    around the character and weapon as one shape, and hovering or clicking the weapon picks its holder (field hover
+    too). Off-camera battlers keep animating in their avatars, and round bosses such as Sinspawn Geneaux fit their
+    avatar with the outline. Fight with Auron, Kimahri and Lulu (long weapons) and Geneaux in Kilika woods: are the
+    avatars and outlines right?
+    Result:
+114. **Character shadows you can see in Remastered** (lane B114 `char-shadows`; landed 29aead62; next build). You
+    said the party's shadows were hard to see. A census of 74 rooms found three causes and fixed each by one rule:
+    the sharp shadow area now covers the usual camera distance, the biases no longer shrink limbs off the feet,
+    midtone dirt and stone keep their shadow, the sun stays between 38° and 62° high, and flat-lit or 2D rooms use
+    the soft ground shadow instead. Clear shadows went from 37 to 55 of 74 rooms (High); cost is flat. Walk Besaid
+    village and temple, Kilika port and woods and the Mi'ihen road in Game and Third person, Shadows High and Low:
+    are the shadows visible and grounded, with no flicker as you cross lit and dim areas?
+    Result:
+115. **The Esc menu's map and a bug report key** (lane B111 `pause-info`; landed 6c3f6456; next build). You asked for
+    the room's map and where you are in the Esc menu's empty left panel, and an in-game bug report. Open Esc in a 3D
+    room, a 2D room and a battle: the left panel shows the room's map (3D rooms), the place, your play time and the
+    last save. Then press Insert anywhere (field, battle, a menu, a cutscene), type what went wrong and press
+    Ctrl+Enter: a toast says where it went (`reports/` in the data folder, one folder per report with a screenshot,
+    the map, a quick save, your last save, the game state and the log). Esc in the box throws it away. Does the
+    panel read well at your UI scale, and does anything you type reach the game? The Esc menu's first open is still
+    slow (lane B123).
+    Result:
 
 ## Done
 

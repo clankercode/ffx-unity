@@ -167,13 +167,22 @@ namespace FFXU.Runtime.Looks
 
         /// <summary>
         /// Whether soft ground shadows should draw for a given look, Shadows setting and visibility flags.
-        /// Classic always draws them (unless actors are hidden or explicitly disabled); Remastered draws them only
-        /// while Shadows is Off.
+        /// Classic always draws them (unless actors are hidden or explicitly disabled); Remastered draws them while
+        /// Shadows is Off, or when real-time shadows request a fallback for a room without a clear key light.
         /// </summary>
-        public static bool ShouldDraw(ShadowLevel setting, bool forceClassic, bool hideCharacters, bool forceDisabled = false)
+        public static bool ShouldDraw(ShadowLevel setting, bool forceClassic, bool hideCharacters, bool forceDisabled = false) =>
+            ShouldDraw(setting, forceClassic, hideCharacters, forceDisabled, realtimeFallback: false);
+
+        /// <summary>
+        /// Full overload including <paramref name="realtimeFallback"/> (lane B114: when Remastered real-time shadows
+        /// cannot read well in a room, B57 soft ground shadows draw under characters in that room instead of nothing).
+        /// </summary>
+        public static bool ShouldDraw(
+            ShadowLevel setting, bool forceClassic, bool hideCharacters, bool forceDisabled, bool realtimeFallback)
         {
             if (hideCharacters || forceDisabled) return false;
-            return ShadowSettings.Effective((int)setting, forceClassic) == ShadowLevel.Off;
+            if (ShadowSettings.Effective((int)setting, forceClassic) == ShadowLevel.Off) return true;
+            return realtimeFallback;
         }
 
         /// <summary>
