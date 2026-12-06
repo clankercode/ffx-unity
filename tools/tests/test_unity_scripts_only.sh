@@ -19,7 +19,7 @@ unset FFXU_BACKEND FFXU_UNITY_LIB_ONLY
 mkdir -p "$scratch" "$shared" "$project/Assets/FFXU/Runtime" "$project/ProjectSettings" \
     "$FFXU_PLAYER_DIR/linux64/FFXUnity_Data/Managed" "$project/Temp/bin/Debug"
 printf 'class A {}\n' > "$project/Assets/FFXU/Runtime/A.cs"
-printf 'scriptingBackend:\n  Standalone: 0\n' > "$project/ProjectSettings/ProjectSettings.asset"
+printf '  scriptingBackend:\n    Standalone: 0\n' > "$project/ProjectSettings/ProjectSettings.asset"
 printf 'old runtime\n' > "$FFXU_PLAYER_DIR/linux64/FFXUnity_Data/Managed/FFXU.Runtime.dll"
 printf 'old api\n' > "$FFXU_PLAYER_DIR/linux64/FFXUnity_Data/Managed/FFXU.Api.dll"
 printf 'player\n' > "$FFXU_PLAYER_DIR/linux64/FFXUnity.x86_64"

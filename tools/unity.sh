@@ -349,7 +349,7 @@ PY
     } | sha256sum | cut -c1-40
 }
 standalone_backend() {
-    awk '/^scriptingBackend:/{f=1; next} f && /^[^ ]/{exit} f && /Standalone:/{print $2; exit}' \
+    awk '/^[[:space:]]*scriptingBackend:/{f=1; next} f && /^[^ ]/{exit} f && /Standalone:/{print $2; exit}' \
         "$project/ProjectSettings/ProjectSettings.asset" 2>/dev/null || printf '0\n'
 }
 write_player_build_state() {
