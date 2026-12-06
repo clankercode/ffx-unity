@@ -598,6 +598,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     "Before loading" undo saves. Quick-save a few times, then open the load list: can you tell them apart and refer to
     one by its name (e.g. "Q-52")? Older quick saves made before this build have no number and keep their old label.
     Result:
+85. **Room changes no longer stutter on plants, and Classic runs faster** (lane B83 `frame-leftovers`; landed 9aa7cf91;
+    next build). Remastered rooms with plants used to freeze for 60-80 ms while the grass and ferns were set up; that
+    work now spreads over a few frames (worst frame about 5 ms). Classic does less work every frame (Kilika temple 273 →
+    319 fps on the test box). Walk between Besaid's village and beach in Remastered, and through Kilika's woods: is the
+    step into each room smooth, and do the plants still appear?
+    Result:
 
 ## Done
 
