@@ -118,5 +118,43 @@ namespace FFXU.Tests
         {
             Assert.That(SelfTestProgress.ParseStallSeconds(raw), Is.EqualTo(expected).Within(1e-9));
         }
+
+        [Test]
+        public void BenchBattleRespectsExplicitDevSaveAndFieldMapBattles()
+        {
+            Assert.That(BenchTest.ResolveDevSave("battle", 0), Is.EqualTo(7));
+            Assert.That(BenchTest.ResolveDevSave("battle", 9), Is.EqualTo(9));
+            Assert.That(BenchTest.ResolveDevSave("luca", 9), Is.EqualTo(22));
+            Assert.That(BenchTest.ResolveDevSave("field", 52), Is.EqualTo(52));
+
+            Assert.That(BenchTest.ResolveWantMap("battle", explicitDevsave: false, benchMap: -1), Is.EqualTo(70));
+            Assert.That(BenchTest.ResolveWantMap("battle", explicitDevsave: true, benchMap: -1), Is.EqualTo(-1));
+            Assert.That(BenchTest.ResolveWantMap("battle", explicitDevsave: true, benchMap: 282), Is.EqualTo(282));
+
+            // Echuilles (9,1,0) fights on a /map/ level (/map/slik/slik11/), not /btlmap/.
+            Assert.That(BenchTest.IsBattleSceneReady(
+                battleRequested: true, inBattle: true, mapChange: false, mapLoading: false, sceneLoading: false,
+                loadHolding: false, worldMapLevel: "/map/slik/slik11/", stateLevel: "/map/slik/slik11/",
+                modelsPending: 0, posedModels: 6), Is.True);
+            // Still loading or map mismatch is not ready.
+            Assert.That(BenchTest.IsBattleSceneReady(
+                battleRequested: true, inBattle: true, mapChange: true, mapLoading: false, sceneLoading: false,
+                loadHolding: false, worldMapLevel: "/map/slik/slik11/", stateLevel: "/map/slik/slik11/",
+                modelsPending: 0, posedModels: 6), Is.False);
+            Assert.That(BenchTest.IsBattleSceneReady(
+                battleRequested: true, inBattle: true, mapChange: false, mapLoading: false, sceneLoading: false,
+                loadHolding: false, worldMapLevel: "/map/bsil/bsil00/", stateLevel: "/map/slik/slik11/",
+                modelsPending: 0, posedModels: 6), Is.False);
+        }
+
+        [Test]
+        public void IdentifiesTitleAndOpeningMaps()
+        {
+            Assert.That(SelfTestProgress.IsTitleOrOpeningMap(0x17), Is.True);
+            Assert.That(SelfTestProgress.IsTitleOrOpeningMap(0x15c), Is.True);
+            Assert.That(SelfTestProgress.IsTitleOrOpeningMap(0x15d), Is.True);
+            Assert.That(SelfTestProgress.IsTitleOrOpeningMap(70), Is.False);
+            Assert.That(SelfTestProgress.IsTitleOrOpeningMap(267), Is.False);
+        }
     }
 }

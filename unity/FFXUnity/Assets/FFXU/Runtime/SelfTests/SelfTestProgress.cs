@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Globalization;
+using FFXU.Api;
 using UnityEngine;
 
 namespace FFXU.Runtime
@@ -98,6 +99,19 @@ namespace FFXU.Runtime
             return double.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds)
                 ? ValidLimit(seconds, DefaultStallSeconds)
                 : DefaultStallSeconds;
+        }
+
+        /// <summary>True for the title, memochek and opening-logo maps, before a developer save lands in play.</summary>
+        internal static bool IsTitleOrOpeningMap(int map) => map is 0x17 or 0x15c or 0x15d;
+
+        /// <summary>True when the game currently holds any message or dialogue window open (<c>State != 0</c>).</summary>
+        internal static bool HasOpenMessage(Snapshot s)
+        {
+            if (s == null) return false;
+            var messages = s.Messages;
+            for (int i = 0; i < messages.Count; i++)
+                if (messages[i].State != 0) return true;
+            return false;
         }
 
         /// <summary>Combines two counters into one motion value (equality only, not ordering).</summary>

@@ -37,8 +37,8 @@ namespace FFXU.Runtime
         private double _windowSeconds = 10;
         private string _scene = "", _level = "";
         private readonly SelfTestProgress _stall = new("Bench");
-        private double _start, _ready = -1, _window = -1, _previous;
-        private bool _battleRequested, _walking, _done;
+        private double _start, _ready = -1, _window = -1, _previous, _noControlSince = -1, _battleAskedAt = -1;
+        private bool _battleRequested, _walking, _done, _explicitDevsave;
         private int _benchMap = -1, _warpMap = -1, _warpEntrance;
         private bool _warpRequested, _wantThird, _thirdAsked;
         private double _warpReadySince = -1;
@@ -186,6 +186,35 @@ namespace FFXU.Runtime
             internal int Samples;
         }
 
+        internal static int ResolveDevSave(string scene, int explicitDevsave) => scene switch
+        {
+            "luca" => 22,
+            "field" or "summon" => explicitDevsave,
+            "battle" => explicitDevsave > 0 ? explicitDevsave : 7,
+            _ => 7,
+        };
+
+        internal static int ResolveWantMap(string scene, bool explicitDevsave, int benchMap) => scene switch
+        {
+            "luca" => 267,
+            "field" or "summon" => benchMap,
+            "battle" when explicitDevsave => benchMap,
+            _ => 70,
+        };
+
+        /// <summary>
+        /// True when a requested battle scene has finished loading and posing its models. Does not require a
+        /// <c>/btlmap/</c> path: field-map boss battles such as Sinspawn Echuilles (<c>9,1,0</c> on <c>/map/slik/slik11/</c>)
+        /// fight on <c>/map/</c> levels while <c>World.Battle</c> is true.
+        /// </summary>
+        internal static bool IsBattleSceneReady(
+            bool battleRequested, bool inBattle, bool mapChange, bool mapLoading, bool sceneLoading, bool loadHolding,
+            string worldMapLevel, string stateLevel, int modelsPending, int posedModels) =>
+            battleRequested && inBattle && !mapChange && !mapLoading && !sceneLoading && !loadHolding
+            && !string.IsNullOrEmpty(stateLevel)
+            && string.Equals(worldMapLevel, stateLevel, StringComparison.Ordinal)
+            && modelsPending == 0 && posedModels > 0;
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
@@ -194,7 +223,9 @@ namespace FFXU.Runtime
             { Debug.LogError($"ffx bench: unknown scene '{scene}'"); Application.Quit(2); return; }
             var runner = new GameObject("Benchmark runner").AddComponent<BenchTest>();
             runner._scene = scene;
-            int devsave = scene switch { "luca" => 22, "field" or "summon" => GameSettings.Int("devsave", 0), _ => 7 };
+            int explicitDevsave = GameSettings.Int("devsave", 0);
+            runner._explicitDevsave = explicitDevsave > 0;
+            int devsave = ResolveDevSave(scene, explicitDevsave);
             if (devsave <= 0) { runner.Fail($"--bench={scene} needs --devsave=N"); return; }
             if (scene == "summon" && GameSettings.Arg("battle") == null) { runner.Fail("--bench=summon needs --battle=F,G,N"); return; }
             // Scene Awake has bound the host, but its Start has not run yet.
@@ -271,7 +302,7 @@ namespace FFXU.Runtime
             { Fail(_stall.Message); return; }
             bool battle = _scene is "battle" or "summon";
             if (battle && AutoBattle && state.World.Battle) Fight(host, state, now);
-            int wantMap = _scene switch { "luca" => 267, "field" or "summon" => _benchMap, _ => 70 };
+            int wantMap = ResolveWantMap(_scene, _explicitDevsave, _benchMap);
             if (_warpMap >= 0 && !_warpRequested && !state.World.Battle && state.World.PlayerControl && !state.World.MapChange
                 && !game.IsPaused && !world.LoadHolding && world.MapLevel == state.World.Level)
             {
@@ -287,7 +318,9 @@ namespace FFXU.Runtime
                 }
                 _warpRequested = true;
             }
-            bool fieldReady = !state.World.Battle && (wantMap < 0 || state.World.Map == wantMap) && state.World.Level.Length > 0;
+            bool fieldReady = !state.World.Battle
+                && (wantMap < 0 ? !SelfTestProgress.IsTitleOrOpeningMap(state.World.Map) : state.World.Map == wantMap)
+                && state.World.Level.Length > 0;
             if (fieldReady && _wantThird && state.World.PlayerControl && Cameras.CameraModes.Instance is { } camModes)
             {
                 if (!_thirdAsked) { camModes.Ask(Cameras.CameraMode.Third); _thirdAsked = true; }
@@ -295,17 +328,40 @@ namespace FFXU.Runtime
                 camModes.Zoom = _thirdZoom;
                 if (camModes.Drawn != Cameras.CameraMode.Third) return;
             }
-            if (battle && !_battleRequested && fieldReady && state.World.PlayerControl)
+            if (battle && !_battleRequested && fieldReady)
             {
-                _battleRequested = RequestBattle(game);
-                if (!_battleRequested) Fail(game.LastError);
+                if (state.World.PlayerControl)
+                {
+                    _noControlSince = -1;
+                    _battleRequested = RequestBattle(game);
+                    _battleAskedAt = now;
+                    if (!_battleRequested) Fail(game.LastError);
+                    return;
+                }
+                bool settledNoControl = !state.World.MapChange && !world.LoadHolding
+                    && world.MapLevel == state.World.Level && world.ModelsPending == 0 && world.Posed.Models > 0
+                    && Media.MovieView.Instance is not { IsActive: true };
+                if (!settledNoControl) _noControlSince = -1;
+                else if (_noControlSince < 0) _noControlSince = now;
+                else if (now - _noControlSince >= 8.0)
+                {
+                    Fail($"cutscene or dialogue active in {state.World.Level} (map {state.World.Map}): no player control for 8 s; cannot start {_scene} benchmark (use a save with field control)");
+                    return;
+                }
+            }
+            if (battle && _battleRequested && !state.World.Battle && _battleAskedAt >= 0 && now - _battleAskedAt >= 30.0)
+            {
+                Fail($"requested battle did not start within 30 s from {state.World.Level}");
                 return;
             }
             if (_window < 0)
             {
-                bool ready = world.MapLevel == state.World.Level && world.ModelsPending == 0 && world.Posed.Models > 0
-                    && (battle ? _battleRequested && state.World.Battle && world.MapLevel.StartsWith("/btlmap/", StringComparison.Ordinal)
-                               : fieldReady && (_scene is "luca" or "field" || state.World.PlayerControl));
+                bool ready = battle
+                    ? IsBattleSceneReady(_battleRequested, state.World.Battle, state.World.MapChange,
+                        state.World.MapLoading, state.World.SceneLoading, world.LoadHolding,
+                        world.MapLevel, state.World.Level, world.ModelsPending, world.Posed.Models)
+                    : world.MapLevel == state.World.Level && world.ModelsPending == 0 && world.Posed.Models > 0
+                        && fieldReady && (_scene is "luca" or "field" || state.World.PlayerControl);
                 if (ready && _scene == "summon") ready = Summon(host, state, now);
                 if (!ready || state.World.Level != _level)
                 {
