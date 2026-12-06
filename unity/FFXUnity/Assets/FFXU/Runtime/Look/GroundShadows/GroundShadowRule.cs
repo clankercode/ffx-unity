@@ -56,6 +56,46 @@ namespace FFXU.Runtime.Looks
     }
 
     /// <summary>
+    /// Lane B83: indices into a character's skeleton for the small subset of bones that drive its ground shadow shape
+    /// (feet, pelvis, torso, head, and crown), plus the body-width ratios measured once from the full skeleton.
+    /// </summary>
+    public readonly struct GroundShadowBoneSelection
+    {
+        public readonly bool Valid;
+        public readonly int FootL;
+        public readonly int FootR;
+        public readonly int PelvisA, PelvisB;
+        public readonly int TorsoA, TorsoB;
+        public readonly int HeadA, HeadB;
+        public readonly int Top;
+        public readonly bool HasPelvisSpread;
+        public readonly float PelvisRadiusRatio;
+        public readonly bool HasTorsoSpread;
+        public readonly float TorsoRadiusRatio;
+
+        public GroundShadowBoneSelection(
+            bool valid, int footL, int footR,
+            int pelvisA, int pelvisB, int torsoA, int torsoB, int headA, int headB, int top,
+            bool hasPelvisSpread, float pelvisRadiusRatio, bool hasTorsoSpread, float torsoRadiusRatio)
+        {
+            Valid = valid;
+            FootL = footL;
+            FootR = footR;
+            PelvisA = pelvisA;
+            PelvisB = pelvisB;
+            TorsoA = torsoA;
+            TorsoB = torsoB;
+            HeadA = headA;
+            HeadB = headB;
+            Top = top;
+            HasPelvisSpread = hasPelvisSpread;
+            PelvisRadiusRatio = pelvisRadiusRatio;
+            HasTorsoSpread = hasTorsoSpread;
+            TorsoRadiusRatio = torsoRadiusRatio;
+        }
+    }
+
+    /// <summary>
     /// Rules and geometry for FFXU's cheap soft character ground shadows: shown in Classic (regardless of the Shadows
     /// setting) and in Remastered while Shadows is Off; hidden in Remastered when Shadows is Low or High (real-time
     /// shadows take over) and whenever characters are hidden (<c>--hide-actors</c>, the developer-save sweep).
@@ -67,6 +107,63 @@ namespace FFXU.Runtime.Looks
         public const float FadeStartDistance = 340f;
         public const float MinContactStrength = 0.26f;
         public const float MaxDirectionalStrength = 0.56f;
+        public const float MoveRebuildEpsilonSq = 1e-4f;
+        public const float TurnRebuildEpsilonSq = 1e-4f;
+        public const float ScaleRebuildEpsilonSq = 1e-4f;
+        public const float LightRebuildEpsilonSq = 1e-6f;
+
+        /// <summary>
+        /// Lane B83: whether a caster's shadow shape needs rebuilding this frame. Rebuilds on the first frame, on a
+        /// new game update (<paramref name="currentDecoded"/>), when forced (e.g. a ragdoll override), or whenever the
+        /// caster's root moved, turned, or scaled (keeping smooth 3D interpolation fluid between 30 Hz updates).
+        /// Stationary casters on in-between frames reuse their cached shape with zero bone reads.
+        /// </summary>
+        public static bool ShouldRebuildShape(
+            bool hasCachedShape,
+            long cachedDecoded, long currentDecoded,
+            Vector3 cachedRootPos, Vector3 currentRootPos,
+            Vector3 cachedRootRight, Vector3 currentRootRight,
+            Vector3 cachedRootScale, Vector3 currentRootScale,
+            bool forceRebuild = false) =>
+            ShouldRebuildShape(
+                hasCachedShape, cachedDecoded, currentDecoded,
+                cachedRootPos, currentRootPos,
+                cachedRootRight, currentRootRight,
+                Vector3.up, Vector3.up,
+                cachedRootScale, currentRootScale,
+                forceRebuild);
+
+        /// <summary>
+        /// Lane B83: full-orientation overload also checking <paramref name="currentRootUp"/> so pitch/roll rotations
+        /// around local right (swimming, diving, flying fiends) still update smoothly between 30 Hz updates.
+        /// </summary>
+        public static bool ShouldRebuildShape(
+            bool hasCachedShape,
+            long cachedDecoded, long currentDecoded,
+            Vector3 cachedRootPos, Vector3 currentRootPos,
+            Vector3 cachedRootRight, Vector3 currentRootRight,
+            Vector3 cachedRootUp, Vector3 currentRootUp,
+            Vector3 cachedRootScale, Vector3 currentRootScale,
+            bool forceRebuild = false)
+        {
+            if (!hasCachedShape || forceRebuild || cachedDecoded != currentDecoded) return true;
+            if ((currentRootPos - cachedRootPos).sqrMagnitude > MoveRebuildEpsilonSq) return true;
+            if ((currentRootRight - cachedRootRight).sqrMagnitude > TurnRebuildEpsilonSq) return true;
+            if ((currentRootUp - cachedRootUp).sqrMagnitude > TurnRebuildEpsilonSq) return true;
+            if ((currentRootScale - cachedRootScale).sqrMagnitude > ScaleRebuildEpsilonSq) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Lane B83: whether a caster's oriented decal volume box needs rebuilding this frame.
+        /// </summary>
+        public static bool ShouldRebuildBox(
+            bool hasCachedBox, bool shapeRebuilt,
+            Vector3 cachedLightTravel, Vector3 currentLightTravel)
+        {
+            if (!hasCachedBox || shapeRebuilt) return true;
+            return (currentLightTravel - cachedLightTravel).sqrMagnitude > LightRebuildEpsilonSq;
+        }
 
         /// <summary>
         /// Whether soft ground shadows should draw for a given look, Shadows setting and visibility flags.
@@ -311,6 +408,218 @@ namespace FFXU.Runtime.Looks
             Matrix4x4 toWorld = Matrix4x4.TRS(center, rot, size);
             return new GroundShadowBox(toWorld, toWorld.inverse, center, size);
         }
+
+        /// <summary>
+        /// Lane B83: picks the small subset of skeleton bone indices (feet, pelvis, torso, head, crown) and horizontal
+        /// body-width ratios once per character model so subsequent frames only read 5-8 transforms.
+        /// </summary>
+        public static GroundShadowBoneSelection SelectSampledBones(
+            Vector3 rootPos, Vector3 rootRight, IReadOnlyList<Vector3>? bonePositions)
+        {
+            if (bonePositions == null || bonePositions.Count < 4) return default;
+
+            float groundY = rootPos.y;
+            Vector3 right = new Vector3(rootRight.x, 0f, rootRight.z);
+            right = right.sqrMagnitude > 1e-6f ? right.normalized : Vector3.right;
+
+            float maxY = groundY;
+            float minBoneY = float.PositiveInfinity;
+            int topIdx = -1;
+            int validBones = 0;
+
+            for (int i = 0; i < bonePositions.Count; i++)
+            {
+                var p = bonePositions[i];
+                if (!IsValidBone(rootPos, p)) continue;
+                if (p.y > maxY) { maxY = p.y; topIdx = i; }
+                if (p.y < minBoneY) minBoneY = p.y;
+                validBones++;
+            }
+
+            if (validBones < 4 || maxY <= groundY + 1.5f) return default;
+
+            float height = Mathf.Clamp(maxY - groundY, 4f, 80f);
+            if (minBoneY < groundY && minBoneY > groundY - 2.5f)
+                groundY = minBoneY;
+
+            float footCutY = groundY + height * 0.28f;
+            float pelvisLo = groundY + height * 0.34f, pelvisHi = groundY + height * 0.58f;
+            float torsoLo = groundY + height * 0.58f, torsoHi = groundY + height * 0.84f;
+            float headLo = groundY + height * 0.84f;
+
+            int footLIdx = -1, footRIdx = -1;
+            float bestLY = float.PositiveInfinity, bestRY = float.PositiveInfinity;
+
+            Vector3 pelvisSum = Vector3.zero, torsoSum = Vector3.zero, headSum = Vector3.zero;
+            int pelvisCount = 0, torsoCount = 0, headCount = 0;
+
+            for (int i = 0; i < bonePositions.Count; i++)
+            {
+                var p = bonePositions[i];
+                if (!IsValidBone(rootPos, p)) continue;
+
+                if (p.y <= footCutY)
+                {
+                    float side = (p.x - rootPos.x) * right.x + (p.z - rootPos.z) * right.z;
+                    if (side < 0f)
+                    {
+                        if (p.y < bestLY) { bestLY = p.y; footLIdx = i; }
+                    }
+                    else
+                    {
+                        if (p.y < bestRY) { bestRY = p.y; footRIdx = i; }
+                    }
+                }
+
+                if (p.y >= pelvisLo && p.y <= pelvisHi) { pelvisSum += p; pelvisCount++; }
+                else if (p.y > torsoLo && p.y <= torsoHi) { torsoSum += p; torsoCount++; }
+                else if (p.y > headLo) { headSum += p; headCount++; }
+            }
+
+            Vector3 pelvisPos = pelvisCount > 0 ? pelvisSum / pelvisCount : new Vector3(rootPos.x, groundY + height * 0.48f, rootPos.z);
+            Vector3 torsoPos = torsoCount > 0 ? torsoSum / torsoCount : new Vector3(rootPos.x, groundY + height * 0.74f, rootPos.z);
+            Vector3 headPos = headCount > 0 ? headSum / headCount : new Vector3(rootPos.x, groundY + height * 0.90f, rootPos.z);
+
+            float pelvisSpreadSq = 0f, torsoSpreadSq = 0f;
+            int pelvisA = -1, torsoA = -1, headA = -1;
+            float pelvisBestD2 = float.PositiveInfinity, torsoBestD2 = float.PositiveInfinity, headBestD2 = float.PositiveInfinity;
+
+            for (int i = 0; i < bonePositions.Count; i++)
+            {
+                var p = bonePositions[i];
+                if (!IsValidBone(rootPos, p)) continue;
+
+                if (p.y >= pelvisLo && p.y <= pelvisHi)
+                {
+                    float dx = p.x - pelvisPos.x, dz = p.z - pelvisPos.z;
+                    float h2 = dx * dx + dz * dz;
+                    if (h2 > pelvisSpreadSq) pelvisSpreadSq = h2;
+                    float d2 = (p - pelvisPos).sqrMagnitude;
+                    if (d2 < pelvisBestD2) { pelvisBestD2 = d2; pelvisA = i; }
+                }
+                else if (p.y > torsoLo && p.y <= torsoHi)
+                {
+                    float dx = p.x - torsoPos.x, dz = p.z - torsoPos.z;
+                    float h2 = dx * dx + dz * dz;
+                    if (h2 > torsoSpreadSq) torsoSpreadSq = h2;
+                    float d2 = (p - torsoPos).sqrMagnitude;
+                    if (d2 < torsoBestD2) { torsoBestD2 = d2; torsoA = i; }
+                }
+                else if (p.y > headLo)
+                {
+                    float d2 = (p - headPos).sqrMagnitude;
+                    if (d2 < headBestD2) { headBestD2 = d2; headA = i; }
+                }
+            }
+
+            // If the closest single bone sits off-center (e.g. left/right shoulder with no midline spine bone in band),
+            // pair it with a second bone in the same band whose midpoint matches the centroid.
+            int pelvisB = PickBalanceBone(rootPos, bonePositions, pelvisLo, pelvisHi, true, pelvisA, pelvisPos, pelvisBestD2);
+            int torsoB = PickBalanceBone(rootPos, bonePositions, torsoLo, torsoHi, false, torsoA, torsoPos, torsoBestD2);
+            int headB = PickBalanceBone(rootPos, bonePositions, headLo, float.PositiveInfinity, false, headA, headPos, headBestD2);
+
+            bool hasPelvisSpread = pelvisSpreadSq > 0.25f;
+            bool hasTorsoSpread = torsoSpreadSq > 0.25f;
+            float pelvisRatio = hasPelvisSpread ? Mathf.Clamp(Mathf.Sqrt(pelvisSpreadSq) * 0.55f, height * 0.105f, height * 0.26f) / height : 0f;
+            float torsoRatio = hasTorsoSpread ? Mathf.Clamp(Mathf.Sqrt(torsoSpreadSq) * 0.52f, height * 0.125f, height * 0.30f) / height : 0f;
+
+            return new GroundShadowBoneSelection(
+                valid: true, footLIdx, footRIdx,
+                pelvisA, pelvisB, torsoA, torsoB, headA, headB, topIdx,
+                hasPelvisSpread, pelvisRatio, hasTorsoSpread, torsoRatio);
+        }
+
+        private static int PickBalanceBone(
+            Vector3 rootPos, IReadOnlyList<Vector3> bonePositions,
+            float loY, float hiY, bool inclusiveLo, int primaryIdx, Vector3 centroid, float primaryDistSq)
+        {
+            if (primaryIdx < 0 || primaryDistSq <= 0.25f) return -1;
+            var primary = bonePositions[primaryIdx];
+            int bestIdx = -1;
+            float bestMidSq = primaryDistSq * 0.75f;
+            for (int i = 0; i < bonePositions.Count; i++)
+            {
+                if (i == primaryIdx) continue;
+                var p = bonePositions[i];
+                if (!IsValidBone(rootPos, p)) continue;
+                bool inBand = inclusiveLo ? (p.y >= loY && p.y <= hiY) : (p.y > loY && p.y <= hiY);
+                if (!inBand) continue;
+                var mid = (primary + p) * 0.5f;
+                float d2 = (mid - centroid).sqrMagnitude;
+                if (d2 < bestMidSq) { bestMidSq = d2; bestIdx = i; }
+            }
+            return bestIdx;
+        }
+
+        /// <summary>
+        /// Lane B83: builds the analytical 5-part body shape directly from the small set of sampled bone world positions
+        /// selected by <see cref="SelectSampledBones"/> (O(1) arithmetic, zero list allocations).
+        /// </summary>
+        public static GroundShadowShape BuildShapeFromSampled(
+            Vector3 rootPos, Vector3 rootRight,
+            in GroundShadowBoneSelection selection,
+            bool hasFootL, Vector3 footL,
+            bool hasFootR, Vector3 footR,
+            bool hasPelvis, Vector3 pelvis,
+            bool hasTorso, Vector3 torso,
+            bool hasHead, Vector3 head,
+            bool hasTop, Vector3 top)
+        {
+            float groundY = rootPos.y;
+            Vector3 right = new Vector3(rootRight.x, 0f, rootRight.z);
+            right = right.sqrMagnitude > 1e-6f ? right.normalized : Vector3.right;
+
+            hasFootL = hasFootL && IsValidBone(rootPos, footL);
+            hasFootR = hasFootR && IsValidBone(rootPos, footR);
+            hasPelvis = hasPelvis && IsValidBone(rootPos, pelvis);
+            hasTorso = hasTorso && IsValidBone(rootPos, torso);
+            hasHead = hasHead && IsValidBone(rootPos, head);
+            hasTop = hasTop && IsValidBone(rootPos, top);
+
+            float maxY = groundY;
+            float minBoneY = float.PositiveInfinity;
+            if (hasFootL) { if (footL.y > maxY) maxY = footL.y; if (footL.y < minBoneY) minBoneY = footL.y; }
+            if (hasFootR) { if (footR.y > maxY) maxY = footR.y; if (footR.y < minBoneY) minBoneY = footR.y; }
+            if (hasPelvis) { if (pelvis.y > maxY) maxY = pelvis.y; if (pelvis.y < minBoneY) minBoneY = pelvis.y; }
+            if (hasTorso) { if (torso.y > maxY) maxY = torso.y; if (torso.y < minBoneY) minBoneY = torso.y; }
+            if (hasHead) { if (head.y > maxY) maxY = head.y; if (head.y < minBoneY) minBoneY = head.y; }
+            if (hasTop) { if (top.y > maxY) maxY = top.y; if (top.y < minBoneY) minBoneY = top.y; }
+
+            float height = maxY > groundY + 1.5f ? Mathf.Clamp(maxY - groundY, 4f, 80f) : 17.5f;
+            if (minBoneY < groundY && minBoneY > groundY - 2.5f)
+                groundY = minBoneY;
+
+            float footSpread = Mathf.Clamp(height * 0.085f, 0.8f, 3.5f);
+            Vector3 footLPos = new Vector3(rootPos.x - right.x * footSpread, groundY + 0.4f, rootPos.z - right.z * footSpread);
+            Vector3 footRPos = new Vector3(rootPos.x + right.x * footSpread, groundY + 0.4f, rootPos.z + right.z * footSpread);
+            Vector3 pelvisPos = hasPelvis ? pelvis : new Vector3(rootPos.x, groundY + height * 0.48f, rootPos.z);
+            Vector3 torsoPos = hasTorso ? torso : new Vector3(rootPos.x, groundY + height * 0.74f, rootPos.z);
+            Vector3 headPos = hasHead ? head : new Vector3(rootPos.x, groundY + height * 0.90f, rootPos.z);
+
+            if (hasFootL) footLPos = footL;
+            if (hasFootR) footRPos = footR;
+            if (hasFootL && !hasFootR) footRPos = new Vector3(2f * rootPos.x - footL.x, footL.y, 2f * rootPos.z - footL.z);
+            else if (hasFootR && !hasFootL) footLPos = new Vector3(2f * rootPos.x - footR.x, footR.y, 2f * rootPos.z - footR.z);
+
+            float rFoot = Mathf.Clamp(height * 0.105f, 1.15f, 4.5f);
+            float rPelvis = selection.HasPelvisSpread
+                ? Mathf.Clamp(height * selection.PelvisRadiusRatio, height * 0.105f, height * 0.26f)
+                : Mathf.Clamp(height * 0.125f, 1.35f, 6.0f);
+            float rTorso = selection.HasTorsoSpread
+                ? Mathf.Clamp(height * selection.TorsoRadiusRatio, height * 0.125f, height * 0.30f)
+                : Mathf.Clamp(height * 0.145f, 1.6f, 7.5f);
+            float rHead = Mathf.Clamp(height * 0.085f, 0.95f, 4.0f);
+
+            return new GroundShadowShape(
+                rootPos, groundY, height,
+                new Vector4(footLPos.x, footLPos.y, footLPos.z, rFoot),
+                new Vector4(footRPos.x, footRPos.y, footRPos.z, rFoot),
+                new Vector4(pelvisPos.x, pelvisPos.y, pelvisPos.z, rPelvis),
+                new Vector4(torsoPos.x, torsoPos.y, torsoPos.z, rTorso),
+                new Vector4(headPos.x, headPos.y, headPos.z, rHead));
+        }
+
+        internal static bool IsValidBone(Vector3 rootPos, Vector3 p) => IsFinite(p) && (p - rootPos).sqrMagnitude <= 80f * 80f;
 
         private static bool IsFinite(Vector3 v) => float.IsFinite(v.x) && float.IsFinite(v.y) && float.IsFinite(v.z);
     }

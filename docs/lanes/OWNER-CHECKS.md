@@ -582,6 +582,22 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     battles, menus and movies. Press F7 a few times in the field, in a battle and with a menu open: is the note easy
     to read, out of the way, and gone soon enough?
     Result:
+82. **Party HP turns orange when it's low** (lane B94 `hp-orange`; landed 9dcea8a0; next build). In battle, a party
+    member's HP number and bar turn orange below half their HP and a deeper red-orange at a quarter or less; KO keeps
+    its own colour. Let an enemy hit someone down past half, then a quarter, and heal them back: are the two colours
+    easy to tell apart from each other and from KO, and readable on the panel?
+    Result:
+83. **A developer switch that hides the sky** (lane B88 `sky-toggle`; landed 55a0dd64; next build). F12 › "Hide the sky"
+    (or start with `--no-sky`) takes the sky away and leaves flat grey behind the room. Try it at Besaid's falls and in
+    a battle: does only the sky go (sea, palms, distant city and far scenery stay)? Rooms worth a look: Luca's stadium
+    outskirts (ptkl02/06) and Zanarkand (znkd05).
+    Result:
+84. **Quick saves get short names** (lane B103 `quick-names`; landed 16c4261e; next build). Each quick save is now
+    called Q-1, Q-2, … in order, and a number is never reused, even after old quick saves are rotated out or deleted.
+    The name shows in the load list, the "Quick saved: Q-24" note, the details pane, the Keep and Rename prompts and the
+    "Before loading" undo saves. Quick-save a few times, then open the load list: can you tell them apart and refer to
+    one by its name (e.g. "Q-52")? Older quick saves made before this build have no number and keep their old label.
+    Result:
 
 ## Done
 
