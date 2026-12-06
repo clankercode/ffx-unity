@@ -856,6 +856,36 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void EveryBattleCharacterShaderHasTargetMaskAndIdPasses()
+        {
+            foreach (string name in new[] { "ClassicCharacter", "ClassicCloth", "ClassicMap", "ClassicWater" })
+            {
+                var shader = UnityEngine.Resources.Load<UnityEngine.Shader>(name);
+                Assert.That(shader, Is.Not.Null, $"shader {name} missing from Resources");
+                var mat = new UnityEngine.Material(shader!);
+                try
+                {
+                    Assert.That(mat.FindPass(BattleTargetOutline.MaskPassName), Is.GreaterThanOrEqualTo(0),
+                        $"{name} is missing the {BattleTargetOutline.MaskPassName} pass");
+                    Assert.That(mat.FindPass(BattleTargetOutline.IdPassName), Is.GreaterThanOrEqualTo(0),
+                        $"{name} is missing the {BattleTargetOutline.IdPassName} pass");
+                }
+                finally { UnityEngine.Object.DestroyImmediate(mat); }
+            }
+            var outline = UnityEngine.Resources.Load<UnityEngine.Shader>("TargetOutline");
+            Assert.That(outline, Is.Not.Null, "TargetOutline shader missing");
+            var outlineMat = new UnityEngine.Material(outline!);
+            try
+            {
+                Assert.That(outlineMat.FindPass("Mask"), Is.EqualTo(0));
+                Assert.That(outlineMat.FindPass("Ring"), Is.EqualTo(1));
+                Assert.That(outlineMat.FindPass("DualRing"), Is.EqualTo(2));
+                Assert.That(outlineMat.FindPass("MaskDepth"), Is.EqualTo(3));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(outlineMat); }
+        }
+
+        [Test]
         public void TheOverdriveGaugeAndTheLeftPageAreDecoded()
         {
             var r = Battle();

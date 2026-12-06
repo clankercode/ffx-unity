@@ -82,5 +82,35 @@ Shader "FFXU/Classic/Water"
             #include "../ClassicSurface.hlsl"
             ENDHLSL
         }
+        Pass
+        {
+            Name "TargetMask"
+            Cull [_Cull]
+            ZTest LEqual
+            ZWrite Off
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma target 3.5
+            #define FFXU_TARGET_MASK 1
+            #define FFX_WATER 1
+            #include "../ClassicSurface.hlsl"
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "TargetId"
+            Cull [_Cull]
+            ZTest LEqual
+            ZWrite On
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma target 3.5
+            #define FFXU_TARGET_ID 1
+            #define FFX_WATER 1
+            #include "../ClassicSurface.hlsl"
+            ENDHLSL
+        }
     }
 }
