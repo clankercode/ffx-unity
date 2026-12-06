@@ -35,6 +35,7 @@ namespace FFXU.Runtime.Looks.Fire
         internal const ushort FlagHasObjects = 1 << 1;
         internal const ushort FlagPlacedByMatrix = 1 << 2;
         internal const ushort FlagHidden = 1 << 3;
+        internal const ushort FlagEnded = 1 << 4;
 
         public ushort EntryIndex;
         public ushort ProgIndex;
@@ -47,6 +48,7 @@ namespace FFXU.Runtime.Looks.Fire
         public bool HasObjects => (StateFlags & FlagHasObjects) != 0;
         public bool PlacedByMatrix => (StateFlags & FlagPlacedByMatrix) != 0;
         public bool IsHidden => (StateFlags & FlagHidden) != 0;
+        public bool IsEnded => (StateFlags & FlagEnded) != 0;
 
         /// <summary>Decodes the buffer returned by <c>FfxGame.FxFpEntriesInto</c> into <paramref name="dest"/>.</summary>
         internal static int Decode(byte[] bytes, int length, List<FpEntry> dest)
@@ -110,32 +112,37 @@ namespace FFXU.Runtime.Looks.Fire
         }
     }
 
-    /// <summary>One catalogued field program inside a map.</summary>
+    /// <summary>Lane B122: measured Remastered fire dimensions derived from a fire's own Classic draws.</summary>
+    internal struct FireMeasuredSize
+    {
+        public float Radius;
+        public float Height;
+        public float OffsetY;
+        public float RawHoriz;
+        public float RawSpanY;
+        public float RawMinY;
+    }
+
+    /// <summary>One catalogued field program inside a map (source identity only; size comes from Classic draws).</summary>
     internal readonly struct FireRule
     {
         public readonly string LevelKey;
         public readonly ushort ProgIndex;
         public readonly FireType Type;
-        /// <summary>Normalizes the program's native entry scale + internal pppScale into the recipe's 1.0 scale.</summary>
-        public readonly float ScaleMul;
-        /// <summary>Vertical base offset multiplier (applied to recipe BaseOffsetY * effectiveScale).</summary>
-        public readonly float OffsetYMul;
         /// <summary>
         /// True for secondary co-located flame/spark layers sitting on the exact same fire as a primary rule:
         /// hides the duplicate classic flame card without spawning a second Remastered fire.
         /// </summary>
         public readonly bool HideOnly;
-        /// <summary>Expected entry count in the map's field-program table (for offline &amp; live census checks).</summary>
+        /// <summary>Expected entry count in the map's field-program table (verified against mapout.vpa).</summary>
         public readonly int ExpectedCount;
 
         public FireRule(string levelKey, ushort progIndex, FireType type,
-            float scaleMul = 1f, float offsetYMul = 1f, bool hideOnly = false, int expectedCount = 0)
+            bool hideOnly = false, int expectedCount = 0)
         {
             LevelKey = levelKey;
             ProgIndex = progIndex;
             Type = type;
-            ScaleMul = scaleMul;
-            OffsetYMul = offsetYMul;
             HideOnly = hideOnly;
             ExpectedCount = expectedCount;
         }
@@ -151,122 +158,123 @@ namespace FFXU.Runtime.Looks.Fire
         {
             default, // None
             // TempleBrazier: Kilika, Besaid, Baaj, Bevelle, Guadosalam, Remiem temple braziers
-            new FireRecipe(4.6f, 16.5f, -1.5f, 2.0f, 14.0f, 6.0f, 52.0f, 0.65f, 0.45f),
+            new FireRecipe(4.6f, 16.5f, -1.5f, 1.4f, 18.0f, 4.0f, 64.0f, 0.65f, 0.45f),
             // Torch: standing and wall torches
-            new FireRecipe(2.8f, 10.5f, -1.0f, 1.4f, 10.0f, 4.5f, 32.0f, 0.62f, 0.40f),
+            new FireRecipe(2.8f, 10.5f, -1.0f, 1.0f, 14.0f, 3.0f, 42.0f, 0.62f, 0.40f),
             // Candle: small interior temple/hut candles
-            new FireRecipe(1.6f, 5.5f, -0.3f, 1.0f, 4.5f, 3.0f, 14.0f, 0.58f, 0.30f),
+            new FireRecipe(1.6f, 5.5f, -0.3f, 0.6f, 6.0f, 1.8f, 16.0f, 0.58f, 0.30f),
             // Campfire: wood campfires and bonfires
-            new FireRecipe(4.2f, 12.5f, -1.2f, 2.2f, 14.0f, 6.0f, 40.0f, 0.72f, 0.55f),
+            new FireRecipe(4.2f, 12.5f, -1.2f, 1.5f, 16.0f, 4.0f, 48.0f, 0.72f, 0.55f),
             // WreckageFire: burning Al Bhed Home / Bikanel ruins
-            new FireRecipe(7.5f, 24.0f, -4.0f, 3.0f, 16.0f, 10.0f, 56.0f, 0.70f, 0.45f),
+            new FireRecipe(7.5f, 24.0f, -4.0f, 1.8f, 18.0f, 5.0f, 64.0f, 0.70f, 0.45f),
             // HeroCampfire: handled by FireReplacement's CampfireKey path
-            new FireRecipe(4.2f, 12.5f, -1.2f, 2.2f, 14.0f, 6.0f, 40.0f, 0.72f, 0.55f),
+            new FireRecipe(4.2f, 12.5f, -1.2f, 1.5f, 16.0f, 4.0f, 48.0f, 0.72f, 0.55f),
         };
 
         /// <summary>
-        /// All catalogued orange-fire field programs across Final Fantasy X (39 maps: 38 field maps + 1 battle stage).
+        /// All catalogued orange-fire field programs across Final Fantasy X (41 maps: 40 field maps + 1 battle stage).
         /// Non-orange magical flames (Macalania blue ice flames, Bevelle cyan flames, Kilika green wall sconces) and
         /// static 1-frame lamp/lens glows (S.S. Liki/Winno, Zanarkand streetlights, Bevelle lamps) are deliberately
         /// excluded so they stay true to the game's art direction.
+        /// Sizes and vertical offsets are measured live from each fire's own Classic draws once per room visit.
         /// </summary>
         internal static readonly FireRule[] Rules =
         {
             // --- Kilika (road, courtyard, great hall, cloister, shrine, port) ---
-            new FireRule("klyt01", 3, FireType.TempleBrazier, scaleMul: 0.55f, offsetYMul: 0.8f, expectedCount: 10),
-            new FireRule("klyt03", 0, FireType.TempleBrazier, scaleMul: 2.30f, offsetYMul: 1.0f, expectedCount: 6),
-            new FireRule("klyt03", 1, FireType.TempleBrazier, scaleMul: 2.75f, offsetYMul: 1.0f, expectedCount: 6),
-            new FireRule("klyt03", 2, FireType.TempleBrazier, scaleMul: 2.00f, offsetYMul: 1.2f, expectedCount: 4),
-            new FireRule("klyt05", 0, FireType.TempleBrazier, scaleMul: 2.00f, offsetYMul: 1.0f, expectedCount: 8),
-            new FireRule("klyt05", 5, FireType.TempleBrazier, scaleMul: 1.75f, offsetYMul: 1.0f, expectedCount: 1),
-            new FireRule("klyt05", 6, FireType.TempleBrazier, scaleMul: 1.75f, offsetYMul: 1.0f, expectedCount: 1),
-            new FireRule("klyt09", 1, FireType.TempleBrazier, scaleMul: 2.40f, offsetYMul: 1.0f, expectedCount: 4),
-            new FireRule("klyt09", 3, FireType.TempleBrazier, scaleMul: 2.40f, offsetYMul: 1.0f, expectedCount: 2),
+            new FireRule("klyt01", 3, FireType.TempleBrazier, expectedCount: 10),
+            new FireRule("klyt03", 0, FireType.TempleBrazier, expectedCount: 6),
+            new FireRule("klyt03", 1, FireType.TempleBrazier, expectedCount: 6),
+            new FireRule("klyt03", 2, FireType.TempleBrazier, expectedCount: 4),
+            new FireRule("klyt05", 0, FireType.TempleBrazier, expectedCount: 8),
+            new FireRule("klyt05", 5, FireType.TempleBrazier, expectedCount: 1),
+            new FireRule("klyt05", 6, FireType.TempleBrazier, expectedCount: 1),
+            new FireRule("klyt09", 1, FireType.TempleBrazier, expectedCount: 4),
+            new FireRule("klyt09", 3, FireType.TempleBrazier, expectedCount: 2),
             new FireRule("klyt09", 0, FireType.TempleBrazier, hideOnly: true, expectedCount: 6), // co-located helper layer on klyt09 braziers
-            new FireRule("klyt10", 12, FireType.TempleBrazier, scaleMul: 2.00f, offsetYMul: 1.0f, expectedCount: 3),
-            new FireRule("klyt10", 16, FireType.TempleBrazier, scaleMul: 1.20f, offsetYMul: 1.0f, expectedCount: 1),
+            new FireRule("klyt10", 12, FireType.TempleBrazier, expectedCount: 3),
+            new FireRule("klyt10", 16, FireType.TempleBrazier, expectedCount: 1),
             new FireRule("klyt10", 15, FireType.TempleBrazier, hideOnly: true, expectedCount: 1), // co-located helper layer on fp19
-            new FireRule("klyt10", 17, FireType.TempleBrazier, scaleMul: 2.20f, offsetYMul: 1.0f, expectedCount: 6),
-            new FireRule("klyt10", 18, FireType.TempleBrazier, scaleMul: 3.50f, offsetYMul: 1.0f, expectedCount: 5),
-            new FireRule("klyt11", 0, FireType.TempleBrazier, scaleMul: 2.60f, offsetYMul: 1.0f, expectedCount: 4),
-            new FireRule("ptkl01", 4, FireType.Torch, scaleMul: 5.00f, offsetYMul: 1.0f, expectedCount: 15),
-            new FireRule("ptkl10", 2, FireType.Torch, scaleMul: 5.00f, offsetYMul: 1.0f, expectedCount: 11),
+            new FireRule("klyt10", 17, FireType.TempleBrazier, expectedCount: 6),
+            new FireRule("klyt10", 18, FireType.TempleBrazier, expectedCount: 5),
+            new FireRule("klyt11", 0, FireType.TempleBrazier, expectedCount: 4),
+            new FireRule("ptkl01", 4, FireType.Torch, expectedCount: 15),
+            new FireRule("ptkl10", 2, FireType.Torch, expectedCount: 11),
 
             // --- Besaid (village, huts, temple entrance, interior, cloister) ---
-            new FireRule("bsvr00", 1, FireType.Torch, scaleMul: 1.10f, offsetYMul: 0.6f, expectedCount: 8),
-            new FireRule("bsvr01", 0, FireType.Torch, scaleMul: 1.50f, offsetYMul: 0.8f, expectedCount: 1),
-            new FireRule("bsvr01", 1, FireType.Torch, scaleMul: 1.50f, offsetYMul: 0.8f, expectedCount: 1),
-            new FireRule("bsvr01", 2, FireType.Torch, scaleMul: 1.50f, offsetYMul: 0.8f, expectedCount: 1),
-            new FireRule("bsvr01", 3, FireType.Torch, scaleMul: 1.50f, offsetYMul: 0.8f, expectedCount: 1),
-            new FireRule("bsvr01", 4, FireType.Torch, scaleMul: 1.50f, offsetYMul: 0.8f, expectedCount: 1),
-            new FireRule("bsvr01", 5, FireType.Torch, scaleMul: 1.50f, offsetYMul: 0.8f, expectedCount: 1),
-            new FireRule("bsvr01", 6, FireType.Torch, scaleMul: 1.50f, offsetYMul: 0.8f, expectedCount: 1),
-            new FireRule("bsvr01", 7, FireType.Torch, scaleMul: 1.50f, offsetYMul: 0.8f, expectedCount: 1),
-            new FireRule("bsvr01", 8, FireType.Campfire, scaleMul: 0.70f, offsetYMul: 1.0f, expectedCount: 1),
+            new FireRule("bsvr00", 1, FireType.Torch, expectedCount: 8),
+            new FireRule("bsvr01", 0, FireType.Torch, expectedCount: 1),
+            new FireRule("bsvr01", 1, FireType.Torch, expectedCount: 1),
+            new FireRule("bsvr01", 2, FireType.Torch, expectedCount: 1),
+            new FireRule("bsvr01", 3, FireType.Torch, expectedCount: 1),
+            new FireRule("bsvr01", 4, FireType.Torch, expectedCount: 1),
+            new FireRule("bsvr01", 5, FireType.Torch, expectedCount: 1),
+            new FireRule("bsvr01", 6, FireType.Torch, expectedCount: 1),
+            new FireRule("bsvr01", 7, FireType.Torch, expectedCount: 1),
+            new FireRule("bsvr01", 8, FireType.Campfire, expectedCount: 1),
             new FireRule("bsvr01", 9, FireType.Campfire, hideOnly: true, expectedCount: 1), // co-located bonfire helper
-            new FireRule("bsvr03", 1, FireType.Candle, scaleMul: 4.00f, offsetYMul: 0.5f, expectedCount: 3),
-            new FireRule("bsvr06", 0, FireType.Candle, scaleMul: 5.50f, offsetYMul: 0.5f, expectedCount: 1),
-            new FireRule("bsyt00", 0, FireType.TempleBrazier, scaleMul: 4.50f, offsetYMul: 0.8f, expectedCount: 2),
+            new FireRule("bsvr03", 1, FireType.Candle, expectedCount: 3),
+            new FireRule("bsvr06", 0, FireType.Candle, expectedCount: 1),
+            new FireRule("bsyt00", 0, FireType.TempleBrazier, expectedCount: 2),
             new FireRule("bsyt00", 1, FireType.TempleBrazier, hideOnly: true, expectedCount: 2), // co-located spark helper
-            new FireRule("bsyt03", 0, FireType.Candle, scaleMul: 2.20f, offsetYMul: 0.4f, expectedCount: 5),
-            new FireRule("bsyt04", 0, FireType.Candle, scaleMul: 2.20f, offsetYMul: 0.4f, expectedCount: 5),
-            new FireRule("bsyt05", 0, FireType.TempleBrazier, scaleMul: 2.00f, offsetYMul: 1.0f, expectedCount: 2),
-            new FireRule("bsyt05", 1, FireType.TempleBrazier, scaleMul: 1.10f, offsetYMul: 0.8f, expectedCount: 1),
+            new FireRule("bsyt03", 0, FireType.Candle, expectedCount: 5),
+            new FireRule("bsyt04", 0, FireType.Candle, expectedCount: 5),
+            new FireRule("bsyt05", 0, FireType.TempleBrazier, expectedCount: 2),
+            new FireRule("bsyt05", 1, FireType.TempleBrazier, expectedCount: 1),
             new FireRule("bsyt05", 2, FireType.TempleBrazier, hideOnly: true, expectedCount: 1), // co-located cloister layer
             new FireRule("bsyt05", 3, FireType.TempleBrazier, hideOnly: true, expectedCount: 1), // co-located cloister layer
 
             // --- Luca (harbour docks & port torches) ---
-            new FireRule("lchb00", 5, FireType.Torch, scaleMul: 5.50f, offsetYMul: 0.8f, expectedCount: 2),
-            new FireRule("lchb03", 4, FireType.Torch, scaleMul: 5.50f, offsetYMul: 0.8f, expectedCount: 10),
-            new FireRule("lchb06", 0, FireType.Torch, scaleMul: 1.40f, offsetYMul: 0.6f, expectedCount: 18),
-            new FireRule("lchb07", 0, FireType.Torch, scaleMul: 1.40f, offsetYMul: 0.6f, expectedCount: 19),
+            new FireRule("lchb00", 5, FireType.Torch, expectedCount: 2),
+            new FireRule("lchb03", 4, FireType.Torch, expectedCount: 10),
+            new FireRule("lchb06", 0, FireType.Torch, expectedCount: 18),
+            new FireRule("lchb07", 0, FireType.Torch, expectedCount: 19),
 
             // --- Mushroom Rock Road ---
-            new FireRule("kino02", 3, FireType.Torch, scaleMul: 3.20f, offsetYMul: 0.8f, expectedCount: 3),
+            new FireRule("kino02", 3, FireType.Torch, expectedCount: 3),
 
             // --- Guadosalam & Farplane ---
-            new FireRule("guad00", 1, FireType.Torch, scaleMul: 1.25f, offsetYMul: 0.6f, expectedCount: 6),
-            new FireRule("guad02", 0, FireType.Torch, scaleMul: 1.40f, offsetYMul: 0.6f, expectedCount: 2),
-            new FireRule("guad03", 3, FireType.TempleBrazier, scaleMul: 0.90f, offsetYMul: 1.0f, expectedCount: 2),
-            new FireRule("guad06", 0, FireType.Torch, scaleMul: 3.00f, offsetYMul: 0.5f, expectedCount: 18),
-            new FireRule("guad07", 3, FireType.Torch, scaleMul: 5.00f, offsetYMul: 0.6f, expectedCount: 2),
-            new FireRule("guad07", 4, FireType.Torch, scaleMul: 5.00f, offsetYMul: 0.6f, expectedCount: 2),
-            new FireRule("guad07", 5, FireType.Torch, scaleMul: 6.00f, offsetYMul: 0.6f, expectedCount: 4),
+            new FireRule("guad00", 1, FireType.Torch, expectedCount: 6),
+            new FireRule("guad02", 0, FireType.Torch, expectedCount: 2),
+            new FireRule("guad03", 3, FireType.TempleBrazier, expectedCount: 2),
+            new FireRule("guad06", 0, FireType.Torch, expectedCount: 18),
+            new FireRule("guad07", 3, FireType.Torch, expectedCount: 2),
+            new FireRule("guad07", 4, FireType.Torch, expectedCount: 2),
+            new FireRule("guad07", 5, FireType.Torch, expectedCount: 4),
 
             // --- Baaj Temple ---
-            new FireRule("bjyt04", 9, FireType.Campfire, scaleMul: 3.00f, offsetYMul: 0.8f, expectedCount: 1),
+            new FireRule("bjyt04", 9, FireType.Campfire, expectedCount: 1),
             new FireRule("bjyt04", 10, FireType.Campfire, hideOnly: true, expectedCount: 1), // co-located campfire helper
-            new FireRule("bjyt08", 2, FireType.TempleBrazier, scaleMul: 4.50f, offsetYMul: 0.8f, expectedCount: 2),
-            new FireRule("bjyt10", 28, FireType.TempleBrazier, scaleMul: 4.00f, offsetYMul: 0.8f, expectedCount: 4),
+            new FireRule("bjyt08", 2, FireType.TempleBrazier, expectedCount: 2),
+            new FireRule("bjyt10", 28, FireType.TempleBrazier, expectedCount: 4),
 
             // --- Bevelle & Remiem Temple ---
-            new FireRule("bvyt10", 3, FireType.TempleBrazier, scaleMul: 3.50f, offsetYMul: 0.8f, expectedCount: 1),
+            new FireRule("bvyt10", 3, FireType.TempleBrazier, expectedCount: 1),
             new FireRule("bvyt10", 4, FireType.TempleBrazier, hideOnly: true, expectedCount: 1), // co-located spark helper
-            new FireRule("nagi06", 1, FireType.TempleBrazier, scaleMul: 0.85f, offsetYMul: 1.0f, expectedCount: 4),
+            new FireRule("nagi06", 1, FireType.TempleBrazier, expectedCount: 4),
 
             // --- Zanarkand (opening campfire + ruins campfire) ---
-            new FireRule("znkd06", 0, FireType.HeroCampfire, scaleMul: 3.33f, offsetYMul: 1.0f, expectedCount: 1),
-            new FireRule("zkrn00", 3, FireType.Campfire, scaleMul: 3.33f, offsetYMul: 1.0f, expectedCount: 1),
+            new FireRule("znkd06", 0, FireType.HeroCampfire, expectedCount: 1),
+            new FireRule("zkrn00", 3, FireType.Campfire, expectedCount: 1),
 
             // --- Al Bhed Home & Bikanel (burning ruins + Home battle stage) ---
-            new FireRule("azit00", 0, FireType.WreckageFire, scaleMul: 0.55f, offsetYMul: 0.8f, expectedCount: 4),
-            new FireRule("azit00", 1, FireType.WreckageFire, scaleMul: 0.45f, offsetYMul: 0.8f, expectedCount: 5),
-            new FireRule("azit02", 0, FireType.WreckageFire, scaleMul: 0.40f, offsetYMul: 0.8f, expectedCount: 1),
-            new FireRule("azit03", 3, FireType.WreckageFire, scaleMul: 1.15f, offsetYMul: 0.8f, expectedCount: 14),
-            new FireRule("azit03", 5, FireType.WreckageFire, scaleMul: 1.15f, offsetYMul: 0.8f, expectedCount: 10),
-            new FireRule("azit04", 1, FireType.WreckageFire, scaleMul: 1.20f, offsetYMul: 0.8f, expectedCount: 2),
-            new FireRule("azit04", 14, FireType.WreckageFire, scaleMul: 0.70f, offsetYMul: 0.8f, expectedCount: 1),
-            new FireRule("azit04", 15, FireType.WreckageFire, scaleMul: 0.90f, offsetYMul: 0.8f, expectedCount: 1),
-            new FireRule("azit06", 0, FireType.WreckageFire, scaleMul: 0.55f, offsetYMul: 0.8f, expectedCount: 3),
-            new FireRule("azit06", 2, FireType.WreckageFire, scaleMul: 0.40f, offsetYMul: 0.8f, expectedCount: 1),
-            new FireRule("azit07", 1, FireType.WreckageFire, scaleMul: 0.45f, offsetYMul: 0.8f, expectedCount: 1),
-            new FireRule("azit07", 2, FireType.WreckageFire, scaleMul: 0.65f, offsetYMul: 0.8f, expectedCount: 2),
-            new FireRule("bika04", 5, FireType.WreckageFire, scaleMul: 0.85f, offsetYMul: 0.8f, expectedCount: 3),
-            new FireRule("bika04", 9, FireType.WreckageFire, scaleMul: 1.10f, offsetYMul: 0.6f, expectedCount: 2),
-            new FireRule("bika04", 11, FireType.WreckageFire, scaleMul: 1.00f, offsetYMul: 0.8f, expectedCount: 1),
-            new FireRule("bika04", 12, FireType.WreckageFire, scaleMul: 1.10f, offsetYMul: 0.8f, expectedCount: 1),
-            new FireRule("azit03_a", 6, FireType.WreckageFire, scaleMul: 1.10f, offsetYMul: 0.8f, expectedCount: 8),
-            new FireRule("azit03_a", 7, FireType.WreckageFire, scaleMul: 1.00f, offsetYMul: 0.8f, expectedCount: 1),
+            new FireRule("azit00", 0, FireType.WreckageFire, expectedCount: 4),
+            new FireRule("azit00", 1, FireType.WreckageFire, expectedCount: 5),
+            new FireRule("azit02", 0, FireType.WreckageFire, expectedCount: 1),
+            new FireRule("azit03", 3, FireType.WreckageFire, expectedCount: 14),
+            new FireRule("azit03", 5, FireType.WreckageFire, expectedCount: 10),
+            new FireRule("azit04", 1, FireType.WreckageFire, expectedCount: 2),
+            new FireRule("azit04", 14, FireType.WreckageFire, expectedCount: 1),
+            new FireRule("azit04", 15, FireType.WreckageFire, expectedCount: 1),
+            new FireRule("azit06", 0, FireType.WreckageFire, expectedCount: 3),
+            new FireRule("azit06", 2, FireType.WreckageFire, expectedCount: 1),
+            new FireRule("azit07", 1, FireType.WreckageFire, expectedCount: 1),
+            new FireRule("azit07", 2, FireType.WreckageFire, expectedCount: 2),
+            new FireRule("bika04", 5, FireType.WreckageFire, expectedCount: 3),
+            new FireRule("bika04", 9, FireType.WreckageFire, expectedCount: 2),
+            new FireRule("bika04", 11, FireType.WreckageFire, expectedCount: 1),
+            new FireRule("bika04", 12, FireType.WreckageFire, expectedCount: 1),
+            new FireRule("azit03_a", 6, FireType.WreckageFire, expectedCount: 8),
+            new FireRule("azit03_a", 7, FireType.WreckageFire, expectedCount: 1),
         };
 
         private static readonly Dictionary<string, Dictionary<ushort, FireRule>> ByLevel = BuildIndex();
@@ -312,19 +320,37 @@ namespace FFXU.Runtime.Looks.Fire
             return false;
         }
 
-        /// <summary>Builds the exact 1-for-1 <see cref="FireSource"/> for a live <see cref="FpEntry"/>.</summary>
-        internal static FireSource BuildSource(in FpEntry entry, in FireRule rule, string id)
+        /// <summary>
+        /// Builds the exact 1-for-1 <see cref="FireSource"/> for a live <see cref="FpEntry"/>.
+        /// Uses the fire's Classic-draw measurement (<paramref name="measured"/>) when available, falling back to the
+        /// archetype's unscaled <see cref="FireRecipe"/> only while the fire (and its siblings) have not emitted any
+        /// draws yet (e.g. culled behind the game camera at room entry).
+        /// </summary>
+        internal static FireSource BuildSource(in FpEntry entry, in FireRule rule, string id,
+            in FireMeasuredSize measured = default, bool hasMeasured = false)
         {
             var recipe = RecipeOf(rule.Type);
-            float sx = Mathf.Abs(entry.Scale.x);
-            float sy = Mathf.Abs(entry.Scale.y);
-            float sz = Mathf.Abs(entry.Scale.z);
-            float sXZ = Mathf.Max(0.02f, (sx + sz) * 0.5f) * rule.ScaleMul;
-            float sY = Mathf.Max(0.02f, sy) * rule.ScaleMul;
-
-            float radius = Mathf.Clamp(recipe.BaseRadius * sXZ, recipe.MinRadius, recipe.MaxRadius);
-            float height = Mathf.Clamp(recipe.BaseHeight * sY, recipe.MinHeight, recipe.MaxHeight);
-            float offsetY = recipe.BaseOffsetY * sY * rule.OffsetYMul;
+            float radius;
+            float height;
+            float offsetY;
+            if (hasMeasured)
+            {
+                radius = Mathf.Clamp(measured.Radius, recipe.MinRadius, recipe.MaxRadius);
+                height = Mathf.Clamp(measured.Height, recipe.MinHeight, recipe.MaxHeight);
+                float maxOff = Mathf.Max(height * 1.5f, 12.0f);
+                offsetY = Mathf.Clamp(measured.OffsetY, -maxOff, maxOff);
+            }
+            else
+            {
+                float sx = Mathf.Abs(entry.Scale.x);
+                float sy = Mathf.Abs(entry.Scale.y);
+                float sz = Mathf.Abs(entry.Scale.z);
+                float sXZ = Mathf.Max(0.02f, (sx + sz) * 0.5f);
+                float sY = Mathf.Max(0.02f, sy);
+                radius = Mathf.Clamp(recipe.BaseRadius * sXZ, recipe.MinRadius, recipe.MaxRadius);
+                height = Mathf.Clamp(recipe.BaseHeight * sY, recipe.MinHeight, recipe.MaxHeight);
+                offsetY = recipe.BaseOffsetY * sY;
+            }
             Vector3 basePos = new Vector3(entry.Pos.x, entry.Pos.y + offsetY, entry.Pos.z);
 
             float lightRadius = FireDetector.LightRadiusFor(radius);

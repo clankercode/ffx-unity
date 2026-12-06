@@ -35,6 +35,71 @@ namespace FFXU.Runtime.Looks.Fire
         private byte[] _fpEntryBuf = new byte[2048];
         private readonly List<FpEntry> _fpEntries = new List<FpEntry>(64);
         private bool _hasFpEntries;
+
+        /// <summary>Lane B122: number of Classic-draw captures sampled per fire before locking its size for the visit.</summary>
+        internal const int MeasuredSettleSamples = 6;
+        private const int MeasuredPoolCapacity = 64;
+
+        private sealed class MeasuredSlot
+        {
+            public readonly float[] Radius = new float[MeasuredSettleSamples];
+            public readonly float[] Height = new float[MeasuredSettleSamples];
+            public readonly float[] OffsetY = new float[MeasuredSettleSamples];
+            public readonly float[] RawHoriz = new float[MeasuredSettleSamples];
+            public readonly float[] RawSpanY = new float[MeasuredSettleSamples];
+            public readonly float[] RawMinY = new float[MeasuredSettleSamples];
+            public int SampleCount;
+            public FireMeasuredSize Current;
+
+            public void Reset()
+            {
+                SampleCount = 0;
+                Current = default;
+            }
+
+            public void Add(in FireMeasuredSize s, float[] scratch)
+            {
+                if (SampleCount >= MeasuredSettleSamples) return;
+                int n = SampleCount++;
+                Radius[n] = s.Radius;
+                Height[n] = s.Height;
+                OffsetY[n] = s.OffsetY;
+                RawHoriz[n] = s.RawHoriz;
+                RawSpanY[n] = s.RawSpanY;
+                RawMinY[n] = s.RawMinY;
+                Current = new FireMeasuredSize
+                {
+                    Radius = MedianOf(Radius, SampleCount, scratch),
+                    Height = MedianOf(Height, SampleCount, scratch),
+                    OffsetY = MedianOf(OffsetY, SampleCount, scratch),
+                    RawHoriz = MedianOf(RawHoriz, SampleCount, scratch),
+                    RawSpanY = MedianOf(RawSpanY, SampleCount, scratch),
+                    RawMinY = MedianOf(RawMinY, SampleCount, scratch),
+                };
+            }
+
+            private static float MedianOf(float[] src, int count, float[] scratch)
+            {
+                for (int i = 0; i < count; i++) scratch[i] = src[i];
+                return FireDetector.MedianInPlace(scratch, count);
+            }
+        }
+
+        private struct NormalizedProgSize
+        {
+            public float RadiusPerSxz;
+            public float HeightPerSy;
+            public float OffsetYPerSy;
+            public float RawHorizPerSxz;
+            public float RawSpanYPerSy;
+            public bool Locked;
+        }
+
+        private readonly MeasuredSlot[] _measuredPool = new MeasuredSlot[MeasuredPoolCapacity];
+        private readonly Dictionary<ushort, int> _measuredByEntry = new Dictionary<ushort, int>(MeasuredPoolCapacity);
+        private readonly Dictionary<ushort, NormalizedProgSize> _measuredByProg = new Dictionary<ushort, NormalizedProgSize>(16);
+        private readonly float[] _medianScratch = new float[MeasuredSettleSamples];
+        private int _measuredPoolUsed;
         /// <summary>
         /// Review (B110): the plug-in reads the live table but has none for this update yet (the room's first frames).
         /// The catalogue waits for it instead of falling back to the old look-based detection for those frames.
@@ -249,6 +314,9 @@ namespace FFXU.Runtime.Looks.Fire
                     RoomSetupCount = 0;
                     _roomSeenIds.Clear();
                     _fpIdCache.Clear();
+                    _measuredByEntry.Clear();
+                    _measuredByProg.Clear();
+                    _measuredPoolUsed = 0;
                 }
                 else Fire.SuspendExtraFires();
                 ReleaseAll();
@@ -270,7 +338,7 @@ namespace FFXU.Runtime.Looks.Fire
                 _lastDetectRevision = revision;
                 if (fpEntries != null && !FireDetector.LegacyDetection)
                 {
-                    StepCataloguedFires(level!, fpEntries, revision);
+                    StepCataloguedFires(level!, fpEntries, capture, idOf, revision);
                 }
                 else
                 {
@@ -282,11 +350,14 @@ namespace FFXU.Runtime.Looks.Fire
         }
 
         /// <summary>
-        /// Lane B110 (addendum 4): 1-for-1 source-based fire replacement from live <c>g_FpData</c> entries matched
-        /// against <see cref="FireCatalogue"/>. Anchors every active fire directly to the game's own transform and hides
-        /// its classic card once per room visit.
+        /// Lane B110/B122: 1-for-1 source-based fire replacement from live <c>g_FpData</c> entries matched against
+        /// <see cref="FireCatalogue"/>. Anchors every active fire to the game's own transform, measures each fire's
+        /// size and vertical base offset from its own Classic draws once per room visit (settling over
+        /// <see cref="MeasuredSettleSamples"/> captures, then locking with zero per-frame draw scanning), and hides its
+        /// classic card once per visit.
         /// </summary>
-        private void StepCataloguedFires(string level, IReadOnlyList<FpEntry> fpEntries, int revision)
+        private void StepCataloguedFires(string level, IReadOnlyList<FpEntry> fpEntries,
+            EffectDrawView.Frame capture, Func<int, string?> idOf, int revision)
         {
             _detected.Clear();
             _detectedIds.Clear();
@@ -303,8 +374,7 @@ namespace FFXU.Runtime.Looks.Fire
                     if (rule.Type == FireType.HeroCampfire) continue; // handled by FireReplacement's CampfireKey
                     if (!e.IsActive) continue;
 
-                    if (!_fpIdCache.TryGetValue(e.EntryIndex, out string? id))
-                        _fpIdCache[e.EntryIndex] = id = $"{levelKey}-fp{e.EntryIndex}";
+                    string id = CachedFpId(levelKey, e.EntryIndex);
 
                     if (rule.HideOnly)
                     {
@@ -335,13 +405,115 @@ namespace FFXU.Runtime.Looks.Fire
                     // no free fire slot: leave the game's own card drawn rather than hide it with nothing in its place
                     if (_detected.Count >= FireDetector.MaxDetected) continue;
                     if (_hideSet.Add(id)) _hideIds.Add(id);
+
+                    string? mirroredId = null;
+                    for (int q = i + 1; q < fpEntries.Count; q++)
+                    {
+                        var next = fpEntries[q];
+                        if (next.ProgIndex == e.ProgIndex && next.IsActive
+                            && (next.Pos - e.Pos).sqrMagnitude < 2.5f * 2.5f)
+                        {
+                            mirroredId = CachedFpId(levelKey, next.EntryIndex);
+                            break;
+                        }
+                    }
+
+                    bool hasMeasured = ResolveMeasuredSize(in e, id, mirroredId, capture, idOf, out var measured);
                     _detectedIds.Add(id);
-                    _detected.Add(FireCatalogue.BuildSource(in e, in rule, id));
+                    _detected.Add(FireCatalogue.BuildSource(in e, in rule, id, in measured, hasMeasured));
                 }
             }
 
             Fire!.UpdateCataloguedFires(_detectedIds, _detected);
             SyncCataloguedHiddenCards(_hideIds, _hideSet, revision);
+        }
+
+        private string CachedFpId(string levelKey, ushort entryIndex)
+        {
+            if (!_fpIdCache.TryGetValue(entryIndex, out string? id))
+                _fpIdCache[entryIndex] = id = $"{levelKey}-fp{entryIndex}";
+            return id;
+        }
+
+        private bool ResolveMeasuredSize(in FpEntry e, string id, string? mirroredId,
+            EffectDrawView.Frame capture, Func<int, string?> idOf, out FireMeasuredSize size)
+        {
+            MeasuredSlot? slot = null;
+            if (_measuredByEntry.TryGetValue(e.EntryIndex, out int slotIdx))
+            {
+                slot = _measuredPool[slotIdx];
+            }
+            else if (_measuredPoolUsed < MeasuredPoolCapacity)
+            {
+                slotIdx = _measuredPoolUsed++;
+                slot = _measuredPool[slotIdx] ?? (_measuredPool[slotIdx] = new MeasuredSlot());
+                slot.Reset();
+                _measuredByEntry[e.EntryIndex] = slotIdx;
+            }
+
+            if (slot != null && slot.SampleCount < MeasuredSettleSamples
+                && FireDetector.MeasureCataloguedFire(capture, idOf, id, e.Pos, out var sample, mirroredId))
+            {
+                slot.Add(in sample, _medianScratch);
+                float sXZ = Mathf.Max(0.02f, (Mathf.Abs(e.Scale.x) + Mathf.Abs(e.Scale.z)) * 0.5f);
+                float sY = Mathf.Max(0.02f, Mathf.Abs(e.Scale.y));
+                bool lockedNow = slot.SampleCount >= MeasuredSettleSamples;
+                if (!_measuredByProg.TryGetValue(e.ProgIndex, out var existing) || !existing.Locked || lockedNow)
+                {
+                    _measuredByProg[e.ProgIndex] = new NormalizedProgSize
+                    {
+                        RadiusPerSxz = slot.Current.Radius / sXZ,
+                        HeightPerSy = slot.Current.Height / sY,
+                        OffsetYPerSy = slot.Current.OffsetY / sY,
+                        RawHorizPerSxz = slot.Current.RawHoriz / sXZ,
+                        RawSpanYPerSy = slot.Current.RawSpanY / sY,
+                        Locked = lockedNow,
+                    };
+                }
+            }
+
+            if (slot != null && slot.SampleCount > 0)
+            {
+                size = slot.Current;
+                return true;
+            }
+
+            if (_measuredByProg.TryGetValue(e.ProgIndex, out var prog))
+            {
+                float sXZ = Mathf.Max(0.02f, (Mathf.Abs(e.Scale.x) + Mathf.Abs(e.Scale.z)) * 0.5f);
+                float sY = Mathf.Max(0.02f, Mathf.Abs(e.Scale.y));
+                size = new FireMeasuredSize
+                {
+                    Radius = prog.RadiusPerSxz * sXZ,
+                    Height = prog.HeightPerSy * sY,
+                    OffsetY = prog.OffsetYPerSy * sY,
+                    RawHoriz = prog.RawHorizPerSxz * sXZ,
+                    RawSpanY = prog.RawSpanYPerSy * sY,
+                    RawMinY = e.Pos.y + prog.OffsetYPerSy * sY,
+                };
+                return true;
+            }
+
+            size = default;
+            return false;
+        }
+
+        /// <summary>Lane B122: reads the current Classic-draw measurement for <paramref name="entryIndex"/> (census/tests).</summary>
+        internal bool TryGetMeasuredSize(ushort entryIndex, out FireMeasuredSize size, out int samples)
+        {
+            if (_measuredByEntry.TryGetValue(entryIndex, out int slotIdx))
+            {
+                var slot = _measuredPool[slotIdx];
+                if (slot != null && slot.SampleCount > 0)
+                {
+                    size = slot.Current;
+                    samples = slot.SampleCount;
+                    return true;
+                }
+            }
+            size = default;
+            samples = 0;
+            return false;
         }
 
         private void SyncCataloguedHiddenCards(List<string> hideIds, HashSet<string> hideSet, int revision)
