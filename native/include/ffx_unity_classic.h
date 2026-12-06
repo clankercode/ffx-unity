@@ -96,6 +96,9 @@ int32_t ffxu_place_name(ffxu_game *g, int64_t index, const char *language, char 
 /* JPEG from the installed game, selected with the recorded position and place. */
 int32_t ffxu_save_picture(uint32_t place, float x, float y, float z, int32_t japanese, ffxu_buf *out);
 int32_t ffxu_weapon_name(ffxu_game *g, int64_t record, const char *language, char *buf, uint32_t cap);
+/* Lane B107: a piece of gear's 3D model id (0x4000 | n, weapon or armour) from
+ * w_name.bin (+0x38 + 2 * character) for the same record key as ffxu_weapon_name; 0 if unknown. */
+int32_t ffxu_weapon_model(ffxu_game *g, int64_t record);
 int32_t ffxu_loc_text(ffxu_game *g, int64_t index, const char *language, char *buf, uint32_t cap);
 int32_t ffxu_loc_text_utf8(ffxu_game *g, int64_t index, const char *language, char *buf, uint32_t cap);
 
