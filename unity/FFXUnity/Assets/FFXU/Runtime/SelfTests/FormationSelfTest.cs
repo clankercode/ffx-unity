@@ -233,11 +233,10 @@ namespace FFXU.Runtime.SelfTests
             yield return WaitUntil(() => form.State.PickingSecond && form.State.PendingPick == kbTargetA && form.State.InputReady,
                 "keyboard pick first");
             if (_done) yield break;
-            yield return WaitSeconds(0.15);
-            yield return Capture("03-kb-picked-remastered.png");
-
             yield return WalkFormationKeyboard(host, form, kbTargetB);
             if (_done) yield break;
+            yield return WaitSeconds(0.15);
+            yield return Capture("03-kb-picked-remastered.png");
             host.TapUpdates(ConfirmScan);
             yield return WaitUntil(() => !form.State.PickingSecond && form.State.InputReady
                 && form.State.Players[kbTargetA] == kbChrB && form.State.Players[kbTargetB] == kbChrA,
@@ -338,10 +337,14 @@ namespace FFXU.Runtime.SelfTests
             }
             Debug.Log($"ffx selftest formation: Save.Frontline verified=[{string.Join(",", actualFront)}]");
 
-            // 7. Verify another section (Items, option id 0) still opens normally.
-            int itemsIdx = -1;
+            // 7. Verify other sections (Items id 0 -> bit 3, Config id 8 -> bit 10) still open and close normally.
+            int itemsIdx = -1, configIdx = -1;
             for (int i = 0; i < afterSnap.Menus.MainOptionList.Count; i++)
-                if (afterSnap.Menus.MainOptionList[i].Id == 0 && afterSnap.Menus.MainOptionList[i].Enabled) { itemsIdx = i; break; }
+            {
+                var opt = afterSnap.Menus.MainOptionList[i];
+                if (opt.Id == 0 && opt.Enabled) itemsIdx = i;
+                else if (opt.Id == 8 && opt.Enabled) configIdx = i;
+            }
             if (itemsIdx >= 0)
             {
                 yield return WalkMainCursor(host, itemsIdx);
@@ -363,6 +366,22 @@ namespace FFXU.Runtime.SelfTests
                     if (host.View.Current is { } cs2 && (cs2.Menus.MainMask & (1u << 3)) != 0)
                         host.TapUpdates(CancelScan);
                 }
+                yield return WaitUpdates(host, 6);
+            }
+            if (configIdx >= 0)
+            {
+                yield return WalkMainCursor(host, configIdx);
+                if (_done) yield break;
+                host.TapUpdates(ConfirmScan);
+                yield return WaitUntil(() => host.View.Current is { } cs && (cs.Menus.MainMask & (1u << 10)) != 0 && !form.Open,
+                    "Config section opens unaffected");
+                if (_done) yield break;
+                yield return WaitSeconds(0.2);
+                host.TapUpdates(CancelScan);
+                yield return WaitUntil(() => host.View.Current is { } cs && (cs.Menus.MainMask & (1u << 10)) == 0 && (cs.Menus.MainMask & 2u) != 0,
+                    "Config section closes back to main menu");
+                if (_done) yield break;
+                yield return WaitUpdates(host, 6);
             }
 
             // Close main menu back to field play.

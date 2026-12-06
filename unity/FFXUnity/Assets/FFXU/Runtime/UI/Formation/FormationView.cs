@@ -383,7 +383,7 @@ namespace FFXU.Runtime.UI.Formation
             slot.Root.EnableInClassList("formation-row-locked", row.IsLocked);
             slot.Root.EnableInClassList("formation-row-weak", row.IsWeak);
 
-            string mark = row.IsCursor ? "▸" : (row.IsPicked ? "⇄" : "");
+            string mark = row.IsCursor ? "▸" : (row.IsPicked ? "↕" : "");
             Ui.Text(slot.Mark, mark);
             Ui.Text(slot.SlotTag, activeOrdinal > 0 ? activeOrdinal.ToString() : "R");
             Ui.Text(slot.Name, row.Name);
