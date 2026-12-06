@@ -353,7 +353,14 @@ namespace FFXU.Runtime.SelfTests
             yield return WaitSeconds(0.25);
 
             if (_shotsDir != null)
+            {
                 yield return CaptureShot(Path.Combine(_shotsDir, "item-sell-remastered.png"));
+                LiveLook.Set(true, "shop selftest");
+                yield return WaitSeconds(0.25);
+                yield return CaptureShot(Path.Combine(_shotsDir, "item-sell-classic.png"));
+                LiveLook.Set(false, "shop selftest");
+                yield return WaitSeconds(0.25);
+            }
 
             // Find first sellable item in the 2-column sell grid.
             int sellIdx = -1;
