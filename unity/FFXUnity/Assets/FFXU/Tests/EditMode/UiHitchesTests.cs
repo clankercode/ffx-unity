@@ -93,6 +93,28 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void MapStillBaseNoticesAPartThatMovedOrWasHidden()
+        {
+            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            try
+            {
+                var r = go.GetComponent<Renderer>();
+                int at = MapRenderer.PartSignature(r);
+                Assert.That(at, Is.Not.EqualTo(0), "a shown part has a signature");
+                Assert.That(MapRenderer.PartSignature(r), Is.EqualTo(at), "nothing changed, same signature (the cached base is reused)");
+                go.transform.position += new Vector3(0, 1.5f, 0);
+                int moved = MapRenderer.PartSignature(r);
+                Assert.That(moved, Is.Not.EqualTo(at), "a part that moved (a lift, a door) makes the still's base stale");
+                go.transform.rotation = Quaternion.Euler(0, 90, 0);
+                Assert.That(MapRenderer.PartSignature(r), Is.Not.EqualTo(moved), "a part that turned (a chest's lid) too");
+                r.enabled = false;
+                Assert.That(MapRenderer.PartSignature(r), Is.EqualTo(0), "a hidden part signs as none");
+                Assert.That(MapRenderer.PartSignature(null), Is.EqualTo(0));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
         public void RestoreIntoANewRoomKeepsTheRoomChangeForTheResumeFrame()
         {
             string source = File.ReadAllText(RuntimeFile(Path.Combine("Effects", "EffectDrawView.Rendering.cs")));
