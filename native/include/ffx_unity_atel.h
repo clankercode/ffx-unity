@@ -97,4 +97,28 @@ int32_t ffxu_atel_break_ack(ffxu_game *g, uint64_t hit_seq);
  * in live game memory (for byte-exact restore checks). Returns 1 on success. */
 int32_t ffxu_atel_block_checksum(ffxu_game *g, uint32_t controller, uint64_t *out_hash, uint32_t *out_len);
 
+/* Lane C2 (atel-vm): the record of the game's Atel interpreter the C# VM
+ * replays. ffxu_enable_atel_shadow before ffxu_start turns it on (the
+ * shadow's --shadow); nothing is hooked otherwise. Script_Run and
+ * AtelDecodeSignal then run ffx-rust's interpreter over a recording host.
+ * ffxu_atel_shadow_log hands out the record of the update that ended at the
+ * boundary whose snapshot counts `update` (the last eight are kept), held
+ * until the next call. A run of records, each a tag byte then little-endian
+ * fields:
+ *   'R' w, mode, callbacks (u32)      a Script_Run starts
+ *   'D' index, level (u32, i32)       an AtelDecodeSignal starts
+ *   'S' line, 64 bytes                a line as it was before the epoch's first touch
+ *   'W' line, 64 bytes                a line the epoch wrote, at the epoch's end
+ *   'I' insn (u32: opcode << 24 | operand)  an instruction runs
+ *   'C' addr (u32), n (u8), n words, eax (u32)  a game function was called
+ *   'N' id, worker, args, stack (u32) a native started
+ *   'P' id, worker, args (u32), result (u8)  a native was polled
+ *   'F' id, worker, args, stack (u32) a native pushed its result
+ *   'E' result (u32)                  the call returned
+ *   'X'                               the update's record was cut at 32 MiB
+ * An epoch ends at each external call (C, N, P, F) and at E; its W lines come
+ * before the call. Returns 1 when kept, 0 otherwise (out cleared). */
+void ffxu_enable_atel_shadow(void);
+int32_t ffxu_atel_shadow_log(uint32_t update, ffxu_buf *out);
+
 #endif
