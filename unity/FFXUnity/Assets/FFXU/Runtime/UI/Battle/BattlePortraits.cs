@@ -34,7 +34,7 @@ namespace FFXU.Runtime.UI.Battle
             /// <summary>The slot's corner in the texture. The picture fills <see cref="Size"/> pixels from it.</summary>
             public Vector2Int At;
             /// <summary>The battler shown (-1: free), the size asked for, the size last drawn at, and its canvas render size.</summary>
-            public int Battler, Size, Shown, CanvasSize;
+            public int Battler, Size, Shown, CanvasSize, HeldDraws;
             public bool Ready, Framed;
             public string Why;
             /// <summary>For the checks: how the picture was framed last (<see cref="Aim"/>'s path).</summary>
@@ -106,6 +106,8 @@ namespace FFXU.Runtime.UI.Battle
         private readonly Cell[] _cells = new Cell[Cells];
         private readonly List<DrawList> _lists = new();
         private readonly List<Material> _materials = new();
+        private readonly List<ushort> _heldSlots = new(8);
+        private readonly List<Draw> _cellDraws = new(32);
         // skinned battlers the main camera does not see are still posed, so that their avatars are not stale
         private readonly List<SkinnedMeshRenderer> _offscreen = new();
         private CommandBuffer? _commands;
@@ -264,6 +266,19 @@ namespace FFXU.Runtime.UI.Battle
             return -1;
         }
         internal double DrawnAt(int cell) => _cells[cell].Drawn;
+        internal int HeldDrawCount(int cell) => (uint)cell < Cells ? _cells[cell].HeldDraws : 0;
+        internal bool FramingOf(int cell, out Vector3 centre, out float radius)
+        {
+            if ((uint)cell < Cells && _cells[cell].Framed)
+            {
+                centre = _cells[cell].Centre;
+                radius = _cells[cell].Radius;
+                return true;
+            }
+            centre = default;
+            radius = 0;
+            return false;
+        }
         internal RectInt Slot(int cell) => new RectInt(_cells[cell].At.x, _cells[cell].At.y, _big, _big);
         /// <summary>For the checks: what stands behind a slot's battler (linear).</summary>
         internal Color Backdrop(int cell) => _cells[cell].Battler >= BattleHudView.FirstMonster ? _cells[cell].Back : PartyBack;
@@ -618,6 +633,40 @@ namespace FFXU.Runtime.UI.Battle
             _studioDirs[2] = Vector4.zero;
             cmd.SetGlobalVectorArray(LightDirs, _studioDirs);
             var draws = list.Draws;
+            int heldDrawCount = 0;
+            // lane B108: draw any active held weapons/props with their holder in the same canvas slot (framing stays
+            // strictly on the holder's own model so long weapons never shrink or shift the face)
+            if (!ActorGroup.Disabled)
+            {
+                _heldSlots.Clear();
+                ActorGroup.CollectHeldSlots(s.Actors, b.Slot, _heldSlots);
+                if (_heldSlots.Count > 0)
+                {
+                    _cellDraws.Clear();
+                    for (int h = 0; h < _heldSlots.Count; h++)
+                    {
+                        if (world.ActorModel(_heldSlots[h]) is not { } heldModel || heldModel.Parts.Count == 0) continue;
+                        if (!heldModel.Root.activeInHierarchy) continue;
+                        var heldDraws = ListOf(heldModel, now).Draws;
+                        if (heldDraws.Count == 0) continue;
+                        if (heldDrawCount == 0)
+                        {
+                            for (int i = 0; i < draws.Count; i++) _cellDraws.Add(draws[i]);
+                        }
+                        for (int i = 0; i < heldDraws.Count; i++)
+                        {
+                            _cellDraws.Add(heldDraws[i]);
+                            heldDrawCount++;
+                        }
+                    }
+                    if (heldDrawCount > 0)
+                    {
+                        SortDrawsByQueue(_cellDraws);
+                        draws = _cellDraws;
+                    }
+                }
+            }
+            c.HeldDraws = heldDrawCount;
             for (int i = 0; i < draws.Count; i++)
             {
                 var d = draws[i];
@@ -859,7 +908,7 @@ namespace FFXU.Runtime.UI.Battle
             for (int i = 0; i < _lists.Count; i++) if (ReferenceEquals(_lists[i].Model, model)) { list = _lists[i]; break; }
             if (list == null)
             {
-                if (_lists.Count >= 40) _lists.Clear();
+                if (_lists.Count >= 80) _lists.Clear();
                 _lists.Add(list = new DrawList { Model = model, Built = -100, First = now });
             }
             // materials may be replaced under us (other looks): look again now and then
@@ -1088,20 +1137,40 @@ namespace FFXU.Runtime.UI.Battle
         /// (its head and shoulders too when it stands tall), from the side its opponents are on (so it is seen
         /// from the front), a little to one side and above.
         /// </summary>
+        /// <summary>
+        /// Bounds of a single model's enabled parts (excluding any held weapons/props so framing never shrinks or
+        /// shifts around long weapons).
+        /// </summary>
+        internal static bool BodyBounds(IReadOnlyList<ClassicLibrary.Part> parts, out Bounds box)
+        {
+            bool any = false;
+            box = default;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var r = parts[i].Renderer;
+                if (r == null || !r.enabled) continue;
+                if (any) box.Encapsulate(r.bounds); else { box = r.bounds; any = true; }
+            }
+            return any;
+        }
+
+        /// <summary>
+        /// Party member framing from the posed head and crown bones and the body's own height (weapons excluded).
+        /// </summary>
+        internal static void PersonFrame(Vector3 headBone, Vector3 crownBone, float bodyHeight, out Vector3 centre, out float radius)
+        {
+            radius = .19f * bodyHeight;
+            centre = .5f * (headBone + crownBone) - .22f * radius * Vector3.up;
+        }
+
         private bool Aim(Actor a, BattlerInfo b, ClassicLibrary.Instance model, DrawList list, out Vector3 centre, out Vector3 direction, out float radius, out float close)
         {
             close = 0; _path = null;
             var root = GameStateView.FieldPoint(a.Position);
             direction = Vector3.forward; centre = root; radius = 0;
-            // the meshes say where the body is (a skeleton may hold bones far from it)
-            bool any = false;
-            Bounds box = default;
-            foreach (var part in model.Parts)
-            {
-                if (part.Renderer == null || !part.Renderer.enabled) continue;
-                if (any) box.Encapsulate(part.Renderer.bounds); else { box = part.Renderer.bounds; any = true; }
-            }
-            if (!any) return false;
+            // the meshes say where the body is (a skeleton may hold bones far from it); held weapons are intentionally
+            // excluded here so a long sword or lance never shrinks or shifts the face (lane B108)
+            if (!BodyBounds(model.Parts, out var box)) return false;
             Vector3 min = box.min, max = box.max, size = box.size;
             float h = size.y, w = Mathf.Max(size.x, size.z);
             centre = box.center;
@@ -1120,8 +1189,7 @@ namespace FFXU.Runtime.UI.Battle
                 {
                     // the bones as the model is posed this frame (between two of the game's poses), not the
                     // newest snapshot's: in a fast move those are further apart than the picture is wide
-                    radius = .19f * list.Height;
-                    centre = .5f * (list.HeadBone.position + list.CrownBone.position) - .22f * radius * Vector3.up;
+                    PersonFrame(list.HeadBone.position, list.CrownBone.position, list.Height, out centre, out radius);
                     _path = "person";
                 }
                 else { radius = .36f * size.magnitude; _path = "person (no head)"; }
