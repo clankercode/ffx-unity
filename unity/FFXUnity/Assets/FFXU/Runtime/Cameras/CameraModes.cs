@@ -378,8 +378,9 @@ namespace FFXU.Runtime.Cameras
                     bool valid = now > 2 && now < 400;
                     if (!known) height = valid ? now : DefaultHeight;
                     else if (valid && now > height) height = now;
-                    // kept only once the skin is known: a first look at every element would hold the larger figure
-                    if (used != null) _heights[a.Model] = height;
+                    // kept only once the skin is known and the reach is valid: never cache the DefaultHeight fallback
+                    // (it is taller than Tidus/Yuna/Rikku and would block real measurements forever)
+                    if (used != null && valid) _heights[a.Model] = height;
                 }
                 LeaderHeight = height;
                 return true;
