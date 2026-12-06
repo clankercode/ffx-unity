@@ -154,10 +154,11 @@ namespace FFXU.Runtime
             // ---- the developer save, settled ----
             _where = "waiting for developer save 7 in the field";
             double settleFrom = -1;
+            bool anyRoom = GameSettings.Flag("ops-see-through") || GameSettings.Arg("ops-see-shots") != null;
             while (!_finish)
             {
                 var s = State;
-                bool ready = s != null && (s.World.Level.Contains("bsil") || GameSettings.Flag("ops-see-through")) && s.World.PlayerControl && !s.World.Battle && Leader(s) != null
+                bool ready = s != null && (s.World.Level.Contains("bsil") || anyRoom) && s.World.PlayerControl && !s.World.Battle && Leader(s) != null
                     && StateView3D.Instance is { } w && w.MapLevel == s.World.Level && w.ModelsPending == 0 && OperationsMenu.Instance != null
                     && UI.Ui.Instance?.Pause.Warm == true;
                 if (ready && settleFrom < 0) settleFrom = Time.realtimeSinceStartupAsDouble;
@@ -170,6 +171,13 @@ namespace FFXU.Runtime
             var menu = OperationsMenu.Instance!;
             Progress("in the field");
             Debug.Log($"ffx selftest ops-cameras: in the field at {State!.World.Level} map {State.World.Map}, update {State.Update}");
+            if (GameSettings.Arg("ops-see-shots") is { } shotArg)
+            {
+                yield return SeeThroughShots(modes, shotArg);
+                if (_finish) yield break;
+                Finish(true, "see-through pictures captured");
+                yield break;
+            }
             // lane B41: --ops-see-through runs the see-through stage alone (any save: the village is developer save 8),
             // then a walk in Third person with every frame kept (--ops-clip) and its cost (--ops-cost)
             if (GameSettings.Flag("ops-see-through"))
@@ -1091,6 +1099,145 @@ namespace FFXU.Runtime
             }
             Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx selftest ops-cameras: cost {0}: mean {1:F4} ms, worst running mean {2:F4} ms over {3} frames ({4:F1} fps)",
                 tag, frames > 0 ? sum / frames : 0, worst, frames, frames / Math.Max(1.0, _costSeconds)));
+        }
+
+        /// <summary>A picture at the end of a frame; a hidden run's first read-backs can be blank, so it retries those.</summary>
+        private IEnumerator Picture(string file)
+        {
+            double luma = 0;
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                yield return new WaitForEndOfFrame();
+                var shot = ScreenCapture.CaptureScreenshotAsTexture();
+                var px = shot.GetPixels32();
+                long sum = 0; int n = 0;
+                for (int i = 0; i < px.Length; i += Math.Max(1, px.Length / 4096)) { sum += px[i].r + px[i].g + px[i].b; n++; }
+                luma = n > 0 ? sum / (n * 3.0) : 0;
+                if (luma >= 5 || attempt == 5) File.WriteAllBytes(file, shot.EncodeToPNG());
+                Destroy(shot);
+                if (luma >= 5) break;
+                Progress($"picture {Path.GetFileName(file)} blank, retrying");
+                yield return Frames(10);
+            }
+            Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx selftest ops-cameras: picture {0} (mean luma {1:F1})", file, luma));
+        }
+
+        /// <summary>Lane B104: third-person see-through pictures for a room (optional warp, yaw scan or explicit yaws).</summary>
+        private IEnumerator SeeThroughShots(CameraModes modes, string dirArg)
+        {
+            string dir = Path.IsPathRooted(dirArg) ? dirArg : Path.Combine(Paths.Data, dirArg);
+            Directory.CreateDirectory(dir);
+            int warp = GameSettings.Int("ops-warp", -1);
+            if (warp >= 0 && State!.World.Map != warp)
+            {
+                Progress($"warping to map {warp}");
+                if (!Host.Game!.RequestMapJump((ushort)warp, 0))
+                {
+                    Finish(false, $"RequestMapJump({warp}) refused: {Host.Game.LastError}");
+                    yield break;
+                }
+                double deadline = Time.realtimeSinceStartupAsDouble + 20;
+                double settled = -1;
+                while (!_finish)
+                {
+                    var s = State;
+                    bool ok = s != null && s.World.Map == warp && s.World.PlayerControl && !s.World.MapChange && !s.World.MapLoading
+                        && !s.World.SceneLoading && Leader(s) != null && StateView3D.Instance is { } w && w.MapLevel == s.World.Level && w.ModelsPending == 0;
+                    if (ok && settled < 0) settled = Time.realtimeSinceStartupAsDouble;
+                    if (!ok) settled = -1;
+                    if (settled >= 0 && Time.realtimeSinceStartupAsDouble - settled > 1.2) break;
+                    if (Time.realtimeSinceStartupAsDouble > deadline)
+                    {
+                        Finish(false, $"warp to map {warp} timed out (map={s?.World.Map} level={s?.World.Level} ctrl={s?.World.PlayerControl})");
+                        yield break;
+                    }
+                    Progress($"waiting for map {warp}");
+                    yield return null;
+                }
+                if (_finish) yield break;
+                Debug.Log($"ffx selftest ops-cameras: warped to {State!.World.Level} map {State.World.Map} scene3d={State.Camera.Scene3d}");
+            }
+            modes.Ask(CameraMode.Third);
+            yield return Seconds(1.2, "see-shots: entering third person");
+            Verdict(modes.Drawn == CameraMode.Third, $"see-shots: Third person drawn ({modes.Drawn}, waiting on: {modes.Suspended})");
+            if (_finish) yield break;
+            double waitRoom = Time.realtimeSinceStartupAsDouble + 4.5;
+            while (!modes.RoomCollidersReady && Time.realtimeSinceStartupAsDouble < waitRoom) { Progress("see-shots: room colliders"); yield return null; }
+            var cam = StateView3D.ClassicCamera!;
+            string look = Looks.LiveLook.Classic ? "classic" : "remastered";
+            float zoom = float.TryParse(GameSettings.Arg("ops-zoom"), NumberStyles.Float, CultureInfo.InvariantCulture, out float zArg) ? zArg : 2.2f;
+            modes.Zoom = zoom;
+            if (GameSettings.Arg("ops-yaws") is { } yawsArg && yawsArg.Length > 0)
+            {
+                foreach (var part in yawsArg.Split(','))
+                {
+                    if (!float.TryParse(part.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float yaw)) continue;
+                    modes.OrbitYaw = yaw;
+                    yield return Seconds(.5, $"see-shots: yaw {yaw:F0}");
+                    string tag = $"m{State!.World.Map}-{look}-y{Mathf.RoundToInt(yaw):000}";
+                    yield return Picture(Path.Combine(dir, tag + ".png"));
+                    if (GameSettings.Flag("ops-with-off"))
+                    {
+                        SeeThroughFade.Suppressed = true;
+                        yield return Frames(3);
+                        yield return Picture(Path.Combine(dir, tag + "-off.png"));
+                        SeeThroughFade.Suppressed = false;
+                        yield return Frames(2);
+                    }
+                }
+                yield break;
+            }
+            float gameYaw = Mathf.Atan2(modes.GameForward.x, modes.GameForward.y) * Mathf.Rad2Deg;
+            int saved = 0;
+            for (int i = 0; i < 16 && !_finish; i++)
+            {
+                float yaw = Mathf.Repeat(gameYaw + i * 22.5f, 360f);
+                modes.OrbitYaw = yaw;
+                yield return Seconds(.45, $"see-shots scan {i}/16");
+                bool hitOk = modes.SceneryHit(cam, out var hit);
+                float hitDist = hitOk ? (hit - cam.transform.position).magnitude : -1f;
+                float fullDist = (modes.Chest - cam.transform.position).magnitude;
+                float span = fullDist - modes.LeaderHeight * ThirdPersonView.SeeMarginHeights;
+                bool inSpan = hitOk && hitDist < span;
+                float diff = 0, shows = 0;
+                if (inSpan)
+                {
+                    var chest = cam.WorldToScreenPoint(modes.Chest);
+                    if (chest.z > 0)
+                    {
+                        var on = Grab(cam, chest);
+                        SeeThroughFade.Suppressed = true;
+                        var off = Grab(cam, chest);
+                        var leader = LeaderRenderers(modes);
+                        foreach (var r in leader) r.forceRenderingOff = true;
+                        var gone = Grab(cam, chest);
+                        foreach (var r in leader) r.forceRenderingOff = false;
+                        SeeThroughFade.Suppressed = false;
+                        diff = Diff(on, off);
+                        shows = Diff(off, gone);
+                    }
+                }
+                Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                    "ffx selftest ops-cameras: see-shots scan map={0} {1} yaw={2:F1} (rel {3:F1}) hit={4:F1}/{5:F1} inSpan={6} diff={7:F3} shows={8:F3} leaderY={9:F1}",
+                    State!.World.Map, look, yaw, i * 22.5f, hitDist, fullDist, inSpan, diff, shows, modes.LeaderPosition.y));
+                if (inSpan && shows <= .05f && saved < 6)
+                {
+                    saved++;
+                    string tag = $"scan-m{State.World.Map}-{look}-y{Mathf.RoundToInt(yaw):000}";
+                    yield return Picture(Path.Combine(dir, tag + ".png"));
+                }
+            }
+            if (saved == 0)
+            {
+                // still capture 4 cardinal angles so we can see the room even if the start spot is open
+                for (int i = 0; i < 4 && !_finish; i++)
+                {
+                    float yaw = Mathf.Repeat(gameYaw + i * 90f, 360f);
+                    modes.OrbitYaw = yaw;
+                    yield return Seconds(.45, $"see-shots fallback {i}/4");
+                    yield return Picture(Path.Combine(dir, $"scan-m{State!.World.Map}-{look}-y{Mathf.RoundToInt(yaw):000}.png"));
+                }
+            }
         }
 
         private void Shot(string name)
