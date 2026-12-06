@@ -117,6 +117,10 @@ Shader "Hidden/FFXU/Look/FloraDetail"
     }
 
     float4 DetailDepthFrag(DetailVaryings i) : SV_Target { return 0; }
+    float4 DetailDepthNormalsFrag(DetailVaryings i) : SV_Target
+    {
+        return FfxuEncodeDepthNormal(i.world, float3(0, 0, 0));
+    }
     ENDHLSL
 
     SubShader
@@ -144,6 +148,19 @@ Shader "Hidden/FFXU/Look/FloraDetail"
             #pragma vertex DetailVert
             #pragma fragment DetailDepthFrag
             #pragma target 4.5
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "DepthNormals"
+            Tags { "LightMode"="DepthNormals" }
+            Cull Off
+            ZWrite On
+            HLSLPROGRAM
+            #pragma vertex DetailVert
+            #pragma fragment DetailDepthNormalsFrag
+            #pragma target 4.5
+            #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
             ENDHLSL
         }
     }

@@ -96,6 +96,29 @@ Shader "FFXU/Foliage/Map"
         }
         Pass
         {
+            Name "DepthNormals"
+            Tags { "LightMode"="DepthNormals" }
+            Cull [_Cull]
+            ZTest [_ZTest]
+            ZWrite [_ZWrite]
+            AlphaToMask [_AlphaToMask]
+            HLSLPROGRAM
+            #pragma vertex FoliageVert
+            #pragma fragment FoliageFrag
+            #pragma target 3.5
+            #define FFXU_DEPTH_NORMALS 1
+            #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
+            #pragma multi_compile_local _ FFX_ALPHA_TEST
+            #pragma multi_compile_local _ FFX_UV_ANIM
+            #pragma multi_compile_local _ FFX_UV1
+            #pragma multi_compile_local _ FFX_UV_MORPH
+            #pragma multi_compile_local _ FFX_UV_SCROLL
+            #define FFX_MAP 1
+            #include "../FoliageSurface.hlsl"
+            ENDHLSL
+        }
+        Pass
+        {
             Tags { "LightMode"="ShadowCaster" }
             Cull [_Cull]
             ZTest LEqual
