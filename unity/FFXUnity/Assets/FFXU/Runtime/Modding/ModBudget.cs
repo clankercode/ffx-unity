@@ -56,6 +56,10 @@ namespace FFXU.Modding
 
         public void End() => _active = false;
 
+        /// <summary>A call is running under this budget (review B134: host helpers called from inside a mod's call must
+        /// not start or end the budget of the call around them).</summary>
+        public bool Active => _active;
+
         /// <summary>Checks the deadline inside a long-running native helper (pattern matching, table.concat).</summary>
         public void Check() => Charge(ClockEvery);
 
