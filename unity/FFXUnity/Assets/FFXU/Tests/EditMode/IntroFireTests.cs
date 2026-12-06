@@ -1872,6 +1872,65 @@ public sealed class IntroFireTests
             Assert.That(rt.Fire.HasTracked("ptkl01-fp99"), Is.True, "grace capture 2");
             rt.Fire.UpdateExtraFires(fullIds, fullObs, fullTemplates);
             Assert.That(rt.Fire.HasTracked("ptkl01-fp99"), Is.False, "dropped after MissCapturesToDrop=3 misses");
+
+            // Room with >16 fires (18 fires): once 16 are owned, shifting draw order so fires 17-18 appear first
+            // must NOT churn the 16 owned anchors; and when an owned fire drops or is evicted, its classic card is
+            // unhidden immediately rather than left invisible for HoldCaptures=30.
+            rt.Fire.ResetAnchors();
+            rt.StepDetection("/map/other/other00/", "/map/other/other00/", true, new EffectDrawView.Frame(), _ => null, nextRev++);
+            EffectDrawView.Frame BuildRoom(List<string> roomIds, out System.Func<int, string> mapId)
+            {
+                var rf = new EffectDrawView.Frame();
+                for (int t = 0; t < roomIds.Count; t++)
+                {
+                    int vf = rf.VertexCount, ix = rf.IndexCount;
+                    float x = t * 20f;
+                    rf.Positions[vf + 0] = new Vector3(x - 2.5f, 35f, 20f);
+                    rf.Positions[vf + 1] = new Vector3(x + 2.5f, 35f, 20f);
+                    rf.Positions[vf + 2] = new Vector3(x + 2.5f, 42.5f, 20f);
+                    rf.Positions[vf + 3] = new Vector3(x - 2.5f, 42.5f, 20f);
+                    for (int k = 0; k < 4; k++) rf.Colours[vf + k] = new Color(0.98f, 0.52f, 0.04f, 0.4f);
+                    rf.Indices[ix + 0] = 0; rf.Indices[ix + 1] = 1; rf.Indices[ix + 2] = 2;
+                    rf.Indices[ix + 3] = 0; rf.Indices[ix + 4] = 2; rf.Indices[ix + 5] = 3;
+                    rf.VertexCount += 4; rf.IndexCount += 6;
+                    rf.Draws.Add(new EffectDrawView.Draw
+                    {
+                        Pass = EffectDrawView.PassMain, Flags = 0xA, First = vf, Vertices = 4,
+                        IndexFirst = ix, IndexCount = 6, BlendAt = -1
+                    });
+                }
+                var copy = new List<string>(roomIds);
+                mapId = i => copy[i];
+                return rf;
+            }
+            var room18 = new List<string>(18);
+            for (int t = 0; t < 18; t++) room18.Add($"crowd-fp{t + 1}");
+            var fNormal = BuildRoom(room18, out var idNormal);
+            rt.StepDetection("/map/crowd/crowd00/", "/map/crowd/crowd00/", true, fNormal, idNormal, nextRev++);
+            Assert.That(rt.HiddenCards, Is.EqualTo(16));
+            Assert.That(EffectReplacements.IsRegistered("crowd-fp1"), Is.True);
+            Assert.That(EffectReplacements.IsRegistered("crowd-fp17"), Is.False, "17th fire keeps its classic card");
+
+            // Reverse draw order so fp18 and fp17 come FIRST in the capture: owned fp1..fp16 must stay put.
+            var room18Rev = new List<string>(room18);
+            room18Rev.Reverse();
+            var fReversed = BuildRoom(room18Rev, out var idReversed);
+            rt.StepDetection("/map/crowd/crowd00/", "/map/crowd/crowd00/", true, fReversed, idReversed, nextRev++);
+            Assert.That(rt.HiddenCards, Is.EqualTo(16));
+            Assert.That(rt.Fire.HasTracked("crowd-fp1"), Is.True, "owned fire keeps slot when draw order reverses");
+            Assert.That(rt.Fire.HasTracked("crowd-fp17"), Is.False, "17th fire does not churn an owned fire");
+            Assert.That(EffectReplacements.IsRegistered("crowd-fp17"), Is.False);
+
+            // If fp1 disappears while fp17 is present, fp17 takes the slot and fp1's classic card is unhidden at once.
+            var roomNoFp1 = new List<string>(room18);
+            roomNoFp1.RemoveAt(0);
+            var fNoFp1 = BuildRoom(roomNoFp1, out var idNoFp1);
+            rt.StepDetection("/map/crowd/crowd00/", "/map/crowd/crowd00/", true, fNoFp1, idNoFp1, nextRev++);
+            Assert.That(rt.HiddenCards, Is.EqualTo(16));
+            Assert.That(rt.Fire.HasTracked("crowd-fp17"), Is.True, "newcomer takes freed slot");
+            Assert.That(EffectReplacements.IsRegistered("crowd-fp17"), Is.True);
+            Assert.That(rt.Fire.HasTracked("crowd-fp1"), Is.False, "evicted fp1 is no longer tracked");
+            Assert.That(EffectReplacements.IsRegistered("crowd-fp1"), Is.False, "evicted fp1 classic card is restored immediately (not hidden 30 captures)");
         }
         finally
         {

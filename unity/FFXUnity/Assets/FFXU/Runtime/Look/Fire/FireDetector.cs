@@ -241,37 +241,44 @@ namespace FFXU.Runtime.Looks.Fire
                 }
             }
 
-            for (int k = 0; k < bucketCount && output.Count < MaxDetected; k++)
+            // Emit already-owned fires first so a room with > MaxDetected fires never churns locked anchors when
+            // draw order shifts; remaining slots up to MaxDetected take unowned newcomers.
+            for (int pass = 0; pass < 2 && output.Count < MaxDetected; pass++)
             {
-                var bk = Buckets[k];
-                float spanX = bk.Max.x - bk.Min.x;
-                float spanY = bk.Max.y - bk.Min.y;
-                float spanZ = bk.Max.z - bk.Min.z;
-                float horiz = Mathf.Max(spanX, spanZ);
-                // Reject wide scattered particle fields spanning across a whole room.
-                if (horiz > 30f || spanY > 34f) continue;
-                // A flame stands taller than it is wide; a lamp's round glow card is square. The S.S. Liki's deck
-                // lamps (slik04, nine warm additive glows, height/width 1.04) were turned into fires; Kilika
-                // temple's braziers (klyt05) measure 1.22 to 1.74. Once accepted, keep an active fire through steep
-                // camera pitches or brief particle-cycle dips so it never blinks off while its card stays hidden.
-                if (!bk.Own && spanY < horiz * MinFlameAspect) continue;
-                float radius = Mathf.Clamp(horiz * 0.50f, 2.0f, 8.0f);
-                float height = Mathf.Clamp(spanY, 4.0f, 18.0f);
-                var obs = FireObservation.FromBounds(bk.Min, bk.Max, 0.12f, radius, height);
-                output.Add(new FireSource
+                bool wantOwn = pass == 0;
+                for (int k = 0; k < bucketCount && output.Count < MaxDetected; k++)
                 {
-                    Base = obs.Base,
-                    Radius = radius,
-                    Height = height,
-                    LightRadius = LightRadiusFor(radius),
-                    // lane B65: the pass stops short, as the campfire's does (the cube covered the screen near a brazier)
-                    LightReach = LightReachFor(radius),
-                    Intensity = 0.65f,
-                    LightPower = 0.45f,
-                    Seed = HashId(bk.Id)
-                });
-                ids?.Add(bk.Id);
-                observations?.Add(obs);
+                    var bk = Buckets[k];
+                    if (bk.Own != wantOwn) continue;
+                    float spanX = bk.Max.x - bk.Min.x;
+                    float spanY = bk.Max.y - bk.Min.y;
+                    float spanZ = bk.Max.z - bk.Min.z;
+                    float horiz = Mathf.Max(spanX, spanZ);
+                    // Reject wide scattered particle fields spanning across a whole room.
+                    if (horiz > 30f || spanY > 34f) continue;
+                    // A flame stands taller than it is wide; a lamp's round glow card is square. The S.S. Liki's deck
+                    // lamps (slik04, nine warm additive glows, height/width 1.04) were turned into fires; Kilika
+                    // temple's braziers (klyt05) measure 1.22 to 1.74. Once accepted, keep an active fire through steep
+                    // camera pitches or brief particle-cycle dips so it never blinks off while its card stays hidden.
+                    if (!bk.Own && spanY < horiz * MinFlameAspect) continue;
+                    float radius = Mathf.Clamp(horiz * 0.50f, 2.0f, 8.0f);
+                    float height = Mathf.Clamp(spanY, 4.0f, 18.0f);
+                    var obs = FireObservation.FromBounds(bk.Min, bk.Max, 0.12f, radius, height);
+                    output.Add(new FireSource
+                    {
+                        Base = obs.Base,
+                        Radius = radius,
+                        Height = height,
+                        LightRadius = LightRadiusFor(radius),
+                        // lane B65: the pass stops short, as the campfire's does (the cube covered the screen near a brazier)
+                        LightReach = LightReachFor(radius),
+                        Intensity = 0.65f,
+                        LightPower = 0.45f,
+                        Seed = HashId(bk.Id)
+                    });
+                    ids?.Add(bk.Id);
+                    observations?.Add(obs);
+                }
             }
             // the buckets hold strings the capture owns: let them go
             for (int k = 0; k < bucketCount; k++) Buckets[k].Id = null!;

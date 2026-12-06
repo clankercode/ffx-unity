@@ -197,9 +197,19 @@ namespace FFXU.Runtime.Looks.Fire
         /// </summary>
         private void HideCards(List<string> ids, int revision)
         {
+            // Release cards whose anchor was dropped (MissCapturesToDrop) or evicted at MaxDetected immediately so
+            // no fire is ever hidden without an active Remastered flame replacing it, and keep _hidden bounded.
+            if (Fire != null && _hidden.Count > 0)
+            {
+                _release.Clear();
+                foreach (var pair in _hidden)
+                    if (!Fire.HasTracked(pair.Key)) _release.Add(pair.Key);
+                for (int i = 0; i < _release.Count; i++) Release(_release[i]);
+            }
             for (int i = 0; i < ids.Count; i++)
             {
                 string id = ids[i];
+                if (Fire != null && !Fire.HasTracked(id)) continue;
                 if (!_hidden.ContainsKey(id))
                 {
                     // never take over a key someone else registered (the campfire, the opening's pyreflies)
