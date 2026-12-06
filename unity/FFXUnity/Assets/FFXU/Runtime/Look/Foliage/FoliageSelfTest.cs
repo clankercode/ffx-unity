@@ -8,6 +8,7 @@ using System.Text;
 using System.Threading;
 using Unity.Profiling;
 using FFXU.Runtime.Cameras;
+using FFXU.Runtime.Allocation;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -1097,17 +1098,21 @@ namespace FFXU.Runtime.Looks.Foliage
             const int allocFrames = 60;
             foliage.Apply(true, false, false);
             for (int i = 0; i < 10; i++) yield return null;
-            long allocOff0 = GC.GetAllocatedBytesForCurrentThread();
+            long allocOff0 = AllocCounter.TotalBytes();
             for (int i = 0; i < allocFrames; i++) yield return null;
-            long allocOff = (GC.GetAllocatedBytesForCurrentThread() - allocOff0) / allocFrames;
+            long offTotal = AllocCounter.Since(allocOff0);
+            long allocOff = offTotal >= 0 ? offTotal / allocFrames : -1;
 
             foliage.Apply(true, true, false);
             for (int i = 0; i < 10; i++) yield return null;
-            long allocOn0 = GC.GetAllocatedBytesForCurrentThread();
+            long allocOn0 = AllocCounter.TotalBytes();
             for (int i = 0; i < allocFrames; i++) yield return null;
-            long allocOn = (GC.GetAllocatedBytesForCurrentThread() - allocOn0) / allocFrames;
-            _report.AppendLine(FormattableString.Invariant(
-                $"  steady alloc ({allocFrames}f): path-off={allocOff} B/f, path-on={allocOn} B/f, delta={allocOn - allocOff:+#;-#;0} B/f"));
+            long onTotal = AllocCounter.Since(allocOn0);
+            long allocOn = onTotal >= 0 ? onTotal / allocFrames : -1;
+            _report.AppendLine(offTotal < 0 || onTotal < 0
+                ? FormattableString.Invariant($"  steady alloc ({allocFrames}f): {AllocCounter.NotMeasurable}")
+                : FormattableString.Invariant(
+                    $"  steady alloc ({allocFrames}f): path-off={allocOff} B/f, path-on={allocOn} B/f, delta={allocOn - allocOff:+#;-#;0} B/f"));
 
             // 3. N room jumps cycling klyt10 (108), bsyt00 (42), luca01 (104), startMap
             int[] cycle = { 108, 42, 104, startMap };

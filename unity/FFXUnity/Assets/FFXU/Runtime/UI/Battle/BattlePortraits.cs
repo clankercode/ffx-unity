@@ -1,6 +1,7 @@
 #nullable enable
 using System.Collections.Generic;
 using FFXU.Api;
+using FFXU.Runtime.Allocation;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
@@ -322,12 +323,14 @@ namespace FFXU.Runtime.UI.Battle
             _request = null;
             if (SkipRender) { ClearForcedSkins(); return; }
             long ticks = 0, bytes = 0;
-            if (Measure) { ticks = System.Diagnostics.Stopwatch.GetTimestamp(); bytes = System.GC.GetAllocatedBytesForCurrentThread(); }
+            if (Measure) { ticks = System.Diagnostics.Stopwatch.GetTimestamp(); bytes = AllocCounter.TotalBytes(); }
             Render(context, s, v, _requestAt);
             if (Measure)
             {
                 Ticks += System.Diagnostics.Stopwatch.GetTimestamp() - ticks;
-                Bytes += System.GC.GetAllocatedBytesForCurrentThread() - bytes;
+                long allocated = AllocCounter.Since(bytes);
+                if (allocated >= 0) { if (Bytes >= 0) Bytes += allocated; }
+                else Bytes = -1;
             }
         }
 

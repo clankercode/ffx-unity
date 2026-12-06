@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using FFXU.Api;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
 using UnityEngine;
@@ -242,20 +243,22 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private void MeasuredBefore(StateView3D world, GameStateView view)
         {
             if (!Measure) { Before(world, view); return; }
-            long t = System.Diagnostics.Stopwatch.GetTimestamp(), b = GC.GetAllocatedBytesForCurrentThread();
+            long t = System.Diagnostics.Stopwatch.GetTimestamp(), b = AllocCounter.TotalBytes();
             _frameTicks = _frameBytes = _frameStepTicks = _frameFollowTicks = 0; _frameSteps = 0; _frameWorked = _frameBuilt = false;
             Before(world, view);
             _frameTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t;
-            _frameBytes += GC.GetAllocatedBytesForCurrentThread() - b;
+            long bd = AllocCounter.Since(b);
+            if (bd >= 0) _frameBytes += bd;
         }
 
         private void MeasuredAfter(StateView3D world, GameStateView view)
         {
             if (!Measure) { After(world, view); return; }
-            long t = System.Diagnostics.Stopwatch.GetTimestamp(), b = GC.GetAllocatedBytesForCurrentThread();
+            long t = System.Diagnostics.Stopwatch.GetTimestamp(), b = AllocCounter.TotalBytes();
             After(world, view);
             _frameTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t;
-            _frameBytes += GC.GetAllocatedBytesForCurrentThread() - b;
+            long ad = AllocCounter.Since(b);
+            if (ad >= 0) _frameBytes += ad;
             // a frame that made a rig (once per fall, a pusher once per character) is not the steady cost
             if (!_frameWorked || _frameBuilt) return;
             double ms = _frameTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;

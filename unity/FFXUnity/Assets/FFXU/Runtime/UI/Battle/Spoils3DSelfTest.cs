@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using FFXU.Api;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.UI.Battle.Overdrive;
 using Unity.Profiling;
 using UnityEngine;
@@ -27,7 +28,7 @@ namespace FFXU.Runtime.UI.Battle
     /// results opening and 2.5 s of 3D spoil rotation.</item>
     /// <item><c>--drops-3d-cost</c>: uncapped 3 rounds × 4 s alternating 3D spoils off vs on, reporting main-thread
     /// work (minus waits), render thread, GPU, and frame gap as mean/p95/p99, plus opening-frame time and managed
-    /// bytes per frame (Boehm's running total; "n/a" where the player's Mono does not export it).</item>
+    /// bytes per frame (the shared AllocCounter; "allocation: not measurable in this build" where a build has no source).</item>
     /// <item><c>--drops-3d-leak=N</c>: runs N consecutive real battles (20 for sign-off), checking that every close
     /// leaves no spoil render texture, stage or model alive (counted by name among Unity's objects), that the
     /// render texture count is not still growing at the last close, and what memory did. Fastest with
@@ -610,7 +611,7 @@ namespace FFXU.Runtime.UI.Battle
                     + $"main-work {Fmt(mStats[p])} ms, render {Fmt(rStats[p])} ms, gpu {Fmt(gStats[p])} ms, frame-gap {Fmt(fStats[p])} ms ({frameGap[p].Count} frames); "
                     + (gcKnown
                         ? $"GC {F(gcBytes[p] / Math.Max(1, frameGap[p].Count))} B/frame ({gcFrames[p]} of {frameGap[p].Count} frame(s) with any)"
-                        : "GC n/a (this player's Mono does not export its running total)"));
+                        : AllocCounter.NotMeasurable));
             }
             _costSummary = $"cost {Screen.width}x{Screen.height} (firstOpen {F(_firstOpenMs)} ms): "
                 + $"main-work delta {F(mStats[1].Mean - mStats[0].Mean)} ms (off {Fmt(mStats[0])} -> on {Fmt(mStats[1])}), "
@@ -619,7 +620,7 @@ namespace FFXU.Runtime.UI.Battle
                 + (gcKnown
                     ? $"GC {F(gcBytes[0] / Math.Max(1, frameGap[0].Count))} -> {F(gcBytes[1] / Math.Max(1, frameGap[1].Count))} B/frame "
                         + $"({gcFrames[0]} and {gcFrames[1]} frame(s) with any)"
-                    : "GC n/a (this player's Mono does not export its running total)");
+                    : AllocCounter.NotMeasurable);
             Debug.Log("ffx drops-3d: " + _costSummary);
             Finish(true, $"{BuildSummary(classic)}; {_costSummary}");
         }
@@ -777,20 +778,9 @@ namespace FFXU.Runtime.UI.Battle
             _shots++;
         }
 
-        // Boehm's running total of bytes allocated on every thread (it never decreases), which the Linux player's Mono
-        // exports. Mono's GetAllocatedBytesForCurrentThread reads 0 in players, and the profiler's per-frame GC counter
-        // is not there either: it said "0 B over 0 frames" as if nothing had been allocated. -1 where it is not there.
-        private static bool _boehm = Application.platform == RuntimePlatform.LinuxPlayer;
-
-        [System.Runtime.InteropServices.DllImport("libmonobdwgc-2.0.so", EntryPoint = "GC_get_total_bytes")]
-        private static extern UIntPtr BoehmTotalBytes();
-
-        private static long AllocatedBytes()
-        {
-            if (!_boehm) return -1;
-            try { return (long)BoehmTotalBytes(); }
-            catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { _boehm = false; return -1; }
-        }
+        // The one shared cumulative counter (B133): Boehm's running total in players, the editor's own in the editor;
+        // -1 where a build has no source, so the cost lines say "not measurable in this build", never a fake 0.
+        private static long AllocatedBytes() => AllocCounter.TotalBytes();
 
         private static ProfilerRecorder Recorder(ProfilerCategory cat, string name)
         {

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using FFXU.Api;
 using FFXU.Interop;
+using FFXU.Runtime.Allocation;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
@@ -195,9 +196,11 @@ namespace FFXU.Runtime.RoomMap
         private void LateUpdate()
         {
             if (!Measure) { Tick(); return; }
-            long bytes = GC.GetAllocatedBytesForCurrentThread(), ticks = System.Diagnostics.Stopwatch.GetTimestamp();
+            long bytes = AllocCounter.TotalBytes(), ticks = System.Diagnostics.Stopwatch.GetTimestamp();
             Tick();
-            Cost = (Cost.Frames + 1, Cost.Bytes + GC.GetAllocatedBytesForCurrentThread() - bytes, Cost.Ticks + System.Diagnostics.Stopwatch.GetTimestamp() - ticks);
+            long allocated = AllocCounter.Since(bytes);
+            Cost = (Cost.Frames + 1, Cost.Bytes < 0 || allocated < 0 ? -1 : Cost.Bytes + allocated,
+                Cost.Ticks + System.Diagnostics.Stopwatch.GetTimestamp() - ticks);
         }
 
         private void Tick()
