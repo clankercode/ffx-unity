@@ -125,6 +125,7 @@ namespace FFXU.Runtime.UI
         private readonly Dictionary<int, string> _savePlaces = new();
         // lane B111: each place's name with the task that reads it off the main thread (PlaceNow)
         private readonly Dictionary<int, System.Threading.Tasks.Task<string>> _placeNames = new();
+        private string _placeNamesLanguage = "";
         private OpeningView _opening;
         private BoosterView _boosters;
         private PickupFeed _pickups;
@@ -893,7 +894,12 @@ namespace FFXU.Runtime.UI
         {
             SaveCapture.Dispose();
             if (_saveNoticePicture?.image is Texture2D picture) Destroy(picture);
-            if (Instance == this) Instance = null;
+            if (Instance == this)
+            {
+                Instance = null;
+                RoomMap.MapView.StillSize = null;
+                RoomMap.MapView.StillScale = null;
+            }
             Cloister?.Dispose();
             _fieldBackdrop?.Dispose();
             Pause?.Dispose();
@@ -976,7 +982,9 @@ namespace FFXU.Runtime.UI
         internal string PlaceName(FfxGame game, int index, string language, out bool pending)
         {
             pending = false;
-            if (index <= 0 || !_savePlaces.TryGetValue(index, out var name))
+            if (index <= 0) return "";
+            if (_placeNamesLanguage != language) { _placeNamesLanguage = language; _savePlaces.Clear(); _placeNames.Clear(); }
+            if (!_savePlaces.TryGetValue(index, out var name))
             {
                 if (!_placeNames.TryGetValue(index, out var task))
                     _placeNames[index] = task = System.Threading.Tasks.Task.Run(() => game.PlaceName(index, language));
