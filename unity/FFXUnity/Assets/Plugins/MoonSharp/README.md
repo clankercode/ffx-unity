@@ -8,7 +8,7 @@ MoonSharp 2.0.0.0, the Lua interpreter that runs FFXU's Lua mods (lane B62; docs
   KopiLua, copyright LoDC). Listed in THIRD-PARTY-NOTICES.md.
 - Built as its own assembly (`MoonSharp.Interpreter.asmdef`, no Unity references); C# compiled against .NET Standard 2.1.
 
-FFXU's changes, each marked `FFXU patch (lane B62)` in the source:
+FFXU's changes, each marked `FFXU patch (lane B62)` or `FFXU patch (lane B91)` in the source:
 
 1. `Platforms/PlatformAutoDetector.cs`: Unity 6 counts as Unity (`UNITY_5_3_OR_NEWER`; the original checks `UNITY_5`
    and otherwise scans every type of every loaded assembly), and the default script loader refuses files (mods load
@@ -16,7 +16,9 @@ FFXU's changes, each marked `FFXU patch (lane B62)` in the source:
 2. `Script.cs`: a debugger without the byte-code capability is not sent the whole byte code as text on each load
    (FFXU's per-call time budget is a debugger hook).
 3. `ScriptOptions.cs`, `Script.cs`, `Errors/ScriptRuntimeException.cs`, `CoreLib/ErrorHandlingModule.cs`,
-   `Execution/VM/Processor/Processor.cs`, `Execution/VM/Processor/Processor_InstructionLoop.cs`,
-   `Interop/LuaStateInterop/LuaBase.cs`, `CoreLib/StringLib/KopiLua_StrLib.cs`: optional `MaxStringLength` cap,
-   `NativeStepCheck` budget hook, `MaxCallDepth` CLR-to-Lua re-entry cap, and `Uncatchable` propagation past
-   `pcall`/`xpcall` so native operations and re-entrant callbacks respect the sandbox limits.
+   `CoreLib/CoroutineModule.cs`, `Execution/VM/Processor/Processor.cs`,
+   `Execution/VM/Processor/Processor_InstructionLoop.cs`, `Interop/LuaStateInterop/LuaBase.cs`,
+   `CoreLib/StringLib/KopiLua_StrLib.cs`: optional `MaxStringLength` cap, `NativeStepCheck` budget hook (pattern
+   matching, large `..` concatenations and `LuaLBuffer` writes), `MaxCallDepth` CLR-to-Lua re-entry cap, and
+   `Uncatchable` propagation past `pcall`/`xpcall`/`coroutine.resume` so native operations and re-entrant callbacks
+   respect the sandbox limits.
