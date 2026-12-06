@@ -188,13 +188,14 @@ namespace FFXU.Runtime
                     if (GameSettings.Flag("log-tex-sizes")) Environment.SetEnvironmentVariable("FFXU_LOG_TEX_SIZES", "1");
                     // --language=CODE (jp en fr de it es kr ch): the game's language written into the sandbox's
                     // GameSetting.ini first, as gd-ffx's launcher does; without it a fresh sandbox starts in Japanese.
+                    // Always write Quality=VQ_CUSTOM and TextureQuality=TQ_HIGH on every boot (lane B112) so the game
+                    // keeps its full top mip level and old sandbox files are upgraded too.
                     // One source: the PC menu's Text language (or --language) wins; when it is "Game default", the setup
                     // flow's choice (prepared, already written) stays.
                     var preferences = UserSettings.Effective();
                     UI.OptionsPanel.ApplyBeforeGame(preferences);
-                    if (preferences.TextLanguage is { Length: > 0 } language
-                        && GameSettings.SetGameLanguage(Paths.Documents, language) is { } languageError)
-                        Debug.LogError($"ffx: --language={language}: {languageError}");
+                    if (GameSettings.PrepareGameSettings(Paths.Documents, preferences.TextLanguage) is { } settingsError)
+                        Debug.LogError($"ffx: GameSetting.ini: {settingsError}");
                     Game = new FfxGame();
                     // The game's start-up opening drawn by FFXU's UI (gd-ffx's GameHost): on when the UI asks for it
                     // (it then owns finishing it), unless a developer save or --skip-opening ends it on its first
