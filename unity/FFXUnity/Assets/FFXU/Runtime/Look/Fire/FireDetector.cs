@@ -51,12 +51,18 @@ namespace FFXU.Runtime.Looks.Fire
         private static readonly float[] MeasureCz = new float[MaxMeasureTris];
         private static readonly float[] MeasureSort = new float[MaxMeasureTris];
 
-        /// <summary>Lane B122: radius-to-horizontal-diameter ratio for Classic flame draws.</summary>
-        internal const float MeasuredRadiusFactor = 0.42f;
-        /// <summary>Lane B122: height-to-vertical-span ratio for Classic flame draws.</summary>
-        internal const float MeasuredHeightFactor = 0.90f;
-        /// <summary>Lane B122: vertical base inset as a fraction of Classic draw spanY.</summary>
-        internal const float MeasuredBaseFraction = 0.05f;
+        /// <summary>
+        /// Lane B122: radius-to-horizontal-diameter ratio for Classic flame draws.
+        /// Accounts for FireReplacement's 5-quad radial spread (~2.5x Radius total width) vs Classic's soft billboard margin.
+        /// </summary>
+        internal const float MeasuredRadiusFactor = 0.30f;
+        /// <summary>
+        /// Lane B122: height-to-vertical-span ratio for Classic flame draws.
+        /// Accounts for FireReplacement's 1.12-1.20x quad height vs Classic's faded top/bottom particle envelope.
+        /// </summary>
+        internal const float MeasuredHeightFactor = 0.65f;
+        /// <summary>Lane B122: vertical base inset as a fraction of Classic draw spanY (clears bottom billboard skirt).</summary>
+        internal const float MeasuredBaseFraction = 0.18f;
         /// <summary>
         /// The most fires taken in one room (lane B65: Kilika temple, klyt05; lane B97: Kilika dock, ptkl01, 15 torches;
         /// lane B110: raised to 32 so big rooms such as Kilika temple courtyard, klyt03, with 16 braziers never crowd
