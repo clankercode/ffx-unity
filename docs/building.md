@@ -122,7 +122,10 @@ game UI rendering are not part of this boot check.
 `--language=CODE` (jp en fr de it es kr ch) writes the game's `Language=`
 into the sandbox's `GameSetting.ini` before the boot. A fresh documents folder
 has none, and the game then starts in Japanese. The self-checks and pictures
-pass `--language=en` unless they test another language.
+pass `--language=en` unless they test another language. On every boot FFXU also
+writes `Quality=VQ_CUSTOM` and `TextureQuality=TQ_HIGH` into the sandbox's
+`GameSetting.ini` (keeping every other line) so the game core always loads the
+full top mip level.
 
 `--assume-focus` treats the window as focused throughout. A private Xvfb has
 no window manager to give the player focus, and without focus the player
