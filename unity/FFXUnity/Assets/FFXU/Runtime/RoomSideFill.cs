@@ -29,7 +29,7 @@ namespace FFXU.Runtime
         private readonly List<Renderer> _renderers = new();
         private readonly List<Material> _materials = new();
         private bool _active, _registered;
-        private float _scaleX = 1f;
+        private float _scaleX = 1f, _bottomY = -1f, _topY = 1f;
         private Vector4 _window;
 
         private RoomSideFill(Material material)
@@ -51,12 +51,14 @@ namespace FFXU.Runtime
             return new RoomSideFill(CoreUtils.CreateEngineMaterial(shader));
         }
 
-        internal void SetActive(List<Renderer> visibleLayers, float scaleX, Vector4 window)
+        internal void SetActive(List<Renderer> visibleLayers, float scaleX, Vector4 window, float bottomY = -1f, float topY = 1f)
         {
             _renderers.Clear();
             for (int i = 0; i < visibleLayers.Count; i++) _renderers.Add(visibleLayers[i]);
             _scaleX = scaleX;
             _window = window;
+            _bottomY = bottomY;
+            _topY = topY;
             _active = _renderers.Count > 0;
             SyncRegistration();
         }
@@ -85,8 +87,8 @@ namespace FFXU.Runtime
         {
             public List<Renderer> Renderers = null!;
             public List<Material> Materials = null!;
-            public float ScaleX;
-            public Vector4 Window;
+            public float ScaleX, CaptureScaleX;
+            public Vector4 Window, CaptureWindow;
         }
 
         private sealed class FillData
@@ -105,7 +107,9 @@ namespace FFXU.Runtime
             if (resources.isActiveTargetBackBuffer) return;
 
             var (leftX, rightX) = MapLayers.PaintingBoundsNdcFromScale(_scaleX, _window.z);
-            if (_scaleX >= 1f - 1e-4f || (leftX <= -1f && rightX >= 1f)) return;
+            bool horiz = _scaleX < 1f - 1e-4f && (leftX > -1f || rightX < 1f);
+            bool vert = _bottomY > -1f + 1e-4f || _topY < 1f - 1e-4f;
+            if (!horiz && !vert) return;
 
             var captureDesc = new TextureDesc(CaptureWidth, CaptureHeight)
             {
@@ -135,13 +139,17 @@ namespace FFXU.Runtime
                 data.Materials = _materials;
                 data.ScaleX = _scaleX;
                 data.Window = _window;
+                // Hor+ side fill captures the full 16:9 width at screen vertical framing (B51);
+                // Vert- top/bottom fill captures the full painting height at screen horizontal framing (B11).
+                data.CaptureScaleX = horiz ? 1f : _scaleX;
+                data.CaptureWindow = horiz ? new Vector4(_window.x, _window.y, 0f, _window.w) : new Vector4(0f, 1f, _window.z, 0f);
                 builder.SetRenderAttachment(captureColor, 0, AccessFlags.WriteAll);
                 builder.SetRenderAttachmentDepth(captureDepth, AccessFlags.ReadWrite);
                 builder.AllowGlobalStateModification(true);
                 builder.SetRenderFunc(static (CaptureData d, RasterGraphContext ctx) =>
                 {
-                    ctx.cmd.SetGlobalFloat(LayerScaleXId, 1f);
-                    ctx.cmd.SetGlobalVector(LayerWindowId, new Vector4(d.Window.x, d.Window.y, 0f, d.Window.w));
+                    ctx.cmd.SetGlobalFloat(LayerScaleXId, d.CaptureScaleX);
+                    ctx.cmd.SetGlobalVector(LayerWindowId, d.CaptureWindow);
                     for (int i = 0; i < d.Renderers.Count; i++)
                     {
                         var r = d.Renderers[i];
@@ -160,7 +168,7 @@ namespace FFXU.Runtime
             {
                 data.Material = _material;
                 data.Capture = captureColor;
-                data.Bounds = new Vector4(leftX, rightX, 0f, 0f);
+                data.Bounds = new Vector4(horiz ? leftX : -2f, horiz ? rightX : 2f, vert ? _bottomY : -2f, vert ? _topY : 2f);
                 builder.UseTexture(captureColor);
                 builder.SetRenderAttachment(resources.activeColorTexture, 0, AccessFlags.ReadWrite);
                 if (resources.activeDepthTexture.IsValid())

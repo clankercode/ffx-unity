@@ -49,6 +49,15 @@ namespace FFXU.Runtime.Media
         private PanelSettings _settings = null!;
         private VisualElement _back = null!, _fade = null!;
         private Image _image = null!;
+        /// <summary>Lane B11: the pillarbox fill, the same frame stretched over the whole window, darkened (behind the picture).</summary>
+        private Image _fill = null!;
+        /// <summary>The fill's tint: dark enough that the 16:9 picture stays the picture, light enough to read as light.</summary>
+        internal static readonly Color FillTint = new(0.30f, 0.30f, 0.30f, 1f);
+        /// <summary><c>--movie-fill=off</c>: plain black bars, as before lane B11.</summary>
+        internal static readonly bool FillOn = GameSettings.Arg("movie-fill") != "off";
+        /// <summary>The fill's source: the movie frame shrunk to 48×27, so stretched over the bars it is a smooth wash.</summary>
+        private RenderTexture? _fillSmall;
+        private long _fillFrame = -1;
         private Task<string>? _stock;
         private AudioReplacements.Movie? _replacement;
         private bool _visible, _failed, _requested, _muted;
@@ -119,6 +128,14 @@ namespace FFXU.Runtime.Media
             _back.style.backgroundColor = Color.black;
             _back.style.alignItems = Align.Center;
             _back.style.justifyContent = Justify.Center;
+            // lane B11: beside a 16:9 movie on a wider (or taller) window, the movie's own frame stretched over the bars and
+            // darkened, an ambient continuation rather than hard black. Stretched far past its size it carries no detail
+            // to compete with the picture; one quad, the same texture, no extra target.
+            _fill = new Image { scaleMode = ScaleMode.ScaleAndCrop, pickingMode = PickingMode.Ignore, tintColor = FillTint };
+            _fill.style.position = Position.Absolute;
+            _fill.style.left = _fill.style.top = _fill.style.right = _fill.style.bottom = 0;
+            _fill.style.display = DisplayStyle.None;
+            _back.Add(_fill);
             _image = new Image { scaleMode = ScaleMode.StretchToFill, pickingMode = PickingMode.Ignore };
             _back.Add(_image);
             _fade = Cover(_back);
@@ -135,11 +152,16 @@ namespace FFXU.Runtime.Media
             return v;
         }
 
+        /// <summary>Lane B11: bars of at least 2 px on a side (a window that isn't 16:9) get the fill.</summary>
+        internal static bool NeedsFill(float width, float height, Vector2Int picture) =>
+            width - picture.x >= 4 || height - picture.y >= 4;
+
         private void Resize(float width, float height)
         {
             var size = UpscaleSettings.MovieTargetSize(Mathf.RoundToInt(width), Mathf.RoundToInt(height));
             _image.style.width = size.x;
             _image.style.height = size.y;
+            _fill.style.display = FillOn && NeedsFill(width, height, size) ? DisplayStyle.Flex : DisplayStyle.None;
         }
 
         /// <summary>Asks the game to skip the movie playing. The picture goes (black until the game ends the movie) and
@@ -344,6 +366,16 @@ namespace FFXU.Runtime.Media
             if (_video.texture != null && _video.frame >= 0)
             {
                 _image.image = Upscaler.Present(_video.texture, _video.frame, _active.seq, Screen.width, Screen.height, UpscalerRuntime.Effective);
+                if (_fill.style.display == DisplayStyle.Flex && _video.frame != _fillFrame)
+                {
+                    // one 48×27 blit per decoded frame (bilinear), the only cost of the fill
+                    if (_fillSmall == null) { _fillSmall = new RenderTexture(48, 27, 0, RenderTextureFormat.ARGB32) { name = "FFXU movie fill" }; _fillSmall.Create(); }
+                    var prevActive = RenderTexture.active;
+                    Graphics.Blit(_video.texture, _fillSmall);
+                    RenderTexture.active = prevActive;
+                    _fill.image = _fillSmall;
+                    _fillFrame = _video.frame;
+                }
                 _back.style.display = DisplayStyle.Flex;
                 _visible = true;
                 // the game's fade follows its frame; shown at the picture's moment (behind it, the heard sound's clock), so a
@@ -642,6 +674,8 @@ namespace FFXU.Runtime.Media
             _video.Stop();
             _prepareDeadline = 0;
             _image.image = null;
+            _fill.image = null;
+            _fillFrame = -1;
             _upscaler?.ReleaseWorkingRts(); // the upscaled frame's targets go with the movie (made again at the next one)
             _back.style.display = DisplayStyle.Flex;
             _fade.style.backgroundColor = Color.clear;
@@ -698,6 +732,7 @@ namespace FFXU.Runtime.Media
             Mute(false);
             _upscaler?.Dispose();
             _upscaler = null;
+            if (_fillSmall != null) { _fillSmall.Release(); Destroy(_fillSmall); }
             Destroy(_settings);
         }
     }

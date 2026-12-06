@@ -165,6 +165,9 @@ namespace FFXU.Runtime.UI
                 enabledWhen: unfocusedFpsPinned ? null : () => !BackgroundPower.FullSpeed);
             if (unfocusedFpsPinned) _rows[DisplayPage][_rows[DisplayPage].Count - 1].Button.AddToClassList("pc-binding-fixed");
             SettingNote(DisplayPage, "Caps the frame rate while behind another window under Save power; never above Frame limit.");
+            // lane B11 (viewport): how wide a cutscene is drawn on a wider window; past it the strips are dimmed and soft
+            Choice(0, "Cutscene width", () => Viewport.CutsceneWidthNames[Mathf.Clamp(Run().CutsceneWidth, 0, 2)], d =>
+            { _prefs.CutsceneWidth = Cycle(_prefs.CutsceneWidth, d, 3); ApplyGraphics(Run()); }, "cutscene-width");
             // lane B67 (live-look): the whole game's look, as F7; the frame after a step is already the other look
             Choice(GraphicsPage, "Look", () => Looks.LiveLook.Label, _ => Looks.LiveLook.Toggle("Settings"),
                 commandLine: Looks.LiveLook.Pinned);
@@ -1055,6 +1058,7 @@ namespace FFXU.Runtime.UI
 
         private static void ApplyGraphics(UserSettings s)
         {
+            Viewport.CutsceneSetting = (CutsceneWidth)Mathf.Clamp(s.CutsceneWidth, 0, 2);
             _brightness = s.Brightness;
             Looks.Upscale.UpscalerRuntime.Apply(s.Upscale);
             // Render scale, Shadows, and MSAA apply to a runtime copy of the pipeline asset; post AA and game upscaling run in LookPasses.

@@ -144,7 +144,8 @@ namespace FFXU.Runtime.UI
             _dim.RegisterCallback<NavigationSubmitEvent>(StopNavigation, TrickleDown.TrickleDown);
             _dim.RegisterCallback<NavigationCancelEvent>(StopNavigation, TrickleDown.TrickleDown);
             _background = new PcMenuBackdrop(_dim);
-            _box = Ui.Panel(_dim, "pc-menu"); _box.AddToClassList("pc-shell"); _box.pickingMode = PickingMode.Position;
+            var area = SafeArea.Create(_dim); // lane B11: the menu keeps to the safe area; the dim and glass fill the window
+            _box = Ui.Panel(area, "pc-menu"); _box.AddToClassList("pc-shell"); _box.pickingMode = PickingMode.Position;
             var body = new VisualElement(); body.AddToClassList("pc-body"); _box.Add(body);
             _rail = new VisualElement(); _rail.AddToClassList("pc-rail"); body.Add(_rail);
             Ui.Label(_rail, "pc-wordmark", "FFX Unity");
@@ -169,18 +170,18 @@ namespace FFXU.Runtime.UI
                 });
             _noteLabel = Ui.Label(content, "ui-copy");
             _help = Ui.Label(_box, "pc-help", KeyboardHelp[0]);
-            _pause = Ui.Panel(_dim, "pause", 320); Ui.Center(_pause); _pause.style.top = Length.Percent(38);
+            _pause = Ui.Panel(area, "pause", 320); Ui.Center(_pause); _pause.style.top = Length.Percent(38);
             Ui.Label(_pause, "pc-heading", "Cutscene paused");
             ui.Menu(_pause, "resume").Present(ResumeLabel, 0, local: (_, click) => { if (click) _host?.Tap(0x30, 0.22); });
             // DynamicColor too: the warm-up's opacity 0.01 -> 1 is then a colour-table update, not a render-chain rebuild.
             _dim.usageHints = _box.usageHints = _pause.usageHints = UsageHints.DynamicTransform | UsageHints.DynamicColor;
             // The speed hotkeys' notice: one label, its text one of the prebuilt UserSettings.SpeedNotices, shown for
             // about 1.5 s by moving it on screen (no allocation outside a key press).
-            _speedNotice = Ui.Label(root, "pc-speed-notice", UserSettings.SpeedNotices[2]);
+            _speedNotice = Ui.Label(Ui.Safe(root), "pc-speed-notice", UserSettings.SpeedNotices[2]);
             if (style != null) _speedNotice.styleSheets.Add(style);
             _speedNotice.usageHints = UsageHints.DynamicTransform;
             Shown(_speedNotice, false);
-            _skipNotice = Ui.Label(root, "pc-speed-notice", "Skipping…");
+            _skipNotice = Ui.Label(Ui.Safe(root), "pc-speed-notice", "Skipping…");
             if (style != null) _skipNotice.styleSheets.Add(style);
             _skipNotice.usageHints = UsageHints.DynamicTransform;
             Shown(_skipNotice, false);
