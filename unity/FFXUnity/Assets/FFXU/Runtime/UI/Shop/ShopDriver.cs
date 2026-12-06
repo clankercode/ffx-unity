@@ -44,6 +44,20 @@ namespace FFXU.Runtime.UI.Shop
         private uint _sentAt;
         private bool _waiting;
 
+        // The gate between goals (never reset by Clear or a new goal): a click starts a new goal from the snapshot it
+        // saw, which can still show the page the last tap is leaving. Without the gate a double click on the selected
+        // row (or on Yes, Confirm, a tab) sent its second Confirm/Cancel at once, and the game took it in the window
+        // the first one opened: a second buy in the amount window, Yes to "Equip it now?", or the shop closed.
+        internal const int Settle = 5;
+        internal const double CommitHold = 1.0;
+        private bool _sentAny;
+        private uint _lastSentUpdate;
+        private bool _lastWasCommit;
+        private ShopPage _commitPage;
+        private uint _commitCtrl;
+        private bool _commitDialog;
+        private double _commitAt;
+
         public bool Busy => _goal != GoalKind.None;
 
         public void Clear()
@@ -148,12 +162,32 @@ namespace FFXU.Runtime.UI.Shop
             // Never send taps while a window is fading in, transitioning states, or mid-scroll animation.
             if (!state.InputReady || state.ListScrolling) return 0;
 
+            // Across goals: the game has had Settle updates to take the last tap, and after a Confirm/Cancel its
+            // page or state has moved on (or CommitHold passed: a press the game ignored).
+            if (_sentAny)
+            {
+                if (unchecked(state.Update - _lastSentUpdate) < Settle) return 0;
+                if (_lastWasCommit && state.Page == _commitPage && state.CtrlState == _commitCtrl
+                    && state.DialogOpen == _commitDialog && now - _commitAt < CommitHold)
+                    return 0;
+            }
+
+            ShopPage page = state.Page;
+            uint ctrl = state.CtrlState;
+            bool dialog = state.DialogOpen;
             int scan = PlanStep(state);
             if (scan == 0) return 0;
 
             _attempts++;
             _sentAt = state.Update;
             _waiting = true;
+            _sentAny = true;
+            _lastSentUpdate = state.Update;
+            _lastWasCommit = scan == ScanConfirm || scan == ScanCancel;
+            _commitPage = page;
+            _commitCtrl = ctrl;
+            _commitDialog = dialog;
+            _commitAt = now;
             return scan;
         }
 

@@ -458,6 +458,57 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void DriverDoubleClickConfirmsOnce()
+        {
+            // Review: a double click on the selected row (or Yes, or the amount's Confirm) starts a second goal from a
+            // snapshot that still shows the page the first Confirm is leaving. Its Confirm must wait until the game's
+            // page or state moves, or the game takes it in the window the first opened (a second buy).
+            var d = new ShopDriver();
+            var s = SampleItemShop(ShopPage.BuyList, activeTab: 0);
+            s.ListCursor = 1;
+            s.CtrlState = 0xa;
+            s.Update = 100;
+            d.ClickRow(1, allowConfirm: true, s, now: 1.0);
+            Assert.That(d.NextScan(s, true, false, false, 1.0), Is.EqualTo(ShopDriver.ScanConfirm));
+
+            d.ClickRow(1, allowConfirm: true, s, now: 1.05);
+            s.Update = 101;
+            Assert.That(d.NextScan(s, true, false, false, 1.05), Is.EqualTo(0), "second click in the same snapshot");
+            s.Update = 108;
+            Assert.That(d.NextScan(s, true, false, false, 1.2), Is.EqualTo(0), "page unchanged: the first Confirm is still on its way");
+
+            // The game opened the amount window: the stale goal ends without a tap.
+            s.Page = ShopPage.BuyQty;
+            s.CtrlState = 0x10;
+            s.Update = 112;
+            Assert.That(d.NextScan(s, true, false, false, 1.3), Is.EqualTo(0));
+            Assert.That(d.Busy, Is.False);
+
+            // Amount Confirm double click: one Confirm.
+            d.TapOnPage(ShopDriver.ScanConfirm, s, now: 1.4);
+            s.Update = 120;
+            Assert.That(d.NextScan(s, true, false, false, 1.4), Is.EqualTo(ShopDriver.ScanConfirm));
+            d.TapOnPage(ShopDriver.ScanConfirm, s, now: 1.45);
+            s.Update = 126;
+            Assert.That(d.NextScan(s, true, false, false, 1.45), Is.EqualTo(0));
+
+            // A Confirm the game ignored (no page or state change) may be sent again after the hold.
+            d.TapOnPage(ShopDriver.ScanConfirm, s, now: 1.4 + ShopDriver.CommitHold + 0.1);
+            s.Update = 200;
+            Assert.That(d.NextScan(s, true, false, false, 1.4 + ShopDriver.CommitHold + 0.1), Is.EqualTo(ShopDriver.ScanConfirm));
+
+            // Two tab clicks on Sell from the list: one Cancel (a second would close the shop).
+            var t = SampleItemShop(ShopPage.BuyList, activeTab: 0);
+            t.CtrlState = 0xa;
+            t.Update = 300;
+            d.SwitchTab(1, t, now: 5.0);
+            Assert.That(d.NextScan(t, true, false, false, 5.0), Is.EqualTo(ShopDriver.ScanCancel));
+            d.SwitchTab(1, t, now: 5.05);
+            t.Update = 306;
+            Assert.That(d.NextScan(t, true, false, false, 5.05), Is.EqualTo(0));
+        }
+
+        [Test]
         public void DriverSwitchesTabsExitsAndNeverBleedsConfirmIntoEquipDialog()
         {
             var d = new ShopDriver();
