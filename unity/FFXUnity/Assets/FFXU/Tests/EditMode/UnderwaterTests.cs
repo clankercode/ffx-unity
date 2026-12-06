@@ -242,5 +242,105 @@ namespace FFXU.Tests.EditMode
             // a battle's flag needs nothing drawn: the formation says so
             Assert.AreEqual("battle", UnderwaterSense.Decide(BattleView.WaterBattle | KilikaInnBits, true, false, false, false));
         }
+
+        private static (EffectDrawView.Frame Frame, EffectDrawView.Draw Draw) QuadDraw(
+            params (float x0, float y0, float x1, float y1, float z)[] quads)
+        {
+            int v = quads.Length * 4, idx = quads.Length * 6;
+            var frame = new EffectDrawView.Frame { VertexCount = v, IndexCount = idx };
+            EffectDrawView.Grow(ref frame.Positions, v);
+            EffectDrawView.Grow(ref frame.Colours, v);
+            EffectDrawView.Grow(ref frame.Indices, idx);
+            for (int i = 0; i < quads.Length; i++)
+            {
+                var (x0, y0, x1, y1, z) = quads[i];
+                int bv = i * 4, bi = i * 6;
+                // clip-space identity maps [-1, 1] x [-1, 1] directly to viewport [0, 1] x [0, 1] when w = 1
+                frame.Positions[bv + 0] = new Vector3(x0 * 2f - 1f, y0 * 2f - 1f, z);
+                frame.Positions[bv + 1] = new Vector3(x1 * 2f - 1f, y0 * 2f - 1f, z);
+                frame.Positions[bv + 2] = new Vector3(x1 * 2f - 1f, y1 * 2f - 1f, z);
+                frame.Positions[bv + 3] = new Vector3(x0 * 2f - 1f, y1 * 2f - 1f, z);
+                for (int c = 0; c < 4; c++) frame.Colours[bv + c] = Color.white;
+                frame.Indices[bi + 0] = bv + 0; frame.Indices[bi + 1] = bv + 1; frame.Indices[bi + 2] = bv + 2;
+                frame.Indices[bi + 3] = bv + 0; frame.Indices[bi + 4] = bv + 2; frame.Indices[bi + 5] = bv + 3;
+            }
+            var draw = new EffectDrawView.Draw { Pass = EffectDrawView.PassMain, First = 0, Vertices = v, IndexFirst = 0, IndexCount = idx };
+            return (frame, draw);
+        }
+
+        [Test]
+        public void ViewShareMeasuresSummedTriangleAreaNotBoundingBox()
+        {
+            var id = Matrix4x4.identity;
+            // full-screen overlay sheet
+            var (fullFrame, fullDraw) = QuadDraw((0f, 0f, 1f, 1f, 0f));
+            Assert.AreEqual(1f, EffectDrawView.ViewShare(fullFrame, fullDraw, id), 1e-4f);
+
+            // half-screen light sheet (like lchb08-fp2..4)
+            var (halfFrame, halfDraw) = QuadDraw((0f, 0f, 0.5f, 1f, 0f));
+            Assert.AreEqual(0.5f, EffectDrawView.ViewShare(halfFrame, halfDraw, id), 1e-4f);
+
+            // oversized sheet extending past the viewport edges: clipped to [0, 1] x [0, 1]
+            var (overFrame, overDraw) = QuadDraw((-0.5f, -0.5f, 1.5f, 1.5f, 0f));
+            Assert.AreEqual(1f, EffectDrawView.ViewShare(overFrame, overDraw, id), 1e-4f);
+
+            // 100 small scattered bubbles spanning the whole screen: bounding box is ~1.0, actual triangle area is 0.04
+            var bubbles = new (float, float, float, float, float)[100];
+            for (int r = 0; r < 10; r++)
+                for (int c = 0; c < 10; c++)
+                {
+                    float x = c * 0.1f + 0.01f, y = r * 0.1f + 0.01f;
+                    bubbles[r * 10 + c] = (x, y, x + 0.02f, y + 0.02f, 0f);
+                }
+            var (bubbleFrame, bubbleDraw) = QuadDraw(bubbles);
+            float bubbleArea = EffectDrawView.ViewShare(bubbleFrame, bubbleDraw, id);
+            Assert.AreEqual(0.04f, bubbleArea, 1e-3f, "scattered small quads must not use bounding-box area");
+            Assert.IsFalse(UnderwaterSense.ByKind("stbv00-fp0", EffectDrawView.PassMain, bubbleArea, wet: true));
+
+            // line-list draw spans the whole screen but has zero area
+            var lineDraw = fullDraw;
+            lineDraw.LineList = true;
+            Assert.AreEqual(0f, EffectDrawView.ViewShare(fullFrame, lineDraw, id));
+        }
+
+        [Test]
+        public void ViewShareMatchesUnityCameraAndClipsBehindCamera()
+        {
+            var go = new GameObject("uw-test-cam");
+            try
+            {
+                var cam = go.AddComponent<Camera>();
+                cam.transform.position = Vector3.zero;
+                cam.transform.rotation = Quaternion.identity;
+                cam.fieldOfView = 90f;
+                cam.aspect = 1f;
+                cam.nearClipPlane = 0.5f;
+                cam.farClipPlane = 1000f;
+                var vp = cam.projectionMatrix * cam.worldToCameraMatrix;
+
+                // At z = 10 with 90 deg FOV and aspect 1, visible range is x, y in [-10, 10]
+                var frame = new EffectDrawView.Frame { VertexCount = 4, IndexCount = 6 };
+                EffectDrawView.Grow(ref frame.Positions, 4);
+                EffectDrawView.Grow(ref frame.Colours, 4);
+                EffectDrawView.Grow(ref frame.Indices, 6);
+                frame.Positions[0] = new Vector3(-10, -10, 10);
+                frame.Positions[1] = new Vector3(10, -10, 10);
+                frame.Positions[2] = new Vector3(10, 10, 10);
+                frame.Positions[3] = new Vector3(-10, 10, 10);
+                for (int i = 0; i < 4; i++) frame.Colours[i] = Color.white;
+                frame.Indices[0] = 0; frame.Indices[1] = 1; frame.Indices[2] = 2;
+                frame.Indices[3] = 0; frame.Indices[4] = 2; frame.Indices[5] = 3;
+                var draw = new EffectDrawView.Draw { Pass = EffectDrawView.PassMain, First = 0, Vertices = 4, IndexFirst = 0, IndexCount = 6 };
+                Assert.AreEqual(1f, EffectDrawView.ViewShare(frame, draw, vp), 1e-3f);
+
+                // Sheet passing behind the camera (z = -5 on bottom edge, z = 10 on top edge) still covers half+ of view
+                frame.Positions[0] = new Vector3(-20, -10, -5);
+                frame.Positions[1] = new Vector3(20, -10, -5);
+                frame.Positions[2] = new Vector3(20, 10, 10);
+                frame.Positions[3] = new Vector3(-20, 10, 10);
+                Assert.Greater(EffectDrawView.ViewShare(frame, draw, vp), 0.5f);
+            }
+            finally { Object.DestroyImmediate(go); }
+        }
     }
 }

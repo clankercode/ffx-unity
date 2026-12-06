@@ -410,24 +410,142 @@ namespace FFXU.Runtime.Effects
         }
 
         /// <summary>
-        /// Lane B93: the share of the view (0..1) a draw's points in front of the camera span: their screen box, cut to
-        /// the view (as <c>--underwater-probe</c> measures it).
+        /// Lane B93: the share of the view (0..1, capped at 1) a draw's triangles actually cover on screen: summed
+        /// triangle area clipped to the viewport <c>[0, 1] x [0, 1]</c>. A screen-covering sheet sums to ~1; scattered
+        /// small bubbles or motes span a wide box but sum far below <see cref="Looks.Underwater.UnderwaterSense.KindArea"/>.
         /// </summary>
         internal static float ViewShare(Frame capture, Draw d)
         {
             var camera = StateView3D.ClassicCamera;
-            if (camera == null || d.Vertices <= 0) return 0;
-            float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f; int front = 0;
-            int end = Math.Min(d.First + d.Vertices, capture.VertexCount);
-            for (int k = d.First; k < end; k++)
+            if (camera == null) return 0;
+            return ViewShare(capture, d, camera.projectionMatrix * camera.worldToCameraMatrix);
+        }
+
+        internal static float ViewShare(Frame capture, Draw d, in Matrix4x4 worldToClip)
+        {
+            if (d.LineList || d.Vertices < 3 || d.IndexCount < 3 || capture.VertexCount <= 0) return 0;
+            int indexEnd = Math.Min(d.IndexFirst + d.IndexCount, capture.Indices.Length) - 3;
+            int vertLimit = Math.Min(d.First + d.Vertices, capture.VertexCount);
+            float total = 0;
+            Span<Vector4> nearClip = stackalloc Vector4[4];
+            Span<Vector2> polyA = stackalloc Vector2[8];
+            Span<Vector2> polyB = stackalloc Vector2[8];
+            for (int k = d.IndexFirst; k <= indexEnd; k += 3)
             {
-                var v = camera.WorldToViewportPoint(capture.Positions[k]);
-                if (!(v.z > 0)) continue;
-                front++;
-                if (v.x < x0) x0 = v.x; if (v.x > x1) x1 = v.x; if (v.y < y0) y0 = v.y; if (v.y > y1) y1 = v.y;
+                int a = capture.Indices[k], b = capture.Indices[k + 1], c = capture.Indices[k + 2];
+                if ((uint)a >= (uint)d.Vertices || (uint)b >= (uint)d.Vertices || (uint)c >= (uint)d.Vertices) continue;
+                if (a == b || a == c || b == c) continue;
+                a += d.First; b += d.First; c += d.First;
+                if (a >= vertLimit || b >= vertLimit || c >= vertLimit) continue;
+                if (!ValidVertex(capture, a) || !ValidVertex(capture, b) || !ValidVertex(capture, c)) continue;
+                Vector4 ca = ToClip(worldToClip, capture.Positions[a]);
+                Vector4 cb = ToClip(worldToClip, capture.Positions[b]);
+                Vector4 cc = ToClip(worldToClip, capture.Positions[c]);
+                const float minW = 1e-4f;
+                if (ca.w <= minW && cb.w <= minW && cc.w <= minW) continue;
+                if (ca.w > minW && cb.w > minW && cc.w > minW)
+                {
+                    Vector2 p0 = ToViewport(ca), p1 = ToViewport(cb), p2 = ToViewport(cc);
+                    if ((p0.x <= 0 && p1.x <= 0 && p2.x <= 0) || (p0.x >= 1 && p1.x >= 1 && p2.x >= 1)
+                        || (p0.y <= 0 && p1.y <= 0 && p2.y <= 0) || (p0.y >= 1 && p1.y >= 1 && p2.y >= 1))
+                        continue;
+                    if (p0.x >= 0 && p0.x <= 1 && p0.y >= 0 && p0.y <= 1
+                        && p1.x >= 0 && p1.x <= 1 && p1.y >= 0 && p1.y <= 1
+                        && p2.x >= 0 && p2.x <= 1 && p2.y >= 0 && p2.y <= 1)
+                    {
+                        total += 0.5f * Math.Abs((p1.x - p0.x) * (p2.y - p0.y) - (p2.x - p0.x) * (p1.y - p0.y));
+                        if (total >= 1f) return 1f;
+                        continue;
+                    }
+                    polyA[0] = p0; polyA[1] = p1; polyA[2] = p2;
+                    total += ClippedViewportArea(polyA, 3, polyB);
+                    if (total >= 1f) return 1f;
+                    continue;
+                }
+                int n = ClipNearW(ca, cb, cc, minW, nearClip);
+                if (n < 3) continue;
+                for (int i = 0; i < n; i++) polyA[i] = ToViewport(nearClip[i]);
+                total += ClippedViewportArea(polyA, n, polyB);
+                if (total >= 1f) return 1f;
             }
-            if (front == 0) return 0;
-            return Math.Max(0, Math.Min(x1, 1) - Math.Max(x0, 0)) * Math.Max(0, Math.Min(y1, 1) - Math.Max(y0, 0));
+            return total;
+        }
+
+        private static Vector4 ToClip(in Matrix4x4 vp, Vector3 p) => new Vector4(
+            vp.m00 * p.x + vp.m01 * p.y + vp.m02 * p.z + vp.m03,
+            vp.m10 * p.x + vp.m11 * p.y + vp.m12 * p.z + vp.m13,
+            vp.m20 * p.x + vp.m21 * p.y + vp.m22 * p.z + vp.m23,
+            vp.m30 * p.x + vp.m31 * p.y + vp.m32 * p.z + vp.m33);
+
+        private static Vector2 ToViewport(Vector4 c)
+        {
+            float inv = 0.5f / c.w;
+            return new Vector2(c.x * inv + 0.5f, c.y * inv + 0.5f);
+        }
+
+        private static int ClipNearW(Vector4 a, Vector4 b, Vector4 c, float minW, Span<Vector4> dst)
+        {
+            Span<Vector4> src = stackalloc Vector4[3];
+            src[0] = a; src[1] = b; src[2] = c;
+            int n = 0;
+            Vector4 prev = src[2];
+            bool prevIn = prev.w >= minW;
+            for (int i = 0; i < 3; i++)
+            {
+                Vector4 cur = src[i];
+                bool curIn = cur.w >= minW;
+                if (curIn != prevIn)
+                {
+                    float t = (minW - prev.w) / (cur.w - prev.w);
+                    dst[n++] = Vector4.LerpUnclamped(prev, cur, t);
+                }
+                if (curIn) dst[n++] = cur;
+                prev = cur; prevIn = curIn;
+            }
+            return n;
+        }
+
+        private static float ClippedViewportArea(Span<Vector2> a, int n, Span<Vector2> b)
+        {
+            n = ClipEdge(a, n, b, axis: 0, keepGreater: true, bound: 0f);
+            if (n < 3) return 0;
+            n = ClipEdge(b, n, a, axis: 0, keepGreater: false, bound: 1f);
+            if (n < 3) return 0;
+            n = ClipEdge(a, n, b, axis: 1, keepGreater: true, bound: 0f);
+            if (n < 3) return 0;
+            n = ClipEdge(b, n, a, axis: 1, keepGreater: false, bound: 1f);
+            if (n < 3) return 0;
+            float sum = 0;
+            Vector2 prev = a[n - 1];
+            for (int i = 0; i < n; i++)
+            {
+                Vector2 cur = a[i];
+                sum += prev.x * cur.y - cur.x * prev.y;
+                prev = cur;
+            }
+            return 0.5f * Math.Abs(sum);
+        }
+
+        private static int ClipEdge(Span<Vector2> src, int count, Span<Vector2> dst, int axis, bool keepGreater, float bound)
+        {
+            int n = 0;
+            Vector2 prev = src[count - 1];
+            float prevD = (axis == 0 ? prev.x : prev.y) - bound;
+            bool prevIn = keepGreater ? prevD >= 0 : prevD <= 0;
+            for (int i = 0; i < count; i++)
+            {
+                Vector2 cur = src[i];
+                float curD = (axis == 0 ? cur.x : cur.y) - bound;
+                bool curIn = keepGreater ? curD >= 0 : curD <= 0;
+                if (curIn != prevIn)
+                {
+                    float t = prevD / (prevD - curD);
+                    dst[n++] = new Vector2(prev.x + (cur.x - prev.x) * t, prev.y + (cur.y - prev.y) * t);
+                }
+                if (curIn) dst[n++] = cur;
+                prev = cur; prevD = curD; prevIn = curIn;
+            }
+            return n;
         }
 
         /// <summary>
