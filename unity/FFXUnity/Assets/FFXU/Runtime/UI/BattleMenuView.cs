@@ -481,7 +481,7 @@ namespace FFXU.Runtime.UI
                 {
                     var mark = new VisualElement { pickingMode = PickingMode.Position };
                     mark.AddToClassList("target-mark");
-                    _root.Add(mark);
+                    UiOrder.AddUnderFront(_root, mark); // over battle HUD, under Esc menu / toasts / bug report
                     mark.RegisterCallback<PointerDownEvent>(e =>
                     {
                         if (e.button != 0) return;

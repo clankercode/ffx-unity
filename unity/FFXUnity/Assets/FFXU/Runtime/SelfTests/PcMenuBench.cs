@@ -1,5 +1,6 @@
 using System.Globalization;
 using FFXU.Runtime.UI;
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
@@ -15,21 +16,40 @@ namespace FFXU.Runtime
     [DefaultExecutionOrder(1000)]
     internal sealed class PcMenuBench : MonoBehaviour
     {
-        private const int Settle = 120, Window = 300, Baseline = 60, AfterOpen = 30;
+        private const int Settle = 120, EdgeSettle = 30, PauseEdgeSamples = 5, Window = 300, Baseline = 60, AfterOpen = 30;
         private const double OpenGateMs = 1.0;
+        /// <summary>
+        /// Lane B123: the open gate for this run. 1 ms on test-box's GPU; <c>--pc-menu-gate-ms=N</c> sets another for runs on a
+        /// noisier box (the release check runs hidden on local-box, where a quiet open's own share still varies by a few ms; the
+        /// regression it is there to catch, a big layer moved at the first open, cost 14-33 ms there).
+        /// </summary>
+        private static readonly double GateMs = double.TryParse(GameSettings.Arg("pc-menu-gate-ms"), NumberStyles.Float,
+            CultureInfo.InvariantCulture, out var gate) && gate > 0 ? gate : OpenGateMs;
         private enum Step { WaitField, SettleEdge, PauseEdge, Reference, Settle, OpenCold, AfterOpenCold, IdleCold, NavigateHome, Navigate, Close1, Settle2, OpenWarm, AfterOpenWarm, IdleWarm, Close2, Done }
         private Step _step;
         private readonly SelfTestProgress _stall = new("PcMenuBench");
-        private int _frames, _pressFrame = -1, _nav;
+        private int _frames, _pressFrame = -1, _nav, _edgeCount;
         private double _start, _baseline, _open0, _panel0, _pauseEdge;
         private string _slow0;
         private readonly double[] _recent = new double[Baseline];
+        private readonly double[] _sorted = new double[Baseline];
+        private readonly double[] _edgeSamples = new double[PauseEdgeSamples];
+        private readonly double[] _edgeFrame0 = new double[PauseEdgeSamples];
+        private readonly double[] _edgeFrame1 = new double[PauseEdgeSamples];
+        private readonly double[] _edgeBase = new double[PauseEdgeSamples];
+        private readonly System.Collections.Generic.List<string> _failures = new System.Collections.Generic.List<string>();
         private int _recentCount;
         private Keyboard _keys;
         private bool _pass = true;
         // Made once: KeyboardState(params Key[]) allocates its array on every call.
         private KeyboardState _none, _escape, _down, _up, _right, _left, _enter, _warmKey;
         private PcMenuMeasurements.Window _w;
+        // Lane B123: the open frames as RULES asks (frame time is work, not the gap): the main thread less its waits, the
+        // render thread, the GPU; each the profiler's last finished frame, read in the frame after.
+        private ProfilerRecorder _main, _present, _fps, _render, _gpu;
+        private double _work0, _render0, _gpu0;
+        private static double Ms(ProfilerRecorder r) => r.Valid && r.LastValue > 0 ? r.LastValue * 1e-6 : 0;
+        private double WorkMs => System.Math.Max(0, Ms(_main) - Ms(_present) - Ms(_fps));
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -51,6 +71,11 @@ namespace FFXU.Runtime
             _left = new KeyboardState(Key.LeftArrow);
             _enter = new KeyboardState(Key.Enter);
             _warmKey = new KeyboardState(Key.F6);
+            _main = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread");
+            _present = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
+            _fps = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "WaitForTargetFPS");
+            _render = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Render Thread Frame Time");
+            _gpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time");
             Debug.Log($"ffx pc-menu bench: {SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType}), {Screen.width}x{Screen.height}");
         }
 
@@ -63,8 +88,9 @@ namespace FFXU.Runtime
             var m = ui?.Pause?.Measurements;
             if (host == null || host.Error.Length != 0) { Finish(false, host?.Error ?? "no host"); return; }
             if (ui == null || m == null || host.View.Current is not { } s) return;
-            // Frame time samples for the pre-open baseline (the last 60 whole frames before a press).
-            if (_step is Step.Settle or Step.Settle2 or Step.SettleEdge && m.LastFrameMs > 0)
+            // Frame time samples for the pre-open baseline (the last 60 whole frames before a press; skip unpause edge frames).
+            if (_step is Step.Settle or Step.Settle2 or Step.SettleEdge && m.LastFrameMs > 0
+                && !(_step == Step.SettleEdge && _edgeCount > 0 && _frames < 2))
             {
                 _recent[_recentCount % Baseline] = m.LastFrameMs; _recentCount++;
             }
@@ -90,16 +116,18 @@ namespace FFXU.Runtime
                     if (s.World.Map == 70 && s.World.PlayerControl && ui.Pause.Warm && StateView3D.Instance is { Posed: { Models: > 0 } })
                     {
                         QualitySettings.vSyncCount = 0; Application.targetFrameRate = -1;
+                        ChangeLayout(ui);
                         _keys = _keys ?? AddKeyboard(); // added well before the press: adding a device is not the menu's cost
                         _recentCount = 0;
                         Next(Step.SettleEdge);
                     }
                     break;
                 case Step.SettleEdge:
-                    // A reference edge first: the world paused the way the menu pauses it, with no menu. Not gated; its
-                    // frames are what pausing costs the rest of the game (the world and effects views), menu or not.
-                    if (_frames < Settle) break;
-                    _baseline = Mean();
+                    // Reference pause edges: the world paused the way the menu pauses it, with no menu. Taking the median of
+                    // several edges keeps a one-off GC/OS spike from inflating pause_edge_ms and giving open_cold/open_warm a
+                    // large negative phantom credit.
+                    if (_frames < (_edgeCount == 0 ? Settle : EdgeSettle)) break;
+                    _baseline = MedianRecent();
                     host.HoldPause(this, true);
                     _pressFrame = Time.frameCount;
                     Next(Step.PauseEdge);
@@ -109,11 +137,22 @@ namespace FFXU.Runtime
                     if (Time.frameCount - _pressFrame < 2) break;
                     {
                         double frame1 = m.LastFrameMs, worst = System.Math.Max(_open0, frame1);
-                        _pauseEdge = System.Math.Max(0, worst - _baseline);
-                        Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                            "ffx pc-menu pause_edge: frame0_ms={0:F3} frame1_ms={1:F3} baseline_ms={2:F3} delta_ms={3:F3} gate=reference",
-                            _open0, frame1, _baseline, worst - _baseline));
+                        int k = _edgeCount++;
+                        _edgeFrame0[k] = _open0; _edgeFrame1[k] = frame1; _edgeBase[k] = _baseline;
+                        _edgeSamples[k] = System.Math.Max(0, worst - _baseline);
                         _open0 = 0;
+                        if (_edgeCount < PauseEdgeSamples)
+                        {
+                            host.HoldPause(this, false);
+                            Next(Step.SettleEdge);
+                            break;
+                        }
+                        int mid = MedianIndex(_edgeSamples, PauseEdgeSamples);
+                        _pauseEdge = _edgeSamples[mid];
+                        double rawDelta = System.Math.Max(_edgeFrame0[mid], _edgeFrame1[mid]) - _edgeBase[mid];
+                        Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                            "ffx pc-menu pause_edge: frame0_ms={0:F3} frame1_ms={1:F3} baseline_ms={2:F3} delta_ms={3:F3} samples={4} gate=reference",
+                            _edgeFrame0[mid], _edgeFrame1[mid], _edgeBase[mid], rawDelta, PauseEdgeSamples));
                     }
                     // Then the reference window: the world held, the menu shut. It separates what the paused frame
                     // allocates anyway from what the open menu adds.
@@ -141,7 +180,7 @@ namespace FFXU.Runtime
                 case Step.Settle2:
                     if (_frames < Settle) break;
                     m.LogSlowSystems(_step == Step.Settle ? "before_cold" : "before_warm");
-                    _baseline = Mean();
+                    _baseline = MedianRecent();
                     _keys = _keys ?? AddKeyboard();
                     InputSystem.QueueStateEvent(_keys, _escape);
                     _pressFrame = Time.frameCount;
@@ -159,6 +198,7 @@ namespace FFXU.Runtime
                     if (Time.frameCount - ui.Pause.OpenedAt == 1)
                     {
                         _open0 = m.LastFrameMs; _panel0 = m.LastPanelMs;
+                        _work0 = WorkMs; _render0 = Ms(_render); _gpu0 = Ms(_gpu);
                         // Kept, not logged: a log inside frame +1 would be counted in it.
                         _slow0 = m.SlowSystems(_step == Step.OpenCold ? "open_cold_frame0" : "open_warm_frame0");
                     }
@@ -224,7 +264,7 @@ namespace FFXU.Runtime
                         break;
                     }
                     InputSystem.QueueStateEvent(_keys, _none);
-                    if (_step == Step.Close2) { Finish(_pass, "gates"); return; }
+                    if (_step == Step.Close2) { Finish(_pass, _pass ? "gates" : string.Join("; ", _failures)); return; }
                     _recentCount = 0;
                     Next(Step.Settle2);
                     break;
@@ -270,10 +310,15 @@ namespace FFXU.Runtime
             double still = ui.Pause.InfoDrawMs, frame1Without = System.Math.Max(0, frame1 - still);
             double worst = System.Math.Max(_open0, frame1Without), delta = worst - _baseline, menu = delta - _pauseEdge;
             var c = CultureInfo.InvariantCulture;
-            bool ok = _open0 > 0 && menu <= OpenGateMs;
+            bool ok = _open0 > 0 && menu <= GateMs;
             _pass &= ok;
+            if (!ok) _failures.Add(string.Format(c, "{0} menu_ms={1:F2}>{2:F1}", name, menu, GateMs));
             Debug.Log(string.Format(c, "ffx pc-menu {0}: frame0_ms={1:F3} frame1_ms={2:F3} baseline_ms={3:F3} delta_ms={4:F3} pause_edge_ms={5:F3} menu_ms={6:F3} panel0_ms={7:F3} panel1_ms={8:F3} open_call_ms={9:F3} first_tick_ms={10:F3} still_ms={11:F3} gate={12}",
                 name, _open0, frame1, _baseline, delta, _pauseEdge, menu, _panel0, panel1, ui.Pause.OpenCallMs, ui.Pause.FirstTickMs, still, ok ? "pass" : "fail"));
+            // lane B123: the same two frames as the profiler counts them (main thread less its waits, render thread, GPU)
+            var map = ui.Pause.InfoMap;
+            Debug.Log(string.Format(c, "ffx pc-menu {0}_threads: work0_ms={1:F3} work1_ms={2:F3} render0_ms={3:F3} render1_ms={4:F3} gpu0_ms={5:F3} gpu1_ms={6:F3} still={7}x{8}",
+                name, _work0, WorkMs, _render0, Ms(_render), _gpu0, Ms(_gpu), map != null ? map.width : 0, map != null ? map.height : 0));
             _open0 = _panel0 = 0;
         }
 
@@ -293,6 +338,7 @@ namespace FFXU.Runtime
             {
                 bool ok = w.Collections == 0 && w.Frames >= Window - 2;
                 _pass &= ok;
+                if (!ok) _failures.Add(string.Format(c, "{0} gc={1} frames={2}", name, w.Collections, w.Frames));
                 verdict = string.Format(c, " menu_B={0} presses={1} B_per_press={2:F0} gate={3}", menu, presses,
                     presses == 0 ? 0 : (double)w.HeapGrowth / presses, ok ? "reported" : "fail");
             }
@@ -300,6 +346,7 @@ namespace FFXU.Runtime
             {
                 bool ok = menu <= MenuSlack && w.Collections == 0 && w.Frames >= Window - 2 && w.UiMeanMs < UiGateMs;
                 _pass &= ok;
+                if (!ok) _failures.Add(string.Format(c, "{0} menu_B={1} gc={2} ui_ms={3:F3}", name, menu, w.Collections, w.UiMeanMs));
                 verdict = string.Format(c, " menu_B={0} ref_B={1} gate={2}", menu, _reference.HeapGrowth, ok ? "pass" : "fail");
             }
             Debug.Log(w.Format(name) + verdict);
@@ -309,13 +356,30 @@ namespace FFXU.Runtime
         private PcMenuMeasurements.Window _reference;
         private double _roomWantedAt;
 
-        private double Mean()
+        private double MedianRecent()
         {
             int n = Mathf.Min(_recentCount, Baseline);
             if (n == 0) return 0;
-            double sum = 0;
-            for (int i = 0; i < n; i++) sum += _recent[i];
-            return sum / n;
+            System.Array.Copy(_recent, _sorted, n);
+            System.Array.Sort(_sorted, 0, n);
+            return (n & 1) == 1 ? _sorted[n / 2] : 0.5 * (_sorted[n / 2 - 1] + _sorted[n / 2]);
+        }
+
+        private static int MedianIndex(double[] values, int count)
+        {
+            // Small fixed count (5): simple selection of the median index without allocating.
+            int half = count / 2;
+            for (int i = 0; i < count; i++)
+            {
+                int less = 0, equalBefore = 0;
+                for (int j = 0; j < count; j++)
+                {
+                    if (values[j] < values[i]) less++;
+                    else if (values[j] == values[i] && j < i) equalBefore++;
+                }
+                if (less + equalBefore == half) return i;
+            }
+            return 0;
         }
 
         private Keyboard AddKeyboard()
@@ -327,11 +391,37 @@ namespace FFXU.Runtime
 
         private void Next(Step step) { _step = step; _frames = 0; }
 
+        /// <summary>
+        /// Lane B123: <c>--pc-menu-ui-scale=S</c> and <c>--pc-menu-window=WxH</c> change the UI scale or the window after the
+        /// menu's boot warm-up and before the reference edge (a few seconds before the cold open): the cold open is then the
+        /// first open after such a change, which must pass too.
+        /// </summary>
+        private static void ChangeLayout(Ui ui)
+        {
+            var c = CultureInfo.InvariantCulture;
+            if (float.TryParse(GameSettings.Arg("pc-menu-ui-scale"), NumberStyles.Float, c, out float scale) && scale > 0)
+            {
+                ui.SetScale(scale);
+                Debug.Log(string.Format(c, "ffx pc-menu bench: UI scale set to {0:F2} before the cold open", scale));
+            }
+            string window = GameSettings.Arg("pc-menu-window") ?? "";
+            int x = window.IndexOf('x');
+            if (x > 0 && int.TryParse(window.Substring(0, x), out int w) && int.TryParse(window.Substring(x + 1), out int h) && w > 0 && h > 0)
+            {
+                Screen.SetResolution(w, h, FullScreenMode.Windowed);
+                Debug.Log($"ffx pc-menu bench: window set to {w}x{h} before the cold open (was {Screen.width}x{Screen.height})");
+            }
+        }
+
+        private void OnDestroy() { _main.Dispose(); _present.Dispose(); _fps.Dispose(); _render.Dispose(); _gpu.Dispose(); }
+
         private void Finish(bool pass, string why)
         {
             _step = Step.Done;
             if (_keys != null) { InputSystem.QueueStateEvent(_keys, _none); InputSystem.RemoveDevice(_keys); _keys = null; }
             Debug.Log($"ffx pc-menu bench: {(pass ? "PASS" : "FAIL")} ({why})");
+            // lane B123: the line every self-check ends with, which tools/release.sh's checks read
+            Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} (pc-menu-bench: {why})");
             Application.Quit(pass ? 0 : 1);
         }
     }
