@@ -882,6 +882,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Any stutter left? One known: the quick save's notice picture still decodes on the main thread (about 12 ms).
      Result:
 
+126. **Battles without repeated errors; the 3D spoils and loading models after a fade** (lane B130
+     `log-exceptions`; landed 268083f3; next build). Every battle used to log about 300 copies of one error from the
+     CTB portraits after the first fiend faded (unseen, but it cost work each frame); now none. The loading screen's
+     model and the results screen's 3D spoils rebuild their draw lists when a material goes away, instead of
+     throwing. Try: a few battles with fiends dying, then the results screen; anything drawn wrong or missing in the
+     CTB portraits, the spoils or a loading screen? (Release checks now fail on a repeated exception in a log.)
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

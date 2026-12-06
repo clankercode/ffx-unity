@@ -1184,6 +1184,13 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Left, from `.scratch/landed/ssao-normals/REVIEW.md`: (1) `BattlePortraits.DrawCell` logs a null-material
   exception in battles (older than B124); (2) `SsaoSelfTest` uses reflection, check it under IL2CPP; (3)
   `--ao=low|high` both mean On; (4) `ClassicMap` gains 64 shader variants (build time only).
+  **(1)-(3) done by B130 `log-exceptions`, landed 268083f3** (owner check 126; review
+  `.scratch/landed/log-exceptions/REVIEW.md`): `CachedDraws` checks kept draw lists where they are drawn
+  (BattlePortraits, LoadingView, SpoilsModelStage), battles 277-304 exception lines → 0; `tools/log-scan.py` in
+  release.sh (fails on a repeat) and xleft.sh (warns); `--ao` low/high refused once; link.xml keeps URP's SSAO types.
+  Left: (a) `docs/dev-tools.md` should name SpoilsModelStage beside the other `CachedDraws` users; (b) a B105-style
+  test for release.sh's `run_check` summary path (the `set -e` exit it had); (c) the Garuda portraits self-test
+  still times out in phase 1 (scripted battle).
 - **B122 `fire-sizes` landed c39a08e9** (owner check 119; review `.scratch/landed/fire-sizes/REVIEW.md`): every
   catalogued fire is sized from its own Classic draws (no hand `scaleMul`/`offsetYMul`), `Fp_End` read, a native test
   over every `mapout.vpa` table. Follow-ups: (1) the Al Bhed Home and Bikanel wreckage fires are much brighter than
