@@ -12,6 +12,8 @@ if store.shown == nil then store.shown = true end
 
 local TITLE = "Encounters"
 local gil_at_start = nil
+local pending_gil = false
+local gil_ramped_at = nil
 local last = store.last or "-"
 
 local function gil_text(n)
@@ -43,6 +45,7 @@ local function draw()
       {"text", (s.map_name ~= "" and s.map_name or "?") .. "  ·  " .. s.look, size = 12, color = "muted", id = "where"},
       {"button", "Reset", on_click = function()
         store.battles, store.won, store.fled, store.lost, store.gil, store.last = 0, 0, 0, 0, 0, nil
+        gil_at_start, pending_gil, gil_ramped_at = nil, false, nil
         last = "-"
         ffxu.log("counter reset")
         draw()
@@ -61,7 +64,7 @@ local function labels()
       local id = "hp" .. b.index
       seen[id] = true
       labelled[id] = true
-      local key = b.hp .. "/" .. b.max_hp
+      local key = b.name .. ":" .. b.hp .. "/" .. b.max_hp
       if labelKeys[id] ~= key then
         labelKeys[id] = key
         ffxu.ui.window(id, {
@@ -79,6 +82,8 @@ end
 
 ffxu.on("battle_start", function()
   gil_at_start = ffxu.state.gil
+  pending_gil = false
+  gil_ramped_at = nil
 end)
 
 ffxu.on("battle_end", function(seconds, result)
@@ -86,24 +91,42 @@ ffxu.on("battle_end", function(seconds, result)
   if result == "won" then store.won = store.won + 1
   elseif result == "fled" then store.fled = store.fled + 1
   else store.lost = store.lost + 1 end
+  if result == "won" and gil_at_start then
+    pending_gil = true
+    gil_ramped_at = nil
+  else
+    gil_at_start, pending_gil, gil_ramped_at = nil, false, nil
+  end
   last = string.format("%s in %.0f s", result, seconds)
   store.last = last
   for id in pairs(labelled) do ffxu.ui.close(id) end
   labelled, labelKeys = {}, {}
 end)
 
--- the battle's gil is counted into the party's on the results screen, after battle_end (and only when the player
--- closes it): count the first rise after the battle; the next battle starts a new count
+-- the battle's gil counts up across several updates on the results screen, after battle_end: accumulate every rise
+-- until the ramp settles (1 s of game time without another rise) or the player leaves/opens a menu/picks up gil
 ffxu.on("update", function()
-  if gil_at_start and not ffxu.state.battle then
+  if pending_gil and gil_at_start and not ffxu.state.battle then
     local got = ffxu.state.gil - gil_at_start
-    if got > 0 then store.gil = store.gil + got gil_at_start = nil end
+    if got > 0 then
+      store.gil = store.gil + got
+      gil_at_start = ffxu.state.gil
+      gil_ramped_at = ffxu.state.game_time
+    elseif gil_ramped_at and ffxu.state.game_time - gil_ramped_at > 1.0 then
+      gil_at_start, pending_gil, gil_ramped_at = nil, false, nil
+    end
   end
   if ffxu.state.battle then labels() else draw() end
 end)
 
 ffxu.on("look_changed", draw)
-ffxu.on("room_enter", draw)
+ffxu.on("room_enter", function()
+  gil_at_start, pending_gil, gil_ramped_at = nil, false, nil
+  draw()
+end)
+ffxu.on("item_got", function(_, _, kind)
+  if kind == "gil" then gil_at_start, pending_gil, gil_ramped_at = nil, false, nil end
+end)
 
 ffxu.keys.bind("toggle", "H", "Show or hide the counter")
 ffxu.on("key", function(name)
