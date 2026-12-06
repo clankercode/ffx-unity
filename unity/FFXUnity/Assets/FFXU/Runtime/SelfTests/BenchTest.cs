@@ -141,7 +141,7 @@ namespace FFXU.Runtime
             _decodedSeen = decoded;
             (update ? _workUpdate : _workBetween).Add(work);
             if (_slowest.Count < SlowKept || work > _slowest[_slowest.Count - 1].Ms) NoteSlow(work, update);
-            BenchProbe.EndFrame();
+            BenchProbe.EndFrame(update);
         }
 
         /// <summary>Keeps the slowest frames with the loop systems and probes over 0.25 ms in them (rare: allocates).</summary>
@@ -308,7 +308,7 @@ namespace FFXU.Runtime
 
         private bool RequestBattle(FfxGame game)
         {
-            if (_scene == "battle") return game.RequestBattle(3, 0, 0);
+            if (_scene == "battle" && GameSettings.Arg("battle") == null) return game.RequestBattle(3, 0, 0);
             string[] parts = (GameSettings.Arg("battle") ?? "").Split(',');
             if (parts.Length != 3 || !int.TryParse(parts[0], out int field) || !int.TryParse(parts[1], out int group)
                 || !int.TryParse(parts[2], out int formation)) { Fail("use --battle=FIELD,GROUP,FORMATION"); return false; }
@@ -409,9 +409,13 @@ namespace FFXU.Runtime
                 if (timing.Samples > 0) costs.Add(new BenchCost { marker = timing.Name,
                     ms_per_frame = timing.Sum / report.frames * 1e-6, sampled_frames = timing.Samples });
             foreach (var timing in _loopTimings)
-                if (timing.Samples > 0) costs.Add(new BenchCost { marker = timing.Name,
-                    ms_per_frame = (double)timing.Ticks / Stopwatch.Frequency * 1000 / report.frames,
-                    sampled_frames = timing.Samples, p99_ms = timing.Series!.Dist().p99 });
+                if (timing.Samples > 0)
+                {
+                    var dist = timing.Series!.Dist();
+                    costs.Add(new BenchCost { marker = timing.Name,
+                        ms_per_frame = (double)timing.Ticks / Stopwatch.Frequency * 1000 / report.frames,
+                        sampled_frames = timing.Samples, p95_ms = dist.p95, p99_ms = dist.p99 });
+                }
             BenchProbe.On = false;
             BenchProbe.Report(costs, report.frames);
             costs.Sort((a, b) => b.ms_per_frame.CompareTo(a.ms_per_frame));
@@ -464,6 +468,7 @@ namespace FFXU.Runtime
         private void Fail(string detail)
         {
             _done = true;
+            BenchProbe.On = false;
             if (_walking) Walk(false);
             Debug.LogError($"ffx bench: FAIL ({detail})");
             Application.Quit(1);
@@ -471,6 +476,7 @@ namespace FFXU.Runtime
 
         private void OnDestroy()
         {
+            BenchProbe.On = false;
             if (_walking) Walk(false);
             if (_loopInstalled) PlayerLoop.SetPlayerLoop(_originalLoop);
             _main.Dispose(); _draws.Dispose(); _gpu.Dispose(); _render.Dispose(); _gcAlloc.Dispose(); _presentWait.Dispose();
