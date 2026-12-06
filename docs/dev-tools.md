@@ -197,6 +197,22 @@ Lane B71 added:
   span during a bench (reported as `probe/NAME`). The release player has no per-script profiler markers, so a
   diagnosis wraps the suspects in probes in a scratch build and removes them after.
 
+Lane B76 added:
+- **Battle with effects.** `battle` takes `--battle=F,G,N` (default 3,0,0), and `--bench-auto-battle` lets the
+  game's auto-battle fight it, so the window holds attacks and their effects (`--devsave=7 --battle=8,0,4`).
+- **Probes by frame kind.** Each `probe/NAME` entry has `update_frames` and `between_frames`
+  (`{samples, mean, p50, p95, p99, max}`), the span's time on the frames that took a game update and on the frames
+  between. `fx_draws_mean`, `fx_vertices_mean` and `fx_indices_mean` give the effects capture's size, so runs of a
+  scene can be compared.
+- **Effects capture probes.** `EffectDrawView` keeps its probes (one branch each while no bench runs): `fx.tick` (the
+  whole Tick), `fx.read-native`, `fx.read-decode`, `fx.owners`, `fx.blend-begin`, `fx.build-all` (`Build`, with
+  `fx.build-primitives`, `fx.build-material`, `fx.sanitise`, `fx.starts` and `fx.upload` inside it),
+  `fx.atone-frame` and `fx.atone-take`.
+- **`--fx-verify`.** Runs the effects capture's steps as they were before lane B76 beside the fast ones on every
+  capture (the decode, each draw's primitives, Sanitise, the blend's starts) and compares them bit for bit. It logs
+  `ffx fx-verify: N captures, M blended starts, K mismatches` every 120 captures and `ffx fx-verify: MISMATCH ...`
+  for the first 20 that differ. A check, not a bench: it costs what the old paths did.
+
 ## Developer-save sweep
 
 See [the reference oracle](reference-oracle.md) for the required Classic map-only manifest and images. With the Linux build ready:
