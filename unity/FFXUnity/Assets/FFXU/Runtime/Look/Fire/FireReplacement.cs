@@ -82,6 +82,12 @@ namespace FFXU.Runtime.Looks.Fire
         }
 
         private readonly TrackedFire[] _tracked = new TrackedFire[FireDetector.MaxDetected];
+        /// <summary>
+        /// Lane B110: room-lifetime parked anchors for fires that temporarily vanished from the capture (e.g. culled
+        /// during a game-camera pan/cut or brief particle cycle). Cleared on room change, teardown, or cap eviction so
+        /// returning fires resume their exact locked base with zero re-settle wobble and zero duplicate card set-ups.
+        /// </summary>
+        private readonly Dictionary<string, FireAnchor> _parkedAnchors = new Dictionary<string, FireAnchor>(FireDetector.MaxDetected, StringComparer.Ordinal);
         private int _trackedCount;
         private EffectDrawView? _cachedDraw;
         private Func<int, string?>? _cachedIdOf;
@@ -141,6 +147,7 @@ namespace FFXU.Runtime.Looks.Fire
         internal void ClearExtraFires()
         {
             _extraFires.Clear();
+            _parkedAnchors.Clear();
             _trackedCount = 0;
             for (int i = 0; i < _tracked.Length; i++)
             {
@@ -186,11 +193,49 @@ namespace FFXU.Runtime.Looks.Fire
             return false;
         }
 
+        /// <summary>Lane B110: whether <paramref name="id"/> has a settled anchor parked for this room visit.</summary>
+        internal bool HasParked(string id) => _parkedAnchors.ContainsKey(id);
+
+        /// <summary>Lane B110: removes a parked anchor when its hidden card is released (e.g. non-fire draws appeared).</summary>
+        internal void ForgetParked(string id) => _parkedAnchors.Remove(id);
+
         internal void SetExtraFires(List<FireSource> extras)
         {
             ClearExtraFires();
             int n = Math.Min(extras.Count, FireDetector.MaxDetected);
             for (int i = 0; i < n; i++) _extraFires.Add(extras[i]);
+        }
+
+        /// <summary>
+        /// Lane B110 (addendum 4): sets active catalogued fires 1-for-1 directly from each live game fire's
+        /// <c>g_FpData</c>/<c>g_FpDisp</c> transform. Stationary fires sit at their exact constant game position
+        /// (zero bobbing or re-settle lag), attached fires move frame-for-frame with their display matrix, and
+        /// inactive/hidden fires stop drawing immediately.
+        /// </summary>
+        internal void UpdateCataloguedFires(List<string> ids, List<FireSource> sources)
+        {
+            int count = Math.Min(Math.Min(ids.Count, sources.Count), _tracked.Length);
+            _extraFires.Clear();
+            _parkedAnchors.Clear();
+            for (int i = 0; i < count; i++)
+            {
+                _tracked[i].Id = ids[i];
+                _tracked[i].Template = sources[i];
+                _tracked[i].Anchor.Reset();
+                _tracked[i].Active = true;
+                _tracked[i].SeenThisCapture = true;
+                _tracked[i].MissedCaptures = 0;
+                _extraFires.Add(sources[i]);
+            }
+            for (int i = count; i < _tracked.Length; i++)
+            {
+                _tracked[i].Active = false;
+                _tracked[i].Id = null;
+                _tracked[i].Anchor.Reset();
+                _tracked[i].MissedCaptures = 0;
+                _tracked[i].SeenThisCapture = false;
+            }
+            _trackedCount = 0; // direct source mode: SyncTrackedToExtraFires must not overwrite _extraFires
         }
 
         /// <summary>
@@ -205,7 +250,7 @@ namespace FFXU.Runtime.Looks.Fire
                 if (_tracked[i].Active) _tracked[i].SeenThisCapture = false;
 
             int count = Math.Min(Math.Min(ids.Count, FireDetector.MaxDetected), Math.Min(observations.Count, templates.Count));
-            uint matchedMask = 0u;
+            ulong matchedMask = 0UL;
 
             // Pass 1: match already-tracked fires.
             for (int i = 0; i < count; i++)
@@ -219,19 +264,22 @@ namespace FFXU.Runtime.Looks.Fire
                         _tracked[s].Template = templates[i];
                         _tracked[s].SeenThisCapture = true;
                         _tracked[s].MissedCaptures = 0;
-                        matchedMask |= 1u << i;
+                        matchedMask |= 1UL << i;
                         break;
                     }
                 }
             }
 
             // Pass 2: expire unseen slots that reached MissCapturesToDrop before inserting newcomers.
+            // Park the settled anchor for the rest of this room visit so camera pans/cuts do not re-settle or churn.
             for (int s = 0; s < _tracked.Length; s++)
             {
                 if (!_tracked[s].Active || _tracked[s].SeenThisCapture) continue;
                 _tracked[s].MissedCaptures++;
                 if (_tracked[s].MissedCaptures >= MissCapturesToDrop)
                 {
+                    if (!FireDetector.LegacyDetection && _tracked[s].Id is { } expiredId && _tracked[s].Anchor.IsInitialized)
+                        _parkedAnchors[expiredId] = _tracked[s].Anchor;
                     _tracked[s].Active = false;
                     _tracked[s].Id = null;
                     _tracked[s].Anchor.Reset();
@@ -240,18 +288,19 @@ namespace FFXU.Runtime.Looks.Fire
             }
 
             // Pass 3: insert unmatched newcomers into free slots (or evict the stalest unseen slot if full).
+            int slotLimit = FireDetector.LegacyDetection ? Math.Min(16, _tracked.Length) : _tracked.Length;
             for (int i = 0; i < count; i++)
             {
-                if ((matchedMask & (1u << i)) != 0u) continue;
+                if ((matchedMask & (1UL << i)) != 0UL) continue;
                 int slot = -1;
-                for (int s = 0; s < _tracked.Length; s++)
+                for (int s = 0; s < slotLimit; s++)
                 {
                     if (!_tracked[s].Active) { slot = s; break; }
                 }
                 if (slot < 0)
                 {
                     int worstMiss = -1;
-                    for (int s = 0; s < _tracked.Length; s++)
+                    for (int s = 0; s < slotLimit; s++)
                     {
                         if (_tracked[s].Active && !_tracked[s].SeenThisCapture && _tracked[s].MissedCaptures > worstMiss)
                         {
@@ -259,12 +308,24 @@ namespace FFXU.Runtime.Looks.Fire
                             slot = s;
                         }
                     }
+                    // Cap eviction: never park an evicted slot so its classic card is restored immediately.
+                    if (slot >= 0 && _tracked[slot].Id is { } evictedId)
+                        _parkedAnchors.Remove(evictedId);
                 }
                 if (slot < 0) continue;
 
-                _tracked[slot].Id = ids[i];
+                string newId = ids[i];
+                _tracked[slot].Id = newId;
                 _tracked[slot].Template = templates[i];
-                _tracked[slot].Anchor.Reset();
+                if (!FireDetector.LegacyDetection && _parkedAnchors.TryGetValue(newId, out FireAnchor parked))
+                {
+                    _parkedAnchors.Remove(newId);
+                    _tracked[slot].Anchor = parked;
+                }
+                else
+                {
+                    _tracked[slot].Anchor.Reset();
+                }
                 _tracked[slot].Anchor.Observe(observations[i]);
                 _tracked[slot].Active = true;
                 _tracked[slot].SeenThisCapture = true;
