@@ -11,8 +11,19 @@ using UnityEngine;
 
 public sealed class AtelVmShadowTests
 {
-    private static byte[] Fixture() => File.ReadAllBytes(Path.Combine(Application.dataPath, "..", "..", "..",
-        "game", "FFXU.Game.Tests", "Fixtures", "atel-shadow.bin"));
+    private static readonly string FixturePath = Path.Combine("game", "FFXU.Game.Tests", "Fixtures", "atel-shadow.bin");
+
+    // The checkout's root is the first folder above the project that holds the fixture: tools/unity.sh runs the
+    // tests in a mirror under .scratch/unity-mirror/, so a fixed "../../.." from Assets lands inside .scratch.
+    private static byte[] Fixture()
+    {
+        for (var dir = new DirectoryInfo(Application.dataPath); dir != null; dir = dir.Parent)
+        {
+            var path = Path.Combine(dir.FullName, FixturePath);
+            if (File.Exists(path)) return File.ReadAllBytes(path);
+        }
+        throw new FileNotFoundException($"{FixturePath} not found above {Application.dataPath}");
+    }
 
     private sealed class Native : IShadowNative
     {
