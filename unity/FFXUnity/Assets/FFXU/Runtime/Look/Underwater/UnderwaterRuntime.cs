@@ -49,12 +49,12 @@ namespace FFXU.Runtime.Looks.Underwater
             UnderwaterLook.Atmospheric => "Atmospheric",
             _ => "Clear",
         };
+        private static readonly UnderwaterLook[] CycleOrder = { UnderwaterLook.On, UnderwaterLook.Atmospheric, UnderwaterLook.Off };
         /// <summary>The next choice on the Graphics page: Clear, Atmospheric, Off (the game's), round.</summary>
         public static UnderwaterLook Next(UnderwaterLook look, int step)
         {
-            var order = new[] { UnderwaterLook.On, UnderwaterLook.Atmospheric, UnderwaterLook.Off };
-            int i = Array.IndexOf(order, look);
-            return order[((i < 0 ? 0 : i) + (step < 0 ? 2 : 1)) % 3];
+            int i = Array.IndexOf(CycleOrder, look);
+            return CycleOrder[((i < 0 ? 0 : i) + (step < 0 ? 2 : 1)) % 3];
         }
         /// <summary>
         /// Lane B93, developer builds: <c>--underwater-preset=r8|clear|atmospheric</c> draws that set of numbers whatever
