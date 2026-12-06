@@ -184,11 +184,13 @@ namespace FFXU.Runtime.Effects
             var restore = PlanRestore(!game.HiddenRestoreReady, _waitingRestore, levelChanged);
             if (restore == RestoreAction.ClearForNewRoom)
             {
+                // nothing of the room before is drawn while the new room's first capture is awaited; _level is left as
+                // it was, so the frame that resumes still sees the room change (cursor, blend, always-1x and wet state)
                 _waitingRestore = true;
-                _level = state.World.Level;
                 _seen = -1;
                 _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); Array.Clear(NeedsCopy, 0, NeedsCopy.Length);
                 _cursor.Reset(); _blend.Reset();
+                AtOneReset();
                 Shown = (0, 0, 0);
                 return;
             }

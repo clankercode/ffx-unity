@@ -93,6 +93,19 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void RestoreIntoANewRoomKeepsTheRoomChangeForTheResumeFrame()
+        {
+            string source = File.ReadAllText(RuntimeFile(Path.Combine("Effects", "EffectDrawView.Rendering.cs")));
+            int start = source.IndexOf("if (restore == RestoreAction.ClearForNewRoom)", StringComparison.Ordinal);
+            Assert.That(start, Is.GreaterThan(0));
+            int end = source.IndexOf("return;", start, StringComparison.Ordinal);
+            string block = source.Substring(start, end - start);
+            Assert.That(block, Does.Not.Contain("_level ="),
+                "the held frames must not take the new room's level, or the resume frame never sees levelChanged");
+            Assert.That(block, Does.Contain("AtOneReset()"), "the room before's always-1x effects are not drawn over the new room");
+        }
+
+        [Test]
         public void BackdropPrepareSlotAllowsAtMostOneTargetPerFrame()
         {
             int last = -1;
