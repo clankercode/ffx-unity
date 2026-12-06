@@ -17,12 +17,19 @@ public sealed class AtelVmShadowTests
     private sealed class Native : IShadowNative
     {
         public byte[] Log = Array.Empty<byte>();
+        public byte[] Workers = Array.Empty<byte>();
         public string AtelDisasm(string which) => "";
         public string? MessageText(uint update, uint window, string language) => null;
         public int BattleView(ref byte[] buffer) => 0;
         public int BattleCameras(byte[] buffer) => 0;
         public bool RequestBattle(int field, int group, int formation) => false;
-        public int AtelWorkers(ref byte[] buffer) => 0;
+        public int AtelWorkers(ref byte[] buffer)
+        {
+            if (Workers.Length == 0) return 0;
+            if (buffer.Length < Workers.Length) buffer = new byte[Workers.Length];
+            Array.Copy(Workers, buffer, Workers.Length);
+            return Workers.Length;
+        }
         public int AtelShadowLog(uint update, ref byte[] buffer)
         {
             if (Log.Length == 0) return 0;
@@ -88,6 +95,48 @@ public sealed class AtelVmShadowTests
         var cp = new AtelVmCheckpoint(false, -1);
         cp.Observe(c);
         Assert.That((r.Mismatches, r.Missing), Is.EqualTo((0, 1)));
+    }
+
+    [Test]
+    public void LockstepComparesWorkersAgainstAtlw()
+    {
+        // Build a 1-worker ATLW packet matching the fixture's worker 0 after replay (W0 = 0x00300000, pc = 0x00341014)
+        byte[] BuildAtlw(uint pc)
+        {
+            var buf = new byte[16 + 24];
+            buf[0] = (byte)'A'; buf[1] = (byte)'T'; buf[2] = (byte)'L'; buf[3] = (byte)'W';
+            BitConverter.GetBytes(1UL).CopyTo(buf, 4);
+            BitConverter.GetBytes(1u).CopyTo(buf, 12);
+            buf[16 + 0] = 0; // controller 0
+            buf[16 + 1] = 0; // level 0
+            buf[16 + 2] = 0; // wait 0
+            buf[16 + 3] = 1; // has_instruction
+            BitConverter.GetBytes((ushort)0).CopyTo(buf, 16 + 4); // index 0
+            BitConverter.GetBytes((ushort)0).CopyTo(buf, 16 + 6); // entry 0
+            BitConverter.GetBytes(pc).CopyTo(buf, 16 + 8);
+            BitConverter.GetBytes(0xffffffffu).CopyTo(buf, 16 + 12);
+            BitConverter.GetBytes(0x00300000u).CopyTo(buf, 16 + 20); // worker address
+            return buf;
+        }
+
+        var rOk = new ShadowReport();
+        var nOk = new Native { Log = Fixture(), Workers = BuildAtlw(0x00341014u) };
+        var cOk = new ShadowContext(rOk, new ShadowSources(_ => throw new Exception("no archive")), nOk) { Snapshot = new Snapshot { Update = 5 } };
+        var cpOk = new AtelVmCheckpoint(lockstep: true, plantAt: -1);
+        Assert.That(cpOk.Observe(cOk), Is.True);
+        cpOk.Finish(cOk);
+        Assert.That(rOk.Mismatches, Is.EqualTo(0), rOk.ToJson());
+        Assert.That(rOk.Run["atelVm.workerChecks"], Is.EqualTo("1"));
+        Assert.That(rOk.Run["atelVm.opcodesSeen"], Is.EqualTo("14,20,2e,35"));
+
+        var rBad = new ShadowReport();
+        var nBad = new Native { Log = Fixture(), Workers = BuildAtlw(0x00341018u) };
+        var cBad = new ShadowContext(rBad, new ShadowSources(_ => throw new Exception("no archive")), nBad) { Snapshot = new Snapshot { Update = 5 } };
+        var cpBad = new AtelVmCheckpoint(lockstep: true, plantAt: -1);
+        Assert.That(cpBad.Observe(cBad), Is.True);
+        cpBad.Finish(cBad);
+        Assert.That(rBad.Mismatches, Is.EqualTo(1));
+        Assert.That(rBad.Fields["atelVm.worker.pc"].FirstMismatch!.Field, Is.EqualTo("atelVm.ctrl[0].worker[0].level[0].pc"));
     }
 
     [Test]

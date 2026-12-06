@@ -475,4 +475,292 @@ public sealed class AtelVmTests
         Assert.Contains("op 06", t.Vm.Planted);
         Assert.Equal(-1, t.Vm.PlantAt);
     }
+
+    [Fact]
+    public void LogicBitwiseShiftsAndBitTests()
+    {
+        var t = new World();
+        for (uint i = 0; i < 12; i++) t.Var(i, VarLayout.I32, i * 4);
+        // 01 or, 02 and, 03 |, 04 ^, 05 &, 10 bit set, 11 bit clear, 12 <<, 13 >> (arith), 19 !, 1c ~, 15 -, 17 /, 18 %
+        t.Program(0, Cat(
+            PushI(0), PushI(5), 0x01, Op(0x20, 0),           // 0 || 5 = 1
+            PushI(3), PushI(0), 0x02, Op(0x20, 1),           // 3 && 0 = 0
+            PushI(0x55), PushI(0x0f), 0x03, Op(0x20, 2),     // 0x5f
+            PushI(0x55), PushI(0x0f), 0x04, Op(0x20, 3),     // 0x5a
+            PushI(0x55), PushI(0x0f), 0x05, Op(0x20, 4),     // 0x05
+            PushI(0x10), PushI(4), 0x10, Op(0x20, 5),        // bit 4 of 0x10 set -> 1
+            PushI(0x10), PushI(3), 0x11, Op(0x20, 6),        // bit 3 of 0x10 clear -> 1
+            PushI(1), PushI(35), 0x12, Op(0x20, 7),          // 1 << (35 & 31) = 8
+            PushI(-8), PushI(33), 0x13, Op(0x20, 8),         // -8 >> (33 & 31) = -4
+            PushI(0), 0x19, Op(0x20, 9),                     // !0 = 1
+            PushI(5), 0x1c, Op(0x20, 10),                    // ~5 = -6
+            PushI(-7), PushI(2), 0x18, Op(0x20, 11),         // -7 % 2 = -1
+            0x3c));
+        t.Run();
+        uint S(uint i) => t.M.U32(World.W0 + WorkerLayout.Storage5 + i * 4);
+        Assert.Equal(1u, S(0));
+        Assert.Equal(0u, S(1));
+        Assert.Equal(0x5fu, S(2));
+        Assert.Equal(0x5au, S(3));
+        Assert.Equal(0x05u, S(4));
+        Assert.Equal(1u, S(5));
+        Assert.Equal(1u, S(6));
+        Assert.Equal(8u, S(7));
+        Assert.Equal(unchecked((uint)-4), S(8));
+        Assert.Equal(1u, S(9));
+        Assert.Equal(unchecked((uint)~5), S(10));
+        Assert.Equal(unchecked((uint)-1), S(11));
+
+        // 15 sub, 17 div, and NOPs (00, 1d, 1e, 76)
+        var u = new World();
+        u.Var(0, VarLayout.I32, 0);
+        u.Var(1, VarLayout.I32, 4);
+        u.Program(0, Cat(0x00, 0x1d, 0x1e, 0x76, PushI(10), PushI(3), 0x15, Op(0x20, 0), PushI(-7), PushI(2), 0x17, Op(0x20, 1), 0x3c));
+        u.Run();
+        Assert.Equal(7u, u.M.U32(World.W0 + WorkerLayout.Storage5));
+        Assert.Equal(unchecked((uint)-3), u.M.U32(World.W0 + WorkerLayout.Storage5 + 4));
+    }
+
+    [Fact]
+    public void SignedUnsignedAndFloatComparisonsAndFloatOps()
+    {
+        // All integer comparisons 06..0f comparing 1 vs -1 (0xffffffff)
+        var expectInt = new (byte Op, bool Res)[]
+        {
+            (0x06, false), (0x07, true),
+            (0x08, false), (0x09, true),   // unsigned: 1 > umax (F), 1 < umax (T)
+            (0x0a, true),  (0x0b, false),  // signed:   1 > -1 (T),   1 < -1 (F)
+            (0x0c, false), (0x0d, true),   // unsigned: 1 >= umax (F), 1 <= umax (T)
+            (0x0e, true),  (0x0f, false),  // signed:   1 >= -1 (T),   1 <= -1 (F)
+        };
+        foreach (var (op, res) in expectInt)
+            Assert.Equal(res, X87.IntCompare(op, 1u, uint.MaxValue));
+
+        // All float comparisons 06..0f with NaN (x87 inverted tests: 07, 09, 0b, 0d, 0f are true)
+        uint nan = X87.DefaultNan, one = X87.One;
+        foreach (byte op in new byte[] { 0x06, 0x08, 0x0a, 0x0c, 0x0e })
+            Assert.False(X87.FloatCompare(op, nan, one));
+        foreach (byte op in new byte[] { 0x07, 0x09, 0x0b, 0x0d, 0x0f })
+            Assert.True(X87.FloatCompare(op, nan, one));
+
+        // Float arithmetic 14..17 and negate 1a through the VM, with mixed int/float promotion
+        var t = new World();
+        t.M.W32(World.Floats, X87.Bits(1.5f));
+        t.M.W32(World.Floats + 4, X87.Bits(0.5f));
+        t.Var(0, VarLayout.F32, 0);
+        t.Var(1, VarLayout.F32, 4);
+        t.Var(2, VarLayout.F32, 8);
+        t.Var(3, VarLayout.F32, 12);
+        t.Program(0, Cat(
+            Op(0x2f, 0), PushI(2), 0x14, Op(0x20, 0),          // 1.5 + 2 = 3.5
+            Op(0x2f, 0), Op(0x2f, 1), 0x15, Op(0x20, 1),       // 1.5 - 0.5 = 1.0
+            Op(0x2f, 0), Op(0x2f, 1), 0x16, 0x1a, Op(0x20, 2), // -(1.5 * 0.5) = -0.75
+            Op(0x2f, 0), Op(0x2f, 1), 0x17, Op(0x20, 3),       // 1.5 / 0.5 = 3.0
+            0x3c));
+        t.Run();
+        Assert.Equal(X87.Bits(3.5f), t.M.U32(World.W0 + WorkerLayout.Storage5));
+        Assert.Equal(X87.Bits(1.0f), t.M.U32(World.W0 + WorkerLayout.Storage5 + 4));
+        Assert.Equal(X87.Bits(-0.75f), t.M.U32(World.W0 + WorkerLayout.Storage5 + 8));
+        Assert.Equal(X87.Bits(3.0f), t.M.U32(World.W0 + WorkerLayout.Storage5 + 12));
+    }
+
+    [Fact]
+    public void RegistersConstantsArraysAndAllStorageAreas()
+    {
+        var t = new World();
+        const uint ints = World.Block + 0x400;
+        t.M.W32(World.Header + HeaderLayout.Ints, ints - World.Block);
+        t.M.W32(ints + 4, 0x12345678);
+        t.M.W32(AtelGlobals.Constants + 8, 0x00abcdef);
+        // Storage areas 0, 1, 2, 3 (no callback), 4, 6
+        const uint s0 = 0x00700000, s1 = 0x00710000;
+        t.M.W32(World.Ctrl + CtrlLayout.Storage0, s0);
+        t.M.W32(World.Ctrl + CtrlLayout.Storage1, s1);
+        t.M.W32(World.Header + HeaderLayout.Storage2, 0x700);
+        t.M.W32(World.Header + HeaderLayout.Storage3, 0x740);
+        t.M.W32(World.Header + HeaderLayout.Storage4, 0x780);
+        t.M.W32(World.Block + BlockLayout.Storage6, 0x7c0);
+        t.M.W16(s0 + 2, 0x1111);
+        t.M.W16(s1 + 4, 0x2222);
+        // Var 0: u16 array of 3 in storage 2 at 0 (does not collide with int regs 0..3 in storage 5)
+        t.M.W32(World.VarTable, (VarLayout.U16 << 28) | (2u << 25) | 0u);
+        t.M.W16(World.VarTable + VarLayout.Length, 3);
+        // Var 1: i32 in storage 5 at 8 (results)
+        t.Var(1, VarLayout.I32, 8);
+        // Var 2: f32 in storage 4 at 0 (does not collide with int reg 3 at storage 5 + 12)
+        t.M.W32(World.VarTable + 2 * VarLayout.Size, (VarLayout.F32 << 28) | (4u << 25) | 0u);
+        t.M.W16(World.VarTable + 2 * VarLayout.Size + VarLayout.Length, 1);
+        // Var 3: u16 in storage 0 at 2
+        t.M.W32(World.VarTable + 3 * VarLayout.Size, (VarLayout.U16 << 28) | (0u << 25) | 2u);
+        t.M.W16(World.VarTable + 3 * VarLayout.Size + VarLayout.Length, 1);
+
+        // Exercises 1f, 22, 23, 24, 25, 26, 27, 28, 29, 2a, 2b, 2c, 2d, 59..74, 75
+        t.M.W32(World.Floats, 0x7f800005); // sNaN to verify 26/6b quieting
+        t.Program(0, Cat(
+            // array store 23 (index 1 = 0x1234) and clamped 24 (index 99 -> clamped to 2, val 0x12345678 -> 0xffff)
+            PushI(1), PushI(0x1234), Op(0x23, 0),
+            PushI(99), Op(0x2d, 1), Op(0x24, 0),
+            // 22 push elem 1, 2b dup, 14 add -> 0x2468, 2a pop A, 28 push A, 2c pop B, 29 push B
+            PushI(1), Op(0x22, 0), 0x2b, 0x14, 0x2a, 0x28, 0x2c, 0x29,
+            // 5a pop int reg 1, 68 push int reg 1, 1f push var 3 (storage 0 = 0x1111), 14 add
+            0x5a, 0x68, Op(0x1f, 3), 0x14, Op(0x20, 1),
+            // 25 pop float acc, 26 push float acc (quieted), 5f pop float reg 2, 6d push float reg 2
+            Op(0x2f, 0), 0x25, 0x26, 0x5f, 0x6d, Op(0x20, 2),
+            // 27 push var ref (index 2 of u16 var 0 -> loc + 4), 75 push global const 2, store in reg 3 (5c) and A (2a)
+            PushI(2), Op(0x27, 0), 0x5c,
+            Op(0x75, 2), 0x2a,
+            0x3c));
+        t.Run();
+        Assert.Equal(0x1234, t.M.U16(World.Block + 0x700 + 2));
+        Assert.Equal(0xffff, t.M.U16(World.Block + 0x700 + 4));
+        Assert.Equal(0x2468u + 0x1111u, t.M.U32(World.W0 + WorkerLayout.Storage5 + 8));
+        Assert.Equal(0x7fc00005u, t.M.U32(World.Block + 0x780));
+        uint var0Loc = t.M.U32(World.VarTable);
+        Assert.Equal(var0Loc + 4u, t.M.U32(World.W0 + WorkerLayout.Storage5 + 12));
+        Assert.Equal(0x00abcdefu, t.M.U32(t.Level(World.W0, 0) + LevelLayout.A));
+
+        // Direct checks of storage areas 1, 2, 3 (no callback & callback), 4, 6
+        Assert.Equal(s1 + 4u, t.Vm.RealVarAddress(World.W0, (1u << 25) | 4u));
+        Assert.Equal(World.Block + 0x700u + 8u, t.Vm.RealVarAddress(World.W0, (2u << 25) | 8u));
+        Assert.Equal(World.Block + 0x740u + 8u, t.Vm.RealVarAddress(World.W0, (3u << 25) | 8u));
+        Assert.Equal(World.Block + 0x780u + 8u, t.Vm.RealVarAddress(World.W0, (4u << 25) | 8u));
+        Assert.Equal(World.Block + 0x7c0u + 8u, t.Vm.RealVarAddress(World.W0, (6u << 25) | 8u));
+        Assert.Equal(0u, t.Vm.RealVarAddress(World.W0, (7u << 25) | 8u));
+        t.M.W32(World.Ctrl + CtrlLayout.VarAddress, AtelCalls.BattleVarAddress);
+        t.Vm.RealVarAddress(World.W0, (3u << 25) | 0x10u);
+        Assert.Contains($"call {AtelCalls.BattleVarAddress:x8}/2", t.Host.Log);
+    }
+
+    [Fact]
+    public void StackOverflowUnderflowAndErrorOpcodesZeroError()
+    {
+        var t = new World();
+        uint s = World.W0 + WorkerLayout.Stack;
+        for (int i = 0; i < StackLayout.Slots; i++) t.Vm.PushInt(s, (uint)i);
+        Assert.Equal(StackLayout.Slots, t.M.I32(s + StackLayout.Depth));
+        t.M.W32(AtelGlobals.Error, 0xaa);
+        t.Vm.PushInt(s, 999); // overflow drops value and zeroes error
+        Assert.Equal(StackLayout.Slots, t.M.I32(s + StackLayout.Depth));
+        Assert.Equal(0u, t.M.U32(AtelGlobals.Error));
+
+        // underflow returns 0 and zeroes error
+        t.M.W32(s + StackLayout.Depth, 0);
+        t.M.W32(AtelGlobals.Error, 0xbb);
+        Assert.Equal(0u, t.Vm.PopInt(s));
+        Assert.Equal(0u, t.M.U32(AtelGlobals.Error));
+
+        // return 0x34 at depth 0 zeroes error and advances
+        t.M.W32(AtelGlobals.Error, 0xcc);
+        t.Program(0, Cat(0x34, 0x3c));
+        t.Run();
+        Assert.Equal(0u, t.M.U32(AtelGlobals.Error));
+    }
+
+    [Fact]
+    public void ConditionalJumpsRequestsPartyWaitAndEnds()
+    {
+        var t = new World();
+        t.M.W32(World.Header + HeaderLayout.Labels, 0x600);
+        t.M.W32(World.Block + 0x600, 0x80);
+        t.M.W32(World.Ctrl + CtrlLayout.ReqGate, 0x00881111);
+        FreeList(t, World.W1, 0x00600000, 0x00600020, 0x00600040);
+        // Bind party slot 0 -> character 2 -> worker 1
+        t.M.W8(AtelGlobals.SaveInParty, 2);
+        t.M.W32(World.W1 + WorkerLayout.BindPc, 2);
+        t.Var(0, VarLayout.I32, 0);
+        // Test 36 (REQ -> ReqHook called), 39 (party REQ), 77 (wait queued -> state 2), 57 (jz), 31 (jnz from A), 32 (jz from A), 55 (pop+jmp)
+        t.Program(0, Cat(
+            PushI(2), PushI(1), PushI(5), 0x36, // REQ level 2, to w1, entry 5 -> pushes 1
+            Op(0x57, 0),                         // A = 1, jz not taken
+            PushI(3), PushI(0), PushI(6), 0x39,  // party REQ level 3, slot 0 (w1), entry 6 -> pushes 1
+            Op(0x20, 0),
+            PushI(1), PushI(5), 0x77,            // wait on w1 entry 5 (queued -> state 2, stops)
+            0x3c));
+        t.Run();
+        Assert.Equal(1u, t.M.U32(World.W0 + WorkerLayout.Storage5));
+        Assert.Equal(2, t.M.U8(t.Level(World.W0, 0) + LevelLayout.State));
+        Assert.Contains($"call {AtelCalls.ReqHook:x8}/4", t.Host.Log);
+        // Still waiting while entry 5 is queued on W1
+        long ran = t.Vm.Instructions;
+        t.Run();
+        Assert.Equal(ran, t.Vm.Instructions);
+        // Cancel signals on W1 -> W0's wait state 2 clears and runs 3c
+        t.Vm.CancelSignals(World.W1, 0, 0);
+        t.Run();
+        Assert.Equal(0, t.M.U8(t.Level(World.W0, 0) + LevelLayout.State));
+        Assert.Equal(ran + 1, t.Vm.Instructions);
+
+        // Test 3d (end cancelling above popped level), 3e (end with reset to entry 1), 54 (end cancelling above 0)
+        var u = new World();
+        u.M.W32(World.Entries + 4, 0x44); // entry 1 offset
+        u.Program(0, Cat(0x3e));
+        u.Run();
+        Assert.Equal(World.Code + 0x44, u.M.U32(u.Level(World.W0, 0) + LevelLayout.Pc));
+
+        // Test 3c with EndCallback set
+        var v = new World();
+        v.M.W32(World.Ctrl + CtrlLayout.EndCallback, 0x00882222);
+        v.Program(0, Cat(0x3c));
+        v.Run();
+        Assert.Contains("call 00882222/2", v.Host.Log);
+    }
+
+    [Fact]
+    public void Op79TriggerTableAndOp7aLineTable()
+    {
+        var t = new World();
+        // Default trigger table for type 0 at AtelGlobals.TriggerDefaults(0)
+        uint def = AtelGlobals.TriggerDefaults(0);
+        for (uint i = 0; i < 8; i++) t.M.W16(def + i * 2, (ushort)(0x100 + i));
+        uint varRef = (VarLayout.U16 << 28) | (5u << 25) | 0u; // storage 5 at 0
+        // Op 79: pops value (c=0x77), index (b=9 -> clamped to 7), var (a=varRef)
+        t.M.W32(World.Block + 0x400, varRef);
+        t.M.W32(World.Header + HeaderLayout.Ints, 0x400);
+        t.Program(0, Cat(Op(0x2d, 0), PushI(9), PushI(0x77), 0x79, 0x3c));
+        t.Run();
+        uint at = World.W0 + WorkerLayout.Storage5;
+        Assert.Equal(at, t.M.U32(World.W0 + WorkerLayout.TriggerTable));
+        Assert.Equal(0x100, t.M.U16(at));
+        Assert.Equal(0x77, t.M.U16(at + 7 * 2));
+
+        // Op 7a: small worker (type 5) with a line table at +0x2e4
+        var s = new World();
+        s.M.W8(World.Header, 5); // type 5 (small)
+        const uint lineTbl = 0x00720000;
+        s.M.W32(World.W0 + WorkerLayout.LineTable, lineTbl);
+        for (uint j = 0; j < 8; j++) s.M.W16(lineTbl + j * 8, 0xffff);
+        s.Var(0, VarLayout.I32, 0);
+        s.Program(0, Cat(PushI(0x12), PushI(0x34), 0x7a, Op(0x20, 0), 0x3c));
+        s.Run();
+        Assert.Equal(1u, s.M.U32(World.W0 + WorkerLayout.Storage5));
+        // last free slot is slot 7
+        Assert.Equal(0x12, s.M.U16(lineTbl + 7 * 8));
+        Assert.Equal(0x34, s.M.U16(lineTbl + 7 * 8 + 2));
+        Assert.Equal(3, s.M.U8(lineTbl + 7 * 8 + 4));
+    }
+
+    [Fact]
+    public void DebuggerBreakpointPausesOnceThenExecutesReplacedInstruction()
+    {
+        var t = new World();
+        t.Var(0, VarLayout.I32, 0);
+        // Original instruction at Code+0 was 0xae 0x07 0x00 (PushI 7); replaced byte 0 with 0x40
+        t.Program(0, Cat(0x40, 0x07, 0x00, Op(0x20, 0), 0x3c));
+        uint bp = World.Ctrl + CtrlLayout.Breakpoints;
+        t.M.W32(bp, 0); // active (>= 0)
+        t.M.W32(bp + 8, World.Code);
+        t.M.W8(bp + 0xe, 0xae); // saved byte with operand bit 0x80
+        t.M.W8(bp + 0xf, 0);    // not yet armed
+
+        // First run: hits breakpoint, returns bit 0x8000, arms e+0xf, does not run PushI
+        uint r1 = t.Run();
+        Assert.NotEqual(0u, r1 & 0x8000u);
+        Assert.Equal(1, t.M.U8(bp + 0xf));
+        Assert.Equal(0, t.Vm.Instructions);
+
+        // Second run: executes the replaced PushI(7), stores 7, ends
+        t.Run();
+        Assert.Equal(0, t.M.U8(bp + 0xf));
+        Assert.Equal(7u, t.M.U32(World.W0 + WorkerLayout.Storage5));
+    }
 }

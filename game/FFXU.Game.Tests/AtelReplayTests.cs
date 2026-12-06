@@ -121,6 +121,18 @@ public sealed class AtelReplayTests
     }
 
     [Fact]
+    public void AChangedNativeFinishArgumentIsCaught()
+    {
+        var log = Fixture();
+        int at = Find(log, (byte)'F');
+        log[at + 1] ^= 1; // the native id on F (past N and P in the stream)
+        var replay = new AtelLogReplay();
+        Assert.False(replay.Replay(log, log.Length));
+        Assert.Equal("native.args", replay.First!.Field);
+        Assert.Contains("finish 0x1001", replay.First.CSharp);
+    }
+
+    [Fact]
     public void BrokenLogsAreRefused()
     {
         Assert.Throws<FormatException>(() => AtelLog.Parse(new byte[] { (byte)'Q' }));
@@ -160,7 +172,7 @@ public sealed class AtelReplayTests
             at += 1 + r.Tag switch
             {
                 (byte)'R' => 12, (byte)'D' => 8, (byte)'S' or (byte)'W' or (byte)'A' => 4 + AtelLog.Line,
-                (byte)'I' or (byte)'E' => 4, (byte)'N' or (byte)'F' => 16, (byte)'P' => 13,
+                (byte)'I' or (byte)'E' => 4, (byte)'N' => 20, (byte)'F' => 21, (byte)'P' => 13,
                 (byte)'C' => 5 + 4 * r.Count + 4, _ => 0,
             };
             n++;
