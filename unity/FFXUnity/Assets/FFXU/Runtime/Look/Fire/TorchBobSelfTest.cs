@@ -1,0 +1,667 @@
+// FFXU (lane B97, torch-bob): diagnostic logger and 60 fps clip capture for Remastered torches/fires across speeds.
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Threading;
+using FFXU.Runtime.Effects;
+using FFXU.Runtime.Effects.Remaster;
+using UnityEngine;
+using UnityEngine.Experimental.Rendering;
+using UnityEngine.Rendering;
+
+namespace FFXU.Runtime.Looks.Fire
+{
+    internal sealed class TorchBobSelfTest : MonoBehaviour
+    {
+        private const int TitleMap = 0x17;
+        private const int MemoCheckMap = 0x15c;
+        private const int LoopDemoMap = 0x15d;
+
+        private string _outDir = "";
+        private bool _clip;
+        private bool _campfire;
+        private bool _classicShot;
+        private int _framesPerPhase = 180;
+        private int _fps = 60;
+        private int _clipScale = 1;
+        private float _settleSeconds = 2.0f;
+        private string _always1xMode = "both";
+        private double[] _speeds = { 1.0, 2.0, 4.0 };
+        private int _jumpMap = -1;
+        private int _jumpEntrance;
+        private string? _battleArg;
+        private bool _done;
+
+        private readonly ConcurrentQueue<(string Path, byte[] Pixels, int Width, int Height)> _queue =
+            new ConcurrentQueue<(string, byte[], int, int)>();
+        private readonly AutoResetEvent _wake = new AutoResetEvent(false);
+        private readonly bool _flip = SystemInfo.graphicsUVStartsAtTop;
+        private Thread? _encoder;
+        private volatile bool _stop;
+        private int _pending;
+
+        private readonly FireSource[] _srcBuf = new FireSource[1 + FireDetector.MaxDetected];
+        private readonly Dictionary<uint, string> _seedNames = new Dictionary<uint, string>();
+
+        internal static void Install(FireRuntime runtime)
+        {
+            if (!BuildFlavor.IsDev) return;
+            string? dir = GameSettings.Arg("selftest-torch-bob");
+            if (string.IsNullOrEmpty(dir)) return;
+            var test = runtime.gameObject.AddComponent<TorchBobSelfTest>();
+            test._outDir = Path.GetFullPath(Path.Combine(Paths.Data, dir));
+            test._clip = GameSettings.Flag("torch-bob-clip");
+            test._campfire = GameSettings.Flag("torch-bob-campfire");
+            test._classicShot = GameSettings.Flag("torch-bob-classic-shot");
+            test._framesPerPhase = Math.Max(10, GameSettings.Int("torch-bob-frames", 180));
+            test._fps = GameSettings.Int("torch-bob-fps", 60);
+            test._clipScale = Math.Max(1, GameSettings.Int("torch-bob-scale", 1));
+            if (float.TryParse(GameSettings.Arg("torch-bob-settle"), NumberStyles.Float, CultureInfo.InvariantCulture, out float settle) && settle >= 0f)
+                test._settleSeconds = settle;
+            test._always1xMode = GameSettings.Arg("torch-bob-always1x") ?? (test._clip ? "on" : "both");
+            if (GameSettings.Arg("torch-bob-speeds") is { Length: > 0 } sp)
+            {
+                var list = new List<double>();
+                foreach (var tok in sp.Split(','))
+                    if (double.TryParse(tok.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) && v > 0)
+                        list.Add(v);
+                if (list.Count > 0) test._speeds = list.ToArray();
+            }
+            if (GameSettings.Arg("torch-bob-map") is { Length: > 0 } mapArg)
+            {
+                var parts = mapArg.Split(',');
+                if (ParseInt(parts[0], out int m)) test._jumpMap = m;
+                if (parts.Length > 1 && ParseInt(parts[1], out int e)) test._jumpEntrance = e;
+            }
+            test._battleArg = GameSettings.Arg("battle");
+        }
+
+        private static bool ParseInt(string s, out int v)
+        {
+            s = s.Trim();
+            if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                return int.TryParse(s.Substring(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out v);
+            return int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out v);
+        }
+
+        private void Start() => StartCoroutine(Run());
+
+        private void OnDestroy()
+        {
+            _stop = true;
+            _wake.Set();
+        }
+
+        private static void HideHudOverlays()
+        {
+            foreach (var o in FindObjectsByType<StateOverlay>(FindObjectsSortMode.None)) o.enabled = false;
+            foreach (var o in FindObjectsByType<FpsOverlay>(FindObjectsSortMode.None)) o.enabled = false;
+        }
+
+        private sealed class FireStats
+        {
+            public string Id = "";
+            public int Samples;
+            public float BaseYMin = float.MaxValue, BaseYMax = float.MinValue;
+            public float BaseXMin = float.MaxValue, BaseXMax = float.MinValue;
+            public float BaseZMin = float.MaxValue, BaseZMax = float.MinValue;
+            public float RadMin = float.MaxValue, RadMax = float.MinValue;
+            public float HtMin = float.MaxValue, HtMax = float.MinValue;
+            public float RawMinYMin = float.MaxValue, RawMinYMax = float.MinValue;
+            public float RawMaxYMin = float.MaxValue, RawMaxYMax = float.MinValue;
+            public float RawSpanYMin = float.MaxValue, RawSpanYMax = float.MinValue;
+            public float RawBaseYMin = float.MaxValue, RawBaseYMax = float.MinValue;
+            public float ScreenYMin = float.MaxValue, ScreenYMax = float.MinValue;
+            public Vector3 LastVp;
+            public bool HasRaw;
+            public int MaxDraws;
+            public int MinDraws = int.MaxValue;
+
+            public void AddFire(in FireSource s, Vector3 vp, int screenH)
+            {
+                Samples++;
+                if (s.Base.y < BaseYMin) BaseYMin = s.Base.y;
+                if (s.Base.y > BaseYMax) BaseYMax = s.Base.y;
+                if (s.Base.x < BaseXMin) BaseXMin = s.Base.x;
+                if (s.Base.x > BaseXMax) BaseXMax = s.Base.x;
+                if (s.Base.z < BaseZMin) BaseZMin = s.Base.z;
+                if (s.Base.z > BaseZMax) BaseZMax = s.Base.z;
+                if (s.Radius < RadMin) RadMin = s.Radius;
+                if (s.Radius > RadMax) RadMax = s.Radius;
+                if (s.Height < HtMin) HtMin = s.Height;
+                if (s.Height > HtMax) HtMax = s.Height;
+                LastVp = vp;
+                float sy = vp.y * screenH;
+                if (vp.z > 0f)
+                {
+                    if (sy < ScreenYMin) ScreenYMin = sy;
+                    if (sy > ScreenYMax) ScreenYMax = sy;
+                }
+            }
+
+            public void AddRaw(float minY, float maxY, float spanY, int draws)
+            {
+                HasRaw = true;
+                float rawBaseY = minY + spanY * 0.12f;
+                if (minY < RawMinYMin) RawMinYMin = minY;
+                if (minY > RawMinYMax) RawMinYMax = minY;
+                if (maxY < RawMaxYMin) RawMaxYMin = maxY;
+                if (maxY > RawMaxYMax) RawMaxYMax = maxY;
+                if (spanY < RawSpanYMin) RawSpanYMin = spanY;
+                if (spanY > RawSpanYMax) RawSpanYMax = spanY;
+                if (rawBaseY < RawBaseYMin) RawBaseYMin = rawBaseY;
+                if (rawBaseY > RawBaseYMax) RawBaseYMax = rawBaseY;
+                if (draws > MaxDraws) MaxDraws = draws;
+                if (draws < MinDraws) MinDraws = draws;
+            }
+        }
+
+        private struct RawBucket
+        {
+            public string Id;
+            public Vector3 Min, Max;
+            public int Draws, Verts;
+            public string Tex;
+            public ulong Key;
+        }
+
+        private IEnumerator Run()
+        {
+            double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 240);
+            bool Late() => Time.realtimeSinceStartupAsDouble > deadline;
+
+            while (!Late() && (GameHost.Instance is not { Started: true } h || h.StartupPackPending || h.View.Current == null))
+                yield return null;
+            var host = GameHost.Instance;
+            if (host?.Game == null || Late()) { Finish(false, "game never started or loadpack timed out"); yield break; }
+
+            var effects = EffectsRuntime.Instance;
+            var fireRt = FireRuntime.Instance;
+            if (effects == null || fireRt == null) { Finish(false, "EffectsRuntime or FireRuntime missing"); yield break; }
+
+            HideHudOverlays();
+            Directory.CreateDirectory(_outDir);
+
+            if (_campfire)
+            {
+                yield return IntroFireSelfTest.EnterNewGameCampfire(host, effects, fireRt, Late);
+                if (Late()) { Finish(false, "timed out reaching New Game campfire"); yield break; }
+            }
+            else
+            {
+                // Wait until past title/logo screens into an actual /map/ room.
+                while (!Late())
+                {
+                    var s = host.View.Current;
+                    var w = StateView3D.Instance;
+                    if (s != null && !s.World.MapChange && w != null && w.MapLevel == s.World.Level && w.ModelsPending == 0
+                        && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
+                        && s.World.Map != TitleMap && s.World.Map != MemoCheckMap && s.World.Map != LoopDemoMap)
+                        break;
+                    yield return null;
+                }
+                if (Late()) { Finish(false, $"timed out waiting for room (map={host.View.Current?.World.Map}, level={host.View.Current?.World.Level})"); yield break; }
+            }
+
+            Debug.Log($"ffxu torch-bob: landed on map={host.View.Current!.World.Map} level={host.View.Current.World.Level} event={host.View.Current.World.Event} ef={host.View.Current.World.EventFrame} ctrl={host.View.Current.World.PlayerControl}");
+
+            if (_jumpMap >= 0 && host.View.Current!.World.Map != _jumpMap)
+            {
+                // Wait briefly for player control if the initial load is settling.
+                double ctrlWait = Time.realtimeSinceStartupAsDouble + 8.0;
+                while (!Late() && Time.realtimeSinceStartupAsDouble < ctrlWait && !host.View.Current!.World.PlayerControl)
+                    yield return null;
+                if (!host.Game.RequestMapJump(_jumpMap, _jumpEntrance))
+                {
+                    Finish(false, $"RequestMapJump({_jumpMap}, {_jumpEntrance}) failed: {host.Game.LastError}");
+                    yield break;
+                }
+                while (!Late())
+                {
+                    var s = host.View.Current;
+                    var w = StateView3D.Instance;
+                    if (s != null && s.World.Map == _jumpMap && !s.World.MapChange && w != null && w.MapLevel == s.World.Level && w.ModelsPending == 0)
+                        break;
+                    yield return null;
+                }
+                if (Late()) { Finish(false, $"timed out jumping to map {_jumpMap} (at {host.View.Current?.World.Map})"); yield break; }
+                Debug.Log($"ffxu torch-bob: jumped to map={host.View.Current!.World.Map} level={host.View.Current.World.Level} ef={host.View.Current.World.EventFrame}");
+            }
+
+            if (!string.IsNullOrEmpty(_battleArg))
+            {
+                var parts = _battleArg.Split(',');
+                if (parts.Length == 3 && ParseInt(parts[0], out int bf) && ParseInt(parts[1], out int bg) && ParseInt(parts[2], out int bn))
+                {
+                    if (!host.Game.RequestBattle(bf, bg, bn))
+                    {
+                        Finish(false, $"RequestBattle({_battleArg}) failed: {host.Game.LastError}");
+                        yield break;
+                    }
+                    while (!Late() && (host.View.Current == null || !host.View.Current.World.Battle || host.View.Current.World.MapChange))
+                        yield return null;
+                    if (Late()) { Finish(false, "timed out entering battle"); yield break; }
+                    Debug.Log($"ffxu torch-bob: entered battle {_battleArg} level={host.View.Current!.World.Level}");
+                }
+            }
+
+            // Settle so fire detection and hidden-card registration are established.
+            for (double t0 = Time.realtimeSinceStartupAsDouble; !Late() && Time.realtimeSinceStartupAsDouble - t0 < _settleSeconds;)
+                yield return null;
+            if (Late()) { Finish(false, "timed out settling"); yield break; }
+
+            DumpCaptureDraws(effects.Draw, Path.Combine(_outDir, "draws-dump.txt"), host.View.Current!);
+            yield return CapturePng(Path.Combine(_outDir, "overview.png"));
+
+            if (_classicShot)
+            {
+                FireLook.Override = false;
+                EffectReplacements.SetEnabled(FireLook.Setting, false);
+                for (int i = 0; i < 6; i++) yield return null;
+                yield return CapturePng(Path.Combine(_outDir, "classic.png"));
+                FireLook.Override = true;
+                EffectReplacements.SetEnabled(FireLook.Setting, true);
+                for (int i = 0; i < 6; i++) yield return null;
+                yield return CapturePng(Path.Combine(_outDir, "remastered.png"));
+                FireLook.Override = null;
+            }
+
+            var phases = new List<(string Name, double Speed, bool Always1x)>();
+            if (_always1xMode == "both" || _always1xMode == "on")
+                foreach (var sp in _speeds) phases.Add(($"x{sp:0.#}_at1on", sp, true));
+            if (_always1xMode == "both" || _always1xMode == "off")
+                foreach (var sp in _speeds) phases.Add(($"x{sp:0.#}_at1off", sp, false));
+
+            if (_clip)
+            {
+                _encoder = new Thread(EncodeLoop) { IsBackground = true, Name = "torch-bob clip encoder" };
+                _encoder.Start();
+            }
+
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = _fps;
+
+            var summary = new StringBuilder();
+            summary.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "map={0} level={1} event={2} fps_target={3} frames_per_phase={4} screen={5}x{6}",
+                host.View.Current!.World.Map, host.View.Current.World.Level, host.View.Current.World.Event,
+                _fps, _framesPerPhase, Screen.width, Screen.height));
+
+            try
+            {
+                using var jsonl = new StreamWriter(Path.Combine(_outDir, "frames.jsonl"), false, Encoding.UTF8);
+                foreach (var phase in phases)
+                {
+                    if (Late()) { Finish(false, $"timed out before phase {phase.Name}"); yield break; }
+                    AlwaysAtOne.Forced = phase.Always1x;
+                    host.Game.SetSpeed(phase.Speed);
+                    // Wait 0.75s so RunningSpeedNow (0.25s cache) and cursor/blend settle at the new speed.
+                    for (double t0 = Time.realtimeSinceStartupAsDouble; Time.realtimeSinceStartupAsDouble - t0 < 0.75;)
+                        yield return null;
+
+                    string? clipDir = _clip ? Path.Combine(_outDir, $"clip-{phase.Name}") : null;
+                    yield return RunPhase(phase.Name, phase.Speed, phase.Always1x, host, effects, fireRt, jsonl, summary, clipDir);
+                }
+            }
+            finally
+            {
+                AlwaysAtOne.Forced = null;
+                host.Game.SetSpeed(1.0);
+            }
+
+            File.WriteAllText(Path.Combine(_outDir, "summary.txt"), summary.ToString());
+
+            if (_clip)
+            {
+                double drainEnd = Time.realtimeSinceStartupAsDouble + 60.0;
+                while (_pending > 0 && Time.realtimeSinceStartupAsDouble < drainEnd) yield return null;
+            }
+
+            Finish(true, $"map={host.View.Current!.World.Map} level={host.View.Current.World.Level} phases={phases.Count} out={_outDir}");
+        }
+
+        private IEnumerator RunPhase(string phaseName, double requestedSpeed, bool always1x,
+            GameHost host, EffectsRuntime effects, FireRuntime fireRt,
+            StreamWriter jsonl, StringBuilder summary, string? clipDir)
+        {
+            var stats = new Dictionary<string, FireStats>(StringComparer.Ordinal);
+            var rawBuckets = new List<RawBucket>(32);
+            var sb = new StringBuilder(2048);
+
+            RenderTexture? rt = null;
+            RenderTexture? small = null;
+            if (clipDir != null) Directory.CreateDirectory(clipDir);
+
+            double tStart = Time.realtimeSinceStartupAsDouble;
+            int uniqueRevs = 0;
+            int lastRev = -1;
+            int uniqueUpdates = 0;
+            uint lastCapUpdate = uint.MaxValue;
+
+            try
+            {
+                for (int f = 0; f < _framesPerPhase; f++)
+                {
+                    yield return new WaitForEndOfFrame();
+                    var draw = effects.Draw;
+                    var snap = host.View.Current;
+                    var cam = StateView3D.ClassicCamera;
+                    if (draw == null || snap == null) continue;
+
+                    if (draw.Revision != lastRev) { lastRev = draw.Revision; uniqueRevs++; }
+                    if (draw.Capture.Update != lastCapUpdate) { lastCapUpdate = draw.Capture.Update; uniqueUpdates++; }
+
+                    // Refresh seed->name mapping from detected ids.
+                    _seedNames[0x5A4E4B44u] = FireReplacement.CampfireKey;
+                    var detIds = fireRt.DetectedIds;
+                    for (int i = 0; i < detIds.Count; i++)
+                    {
+                        string id = detIds[i];
+                        _seedNames[FireDetector.HashId(id)] = id;
+                    }
+
+                    // Collect raw capture bounds for every warm additive -fp draw (matching FireDetector's id grouping).
+                    CollectRawFireBuckets(draw, rawBuckets);
+                    for (int i = 0; i < rawBuckets.Count; i++)
+                    {
+                        var rb = rawBuckets[i];
+                        _seedNames[FireDetector.HashId(rb.Id)] = rb.Id;
+                    }
+
+                    int activeCount = fireRt.Fire != null ? fireRt.Fire.CopyActiveSources(_srcBuf) : 0;
+
+                    sb.Clear();
+                    sb.Append(string.Format(CultureInfo.InvariantCulture,
+                        "{{\"phase\":\"{0}\",\"f\":{1},\"t\":{2:F4},\"dt\":{3:F4},\"reqSpeed\":{4:F2},\"runSpeed\":{5:F2},\"at1\":{6},\"rev\":{7},\"capUpd\":{8},\"snapUpd\":{9},\"alpha\":{10:F3},\"clock\":{11:F4},\"blendW\":{12:F3},\"fires\":[",
+                        phaseName, f, Time.realtimeSinceStartupAsDouble - tStart, Time.unscaledDeltaTime,
+                        requestedSpeed, RunningSpeedNow.Of(host.Game), always1x ? "true" : "false",
+                        draw.Revision, draw.Capture.Update, snap.Update, host.View.Alpha,
+                        fireRt.Fire?.Clock ?? 0.0, draw.BlendWeight));
+
+                    int screenH = Screen.height;
+                    for (int i = 0; i < activeCount; i++)
+                    {
+                        var s = _srcBuf[i];
+                        if (!_seedNames.TryGetValue(s.Seed, out var id)) id = $"seed-{s.Seed:x8}";
+                        Vector3 vp = cam != null ? cam.WorldToViewportPoint(s.Base) : Vector3.zero;
+                        if (!stats.TryGetValue(id, out var st)) stats[id] = st = new FireStats { Id = id };
+                        st.AddFire(s, vp, screenH);
+
+                        if (i > 0) sb.Append(',');
+                        sb.Append(string.Format(CultureInfo.InvariantCulture,
+                            "{{\"id\":\"{0}\",\"base\":[{1:F4},{2:F4},{3:F4}],\"r\":{4:F4},\"h\":{5:F4},\"vp\":[{6:F3},{7:F3},{8:F1}]}}",
+                            id, s.Base.x, s.Base.y, s.Base.z, s.Radius, s.Height, vp.x, vp.y, vp.z));
+                    }
+
+                    sb.Append("],\"raw\":[");
+                    for (int i = 0; i < rawBuckets.Count; i++)
+                    {
+                        var rb = rawBuckets[i];
+                        float spanX = rb.Max.x - rb.Min.x;
+                        float spanY = rb.Max.y - rb.Min.y;
+                        float spanZ = rb.Max.z - rb.Min.z;
+                        if (!stats.TryGetValue(rb.Id, out var st)) stats[rb.Id] = st = new FireStats { Id = rb.Id };
+                        st.AddRaw(rb.Min.y, rb.Max.y, spanY, rb.Draws);
+
+                        if (i > 0) sb.Append(',');
+                        sb.Append(string.Format(CultureInfo.InvariantCulture,
+                            "{{\"id\":\"{0}\",\"draws\":{1},\"verts\":{2},\"min\":[{3:F3},{4:F3},{5:F3}],\"max\":[{6:F3},{7:F3},{8:F3}],\"span\":[{9:F3},{10:F3},{11:F3}]}}",
+                            rb.Id, rb.Draws, rb.Verts,
+                            rb.Min.x, rb.Min.y, rb.Min.z,
+                            rb.Max.x, rb.Max.y, rb.Max.z,
+                            spanX, spanY, spanZ));
+                    }
+                    sb.Append("]}");
+                    jsonl.WriteLine(sb.ToString());
+
+                    if (clipDir != null)
+                    {
+                        int w = Screen.width, h = Screen.height;
+                        if (rt == null || rt.width != w || rt.height != h)
+                        {
+                            if (rt != null) { rt.Release(); Destroy(rt); }
+                            if (small != null) { small.Release(); Destroy(small); }
+                            rt = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32);
+                            small = new RenderTexture(Mathf.Max(w / _clipScale, 1), Mathf.Max(h / _clipScale, 1), 0, RenderTextureFormat.ARGB32);
+                        }
+                        ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
+                        Graphics.Blit(rt, small);
+                        string path = Path.Combine(clipDir, $"{f:0000}.jpg");
+                        int sw = small!.width, sh = small.height;
+                        Interlocked.Increment(ref _pending);
+                        AsyncGPUReadback.Request(small, 0, TextureFormat.RGBA32, r =>
+                        {
+                            if (r.hasError) { Interlocked.Decrement(ref _pending); return; }
+                            _queue.Enqueue((path, r.GetData<byte>().ToArray(), sw, sh));
+                            _wake.Set();
+                        });
+                    }
+                }
+            }
+            finally
+            {
+                if (rt != null) { rt.Release(); Destroy(rt); }
+                if (small != null) { small.Release(); Destroy(small); }
+            }
+
+            double elapsed = Time.realtimeSinceStartupAsDouble - tStart;
+            string hdr = string.Format(CultureInfo.InvariantCulture,
+                "ffxu torch-bob phase {0}: frames={1} elapsed={2:F2}s ({3:F1} fps) revs={4} capUpdates={5} fires={6}",
+                phaseName, _framesPerPhase, elapsed, _framesPerPhase / Math.Max(elapsed, 1e-4), uniqueRevs, uniqueUpdates, stats.Count);
+            Debug.Log(hdr);
+            summary.AppendLine(hdr);
+
+            var keys = new List<string>(stats.Keys);
+            keys.Sort(StringComparer.Ordinal);
+            foreach (var k in keys)
+            {
+                var st = stats[k];
+                float baseYRange = st.Samples > 0 ? st.BaseYMax - st.BaseYMin : -1f;
+                float baseXRange = st.Samples > 0 ? st.BaseXMax - st.BaseXMin : -1f;
+                float baseZRange = st.Samples > 0 ? st.BaseZMax - st.BaseZMin : -1f;
+                float rawMinYRange = st.HasRaw ? st.RawMinYMax - st.RawMinYMin : -1f;
+                float rawMaxYRange = st.HasRaw ? st.RawMaxYMax - st.RawMaxYMin : -1f;
+                float rawSpanYRange = st.HasRaw ? st.RawSpanYMax - st.RawSpanYMin : -1f;
+                float rawBaseYRange = st.HasRaw ? st.RawBaseYMax - st.RawBaseYMin : -1f;
+                float screenYRange = st.ScreenYMax >= st.ScreenYMin ? st.ScreenYMax - st.ScreenYMin : -1f;
+                string line = string.Format(CultureInfo.InvariantCulture,
+                    "  {0}: n={1}/{2} baseY=[{3:F3}..{4:F3}] dY={5:F4} dX={6:F4} dZ={7:F4} r=[{8:F2}..{9:F2}] h=[{10:F2}..{11:F2}] rawMinY_d={12:F4} rawMaxY_d={13:F4} rawSpanY_d={14:F4} rawBaseY_d={15:F4} draws={16}..{17} scrY_d={18:F2}px vp=({19:F2},{20:F2},z={21:F1})",
+                    st.Id, st.Samples, _framesPerPhase,
+                    st.Samples > 0 ? st.BaseYMin : 0f, st.Samples > 0 ? st.BaseYMax : 0f,
+                    baseYRange, baseXRange, baseZRange,
+                    st.Samples > 0 ? st.RadMin : 0f, st.Samples > 0 ? st.RadMax : 0f,
+                    st.Samples > 0 ? st.HtMin : 0f, st.Samples > 0 ? st.HtMax : 0f,
+                    rawMinYRange, rawMaxYRange, rawSpanYRange, rawBaseYRange,
+                    st.HasRaw ? st.MinDraws : 0, st.HasRaw ? st.MaxDraws : 0,
+                    screenYRange, st.LastVp.x, st.LastVp.y, st.LastVp.z);
+                Debug.Log("ffxu torch-bob:" + line);
+                summary.AppendLine(line);
+            }
+        }
+
+        private static void CollectRawFireBuckets(EffectDrawView draw, List<RawBucket> output)
+        {
+            output.Clear();
+            var frame = draw.Capture;
+            int vertLimit = Math.Min(frame.Positions.Length, frame.Colours.Length);
+            for (int i = 0; i < frame.Draws.Count; i++)
+            {
+                var d = frame.Draws[i];
+                if (d.Pass != EffectDrawView.PassMain || d.LineList || d.Vertices < 4 || d.IndexCount < 6 || d.First < 0 || d.IndexFirst < 0) continue;
+                string? id = draw.IdOf(i);
+                if (id == null || id.IndexOf("-fp", StringComparison.Ordinal) < 0) continue;
+                var look = EffectDrawView.LookOf(d, frame.Blends);
+                bool additive = (d.Flags & 2) != 0 || (look.Dst == BlendMode.One && look.Op == BlendOp.Add);
+                if (!additive) continue;
+
+                Vector3 dMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+                Vector3 dMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+                float rSum = 0f, gSum = 0f, bSum = 0f;
+                int valid = 0;
+                int idxEnd = Math.Min(d.IndexFirst + d.IndexCount, frame.Indices.Length);
+                for (int k = d.IndexFirst; k + 2 < idxEnd; k += 3)
+                {
+                    int i0 = frame.Indices[k], i1 = frame.Indices[k + 1], i2 = frame.Indices[k + 2];
+                    if (i0 == i1 || i1 == i2 || i0 == i2) continue;
+                    if ((uint)i0 >= (uint)d.Vertices || (uint)i1 >= (uint)d.Vertices || (uint)i2 >= (uint)d.Vertices) continue;
+                    int v0 = d.First + i0, v1 = d.First + i1, v2 = d.First + i2;
+                    if ((uint)v0 >= (uint)vertLimit || (uint)v1 >= (uint)vertLimit || (uint)v2 >= (uint)vertLimit) continue;
+                    var p0 = frame.Positions[v0]; var p1 = frame.Positions[v1]; var p2 = frame.Positions[v2];
+                    if (!EffectDrawView.ValidPoint(p0) || !EffectDrawView.ValidPoint(p1) || !EffectDrawView.ValidPoint(p2)) continue;
+                    if (Vector3.Cross(p1 - p0, p2 - p0).sqrMagnitude <= 1e-8f) continue;
+                    var c0 = frame.Colours[v0]; var c1 = frame.Colours[v1]; var c2 = frame.Colours[v2];
+                    if (EffectDrawView.Unset(c0) || EffectDrawView.Unset(c1) || EffectDrawView.Unset(c2)) continue;
+                    AccumulateRawVertex(p0, c0, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref valid);
+                    AccumulateRawVertex(p1, c1, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref valid);
+                    AccumulateRawVertex(p2, c2, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref valid);
+                }
+                if (valid < 3) continue;
+                float r = rSum / valid, g = gSum / valid, b = bSum / valid;
+                if (r < 0.28f || r <= b * 1.65f || g < b * 1.05f || g > r * 1.05f) continue;
+
+                int idx = -1;
+                for (int k = 0; k < output.Count; k++)
+                    if (string.Equals(output[k].Id, id, StringComparison.Ordinal)) { idx = k; break; }
+                if (idx < 0)
+                {
+                    output.Add(new RawBucket { Id = id, Min = dMin, Max = dMax, Draws = 1, Verts = valid, Tex = d.Texture ?? "", Key = d.Key });
+                }
+                else
+                {
+                    var bk = output[idx];
+                    bk.Min = Vector3.Min(bk.Min, dMin);
+                    bk.Max = Vector3.Max(bk.Max, dMax);
+                    bk.Draws++;
+                    bk.Verts += valid;
+                    output[idx] = bk;
+                }
+            }
+        }
+
+        private static void AccumulateRawVertex(in Vector3 p, in Color c,
+            ref Vector3 dMin, ref Vector3 dMax,
+            ref float rSum, ref float gSum, ref float bSum, ref int valid)
+        {
+            if (p.x < dMin.x) dMin.x = p.x;
+            if (p.y < dMin.y) dMin.y = p.y;
+            if (p.z < dMin.z) dMin.z = p.z;
+            if (p.x > dMax.x) dMax.x = p.x;
+            if (p.y > dMax.y) dMax.y = p.y;
+            if (p.z > dMax.z) dMax.z = p.z;
+            rSum += c.r; gSum += c.g; bSum += c.b;
+            valid++;
+        }
+
+        private static void DumpCaptureDraws(EffectDrawView draw, string path, FFXU.Api.Snapshot snap)
+        {
+            var frame = draw.Capture;
+            var sb = new StringBuilder(8192);
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "map={0} level={1} rev={2} update={3} totalDraws={4}",
+                snap.World.Map, snap.World.Level, draw.Revision, frame.Update, frame.Draws.Count));
+            for (int i = 0; i < frame.Draws.Count; i++)
+            {
+                var d = frame.Draws[i];
+                string? id = draw.IdOf(i);
+                var look = EffectDrawView.LookOf(d, frame.Blends);
+                bool additive = (d.Flags & 2) != 0 || (look.Dst == BlendMode.One && look.Op == BlendOp.Add);
+                int end = Math.Min(d.First + d.Vertices, frame.Positions.Length);
+                Vector3 dMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+                Vector3 dMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+                float rSum = 0f, gSum = 0f, bSum = 0f, aSum = 0f;
+                int valid = 0;
+                for (int v = d.First; v < end; v++)
+                {
+                    var p = frame.Positions[v];
+                    if (!EffectDrawView.ValidPoint(p)) continue;
+                    var c = frame.Colours[v];
+                    if (EffectDrawView.Unset(c)) continue;
+                    dMin = Vector3.Min(dMin, p);
+                    dMax = Vector3.Max(dMax, p);
+                    rSum += c.r; gSum += c.g; bSum += c.b; aSum += c.a;
+                    valid++;
+                }
+                float r = valid > 0 ? rSum / valid : 0f;
+                float g = valid > 0 ? gSum / valid : 0f;
+                float b = valid > 0 ? bSum / valid : 0f;
+                float a = valid > 0 ? aSum / valid : 0f;
+                Vector3 span = valid > 0 ? dMax - dMin : Vector3.zero;
+                float horiz = Mathf.Max(span.x, span.z);
+                float aspect = horiz > 1e-4f ? span.y / horiz : 0f;
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "draw[{0}] id={1} key=0x{2:x16} pass={3} flags=0x{4:x} add={5} line={6} v={7}(ok={8}) idx={9} rgb=({10:F2},{11:F2},{12:F2},a={13:F2}) min=({14:F2},{15:F2},{16:F2}) max=({17:F2},{18:F2},{19:F2}) span=({20:F2},{21:F2},{22:F2}) asp={23:F2} tex={24}",
+                    i, id ?? "(null)", d.Key, d.Pass, d.Flags, additive ? 1 : 0, d.LineList ? 1 : 0,
+                    d.Vertices, valid, d.IndexCount, r, g, b, a,
+                    valid > 0 ? dMin.x : 0f, valid > 0 ? dMin.y : 0f, valid > 0 ? dMin.z : 0f,
+                    valid > 0 ? dMax.x : 0f, valid > 0 ? dMax.y : 0f, valid > 0 ? dMax.z : 0f,
+                    span.x, span.y, span.z, aspect, d.Texture ?? ""));
+            }
+            File.WriteAllText(path, sb.ToString());
+        }
+
+        private static IEnumerator CapturePng(string path)
+        {
+            yield return new WaitForEndOfFrame();
+            var tex = ScreenCapture.CaptureScreenshotAsTexture();
+            var px = tex.GetPixels32();
+            var rgb = new Texture2D(tex.width, tex.height, TextureFormat.RGB24, false);
+            rgb.SetPixels32(px);
+            rgb.Apply();
+            File.WriteAllBytes(path, rgb.EncodeToPNG());
+            Destroy(rgb);
+            Destroy(tex);
+        }
+
+        private void EncodeLoop()
+        {
+            while (!_stop || !_queue.IsEmpty)
+            {
+                _wake.WaitOne(250);
+                while (_queue.TryDequeue(out var item))
+                {
+                    try
+                    {
+                        if (_flip) FlipRows(item.Pixels, item.Width * 4, item.Height);
+                        var jpg = ImageConversion.EncodeArrayToJPG(item.Pixels, GraphicsFormat.R8G8B8A8_UNorm, (uint)item.Width, (uint)item.Height, 0, 92);
+                        File.WriteAllBytes(item.Path, jpg);
+                    }
+                    catch (Exception e) { Debug.LogWarning($"ffxu torch-bob: {item.Path}: {e.Message}"); }
+                    Interlocked.Decrement(ref _pending);
+                }
+            }
+        }
+
+        private static void FlipRows(byte[] pixels, int stride, int rows)
+        {
+            var row = new byte[stride];
+            for (int top = 0, bottom = rows - 1; top < bottom; top++, bottom--)
+            {
+                Buffer.BlockCopy(pixels, top * stride, row, 0, stride);
+                Buffer.BlockCopy(pixels, bottom * stride, pixels, top * stride, stride);
+                Buffer.BlockCopy(row, 0, pixels, bottom * stride, stride);
+            }
+        }
+
+        private void Finish(bool pass, string why)
+        {
+            if (_done) return;
+            _done = true;
+            _stop = true;
+            _wake.Set();
+            Debug.Log($"ffx selftest torch-bob: {(pass ? "PASS" : "FAIL")} ({why})");
+            StartCoroutine(QuitSoon(pass));
+        }
+
+        private static IEnumerator QuitSoon(bool pass)
+        {
+            yield return new WaitForEndOfFrame();
+            yield return null;
+            Application.Quit(pass ? 0 : 1);
+        }
+    }
+}

@@ -102,16 +102,25 @@ namespace FFXU.Runtime.RoomMap
             return over && writesDepth ? SurfaceKind.Layer : SurfaceKind.None;
         }
 
+        /// <summary>Whether a material uses the classic water shader (drawn as flat water even in the far background class).</summary>
+        public static bool IsWater(Material material) => material.shader != null && material.shader.name == "FFXU/Classic/Water";
+
         /// <summary>One of the world's materials: the water is drawn whole, the map's own family by its blend, nothing else.</summary>
         public static SurfaceKind Of(Material material)
         {
             string family = material.shader != null ? material.shader.name : "";
             if (family == "FFXU/Classic/Water") return SurfaceKind.Solid;
-            // lane R6: the Remastered look's plants are the classic map surface on FFXU/Foliage/Map
-            if (family != "FFXU/Classic/Map" && family != "FFXU/Foliage/Map" || !material.HasProperty("_DstBlend")) return SurfaceKind.None;
+            // lane R6: Remastered plants use FFXU/Foliage/Map; lane R9: Remastered opaque map surfaces use FFXU/Flora/MossMap
+            if (family != "FFXU/Classic/Map" && family != "FFXU/Foliage/Map" && family != "FFXU/Flora/MossMap" || !material.HasProperty("_DstBlend")) return SurfaceKind.None;
             return Of((BlendMode)(int)material.GetFloat("_SrcBlend"), (BlendMode)(int)material.GetFloat("_DstBlend"),
                 (BlendOp)(int)material.GetFloat("_BlendOp"), material.GetFloat("_ZWrite") > .5f);
         }
+
+        /// <summary>
+        /// Whether a room part is a sky dome, cloud ring or distant horizon shell (<c>m_DObjKind == 1</c> in the
+        /// game's map files). Sky parts are never drawn on the map and never widen <see cref="MapRenderer.RoomShell"/>.
+        /// </summary>
+        public static bool IsSky(long? dobjKind) => dobjKind == 1;
 
         /// <summary>
         /// Whether a blended material's texture is a film and no surface: one flat colour that is either dark (a
@@ -133,6 +142,15 @@ namespace FFXU.Runtime.RoomMap
 
         /// <summary>Whether a two-sided part's pixel is cut: above <paramref name="cutHeight"/> and over the floor (or within the margin of it).</summary>
         public static bool Opened(float height, float away, float cutHeight, float margin = OpenMargin) => height > cutHeight && away < margin;
+
+        /// <summary>
+        /// Whether a pixel at <paramref name="height"/> above the nearest walkable floor and <paramref name="away"/>
+        /// horizontally from it survives the map's clip rules (matching <c>MapSurface.shader</c>). Stilts and piers
+        /// below the floor (<paramref name="height"/> &lt; 0) are never cut; roofs are cut only where two-sided above
+        /// <paramref name="cutHeight"/> over the floor.
+        /// </summary>
+        public static bool Kept(float height, float away, float reach, float topHeight, bool twoSided, float cutHeight, float margin = OpenMargin) =>
+            away <= reach && height <= topHeight && !(twoSided && Opened(height, away, cutHeight, margin));
 
         /// <summary>How much of what is below a layer's pixel it covers, from its alpha (the shader's rule).</summary>
         public static float Cover(float alpha) => Mathf.Clamp01((alpha - LayerCut) / (LayerFull - LayerCut));
@@ -254,13 +272,18 @@ namespace FFXU.Runtime.RoomMap
 
         // ---- the room ----------------------------------------------------------------------------------------------
 
-        /// <summary>The room's renderers (null or empty: a room without 3D geometry, drawn as a slab of its floor).</summary>
-        public void SetRoom(Renderer[]? renderers)
+        /// <summary>
+        /// The room's renderers (null or empty: a room without 3D geometry, drawn as a slab of its floor).
+        /// When <paramref name="dobjKinds"/> is given, any renderer in the far background class (<see cref="MapSurfaces.IsSky"/>)
+        /// drops non-water sky/horizon submeshes (while keeping <c>FFXU/Classic/Water</c> sea planes such as S.S. Liki's)
+        /// and never widens <see cref="RoomShell"/>.
+        /// </summary>
+        public void SetRoom(Renderer[]? renderers, long?[]? dobjKinds = null)
         {
             _room.Clear();
             _layers.Clear();
             foreach (var known in _surfaces.Values)
-                if (known.Material != null) UnityEngine.Object.Destroy(known.Material);
+                if (known.Material != null) DestroyObject(known.Material);
             _surfaces.Clear();
             _textured.Clear();
             _films.Clear();
@@ -268,15 +291,18 @@ namespace FFXU.Runtime.RoomMap
             RoomShell = null;
             RoomParts = 0;
             if (renderers == null || !Ready) return;
-            foreach (var renderer in renderers)
+            for (int r = 0; r < renderers.Length; r++)
             {
+                var renderer = renderers[r];
                 if (renderer == null) continue;
+                bool farClass = dobjKinds != null && r < dobjKinds.Length && MapSurfaces.IsSky(dobjKinds[r]);
                 var sources = renderer.sharedMaterials;
                 var materials = new Material?[sources.Length];
                 bool any = false, solid = false;
                 for (int i = 0; i < sources.Length; i++)
                 {
                     if (sources[i] == null) continue;
+                    if (farClass && !MapSurfaces.IsWater(sources[i])) continue;
                     var (material, layer) = Surface(sources[i]);
                     if (material == null) continue;
                     any = true;
@@ -286,7 +312,10 @@ namespace FFXU.Runtime.RoomMap
                 if (!any) continue;
                 if (solid) _room.Add(new RoomPart(renderer, materials));
                 RoomParts++;
-                if (RoomShell is { } shell) { shell.Encapsulate(renderer.bounds); RoomShell = shell; } else RoomShell = renderer.bounds;
+                if (!farClass)
+                {
+                    if (RoomShell is { } shell) { shell.Encapsulate(renderer.bounds); RoomShell = shell; } else RoomShell = renderer.bounds;
+                }
             }
             // the game's own order: its render queue, then the order the room lists them in
             _layers.Sort(static (a, b) => a.Queue != b.Queue ? a.Queue.CompareTo(b.Queue) : a.Index.CompareTo(b.Index));
@@ -377,7 +406,7 @@ namespace FFXU.Runtime.RoomMap
         public void SetWalk(WalkGeometry? g)
         {
             Destroy(ref _floorMesh); Destroy(ref _rimMesh); Destroy(ref _gateMesh); Destroy(ref _skirtMesh);
-            if (_field != null) { UnityEngine.Object.Destroy(_field); _field = null; }
+            if (_field != null) { DestroyObject(_field); _field = null; }
             _hasField = false; FloorTriangles = 0; HasBase = false;
             _fade = new Vector4(1e6f, 1e6f, 2e6f, 1e6f);
             if (g == null || g.FloorIndices.Length == 0) return;
@@ -616,17 +645,23 @@ namespace FFXU.Runtime.RoomMap
             return atlas;
         }
 
+        private static void DestroyObject(UnityEngine.Object o)
+        {
+            if (Application.isPlaying) UnityEngine.Object.Destroy(o);
+            else UnityEngine.Object.DestroyImmediate(o);
+        }
+
         private static void Release(ref RenderTexture? t)
         {
             if (t == null) return;
             t.Release();
-            UnityEngine.Object.Destroy(t);
+            DestroyObject(t);
             t = null;
         }
 
         private static void Destroy(ref Mesh? m)
         {
-            if (m != null) UnityEngine.Object.Destroy(m);
+            if (m != null) DestroyObject(m);
             m = null;
         }
 
@@ -636,10 +671,10 @@ namespace FFXU.Runtime.RoomMap
             SetWalk(null);
             Release(ref _scene); Release(ref _aux); Release(ref _base); Release(ref _final);
             Markers.Dispose();
-            if (_probe != null) UnityEngine.Object.Destroy(_probe);
+            if (_probe != null) DestroyObject(_probe);
             _cmd.Release();
-            foreach (var m in new[] { _composite, _markers, _floor, _rim, _gate, _slabTop, _slabSide }) UnityEngine.Object.Destroy(m);
-            UnityEngine.Object.Destroy(_quad);
+            foreach (var m in new[] { _composite, _markers, _floor, _rim, _gate, _slabTop, _slabSide }) DestroyObject(m);
+            DestroyObject(_quad);
         }
     }
 }
