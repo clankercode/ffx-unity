@@ -564,7 +564,7 @@ main() {
             mode=${2:-EditMode}
             filter=${3:-}
             [[ $# -le 3 && ( $mode == EditMode || $mode == PlayMode ) ]] || usage
-            take_build_lock
+            if [[ -n $filter ]]; then take_build_lock --small; else take_build_lock; fi
             take_unity_lock
             take_light_lock
             if use_mirror; then sync_mirror; fi
