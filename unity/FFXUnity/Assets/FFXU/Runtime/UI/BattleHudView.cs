@@ -196,20 +196,59 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
+        /// Lane B94: HP warning tiers for the battle party panel. Thresholds and class names live here so a future
+        /// Lua UI config/style API (lane B91+) can expose or override them without touching <see cref="Gauge"/>.
+        /// </summary>
+        internal enum HpState { Normal, Low, Critical, Ko }
+        internal const float LowHpThreshold = 0.5f;
+        internal const float CriticalHpThreshold = 0.25f;
+        internal const string HpLowClass = "party-hp-low";
+        internal const string HpCriticalClass = "party-hp-critical";
+
+        /// <summary>
+        /// Classifies a party member's HP for the battle panel: KO wins over everything, 25% or less is Critical
+        /// (deeper red-orange), strictly below 50% is Low (orange), and 50% or above is Normal.
+        /// </summary>
+        internal static HpState ClassifyHp(int hp, int maxHp, bool dead)
+        {
+            if (dead) return HpState.Ko;
+            if (maxHp <= 0 || hp <= 0) return HpState.Critical;
+            double ratio = (double)hp / maxHp;
+            if (ratio <= CriticalHpThreshold) return HpState.Critical;
+            if (ratio < LowHpThreshold) return HpState.Low;
+            return HpState.Normal;
+        }
+
+        /// <summary>For the checks: each shown party row's actor and its live HP classes.</summary>
+        internal IEnumerable<(int Actor, HpState State, bool LowClass, bool CriticalClass, bool KoClass)> HpStates()
+        {
+            for (int i = 0; i < _gaugeActors.Count && i < _gauges.Count; i++)
+            {
+                var g = _gauges[i];
+                yield return (_gaugeActors[i], g.HpStateShown, g.HasHpLowClass, g.HasHpCriticalClass, g.HasKoClass);
+            }
+        }
+
+        /// <summary>
         /// A party member's row: the name, HP and MP as numbers over their meters, and the Overdrive gauge (lane B21:
         /// the battle actor's own gauge, <c>+0x5bc</c> of <c>+0x5bd</c>), which glows when it is full.
         /// </summary>
-        private sealed class Gauge
+        internal sealed class Gauge
         {
             internal readonly VisualElement Root;
             private readonly Label _name, _hp, _mp;
-            private readonly VisualElement _hpFill, _mpFill, _odStat, _odFill;
+            private readonly VisualElement _hpStat, _hpFill, _mpFill, _odStat, _odFill;
             private readonly Label _od;
             private int _shownHp = -1, _shownMaxHp = -1, _shownMp = -1, _shownMaxMp = -1, _shownLimit = -1, _shownLimitMax = -1;
-            private bool _low, _ko, _now, _full;
+            private HpState _hpState;
+            private bool _ko, _now, _full;
             /// <summary>The gauge as drawn (for the checks): its fill in 0..1 and whether it glows.</summary>
             internal float LimitShown { get; private set; }
             internal bool LimitGlows => _full;
+            internal HpState HpStateShown => _hpState;
+            internal bool HasHpLowClass => _hpStat.ClassListContains(HpLowClass);
+            internal bool HasHpCriticalClass => _hpStat.ClassListContains(HpCriticalClass);
+            internal bool HasKoClass => Root.ClassListContains("party-ko");
             private bool _bright;
 
             internal void Pulse(bool bright)
@@ -223,6 +262,7 @@ namespace FFXU.Runtime.UI
                 Root = Box(parent, "party-row");
                 _name = Ui.Label(Root, "party-name");
                 (_hp, _hpFill) = Stat(Root, "HP", "hp");
+                _hpStat = _hp.parent.parent;
                 (_mp, _mpFill) = Stat(Root, "MP", "mp");
                 (_od, _odFill) = Stat(Root, "OD", "od");
                 _odStat = _od.parent.parent;
@@ -245,14 +285,14 @@ namespace FFXU.Runtime.UI
             {
                 Ui.Show(Root, true);
                 Ui.Text(_name, name);
-                if (b.Hp != _shownHp || b.MaxHp != _shownMaxHp)
+                bool hpChanged = b.Hp != _shownHp || b.MaxHp != _shownMaxHp;
+                bool koChanged = b.Dead != _ko;
+                if (hpChanged)
                 {
                     _shownHp = b.Hp; _shownMaxHp = b.MaxHp;
                     float ratio = b.MaxHp <= 0 ? 0 : Mathf.Clamp01((float)b.Hp / b.MaxHp);
                     _hp.text = b.Hp + " / " + b.MaxHp;
                     _hpFill.style.width = Length.Percent(ratio * 100);
-                    bool low = ratio <= .25f;
-                    if (low != _low) { _low = low; _hpFill.EnableInClassList("party-fill-low", low); }
                 }
                 if (b.Mp != _shownMp || b.MaxMp != _shownMaxMp)
                 {
@@ -270,7 +310,17 @@ namespace FFXU.Runtime.UI
                     bool full = limitMax > 0 && limit >= limitMax;
                     if (full != _full) { _full = full; _odStat.EnableInClassList("party-od-full", full); }
                 }
-                if (b.Dead != _ko) { _ko = b.Dead; Root.EnableInClassList("party-ko", _ko); }
+                if (koChanged) { _ko = b.Dead; Root.EnableInClassList("party-ko", _ko); }
+                if (hpChanged || koChanged)
+                {
+                    var hpState = ClassifyHp(b.Hp, b.MaxHp, b.Dead);
+                    if (hpState != _hpState)
+                    {
+                        _hpState = hpState;
+                        _hpStat.EnableInClassList(HpLowClass, hpState == HpState.Low);
+                        _hpStat.EnableInClassList(HpCriticalClass, hpState == HpState.Critical);
+                    }
+                }
                 if (now != _now) { _now = now; Root.EnableInClassList("party-now", now); }
             }
         }
