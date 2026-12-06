@@ -1,4 +1,4 @@
-// FFXU (lane B41, third-person-view): feeds SeeThrough.hlsl the cone from the third-person camera to the leader.
+// FFXU (lanes B41, B104): feeds SeeThrough.hlsl the on-screen fade ellipse for the third-person camera.
 #nullable enable
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -6,16 +6,20 @@ using UnityEngine.Rendering;
 namespace FFXU.Runtime.Cameras
 {
     /// <summary>
-    /// The see-through fade's shader globals, set for each camera as it renders: the cone for the world camera while
-    /// Third person draws with "Scenery in the way: see through", radius 0 (off) for every other camera and the rest
-    /// of the time. So Game mode, the room map, portraits and reflections draw as before.
+    /// The see-through fade's shader globals, set for each camera as it renders: the on-screen ellipse for the world
+    /// camera while Third person draws with "Scenery in the way: see through", radius 0 (off) for every other camera
+    /// and the rest of the time. So Game mode, the room map, portraits and reflections draw as before.
     /// </summary>
     internal static class SeeThroughFade
     {
-        private static readonly int From = Shader.PropertyToID("_ffxu_see_from"), To = Shader.PropertyToID("_ffxu_see_to"),
+        private static readonly int From = Shader.PropertyToID("_ffxu_see_from"),
+            Right = Shader.PropertyToID("_ffxu_see_right"),
+            Up = Shader.PropertyToID("_ffxu_see_up"),
+            Fwd = Shader.PropertyToID("_ffxu_see_fwd"),
+            Depth = Shader.PropertyToID("_ffxu_see_depth"),
             Params = Shader.PropertyToID("_ffxu_see_params");
         private static bool _hooked, _on;
-        private static Vector4 _from, _to;
+        private static ThirdPersonView.SeeThroughFrame _frame;
         private static Camera? _camera;
         private static int _logged;
 
@@ -24,15 +28,22 @@ namespace FFXU.Runtime.Cameras
         /// <summary>For the self-check: the fade held off for the renders in between (its before-and-after).</summary>
         internal static bool Suppressed;
 
-        /// <summary>The cone for this frame: from <paramref name="eye"/> to <paramref name="chest"/>.</summary>
-        internal static void Set(Camera camera, Vector3 eye, Vector3 chest, float leaderHeight)
+        /// <summary>The fade for this frame: an on-screen ellipse centred on <paramref name="chest"/>, keeping
+        /// upward-facing ground near or below <paramref name="feetY"/> whole.</summary>
+        internal static void Set(Camera camera, Vector3 eye, Vector3 chest, float feetY, float leaderHeight, SeeThroughSize size)
         {
             Hook();
             _camera = camera;
-            _from = new Vector4(eye.x, eye.y, eye.z, leaderHeight * ThirdPersonView.SeeRadiusHeights);
-            _to = new Vector4(chest.x, chest.y, chest.z, leaderHeight * ThirdPersonView.SeeMarginHeights);
-            _on = true;
-            Shader.SetGlobalVector(To, _to);
+            var t = camera.transform;
+            _frame = ThirdPersonView.MakeSeeThrough(eye, t.right, t.up, t.forward,
+                camera.fieldOfView, camera.aspect, chest, feetY, leaderHeight, ThirdPersonView.SeeScreenShare(size));
+            _on = _frame.From.w > 0;
+            Shader.SetGlobalVector(Right, _frame.Right);
+            Shader.SetGlobalVector(Up, _frame.Up);
+            Shader.SetGlobalVector(Fwd, _frame.Fwd);
+            Shader.SetGlobalVector(Depth, _frame.Depth);
+            Shader.SetGlobalVector(Params, _frame.Params);
+            if (!_on) Shader.SetGlobalVector(From, Vector4.zero);
         }
 
         internal static void Off() { _on = false; Shader.SetGlobalVector(From, Vector4.zero); }
@@ -41,15 +52,16 @@ namespace FFXU.Runtime.Cameras
         {
             if (_hooked) return;
             _hooked = true;
-            Shader.SetGlobalVector(Params, new Vector4(ThirdPersonView.SeeKeep, ThirdPersonView.SeeEdge, 0, 0));
+            Shader.SetGlobalVector(Params, new Vector4(ThirdPersonView.SeeKeep, ThirdPersonView.SeeEdge,
+                ThirdPersonView.SeeFloorUpMin, ThirdPersonView.SeeFloorUpMax));
             RenderPipelineManager.beginCameraRendering += (_, camera) =>
             {
                 bool mine = _on && !Suppressed && camera == _camera;
-                Shader.SetGlobalVector(From, mine ? _from : Vector4.zero);
+                Shader.SetGlobalVector(From, mine ? _frame.From : Vector4.zero);
                 if (mine && _logged < 3)
                 {
                     _logged++;
-                    Debug.Log($"ffx cameras: see-through for {camera.name}: from {_from}, to {_to}");
+                    Debug.Log($"ffx cameras: see-through for {camera.name}: from {_frame.From}, fwd {_frame.Fwd}, depth {_frame.Depth}");
                 }
             };
             RenderPipelineManager.beginContextRendering += (_, _) => { if (!_on) Shader.SetGlobalVector(From, Vector4.zero); };
