@@ -143,12 +143,24 @@ namespace FFXU.Runtime.UI.Formation
         }
 
         /// <summary>
+        /// Refreshes the post-commit hold gate when the game's state has moved on (even while the driver is idle,
+        /// e.g. after picking by mouse and cancelling by keyboard).
+        /// </summary>
+        public void Observe(FormationState? state)
+        {
+            if (!_lastWasCommit || state == null || !state.Open) return;
+            if (state.CtrlState != _commitCtrl || state.SwapFrom != _commitFrom || state.SwapTo != _commitTo)
+                _lastWasCommit = false;
+        }
+
+        /// <summary>
         /// Computes the next scan code to tap for <paramref name="state"/> (0: wait or finished).
         /// Enforces B29: returns 0 and clears whenever <paramref name="formationMenuOpen"/> is false or
         /// <paramref name="blocked"/> / <paramref name="playerActed"/> is true.
         /// </summary>
         public int NextScan(FormationState state, bool formationMenuOpen, bool blocked, bool playerActed, double now)
         {
+            Observe(state);
             if (_goal == GoalKind.None) return 0;
             if (blocked || playerActed || !formationMenuOpen || state == null || !state.Open
                 || state.RowCount <= 0 || now - _startedAt > 4.0 || _attempts > 24)

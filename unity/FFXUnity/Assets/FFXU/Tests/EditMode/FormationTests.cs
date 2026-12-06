@@ -493,6 +493,19 @@ namespace FFXU.Tests
             Assert.That(driver.ClickRow(1, pick0, 1.5), Is.True);
             Assert.That(driver.NextScan(pick0, true, false, false, 1.5), Is.EqualTo(FormationDriver.ScanDown),
                 "stale commit gate must not block a fresh mouse click after state moved on");
+
+            // Idle Observe() clears _lastWasCommit even when the player cancelled purely via keyboard while driver was idle.
+            driver.Reset();
+            var s0 = MakeState(new byte[] { 0, 1, 4, 3, 5 }, 3, 5, swapFrom: 0, swapTo: -1, ctrlState: 0x0e, update: 200);
+            Assert.That(driver.ClickRow(0, s0, 2.0), Is.True);
+            Assert.That(driver.NextScan(s0, true, false, false, 2.0), Is.EqualTo(FormationDriver.ScanConfirm));
+            // Driver is now idle; game transitions to 0x14, observed passively while idle, then keyboard cancels back to 0x0e.
+            var s1 = MakeState(new byte[] { 0, 1, 4, 3, 5 }, 3, 5, swapFrom: 0, swapTo: 0, ctrlState: 0x14, update: 203);
+            driver.Observe(s1);
+            s0.Update = 208;
+            Assert.That(driver.ClickRow(2, s0, 2.25), Is.True);
+            Assert.That(driver.NextScan(s0, true, false, false, 2.25), Is.EqualTo(FormationDriver.ScanDown),
+                "passive Observe() must clear stale commit gate after keyboard-only cancel");
         }
     }
 }

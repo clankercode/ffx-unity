@@ -76,6 +76,8 @@ namespace FFXU.Runtime.UI.Formation
             _panel = Ui.Panel(_layer, "formation-panel");
             _panel.pickingMode = PickingMode.Position;
             _panel.AddToClassList("formation-panel");
+            // Consume wheel events over the panel so scrolling never picks, swaps, or leaks behind the page.
+            _panel.RegisterCallback<WheelEvent>(e => e.StopPropagation());
 
             // ---- Header ----
             var header = new VisualElement { name = "formation-header" };
@@ -167,11 +169,12 @@ namespace FFXU.Runtime.UI.Formation
         private void RegisterSlotPointer(RowSlot slot)
         {
             // Hover highlights via CSS :hover only (never sends game inputs).
+            // Ignore double-clicks (clickCount > 1) so a rapid second click after a swap cannot bleed into 0x0e and re-grab.
             slot.Root.RegisterCallback<ClickEvent>(e =>
             {
                 if (e.pointerType == UnityEngine.UIElements.PointerType.mouse && e.button == 0)
                 {
-                    OnRowClick(slot.ModelRow);
+                    if (e.clickCount <= 1) OnRowClick(slot.ModelRow);
                     e.StopPropagation();
                 }
             });
@@ -224,6 +227,7 @@ namespace FFXU.Runtime.UI.Formation
                 if (_open) Hide();
                 return false;
             }
+            _driver.Observe(_state);
 
             bool classic = Looks.LiveLook.Classic;
             _layer.EnableInClassList("formation-classic", classic);
