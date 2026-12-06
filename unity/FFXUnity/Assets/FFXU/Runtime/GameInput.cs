@@ -18,6 +18,8 @@ namespace FFXU.Runtime
         private readonly Gamepad[] _pads = new Gamepad[4];
         private readonly PadState[] _sentPads = new PadState[4];
         private readonly PadVibration[] _sentVibration = new PadVibration[4];
+        private bool _syntheticPadActive;
+        private PadState _syntheticPadSent;
         private bool _mouseInside;
         private Vector2Int _mousePosition;
 
@@ -80,6 +82,25 @@ namespace FFXU.Runtime
         /// <summary>The action an own-mode key (by its scan code: E 0x12, Q 0x10, R 0x13, Tab 0x0f) sends instead of
         /// its binding (0: nothing, Tab), or -1 when the key is not one of them.</summary>
         internal static int OwnModeAction(int scan) => FfxuKeys.ModeAction(scan); // lane B54: the table's keys
+
+        // ---- lane B70 (click-to-move): synthetic analog left stick and field click take-over ----
+        /// <summary>Analog left stick (x right, y forward in active view frame, [-1, 1]) driven by click-to-move;
+        /// merged into pad 0 before <see cref="Turn"/> is applied. Any real key or pad input wins.</summary>
+        internal static Vector2 SyntheticStick;
+        /// <summary>Invoked right before polling mouse buttons so click-to-move can claim a field click before the game sees it.</summary>
+        internal static Action? BeforeMousePoll;
+        private static bool _withholdLeftMousePending;
+        /// <summary>Withholds mouse button 0 (left click) from the game until it is released.</summary>
+        internal static void WithholdLeftMouse() => _withholdLeftMousePending = true;
+        /// <summary>Whether the last <see cref="Poll"/> saw any real player key, real pad stick, or real pad button/trigger.</summary>
+        internal static bool LastPollHadRealKey { get; private set; }
+        internal static bool LastPollHadRealStick { get; private set; }
+        internal static bool LastPollHadRealPadButton { get; private set; }
+        /// <summary>Count of left-mouse button press transitions sent to the game (for click-takeover verification).</summary>
+        internal static int LeftMousePressesSent { get; private set; }
+        /// <summary>Synthetic pad-0 packets sent (review: a player who never clicks must send none, so slot 0 never
+        /// attaches and no device-arrival message reaches the game).</summary>
+        internal static int SyntheticPadPackets { get; private set; }
 
         /// <summary>What holds the player's input back now (lane B42's self-check and its log lines).</summary>
         internal string Describe()
@@ -262,6 +283,7 @@ namespace FFXU.Runtime
             Span<bool> down = stackalloc bool[256];
             down.Clear();
             bool chord = SpeedChord(keyboard);
+            bool anyRealKey = false;
             if (keyboard != null)
                 foreach (var key in keyboard.allKeys)
                     if (!OwnKey(key.keyCode) && ScanCode.Of(key.keyCode) is int source)
@@ -273,11 +295,13 @@ namespace FFXU.Runtime
                         _blockedKeys[source] &= key.isPressed;
                         if (canSend && key.isPressed && !_blockedKeys[source])
                         {
+                            anyRealKey = true;
                             int own = OwnModeKeys ? OwnModeAction(source) : -1;
                             int scan = own >= 0 ? own : ActionOf(UserSettings.Current, source, false);
                             if (scan is > 1 and < 256) down[scan] = true;
                         }
                     }
+            LastPollHadRealKey = anyRealKey;
             // lane B26: the player's own arrows (not the views' taps, merged below) turned into the game camera's frame
             if (Turn != TurnIdentity || OwnModeDrawn)
             {
@@ -364,6 +388,8 @@ namespace FFXU.Runtime
 
         public void ReleaseHeld(FfxGame game)
         {
+            SyntheticStick = Vector2.zero;
+            _withholdLeftMousePending = false;
             Array.Clear(_taps, 0, _taps.Length);
             Array.Clear(_queued, 0, _queued.Length);
             Array.Clear(_holdUntil, 0, _holdUntil.Length);
@@ -394,6 +420,12 @@ namespace FFXU.Runtime
             else if (_mouseInside) game.MouseExited();
             _mouseInside = inside;
             var physical = Mouse.current;
+            if (mouse != null) BeforeMousePoll?.Invoke();
+            if (_withholdLeftMousePending)
+            {
+                _withholdLeftMousePending = false;
+                if (physical?.leftButton.isPressed == true) _blockedMouse[0] = true;
+            }
             Button(game, 0, physical?.leftButton, inside);
             Button(game, 1, physical?.rightButton, inside);
             Button(game, 2, physical?.middleButton, inside);
@@ -409,11 +441,14 @@ namespace FFXU.Runtime
             bool down = active && pressed && !_blockedMouse[index];
             if (_mouseButtons[index] == down) return;
             _mouseButtons[index] = down;
+            if (index == 0 && down) LeftMousePressesSent++;
             game.MouseInput(new MouseEvent { Kind = MouseEvent.Button, ButtonId = index + 1, Pressed = down ? 1 : 0 });
         }
 
         private void PadPoll(FfxGame game, bool active)
         {
+            LastPollHadRealStick = false;
+            LastPollHadRealPadButton = false;
             for (int i = 0; i < _pads.Length; i++)
                 if (_pads[i] != null && !_pads[i].added)
                 {
@@ -429,8 +464,41 @@ namespace FFXU.Runtime
                 int i = Array.IndexOf(_pads, null);
                 if (i < 0) break;
                 _pads[i] = pad;
-                _sentPads[i] = new PadState { PacketNumber = 1 };
+                uint nextPacket = i == 0 ? unchecked(_syntheticPadSent.PacketNumber + 1) : 1u;
+                if (nextPacket == 0) nextPacket = 1u;
+                if (i == 0) _syntheticPadActive = false;
+                _sentPads[i] = new PadState { PacketNumber = nextPacket };
                 game.PadState(i, _sentPads[i]);
+            }
+            bool wantSynth = active && SyntheticStick.sqrMagnitude > 1e-6f;
+            if (_pads[0] == null)
+            {
+                if (wantSynth)
+                {
+                    var next = new PadState
+                    {
+                        ThumbLX = StickAxis(SyntheticStick.x),
+                        ThumbLY = StickAxis(SyntheticStick.y),
+                    };
+                    if (Turn != TurnIdentity) Cameras.CameraMath.TurnStick(ref next.ThumbLX, ref next.ThumbLY, Turn);
+                    if (!_syntheticPadActive || next.ThumbLX != _syntheticPadSent.ThumbLX || next.ThumbLY != _syntheticPadSent.ThumbLY)
+                    {
+                        next.PacketNumber = unchecked(_syntheticPadSent.PacketNumber + 1);
+                        if (next.PacketNumber == 0) next.PacketNumber = 1;
+                        game.PadState(0, next);
+                        SyntheticPadPackets++;
+                        _syntheticPadSent = next;
+                        _syntheticPadActive = true;
+                    }
+                }
+                else if (_syntheticPadActive)
+                {
+                    var neutral = new PadState { PacketNumber = unchecked(_syntheticPadSent.PacketNumber + 1) };
+                    if (neutral.PacketNumber == 0) neutral.PacketNumber = 1;
+                    game.PadState(0, neutral);
+                    _syntheticPadSent = neutral;
+                    _syntheticPadActive = false;
+                }
             }
             for (int i = 0; i < _pads.Length; i++)
             {
@@ -444,6 +512,16 @@ namespace FFXU.Runtime
                     _sentVibration[i] = vibration;
                 }
                 var next = active ? FilterPad(ReadPad(_pads[i]), ref _blockedPads[i]) : default;
+                bool realBtn = active && (next.Buttons != 0 || next.LeftTrigger != 0 || next.RightTrigger != 0);
+                bool realStick = active && (Math.Abs((int)next.ThumbLX) > 6000 || Math.Abs((int)next.ThumbLY) > 6000
+                    || Math.Abs((int)next.ThumbRX) > 6000 || Math.Abs((int)next.ThumbRY) > 6000);
+                if (realBtn) LastPollHadRealPadButton = true;
+                if (realStick) LastPollHadRealStick = true;
+                if (i == 0 && wantSynth && !realBtn && !realStick)
+                {
+                    next.ThumbLX = StickAxis(SyntheticStick.x);
+                    next.ThumbLY = StickAxis(SyntheticStick.y);
+                }
                 // lane B26: the d-pad and the left stick turned into the game camera's frame (Third and First person)
                 if (active && Turn != TurnIdentity)
                 {
@@ -459,6 +537,8 @@ namespace FFXU.Runtime
                 _sentPads[i] = next;
             }
         }
+
+        private static short StickAxis(float x) => (short)Mathf.RoundToInt(Mathf.Clamp(x, -1f, 1f) * (x < 0 ? 32768 : 32767));
 
         private static PadState FilterPad(PadState state, ref PadState barrier)
         {
