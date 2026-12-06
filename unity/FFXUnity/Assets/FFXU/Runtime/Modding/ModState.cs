@@ -86,7 +86,7 @@ namespace FFXU.Modding
     /// </summary>
     public sealed class BattleOutcome
     {
-        private bool _results, _partyDown, _partyUp;
+        private bool _results, _partyDown, _partySeen, _partyUp;
         private ulong _seen, _fell, _listed;
         private int _count;
 
@@ -94,7 +94,7 @@ namespace FFXU.Modding
         public void Battler(int index, bool enemy, bool down)
         {
             _count++;
-            if (!enemy) { _partyUp |= !down; return; }
+            if (!enemy) { _partySeen = true; _partyUp |= !down; return; }
             if ((uint)index >= 64) return;
             ulong bit = 1UL << index;
             _seen |= bit;
@@ -108,11 +108,11 @@ namespace FFXU.Modding
             if (results) _results = true;
             if (_count > 0)
             {
-                _partyDown = !_partyUp;
+                if (_partySeen) _partyDown = !_partyUp;
                 _fell |= _seen & ~_listed; // gone from the list mid-battle
             }
             _count = 0;
-            _partyUp = false;
+            _partySeen = _partyUp = false;
             _listed = 0;
         }
 
@@ -125,12 +125,85 @@ namespace FFXU.Modding
         public string Take()
         {
             bool enemiesDown = _seen != 0 && (_fell & _seen) == _seen;
-            string result = _partyDown ? "lost" : _results || enemiesDown ? "won" : "fled";
+            string result = _results ? "won" : _partyDown ? "lost" : enemiesDown ? "won" : "fled";
             Why = $"{result}: {Bits(_seen)} enemies seen, {Bits(_fell & _seen)} fell, results {(_results ? "shown" : "not shown")}, party {(_partyDown ? "down" : "up")}";
-            _results = _partyDown = _partyUp = false;
+            _results = _partyDown = _partySeen = _partyUp = false;
             _seen = _fell = _listed = 0;
             _count = 0;
             return result;
+        }
+    }
+
+    /// <summary>Tracks open menus ("pc", "esc", "main") across frames, including when FFXU's PC menu pauses updates.</summary>
+    public sealed class ModMenuTracker
+    {
+        private bool _pc, _esc, _main;
+
+        public bool Any => _pc || _esc || _main;
+
+        public void Reset() { _pc = _esc = _main = false; }
+
+        public void Seed(bool pc, bool esc, bool main) { _pc = pc; _esc = esc; _main = main; }
+
+        public void Update(bool pc, bool esc, bool main, ModHost host)
+        {
+            Step(ref _main, main, "main", host);
+            Step(ref _esc, esc, "esc", host);
+            Step(ref _pc, pc, "pc", host);
+        }
+
+        private static void Step(ref bool was, bool now, string name, ModHost host)
+        {
+            if (was == now) return;
+            was = now;
+            if (now) { host.Fire(ModEvent.MenuOpened, name); host.Fire(ModEvent.MenuOpen, name); }
+            else host.Fire(ModEvent.MenuClose, name);
+        }
+    }
+
+    /// <summary>Spots newly appeared battle damage numbers across snapshots, handling duplicate hits and high speeds.</summary>
+    public sealed class ModDamageTracker
+    {
+        private struct Seen
+        {
+            public int Battler, Value, Word, Colour, Age;
+            public bool Matched;
+        }
+
+        private readonly List<Seen> _prev = new List<Seen>(16);
+        private readonly List<Seen> _next = new List<Seen>(16);
+        private bool _seeded;
+
+        public void Reset() { _prev.Clear(); _next.Clear(); _seeded = false; }
+
+        public void BeginUpdate()
+        {
+            _next.Clear();
+            for (int i = 0; i < _prev.Count; i++) { var s = _prev[i]; s.Matched = false; _prev[i] = s; }
+        }
+
+        /// <summary>Records one live number (Age &lt; Life); true if this number is new since the last snapshot.</summary>
+        public bool Observe(int battler, int value, int word, int colour, int age, long deltaUpdates)
+        {
+            _next.Add(new Seen { Battler = battler, Value = value, Word = word, Colour = colour, Age = age });
+            int best = -1;
+            for (int i = 0; i < _prev.Count; i++)
+            {
+                var p = _prev[i];
+                if (p.Matched || p.Battler != battler || p.Value != value || p.Word != word || p.Colour != colour || p.Age >= age) continue;
+                if (best < 0 || p.Age > _prev[best].Age) best = i;
+            }
+            if (best >= 0) { var p = _prev[best]; p.Matched = true; _prev[best] = p; return false; }
+            if (!_seeded) return false;
+            long maxNewAge = deltaUpdates > 1 ? deltaUpdates + 1 : 2;
+            return age <= maxNewAge;
+        }
+
+        public void EndUpdate()
+        {
+            _prev.Clear();
+            _prev.AddRange(_next);
+            _seeded = true;
         }
     }
 }

@@ -360,7 +360,7 @@ namespace FFXU.Modding
                     {
                         var b = (Button)e;
                         b.text = item.Text;
-                        if (item.Color != 0) b.style.borderLeftColor = Rgba(item.Color);
+                        b.style.borderLeftColor = item.Color != 0 ? Rgba(item.Color) : Top;
                         break;
                     }
                     case ModItemKind.List: List(v, e, item); break;
@@ -438,8 +438,8 @@ namespace FFXU.Modding
                 x = at.X * root.layout.width - _safe.layout.x + v.Window.X;
                 y = at.Y * root.layout.height - _safe.layout.y + v.Window.Y;
             }
-            if (st.left.value.value != x) st.left = x;
-            if (st.top.value.value != y) st.top = y;
+            if (st.left.keyword != StyleKeyword.Undefined || st.left.value.value != x) st.left = x;
+            if (st.top.keyword != StyleKeyword.Undefined || st.top.value.value != y) st.top = y;
             return true;
         }
 

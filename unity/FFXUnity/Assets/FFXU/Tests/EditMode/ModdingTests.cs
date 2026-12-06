@@ -1218,11 +1218,69 @@ ffxu.on('item_got', function(name, count, kind) ffxu.log('item ' .. name .. ' ' 
             o.Battler(0, false, true); o.Battler(1, false, true); o.Battler(20, true, false); o.EndUpdate(false);
             o.EndUpdate(false);
             Assert.That(o.Take(), Is.EqualTo("lost"));
-            // won by the results screen, whatever the list says
+            // won by the results screen, whatever the list says (even if party is already cleared)
             o.Battler(0, false, false); o.Battler(20, true, false); o.EndUpdate(true);
+            Assert.That(o.Take(), Is.EqualTo("won"));
+            // fled: party escapes one by one and leaves the list while enemies are still listed standing (must not read "lost")
+            o.Battler(0, false, false); o.Battler(1, false, false); o.Battler(20, true, false); o.EndUpdate(false);
+            o.Battler(1, false, false); o.Battler(20, true, false); o.EndUpdate(false);
+            o.Battler(20, true, false); o.EndUpdate(false); // all allies fled, enemy still listed
+            o.EndUpdate(false);
+            Assert.That(o.Take(), Is.EqualTo("fled"));
+            // won with a results screen even if party fell on tear-down
+            o.Battler(0, false, true); o.Battler(20, true, true); o.EndUpdate(true);
             Assert.That(o.Take(), Is.EqualTo("won"));
             // nothing seen: fled (Take started each one clean)
             Assert.That(o.Take(), Is.EqualTo("fled"));
+        }
+
+        [Test]
+        public void MenuTrackerFiresOpenAndCloseForPcEscAndMain()
+        {
+            Write("m", @"
+ffxu.on('menu_open', function(w) ffxu.log('open ' .. w) end)
+ffxu.on('menu_close', function(w) ffxu.log('close ' .. w) end)", Toml2("m"));
+            var host = Load();
+            var tracker = new ModMenuTracker();
+            tracker.Seed(false, false, false);
+            tracker.Update(true, false, false, host);  // PC menu opens (even while updates pause)
+            tracker.Update(true, false, false, host);  // steady: no repeat
+            tracker.Update(false, false, false, host); // PC menu closes
+            tracker.Update(false, false, true, host);  // main menu opens
+            tracker.Update(true, false, true, host);   // PC menu opens over main
+            tracker.Update(false, false, true, host);  // PC menu closes back to main
+            tracker.Update(false, false, false, host); // main closes
+            tracker.Update(false, true, false, host);  // esc opens
+            tracker.Update(false, false, false, host); // esc closes
+            Assert.That(_services.Logs("m").GetRange(1, 8), Is.EqualTo(new[]
+            {
+                "open pc", "close pc", "open main", "open pc", "close pc", "close main", "open esc", "close esc",
+            }));
+        }
+
+        [Test]
+        public void DamageTrackerSpotsDuplicateHitsAndHighSpeedNumbers()
+        {
+            var d = new ModDamageTracker();
+            // Seed empty frame
+            d.BeginUpdate(); d.EndUpdate();
+            // First 9999 hit at age 0
+            d.BeginUpdate();
+            Assert.That(d.Observe(20, 9999, 0, 0, 0, 1), Is.True, "first hit fires");
+            d.EndUpdate();
+            // Next update: first hit ages to 1 (does not refire)
+            d.BeginUpdate();
+            Assert.That(d.Observe(20, 9999, 0, 0, 1, 1), Is.False, "continuing hit does not refire");
+            d.EndUpdate();
+            // Multi-hit: first hit ages to 3, second identical 9999 hit appears at age 0
+            d.BeginUpdate();
+            Assert.That(d.Observe(20, 9999, 0, 0, 3, 2), Is.False, "first hit continues");
+            Assert.That(d.Observe(20, 9999, 0, 0, 0, 2), Is.True, "second identical hit fires");
+            d.EndUpdate();
+            // High-speed (x8): 8 updates passed in one Unity frame, new hit first seen at age 6
+            d.BeginUpdate();
+            Assert.That(d.Observe(21, 500, 0, 0, 6, 8), Is.True, "high-speed new hit fires");
+            d.EndUpdate();
         }
 
         [Test]
