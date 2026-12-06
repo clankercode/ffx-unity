@@ -520,6 +520,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     fighters, Item pickups) read "(Classic look)" and are greyed. Does any switch still hitch?
     Result:
 
+74. **Operations menu: the description no longer covers the rows** (lane `ops-help`; landed b3e17b13; in the first
+    build after 059). Open Operations (`\`) and move down the list with the arrows or the wheel. The rows scroll inside
+    the box (thin bar on the right), the cursor's row stays in view, and the description sits in its own three-line
+    area under the rows, above the key hints. Long names and values ("Camera lock (Tab)", "Off: scenes take over")
+    wrap within their row instead of running under each other. Is any row hidden, cut or overlapped at your size?
+    Result:
+
 ## Done
 
 (None yet.)
