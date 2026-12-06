@@ -34,6 +34,8 @@ namespace FFXU.Runtime
         private TextureAnimations? _animations;
         private ClassicLibrary? _lib;
         internal TextureAnimations? Animations => _animations;
+        /// <summary>Lane B11: true while this room has 2D painted layers (so CutsceneCap stays off).</summary>
+        internal bool HasLayers => _layers.Count > 0;
         internal bool Ready(string level) => level == _ready;
         /// <summary>
         /// Lane B19: the layers of <paramref name="level"/> are still imported or read, or are read and not shown yet.
@@ -51,10 +53,21 @@ namespace FFXU.Runtime
         /// Exactly 1 at 16:9, wider than 1 (cropping sides to match 3D) below 16:9, narrower than 1 above 16:9.
         /// </summary>
         internal static float HorizontalScale(float windowAspect) =>
-            float.IsFinite(windowAspect) && windowAspect > 1e-4f ? PaintingAspect / windowAspect : 1f;
+            float.IsFinite(windowAspect) && windowAspect > 1e-4f ? Viewport.LayerScaleX(Viewport.For(windowAspect)) : 1f;
         /// <summary>The <c>_ffx_layer_window</c> global vector: (offsetY, scaleY, shiftX, shiftY).</summary>
         internal static Vector4 LayerWindow(GameStateView.CameraFrame c) => c.Squeezed
             ? new Vector4(.33333337f - 2 * c.Pan, 4f / 3, c.Shift.x, c.Shift.y) : new Vector4(0, 1, c.Shift.x, c.Shift.y);
+        /// <summary>
+        /// Lane B11: <see cref="LayerWindow"/> at <paramref name="windowAspect"/>. Narrower than 4:3 the 3D grows its
+        /// vertical field of view (Vert-, <see cref="Viewport"/>), so the painting's clip y (scale y and offset x) shrinks
+        /// by the same factor; from 4:3 up it is <see cref="LayerWindow"/> unchanged.
+        /// </summary>
+        internal static Vector4 LayerWindow(GameStateView.CameraFrame c, float windowAspect)
+        {
+            var w = LayerWindow(c);
+            float sy = Viewport.LayerScaleY(Viewport.For(windowAspect));
+            return new Vector4(w.x * sy, w.y * sy, w.z, w.w);
+        }
         /// <summary>The painting's horizontal clip-space edges (-scaleX + shiftX, +scaleX + shiftX).</summary>
         internal static (float LeftX, float RightX) PaintingBoundsNdcFromScale(float scaleX, float shiftX) =>
             (-scaleX + shiftX, scaleX + shiftX);
@@ -69,6 +82,16 @@ namespace FFXU.Runtime
             var (leftX, rightX) = PaintingBoundsNdcFromScale(scaleX, shiftX);
             return leftX > -1f || rightX < 1f;
         }
+        /// <summary>Lane B11: the painting's vertical clip-space edges (bottomY, topY) from <see cref="LayerWindow(GameStateView.CameraFrame, float)"/>.</summary>
+        internal static (float BottomY, float TopY) PaintingVerticalBoundsNdc(Vector4 window) =>
+            ((-1f + window.w) * window.y + window.x, (1f + window.w) * window.y + window.x);
+        /// <summary>Lane B11: true when side strips (Hor+) or top/bottom strips (Vert- below 4:3) are exposed outside the painting.</summary>
+        internal static bool NeedsFill(float windowAspect, Vector4 window)
+        {
+            if (NeedsSideFill(windowAspect, window.z)) return true;
+            var (bottomY, topY) = PaintingVerticalBoundsNdc(window);
+            return bottomY > -1f + 1e-4f || topY < 1f - 1e-4f;
+        }
         /// <summary>
         /// Maps a 2D layer PS2 pixel (<paramref name="px"/> in 0..512, <paramref name="py"/> in 0..448) to logical
         /// NDC, mirroring <c>ClassicSurface.hlsl</c>'s <c>FFX_LAYER</c> vertex block.
@@ -76,7 +99,7 @@ namespace FFXU.Runtime
         internal static Vector2 LayerToNdc(float px, float py, GameStateView.CameraFrame c, float windowAspect)
         {
             float scaleX = HorizontalScale(windowAspect);
-            var w = LayerWindow(c);
+            var w = LayerWindow(c, windowAspect);
             float x = (px - 256f) / 256f * scaleX + w.z;
             float y = (-(py - 224f) / 224f + w.w) * w.y + w.x;
             return new Vector2(x, y);
@@ -85,15 +108,9 @@ namespace FFXU.Runtime
         /// The 3D camera projection <see cref="StateView3D"/> builds for <paramref name="c"/> at
         /// <paramref name="windowAspect"/>, exposed here for mapping tests.
         /// </summary>
-        internal static Matrix4x4 Projection3D(GameStateView.CameraFrame c, float windowAspect, float near, float far)
-        {
-            float squeeze = c.Squeezed ? 4f / 3f : 1f;
-            float h = near * Mathf.Tan(c.FovY / 2f) / squeeze;
-            float w = h * windowAspect;
-            float dx = -c.Shift.x * w;
-            float dy = -(c.Shift.y * squeeze + (c.Squeezed ? c.OffsetY : 0f)) * h;
-            return Matrix4x4.Frustum(-w + dx, w + dx, -h + dy, h + dy, near, far);
-        }
+        internal static Matrix4x4 Projection3D(GameStateView.CameraFrame c, float windowAspect, float near, float far) =>
+            Viewport.Projection(Viewport.For(windowAspect), c.FovY, c.Squeezed ? 4f / 3f : 1f, c.Shift,
+                c.Squeezed ? c.OffsetY : 0f, near, far);
         private static float CurrentAspect()
         {
             if (StateView3D.ClassicCamera is { } cam && cam.pixelHeight > 0) return cam.aspect;
@@ -160,7 +177,7 @@ namespace FFXU.Runtime
             }
             float aspect = CurrentAspect();
             float scaleX = HorizontalScale(aspect);
-            var window = LayerWindow(c);
+            var window = LayerWindow(c, aspect);
             Shader.SetGlobalFloat("_ffx_layer_far", far * .99f);
             Shader.SetGlobalFloat("_ffx_layer_scale_x", scaleX);
             Shader.SetGlobalVector("_ffx_layer_window", window);
@@ -175,10 +192,11 @@ namespace FFXU.Runtime
                 r.enabled = on;
                 if (on) _visible.Add(r);
             }
-            if (_visible.Count > 0 && NeedsSideFill(aspect, c.Shift.x))
+            if (_visible.Count > 0 && NeedsFill(aspect, window))
             {
+                var (bottomY, topY) = PaintingVerticalBoundsNdc(window);
                 _sideFill ??= RoomSideFill.Create();
-                _sideFill?.SetActive(_visible, scaleX, window);
+                _sideFill?.SetActive(_visible, scaleX, window, bottomY, topY);
             }
             else _sideFill?.SetInactive();
         }
