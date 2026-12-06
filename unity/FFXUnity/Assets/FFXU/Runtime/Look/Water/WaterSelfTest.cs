@@ -155,7 +155,7 @@ namespace FFXU.Runtime.Looks.Water
                 // survey's pairs (the water runtime is not installed under the pinned Classic look)
                 if (!LiveLook.ClassicOnly) { Finish(false, "no water runtime"); yield break; }
                 if (_dir == null) { Finish(false, "the pinned Classic look has nothing to check: give --look=remastered"); yield break; }
-                if (ParseCam(GameSettings.Arg("water-cam")) is { } classicCam) world.CloseUp = classicCam;
+                if (world != null && ParseCam(GameSettings.Arg("water-cam")) is { } classicCam) world.CloseUp = classicCam;
                 HideUi();
                 yield return Frames(20, "classic-look");
                 yield return Shot("look-classic");
@@ -210,10 +210,13 @@ namespace FFXU.Runtime.Looks.Water
             yield return Grab(c => again = c);
             double changed = Changed(first, again);
             bool inverted = GL.invertCulling;
+            bool mirrorLeaked = Shader.GetGlobalFloat("_FfxuWaterMirror") > .5f;
             GameStateView.Frozen = false;
             Log(FormattableString.Invariant($"classic after the mirror: {changed:P2} of the picture differs from before it")
-                + (inverted ? "; the culling is still inverted" : ""));
+                + (inverted ? "; the culling is still inverted" : "")
+                + (mirrorLeaked ? "; _FfxuWaterMirror leaked" : ""));
             if (inverted) { Finish(false, "Classic after the mirror: the culling is still inverted"); yield break; }
+            if (mirrorLeaked) { Finish(false, "Classic after the mirror: _FfxuWaterMirror is still set"); yield break; }
             if (changed > .04) { Finish(false, FormattableString.Invariant($"Classic after the mirror: {changed:P0} of the picture changed")); yield break; }
 
             // ---- the switch -------------------------------------------------------------------------------------------
@@ -235,6 +238,7 @@ namespace FFXU.Runtime.Looks.Water
             }
             // F7: the live look (the setting stays on reflections)
             runtime.Override = null;
+            bool f7Checked = false;
             if (!LiveLook.Set(true, "water selftest")) Log("F7 check skipped: the look is pinned");
             else
             {
@@ -244,6 +248,10 @@ namespace FFXU.Runtime.Looks.Water
                 LiveLook.Set(false, "water selftest");
                 yield return Frames(3, "f7-back");
                 if (!AllKeyed(runtime) && runtime.Look != WaterLook.Classic) { Finish(false, "F7 back: the keyword did not come back"); yield break; }
+                if (plane != null && runtime.Look == WaterLook.ClearReflections && runtime.Method == WaterReflectionMethod.Planar
+                    && runtime.MirroredHidden != runtime.MirroredParts)
+                { Finish(false, "F7 back: the game's mirrored parts were not hidden again"); yield break; }
+                f7Checked = true;
                 Log("switch: Classic (setting and F7) restores the game's water the next frame, and the look again");
             }
 
@@ -300,7 +308,7 @@ namespace FFXU.Runtime.Looks.Water
             // ---- the cost ---------------------------------------------------------------------------------------------
             int cost = GameSettings.Int("water-cost", 0);
             if (cost > 0) yield return Cost(runtime, cost);
-            Finish(true, "water: switch, F7, x1/x2/x4" + (_dir != null ? ", pictures" : "") + (cost > 0 ? ", cost" : ""));
+            Finish(true, "water: switch" + (f7Checked ? ", F7" : "") + ", x1/x2/x4" + (_dir != null ? ", pictures" : "") + (cost > 0 ? ", cost" : ""));
         }
 
         /// <summary>
