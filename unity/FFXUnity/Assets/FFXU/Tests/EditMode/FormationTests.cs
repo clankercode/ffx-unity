@@ -186,6 +186,10 @@ namespace FFXU.Tests
             Assert.That(model.Rows[3].IsLocked, Is.True);
             Assert.That(model.Prompt, Does.Contain("Yuna"));
 
+            Assert.That(FormationModel.IsWeakHp(0, 500), Is.True, "0 HP is weak");
+            Assert.That(FormationModel.IsWeakHp(249, 500), Is.True, "strictly below 50% HP is weak");
+            Assert.That(FormationModel.IsWeakHp(250, 500), Is.False, "exact 50% HP is not weak (ms_calc_weak_level)");
+            Assert.That(FormationModel.IsWeakHp(251, 500), Is.False, "above 50% HP is not weak");
             Assert.That(FormationModel.CanSwapPair(state, 1, 2), Is.True);
             Assert.That(FormationModel.CanSwapPair(state, 0, 2), Is.False, "fixed member cannot swap");
             Assert.That(FormationModel.CanSwapPair(state, 1, 3), Is.False, "absent member cannot swap");
@@ -427,10 +431,52 @@ namespace FFXU.Tests
             Assert.That(view.RowElementForTest(0), Is.Not.Null);
             Assert.That(view.RowElementForTest(1), Is.Null);
 
+            // Story split: PartyMask = 1, ListMax2 = 7 (6 reserve/absent rows must all bind without dropping row 6).
+            byte[] splitFlags =
+            {
+                FormationState.PlyFlagJoin | FormationState.PlyFlagJoined,
+                FormationState.PlyFlagJoined, FormationState.PlyFlagJoined, FormationState.PlyFlagJoined,
+                FormationState.PlyFlagJoined, FormationState.PlyFlagJoined, FormationState.PlyFlagJoined,
+            };
+            var split = MakeState(new byte[] { 1, 0, 2, 3, 4, 5, 6 }, partyMask: 1, listMax: 1, swapFrom: 6, swapTo: -1, memberFlags: splitFlags);
+            view.RenderStagedForTest(split, snap, text, classic: true);
+            Assert.That(view.VisibleRowCount, Is.EqualTo(7));
+            Assert.That(view.RowElementForTest(6), Is.Not.Null, "6th reserve row (index 6) must be rendered");
+            Assert.That(view.RowElementForTest(6)!.ClassListContains("formation-row-selected"), Is.True);
+            Assert.That(view.RowElementForTest(6)!.ClassListContains("formation-row-locked"), Is.True);
+
             // Closed state hides cleanly.
             var closed = new FormationState();
             view.RenderStagedForTest(closed, snap, text, classic: false);
             Assert.That(view.Open, Is.False);
+        }
+
+        [Test]
+        public void DriverCommitGateBlocksBleedAndClearsAfterStateMovesOn()
+        {
+            var driver = new FormationDriver();
+            var pick0 = MakeState(new byte[] { 0, 1, 4, 3, 5 }, 3, 5, swapFrom: 0, swapTo: -1, ctrlState: 0x0e, update: 100);
+            Assert.That(driver.ClickRow(0, pick0, 1.0), Is.True);
+            Assert.That(driver.NextScan(pick0, true, false, false, 1.0), Is.EqualTo(FormationDriver.ScanConfirm));
+
+            // Rapid second click while snapshot still shows the pre-commit state (0x0e, 0, -1): held by commit gate!
+            pick0.Update = 106;
+            Assert.That(driver.ClickRow(0, pick0, 1.2), Is.True);
+            Assert.That(driver.NextScan(pick0, true, false, false, 1.2), Is.EqualTo(0), "commit gate must block bleed on stale pre-commit snapshot");
+
+            // State advances to 0x14 (pick0 accepted), then user cancels via keyboard back to (0x0e, 0, -1) within 1s:
+            var picked = MakeState(new byte[] { 0, 1, 4, 3, 5 }, 3, 5, swapFrom: 0, swapTo: 0, ctrlState: 0x14, update: 112);
+            Assert.That(driver.ClickRow(2, picked, 1.3), Is.True);
+            // Observe 0x14 -> clears _lastWasCommit so a subsequent hybrid cancel->mouse click won't stall.
+            int step = driver.NextScan(picked, true, false, false, 1.3);
+            Assert.That(step, Is.EqualTo(FormationDriver.ScanDown));
+
+            // Player cancels by keyboard -> back to (0x0e, 0, -1) at t = 1.5s (< CommitHoldSeconds after t=1.0).
+            Assert.That(driver.NextScan(pick0, true, false, playerActed: true, 1.45), Is.EqualTo(0));
+            pick0.Update = 120;
+            Assert.That(driver.ClickRow(1, pick0, 1.5), Is.True);
+            Assert.That(driver.NextScan(pick0, true, false, false, 1.5), Is.EqualTo(FormationDriver.ScanDown),
+                "stale commit gate must not block a fresh mouse click after state moved on");
         }
     }
 }

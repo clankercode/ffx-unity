@@ -284,8 +284,9 @@ pub fn observe(shared: &Arc<Shared>) {
             update: snap.update,
             ..FormationState::default()
         });
-        FORMATION_OPEN.store((s.flags & FLAG_OPEN) != 0, Ordering::Release);
+        let open = (s.flags & FLAG_OPEN) != 0;
         *newest().lock().unwrap_or_else(PoisonError::into_inner) = s;
+        FORMATION_OPEN.store(open, Ordering::Release);
     }));
 }
 
