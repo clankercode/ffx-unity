@@ -374,8 +374,11 @@ namespace FFXU.Runtime.UI
             if (Measure) { ticks = System.Diagnostics.Stopwatch.GetTimestamp(); bytes = System.GC.GetAllocatedBytesForCurrentThread(); }
             _bar.Tick(Time.unscaledDeltaTime);
             // a full Overdrive gauge breathes (the class swaps twice a second; USS transitions do the fade)
-            bool bright = (int)(Time.realtimeSinceStartup * 2) % 2 == 0;
-            foreach (var g in _gauges) g.Pulse(bright);
+            if (Shown && _gaugeActors.Count > 0)
+            {
+                bool bright = (int)(Time.realtimeSinceStartup * 2) % 2 == 0;
+                for (int i = 0; i < _gaugeActors.Count && i < _gauges.Count; i++) _gauges[i].Pulse(bright);
+            }
             if ((_bar.Rows > 0 || BattleData.Shared.View.List.Window == BattleMenuView.ChangeWindow)
                 && GameHost.Instance?.View.Current is { } s)
                 _portraits.Request(s, BattleData.Shared.View, Time.realtimeSinceStartupAsDouble);
