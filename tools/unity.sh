@@ -9,6 +9,7 @@ FFXU_LOCK_COMMAND="$0 $*"
 usage() {
     printf 'Usage: %s check|build win64|build linux64|test [EditMode|PlayMode [filter]]|csproj|quickbuild|settings|' "$0" >&2
     printf 'configure-splash|open\n' >&2
+    printf '       FFXU_BACKEND=il2cpp %s build linux64   (an IL2CPP player; the project stays Mono)\n' "$0" >&2
     exit 2
 }
 editor() {
@@ -83,6 +84,38 @@ sync_mirror() {
     [[ -n $head ]] && rm -rf "$head"
     printf 'Unity project is open elsewhere or a mirror was asked for: using %s\n' "$mirror" >&2
     project="$mirror"
+}
+# FFXU_BACKEND=il2cpp (lane B78). IL2CPP's Linux build compiles with Unity's pinned LLVM 15 and a glibc 2.35 sysroot,
+# which Unity's packages com.unity.toolchain.linux-x86_64-linux and com.unity.sdk.linux-x86_64 unpack into its
+# sysroot cache (~/.local/share/unity3d/cache/sysroots, or UNITY_SYSROOT_CACHE). The packages need a Hub sign-in and
+# rewrite the manifest, so the project doesn't list them: Assets/FFXU/Editor/Il2CppHostToolchain.cs points the build
+# at the payloads already in the cache (Unity's public Sysroot API; FFXU_IL2CPP_TOOLCHAIN, _LLVM, _SDK). They are
+# there once a project on this machine has had the packages (a signed-in editor adds them); without them, stop here.
+# This folder holds what that LLVM's ld.lld can't find on a newer distribution: libxml2.so.2 (Ubuntu 26.04 has
+# libxml2.so.16; lld only links against it, it reads no XML when linking a player).
+il2cpp_llvm=15.0.6_99c1b61e5651af630294cdd18fbd4d55900aad70f94c602c76b35989f0b571cf-1   # the packages' payload ids
+il2cpp_sdk=2.35-134_667fbfcff5dbe4cfa16c1c12d90c48cb2796fa258b226528939b1e36ed5aac21-1  # (version 1.1.1)
+il2cpp_host_toolchain() {
+    local dir="$scratch/il2cpp-toolchain" libs xml
+    local cache=${UNITY_SYSROOT_CACHE:-${XDG_DATA_HOME:-$HOME/.local/share}/unity3d/cache/sysroots}
+    local llvm="$cache/llvm-linux-x64/$il2cpp_llvm" sdk="$cache/linux-x86_64/$il2cpp_sdk"
+    if [[ ! -x $llvm/bin/clang++ || ! -x $llvm/bin/ld.lld || ! -d $sdk/x86_64-unity-linux-gnu/sysroot ]]; then
+        printf 'IL2CPP: Unity'"'"'s LLVM and Linux sysroot are not in %s.\n' "$cache" >&2
+        printf '  The packages com.unity.toolchain.linux-x86_64-linux and com.unity.sdk.linux-x86_64 1.1.1 put\n' >&2
+        printf '  them there (a signed-in editor); see docs/dev-tools.md, "An IL2CPP player".\n' >&2
+        exit 1
+    fi
+    rm -rf "$dir"; mkdir -p "$dir/lib"
+    libs=$(ldconfig -p)   # read whole: a pipe into grep -q/awk exit breaks under pipefail (SIGPIPE)
+    if ! grep -q 'libxml2\.so\.2 ' <<<"$libs"; then
+        xml=$(awk '/libxml2\.so\.[0-9]+ .*x86-64/ {print $NF; exit}' <<<"$libs")
+        [[ -n $xml ]] || { printf 'IL2CPP: no libxml2 on this machine (Unity'"'"'s ld.lld needs one).\n' >&2; exit 1; }
+        ln -s "$xml" "$dir/lib/libxml2.so.2"
+    fi
+    export FFXU_IL2CPP_TOOLCHAIN=$dir FFXU_IL2CPP_LLVM=$llvm FFXU_IL2CPP_SDK=$sdk
+    export LD_LIBRARY_PATH="$dir/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    printf 'IL2CPP toolchain: Unity'"'"'s LLVM %s and sysroot %s (from %s); compatibility libraries in %s\n' \
+        "${il2cpp_llvm%%_*}" "${il2cpp_sdk%%_*}" "$cache" "$dir/lib"
 }
 run_method() {
     local log="$scratch/unity-$1.log" status=0
@@ -651,6 +684,26 @@ main() {
                 pre_player_full=$(player_full_inputs_hash)
                 pre_player_scripts=$(source_cs_hash)
             fi
+            # FFXU_BACKEND=il2cpp (lane B78): this build only uses IL2CPP (BuildChecks.BackendForThisBuild); the
+            # project, every other build and tools/release.sh stay on Mono. Linux only: the Windows IL2CPP module
+            # isn't installed.
+            backend=${FFXU_BACKEND:-mono}
+            case $backend in
+                mono) ;;
+                il2cpp) [[ $2 == linux64 ]] || { printf 'FFXU_BACKEND=il2cpp: linux64 only.\n' >&2; exit 2; } ;;
+                *) printf 'FFXU_BACKEND=%s: use mono or il2cpp.\n' "$backend" >&2; exit 2 ;;
+            esac
+            export FFXU_BACKEND=$backend
+            if [[ $backend == il2cpp ]]; then
+                il2cpp_host_toolchain
+                # The editor saves ProjectSettings.asset with the IL2CPP backend while it builds, and
+                # BackendForThisBuild saves it again (Mono, with explicit IL2CPP fields) after: put the file back
+                # as it was, also when the editor dies mid-build, so a live tree or mirror never stays on IL2CPP
+                # for the next (Mono) build. Keep unity_exit's lock cleanup in the EXIT trap too.
+                settings_asset="$project/ProjectSettings/ProjectSettings.asset"
+                cp -p -- "$settings_asset" "$scratch/il2cpp-ProjectSettings.asset"
+                trap 'cp -p -- "$settings_asset" "$scratch/il2cpp-ProjectSettings.asset"; unity_exit' EXIT
+            fi
             case $2 in
                 win64)
                     run_method BuildWindows64 'build win64: Succeeded'
@@ -658,6 +711,14 @@ main() {
                     ;;
                 linux64)
                     run_method BuildLinux64 'build linux64: Succeeded'
+                    # IL2CPP leaves its generated C++ and symbols beside the player (hundreds of MB, not for
+                    # shipping): move them out of the player folder, so tools/test-box.sh (not published) sync copies only the player.
+                    for kept in "$FFXU_PLAYER_DIR"/linux64/*_BackUpThisFolder_ButDontShipItWithYourGame; do
+                        [[ -d $kept ]] || continue
+                        rm -rf "$FFXU_PLAYER_DIR/linux64-il2cpp-symbols"
+                        mv "$kept" "$FFXU_PLAYER_DIR/linux64-il2cpp-symbols"
+                        printf 'IL2CPP symbols and generated C++: %s\n' "$FFXU_PLAYER_DIR/linux64-il2cpp-symbols"
+                    done
                     stamp_project_files "$pre_editor_inputs"
                     if [[ -z $pre_editor_inputs ]]; then
                         # The live project may be re-saved by Unity (settings assets, ProjectSettings). Stamp what
