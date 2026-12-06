@@ -31,6 +31,7 @@ namespace FFXU.Runtime
         private static readonly double ReportGateMs = System.Math.Max(15.0, GateMs * 3.0);
         private enum Step { WaitField, SettleEdge, PauseEdge, Reference, Settle, OpenCold, AfterOpenCold, IdleCold, NavigateHome, Navigate, Close1, Settle2, OpenWarm, AfterOpenWarm, IdleWarm, Close2, SettleScale, OpenScaled, CloseScaled, SettleReport, ReportOpen, ReportWait, Done }
         private Step _step;
+        private readonly SelfTestProgress _stall = new("PcMenuBench");
         private int _frames, _pressFrame = -1, _nav, _edgeCount, _reportReadyFrame = -1;
         private double _start, _baseline, _open0, _panel0, _pauseEdge, _reportStartedAt;
         private float _restoreScale = 1f;
@@ -99,6 +100,13 @@ namespace FFXU.Runtime
                 _recent[_recentCount % Baseline] = m.LastFrameMs; _recentCount++;
             }
             _frames++;
+            if (_step == Step.WaitField)
+            {
+                if (_stall.Check(Time.realtimeSinceStartupAsDouble, (int)_step, 0, SelfTestProgress.BootStallSeconds, "the field, its models and the room map for the cold menu open"))
+                { Finish(false, _stall.Message); return; }
+            }
+            else if (_stall.Check(Time.realtimeSinceStartupAsDouble, (int)_step, Time.frameCount, "the PC-menu benchmark to advance"))
+            { Finish(false, _stall.Message); return; }
             switch (_step)
             {
                 case Step.WaitField:
