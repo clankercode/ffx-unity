@@ -33,6 +33,10 @@ namespace FFXU.Runtime.UI.Battle
         private const float LongTilt = 26f;
         private const float CompactPitch = 14f;
         internal const float TurnSeconds = 12f;
+        /// <summary>Names of the stage's own Unity objects, so a check can count the ones alive by name.</summary>
+        internal const string StageName = "FFXU spoils 3D stage";
+        internal const string AtlasName = "FFXU spoils 3D atlas";
+        internal const string PivotPrefix = "Spoil pivot ";
 
         private struct DrawCall
         {
@@ -308,7 +312,7 @@ namespace FFXU.Runtime.UI.Battle
         private void EnsureStage()
         {
             if (_stage != null) return;
-            _stage = new GameObject("FFXU spoils 3D stage") { layer = ShowcaseLayer };
+            _stage = new GameObject(StageName) { layer = ShowcaseLayer };
             _stage.hideFlags = HideFlags.HideAndDontSave;
             _commands ??= new CommandBuffer { name = "FFXU spoils 3D" };
             HideFromWorld();
@@ -341,7 +345,7 @@ namespace FFXU.Runtime.UI.Battle
             desc.msaaSamples = PortraitOutlineMask.ResolveMsaa(supportedMsaa, 4);
             _target = new RenderTexture(desc)
             {
-                name = "FFXU spoils 3D atlas",
+                name = AtlasName,
                 filterMode = FilterMode.Bilinear,
                 wrapMode = TextureWrapMode.Clamp,
                 hideFlags = HideFlags.HideAndDontSave,
@@ -381,7 +385,7 @@ namespace FFXU.Runtime.UI.Battle
                 bounds = ComputeBounds(model);
             }
 
-            var pivot = new GameObject("Spoil pivot " + slot.ModelName) { layer = ShowcaseLayer }.transform;
+            var pivot = new GameObject(PivotPrefix + slot.ModelName) { layer = ShowcaseLayer }.transform;
             pivot.gameObject.hideFlags = HideFlags.HideAndDontSave;
             pivot.SetParent(_stage!.transform, false);
             pivot.localPosition = bounds.center;
