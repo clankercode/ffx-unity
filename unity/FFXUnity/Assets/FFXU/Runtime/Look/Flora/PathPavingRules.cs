@@ -73,6 +73,12 @@ namespace FFXU.Runtime.Looks.Flora
         public const float MaxOvergrownNormalScale = .62f;
 
         /// <summary>
+        /// Lane B126: <see cref="ComputeIndoorFactor"/> threshold at or above which joint plants drop to zero.
+        /// Rooms below this threshold taper linearly from 1 (open outdoors) down to 0.
+        /// </summary>
+        public const float MaxJointPlantIndoorFactor = .85f;
+
+        /// <summary>
         /// Computes how enclosed/indoor a room is (0 = open outdoors, 1 = enclosed indoors) purely from geometry:
         /// whether the room has sky meshes (<see cref="SkyToggle"/>) and the fraction of its walk-mesh cells covered
         /// by opaque overhead ceilings (<paramref name="ceilingCoverage"/> in 0..1). No room lists.
@@ -81,6 +87,22 @@ namespace FFXU.Runtime.Looks.Flora
         {
             float c = Mathf.Clamp01(ceilingCoverage);
             return hasSky ? SmoothStep(.75f, .92f, c) : SmoothStep(.25f, .65f, c);
+        }
+
+        /// <summary>
+        /// Lane B126: room-level density multiplier (0..1) for <see cref="FloraJointPlants"/> (tufts, moss cushions
+        /// and crevice ferns in paving joints), derived purely from facts the foliage worker already computes:
+        /// non-natural rooms (towns, boardwalks, ships, lobbies, temples: <paramref name="naturalRoom"/> == false)
+        /// and enclosed indoor rooms (<paramref name="indoorFactor"/> &gt;= <see cref="MaxJointPlantIndoorFactor"/>)
+        /// get 0; open natural rooms (<paramref name="indoorFactor"/> == 0) stay at 1.0 unchanged; partly enclosed
+        /// natural rooms taper smoothly down toward 0. No room lists.
+        /// </summary>
+        public static float ComputeJointPlantDensityScale(bool naturalRoom, float indoorFactor)
+        {
+            if (!naturalRoom) return 0f;
+            float ind = Mathf.Clamp01(indoorFactor);
+            if (ind >= MaxJointPlantIndoorFactor) return 0f;
+            return Mathf.Clamp01(1f - ind / MaxJointPlantIndoorFactor);
         }
 
         /// <summary>
