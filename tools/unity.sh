@@ -330,6 +330,7 @@ dotnet_build_projects() {
 # unchanged produces a Runtime.dll that references UnityEditor.CoreModule and fails in a player.
 dotnet_build_player_assemblies() {
     local managed=$1 out=$2 obj=$3 defines_file=$4 dll base name file defs count=0 status=0 start=$SECONDS
+    local assembly_dir assembly_out target
     rm -rf -- "$out" "$obj"
     mkdir -p -- "$out" "$obj"
     for dll in "$managed"/*.dll; do
@@ -350,10 +351,28 @@ PY
             return 75
         fi
         count=$((count + 1))
+        # ProjectReferences receive global properties. A fixed IntermediateOutputPath for one top-level assembly
+        # therefore makes every referenced project share its obj directory, which MSBuild reports as a circular
+        # ResolveProjectReferences graph. Let MSBuild append its own project name instead, and give each top-level
+        # build a private bin/obj root. Only that top-level assembly is copied to out, so references cannot overwrite
+        # another assembly's output or leave it built with the wrong defines.
+        assembly_dir=$obj/$name
+        assembly_out=$assembly_dir/bin
         "$root/tools/capped.sh" nice -n 15 dotnet build "$file" --nologo --verbosity quiet \
             --disable-build-servers -maxcpucount:1 -p:LangVersion=9.0 -p:DefineConstants="${defs//;/%3B}" \
-            -p:OutputPath="$out/" -p:IntermediateOutputPath="$obj/$name/" -p:BaseIntermediateOutputPath="$obj/$name/" \
+            -p:OutputPath="$assembly_out/\$(MSBuildProjectName)/" \
+            -p:BaseIntermediateOutputPath="$assembly_dir/obj/\$(MSBuildProjectName)/" \
+            -p:IntermediateOutputPath="$assembly_dir/obj/\$(MSBuildProjectName)/" \
             || { status=$?; break; }
+        target=$assembly_out/$name/$name.dll
+        if [[ ! -f $target ]]; then
+            printf 'Player dotnet build did not produce %s.\n' "$target" >&2
+            return 1
+        fi
+        cp -f -- "$target" "$out/$name.dll" || return 1
+        if [[ -f $assembly_out/$name/$name.pdb ]]; then
+            cp -f -- "$assembly_out/$name/$name.pdb" "$out/$name.pdb" || return 1
+        fi
     done
     if (( count == 0 )); then
         printf 'No player managed assemblies matched the generated projects.\n' >&2
@@ -546,8 +565,8 @@ try_scripts_only_build() {
     fi
     for dll in "$out"/FFXU.*.dll; do
         [[ -f $dll ]] || continue
-        if grep -aq 'UnityEditor.CoreModule' "$dll"; then
-            printf 'Scripts-only build: %s still references UnityEditor.CoreModule; refusing to patch the player\n' "${dll##*/}" >&2
+        if grep -aq 'UnityEditor' "$dll"; then
+            printf 'Scripts-only build: %s still references UnityEditor; refusing to patch the player\n' "${dll##*/}" >&2
             return 1
         fi
     done
