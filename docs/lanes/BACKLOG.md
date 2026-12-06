@@ -493,6 +493,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## World and movies
 
+- **Kilika's dark-blue band across the sea** (map 46 `ptkl13`; found by B115's review, 2026-12-07; also on 067 and
+  ffxu-dev, in both looks and with every Water setting). A solid RGB(26, 34, 114) band is the camera's clear colour
+  showing through a gap between the straight far edge of the harbour water sheet (mesh 42, flat at y = 0.4,
+  x -171..189, z -11..109) and the curved rim of the scenery behind it. Find what the game draws there (sky dome, a
+  far sea mesh, or its own clear colour per room) and fix it for every room with such a gap, then run a census of
+  rooms whose clear colour shows. Pictures: `.scratch/landed/see-through-circle/review/kilika-blue-band.png`.
 - **Click to move and click to talk** (lane B70 `click-to-move`, agy; brief `docs/lanes/briefs/B70-click-to-move.md`).
   **Landed 17e8a56f** (owner check 72; Opus-high review fixed 1: a click-talk now presses Confirm only when the
   game's own talk check picks the clicked worker, else it stops with TalkRefused; after merging B74, every click,
@@ -718,6 +724,14 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
     texture-filtered skipping in `EffectDrawView`, not whole-effect skips.
   - Other looks, not wisps: Macalania's diamond motes, the Farplane's ribbons, the aurora curtains, Guadosalam's orbs.
   - A Settings › Graphics row for the fire (only `--fire=off` today).
+- **B113 relief-strength follow-ups** (landed 60d67be7; review `.scratch/relief-strength/REVIEW.md`, owner check 112):
+  - `FloraJointPlants` still scatters grass and fern tufts indoors (56 in klyt10, 1209 in bsyt00). Gate them by
+    `RoomIndoorFactor` / `NaturalRoom` for every room, with a census.
+- **B109 pyrefly-count follow-ups** (landed 77d3168e; review on `lane/pyrefly-count`, owner check 111):
+  - Optional CPU polish: Burst-compile `PyreSmoke.Build`/`EmitRibbon`. At the 192-fly cap the main thread is
+    8.67 ms mean but 10.68 / 12.48 ms p95/p99 on Mono.
+  - `FxSelfTest._gpuMeasured` collects samples from every memory-clock segment, not only the clock-filtered ones
+    `Tally()` uses.
 
 - **Strip the underwater screen texture; FFXU's own underwater effect instead** (owner, 2026-12-05). **Landed
   2e032c8** (review: land with follow-ups, 7afd9e1). Remastered hides the overlay in the Besaid fight and at Baaj and
@@ -802,8 +816,8 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   1. genk00 #91 (axis share .637, band share .136) still counts as a made floor: one real ground part gets no grass.
   2. The town gate `IsNaturalRoom` now calls bika03, guad06, mcfr13, ptkl06, ptkl16, nagi00 (Calm Lands) and mcfr00
      towns; check them with owner saves or a walk before changing the rule (RULES: fix the rule for every room).
-  3. R12's path detail leaves a hard-edged stippled patch on mihn00's ground in Remastered (developer save 32;
-     `--path-detail=off` removes it).
+  3. Done by B113 `relief-strength` (landed 60d67be7): mihn00's stippled patch went from 26.8k to 2.1k pixels with
+     the band-pass relief bake (owner check 112).
   4. klyt00 room setup with the rules on: 51.5-62.1 ms main-thread work vs 38.6-41.3 ms off, in the room's first
      0.6 s (once per room; cause not isolated).
   5. `--shot` with `--loadpack` writes black pictures (release 067 player).
