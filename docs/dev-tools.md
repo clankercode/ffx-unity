@@ -5,14 +5,19 @@
 - **F9** toggles display frame timings: the last 240 samples, FPS, mean, p50, p99, and worst. The line chart has guides at 6.25 ms (160 fps) and 10 ms (100 fps). The chart clips at 16.7 ms; the numbers do not.
 - **FFXU's own keys** (lane B54, `Runtime/FfxuKeys.cs`) are one table, listed on Settings › Controls in the **FFXU** column beside the game's **Gameplay** column, and rebindable there (saved as `FfxuKeyBindings` in `settings.json`; each column has its own Reset to defaults). Rebindable: Quick save F6, Settings F10, Game speed `[` `]`, FPS display `-`, Room map M (pad R3), Sound replacements F8, Skip a movie End, and the camera keys: Camera lock Tab, Confirm/Cancel/Field menu E/Q/R (Third and First person), Walk / fly W/A/S/D (Third, First and Free), Free camera down/up Q/E (the keys named are the defaults). Fixed: Esc (the way back from every screen, this page included), the `\` `\` double tap (a single tap is the game's), the Ctrl+Shift chords (speed and the scene skip) and the developer keys F9, F12 and `~` (the debug launcher). The conflict rule spans both columns: a key FFXU keeps from the game can't be a game action's or one of the game's extras (F1-F4, F5, A, Q, Home, End), and the reverse; camera keys share game keys (only their modes read them) but not each other's within the same mode. A refused key names the action holding it, and the capture goes on until another key or Esc. A rebound action's new key is kept from the game and its old key reaches the game again. `--bind=id:Key[,id:Key]` rebinds for one run, never saved and not checked for conflicts (ids: `quick-save`, `settings`, `speed-down`, `speed-up`, `fps`, `room-map`, `sound-replacements`, `skip-movie`, `camera-lock`, `own-confirm`, `own-cancel`, `own-menu`, `move-forward`, `move-left`, `move-back`, `move-right`, `free-down`, `free-up`; keys are the Input System's names: `K`, `PageUp`, `Minus`).
   - `--selftest-controls --devsave=7 --assume-focus [--controls-shot=DIR] [--bind=fps:KEY]` opens Settings › Controls with F10 (a picture of the page with `--controls-shot`), asks the FPS display's row for C (refused, naming Gameplay: Confirm), binds K and checks it was saved; with `--bind=fps:KEY` it leaves the page and uses the run's key. Back in play, through a virtual keyboard, `-` must no longer toggle the FPS display and the new key must, twice. Each step fails after 5 s without progress.
+- **Click to move** (lane B70, `Runtime/Field/ClickToMove/`): left click or single-finger short tap on the field floor casts a ray onto the open walk mesh, routes via A* + funnel, and feeds an analog left stick (`GameInput.SyntheticStick`, rotated by `GameInput.Turn` for Game, Third and First person). Holding left click drags/re-aims; hovering a talkable NPC, chest, save sphere or examine trigger (from read-only `ffxu_talk_targets`) outlines it and changes the cursor; clicking walks into talk range, faces it and confirms once, only if the game's own talk check would pick that worker from there (otherwise no Confirm: it would talk to whoever the game picks). Any key, stick, pad button, menu, loss of control, room change or ~1.1 s stall cancels the walk. Controlled by Settings › Controls › **Click to move** (default on; `--click-to-move=on|off`) and listed in the FFXU column as **Click to move / talk** (`Left click · Tap`, fixed). Free camera and mouse-locked Third/First person do not accept mouse clicks.
+  - `--selftest-click-move --devsave=N --assume-focus [--click-move-dir=DIR] [--clip] [--click-move-cost=S]` tests floor click + arrival, obstacle detour, mid-walk key cancellation, click-to-talk on a talkable NPC/object, and Third/First person camera-mode steering & locked-cursor refusal, saving step pictures (and a 60 fps walk clip with `--clip`) under DIR and measuring idle + walking main-thread work minus waits. Review stages first: the hover cost (the pointer sweeping the screen: controller time, native talk queries, at most one per game update), no synthetic pad packet before the first click (so no device-arrival message for a player who never clicks), and floor clicks under the operations menu, the debug launcher, F12's panel, the game's field menu (no walk; the game's own menu still gets the press) and a focused text field (B74's hotkey gate). Stage targets keep their paths out of the room's water (the highest level surface drawn with the Classic water shader), since Tidus swimming hands control to the game. `--click-move-pad` adds a virtual pad in slot 0: the walk is merged into it and its stick cancels the walk. Each step fails after 5 s without progress.
 - **Shift+F12** toggles compact field/battle state. **F12** opens the developer panel (also from the debug launcher, `~`). It captures game input while open and provides actor and snapshot views, developer-save and battle requests, and native speed. Hold and Next lock or refresh the view only: they do not stop or single-step the native game.
-- **`\` `\` (a double tap) opens the operations menu** in every build, and two more taps (or Esc, pad B, or a click on the X at its top right) close it. Its rows: the camera mode and the third-person distance, the game speed, Pause and Step one update (the native frame-boundary seams), Save now and Load (the Esc menu's Saves page), and toggles for the FPS HUD and the compact state view. ↑↓ (or W/S, the d-pad) pick a row, ←→ (A/D) change it, Enter (Space, pad A) applies it. While it is open the game gets none of the player's keys, mouse or pad; it does not hold the game (its Pause row does). One tap of `\` still reaches the game: only the press that completes a double tap is kept from it. While another screen holds the input (name entry, the Esc menu, the save screens, the room map, F12's panel) a `\` is that screen's: no tap counts and the menu doesn't open (a `\` typed into a name still types). Save now and Load refuse while the menu's Pause or the free camera holds the game: both wait for a native frame boundary. The game's default key table binds nothing to `\` (DIK 0x2b), so a single tap does nothing in the game unless the player bound `\` in Settings › Controls. A feature adds a row with one call, as for the Developer page: `OperationRows.Toggle("Section", "Name", get, set)` (also `Number`, `Choice`, `Button`, `Add`; `OperationRows.Say` puts a line under the rows). No map-jump row: the native map jump is switched off. The debug launcher (`~`, dev builds) opens it too.
+- **`\` `\` (a double tap) opens the operations menu** in every build, and two more taps (or Esc, pad B, or a click on the X at its top right) close it. Its rows: the camera mode and the third-person distance, the game speed, Pause and Step one update (the native frame-boundary seams), Save now and Load (the Esc menu's Saves page), and toggles for the FPS HUD and the compact state view. ↑↓ (or W/S, the d-pad) pick a row, ←→ (A/D) change it, Enter (Space, pad A) applies it. While it is open the game gets none of the player's keys, mouse or pad; it does not hold the game (its Pause row does). One tap of `\` still reaches the game: only the press that completes a double tap is kept from it. While another screen holds the input (name entry, the Esc menu, the save screens, the room map, F12's panel) a `\` is that screen's: no tap counts and the menu doesn't open (a `\` typed into a name still types). Save now and Load refuse while the menu's Pause or the free camera holds the game: both wait for a native frame boundary. The game's default key table binds nothing to `\` (DIK 0x2b), so a single tap does nothing in the game unless the player bound `\` in Settings › Controls. A feature adds a row with one call, as for the Developer page: `OperationRows.Toggle("Section", "Name", get, set)` (also `Number`, `Choice`, `Button`, `Add`; `OperationRows.Say` puts a line under the rows). No map-jump row: room warping lives on the Room Graph (`~` › Room graph, dev builds only). The debug launcher (`~`, dev builds) opens it too.
 - **`~` opens the debug launcher** (lane B44; dev builds only, as F12): a start menu of the debug features, at the lower left in the operations menu's style, a name and one line each: Developer panel (F12), Operations menu (`\` `\`), Room map (M), FPS HUD (`-`), Frame times (F9) and the Test helper. ↑↓ (W/S, the d-pad) pick one, Enter (Space, pad A, a click) opens it; `~`, Esc, Backspace, pad B, the mouse's back button or the X at its top right close it. Choosing an entry closes the launcher and opens the feature on the next frame (the press that chose it never reaches it); a toggle (the FPS HUD, the frame times) flips in place and shows On/Off; an entry that can't open now (the room map outside the field) says why under the list. While it is open the game gets none of the player's keys, mouse or pad, and the keys still held when it closes stay away from the game until they are let go. It doesn't open over a screen that holds the input (name entry, the Esc menu, the save screens, the room map, F12's panel, the operations menu). `~` is the `` ` `` key, DIK 0x29: the game's default key table binds nothing to it, and it is a fixed row of `FfxuKeys` (greyed on Settings › Controls), kept from the game and reserved (no rebind of either column can take it). A feature adds its entry with one call, from where it is built: `LauncherEntries.Add("id", "Name", "One line.", open, canOpen)` (`canOpen` returns why not, or null), or `LauncherEntries.Toggle("id", "Name", "One line.", get, set)`.
 - **The test helper** (lane B44; from the launcher): a window of test shortcuts, with tabs along the top (←→ or Tab change the tab, ↑↓ pick a row, Enter runs it; Esc, `~` or the X close it). A tab is added with one call: `TestHelperTabs.Add(new MyTab())` (a `TestHelperTab`: a title, its rows, a line of help). A row may start a job (`TestHelper.Run`, one at a time): while it runs the helper lets go of the input (the game and its views run as for the player), the window shows what it is doing, Escape stops it, and a step that doesn't complete in its time is a red line in the window and an error in the player log (`ffx test helper: ...`). A job also fails as soon as the game stops updating for 5 s, or a walk makes no progress for 5 s.
   - **Cloisters** (the first tab): the six Cloisters of Trials, each with its state in the game's save (the trial done by the story value, as the native skip decides; the Destruction Sphere by its Anima bit in `g_SaveData + 0xc5c`), and for the chosen one: **Warp to it**, **Warp + skip (no Destruction Sphere)**, **Warp + skip (with Destruction Sphere)** and **Keep this cloister**. The heading says how a warp would get there now.
-  - **How a warp works.** First choice, a save pack: one given to the run (`--cloister-warp-pack=name:PATH[,name:PATH]`, read only) or one kept in FFXU's data folder (`debug/cloister-warps/<name>.pack`), loaded through the native save load (as the Saves page loads; the game takes it from free control in the field). It lands exactly where the pack was made, in a state the game itself saved. Otherwise the nearest developer save and a walk over the room's walk mesh (lane B38's routes and walker, confirming dialogs on the way): Kilika from save 18, Djose 46, Macalania 58, Bevelle 71, Zanarkand 98. On arrival the warp keeps a pack of the room, so the next warp there is a load. Besaid has no developer save on the way (saves 8 and 9 are at story 134 and 200; the cloister needs 154-163): stand in its first room once from your own save and choose Keep this cloister. Not the native map jump: it stays off (`ffxu_request_map_jump` refuses) because nothing checks that a jump is safe from the current field, battle or event state; a load or a walk only reaches states the game made itself. The kept packs are made by the player's own game in their data folder and are never shipped.
+  - **How a warp works.** First choice, a save pack: one given to the run (`--cloister-warp-pack=name:PATH[,name:PATH]`, read only) or one kept in FFXU's data folder (`debug/cloister-warps/<name>.pack`), loaded through the native save load (as the Saves page loads; the game takes it from free control in the field). It lands exactly where the pack was made, in a state the game itself saved. Otherwise the nearest developer save and a walk over the room's walk mesh (lane B38's routes and walker, confirming dialogs on the way): Kilika from save 18, Djose 46, Macalania 58, Bevelle 71, Zanarkand 98. On arrival the warp keeps a pack of the room, so the next warp there is a load. Besaid has no developer save on the way (saves 8 and 9 are at story 134 and 200; the cloister needs 154-163): stand in its first room once from your own save and choose Keep this cloister. Not the native map jump: `ffxu_request_map_jump` (used by the Room Graph) sets no story flag itself (only the target room's own event runs), so a cloister warp still uses a save pack or a walk to reach a state the game made itself. The kept packs are made by the player's own game in their data folder and are never shipped.
   - **The skips** are the cloister skip's own (`CloisterView.PickChoice`, the offer panel's choices 1 and 2), and the job checks the game after: the room left, the story at or past the trial's done value, the speed back at 1×, and the Anima bit set with the sphere (no other bit changed) or the bits unchanged without it. A trial already done in the save, or "with sphere" where the panel greys it, fails at once with the reason.
   - `--selftest-debug-launcher --devsave=7 --language=en --assume-focus [--launcher-cloisters=besaid,macalania] [--cloister-warp-pack=besaid:PATH] [--launcher-shots=DIR]` presses `~` on a virtual keyboard (the launcher must open and hold the input, list its six entries, close on a second `~` and give the input back, and open again on a third), chooses Test helper, shows the Cloisters tab, and runs Warp + skip (with Destruction Sphere, or no Destruction Sphere when suffixed with `:no-sphere`, e.g. `kilika:no-sphere`) for each cloister listed, checking the bits as above (the next warp starts from wherever the game then stands: Besaid's skip ends in the Valefor scene and movie). Pictures with `--launcher-shots`: `launcher.png`, `helper-cloisters.png`, `after-<name>.png`. Each step fails after 5 s without progress; the run after `--selftest-timeout` (420 s). Besaid needs a pack (`--cloister-warp-pack`, a copy in the run's own folder, used through that run's data folder and deleted after); without one its warp must refuse at once with a red line, and the check expects that.
+- **Room graph and room warp** (lanes B64/B66/B72; `~` › **Room graph**, dev builds only, `Runtime/Debug/RoomGraph/README.md`): full-screen graph of Spira's field rooms linked by script exits, usable with mouse, keyboard, or gamepad. Opening the graph selects the current room (ring + hover card); arrows/WASD/D-pad/left stick pick the nearest room within ±45° across regions while following near the edge, right stick pans, triggers or PageUp/PageDown (numpad `+`/`-`) zoom around the selection (`-` stays the FPS display's key), `F`/pad West fits all, `C`/pad RB centres on the current room (R3 stays the room map's), and `/` or pad North focuses search (`↓`/`↑` walk matches, Enter/pad South jumps, Esc/pad East cancels). Enter/Space/pad South (or a click) pins the details card with a **Warp here** button (plus an entrance picker only when script exits know more than one entrance for that room; otherwise entrance 0) and a notice that the room's own event runs as if you walked in and can change story progress (the jump sets no story flag itself, but save 7 to Kilika port, 139, runs its arrival scene and moves story progress from 118 to 292; the only undo is a save from before the warp, since the game rewrites its autosave on arrival). On the card, `↑`/`↓` walk the entrance picker (`←`/`→` cycles), **Warp here**, and exit links (Enter/pad South applies); Esc/pad East unpins the card and a second Esc/pad East closes the graph. The bottom hint strip updates for the current state (graph / card / search) and last input device (`ButtonGlyphs`). Moving the mouse hands selection back to hover. `ffxu_map_jump_check` greys the button with the refusal reason whenever a jump is unsafe (paused, title/main menu, battle, movie, game menu, dialog/message window, room change in flight, no player field control, or an out-of-range/crash/hang/soft-reset room id). Pressing **Warp here** closes the graph, releases input at once, queues `ffxu_request_map_jump` (`AtelSetEventJump2` on the game thread at the frame boundary), and tracks arrival (room change within 10 s and leader control regained, or a red banner if stalled for 5 s).
+  - `--selftest-room-graph --devsave=7 --assume-focus [--room-graph-shots=DIR] [--graph-keys|--graph-pad]` checks the graph load/layout/cache/pan cost (default), keyboard-only selection/card/Warp/Esc×2 (`--graph-keys`), or virtual gamepad navigation, right-stick pan, trigger zoom, pad glyphs, card/Warp, and B×2 close (`--graph-pad`).
+  - `--selftest-room-warp --devsave=7 --assume-focus [--room-warp-shots=DIR] [--warp-keys|--warp-pad]` opens the Room Graph on Besaid beach, checks that refused room 3 fails both pre-check and `RequestMapJump` with its native reason, warps to Besaid village (`bsvr00`, map 17) and then to Luca Square (`luca01`, map 104; override with `--room-warp-second=MAP`), verifying arrival, picture capture, and leader movement control after each warp. `--warp-keys` runs a keyboard-only warp (`/` search → `↓` walk matches → `Enter` jump → `Enter` warp); `--warp-pad` runs a virtual gamepad warp (pad North search + East cancel, D-pad + South walk along card exits to map 17, South warp, arrival with leader control). `--room-warp-list=M1,M2,...` runs a matrix sweep of each listed map id from the chosen `--devsave=N` (reloading the save before each jump) and logs arrival, control, and any anomalies.
 - **Camera modes** (the operations menu's first row; kept for the session only, so a launch starts in Game):
   - **Game**: the game's camera, as always.
   - **Free**: the game is held at its frame boundary and gets no input; WASD move, Q/E go down/up, the mouse looks, the wheel narrows or widens the field of view (20° to 100°, eased; lane B41; also the menu's "Free camera field of view" row; entering Free starts from the game's), Shift is ×4; on a pad the left stick moves, the right stick looks, the triggers go down/up and L3 is fast. Leaving Free lets the game go on from the update it was held at, with its own camera.
@@ -108,6 +113,58 @@ Real-time shadows in the Remastered look (lane R7, `unity/FFXUnity/Assets/FFXU/R
 
 `--selftest-shadows --devsave=N --assume-focus` holds the game in each room and takes pictures with Off, Low and High at the same update (`shadow-shots/<room>-off|low|high.png` in the data folder), logs the room's light (`ffx selftest shadows: <room> ...: travel ... elevation ... strength ...`), and fails when a room with a strength above 0.05 changes fewer than 200 pixels. `--shadow-rooms=MAP,...` walks on to those map numbers (the room check's walker) and repeats there. `--shadow-walk=S` holds the forward key for S seconds in Third person with the view orbiting, every frame kept as a JPEG at a 60 fps cap (`shadow-shots/walk-<room>/`). `--shadow-cost=S` measures S seconds each of Off, Low, High and Off again, uncapped and held (`ffx shadows: cost` lines, `shadow-shots/cost.txt`): use it on an `--exclusive` GPU run.
 
+`--shadows-classic-map-only` (dev builds) counts only `FFXU/Classic/Map` materials as map casters, as before lane
+B65, so a planted room's props drop out after Shadows Off then On (`bsvr00`: 6 casters instead of 21). It exists
+for before-and-after pictures.
+
+## Opening campfire check
+
+`--selftest-intro-fire=DIR` (dev builds) starts a New Game, waits for the opening campfire and keeps four pictures
+(black credits, halfway fade, fire off, fire on). With `--intro-fire-bench=FILE` it then measures the fire off, on
+and off again (`--intro-bench-seconds=S` a phase, uncapped; use `--exclusive`): main-thread work minus waits, the
+render thread and the GPU (mean/p95/p99), as `ffxu intro-fire bench` log lines and JSON. `--intro-bench-reaches=56,30`
+measures the fire on once per firelight reach (lane B65; 56 is the old pass, 30 the default). `--fire-light-reach=N`
+sets the campfire's reach for a whole run.
+
+## Live look check
+
+F7 (or Settings › Graphics › Look) switches the whole game between the Classic and the Remastered look while playing
+(lane B67, `unity/FFXUnity/Assets/FFXU/Runtime/Look/README.md`, "Live look"). `--look=classic` or `--look=remastered`
+pins the look for a run; the sweep runs with `--look=classic`, so F7 can't switch it.
+
+`--selftest-live-look=DIR` (dev builds) proves the switch against the pinned looks. With the sweep's own hold
+(`--devsave=N --shot=FILE --hold-shot --hold-update=U --hide-actors`), at the held update it takes `start.png`, presses
+F7 on a virtual keyboard and takes the press frame (`press.png`) and the second frame after it (`after2.png`), then
+F7 again (`back-press.png`, `back2.png`). It fails when the press frame and the second frame differ (the switch took
+more than one frame), when the start and the way back differ (something wasn't restored), or when F7 changed a pinned
+run's picture. Run it three times per save, unpinned, `--look=classic` and `--look=remastered`, and compare the
+unpinned run's `press.png` with the Classic run's `start.png` (and `back2.png` with the Remastered one's) using
+`tools/compare-refs.py`.
+
+`--live-look-cost=N` (with `--selftest-live-look=DIR`, no hold) waits for the field (`--live-look-campfire`: the
+opening's campfire from a New Game), runs uncapped and presses F7 N times a second apart. `DIR/cost.txt` and
+`ffxu look cost:` lines give, per look and for the press frames, the player loop's work (the profiler's "Main
+Thread"), the main thread's frame time minus its named waits, the render thread and the GPU (mean, p95, p99, max; the
+GPU's worst of the press frame and the three after it, its timings arriving late), then every frame over 16 ms with
+its distance to the nearest press. Use an `--exclusive` GPU run. `--live-look-markers` (diagnosis, off by default)
+also logs the biggest main-thread profiler markers on the slow frames after a press.
+`--live-look-steady=S` instead holds the start look S seconds with no press and adds the memory in use at the end
+(process resident, Unity's own, the graphics driver's, managed); with `--look=classic` (nothing Remastered built) and
+unpinned with `--live-look-start=classic` (everything resident, switched off) it gives what keeping the Remastered
+parts loaded costs in Classic.
+
+### The wipe view (designed, not built)
+
+A dev-menu "Look wipe" that splits the screen at a draggable line, Classic left, Remastered right, needs both looks in
+one frame. The look is global state today: the `FFXU_SHADOWS` keyword, the foliage's shared-material swap, the
+effect capture's skip list and the pipeline asset's shadow and MSAA fields are per frame, not per camera. The design:
+a second camera that renders the world into a half-width target only while the wipe is open, with
+`RenderPipelineManager.beginCameraRendering` putting the Classic state in place for that camera (keyword off, the
+game's materials through a per-renderer `MaterialPropertyBlock`-free swap list, the classic effect mesh) and
+`endCameraRendering` putting the Remastered state back; a final pass composites the two at the line. Its cost is a
+second world render (about the Classic frame's GPU time again) and two material swaps per frame, which is why it
+waits for its own lane.
+
 ## Benchmarks
 
 Build a Linux player (`FFXU_UNITY_SOURCE=head tools/unity.sh build linux64`) and set `FFXU_GUI_ISOLATION` to the directory of the `isolating-gui-runs` skill. Then:
@@ -119,7 +176,25 @@ tools/bench.sh besaid-walk luca battle
 
 The runner uses a private 1920×1080 KWin session, Vulkan and a private data directory. It refuses software-rendered and wrong-resolution results. On a machine with a dedicated Agent desktop, `FFXU_BENCH_AGENT=1` permits fallback to that desktop. Do not run it on a desktop that lacks the dedicated Agent desktop. Set `FFXU_PLAYER_DIR` to use a different build root.
 
-Standalone options: `--bench=besaid|besaid-walk|luca|battle` and optionally `--bench-json=PATH`. A ready scene settles for 4 seconds, then records a 10-second VSync-off, uncapped window. JSON under `.scratch/b5/bench/` contains wall frame timing, budget misses, GC counts and available Unity counters. `-1` means the counter was unavailable, not that its cost was zero.
+Standalone options: `--bench=besaid|besaid-walk|luca|battle|field|summon` and optionally `--bench-json=PATH`. A ready scene settles for 4 seconds, then records a 10-second VSync-off, uncapped window. JSON under `.scratch/b5/bench/` contains wall frame timing, budget misses, GC counts and available Unity counters. `-1` means the counter was unavailable, not that its cost was zero.
+
+Lane B71 added:
+- **Scenes.** `field` measures whatever room `--devsave=N` opens (52 is kami01, a pre-rendered 2D room), with
+  `--bench-map=M` to wait for another map. `summon` needs `--devsave=N --battle=F,G,N`: it drives Yuna's Summon row and
+  starts the window once an aeon is drawn (B71 used `--devsave=12 --battle=34,0,0 --party=01000405ff020306`, Valefor).
+  `--bench-seconds=S` (at most 60) changes the window.
+- **The work, not the gap.** `main_work` runs from the end of `TimeUpdate.WaitForLastPresentationAndUpdateTime`
+  (Unity's frame-limit sleep and present wait) to the end of `PostLateUpdate`. `main_work_minus_present_wait` also
+  drops the main thread's `Gfx.WaitForPresentOnGfxThread`; cite that one. Each is
+  `{samples, mean, p50, p95, p99, max}` in ms, as are `render_thread`, `gpu_frame` and `frame_gap` (the time between
+  frames, only beside them).
+- **Update frames.** `work_update_frames` and `work_between_frames` split the work by whether the frame took a new
+  game update (30 a second).
+- **Other fields.** `gc_per_second` and `gc_alloc_kb_per_frame`. `slowest_frames` lists the 8 slowest frames with
+  every loop system and probe of at least 0.25 ms in them. Each `main_thread_costs` entry has its own `p99_ms`.
+- **BenchProbe.** `BenchProbe.Begin()`/`End(name, t)` (`Runtime/Debug/BenchSamples.cs`) times a named main-thread
+  span during a bench (reported as `probe/NAME`). The release player has no per-script profiler markers, so a
+  diagnosis wraps the suspects in probes in a scratch build and removes them after.
 
 ## Developer-save sweep
 
@@ -277,6 +352,59 @@ Background), within 15% (`ffx focus-audio:` lines in the log).
 tools/xleft.sh run --timeout 240 -- --devsave=7 --language=en --audio --selftest-focus-audio --selftest-timeout=200
 ```
 
+## In the background (lane B61)
+
+Settings › Display › "In the background": **Save power** (the default) or **Full speed**; `--background=full|save` for
+one run. With Save power, Unity's frame is paced down while the window isn't in front, and only the frame: the game runs
+on its own thread in the native core, its mix is pulled on Unity's audio thread, and the autosave is the game's, so game
+time, music, ambience, a movie's sound and the autosave keep their pace.
+
+- **Minimized or hidden:** the player loop runs at 10 Hz and draws one picture a second (`OnDemandRendering`; 30 Hz,
+  still one picture a second, while a movie is open, whose decoder Unity's frame paces).
+- **Minimized, the game's own draw (lane B69):** the native core stops its picture work too (`ffxu_set_hidden`: the
+  particle fills, mesh draws and shadow pass that feed the null device; docs/performance.md). Its update, clock, mix and
+  autosave run on. A save made while minimized keeps the last picture drawn in the same stretch of field play, up to
+  two pictures (about 2 s) old, as its thumbnail.
+- **Behind another window:** at most 30 fps, VSync off.
+- **Focused:** the player's frame limit and VSync, untouched. Coming back restores them in the same frame; no resolution
+  is changed, so there is nothing to flash, and the last picture stays up until the next one.
+
+`BackgroundPower` decides; `WindowWatch` reads the window's state on its own thread every 250 ms (100 ms while hidden):
+on X11 and XWayland a private xcb connection reads the window's `WM_STATE` (Iconic) and `_NET_WM_STATE_HIDDEN`, and the
+root's `_NET_ACTIVE_WINDOW`; on Windows `IsIconic` and the foreground window. A native Wayland window
+(`-force-wayland`, x-left's Vulkan runs) can't be read: there only Unity's focus counts, so minimized runs as
+"behind another window" (30 fps). Unity's focus counts too, but a "focus lost" throttles only after 0.5 s, never while
+the window system says the window is active, and never within 2 s of a key, click, pad button or stick in the window
+(the KDE focus flaps of lane B20). A frame limit or VSync another part of FFXU sets (a bench, a check) while focused
+becomes the pace to come back to. A "focus gained" or a key restores at once. Self-checks, benches and picture
+checks (`--look-bench`, `--map-bench`, `--screen-bench`, `--look-test`, ...), `--assume-focus` runs, the editor and
+batch mode never throttle unless the run passes `--background=` or
+`--selftest-background` (an unknown `--background=` value is ignored with a warning). The log's `ffx: background:` lines give each change.
+
+`--selftest-background --devsave=7 --language=en --frame-limit=90 [--background=full|save] [--background-seconds=S]
+[--background-sim]` (a windowed run on x-left, no `--assume-focus`) measures S seconds (30) each of focused, unfocused
+(focus lost through GameHost, the window system set to "another window active") and minimized (the player asks the
+window manager to iconify its own window, as `xdotool windowminimize` does, and the watch must see it; simulated when it
+can't, or with `--background-sim`; the PASS line says which), then restores it. Each phase (`ffx background: phase`)
+logs the process's CPU from `/proc/self/stat` (% of a core) and its busiest threads, frames and pictures a second, the
+main thread's work (less the limiter's sleep and the present wait), the render thread's and the GPU's time per drawn
+picture (the frame-timing counters or `FrameTimingManager`; "n/a" where the player has none, as OpenGL gives no GPU
+time), the game's update rate, update count and clock, the mix pulled a second, and the game's picture work (frames run
+hidden; fills, mesh draws and shadow passes skipped), with wall-clock stamps to match the GPU log. With Save power it
+fails when unfocused runs above 30 fps, minimized above 10 frames or 1.5 pictures a second, the game's update rate or
+clock moves more than 1% from focused while minimized (2% unfocused) or the mix more than 2%, underruns appear, the
+game doesn't skip its picture work on nearly every minimized update or skips any while shown, the first picture after
+the restore isn't the next
+frame, at the player's pace, within a frame time plus the focused phase's p99 frame work (at least 5 ms) of the change,
+or a real restore is seen later than 400 ms after asking. The PASS line names the minimize (real or simulated), the
+restore's delays, and whether the mix was checked (not under `--mute`, where the mix isn't pulled). With
+`--background=full` it only measures (the "before").
+
+```
+tools/xleft.sh run --timeout 300 -- --devsave=7 --language=en --frame-limit=90 --selftest-background
+tools/xleft.sh run --timeout 300 -- --devsave=7 --language=en --frame-limit=90 --selftest-background --background=full
+```
+
 ## Characters ready before a room shows
 
 A room is not shown until every character the game is drawing in it has its model (or the model failed, or 8 s have passed). The previous picture stays up meanwhile, and the loading screen, once its delay has passed, stays up with it. When those characters are already in the snapshot, the room shows on the same frame the map is ready. A map that was already loaded is ready before the event jump places anyone, so that entry waits a moment for them (at most about a second and a half) and then for their models. `--no-hold` is the old reveal, for comparison.
@@ -317,6 +445,40 @@ Run two player processes sequentially under `timeout` in private GUI isolation. 
 - `--selftest-sensor=scan --devsave=52 --battle=34,0,0 --party=03010504ff000206`: casts Kimahri's Scan, checks the Scan popup window, closes it, and checks that aiming at the scanned fiend afterwards shows HP, affinities, active status and help.
 
 Pictures go to `--sensor-shots=DIR` (under the data folder). Fails in about 5 s if updates freeze or an open menu stalls.
+
+## Battle cameras (lane B52)
+
+The game has no idle camera cycle: a battle's formation script switches on the lowest present actor's id and sets one
+static shot (one per aeon and a default for the party, which is last in the list), so the "ambient cameras" a battle
+has are those shots (Besaid's `bsil07_00`: nine). `Runtime/UI/Battle/BattleCameras.md` says how the native side reads
+them and how a pick is made.
+
+- `--battle-camera-trace` logs, per battle, the list once and every change of the shot showing (the pick, the eye, a
+  request waiting, a move under way).
+- **Battle camera controls** (Settings › Game, Off by default; `--battle-cameras=on|off` for a run): a small indicator at
+  the top middle of a battle ("Camera 3 / 9", "Camera · auto"); hovering or clicking it opens a slim bar with previous,
+  the camera's number and who it was made for, next and Auto. `.` and the pad's L3 step forward (Settings › Controls).
+  With the setting off nothing of the battle's cameras is read, written or drawn.
+- `--selftest-battle-cameras --devsave=7 --battle=6,0,0` (the flag turns the toolbar on) steps through every camera
+  twice, the first two steps through the key and the pad's L3 pressed on devices the check adds: the second time each is
+  checked against where it was learned, by the module, by the state API's camera and by the scene's. It then holds the last camera through one attack, checks the pick is back when the attack ends, sets auto
+  and checks the game's own camera returns, then that a step works again. `--camera-shots=DIR` saves a picture of each
+  camera and of the toolbar open (their names take `--camera-tag=NAME`); `--camera-clip=DIR` records every frame at
+  60 fps (`frames.csv` + JPEGs; encode with `ffmpeg -framerate 60`). Fails in about 5 s when a step or a window stalls
+  (40 s while a battle opens, a message window waits or an action plays).
+- `--camera-cost=SECONDS --devsave=7 --battle=6,0,0` (instead of the check's flag, and without `--battle-cameras`: it
+  switches the setting itself) measures what the toolbar costs in a battle that waits for a command: four phases (off, on,
+  on with the bar open, off again), each SECONDS uncapped, logging per phase the main thread's work (its time less its
+  waits), the render thread's and the GPU's, each as mean, p95 and p99 (`ffx camera-cost: ...`), then the toolbar's own
+  code per update and per frame. Run it on x-left with `--exclusive` and cite the run's `GPU during the run` line.
+
+```
+tools/xleft.sh run --timeout 170 -- --devsave=7 --battle=6,0,0 --language=en --assume-focus \
+  --selftest-battle-cameras --camera-shots=camera-shots --camera-tag=besaid6
+tools/xleft.sh run --timeout 170 -- --devsave=7 --battle=8,0,0 --language=en --assume-focus --width=960 --height=720 \
+  --look=classic --selftest-battle-cameras --camera-shots=camera-shots --camera-tag=garuda8-4x3
+tools/xleft.sh run --exclusive --timeout 200 -- --devsave=7 --battle=6,0,0 --language=en --assume-focus --camera-cost=8
+```
 
 ## Level import (editor only)
 
@@ -378,7 +540,9 @@ rules found. `--foliage-walk=20,41` walks on to those maps first (a picture pair
 the third-person camera for the pictures; `--foliage-clip=S` keeps every frame at a 60 fps cap for S seconds while
 the leader walks (`clip/0000.jpg`..., `ffmpeg -framerate 60`); `--foliage-cost=S` measures the look on against off,
 S seconds a phase, uncapped (use `--exclusive`). Fails when a Besaid room has no plant. See
-`Runtime/Look/Foliage/README.md`.
+`Runtime/Look/Foliage/README.md`. `--flora-seabed-log` (dev builds) prints one `ffx flora seabed:` line per
+seabed candidate part: its bounds, the water level, the normals, and the share of triangles that mirror about the
+water onto land above it (`reflection=True` parts get no sea plants, lane B65).
 
 ## Progress builds (`tools/release.sh`)
 
@@ -443,4 +607,58 @@ arrival of the walk.
 ```
 tools/xleft.sh --host x-boss run --headless --timeout 240 -- --devsave=7 --language=en --assume-focus \
   --selftest-battle-ui --battle=8,0,0 --battle-ui-aim-axes --battle-ui-stop-after-aim --aim-trace
+```
+
+## Lua mods (lane B62)
+
+Mods are documented in `docs/modding.md`. The run flags:
+
+- `--no-mods` turns the mod loader off for the run; `--mods` turns it on whatever Settings › Mods says.
+- Automated runs (any self-test, benchmark, shot or `--devsave` run, so the sweep too) have mods off unless they pass
+  `--mods` or `--selftest-mods`: a mod in a data folder never changes a test.
+- `--mods-dir=PATH` loads the mods of PATH instead of `<data>/mods`.
+
+`--selftest-mods=SAMPLES --devsave=7 [--battle=3,0,0] [--mods-cost=S]` checks the two samples on the game. SAMPLES is
+a folder holding `hello-ffxu` and `battle-log` (the repo's `samples/mods`, copied to the box). The check copies them
+into the run's own `<data>/selftest-mods` and loads that folder. It then checks, in order:
+
+1. both samples load and run;
+2. `hello-ffxu`'s panel shows the place, the party's HP, the speed and the update, and changes across two updates;
+3. an edit of its `main.lua` on disk shows in the panel within 1 s, and `battle-log` is not reloaded;
+4. the battle (default 3,0,0) gives `battle-log`'s start toast, and its end (the game's own boosters fight it,
+   Enter through the results) the end toast with the battle's length. Not 8,0,4 (Valefor and Garuda): it is Yuna's
+   summon tutorial and never ends under the boosters (its start toast does show).
+
+`--mods-cost=S` then measures S seconds each of mods off, on, off, on in the field with VSync off: the mods' own
+main-thread time and allocations per frame (the thread counter reads 0 on Unity's Mono; the frame's
+"GC Allocated In Frame" beside it), the frame's main-thread work minus present waits, the render thread and
+the GPU (mean, p95, p99), with the frame gap beside them. The lines go to the log and `<data>/mods-cost.txt`. Every
+step fails after 5 s with the game's updates standing still, the battle after 180 s.
+
+```
+box=$(tools/xleft.sh dir)   # host:path of the lane's folder on the box
+rsync -a samples/mods/ "$box/samples-mods/"
+tools/xleft.sh run --timeout 400 -- --devsave=7 --language=en --assume-focus --mute \
+  --selftest-mods="${box#*:}/samples-mods" --mods-cost=10
+```
+
+## Atel scripts viewer & live debugger
+
+The Atel script viewer and live debugger (`~` › **Atel scripts**, dev builds only; lanes B68 & B73, `unity/FFXUnity/Assets/FFXU/Runtime/Debug/AtelView/README.md`) shows the running room's (or battle's) Atel script, live VM workers, story-progress / storage-0 write watches, and opcode-`0x40` instruction breakpoints:
+
+- **Native exports (`native/include/ffx_unity_atel.h`, backed by carried patch `docs/upstream/ffx-script-debug-hooks.patch`):**
+  - `ffxu_atel_disasm(g, which, buf, cap)` disassembles the current running script (`which` empty/NULL) or a named map `.ebp`, monster (`m001`), or live controller (`ctrl:N`) into structured JSON with worker kinds, entry points, jump labels, decoded instructions, and native function names resolved via `FFX.exe` (`ffx_script::Natives`) and `symbols/ffx.sym`. Cached natively per script and dropped on room change.
+  - `ffxu_atel_workers(g, out)` shares the frame-boundary worker sampler with `atel_stall.rs` (`worker_offset` layout) and returns a compact binary `"ATLW"` snapshot of every worker across active controllers (entry, level, PC, code offset, opcode/operand, request/native wait state, and per-update PC movement).
+  - `ffxu_atel_watch_set(g, storage0_offset, width, target_value)` / `ffxu_atel_watch_clear(g)` arms or disarms a write watch on story progress (`0x0a00`, `g_SaveData + 0x0bec`, `u16`) or any storage-0 variable (`0x0000..0x0fff`, width 1/2/4, optional `becomes N`). Catches store opcodes (`0x20`/`0x21`/`0x23`/`0x24`), script native calls (`0x35`/`0x58`, resolving native symbol names), and non-Atel engine writes via a boundary diff.
+  - `ffxu_atel_bp_set(g, controller, code_offset)` / `ffxu_atel_bp_clear` / `ffxu_atel_bp_clear_all` manages opcode-`0x40` instruction breakpoints (up to 4 per controller via `ctrl + 0x64`), restoring every written byte byte-exact on clear, room change (`atel_remove_ctrl_work` + boundary check), and view close.
+  - `ffxu_atel_breaks_seq(g)` (zero-allocation poll token), `ffxu_atel_breaks_state(g, buf, cap)` (watch/breakpoint/hit JSON), `ffxu_atel_break_ack(g, hit_seq)`, and `ffxu_atel_block_checksum(g, controller, out_hash, out_len)`.
+  - **Off by default:** when the view is closed and no watch is armed, zero native calls or allocations run per frame and the VM/boundary hooks exit after relaxed atomic loads.
+- **Controls:** left pane lists workers (moved lit, waiting dimmed) and active **BREAKPOINTS (N/4)** (click to jump, `×` to clear); top bar has **Pause / Resume** (`Space`, held via `GameHost.HoldPause`), **Step 1** (`.`), **Follow** (`F`), **Search** (`/` or `Ctrl+F`), and the **Break on story change** / **becomes** / **S0+** watch bar; right pane shows the hit banner on a break (old → new value, controller, worker, entry, PC offset or native name, update number) and virtualized disassembly with clickable breakpoint gutter (`B`/`F9`, pad `Select`/`R3`). Works with mouse, keyboard, and gamepad (`Esc` or pad `B` closes) in both looks.
+- **Self-tests:**
+  - `--selftest-atel-view --devsave=7 --assume-focus [--battle=F,G,N] [--atel-shots=DIR] [--atel-cost=S]` checks the viewer, pause/step/resume, and closed/open cost.
+  - `--selftest-atel-breaks --devsave=7 --assume-focus --mute [--watch-devsave=6] [--breaks-shots=DIR] [--breaks-cost=S]` verifies zero unarmed closed polls, sets an opcode-`0x40` breakpoint on save 7, confirms the hit, steps 1 update, clears it and proves byte-exact script block restoration via checksum, then arms a story-progress watch, loads save 6 (Besaid arrival cutscene), confirms the watch hit with worker & PC (`111 -> 112`), captures hit pictures (`01-bp-hit.png`, `02-watch-hit.png`), resumes, disarms/closes, and optionally measures unarmed vs armed frame work.
+
+```
+tools/xleft.sh --host x-boss run --headless --timeout 150 -- --selftest-atel-view --devsave=7 --assume-focus --mute --atel-shots=atel-s7
+tools/xleft.sh --host x-boss run --headless --timeout 150 -- --selftest-atel-breaks --devsave=7 --assume-focus --mute --breaks-shots=breaks-s7
 ```

@@ -1,0 +1,83 @@
+// FFXU (lane B62, lua-mods): a mod's mod.toml.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.RegularExpressions;
+
+namespace FFXU.Modding
+{
+    /// <summary>
+    /// A mod's <c>mod.toml</c> (docs/modding.md): <c>id</c>, <c>name</c>, <c>version</c> and <c>api</c> are required;
+    /// <c>entry</c> (default <c>main.lua</c>) and <c>enabled</c> (default true) are optional, and a <c>[settings]</c> table
+    /// holds the mod's default settings. The id must be the mod's folder name.
+    /// </summary>
+    public sealed class ModManifest
+    {
+        /// <summary>The mod API this FFXU runs. A mod asking for a newer one is refused; older ones load.</summary>
+        public const int CurrentApi = 1;
+        public const string FileName = "mod.toml", DefaultEntry = "main.lua";
+        private static readonly Regex IdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
+
+        public string Id = "", Name = "", Version = "", Entry = DefaultEntry;
+        public int Api;
+        public bool Enabled = true;
+        public Dictionary<string, object> Settings = new Dictionary<string, object>(StringComparer.Ordinal);
+
+        /// <summary>Whether <paramref name="id"/> is a valid mod id (lowercase letters, digits, - and _; 64 at most).</summary>
+        public static bool ValidId(string id) => id != null && IdPattern.IsMatch(id);
+
+        /// <summary>Reads <paramref name="text"/>; null and <paramref name="error"/> when it is not a usable manifest for the
+        /// mod in folder <paramref name="folderName"/> (null skips the folder check).</summary>
+        public static ModManifest Parse(string text, string folderName, out string error)
+        {
+            Dictionary<string, object> toml;
+            try { toml = MiniToml.Parse(text); }
+            catch (MiniToml.ParseError e) { error = "mod.toml " + e.Message; return null; }
+            var m = new ModManifest();
+            error = Text(toml, "id", ref m.Id) ?? Text(toml, "name", ref m.Name) ?? Text(toml, "version", ref m.Version);
+            if (error != null) return null;
+            if (!ValidId(m.Id)) { error = $"mod.toml: id '{m.Id}' must be lowercase letters, digits, - or _ (64 at most)"; return null; }
+            if (folderName != null && m.Id != folderName) { error = $"mod.toml: id '{m.Id}' must be the folder's name ('{folderName}')"; return null; }
+            if (!toml.TryGetValue("api", out var api)) { error = "mod.toml: 'api' is missing (this FFXU runs mod API " + CurrentApi + ")"; return null; }
+            if (api is not long apiNumber) { error = "mod.toml: 'api' must be a whole number"; return null; }
+            if (apiNumber > CurrentApi) { error = $"mod.toml: the mod needs mod API {apiNumber}; this FFXU runs API {CurrentApi}"; return null; }
+            if (apiNumber < 1) { error = $"mod.toml: api {apiNumber} is not a mod API (the first is 1)"; return null; }
+            m.Api = (int)apiNumber;
+            if (toml.TryGetValue("entry", out var entry))
+            {
+                if (entry is not string entryText || entryText.Length == 0) { error = "mod.toml: 'entry' must be a file name in quotes"; return null; }
+                m.Entry = entryText;
+            }
+            if (!SafeScriptPath(m.Entry)) { error = $"mod.toml: entry '{m.Entry}' must be a .lua file inside the mod's folder"; return null; }
+            if (toml.TryGetValue("enabled", out var enabled))
+            {
+                if (enabled is not bool on) { error = "mod.toml: 'enabled' must be true or false"; return null; }
+                m.Enabled = on;
+            }
+            if (toml.TryGetValue("settings", out var settings))
+            {
+                if (settings is not Dictionary<string, object> table) { error = "mod.toml: 'settings' must be a [settings] table"; return null; }
+                m.Settings = table;
+            }
+            return m;
+        }
+
+        private static string Text(Dictionary<string, object> toml, string key, ref string into)
+        {
+            if (!toml.TryGetValue(key, out var value)) return $"mod.toml: '{key}' is missing";
+            if (value is not string text || text.Trim().Length == 0) return $"mod.toml: '{key}' must be text in quotes";
+            into = text.Trim();
+            return null;
+        }
+
+        /// <summary>A relative path to a .lua file that stays inside the mod's folder (no rooted path, no "..").</summary>
+        public static bool SafeScriptPath(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !path.EndsWith(".lua", StringComparison.Ordinal) || path.Length > 200) return false;
+            if (Path.IsPathRooted(path) || path.StartsWith("/") || path.StartsWith("\\") || path.Contains(":")) return false;
+            foreach (var part in path.Split('/', '\\'))
+                if (part.Length == 0 || part == "." || part == "..") return false;
+            return true;
+        }
+    }
+}

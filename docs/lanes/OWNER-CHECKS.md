@@ -416,6 +416,103 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     so. Cost at 1080p: SMAA +0.08 to +0.11 ms GPU, FXAA +0.03, MSAA 4× +0.12.
     Result:
 
+61. **Debug launcher › Room graph** (lane B64 `room-graph`; landed a0d029e; in the first build after 051). Press `~`,
+    then "Room graph": every room (329) as a dot in its region (23, laid out roughly as the world map), lines for the
+    exits between rooms (arrows where an exit only goes one way), your room marked in gold and centred. Drag to pan,
+    the wheel zooms, `F` fits all, `C` goes back to your room, type a place or map number in the search box; hover a
+    room for its exits, click it for details. The first open reads the game files for about half a second, then it
+    is cached. Say whether the regions sit where you expect them. Only exits a room's script names directly are
+    lines, so a few story jumps (the airship's destinations) are missing.
+    Result:
+
+62. **Fires, prop shadows and sea grass fixes** (lane B65 `look-fixes`; landed e9181c8; in the first build after
+    052). Remastered only. In Kilika's temple (developer save 18) the braziers show only the new flame, not the
+    game's flat card behind it. The opening campfire's light now reaches less far (cheaper by about 0.11 ms of GPU);
+    say if the rock or the party look darker than in 052. In the Besaid valley (`bsvr00`), Shadows Off then High
+    keeps the plants' shadows. In Kilika woods (save 15), no sea grass grows on the river's reflection.
+    Result:
+
+63. **Less power when minimized or behind another window** (lane B61 `background-power`; landed 68af256; in the
+    first build after 052). Settings › Display › "In the background": Save power (the default) or Full speed.
+    Minimize FFXU while it plays: the game, its clock and the music keep going, but Unity draws 1 frame in 10 and
+    the GPU goes nearly idle (25% → 0.5% busy on the test box); behind another window it runs at 30 fps. Click back:
+    full speed at once. The whole process still uses about 1.5 cores minimized (was about 2.4): most of that is the
+    game's own threads, which a native follow-up will quiet. Wayland sessions can't see a minimize (30 fps only).
+    **Updated** (lane B69 `hidden-power`, landed b521402, in the first build after 055): minimized now uses about
+    0.9 of a core (the game's own update and an ffx-host thread floor are most of it). Minimize in a battle while a
+    spell plays and restore: the effects should be there on the first frame back, and a save made while minimized
+    should show that room's picture.
+    Result:
+
+64. **Lua mods with live reload** (lane B62 `lua-mods`; landed 2e5c761; in the first build after 053). Settings ›
+    Mods › "Mods folder" opens `<data>/mods/`. Copy `samples/mods/hello-ffxu` (a panel with the party's HP) and
+    `samples/mods/battle-log` (toasts at each battle's start and end) from the repository into it; they appear on the
+    Mods page at once. Edit `hello-ffxu/main.lua` while playing and save: the panel changes within a second, with no
+    restart. Break it (a syntax error) and save: only that mod stops, its error shows on the Mods page, and the game
+    plays on; fix it and it comes back. Guide: `docs/modding.md`. The panel and toasts look as you'd like?
+    Result:
+
+65. **Battle camera picker** (lane B52 `battle-cameras`; landed bd923a3; in the first build after 053). Settings ›
+    Game › "Battle camera controls" (off by default). In a battle, press `.` or the pad's L3, or hover the small tab
+    at the top middle: a slim toolbar steps through the shots the game picks from while no one acts (7-9 a
+    formation), with Auto to give the camera back. An attack or a spell still plays its own camera, then returns to
+    your shot. Try a real pad's L3, and switch the setting off mid-battle (the game's camera should come back at once).
+    Result:
+
+66. **Room graph: Warp** (lane B66 `room-warp`; landed be47e9f; in the first build after 054). Use a save you don't
+    mind changing (a warp runs the room's own arrival event, which can move story progress, and the game autosaves on
+    arrival; loading an earlier save is the only undo). `~` › Room graph, click a room, then Warp on its card: you
+    arrive at its entrance with control. Try a room far ahead in the story, one in another region, and Warp with the
+    field menu open or in a battle (the button greys with the reason). Warp is mouse-only for now. Do the rooms you
+    land in work, and does the card say clearly what a warp changes?
+    Result:
+
+67. **Atel scripts view** (lane B68 `atel-view`; landed d3470ad; in the first build after 054). `~` › Atel scripts:
+    the room's script on the right (instructions with native names), its workers on the left (camera and actor
+    badges, the ones that moved lit, waiting ones dimmed), the live PC highlighted. Pause, then Step 1: one update
+    runs and the PCs move. Try it in a battle (the controller chips switch scripts), search (`/`, e.g. a native name
+    or `0x46`), keyboard, mouse and pad; Esc closes and the game plays on. Is it readable and useful?
+    Result:
+
+68. **Room graph by keyboard and pad** (lane B72 `graph-keys`; landed bdbfee3; in the first build after 055). `~` ›
+    Room graph: arrows (or the D-pad) move a selection ring between rooms, Enter opens the card, Tab/↓ walk its rows,
+    Enter on Warp warps. Right stick pans, triggers or PageUp/PageDown zoom, RB (R1) centres on the current room, `/`
+    (pad Y) searches: press `/`, type part of a name (say `bsvr`), ↓, Enter, then Enter on Warp. The hint line at the
+    bottom should match the device you last used. Does it feel quick, and can you reach the room you want?
+    Result:
+
+69. **Switch Classic / Remastered while playing** (lane B67 `live-look`; landed f2ef9bb; in the first build after
+    055). Press F7 anywhere (field, battle, the Esc menu, the field menu), or use Settings › Graphics › Look. The
+    whole picture flips on the next frame and the game keeps running: foliage, flora, shadows, fire, pyreflies,
+    underwater, anti-aliasing. Press it a few times in Kilika's woods and at the opening campfire. The first switch
+    to Classic can stutter once (about 24 ms); later ones shouldn't. Does Classic look like the original, and does
+    any part stay in the wrong look?
+    Result:
+
+70. **Hotkeys stay quiet while you type** (lane B74 `hotkey-capture`; landed 523c84bf; in the first build after
+    057). A test can't type on a real keyboard in the player, so this needs your hands. `~` › Room graph, press `/`,
+    type `m-` and press F9: the search should read `m-`, and the room map, FPS display and frame times should stay
+    put. Then Esc (leaves the search), Esc (closes the graph), M: the room map should open. Do the same in the Atel
+    view's search (`~` › Atel scripts) and in the game's name entry (rename an aeon or Tidus). Also hold a direction
+    through a room change: you should keep walking on the other side.
+    Result:
+
+71. **Atel breakpoints and a story-progress watch** (lane B73 `atel-breaks`; landed 127f74e1; in the first build
+    after 058). `~` › Atel scripts. Select a line and press B (or F9, pad Select/R3) to set a breakpoint on it: the
+    game pauses before that instruction runs, Step 1 goes on one instruction, Resume carries on. "Break on story
+    change" in the watch bar pauses when story progress changes (or becomes the value you type). F9 and R3 here must
+    not open frame times or the room map. Does it stop where you expect, and does the game carry on normally after
+    you clear the breakpoint?
+    Result:
+
+72. **Click to move and click to talk** (lane B70 `click-to-move`; landed 17e8a56f; in the first build after 058).
+    In the field, left-click (or tap) the ground: the leader walks there around walls and props. Hover a person or a
+    save sphere: it's outlined; click it to walk up and talk. A click over a menu (Esc, `~`, F12, the field menu)
+    doesn't walk, and nothing walks while you type in a text field. Your stick or keys take over at once. Try Besaid
+    village and a 2D room. Known: a click on the lagoon floor walks you into the water (the game takes over); clicking
+    an exit walks you out of the room. Does it go where you clicked, and does it ever talk to the wrong person?
+    Result:
+
 ## Done
 
 (None yet.)

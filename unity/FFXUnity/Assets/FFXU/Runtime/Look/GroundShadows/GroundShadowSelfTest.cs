@@ -104,7 +104,7 @@ namespace FFXU.Runtime.Looks
 
             if (!skipStills)
             {
-                if (GameSettings.ForceClassic) yield return CheckClassic();
+                if (Looks.LiveLook.Classic) yield return CheckClassic();
                 else yield return CheckRemastered();
                 if (_finish) yield break;
             }

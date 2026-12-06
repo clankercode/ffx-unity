@@ -1,0 +1,11 @@
+# A sample FFXU mod (docs/modding.md): a panel with the map, the party's HP and the game speed.
+id = "hello-ffxu"
+name = "Hello FFXU"
+version = "1.0.0"
+api = 1
+entry = "main.lua"
+enabled = true
+
+[settings]
+title = "Hello FFXU"
+show_mp = false

@@ -22,12 +22,14 @@ namespace FFXU.Runtime.UI
         private static readonly string[] ModeNames = { "Borderless", "Windowed", "Fullscreen" };
         // lane R3: the Developer page is the last category, in dev builds only (DeveloperPage.Available).
         internal static readonly string[] Categories = DeveloperPage.Pages(
-            new[] { "Display", "Graphics", "Audio", "Game", "Controls", "Interface" }, DeveloperPage.Available);
+            new[] { "Display", "Graphics", "Audio", "Game", "Controls", "Interface", "Mods" }, DeveloperPage.Available);
         /// <summary>The Developer page's index, or -1 in a build without it.</summary>
         internal static readonly int DeveloperPageIndex = DeveloperPage.Available ? Categories.Length - 1 : -1;
         /// <summary>Pages whose settings change the picture: the live scene shows behind them, not the still.</summary>
         private static readonly bool[] LivePreview = { true, true, false, false, false, false };
         internal const int DisplayPage = 0, GraphicsPage = 1, AudioPage = 2, GamePage = 3, ControlsPage = 4, InterfacePage = 5;
+        /// <summary>Lane B62: Settings › Mods (the Lua mods), after Interface and before the Developer page.</summary>
+        internal const int ModsPageIndex = 6;
         private const string FromCommandLine = "  (command line)";
         private const double SaveDelay = 0.5;
         private readonly ScrollView[] _pages = new ScrollView[Categories.Length];
@@ -140,31 +142,38 @@ namespace FFXU.Runtime.UI
             Choice(0, "VSync", () => OnOff(_prefs.VSync), _ => { _prefs.VSync = !_prefs.VSync; ApplyFrameLimit(Run()); }, "vsync");
             Choice(0, "Frame limit", () => _prefs.FrameLimit < 0 ? "Unlimited" : $"{_prefs.FrameLimit} fps", d =>
             { var caps = UserSettings.FrameLimits; _prefs.FrameLimit = caps[Cycle(Array.IndexOf(caps, _prefs.FrameLimit), d, caps.Length)]; ApplyFrameLimit(Run()); }, "frame-limit");
+            // lane B61 (background-power): minimized or behind another window, Save power paces Unity's frame down (read live)
+            Choice(0, "In the background", () => BackgroundPolicy.Label(BackgroundPower.FullSpeed),
+                _ => { if (BackgroundPower.CommandLineFullSpeed != null) return; _prefs.BackgroundFullSpeed = !_prefs.BackgroundFullSpeed; },
+                commandLine: BackgroundPower.CommandLineFullSpeed != null);
+            // lane B67 (live-look): the whole game's look, as F7; the frame after a step is already the other look
+            Choice(GraphicsPage, "Look", () => Looks.LiveLook.Label, _ => Looks.LiveLook.Toggle("Settings"),
+                commandLine: Looks.LiveLook.Pinned);
             // Below 100%: uses the active upscaler when Apply to == Movies and the game, otherwise plain bilinear stretch.
             Choice(1, "Render scale", RenderScaleText, d =>
             { _prefs.RenderScale = Mathf.Clamp(Mathf.Round((_prefs.RenderScale + d * 0.05f) * 20) / 20, 0.5f, 1); ApplyGraphics(Run()); }, "render-scale");
             Choice(1, "Glow", () => OnOff(_prefs.Glow), _ => { _prefs.Glow = !_prefs.Glow; RestoreGlow(); });
             // lane R1b: read every frame by the effects, so a change shows at the next death
-            Choice(1, "Pyreflies", () => Effects.Remaster.PyreflyLook.Label(_prefs), _ => _prefs.ClassicPyreflies = !_prefs.ClassicPyreflies, "pyreflies");
+            Choice(1, "Pyreflies", () => Effects.Remaster.PyreflyLook.Label(_prefs), _ => { if (Looks.LiveLook.Classic) return; _prefs.ClassicPyreflies = !_prefs.ClassicPyreflies; }, "pyreflies");
             // lane R6: read every frame by the foliage runtime, so a change shows at once
-            Choice(1, "Foliage", () => Looks.Foliage.FoliageRuntime.Label(_prefs), d => _prefs.Foliage = (Looks.Foliage.FoliageQuality)Cycle((int)_prefs.Foliage, d, 3), "foliage");
+            Choice(1, "Foliage", () => Looks.Foliage.FoliageRuntime.Label(_prefs), d => { if (Looks.LiveLook.Classic) return; _prefs.Foliage = (Looks.Foliage.FoliageQuality)Cycle((int)_prefs.Foliage, d, 3); }, "foliage");
             // lane R7: real-time shadows (Remastered); applied at once
-            Choice(1, "Shadows", () => Looks.ShadowSettings.Label((_run ?? Run()).Shadows, GameSettings.ForceClassic, GameSettings.Arg("shadows") != null), d =>
-            { if (GameSettings.ForceClassic) return; _prefs.Shadows = Cycle(_prefs.Shadows, d, 3); ApplyGraphics(Run()); }, "shadows");
+            Choice(1, "Shadows", () => Looks.ShadowSettings.Label((_run ?? Run()).Shadows, Looks.LiveLook.Classic, GameSettings.Arg("shadows") != null), d =>
+            { if (Looks.LiveLook.Classic) return; _prefs.Shadows = Cycle(_prefs.Shadows, d, 3); ApplyGraphics(Run()); }, "shadows");
             // lane R8: read every frame by the underwater look, so a change shows at once
-            Choice(1, "Underwater", () => Looks.Underwater.UnderwaterRuntime.Label(_prefs), _ => { if (GameSettings.ForceClassic) return; _prefs.Underwater = _prefs.Underwater == Looks.Underwater.UnderwaterLook.On ? Looks.Underwater.UnderwaterLook.Off : Looks.Underwater.UnderwaterLook.On; }, "underwater");
+            Choice(1, "Underwater", () => Looks.Underwater.UnderwaterRuntime.Label(_prefs), _ => { if (Looks.LiveLook.Classic) return; _prefs.Underwater = _prefs.Underwater == Looks.Underwater.UnderwaterLook.On ? Looks.Underwater.UnderwaterLook.Off : Looks.Underwater.UnderwaterLook.On; }, "underwater");
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
             { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });
-            // lane B63 (anti-aliasing): Remastered only; greyed out in Classic with reason
+            // lane B63 (anti-aliasing): Remastered only; "Off (Classic look)" in Classic, greyed when the run is pinned Classic
             bool aaCommandLine = Looks.AntiAliasing.AntiAliasingSettings.TryParse(GameSettings.Arg("aa"), out _);
             Choice(GraphicsPage, "Anti-aliasing",
-                () => Looks.AntiAliasing.AntiAliasingSettings.Label((_run ?? Run()).AntiAliasing, GameSettings.ForceClassic, false, Looks.AntiAliasing.AntiAliasingSettings.MsaaSupported),
+                () => Looks.AntiAliasing.AntiAliasingSettings.Label((_run ?? Run()).AntiAliasing, Looks.LiveLook.Classic, false, Looks.AntiAliasing.AntiAliasingSettings.MsaaSupported),
                 d =>
                 {
-                    if (GameSettings.ForceClassic || aaCommandLine) return;
+                    if (Looks.LiveLook.Classic || aaCommandLine) return;
                     _prefs.AntiAliasing = Looks.AntiAliasing.AntiAliasingSettings.Step(_prefs.AntiAliasing, d, Looks.AntiAliasing.AntiAliasingSettings.MsaaSupported);
                     ApplyGraphics(Run());
-                }, commandLine: aaCommandLine, enabled: !GameSettings.ForceClassic);
+                }, commandLine: aaCommandLine, enabled: !Looks.LiveLook.ClassicOnly);
             // lane B45 (upscalers): Settings > Graphics > Upscalers section
             SectionHeader(GraphicsPage, "Upscalers");
             Choice(GraphicsPage, "Upscaler", () => Run().Upscale.ShortName, d =>
@@ -219,6 +228,9 @@ namespace FFXU.Runtime.UI
                 _ => _prefs.AlwaysAtOne = !_prefs.AlwaysAtOne, "always-1x");
             // lane R5: read every game update, so it takes effect at once (bodies lying about are handed back)
             Choice(3, "KO'd fighters", () => _prefs.Ragdolls ? "Ragdoll" : "Classic", _ => _prefs.Ragdolls = !_prefs.Ragdolls, "ragdolls");
+            // lane B52 (battle-cameras): the battle camera toolbar, read by the battle's HUD every update, so it takes effect at once
+            Choice(3, "Battle camera controls", () => FFXU.Runtime.UI.Battle.BattleCameraBar.Forced is { } cameraForced ? OnOff(cameraForced) + " (this run)"
+                : OnOff(_prefs.BattleCameras), _ => _prefs.BattleCameras = !_prefs.BattleCameras, "battle-cameras");
             Choice(3, "Item pickups", () => PickupToasts.Forced is { } forced ? (forced ? "Toast" : "Classic message") + " (this run)"
                 : _prefs.ClassicPickups ? "Classic message" : "Toast", _ => _prefs.ClassicPickups = !_prefs.ClassicPickups, "pickups");
             // lane B33 (cloister-skip): Ask (default) offers the panel on entering an unfinished Cloister of Trials; Off hides it
@@ -240,6 +252,10 @@ namespace FFXU.Runtime.UI
             // lane B39 (first-person-turn): the leader faces where the First person view looks
             Choice(4, "First person turns the leader", () => OnOff(_prefs.FirstPersonTurnsLeader),
                 _ => _prefs.FirstPersonTurnsLeader = !_prefs.FirstPersonTurnsLeader);
+            // lane B70 (click-to-move): click/tap floor to walk, click NPC/object to talk
+            Choice(4, "Click to move", () => Field.ClickToMove.ClickToMoveController.Forced is { } clickForced
+                ? OnOff(clickForced) + " (this run)" : OnOff(_prefs.ClickToMove),
+                _ => _prefs.ClickToMove = !_prefs.ClickToMove, "click-to-move");
             BuildControlColumns();
             Choice(5, "Interface scale", () => Mathf.RoundToInt(_prefs.UiScale * 100) + "%", d =>
             { _prefs.UiScale = Mathf.Clamp(Mathf.Round((_prefs.UiScale + d * 0.05f) * 20) / 20, 0.8f, 1.3f); _ui.SetScale(_prefs.UiScale); });
@@ -251,6 +267,7 @@ namespace FFXU.Runtime.UI
                 int modes = Looks.MenuBackgroundSettings.ModeNames.Length;
                 PcMenuBackdrop.Settings.Mode = (Looks.MenuBackground)(((int)PcMenuBackdrop.Settings.Mode + d + modes) % modes);
             }, "menu-background");
+            BuildModsPage(); // lane B62
             if (DeveloperPageIndex >= 0)
             {
                 Looks.CausticGlassDeveloperRows.Register(() => PcMenuBackdrop.Settings);
@@ -511,6 +528,7 @@ namespace FFXU.Runtime.UI
             if (!RowAvailable(row)) return;
             row.Change(step);
             if (_binding == null) Persist(row.Audio == null);
+            if (_page == ModsPageIndex && _modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); return; } // lane B62
             // Only the changed page is re-read; bindings swap, so a binding change re-reads its whole page.
             Refresh(_page, false);
         }
@@ -519,6 +537,7 @@ namespace FFXU.Runtime.UI
             _game = game; _closeMenu = closeMenu;
             _run = UserSettings.Effective();
             if (DeveloperPageIndex >= 0 && _developerVersion != DeveloperPage.Version) { BuildDeveloperPage(); Refresh(DeveloperPageIndex, true); }
+            if (_modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); } // lane B62
             // Values that change outside the menu (Show FPS on '-', the window mode, bindings) are read once per open.
             for (int i = 0; i < _pages.Length; i++) Refresh(i, false);
             for (int i = 0; i < _audio.Count; i++) _audio[i].Refresh();
@@ -625,6 +644,7 @@ namespace FFXU.Runtime.UI
                 }
                 if (!ReferenceEquals(row.Button.text, row.Text)) row.Button.text = row.Text;
             }
+            if (page == ModsPageIndex) RefreshModNotes(); // lane B62
             if (page == _page) Highlight();
         }
 
@@ -745,6 +765,8 @@ namespace FFXU.Runtime.UI
                 new GameObject("FFXU window size") { hideFlags = HideFlags.HideAndDontSave }.AddComponent<WindowSizeKeeper>();
             var s = UserSettings.Effective();
             ApplyFrameLimit(s); ApplyWindow(RunDisplay); ApplyGraphics(s); ApplyAudio(s);
+            Looks.LiveLook.Changed -= OnLookChanged;
+            Looks.LiveLook.Changed += OnLookChanged;
             FpsHud.Visible = FpsHud.Visible || s.ShowFps;
             if (RunDisplay.ForcesMonitor && RunDisplay.Monitor != CurrentMonitor()) MoveWindow(RunDisplay.Monitor);
             // SetResolution writes Unity's screen prefs. Put the saved choice back so a command-line run does not
@@ -804,7 +826,8 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < displays.Count; i++) if (displays[i].Equals(current)) return i;
             return -1;
         }
-        private static void ApplyFrameLimit(UserSettings s) { QualitySettings.vSyncCount = s.VSync ? 1 : 0; Application.targetFrameRate = s.FrameLimit; }
+        // lane B61: through BackgroundPower, which keeps the player's pace for the window's return while it's in the background
+        private static void ApplyFrameLimit(UserSettings s) => BackgroundPower.SetPlayerPace(s.FrameLimit, s.VSync);
         private static void ApplyWindow(UserSettings s)
         {
             var saved = DisplayChoice.FromSaved(s.Width, s.Height, s.WindowMode, s.Monitor);
@@ -923,12 +946,32 @@ namespace FFXU.Runtime.UI
             Looks.AntiAliasing.AntiAliasingRuntime.SetOverride(mode, ApplyGraphics);
         }
 
+        /// <summary>
+        /// Lane B67: a look switch (F7 or the row) re-applies the pipeline fields the look decides (shadows, MSAA) on the
+        /// frame of the press. The runtime copy of the pipeline asset already exists in a run that can switch, so no
+        /// pipeline is made here.
+        /// </summary>
+        private static void OnLookChanged(bool classic)
+        {
+            ApplyGraphics(UserSettings.Effective());
+            if (Ui.Instance?.Pause?.Options is { } options) options.LookChanged(classic);
+        }
+
+        /// <summary>The setting follows the switch (saved when it settles, as a speed step is); the row shows it.</summary>
+        internal void LookChanged(bool classic)
+        {
+            if (_prefs.ClassicLook != classic) { _prefs.ClassicLook = classic; Persist(false); }
+            Refresh(GraphicsPage, false);
+        }
+
         private static void ApplyGraphics(UserSettings s)
         {
             _brightness = s.Brightness;
             Looks.Upscale.UpscalerRuntime.Apply(s.Upscale);
             // Render scale, Shadows, and MSAA apply to a runtime copy of the pipeline asset; post AA and game upscaling run in LookPasses.
-            if (Mathf.Approximately(s.RenderScale, 1) && !_pipelineCopied
+            // lane B67: a run whose look can switch keeps the runtime copy from the start, so a switch to Remastered
+            // (shadows, MSAA) never makes a new pipeline on the frame of the press
+            if (Mathf.Approximately(s.RenderScale, 1) && !_pipelineCopied && !Looks.LiveLook.Switchable
                 && !Looks.ShadowSettings.ChangesPipeline(s)
                 && !Looks.AntiAliasing.AntiAliasingRuntime.ChangesPipeline(s))
             {
@@ -1006,6 +1049,62 @@ namespace FFXU.Runtime.UI
             if (_prefs.Glow && GameHost.Instance?.View.Current is { } s) ClassicMaterials.SetLook(s.Look);
         }
 
+        // ---- lane B62 (lua-mods): Settings › Mods ----
+
+        // The page's rows are the "Lua mods" switch and what the mod loader (FFXU.Modding) put in ModsPage: one row per
+        // mod (on, off or error, with its last error on a line under it), Reload all and the folder. Rebuilt when the
+        // loader's rows change (ModsPage.Version), read like the other pages' rows otherwise.
+        private int _modsVersion = -1;
+        private Label _modsStatus;
+        private readonly List<(Func<string> Read, Label Label, string Shown)> _modNotes = new();
+
+        private void BuildModsPage()
+        {
+            int page = ModsPageIndex;
+            _modsVersion = ModsPage.Version;
+            bool keepRow = _page == page && _inRows;
+            int row = _row;
+            _pages[page].Clear(); _rows[page].Clear(); _modNotes.Clear();
+            Choice(page, "Lua mods", ModsSwitchText, _ => _prefs.Mods = !_prefs.Mods,
+                commandLine: GameSettings.Flag("no-mods") || GameSettings.Flag("mods"));
+            _modsStatus = Ui.Label(_pages[page], "ui-copy", ModsPage.Status);
+            foreach (var mod in ModsPage.Rows)
+            {
+                Choice(page, mod.Name, mod.Read, mod.Change);
+                if (mod.Note == null) continue;
+                var note = Ui.Label(_pages[page], "ui-copy", "");
+                note.style.color = new Color(1f, 0.62f, 0.55f);
+                note.style.marginLeft = 18;
+                note.style.display = DisplayStyle.None;
+                _modNotes.Add((mod.Note, note, null));
+            }
+            Ui.Label(_pages[page], "ui-copy", "Mods are Lua scripts in the mods folder of FFXU's data folder. They read the game's state, "
+                + "show a panel or a toast, and can change the game speed, pause or quick save. A broken mod stops alone; its error shows here.");
+            if (keepRow) { _row = Math.Min(row, Math.Max(0, _rows[page].Count - 1)); Highlight(); }
+        }
+
+        private string ModsSwitchText()
+        {
+            bool on = UserSettings.ModsForRun(_prefs.Mods, GameSettings.Arg, GameSettings.Flag, UserSettings.Automated);
+            if (on == _prefs.Mods) return on ? "On" : "Off";
+            return on ? "On (this run)" : "Off (this run)";
+        }
+
+        /// <summary>The status line and each mod's error line, rebuilt only when their text changed.</summary>
+        private void RefreshModNotes()
+        {
+            if (_modsStatus != null) Ui.Text(_modsStatus, ModsPage.Status);
+            for (int i = 0; i < _modNotes.Count; i++)
+            {
+                var (read, label, shown) = _modNotes[i];
+                string text = read();
+                if (ReferenceEquals(text, shown)) continue;
+                _modNotes[i] = (read, label, text);
+                Ui.Show(label, text != null);
+                if (text != null) Ui.Text(label, text);
+            }
+        }
+
         /// <summary>Per frame: a settled save, the Resolution row when the window size changes, and glow off when it is off (the cursor is <see cref="Ui"/>'s).</summary>
         private int _shownW = int.MinValue, _shownH;
         internal void Tick(bool open, double now)
@@ -1016,6 +1115,7 @@ namespace FFXU.Runtime.UI
             if (holdEnded) _rows[DisplayPage][0].Override = null;
             if (moved) { _shownW = Sizes.LiveWidth; _shownH = Sizes.LiveHeight; }
             if (open && (holdEnded || moved)) Refresh(DisplayPage, false);
+            if (open && _modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); } // lane B62
             if (_dirtySave && now >= _saveAt) FlushSave();
             if (!_prefs.Glow) Shader.SetGlobalVector(Glow, Vector4.zero);
         }

@@ -524,6 +524,44 @@ impl Classic {
         })
     }
 
+    /// Every field map in the map catalogue with its exits (the map numbers its event script
+    /// jumps to with constant arguments, without repeats) and the sorted unique entrance ids
+    /// targeted for each destination map:
+    /// `{"maps":{"70":[...],...},"entrances":{"70":[0,1,2],...}}`.
+    /// Read in one pass using each event's script path from `map_table()`, avoiding per-map
+    /// archive scans and thread spawns (lane B64; entrances added in lane B66). `None` without
+    /// the archive.
+    #[must_use]
+    pub fn all_map_exits(&self) -> Option<String> {
+        let o = lock(&self.open).clone()?;
+        let table = o.importer.map_table();
+        let mut by_map = serde_json::Map::new();
+        let mut entrances_by_map: std::collections::BTreeMap<u16, std::collections::BTreeSet<u8>> =
+            std::collections::BTreeMap::new();
+        for level in &table.levels {
+            for event in &level.events {
+                let mut to: Vec<u16> = Vec::new();
+                if let Ok(bytes) = o.importer.read(&event.script)
+                    && let Ok(container) = ffx_script::Container::parse(bytes)
+                {
+                    for (m, e) in ffx_import::exits::exits(&container.script) {
+                        if !to.contains(&m) {
+                            to.push(m);
+                        }
+                        entrances_by_map.entry(m).or_default().insert(e);
+                    }
+                }
+                by_map.insert(event.map.to_string(), serde_json::json!(to));
+            }
+        }
+        let mut by_entrance = serde_json::Map::new();
+        for (m, set) in entrances_by_map {
+            let list: Vec<u8> = set.into_iter().collect();
+            by_entrance.insert(m.to_string(), serde_json::json!(list));
+        }
+        Some(serde_json::json!({"maps": by_map, "entrances": by_entrance}).to_string())
+    }
+
     /// The map catalogue (`ffx_import::Importer::map_catalogue`) as JSON,
     /// with place names in `languages` (empty: all eight); `None` without
     /// the archive. The first call reads every event script (a few tenths
@@ -748,6 +786,86 @@ impl Classic {
         lock(&self.open)
             .clone()
             .map_or_else(Vec::new, |o| std::mem::take(&mut *lock(&o.done)))
+    }
+
+    /// Lane B68 (atel-view): the opened game folder (for `FFX.exe`'s native table).
+    #[must_use]
+    pub(crate) fn game_dir(&self) -> Option<PathBuf> {
+        lock(&self.open).as_ref().map(|o| o.game_dir.clone())
+    }
+
+    /// Lane B68 (atel-view): reads a raw file from the open classic archive.
+    pub(crate) fn read_archive(&self, path: &str) -> Result<Vec<u8>, String> {
+        let open = lock(&self.open)
+            .clone()
+            .ok_or_else(|| "classic archive is not open".to_string())?;
+        open.importer.read(path).map_err(|e| e.to_string())
+    }
+
+    /// Lane B68 (atel-view): resolves a field map number or event name to `(script_path, event_name, level, map, place)`.
+    #[must_use]
+    pub(crate) fn resolve_event_script(
+        &self,
+        map: u16,
+        event_name: &str,
+    ) -> Option<(String, String, String, u16, String)> {
+        let open = lock(&self.open).clone()?;
+        let table = open.importer.map_table();
+        let raw_name = event_name.rsplit('/').next().unwrap_or(event_name);
+        let needle = raw_name.trim_end_matches(".ebp");
+        let place_of = |place_index: Option<u16>| -> String {
+            place_index
+                .and_then(|idx| self.place_name("us", idx))
+                .unwrap_or_default()
+        };
+        for level in &table.levels {
+            for ev in &level.events {
+                if (!needle.is_empty() && ev.name.eq_ignore_ascii_case(needle))
+                    || (needle.is_empty() && ev.map == map)
+                {
+                    return Some((
+                        ev.script.clone(),
+                        ev.name.clone(),
+                        level.level.clone(),
+                        ev.map,
+                        place_of(ev.place_index),
+                    ));
+                }
+            }
+        }
+        if map != 0 {
+            for level in &table.levels {
+                for ev in &level.events {
+                    if ev.map == map {
+                        return Some((
+                            ev.script.clone(),
+                            ev.name.clone(),
+                            level.level.clone(),
+                            ev.map,
+                            place_of(ev.place_index),
+                        ));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Lane B68 (atel-view): finds an archive script path by suffix (`.ebp` or `.bin`).
+    #[must_use]
+    pub(crate) fn find_script_path(&self, needle: &str) -> Option<String> {
+        let open = lock(&self.open).clone()?;
+        let lower = needle.to_ascii_lowercase();
+        let mut hits = open.importer.list(&lower);
+        hits.sort();
+        hits.into_iter()
+            .find(|p| {
+                let pl = p.to_ascii_lowercase();
+                pl == lower
+                    || pl.ends_with(&format!("/{lower}"))
+                    || pl.ends_with(&format!("/{lower}.ebp"))
+                    || pl.ends_with(&format!("/{lower}.bin"))
+            })
     }
 }
 

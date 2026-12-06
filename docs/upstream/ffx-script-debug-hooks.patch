@@ -1,0 +1,804 @@
+diff --git a/crates/ffx-script/src/vm/bridge/debug_hook.rs b/crates/ffx-script/src/vm/bridge/debug_hook.rs
+new file mode 100644
+index 0000000..3a42a7e
+--- /dev/null
++++ b/crates/ffx-script/src/vm/bridge/debug_hook.rs
+@@ -0,0 +1,598 @@
++//! Optional, zero-cost-when-off observer hooks for live Atel debugging
++//! (carried patch `ffx-script-debug-hooks.patch`).
++//!
++//! - When no watch is armed (`watch_target()` returns `None`), variable store
++//!   opcodes (`0x20`/`0x21`/`0x23`/`0x24`) and native calls (`0x35`/`0x58`)
++//!   execute one relaxed atomic load and take no branches.
++//! - When no breakpoints are armed (`breaks_active()` is `false`), opcode
++//!   `0x40` (`run::breakpoint`) and `atel_remove_ctrl_work` behave identically
++//!   to upstream with one relaxed atomic load.
++
++use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
++use std::sync::{Arc, Mutex, OnceLock, PoisonError};
++
++use ffx_bridge::Mem;
++
++use super::{CONTEXT, CTRL_WORKS};
++use crate::vm::{block, ctrl, level, worker};
++
++/// An Atel debugger event emitted from [`super::run::script_run_traced`].
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum DebugEvent {
++    /// A watched guest address changed during a store opcode (`native_id: None`)
++    /// or a script native call (`native_id: Some(id)`).
++    WatchWrite {
++        controller: u32,
++        worker: u16,
++        entry: u16,
++        level: u8,
++        pc: u32,
++        pc_offset: Option<u32>,
++        addr: u32,
++        width: u8,
++        old_value: u32,
++        new_value: u32,
++        /// `None` for store opcodes (`0x20`/`0x21`/`0x23`/`0x24`), `Some(id)` for
++        /// script native calls (`0x35`/`0x58`).
++        native_id: Option<u16>,
++    },
++    /// Opcode `0x40` hit an armed breakpoint entry in `ctrl + 0x64`.
++    BreakpointHit {
++        controller: u32,
++        worker: u16,
++        entry: u16,
++        level: u8,
++        pc: u32,
++        pc_offset: Option<u32>,
++        saved_byte: u8,
++    },
++}
++
++/// Object-safe guest memory read/write handle passed to the ctrl-remove hook so
++/// active `0x40` breakpoints can be restored before a controller's script block
++/// is torn down.
++pub trait MemAccess {
++    fn read_u8(&self, addr: u32) -> u8;
++    fn read_u32(&self, addr: u32) -> u32;
++    fn write_u8(&mut self, addr: u32, value: u8);
++    fn write_u32(&mut self, addr: u32, value: u32);
++}
++
++impl<M: Mem> MemAccess for M {
++    fn read_u8(&self, addr: u32) -> u8 {
++        self.read(addr)
++    }
++
++    fn read_u32(&self, addr: u32) -> u32 {
++        self.read(addr)
++    }
++
++    fn write_u8(&mut self, addr: u32, value: u8) {
++        self.write(addr, value);
++    }
++
++    fn write_u32(&mut self, addr: u32, value: u32) {
++        self.write(addr, value);
++    }
++}
++
++/// Listener for [`DebugEvent`]s emitted inside `Script_Run`.
++pub type EventHook = Arc<dyn Fn(DebugEvent) + Send + Sync>;
++/// Listener invoked inside [`super::atel_remove_ctrl_work`] before a ctrl work is cleared.
++pub type CtrlRemoveHook = Arc<dyn Fn(u32, &mut dyn MemAccess) + Send + Sync>;
++
++static WATCH_ADDR: AtomicU32 = AtomicU32::new(0);
++static WATCH_WIDTH: AtomicU8 = AtomicU8::new(2);
++static BREAKS_ACTIVE: AtomicBool = AtomicBool::new(false);
++static STEPPED_POLL_WORKER: AtomicU32 = AtomicU32::new(0);
++static STEPPED_POLL_PC: AtomicU32 = AtomicU32::new(0);
++
++fn event_slot() -> &'static Mutex<Option<EventHook>> {
++    static SLOT: OnceLock<Mutex<Option<EventHook>>> = OnceLock::new();
++    SLOT.get_or_init(|| Mutex::new(None))
++}
++
++fn ctrl_remove_slot() -> &'static Mutex<Option<CtrlRemoveHook>> {
++    static SLOT: OnceLock<Mutex<Option<CtrlRemoveHook>>> = OnceLock::new();
++    SLOT.get_or_init(|| Mutex::new(None))
++}
++
++/// Arms (`Some((addr, width))`, with `addr != 0` and `width` in `1 | 2 | 4`) or
++/// disarms (`None`) the memory-write watch in `Script_Run`.
++pub fn set_watch(target: Option<(u32, u8)>) {
++    match target {
++        Some((addr, width)) if addr != 0 && matches!(width, 1 | 2 | 4) => {
++            WATCH_WIDTH.store(width, Ordering::Relaxed);
++            WATCH_ADDR.store(addr, Ordering::Release);
++        }
++        _ => {
++            WATCH_ADDR.store(0, Ordering::Release);
++        }
++    }
++}
++
++/// Returns the armed watch `(addr, width)`, or `None` when unarmed (one relaxed load).
++#[inline]
++#[must_use]
++pub fn watch_target() -> Option<(u32, u8)> {
++    let addr = WATCH_ADDR.load(Ordering::Relaxed);
++    if addr == 0 {
++        return None;
++    }
++    Some((addr, WATCH_WIDTH.load(Ordering::Relaxed)))
++}
++
++/// Marks whether any external debugger breakpoints are active in `ctrl + 0x64`.
++pub fn set_breaks_active(active: bool) {
++    BREAKS_ACTIVE.store(active, Ordering::Release);
++    if !active {
++        clear_stepped_poll();
++    }
++}
++
++/// Returns whether debugger breakpoints are currently armed (one relaxed load).
++#[inline]
++#[must_use]
++pub fn breaks_active() -> bool {
++    BREAKS_ACTIVE.load(Ordering::Relaxed)
++}
++
++/// Installs or clears the [`DebugEvent`] listener.
++pub fn set_event_hook(hook: Option<EventHook>) {
++    *event_slot().lock().unwrap_or_else(PoisonError::into_inner) = hook;
++}
++
++/// Installs or clears the [`super::atel_remove_ctrl_work`] listener.
++pub fn set_ctrl_remove_hook(hook: Option<CtrlRemoveHook>) {
++    *ctrl_remove_slot()
++        .lock()
++        .unwrap_or_else(PoisonError::into_inner) = hook;
++}
++
++/// Clears the single-shot polling-native step tracker (e.g. when breakpoints change).
++pub fn clear_stepped_poll() {
++    STEPPED_POLL_WORKER.store(0, Ordering::Relaxed);
++    STEPPED_POLL_PC.store(0, Ordering::Relaxed);
++}
++
++#[inline]
++pub(crate) fn mark_stepped_poll(worker_addr: u32, pc: u32) {
++    STEPPED_POLL_PC.store(pc, Ordering::Relaxed);
++    STEPPED_POLL_WORKER.store(worker_addr, Ordering::Release);
++}
++
++#[inline]
++pub(crate) fn clear_stepped_poll_if(worker_addr: u32) {
++    if STEPPED_POLL_WORKER.load(Ordering::Relaxed) == worker_addr {
++        clear_stepped_poll();
++    }
++}
++
++#[inline]
++pub(crate) fn is_stepped_poll(worker_addr: u32, pc: u32) -> bool {
++    STEPPED_POLL_WORKER.load(Ordering::Acquire) == worker_addr
++        && STEPPED_POLL_PC.load(Ordering::Relaxed) == pc
++}
++
++/// Reads `width` bytes (1, 2, or 4) from `addr` in guest memory as a zero-extended `u32`.
++#[inline]
++#[must_use]
++pub fn read_watch_value(mem: &impl Mem, addr: u32, width: u8) -> u32 {
++    match width {
++        1 => u32::from(mem.read::<u8>(addr)),
++        2 => u32::from(mem.read::<u16>(addr)),
++        _ => mem.read::<u32>(addr),
++    }
++}
++
++fn current_location(mem: &impl Mem, w: u32, l: u32) -> (u32, u16, u16, u8, u32, Option<u32>) {
++    let c = CONTEXT.get(mem);
++    let ctrl_base = CTRL_WORKS.ptr(mem).addr;
++    let controller = c.checked_sub(ctrl_base).map_or_else(
++        || u32::from(mem.read::<u16>(c + ctrl::ID)),
++        |d| d / ctrl::SIZE,
++    );
++    let worker_id = mem.read::<u16>(w + worker::ID);
++    let entry = mem.read::<u16>(w + super::signal::sigwork::ENTRY);
++    let lvl = mem.read::<u8>(w + worker::LEVEL);
++    let pc = mem.read::<u32>(l + level::PC);
++    let blk = mem.read::<u32>(w + worker::BLOCK);
++    let pc_offset = if blk != 0 && pc != 0 {
++        let code_base = blk.wrapping_add(mem.read::<u32>(blk + block::CODE));
++        pc.checked_sub(code_base)
++    } else {
++        None
++    };
++    (controller, worker_id, entry, lvl, pc, pc_offset)
++}
++
++fn emit(event: DebugEvent) {
++    let hook = event_slot()
++        .lock()
++        .unwrap_or_else(PoisonError::into_inner)
++        .clone();
++    if let Some(f) = hook {
++        f(event);
++    }
++}
++
++#[allow(clippy::too_many_arguments)]
++pub(crate) fn emit_watch_write(
++    mem: &impl Mem,
++    w: u32,
++    l: u32,
++    addr: u32,
++    width: u8,
++    old_value: u32,
++    new_value: u32,
++    native_id: Option<u16>,
++) {
++    let (controller, worker_id, entry, lvl, pc, pc_offset) = current_location(mem, w, l);
++    emit(DebugEvent::WatchWrite {
++        controller,
++        worker: worker_id,
++        entry,
++        level: lvl,
++        pc,
++        pc_offset,
++        addr,
++        width,
++        old_value,
++        new_value,
++        native_id,
++    });
++}
++
++pub(crate) fn emit_breakpoint_hit(mem: &impl Mem, w: u32, l: u32, pc: u32, saved_byte: u8) {
++    let (controller, worker_id, entry, lvl, _, pc_offset) = current_location(mem, w, l);
++    emit(DebugEvent::BreakpointHit {
++        controller,
++        worker: worker_id,
++        entry,
++        level: lvl,
++        pc,
++        pc_offset,
++        saved_byte,
++    });
++}
++
++pub(crate) fn notify_ctrl_removed(mem: &mut impl Mem, controller: u32) {
++    if !breaks_active() {
++        return;
++    }
++    let hook = ctrl_remove_slot()
++        .lock()
++        .unwrap_or_else(PoisonError::into_inner)
++        .clone();
++    if let Some(f) = hook {
++        f(controller, mem);
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use std::collections::BTreeMap;
++
++    use ffx_bridge::{Host, Mem};
++
++    use super::*;
++    use crate::vm::bridge::{self, CONTEXT, CTRL_WORKS, run};
++    use crate::vm::{block, ctrl, header, level, var, worker};
++
++    static TEST_LOCK: Mutex<()> = Mutex::new(());
++
++    struct TestHost {
++        mem: BTreeMap<u32, u8>,
++    }
++
++    impl TestHost {
++        fn new() -> Self {
++            Self {
++                mem: BTreeMap::new(),
++            }
++        }
++    }
++
++    impl Mem for TestHost {
++        fn image_base(&self) -> u32 {
++            0x0040_0000
++        }
++
++        fn read_bytes(&self, addr: u32, out: &mut [u8]) {
++            for (i, b) in out.iter_mut().enumerate() {
++                let offset = u32::try_from(i).unwrap_or(0);
++                *b = *self.mem.get(&addr.wrapping_add(offset)).unwrap_or(&0);
++            }
++        }
++
++        fn write_bytes(&mut self, addr: u32, data: &[u8]) {
++            for (i, &b) in data.iter().enumerate() {
++                let offset = u32::try_from(i).unwrap_or(0);
++                self.mem.insert(addr.wrapping_add(offset), b);
++            }
++        }
++    }
++
++    impl Host for TestHost {
++        fn call(&mut self, _addr: u32, _args: &[u32]) -> u32 {
++            0
++        }
++    }
++
++    struct StubNatives {
++        write_addr: Option<(u32, u16)>,
++        poll_done: bool,
++    }
++
++    impl run::Natives<TestHost> for StubNatives {
++        fn start(&mut self, host: &mut TestHost, _id: u32, _w: u32, _args: u32, _s: u32) {
++            if let Some((addr, val)) = self.write_addr {
++                host.write(addr, val);
++            }
++        }
++
++        fn poll(&mut self, _host: &mut TestHost, _id: u32, _w: u32, _args: u32) -> u8 {
++            if self.poll_done { 5 } else { 0 }
++        }
++
++        fn finish(&mut self, host: &mut TestHost, _id: u32, _w: u32, _args: u32, s: u32) {
++            bridge::atel_push_stack_integer(host, s, 0);
++        }
++    }
++
++    fn setup_vm(code: &[u8]) -> (TestHost, u32, u32, u32, u32) {
++        let mut h = TestHost::new();
++        run::RUN_MUTEX.set(&mut h, 1);
++        run::GAME_SPEED.set(&mut h, 1f32.to_bits());
++
++        let c = CTRL_WORKS.ptr(&h).addr;
++        let w = 0x0500_0000_u32;
++        let blk = 0x0600_0000_u32;
++        let storage0 = 0x0112_cc7c_u32;
++
++        CONTEXT.set(&mut h, c);
++        h.write(c + ctrl::FLAGS, 1_u8);
++        h.write(c + ctrl::ID, 0_u16);
++        h.write(c + ctrl::ACTORS, 1_u16);
++        h.write(c + ctrl::WORKERS, 1_u16);
++        h.write(c + ctrl::WORK, w);
++        h.write(c + ctrl::STORAGE0, storage0);
++        // Clear all 4 breakpoint slots (-1)
++        for slot in 0..4u32 {
++            h.write(c + 0x64 + slot * 0x10, -1_i32);
++        }
++
++        // Script block: header at +0x40, var table at +0x80, code at +0x100
++        h.write(blk + block::CODE, 0x100_u32);
++        h.write(blk + block::WORKERS, 1_u16);
++        h.write(blk + block::ACTORS, 1_u16);
++        h.write(blk + block::HEADERS, 0x40_u32);
++
++        let hdr = blk + 0x40;
++        h.write(hdr, 1_u8); // worker type 1 (Actor)
++        h.write(hdr + header::VARS, 0x80_u32);
++
++        // v0: u16 at storage 0 + 0x0a00 (story progress = 0x0112_d67c)
++        let v0_word = (var::U16 << 28) | 0x0a00;
++        h.write(blk + 0x80 + var::WORD, v0_word);
++        h.write(blk + 0x80 + var::LENGTH, 1_u16);
++        // v1: u16 at storage 0 + 0x0010 (unrelated variable)
++        let v1_word = (var::U16 << 28) | 0x0010;
++        h.write(blk + 0x80 + var::SIZE + var::WORD, v1_word);
++        h.write(blk + 0x80 + var::SIZE + var::LENGTH, 1_u16);
++
++        let code_base = blk + 0x100;
++        h.write_bytes(code_base, code);
++
++        h.write(w + worker::HEADER, hdr);
++        h.write(w + worker::BLOCK, blk);
++        h.write(w + worker::ID, 3_u16);
++        h.write(w + super::super::signal::sigwork::ENTRY, 2_u16);
++        h.write(w + worker::LEVEL, 0_u8);
++        h.write(w + worker::FLAGS, 2_u16 | 4 | 8);
++        h.write(w + 0x94, 1f32.to_bits());
++        let l = bridge::script_worker_level(&h, w, 0);
++        h.write(l + level::PC, code_base);
++
++        (h, c, w, code_base, storage0)
++    }
++
++    #[test]
++    fn watch_reports_matching_store_and_ignores_other_stores() {
++        let _g = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
++        // pushimm 99 -> popv v1 (unrelated), pushimm 42 -> popv v0 (story progress), ret
++        let code = [
++            0xae, 99, 0, // +0: pushimm 99
++            0xa0, 1, 0, // +3: popv v1 (storage0 + 0x10)
++            0xae, 42, 0, // +6: pushimm 42
++            0xa0, 0, 0, // +9: popv v0 (storage0 + 0xa00)
++            0x3c, // +12: ret
++        ];
++        let (mut h, _c, w, code_base, storage0) = setup_vm(&code);
++        let story_addr = storage0 + 0x0a00;
++        h.write(story_addr, 5_u16);
++
++        let events = Arc::new(Mutex::new(Vec::new()));
++        let sink = Arc::clone(&events);
++        set_event_hook(Some(Arc::new(move |ev| {
++            sink.lock().unwrap().push(ev);
++        })));
++        set_watch(Some((story_addr, 2)));
++
++        let mut natives = StubNatives {
++            write_addr: None,
++            poll_done: true,
++        };
++        run::script_run(&mut h, &mut natives, w, 0, 0);
++
++        set_watch(None);
++        set_event_hook(None);
++
++        let got = events.lock().unwrap();
++        assert_eq!(got.len(), 1, "only the store to the watched address fires");
++        assert_eq!(
++            got[0],
++            DebugEvent::WatchWrite {
++                controller: 0,
++                worker: 3,
++                entry: 2,
++                level: 0,
++                pc: code_base + 9,
++                pc_offset: Some(9),
++                addr: story_addr,
++                width: 2,
++                old_value: 5,
++                new_value: 42,
++                native_id: None,
++            }
++        );
++    }
++
++    #[test]
++    fn watch_reports_native_write_with_native_id_and_silent_when_unarmed() {
++        let _g = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
++        // func 0x0064, popa (discard return value), ret
++        let code = [0xb5, 0x64, 0x00, 0x2a, 0x3c];
++        let (mut h, _c, w, code_base, storage0) = setup_vm(&code);
++        let story_addr = storage0 + 0x0a00;
++        h.write(story_addr, 10_u16);
++
++        let events = Arc::new(Mutex::new(Vec::new()));
++        let sink = Arc::clone(&events);
++        set_event_hook(Some(Arc::new(move |ev| {
++            sink.lock().unwrap().push(ev);
++        })));
++        set_watch(None); // unarmed first
++
++        let mut natives = StubNatives {
++            write_addr: Some((story_addr, 15)),
++            poll_done: true,
++        };
++        run::script_run(&mut h, &mut natives, w, 0, 0);
++        assert!(events.lock().unwrap().is_empty(), "unarmed watch emits nothing");
++
++        // Reset PC & re-run armed
++        let l = bridge::script_worker_level(&h, w, 0);
++        h.write(l + level::PC, code_base);
++        h.write(story_addr, 10_u16);
++        set_watch(Some((story_addr, 2)));
++        run::script_run(&mut h, &mut natives, w, 0, 0);
++
++        set_watch(None);
++        set_event_hook(None);
++
++        let got = events.lock().unwrap();
++        assert_eq!(got.len(), 1);
++        assert_eq!(
++            got[0],
++            DebugEvent::WatchWrite {
++                controller: 0,
++                worker: 3,
++                entry: 2,
++                level: 0,
++                pc: code_base,
++                pc_offset: Some(0),
++                addr: story_addr,
++                width: 2,
++                old_value: 10,
++                new_value: 15,
++                native_id: Some(0x0064),
++            }
++        );
++    }
++
++    #[test]
++    fn breakpoint_emits_hit_and_executes_replaced_instruction_once_on_resume() {
++        let _g = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
++        // +0: pushimm 7 (0xae 07 00), +3: popv v0 (0xa0 00 00), +6: ret (0x3c)
++        let code = [0xae, 7, 0, 0xa0, 0, 0, 0x3c];
++        let (mut h, c, w, code_base, storage0) = setup_vm(&code);
++        let story_addr = storage0 + 0x0a00;
++        h.write(story_addr, 1_u16);
++
++        // Install 0x40 breakpoint at +3 (popv v0, original byte 0xa0)
++        let bp_pc = code_base + 3;
++        let orig = h.read::<u8>(bp_pc);
++        h.write(bp_pc, 0x40_u8);
++        let slot = c + 0x64;
++        h.write(slot, 0_i32);
++        h.write(slot + 8, bp_pc);
++        h.write(slot + 0xe, orig);
++        h.write(slot + 0xf, 0_u8);
++
++        let events = Arc::new(Mutex::new(Vec::new()));
++        let sink = Arc::clone(&events);
++        set_event_hook(Some(Arc::new(move |ev| {
++            sink.lock().unwrap().push(ev);
++        })));
++        set_breaks_active(true);
++
++        let mut natives = StubNatives {
++            write_addr: None,
++            poll_done: true,
++        };
++        // First run: executes pushimm 7, then hits breakpoint at +3 before popv v0 runs.
++        let r1 = run::script_run(&mut h, &mut natives, w, 0, 0);
++        assert_ne!(r1 & 0x8000, 0, "breakpoint hit sets bit 15");
++        assert_eq!(h.read::<u16>(story_addr), 1, "popv v0 has not executed yet");
++        let l = bridge::script_worker_level(&h, w, 0);
++        assert_eq!(h.read::<u32>(l + level::PC), bp_pc);
++
++        // Simulate pass 2 of AtelExecCtrlEvent with mode == 3: must NOT consume e + 0xf = 1.
++        let _ = run::script_run(&mut h, &mut natives, w, 3, 0);
++        assert_eq!(h.read::<u16>(story_addr), 1, "mode 3 pass must not run saved insn");
++        assert_eq!(h.read::<u8>(slot + 0xf), 1);
++
++        // Resume run (mode 0): executes saved popv v0 ONCE and advances through ret.
++        let r2 = run::script_run(&mut h, &mut natives, w, 0, 0);
++        assert_eq!(r2 & 0x8000, 0);
++        assert_eq!(h.read::<u16>(story_addr), 7, "replaced popv v0 ran once");
++        assert_eq!(h.read::<u32>(l + level::PC), code_base + 6);
++
++        set_breaks_active(false);
++        set_event_hook(None);
++
++        let got = events.lock().unwrap();
++        assert_eq!(got.len(), 1);
++        assert_eq!(
++            got[0],
++            DebugEvent::BreakpointHit {
++                controller: 0,
++                worker: 3,
++                entry: 2,
++                level: 0,
++                pc: bp_pc,
++                pc_offset: Some(3),
++                saved_byte: 0xa0,
++            }
++        );
++    }
++
++    #[test]
++    fn ctrl_remove_hook_runs_before_ctrl_flags_are_cleared() {
++        let _g = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
++        let code = [0xae, 7, 0, 0x3c];
++        let (mut h, c, _w, code_base, _storage0) = setup_vm(&code);
++        h.write(code_base, 0x40_u8);
++
++        let seen = Arc::new(Mutex::new(Vec::new()));
++        let sink = Arc::clone(&seen);
++        set_ctrl_remove_hook(Some(Arc::new(move |ctrl_id, mem| {
++            let flags = mem.read_u8(c + ctrl::FLAGS);
++            sink.lock().unwrap().push((ctrl_id, flags));
++            if mem.read_u8(code_base) == 0x40 {
++                mem.write_u8(code_base, 0xae);
++            }
++        })));
++        set_breaks_active(true);
++
++        bridge::atel_remove_ctrl_work(&mut h, 0);
++
++        set_breaks_active(false);
++        set_ctrl_remove_hook(None);
++
++        assert_eq!(*seen.lock().unwrap(), vec![(0, 1)]);
++        assert_eq!(h.read::<u8>(code_base), 0xae, "byte restored on ctrl remove");
++        assert_eq!(h.read::<u8>(c + ctrl::FLAGS) & 1, 0, "ctrl marked free");
++    }
++}
+diff --git a/crates/ffx-script/src/vm/bridge.rs b/crates/ffx-script/src/vm/bridge.rs
+index 1112554..dcdd2d8 100644
+--- a/crates/ffx-script/src/vm/bridge.rs
++++ b/crates/ffx-script/src/vm/bridge.rs
+@@ -8,6 +8,7 @@
+ pub use ffx_bridge::Host;
+ use ffx_bridge::{Global, Mem};
+ 
++pub mod debug_hook;
+ pub mod globals;
+ pub mod helpers;
+ pub mod native;
+@@ -271,6 +272,7 @@ pub fn atel_get_event_map_camera_id(mem: &impl Mem) -> u32 {
+ /// `AtelRemoveCtrlWork(i)` (`0x0086ed40`): marks ctrl work `i` free and
+ /// drops the worker cache.
+ pub fn atel_remove_ctrl_work(mem: &mut impl Mem, i: u32) {
++    debug_hook::notify_ctrl_removed(mem, i);
+     let c = atel_get_ctrl_work(mem, i);
+     CACHE_WORK.set(mem, 0);
+     let f = mem.read::<u8>(c);
+diff --git a/crates/ffx-script/src/vm/bridge/run.rs b/crates/ffx-script/src/vm/bridge/run.rs
+index 66e858f..05f14d7 100644
+--- a/crates/ffx-script/src/vm/bridge/run.rs
++++ b/crates/ffx-script/src/vm/bridge/run.rs
+@@ -618,13 +618,34 @@ fn breakpoint(host: &mut impl Host, r: &mut Run) -> Option<(u8, u32)> {
+         e += 0x10;
+     }
+     let (e, saved) = found?;
+-    if host.read::<u8>(e + 0xf) == 0 && r.mode != 1 {
+-        r.result |= 0x8000;
+-        host.write(e + 0xf, 1u8);
++    let active = super::debug_hook::breaks_active();
++    if active && r.mode == 3 {
+         r.mode = 1;
+         return None;
+     }
++    if host.read::<u8>(e + 0xf) == 0 && r.mode != 1 {
++        let skip_rebreak = active
++            && matches!(saved & 0x7f, 0x35 | 0x58)
++            && host.read::<u8>(r.l + 0x1e) != 0
++            && super::debug_hook::is_stepped_poll(r.w, pc);
++        if !skip_rebreak {
++            r.result |= 0x8000;
++            host.write(e + 0xf, 1u8);
++            r.mode = 1;
++            if active {
++                super::debug_hook::emit_breakpoint_hit(host, r.w, r.l, pc, saved);
++            }
++            return None;
++        }
++    }
+     host.write(e + 0xf, 0u8);
++    if active {
++        if matches!(saved & 0x7f, 0x35 | 0x58) {
++            super::debug_hook::mark_stepped_poll(r.w, pc);
++        } else {
++            super::debug_hook::clear_stepped_poll_if(r.w);
++        }
++    }
+     let insn = atel_fetch_command_main(host, u32::from(saved & 0x80), pc);
+     r.cont = 1;
+     let op = exec::opcode(saved);
+@@ -709,19 +730,27 @@ fn execute<H: Host>(
+             return Next::Stay;
+         }
+         0x1f => script_push_var(host, w, s, operand, 0),
+-        0x20 => {
+-            script_store_var(host, w, s, operand, 0);
+-        }
+-        0x21 => {
+-            script_store_var(host, w, s, operand, 1);
++        0x20 | 0x21 | 0x23 | 0x24 => {
++            let mode = match op {
++                0x20 => 0,
++                0x21 => 1,
++                0x23 => 0x80,
++                _ => 0x81,
++            };
++            if let Some((addr, width)) = super::debug_hook::watch_target() {
++                let old_value = super::debug_hook::read_watch_value(host, addr, width);
++                script_store_var(host, w, s, operand, mode);
++                let new_value = super::debug_hook::read_watch_value(host, addr, width);
++                if old_value != new_value {
++                    super::debug_hook::emit_watch_write(
++                        host, w, l, addr, width, old_value, new_value, None,
++                    );
++                }
++            } else {
++                script_store_var(host, w, s, operand, mode);
++            }
+         }
+         0x22 => script_push_var_elem(host, w, s, operand),
+-        0x23 => {
+-            script_store_var(host, w, s, operand, 0x80);
+-        }
+-        0x24 => {
+-            script_store_var(host, w, s, operand, 0x81);
+-        }
+         0x25 => {
+             let v = atel_pop_stack_float(host, s);
+             host.write(l + level::FACC, v);
+@@ -827,33 +856,31 @@ fn execute<H: Host>(
+             return Next::Stay;
+         }
+         0x35 | 0x58 => {
+-            set_flags(host, w, 0xe7ff, 0x400);
+-            r.cont = 0;
+-            let args = l + 0x2c;
+-            match host.read::<u8>(l + 0x1e) {
+-                0 => {
+-                    host.write(l + 0x1e, 1u8);
+-                    natives.start(host, operand, w, args, s);
++            let before = super::debug_hook::watch_target().map(|(addr, width)| {
++                (
++                    addr,
++                    width,
++                    super::debug_hook::read_watch_value(host, addr, width),
++                )
++            });
++            let next = execute_native(host, natives, r, op, operand);
++            if let Some((addr, width, old_value)) = before {
++                let new_value = super::debug_hook::read_watch_value(host, addr, width);
++                if old_value != new_value {
++                    #[allow(clippy::cast_possible_truncation)] // native IDs are 16-bit
++                    super::debug_hook::emit_watch_write(
++                        host,
++                        w,
++                        l,
++                        addr,
++                        width,
++                        old_value,
++                        new_value,
++                        Some(operand as u16),
++                    );
+                 }
+-                1 => {}
+-                _ => return Next::Stay,
+-            }
+-            let p = natives.poll(host, operand, w, args);
+-            if p & 2 != 0 {
+-                r.yield_ok = 0;
+-            }
+-            if p & 4 != 0 {
+-                r.cont = 1;
+-            }
+-            if p & 1 == 0 {
+-                return Next::Stay;
+-            }
+-            natives.finish(host, operand, w, args, s);
+-            host.write(l + 0x1e, 0u8);
+-            if op == 0x58 {
+-                let v = atel_pop_stack_float(host, s);
+-                host.write(l + level::FACC, v);
+             }
++            return next;
+         }
+         0x36 | 0x45..=0x49 => {
+             signal::script_op_req(host, op, w, s);
+@@ -981,3 +1008,41 @@ fn execute<H: Host>(
+     }
+     Next::Advance
+ }
++
++fn execute_native<H: Host>(
++    host: &mut H,
++    natives: &mut impl Natives<H>,
++    r: &mut Run,
++    op: u8,
++    operand: u32,
++) -> Next {
++    let (w, l, s) = (r.w, r.l, r.s);
++    set_flags(host, w, 0xe7ff, 0x400);
++    r.cont = 0;
++    let args = l + 0x2c;
++    match host.read::<u8>(l + 0x1e) {
++        0 => {
++            host.write(l + 0x1e, 1u8);
++            natives.start(host, operand, w, args, s);
++        }
++        1 => {}
++        _ => return Next::Stay,
++    }
++    let p = natives.poll(host, operand, w, args);
++    if p & 2 != 0 {
++        r.yield_ok = 0;
++    }
++    if p & 4 != 0 {
++        r.cont = 1;
++    }
++    if p & 1 == 0 {
++        return Next::Stay;
++    }
++    natives.finish(host, operand, w, args, s);
++    host.write(l + 0x1e, 0u8);
++    if op == 0x58 {
++        let v = atel_pop_stack_float(host, s);
++        host.write(l + level::FACC, v);
++    }
++    Next::Advance
++}

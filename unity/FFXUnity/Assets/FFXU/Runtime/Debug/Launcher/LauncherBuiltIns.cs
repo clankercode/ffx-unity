@@ -18,6 +18,8 @@ namespace FFXU.Runtime.DebugTools
             _registered = true;
             LauncherEntries.Toggle("fps-hud", "FPS HUD (-)", "FPS over the last half second and a 240-frame graph, top left.",
                 () => FpsHud.Requested, v => FpsHud.Visible = v);
+            LauncherEntries.Add("atel-view", "Atel scripts", "Read-only Atel script disassembly and live VM worker inspector.",
+                AtelView.OpenFromLauncher);
         }
     }
 }

@@ -5,9 +5,12 @@
         "FFXU.Api",
         "FFXU.Gd",
         "FFXU.Interop",
+        "FFXU.Modding",
         "FFXU.Runtime",
+        "MoonSharp.Interpreter",
+        "Unity.InputSystem",
         "Unity.RenderPipelines.Core.Runtime",
-        "Unity.InputSystem"
+        "Unity.RenderPipelines.Universal.Runtime"
     ],
     "autoReferenced": false,
     "includePlatforms": [

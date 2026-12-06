@@ -1,6 +1,7 @@
 // Ported from gd-ffx (https://github.com/yutamago/gd-ffx, commit dc64581), godot/src/GameSettings.cs.
 // Copyright (c) the gd-ffx contributors. Licensed under MIT OR Apache-2.0
-// (see THIRD-PARTY-NOTICES.md). Changes for Unity: only boot flags, from the standalone player's arguments.
+// (see THIRD-PARTY-NOTICES.md). Changes for Unity: only boot flags, from the standalone player's arguments; the look is
+// live (lane B67, Looks.LiveLook).
 #nullable enable
 using System;
 using System.Globalization;
@@ -19,8 +20,13 @@ namespace FFXU.Runtime
         }
         public static bool Flag(string name) => Array.IndexOf(Args, "--" + name) >= 0;
 
-        /// <summary>A process-wide override: all render and effect paths must stay Classic.</summary>
-        public static bool ForceClassic { get; } = Arg("look") == "classic";
+        /// <summary>
+        /// Old name, kept only for lanes in flight (lane B67): reads the LIVE look, <see cref="Looks.LiveLook.Classic"/>,
+        /// which F7 and the Settings row change while playing, not the pinned command-line state (that is
+        /// <see cref="Looks.LiveLook.ClassicOnly"/>). No FFXU code reads it; new code reads <see cref="Looks.LiveLook"/>.
+        /// </summary>
+        [Obsolete("Read Looks.LiveLook.Classic (the live look) or Looks.LiveLook.ClassicOnly (pinned Classic) - lane B67")]
+        public static bool ForceClassic => Looks.LiveLook.Classic;
         public static int Int(string name, int fallback) => int.TryParse(Arg(name), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : fallback;
 
         /// <summary>The languages <c>GameSetting.ini</c>'s <c>Language=</c> takes (the game's key table).</summary>

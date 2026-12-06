@@ -75,7 +75,7 @@ namespace FFXU.Runtime
 
         private IEnumerator Run()
         {
-            string look = GameSettings.ForceClassic ? "classic" : "remastered";
+            string look = Looks.LiveLook.Classic ? "classic" : "remastered";
             double started = Time.realtimeSinceStartupAsDouble;
             double timeout = GameSettings.Int("selftest-timeout", 90);
 

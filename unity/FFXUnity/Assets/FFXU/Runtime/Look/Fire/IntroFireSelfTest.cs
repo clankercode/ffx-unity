@@ -64,7 +64,7 @@ namespace FFXU.Runtime.Looks.Fire
             foreach (var o in FindObjectsByType<FpsOverlay>(FindObjectsSortMode.None)) o.enabled = false;
         }
 
-        private static bool CampfireInFrame(FireRuntime fireRt, out Vector3 vp)
+        internal static bool CampfireInFrame(FireRuntime fireRt, out Vector3 vp)
         {
             vp = default;
             var cam = StateView3D.ClassicCamera;
@@ -82,7 +82,7 @@ namespace FFXU.Runtime.Looks.Fire
         /// Advances from loopdemo (0x15d) -> Title (0x17) -> New Game -> znkd0600 (0x15d, party around the campfire).
         /// Matches MediaSelfTest.FromTitle without touching any save file.
         /// </summary>
-        private IEnumerator EnterNewGameCampfire(GameHost host, EffectsRuntime effects, FireRuntime fireRt, Func<bool> late)
+        internal static IEnumerator EnterNewGameCampfire(GameHost host, EffectsRuntime effects, FireRuntime fireRt, Func<bool> late)
         {
             bool leftInitial = false;
             bool sawTitle = false;
@@ -430,15 +430,18 @@ namespace FFXU.Runtime.Looks.Fire
             using var recMain = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread");
             using var recWaitPresent = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
             using var recWaitFps = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "WaitForTargetFPS");
-            using var recRender = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Render Thread");
+            // lane B65: "Render Thread" (Internal) gave no samples (render=-1 in B59's bench); this counter does
+            using var recRender = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Render Thread Frame Time");
             using var recGpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time");
 
-            (string Name, bool FireOn)[] phases =
-            {
-                ("fire_off", false),
-                ("fire_on", true),
-                ("fire_off_again", false),
-            };
+            // lane B65: the campfire's light pass at several reaches (--intro-bench-reaches, default 56 = the old pass, and
+            // the new default); each delta is against the mean of the two fire_off phases
+            var phaseList = new List<(string Name, bool FireOn, float Reach)> { ("fire_off", false, 0f) };
+            foreach (var r in (GameSettings.Arg("intro-bench-reaches") ?? $"56,{FireReplacement.CampfireLightReach:0}").Split(','))
+                if (float.TryParse(r, NumberStyles.Float, CultureInfo.InvariantCulture, out float reach) && reach > 0f)
+                    phaseList.Add(($"fire_on_reach{reach:0}", true, reach));
+            phaseList.Add(("fire_off_again", false, 0f));
+            var phases = phaseList.ToArray();
 
             var sb = new StringBuilder();
             sb.Append("{\n");
@@ -457,6 +460,7 @@ namespace FFXU.Runtime.Looks.Fire
             var effects = EffectsRuntime.Instance!;
             for (int p = 0; p < phases.Length; p++)
             {
+                FireReplacement.BenchLightReach = phases[p].Reach;
                 yield return ApplyFireState(host, effects, fireRt, phases[p].FireOn);
                 // 1.5s warmup
                 for (double t0 = Time.realtimeSinceStartupAsDouble; Time.realtimeSinceStartupAsDouble - t0 < 1.5;)
@@ -499,15 +503,22 @@ namespace FFXU.Runtime.Looks.Fire
                     phases[p].Name, frames, mMean, mP95, mP99, rMean, rP95, rP99, gMean, gP95, gP99));
             }
 
-            double baseMain = 0.5 * (mainMeans[0] + mainMeans[2]);
-            double baseRender = 0.5 * (renderMeans[0] + renderMeans[2]);
-            double baseGpu = 0.5 * (gpuMeans[0] + gpuMeans[2]);
-            sb.Append(string.Format(CultureInfo.InvariantCulture,
-                "  ],\n  \"delta_main_work_ms\": {0:F4}, \"delta_render_ms\": {1:F4}, \"delta_gpu_ms\": {2:F4}\n}}\n",
-                mainMeans[1] - baseMain, renderMeans[1] - baseRender, gpuMeans[1] - baseGpu));
-            Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                "ffxu intro-fire bench delta (fire_on - avg(fire_off)): mainWork={0:+0.000;-0.000}ms render={1:+0.000;-0.000}ms gpu={2:+0.000;-0.000}ms",
-                mainMeans[1] - baseMain, renderMeans[1] - baseRender, gpuMeans[1] - baseGpu));
+            FireReplacement.BenchLightReach = 0f;
+            int last = phases.Length - 1;
+            double baseMain = 0.5 * (mainMeans[0] + mainMeans[last]);
+            double baseRender = 0.5 * (renderMeans[0] + renderMeans[last]);
+            double baseGpu = 0.5 * (gpuMeans[0] + gpuMeans[last]);
+            sb.Append("  ],\n  \"deltas\": [\n");
+            for (int p = 1; p < last; p++)
+            {
+                sb.Append(string.Format(CultureInfo.InvariantCulture,
+                    "    {{\"phase\": \"{0}\", \"main_work_ms\": {1:F4}, \"render_ms\": {2:F4}, \"gpu_ms\": {3:F4} }}{4}\n",
+                    phases[p].Name, mainMeans[p] - baseMain, renderMeans[p] - baseRender, gpuMeans[p] - baseGpu, p + 1 < last ? "," : ""));
+                Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                    "ffxu intro-fire bench delta ({0} - avg(fire_off)): mainWork={1:+0.000;-0.000}ms render={2:+0.000;-0.000}ms gpu={3:+0.000;-0.000}ms",
+                    phases[p].Name, mainMeans[p] - baseMain, renderMeans[p] - baseRender, gpuMeans[p] - baseGpu));
+            }
+            sb.Append("  ]\n}\n");
 
             Directory.CreateDirectory(Path.GetDirectoryName(_benchFile!)!);
             File.WriteAllText(_benchFile!, sb.ToString());

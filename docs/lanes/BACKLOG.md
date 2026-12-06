@@ -12,6 +12,26 @@ entry, move it into that lane's brief and delete it here.
   `background-power` (Opus high, brief `docs/lanes/briefs/B61-background-power.md`, started 02:22): a window-state
   signal (minimized/hidden vs unfocused vs focused), a throttle that keeps the game's clock and sound running,
   Settings › Display › "In the background" (Save power by default), and before/after CPU and GPU numbers.
+  **Landed 68af256** (owner check 63; Opus-high review fixed 2: benches and picture checks never throttle, the
+  restore check allows a frame's own work). Minimized: whole process 232-245% → 139-153% of a core, Unity's threads
+  ~75% → ~14%, player GPU ~25% → 0.5%; game clock and mix keep pace. Left:
+  - **The owner's goal (well under 10% of a core) needs native work.** Lane B69 `hidden-power` (brief
+    `docs/lanes/briefs/B69-hidden-power.md`). **Landed b521402** (agy review: land with follow-ups, 3 fixes: effect
+    capture paused while hidden and the first restored picture waits for fresh effects, the hidden flag cleared on
+    stop and quit, a minimized save's thumbnail can't come from another room or before a load). A native "hidden"
+    flag skips particle fills, `renderMeshInstance` and `RenderShadow` while minimized. Minimized (x-left, real
+    iconify, 60 s): 141.8% → 87.9% of a core (`ffx-game` 46.1%, the game's update; `game thread 0x1*` 32.8%;
+    Unity 6.6%). The 9.9% deflate was the first texture import, not steady state (0 samples minimized). Left:
+    - The restore wait sleeps up to 50 ms on Unity's main thread once (39.2 ms measured): hold the last picture or
+      skip effect draws until the fresh capture instead.
+    - The ~33% floor is ffx-host's one shared `Condvar` (`notify_all` wakes four idle job workers on every signal,
+      `crates/ffx-host/src/sync.rs`): per-object waits upstream, or a carried patch. Not FFXU's code.
+    - `PMeshInstance_updateBoundsFromSkeleton` (`0x004f96a0`, ~21% of the minimized update): audit as a hidden skip.
+    - Slowing the game's update while minimized would change the game clock's behaviour: the owner's call.
+  - `BackgroundTest`'s render-thread and GPU recorders read 0 (use FrameTimingManager or drop them).
+  - Wayland can't see a minimize (x-left's Vulkan runs stay at 30 fps); a reader only if `-force-wayland` ships.
+  - Save thumbnails while minimized: 1 frame in 10 is drawn, so `Freeze()` often returns null.
+  - `AudioPolicy.cs`'s header comment (lines 8-13) is wrong for `--mute`.
 - **A debug launcher on `~`, and a test helper window with a Cloisters tab** (owner, 2026-12-05 evening: "debug
   launcher menu (`~`). kind of like a start menu for debug features"; "test reply/helper window ... tabs for a bunch of
   different tests. the first one should be 'Cloisters' ... warp to it; warp + skip (no destruction sphere); warp + skip
@@ -26,12 +46,78 @@ entry, move it into that lane's brief and delete it here.
   reads (`MapExit`, the walk mesh's exit lines in `Runtime/RoomMap/`). Pan and zoom; hover names the room and its map
   number; the current room is marked. Needs a list of every room's exits (read once from the game's files at import,
   or on first use, cached in the data folder; nothing of the game shipped). Lane B64 `room-graph` (agy, brief
-  `docs/lanes/briefs/B64-room-graph.md`, 2026-12-06 04:25).
+  `docs/lanes/briefs/B64-room-graph.md`, 2026-12-06 04:25). **Landed a0d029e** (owner check 61; Opus-high review
+  fixed 3: opaque hover/details cards, a reopen during the first load started a second archive pass, the self-test
+  retakes an all-black read-back). Left: `ReadText` starts at 1 KB, so the batch export runs twice on a cold load
+  (cache the string in `Classic` or pass a size hint); place names sit in the data-folder cache (keep or drop?); the
+  region test lists codes by hand (read the live catalogue); a Warp button on the details card; dynamic map jumps
+  (airship destinations) aren't edges.
+- **Room graph › Warp, locked and unlocked** (REQUIREMENTS: "warping to any of the rooms, seeing what is locked and
+  unlocked"). Lane B66 `room-warp` (agy, brief `docs/lanes/briefs/B66-room-warp.md`). **Landed be47e9f** (owner
+  check 66; Opus-high review fixed 4: the card no longer says story flags are untouched (a room's own event runs and
+  can move story progress; loading an earlier save is the only undo), the gate read runs only for about 90 updates
+  after a request (was 1.7 µs every update), a redirect (258 → 271) is reported as one, and a live refusal
+  self-test; the `0x80` bit is the game's own and the game clears it). Left: a live refusal with a talk box waiting
+  for a press; the self-test's blank room-graph picture flake; the live 70→17 native test runs only with
+  `FFX_GAME_DIR` set.
+  - **Keyboard and pad:** lane B72 `graph-keys` (agy), **landed bdbfee3** (owner check 68; Opus-high review fixed 3:
+    pad R3 also opened the room map → RB/R1, `-` zoom also flipped the FPS display → PageUp/PageDown + numpad, the
+    hover card rebuilt every frame while panning, 5.87 → 1.73 KB/frame). Arrows reach all 329 rooms both ways. Left:
+    pad-only search can't type a query; a typed search is checked by hand only; the hint line unseen at 16:9 wide and
+    in Remastered.
+  - **Hotkeys quiet under capture and text focus:** lane B74 `hotkey-capture` (agy), **landed 523c84bf** (owner check
+    70; Opus-high review fixed 1: a captor letting go, the loading screen included, blocked the game's own held keys,
+    so a direction held through a room change stopped walking; probe `--hotkey-walk-through` 0.0 → 45.8 units). One
+    gate in `FfxuKeys.cs`, 16 readers guarded; 0.046 µs a call, 0 B. Left:
+    - Real typing is unproved headless: UI Toolkit in the player reads the OS's keyboard events, so InputSystem text
+      leaves the search empty. Owner check 70 covers the room graph search, the Atel search and name entry (`0x4000`).
+    - After B73 `atel-breaks` lands: run the Atel self-test and press F9 and R3 on a line (frame times and the room
+      map must stay shut).
+    - New `UIDocument`s with text fields must call `FfxuKeys.WatchTextFocus`; new hotkey readers use `PressedFree`.
+- **Atel scripts view: the running script and its workers, live** (REQUIREMENTS dev tools). Lane B68 `atel-view`
+  (agy, brief `docs/lanes/briefs/B68-atel-view.md`). **Landed d3470ad** (owner check 67; Opus-high review fixed 3:
+  rows from before a reopen were served (old room's PCs, false MOVED), the `0x…` search built a string per line (25.8
+  → 7.45 ms over 48,593 lines), the header named the dead hook; self-test can step until a PC moves). The N2 stall
+  check now runs (it was dead: ffx-rust bypasses `Atel_ExecCtrlWorks`). Left:
+  - Blank pictures on x-left Vulkan (field); the read-back is black too, so it needs a camera RenderTexture capture.
+    x-boss gives a blank first picture now and then (same as the room graph's flake).
+  - The controller chip counts live workers (80) where the script has 72; say which.
+  - Light-grey default scrollbars; the visible rows' strings rebuilt every game update while open (small).
+  - Step-until-moved as the self-test's default in battle.
+  - **Breakpoints and a story-progress watch:** lane B73 `atel-breaks` (agy), **landed 127f74e1** (owner check 71;
+    Opus-high review fixed 2, each with a native test on the real interpreter: a breakpoint set while running could
+    be dropped by a stale room id before its `0x40` was written; a clear wrote -1/0/0/0 into ctrl `+0x64` instead of
+    the game's 16 bytes, now saved and restored, and a slot the game set itself is refused). Carried patch
+    `ffx-script-debug-hooks` (third in `docs/upstream/carried-patches.txt`): unarmed, each hook is one relaxed load;
+    unarmed work 4.06 vs 3.99 ms (058), armed and open 4.56 ms. Pause releases only the Atel view's own hold. Left:
+    - A save (or snapshot, autosave) taken while a breakpoint is set: not tested.
+    - Two watch writes in one game update show only the first.
+    - The self-test calls the breakpoint code directly; press B, F9 and pad Select/R3 through real input instead.
+    - The upstream write-up should say what ffx-rust would need to take the hooks.
+    - F9/R3 under the open Atel view stay away from frame times and the room map by B74's gate (read in code, not
+      run live): press them on a line in the next build.
 
 - **Lua mods with live reload** (REQUIREMENTS: "pluggable architecture"; the owner: "support lua mods or something
   like that which allows live reloading"; design section 11.0). Lane B62 `lua-mods` (Opus high, brief
   `docs/lanes/briefs/B62-lua-mods.md`, 2026-12-06 02:33): MoonSharp, `<data>/mods/<id>/mod.toml`, a sandboxed API v1
   (state, events, overlay panel, toasts, speed/pause/quick save), reload on save, a Mods page, two sample mods.
+  **Landed 2e5c761** (owner check 64; agy review fixed 8 in two rounds: read-only tables, native-call budgets and
+  1 MiB caps, reload stamp, pause rollback, re-entry depth, symlink containment, errors pcall can't catch; 30 + 12
+  live attack mods refused). Left:
+  - Each panel redraw allocates about 32 KB (KopiLua `str_format` scratch buffers, a fresh table per tick in
+    `hello-ffxu`): pool the buffers or cut the sample's per-update formatting.
+  - `ffxu.state.party` reads the save's front line: during a summon or a swap, read the active battlers instead (as
+    `BattleHudView` does).
+  - A `ModdingTests` case with a 100 ms wall-clock budget (`Stopwatch`, ModdingTests.cs:311/355) failed once under
+    machine load during B74's EditMode run (2026-12-06), then passed. Count steps or instructions instead of time, or
+    widen the budget.
+
+- **IL2CPP for the Linux and Windows players** (lane B71 `frame-audit`, 2026-12-06). The players run on Mono (only
+  the Mono Linux module is installed), and the update-frame spike is plain C# loops over bones, vertices and cloth
+  points (`docs/performance.md`, "Unity's frame at HEAD (lane B71)"). Install the Linux IL2CPP module, build both
+  players with it, bench every scene on x-left (`--exclusive`) against the Mono build, and check that the native
+  plug-in calls, Lua mods and reflection-based settings survive code stripping (`link.xml`). Expected the biggest
+  single cut to each update frame's work. Owner files: the build settings and `tools/unity.sh`'s build step.
 
 ## Battle UI
 
@@ -91,6 +177,10 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   pick returns after. Needs: where the game keeps its idle battle-camera list and the current one (ffx-rust battle
   camera code and `docs/formats/battle.md`), and a safe way to choose one (a write the game reads, or a native seam).
   Both looks. Lane B52 `battle-cameras` (`docs/lanes/briefs/B52-battle-cameras.md`), 2026-12-05 23:47.
+  **Landed bd923a3** (owner check 65; Opus-high review fixed 2: a pick writes only over the game's own bytes or
+  FFXU's own pick, a battle known by its block address and scene name, so a new battle in the same block is never
+  written with the old offset; the setting off gives the camera back at once). Toolbar 1.14 µs and 0 B an update.
+  Left: a self-check step that switches the setting off mid-battle; each formation's shots reviewed one by one.
 
 - **Locked commands greyed out; Overdrive and Trigger signs** (owner, 2026-12-04): moved from ffx-unity-agy1's
   `battle-ui-3` (not started) to lane B21 `battle-menus` (`docs/lanes/briefs/B21-battle-menus.md`) with the battle-menu
@@ -144,6 +234,8 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   one-line status window at the top during a battle (steals, item use, "Ability learned", escapes, analyses).
   Find the window in the snapshot (a battle message slot or `Menus`), draw it at the top centre for the game's
   own duration, in both looks. **Group with:** the battle-menu item above.
+  **Done** (B21 battle-menus, landed 58c309e: `UI/Battle/BattleStatusLine.cs` draws `g_BtlSimpleHelpMes` line 0, else
+  the sign window's line 1, at the top centre while the game shows it; e667a70 logs every line in the self-check).
 
 ## UI polish
 
@@ -336,6 +428,20 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   to it and won't notice. Move both onto `HoldPause` with their own owners.
 
 ## World and movies
+
+- **Click to move and click to talk** (lane B70 `click-to-move`, agy; brief `docs/lanes/briefs/B70-click-to-move.md`).
+  **Landed 17e8a56f** (owner check 72; Opus-high review fixed 1: a click-talk now presses Confirm only when the
+  game's own talk check picks the clicked worker, else it stops with TalkRefused; after merging B74, every click,
+  tap, hover and pending click goes through `FfxuKeys.HotkeysFree`, so nothing walks or talks under a view, a text
+  field or an unfocused window). Walk-mesh A* and funnel to a synthetic stick; native pad hotplug for every player;
+  controller 0.0012/0.094/0.143 ms idle/hover/walk, 0 B. Left:
+  - **Water:** a click on the lagoon floor walks Tidus into the water and the game takes control (the walk stops
+    safely). Refuse targets under the room's water level (`Sg_SetSuimen`, script state) or keep steering while
+    swimming.
+  - The slot-0 synthetic pad stays connected for the session: release it after idle, or document it.
+  - A refused talk could step closer or turn harder before giving up.
+  - Clicking an exit walks out of the room: document it, or refuse those clicks.
+  - A live touch-tap self-test; multi-finger and pad-cursor walking.
 
 - **Zanarkand sky, FFXU's own name entry, Ctrl+Shift+Right skip** (owner, 2026-12-04): given to ffx-unity-agy1 as
   lanes `znkd-sky`, `name-entry` and `cutscene-skip` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`).
@@ -530,7 +636,9 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   fire detector turned the S.S. Liki's nine square lamp cards (`slik04`, developer save 12) into flames; it now
   keeps only cards at least 1.15 times taller than wide). GPU +0.557 ms at the campfire, main thread +0.148 ms. Left:
   - Detected braziers draw the new flame on top of the game's card, which still shows; only `znkd06-fp0` is a real
-    replacement. Kilika's temple has 12 cards and hits the 10-fire cap.
+    replacement. Kilika's temple has 12 cards and hits the 10-fire cap. **Done** (B65 `look-fixes`, landed e9181c8,
+    owner check 62): detected fires hide the game's card, cap 12; the light reaches 30 (GPU +0.594 → +0.483 ms).
+    Left: a room with more than 12 fires keeps the game's card on the extras (none seen).
   - The opening map `znkd06` has no texture animations, so the campfire itself (an effect flipbook) still steps
     above ×1 in Classic or with `--fire=off`; the texture cross-fade is sound (no allocation at ×1, one pooled
     RenderTexture per animation, freed on room change).
@@ -681,11 +789,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 - **More plant life (lane R9 `flora`): landed 559f8bf** (owner check 57; agy review fixed 5: a NullReferenceException
   without a GPU, foliage running before ShadowView (prop casters 21 → 6), moss on Luca's docks and stadium, a
   145 ms atlas hitch on the first room, a stray duplicate block). GPU +0.34 ms at the crossroads with all on. Left:
-  - `ShadowSettings.HasMapShadowMaterial` (`Runtime/Look/Shadows/ShadowSettings.cs:162-168`) matches only
-    `FFXU/Classic/Map`, so switching Shadows Off → Low/High inside a room drops the swapped `FFXU/Foliage/Map` and
-    `FFXU/Flora/MossMap` prop casters (21 → 6 in `bsvr00`). Accept those two shaders there.
-  - Kilika woods (`klyt00`): the game's upside-down river reflection sits below the water plane, and
-    `FloraUnderwater` grew 249 plants on it. Skip mirrored meshes or require real seabed depth.
+  - Done by B65 `look-fixes` (landed e9181c8, owner check 62): Shadows Off → High keeps the foliage and moss prop
+    casters (6 → 21 in `bsvr00`); Kilika's mirrored river parts grow no sea grass (249 → 0), Besaid keeps all.
   - Big rooms set up slowly: `SetRoom`'s synchronous `ReadPixels` probes (93-234 reads, 53-158 ms) and `bsil00`'s
     `BuildGrass` (164 ms on x-left, mostly cliff blades it then discards).
   - `bsil07`'s sapling bushes on sloped ground.
@@ -751,6 +856,19 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
   Goes to the Remastered-look lane (R2), or sooner as a small lane once R1 lands, since R1's footprints are the first
   remaster feature that needs it.
+  **Landed f2ef9bb** (lane B67 `live-look`, Opus; owner check 69; agy review fixed 5: pending effect events leaked
+  into Classic, skipped-effect centres piled up on a rebuild, braziers lagged a frame on Classic → Remastered,
+  Pyreflies/Foliage rows changed settings while Classic, the field backdrop eased instead of snapping). Proof: the
+  press picture matches `--look=classic` within 0.02-0.17/255 on saves 7/15/27; 20 presses at Kilika leak nothing.
+  Resident in Classic: +0.06 ms player loop, +25 MB. Left:
+  - **The first switch to Classic** does 23.6 ms of main-thread work on the press frame at Kilika (once; later
+    presses stay under 16 ms; render thread and GPU show no spike). The lane's own diagnosis blamed an unnamed wait;
+    the review showed the profiler counter it used runs 4 frames late. Profile the press frame (`--live-look-markers`
+    on the player loop, not the lagged counter) and warm or spread what it builds.
+  - The wipe view: designed in `docs/dev-tools.md`, not built.
+  - Settings › Game rows for remaster parts (KO'd fighters, Item pickups) should say "(Classic look)" in Classic.
+  - F7 while Settings › Controls waits for a key bind: done by B74 hotkey-capture (523c84bf).
+  - R10 falling water must follow F7 (`LiveLook.Classic` / `Changed`) when it lands.
 - **Upscaling and anti-aliasing that work** (from B7's review, 2026-12-04). B7 hid its Upscaling and
   Anti-aliasing rows because neither worked: StateView3D turns camera post-processing off, which URP's FXAA, SMAA,
   TAA, FSR and STP all need. Make them real in the Remastered look (R2), with proof that the Classic picture at
@@ -758,9 +876,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Upscaling done by B45 (`GameUpscalePass`, landed 996217b). Anti-aliasing: lane B63 `anti-aliasing` (agy, brief
   `docs/lanes/briefs/B63-anti-aliasing.md`, 2026-12-06 02:44): MSAA, our own SMAA/FXAA pass, Remastered only.
   **Landed** (owner check 60; Opus-high review fixed 2: settings saved before B63 get SMAA once, FXAA's BSD-3 text
-  in THIRD-PARTY-NOTICES). Left from its review: `ClassicPost.GlowPass`'s blur targets inherit `msaaSamples` under
-  MSAA (memory and bandwidth only; set `msaaSamples = None` on their descriptors); R8's `--selftest-underwater
-  --shot-dir` fails on 3 frame jumps from its own picture writes (with AA Off too); `--aa-single` could log its size.
+  in THIRD-PARTY-NOTICES). Left from its review: GlowPass's blur targets are single-sampled now (B65, e9181c8);
+  R8's `--selftest-underwater --shot-dir` fails on 3 frame jumps from its own picture writes (with AA Off too);
+  `--aa-single` could log its size.
 
 - **Caustic glass: what R3 left** (R3 landed 2026-12-04 as ea06d35; `Runtime/Look/README.md`). The masked blur costs
   0.43 ms GPU per application on x-left against the brief's 0.35 ms goal. The brief's "blur over a captured still"
@@ -773,6 +891,31 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   lies and runs back to its spot before the game needs it. Remastered only, with a setting to turn it off; the game's
   outcomes and timing are unchanged. Brief: `briefs/R5-ragdolls.md`. Next lane when fewer than 8 agents are running,
   after battle-ui's slice 2 (it shares the target marker).
+
+- **Frame-audit follow-ups: the update-frame spike** (lane B71 `frame-audit`, 2026-12-06; numbers and method in
+  `docs/performance.md`, "Unity's frame at HEAD (lane B71)"). Every scene is bound by the main thread. The frames
+  that take a game update carry 7.5-9 ms of work after B71's two fixes; the frames between carry about 3 ms. Ranked by
+  gain:
+  1. Effects capture rebuild, about 2 ms of each update frame in effect-heavy rooms
+     (`Effects/EffectDrawView.Rendering.cs`): read and build on a worker or job, upload only on the main thread; merge
+     `Sanitise` into the build loop.
+  2. Character posing, 1-2 ms of each update frame (`StateView3D.cs`, BoneDriver): work out the next update's locals
+     on the frames between, or a Burst job over all characters.
+  3. Blob shadows, 0.45-0.5 ms of every Classic frame at kami01 (`Look/GroundShadows/GroundShadowView.cs`): keep each
+     caster's bone transforms once per model, read only the bones the shape uses, rebuild only on an update or a move.
+  4. Remastered room change: `FoliageRuntime` room set-up takes 61 ms in one frame (`Look/Foliage/FoliageRuntime.cs`,
+     `SetRoom`), next to 60-103 ms of async continuations. Spread it over frames or do it behind the load.
+  5. Map objects placed every frame (`StateView3D.cs`, `UpdateObjects`, 0.17 ms a frame at Besaid; 43 of 73 parts
+     never move): skip a part whose matrix hasn't changed.
+  6. `GameStateView.Actors()` rebuilt for each caller (`GameStateView.cs`, 0.06 ms a frame): cache it per frame.
+
+  **Landed 8fa8f738** (lane B71, Opus; agy review: land with follow-ups, 2 review commits: an EditMode test that
+  the bone-past reuse matches a recompute, and the bench now says "unavailable" for per-frame GC on Mono, where it
+  read a false 0.0). Review re-measure, Classic kami01 on x-left: 221.6 → 237.1 fps, work p99 10.50 → 8.27 ms,
+  update-frame mean 9.60 → 7.61 ms, render and GPU unchanged; ×2 battle pictures show no snap. Also left:
+  - `ClothView.cs:221` still calls `view.Interpolates` when the motion isn't measured (two transforms per character).
+  - Remastered kami01 draws 409 more than Classic (GPU 2.82 ms, still fine).
+  - Single 24-40 ms present stalls stay in the bench's max: the present-wait recorder runs 1-2 frames late.
 
 ## Design
 
@@ -794,6 +937,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
 
+- **Blitzball PvP, one team per player** (ffx-multiplayer, 2026-12-06, a design proposal only:
+  `/data/ff33-wt/notes/mp-blitz/design-proposal.md`). A new channel 10 (Decide, Aim and a 30-tick hash) keeps both
+  games in step tick by tick on the `bltz` event script. Not built yet: they first check live that two games stay
+  deterministic. Relevant to REQUIREMENTS' "blitzball vs friends" and to the C-track (a C# Atel VM must keep the
+  same lockstep). Nothing to do until they send a merge notice.
 - **PvP opponent record v2** (ffx-multiplayer, 2026-12-06, branch `pvp-duel` 9f87979): challenge flag bit 0 marks v2;
   decline reason 8 = UpdateNeeded; each record carries the owner's synced grid sums and owned gear (at most 16 weapons
   and 16 armour); a Flee in a duel forfeits for the fleeing team; a Ready step after a preview card (both confirm
@@ -820,3 +968,15 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     goes out per (battle, turn, actor);
   - counts a seat move after the owner's confirm but before the turn is counted as a lost menu.
   Otherwise a late confirm sends a second command and the battle desyncs.
+- **Walk as another player: pose the stand-in before interpolation** (ffx-multiplayer, 2026-12-06, mod main 0dc9474;
+  no wire change; their `docs/design.md`, "Walk as on your own game"). The desktop mod poses the local double inside
+  the game's per-tick character calculation, so frame-interpolation mods record the swapped pose. On frames with no
+  game tick it re-applies the last tick's swap. For FFXU: when it draws a stand-in for the local player, set the
+  pose before FFXU's own between-update blending (B36 smooth-3d) samples it, and keep it on frames with no update.
+- **Shared display rules, UX fix batch A** (ffx-multiplayer, 2026-12-06, mod main ffaa4e0; no wire change; their
+  `src/Xertrov.Multiplayer/Render/KeepOut.Pure.cs`). Chat bubbles and name plates keep their top edge through a sway
+  of up to 1 px, then snap to the nearest whole pixel (state per speaker and message id, name plates on a reserved id,
+  cleared on a room change). The turn-order strip indents rows by delay against one right edge, text on whole pixels.
+  A full party: a load-time extra whose place is taken stays in reserve and is no longer pending. Friends' exit
+  lantern labels settle the same way, on their own key (player, lantern position, stack place), apart from the name
+  plate (mod main a76563a, `KeepOut.Settler.Lantern`).

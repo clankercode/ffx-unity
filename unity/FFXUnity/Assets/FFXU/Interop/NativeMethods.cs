@@ -115,6 +115,10 @@ namespace FFXU.Interop
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_request_map_jump(IntPtr g, int map, int entrance);
 
+        /// <summary>Lane B66: cheap pre-check for ffxu_request_map_jump (0 when allowed, else refusal text length).</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_map_jump_check(IntPtr g, int map, int entrance, [Out] byte[] buf, uint cap);
+
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_request_results(IntPtr g, [Out] byte[] buf, uint cap);
 
@@ -173,6 +177,10 @@ namespace FFXU.Interop
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern void ffxu_set_focus(IntPtr g, int focused);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_set_hidden(IntPtr g, int on);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_hidden_state(IntPtr g, [Out] byte[] buf, uint cap);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern void ffxu_set_poll_pads(IntPtr g, int on);
@@ -200,6 +208,10 @@ namespace FFXU.Interop
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_map_exits(IntPtr g, long map, [Out] byte[] buf, uint cap);
+
+        /// <summary>Lane B64: every catalogue field map's script exits in one pass as JSON.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_classic_all_map_exits(IntPtr g, [Out] byte[] buf, uint cap);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_encounter_maps(IntPtr g, [Out] byte[] buf, uint cap);

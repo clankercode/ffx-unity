@@ -56,6 +56,11 @@ pub const WM_ACTIVATE: u32 = 0x0006;
 pub const WM_CLOSE: u32 = 0x0010;
 /// `WM_QUIT`.
 const WM_QUIT: u32 = 0x0012;
+/// `WM_DEVICECHANGE` and `DBT_DEVICEARRIVAL`: triggers `g_InputRescan` so pads
+/// attached after boot (including click-to-move's synthetic stick on slot 0)
+/// are enumerated by `Phyre_PFramework_PInput_Update`.
+pub const WM_DEVICECHANGE: u32 = 0x0219;
+pub const DBT_DEVICEARRIVAL: u32 = 0x8000;
 
 /// `GUID_SysKeyboard`.
 pub const SYS_KEYBOARD: u128 = 0x6f1d_2b61_d5a0_11cf_bfc7_4445_5354_0000;
@@ -1206,12 +1211,17 @@ impl Bridge {
     }
 
     pub(crate) fn put_pad(&self, i: usize, packet: u32, pad: Option<Pad>) {
+        let mut arrived = false;
         if let Some(slot) = lock(&self.pads).get_mut(i) {
+            arrived = slot.pad.is_none() && pad.is_some();
             slot.pad = pad;
             slot.packet = packet;
             if pad.is_none() {
                 slot.vibration = [0; 2];
             }
+        }
+        if arrived {
+            self.send(WM_DEVICECHANGE, DBT_DEVICEARRIVAL, 0);
         }
     }
 
@@ -1923,6 +1933,30 @@ mod tests {
         assert_eq!(bridge.pad_vibration(1), None);
         bridge.put_pad(1, 44, Some(Pad::default()));
         assert_eq!(bridge.pad_vibration(1), Some([0, 0]));
+    }
+
+    #[test]
+    fn put_pad_announces_device_arrival_only_on_connect() {
+        let bridge = Arc::new(Bridge::default());
+        let p = UnityPlatform::new(Arc::clone(&bridge));
+        assert_eq!(p.take_sent(), None);
+        // Connecting slot 0 sends WM_DEVICECHANGE / DBT_DEVICEARRIVAL once.
+        bridge.put_pad(0, 1, Some(Pad::default()));
+        assert_eq!(
+            p.take_sent(),
+            Some([WINDOW, WM_DEVICECHANGE, DBT_DEVICEARRIVAL, 0])
+        );
+        // Subsequent updates on an already connected pad do not spam rescan messages.
+        bridge.put_pad(0, 2, Some(Pad { thumbs: [12000, 0, 0, 0], ..Pad::default() }));
+        assert_eq!(p.take_sent(), None);
+        // Disconnecting does not send arrival; reconnecting does.
+        bridge.put_pad(0, 0, None);
+        assert_eq!(p.take_sent(), None);
+        bridge.put_pad(0, 3, Some(Pad::default()));
+        assert_eq!(
+            p.take_sent(),
+            Some([WINDOW, WM_DEVICECHANGE, DBT_DEVICEARRIVAL, 0])
+        );
     }
 
     /// One of the mixer's blocks (1,600 frames), left `v`, right -`v`.

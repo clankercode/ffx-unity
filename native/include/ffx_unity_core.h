@@ -113,8 +113,14 @@ int32_t ffxu_take_save_guard(ffxu_game *g, char *text, uint32_t capacity);
  * writes fails as an open that emptied the file and gave no FILE does (the
  * game goes on; the event's kind is "kept" or "failed"). */
 int32_t ffxu_saves_test_hook(ffxu_game *g, int32_t action);
-/* Unsupported: always returns 0 and sets last_error (native/README.md). */
+/* Queues AtelSetEventJump2(map, entrance, 0) on the game thread at the next
+ * frame boundary after validating the target room/entrance and live field
+ * state (lane B66). Returns 1 when queued; 0 with last_error set when refused. */
 int32_t ffxu_request_map_jump(ffxu_game *g, int32_t map, int32_t entrance);
+/* Cheap pre-check for ffxu_request_map_jump (lane B66): returns 0 (empty text)
+ * when a jump to (map, entrance) is allowed now, the UTF-8 byte length of the
+ * refusal reason when refused, or -1 on error. */
+int32_t ffxu_map_jump_check(ffxu_game *g, int32_t map, int32_t entrance, char *buf, uint32_t cap);
 /* Drains asynchronously completed requests; JSON array of strings. A sizing
  * probe/undersized buffer does not consume results. */
 int32_t ffxu_request_results(ffxu_game *g, char *buf, uint32_t cap);
@@ -167,6 +173,13 @@ void ffxu_mouse_exited(ffxu_game *g);
 void ffxu_set_window(ffxu_game *g, const ffxu_vec2i *size, const ffxu_vec2i *screen,
                      const ffxu_vec2i *origin);
 void ffxu_set_focus(ffxu_game *g, int32_t focused);
+/* Lane B69: the window is minimized (1) or shown (0). From the next frame
+ * boundary, hidden frames skip the game's draw work for the null device; the
+ * game, its clock and its sound run on. Returns 1 when accepted. */
+int32_t ffxu_set_hidden(ffxu_game *g, int32_t on);
+/* Lane B69: the hidden flag's state as JSON (asked, frame, frames, fills,
+ * meshes, shadows). Returns the length, as the other text calls. */
+int32_t ffxu_hidden_state(ffxu_game *g, char *buf, uint32_t cap);
 void ffxu_set_poll_pads(ffxu_game *g, int32_t on);
 /* Increment (wrapping is allowed) when any pad input changes. The game
  * decodes a pad only when packet_number differs from its last poll. */
