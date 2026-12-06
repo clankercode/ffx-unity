@@ -305,7 +305,21 @@ namespace FFXU.Runtime.DebugTools
                 yield return null;
             }
 
-            // 7. Re-open editor, Revert Whole Mod, verify folder deleted, Fight it again -> original HP restored!
+            // 7. Reload devsave=7 so the field encounter state is fresh, re-open editor,
+            //    Revert Whole Mod, verify folder deleted, and Fight it again in the same process -> original HP restored!
+            if (!host.Game.RequestDevSave(7)) { Finish(false, "RequestDevSave(7) failed"); yield break; }
+            ulong beforeReload = host.View.Current?.Update ?? 0;
+            double reloadDeadline = Time.realtimeSinceStartupAsDouble + 30.0;
+            bool sawReloadChange = false;
+            while (Time.realtimeSinceStartupAsDouble < reloadDeadline)
+            {
+                var cur = host.View.Current;
+                if (cur != null && (cur.World.MapChange || cur.Update > beforeReload + 20)) sawReloadChange = true;
+                if (sawReloadChange && FieldReady() && cur != null && cur.Update >= beforeReload + 40) break;
+                yield return null;
+            }
+            if (!FieldReady()) { Finish(false, "timed out waiting for field ready after RequestDevSave(7)"); yield break; }
+
             ed.Show(host);
             for (int i = 0; i < 4; i++) yield return null;
             if (!ed.RevertWholeMod()) { Finish(false, "RevertWholeMod failed: " + ed.StatusText); yield break; }
