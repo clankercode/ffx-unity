@@ -23,6 +23,7 @@ namespace FFXU.Runtime
         private static bool? _automated;
         internal static bool IsAutomated(string[] args, int devsave) => Boot.IsSelfEnding(args) || devsave > 0;
         internal static readonly int[] FrameLimits = { 30, 60, 90, 120, 144, 160, 240, -1 };
+        internal static readonly int[] UnfocusedFrameLimits = { 15, 30, 60, 90, -1 };
         internal static readonly string[] VoiceLanguages = { "", "en", "jp" };
         private static readonly int[] LegacyCaps = { 30, 60, 90, 120, 144, 160, 240, -1 };
         private static readonly double[] LegacySpeeds = { 0.5, 1, 2, 4 };
@@ -49,6 +50,9 @@ namespace FFXU.Runtime
         // lane B63: 1 once AntiAliasing is a working choice. A settings.json saved before has no such field (JsonUtility
         // writes every field, so those files all hold the dead row's AntiAliasing 0) and gets the default once on load.
         public int AntiAliasingVersion = 1;
+        // lane B11 (viewport): Settings › Display › Cutscene width, the widest picture a cutscene shows on an ultrawide
+        // window (0 16:9, 1 21:9, 2 Full; Viewport.CutsceneWidth). Command line: --cutscene-width=16:9|21:9|full.
+        public int CutsceneWidth;
         public bool VSync, Glow = true, SkipIntro, AutoHideCursor = true, ShowFps;
         public float RenderScale = 1f, Brightness = 1f, Master = 1f, Music = 1f, Effects = 1f, Voice = 1f, UiScale = 1f;
         // The audio page: Movies scales a replacement movie's own soundtrack; Background is the share of the volume
@@ -148,9 +152,13 @@ namespace FFXU.Runtime
 
         // lane B61 (background-power): "In the background: Full speed / Save power" on the Display page. False (the
         // default, Save power): minimized or hidden, Unity's frame runs at 10 Hz and draws one picture a second, and behind
-        // another window it is capped at 30 fps (BackgroundPower); the game, its sound and its clock never slow. True:
-        // the player's frame limit always. Command line: --background=full|save.
+        // another window it is capped at UnfocusedFrameLimit (BackgroundPower); the game, its sound and its clock never
+        // slow unless PauseWhileMinimized is on. True: the player's frame limit always. Command line: --background=full|save.
         public bool BackgroundFullSpeed;
+        // lane B81 (min-pause): "Pause while minimized: Off / On" (--minimized=pause|run) and "Frame limit when
+        // unfocused" (--unfocused-fps=N|unlimited, default 30, -1 = Unlimited) on the Display page.
+        public bool PauseWhileMinimized;
+        public int UnfocusedFrameLimit = BackgroundPolicy.DefaultUnfocusedCap;
 
         // lane B62 (lua-mods): Settings › Mods. Mods: the Lua mod loader on or off (default on). EnabledMods and
         // DisabledMods: the player's choice per mod id, over the mod's own `enabled` in its mod.toml. --no-mods turns the
@@ -240,10 +248,13 @@ namespace FFXU.Runtime
             run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), automated || SkipIntro);
             run.SkipFmvButton = Switch(arg("skip-fmv"), SkipFmvButton);
             run.BackgroundFullSpeed = BackgroundPolicy.ParseFullSpeed(arg("background")) ?? BackgroundFullSpeed;
+            run.PauseWhileMinimized = BackgroundPolicy.ParsePauseMinimized(arg("minimized")) ?? PauseWhileMinimized;
+            run.UnfocusedFrameLimit = BackgroundPolicy.ParseUnfocusedFps(arg("unfocused-fps")) ?? UnfocusedFrameLimit;
             run.BattleCameras = Switch(arg("battle-cameras"), BattleCameras);
             run.ClickToMove = Switch(arg("click-to-move"), ClickToMove);
             run.MenuBackground = MenuBackground.WithOverrides(arg);
             run.Upscale = (Upscale ?? new Looks.Upscale.UpscaleSettings()).WithOverrides(arg, flag);
+            if (Viewport.ParseCutsceneWidth(arg("cutscene-width")) is { } cap) run.CutsceneWidth = (int)cap;
             run.Clamp();
             return run;
         }
@@ -268,6 +279,8 @@ namespace FFXU.Runtime
         private void Clamp()
         {
             if (Array.IndexOf(FrameLimits, FrameLimit) < 0) FrameLimit = 160;
+            if (UnfocusedFrameLimit != -1 && (UnfocusedFrameLimit < 1 || UnfocusedFrameLimit > 1000))
+                UnfocusedFrameLimit = BackgroundPolicy.DefaultUnfocusedCap;
             if (Width < 320 || Height < 240 || Width > 16384 || Height > 16384) Width = Height = 0;
             WindowMode = Mathf.Clamp(WindowMode, -1, 2);
             Monitor = Mathf.Clamp(Monitor, -1, 63);
@@ -285,6 +298,7 @@ namespace FFXU.Runtime
             UiScale = Bounded(UiScale, 0.8f, 1.3f);
             QuickSlots = Mathf.Clamp(QuickSlots, 1, 99);
             Shadows = Mathf.Clamp(Shadows, 0, 2);
+            CutsceneWidth = Mathf.Clamp(CutsceneWidth, 0, 2);
             TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);
             VoiceLanguage = LanguageOverride(VoiceLanguage, "", VoiceLanguages);
             Keys ??= Array.Empty<int>();

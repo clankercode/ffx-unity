@@ -35,6 +35,7 @@ namespace FFXU.Runtime
             _history.Add(Time.unscaledDeltaTime);
             if (FfxuKeys.PressedFree(GameHost.Instance, FfxuAction.FrameTimes)) ToggleFrameTimes();
             if (!_visible || _plot == null || _readout == null) return;
+            UI.SafeArea.SyncReference(_settings);
             _plot.MarkDirtyRepaint();
             double now = Time.realtimeSinceStartupAsDouble;
             if (now < _nextText) return;
@@ -57,6 +58,9 @@ namespace FFXU.Runtime
         private void CreatePanel()
         {
             _settings = ScriptableObject.CreateInstance<PanelSettings>();
+            _settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
+            _settings.referenceResolution = UI.SafeArea.Reference(Screen.width, Screen.height);
+            _settings.screenMatchMode = PanelScreenMatchMode.Expand;
             _settings.sortingOrder = 41;
             _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("StateOverlayTheme");
             var layer = new GameObject("Frame-time panel");
@@ -67,6 +71,7 @@ namespace FFXU.Runtime
             layer.SetActive(true);
             var root = doc.rootVisualElement;
             root.pickingMode = PickingMode.Ignore;
+            var safe = UI.SafeArea.Create(root); // lane B11
             var card = _card = new VisualElement { pickingMode = PickingMode.Ignore };
             card.style.position = Position.Absolute;
             card.style.left = 12;
@@ -88,7 +93,7 @@ namespace FFXU.Runtime
             AxisLabel("10 ms  ·  100 fps", 10);
             AxisLabel("6.25 ms  ·  160 fps", 6.25f);
             card.Add(new Label("Oldest  →  Newest    ·    Plot capped at 16.7 ms") { pickingMode = PickingMode.Ignore });
-            root.Add(card);
+            safe.Add(card);
         }
 
         private const float PlotMax = 16.7f, PlotHeight = 104;

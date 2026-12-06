@@ -21,7 +21,7 @@ namespace FFXU.Runtime.UI
             root.Add(_curtain);
             _notice = Ui.Panel(_curtain, "opening-notice", 560); Ui.Center(_notice); _notice.style.top = Length.Percent(42);
             _noticeText = Ui.Label(_notice, "ui-copy");
-            _autosave = Ui.Panel(root, "autosave");
+            _autosave = Ui.Panel(Ui.Safe(root), "autosave"); // lane B11
             _autosave.style.right = 32; _autosave.style.bottom = 28;
             Ui.Label(_autosave, "ui-copy", "Autosaving…");
             Ui.Show(_curtain, Paths.Game != null && !GameSettings.Flag("no-game"));
