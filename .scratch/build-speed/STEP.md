@@ -1,0 +1,1 @@
+ready 9ba570e7 (step 1): shared build/Unity slot logging (queued, acquired, released, wait/hold, holder worktree/command/age), holder reports in wait messages, release logging for direct capped jobs, and a shell test.
