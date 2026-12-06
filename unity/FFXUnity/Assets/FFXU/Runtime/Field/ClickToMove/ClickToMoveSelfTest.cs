@@ -1170,7 +1170,7 @@ namespace FFXU.Runtime.Field.ClickToMove
 
         // ---- frame work measurement (RULES' work-minus-waits rule) --------------------------------------------------
 
-        private sealed class FrameWorkSample
+        internal sealed class FrameWorkSample
         {
             public readonly List<double> MainWork = new List<double>(512);
             public readonly List<double> Render = new List<double>(512);
@@ -1192,7 +1192,7 @@ namespace FFXU.Runtime.Field.ClickToMove
             }
         }
 
-        private sealed class WorkRecorders : IDisposable
+        internal sealed class WorkRecorders : IDisposable
         {
             private readonly ProfilerRecorder _main;
             private readonly ProfilerRecorder _waitPresent;
