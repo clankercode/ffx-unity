@@ -81,6 +81,22 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void LayerDepthNormalFacesTheCamera()
+        {
+            // URP's GetViewForwardDir() is -UNITY_MATRIX_V[2] (into the scene), so a 2D layer's camera-facing normal is
+            // +UNITY_MATRIX_V[2]; the negated row points away from the camera and SSAO (DepthNormals) would darken it.
+            string path = Path.Combine(Application.dataPath, "FFXU", "Runtime", "Shaders", "ClassicSurface.hlsl");
+            string text = File.ReadAllText(path);
+            int start = text.IndexOf("float4 FfxuEncodeDepthNormal", StringComparison.Ordinal);
+            Assert.That(start, Is.GreaterThanOrEqualTo(0), "FfxuEncodeDepthNormal must exist in ClassicSurface.hlsl");
+            int layer = text.IndexOf("#if FFX_LAYER", start, StringComparison.Ordinal);
+            int end = text.IndexOf("#else", layer, StringComparison.Ordinal);
+            string branch = text.Substring(layer, end - layer);
+            Assert.That(branch, Does.Contain("normalize(UNITY_MATRIX_V[2].xyz)"));
+            Assert.That(branch, Does.Not.Contain("-UNITY_MATRIX_V[2]"));
+        }
+
+        [Test]
         public void ClassicAndRemasteredShadersHaveDepthNormalsPassLoaded()
         {
             string[] required =
