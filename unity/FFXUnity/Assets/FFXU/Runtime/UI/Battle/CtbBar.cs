@@ -77,7 +77,7 @@ namespace FFXU.Runtime.UI.Battle
             var v = data.View;
             show &= data.Available && v.InBattle && !v.CtbHidden;
             var target = s.Menus.BattleTarget;
-            bool choosing = show && target.Open && !s.Boosters.AutoBattle;
+            bool choosing = show && v.BattleActive && target.Open && !s.Boosters.AutoBattle;
             uint aimed = !show ? 0 : choosing ? target.Mask : v.ActingActor != BattleView.NoActor ? v.ActingTargets : 0;
             _model.Build(v, aimed, show ? Fit(room) : 0);
             show &= _model.Count > 0;
@@ -117,7 +117,7 @@ namespace FFXU.Runtime.UI.Battle
                     }
                     e.Cell = _portraits.Assign(row.Actor);
                     e.Portrait.Show(e.Cell);
-                    e.Show(row, b, big, isFocus, v.ActingActor == row.Actor && isFocus, _model.Previewing, choosing && Targetable(s, target, row.Actor));
+                    e.Show(row, b, big, isFocus, v.ActingActor == row.Actor && isFocus, _model.Previewing, choosing && TargetList.IsTargetable(v, target, s.Battlers, row.Actor));
                     e.MoveTo(y, Half + CtbModel.Shift(row.Ticks) * Travel, big ? 1 : SmallScale);
                     y += (big ? Big : Small) + Gap;
                 }
@@ -173,14 +173,6 @@ namespace FFXU.Runtime.UI.Battle
             int bit = 0;
             while ((mask >> bit & 1) == 0) bit++;
             return bit;
-        }
-
-        private static bool Targetable(Snapshot s, BattleTarget target, int actor)
-        {
-            if (actor >= BattlerInfo.FirstMonster != (target.Side == 1)) return false;
-            foreach (var b in s.Battlers)
-                if (b.Index == actor) return b.Exists && !b.Dead;
-            return false;
         }
 
         private static readonly string[] Initials = MakeInitials();

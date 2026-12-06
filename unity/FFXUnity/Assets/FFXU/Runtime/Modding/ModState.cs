@@ -11,17 +11,21 @@ namespace FFXU.Modding
         public string Name;
     }
 
-    /// <summary>One battler as <c>ffxu.state.battlers[i]</c> shows it (API 2).</summary>
+    /// <summary>One battler as <c>ffxu.state.battlers[i]</c> shows it (lanes B91 and B92).</summary>
     public struct ModBattler
     {
         /// <summary>The battle's index: 0..17 the party (aeons included), 20.. the enemies.</summary>
         public int Index, Hp, MaxHp, Mp, MaxMp, Ctb;
         public string Name;
+        /// <summary>Lane B92: the letter that tells same-named foes apart ("A", "B", ...; "" for none).</summary>
+        public string Letter;
         /// <summary>An enemy (index 20 and up).</summary>
         public bool Enemy;
         /// <summary>For an enemy: Sensor or Scan has shown its HP (else its HP and MP read nil).</summary>
         public bool Revealed;
         public bool Dead, Haste, Slow;
+        /// <summary>Lane B92: the open command can aim at it (while picking a target; else alive and in the battle).</summary>
+        public bool Targetable;
         /// <summary>Its turn now (its command window is open or its action plays).</summary>
         public bool Acting;
         /// <summary>Where its head is on the screen: 0..1 from the top left; false <see cref="OnScreen"/> when it is
@@ -31,7 +35,7 @@ namespace FFXU.Modding
 
         public bool Same(in ModBattler o) =>
             Index == o.Index && Hp == o.Hp && MaxHp == o.MaxHp && Mp == o.Mp && MaxMp == o.MaxMp && Ctb == o.Ctb
-            && ReferenceEquals(Name, o.Name) && Enemy == o.Enemy && Revealed == o.Revealed && Dead == o.Dead
+            && ReferenceEquals(Name, o.Name) && ReferenceEquals(Letter, o.Letter) && Targetable == o.Targetable && Enemy == o.Enemy && Revealed == o.Revealed && Dead == o.Dead
             && Haste == o.Haste && Slow == o.Slow && Acting == o.Acting && OnScreen == o.OnScreen && X == o.X && Y == o.Y;
     }
 

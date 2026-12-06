@@ -678,6 +678,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     the Kilika weapon shop (your quick save 23), O'aka, and Rin: does it read well, and does any click do something
     you didn't ask for? Known: not yet tried at Wantz.
     Result:
+99. **No loading screen flashing up at a battle's end** (lane B106 `results-load-flash`; landed d21c7d6f; next build).
+    After a battle, "Preparing the next area" used to flash up over the results screen or on the way back to the
+    room (5 of 10 battles). Now it stays hidden while the results cover the screen and for half a second on the way
+    back; a slower return (a first visit, ×4) still shows it after about a second instead of a frozen battle picture.
+    Fight a few battles at ×1 and ×4, win and flee, both looks: any flash left? Known: a story battle that ends in
+    another room and a game over were checked in tests only.
+    Result:
 
 ## Done
 

@@ -145,7 +145,7 @@ namespace FFXU.Modding
             return _forcedOn.Value || _allowed.Value && UserSettings.Current.Mods;
         }
 
-        private void Update()
+        private void LateUpdate()
         {
             long bytes = Bytes();
             long began = Stopwatch.GetTimestamp();
@@ -359,8 +359,11 @@ namespace FFXU.Modding
         private readonly BattleOutcome _outcome = new BattleOutcome();
         private int _lastTurn = -1;
 
-        /// <summary>The battlers taking part: the active party (aeons included) and the enemies, with their names,
-        /// turn counters and statuses; an enemy's HP only once Sensor or Scan has shown it.</summary>
+        /// <summary>The battlers taking part (lanes B91 and B92): the battle view's list (the active party, aeons
+        /// included, and every foe, minions whose STAT_EXIST_FLAG +0xdd2 is clear among them), each with its name and
+        /// letter, whether the open command can aim at it, its turn counter and statuses from the view, and its HP and MP
+        /// from the snapshot; an enemy's HP only once Sensor or Scan has shown it. How the battle ends is read from the
+        /// snapshot's existing battlers (<see cref="BattleOutcome"/>).</summary>
         private void Battlers(Snapshot s)
         {
             var list = _state.Battlers;
@@ -372,35 +375,66 @@ namespace FFXU.Modding
                 return;
             }
             var data = BattleData.Shared;
-            var text = Ui.Instance?.GameText;
+            var text = data.Text ?? Ui.Instance?.GameText;
             var sensor = data.Sensor;
             if (sensor.TargetScanned && (uint)sensor.TargetActor < (uint)_scanned.Length) _scanned[sensor.TargetActor] = true;
-            int n = 0;
             foreach (var b in s.Battlers)
+                if (b.Exists) _outcome.Battler(b.Index, b.Index >= BattlerInfo.FirstMonster, b.Dead || b.Hp <= 0);
+            _outcome.EndUpdate(s.Menus.BattleEnd.Open);
+            int n = 0;
+            var v = data.View;
+            if (data.Available && v.InBattle)
             {
-                if (!b.Exists) continue;
-                var info = data.View.Find(b.Index);
-                bool enemy = b.Index >= BattlerInfo.FirstMonster;
-                var mb = n < list.Count ? list[n] : default;
-                mb.Index = b.Index; mb.Hp = b.Hp; mb.MaxHp = b.MaxHp; mb.Mp = b.Mp; mb.MaxMp = b.MaxMp; mb.Ctb = b.Ctb;
-                mb.Name = text != null ? data.Name(s, text, b.Index) : "";
-                mb.Enemy = enemy;
-                mb.Revealed = !enemy || sensor.PartySensor || (uint)b.Index < (uint)_scanned.Length && _scanned[b.Index];
-                mb.Dead = b.Dead; mb.Haste = info?.Haste ?? false; mb.Slow = info?.Slow ?? false;
-                _outcome.Battler(b.Index, enemy, b.Dead || b.Hp <= 0);
-                if (n < list.Count) list[n] = mb; else list.Add(mb);
-                n++;
+                var target = s.Menus.BattleTarget;
+                for (int i = 0; i < v.BattlerCount; i++)
+                {
+                    var info = v.Battlers[i];
+                    if (!info.Monster && !info.Shown) continue;
+                    var mb = n < list.Count ? list[n] : default;
+                    Fill(ref mb, s, text, sensor, info.Index, info.Monster, info.Dead);
+                    mb.Ctb = info.Ctb; mb.Haste = info.Haste; mb.Slow = info.Slow;
+                    mb.Letter = data.Letter(info.Index);
+                    mb.Targetable = v.BattleActive && (target.Open
+                        ? TargetList.IsTargetable(v, target, s.Battlers, info.Index)
+                        : !info.Dead && (info.Monster || info.Shown));
+                    if (n < list.Count) list[n] = mb; else list.Add(mb);
+                    n++;
+                }
+            }
+            else
+            {
+                // no battle view yet (or an older library): the snapshot's existing battlers
+                foreach (var b in s.Battlers)
+                {
+                    if (!b.Exists) continue;
+                    var mb = n < list.Count ? list[n] : default;
+                    Fill(ref mb, s, text, sensor, b.Index, b.Index >= BattlerInfo.FirstMonster, b.Dead);
+                    mb.Ctb = b.Ctb; mb.Haste = mb.Slow = false; mb.Letter = ""; mb.Targetable = false;
+                    if (n < list.Count) list[n] = mb; else list.Add(mb);
+                    n++;
+                }
             }
             if (list.Count > n) list.RemoveRange(n, list.Count - n);
-            var view = data.View;
-            _state.Turn = view.ActingActor != BattleView.NoActor ? view.ActingActor : s.Menus.BattleWindow != 0 ? s.Menus.BattleCharacter : -1;
+            _state.Turn = v.ActingActor != BattleView.NoActor ? v.ActingActor : s.Menus.BattleWindow != 0 ? s.Menus.BattleCharacter : -1;
             for (int i = 0; i < list.Count; i++)
             {
                 var mb = list[i];
                 bool acting = mb.Index == _state.Turn;
                 if (mb.Acting != acting) { mb.Acting = acting; list[i] = mb; }
             }
-            _outcome.EndUpdate(s.Menus.BattleEnd.Open);
+        }
+
+        /// <summary>A battler's index, name, side, HP/MP (the snapshot's, by index) and whether its HP shows.</summary>
+        private void Fill(ref ModBattler mb, Snapshot s, UiText text, SensorState sensor, int index, bool enemy, bool dead)
+        {
+            mb.Index = index;
+            mb.Name = text != null ? BattleData.Shared.Name(s, text, index) : "";
+            mb.Enemy = enemy;
+            mb.Dead = dead;
+            mb.Hp = mb.MaxHp = mb.Mp = mb.MaxMp = 0;
+            foreach (var b in s.Battlers)
+                if (b.Index == index) { mb.Hp = b.Hp; mb.MaxHp = b.MaxHp; mb.Mp = b.Mp; mb.MaxMp = b.MaxMp; break; }
+            mb.Revealed = !enemy || sensor.PartySensor || (uint)index < (uint)_scanned.Length && _scanned[index];
         }
 
         /// <summary>Each frame in battle: where each battler's head is on the screen (for windows that follow one).</summary>
