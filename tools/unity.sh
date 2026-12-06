@@ -44,8 +44,22 @@ use_mirror() {
     esac
 }
 sync_mirror() {
-    local mirror="$scratch/unity-mirror/FFXUnity" source="$project" head=""
+    local mirror="$scratch/unity-mirror/FFXUnity" source="$project" head="" warm_lib="$shared/.scratch/unity-mirror/FFXUnity/Library" warm_lock=0 warm_fd=0
     mkdir -p "$mirror"
+    # A lane's mirror starts with the main tree's warm Library too (copy-on-write), not a full import. If the main
+    # checkout's mirror is busy, skip the seed rather than copy caches mid-write.
+    if [[ ! -d $mirror/Library && -d $warm_lib ]]; then
+        if [[ -f $shared/.scratch/unity.lock ]]; then
+            exec 7>"$shared/.scratch/unity.lock"
+            if flock --shared --nonblock 7; then warm_lock=1; warm_fd=1; else exec 7>&-; fi
+        else
+            warm_lock=1
+        fi
+        if (( warm_lock )); then
+            cp -a --reflink=auto "$warm_lib" "$mirror/Library" 2>/dev/null || rm -rf -- "$mirror/Library"
+        fi
+        (( warm_fd )) && exec 7>&- 2>/dev/null || true
+    fi
     # FFXU_UNITY_SOURCE=head: the committed project at HEAD, without anyone's uncommitted
     # files (lanes share one tree; another lane's half-done file can break the compile).
     # The native plug-ins are not in git: they come from the working tree either way.
