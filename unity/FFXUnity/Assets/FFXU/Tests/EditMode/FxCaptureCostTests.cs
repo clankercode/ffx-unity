@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
+using FFXU.Runtime;
 using FFXU.Runtime.Effects;
 using NUnit.Framework;
 using UnityEngine;
@@ -208,5 +209,328 @@ public sealed class FxCaptureCostTests
         Assert.AreEqual(EffectDrawView.Frame.PointValid, flags[2]);
         f.SanitisePositions();
         Assert.AreEqual(Vector3.zero, f.Positions[1]);
+    }
+
+    private static void OldSanitise(Vector3[] positions, int count) =>
+        typeof(EffectDrawView).GetMethod("Sanitise", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+            .Invoke(null, new object[] { positions, count });
+
+    private static void AssertDecodeAndFlagsMatchOld(byte[] bytes)
+    {
+        var fast = new EffectDrawView.Frame(); var old = new EffectDrawView.Frame();
+        Assert.IsTrue(fast.Decode(bytes, bytes.Length));
+        Assert.IsTrue(old.Decode(bytes, bytes.Length, true));
+        Assert.AreEqual(old.VertexCount, fast.VertexCount); Assert.AreEqual(old.IndexCount, fast.IndexCount);
+        Assert.AreEqual(old.BlendCount, fast.BlendCount); Assert.AreEqual(old.Update, fast.Update);
+        Assert.AreEqual(old.Draws, fast.Draws);
+        Assert.IsTrue(Same(old.Positions, fast.Positions, old.VertexCount), "positions");
+        Assert.IsTrue(Same(old.Colours, fast.Colours, old.VertexCount), "colours");
+        Assert.IsTrue(Same(old.Uvs, fast.Uvs, old.VertexCount), "uvs");
+        Assert.IsTrue(Same(old.Indices, fast.Indices, old.IndexCount), "indices");
+        Assert.IsTrue(Same(old.Blends, fast.Blends, old.BlendCount), "blend states");
+        var flags = fast.VertexFlags();
+        for (int i = 0; i < old.VertexCount; i++)
+        {
+            Assert.AreEqual(EffectDrawView.ValidPoint(old.Positions[i]), (flags[i] & EffectDrawView.Frame.PointValid) != 0, $"point flag {i}");
+            Assert.AreEqual(!EffectDrawView.Unset(old.Colours[i]), (flags[i] & EffectDrawView.Frame.ColourSet) != 0, $"colour flag {i}");
+        }
+    }
+
+    [Test]
+    public void EmptyCaptureAndZeroVertexDrawMatchOldPaths()
+    {
+        var empty = Wire(50);
+        AssertDecodeAndFlagsMatchOld(empty);
+        var zeroDraw = Wire(51, new WireDraw { Key = 1 });
+        AssertDecodeAndFlagsMatchOld(zeroDraw);
+
+        var f = new EffectDrawView.Frame();
+        // decode dirty first, then reuse the same Frame for an empty capture
+        var dirty = Capture(52, 0, true);
+        Assert.IsTrue(f.Decode(dirty, dirty.Length));
+        Assert.IsTrue(f.Decode(empty, empty.Length));
+        Assert.AreEqual(0, f.VertexCount);
+        Assert.AreEqual(0, f.Draws.Count);
+        var flags = f.VertexFlags();
+        Assert.IsNotNull(flags);
+        f.SanitisePositions();
+
+        var blend = new EffectBlend();
+        blend.Begin(f, true, 30f);
+        blend.Starts(f);
+        var p = Array.Empty<Vector3>(); var c = Array.Empty<Vector4>();
+        blend.StartsReference(f, ref p, ref c);
+        Assert.AreEqual(0, blend.StartVertices);
+
+        Assert.IsTrue(f.Decode(zeroDraw, zeroDraw.Length));
+        var fastIdx = new int[4]; var oldIdx = new int[4];
+        Assert.AreEqual(0, EffectDrawView.AppendPrimitives(f, f.Draws[0], fastIdx, 0, f.VertexFlags()));
+        Assert.AreEqual(0, EffectDrawView.AppendPrimitives(f, f.Draws[0], oldIdx, 0));
+    }
+
+    [Test]
+    public void OneVertexAndNonQuadDrawsMatchOldPaths()
+    {
+        var oneA = new WireDraw
+        {
+            Key = 10,
+            Positions = new[] { new Vector3(1, 2, 3) },
+            Colours = new[] { new Color(.2f, .4f, .6f, .8f) },
+            Uvs = new[] { new Vector2(.5f, .5f) },
+            Indices = new ushort[] { 0, 0, 0 }
+        };
+        var triA = new WireDraw
+        {
+            Key = 11,
+            Positions = new[] { new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 1, 0) },
+            Colours = new[] { Color.red, Color.green, Color.blue },
+            Uvs = new[] { Vector2.zero, Vector2.right, Vector2.up },
+            Indices = new ushort[] { 0, 1, 2 }
+        };
+        var oneB = new WireDraw
+        {
+            Key = 10,
+            Positions = new[] { new Vector3(2, 2, 3) },
+            Colours = new[] { new Color(.3f, .4f, .6f, .8f) },
+            Uvs = new[] { new Vector2(.5f, .5f) },
+            Indices = Array.Empty<ushort>()
+        };
+        var triB = new WireDraw
+        {
+            Key = 11,
+            Positions = new[] { new Vector3(100, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 1, 0) }, // jumped past warp
+            Colours = new[] { Color.white, Color.white, Color.white },
+            Uvs = new[] { Vector2.zero, Vector2.right, Vector2.up },
+            Indices = new ushort[] { 0, 1, 2 }
+        };
+
+        var bytesA = Wire(60, oneA, triA);
+        var bytesB = Wire(61, oneB, triB);
+        AssertDecodeAndFlagsMatchOld(bytesA);
+        AssertDecodeAndFlagsMatchOld(bytesB);
+
+        var f = new EffectDrawView.Frame();
+        var blend = new EffectBlend();
+        Assert.IsTrue(f.Decode(bytesA, bytesA.Length));
+        var fast = new int[16]; var old = new int[16];
+        int a = 0, b = 0;
+        foreach (var d in f.Draws)
+        {
+            a = EffectDrawView.AppendPrimitives(f, d, fast, a, f.VertexFlags());
+            b = EffectDrawView.AppendPrimitives(f, d, old, b);
+        }
+        Assert.AreEqual(b, a);
+        Assert.IsTrue(fast.AsSpan(0, a).SequenceEqual(old.AsSpan(0, b)));
+        blend.Begin(f, true, 30f);
+        f.SanitisePositions();
+        blend.Starts(f);
+
+        Assert.IsTrue(f.Decode(bytesB, bytesB.Length));
+        blend.Begin(f, true, 30f);
+        Assert.IsTrue(blend.Blending);
+        f.SanitisePositions();
+        blend.Starts(f);
+        var p = Array.Empty<Vector3>(); var c = Array.Empty<Vector4>();
+        blend.StartsReference(f, ref p, ref c);
+        Assert.IsTrue(Same(p, blend.StartPositions, f.VertexCount), "start positions");
+        Assert.IsTrue(Same(c, blend.StartColours, f.VertexCount), "start colours");
+        // one-vertex draw moved within warp limit so it blends from A; tri draw jumped so it stays at B
+        Assert.AreNotEqual(f.Positions[0], blend.StartPositions[0]);
+        Assert.AreEqual(f.Positions[1], blend.StartPositions[1]);
+    }
+
+    [Test]
+    public void AllOutOfRangeCaptureMatchesOldPaths()
+    {
+        var bad = new WireDraw
+        {
+            Key = 20,
+            Positions = new[]
+            {
+                new Vector3(1e7f, 0, 0),
+                new Vector3(-1e7f, 0, 0),
+                new Vector3(0, 3e7f, 0),
+                new Vector3(0, 0, -3e7f),
+                new Vector3(float.PositiveInfinity, 0, 0),
+                new Vector3(0, float.NegativeInfinity, 0),
+                new Vector3(float.NaN, 0, 0),
+                new Vector3(0, 0, float.NaN),
+            },
+            Colours = new[] { Color.white, Color.white, Color.white, Color.white, Color.white, Color.white, Color.white, Color.white },
+            Uvs = new Vector2[8],
+            Indices = new ushort[] { 0, 1, 2, 3, 4, 5, 6, 7, 0 }
+        };
+        var good = new WireDraw
+        {
+            Key = 20,
+            Positions = new[]
+            {
+                new Vector3(1, 0, 0), new Vector3(2, 0, 0), new Vector3(3, 0, 0), new Vector3(4, 0, 0),
+                new Vector3(5, 0, 0), new Vector3(6, 0, 0), new Vector3(7, 0, 0), new Vector3(8, 0, 0),
+            },
+            Colours = new[] { Color.white, Color.white, Color.white, Color.white, Color.white, Color.white, Color.white, Color.white },
+            Uvs = new Vector2[8],
+            Indices = new ushort[] { 0, 1, 2, 3, 4, 5 }
+        };
+
+        var badBytes = Wire(70, bad);
+        AssertDecodeAndFlagsMatchOld(badBytes);
+
+        var f = new EffectDrawView.Frame();
+        Assert.IsTrue(f.Decode(badBytes, badBytes.Length));
+        var flags = f.VertexFlags();
+        for (int i = 0; i < f.VertexCount; i++)
+            Assert.AreEqual(0, flags[i] & EffectDrawView.Frame.PointValid, $"expected invalid point {i}");
+
+        var fast = new int[16]; var old = new int[16];
+        Assert.AreEqual(0, EffectDrawView.AppendPrimitives(f, f.Draws[0], fast, 0, flags));
+        Assert.AreEqual(0, EffectDrawView.AppendPrimitives(f, f.Draws[0], old, 0));
+
+        var blend = new EffectBlend();
+        blend.Begin(f, true, 30f);
+
+        var oldPos = (Vector3[])f.Positions.Clone();
+        OldSanitise(oldPos, f.VertexCount);
+        f.SanitisePositions();
+        Assert.IsTrue(Same(oldPos, f.Positions, f.VertexCount), "all-out-of-range sanitise");
+        for (int i = 0; i < f.VertexCount; i++)
+        {
+            Assert.AreEqual(Vector3.zero, f.Positions[i]);
+            Assert.AreNotEqual(0, f.VertexFlags()[i] & EffectDrawView.Frame.PointValid);
+        }
+
+        // blending from the all-out-of-range capture must blend zero vertices
+        var goodBytes = Wire(71, good);
+        Assert.IsTrue(f.Decode(goodBytes, goodBytes.Length));
+        blend.Begin(f, true, 30f);
+        f.SanitisePositions();
+        blend.Starts(f);
+        var p = Array.Empty<Vector3>(); var c = Array.Empty<Vector4>();
+        blend.StartsReference(f, ref p, ref c);
+        Assert.IsTrue(Same(p, blend.StartPositions, f.VertexCount));
+        Assert.IsTrue(Same(c, blend.StartColours, f.VertexCount));
+        for (int i = 0; i < f.VertexCount; i++) Assert.AreEqual(f.Positions[i], blend.StartPositions[i]);
+    }
+
+    [Test]
+    public void NaNAndBoundaryValuesAndColourCastMatchOldPaths()
+    {
+        var draw = new WireDraw
+        {
+            Key = 30,
+            Positions = new[]
+            {
+                new Vector3(-0f, 9999999f, -9999999f),          // valid (just inside 1e7)
+                new Vector3(1e7f, 0, 0),                        // invalid (exact +1e7)
+                new Vector3(-1e7f, 0, 0),                       // invalid (exact -1e7)
+                new Vector3(float.NaN, 1, 2),                   // invalid (NaN in x, mirrored)
+                new Vector3(1, 2, float.NaN),                   // invalid (NaN in z)
+                new Vector3(1, 2, 3),                           // valid point, boundary colour
+                new Vector3(1, 2, 4),                           // valid point, colour NaN in r
+                new Vector3(1, 2, 5),                           // valid point, colour NaN in a
+                new Vector3(1, 2, 6),                           // valid point, colour below -.001
+                new Vector3(1, 2, 7),                           // valid point, colour above 8
+                new Vector3(1, 2, 8),                           // valid point, colour +Infinity
+                new Vector3(1, 2, 9),                           // valid point, exact -.001 and 8
+            },
+            Colours = new[]
+            {
+                new Color(-0f, 0f, 1f, 1f),
+                Color.white,
+                Color.white,
+                Color.white,
+                Color.white,
+                new Color(-.001f, 8f, 0f, 1f),
+                new Color(float.NaN, 1, 1, 1),
+                new Color(1, 1, 1, float.NaN),
+                new Color(-.002f, 1, 1, 1),
+                new Color(1, 8.001f, 1, 1),
+                new Color(1, 1, float.PositiveInfinity, 1),
+                new Color(-.001f, 8f, -.001f, 8f),
+            },
+            Uvs = new Vector2[12],
+            Indices = new ushort[] { 0, 5, 11, 0, 1, 5, 0, 3, 5, 0, 6, 11, 0, 7, 11, 0, 8, 11, 0, 9, 11, 0, 10, 11 }
+        };
+        var bytes = Wire(80, draw);
+        AssertDecodeAndFlagsMatchOld(bytes);
+
+        var f = new EffectDrawView.Frame();
+        Assert.IsTrue(f.Decode(bytes, bytes.Length));
+        var fast = new int[32]; var old = new int[32];
+        int a = EffectDrawView.AppendPrimitives(f, f.Draws[0], fast, 0, f.VertexFlags());
+        int b = EffectDrawView.AppendPrimitives(f, f.Draws[0], old, 0);
+        Assert.AreEqual(b, a);
+        Assert.IsTrue(fast.AsSpan(0, a).SequenceEqual(old.AsSpan(0, b)));
+
+        // verify MemoryMarshal Color -> Vector4 cast equals Unity's Color->Vector4 conversion bit-for-bit
+        var cast = new Vector4[f.VertexCount];
+        var conv = new Vector4[f.VertexCount];
+        MemoryMarshal.Cast<Color, Vector4>(f.Colours.AsSpan(0, f.VertexCount)).CopyTo(cast);
+        for (int i = 0; i < f.VertexCount; i++) conv[i] = f.Colours[i];
+        Assert.IsTrue(Same(cast, conv, f.VertexCount), "Color to Vector4 block copy");
+
+        var oldPos = (Vector3[])f.Positions.Clone();
+        OldSanitise(oldPos, f.VertexCount);
+        f.SanitisePositions();
+        Assert.IsTrue(Same(oldPos, f.Positions, f.VertexCount));
+    }
+
+    [Test]
+    public void FrameReuseAfterDirtyAndFailedDecodesKeepsCleanFlags()
+    {
+        var f = new EffectDrawView.Frame();
+        var dirty = Capture(90, 0, true);
+        Assert.IsTrue(f.Decode(dirty, dirty.Length));
+
+        // truncated packet fails and clears flags / invalid count
+        var truncated = new byte[40];
+        Array.Copy(dirty, truncated, truncated.Length);
+        Assert.IsFalse(f.Decode(truncated, truncated.Length));
+        Assert.AreEqual(0, f.VertexCount);
+
+        var clean = Capture(91, 0, false);
+        Assert.IsTrue(f.Decode(clean, clean.Length));
+        var before = (Vector3[])f.Positions.Clone();
+        f.SanitisePositions();
+        Assert.IsTrue(Same(before, f.Positions, f.VertexCount));
+        var flags = f.VertexFlags();
+        for (int i = 0; i < f.VertexCount; i++)
+        {
+            Assert.AreEqual(EffectDrawView.ValidPoint(f.Positions[i]), (flags[i] & EffectDrawView.Frame.PointValid) != 0);
+            Assert.AreEqual(!EffectDrawView.Unset(f.Colours[i]), (flags[i] & EffectDrawView.Frame.ColourSet) != 0);
+        }
+    }
+
+    [Test]
+    public void BenchProbeClearSamplesKeepsWarmBuffersAndExcludesUnseenSpans()
+    {
+        BenchProbe.Reset();
+        BenchProbe.On = true;
+        try
+        {
+            long t = BenchProbe.Begin();
+            BenchProbe.End("fx.review.seen", t);
+            BenchProbe.End("fx.review.settle-only", t);
+
+            BenchProbe.ClearSamples();
+
+            long w = BenchProbe.Begin();
+            BenchProbe.End("fx.review.seen", w);
+            BenchProbe.EndFrame(true);
+            BenchProbe.EndFrame(false);
+
+            var costs = new List<BenchCost>();
+            BenchProbe.Report(costs, 2);
+            Assert.AreEqual(1, costs.Count);
+            Assert.AreEqual("probe/fx.review.seen", costs[0].marker);
+            Assert.AreEqual(2, costs[0].sampled_frames);
+            Assert.AreEqual(1, costs[0].update_frames.samples);
+            Assert.AreEqual(1, costs[0].between_frames.samples);
+        }
+        finally
+        {
+            BenchProbe.On = false;
+            BenchProbe.Reset();
+        }
     }
 }
