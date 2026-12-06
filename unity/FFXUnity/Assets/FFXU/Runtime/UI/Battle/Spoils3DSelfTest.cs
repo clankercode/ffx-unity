@@ -309,12 +309,12 @@ namespace FFXU.Runtime.UI.Battle
                         {
                             Finish(false, $"RenderTexture count still growing after {_leakTarget} battles "
                                 + $"(first {_battle1Rts}, highest before the last {_peakRts}, last {_battle20Rts}); "
-                                + $"since the first close: {LateRenderTextures()}");
+                                + $"against the first close: {LateRenderTextures()}");
                             break;
                         }
                         string late = LateRenderTextures();
                         Finish(true, $"leak {_leakDone} battles PASS: spoilRT=0 spoilInst=0 totalRTs {_battle1Rts}->{_battle20Rts}, at most {Mathf.Max(_peakRts, _battle20Rts)}, alloc {_battle1Mem / 1048576.0:F1}->{_battle20Mem / 1048576.0:F1} MB (delta {memDeltaMb:+0.0;-0.0;0.0} MB)"
-                            + (late.Length > 0 ? $"; other features' render textures the first battle had not made: {late}" : ""));
+                            + (late.Length > 0 ? $"; against the first close: {late}" : ""));
                         break;
                     }
                     _phase = 0;
@@ -771,7 +771,7 @@ namespace FFXU.Runtime.UI.Battle
             return text.Length > 0 ? text.ToString(2, text.Length - 2) : "";
         }
 
-        /// <summary>What the last close holds more of than the first close did, then forgets this run's counts.</summary>
+        /// <summary>How the last close's render textures differ from the first close's, then forgets this run's counts.</summary>
         private string LateRenderTextures()
         {
             string late = Against(_rtPrev, _rtFirst);
