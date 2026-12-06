@@ -52,10 +52,51 @@ namespace FFXU.Tests
             Assert.That(clockwise, Is.InRange(1, PyreSmoke.Flies - 1), "some turn each way");
         }
 
+        [TestCase(6f, 12)]
+        [TestCase(12f, 12)]
+        [TestCase(16f, 24)]
+        [TestCase(24f, 48)]
+        [TestCase(30f, 64)]
+        [TestCase(200f, 64)]
+        [TestCase(float.NaN, 12)]
+        [TestCase(float.PositiveInfinity, 64)]
+        [TestCase(float.NegativeInfinity, 12)]
+        public void TheBodyRadiusSetsTheFlyCount(float radius, int expected) =>
+            Assert.That(PyreSmoke.CountForRadius(radius), Is.EqualTo(expected));
+
+        [Test]
+        public void ABiggerBurstSpreadsItsReleaseOverLonger()
+        {
+            const uint seed = 4242u;
+            float small = PyreFlight.LeaveAt(seed, 11, PyreSmoke.Flies);
+            float big = PyreFlight.LeaveAt(seed, 63, PyreSmoke.MaxFlies);
+            Assert.That(big, Is.GreaterThan(small * 1.8f), "many more flies leave over a longer release");
+            float ordinary = PyreFlight.LeaveAt(seed, 0, PyreSmoke.Flies);
+            float scaled = PyreFlight.LeaveAt(seed, 0, PyreSmoke.MaxFlies);
+            Assert.That(ordinary, Is.EqualTo(0.06f).Within(1e-6f), "the first of the approved dozen still leaves at 0.06 s");
+            Assert.That(scaled / ordinary, Is.EqualTo(Mathf.Sqrt(PyreSmoke.MaxFlies / (float)PyreSmoke.Flies)).Within(1e-4f),
+                "the same gap pattern, stretched by sqrt(count / 12)");
+        }
+
+        [Test]
+        public void FiveBigDeathsStayWithinTheSharedFlyBudget()
+        {
+            var smoke = new PyreSmoke(null);
+            try
+            {
+                for (int i = 0; i < 5; i++)
+                    smoke.Play(new Vector3(i * 20, 0, 0), 30, (uint)(500 + i), 0, 0);
+                Assert.That(smoke.Started, Is.EqualTo(5));
+                Assert.That(smoke.LastFlyCount, Is.EqualTo(PyreSmoke.MaxFlies));
+                Assert.That(smoke.Showing, Is.EqualTo(4), "the oldest burst ended early when the fifth big death arrived");
+                Assert.That(smoke.ActiveFlies, Is.EqualTo(PyreSmoke.MaxBurstFlies));
+            }
+            finally { smoke.Dispose(); }
+        }
+
         [Test]
         public void TheSameBurstIsTheSameEveryTime()
-        {
-            var a = Fly(5); var b = Fly(5);
+        {            var a = Fly(5); var b = Fly(5);
             Assert.That(PyreFlight.Head(a, Centre, Radius, 1.7f), Is.EqualTo(PyreFlight.Head(b, Centre, Radius, 1.7f)));
             Assert.That(PyreFlight.Make(Centre, Radius, Centre, 1u, 0, 12).Hue, Is.Not.EqualTo(PyreFlight.Make(Centre, Radius, Centre, 2u, 0, 12).Hue), "another death, other flies");
         }
@@ -188,6 +229,26 @@ namespace FFXU.Tests
                 FFXU.Tests.Allocations.None("a burst's frame", () => { smoke.Play(Vector3.zero, 9, 5, 0, 1); smoke.Tick(null, tick); smoke.Kill(); });
             }
             finally { smoke.Dispose(); }
+        }
+
+        [Test]
+        public void ABigDeathBuildsAllItsFlies()
+        {
+            Assert.That(PyreSmoke.Available, Is.True, "Effects/Resources/FfxuPyreSmoke.shader is in the project and compiles");
+            var go = new GameObject("PyreSmokeTests big camera");
+            var smoke = new PyreSmoke(null);
+            try
+            {
+                var camera = go.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(new Vector3(0, 0, -100), Quaternion.identity);
+                smoke.Play(Vector3.zero, 24, 991u, 0, 2.5f);
+                smoke.Tick(null, new EffectContext(1f / 60, 0, null, camera, true, null, Matrix4x4.identity));
+                Assert.That(smoke.LastFlyCount, Is.EqualTo(48));
+                Assert.That(smoke.MostLights, Is.GreaterThan(PyreSmoke.Flies), "the mesh build walks the big burst's whole array");
+                Assert.That(smoke.Vertices, Is.LessThanOrEqualTo(PyreSmoke.MaxVertices));
+                Assert.That(smoke.Indices, Is.LessThanOrEqualTo(PyreSmoke.MaxIndices));
+            }
+            finally { smoke.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
         }
 
         [Test]
@@ -719,9 +780,9 @@ namespace FFXU.Tests
                 handles[100] = h129;
                 handles[5] = h130;
 
-                // Worst-case combined load: 8 active full-trail death bursts + 128 active full-trail placed flies.
+                // Combined peak: big death bursts up to the shared fly budget, plus 128 active full-trail placed flies.
                 for (int k = 0; k < PyreSmoke.Bursts; k++)
-                    smoke.Play(new Vector3(k * 15f - 50f, -8f, 0f), 9f, (uint)(k * 7919 + 3), 0, 2.5f);
+                    smoke.Play(new Vector3(k * 15f - 50f, -8f, 0f), 30f, (uint)(k * 7919 + 3), 0, 2.5f);
                 for (int step = 1; step <= 30; step++)
                 {
                     smoke.Tick(null, tick);
