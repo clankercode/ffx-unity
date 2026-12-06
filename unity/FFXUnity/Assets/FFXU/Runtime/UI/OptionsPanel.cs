@@ -266,13 +266,15 @@ namespace FFXU.Runtime.UI
                 commandLine: SkipFmvOverridden);
             // lane B119 (movie-fsr3): live AMD FSR 3 30 -> 60 fps movie frame generation (default Off, Remastered only)
             bool movieFgCli = Looks.FrameGen.MovieFrameGenRuntime.CliOverride.HasValue;
-            Choice(GraphicsPage, "60 fps movies (experimental)", () => Looks.FrameGen.MovieFrameGenRuntime.Label(_prefs),
+            Choice(GraphicsPage, "60 fps movies (experimental)",
+                () => Looks.FrameGen.MovieFrameGenRuntime.Label(_prefs, Looks.FrameGen.MovieFrameGenResources.HasComputeSupport),
                 _ =>
                 {
-                    if (Looks.LiveLook.Classic || movieFgCli) return;
+                    if (Looks.LiveLook.Classic || movieFgCli || !Looks.FrameGen.MovieFrameGenResources.HasComputeSupport) return;
                     _prefs.MovieFrameGen = !_prefs.MovieFrameGen;
                     ApplyGraphics(Run());
-                }, commandLine: movieFgCli, enabledWhen: () => !Looks.LiveLook.Classic);
+                }, commandLine: movieFgCli,
+                enabledWhen: () => !Looks.LiveLook.Classic && Looks.FrameGen.MovieFrameGenResources.HasComputeSupport);
             Audio("Master", () => _prefs.Master, () => _prefs.MuteMaster, (v, m) => { _prefs.Master = v; _prefs.MuteMaster = m; }, "master-volume");
             Audio("Music", () => _prefs.Music, () => _prefs.MuteMusic, (v, m) => { _prefs.Music = v; _prefs.MuteMusic = m; });
             Audio("Sound effects", () => _prefs.Effects, () => _prefs.MuteEffects, (v, m) => { _prefs.Effects = v; _prefs.MuteEffects = m; });

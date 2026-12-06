@@ -58,9 +58,10 @@ namespace FFXU.Runtime.Looks.FrameGen
         }
 
         /// <summary>Display label for Settings › Graphics › Movies › "60 fps movies (experimental)".</summary>
-        public static string Label(UserSettings settings)
+        public static string Label(UserSettings settings, bool gpuSupported = true)
         {
             if (LiveLook.Classic) return "Off (classic look)";
+            if (!gpuSupported) return "Off (unsupported)";
             if (CliOverride is { } cli)
                 return (cli != MovieFrameGenMode.Off ? "On" : "Off") + " (this run)";
             return settings.MovieFrameGen ? "On" : "Off";

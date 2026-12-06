@@ -11,7 +11,10 @@ namespace FFXU.Runtime.Looks.FrameGen
     /// </summary>
     internal static class MovieFrameGenResources
     {
+        private static bool _formatsChecked;
         private static bool _loaded;
+        private static bool _colorUavSupported;
+        private static bool? _testSupportedOverride;
         private static ComputeShader? _opticalFlow;
         private static ComputeShader? _interpolate;
 
@@ -84,16 +87,18 @@ namespace FFXU.Runtime.Looks.FrameGen
         public static ComputeShader? OpticalFlow { get { EnsureLoaded(); return _opticalFlow; } }
         public static ComputeShader? Interpolate { get { EnsureLoaded(); return _interpolate; } }
 
-        public static bool IsSupported
+        /// <summary>
+        /// Cheap hardware capability check (compute shaders + required UAV formats) that does not load compute
+        /// shader assets, suitable for UI gating in OptionsPanel and avoiding shader loads when Off/Classic.
+        /// </summary>
+        public static bool HasComputeSupport
         {
             get
             {
-                EnsureLoaded();
+                if (_testSupportedOverride.HasValue) return _testSupportedOverride.Value;
+                EnsureFormatsChecked();
                 return SystemInfo.supportsComputeShaders
-                    && _opticalFlow != null
-                    && _interpolate != null
-                    && KComputeOpticalFlowV5 >= 0
-                    && KInterpolateFrame >= 0
+                    && _colorUavSupported
                     && LumaFormat != GraphicsFormat.None
                     && FlowFormat != GraphicsFormat.None
                     && MidFlowFormat != GraphicsFormat.None
@@ -101,26 +106,50 @@ namespace FFXU.Runtime.Looks.FrameGen
             }
         }
 
-        private static GraphicsFormat PickUavFormat(params GraphicsFormat[] candidates)
+        public static bool IsSupported
         {
-            foreach (var fmt in candidates)
+            get
             {
-                if (SystemInfo.IsFormatSupported(fmt, GraphicsFormatUsage.LoadStore))
-                    return fmt;
+                if (_testSupportedOverride.HasValue) return _testSupportedOverride.Value;
+                if (!HasComputeSupport) return false;
+                EnsureLoaded();
+                return _opticalFlow != null
+                    && _interpolate != null
+                    && KComputeOpticalFlowV5 >= 0
+                    && KInterpolateFrame >= 0;
             }
+        }
+
+        /// <summary>EditMode test helper: overrides compute support probe (pass null to restore device probe).</summary>
+        internal static void SetSupportedForTest(bool? supported) => _testSupportedOverride = supported;
+
+        private static GraphicsFormat PickUavFormat(GraphicsFormat a, GraphicsFormat b = GraphicsFormat.None, GraphicsFormat c = GraphicsFormat.None)
+        {
+            if (a != GraphicsFormat.None && SystemInfo.IsFormatSupported(a, GraphicsFormatUsage.LoadStore)) return a;
+            if (b != GraphicsFormat.None && SystemInfo.IsFormatSupported(b, GraphicsFormatUsage.LoadStore)) return b;
+            if (c != GraphicsFormat.None && SystemInfo.IsFormatSupported(c, GraphicsFormatUsage.LoadStore)) return c;
             return GraphicsFormat.None;
         }
 
-        private static void EnsureLoaded()
+        private static void EnsureFormatsChecked()
         {
-            if (_loaded) return;
-            _loaded = true;
+            if (_formatsChecked) return;
+            _formatsChecked = true;
             if (!SystemInfo.supportsComputeShaders) return;
 
             LumaFormat = PickUavFormat(GraphicsFormat.R8_UInt, GraphicsFormat.R16_UInt, GraphicsFormat.R32_UInt);
             FlowFormat = PickUavFormat(GraphicsFormat.R16G16_SInt, GraphicsFormat.R32G32_SInt);
             MidFlowFormat = PickUavFormat(GraphicsFormat.R16G16_SFloat, GraphicsFormat.R32G32_SFloat);
             FieldUintFormat = PickUavFormat(GraphicsFormat.R32_UInt);
+            _colorUavSupported = PickUavFormat(GraphicsFormat.R16G16B16A16_SFloat, GraphicsFormat.R8G8B8A8_UNorm) != GraphicsFormat.None;
+        }
+
+        private static void EnsureLoaded()
+        {
+            if (_loaded) return;
+            _loaded = true;
+            EnsureFormatsChecked();
+            if (!SystemInfo.supportsComputeShaders) return;
 
             _opticalFlow = Resources.Load<ComputeShader>("FfxuFsr3OpticalFlow");
             _interpolate = Resources.Load<ComputeShader>("FfxuFsr3Interpolate");

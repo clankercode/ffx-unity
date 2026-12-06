@@ -3,7 +3,10 @@ using System.IO;
 using FFXU.Runtime;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.Looks.FrameGen;
+using FFXU.Runtime.UI;
 using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests.EditMode
 {
@@ -14,6 +17,7 @@ namespace FFXU.Tests.EditMode
         {
             LiveLook.ForgetForTest();
             MovieFrameGenRuntime.ResetForTest(null, false);
+            MovieFrameGenResources.SetSupportedForTest(null);
         }
 
         [Test]
@@ -191,10 +195,73 @@ namespace FFXU.Tests.EditMode
 
                 LiveLook.ResetForTest(classic: true, pinned: false);
                 Assert.That(MovieFrameGenRuntime.Label(new UserSettings { MovieFrameGen = true }), Is.EqualTo("Off (classic look)"));
+
+                LiveLook.ResetForTest(classic: false, pinned: false);
+                Assert.That(MovieFrameGenRuntime.Label(new UserSettings { MovieFrameGen = true }, gpuSupported: false), Is.EqualTo("Off (unsupported)"));
             }
             finally
             {
                 if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        }
+
+        [Test]
+        public void OptionsRowGreysOutWhenComputeUnsupportedAndInClassic()
+        {
+            var prefs = UserSettings.Current;
+            bool savedClassic = prefs.ClassicLook;
+            bool savedFg = prefs.MovieFrameGen;
+            GameObject host = null;
+            PauseView view = null;
+            try
+            {
+                LiveLook.ResetForTest(classic: false, pinned: false);
+                MovieFrameGenRuntime.ResetForTest(cliOverride: null, savedEnabled: false);
+                MovieFrameGenResources.SetSupportedForTest(false);
+                prefs.ClassicLook = false;
+                prefs.MovieFrameGen = false;
+
+                host = new GameObject("Movie FG options row test");
+                var ui = host.AddComponent<Ui>();
+                view = new PauseView(new VisualElement(), ui);
+                view.OpenForTest();
+                var options = view.Options;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.GraphicsPage);
+
+                // Compute unsupported: row is disabled, greyed out, shows "Off (unsupported)", and ignores input
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GraphicsPage, "60 fps movies (experimental)", out string unsupText), Is.True);
+                Assert.That(unsupText, Does.Contain("Off (unsupported)").And.Not.Contain("‹"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GraphicsPage, "60 fps movies (experimental)", out bool en, out bool grey), Is.True);
+                Assert.That(en, Is.False);
+                Assert.That(grey, Is.True);
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "60 fps movies (experimental)", 1), Is.True);
+                Assert.That(prefs.MovieFrameGen, Is.False);
+
+                // Compute supported + Remastered: row enables and toggles cleanly
+                MovieFrameGenResources.SetSupportedForTest(true);
+                options.Show(null, null);
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GraphicsPage, "60 fps movies (experimental)", out en, out grey), Is.True);
+                Assert.That(en, Is.True);
+                Assert.That(grey, Is.False);
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "60 fps movies (experimental)", 1), Is.True);
+                Assert.That(prefs.MovieFrameGen, Is.True);
+
+                // Classic look: row greys out and shows "Off (classic look)"
+                LiveLook.Toggle("test");
+                options.LookChanged(true);
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GraphicsPage, "60 fps movies (experimental)", out string classicText), Is.True);
+                Assert.That(classicText, Does.Contain("Off (classic look)").And.Not.Contain("‹"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GraphicsPage, "60 fps movies (experimental)", out en, out grey), Is.True);
+                Assert.That(en, Is.False);
+                Assert.That(grey, Is.True);
+            }
+            finally
+            {
+                prefs.ClassicLook = savedClassic;
+                prefs.MovieFrameGen = savedFg;
+                view?.Dispose();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
             }
         }
     }
