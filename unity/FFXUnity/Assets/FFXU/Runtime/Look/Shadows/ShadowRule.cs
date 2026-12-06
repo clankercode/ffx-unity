@@ -27,8 +27,9 @@ namespace FFXU.Runtime.Looks
     /// </summary>
     public static class ShadowRule
     {
-        public const float MinElevation = 40, MaxElevation = 75, DefaultElevation = 55, DefaultBearing = 35;
-        public const float MaxStrength = .55f;
+        public const float MinElevation = 38, MaxElevation = 62, DefaultElevation = 52, DefaultBearing = 35;
+        public const float MinStrength = .34f, MaxStrength = .58f;
+        public const float MinKeyLuminance = .12f, MinKeyShare = .25f, MinRealtimeStrength = .05f;
 
         /// <summary>A room's own choice: a fixed travel direction (from elevation and bearing, degrees) and/or a strength.</summary>
         public readonly struct Entry
@@ -87,16 +88,47 @@ namespace FFXU.Runtime.Looks
         }
 
         /// <summary>
-        /// The strength from the characters' light: the key's share of key plus ambient (by luminance), scaled so a sunny
-        /// room (key about twice the ambient) gets <see cref="MaxStrength"/>, and none below a faint key.
+        /// True when the room carries a clear directional key light: finite non-zero direction, sufficient key
+        /// luminance (<see cref="MinKeyLuminance"/>), and a clear share over ambient (<see cref="MinKeyShare"/>).
+        /// Rooms without a clear key light fall back to B57 soft ground shadows in Remastered instead of drawing nothing.
+        /// </summary>
+        public static bool HasClearKeyLight(Vector3 towardLight, Vector3 keyColour, Vector3 ambient)
+        {
+            if (towardLight.sqrMagnitude < 1e-8f || !IsFinite(towardLight)) return false;
+            float key = Luminance(keyColour);
+            if (!(key >= MinKeyLuminance) || !float.IsFinite(key)) return false;
+            float amb = Luminance(ambient);
+            if (!float.IsFinite(amb)) amb = 0;
+            float share = key / (key + Mathf.Max(amb, 0));
+            return share >= MinKeyShare;
+        }
+
+        /// <summary>
+        /// The strength from the characters' light: rooms with a clear key light scale smoothly from
+        /// <see cref="MinStrength"/> (dim or flat-lit rooms) to <see cref="MaxStrength"/> (sunny rooms), so character
+        /// shadows stay readable without vanishing in low-contrast lighting. Below the clear-key thresholds returns 0.
         /// </summary>
         public static float Strength(Vector3 keyColour, Vector3 ambient)
         {
             float key = Luminance(keyColour), amb = Luminance(ambient);
-            if (!(key > .05f) || !float.IsFinite(key)) return 0;
+            if (!(key >= MinKeyLuminance) || !float.IsFinite(key)) return 0;
             if (!float.IsFinite(amb)) amb = 0;
             float share = key / (key + Mathf.Max(amb, 0));
-            return MaxStrength * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.3f, .65f, share));
+            if (share < MinKeyShare) return 0;
+            return Mathf.Lerp(MinStrength, MaxStrength, Mathf.SmoothStep(0, 1, Mathf.InverseLerp(MinKeyShare, .65f, share)));
+        }
+
+        /// <summary>
+        /// Whether Remastered with Shadows Low/High should fall back to B57 soft ground shadows for this room instead
+        /// of real-time shadow maps (no clear key light, 2D-layer-only room with no 3D floor, or negligible strength).
+        /// Classic and Remastered Shadows Off already use B57 through their primary draw rule and return false here.
+        /// </summary>
+        public static bool ShouldFallbackToGroundShadow(
+            ShadowLevel quality, bool classic, bool hasClearKeyLight, bool layersOnly, float strength)
+        {
+            if (classic || quality == ShadowLevel.Off) return false;
+            if (layersOnly || !hasClearKeyLight) return true;
+            return !float.IsFinite(strength) || strength < MinRealtimeStrength;
         }
 
         /// <summary>A room's shadow light from the game's look values (the shader's key vector and colours), and the table.</summary>

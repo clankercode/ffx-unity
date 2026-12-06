@@ -854,7 +854,9 @@ namespace FFXU.Runtime.Looks
         private IEnumerator SaveFullShot(string filename)
         {
             yield return new WaitForEndOfFrame();
-            var shot = ScreenCapture.CaptureScreenshotAsTexture();
+            var shot = new Texture2D(Screen.width, Screen.height, TextureFormat.RGB24, false);
+            shot.ReadPixels(new Rect(0, 0, Screen.width, Screen.height), 0, 0, false);
+            shot.Apply(false, false);
             string path = Path.Combine(_dir, filename);
             File.WriteAllBytes(path, shot.EncodeToPNG());
             Destroy(shot);

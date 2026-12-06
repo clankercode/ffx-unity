@@ -37,7 +37,8 @@ namespace FFXU.Runtime.Looks
                         key = l.Colour * Mathf.Max(l.Level, 0);
                     }
                     var ambient = s.Look is { Valid: true } a ? a.Ambient + a.CharacterAmbient : Vector3.one * .42f;
-                    Tick(world.MapLevel, toward, key, ambient, WorldCamera(), Time.unscaledDeltaTime);
+                    bool hasClearKey = ShadowRule.HasClearKeyLight(toward, key, ambient);
+                    Tick(world.MapLevel, toward, key, ambient, WorldCamera(), Time.unscaledDeltaTime, hasClearKey, world.LayersOnly);
                 }
             }
         }
@@ -54,6 +55,7 @@ namespace FFXU.Runtime.Looks
             if (world != null) world.GetUniversalAdditionalCameraData().renderShadows = false;
             var light = ExistingLight();
             if (light != null) light.shadows = LightShadows.None;
+            FallbackActive = false;
             _level = "";
         }
 
@@ -101,11 +103,20 @@ namespace FFXU.Runtime.Looks
         /// <summary>The light now (after easing): for the self-check and the log.</summary>
         public static ShadowLight Current => new ShadowLight(_travel, _strength);
 
+        /// <summary>
+        /// True in Remastered (Shadows Low/High) when the current room cannot read well with real-time shadows
+        /// (no clear key light, 2D-layer-only room, or negligible strength) so <see cref="GroundShadowView"/> takes over
+        /// with B57 soft ground shadows instead of drawing nothing.
+        /// </summary>
+        public static bool FallbackActive { get; private set; }
+
         /// <summary>Eases a look change within a room over this long (s); a room change snaps.</summary>
         public const float Ease = .5f;
 
         /// <param name="towardLight">The characters' key light (<c>_ffx_light_dirs[0]</c>: towards the light, world).</param>
-        public static void Tick(string level, Vector3 towardLight, Vector3 keyColour, Vector3 ambient, Camera? world, float dt)
+        public static void Tick(
+            string level, Vector3 towardLight, Vector3 keyColour, Vector3 ambient, Camera? world, float dt,
+            bool hasClearKeyLight = true, bool layersOnly = false)
         {
             bool on = ShadowSettings.On && world != null;
             if (!on) { DisableShadows(world); return; }
@@ -131,15 +142,18 @@ namespace FFXU.Runtime.Looks
                 _travel = slerped.sqrMagnitude > 1e-6f ? slerped.normalized : want.Travel;
                 _strength = Mathf.Lerp(_strength, want.Strength, t);
             }
+            bool fallback = ShadowRule.ShouldFallbackToGroundShadow(
+                ShadowSettings.Quality, LiveLook.Classic, hasClearKeyLight, layersOnly, want.Strength);
+            FallbackActive = fallback;
             if (!_logged && level.Length > 0)
             {
                 _logged = true;
                 var raw = towardLight.sqrMagnitude > 1e-8f ? -towardLight.normalized : Vector3.zero;
                 float fromCamera = world != null && raw != Vector3.zero ? Vector3.Angle(raw, world.transform.forward) : float.NaN;
                 Debug.Log(System.FormattableString.Invariant(
-                    $"ffx shadows: {ShadowRule.Key(level)} {ShadowSettings.Quality}: {Current}; the game's key light elevation {ShadowRule.Elevation(raw):F0}°, {fromCamera:F0}° from the camera's view"));
+                    $"ffx shadows: {ShadowRule.Key(level)} {ShadowSettings.Quality}: {Current}{(fallback ? " (blob fallback)" : "")}; the game's key light elevation {ShadowRule.Elevation(raw):F0}°, {fromCamera:F0}° from the camera's view"));
             }
-            bool cast = _strength > .001f;
+            bool cast = !fallback && _strength > .001f;
             if (cast != _keyword) { Shader.SetKeyword(Keyword, cast); _keyword = cast; }
             world!.GetUniversalAdditionalCameraData().renderShadows = cast;
             light.shadows = cast ? LightShadows.Soft : LightShadows.None;
@@ -169,9 +183,9 @@ namespace FFXU.Runtime.Looks
                 _light = go.AddComponent<Light>();
                 _light.type = LightType.Directional;
             }
-            _light!.shadowResolution = LightShadowResolution.FromQualitySettings;
-            _light.GetUniversalAdditionalLightData().usePipelineSettings = true;
-            RenderSettings.sun = _light;
+            var data = _light!.GetUniversalAdditionalLightData();
+            if (!data.usePipelineSettings) data.usePipelineSettings = true;
+            if (RenderSettings.sun != _light) RenderSettings.sun = _light;
             return _light;
         }
     }
