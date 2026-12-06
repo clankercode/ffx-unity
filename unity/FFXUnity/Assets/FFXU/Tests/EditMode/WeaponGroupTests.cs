@@ -18,18 +18,26 @@ namespace FFXU.Tests.EditMode
     {
         private readonly List<Object> _created = new();
         private bool _savedDisabled;
+        private bool _savedOffscreenFreeze;
+        private bool _savedLegacyMidpoint;
 
         [SetUp]
         public void SetUp()
         {
             _savedDisabled = ActorGroup.Disabled;
+            _savedOffscreenFreeze = BattlePortraits.OffscreenFreeze;
+            _savedLegacyMidpoint = PortraitFraming.LegacyMidpoint;
             ActorGroup.Disabled = false;
+            BattlePortraits.OffscreenFreeze = false;
+            PortraitFraming.LegacyMidpoint = false;
         }
 
         [TearDown]
         public void TearDown()
         {
             ActorGroup.Disabled = _savedDisabled;
+            BattlePortraits.OffscreenFreeze = _savedOffscreenFreeze;
+            PortraitFraming.LegacyMidpoint = _savedLegacyMidpoint;
             for (int i = _created.Count - 1; i >= 0; i--)
                 if (_created[i] != null) Object.DestroyImmediate(_created[i]);
             _created.Clear();
@@ -327,6 +335,105 @@ namespace FFXU.Tests.EditMode
             Assert.That(merged[1].Renderer, Is.SameAs(rWeaponOpaque));
             Assert.That(merged[2].Renderer, Is.SameAs(rGoggles));
             Assert.That(merged[3].Renderer, Is.SameAs(rWeaponGlow));
+        }
+
+        private static Vector2 ProjectSeen(Vector3 p, Vector3 centre, float radius, Vector3 direction)
+        {
+            float tan = Mathf.Tan(PortraitFraming.Fov * .5f * Mathf.Deg2Rad);
+            var d = direction.normalized;
+            var eye = centre + d * (radius / tan);
+            var right = Vector3.Cross(Vector3.up, d).normalized;
+            var up = Vector3.Cross(d, right);
+            float z = Vector3.Dot(eye - p, d);
+            var q = p - eye;
+            return new Vector2(Vector3.Dot(q, right), Vector3.Dot(q, up)) / (z * tan);
+        }
+
+        [Test]
+        public void MidpointFraming_RoundBossKeepsTopMarginAndDoesNotFillDisc()
+        {
+            // Sinspawn Geneaux closed: broad round dome (65 wide x 54 high x 65 deep) sampled on a hemisphere/ellipsoid.
+            var closed = new List<Vector3>();
+            for (int iy = 0; iy < 8; iy++)
+            {
+                float t = iy / 7f; // 0..1
+                float y = t * 54f;
+                float r = 32f * Mathf.Sqrt(Mathf.Max(0.04f, 1f - t * t * 0.92f));
+                for (int ia = 0; ia < 16; ia++)
+                {
+                    float a = ia * (2f * Mathf.PI / 16f);
+                    closed.Add(new Vector3(Mathf.Cos(a) * r, y, Mathf.Sin(a) * r));
+                }
+            }
+            var pts = closed.ToArray();
+            var head = new Vector3(0, 41f, 10f);
+            var dir = new Vector3(0.4f, 0.14f, 0.9f).normalized;
+
+            Assert.That(PortraitFraming.Fit(PortraitMode.Midpoint, pts, pts.Length, head, dir, out var centre, out float radius), Is.True);
+            float minY = float.PositiveInfinity, maxY = float.NegativeInfinity;
+            for (int i = 0; i < pts.Length; i++)
+            {
+                var s = ProjectSeen(pts[i], centre, radius, dir);
+                if (s.y < minY) minY = s.y;
+                if (s.y > maxY) maxY = s.y;
+            }
+
+            // Body fills at most ~86% of the avatar's height (2.0 total NDC span -> <= 1.72) and leaves clear top headroom
+            // above the dome so the outline and backdrop are visible at the top.
+            float heightFill = (maxY - minY) * 0.5f;
+            Assert.That(heightFill, Is.LessThanOrEqualTo(0.88f), $"closed round boss height fill {heightFill:F3} too large");
+            Assert.That(maxY, Is.LessThanOrEqualTo(0.88f), $"closed round boss top {maxY:F3} leaves no top margin");
+
+            // Contrast against LegacyMidpoint: old middle-80% framing zoomed past the dome top (maxY > 0.98).
+            PortraitFraming.LegacyMidpoint = true;
+            Assert.That(PortraitFraming.Fit(PortraitMode.Midpoint, pts, pts.Length, head, dir, out var oldCentre, out float oldRadius), Is.True);
+            float oldMaxY = float.NegativeInfinity;
+            for (int i = 0; i < pts.Length; i++)
+            {
+                var s = ProjectSeen(pts[i], oldCentre, oldRadius, dir);
+                if (s.y > oldMaxY) oldMaxY = s.y;
+            }
+            Assert.That(oldMaxY, Is.GreaterThan(0.98f), "sanity: legacy midpoint cropped the closed dome");
+            Assert.That(radius, Is.GreaterThan(oldRadius), "new framing zooms out enough to show the dome silhouette");
+        }
+
+        [Test]
+        public void OffscreenPortrait_CameraCulledBattlerStaysVisibleWhileRealHideStaysHidden()
+        {
+            var identityWorld = new float[16];
+            identityWorld[0] = identityWorld[5] = identityWorld[10] = identityWorld[15] = 1f;
+            var bones = new List<Bone> { new Bone() };
+
+            // Normally drawn battler
+            var drawn = new Actor { Slot = 20, Id = 0x1001, Drawn = true, Hidden = 0, Alpha = 1f, World = identityWorld, Bones = bones };
+            Assert.That(BattlePortraits.PortraitVisible(drawn, 0), Is.True);
+
+            // Culled ONLY by the game camera (Hidden=0x08 frustum bit, F_CLIP=0x800 set, Drawn=false, Alpha=1, bones live)
+            var culled = new Actor
+            {
+                Slot = 20, Id = 0x1001, Drawn = false, Hidden = 0x08, Alpha = 1f,
+                Flags = GameStateView.CullApplies, World = identityWorld, Bones = bones,
+            };
+            Assert.That(BattlePortraits.PortraitVisible(culled, 0), Is.True, "camera-culled enemy must keep animating");
+
+            // With OffscreenFreeze (legacy behavior), camera-culled enemy freezes
+            BattlePortraits.OffscreenFreeze = true;
+            Assert.That(BattlePortraits.PortraitVisible(culled, 0), Is.False);
+            BattlePortraits.OffscreenFreeze = false;
+
+            // Real battle/event hides (HIDE_EVENT=1, HIDE_BATTLE=0x10, Alpha=0, Purged=0x20) must stay hidden
+            var hiddenBattle = new Actor
+            {
+                Slot = 20, Id = 0x1001, Drawn = false, Hidden = 0x10, Alpha = 1f,
+                Flags = GameStateView.CullApplies, World = identityWorld, Bones = bones,
+            };
+            var hiddenAlpha = new Actor
+            {
+                Slot = 20, Id = 0x1001, Drawn = false, Hidden = 0x08, Alpha = 0f,
+                Flags = GameStateView.CullApplies, World = identityWorld, Bones = bones,
+            };
+            Assert.That(BattlePortraits.PortraitVisible(hiddenBattle, 0), Is.False, "HIDE_BATTLE must stay hidden");
+            Assert.That(BattlePortraits.PortraitVisible(hiddenAlpha, 0), Is.False, "Alpha=0 must stay hidden");
         }
     }
 }
