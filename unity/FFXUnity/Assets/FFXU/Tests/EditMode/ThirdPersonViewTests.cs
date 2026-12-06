@@ -66,6 +66,7 @@ namespace FFXU.Tests
             string hlsl = System.IO.File.ReadAllText(System.IO.Path.Combine(Application.dataPath, "FFXU/Runtime/Shaders/SeeThrough.hlsl"));
             foreach (var line in new[]
             {
+                "if (_ffxu_see_from.w <= 0) return;",
                 "if (z <= 1e-3 || z >= stop) return 1;",
                 "float2 screen = float2(dot(v, _ffxu_see_right.xyz), dot(v, _ffxu_see_up.xyz)) / z;",
                 "float d = length(screen - float2(_ffxu_see_right.w, _ffxu_see_up.w));",
