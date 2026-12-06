@@ -343,8 +343,40 @@ project_files_current() {
     fi
     return 0
 }
+# MSBuild decides what to recompile by file times, not contents. A source that changes but keeps an older time (the
+# HEAD copy is untarred with commit times; rsync -a and cp -a keep the source's times) would be skipped and an old
+# FFXU.*.dll would make "compile ok" a false pass (review of B105: a broken file with an older time passed). Record
+# each input's hash after a dotnet build and give any file whose contents differ from that record the current time,
+# so MSBuild sees it as changed. $1: "touch" (before a build) or "record" (after a successful one).
+dotnet_inputs_sync() {
+    python3 -I - "$1" "$project" "$scratch/project-state/$(printf '%s' "$project" | sha256sum | cut -c1-20).dotnet-inputs" <<'PY'
+import hashlib, json, os, pathlib, sys
+mode, root, record = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
+files = [p for p in root.glob("*.csproj")] + [p for p in root.glob("*.sln")]
+assets = root / "Assets"
+if assets.is_dir():
+    for p in assets.rglob("*"):
+        if p.is_file() and (p.suffix in (".cs", ".rsp", ".asmdef", ".asmref")):
+            files.append(p)
+now = {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
+if mode == "touch":
+    try:
+        old = json.loads(record.read_text())
+    except Exception:
+        old = {}
+    for rel, digest in now.items():
+        if old.get(rel) != digest:
+            os.utime(root / rel)
+else:
+    record.parent.mkdir(parents=True, exist_ok=True)
+    tmp = record.with_name(record.name + ".%d" % os.getpid())
+    tmp.write_text(json.dumps(now))
+    tmp.replace(record)
+PY
+}
 dotnet_build_projects() {
     local start=$SECONDS count=0 status=0
+    dotnet_inputs_sync touch
     if [[ -f $project/FFXUnity.sln ]]; then
         count=$(find "$project" -maxdepth 1 -type f -name '*.csproj' | wc -l)
         if (( count == 0 )); then
@@ -367,6 +399,7 @@ dotnet_build_projects() {
         fi
     fi
     (( status == 0 )) || return "$status"
+    dotnet_inputs_sync record
     printf 'FFXU compile ok (dotnet: %s projects, %ss)\n' "$count" "$((SECONDS - start))"
 }
 # Compile a player's managed assemblies with the exact defines Unity used for the full player (Library/Bee's
