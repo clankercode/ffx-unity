@@ -197,7 +197,7 @@ namespace FFXU.Modding
             Pickups();
             if (_host.Handles(ModEvent.Frame)) _host.Fire(ModEvent.Frame, Time.unscaledDeltaTime);
             _windows ??= _host.Windows.Count > 0 ? new ModWindows(_host) : null;
-            _windows?.Tick(s, WindowsHidden(s), _state.Battle, s.Menus.MainMask != 0 && !s.Menus.EscMenu);
+            _windows?.Tick(s, WindowsHidden(s), _state.Battle, (s.Menus.MainMask != 0 || s.SphereGrid.Open) && !s.Menus.EscMenu);
         }
 
         private static long Bytes()
@@ -617,6 +617,8 @@ namespace FFXU.Modding
                 string id = Path.GetFileName(dir);
                 if (id.StartsWith(".", StringComparison.Ordinal)) continue;
                 seen.Add(id);
+                // an id in both roots belongs to the player's folder: the bundled copy's stamp would flap with it
+                if (_host.RootOf(id) is { } owner && owner.TrimEnd(Path.DirectorySeparatorChar) != folder.TrimEnd(Path.DirectorySeparatorChar)) continue;
                 long stamp = FolderStamp(dir);
                 if (_stamps.TryGetValue(id, out long was) && was != stamp) lock (_changedLock) { _changed.Add(id); _changedAt = Stopwatch.GetTimestamp(); }
                 if (!_stamps.ContainsKey(id) && _loaded && _host.Find(id) == null && _host.RootOf(id) != null) lock (_changedLock) { _changed.Add(id); _changedAt = Stopwatch.GetTimestamp(); }
