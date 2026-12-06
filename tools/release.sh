@@ -211,7 +211,7 @@ export CARGO_BUILD_JOBS=4
 
 # The build lock once for every build step (the nested tools inherit it), first in line (tools/shared.sh); given back
 # before the smoke checks, which don't build. A release that ends early drops its place in line too.
-trap build_lock_next_clear EXIT
+trap build_lock_exit EXIT
 begin build lock
 take_build_lock --priority 2>> "$log"; end   # not in a pipe: the lock (fd 8) and its export stay in this shell
 step "native: $native_plan: $why_native"
