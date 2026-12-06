@@ -16,9 +16,11 @@
 #                                              run it there with ARGS; its log comes back to .scratch/xleft/.
 #                                              --fresh: an empty data folder (no shared import cache linked in)
 #                                              --size WxH: sets -screen-width/-screen-height (default 1280x720 headless;
-#                                                omitted on windowed runs so the desktop's default size stays comparable;
-#                                                windowed sizes larger than the desktop work area are clamped by the
-#                                                compositor — use --headless --size WxH for larger virtual displays)
+#                                                omitted on windowed runs so x-left's default 1861x1024 stays comparable;
+#                                                on x-left's desktop, windowed sizes above the work area clamp to
+#                                                1861x1024 on Vulkan/Wayland and 1861x1011 on --api glcore/XWayland
+#                                                (glcore title bar also takes 37 px) — pass -screen-fullscreen 1 after --
+#                                                for 1920x1080 or use --headless --size WxH so tmc grows KWin's display)
 #   tools/xleft.sh sweep all|N...              the developer-save sweep (tools/sweep.py) on the box; results back in
 #                                              .scratch/sweep/ (sync the player first)
 #   tools/xleft.sh fetch PATH...               copy files a run wrote back (PATH is STAMP/..., e.g. STAMP/data/x.png)
@@ -70,7 +72,7 @@ game=${FFXU_XLEFT_GAME:-$base/ffx-game}
 lane=$(basename -- "$root")
 remote=${FFXU_XLEFT_DIR:-$base/ffxu-runs/$lane}
 local_out=$root/.scratch/xleft
-usage() { sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 # A run uses whatever player the box has: say which build that is, and warn when this checkout has built a newer one
 # since its last sync (a lane once spent its GPU turn on the old player, 2026-12-04). Never stops the run.
 player_check() {
