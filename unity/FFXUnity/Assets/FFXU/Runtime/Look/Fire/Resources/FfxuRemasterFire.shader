@@ -31,8 +31,10 @@ Shader "FFXU/Look/RemasterFire"
                 float3 pos : POSITION;
                 // a: (u in -1..1, v in 0..1 for flame or -1..1 for ember/glow, seed, kind: 0=flame 1=ember 2=glow)
                 float4 a : TEXCOORD0;
-                // b: (intensity, speedScale, layerNorm, stretch)
+                // b: (intensity, speedScale, layerNorm/temp, tempScale)
                 float4 b : TEXCOORD1;
+                // c: (flickerAmp, flameTaper, turbulence, alpha)
+                float4 c : TEXCOORD2;
             };
 
             struct VOut
@@ -40,6 +42,7 @@ Shader "FFXU/Look/RemasterFire"
                 float4 cs : SV_POSITION;
                 float4 a : TEXCOORD0;
                 float4 b : TEXCOORD1;
+                float4 c : TEXCOORD2;
             };
 
             VOut Vert(VIn v)
@@ -48,6 +51,7 @@ Shader "FFXU/Look/RemasterFire"
                 o.cs = TransformWorldToHClip(v.pos);
                 o.a = v.a;
                 o.b = v.b;
+                o.c = v.c;
                 return o;
             }
 
@@ -111,7 +115,7 @@ Shader "FFXU/Look/RemasterFire"
                 return col;
             }
 
-            float3 EvalFlame(float4 a, float4 b)
+            float3 EvalFlame(float4 a, float4 b, float4 c)
             {
                 float u = a.x; // -1..1
                 float v = a.y; // 0 (base) .. 1 (top)
@@ -119,6 +123,10 @@ Shader "FFXU/Look/RemasterFire"
                 float intensity = b.x;
                 float speed = b.y;
                 float layer = b.z;
+                float tempScale = b.w;
+                float flickerAmp = c.x;
+                float taper = saturate(c.y);
+                float turb = c.z;
                 float t = _FireTime * speed;
 
                 // Strictly zero well before every quad edge so no rectangular card silhouette can ever appear.
@@ -128,34 +136,36 @@ Shader "FFXU/Look/RemasterFire"
                 float window = edgeX * edgeTop * edgeBot;
                 if (window <= 0.001) return 0;
 
-                // Teardrop profile: broad near the logs, tapering smoothly into licking tongues near the tip.
-                float baseWidth = lerp(0.76, 0.18, pow(saturate(v), 0.72));
-                // Gentle wind sway increasing with height.
-                float sway = (0.14 * sin(t * 2.1 + seed * 6.2832 + v * 2.6) + 0.07 * sin(t * 4.7 + seed * 13.1)) * v * v;
+                // Silhouette profile driven by archetype style (broad billowing wreckage vs slim calm candle).
+                float baseW = lerp(0.84, 0.64, taper);
+                float tipW = lerp(0.32, 0.12, taper);
+                float baseWidth = lerp(baseW, tipW, pow(saturate(v), lerp(0.58, 0.88, taper)));
+                // Gentle wind sway increasing with height and turbulence.
+                float sway = (0.14 * sin(t * 2.1 + seed * 6.2832 + v * 2.6) + 0.07 * sin(t * 4.7 + seed * 13.1)) * v * v * turb;
                 float x = (u - sway) / max(baseWidth, 0.08);
 
                 // Upward-advected 3D domain warp for fluid licking tongues.
                 float3 np = float3(u * 2.2 + seed * 17.3, v * 2.7 - t * 1.95, t * 0.65 + seed * 9.1);
-                float warpX = Fbm2(np + float3(3.1, 0.0, 5.7));
-                float warpY = Fbm2(np * 1.15 + float3(8.4, 2.3, 1.9));
+                float warpX = Fbm2(np + float3(3.1, 0.0, 5.7)) * turb;
+                float warpY = Fbm2(np * 1.15 + float3(8.4, 2.3, 1.9)) * turb;
                 float tongue = Fbm2(float3((u + warpX * (0.28 + 0.42 * v)) * 2.8 + seed * 11.1,
                                            (v + warpY * 0.18) * 3.1 - t * 2.35,
                                            t * 0.78 + seed * 5.3));
 
                 // Radial flame density sculpted by turbulent tongues.
                 float r2 = x * x + pow(max(0.0, v - 0.14), 1.55) * 0.75;
-                float shape = 1.0 - r2 + tongue * (0.55 + 0.65 * v) + warpX * 0.18 * (1.0 - v);
+                float shape = 1.0 - r2 + tongue * (0.55 + 0.65 * v) * lerp(0.65, 1.15, saturate(turb)) + warpX * 0.18 * (1.0 - v);
 
                 // Soft volumetric density & hotter core near the lower center.
                 float density = smoothstep(0.02, 0.68, shape);
                 float core = exp(-(x * x * 2.4 + pow(saturate(v - 0.18), 2.0) * 5.0)) * (0.85 + 0.3 * tongue);
                 float wisp = smoothstep(0.18, 0.78, shape + 0.15 * tongue) * smoothstep(0.25, 0.88, v) * 0.42;
 
-                float temp = saturate(density * 0.72 + core * 0.65 - v * 0.42 + layer * 0.12);
+                float temp = saturate((density * 0.72 + core * 0.65 - v * 0.42 + layer * 0.12) * tempScale);
                 float3 col = FireRamp(temp) * (density * 0.95 + core * 0.85 + wisp);
 
-                // Subtle smooth flicker so the fire breathes organically.
-                float flicker = 0.90 + 0.10 * sin(t * 5.3 + seed * 19.0) * sin(t * 8.7 + seed * 7.0);
+                // Flicker amplitude follows the game's measured fire flicker.
+                float flicker = (1.0 - flickerAmp) + flickerAmp * sin(t * 5.3 + seed * 19.0) * sin(t * 8.7 + seed * 7.0);
                 return col * window * intensity * flicker;
             }
 
@@ -173,22 +183,23 @@ Shader "FFXU/Look/RemasterFire"
                 return col * window * b.x * twinkle;
             }
 
-            float3 EvalCoalGlow(float4 a, float4 b)
+            float3 EvalCoalGlow(float4 a, float4 b, float4 c)
             {
                 float r2 = dot(a.xy, a.xy);
                 if (r2 >= 1.0) return 0;
                 float falloff = pow(saturate(1.0 - r2), 2.4);
-                float flicker = 0.88 + 0.12 * sin(_FireTime * 4.9 + a.z * 11.0) * cos(_FireTime * 7.6 + a.z * 5.0);
-                float3 col = lerp(float3(0.95, 0.28, 0.03), float3(1.0, 0.62, 0.15), falloff);
+                float fl = c.x;
+                float flicker = (1.0 - fl) + fl * sin(_FireTime * 4.9 + a.z * 11.0) * cos(_FireTime * 7.6 + a.z * 5.0);
+                float3 col = lerp(float3(0.95, 0.28, 0.03), float3(1.0, 0.62, 0.15), falloff * b.w);
                 return col * falloff * b.x * flicker;
             }
 
             float4 Frag(VOut i) : SV_Target
             {
                 float kind = i.a.w;
-                float3 col = kind < 0.5 ? EvalFlame(i.a, i.b)
+                float3 col = kind < 0.5 ? EvalFlame(i.a, i.b, i.c)
                            : kind < 1.5 ? EvalEmber(i.a, i.b)
-                           : EvalCoalGlow(i.a, i.b);
+                           : EvalCoalGlow(i.a, i.b, i.c);
                 // Soft-clip so overlapping additive tongues build rich glowing volume instead of hard flat white.
                 col = 1.0 - exp(-col * 1.15);
                 if (_FireGamma < 0.5) col = pow(max(col, 0.0), 2.2);
@@ -300,6 +311,121 @@ Shader "FFXU/Look/RemasterFire"
                 if (_FireGamma < 0.5)
                     boost = pow(1.0 + boost, 2.2) - 1.0;
                 return half4(boost, 0.0);
+            }
+            ENDHLSL
+        }
+
+        // Pass 2: soft alpha-blended dark soot/smoke wisps for smoky Classic fires (drawn before Pass 0 flames)
+        Pass
+        {
+            Name "RemasterFireSmoke"
+            Blend SrcAlpha OneMinusSrcAlpha
+            ColorMask RGB
+            ZWrite Off
+            ZTest LEqual
+            Cull Off
+
+            HLSLPROGRAM
+            #pragma vertex VertSmoke
+            #pragma fragment FragSmoke
+            #pragma target 3.5
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+
+            float _FireTime;
+            float _FireGamma;
+
+            struct VIn
+            {
+                float3 pos : POSITION;
+                float4 a : TEXCOORD0;
+                float4 b : TEXCOORD1;
+                float4 c : TEXCOORD2;
+            };
+
+            struct VOut
+            {
+                float4 cs : SV_POSITION;
+                float4 a : TEXCOORD0;
+                float4 b : TEXCOORD1;
+            };
+
+            VOut VertSmoke(VIn v)
+            {
+                VOut o;
+                o.cs = TransformWorldToHClip(v.pos);
+                o.a = v.a;
+                o.b = v.b;
+                return o;
+            }
+
+            uint SmokeHash3(uint3 p)
+            {
+                uint h = p.x * 1597334677u ^ p.y * 3812015801u ^ p.z * 2798796415u;
+                h = (h ^ (h >> 15)) * 0x2c1b3c6du;
+                h ^= h >> 12;
+                h *= 0x297a2d39u;
+                h ^= h >> 15;
+                return h;
+            }
+
+            float3 SmokeGrad3(int3 c)
+            {
+                uint h = SmokeHash3((uint3)c);
+                return float3(h & 1023u, (h >> 10) & 1023u, (h >> 20) & 1023u) * (2.0 / 1023.0) - 1.0;
+            }
+
+            float SmokeNoise3(float3 p)
+            {
+                float3 i = floor(p);
+                float3 f = p - i;
+                int3 c = (int3)i;
+                float3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+                float n000 = dot(SmokeGrad3(c), f);
+                float n100 = dot(SmokeGrad3(c + int3(1, 0, 0)), f - float3(1, 0, 0));
+                float n010 = dot(SmokeGrad3(c + int3(0, 1, 0)), f - float3(0, 1, 0));
+                float n110 = dot(SmokeGrad3(c + int3(1, 1, 0)), f - float3(1, 1, 0));
+                float n001 = dot(SmokeGrad3(c + int3(0, 0, 1)), f - float3(0, 0, 1));
+                float n101 = dot(SmokeGrad3(c + int3(1, 0, 1)), f - float3(1, 0, 1));
+                float n011 = dot(SmokeGrad3(c + int3(0, 1, 1)), f - float3(0, 1, 1));
+                float n111 = dot(SmokeGrad3(c + int3(1, 1, 1)), f - float3(1, 1, 1));
+                float x0 = lerp(lerp(n000, n100, u.x), lerp(n010, n110, u.x), u.y);
+                float x1 = lerp(lerp(n001, n101, u.x), lerp(n011, n111, u.x), u.y);
+                return lerp(x0, x1, u.z);
+            }
+
+            float4 FragSmoke(VOut i) : SV_Target
+            {
+                float u = i.a.x;
+                float v = i.a.y;
+                float seed = i.a.z;
+                float smokeAlpha = i.b.x;
+                float speed = i.b.y;
+                float warmTint = i.b.z;
+                float t = _FireTime * speed * 0.55;
+
+                float edgeX = smoothstep(1.0, 0.25, abs(u));
+                float edgeTop = smoothstep(1.0, 0.35, v);
+                float edgeBot = smoothstep(0.0, 0.25, v);
+                float win = edgeX * edgeTop * edgeBot;
+                if (win <= 0.001) return 0;
+
+                float sway = 0.16 * sin(t * 1.4 + seed * 6.2832 + v * 2.2) * v;
+                float spread = lerp(0.55, 0.92, v);
+                float x = (u - sway) / max(spread, 0.1);
+                float radial = saturate(1.0 - x * x * 1.15);
+
+                float3 np = float3(u * 1.8 + seed * 13.7, v * 2.1 - t * 1.15, t * 0.35 + seed * 5.9);
+                float n = 0.65 * SmokeNoise3(np) + 0.35 * SmokeNoise3(np * 2.08 + float3(4.2, 7.1, 2.8));
+                float puff = smoothstep(-0.18, 0.55, radial * 0.85 + n * 0.65 - 0.15);
+                float alpha = saturate(puff * win * smokeAlpha);
+                if (alpha <= 0.002) return 0;
+
+                float underLit = (1.0 - smoothstep(0.0, 0.55, v)) * warmTint;
+                float3 soot = float3(0.09, 0.08, 0.08);
+                float3 lit = float3(0.30, 0.13, 0.04);
+                float3 col = lerp(soot, lit, underLit);
+                if (_FireGamma < 0.5) col = pow(max(col, 0.0), 2.2);
+                return float4(col, alpha);
             }
             ENDHLSL
         }
