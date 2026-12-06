@@ -162,6 +162,13 @@ namespace FFXU.Runtime.UI
             { if (Looks.LiveLook.Classic) return; _prefs.Shadows = Cycle(_prefs.Shadows, d, 3); ApplyGraphics(Run()); }, "shadows");
             // lane R8: read every frame by the underwater look, so a change shows at once
             Choice(1, "Underwater", () => Looks.Underwater.UnderwaterRuntime.Label(_prefs), _ => { if (Looks.LiveLook.Classic) return; _prefs.Underwater = _prefs.Underwater == Looks.Underwater.UnderwaterLook.On ? Looks.Underwater.UnderwaterLook.Off : Looks.Underwater.UnderwaterLook.On; }, "underwater");
+            // lane R10: read every frame by the falling-water look, so a change shows on the next frame
+            Choice(1, "Falling water", () => Looks.FallingWater.FallingWaterRuntime.Label(_prefs), _ =>
+            {
+                if (Looks.LiveLook.Classic) return;
+                _prefs.FallingWater = _prefs.FallingWater == Looks.FallingWater.FallingWaterLook.Remastered
+                    ? Looks.FallingWater.FallingWaterLook.Classic : Looks.FallingWater.FallingWaterLook.Remastered;
+            }, "falling-water");
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
             { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });
             // lane B63 (anti-aliasing): Remastered only; "Off (Classic look)" in Classic, greyed when the run is pinned Classic

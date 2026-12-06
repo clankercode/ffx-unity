@@ -1,11 +1,15 @@
 # Falling water (lane R10)
 
-FFXU's own falling water for the Remastered look: flowing water with foam, mist and spray where it lands, smooth at
-every game speed and frame rate. Classic keeps the game's falls exactly as they are. Nothing here reads the game's
-files: the new look is computed (noise, sines, hashes) and drawn on shapes taken from where the game draws its falls.
+The game's own falling water, smoothed, in the Remastered look (the owner's pick of three, 2026-12-06: "the game's
+water, smoothed"; a proper water remaster is a later lane). The game moves its falls by redrawing them every update,
+so at 30 Hz they step, swap UV states and flash, worst above 1×. FFXU keeps their shapes still and moves the game's
+own texture down them on a smooth clock, plays the flipbook strips and splashes as a steady blend of their frames, and
+adds soft foam and mist where the sheets land. Classic keeps the game's falls exactly as they are. Nothing here reads
+the game's files: the look samples only the texture the game's own draws are given.
 
-Status: survey done (step 1); three styles built for the Besaid falls and shown to the owner in a choice gallery
-(step 2). The pick is then built for every listed place with a Settings row (step 3).
+**Settings › Graphics › Falling water:** Remastered (the default) or Classic. Read every frame: a change shows on the
+next frame. Under the Classic look (F7, or `--look=classic`) the game's falls draw as before, whatever the row says.
+Command line: `--falling-water=classic|remastered` for the run.
 
 ## What the game's falling water is made of
 
@@ -44,13 +48,11 @@ Pictures of each place: the lane's report (`.scratch/falling-water/`); none are 
 
 ## How the game's falls are hidden (Remastered only)
 
-`EffectDrawView.Build` leaves out a listed draw while a style is on (`FallingWaterRuntime.Hides`), as it already does
-for lane R8's underwater overlay, and hands it to `FallingWaterShapes` first; the always-1x mix skips the same ids so
-nothing is drawn twice. Under the Classic look (`--look=classic`, the sweep) or with the style on Classic, nothing
+`EffectDrawView.Build` leaves out a listed draw while the look is on (`FallingWaterRuntime.Hides`), as it already
+does for lane R8's underwater overlay, and hands it to `FallingWaterShapes` first; the always-1x mix skips the same
+ids so nothing is drawn twice. It rebuilds the capture shown when `Hides` flips, so the setting and F7 show on the
+next frame, a paused game too. A run pinned Classic (`--look=classic`, the sweep) never makes the runtime: nothing
 changes. Map surfaces would be hidden by their renderer, the same way.
-
-The always-1x list (lane B43) keeps the game's falls on the wall clock above ×1 in Classic; the new look runs on its
-own clock, smooth at every game speed, so it needs no list.
 
 ## The shapes (`FallingWaterShapes`)
 
@@ -71,48 +73,49 @@ one pass just after the game's Main effects (`AfterRenderingTransparents + 1`): 
 too, and drawing before them hid the falls behind them. Every moving term runs on `EffectClock` (the game's clock
 between updates), so nothing steps at 30 Hz, the look follows the game speed and holds still when paused.
 
-## The look (chosen in step 2)
+## The look
 
-Three styles go to the owner on the Besaid falls (field and battle), each beside Classic
-(`--falling-water-style=classic|a|b|c` forces one for checks):
-- **A, the game's water, smoothed:** the game's own sheets with the game's texture (as its draws give it, never read
-  from its files), scrolled smoothly at any speed (clamped strips shimmer instead), with soft foam and mist where
-  they land. Shader pass 0.
-- **B, a new water sheet:** FFXU's own water in the falls' shape: noise streaks falling at three speeds, the scene
-  behind refracted through it, foam at the lip and the base, spray thrown in proportion to the fall. The outline is
-  the game's own (its texture's light, softened and scrolled, times the draw's strength), so the fall keeps its soft
-  edges. Passes 1 and 2; the splashes become particles.
-- **C, a cinematic fall:** B with drifting mist carried by the wind, light shafts through it, and the rocks at and
-  just above where the water lands darkened and wet (from the scene's depth). Passes 1 to 4.
+Shader `FFXU/Look/FallingWater` (`Resources/FfxuFallingWater.shader`), drawn in one pass just after the game's Main
+effects (`AfterRenderingTransparents + 1`), depth-tested against the scene:
+- **Pass 0, the falls:** the game's texture on each kept shape, at the game's own scroll speed (measured) or, where
+  that can't be read, moved down the fall at 200 units a second; clamped strips hold their picture and a soft
+  shimmer runs down them; flipbook frames each at an eighth (the shader scales its whole output, as an added draw
+  ignores alpha); the game's blend (by alpha, added by alpha, added) as one premultiplied blend; soft foam over the
+  lowest fifth of a sheet or strip.
+- **Pass 1, mist and foam:** 5 mist puffs and 6 foam puffs where each sheet lands (camera-facing quads that rise,
+  spread and fade on the clock). Strips and splashes get none: a strip often ends on a ledge mid-cliff.
 
-Cost targets (1920×1080, test-box's Radeon): A within 0.2 ms of GPU time, B within 0.5 ms, C within 1 ms, with the
-main thread under 0.1 ms. The budget is a guide.
+**The clock.** At 1× the water runs on the game's clock between updates (`EffectClock`). Above 1× with the always-1x
+setting on (Settings › Game, the default) it runs at the normal rate, as the game's own listed falls do (lane B43),
+so a fast game doesn't race the water; with it off it follows the game speed. It holds still while the game is
+paused, held or under the Esc menu.
+
+**Cost** (test-box, 1920×1080, `--exclusive`): see the lane report; the budget was 0.2 ms of GPU time and under 0.1 ms
+of main-thread work.
 
 ## Checks
 
 ```sh
-tools/unity.sh test                                    # EditMode: FallingWaterRulesTests
-# the survey's probe, a hidden run: effect ids, scrolling materials, a framed picture of each candidate
-tools/test-box.sh (not published) --host local-box run --headless --timeout 300 -- --devsave=11 --language=en --assume-focus \
-  --falling-water-probe=fw --falling-water-walk=20,21/22,22
-tools/test-box.sh (not published) --host local-box run --headless --timeout 300 -- --devsave=7 --language=en --assume-focus \
-  --falling-water-probe=fw --battle=8,0,4
+tools/unity.sh test   # EditMode: FallingWaterRulesTests, FallingWaterShapesTests (the rule, the setting, the clock)
+# the look live: switch (setting and F7), held, x1/x2/x4; pictures, 60 fps clips and the cost
+FFX_NO_STEAM=1 tools/test-box.sh (not published) run --exclusive --size 1920x1080 --timeout 300 -- -screen-width 1920 \
+  -screen-height 1080 -screen-fullscreen 1 --mute --language=en --assume-focus --devsave=11 \
+  --falling-water-walk=20,21/22,22 --selftest-falling-water --falling-water-shots=fw --falling-water-zoom=.6 \
+  --falling-water-clip=6 --falling-water-cost=8
+# the battle: --devsave=7 --battle=8,0,4 instead of the walk
 ```
 
-The choice gallery's pictures and clips, one run each for the field and the battle:
-
-```sh
-tools/test-box.sh (not published) run --size 1920x1080 --timeout 300 -- --mute --devsave=11 --falling-water-walk=20,21/22,22 \
-  --falling-water-gallery=g --falling-water-zoom=.6 --falling-water-clip=6
-```
-
-`--falling-water-gallery=DIR` frames the listed sheets from Classic's capture (`--falling-water-view=all|sheets|ID,..`,
-`--falling-water-zoom=Z`), then for each of `--falling-water-styles=classic,a,b,c` takes `DIR/<style>.png` and, with
-`--falling-water-clip=S`, S seconds of 60 fps frames to `DIR/<style>/NNNN.jpg`. `DIR/gallery.txt` lists every kept
-shape and the classic draws (vertices, triangles drawn, blend, lit box); `--falling-water-dump=ID` writes every vertex
-of one effect as captured and as kept, and `--falling-water-only=ID,..` draws only those effects' sheets. A style
-may come twice in the list (`classic,a,b,c,classic`: the second pictures are `classic-2`), since a battle's own effects
-change over time. FFXU's UI is hidden for the pictures. It fails after 5 s without progress once the place is reached.
+`--selftest-falling-water` (dev builds) reaches the falls (`--falling-water-walk=MAP,...`, the room check's walker,
+`/` between alternatives; `--battle=F,G,N`, then `--falling-water-battle-wait=S`, 8), then checks that Remastered
+keeps shapes, leaves the game's falls out and draws; that the setting on Classic and F7's Classic each bring the
+game's falls back the next frame; that the water holds still while the game is held; and that at ×1, ×2 and ×4 it
+moves at about the normal rate, never stepping back or jumping more than 0.25 s in a frame. `--falling-water-shots=DIR` frames the falls
+(`--falling-water-zoom=Z`, `--falling-water-view=all` for strips and splashes too) with FFXU's UI hidden and keeps
+`DIR/classic.png`, `DIR/remastered.png`; `--falling-water-clip=S` adds S seconds of 60 fps frames (half size) of each
+look at each speed, `DIR/<look>-x<speed>/0000.jpg` (`ffmpeg -framerate 60`); `--falling-water-cost=S` measures S
+seconds each of off, on, off, on at 1×, uncapped: the main thread's work minus its waits, the render thread and the
+GPU (mean, p95, p99), with the frame gap beside them (`ffx falling-water cost:` lines, `DIR/cost.txt`).
+`--falling-water-only=ID,..` draws only those effects' falls. Each step fails after 5 s without progress.
 
 `--falling-water-probe=DIR` writes `DIR/probe.txt` and `DIR/<room>-<n>-<what>.png`: the game's view, the listed
 effects together, the listed sheets, each fall surface, and the `--falling-water-probe-top=N` (4) most upright

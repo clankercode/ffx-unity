@@ -1,5 +1,7 @@
-// FFXU (lane R10, falling-water): the shapes the look keeps, and the measures it takes of them.
+// FFXU (lane R10, falling-water): the setting, the water's clock, the shapes the look keeps and the measures it takes.
 using System.Collections.Generic;
+using FFXU.Runtime;
+using FFXU.Runtime.Looks;
 using FFXU.Runtime.Looks.FallingWater;
 using NUnit.Framework;
 using UnityEngine;
@@ -41,17 +43,72 @@ public sealed class FallingWaterShapesTests
         Assert.That(Mathf.Abs(axis.y), Is.EqualTo(Mathf.Sqrt(.5f)).Within(1e-4f));
     }
 
+    [TestCase("classic", FallingWaterLook.Classic)]
+    [TestCase("off", FallingWaterLook.Classic)]
+    [TestCase("Remastered", FallingWaterLook.Remastered)]
+    [TestCase("on", FallingWaterLook.Remastered)]
+    public void TheFlagParses(string arg, FallingWaterLook expected) => Assert.That(FallingWaterRuntime.Parse(arg), Is.EqualTo(expected));
+
+    [TestCase(null)]
+    [TestCase("")]
+    [TestCase("a")]
+    public void AnUnknownFlagLeavesTheSetting(string arg) => Assert.That(FallingWaterRuntime.Parse(arg), Is.Null);
+
     [Test]
-    public void StylesAreParsedAndClassicDrawsNothingOfItsOwn()
+    public void TheLookIsRemasteredByDefaultAndSurvivesASave()
     {
-        Assert.That(FallingWaterRuntime.ParseStyle("b"), Is.EqualTo(FallingWaterStyle.B));
-        Assert.That(FallingWaterRuntime.ParseStyle("C"), Is.EqualTo(FallingWaterStyle.C));
-        Assert.That(FallingWaterRuntime.ParseStyle("classic"), Is.EqualTo(FallingWaterStyle.Classic));
-        Assert.That(FallingWaterRuntime.ParseStyle("d"), Is.Null);
-        var (mist, spray, foam, drift) = FallingWaterRuntime.Counts(FallingWaterStyle.A, FallingWaterRules.Part.Sheet);
-        Assert.That(spray + drift, Is.EqualTo(0), "style A: soft mist and foam only");
-        Assert.That(mist + foam, Is.GreaterThan(0));
-        Assert.That(FallingWaterRuntime.Counts(FallingWaterStyle.C, FallingWaterRules.Part.Sheet).Drift, Is.GreaterThan(0));
+        Assert.That(new UserSettings().FallingWater, Is.EqualTo(FallingWaterLook.Remastered));
+        var back = JsonUtility.FromJson<UserSettings>(JsonUtility.ToJson(new UserSettings { FallingWater = FallingWaterLook.Classic }));
+        Assert.That(back.FallingWater, Is.EqualTo(FallingWaterLook.Classic));
+        // a settings file from before this lane has no such field: Remastered
+        Assert.That(JsonUtility.FromJson<UserSettings>("{}").FallingWater, Is.EqualTo(FallingWaterLook.Remastered));
+    }
+
+    [Test]
+    public void TheClassicLookKeepsTheGamesFalls()
+    {
+        try
+        {
+            var settings = new UserSettings { FallingWater = FallingWaterLook.Remastered };
+            LiveLook.ResetForTest(classic: true, pinned: false);
+            Assert.That(FallingWaterRuntime.Effective(settings), Is.EqualTo(FallingWaterLook.Classic), "a live Classic (F7)");
+            Assert.That(FallingWaterRuntime.Label(settings), Does.Contain("classic look"));
+            LiveLook.ResetForTest(classic: false, pinned: false);
+            Assert.That(FallingWaterRuntime.Effective(settings), Is.EqualTo(FallingWaterLook.Remastered));
+            settings.FallingWater = FallingWaterLook.Classic;
+            Assert.That(FallingWaterRuntime.Effective(settings), Is.EqualTo(FallingWaterLook.Classic), "the row on Classic");
+            Assert.That(FallingWaterRuntime.Hides, Is.False, "no runtime (pinned Classic never makes one): nothing hidden");
+        }
+        finally { LiveLook.ForgetForTest(); }
+    }
+
+    [Test]
+    public void TheWaterFlowsOnTheGamesClockAndAtTheNormalRateAboveOne()
+    {
+        const double frame = 1 / 60.0;
+        // at 1x: the game's own seconds (its clock between updates)
+        Assert.That(FallingWaterRuntime.WaterStep(frame, frame, false, 1, true, 0), Is.EqualTo(frame).Within(1e-9));
+        // at 4x with always-1x on: the frame's wall seconds, not 4 times them, however unevenly the updates came
+        Assert.That(FallingWaterRuntime.WaterStep(6 * frame, frame, false, 4, true, 0), Is.EqualTo(frame).Within(1e-9));
+        Assert.That(FallingWaterRuntime.WaterStep(0, frame, false, 4, true, .02), Is.EqualTo(frame).Within(1e-9));
+        // with always-1x off: it follows the game speed
+        Assert.That(FallingWaterRuntime.WaterStep(4 * frame, frame, false, 4, false, 0), Is.EqualTo(4 * frame).Within(1e-9));
+        // paused (the game's pause or a menu over it): still, at any speed
+        Assert.That(FallingWaterRuntime.WaterStep(4 * frame, frame, true, 4, true, 0), Is.EqualTo(0));
+        // held (no update for a while): still above 1x too
+        Assert.That(FallingWaterRuntime.WaterStep(0, frame, false, 2, true, .5), Is.EqualTo(0));
+        // a long frame (a load) is a short step, not a jump
+        Assert.That(FallingWaterRuntime.WaterStep(0, 3, false, 2, true, 0), Is.EqualTo(FallingWaterRuntime.HeldAfter));
+    }
+
+    [Test]
+    public void OnlyTheSheetsGetMistAndFoam()
+    {
+        var (mist, foam) = FallingWaterRuntime.Counts(FallingWaterRules.Part.Sheet);
+        Assert.That(mist, Is.GreaterThan(0));
+        Assert.That(foam, Is.GreaterThan(0));
+        Assert.That(FallingWaterRuntime.Counts(FallingWaterRules.Part.Strip), Is.EqualTo((0, 0)), "a strip may end on a ledge");
+        Assert.That(FallingWaterRuntime.Counts(FallingWaterRules.Part.Splash), Is.EqualTo((0, 0)));
     }
 
     [Test]
