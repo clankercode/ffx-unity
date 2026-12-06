@@ -493,6 +493,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## World and movies
 
+- **Kilika's dark-blue band across the sea** (map 46 `ptkl13`; found by B115's review, 2026-12-07; also on 067 and
+  ffxu-dev, in both looks and with every Water setting). A solid RGB(26, 34, 114) band is the camera's clear colour
+  showing through a gap between the straight far edge of the harbour water sheet (mesh 42, flat at y = 0.4,
+  x -171..189, z -11..109) and the curved rim of the scenery behind it. Find what the game draws there (sky dome, a
+  far sea mesh, or its own clear colour per room) and fix it for every room with such a gap, then run a census of
+  rooms whose clear colour shows. Pictures: `.scratch/landed/see-through-circle/review/kilika-blue-band.png`.
 - **Click to move and click to talk** (lane B70 `click-to-move`, agy; brief `docs/lanes/briefs/B70-click-to-move.md`).
   **Landed 17e8a56f** (owner check 72; Opus-high review fixed 1: a click-talk now presses Confirm only when the
   game's own talk check picks the clicked worker, else it stops with TalkRefused; after merging B74, every click,

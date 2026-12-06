@@ -24,8 +24,10 @@ namespace FFXU.Runtime.UI.Battle
         internal bool Available { get; private set; }
         /// <summary>The text source of the last refresh (for the checks).</summary>
         internal UiText? Text { get; private set; }
-        /// <summary>Set by the target window: aims at battler (index, confirm) when a turn row is hovered or clicked.</summary>
+        /// <summary>Set by the target window: clicks a battler (index, confirm) from the turn order bar (lane B85: click aims, second click confirms).</summary>
         internal Action<int, bool>? PickTarget;
+        /// <summary>Set by the target window (lane B85): highlights a battler hovered in the turn order bar (-1 clears); sends nothing to the game.</summary>
+        internal Action<int>? HoverTarget;
 
         private byte[] _bytes = new byte[4096];
         private byte[] _sensorBytes = new byte[1024];
