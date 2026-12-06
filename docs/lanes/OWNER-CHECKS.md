@@ -656,6 +656,21 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     nearer fog) or Off. Classic is unchanged. Pick a look in the gallery
     (http://xsm:10435/ffxu/underwater-2/index.html) or here.
     Result:
+96. **Damage numbers on Sin's Fin, and a UI width choice for wide screens** (lane B84 `battle-hud`; landed
+    9bf27aaf; next build). On very large or displaced targets (Sin's Fin, your save 69) the damage numbers were
+    buried off the bottom of the screen; now they sit on the visible body, and hits off screen or behind the camera
+    are pulled inside the edges. Settings › Display › "UI layout": Full width (default, as now), Wide HUD with 21:9
+    menus, a 21:9 box, or a 16:9 box. Try save 69 (Wakka's Attack, Lulu's Thunder) in both looks, and each layout
+    on your wide screen.
+    Result:
+97. **Kilika dock: the cutscene starts in view, not behind "Preparing the next area"** (lane B95 `load-hold`; landed
+    95a39a1f; next build). Arriving at Kilika (your saves 71 and 72), the dock cutscene used to play its first ~2.7 s
+    (camera pan, voices) behind the loading screen. Now the game waits for the room before it starts, and nearby rooms
+    are loaded ahead of time, so the room shows at the cutscene's first frames (save 71: 7.6 s → 0.4 s after the
+    room change; save 72: 5.3 s → 2.1 s). Try saves 71 and 72 and a few room changes: do cutscenes start in view? Any
+    new pause or stutter at a room change? Known: on a preloaded room the game may run a few frames (with sound)
+    behind the old room's picture.
+    Result:
 
 ## Done
 
