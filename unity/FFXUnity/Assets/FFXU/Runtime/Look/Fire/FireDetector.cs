@@ -38,8 +38,10 @@ namespace FFXU.Runtime.Looks.Fire
         /// <summary>Combined height/width floor when a multi-draw effect already has a tall flame draw (&gt;= <see cref="MinFlameAspect"/>).</summary>
         internal const float MinMultiDrawFlameAspect = 0.85f;
         /// <summary>Upper bounds of a single brazier/niche flame (covers Kilika temple's tall niche flames while excluding room-wide glows).</summary>
-        internal const float MaxFlameSpanY = 96f;
+        internal const float MaxFlameSpanY = 120f;
         internal const float MaxFlameHoriz = 64f;
+        /// <summary>Minimum mean vertex alpha of a warm additive flame draw (skips 2–4% opacity heat-shimmer overlays such as klyt01-fp13/14).</summary>
+        internal const float MinFlameAlpha = 0.08f;
 
         private struct Bucket
         {
@@ -197,7 +199,7 @@ namespace FFXU.Runtime.Looks.Fire
 
                 Vector3 dMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
                 Vector3 dMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
-                float rSum = 0f, gSum = 0f, bSum = 0f;
+                float rSum = 0f, gSum = 0f, bSum = 0f, aSum = 0f;
                 int valid = 0;
                 int idxEnd = Math.Min(d.IndexFirst + d.IndexCount, frame.Indices.Length);
                 for (int k = d.IndexFirst; k + 2 < idxEnd; k += 3)
@@ -212,9 +214,9 @@ namespace FFXU.Runtime.Looks.Fire
                     if (Vector3.Cross(p1 - p0, p2 - p0).sqrMagnitude <= 1e-8f) continue;
                     var c0 = frame.Colours[v0]; var c1 = frame.Colours[v1]; var c2 = frame.Colours[v2];
                     if (EffectDrawView.Unset(c0) || EffectDrawView.Unset(c1) || EffectDrawView.Unset(c2)) continue;
-                    AccumulateDrawVertex(p0, c0, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref valid);
-                    AccumulateDrawVertex(p1, c1, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref valid);
-                    AccumulateDrawVertex(p2, c2, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref valid);
+                    AccumulateDrawVertex(p0, c0, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref aSum, ref valid);
+                    AccumulateDrawVertex(p1, c1, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref aSum, ref valid);
+                    AccumulateDrawVertex(p2, c2, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref aSum, ref valid);
                 }
                 if (valid < 3) continue;
 
@@ -244,9 +246,10 @@ namespace FFXU.Runtime.Looks.Fire
                 bk.AllVerts += valid;
                 bk.Own |= isOwn;
 
-                float r = rSum / valid, g = gSum / valid, b = bSum / valid;
-                // Must be distinctly warm fire-coloured (orange/amber/gold), not white/blue/green/violet.
-                if (r < 0.28f || r <= b * 1.65f || g < b * 1.05f || g > r * 1.05f)
+                float r = rSum / valid, g = gSum / valid, b = bSum / valid, a = aSum / valid;
+                // Must be distinctly warm fire-coloured (orange/amber/gold) and visible, not white/blue/green/violet or
+                // near-invisible heat-shimmer puffs.
+                if (a < MinFlameAlpha || r < 0.28f || r <= b * 1.65f || g < b * 1.05f || g > r * 1.05f)
                 {
                     Buckets[bIdx] = bk;
                     continue;
@@ -257,10 +260,11 @@ namespace FFXU.Runtime.Looks.Fire
                 float spanZ = dMax.z - dMin.z;
                 float horiz = Mathf.Max(spanX, spanZ);
                 // Big flame cards / braziers: exclude tiny sparks and huge room/sky glows.
-                // Already-accepted own cards keep tracking through steep camera tilts (shorter projected spanY).
+                // Already-accepted own cards keep tracking through steep camera tilts and tall plume peaks.
                 float minSpanY = isOwn ? 1.5f : 3.5f;
                 float minHoriz = isOwn ? 1.5f : 2.2f;
-                if (spanY < minSpanY || spanY > MaxFlameSpanY || horiz < minHoriz || horiz > MaxFlameHoriz)
+                float maxSpanY = isOwn ? 140f : MaxFlameSpanY;
+                if (spanY < minSpanY || spanY > maxSpanY || horiz < minHoriz || horiz > MaxFlameHoriz)
                 {
                     Buckets[bIdx] = bk;
                     continue;
@@ -320,7 +324,8 @@ namespace FFXU.Runtime.Looks.Fire
                 float spanZ = bk.Max.z - bk.Min.z;
                 float horiz = Mathf.Max(spanX, spanZ);
                 // Reject wide scattered particle fields spanning across a whole room.
-                if (horiz > MaxFlameHoriz || spanY > MaxFlameSpanY) continue;
+                float maxBucketSpanY = bk.Own ? 140f : MaxFlameSpanY;
+                if (horiz > MaxFlameHoriz || spanY > maxBucketSpanY) continue;
 
                 // A flame stands taller than it is wide; a lamp's round glow card is square (slik04: 1.04) and a flat
                 // fire pit is wide (klyt03-fp16: 0.33). Multi-draw braziers whose tight core flame is tall (>= 1.15)
@@ -337,7 +342,7 @@ namespace FFXU.Runtime.Looks.Fire
                 bool duplicate = false;
                 for (int e = 0; e < emitted; e++)
                 {
-                    float xzThresh = Mathf.Clamp(Mathf.Min(horiz, EmittedHoriz[e]) * 0.55f, 6.0f, 12.0f);
+                    float xzThresh = Mathf.Clamp(EmittedHoriz[e] * 0.65f, 6.0f, 14.0f);
                     float dx = cx - EmittedCx[e];
                     float dz = cz - EmittedCz[e];
                     if (dx * dx + dz * dz <= xzThresh * xzThresh
@@ -387,7 +392,7 @@ namespace FFXU.Runtime.Looks.Fire
 
         private static void AccumulateDrawVertex(in Vector3 p, in Color c,
             ref Vector3 dMin, ref Vector3 dMax,
-            ref float rSum, ref float gSum, ref float bSum, ref int valid)
+            ref float rSum, ref float gSum, ref float bSum, ref float aSum, ref int valid)
         {
             if (p.x < dMin.x) dMin.x = p.x;
             if (p.y < dMin.y) dMin.y = p.y;
@@ -398,6 +403,7 @@ namespace FFXU.Runtime.Looks.Fire
             rSum += c.r;
             gSum += c.g;
             bSum += c.b;
+            aSum += c.a;
             valid++;
         }
 

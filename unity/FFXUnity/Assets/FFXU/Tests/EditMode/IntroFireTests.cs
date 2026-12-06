@@ -2027,8 +2027,8 @@ public sealed class IntroFireTests
             AddQuads("klyt05-fp8", new Vector3(-50f, 52f, 125f), 12f, 24f, 3, green);
         AddQuads("klyt05-fp8", new Vector3(-50f, 52f, 125f), 12f, 24f, 1, new Color(0.45f, 0.42f, 0.18f, 0.3f));
 
-        // 4. Giant arched niche flame (spanY=82, horiz=44, asp=1.86) + oversized 74x74 halo draw -> flame kept, halo ignored.
-        AddQuads("klyt03-fp9", new Vector3(132f, 99f, 9f), 44f, 82f, 12, orange);
+        // 4. Giant arched niche flame (peaking at spanY=104, horiz=44, asp=2.36) + oversized 74x74 halo draw -> flame kept, halo ignored.
+        AddQuads("klyt03-fp9", new Vector3(132f, 99f, 9f), 44f, 104f, 12, orange);
         AddQuads("klyt03-fp9", new Vector3(132f, 86f, 9f), 74f, 74f, 1, orange);
 
         // 5. Large multi-draw brazier: tall core draw (asp=1.63) + wider particle plume (combined asp=0.95) -> kept.
@@ -2037,6 +2037,9 @@ public sealed class IntroFireTests
 
         // 6. Wide sunken horizontal fire pit (asp=0.33) -> rejected.
         AddQuads("klyt03-fp16", new Vector3(0f, -29f, -30f), 49.5f, 16.5f, 12, orange);
+
+        // 7. Standalone near-invisible heat-shimmer flare (a=0.04, klyt01-fp13/14 even when its brazier is culled) -> rejected.
+        AddQuads("klyt01-fp14", new Vector3(95f, 120f, 260f), 14f, 28f, 6, new Color(0.50f, 0.25f, 0.02f, 0.04f));
 
         var found = new List<FireSource>(FireDetector.MaxDetected);
         var foundIds = new List<string>(FireDetector.MaxDetected);
