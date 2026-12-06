@@ -84,7 +84,18 @@ entry, move it into that lane's brief and delete it here.
   - The controller chip counts live workers (80) where the script has 72; say which.
   - Light-grey default scrollbars; the visible rows' strings rebuilt every game update while open (small).
   - Step-until-moved as the self-test's default in battle.
-  - Next slice: breakpoints on story progress (`g_SaveData + 0x0bec` writes through storage 0) and on an instruction.
+  - **Breakpoints and a story-progress watch:** lane B73 `atel-breaks` (agy), **landed 127f74e1** (owner check 71;
+    Opus-high review fixed 2, each with a native test on the real interpreter: a breakpoint set while running could
+    be dropped by a stale room id before its `0x40` was written; a clear wrote -1/0/0/0 into ctrl `+0x64` instead of
+    the game's 16 bytes, now saved and restored, and a slot the game set itself is refused). Carried patch
+    `ffx-script-debug-hooks` (third in `docs/upstream/carried-patches.txt`): unarmed, each hook is one relaxed load;
+    unarmed work 4.06 vs 3.99 ms (058), armed and open 4.56 ms. Pause releases only the Atel view's own hold. Left:
+    - A save (or snapshot, autosave) taken while a breakpoint is set: not tested.
+    - Two watch writes in one game update show only the first.
+    - The self-test calls the breakpoint code directly; press B, F9 and pad Select/R3 through real input instead.
+    - The upstream write-up should say what ffx-rust would need to take the hooks.
+    - F9/R3 under the open Atel view stay away from frame times and the room map by B74's gate (read in code, not
+      run live): press them on a line in the next build.
 
 - **Lua mods with live reload** (REQUIREMENTS: "pluggable architecture"; the owner: "support lua mods or something
   like that which allows live reloading"; design section 11.0). Lane B62 `lua-mods` (Opus high, brief
@@ -417,6 +428,20 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   to it and won't notice. Move both onto `HoldPause` with their own owners.
 
 ## World and movies
+
+- **Click to move and click to talk** (lane B70 `click-to-move`, agy; brief `docs/lanes/briefs/B70-click-to-move.md`).
+  **Landed 17e8a56f** (owner check 72; Opus-high review fixed 1: a click-talk now presses Confirm only when the
+  game's own talk check picks the clicked worker, else it stops with TalkRefused; after merging B74, every click,
+  tap, hover and pending click goes through `FfxuKeys.HotkeysFree`, so nothing walks or talks under a view, a text
+  field or an unfocused window). Walk-mesh A* and funnel to a synthetic stick; native pad hotplug for every player;
+  controller 0.0012/0.094/0.143 ms idle/hover/walk, 0 B. Left:
+  - **Water:** a click on the lagoon floor walks Tidus into the water and the game takes control (the walk stops
+    safely). Refuse targets under the room's water level (`Sg_SetSuimen`, script state) or keep steering while
+    swimming.
+  - The slot-0 synthetic pad stays connected for the session: release it after idle, or document it.
+  - A refused talk could step closer or turn harder before giving up.
+  - Clicking an exit walks out of the room: document it, or refuse those clicks.
+  - A live touch-tap self-test; multi-finger and pad-cursor walking.
 
 - **Zanarkand sky, FFXU's own name entry, Ctrl+Shift+Right skip** (owner, 2026-12-04): given to ffx-unity-agy1 as
   lanes `znkd-sky`, `name-entry` and `cutscene-skip` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`).
