@@ -869,7 +869,8 @@ namespace FFXU.Runtime.Field.ClickToMove
         }
 
         /// <summary>Lane B99: <c>--old-prop-click</c> picks as B70 did (a held prop's own worker is a target; for before pictures).</summary>
-        internal static bool OldPropClick => GameSettings.Flag("old-prop-click");
+        internal static bool OldPropClick => _oldPropClick ??= GameSettings.Flag("old-prop-click");
+        private static bool? _oldPropClick;
 
         /// <summary>The current snapshot's characters (empty without one), for the held-prop rule.</summary>
         private static IReadOnlyList<Actor> CurrentActors() =>
