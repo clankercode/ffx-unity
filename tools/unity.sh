@@ -275,8 +275,174 @@ quick_check() {
     project_stale_reason="dotnet could not run the generated projects"
     return 75
 }
+# Player builds: a full player is reused when only C# file contents changed. The full-input hash is everything
+# that changes the player's data (source file set, asmdefs, packages, project settings and non-C# assets); the
+# script hash is the C# contents. When only the latter differs, dotnet rebuilds the generated projects and the
+# changed managed DLLs are copied into the existing Mono player. Any other change takes the full Unity build.
+player_state_file() {
+    printf '%s/player-builds/%s.state\n' "$scratch" "$(printf '%s' "${FFXU_PLAYER_DIR}/linux64" | sha256sum | cut -c1-20)"
+}
+source_cs_hash() {
+    (cd -- "$project" && find Assets -type f -name '*.cs' -print0 2>/dev/null | LC_ALL=C sort -z | xargs -0 -r sha256sum) | sha256sum | cut -c1-40
+}
+player_full_inputs_hash() {
+    {
+        project_inputs_hash
+        python3 -I - "$project" <<'PY'
+import hashlib, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+assets = root / "Assets"
+h = hashlib.sha256()
+if assets.is_dir():
+    for p in sorted(assets.rglob("*")):
+        if not p.is_file() or p.suffix == ".cs":
+            continue
+        parts = p.relative_to(assets).parts
+        if any(part.startswith(".") or part.endswith("~") for part in parts):
+            continue
+        rel = p.relative_to(root).as_posix()
+        h.update(rel.encode() + b"\0")
+        with p.open("rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(chunk)
+        h.update(b"\0")
+print(h.hexdigest())
+PY
+    } | sha256sum | cut -c1-40
+}
+standalone_backend() {
+    awk '/^scriptingBackend:/{f=1; next} f && /^[^ ]/{exit} f && /Standalone:/{print $2; exit}' \
+        "$project/ProjectSettings/ProjectSettings.asset" 2>/dev/null || printf '0\n'
+}
+write_player_build_state() {
+    local full=$1 scripts=$2 state tmp
+    state=$(player_state_file)
+    mkdir -p -- "$(dirname -- "$state")"
+    tmp=$state.$$
+    {
+        printf 'project %s\n' "$project"
+        printf 'platform linux64\n'
+        printf 'release %s\n' "${FFXU_RELEASE:-0}"
+        printf 'backend %s\n' "$(standalone_backend)"
+        printf 'full %s\n' "$full"
+        printf 'scripts %s\n' "$scripts"
+    } > "$tmp" && mv -f -- "$tmp" "$state"
+}
+# 0 = the player was updated (or already was current), 1 = a compiler error, 75 = use the full Unity build.
+# The caller holds the quick lock and has synced the mirror when it uses one.
+try_scripts_only_build() {
+    local state recorded_project="" platform="" release="" backend="" full="" scripts="" key value reason=""
+    local current_full current_scripts log status out managed base src copied=0 dll
+    scripts_only_reason=""
+    if [[ ${FFXU_UNITY_SOURCE:-tree} == head ]]; then
+        scripts_only_reason="a HEAD build is always made in full"
+        return 75
+    fi
+    if [[ ${FFXU_RELEASE:-0} == 1 ]]; then
+        scripts_only_reason="release-flavor defines need the full Unity build"
+        return 75
+    fi
+    if [[ -n ${FFXU_BACKEND:-} && ${FFXU_BACKEND:-} != mono ]]; then
+        scripts_only_reason="the $FFXU_BACKEND backend needs the full Unity build"
+        return 75
+    fi
+    state=$(player_state_file)
+    if [[ ! -f $state ]]; then
+        scripts_only_reason="no earlier full player build is recorded"
+        return 75
+    fi
+    while read -r key value; do
+        case $key in
+            project) recorded_project=$value ;;
+            platform) platform=$value ;;
+            release) release=$value ;;
+            backend) backend=$value ;;
+            full) full=$value ;;
+            scripts) scripts=$value ;;
+        esac
+    done < "$state"
+    if [[ $recorded_project != "$project" || $platform != linux64 || $release != "${FFXU_RELEASE:-0}" ]]; then
+        scripts_only_reason="the recorded player was made for another project, platform or build flavour"
+        return 75
+    fi
+    if [[ $(standalone_backend) != 0 || $backend != 0 ]]; then
+        scripts_only_reason="only the Mono backend can be patched scripts-only"
+        return 75
+    fi
+    if [[ ! -x ${FFXU_PLAYER_DIR}/linux64/FFXUnity.x86_64 || ! -d ${FFXU_PLAYER_DIR}/linux64/FFXUnity_Data/Managed ]]; then
+        scripts_only_reason="the previous Linux player is incomplete"
+        return 75
+    fi
+    if ! project_files_current; then
+        scripts_only_reason="the generated project files are stale ($project_stale_reason)"
+        return 75
+    fi
+    current_full=$(player_full_inputs_hash)
+    if [[ $current_full != "$full" ]]; then
+        scripts_only_reason="assets, asmdefs, packages or project settings changed"
+        return 75
+    fi
+    current_scripts=$(source_cs_hash)
+    if [[ $current_scripts == "$scripts" ]]; then
+        printf 'FFXU build linux64: up to date (no C# change since the last player build)\n'
+        return 0
+    fi
+    if ! command -v dotnet >/dev/null; then
+        scripts_only_reason=".NET SDK not found"
+        return 75
+    fi
+    printf 'Scripts-only build: compiling the changed C# and patching the existing Mono player\n'
+    log=$(mktemp "$scratch/unity-scripts-only.XXXXXXXX.log")
+    set -o pipefail
+    dotnet_build_projects 2>&1 | tee "$log"
+    status=${PIPESTATUS[0]}
+    if (( status != 0 )); then
+        if grep -qE 'error (CS|MSB)[0-9]+' "$log"; then
+            printf 'Scripts-only build found compiler errors; see %s\n' "$log" >&2
+            return 1
+        fi
+        scripts_only_reason="dotnet could not build the generated projects"
+        return 75
+    fi
+    out=$project/Temp/bin/Debug
+    if [[ ! -f $out/FFXU.Runtime.dll ]]; then
+        out=$(dirname -- "$(find "$project/Temp" -type f -name FFXU.Runtime.dll -print -quit 2>/dev/null)")
+    fi
+    if [[ ! -f ${out:-}/FFXU.Runtime.dll ]]; then
+        printf 'Scripts-only build: no FFXU.Runtime.dll in the dotnet output\n' >&2
+        return 1
+    fi
+    managed=${FFXU_PLAYER_DIR}/linux64/FFXUnity_Data/Managed
+    # Every FFXU assembly the full player has must come out of the quick build. A missing one means the generated
+    # solution did not cover the source (e.g. a stale csproj), and patching the others would ship a mixed player.
+    for dll in "$managed"/FFXU.*.dll "$managed"/MoonSharp.Interpreter.dll; do
+        [[ -f $dll ]] || continue
+        base=${dll##*/}
+        if [[ ! -f $out/$base ]]; then
+            scripts_only_reason="the quick build did not produce $base"
+            return 75
+        fi
+    done
+    for dll in "$managed"/*.dll "$managed"/*.pdb; do
+        [[ -f $dll ]] || continue
+        base=${dll##*/}
+        src=$out/$base
+        [[ -f $src ]] || continue
+        cp -f -- "$src" "$dll.tmp" && mv -f -- "$dll.tmp" "$dll" || return 1
+        [[ $dll == *.dll ]] && copied=$((copied + 1))
+    done
+    if (( copied == 0 )); then
+        printf 'Scripts-only build: no managed DLL matched the player\n' >&2
+        return 1
+    fi
+    write_player_build_state "$current_full" "$current_scripts"
+    printf 'FFXU build linux64: Succeeded (scripts-only: %s managed DLLs updated)\n' "$copied"
+    return 0
+}
+
 main() {
     local cmd=${1:-} mode filter_args results watchdog status stamp_key pre_csproj_inputs=""
+    local build_mode pre_player_full pre_player_scripts
     local check_mode=${FFXU_UNITY_CHECK_MODE:-auto}
     [[ $check_mode =~ ^(auto|quick|editor)$ ]] || { printf 'FFXU_UNITY_CHECK_MODE: auto, quick or editor\n' >&2; exit 2; }
     mkdir -p "$scratch" "$shared/.scratch"
@@ -338,16 +504,46 @@ main() {
             write_csproj_state "$pre_csproj_inputs"
             ;;
         build)
-            [[ $# == 2 ]] || usage
+            [[ $# -eq 2 || ( $2 == linux64 && $# -eq 3 && ( $3 == --scripts-only || $3 == --full ) ) ]] || usage
             export FFXU_RELEASE="${FFXU_RELEASE:-0}"
             case $2 in win64|linux64) ;; *) usage ;; esac
+            build_mode=${FFXU_UNITY_BUILD_MODE:-auto}
+            if (( $# == 3 )); then
+                case $3 in --scripts-only) build_mode=scripts-only ;; --full) build_mode=full ;; esac
+            fi
+            [[ $build_mode =~ ^(auto|full|scripts-only)$ ]] || { printf 'FFXU_UNITY_BUILD_MODE: auto, full or scripts-only\n' >&2; exit 2; }
+            if [[ $2 == win64 && $build_mode == scripts-only ]]; then
+                printf 'scripts-only builds are for Linux Mono players only.\n' >&2; exit 2
+            fi
+            # A test player reuses the last full Linux player when only C# changed: no build slot, editor or Unity slot.
+            if [[ $2 == linux64 && $build_mode != full ]]; then
+                take_light_lock
+                if use_mirror; then sync_mirror; fi
+                status=0
+                try_scripts_only_build || status=$?
+                if (( status == 0 )); then exit 0; fi
+                if (( status == 1 )); then exit 1; fi
+                if [[ $build_mode == scripts-only ]]; then
+                    printf 'Scripts-only build unavailable: %s (FFXU_UNITY_BUILD_MODE=scripts-only)\n' "$scripts_only_reason" >&2
+                    exit 1
+                fi
+                printf 'Scripts-only build unavailable (%s): full Unity build.\n' "$scripts_only_reason" >&2
+                drop_light_lock
+            fi
             take_build_lock
             take_unity_lock
             take_light_lock
             if use_mirror; then sync_mirror; fi
+            if [[ $2 == linux64 ]]; then
+                pre_player_full=$(player_full_inputs_hash)
+                pre_player_scripts=$(source_cs_hash)
+            fi
             case $2 in
                 win64) run_method BuildWindows64 'build win64: Succeeded' ;;
-                linux64) run_method BuildLinux64 'build linux64: Succeeded' ;;
+                linux64)
+                    run_method BuildLinux64 'build linux64: Succeeded'
+                    write_player_build_state "$pre_player_full" "$pre_player_scripts"
+                    ;;
             esac
             ;;
         test)

@@ -86,7 +86,10 @@ case ${1:-} in
         player=${2:-${FFXU_PLAYER_DIR:-$root/.build/player}/linux64}
         [[ -x $player/FFXUnity.x86_64 ]] || { printf 'No player at %s; run tools/unity.sh build linux64.\n' "$player" >&2; exit 2; }
         ssh -o BatchMode=yes "$host" "mkdir -p '$remote/player' '$remote/.scratch'"
-        rsync -a --delete "$player/" "$host:$remote/player/"
+        # -a's default quick check is size+mtime: a rebuilt but identical native plug-in would be copied again. --checksum
+        # compares content, so a scripts-only build sends only the managed DLLs that really changed (and the native
+        # plug-in only when its hash changed). Over ssh rsync still uses its delta algorithm for the changed files.
+        rsync -a --delete --checksum --partial "$player/" "$host:$remote/player/"
         # which build this is, so a run can say so (and warn when a newer build is still only here)
         stamp_line="$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown) $(stat -c %Y "$player/FFXUnity_Data/Managed/FFXU.Runtime.dll" 2>/dev/null || echo 0)"
         ssh -o BatchMode=yes "$host" "printf '%s\n' '$stamp_line' > '$remote/player.synced'"
