@@ -114,9 +114,12 @@ float4 PathFrag(Varyings v) : SV_Target
 #endif
         L = normalize(L);
 
-        // Relative Lambertian bevel relief around flat N.L so painted lighting brightness stays faithful
+        // Relative Lambertian bevel relief around flat N.L so painted lighting brightness stays faithful. The bumped
+        // N.L is taken from the unnormalised perturbation (flat N.L plus the slope terms): it is linear in the relief's
+        // zero-mean slopes, so the path's average brightness stays the painted one. The normalised normal's N.L
+        // shrinks by 1/sqrt(1 + slope^2) everywhere and darkened every paved texel by ~10% (review, klyt00 -18%).
         float ndlFlat = max(dot(N, L), .18);
-        float ndlBump = max(dot(Nw, L), .02);
+        float ndlBump = max(ndlFlat + nxy.x * dot(T, L) + nxy.y * dot(B, L), .02);
         float reliefRatio = clamp(ndlBump / ndlFlat, .54, 1.48);
         // Damp direct sunlit bevel catch inside real-time shadows while retaining soft ambient shaping
         float litRelief = lerp(1.0, reliefRatio, (.28 + .72 * shadowVis) * effect);
