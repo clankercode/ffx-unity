@@ -1100,6 +1100,13 @@ namespace FFXU.Runtime.Field.ClickToMove
                 if (sp.z <= 1f || sp.x < w * 0.08f || sp.x > w * 0.92f || sp.y < h * 0.10f || sp.y > h * 0.90f)
                     continue;
 
+                // Match PickTalkTarget's rules (e.g. lane B99 skips held props and the player leader) so stage 5 only
+                // hovers and clicks targets that are actually pickable at this screen point.
+                Vector2 screenPt = new Vector2(sp.x, sp.y);
+                if (!ctrl.PickTalkForTest(cam.ScreenPointToRay(screenPt), out TalkTargetInfo picked)
+                    || picked.WorkerId != t.WorkerId)
+                    continue;
+
                 Vector3 approach = ClickToMoveMath.ApproachPointForTalk(t, playerPos, ctrl.Nav);
                 if (ctrl.Nav != null && !ctrl.Nav.FindPath(playerPos, approach, _scratchWay)) continue;
                 float dist = HorizontalDist(playerPos, approach);
@@ -1111,7 +1118,7 @@ namespace FFXU.Runtime.Field.ClickToMove
                 {
                     bestScore = score;
                     bestTarget = t;
-                    bestScreen = new Vector2(sp.x, sp.y);
+                    bestScreen = screenPt;
                 }
             }
             return bestScore > float.NegativeInfinity;

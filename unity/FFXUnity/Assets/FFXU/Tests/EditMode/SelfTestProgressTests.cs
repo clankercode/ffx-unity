@@ -156,5 +156,16 @@ namespace FFXU.Tests
             Assert.That(SelfTestProgress.IsTitleOrOpeningMap(70), Is.False);
             Assert.That(SelfTestProgress.IsTitleOrOpeningMap(267), Is.False);
         }
+
+        [Test]
+        public void SavePhaseAllowsClassicCacheOnly()
+        {
+            Assert.That(SaveTest.HasUnexpectedDataEntries(System.Array.Empty<string>()), Is.False);
+            Assert.That(SaveTest.HasUnexpectedDataEntries(new[] { "/tmp/.scratch/run/data/classic" }), Is.False);
+            Assert.That(SaveTest.HasUnexpectedDataEntries(new[] { "/tmp/.scratch/run/data/classic/" }), Is.False);
+            Assert.That(SaveTest.HasUnexpectedDataEntries(new[] { "/tmp/.scratch/run/data/classic", "/tmp/.scratch/run/data/.save-selftest" }), Is.True);
+            Assert.That(SaveTest.HasUnexpectedDataEntries(new[] { "/tmp/.scratch/run/data/documents" }), Is.True);
+            Assert.That(SaveTest.HasUnexpectedDataEntries(new[] { "/tmp/.scratch/run/data/settings.json" }), Is.True);
+        }
     }
 }
