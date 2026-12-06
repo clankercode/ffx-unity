@@ -36,7 +36,7 @@ namespace FFXU.Runtime.Looks
         private string _where = "starting";
         private double _progress;
         private bool _finish;
-        private Keyboard? _keys;
+        private readonly SelfTestInput _input = new SelfTestInput();
         private readonly List<string> _failures = new List<string>();
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -220,16 +220,9 @@ namespace FFXU.Runtime.Looks
 
         // ---- 60 fps walk clip ---------------------------------------------------------------------------------------
 
-        private void Press(params Key[] keys)
-        {
-            if (_keys == null)
-            {
-                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
-                _keys = InputSystem.AddDevice<Keyboard>();
-            }
-            _keys.MakeCurrent();
-            InputSystem.QueueStateEvent(_keys, new KeyboardState(keys));
-        }
+        private void OnDestroy() => _input.Dispose();
+
+        private void Press(params Key[] keys) => _input.Press(keys);
 
         private IEnumerator Walk(int seconds)
         {
@@ -394,7 +387,7 @@ namespace FFXU.Runtime.Looks
             GroundShadowView.ForceDisabled = false;
             GameHost.Instance?.HoldPause(this, false);
             Cameras.CameraModes.Instance?.Ask(Cameras.CameraMode.Game);
-            if (_keys != null) InputSystem.QueueStateEvent(_keys, new KeyboardState());
+            _input.Dispose();
             string line = $"ffx selftest: {(pass ? "PASS" : "FAIL")} (selftest-ground-shadows: {why})";
             if (pass) Debug.Log(line); else Debug.LogError(line);
             StartCoroutine(Exit(pass));

@@ -37,7 +37,7 @@ namespace FFXU.Runtime
         private bool _finish;
         private string _where = "starting";
         private double _progress;
-        private Keyboard? _keys;
+        private readonly SelfTestInput _input = new SelfTestInput();
         private Clip? _clip;
         private readonly FrameStats _frames = new FrameStats(4096);
 
@@ -115,16 +115,9 @@ namespace FFXU.Runtime
         private static GameHost Host => GameHost.Instance!;
         private static Api.Snapshot? State => GameHost.Instance?.View.Current;
 
-        private void Press(params Key[] keys)
-        {
-            if (_keys == null)
-            {
-                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
-                _keys = InputSystem.AddDevice<Keyboard>();
-            }
-            _keys.MakeCurrent();
-            InputSystem.QueueStateEvent(_keys, new KeyboardState(keys));
-        }
+        private void OnDestroy() => _input.Dispose();
+
+        private void Press(params Key[] keys) => _input.Press(keys);
 
         private IEnumerator Seconds(double seconds, string where)
         {
@@ -376,7 +369,7 @@ namespace FFXU.Runtime
             GameStateView.GameCameraCull = false;
             GameHost.Instance?.HoldPause(this, false);
             CameraModes.Instance?.Ask(CameraMode.Game);
-            if (_keys != null) InputSystem.QueueStateEvent(_keys, new KeyboardState());
+            _input.Dispose();
             string line = $"ffx selftest: {(pass ? "PASS" : "FAIL")} (selftest-camera-cull: {why})";
             if (pass) Debug.Log(line); else Debug.LogError(line);
             StartCoroutine(Exit(pass));

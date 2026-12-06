@@ -5,7 +5,6 @@ using System.IO;
 using FFXU.Runtime.UI;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.InputSystem.LowLevel;
 
 namespace FFXU.Runtime
 {
@@ -21,7 +20,7 @@ namespace FFXU.Runtime
     internal sealed class ControlsTest : MonoBehaviour
     {
         private const double StepLimit = 5;
-        private Keyboard? _keys;
+        private readonly SelfTestInput _input = new SelfTestInput();
         private bool _finish;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -32,18 +31,9 @@ namespace FFXU.Runtime
 
         private void Start() => StartCoroutine(Run());
 
-        private static void Say(string what) => Debug.Log($"ffx selftest controls: {what}");
+        private void OnDestroy() => _input.Dispose();
 
-        private void Press(params Key[] keys)
-        {
-            if (_keys == null)
-            {
-                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
-                _keys = InputSystem.AddDevice<Keyboard>();
-            }
-            _keys.MakeCurrent();
-            InputSystem.QueueStateEvent(_keys, new KeyboardState(keys));
-        }
+        private static void Say(string what) => Debug.Log($"ffx selftest controls: {what}");
 
         private static bool Ready() =>
             GameHost.Instance is { Started: true } host && !host.StartupPackPending && host.View.Current is { } s
@@ -53,14 +43,10 @@ namespace FFXU.Runtime
         private IEnumerator Tap(Key key, bool[] flipped)
         {
             bool before = FpsHud.Requested;
-            Press(key);
-            for (int i = 0; i < 3; i++) yield return null;
-            Press();
-            double end = Time.realtimeSinceStartupAsDouble + 0.5;
-            while (Time.realtimeSinceStartupAsDouble < end && FpsHud.Requested == before) yield return null;
+            yield return _input.TapAndWait(key, () => FpsHud.Requested != before, 0.5);
             flipped[0] = FpsHud.Requested != before;
             Say($"{key}: FPS display {(flipped[0] ? "toggled" : "unchanged")} ({before} -> {FpsHud.Requested})");
-            for (int i = 0; i < 5; i++) yield return null;
+            yield return _input.WaitSeconds(0.08);
         }
 
         private IEnumerator Run()
@@ -88,15 +74,8 @@ namespace FFXU.Runtime
             string? shotDir = GameSettings.Arg("controls-shot");
             bool fromArg = GameSettings.Arg("bind") != null;
             // F10 opens Settings: the table's key, through the player's path
-            Press(FfxuKeys.KeyOf(FfxuAction.Settings));
-            for (int i = 0; i < 3; i++) yield return null;
-            Press();
-            double began = Time.realtimeSinceStartupAsDouble;
-            while (ui.Pause.Screen != "Options")
-            {
-                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, $"Settings did not open (screen '{ui.Pause.Screen}')"); yield break; }
-                yield return null;
-            }
+            yield return _input.TapAndWait(FfxuKeys.KeyOf(FfxuAction.Settings), () => ui.Pause.Screen == "Options", StepLimit);
+            if (ui.Pause.Screen != "Options") { Finish(false, $"Settings did not open (screen '{ui.Pause.Screen}')"); yield break; }
             ui.Pause.SetCategoryForTest(OptionsPanel.ControlsPage);
             for (int i = 0; i < 20; i++) yield return null;
             if (shotDir != null)
@@ -131,13 +110,9 @@ namespace FFXU.Runtime
                 for (int i = 0; i < 3; i++) yield return null;
             }
             ui.Pause.BackForTest(); ui.Pause.BackForTest(); ui.Pause.Resume();
-            began = Time.realtimeSinceStartupAsDouble;
-            while (ui.Pause.Blocking)
-            {
-                if (Time.realtimeSinceStartupAsDouble - began > StepLimit) { Finish(false, "the Esc menu did not close"); yield break; }
-                yield return null;
-            }
-            for (int i = 0; i < 20; i++) yield return null;
+            yield return _input.WaitUntil(() => !ui.Pause.Blocking, StepLimit);
+            if (ui.Pause.Blocking) { Finish(false, "the Esc menu did not close"); yield break; }
+            yield return _input.WaitSeconds(0.35);
 
             // in play: the old key does nothing, the new key toggles (twice, back to where it was)
             var bound = FfxuKeys.KeyOf(FfxuAction.FpsHud);
@@ -156,7 +131,7 @@ namespace FFXU.Runtime
         {
             if (_finish) return;
             _finish = true;
-            if (_keys != null) InputSystem.QueueStateEvent(_keys, new KeyboardState());
+            _input.Dispose();
             string line = $"ffx selftest: {(pass ? "PASS" : "FAIL")} (selftest-controls: {why})";
             if (pass) Debug.Log(line); else Debug.LogError(line);
             StartCoroutine(Exit(pass));

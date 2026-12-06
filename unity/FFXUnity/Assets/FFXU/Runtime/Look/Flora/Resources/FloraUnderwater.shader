@@ -71,7 +71,8 @@ Shader "Hidden/FFXU/Look/FloraUnderwater"
                 cos(t * (96 * FOLIAGE_W) + ph * 1.1) * 7.5
             );
             world += drift;
-            if (_FoliageWater.y > .5) world.y = min(world.y, _FoliageWater.x - 3.5);
+            // lane B110: b.scale.z holds headroom from b.position.y to the local water surface above this spot
+            world.y = min(world.y, b.position.y + max(0.0, b.scale.z - 3.5));
         }
 
         // natural underwater palette blended with seabed lighting
