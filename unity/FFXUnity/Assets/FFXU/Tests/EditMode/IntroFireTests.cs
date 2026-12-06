@@ -2320,4 +2320,22 @@ public sealed class IntroFireTests
             EffectReplacements.Reset();
         }
     }
+
+    [Test]
+    public void FireCatalogueRulesAreUniqueAndEveryHelperLayerHasAPrimary()
+    {
+        var seen = new HashSet<(string, ushort)>();
+        var primaries = new HashSet<string>(System.StringComparer.Ordinal);
+        foreach (var r in FireCatalogue.Rules)
+        {
+            Assert.That(seen.Add((r.LevelKey, r.ProgIndex)), Is.True, $"{r.LevelKey} program {r.ProgIndex} is catalogued once");
+            Assert.That(r.Type, Is.Not.EqualTo(FireType.None), $"{r.LevelKey} program {r.ProgIndex} has a type");
+            Assert.That(FireCatalogue.RecipeOf(r.Type).BaseRadius, Is.GreaterThan(0f), $"{r.Type} has a recipe");
+            Assert.That(r.ExpectedCount, Is.GreaterThan(0), $"{r.LevelKey} program {r.ProgIndex} has its entry count");
+            if (!r.HideOnly) primaries.Add(r.LevelKey);
+        }
+        foreach (var r in FireCatalogue.Rules)
+            if (r.HideOnly)
+                Assert.That(primaries.Contains(r.LevelKey), Is.True, $"{r.LevelKey}'s helper layer {r.ProgIndex} sits on a catalogued fire");
+    }
 }
