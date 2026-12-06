@@ -415,7 +415,8 @@ impl Importer {
 
     /// The name of the battle command, item or monster ability `id` (the
     /// battle menu's ids: `id >> 12` 2 an item, 3 a command, 4 and 6 a
-    /// monster's; the low 12 bits the record) in `language`, encoded (the
+    /// monster's, 8 an auto-ability (equipment's `0x8000 + a_ability` ID,
+    /// lane B80); the low 12 bits the record) in `language`, encoded (the
     /// kernel tables' first string; docs/formats/kernel.md in ffx-rust);
     /// `None` for an id of another kind or without a record.
     #[must_use]
@@ -425,6 +426,7 @@ impl Importer {
             3 => "command",
             4 => "monmagic1",
             6 => "monmagic2",
+            8 => "a_ability",
             _ => return None,
         };
         let t = self.kernel_table(language, table)?;
@@ -2337,6 +2339,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// On the player's game (skips without `FFX_GAME_DIR`), lane B80: an
+    /// auto-ability (0x8000 + `a_ability` ID) has a name; 0xff (an empty
+    /// slot) has none.
+    #[test]
+    fn names_auto_abilities_from_the_players_archive() {
+        let Some(dir) = std::env::var_os("FFX_GAME_DIR") else {
+            eprintln!("FFX_GAME_DIR is not set; skipping");
+            return;
+        };
+        let imp = Importer::open(Path::new(&dir)).unwrap();
+        let cs = imp.charset("us").unwrap();
+        assert_ne!(cs.decode(&imp.kernel_name("us", 0x8000).unwrap()), "");
+        assert_eq!(imp.kernel_name("us", 0x00ff), None);
     }
 
     /// On the player's game (skips without `FFX_GAME_DIR`): the opening's
