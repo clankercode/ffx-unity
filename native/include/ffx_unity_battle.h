@@ -5,8 +5,8 @@
  * snapshot does not carry, read at each update's boundary on the game thread.
  *
  * ffxu_battle_view: held bytes (copy before the next call), little-endian:
- *   header (68 bytes)
- *      0 u32 magic "FXBV"        4 u16 version (3)       6 u16 header bytes
+ *   header (72 bytes)
+ *      0 u32 magic "FXBV"        4 u16 version (4)       6 u16 header bytes
  *      8 u32 update             12 u8 in battle         13 u8 preview set
  *     14 u8 preview actor       15 u8 preview CTB rank  16 u32 preview targets
  *     20 u16 preview command    22 u8 acting actor      23 u8 game's CTB window hidden
@@ -28,6 +28,12 @@
  *     60 i16 first entry shown  62 i16 cursor           64 u16 cells L         66 u8 cell bytes (12)
  *     67 u8 the page the list is under (lane B28): level 1's window kind (0xc the left page,
  *        0xd the right one, another a main page command's list), 0 at the main page
+ *   version 4 on (lane B92), the game's live target lists (TOBtlMakeTargetTargetBit):
+ *     68 u8 party target entries P (0..=20, 0x0133d17c)
+ *     69 u8 monster target entries M (0..=8, 0x0133d1d0)
+ *     70 u8 target group mode (0x0133d0e0: 0 single/ordered, 1 group, 2 whole side, 3 self)
+ *     71 u8 flags: bit 0 target lists valid (active combat & target pick open, kind == 1),
+ *        bit 1 battle active (STATUS == 1; 0 while ending or outside battle)
  *   B battlers (72 bytes; a reader takes byte 40's size, so the fields after 54 are optional)
  *      0 u8 index (0..0x13 party and aeons, 0x14.. monsters)
  *      1 u8 flags: 1 in the order, 2 KO, 4 haste, 8 slow, 0x10 shown, 0x20 stone
@@ -54,11 +60,13 @@
  *      0 u16 id (0x5000 + slot)  2 u16 name record      4 u8 in use (0: a free slot)
  *      5 u8 flags                6 u8 owner             7 u8 worn by (0xff nobody)
  *   A row's name: ffxu_weapon_name(name record | owner << 16 | kana << 24).
- *   L cells of the open list (12 bytes; a reader takes byte 66's size, 8 before lane B28), last:
+ *   L cells of the open list (12 bytes; a reader takes byte 66's size, 8 before lane B28):
  *      0 u16 id (0xff an empty cell)  2 i8 TOCheckBtlCommandUse (below 0 greyed, -4 not drawn)
  *      3 u8 1 has a number, 2 costs Overdrive gauge  4 u32 the number the game draws at the cell's right
  *      8 u32 a piece of gear's name record (the Weapon and Armor lists' 0x5000 + slot): name record |
  *        owner << 16 | kana << 24 | 1 << 31, for ffxu_weapon_name without bit 31; 0 for any other cell
+ *   P party target masks (u32 each, 0x0133d180[0..P]) then M monster target masks (u32 each,
+ *   0x0133d1d4[0..M]), in the game's exact cursor order, last (version 4 on, when header byte 71 bit 0 set).
  * Actors are 0xff and commands 0xffff when there is none.
  * Returns 1 with bytes, 0 without a game. */
 int32_t ffxu_battle_view(ffxu_game *g, ffxu_buf *out);
