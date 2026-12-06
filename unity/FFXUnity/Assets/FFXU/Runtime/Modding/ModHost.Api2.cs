@@ -572,7 +572,7 @@ namespace FFXU.Modding
         }
 
         // The file: JSON objects whose keys say their type ("s:name", "n:1").
-        internal static string WriteJson(Dictionary<object, object> tree)
+        public static string WriteJson(Dictionary<object, object> tree)
         {
             var b = new StringBuilder();
             Write(b, tree);
@@ -614,7 +614,7 @@ namespace FFXU.Modding
             b.Append('"');
         }
 
-        internal static object ReadJson(string text, ref int at, int depth)
+        public static object ReadJson(string text, ref int at, int depth)
         {
             if (depth > StoreDepth + 1) throw new FormatException("too deep");
             Skip(text, ref at);
