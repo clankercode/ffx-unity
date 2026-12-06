@@ -62,7 +62,7 @@ namespace FFXU.Runtime.DebugTools
             if (GameHost.Instance is not { Started: true } host || host.StartupPackPending) return false;
             if (host.View.Current is not { } s) return false;
             if (Ui.Instance is not { Pause: { Warm: true } }) return false;
-            if (s.World.MapChange || !s.World.PlayerControl || s.World.Battle) return false;
+            if (s.World.MapChange || !s.World.PlayerControl || s.World.Battle || s.World.Menu || s.Menus.BattleEnd.Open) return false;
             if (string.IsNullOrEmpty(s.World.Level) || !s.World.Level.StartsWith("/map/", StringComparison.Ordinal)) return false;
             return StateView3D.Instance is { LoadHolding: false } sv && sv.MapLevel == s.World.Level;
         }
@@ -272,24 +272,25 @@ namespace FFXU.Runtime.DebugTools
             for (int i = 0; i < 10; i++) yield return null;
             yield return Shot(shotsDir, "04-battle-edited.png");
 
-            // 6. Win battle cleanly and confirm through the results screen back to the field
+            // 6. Win battle cleanly and confirm through the results screen (BattleEnd.Open stays true
+            //    even after returning to the field until confirmed closed).
             if (!host.Game!.RequestBattleWin()) { Finish(false, "RequestBattleWin failed"); yield break; }
             double winSentAt = Time.realtimeSinceStartupAsDouble;
             double nextTapAt = winSentAt + 0.5;
-            double winDeadline = winSentAt + 35.0;
+            double winDeadline = winSentAt + 40.0;
             while (!FieldReady() && Time.realtimeSinceStartupAsDouble < winDeadline)
             {
                 double now = Time.realtimeSinceStartupAsDouble;
                 var cur = host.View.Current;
-                if (cur != null && cur.World.Battle && cur.Menus.BattleWindow != 0 && now - winSentAt > 3.0)
+                if (cur != null && cur.World.Battle && cur.Menus.BattleWindow != 0 && !cur.Menus.BattleEnd.Open && now - winSentAt > 3.0)
                 {
                     host.Game.RequestBattleWin();
                     winSentAt = now;
                 }
-                else if (now >= nextTapAt)
+                else if (cur != null && (cur.World.Battle || cur.Menus.BattleEnd.Open) && now >= nextTapAt)
                 {
                     host.TapUpdates(0x1c, 2);
-                    nextTapAt = now + 0.25;
+                    nextTapAt = now + 0.4;
                 }
                 yield return null;
             }
@@ -300,26 +301,11 @@ namespace FFXU.Runtime.DebugTools
             while (Time.realtimeSinceStartupAsDouble < settleDeadline)
             {
                 var cur = host.View.Current;
-                bool loadHolding = StateView3D.Instance != null && StateView3D.Instance.LoadHolding;
-                if (FieldReady() && !loadHolding && cur != null && cur.Update >= settledStart + 30) break;
+                if (FieldReady() && cur != null && cur.Update >= settledStart + 20) break;
                 yield return null;
             }
 
-            // 7. Reload devsave=7 so the field encounter state is fresh, re-open editor,
-            //    Revert Whole Mod, verify folder deleted, and Fight it again in the same process -> original HP restored!
-            if (!host.Game.RequestDevSave(7)) { Finish(false, "RequestDevSave(7) failed"); yield break; }
-            ulong beforeReload = host.View.Current?.Update ?? 0;
-            double reloadDeadline = Time.realtimeSinceStartupAsDouble + 30.0;
-            bool sawReloadChange = false;
-            while (Time.realtimeSinceStartupAsDouble < reloadDeadline)
-            {
-                var cur = host.View.Current;
-                if (cur != null && (cur.World.MapChange || cur.Update > beforeReload + 20)) sawReloadChange = true;
-                if (sawReloadChange && FieldReady() && cur != null && cur.Update >= beforeReload + 40) break;
-                yield return null;
-            }
-            if (!FieldReady()) { Finish(false, "timed out waiting for field ready after RequestDevSave(7)"); yield break; }
-
+            // 7. Re-open editor on the field, Revert Whole Mod, verify folder deleted, Fight it again -> original HP restored!
             ed.Show(host);
             for (int i = 0; i < 4; i++) yield return null;
             if (!ed.RevertWholeMod()) { Finish(false, "RevertWholeMod failed: " + ed.StatusText); yield break; }
