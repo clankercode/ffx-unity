@@ -40,6 +40,7 @@ namespace FFXU.Runtime.UI.Battle
             public Material Material;
             public int Submesh;
             public int Pass;
+            public int Queue;
         }
 
         private sealed class Slot
@@ -65,6 +66,8 @@ namespace FFXU.Runtime.UI.Battle
         private static readonly int LightDirs = Shader.PropertyToID("_ffx_light_dirs");
         private static readonly int LightColours = Shader.PropertyToID("_ffx_light_colours");
         private static readonly int ColourScale = Shader.PropertyToID("_ffx_colour_scale");
+        private static readonly int ShadowId = Shader.PropertyToID("_FfxuShadow");
+        private static readonly int SeeFromId = Shader.PropertyToID("_ffxu_see_from");
         private static readonly Vector4 NoFog = new(65536f, 65537f, 1f, 0f);
         // Matches LoadingView / BattlePortraits: warm key over the camera's shoulder, cool rim behind, even ambient.
         private static readonly Vector4 StudioAmbient = new(0.48f, 0.48f, 0.52f, 0f);
@@ -93,11 +96,9 @@ namespace FFXU.Runtime.UI.Battle
         private float _spinAge;
         private bool _renderRequested;
         private int _drawnFrame = -1;
+        private int _rpFrame = -1;
         private int _requestedFrame = -1;
         private bool _disposed;
-
-        /// <summary>For the checks: optional procedural item models injected into free slots for survey screenshots.</summary>
-        private readonly List<GameObject> _extraOwned = new();
 
         internal RenderTexture? Texture => _target;
         internal bool HasRenderTarget => _target != null;
@@ -145,7 +146,7 @@ namespace FFXU.Runtime.UI.Battle
         internal bool Ready(int slot) => (uint)slot < (uint)_activeCount && _slots[slot].Ready && _slots[slot].DrawnOnce;
         internal float Fade(int slot) => (uint)slot < (uint)_activeCount ? _slots[slot].Fade : 0f;
 
-        /// <summary>UV rectangle in the atlas for <paramref name="slot"/> (v up).</summary>
+        /// <summary>UV rectangle in the atlas for <paramref name="slot"/> (v up, inset half a texel to prevent gutter bleed).</summary>
         internal Rect Uv(int slot)
         {
             if (_target == null || _cellPixels <= 0 || (uint)slot >= MaxSlots) return new Rect(0, 0, 1, 1);
@@ -154,7 +155,10 @@ namespace FFXU.Runtime.UI.Battle
             int row = slot / Columns;
             float w = _target.width;
             float h = _target.height;
-            return new Rect((col * stride) / w, (row * stride) / h, _cellPixels / w, _cellPixels / h);
+            float x = col * stride + 0.5f;
+            float y = row * stride + 0.5f;
+            float s = Math.Max(1f, _cellPixels - 1f);
+            return new Rect(x / w, y / h, s / w, s / h);
         }
 
         /// <summary>
@@ -231,8 +235,9 @@ namespace FFXU.Runtime.UI.Battle
             }
 
             // Fallback when the world camera is resting (Blur/Dim backdrop): if beginContextRendering did not fire
-            // on the previous frame, execute once directly so models still turn cleanly.
-            if (_renderRequested && _requestedFrame > 0 && _drawnFrame < _requestedFrame && _requestedFrame < Time.frameCount)
+            // on the previous frame, draw directly every frame so models keep full refresh-rate rotation.
+            bool rpActive = _rpFrame >= Time.frameCount - 1;
+            if (!rpActive && _requestedFrame > 0 && _requestedFrame < Time.frameCount && _drawnFrame < Time.frameCount)
             {
                 EnsureTarget();
                 if (BuildCommands())
@@ -390,6 +395,7 @@ namespace FFXU.Runtime.UI.Battle
             foreach (var part in model.Parts)
             {
                 if (part.Renderer == null || part.Mesh == null) continue;
+                part.Renderer.shadowCastingMode = ShadowCastingMode.Off;
                 part.Renderer.GetSharedMaterials(_materials);
                 int count = Mathf.Min(_materials.Count, part.Mesh.subMeshCount);
                 for (int i = 0; i < count; i++)
@@ -402,10 +408,19 @@ namespace FFXU.Runtime.UI.Battle
                         Material = material,
                         Submesh = i,
                         Pass = pass < 0 ? 0 : pass,
+                        Queue = material.renderQueue,
                     });
                 }
             }
             _materials.Clear();
+            // Sort by renderQueue (insertion sort preserves glTF order within identical queues, no allocation).
+            for (int i = 1; i < slot.Draws.Count; i++)
+            {
+                var key = slot.Draws[i];
+                int j = i - 1;
+                while (j >= 0 && slot.Draws[j].Queue > key.Queue) { slot.Draws[j + 1] = slot.Draws[j]; j--; }
+                slot.Draws[j + 1] = key;
+            }
             HideFromWorld();
             model.Root.SetActive(true);
             slot.Ready = slot.Draws.Count > 0;
@@ -439,6 +454,7 @@ namespace FFXU.Runtime.UI.Battle
         {
             if (_disposed || !_renderRequested || SuppressRender || _drawnFrame == Time.frameCount || cameras.Count == 0)
                 return;
+            _rpFrame = Time.frameCount;
             EnsureTarget();
             if (!BuildCommands()) return;
             context.ExecuteCommandBuffer(_commands!);
@@ -463,6 +479,8 @@ namespace FFXU.Runtime.UI.Battle
             var fog = Shader.GetGlobalVector(FogId);
             var ambient = Shader.GetGlobalVector(AmbientId);
             var scale = Shader.GetGlobalVector(ColourScale);
+            var shadow = Shader.GetGlobalVector(ShadowId);
+            var seeFrom = Shader.GetGlobalVector(SeeFromId);
             Shader.GetGlobalVectorArray(LightDirs, _roomDirs);
             Shader.GetGlobalVectorArray(LightColours, _roomColours);
 
@@ -470,11 +488,15 @@ namespace FFXU.Runtime.UI.Battle
             cmd.SetGlobalVector(FogId, NoFog);
             cmd.SetGlobalVector(AmbientId, StudioAmbient);
             cmd.SetGlobalVector(ColourScale, Vector4.one);
+            cmd.SetGlobalVector(ShadowId, Vector4.zero);
+            cmd.SetGlobalVector(SeeFromId, Vector4.zero);
             cmd.SetGlobalVectorArray(LightDirs, _studioDirs);
             cmd.SetGlobalVectorArray(LightColours, StudioColours);
 
             int stride = _cellPixels + Gutter;
             var clear = TileBackdrop.linear;
+            // Clear whole atlas once (including 2 px gutters) so tiled/Vulkan DontCare memory never bleeds.
+            cmd.ClearRenderTarget(true, true, clear);
             for (int i = 0; i < _activeCount; i++)
             {
                 var slot = _slots[i];
@@ -482,12 +504,11 @@ namespace FFXU.Runtime.UI.Battle
                 var rect = new Rect((i % Columns) * stride, (i / Columns) * stride, _cellPixels, _cellPixels);
                 cmd.SetViewport(rect);
                 cmd.EnableScissorRect(rect);
-                cmd.ClearRenderTarget(true, true, clear);
                 cmd.SetViewProjectionMatrices(slot.View, slot.Projection);
                 for (int d = 0; d < slot.Draws.Count; d++)
                 {
                     var draw = slot.Draws[d];
-                    if (draw.Renderer != null && draw.Renderer.enabled && draw.Renderer.gameObject.activeInHierarchy)
+                    if (draw.Renderer != null && draw.Material != null && draw.Renderer.enabled && draw.Renderer.gameObject.activeInHierarchy)
                         cmd.DrawRenderer(draw.Renderer, draw.Material, draw.Submesh, draw.Pass);
                 }
             }
@@ -497,6 +518,8 @@ namespace FFXU.Runtime.UI.Battle
             cmd.SetGlobalVector(FogId, fog);
             cmd.SetGlobalVector(AmbientId, ambient);
             cmd.SetGlobalVector(ColourScale, scale);
+            cmd.SetGlobalVector(ShadowId, shadow);
+            cmd.SetGlobalVector(SeeFromId, seeFrom);
             if (_roomDirs.Count > 0) cmd.SetGlobalVectorArray(LightDirs, _roomDirs);
             if (_roomColours.Count > 0) cmd.SetGlobalVectorArray(LightColours, _roomColours);
             return true;
@@ -517,14 +540,17 @@ namespace FFXU.Runtime.UI.Battle
             {
                 var late = slot.InstantiateTask;
                 slot.InstantiateTask = null;
-                late.ContinueWith(t =>
+                if (SynchronizationContext.Current != null)
                 {
-                    if (t.IsCompletedSuccessfully && t.Result is { } made)
+                    late.ContinueWith(t =>
                     {
-                        made.DisposeCloth();
-                        DestroyObject(made.Root);
-                    }
-                }, TaskScheduler.FromCurrentSynchronizationContext());
+                        if (t.IsCompletedSuccessfully && t.Result is { } made)
+                        {
+                            made.DisposeCloth();
+                            DestroyObject(made.Root);
+                        }
+                    }, TaskScheduler.FromCurrentSynchronizationContext());
+                }
             }
             if (slot.Instance != null)
             {
@@ -554,6 +580,7 @@ namespace FFXU.Runtime.UI.Battle
             _activeCount = 0;
             _spinAge = 0f;
             _drawnFrame = -1;
+            _rpFrame = -1;
             _requestedFrame = -1;
 
             _cancel.Cancel();
@@ -561,8 +588,6 @@ namespace FFXU.Runtime.UI.Battle
             _cancel = new CancellationTokenSource();
 
             for (int i = 0; i < MaxSlots; i++) ClearSlot(_slots[i]);
-            for (int i = 0; i < _extraOwned.Count; i++) DestroyObject(_extraOwned[i]);
-            _extraOwned.Clear();
 
             if (_target != null)
             {
