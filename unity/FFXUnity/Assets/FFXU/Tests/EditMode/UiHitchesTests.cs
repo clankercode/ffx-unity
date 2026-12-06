@@ -14,6 +14,18 @@ namespace FFXU.Tests.EditMode
         private static string RuntimeFile(string relative) =>
             Path.Combine(Application.dataPath, "FFXU", "Runtime", relative);
 
+        // The checkout's root is the first folder above the project that holds the file: tools/unity.sh and
+        // tools/release.sh run the tests in a mirror under .scratch/, so a fixed "../../.." from Assets lands there.
+        private static string RepoFile(string relative)
+        {
+            for (var dir = new DirectoryInfo(Application.dataPath); dir != null; dir = dir.Parent)
+            {
+                string path = Path.Combine(dir.FullName, relative);
+                if (File.Exists(path)) return path;
+            }
+            throw new FileNotFoundException($"{relative} not found above {Application.dataPath}");
+        }
+
         [Test]
         public void DeferredGpuReadbackWaitsUntilAfterTheDrawFrame()
         {
@@ -177,8 +189,7 @@ namespace FFXU.Tests.EditMode
             Assert.That(FFXU.Runtime.Effects.EffectDrawView.PlanRestore(restorePending: false, wasWaiting: false, levelChanged: false),
                 Is.EqualTo(FFXU.Runtime.Effects.EffectDrawView.RestoreAction.Normal));
 
-            string hiddenRs = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "..", "native", "ffx-unity-core", "src", "hidden.rs"));
-            string src = File.ReadAllText(hiddenRs);
+            string src = File.ReadAllText(RepoFile(Path.Combine("native", "ffx-unity-core", "src", "hidden.rs")));
             Assert.That(src, Does.Not.Contain("thread::sleep"), "hidden.rs must never sleep on Unity's main thread");
         }
 
