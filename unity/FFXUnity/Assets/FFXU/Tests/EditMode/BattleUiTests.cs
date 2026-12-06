@@ -1342,5 +1342,27 @@ namespace FFXU.Tests
             Assert.That(press.Step(hovered: 20, overUi: true, pressed: true, isPressed: true, released: false), Is.EqualTo(-1));
             Assert.That(press.Step(hovered: 20, overUi: false, pressed: false, isPressed: false, released: true), Is.EqualTo(-1));
         }
+
+        [Test]
+        public void BackTabShowsOnlyWhereCancelBacksOutOneLevel()
+        {
+            // Depth 0 main command window: Cancel does nothing -> hidden.
+            Assert.That(T.ShowsBackTab(targeting: false, depth: 0, window: 0), Is.False);
+            Assert.That(T.ShowsBackTab(targeting: false, depth: -1, window: 0), Is.False);
+            // Depth 1 side pages (0xc Overdrive/Trigger, 0xd Equip/Escape): TOBtlGetSidePad ignores Cancel -> hidden.
+            Assert.That(T.ShowsBackTab(targeting: false, depth: 1, window: T.SpecialsWindow), Is.False);
+            Assert.That(T.ShowsBackTab(targeting: false, depth: 1, window: T.RightWindow), Is.False);
+            // Depth 1 submenus where Cancel returns to main: Party (0xa), Items, Skill, Special, Magic, Summon -> shown.
+            foreach (int win in new[] { T.ChangeWindow, 0x4, 0x5, 0x6, 0x7, 0x8, 0x9 })
+                Assert.That(T.ShowsBackTab(targeting: false, depth: 1, window: win), Is.True, $"depth 1 win 0x{win:x}");
+            // Depth 2+ sub-lists under side pages (Weapon, Armor, Overdrive, Trigger): Cancel returns to depth 1 -> shown.
+            Assert.That(T.ShowsBackTab(targeting: false, depth: 2, window: T.RightWindow), Is.True);
+            Assert.That(T.ShowsBackTab(targeting: false, depth: 2, window: T.SpecialsWindow), Is.True);
+            Assert.That(T.ShowsBackTab(targeting: false, depth: 2, window: 0x10), Is.True);
+            // Target window at any depth: Cancel backs out -> shown.
+            Assert.That(T.ShowsBackTab(targeting: true, depth: 0, window: 0), Is.True);
+            Assert.That(T.ShowsBackTab(targeting: true, depth: 1, window: 0x6), Is.True);
+            Assert.That(T.ShowsBackTab(targeting: true, depth: 2, window: T.SpecialsWindow), Is.True);
+        }
     }
 }
