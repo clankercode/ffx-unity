@@ -314,8 +314,11 @@ run_check() {
         fi
         # lane B130: an exception or error repeated more than 10 times fails the check (tools/log-scan.py; its
         # allowed native lines and their reasons are listed there). A crash-free, PASSing run can still be broken.
-        if [[ $rc == 0 && -n $plog ]] && ! python3 -I tools/log-scan.py --quiet "$plog" > "$keep/$name.scan" 2>&1; then
-            rc=1
+        rm -f -- "$keep/$name.scan"
+        if [[ $rc == 0 && -n $plog && -f $plog ]]; then
+            local scan_rc=0
+            python3 -I tools/log-scan.py --quiet "$plog" > "$keep/$name.scan" 2>&1 || scan_rc=$?
+            if [[ $scan_rc == 1 ]]; then rc=1; fi
         fi
         [[ $rc == 0 ]] && break
         if (( attempt < max_attempts )); then
@@ -330,7 +333,7 @@ run_check() {
             "$( (( retried )) && printf ' (retried once)' || true )" "${plog:-no log}"
         grep -a -h -E '^ffx selftest(: | ops-cameras(-quick)?: FAIL)|^ffx pc-menu (pause_edge|open_cold|open_warm)|GPU during|Waiting|tmc was busy|launch is in progress' \
             "${plog:-/dev/null}" "$out" 2>/dev/null | cut -c1-400 | head -20 || true
-        [[ -f $keep/$name.scan ]] && cut -c1-400 "$keep/$name.scan" | head -8
+        if [[ -f $keep/$name.scan ]]; then cut -c1-400 "$keep/$name.scan" | head -8 || true; fi
     } > "$keep/$name.summary"   # (|| true: no match, or head closing the pipe, must not end the check under set -e)
     if [[ $rc != 0 ]] && grep -q '^log-scan: FAIL' "$keep/$name.scan" 2>/dev/null; then
         printf -- '-- %s: failed on repeated exceptions (log-scan; fix the cause, see docs/dev-tools.md "Log scan")\n' "$name" >> "$keep/$name.summary"

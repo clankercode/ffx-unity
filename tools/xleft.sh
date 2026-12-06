@@ -21,10 +21,10 @@
 #                                                1861x1024 on Vulkan/Wayland and 1861x1011 on --api glcore/XWayland
 #                                                (glcore title bar also takes 37 px) — pass -screen-fullscreen 1 after --
 #                                                for 1920x1080 or use --headless --size WxH so tmc grows KWin's display)
-#   tools/xleft.sh sweep all|N...              the developer-save sweep (tools/sweep.py) on the box; results back in
-#                                              .scratch/sweep/ (sync the player first)
 #                                              its log is scanned for repeated exceptions (tools/log-scan.py, more than
 #                                                10 of one kind): a warning, or a failed run with FFXU_LOG_SCAN=fail
+#   tools/xleft.sh sweep all|N...              the developer-save sweep (tools/sweep.py) on the box; results back in
+#                                              .scratch/sweep/ (sync the player first)
 #   tools/xleft.sh fetch PATH...               copy files a run wrote back (PATH is STAMP/..., e.g. STAMP/data/x.png)
 #   tools/xleft.sh dir                         print the lane's folder on the box (for scripts that rsync themselves)
 #   tools/xleft.sh check                       which build the box's player was synced from; warns if a newer one is
