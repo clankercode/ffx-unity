@@ -49,15 +49,31 @@ namespace FFXU.Runtime.UI
             return new Rect((width - w) / 2f, (height - h) / 2f, w, h);
         }
 
+        /// <summary>Keeps a <c>ScaleWithScreenSize</c> panel's reference resolution matched to the screen's orientation.</summary>
+        internal static void SyncReference(PanelSettings? settings)
+        {
+            if (settings == null || settings.scaleMode != PanelScaleMode.ScaleWithScreenSize) return;
+            var reference = Reference(Screen.width, Screen.height);
+            if (settings.referenceResolution != reference) settings.referenceResolution = reference;
+        }
+
         /// <summary>The container (made once, the panel root's first child so full-window layers can sit over or under it).</summary>
         internal static VisualElement Create(VisualElement root)
         {
             if (root.Q(Name) is { } found) return found;
             var e = new VisualElement { name = Name, pickingMode = PickingMode.Ignore };
+            Attach(e, root);
+            return e;
+        }
+
+        /// <summary>Adds a safe-area-sized container to <paramref name="root"/> (for layers kept above full-window dialogs).</summary>
+        internal static VisualElement Attach(VisualElement e, VisualElement root)
+        {
             e.style.position = Position.Absolute;
             e.style.left = e.style.top = e.style.right = e.style.bottom = 0;
             root.Add(e);
             root.RegisterCallback<GeometryChangedEvent>(ev => Place(e, ev.newRect.width, ev.newRect.height));
+            if (root.layout.width > 0 && root.layout.height > 0) Place(e, root.layout.width, root.layout.height);
             return e;
         }
 
