@@ -117,6 +117,10 @@ namespace FFXU.Runtime.Looks.Fire
         private bool _campfireActive;
         private FireAnchor _campfireAnchor;
         private FireSource _campfire;
+        // Review (B131): the campfire's look settles like a catalogued fire's (median of its first captures, then locked),
+        // so its strength, alpha and ember count don't step with every capture's particle count.
+        private readonly FireRuntime.MeasuredSlot _campfireLookSlot = new FireRuntime.MeasuredSlot();
+        private readonly float[] _campfireLookScratch = new float[FireRuntime.MeasuredSettleSamples];
         private FireLookMetrics _campfireLook;
         private bool _hasCampfireLook;
         private int _sourceCount;
@@ -202,6 +206,7 @@ namespace FFXU.Runtime.Looks.Fire
             _lastCampfireRevision = -1;
             _hasCampfireLook = false;
             _campfireLook = default;
+            _campfireLookSlot.Reset();
             ClearExtraFires();
             _sourceCount = 0;
             _vertexCount = _indexCount = 0;
@@ -460,11 +465,7 @@ namespace FFXU.Runtime.Looks.Fire
                     {
                         _lastCampfireRevision = draw.Revision;
                         _campfireAnchor.Observe(obs, latchBottom: false);
-                        if (obs.HasLook)
-                        {
-                            _campfireLook = obs.Look;
-                            _hasCampfireLook = true;
-                        }
+                        if (obs.HasLook) ObserveCampfireLook(in obs.Look);
                     }
                 }
             }
@@ -503,6 +504,19 @@ namespace FFXU.Runtime.Looks.Fire
                 FireCatalogue.ApplyStrengthRule(ref _campfire, in _campfireLook, in campStyle);
             else
                 FireCatalogue.ApplyStrengthRule(ref _campfire, in FireCatalogue.UnmeasuredFallbackLook, in campStyle);
+        }
+
+        /// <summary>
+        /// Review (B131): adds one capture's campfire look until it settles (<see cref="FireRuntime.MeasuredSettleSamples"/>
+        /// captures, median of the latest window), then keeps it for the visit. Returns whether the sample was taken.
+        /// </summary>
+        internal bool ObserveCampfireLook(in FireLookMetrics look)
+        {
+            if (_campfireLookSlot.SampleCount >= FireRuntime.MeasuredSettleSamples) return false;
+            _campfireLookSlot.Add(new FireMeasuredSize { Look = look, HasLook = true }, _campfireLookScratch);
+            _campfireLook = _campfireLookSlot.Current.Look;
+            _hasCampfireLook = true;
+            return true;
         }
 
         private bool EnsureResources()
