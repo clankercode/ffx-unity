@@ -1,0 +1,441 @@
+// FFXU (lane B106, results-load-flash): per-frame logger, 60 fps clip recorder and live check for battle-end loading flash.
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using FFXU.Api;
+using FFXU.Runtime.Setup;
+using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Battle;
+using FFXU.Runtime.UI.Battle.Overdrive;
+using UnityEngine;
+using Debug = UnityEngine.Debug;
+
+namespace FFXU.Runtime.SelfTests
+{
+    /// <summary>
+    /// Lane B106 live diagnostic and verification check (<c>--selftest-results-load-flash</c>).
+    /// <list type="bullet">
+    /// <item><c>--rlf-mode=win|flee|room</c>: win N battles in a row (default), flee from battles (no results), or
+    /// verify a real cold room change still shows the loading screen.</item>
+    /// <item><c>--rlf-battles=N</c> (default 10), <c>--rlf-speeds=1,4</c>, <c>--rlf-always1x=on|off|both</c>,
+    /// <c>--battle=F,G,N</c> (default 6,0,0).</item>
+    /// <item><c>--rlf-clip=DIR</c>: 60 fps <see cref="FrameClip"/> of battle #1's end through results and back to field.</item>
+    /// <item><c>--rlf-log=FILE</c>: per-frame CSV around every battle end (default <c>results-load-flash.csv</c> in data dir).</item>
+    /// <item><c>--rlf-allow-flash</c>: report flash counts without failing (for before-fix evidence).</item>
+    /// <item><c>--rlf-room-jump=MAP</c> or <c>--rlf-room-devsave=N</c>: target for <c>--rlf-mode=room</c>.</item>
+    /// </list>
+    /// </summary>
+    [DefaultExecutionOrder(1100)]
+    internal sealed class ResultsLoadFlashTest : MonoBehaviour
+    {
+        private const int ConfirmKey = 0x1c, RightKey = 0xcd, PowerupKey = 0x3c, AutoBattleKey = 0x3e;
+        private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+
+        private string _mode = "win";
+        private int _battleField = 6, _battleGroup = 0, _battleFormation = 0;
+        private int _battleCount = 10;
+        private double[] _speeds = { 1.0, 4.0 };
+        private string _always1xMode = "on";
+        private bool _allowFlash;
+        private string? _clipDir;
+        private string _logPath = "";
+        private StreamWriter? _csv;
+        private FrameClip? _clip;
+        private bool _clipActive;
+        private bool _started, _finished;
+        private int _totalShownFrames, _totalFlashEvents;
+        private float _overallMaxAlpha;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (!GameSettings.Flag("selftest-results-load-flash") || GameHost.Instance == null) return;
+            new GameObject("Results load flash check").AddComponent<ResultsLoadFlashTest>();
+        }
+
+        private void Awake()
+        {
+            _mode = (GameSettings.Arg("rlf-mode") ?? "win").ToLowerInvariant();
+            _battleCount = Math.Max(1, GameSettings.Int("rlf-battles", 10));
+            _allowFlash = GameSettings.Flag("rlf-allow-flash");
+            _always1xMode = (GameSettings.Arg("rlf-always1x") ?? "on").ToLowerInvariant();
+
+            string battleArg = GameSettings.Arg("battle") ?? "6,0,0";
+            string[] bp = battleArg.Split(',');
+            if (bp.Length == 3 && int.TryParse(bp[0], out int f) && int.TryParse(bp[1], out int g) && int.TryParse(bp[2], out int fm))
+            { _battleField = f; _battleGroup = g; _battleFormation = fm; }
+
+            if (GameSettings.Arg("rlf-speeds") is { Length: > 0 } spArg)
+            {
+                var parsed = new List<double>();
+                foreach (var tok in spArg.Split(','))
+                    if (double.TryParse(tok.Trim(), NumberStyles.Float, Inv, out double v) && v > 0) parsed.Add(v);
+                if (parsed.Count > 0) _speeds = parsed.ToArray();
+            }
+
+            if (GameSettings.Arg("rlf-clip") is { Length: > 0 } cdir)
+                _clipDir = Path.IsPathRooted(cdir) ? cdir : Path.Combine(Paths.Data, cdir);
+
+            string logArg = GameSettings.Arg("rlf-log") ?? "results-load-flash.csv";
+            _logPath = Path.IsPathRooted(logArg) ? logArg : Path.Combine(Paths.Data, logArg);
+        }
+
+        private void Update()
+        {
+            if (_started || GameHost.Instance is not { Started: true } host) return;
+            _started = true;
+            StartCoroutine(Run(host));
+        }
+
+        private void OnDestroy()
+        {
+            AlwaysAtOne.Forced = null;
+            GameHost.Instance?.Game?.SetSpeed(1.0);
+            _clipActive = false;
+            _clip?.Close();
+            _csv?.Dispose();
+        }
+
+        private IEnumerator Run(GameHost host)
+        {
+            double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 300);
+            bool Late() => Time.realtimeSinceStartupAsDouble > deadline;
+
+            Directory.CreateDirectory(Path.GetDirectoryName(_logPath)!);
+            _csv = new StreamWriter(_logPath) { AutoFlush = true };
+            _csv.WriteLine("battle_idx,speed,always1x,frame,real_time_s,dt_ms,update,world_level,map_level,battle,map_change,scene_loading,map_loading,chars_loading,player_control,fading,results_open,results_state,view_open,backdrop_open,waiting,shown,alpha");
+
+            while (!Late() && !CleanField(host)) yield return null;
+            if (Late()) { Finish(false, "initial field never settled"); yield break; }
+            // Let showcase spare stage so any flash shows the full loading screen (black + rotating item).
+            var screen = LoadingScreen.Instance;
+            if (screen == null) { Finish(false, "LoadingScreen.Instance is null"); yield break; }
+            for (double until = Time.realtimeSinceStartupAsDouble + 3.0; Time.realtimeSinceStartupAsDouble < until && screen.SpareReady.Length == 0;)
+                yield return null;
+            Debug.Log($"ffx rlf: ready on {host.View.Current?.World.Level} (map {host.View.Current?.World.Map}), spare='{screen.SpareReady}', mode={_mode}");
+
+            if (_mode == "room")
+            {
+                yield return RunRoomChange(host, screen, Late);
+                yield break;
+            }
+
+            bool boostersEnabled = false;
+            int battlesDone = 0;
+            var perBattle = new List<string>();
+            for (int b = 0; b < _battleCount && !Late(); b++)
+            {
+                double speed = _speeds[Math.Min(_speeds.Length - 1, b * _speeds.Length / _battleCount)];
+                bool always1x = _always1xMode == "off" ? false : _always1xMode == "both" ? (b % 2 == 0) : true;
+                AlwaysAtOne.Forced = always1x;
+                host.Game!.SetSpeed(speed);
+
+                string fieldLevel = host.View.Current!.World.Level;
+                if (!host.Game.RequestBattle(_battleField, _battleGroup, _battleFormation))
+                { Finish(false, $"battle #{b + 1} refused: {host.Game.LastError}"); yield break; }
+
+                // Wait for battle to start and battle arena to draw cleanly.
+                double battleStartWait = Time.realtimeSinceStartupAsDouble;
+                uint lastUpdate = host.View.Current.Update;
+                double progressAt = battleStartWait;
+                bool sawBattle = false, sawCleanBattle = false;
+                string battleLevel = "";
+                double cleanBattleAt = -1;
+                double nextTap = 0;
+                bool inEndWindow = false;
+                double returnedCleanAt = -1;
+                int shownFrames = 0, flashEvents = 0, waitingFrames = 0;
+                bool prevShown = false;
+                float maxAlpha = 0f;
+                double waitStreakStart = -1, maxWaitMs = 0;
+                bool sawResults = false;
+                bool clipForThis = _clipDir != null && b == 0;
+                string fleeMenuSeen = "";
+                uint fleeTapAt = 0;
+
+                while (!Late())
+                {
+                    yield return new WaitForEndOfFrame();
+                    if (_finished) yield break;
+                    var s = host.View.Current;
+                    var world = StateView3D.Instance;
+                    var ui = Ui.Instance;
+                    if (s == null || world == null) continue;
+                    double now = Time.realtimeSinceStartupAsDouble;
+
+                    if (s.Update != lastUpdate) { lastUpdate = s.Update; progressAt = now; }
+                    else if (now - progressAt > 12.0)
+                    { Finish(false, $"battle #{b + 1} stalled at update {s.Update} (level={s.World.Level}, map={world.MapLevel}, battle={s.World.Battle})"); yield break; }
+
+                    bool battle = s.World.Battle;
+                    var end = s.Menus.BattleEnd;
+                    bool viewOpen = ui?.Battle?.End?.Open ?? false;
+                    bool backdropOpen = ui?.Battle?.End?.BackdropOpen ?? false;
+                    bool fadeOut = ResultsBackdropCapture.HasFadeOut(s, Effects.EffectsRuntime.Instance?.Fade.Visible == true);
+
+                    if (battle) sawBattle = true;
+                    if (battle && ResultsBackdropCapture.IsBattleMap(s.World.Level) && world.MapLevel == s.World.Level && !fadeOut)
+                    {
+                        if (!sawCleanBattle) { sawCleanBattle = true; battleLevel = s.World.Level; cleanBattleAt = now; }
+                    }
+
+                    if (end.Open || viewOpen) sawResults = true;
+
+                    // Enter the battle-end observation window once the battle has drawn cleanly and starts ending.
+                    if (!inEndWindow && sawCleanBattle && (now - cleanBattleAt > 0.3)
+                        && (end.Open || viewOpen || !battle || s.World.Level != battleLevel || fadeOut))
+                    {
+                        inEndWindow = true;
+                        Debug.Log($"ffx rlf: battle #{b + 1} end window started at update {s.Update} (level={s.World.Level}, map={world.MapLevel}, battle={battle}, fadeOut={fadeOut}, results={end.Open})");
+                        if (clipForThis && _clip == null)
+                        {
+                            QualitySettings.vSyncCount = 0;
+                            Application.targetFrameRate = 60;
+                            _clip = new FrameClip(_clipDir!, 1200);
+                            _clipActive = true;
+                        }
+                    }
+
+                    bool waiting = screen.Waiting;
+                    bool shown = screen.Shown;
+                    float alpha = screen.Alpha;
+
+                    if (inEndWindow)
+                    {
+                        if (waiting)
+                        {
+                            waitingFrames++;
+                            if (waitStreakStart < 0) waitStreakStart = now;
+                            double ms = (now - waitStreakStart) * 1000.0;
+                            if (ms > maxWaitMs) maxWaitMs = ms;
+                        }
+                        else waitStreakStart = -1;
+
+                        if (shown)
+                        {
+                            shownFrames++;
+                            if (!prevShown) flashEvents++;
+                            if (alpha > maxAlpha) maxAlpha = alpha;
+                        }
+                        prevShown = shown;
+                    }
+
+                    if (inEndWindow || (sawBattle && (waiting || shown)))
+                    {
+                        _csv.WriteLine(string.Format(Inv,
+                            "{0},{1:F1},{2},{3},{4:F4},{5:F2},{6},{7},{8},{9},{10},{11},{12},{13},{14},{15},{16},{17:X2},{18},{19},{20},{21},{22:F4}",
+                            b + 1, speed, always1x ? 1 : 0, Time.frameCount, now, Time.unscaledDeltaTime * 1000.0, s.Update,
+                            s.World.Level, world.MapLevel,
+                            battle ? 1 : 0, s.World.MapChange ? 1 : 0, s.World.SceneLoading ? 1 : 0,
+                            s.World.MapLoading ? 1 : 0, s.World.CharactersLoading,
+                            s.World.PlayerControl ? 1 : 0, s.World.Fading ? 1 : 0,
+                            end.Open ? 1 : 0, end.State, viewOpen ? 1 : 0, backdropOpen ? 1 : 0,
+                            waiting ? 1 : 0, shown ? 1 : 0, alpha));
+                    }
+
+                    if (_clipActive && _clip != null)
+                    {
+                        QualitySettings.vSyncCount = 0;
+                        Application.targetFrameRate = 60;
+                        _clip.Frame(s.Update);
+                    }
+
+                    // Input driving
+                    if (_mode == "win")
+                    {
+                        if (sawBattle && now >= nextTap)
+                        {
+                            if (battle && !end.Open && !boostersEnabled)
+                            {
+                                if (!s.Boosters.Powerup) { host.Tap(PowerupKey); nextTap = now + 0.3; }
+                                else if (!s.Boosters.AutoBattle) { host.Tap(AutoBattleKey); nextTap = now + 0.3; boostersEnabled = true; }
+                                else { boostersEnabled = true; }
+                            }
+                            else if ((end.Open && !ResultsBackdropCapture.IsClosingState(end.State)) || (battle && !s.Boosters.AutoBattle))
+                            {
+                                host.TapUpdates(ConfirmKey, 2);
+                                nextTap = now + (end.Open ? 0.35 : 0.35);
+                            }
+                        }
+                    }
+                    else if (_mode == "flee")
+                    {
+                        if (end.Open && !ResultsBackdropCapture.IsClosingState(end.State) && now >= nextTap)
+                        {
+                            host.TapUpdates(ConfirmKey, 2);
+                            nextTap = now + 0.35;
+                        }
+                        // Turn off auto-battle if on, then choose Escape on the right command page.
+                        else if (sawBattle && battle && !end.Open && now >= nextTap && unchecked(s.Update - fleeTapAt) >= 6)
+                        {
+                            var m = s.Menus;
+                            var data = BattleData.Shared;
+                            var list = data.View.List;
+                            int press = 0;
+                            if (s.Boosters.AutoBattle) { host.Tap(AutoBattleKey); nextTap = now + 0.3; }
+                            else if (m.BattleTarget.Open)
+                            {
+                                press = ConfirmKey;
+                            }
+                            else if (m.BattleWindow != 0 && data.View.ActingActor == BattleView.NoActor)
+                            {
+                                bool onRight = list.Open && BattleMenuView.TabFor(m.BattleDepth, list.Page) == BattleMenuView.PageTab.Right;
+                                if (!onRight)
+                                {
+                                    press = RightKey;
+                                }
+                                else if (list.Count > 0)
+                                {
+                                    int want = -1;
+                                    for (int i = 0; i < list.Count; i++)
+                                    {
+                                        if (list.Cells[i].Blank || list.Cells[i].Locked) continue;
+                                        string label = data.Text?.Kernel(list.Cells[i].Id) ?? "";
+                                        if (label.IndexOf("Escape", StringComparison.OrdinalIgnoreCase) >= 0) { want = i; break; }
+                                    }
+                                    if (want < 0) want = Math.Min(2, list.Count - 1);
+                                    int step = CommandList.Step(list.Cursor, want, list.Columns, list.Count);
+                                    press = step != 0 ? step : ConfirmKey;
+                                }
+                                else press = RightKey;
+                            }
+                            if (press != 0)
+                            {
+                                string seen = $"{m.BattleCharacter}/{m.BattleDepth}/{list.Open}/{list.Window}/{list.Cursor}";
+                                bool settled = seen == fleeMenuSeen;
+                                fleeMenuSeen = seen;
+                                nextTap = now + 0.3;
+                                if (press != ConfirmKey || settled)
+                                {
+                                    host.TapUpdates(press, 1);
+                                    fleeTapAt = s.Update;
+                                }
+                            }
+                        }
+                    }
+
+                    // Check completion: returned to clean field after battle ended.
+                    if (inEndWindow && !battle && !end.Open && !viewOpen && CleanField(host) && s.World.Level == fieldLevel)
+                    {
+                        if (returnedCleanAt < 0) returnedCleanAt = now;
+                        if (now - returnedCleanAt >= 1.2) break;
+                    }
+                    else
+                    {
+                        returnedCleanAt = -1;
+                    }
+                }
+
+                if (Late()) { Finish(false, $"timed out during battle #{b + 1}"); yield break; }
+
+                if (_clipActive && _clip != null)
+                {
+                    _clipActive = false;
+                    double drainDeadline = Time.realtimeSinceStartupAsDouble + 15.0;
+                    while (_clip.Pending > 0 && Time.realtimeSinceStartupAsDouble < drainDeadline) yield return null;
+                    Debug.Log($"ffx rlf: clip saved {_clip.Frames} frames ({_clip.Skipped} skipped) to {_clipDir}");
+                    _clip.Close();
+                    _clip = null;
+                    Application.targetFrameRate = -1;
+                }
+
+                battlesDone++;
+                _totalShownFrames += shownFrames;
+                _totalFlashEvents += flashEvents;
+                if (maxAlpha > _overallMaxAlpha) _overallMaxAlpha = maxAlpha;
+                string line = $"#{b + 1}(x{speed:F0},a1x={(always1x ? 1 : 0)},res={(sawResults ? 1 : 0)}):waitF={waitingFrames},maxWait={maxWaitMs:F0}ms,shownF={shownFrames},flashes={flashEvents},maxA={maxAlpha:F3}";
+                perBattle.Add(line);
+                Debug.Log("ffx rlf: battle " + line);
+
+                // Brief breather between battles on clean field.
+                for (double until = Time.realtimeSinceStartupAsDouble + 0.4; Time.realtimeSinceStartupAsDouble < until;) yield return null;
+            }
+
+            AlwaysAtOne.Forced = null;
+            host.Game?.SetSpeed(1.0);
+            bool ok = battlesDone == _battleCount && (_allowFlash || _totalShownFrames == 0);
+            Finish(ok, $"{_mode}: {battlesDone}/{_battleCount} battles, totalShownFrames={_totalShownFrames}, flashEvents={_totalFlashEvents}, maxAlpha={_overallMaxAlpha:F3}; {string.Join("; ", perBattle)}");
+        }
+
+        private IEnumerator RunRoomChange(GameHost host, LoadingScreen screen, Func<bool> late)
+        {
+            string fromLevel = host.View.Current!.World.Level;
+            int jumpMap = GameSettings.Int("rlf-room-jump", 0);
+            int devSave = GameSettings.Int("rlf-room-devsave", 0);
+            if (jumpMap > 0)
+            {
+                if (!host.Game!.RequestMapJump(jumpMap, 0))
+                { Finish(false, $"RequestMapJump({jumpMap}, 0) refused: {host.Game.LastError}"); yield break; }
+            }
+            else
+            {
+                int targetSave = devSave > 0 ? devSave : 33;
+                if (!host.Game!.RequestDevSave(targetSave))
+                { Finish(false, $"RequestDevSave({targetSave}) refused: {host.Game.LastError}"); yield break; }
+            }
+
+            double began = Time.realtimeSinceStartupAsDouble;
+            bool leftOld = false, arrived = false;
+            int waitingFrames = 0, shownFrames = 0;
+            float maxAlpha = 0f;
+            double waitMs = 0;
+            string toLevel = "";
+
+            while (!late())
+            {
+                yield return new WaitForEndOfFrame();
+                var s = host.View.Current;
+                var world = StateView3D.Instance;
+                if (s == null || world == null) continue;
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (s.World.Level != fromLevel && MapPrefetch.IsMapLevel(s.World.Level))
+                {
+                    if (!leftOld) { leftOld = true; began = now; toLevel = s.World.Level; }
+                    if (screen.Waiting) waitingFrames++;
+                    if (screen.Shown) { shownFrames++; if (screen.Alpha > maxAlpha) maxAlpha = screen.Alpha; }
+                    if (world.MapLevel == s.World.Level)
+                    {
+                        waitMs = (now - began) * 1000.0;
+                        arrived = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!arrived) { Finish(false, $"room change from {fromLevel} never completed"); yield break; }
+            bool ok = shownFrames > 0;
+            Debug.Log($"ffx rlf: room change {fromLevel} -> {toLevel}: wait={waitMs:F0}ms, waitingFrames={waitingFrames}, shownFrames={shownFrames}, maxAlpha={maxAlpha:F3}");
+            Finish(ok, $"room {fromLevel}->{toLevel}: wait={waitMs:F0}ms, shownFrames={shownFrames}, maxAlpha={maxAlpha:F3}");
+        }
+
+        private static bool CleanField(GameHost host) =>
+            host.View.Current is { } s && s.Save.Valid && !s.World.Battle && !s.World.MapChange
+            && !s.World.SceneLoading && !s.World.MapLoading && s.World.PlayerControl
+            && MapPrefetch.IsMapLevel(s.World.Level) && StateView3D.Instance?.MapLevel == s.World.Level;
+
+        private void Finish(bool pass, string why)
+        {
+            if (_finished) return;
+            _finished = true;
+            AlwaysAtOne.Forced = null;
+            GameHost.Instance?.Game?.SetSpeed(1.0);
+            _clipActive = false;
+            _clip?.Close();
+            _clip = null;
+            _csv?.Dispose();
+            _csv = null;
+            Debug.Log($"ffx rlf: {(pass ? "PASS" : "FAIL")} ({why})");
+            StartCoroutine(Exit(pass));
+        }
+
+        private static IEnumerator Exit(bool pass)
+        {
+            yield return new WaitForEndOfFrame();
+            yield return null;
+            Application.Quit(pass ? 0 : 1);
+        }
+    }
+}

@@ -44,6 +44,11 @@ namespace FFXU.Shadow
         int BattleCameras(byte[] buffer);
         /// <summary>Starts a battle (field index into the encounter table, group, formation); false when refused.</summary>
         bool RequestBattle(int field, int group, int formation);
+        /// <summary>B68's live workers (<c>"ATLW"</c>, <c>ffxu_atel_workers</c>) as they are now; 0 without them.</summary>
+        int AtelWorkers(ref byte[] buffer);
+        /// <summary>C2's record of the game's Atel interpreter for the update that ended at the boundary whose snapshot
+        /// counts <paramref name="update"/> (native/include/ffx_unity_atel.h); 0 when not kept, -1 without a record.</summary>
+        int AtelShadowLog(uint update, ref byte[] buffer);
     }
 
     /// <summary>The C# side's inputs: archive files, read once each, and what is built from them.</summary>

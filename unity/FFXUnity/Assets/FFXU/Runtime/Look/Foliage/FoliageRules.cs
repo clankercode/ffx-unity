@@ -35,6 +35,23 @@ namespace FFXU.Runtime.Looks.Foliage
         public float GreenShare, YellowGreenShare;
         /// <summary>The kept texels' mean colour's saturation (0..1) and mean sRGB channels (0..1).</summary>
         public float Saturation, MeanR, MeanG, MeanB;
+        /// <summary>
+        /// Share of texture luminance variance explained by horizontal rows or vertical columns (0..1).
+        /// Organic soil/grass noise is low (&lt;= 0.35); made rugs, mats, striped awnings, and planks score high (&gt;= 0.45).
+        /// </summary>
+        public float AxisStructure;
+        /// <summary>
+        /// Maximum horizontal or vertical bilateral mirror correlation (0..1) of kept-texel luminance once each row's and
+        /// column's mean is taken out (so a gradient or a set of stripes along one axis is not "symmetric" about the other).
+        /// Organic soil/grass stays low (&lt;= 0.40); painted chevron carpets and other drawn motifs score high (&gt;= 0.54).
+        /// </summary>
+        public float MirrorSymmetry;
+        /// <summary>
+        /// Share of texture luminance variance in sharp row/column bands: the row or column profile minus its own running
+        /// mean (a window of a sixteenth of the texture each side). A smooth grass-to-dirt edge or gradient has almost none
+        /// (&lt;= 0.03); woven stripes, rug borders, trim and awning bands have plenty (&gt;= 0.10). Review fix (lane B100).
+        /// </summary>
+        public float BandShare;
         /// <summary>The area-weighted share of the material's faces that stand upright (a level normal).</summary>
         public float UprightShare;
         /// <summary>The height of the material's geometry, metres (the game's map units).</summary>
@@ -53,7 +70,18 @@ namespace FFXU.Runtime.Looks.Foliage
     {
         public const float MinCutShare = .15f, MinRagged = 3, MinGreenish = .35f, GrassUpright = .6f, GrassGreenish = .6f,
             GrassMaxHeight = 4.5f, FrondSaturation = .25f, SeaPlantSaturation = .18f, SeaPlantGreenish = .25f,
-            GroundGreenish = .45f, GroundGreen = .15f, GroundSaturation = .35f, GroundMaxUpright = .35f;
+            GroundGreenish = .45f, GroundGreen = .15f, GroundSaturation = .35f, GroundMaxUpright = .35f,
+            GroundMaxAxisStructure = .42f, GroundMaxMirrorSymmetry = .50f, GroundMinBandShare = .10f;
+
+        /// <summary>
+        /// Lane B100: a made floor (rug, mat, awning, carpet, marble trim) rather than grass: straight sharp bands along
+        /// one axis (<see cref="FoliageMeasures.AxisStructure"/> and <see cref="FoliageMeasures.BandShare"/>), or a drawn
+        /// mirror-symmetric motif (<see cref="FoliageMeasures.MirrorSymmetry"/>). A natural grass edge that only fades
+        /// along one axis (Mi'ihen, the Moonflow) has a high axis share but no sharp bands, so it stays ground.
+        /// </summary>
+        public static bool IsMadeFloor(in FoliageMeasures m) =>
+            (m.AxisStructure >= GroundMaxAxisStructure && m.BandShare >= GroundMinBandShare)
+            || m.MirrorSymmetry >= GroundMaxMirrorSymmetry;
 
         public static FoliageKind Classify(in FoliageMeasures m)
         {
@@ -66,7 +94,9 @@ namespace FFXU.Runtime.Looks.Foliage
             if (m.UnderWater && m.Cut && m.CutShare > MinCutShare && m.Ragged > MinRagged
                 && (m.Saturation > SeaPlantSaturation || m.YellowGreenShare > SeaPlantGreenish))
                 return FoliageKind.SeaPlant;
-            if (!m.Cut && m.YellowGreenShare > GroundGreenish && m.GreenShare > GroundGreen && m.Saturation > GroundSaturation && m.UprightShare < GroundMaxUpright)
+            if (!m.Cut && m.YellowGreenShare > GroundGreenish && m.GreenShare > GroundGreen
+                && m.Saturation > GroundSaturation && m.UprightShare < GroundMaxUpright
+                && !IsMadeFloor(m))
                 return FoliageKind.Ground;
             return FoliageKind.None;
         }
@@ -83,14 +113,29 @@ namespace FFXU.Runtime.Looks.Foliage
             byte cut = (byte)Mathf.Clamp(Mathf.RoundToInt(cutoff * 255), 1, 255);
             int kept = 0, edge = 0, green = 0, yellow = 0;
             float r = 0, g = 0, b = 0;
+            var rowSum = new float[size];
+            var colSum = new float[size];
+            var rowCnt = new int[size];
+            var colCnt = new int[size];
+            var lumMap = new float[n];
+            var keptMask = new bool[n];
+            float lumSum = 0f, lumSqSum = 0f;
             for (int y = 0; y < size; y++)
                 for (int x = 0; x < size; x++)
                 {
-                    var c = texels[y * size + x];
+                    int idx = y * size + x;
+                    var c = texels[idx];
                     if (c.a < cut) continue;
                     kept++;
-                    if (x + 1 < size && texels[y * size + x + 1].a < cut || x > 0 && texels[y * size + x - 1].a < cut
-                        || y + 1 < size && texels[(y + 1) * size + x].a < cut || y > 0 && texels[(y - 1) * size + x].a < cut) edge++;
+                    float lum = .299f * c.r + .587f * c.g + .114f * c.b;
+                    lumMap[idx] = lum;
+                    keptMask[idx] = true;
+                    lumSum += lum;
+                    lumSqSum += lum * lum;
+                    rowSum[y] += lum; rowCnt[y]++;
+                    colSum[x] += lum; colCnt[x]++;
+                    if (x + 1 < size && texels[idx + 1].a < cut || x > 0 && texels[idx - 1].a < cut
+                        || y + 1 < size && texels[idx + size].a < cut || y > 0 && texels[idx - size].a < cut) edge++;
                     Color.RGBToHSV(c, out float h, out float s, out float v);
                     float hue = h * 360;
                     if (s > .18f && v > .08f)
@@ -108,6 +153,78 @@ namespace FFXU.Runtime.Looks.Foliage
             m.MeanR = r / k / 255f; m.MeanG = g / k / 255f; m.MeanB = b / k / 255f;
             Color.RGBToHSV(new Color(m.MeanR, m.MeanG, m.MeanB), out _, out float sat, out _);
             m.Saturation = sat;
+            float meanLum = lumSum / k;
+            float totVar = lumSqSum / k - meanLum * meanLum;
+            if (totVar > 1e-3f)
+            {
+                float rowVar = 0f, colVar = 0f;
+                for (int i = 0; i < size; i++)
+                {
+                    if (rowCnt[i] > 0) { float d = rowSum[i] / rowCnt[i] - meanLum; rowVar += d * d * rowCnt[i]; }
+                    if (colCnt[i] > 0) { float d = colSum[i] / colCnt[i] - meanLum; colVar += d * d * colCnt[i]; }
+                }
+                m.AxisStructure = Mathf.Clamp01(Mathf.Max(rowVar, colVar) / (k * totVar));
+                // row and column profiles (a row or column with no kept texel takes the mean)
+                var rowMean = new float[size];
+                var colMean = new float[size];
+                for (int i = 0; i < size; i++)
+                {
+                    rowMean[i] = rowCnt[i] > 0 ? rowSum[i] / rowCnt[i] : meanLum;
+                    colMean[i] = colCnt[i] > 0 ? colSum[i] / colCnt[i] : meanLum;
+                }
+                int rad = Mathf.Max(1, size / 16);
+                m.BandShare = Mathf.Clamp01(Mathf.Max(BandEnergy(rowMean, rowCnt, rad), BandEnergy(colMean, colCnt, rad)) / (k * totVar));
+                // the mirror test on what is left once each row's and column's mean is taken out
+                float resVar = 0f;
+                for (int y = 0; y < size; y++)
+                    for (int x = 0; x < size; x++)
+                    {
+                        int idx = y * size + x;
+                        if (!keptMask[idx]) continue;
+                        float res = lumMap[idx] - rowMean[y] - colMean[x] + meanLum;
+                        lumMap[idx] = res;
+                        resVar += res * res;
+                    }
+                resVar /= k;
+                m.MirrorSymmetry = 0f;
+                if (resVar > .02f * totVar)
+                {
+                    float hCov = 0f, vCov = 0f;
+                    int hN = 0, vN = 0;
+                    for (int y = 0; y < size; y++)
+                        for (int x = 0; x < size; x++)
+                        {
+                            int idx = y * size + x;
+                            if (!keptMask[idx]) continue;
+                            float d = lumMap[idx];
+                            int hx = y * size + (size - 1 - x);
+                            if (keptMask[hx]) { hCov += d * lumMap[hx]; hN++; }
+                            int vy = (size - 1 - y) * size + x;
+                            if (keptMask[vy]) { vCov += d * lumMap[vy]; vN++; }
+                        }
+                    float hCorr = hN > 0 ? hCov / (hN * resVar) : 0f;
+                    float vCorr = vN > 0 ? vCov / (vN * resVar) : 0f;
+                    m.MirrorSymmetry = Mathf.Clamp01(Mathf.Max(hCorr, vCorr));
+                }
+            }
+            else { m.AxisStructure = 0f; m.MirrorSymmetry = 0f; m.BandShare = 0f; }
+        }
+
+        /// <summary>Weighted energy of a profile minus its running mean over ±<paramref name="rad"/> entries.</summary>
+        private static float BandEnergy(float[] profile, int[] weight, int rad)
+        {
+            int n = profile.Length;
+            float e = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                if (weight[i] == 0) continue;
+                int a = Math.Max(0, i - rad), b = Math.Min(n - 1, i + rad);
+                float s = 0f;
+                for (int j = a; j <= b; j++) s += profile[j];
+                float d = profile[i] - s / (b - a + 1);
+                e += d * d * weight[i];
+            }
+            return e;
         }
 
         /// <summary>The upright share, the height and the triangle count of a set of triangles (any space; y is up).</summary>

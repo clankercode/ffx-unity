@@ -138,10 +138,11 @@ read the update. They never run during a reload or while another mod runs.
 | `paused`, `battle`, `movie` | 1 | true while the game is held, in a battle, or a movie plays |
 | `menu`, `control` | 1 | true while a menu is open, or the player has the control |
 | `party[i]` | 1 | the front line in order: `name`, `index`, `hp`, `max_hp`, `mp`, `max_mp` |
+| `battlers[i]`, `enemies[i]` | 1 | the battle's battlers (empty outside battle): see [`ffxu.state.battlers`](#ffxustatebattlers) |
 | `leader.x`, `.y`, `.z` | 1 | the leader's position in the field (nil when there is none) |
 
 A party member's `index` is the character (0 Tidus, 1 Yuna, ...); in a battle its HP and MP are the live values.
-`#ffxu.state.party`, `ipairs` and `pairs` work on the read-only tables as on plain ones.
+`#ffxu.state.party`, `#ffxu.state.battlers`, `ipairs` and `pairs` work on the read-only tables as on plain ones.
 
 ### The panel
 
@@ -163,7 +164,7 @@ windows, its keys and its pause.
 | `ffxu.ui.close(id)` | removes a window; false if it wasn't open |
 | `ffxu.keys.bind(name, key, label)` | binds a key nobody uses to the mod's action `name`; the `key` event gets `name` |
 | `ffxu.store` | a plain table kept across live reloads (and restarts with `keep_store = true`) |
-| `ffxu.state.battlers`, `.enemies`, `.turn` | the battle's battlers now (below) |
+| `ffxu.state.turn` | whose turn it is (a battler index, nil when none; `battlers` is API 1, below) |
 | `ffxu.state.story`, `.gil`, `.play_time` | the story progress, the party's gil, the play time in seconds |
 | `ffxu.state.entrance`, `.room_code` | the entrance the room was entered by, the running event's name (`"bs/bsil0300"`) |
 | `ffxu.state.look` | `"remastered"` or `"classic"` (F7) |
@@ -242,14 +243,17 @@ ffxu.store.battles = (ffxu.store.battles or 0) + 1   -- counts on across every r
 
 ### `ffxu.state.battlers`
 
-In a battle, each battler taking part: the active party (an aeon during a summon, the swapped-in member after a swap)
-and the enemies. Out of battle the list is empty. `ffxu.state.enemies` lists the same tables, enemies only.
+Every mod (API 1 and 2) has it. In a battle, each battler taking part: the active party (an aeon during a summon, the
+swapped-in member after a swap) and every enemy, minions that the game keeps out of its own "exists" flag (Sinscales)
+included. Out of battle the list is empty. `ffxu.state.enemies` lists the same tables, enemies only.
 
 | Field | What |
 | --- | --- |
 | `index` | the battle's index: 0..17 the party (Tidus 0; aeons included), 20.. the enemies |
-| `name` | as the battle shows it (fiends that share a name get A, B, C) |
+| `name` | as the battle shows it (fiends that share a name get A, B, C: "Sinscale A") |
+| `letter` | that letter alone (`"A"`, `"B"`, ...), or `""` |
 | `enemy`, `revealed` | an enemy; its HP shown by Sensor or Scan (party members are always revealed) |
+| `targetable` | while a target is being picked: the open command can aim at it (the game's live target list); otherwise alive and in the battle |
 | `hp`, `max_hp`, `mp`, `max_mp` | the live values; nil for an enemy not revealed |
 | `ctb`, `dead`, `haste`, `slow` | its turn counter and statuses |
 | `acting` | its turn now (`ffxu.state.turn` is the index, nil when none) |

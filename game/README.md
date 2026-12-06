@@ -106,3 +106,41 @@ both values and the arguments that replay it. A mismatch never changes the game.
 `docs/shadow.md` has the checkpoints, every field compared, how to read the
 report and the interface the next C-track steps (C2, the Atel VM) add their own
 checkpoints with.
+
+## C2 — the Atel VM (slice 1)
+
+`unity/FFXUnity/Assets/FFXU/Game/Atel/Vm/` is the game's script interpreter in
+C# (no UnityEngine; built here as part of `FFXU.Game.Atel`): the VM's state at
+the game's own addresses (`AtelLayout`: ctrl works, workers in five size
+classes, levels, the 19-slot stack, signal nodes, variable descriptors), a
+sparse 64-byte-line memory that never invents a byte (`AtelMemory`), the x87's
+float rules (`X87`: NaN order, the default NaN, `fstp m32`, `_ftol2_sse`), and
+`Script_Run` with every opcode and the signal functions (`AtelVm`), ported from
+ffx-rust's `ffx-script`.
+
+In slice 1 it runs beside the native game. With `--shadow` the native core
+records each top-level `Script_Run` and `AtelDecodeSignal` (its own run of
+ffx-rust's interpreter over a recording host): the memory lines each epoch
+touched as they were before (the seeds), the lines it wrote, the instructions
+and every external call (game functions, natives' start/poll/finish with their
+arguments and results), plus, after each call, the interpreter's lines it
+changed. `AtelLogReplay` replays that record through the C# VM and checks it
+call by call. The VM keeps its own memory. It takes from the record only what
+the natives, game functions and engine changed, and counts those bytes apart
+from the ones it computed. The `atelVm` checkpoint does that for every update
+(`docs/shadow.md`, "atelVm"):
+
+```sh
+tools/test-box.sh (not published) --host local-box run --headless -- --shadow --shadow-lockstep \
+    --shadow-strict --shadow-seconds=120 --devsave=7 --language=en --assume-focus
+```
+
+`--shadow-plant=N` flips bit 0 of the first two-operand integer result (logic,
+arithmetic, compare, bit test) from instruction N on, and the run must then fail
+under `--shadow-strict`.
+
+Tests: `AtelVmTests` (opcodes on synthetic workers, x87 cases, signal queue
+order, level call/return slots) and `AtelReplayTests`, which replays
+`Fixtures/atel-shadow.bin`, a record made by ffx-rust's own interpreter in the
+native crate's test (`FFXU_WRITE_ATEL_FIXTURE=<path> cargo test -p
+ffx-unity-core atel_shadow` rewrites it).

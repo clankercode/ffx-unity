@@ -422,6 +422,7 @@ end";
             ui.Set("panel", DynValue.NewCallback((c, a) => Panel(m, a), "panel"));
             ui.Set("hide_panel", DynValue.NewCallback((c, a) => { _services.SetPanel(m.Id, null, null); return DynValue.Nil; }, "hide_panel"));
             ui.Set("toast", DynValue.NewCallback((c, a) => { _services.Toast(m.Id, Clip(a.AsType(0, "toast", DataType.String).String, ToastLength), false); return DynValue.Nil; }, "toast"));
+            BattlersTables(m); // lanes B91/B92: every mod
             if (m.Manifest.Api >= 2) Api2(m, ffxu, ui); // lane B91
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
@@ -732,6 +733,8 @@ end";
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
             m.Members.Clear();
+            m.Pushed.Party.Clear();
+            m.Pushed.Battlers.Clear();
             m.State = m.Room = m.Leader = m.PartyData = null;
             m.ReadOnly = null;
             m.Script = null;
@@ -807,7 +810,8 @@ end";
                 m.Members.RemoveAt(last);
                 p.Party.RemoveAt(last);
             }
-            if (m.BattlerData != null) PushState2(m, all);
+            if (m.Battlers != null) PushBattlers(m, all);
+            if (m.Manifest.Api >= 2) PushState2(m, all);
         }
 
         private static void Member(Table t, ModPartyMember now, ModPartyMember was, bool all)

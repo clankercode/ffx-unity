@@ -34,7 +34,6 @@ namespace FFXU.Modding
             internal Table Battlers, Enemies;
             internal readonly List<Table> BattlerTables = new List<Table>();
             internal readonly List<ModBattler> PushedBattlers = new List<ModBattler>();
-            internal Table BattlerData => Battlers;
             internal readonly List<ModWindow> Windows = new List<ModWindow>();
             internal readonly List<string> Keys = new List<string>();
             internal int UiCalls, UiFrame = -1;
@@ -74,9 +73,14 @@ namespace FFXU.Modding
             if (!_kept.TryGetValue(m.Id, out var kept) && m.Manifest.KeepStore) kept = ReadStoreFile(m);
             if (kept != null) FillStore(m.Store, kept, script);
             ffxu.Set("store", DynValue.NewTable(m.Store));
+        }
 
-            m.Battlers = new Table(script);
-            m.Enemies = new Table(script);
+        /// <summary><c>ffxu.state.battlers</c> and <c>.enemies</c>, for every mod (lane B92 gave API 1 the battlers;
+        /// lane B91 added HP, CTB, statuses, the turn and the screen position, one table for both).</summary>
+        private void BattlersTables(Mod m)
+        {
+            m.Battlers = new Table(m.Script);
+            m.Enemies = new Table(m.Script);
             m.State.Set("battlers", ReadOnly(m, m.Battlers, "ffxu.state.battlers"));
             m.State.Set("enemies", ReadOnly(m, m.Enemies, "ffxu.state.enemies"));
         }
@@ -412,6 +416,12 @@ namespace FFXU.Modding
             if (all || p.PlayTime != s.PlayTime) { p.PlayTime = s.PlayTime; m.State.Set("play_time", DynValue.NewNumber(s.PlayTime)); }
             if (all || p.Classic != s.Classic) { p.Classic = s.Classic; m.State.Set("look", DynValue.NewString(s.Classic ? "classic" : "remastered")); }
             if (all || p.Turn != s.Turn) { p.Turn = s.Turn; m.State.Set("turn", s.Turn < 0 ? DynValue.Nil : DynValue.NewNumber(s.Turn)); }
+        }
+
+        /// <summary>The battlers' tables, rebuilt only where a battler changed (every mod).</summary>
+        private void PushBattlers(Mod m, bool all)
+        {
+            var s = _state;
             var was = m.PushedBattlers;
             bool enemies = false;
             for (int i = 0; i < s.Battlers.Count; i++)
@@ -455,6 +465,8 @@ namespace FFXU.Modding
             bool hidden = b.Enemy && !b.Revealed;
             t.Set("index", DynValue.NewNumber(b.Index));
             t.Set("name", DynValue.NewString(b.Name ?? ""));
+            t.Set("letter", DynValue.NewString(b.Letter ?? ""));
+            t.Set("targetable", DynValue.NewBoolean(b.Targetable));
             t.Set("enemy", DynValue.NewBoolean(b.Enemy));
             t.Set("revealed", DynValue.NewBoolean(!hidden));
             t.Set("hp", hidden ? DynValue.Nil : DynValue.NewNumber(b.Hp));
