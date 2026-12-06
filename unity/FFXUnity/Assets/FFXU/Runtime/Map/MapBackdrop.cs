@@ -19,6 +19,7 @@ namespace FFXU.Runtime.RoomMap
         private static readonly Color GlassTint = new Color(0.62f, 0.70f, 0.71f).linear;
 
         private readonly UnityEngine.Events.UnityAction _beforeRender;
+        private readonly Action _onMenuStarted;
         private CausticGlass? _glass;
         private MaskedBlurPass? _blur;
         private float _strength;
@@ -32,7 +33,9 @@ namespace FFXU.Runtime.RoomMap
         public MapBackdrop()
         {
             _beforeRender = BeforeRender;
+            _onMenuStarted = Off;
             Application.onBeforeRender += _beforeRender;
+            UI.PcMenuBackdrop.Started += _onMenuStarted;
         }
 
         /// <summary>Resolves the effective backdrop mode for the current device capabilities.</summary>
@@ -80,13 +83,23 @@ namespace FFXU.Runtime.RoomMap
         public float Sync(float strength, bool blockedByMenu)
         {
             if (_disposed) return 0f;
-            bool blocked = blockedByMenu || UI.PcMenuBackdrop.Current != null || UI.PcMenuBackdrop.AnyWarming;
-            _strength = blocked ? 0f : Mathf.Clamp01(strength);
-            if (_strength <= 0f)
+            if (blockedByMenu || UI.PcMenuBackdrop.Current != null)
             {
                 Off();
                 return 0f;
             }
+            float s = Mathf.Clamp01(strength);
+            if (s <= 0f)
+            {
+                Off();
+                return 0f;
+            }
+            if (UI.PcMenuBackdrop.AnyWarming)
+            {
+                Off();
+                return DimAlpha(s, MenuBackground.Dim);
+            }
+            _strength = s;
             var mode = EffectiveMode(UI.PcMenuBackdrop.Settings.Mode, CausticGlass.Supported, MaskedBlur.Supported);
             return DimAlpha(_strength, mode);
         }
@@ -157,6 +170,7 @@ namespace FFXU.Runtime.RoomMap
             if (_disposed) return;
             _disposed = true;
             Application.onBeforeRender -= _beforeRender;
+            UI.PcMenuBackdrop.Started -= _onMenuStarted;
             Off();
             _glass?.Dispose();
             _glass = null;

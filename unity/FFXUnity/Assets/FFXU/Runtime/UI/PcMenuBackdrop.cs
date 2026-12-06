@@ -31,6 +31,8 @@ namespace FFXU.Runtime.UI
         /// that starts cuts the others' glass, which may still be easing out from a menu that closed a moment ago.
         /// </summary>
         private static readonly System.Collections.Generic.List<PcMenuBackdrop> All = new();
+        /// <summary>Lane B96: fired synchronously when any menu backdrop starts so non-menu blurs release at once.</summary>
+        internal static event System.Action Started;
 
         /// <summary>Lane B96: true while any menu backdrop is warming up its blur/glass passes.</summary>
         internal static bool AnyWarming
@@ -413,6 +415,7 @@ namespace FFXU.Runtime.UI
             // the world is blurred twice for the fade, and this menu's still is captured with that glass in it.
             for (int i = 0; i < All.Count; i++)
                 if (All[i] != this) All[i].CutGlass();
+            Started?.Invoke();
             _warming = false;
             _source = source;
             _camera = Ui.Camera;
