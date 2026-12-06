@@ -112,6 +112,16 @@ dotnet_inputs_sync touch
 (( $(stat -c %Y "$project/Assets/FFXU/Runtime/A.cs") > $(date -d '2025-01-01' +%s) ))
 (( $(stat -c %Y "$project/Assets/FFXU/Runtime/FFXU.Runtime.asmdef") < $(date -d '2021-01-01' +%s) ))
 
+# 7. A project whose referenced assemblies are missing (no Library yet: a skipped seed) is not current: the check
+# uses the editor instead of reporting CS0006/CS0246 as compiler errors.
+printf 'class A {}\n' > "$project/Assets/FFXU/Runtime/A.cs"
+printf '<Project><ItemGroup><Compile Include="Assets/FFXU/Runtime/A.cs" /><Reference Include="U"><HintPath>Library/ScriptAssemblies/U.dll</HintPath></Reference></ItemGroup></Project>\n' > "$project/FFXU.Runtime.csproj"
+write_csproj_state
+if project_files_current; then echo 'a missing Library reference was not detected'; exit 1; fi
+[[ $project_stale_reason == *'referenced assemblies are missing'* ]]
+mkdir -p "$project/Library/ScriptAssemblies"; : > "$project/Library/ScriptAssemblies/U.dll"
+project_files_current
+
 # An empty project cannot report a successful quick build.
 project=$tmp/EmptyProject
 mkdir -p "$project"
