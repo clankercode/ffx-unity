@@ -395,7 +395,7 @@ namespace FFXU.Runtime
                     {
                         if (_kind == "chr" && !LiveLook.ClassicOnly)
                             await PrepareInstanceMeshesAsync(result, ModelDetailSettings.SmoothHandsEnabled, drapeCloth, cancel);
-                        return result;
+                        if (!_disposed && !cancel.IsCancellationRequested) return result;
                     }
                 }
                 catch (OperationCanceledException) { }
@@ -423,7 +423,8 @@ namespace FFXU.Runtime
                     }
                 }
                 if (_disposed || cancel.IsCancellationRequested || instance.Root == null) return;
-                ApplyInstanceMeshes(instance, wantSmooth, drapeCloth);
+                // Re-read SmoothHandsEnabled after awaiting worker work so a live toggle or F7 mid-load is honored.
+                ApplyInstanceMeshes(instance, ModelDetailSettings.SmoothHandsEnabled, drapeCloth);
             }
 
             /// <summary>

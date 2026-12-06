@@ -26,9 +26,8 @@ Two Remastered-only character fidelity options under **Settings › Graphics**:
   1. **Cloth (`HighDetailClothDrape.cs`):** single-bone horizontal protruding cloth strips (e.g. Yuna's earring and
      obi tassels, Auron's straps) are draped downward into a natural static rest pose; multi-bone animated chains
      (Lulu's braids, Rikku's scarf tails) stay bone-driven.
-  2. **Blinking (`ProceduralBlink.cs`):** lightweight procedural eyelid-bone blink on `c101`–`c105` and `c108`
-     (`c107` Rikku already uses `txAn`; `c106` Lulu is omitted because her right upper eyelid bone carries near-zero
-     vertex weight in the game's HD mesh).
+  2. **Blinking (`ProceduralBlink.cs`):** lightweight procedural eyelid-bone blink on `c101`–`c106` and `c108`
+     (`c107` Rikku already uses `txAn`; Auron `c103` and Lulu `c106` drive their single visible eye).
   3. **`HiddenParts` (`ModelDetailSettings.RemapHiddenPartsMask`):** maps `c001 -> c101` head/body bits and avoids
      forwarding incompatible arm/skirt/accessory toggle bits to `c102`–`c108`'s unified body model id.
 - CLI override: `--high-detail-field-models=on|off` (alias `--high-poly-models=on|off`).

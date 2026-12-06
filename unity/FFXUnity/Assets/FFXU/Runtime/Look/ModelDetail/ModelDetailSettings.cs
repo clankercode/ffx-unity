@@ -112,17 +112,19 @@ namespace FFXU.Runtime.Looks.ModelDetail
         /// <summary>Graphics page label for "Smooth hands".</summary>
         public static string SmoothHandsLabel(UserSettings prefs)
         {
+            EnsureCli();
             if (LiveLook.Classic) return "Off (Classic look)";
             bool on = _cliSmoothHands ?? prefs.SmoothHands;
-            return (on ? "On" : "Off") + (SmoothHandsCommandLine ? " (this run)" : "");
+            return on ? "On" : "Off";
         }
 
         /// <summary>Graphics page label for "High-detail field models (experimental)".</summary>
         public static string HighDetailFieldLabel(UserSettings prefs)
         {
+            EnsureCli();
             if (LiveLook.Classic) return "Off (Classic look)";
             bool on = _cliHighDetailField ?? prefs.HighDetailFieldModels;
-            return (on ? "On" : "Off") + (HighDetailCommandLine ? " (this run)" : "");
+            return on ? "On" : "Off";
         }
 
         /// <summary>
@@ -236,6 +238,15 @@ namespace FFXU.Runtime.Looks.ModelDetail
         {
             _testSmoothHands = smoothHands;
             _testHighDetailField = highDetailField;
+            _revision++;
+        }
+
+        /// <summary>For EditMode tests only: simulates command-line flags without spawning a process.</summary>
+        internal static void OverrideCliForTest(bool? smoothHands, bool? highDetailField)
+        {
+            _parsedCli = true;
+            _cliSmoothHands = smoothHands;
+            _cliHighDetailField = highDetailField;
             _revision++;
         }
 

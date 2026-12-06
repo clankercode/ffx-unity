@@ -14,9 +14,8 @@ namespace FFXU.Runtime.Looks.ModelDetail
     /// rotated around local +X (~34 degrees, verified from <c>c102</c>'s resident blink motion).
     /// <para>
     /// Installed only on swapped <c>c00x -&gt; c10x</c> field instances (never on native cutscene <c>c10x</c> actors).
-    /// Note: on Lulu (<c>c106</c>), the right upper eyelid bone (<c>SkeletonNode_231</c>) has near-zero vertex weight
-    /// in the game's HD model while the left (<c>SkeletonNode_232</c>) is fully weighted, so <c>c106</c> is intentionally
-    /// omitted to avoid a one-eyed wink.
+    /// On Auron (<c>c103</c>) and Lulu (<c>c106</c>), only the single visible eye's upper eyelid bone is driven
+    /// (Auron's left eye is behind sunglasses/hair; Lulu's sweeping bangs cover her right eye).
     /// </para>
     /// </summary>
     internal sealed class ProceduralBlink
@@ -25,6 +24,8 @@ namespace FFXU.Runtime.Looks.ModelDetail
         private const float HoldSeconds = 0.025f;
         private const float OpenSeconds = 0.105f;
         private const float BlinkDuration = CloseSeconds + HoldSeconds + OpenSeconds;
+        /// <summary>Real seconds without a game update tick before treating the simulation as paused.</summary>
+        private const float PauseIdleThreshold = 0.15f;
 
         private readonly struct BlinkSpec
         {
@@ -41,6 +42,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
             ["c103"] = new BlinkSpec(new[] { 69 }, 34f),       // Auron (single visible right eye)
             ["c104"] = new BlinkSpec(new[] { 31, 32 }, 30f),   // Kimahri
             ["c105"] = new BlinkSpec(new[] { 67, 68 }, 34f),   // Wakka
+            ["c106"] = new BlinkSpec(new[] { 232 }, 34f),      // Lulu (visible left eye; right eye covered by bangs)
             ["c108"] = new BlinkSpec(new[] { 116, 117 }, 34f), // Seymour
         };
 
@@ -51,6 +53,8 @@ namespace FFXU.Runtime.Looks.ModelDetail
         private double _period;
         private uint _lastUpdate;
         private bool _hasUpdate;
+        private float _idleSeconds;
+        private bool _blinking;
 
         private ProceduralBlink(Transform[] lids, Quaternion[] rest, float closeAngleDeg, int seed)
         {
@@ -108,15 +112,23 @@ namespace FFXU.Runtime.Looks.ModelDetail
         }
 
         /// <summary>
-        /// Advances blink timing (only while game updates advance, so paused frames stay still) and applies
-        /// eyelid local rotation on top of the rest pose after <see cref="StateView3D.BoneDriver"/> runs.
+        /// Advances blink timing at real-time speed across any render framerate (freezing once the game's 30 Hz
+        /// simulation stops advancing for &gt;= 150 ms) and applies eyelid local rotation after <see cref="StateView3D.BoneDriver"/>.
         /// </summary>
         internal void Tick(uint gameUpdate, float deltaTime)
         {
-            bool advancing = !_hasUpdate || gameUpdate != _lastUpdate;
-            _hasUpdate = true;
-            _lastUpdate = gameUpdate;
-            if (advancing && deltaTime > 0f && deltaTime < 0.25f)
+            if (!_hasUpdate || gameUpdate != _lastUpdate)
+            {
+                _hasUpdate = true;
+                _lastUpdate = gameUpdate;
+                _idleSeconds = 0f;
+            }
+            else if (deltaTime > 0f)
+            {
+                _idleSeconds = Math.Min(_idleSeconds + deltaTime, 1f);
+            }
+
+            if (_idleSeconds < PauseIdleThreshold && deltaTime > 0f && deltaTime < 0.25f)
             {
                 _phase += deltaTime;
                 if (_phase >= _period)
@@ -128,8 +140,21 @@ namespace FFXU.Runtime.Looks.ModelDetail
             }
 
             float w = EvaluateWeight(_phase);
-            if (w <= 1e-4f) return;
+            if (w <= 1e-4f)
+            {
+                if (_blinking)
+                {
+                    _blinking = false;
+                    for (int i = 0; i < _lids.Length; i++)
+                    {
+                        var lid = _lids[i];
+                        if (lid != null) lid.localRotation = _restRotations[i];
+                    }
+                }
+                return;
+            }
 
+            _blinking = true;
             Quaternion delta = Quaternion.Euler(_closeAngleDeg * w, 0f, 0f);
             for (int i = 0; i < _lids.Length; i++)
             {
@@ -137,5 +162,8 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 if (lid != null) lid.localRotation = _restRotations[i] * delta;
             }
         }
+
+        /// <summary>For EditMode tests only: sets phase directly to test open/close/rest transitions.</summary>
+        internal void SetPhaseForTest(double phase) => _phase = phase;
     }
 }

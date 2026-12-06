@@ -227,7 +227,7 @@ namespace FFXU.Runtime.UI
                 _prefs.HighDetailFieldModels = !_prefs.HighDetailFieldModels;
                 Looks.ModelDetail.ModelDetailSettings.NotifyChanged();
             }, commandLine: highDetailPinned, enabledWhen: () => !Looks.LiveLook.Classic);
-            SettingNote(GraphicsPage, "Uses cutscene party models in field rooms (battle keeps normal models). Cloth hangs statically instead of simulating; Lulu does not blink.");
+            SettingNote(GraphicsPage, "Uses cutscene party models in field rooms (battle keeps normal models). Cloth hangs statically instead of simulating.");
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
             { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });
             // lane B63 / B75 (anti-aliasing): Remastered only; "Off (Classic look)", greyed and unchangeable while Classic is on
