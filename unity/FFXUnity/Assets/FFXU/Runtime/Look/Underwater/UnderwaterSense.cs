@@ -108,6 +108,14 @@ namespace FFXU.Runtime.Looks.Underwater
         /// </summary>
         public bool WetByFlags { get; private set; }
 
+        /// <summary>
+        /// Whether the overlay may be looked for by kind: the game's flags say under water, and the room is not one
+        /// drawn only from 2D layers (outside a battle). Kilika's tavern (map 151) reads water bits 14 and draws its own
+        /// large map effect <c>ptkl08-fp0</c> (half the view): that is the room's, not an underwater overlay.
+        /// </summary>
+        public static bool WetForKind(int water, bool battle, bool flatRoom) =>
+            !(flatRoom && !battle) && FromFlags(water, battle, drawn: true).Length > 0;
+
         /// <summary>The scene is under water now.</summary>
         public bool Under { get; private set; }
         /// <summary>
@@ -141,7 +149,7 @@ namespace FFXU.Runtime.Looks.Underwater
             double now = Time.realtimeSinceStartupAsDouble;
             Water = water;
             bool grid = fx != null && fx.Distortion.Visible;
-            WetByFlags = FromFlags(water, s.World.Battle, drawn: true).Length > 0;
+            WetByFlags = WetForKind(water, s.World.Battle, flatRoom);
             string why = flatRoom && !s.World.Battle ? "" : Decide(water, s.World.Battle, overlayShown,
                 water < 0 && fx != null && IsSwimGrid(grid, fx.Draw.Capture), grid);
             if (why.Length > 0) { _lastSeen = now; _lastWhy = why; }
