@@ -80,6 +80,56 @@ class LogScanTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertNotIn("Traceback", result.stderr)
 
+    def test_empty_and_clean_logs_pass(self):
+        for text in ("", "ffx: start\nffx selftest: PASS\n"):
+            result = run(text)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertIn("log-scan: ok", result.stdout)
+            self.assertIn("0 exception/error line(s)", result.stdout)
+
+    def test_truncated_and_crlf_logs_behave_sensibly(self):
+        truncated = "ArgumentNullException: Value cannot be null.\nParameter name: material"
+        res = run(truncated)
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertIn("1 exception/error line(s)", res.stdout)
+        self.assertIn("Parameter name: material  @ (no stack)", res.stdout)
+
+        crlf = (PORTRAIT * 11).replace("\n", "\r\n")
+        res_crlf = run(crlf)
+        self.assertEqual(res_crlf.returncode, 1, res_crlf.stdout)
+        self.assertIn("REPEATS     11", res_crlf.stdout)
+
+    def test_changing_numbers_in_exception_message_group_as_one(self):
+        lines = "".join(
+            f"IndexOutOfRangeException: Index {i} outside bounds 0x{i:04x}\n"
+            "  at FFXU.Runtime.Foo.Bar () [0x00010] in <abcd>:0\n\n"
+            for i in range(12)
+        )
+        result = run(lines)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("12 exception/error line(s) in 1 kind(s)", result.stdout)
+        self.assertIn("Index N outside bounds 0xN  @ FFXU.Runtime.Foo.Bar", result.stdout)
+
+    def test_stackless_consecutive_exceptions_are_not_merged(self):
+        lines = "".join(f"InvalidOperationException: slot {i} broken\n" for i in range(12))
+        result = run(lines)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("12 exception/error line(s) in 1 kind(s)", result.stdout)
+
+    def test_debug_log_error_with_unity_stack_is_counted_with_our_frame(self):
+        block = (
+            "ffx: shader failed on pass {i}\n"
+            "UnityEngine.DebugLogHandler:Internal_Log (UnityEngine.LogType,UnityEngine.LogOption,string,UnityEngine.Object)\n"
+            "UnityEngine.DebugLogHandler:LogFormat (UnityEngine.LogType,UnityEngine.Object,string,object[])\n"
+            "UnityEngine.Logger:Log (UnityEngine.LogType,object)\n"
+            "UnityEngine.Debug:LogError (object)\n"
+            "FFXU.Runtime.Look.BadPass:Render ()\n\n"
+        )
+        text = "".join(block.format(i=i) for i in range(11))
+        result = run(text)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("LogError: ffx: shader failed on pass N  @ FFXU.Runtime.Look.BadPass:Render", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
