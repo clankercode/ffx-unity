@@ -1,0 +1,252 @@
+// FFXU (lanes B90, B116): settings, battle guard, model resolution, and HiddenParts mapping for
+// Smooth hands (Remastered default On) and High-detail field models (experimental, default Off).
+#nullable enable
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace FFXU.Runtime.Looks.ModelDetail
+{
+    /// <summary>Mesh smoothing mode for character models.</summary>
+    public enum ModelSmoothMode
+    {
+        Off = 0,
+        /// <summary>Load-time Loop subdivision (1 level) restricted to hand/finger bones, crack-free.</summary>
+        SubdivHands = 1,
+    }
+
+    public static class ModelDetailSettings
+    {
+        private static bool _parsedCli;
+        private static bool? _cliSmoothHands;
+        private static bool? _cliHighDetailField;
+        private static bool? _testSmoothHands;
+        private static bool? _testHighDetailField;
+        private static int _revision;
+
+        /// <summary>
+        /// Verified low-poly gameplay to high-poly cutscene character pairs in FFX_Data.vbf.
+        /// Outfit-specific variants without a high-poly counterpart (e.g. c041 Al Bhed Rikku) stay untouched.
+        /// </summary>
+        private static readonly Dictionary<string, string> HighPolyMap = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["c001"] = "c101", // Tidus
+            ["c002"] = "c102", // Yuna
+            ["c003"] = "c103", // Auron
+            ["c004"] = "c104", // Kimahri
+            ["c005"] = "c105", // Wakka
+            ["c006"] = "c106", // Lulu
+            ["c007"] = "c107", // Rikku
+            ["c008"] = "c108", // Seymour
+        };
+
+        /// <summary>
+        /// Bitmask of all body model_ids defined on each low-poly <c>c00x</c> character. Used to tell a
+        /// partial part-toggle (e.g. Auron's tucked-arm sleeve) apart from hiding the entire character.
+        /// </summary>
+        private static readonly Dictionary<string, ulong> LowBodyPartMasks = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["c001"] = 0b00011UL, // 0: head, 1: body
+            ["c002"] = 0b00101UL, // 0: body, 2: obi/cloth
+            ["c003"] = 0b10111UL, // 0: torso/head, 1: battle arm, 2: tucked arm, 4: coat/legs
+            ["c004"] = 0b00001UL, // 0: body
+            ["c005"] = 0b00001UL, // 0: body
+            ["c006"] = 0b01111UL, // 0..2: skirt variants, 3: body
+            ["c007"] = 0b00111UL, // 0: body, 1: left arm, 2: scarf/goggles
+            ["c008"] = 0b01111UL, // 0..3: body/robe/legs
+        };
+
+        /// <summary>Monotonic revision bumped whenever either setting changes live (or via test override).</summary>
+        public static int Revision => _revision;
+
+        /// <summary>Notifies views that Smooth hands or High-detail field models changed live.</summary>
+        public static void NotifyChanged() => _revision++;
+
+        /// <summary>Whether <c>--smooth-hands=</c> (or <c>--model-smooth=</c>) pins Smooth hands for this run.</summary>
+        public static bool SmoothHandsCommandLine { get { EnsureCli(); return _cliSmoothHands.HasValue; } }
+
+        /// <summary>Whether <c>--high-detail-field-models=</c> (or <c>--high-poly-models=</c>) pins High-detail for this run.</summary>
+        public static bool HighDetailCommandLine { get { EnsureCli(); return _cliHighDetailField.HasValue; } }
+
+        /// <summary>Saved or CLI-overridden preference for Smooth hands, ignoring Classic look.</summary>
+        public static bool SmoothHandsPreference
+        {
+            get
+            {
+                if (_testSmoothHands.HasValue) return _testSmoothHands.Value;
+                EnsureCli();
+                if (_cliSmoothHands.HasValue) return _cliSmoothHands.Value;
+                try { return UserSettings.Current.SmoothHands; }
+                catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException) { return true; }
+            }
+        }
+
+        /// <summary>Saved or CLI-overridden preference for High-detail field models, ignoring Classic look.</summary>
+        public static bool HighDetailPreference
+        {
+            get
+            {
+                if (_testHighDetailField.HasValue) return _testHighDetailField.Value;
+                EnsureCli();
+                if (_cliHighDetailField.HasValue) return _cliHighDetailField.Value;
+                try { return UserSettings.Current.HighDetailFieldModels; }
+                catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException) { return false; }
+            }
+        }
+
+        /// <summary>True when Smooth hands is active right now (Remastered only; Classic keeps the game's meshes).</summary>
+        public static bool SmoothHandsEnabled => !LiveLook.Classic && SmoothHandsPreference;
+
+        /// <summary>True when High-detail field models is active right now (Remastered only; never in battle).</summary>
+        public static bool HighDetailFieldEnabled => !LiveLook.Classic && HighDetailPreference;
+
+        /// <summary>Active mesh smoothing mode right now.</summary>
+        public static ModelSmoothMode SmoothMode => SmoothHandsEnabled ? ModelSmoothMode.SubdivHands : ModelSmoothMode.Off;
+
+        /// <summary>Whether individual high-poly finger bones are driven by the low model's hand bones.</summary>
+        public static bool RetargetFingers => true;
+
+        /// <summary>Whether the high-poly jaw bone is driven by the low model's jaw bone.</summary>
+        public static bool RetargetJaw => true;
+
+        /// <summary>Graphics page label for "Smooth hands".</summary>
+        public static string SmoothHandsLabel(UserSettings prefs)
+        {
+            if (LiveLook.Classic) return "Off (Classic look)";
+            bool on = _cliSmoothHands ?? prefs.SmoothHands;
+            return (on ? "On" : "Off") + (SmoothHandsCommandLine ? " (this run)" : "");
+        }
+
+        /// <summary>Graphics page label for "High-detail field models (experimental)".</summary>
+        public static string HighDetailFieldLabel(UserSettings prefs)
+        {
+            if (LiveLook.Classic) return "Off (Classic look)";
+            bool on = _cliHighDetailField ?? prefs.HighDetailFieldModels;
+            return (on ? "On" : "Off") + (HighDetailCommandLine ? " (this run)" : "");
+        }
+
+        /// <summary>
+        /// True when <paramref name="level"/> is a battle arena map (<c>/btlmap/...</c>). Used alongside
+        /// <c>Snapshot.World.Battle</c> so battle actors never swap to cutscene models even during transitions.
+        /// </summary>
+        public static bool IsBattleLevel(string? level) =>
+            !string.IsNullOrEmpty(level)
+            && level.IndexOf("/btlmap/", StringComparison.OrdinalIgnoreCase) >= 0;
+
+        /// <summary>
+        /// Resolves the visual character model for a game-requested model id.
+        /// Battle ALWAYS returns <paramref name="gameModel"/> unchanged (normal battle models).
+        /// Classic look ALWAYS returns <paramref name="gameModel"/> unchanged.
+        /// Cutscenes that already request <c>c10x</c> stay as they are.
+        /// </summary>
+        public static string ResolveModel(string gameModel, bool inBattle) =>
+            ResolveModel(gameModel, enabled: HighDetailPreference, classic: LiveLook.Classic, inBattle: inBattle);
+
+        /// <summary>Pure resolver used by runtime and EditMode tests.</summary>
+        public static string ResolveModel(string gameModel, bool enabled, bool classic, bool inBattle)
+        {
+            if (inBattle || !enabled || classic || string.IsNullOrEmpty(gameModel))
+                return gameModel;
+            return HighPolyMap.TryGetValue(gameModel, out var high) ? high : gameModel;
+        }
+
+        /// <summary>
+        /// True if <paramref name="kind"/>/<paramref name="modelName"/> is a humanoid character eligible for
+        /// hand subdivision (party members <c>c00x</c>, outfit variants <c>c04x</c>, cutscene <c>c10x</c>/<c>c12x</c>,
+        /// and humanoid NPCs <c>n*</c>). Weapons, objects, monsters, and aeons are skipped.
+        /// </summary>
+        public static bool ShouldSmoothModel(string kind, string modelName)
+        {
+            if (!string.Equals(kind, "chr", StringComparison.Ordinal) || string.IsNullOrEmpty(modelName))
+                return false;
+            char c = char.ToLowerInvariant(modelName[0]);
+            return c == 'c' || c == 'n';
+        }
+
+        /// <summary>
+        /// Maps a low-poly actor's <see cref="HiddenParts"/> bitmask onto its swapped high-poly <c>c10x</c> model.
+        /// <para>
+        /// <c>c00x</c> and <c>c10x</c> use incompatible <c>ffx_model_id</c> indices: on <c>c101</c>, head/body
+        /// bits 0 and 1 are reversed relative to <c>c001</c>; on <c>c102</c>–<c>c108</c>, the entire body shares a
+        /// single model id while bits 0/1 are eyeballs, so forwarding <c>c003</c>/<c>c006</c>/<c>c007</c>'s arm,
+        /// skirt, or accessory toggle bits would make the entire character vanish.
+        /// </para>
+        /// </summary>
+        public static ulong RemapHiddenPartsMask(string gameModel, string visualModel, ulong lowMask)
+        {
+            if (lowMask == 0UL || string.Equals(gameModel, visualModel, StringComparison.OrdinalIgnoreCase))
+                return lowMask;
+
+            // Tidus: c001 has 0=head, 1=body; c101 has 0=body, 1=head.
+            if (string.Equals(gameModel, "c001", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(visualModel, "c101", StringComparison.OrdinalIgnoreCase))
+            {
+                return ((lowMask & 1UL) << 1) | ((lowMask & 2UL) >> 1);
+            }
+
+            // c102..c108 have eyeballs + one unified full-body model id (no separate arm/skirt/goggle sub-models).
+            // Only hide all parts of c10x if every body part of c00x is hidden at once.
+            if (LowBodyPartMasks.TryGetValue(gameModel, out ulong allBody)
+                && allBody != 0UL
+                && (lowMask & allBody) == allBody)
+            {
+                return ulong.MaxValue;
+            }
+            return 0UL;
+        }
+
+        internal static bool? ParseSwitch(string? value)
+        {
+            if (string.IsNullOrEmpty(value)) return null;
+            return value.Trim().ToLowerInvariant() switch
+            {
+                "on" or "true" or "1" or "yes" => true,
+                "off" or "false" or "0" or "no" => false,
+                _ => null,
+            };
+        }
+
+        internal static bool? ParseSmoothModeSwitch(string? value)
+        {
+            if (string.IsNullOrEmpty(value)) return null;
+            return value.Trim().ToLowerInvariant() switch
+            {
+                "off" or "none" or "0" or "false" => false,
+                "on" or "true" or "1" or "hands" or "subdiv-hands" or "subdiv" => true,
+                _ => null,
+            };
+        }
+
+        private static void EnsureCli()
+        {
+            if (_parsedCli) return;
+            _parsedCli = true;
+
+            _cliSmoothHands = ParseSwitch(GameSettings.Arg("smooth-hands"))
+                ?? ParseSmoothModeSwitch(GameSettings.Arg("model-smooth"));
+
+            _cliHighDetailField = ParseSwitch(GameSettings.Arg("high-detail-field-models"))
+                ?? ParseSwitch(GameSettings.Arg("high-poly-models"));
+            if (!_cliHighDetailField.HasValue && (GameSettings.Flag("high-detail-field-models") || GameSettings.Flag("high-poly-models")))
+                _cliHighDetailField = true;
+        }
+
+        /// <summary>For EditMode tests only: overrides preferences deterministically.</summary>
+        internal static void OverrideForTest(bool? smoothHands, bool? highDetailField)
+        {
+            _testSmoothHands = smoothHands;
+            _testHighDetailField = highDetailField;
+            _revision++;
+        }
+
+        internal static void ResetForTest()
+        {
+            _parsedCli = false;
+            _cliSmoothHands = null;
+            _cliHighDetailField = null;
+            _testSmoothHands = null;
+            _testHighDetailField = null;
+            _revision++;
+        }
+    }
+}

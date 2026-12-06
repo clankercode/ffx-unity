@@ -1,0 +1,391 @@
+// FFXU (lanes B90, B116): EditMode unit tests for Smooth hands (Loop subdivision, vertex/skin integrity,
+// welded seams, cloth locking, worker-thread data path), High-detail field models (battle rule, retargeting,
+// cloth draping, procedural blink, HiddenParts remapping), and Settings defaults/CLI/live-look integration.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using FFXU.Runtime;
+using FFXU.Runtime.Looks;
+using FFXU.Runtime.Looks.ModelDetail;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests.EditMode
+{
+    public sealed class ModelDetailTests
+    {
+        [TearDown]
+        public void TearDown()
+        {
+            ModelDetailSettings.ResetForTest();
+            LiveLook.ForgetForTest();
+        }
+
+        [Test]
+        public void HighDetailFieldNeverSwapsInBattleAndIsRemasteredOnly()
+        {
+            string[] lows = { "c001", "c002", "c003", "c004", "c005", "c006", "c007", "c008" };
+            string[] highs = { "c101", "c102", "c103", "c104", "c105", "c106", "c107", "c108" };
+
+            for (int i = 0; i < lows.Length; i++)
+            {
+                // Field + Remastered + Enabled -> swaps to c10x.
+                Assert.AreEqual(highs[i], ModelDetailSettings.ResolveModel(lows[i], enabled: true, classic: false, inBattle: false));
+                // Battle rule: NEVER swaps in battle even when enabled in Remastered!
+                Assert.AreEqual(lows[i], ModelDetailSettings.ResolveModel(lows[i], enabled: true, classic: false, inBattle: true));
+                // Classic look: NEVER swaps!
+                Assert.AreEqual(lows[i], ModelDetailSettings.ResolveModel(lows[i], enabled: true, classic: true, inBattle: false));
+                // Option Off: NEVER swaps!
+                Assert.AreEqual(lows[i], ModelDetailSettings.ResolveModel(lows[i], enabled: false, classic: false, inBattle: false));
+            }
+
+            // Battle level path guard.
+            Assert.IsTrue(ModelDetailSettings.IsBattleLevel("/btlmap/cdsp/cdsp00_a/"));
+            Assert.IsTrue(ModelDetailSettings.IsBattleLevel("/btlmap/bsil/bsil00_a/"));
+            Assert.IsFalse(ModelDetailSettings.IsBattleLevel("/map/bsil/bsil00/"));
+
+            // Outfit variants, native cutscene c10x, NPCs, monsters stay untouched.
+            Assert.AreEqual("c041", ModelDetailSettings.ResolveModel("c041", enabled: true, classic: false, inBattle: false));
+            Assert.AreEqual("c101", ModelDetailSettings.ResolveModel("c101", enabled: true, classic: false, inBattle: false));
+            Assert.AreEqual("n027", ModelDetailSettings.ResolveModel("n027", enabled: true, classic: false, inBattle: false));
+            Assert.AreEqual("m001", ModelDetailSettings.ResolveModel("m001", enabled: true, classic: false, inBattle: false));
+        }
+
+        [Test]
+        public void ShouldSmoothModelTargetsCharactersAndNpcsNotWeaponsOrMonsters()
+        {
+            Assert.IsTrue(ModelDetailSettings.ShouldSmoothModel("chr", "c001"));
+            Assert.IsTrue(ModelDetailSettings.ShouldSmoothModel("chr", "c007"));
+            Assert.IsTrue(ModelDetailSettings.ShouldSmoothModel("chr", "c041"));
+            Assert.IsTrue(ModelDetailSettings.ShouldSmoothModel("chr", "c102"));
+            Assert.IsTrue(ModelDetailSettings.ShouldSmoothModel("chr", "n027"));
+            Assert.IsFalse(ModelDetailSettings.ShouldSmoothModel("chr", "m001"));
+            Assert.IsFalse(ModelDetailSettings.ShouldSmoothModel("chr", "w001"));
+            Assert.IsFalse(ModelDetailSettings.ShouldSmoothModel("chr", "s001"));
+            Assert.IsFalse(ModelDetailSettings.ShouldSmoothModel("map", "c001"));
+        }
+
+        [Test]
+        public void HiddenPartsRemappingPreventsSwappedActorsFromVanishing()
+        {
+            // Unswapped passes through untouched.
+            Assert.AreEqual(0b1010UL, ModelDetailSettings.RemapHiddenPartsMask("c003", "c003", 0b1010UL));
+            // Tidus c001 -> c101 swaps head (0) and body (1).
+            Assert.AreEqual(0b10UL, ModelDetailSettings.RemapHiddenPartsMask("c001", "c101", 0b01UL));
+            Assert.AreEqual(0b01UL, ModelDetailSettings.RemapHiddenPartsMask("c001", "c101", 0b10UL));
+            // Auron c003 field hides battle arm (bit 1): must NOT hide c103's entire body (bit 1)!
+            Assert.AreEqual(0UL, ModelDetailSettings.RemapHiddenPartsMask("c003", "c103", 1UL << 1));
+            // Lulu c006 skirt toggle (bit 1) and Rikku c007 scarf/goggle toggle (bit 2): must NOT hide full body!
+            Assert.AreEqual(0UL, ModelDetailSettings.RemapHiddenPartsMask("c006", "c106", 1UL << 1));
+            Assert.AreEqual(0UL, ModelDetailSettings.RemapHiddenPartsMask("c007", "c107", 1UL << 2));
+            // Hiding ALL body parts of c003 hides all of c103.
+            Assert.AreEqual(ulong.MaxValue, ModelDetailSettings.RemapHiddenPartsMask("c003", "c103", 0b10111UL));
+        }
+
+        [Test]
+        public void OldSettingsFileGetsSmoothHandsOnAndHighDetailOffDefaults()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "ffxu-b116-settings-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                // Simulate a settings.json written before lane B116 (neither field present).
+                File.WriteAllText(Path.Combine(dir, "settings.json"), "{\"FrameLimit\":60,\"ClassicLook\":false,\"Shadows\":2}");
+                var loaded = UserSettings.Load(dir);
+                Assert.IsTrue(loaded.SmoothHands, "Old settings.json must default SmoothHands to On.");
+                Assert.IsFalse(loaded.HighDetailFieldModels, "Old settings.json must default HighDetailFieldModels to Off.");
+
+                // CLI overrides work cleanly.
+                var off = loaded.WithOverrides(k => k == "smooth-hands" ? "off" : null, _ => false);
+                Assert.IsFalse(off.SmoothHands);
+                var high = loaded.WithOverrides(k => k == "high-detail-field-models" ? "on" : null, _ => false);
+                Assert.IsTrue(high.HighDetailFieldModels);
+                var alias = loaded.WithOverrides(k => k == "high-poly-models" ? "on" : null, _ => false);
+                Assert.IsTrue(alias.HighDetailFieldModels);
+
+                // Graphics row labels reflect Remastered vs Classic.
+                LiveLook.ResetForTest(classic: false, pinned: false);
+                Assert.AreEqual("On", ModelDetailSettings.SmoothHandsLabel(loaded));
+                Assert.AreEqual("Off", ModelDetailSettings.HighDetailFieldLabel(loaded));
+                LiveLook.ResetForTest(classic: true, pinned: false);
+                Assert.AreEqual("Off (Classic look)", ModelDetailSettings.SmoothHandsLabel(loaded));
+                Assert.AreEqual("Off (Classic look)", ModelDetailSettings.HighDetailFieldLabel(loaded));
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        }
+
+        [Test]
+        public void MirrorXIsInvolutionAndConjugatesTransform()
+        {
+            var t = Matrix4x4.TRS(new Vector3(1.5f, -2.0f, 3.25f), Quaternion.Euler(25f, -40f, 15f), Vector3.one);
+            var mirrored = ModelRetarget.MirrorX(t);
+            var back = ModelRetarget.MirrorX(mirrored);
+            for (int i = 0; i < 16; i++)
+                Assert.AreEqual(t[i], back[i], 1e-5f);
+
+            var b = Matrix4x4.TRS(new Vector3(-0.3f, 0.7f, 0.2f), Quaternion.Euler(-10f, 60f, 5f), Vector3.one);
+            var lhs = ModelRetarget.MirrorX(t * b);
+            var rhs = ModelRetarget.MirrorX(t) * ModelRetarget.MirrorX(b);
+            for (int i = 0; i < 16; i++)
+                Assert.AreEqual(lhs[i], rhs[i], 1e-4f);
+        }
+
+        [Test]
+        public void NormalSmootherWeldsUvSeamsButPreservesDoubleSidedCards()
+        {
+            var verts = new[]
+            {
+                new Vector3(-1, 0, 0), new Vector3(0, 0, 0), new Vector3(0, 1, 0), new Vector3(-1, 1, 0),
+                new Vector3(0, 0, 0), new Vector3(0, 0, -1), new Vector3(0, 1, -1), new Vector3(0, 1, 0),
+                new Vector3(5, 0, 0), new Vector3(6, 0, 0), new Vector3(5, 1, 0),
+                new Vector3(5, 0, 0), new Vector3(5, 1, 0), new Vector3(6, 0, 0),
+            };
+            var origNorms = new[]
+            {
+                Vector3.forward, Vector3.forward, Vector3.forward, Vector3.forward,
+                Vector3.right, Vector3.right, Vector3.right, Vector3.right,
+                Vector3.forward, Vector3.forward, Vector3.forward,
+                Vector3.back, Vector3.back, Vector3.back,
+            };
+            var tris = new[] { new[] { 0, 2, 1, 0, 3, 2, 4, 7, 5, 5, 7, 6, 8, 10, 9, 11, 13, 12 } };
+
+            var smooth = NormalSmoother.ComputeWeldedSmoothNormals(verts, origNorms, tris, out _, out int split);
+            Assert.GreaterOrEqual(split, 2);
+            Assert.Greater(Vector3.Dot(smooth[1], smooth[4]), 0.9999f);
+            Assert.Greater(Vector3.Dot(smooth[2], smooth[7]), 0.9999f);
+            Assert.Less(Vector3.Dot(smooth[8], smooth[11]), -0.99f);
+        }
+
+        [Test]
+        public void LoopSubdividerPreservesClothIntegrityWeightsAndBlendShapes()
+        {
+            var src = BuildHandAndClothMesh();
+            try
+            {
+                var clothMask = new[] { false, true };
+                var handBones = new HashSet<int> { 1 };
+                var dst = LoopSubdivider.Subdivide(src, clothMask, handBones, out var stats);
+                try
+                {
+                    // Submesh 0 (hand tetrahedron, 4 tris) -> 16 tris; submesh 1 (cloth tri) locked at 1 tri!
+                    Assert.AreEqual(2, dst.subMeshCount);
+                    Assert.AreEqual(16, dst.GetTriangles(0).Length / 3);
+                    Assert.AreEqual(1, dst.GetTriangles(1).Length / 3);
+                    Assert.AreEqual(4, stats.SubdividedTriangles);
+
+                    // Every vertex finite; every bone weight finite, non-negative, and sums to 1.0 (no NaN!).
+                    var verts = dst.vertices;
+                    var norms = dst.normals;
+                    var bw = dst.boneWeights;
+                    Assert.AreEqual(verts.Length, bw.Length);
+                    for (int i = 0; i < verts.Length; i++)
+                    {
+                        Assert.IsTrue(float.IsFinite(verts[i].x) && float.IsFinite(verts[i].y) && float.IsFinite(verts[i].z));
+                        Assert.IsTrue(float.IsFinite(norms[i].x) && float.IsFinite(norms[i].y) && float.IsFinite(norms[i].z));
+                        Assert.IsFalse(float.IsNaN(bw[i].weight0) || float.IsNaN(bw[i].weight1) || float.IsNaN(bw[i].weight2) || float.IsNaN(bw[i].weight3));
+                        float sum = bw[i].weight0 + bw[i].weight1 + bw[i].weight2 + bw[i].weight3;
+                        Assert.AreEqual(1f, sum, 1e-4f);
+                    }
+
+                    // Cloth triangle vertex indices, positions, and UV2 cloth index untouched!
+                    var clothTris = dst.GetTriangles(1);
+                    Assert.AreEqual(src.GetTriangles(1), clothTris);
+                    var uv2 = new List<Vector4>();
+                    dst.GetUVs(2, uv2);
+                    Assert.AreEqual(42f, uv2[clothTris[0]].x, 1e-4f);
+                    Assert.AreEqual(src.vertices[clothTris[0]], dst.vertices[clothTris[0]]);
+
+                    // Blend shape carried over cleanly.
+                    Assert.AreEqual(1, dst.blendShapeCount);
+                    var dv = new Vector3[dst.vertexCount];
+                    dst.GetBlendShapeFrameVertices(0, 0, dv, null, null);
+                    Assert.Greater(dv[dst.vertexCount - 1].magnitude, 0.05f);
+                }
+                finally { UnityEngine.Object.DestroyImmediate(dst); }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(src); }
+        }
+
+        [Test]
+        public void LoopSubdividerPartialHandSelectionHasZeroTJunctionsAndSkipsNonHumanoid()
+        {
+            var src = new Mesh();
+            try
+            {
+                src.vertices = new[]
+                {
+                    new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(2, 0, 0),
+                    new Vector3(0, 1, 0), new Vector3(1, 1, 0), new Vector3(2, 1, 0),
+                };
+                src.normals = new[]
+                {
+                    Vector3.back, Vector3.back, Vector3.back,
+                    Vector3.back, Vector3.back, Vector3.back,
+                };
+                src.triangles = new[] { 0, 3, 1, 1, 3, 4, 1, 4, 2, 2, 4, 5 };
+                src.boneWeights = new[]
+                {
+                    new BoneWeight { boneIndex0 = 1, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 1, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                };
+
+                // Empty hand bones (non-humanoid/prop): must NOT subdivide.
+                var snapEmpty = LoopSubdivider.CaptureSnapshot(src, null, new HashSet<int>());
+                var emptyRes = LoopSubdivider.SubdivideHandsData(snapEmpty);
+                Assert.IsFalse(emptyRes.Modified);
+
+                // Hand bone 1 selected: green refinement stitches shared edge (1,4) with zero T-junctions.
+                var dst = LoopSubdivider.Subdivide(src, null, new HashSet<int> { 1 }, out _);
+                try
+                {
+                    var verts = dst.vertices;
+                    var idx = dst.triangles;
+                    int midCount = 0;
+                    for (int i = 0; i < verts.Length; i++)
+                    {
+                        if (Vector3.Distance(verts[i], new Vector3(1f, 0.5f, 0f)) < 0.05f)
+                        {
+                            int refs = 0;
+                            for (int k = 0; k < idx.Length; k++) if (idx[k] == i) refs++;
+                            Assert.GreaterOrEqual(refs, 3);
+                            midCount++;
+                        }
+                    }
+                    Assert.AreEqual(1, midCount);
+                }
+                finally { UnityEngine.Object.DestroyImmediate(dst); }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(src); }
+        }
+
+        [Test]
+        public void BlendBoneWeightsSanitizesNaNAndRenormalizesTopFour()
+        {
+            var a = new BoneWeight { boneIndex0 = 1, weight0 = 0.6f, boneIndex1 = 2, weight1 = 0.3f, boneIndex2 = 3, weight2 = 0.1f };
+            var b = new BoneWeight { boneIndex0 = 2, weight0 = 0.5f, boneIndex1 = 4, weight1 = 0.3f, boneIndex2 = 5, weight2 = 0.2f };
+            var m = LoopSubdivider.BlendBoneWeights(a, b);
+            Assert.AreEqual(1f, m.weight0 + m.weight1 + m.weight2 + m.weight3, 1e-5f);
+            Assert.AreEqual(2, m.boneIndex0);
+            Assert.AreEqual(1, m.boneIndex1);
+
+            var bad = new BoneWeight { boneIndex0 = 0, weight0 = float.NaN, boneIndex1 = 1, weight1 = float.PositiveInfinity };
+            var clean = LoopSubdivider.BlendBoneWeights(bad, bad);
+            Assert.IsFalse(float.IsNaN(clean.weight0));
+            Assert.AreEqual(1f, clean.weight0 + clean.weight1 + clean.weight2 + clean.weight3, 1e-5f);
+        }
+
+        [Test]
+        public void HighDetailClothDrapePivotsHorizontalStripDownwardAndSkipsVerticalOrMultiBone()
+        {
+            var mesh = new Mesh();
+            try
+            {
+                // Submesh 0: narrow horizontal protruding cloth strip along -Z (like Yuna earring/obi tassel) on bone 0 (center).
+                // Submesh 1: vertical hanging cloth strip (already hanging along Y) -> must stay untouched.
+                mesh.vertices = new[]
+                {
+                    new Vector3(0.5f, -11.5f, -1.0f), new Vector3(0.6f, -11.5f, -1.0f), new Vector3(0.55f, -11.5f, -5.0f),
+                    new Vector3(-1.0f, -6.0f, 0.5f), new Vector3(1.0f, -6.0f, 0.5f), new Vector3(0.0f, -2.0f, 0.5f),
+                };
+                mesh.normals = new[]
+                {
+                    Vector3.up, Vector3.up, Vector3.up,
+                    Vector3.forward, Vector3.forward, Vector3.forward,
+                };
+                mesh.boneWeights = new[]
+                {
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                };
+                mesh.bindposes = new[] { Matrix4x4.TRS(new Vector3(0f, -11.5f, 0f), Quaternion.identity, Vector3.one).inverse };
+                mesh.subMeshCount = 2;
+                mesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+                mesh.SetTriangles(new[] { 3, 4, 5 }, 1);
+
+                var draped = HighDetailClothDrape.DrapeHorizontalClothStrips(mesh, new[] { true, true }, out int count);
+                try
+                {
+                    Assert.AreEqual(1, count, "Only the horizontal strip should be draped.");
+                    var dv = draped.vertices;
+                    // Tip vertex (index 2, originally at y=-11.5, z=-5.0) must now hang downward (+Y) with much smaller |z|.
+                    Assert.Greater(dv[2].y, -8.0f, "Draped strip tip must drop toward +Y (gravity).");
+                    Assert.Greater(dv[2].z, -2.5f, "Draped strip tip must no longer poke far forward in -Z.");
+                    // Vertical submesh 1 untouched.
+                    Assert.AreEqual(mesh.vertices[3], dv[3]);
+                    Assert.AreEqual(mesh.vertices[5], dv[5]);
+                }
+                finally { if (!ReferenceEquals(draped, mesh)) UnityEngine.Object.DestroyImmediate(draped); }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
+        public void ProceduralBlinkCurveAndModelCoverage()
+        {
+            Assert.AreEqual(0f, ProceduralBlink.EvaluateWeight(0.0), 1e-5f);
+            Assert.AreEqual(1f, ProceduralBlink.EvaluateWeight(0.075), 1e-5f);
+            Assert.AreEqual(0f, ProceduralBlink.EvaluateWeight(0.25), 1e-5f);
+            Assert.IsTrue(ProceduralBlink.Supported("c101"));
+            Assert.IsTrue(ProceduralBlink.Supported("c102"));
+            Assert.IsTrue(ProceduralBlink.Supported("c103"));
+            Assert.IsTrue(ProceduralBlink.Supported("c104"));
+            Assert.IsTrue(ProceduralBlink.Supported("c105"));
+            Assert.IsTrue(ProceduralBlink.Supported("c108"));
+            Assert.IsFalse(ProceduralBlink.Supported("c107")); // Rikku already has txAn blinking
+        }
+
+        private static Mesh BuildHandAndClothMesh()
+        {
+            var m = new Mesh();
+            m.vertices = new[]
+            {
+                new Vector3(0, 0, 0), new Vector3(0.4f, 0, 0), new Vector3(0.2f, 0.4f, 0), new Vector3(0.2f, 0.15f, 0.4f),
+                new Vector3(3f, 0, 0), new Vector3(3.5f, 0, 0), new Vector3(3.2f, 0.5f, 0),
+            };
+            m.normals = new[]
+            {
+                Vector3.down, Vector3.down, Vector3.up, Vector3.forward,
+                Vector3.forward, Vector3.forward, Vector3.forward,
+            };
+            m.SetUVs(0, new List<Vector4>
+            {
+                new(0, 0, 0, 0), new(1, 0, 0, 0), new(0.5f, 1, 0, 0), new(0.5f, 0.5f, 0, 0),
+                new(0, 0, 0, 0), new(1, 0, 0, 0), new(0.5f, 1, 0, 0),
+            });
+            m.SetUVs(2, new List<Vector4>
+            {
+                Vector4.zero, Vector4.zero, Vector4.zero, Vector4.zero,
+                new(42f, 0, 0, 0), new(43f, 0, 0, 0), new(44f, 0, 0, 0),
+            });
+            m.boneWeights = new[]
+            {
+                new BoneWeight { boneIndex0 = 1, weight0 = 1f },
+                new BoneWeight { boneIndex0 = 1, weight0 = 0.6f, boneIndex1 = 0, weight1 = 0.4f },
+                new BoneWeight { boneIndex0 = 1, weight0 = 1f },
+                new BoneWeight { boneIndex0 = 1, weight0 = 0.75f, boneIndex1 = 0, weight1 = 0.25f },
+                new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+            };
+            m.subMeshCount = 2;
+            m.SetTriangles(new[] { 0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3 }, 0);
+            m.SetTriangles(new[] { 4, 5, 6 }, 1);
+            var dv = new Vector3[7];
+            for (int i = 0; i < 4; i++) dv[i] = new Vector3(0, 0.2f, 0);
+            m.AddBlendShapeFrame("Morph0", 1f, dv, null, null);
+            return m;
+        }
+    }
+}
