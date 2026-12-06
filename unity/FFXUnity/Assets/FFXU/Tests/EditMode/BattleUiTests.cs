@@ -1186,5 +1186,104 @@ namespace FFXU.Tests
             Assert.That(koVal, Is.GreaterThan(critVal), "KO number rule comes after low/critical");
             Assert.That(koFill, Is.GreaterThan(critFill), "KO bar rule comes after low/critical");
         }
+
+        [Test]
+        public void PartySwapButtonShowsGreysAndHidesByDepthWindowAndStatus()
+        {
+            // Depth 0 main page: allowed opens via A (0x1e); disallowed states show greyed with reason and send no key
+            var ok = T.SwapState(targeting: false, depth: 0, window: 0, BattleView.SwapAvailability.Allowed);
+            Assert.That((ok.Show, ok.Enabled, ok.Active, ok.Text, ok.Key), Is.EqualTo((true, true, false, "Party", T.SwapMainKey)));
+
+            var noRes = T.SwapState(false, 0, 0, BattleView.SwapAvailability.NoReserve);
+            Assert.That((noRes.Show, noRes.Enabled, noRes.Active, noRes.Reason, noRes.Key), Is.EqualTo((true, false, false, "no reserve", 0)));
+            Assert.That(noRes.Text, Does.Contain("no reserve"));
+
+            var locked = T.SwapState(false, 0, 0, BattleView.SwapAvailability.Forbidden);
+            Assert.That((locked.Show, locked.Enabled, locked.Active, locked.Reason, locked.Key), Is.EqualTo((true, false, false, "forbidden", 0)));
+
+            var aeon = T.SwapState(false, 0, 0, BattleView.SwapAvailability.AeonActive);
+            Assert.That((aeon.Show, aeon.Enabled, aeon.Active, aeon.Reason, aeon.Key), Is.EqualTo((true, false, false, "aeon active", 0)));
+
+            // Depth-1 side pages (0xc Left, 0xd Right): allowed opens via S/L1 (0x1f)
+            var left = T.SwapState(false, 1, T.SpecialsWindow, BattleView.SwapAvailability.Allowed);
+            Assert.That((left.Show, left.Enabled, left.Key), Is.EqualTo((true, true, T.SwapSideKey)));
+            var right = T.SwapState(false, 1, T.RightWindow, BattleView.SwapAvailability.Allowed);
+            Assert.That((right.Show, right.Enabled, right.Key), Is.EqualTo((true, true, T.SwapSideKey)));
+
+            // Open Change window (0xa): lit active, does not send another key
+            var open = T.SwapState(false, 1, T.ChangeWindow, BattleView.SwapAvailability.Allowed);
+            Assert.That((open.Show, open.Enabled, open.Active, open.Key), Is.EqualTo((true, false, true, 0)));
+
+            // Deeper submenus (Items, Black Magic, Weapon under 0xd), target window, and unknown/unavailable hide the button
+            Assert.That(T.SwapState(false, 1, 4, BattleView.SwapAvailability.Allowed).Show, Is.False);
+            Assert.That(T.SwapState(false, 2, 8, BattleView.SwapAvailability.Allowed).Show, Is.False);
+            Assert.That(T.SwapState(true, 0, 0, BattleView.SwapAvailability.Allowed).Show, Is.False);
+            Assert.That(T.SwapState(false, 0, 0, BattleView.SwapAvailability.Unknown).Show, Is.False);
+            Assert.That(T.SwapState(false, 0, 0, BattleView.SwapAvailability.Unavailable).Show, Is.False);
+        }
+
+        [Test]
+        public void BattleViewParsesV4SwapStatusGearCompareAndReserveMembers()
+        {
+            // Minimal FXBV v4 packet (72-byte header + 44-byte gear compare + 2 reserve members with raw statuses)
+            byte[] st0 = { 0x61, 0x62, 0x63 };
+            byte[] st1 = { 0x70, 0x71 };
+            int compareBytes = 44;
+            int reserve0Bytes = 24 + (1 + st0.Length) + (1 + st1.Length);
+            int reserve1Bytes = 24;
+            var buf = new byte[72 + compareBytes + reserve0Bytes + reserve1Bytes];
+            buf[0] = (byte)'F'; buf[1] = (byte)'X'; buf[2] = (byte)'B'; buf[3] = (byte)'V';
+            buf[4] = 4; buf[6] = 72; // version 4, header 72
+            buf[12] = 1; // in battle
+            buf[40] = 72; // battler record size
+            buf[51] = 0x80 | (byte)BattleView.SwapAvailability.Allowed;
+            buf[68] = 1; buf[69] = 44; buf[70] = 20; // B80 gear comparison present
+            buf[71] = 2; // B85: 2 reserve members
+            // Gear compare block at offset 72
+            buf[72] = 0; buf[73] = 3; // weapon, has selected + worn
+            buf[72 + 4] = 0x05; buf[72 + 5] = 0x50; // selected id 0x5005
+            // Reserve 0 (Kimahri, index 3, Haste flag=4, OD 50/100, slot 2, HP 644/844, MP 78/118, 2 statuses)
+            int o = 72 + compareBytes;
+            buf[o] = 3; buf[o + 1] = 4; buf[o + 2] = 50; buf[o + 3] = 100;
+            buf[o + 4] = 2; buf[o + 5] = 0; buf[o + 6] = 2; buf[o + 7] = 0;
+            BitConverter.GetBytes(644).CopyTo(buf, o + 8);
+            BitConverter.GetBytes(844).CopyTo(buf, o + 12);
+            BitConverter.GetBytes(78).CopyTo(buf, o + 16);
+            BitConverter.GetBytes(118).CopyTo(buf, o + 20);
+            int sAt = o + 24;
+            buf[sAt++] = (byte)st0.Length; Array.Copy(st0, 0, buf, sAt, st0.Length); sAt += st0.Length;
+            buf[sAt++] = (byte)st1.Length; Array.Copy(st1, 0, buf, sAt, st1.Length); sAt += st1.Length;
+            // Reserve 1 (Yuna, index 1, KO flag=1, slot 1, HP 0/475, MP 84/84, 0 statuses)
+            buf[sAt] = 1; buf[sAt + 1] = 1; buf[sAt + 4] = 1;
+            BitConverter.GetBytes(0).CopyTo(buf, sAt + 8);
+            BitConverter.GetBytes(475).CopyTo(buf, sAt + 12);
+            BitConverter.GetBytes(84).CopyTo(buf, sAt + 16);
+            BitConverter.GetBytes(84).CopyTo(buf, sAt + 20);
+
+            var view = new BattleView();
+            Assert.That(view.Parse(buf, buf.Length), Is.True);
+            Assert.That(view.Compare.Open, Is.True);
+            Assert.That(view.Compare.Selected.Id, Is.EqualTo(0x5005));
+            Assert.That(view.SwapStatus, Is.EqualTo(BattleView.SwapAvailability.Allowed));
+            Assert.That(view.ReserveCount, Is.EqualTo(2));
+            var r0 = view.FindReserve(3);
+            Assert.That(r0, Is.Not.Null);
+            Assert.That((r0!.Index, r0.Haste, r0.Dead, r0.Limit, r0.LimitMax, r0.Slot), Is.EqualTo((3, true, false, 50, 100, 2)));
+            Assert.That((r0.Hp, r0.MaxHp, r0.Mp, r0.MaxMp), Is.EqualTo((644, 844, 78, 118)));
+            Assert.That(r0.Statuses.Count, Is.EqualTo(2));
+            Assert.That(r0.Statuses[0], Is.EqualTo(st0));
+            Assert.That(r0.Statuses[1], Is.EqualTo(st1));
+            var r1 = view.FindReserve(1);
+            Assert.That(r1, Is.Not.Null);
+            Assert.That((r1!.Dead, r1.Hp, r1.MaxHp, r1.Statuses.Count), Is.EqualTo((true, 0, 475, 0)));
+
+            // Older v3 68-byte header still parses cleanly with Unknown swap status and 0 reserve members
+            var v3 = new byte[68];
+            v3[0] = (byte)'F'; v3[1] = (byte)'X'; v3[2] = (byte)'B'; v3[3] = (byte)'V';
+            v3[4] = 3; v3[6] = 68; v3[12] = 1; v3[40] = 72;
+            Assert.That(view.Parse(v3, v3.Length), Is.True);
+            Assert.That(view.SwapStatus, Is.EqualTo(BattleView.SwapAvailability.Unknown));
+            Assert.That(view.ReserveCount, Is.EqualTo(0));
+        }
     }
 }

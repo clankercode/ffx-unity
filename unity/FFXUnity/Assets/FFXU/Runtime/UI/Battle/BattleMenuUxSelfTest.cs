@@ -39,8 +39,10 @@ namespace FFXU.Runtime.UI.Battle
         private readonly StringBuilder _summary = new();
         private BattleWalkCheck? _mouse;
         private bool _spedUp;
-        // Part 1 click / sin-fin / cost state
+        // Part 1 click / sin-fin / cost & Part 2 swap state
         private int _p1Actor = -1, _p1InitialCursor = -1, _p1Chooser = -1, _p1Aims, _p1Confirms, _trackHoverActor = -1;
+        private int _p2SwapIn = -1, _p2OldChooser = -1, _p2Rows, _p2PortraitsReady;
+        private Rect _p2BasePanel;
         private Vector2 _p1Point;
         private FrameClip? _clip;
         private bool _clipOn;
@@ -132,7 +134,8 @@ namespace FFXU.Runtime.UI.Battle
             if (_captureWait > 0) { _captureWait--; return; }
 
             if (_mode == "before-69" || _mode == "before-52" || _mode == "outlines"
-                || _mode == "part1-click" || _mode == "part1-sin-fin" || _mode == "part1-cost")
+                || _mode == "part1-click" || _mode == "part1-sin-fin" || _mode == "part1-cost"
+                || _mode == "part2-swap" || _mode == "part2-disabled")
                 TickBefore(host, ui, s, now);
             else
                 Finish(false, "unknown --selftest-battle-ux mode: " + _mode);
@@ -159,6 +162,8 @@ namespace FFXU.Runtime.UI.Battle
                     {
                         if (!_dumped) { _dumped = true; DumpDiagnostics(s, data, ui); }
                         _mouse?.Move(ui.Battle, new Vector2(2, 2));
+                        if (_mode == "part2-swap") { _shotSub = 0; Go(40, now); return; }
+                        if (_mode == "part2-disabled") { _shotSub = 0; Go(50, now); return; }
                         Go(1, now);
                     }
                     return;
@@ -225,6 +230,8 @@ namespace FFXU.Runtime.UI.Battle
             if (_mode == "part1-click") { TickPart1Click(host, ui, s, data, now); return; }
             if (_mode == "part1-sin-fin") { TickPart1SinFin(host, ui, s, data, now); return; }
             if (_mode == "part1-cost") return;
+            if (_mode == "part2-swap") { TickPart2Swap(host, ui, s, data, now); return; }
+            if (_mode == "part2-disabled") { TickPart2Disabled(host, ui, s, data, now); return; }
 
             // Phase 2: walk to each target in _targets, capture Remastered + Classic stills
             if (_phase == 2)
@@ -810,6 +817,164 @@ namespace FFXU.Runtime.UI.Battle
                 }
                 _trackHoverActor = -1;
                 Finish(true, $"part1-sin-fin: Sinscale {_p1Actor} picked cleanly over Sin's fin (cursor stayed 23, hover={view.BodyHovered})");
+            }
+        }
+
+        // ---- Part 2: Party swap button, live reserve list, and click-to-swap ----
+
+        private void TickPart2Swap(GameHost host, Ui ui, Snapshot s, BattleData data, double now)
+        {
+            var view = ui.Battle;
+            var m = s.Menus;
+            var list = data.View.List;
+            string tag = GameSettings.Arg("battle-ux-tag") ?? "16x9";
+
+            // Phase 40: verify Party button is visible & enabled at depth 0, capture Remastered + Classic button shots
+            if (_phase == 40)
+            {
+                if (!view.PartyButtonShown || !view.PartyButtonEnabled)
+                {
+                    if (now - _phaseAt > Stall)
+                        Finish(false, $"part2-swap: Party button not ready (shown={view.PartyButtonShown}, enabled={view.PartyButtonEnabled}, swapStatus={data.View.SwapStatus}, reason={view.PartyButtonReason})");
+                    return;
+                }
+                // Wait a steady 1.2 s at depth 0 (matching OverdriveSelfTest.Tabs) so the game's command window
+                // finishes sliding in before clicking Party, and all CTB portraits finish rendering before the first shot.
+                if (_shotSub == 0 && now - _phaseAt < 1.2) return;
+                if (_shotSub == 0)
+                {
+                    _p2BasePanel = view.Panel.worldBound;
+                    _p2OldChooser = m.BattleCharacter;
+                    LiveLook.Set(false, "selftest-battle-ux");
+                    _pendingShot = $"part2-button-{tag}-remastered";
+                    _captureWait = 10; _shotSub = 1; return;
+                }
+                if (_shotSub == 1)
+                {
+                    LiveLook.Set(true, "selftest-battle-ux");
+                    _pendingShot = $"part2-button-{tag}-classic";
+                    _captureWait = 10; _shotSub = 2; return;
+                }
+                if (_shotSub == 2)
+                {
+                    LiveLook.Set(false, "selftest-battle-ux");
+                    _captureWait = 6; _shotSub = 3; return;
+                }
+                var btnAt = view.PartyButton.worldBound.center;
+                Debug.Log($"ffx battle-ux: part2-swap ({tag}) clicking Party button at {btnAt:F1} (panel={_p2BasePanel.width:F0}x{_p2BasePanel.height:F0}, chooser={_p2OldChooser}, reserveCount={data.View.ReserveCount})");
+                _mouse!.Click(view, btnAt);
+                _shotSub = 0;
+                Go(41, now);
+                return;
+            }
+
+            // Phase 41: wait for 0xa reserve list to open and all live portraits to become ready, capture both looks
+            if (_phase == 41)
+            {
+                if (!view.ReserveOpen || list.Window != BattleMenuView.ChangeWindow || view.ReserveRowCount == 0)
+                {
+                    if (now - _phaseAt > Stall)
+                        Finish(false, $"part2-swap: clicking Party button did not open 0xa (open={view.ReserveOpen}, depth={m.BattleDepth}, win=0x{list.Window:x}, clicks={BattleMenuView.PartyClicks})");
+                    return;
+                }
+                if (view.ReserveReadyPortraits < view.ReserveRowCount && now - _phaseAt < 5.0) return;
+                if (_shotSub == 0)
+                {
+                    _p2Rows = view.ReserveRowCount;
+                    _p2PortraitsReady = view.ReserveReadyPortraits;
+                    Debug.Log($"ffx battle-ux: part2-swap ({tag}) 0xa open with {_p2Rows} reserve row(s), {_p2PortraitsReady} portrait(s) ready, panel={view.Panel.worldBound.width:F0}x{view.Panel.worldBound.height:F0}");
+                    if (_p2PortraitsReady < _p2Rows)
+                    {
+                        Finish(false, $"part2-swap: only {_p2PortraitsReady}/{_p2Rows} reserve portraits became ready ({BattleHudView.Current?.Portraits.Describe()})");
+                        return;
+                    }
+                    LiveLook.Set(false, "selftest-battle-ux");
+                    _pendingShot = $"part2-list-{tag}-remastered";
+                    _captureWait = 10; _shotSub = 1; return;
+                }
+                if (_shotSub == 1)
+                {
+                    LiveLook.Set(true, "selftest-battle-ux");
+                    _pendingShot = $"part2-list-{tag}-classic";
+                    _captureWait = 10; _shotSub = 2; return;
+                }
+                if (_shotSub == 2)
+                {
+                    LiveLook.Set(false, "selftest-battle-ux");
+                    _captureWait = 6; _shotSub = 3; return;
+                }
+                // Click the second row if available (tests walking cursor + Confirm), else row 0
+                int pickRow = view.ReserveRowCount > 1 ? 1 : 0;
+                _p2SwapIn = view.ReserveRowActor(pickRow);
+                var rowAt = view.ReserveRowBound(pickRow).center;
+                Debug.Log($"ffx battle-ux: part2-swap clicking reserve row {pickRow} (actor {_p2SwapIn}) at {rowAt:F1}");
+                _mouse!.Click(view, rowAt);
+                Go(42, now);
+                return;
+            }
+
+            // Phase 42: verify the clicked reserve member joined the active battle party and replaced the old chooser
+            if (_phase == 42)
+            {
+                bool swapInActive = false, oldChooserActive = false;
+                foreach (var b in s.Battlers)
+                {
+                    if (!b.Exists || b.Index >= BattlerInfo.FirstMonster) continue;
+                    if (b.Index == _p2SwapIn) swapInActive = true;
+                    if (b.Index == _p2OldChooser) oldChooserActive = true;
+                }
+                if (swapInActive && !oldChooserActive)
+                {
+                    Finish(true, $"part2-swap ({tag}): Party button opened 0xa ({_p2Rows} rows, {_p2PortraitsReady}/{_p2Rows} portraits ready), clicking row swapped {_p2OldChooser} -> {_p2SwapIn} cleanly");
+                    return;
+                }
+                if (now - _phaseAt > 12)
+                    Finish(false, $"part2-swap: clicking reserve actor {_p2SwapIn} did not change party (swapInActive={swapInActive}, oldChooserActive={oldChooserActive}, reserveOpen={view.ReserveOpen})");
+            }
+        }
+
+        private void TickPart2Disabled(GameHost host, Ui ui, Snapshot s, BattleData data, double now)
+        {
+            var view = ui.Battle;
+            string tag = GameSettings.Arg("battle-ux-tag") ?? "disabled";
+            if (_phase == 50)
+            {
+                if (!view.PartyButtonShown || view.PartyButtonEnabled)
+                {
+                    if (now - _phaseAt > Stall)
+                        Finish(false, $"part2-disabled: expected greyed Party button (shown={view.PartyButtonShown}, enabled={view.PartyButtonEnabled}, status={data.View.SwapStatus})");
+                    return;
+                }
+                if (_shotSub == 0 && now - _phaseAt < 1.2) return;
+                if (_shotSub == 0)
+                {
+                    _p2BasePanel = view.Panel.worldBound;
+                    LiveLook.Set(false, "selftest-battle-ux");
+                    _pendingShot = $"part2-{tag}-remastered";
+                    _captureWait = 10; _shotSub = 1; return;
+                }
+                if (_shotSub == 1)
+                {
+                    LiveLook.Set(true, "selftest-battle-ux");
+                    _pendingShot = $"part2-{tag}-classic";
+                    _captureWait = 10; _shotSub = 2; return;
+                }
+                // Click the greyed button and prove it sends nothing and keeps 0xa closed
+                int beforeClicks = BattleMenuView.PartyClicks;
+                _mouse!.Click(view, view.PartyButton.worldBound.center);
+                _p1Aims = beforeClicks;
+                Go(51, now);
+                return;
+            }
+            if (_phase == 51)
+            {
+                if (now - _phaseAt < 0.8) return;
+                if (view.ReserveOpen || BattleMenuView.PartyClicks != _p1Aims)
+                {
+                    Finish(false, $"part2-disabled: greyed Party button responded to click (reserveOpen={view.ReserveOpen}, clicks={BattleMenuView.PartyClicks - _p1Aims})");
+                    return;
+                }
+                Finish(true, $"part2-disabled ({tag}): Party button greyed with reason '{view.PartyButtonReason}' (status={data.View.SwapStatus}, panel={_p2BasePanel.width:F0}x{_p2BasePanel.height:F0}), click ignored");
             }
         }
 
