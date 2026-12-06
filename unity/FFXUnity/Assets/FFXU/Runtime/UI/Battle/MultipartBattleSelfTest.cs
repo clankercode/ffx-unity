@@ -20,7 +20,7 @@ namespace FFXU.Runtime.UI.Battle
     /// confirms through results/cutscene into the next battle (Sin's Fin -&gt; Sinspawn Echuilles), and checks that battle.</item>
     /// </list>
     /// In the checked battle: waits for the command menu and every CTB bar avatar to finish loading (failing if any row
-    /// stays on its initial fallback), opens Attack › Target, checks that the UI target list matches the game's FXBV v4
+    /// stays on its initial fallback), opens Attack › Target, checks that the UI target list matches the game's FXBV v5
     /// target list 1:1 in exact cursor order (with name and letter), aims at a listed minion/part from the list and
     /// verifies the game's cursor and confirmed attack hit that battler, and saves screenshots under <c>--multipart-shots=DIR</c>.
     /// Fails within 5 s if game updates stop progressing.
@@ -613,7 +613,7 @@ namespace FFXU.Runtime.UI.Battle
             pickRow = -1; pickActor = -1; error = ""; summary = "";
             var v = data.View;
             var t = s.Menus.BattleTarget;
-            if (!v.HasTargetLists) { error = "FXBV v4 target lists not available (HasTargetLists=false)"; return false; }
+            if (!v.HasTargetLists) { error = "FXBV v5 target lists not available (HasTargetLists=false)"; return false; }
 
             var expected = new List<int>();
             var masks = t.Side == 1 ? v.MonsterTargets : v.PartyTargets;

@@ -95,6 +95,78 @@ namespace FFXU.Runtime.UI.Battle
     }
 
     /// <summary>
+    /// Lane B80: a piece of gear's equipment record (<c>g_Equipment</c>) as the comparison pane needs it. Reused
+    /// storage: the view parses into it.
+    /// </summary>
+    public sealed class GearPiece
+    {
+        public const int Weapon = 0, Armor = 1, EmptyAbility = 0xff, UsualFormula = 1;
+        /// <summary>The ID (<c>0x5000 + slot</c>).</summary>
+        public int Id;
+        /// <summary>0 weapon, 1 armour.</summary>
+        public int Kind;
+        /// <summary>The weapon's damage formula (1 the usual one), power and the crit bonus (weapon and armour add up).</summary>
+        public int Formula, Power, Crit;
+        /// <summary>Ability slots.</summary>
+        public int Slots;
+        /// <summary>Its name's key, as a list cell's <see cref="ListCell.Gear"/> (<see cref="UiText.GearName"/>); -1 none.</summary>
+        public long Name = -1;
+        /// <summary>The four auto-abilities, <c>0x8000 +</c> an <c>a_ability</c> id (<see cref="UiText.Kernel(int)"/> names them).</summary>
+        public readonly int[] Abilities = { EmptyAbility, EmptyAbility, EmptyAbility, EmptyAbility };
+
+        /// <summary>An ability slot that holds nothing (0xff, or 0 as treasure records have it).</summary>
+        public static bool Empty(int ability) => ability == EmptyAbility || ability == 0 || (ability & 0xf000) != 0x8000;
+
+        public bool Has(int ability)
+        {
+            if (Empty(ability)) return false;
+            for (int i = 0; i < Abilities.Length; i++) if (Abilities[i] == ability) return true;
+            return false;
+        }
+
+        public void CopyFrom(GearPiece o)
+        {
+            Id = o.Id; Kind = o.Kind; Formula = o.Formula; Power = o.Power; Crit = o.Crit; Slots = o.Slots; Name = o.Name;
+            Array.Copy(o.Abilities, Abilities, Abilities.Length);
+        }
+
+        public bool SameAs(GearPiece o)
+        {
+            if (Id != o.Id || Kind != o.Kind || Formula != o.Formula || Power != o.Power || Crit != o.Crit || Slots != o.Slots || Name != o.Name) return false;
+            for (int i = 0; i < Abilities.Length; i++) if (Abilities[i] != o.Abilities[i]) return false;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Lane B80: while the battle's Weapon or Armor list is open with its cursor on a piece of gear, that piece and
+    /// the one the choosing character wears of its kind (view version 4).
+    /// </summary>
+    public sealed class GearCompare
+    {
+        public bool Open;
+        /// <summary>0 weapon, 1 armour.</summary>
+        public int Kind;
+        public bool HasSelected, HasWorn;
+        /// <summary>The cursor is on the piece worn.</summary>
+        public bool OnWorn;
+        public readonly GearPiece Selected = new(), Worn = new();
+
+        public void Clear() { Open = HasSelected = HasWorn = OnWorn = false; }
+
+        public void CopyFrom(GearCompare o)
+        {
+            Open = o.Open; Kind = o.Kind; HasSelected = o.HasSelected; HasWorn = o.HasWorn; OnWorn = o.OnWorn;
+            Selected.CopyFrom(o.Selected); Worn.CopyFrom(o.Worn);
+        }
+
+        /// <summary>The same comparison (what the pane shows would not change).</summary>
+        public bool SameAs(GearCompare o) =>
+            Open == o.Open && Kind == o.Kind && HasSelected == o.HasSelected && HasWorn == o.HasWorn && OnWorn == o.OnWorn
+            && (!HasSelected || Selected.SameAs(o.Selected)) && (!HasWorn || Worn.SameAs(o.Worn));
+    }
+
+    /// <summary>
     /// The open command list as the game lays it out (its record at <c>g_BtlActionDepth</c>): the columns its cursor
     /// moves through (Down moves <see cref="Columns"/> entries, Right one), its cells and their numbers.
     /// </summary>
@@ -153,11 +225,11 @@ namespace FFXU.Runtime.UI.Battle
         public const int MaxPartyTargets = 20, MaxMonsterTargets = 8;
         public uint Update, PreviewTargets, ActingTargets, WindowTargets, OverkillAp;
         public bool InBattle, HasPreview, CtbHidden;
-        /// <summary>Lane B92 (version 4): true while battle status is active (1), false while ending or outside battle.</summary>
+        /// <summary>Lane B92 (version 5): true while battle status is active (1), false while ending or outside battle.</summary>
         public bool BattleActive;
-        /// <summary>Lane B92 (version 4): true when <see cref="PartyTargets"/>/<see cref="MonsterTargets"/> hold the game's live target lists.</summary>
+        /// <summary>Lane B92 (version 5): true when <see cref="PartyTargets"/>/<see cref="MonsterTargets"/> hold the game's live target lists.</summary>
         public bool HasTargetLists;
-        /// <summary>Lane B92 (version 4): the game's target group mode (<c>0x0133d0e0</c>: 0 single/ordered, 1 group, 2 whole side, 3 self).</summary>
+        /// <summary>Lane B92 (version 5): the game's target group mode (<c>0x0133d0e0</c>: 0 single/ordered, 1 group, 2 whole side, 3 self).</summary>
         public int TargetMode;
         public int PartyTargetCount, MonsterTargetCount;
         public readonly uint[] PartyTargets = new uint[MaxPartyTargets];
@@ -187,6 +259,8 @@ namespace FFXU.Runtime.UI.Battle
         public readonly GrowthInfo[] Growth = new GrowthInfo[MaxCharacters];
         /// <summary>The open command list (version 3 on; closed with an older library).</summary>
         public readonly CommandList List = new();
+        /// <summary>Lane B80: the gear comparison while a Weapon or Armor list is open (version 4 on).</summary>
+        public readonly GearCompare Compare = new();
 
         public BattleView()
         {
@@ -205,6 +279,7 @@ namespace FFXU.Runtime.UI.Battle
             CursorType = -1;
             PreviewTargets = ActingTargets = WindowTargets = OverkillAp = 0;
             List.Clear();
+            Compare.Clear();
         }
 
         /// <summary>Bitmask of all battlers listed by the game for <paramref name="side"/> (0 party, 1 monsters); 0 without live lists.</summary>
@@ -249,7 +324,7 @@ namespace FFXU.Runtime.UI.Battle
             if (length < 48 || U32(b, 0) != 0x56425846) return false;
             // version 1 has no gear rows (bytes 34, 42 and 43 are 0 there) and none of the game's window
             int version = U16(b, 4);
-            if (version < 1 || version > 4) return false;
+            if (version < 1 || version > 5) return false;
             int header = U16(b, 6), battlers = b[30], turns = b[31], size = b[40], characters = b[41];
             if (header < 48 || length < header || size < 12) return false;
             int gear = version < 2 ? 0 : U16(b, 34), gearSize = version < 2 ? 0 : b[43];
@@ -259,11 +334,15 @@ namespace FFXU.Runtime.UI.Battle
             bool hasList = version >= 3 && header >= 68;
             int cells = hasList ? U16(b, 64) : 0, cellSize = hasList ? b[66] : 0;
             if (cells > 0 && cellSize < 8) return false;
-            // version 4 (lane B92): the game's target lists (header bytes 68..71), target masks last
-            bool hasTargetsHeader = version >= 4 && header >= 72;
-            int partyTargets = hasTargetsHeader ? b[68] : 0, monsterTargets = hasTargetsHeader ? b[69] : 0;
+            // version 4 (lane B80): the gear comparison block after the cells (header bytes 68..71)
+            bool hasCompare = version >= 4 && header >= 72 && b[68] != 0;
+            int compareSize = hasCompare ? b[69] : 0, pieceSize = hasCompare ? b[70] : 0;
+            if (hasCompare && (pieceSize < 20 || compareSize < 4 + 2 * pieceSize)) return false;
+            // version 5 (lane B92): the game's target lists (header bytes 72..75), target masks last
+            bool hasTargetsHeader = version >= 5 && header >= 76;
+            int partyTargets = hasTargetsHeader ? b[72] : 0, monsterTargets = hasTargetsHeader ? b[73] : 0;
             if (partyTargets > MaxPartyTargets || monsterTargets > MaxMonsterTargets) return false;
-            if (length < header + battlers * size + 8 * turns + 12 * characters + 4 * window + gear * gearSize + cells * cellSize + 4 * (partyTargets + monsterTargets)) return false;
+            if (length < header + battlers * size + 8 * turns + 12 * characters + 4 * window + gear * gearSize + cells * cellSize + compareSize + 4 * (partyTargets + monsterTargets)) return false;
             Update = U32(b, 8);
             InBattle = b[12] != 0; HasPreview = b[13] != 0; PreviewActor = b[14]; PreviewRank = b[15];
             PreviewTargets = U32(b, 16); PreviewCommand = U16(b, 20); ActingActor = b[22]; CtbHidden = b[23] != 0;
@@ -335,15 +414,33 @@ namespace FFXU.Runtime.UI.Battle
                 }
             }
             at += cells * cellSize;
-            BattleActive = hasTargetsHeader ? (b[71] & 2) != 0 : InBattle;
-            HasTargetLists = hasTargetsHeader && (b[71] & 1) != 0;
-            TargetMode = hasTargetsHeader ? b[70] : 0;
+            if (hasCompare)
+            {
+                var g = Compare;
+                g.Open = true; g.Kind = b[at] == 0 ? GearPiece.Weapon : GearPiece.Armor;
+                g.HasSelected = (b[at + 1] & 1) != 0; g.HasWorn = (b[at + 1] & 2) != 0; g.OnWorn = (b[at + 1] & 4) != 0;
+                Piece(b, at + 4, g.Selected);
+                Piece(b, at + 4 + pieceSize, g.Worn);
+                at += compareSize;
+            }
+            BattleActive = hasTargetsHeader ? (b[75] & 2) != 0 : InBattle;
+            HasTargetLists = hasTargetsHeader && (b[75] & 1) != 0;
+            TargetMode = hasTargetsHeader ? b[74] : 0;
             PartyTargetCount = partyTargets;
             for (int k = 0; k < partyTargets; k++) PartyTargets[k] = U32(b, at + 4 * k);
             at += 4 * partyTargets;
             MonsterTargetCount = monsterTargets;
             for (int k = 0; k < monsterTargets; k++) MonsterTargets[k] = U32(b, at + 4 * k);
             return true;
+        }
+
+        private static void Piece(byte[] b, int o, GearPiece p)
+        {
+            p.Id = U16(b, o); p.Kind = b[o + 2]; p.Formula = b[o + 3];
+            uint record = U32(b, o + 4);
+            p.Name = (record & 0x8000_0000u) != 0 ? record & 0x1ff_ffff : -1;
+            p.Power = b[o + 8]; p.Crit = b[o + 9]; p.Slots = b[o + 10];
+            for (int i = 0; i < 4; i++) p.Abilities[i] = U16(b, o + 12 + 2 * i);
         }
     }
 
@@ -378,7 +475,7 @@ namespace FFXU.Runtime.UI.Battle
             }
             else
             {
-                // Older native library (FXBV < 4): fall back to snapshot battlers without dropping monsters that
+                // Older native library (FXBV < 5): fall back to snapshot battlers without dropping monsters that
                 // cleared +0xdd2 (STAT_EXIST_FLAG).
                 for (int i = 0; i < battlers.Count; i++)
                 {

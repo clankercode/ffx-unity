@@ -57,6 +57,9 @@ namespace FFXU.Runtime.UI
         private readonly List<(VisualElement Mark, Vector3 Point)> _hands = new();
         private readonly BattleEndView _end;
         private readonly BattleStatusLine _status;
+        /// <summary>Lane B80: the gear comparison beside the window while a Weapon or Armor list is open.</summary>
+        private readonly GearComparePane _gear;
+        internal GearComparePane Gear => _gear;
         private readonly SensorView _sensor;
         internal BattleStatusLine Status => _status;
         internal SensorView Sensor => _sensor;
@@ -156,6 +159,7 @@ namespace FFXU.Runtime.UI
             safe.Add(_helpBox);
             _help = Ui.Label(_helpBox, "battle-help");
             _sensor = new SensorView(safe, _helpBox, _help, Looks.LiveLook.Classic);
+            _gear = new GearComparePane(safe, root);
             _end = new BattleEndView(root, ui);
             _status = new BattleStatusLine(root);
             Ui.Show(_panel, false);
@@ -211,7 +215,7 @@ namespace FFXU.Runtime.UI
             Ui.Show(_panel, open);
             Ui.Show(_helpBox, open);
             _handsOpen = 0;
-            if (!open) return;
+            if (!open) { _gear.Hide(); return; }
             string who = m.BattleCharacter < 0 ? "" : BattleHudView.Name(s, text, m.BattleCharacter);
             Ui.Show(_who, who.Length > 0);
             Ui.Text(_who, who);
@@ -287,6 +291,10 @@ namespace FFXU.Runtime.UI
                 _below.style.visibility = below > 0 ? Visibility.Visible : Visibility.Hidden;
             }
             Ui.Show(_target, targeting); Ui.Show(_targets.Root, targeting);
+            // lane B80: the worn piece against the one under the cursor, while the game's open level is a gear list
+            var compare = BattleData.Shared.View.Compare;
+            if (!targeting && known && compare.Open) _gear.Render(compare, text, _panel, _helpBox, Looks.LiveLook.Classic);
+            else _gear.Hide();
             // the game's help line for the command under its cursor (empty while the game shows none). While aiming,
             // Sensor (or a previously Scanned fiend) supplies the targeted fiend's affinities, statuses and help text.
             if (targeting)
