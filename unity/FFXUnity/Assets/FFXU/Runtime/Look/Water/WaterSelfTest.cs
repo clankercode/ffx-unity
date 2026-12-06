@@ -126,6 +126,12 @@ namespace FFXU.Runtime.Looks.Water
             bool Late() => Time.realtimeSinceStartupAsDouble > deadline;
             yield return _place.Reach(host, gameObject, Late);
             if (_place.Error != null) { Finish(false, _place.Error); yield break; }
+            if (GameSettings.Int("water-warp", -1) is int warp && warp >= 0)
+            {
+                string? error = null;
+                yield return Warp(host, warp, Late, e => error = e);
+                if (error != null) { Finish(false, $"warp to map {warp}: {error}"); yield break; }
+            }
             Progress("reached");
             var runtime = WaterRuntime.Instance;
             var world = StateView3D.Instance;
@@ -224,6 +230,25 @@ namespace FFXU.Runtime.Looks.Water
             int cost = GameSettings.Int("water-cost", 0);
             if (cost > 0) yield return Cost(runtime, cost);
             Finish(true, "water: switch, F7, x1/x2/x4" + (_dir != null ? ", pictures" : "") + (cost > 0 ? ", cost" : ""));
+        }
+
+        /// <summary>
+        /// <c>--water-warp=MAP</c>: the room graph's jump (the game's own map change at the frame boundary) to another
+        /// room with water, e.g. Luca's docks from save 7; then the room settles as after a walk.
+        /// </summary>
+        private IEnumerator Warp(GameHost host, int map, Func<bool> late, Action<string> fail)
+        {
+            var game = host.Game!;
+            string? check = game.MapJumpRefusal(map, 0);
+            while (check == FFXU.Interop.FfxGame.MapJumpChecking && !late()) { Progress("warp-check"); yield return null; check = game.MapJumpRefusal(map, 0); }
+            if (!string.IsNullOrEmpty(check)) { fail(check!); yield break; }
+            if (!game.RequestMapJump(map, 0)) { fail(game.LastError); yield break; }
+            while (!late() && host.View.Current?.World.Map != map) { Progress("warp"); yield return null; }
+            while (!late() && !_place.Settled(host)) { Progress("warp-settle"); yield return null; }
+            double settle = Time.realtimeSinceStartupAsDouble + 3;
+            while (Time.realtimeSinceStartupAsDouble < settle) { Progress("warp-settle"); yield return null; }
+            if (late()) fail("timed out");
+            else Log(FormattableString.Invariant($"warped to map {map} ({host.View.Current?.World.Level})"));
         }
 
         /// <summary>Whether the eye is above the plane (the mirror is only drawn then).</summary>
