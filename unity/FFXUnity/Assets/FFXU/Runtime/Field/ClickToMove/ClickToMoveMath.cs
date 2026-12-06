@@ -425,6 +425,23 @@ namespace FFXU.Runtime.Field.ClickToMove
             target.WorkerType == 1 && target.ActorSlot >= 0 && IsHeld(actors, target.ActorSlot);
 
         /// <summary>
+        /// Tests <paramref name="ray"/> against <paramref name="bounds"/> expanded by <paramref name="expand"/> (total
+        /// size growth, as <see cref="Bounds.Expand(float)"/>), returning true with positive ray distance on hit.
+        /// Testing a holder and each held prop separately avoids an inflated combined AABB around long props.
+        /// </summary>
+        public static bool IntersectExpandedBounds(Ray ray, Bounds bounds, float expand, out float distance)
+        {
+            bounds.Expand(expand);
+            if (bounds.IntersectRay(ray, out float d) && d > 0f)
+            {
+                distance = d;
+                return true;
+            }
+            distance = float.PositiveInfinity;
+            return false;
+        }
+
+        /// <summary>
         /// Ray-sphere intersection helper for picking a talkable target without renderer bounds.
         /// </summary>
         public static bool RaySphere(Ray ray, Vector3 center, float radius, out float distance)
