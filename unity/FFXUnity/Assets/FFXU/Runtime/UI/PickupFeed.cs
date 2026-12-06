@@ -58,7 +58,7 @@ namespace FFXU.Runtime.UI
             _root.style.translate = new Translate(Length.Percent(-50), RowHeight * 0.5f);
             _root.style.flexDirection = FlexDirection.Column;
             _root.style.alignItems = Align.Center;
-            root.Add(_root);
+            Ui.Safe(root).Add(_root); // lane B11
             for (int i = 0; i < MaxRows; i++) _rows[i] = new Row(_root);
             Ui.Show(_root, false);
         }

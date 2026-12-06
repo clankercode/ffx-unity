@@ -19,11 +19,12 @@ namespace FFXU.Runtime.UI
         {
             _dim = new VisualElement { name = "save-load", pickingMode = PickingMode.Ignore };
             _dim.AddToClassList("ui-dimmer"); root.Add(_dim);
-            _box = Ui.Panel(_dim, "save-files", 1040); Ui.Center(_box);
+            var area = SafeArea.Create(_dim); // lane B11
+            _box = Ui.Panel(area, "save-files", 1040); Ui.Center(_box);
             _help = Ui.Label(_box, "ui-title"); _count = Ui.Label(_box);
             _list = ui.Menu(_box, "slots");
             _list.GameMenuOpen = () => _open && MachineShowsScreen(_state);
-            _dialog = Ui.Panel(_dim, "save-confirmation", 500); Ui.Center(_dialog);
+            _dialog = Ui.Panel(area, "save-confirmation", 500); Ui.Center(_dialog);
             _dialog.style.top = Length.Percent(40);
             _message = Ui.Label(_dialog); _buttons = ui.Menu(_dialog, "save-buttons", true);
             _buttons.GameMenuOpen = _list.GameMenuOpen;

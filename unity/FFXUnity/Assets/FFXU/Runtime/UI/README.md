@@ -11,6 +11,17 @@ Change parameters calls the game's debug functions only at the held boundary;
 the special features use its F-key path on resume. Save rows and prompts come
 from the game's Flash calls, not from files in Steam's save directory.
 
+**Safe area (lane B11).** Screens lay out in `Ui.SafeArea` (`SafeArea.cs`, an
+element named `ui-safe`), not in the panel's root. It is a centred box whose
+aspect is clamped: 4:3 to 21:9 on landscape windows, 9:16 to 3:4 on portrait
+ones, and the window's own shape between 3:4 and 4:3. At 16:9 it is the whole
+panel, so nothing moves there. Full-window layers stay on the root: dimmers,
+the menus' blurred backdrop, curtains, the movie and its bars, and the sphere
+grid. `Ui.Safe(root)` finds the box for code that is handed the root. Full-
+screen dialogs (the PC menu, Saves) make their own box inside their dimmer with
+`SafeArea.Create`. World-anchored marks (damage numbers, target hands) stay on
+the root, because they follow the 3D picture.
+
 Use Esc or pad View for the PC menu, F10 to go directly to Settings, V for
 the field menu, and B / Start for the separate cutscene pause. Arrow keys
 and Enter or D-pad and pad confirm navigate the PC menu. Mouse and touch
@@ -386,8 +397,8 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
   screen the owner reported (2026-12-03) is not proven: that session's log is
   gone, and theirs came right after a softlock that lane N2 has since fixed.
 - **Layout.** Everything anchored to the screen sits in
-  `Battle/BattleLayout.Container` (an element named `battle-safe` that fills the
-  panel). A safe area for wide and narrow screens only has to size that element.
+  `Battle/BattleLayout.Container` (an element named `battle-safe`), which fills
+  the UI safe area (below).
 
 Player check: `--selftest-battle-ui --devsave=7 [--battle=F,G,N]` fights a
 battle to its end and checks the bar, the names and the results;

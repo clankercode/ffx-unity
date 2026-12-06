@@ -57,7 +57,7 @@ namespace FFXU.Runtime.UI.Cloister
             _onRowSelect = OnRowSelect;
             _tapConfirm = (scan, updates) => _host?.TapUpdates(scan, updates);
 
-            _panel = Ui.Panel(root, "cloister-offer", 560);
+            _panel = Ui.Panel(Ui.Safe(root), "cloister-offer", 560); // lane B11
             Ui.Center(_panel);
             _panel.style.top = 28;
             _panel.pickingMode = PickingMode.Position;
@@ -80,7 +80,7 @@ namespace FFXU.Runtime.UI.Cloister
 
             Ui.Show(_panel, false);
 
-            _statusNotice = Ui.Label(root, "pc-speed-notice");
+            _statusNotice = Ui.Label(Ui.Safe(root), "pc-speed-notice");
             _statusNotice.name = "cloister-status";
             _statusNotice.pickingMode = PickingMode.Ignore;
             _statusNotice.style.position = Position.Absolute;

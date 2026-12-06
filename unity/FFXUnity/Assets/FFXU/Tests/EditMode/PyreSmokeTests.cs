@@ -257,6 +257,566 @@ namespace FFXU.Tests
             Assert.That(json, Does.Contain("\"ClassicPyreflies\": true").Or.Contain("\"ClassicPyreflies\":true"), "it is saved with the settings");
         }
 
+        [Test]
+        public void PlacedFliesBuildTrailAndLightMeshWithZeroAllocations()
+        {
+            Assert.That(PyreSmoke.BurstMaxVertices + PyreSmoke.PlacedMaxVertices, Is.EqualTo(PyreSmoke.MaxVertices));
+            Assert.That(PyreSmoke.MaxVertices, Is.LessThanOrEqualTo(65535), "16-bit indices");
+            var go = new GameObject("PyreSmokeTests placed camera");
+            var smoke = new PyreSmoke(null);
+            try
+            {
+                var camera = go.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(new Vector3(0, 5, -50), Quaternion.identity);
+                var tick = new EffectContext(1f / 60f, 0, null, camera, true, null, Matrix4x4.identity);
+
+                var handles = new PyreSmoke.PlacedFlyHandle[6];
+                for (int i = 0; i < handles.Length; i++)
+                {
+                    handles[i] = smoke.SpawnPlaced(
+                        new Vector3(-10 + i * 4f, 4f, 0f),
+                        light: 0.85f,
+                        scale: 1.5f,
+                        seed: (uint)(100 + i * 37),
+                        history: 0.8f,
+                        group: 0x15D,
+                        heroBoost: i == 0 ? 1.25f : 1f);
+                    Assert.That(handles[i].IsValid, Is.True);
+                }
+
+                // Seed mid-life trail on fly 0 and confirm immediate trail + light geometry before any dt step.
+                var seedPts = new Vector3[8];
+                for (int k = 0; k < seedPts.Length; k++)
+                    seedPts[k] = new Vector3(-10f - k * 0.4f, 4f - k * 0.2f, 0f);
+                smoke.SeedPlacedTrail(handles[0], seedPts, seedPts.Length, 0.85f, 0.6f);
+                smoke.FlushForTest(camera, gamma: true);
+
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(6));
+                Assert.That(smoke.Showing, Is.EqualTo(0), "placed flies must not affect death burst Showing");
+                Assert.That(smoke.Started, Is.EqualTo(0), "placed flies must not affect death burst Started");
+                Assert.That(smoke.FromBody, Is.EqualTo(0), "placed flies must not affect death burst FromBody");
+                Assert.That(smoke.Vertices, Is.GreaterThan(handles.Length * 4), "seeded trail plus light quads");
+                Assert.That(smoke.Indices, Is.GreaterThan(handles.Length * 6));
+                Assert.That(smoke.Vertices, Is.LessThanOrEqualTo(PyreSmoke.MaxVertices));
+                Assert.That(smoke.Indices, Is.LessThanOrEqualTo(PyreSmoke.MaxIndices));
+
+                // Advance all placed flies along smooth curves.
+                float t = 0f;
+                for (int step = 0; step < 30; step++)
+                {
+                    t += 1f / 60f;
+                    smoke.Tick(null, tick);
+                    for (int i = 0; i < handles.Length; i++)
+                    {
+                        var pos = new Vector3(-10 + i * 4f + Mathf.Sin(t * 2f + i) * 2f, 4f + t * 3f, Mathf.Cos(t * 1.5f + i));
+                        smoke.UpdatePlaced(handles[i], pos, 0.85f, 1.5f, 1f / 60f);
+                    }
+                    smoke.FlushForTest(camera, gamma: true);
+                }
+                Assert.That(smoke.Vertices, Is.GreaterThan(handles.Length * 16), "all placed flies grew smoke ribbons");
+
+                // Steady-state update + tick + mesh build/upload must allocate zero GC memory.
+                FFXU.Tests.Allocations.None("placed flies steady-state frame", () =>
+                {
+                    t += 1f / 60f;
+                    smoke.Tick(null, tick);
+                    for (int i = 0; i < handles.Length; i++)
+                    {
+                        var pos = new Vector3(-10 + i * 4f + Mathf.Sin(t * 2f + i) * 2f, 4f + t * 3f, Mathf.Cos(t * 1.5f + i));
+                        smoke.UpdatePlaced(handles[i], pos, 0.85f, 1.5f, 1f / 60f);
+                    }
+                    smoke.NotePlacedContext(camera, gamma: true);
+                    smoke.FlushForTest(camera, gamma: true);
+                });
+            }
+            finally { smoke.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void PlacedFlyFixedStepTrailFreezesOnPauseReleasesCleanlyAndCullsBehindCamera()
+        {
+            var go = new GameObject("PyreSmokeTests pause camera");
+            var smoke = new PyreSmoke(null);
+            try
+            {
+                var camera = go.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(new Vector3(0, 0, -40), Quaternion.identity);
+                var stepCtx = new EffectContext(1f / 60f, 0, null, camera, true, null, Matrix4x4.identity);
+                var pauseCtx = new EffectContext(0f, 0, null, camera, true, null, Matrix4x4.identity);
+
+                var h = smoke.SpawnPlaced(new Vector3(0, 0, 0), 0.9f, 1.6f, 42u, history: 0.75f, group: 7);
+                for (int i = 1; i <= 30; i++)
+                {
+                    smoke.Tick(null, stepCtx);
+                    smoke.UpdatePlaced(h, new Vector3(i * 0.15f, i * 0.08f, 0f), 0.9f, 1.6f, 1f / 60f);
+                }
+                smoke.FlushForTest(camera, gamma: true);
+
+                var pos0 = new List<Vector3>(); var a0 = new List<Vector4>(); var b0 = new List<Vector4>(); var c0 = new List<Vector2>(); var idx0 = new List<ushort>();
+                var pos1 = new List<Vector3>(); var a1 = new List<Vector4>(); var b1 = new List<Vector4>(); var c1 = new List<Vector2>(); var idx1 = new List<ushort>();
+                smoke.SnapshotMeshForTest(pos0, a0, b0, c0, idx0);
+                Assert.That(pos0.Count, Is.GreaterThan(10));
+
+                // Pause (dt == 0): repeated ticks/updates keep the mesh bit-for-bit frozen.
+                for (int i = 0; i < 10; i++)
+                {
+                    smoke.Tick(null, pauseCtx);
+                    smoke.UpdatePlaced(h, new Vector3(30 * 0.15f, 30 * 0.08f, 0f), 0.9f, 1.6f, 0f);
+                    smoke.FlushForTest(camera, gamma: true);
+                }
+                smoke.SnapshotMeshForTest(pos1, a1, b1, c1, idx1);
+                Assert.That(pos1, Is.EqualTo(pos0), "positions freeze when paused");
+                Assert.That(a1, Is.EqualTo(a0), "ribbon attributes freeze when paused");
+                Assert.That(b1, Is.EqualTo(b0));
+                Assert.That(c1, Is.EqualTo(c0));
+                Assert.That(idx1, Is.EqualTo(idx0));
+
+                // ReleasePlaced smoothly fades light and dissolves trail, then frees the slot.
+                smoke.ReleasePlaced(h);
+                smoke.Tick(null, stepCtx);
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(1), "released fly stays alive while fading");
+                var tick30 = new EffectContext(1f / 30f, 0, null, camera, true, null, Matrix4x4.identity);
+                int frames = 0;
+                while (smoke.PlacedShowing > 0 && frames < 120) { smoke.Tick(null, tick30); frames++; }
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(0), "released fly deactivates after fade + history");
+                Assert.That(frames / 30f, Is.InRange(0.75f, 1.5f));
+
+                // Fly behind the camera emits zero geometry.
+                smoke.SpawnPlaced(new Vector3(0, 0, -60), 1.0f, 2.0f, 99u, history: 0.75f, group: 7);
+                smoke.FlushForTest(camera, gamma: true);
+                Assert.That(smoke.Vertices, Is.EqualTo(0), "behind-camera placed fly is culled");
+                Assert.That(smoke.Indices, Is.EqualTo(0));
+            }
+            finally { smoke.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void ClearPlacedPreservesActiveDeathBurstsAndDeathBurstOutputIsIdentical()
+        {
+            var go = new GameObject("PyreSmokeTests invariance camera");
+            var baseline = new PyreSmoke(null);
+            var combined = new PyreSmoke(null);
+            try
+            {
+                var camera = go.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(new Vector3(0, 5, -75), Quaternion.identity);
+                var tick = new EffectContext(1f / 60f, 0, null, camera, true, null, Matrix4x4.identity);
+
+                // Baseline: death burst alone.
+                baseline.Play(new Vector3(4, 2, 0), 9f, 7777u, 0, 1.4f);
+                baseline.Tick(null, tick);
+                var basePos = new List<Vector3>(); var baseA = new List<Vector4>(); var baseB = new List<Vector4>(); var baseC = new List<Vector2>(); var baseIdx = new List<ushort>();
+                baseline.SnapshotMeshForTest(basePos, baseA, baseB, baseC, baseIdx);
+                Assert.That(basePos.Count, Is.GreaterThan(100));
+
+                // Combined: exact same death burst + placed flies in two groups.
+                combined.Play(new Vector3(4, 2, 0), 9f, 7777u, 0, 1.4f);
+                var h1 = combined.SpawnPlaced(new Vector3(-12, 8, 5), 0.9f, 1.5f, 11u, group: 0x15D);
+                var h2 = combined.SpawnPlaced(new Vector3(12, 8, 5), 0.9f, 1.5f, 22u, group: 0x200);
+                combined.UpdatePlaced(h1, new Vector3(-11.5f, 8.2f, 5f), 0.9f, 1.5f, 1f / 60f);
+                combined.UpdatePlaced(h2, new Vector3(12.5f, 8.2f, 5f), 0.9f, 1.5f, 1f / 60f);
+                combined.FlushForTest(camera, gamma: true);
+                Assert.That(combined.PlacedShowing, Is.EqualTo(2));
+                Assert.That(combined.Vertices, Is.GreaterThan(basePos.Count), "placed flies add geometry alongside burst");
+
+                // ClearPlaced(0x15D) removes only group 0x15D; group 0x200 and the death burst stay alive.
+                combined.ClearPlaced(0x15D);
+                Assert.That(combined.PlacedShowing, Is.EqualTo(1));
+                Assert.That(combined.Showing, Is.EqualTo(1), "ClearPlaced must never touch death bursts");
+
+                // Clear remaining placed group and step combined identically to baseline -> bit-for-bit identical output.
+                combined.ClearPlaced(0x200);
+                Assert.That(combined.PlacedShowing, Is.EqualTo(0));
+                Assert.That(combined.Showing, Is.EqualTo(1));
+                combined.Tick(null, tick);
+
+                var combPos = new List<Vector3>(); var combA = new List<Vector4>(); var combB = new List<Vector4>(); var combC = new List<Vector2>(); var combIdx = new List<ushort>();
+                combined.SnapshotMeshForTest(combPos, combA, combB, combC, combIdx);
+
+                Assert.That(combPos.Count, Is.EqualTo(basePos.Count), "identical vertex count");
+                Assert.That(combIdx.Count, Is.EqualTo(baseIdx.Count), "identical index count");
+                for (int i = 0; i < basePos.Count; i++)
+                {
+                    Assert.That(combPos[i], Is.EqualTo(basePos[i]), $"pos[{i}]");
+                    Assert.That(combA[i], Is.EqualTo(baseA[i]), $"a[{i}]");
+                    Assert.That(combB[i], Is.EqualTo(baseB[i]), $"b[{i}]");
+                    Assert.That(combC[i], Is.EqualTo(baseC[i]), $"c[{i}]");
+                }
+                for (int i = 0; i < baseIdx.Count; i++)
+                    Assert.That(combIdx[i], Is.EqualTo(baseIdx[i]), $"idx[{i}]");
+                Assert.That(combined.Started, Is.EqualTo(baseline.Started));
+                Assert.That(combined.FromBody, Is.EqualTo(baseline.FromBody));
+                Assert.That(combined.Showing, Is.EqualTo(baseline.Showing));
+            }
+            finally { baseline.Dispose(); combined.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void PlacedFlyRejectsStaleHandlesAfterReleaseAndClearAndCullsNanSafely()
+        {
+            var go = new GameObject("PyreSmokeTests stale+nan camera");
+            var smoke = new PyreSmoke(null);
+            try
+            {
+                var camera = go.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(new Vector3(0, 0, -40), Quaternion.identity);
+                var tick60 = new EffectContext(1f / 60f, 0, null, camera, true, null, Matrix4x4.identity);
+                var tick30 = new EffectContext(1f / 30f, 0, null, camera, true, null, Matrix4x4.identity);
+
+                static bool Finite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+                static void AssertAllFinite(List<Vector3> pos, List<Vector4> a, List<Vector4> b, List<Vector2> c)
+                {
+                    for (int i = 0; i < pos.Count; i++)
+                    {
+                        Assert.That(Finite(pos[i].x) && Finite(pos[i].y) && Finite(pos[i].z), Is.True, $"pos[{i}] finite");
+                        Assert.That(Finite(a[i].x) && Finite(a[i].y) && Finite(a[i].z) && Finite(a[i].w), Is.True, $"a[{i}] finite");
+                        Assert.That(Finite(b[i].x) && Finite(b[i].y) && Finite(b[i].z) && Finite(b[i].w), Is.True, $"b[{i}] finite");
+                        Assert.That(Finite(c[i].x) && Finite(c[i].y), Is.True, $"c[{i}] finite");
+                    }
+                }
+
+                // 1. Stale generation rejection after ReleasePlaced finishes and the slot is re-allocated.
+                var h1 = smoke.SpawnPlaced(new Vector3(0, 0, 0), 0.9f, 1.5f, 10u, history: 0.4f, group: 0x15D);
+                Assert.That(h1.IsValid, Is.True);
+                smoke.ReleasePlaced(h1);
+                int guard = 0;
+                while (smoke.PlacedShowing > 0 && guard++ < 120) smoke.Tick(null, tick30);
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(0));
+
+                var h2 = smoke.SpawnPlaced(new Vector3(2, 1, 0), 0.85f, 1.5f, 20u, history: 0.4f, group: 0x15D);
+                Assert.That(h2.IsValid, Is.True);
+                Assert.That(h2.Index, Is.EqualTo(h1.Index), "released slot is reused");
+                Assert.That(h2.Generation, Is.Not.EqualTo(h1.Generation), "reused slot advances generation");
+                Assert.That(h2, Is.Not.EqualTo(h1));
+
+                for (int i = 1; i <= 4; i++)
+                    smoke.UpdatePlaced(h2, new Vector3(2f + i * 0.2f, 1f + i * 0.1f, 0f), 0.85f, 1.5f, 1f / 60f);
+                smoke.FlushForTest(camera, gamma: true);
+
+                var posA = new List<Vector3>(); var aA = new List<Vector4>(); var bA = new List<Vector4>(); var cA = new List<Vector2>(); var idxA = new List<ushort>();
+                var posB = new List<Vector3>(); var aB = new List<Vector4>(); var bB = new List<Vector4>(); var cB = new List<Vector2>(); var idxB = new List<ushort>();
+                smoke.SnapshotMeshForTest(posA, aA, bA, cA, idxA);
+                Assert.That(posA.Count, Is.GreaterThan(4));
+
+                // Stale h1 calls must be silently ignored and never alter or release h2.
+                var staleSeed = new[] { new Vector3(90, 90, 0), new Vector3(85, 85, 0) };
+                smoke.UpdatePlaced(h1, new Vector3(99, 99, 0), 0.05f, 6f, 1f / 60f);
+                smoke.SeedPlacedTrail(h1, staleSeed, staleSeed.Length, 0.1f);
+                smoke.ReleasePlaced(h1);
+                smoke.FlushForTest(camera, gamma: true);
+                smoke.SnapshotMeshForTest(posB, aB, bB, cB, idxB);
+                Assert.That(posB, Is.EqualTo(posA), "stale handle after ReleasePlaced cannot mutate re-allocated slot");
+                Assert.That(aB, Is.EqualTo(aA));
+                Assert.That(bB, Is.EqualTo(bA));
+                Assert.That(cB, Is.EqualTo(cA));
+                Assert.That(idxB, Is.EqualTo(idxA));
+                for (int i = 0; i < 60; i++) smoke.Tick(null, tick30);
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(1), "stale ReleasePlaced must not release h2");
+
+                // 2. Stale generation rejection after ClearPlaced and re-allocation of the same slot.
+                smoke.ClearPlaced(0x15D);
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(0));
+                var h3 = smoke.SpawnPlaced(new Vector3(-3, 2, 0), 0.8f, 1.4f, 30u, history: 0.4f, group: 0x15D);
+                Assert.That(h3.Index, Is.EqualTo(h2.Index), "cleared slot is reused");
+                Assert.That(h3.Generation, Is.Not.EqualTo(h2.Generation), "cleared slot advances generation");
+
+                for (int i = 1; i <= 4; i++)
+                    smoke.UpdatePlaced(h3, new Vector3(-3f + i * 0.2f, 2f + i * 0.1f, 0f), 0.8f, 1.4f, 1f / 60f);
+                smoke.FlushForTest(camera, gamma: true);
+                smoke.SnapshotMeshForTest(posA, aA, bA, cA, idxA);
+
+                smoke.UpdatePlaced(h2, new Vector3(-99, 99, 0), 0.05f, 5f, 1f / 60f);
+                smoke.ReleasePlaced(h2);
+                smoke.FlushForTest(camera, gamma: true);
+                smoke.SnapshotMeshForTest(posB, aB, bB, cB, idxB);
+                Assert.That(posB, Is.EqualTo(posA), "stale handle after ClearPlaced cannot mutate re-allocated slot");
+                Assert.That(idxB, Is.EqualTo(idxA));
+                for (int i = 0; i < 60; i++) smoke.Tick(null, tick30);
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(1), "stale ReleasePlaced after ClearPlaced must not release h3");
+
+                // 3. NaN / Infinity positions passed to UpdatePlaced are safely culled and never corrupt the mesh.
+                smoke.ClearPlaced();
+                var hNan = smoke.SpawnPlaced(new Vector3(0, 0, 0), 0.9f, 1.5f, 77u, history: 0.5f, group: 0x15D);
+                for (int i = 1; i <= 6; i++)
+                    smoke.UpdatePlaced(hNan, new Vector3(i * 0.25f, i * 0.1f, 0f), 0.9f, 1.5f, 1f / 60f);
+                smoke.FlushForTest(camera, gamma: true);
+                Assert.That(smoke.Vertices, Is.GreaterThan(8));
+
+                smoke.UpdatePlaced(hNan, new Vector3(float.NaN, 0f, 0f), 0.9f, 1.5f, 1f / 60f);
+                smoke.FlushForTest(camera, gamma: true);
+                Assert.That(smoke.Vertices, Is.EqualTo(0), "NaN placed fly emits zero vertices");
+                Assert.That(smoke.Indices, Is.EqualTo(0));
+
+                // A valid sibling fly still renders cleanly alongside a NaN / Infinity fly, with all finite vertices.
+                var hGood = smoke.SpawnPlaced(new Vector3(4, 1, 0), 0.9f, 1.5f, 88u, history: 0.5f, group: 0x15D);
+                for (int i = 1; i <= 5; i++)
+                {
+                    smoke.Tick(null, tick60);
+                    smoke.UpdatePlaced(hGood, new Vector3(4f + i * 0.2f, 1f + i * 0.1f, 0f), 0.9f, 1.5f, 1f / 60f);
+                }
+                smoke.FlushForTest(camera, gamma: true);
+                smoke.SnapshotMeshForTest(posA, aA, bA, cA, idxA);
+                Assert.That(posA.Count, Is.GreaterThan(8), "sibling fly renders cleanly");
+                AssertAllFinite(posA, aA, bA, cA);
+
+                // Infinity along camera forward is culled safely too.
+                smoke.UpdatePlaced(hNan, new Vector3(0f, 0f, float.PositiveInfinity), 0.9f, 1.5f, 1f / 60f);
+                smoke.FlushForTest(camera, gamma: true);
+                smoke.SnapshotMeshForTest(posB, aB, bB, cB, idxB);
+                Assert.That(posB.Count, Is.EqualTo(posA.Count), "Infinity placed fly is culled without adding bad geometry");
+                AssertAllFinite(posB, aB, bB, cB);
+
+                // Recovering hNan to finite positions keeps every vertex finite.
+                for (int i = 1; i <= 5; i++)
+                {
+                    smoke.Tick(null, tick60);
+                    smoke.UpdatePlaced(hNan, new Vector3(-2f + i * 0.2f, i * 0.1f, 0f), 0.9f, 1.5f, 1f / 60f);
+                }
+                smoke.FlushForTest(camera, gamma: true);
+                smoke.SnapshotMeshForTest(posB, aB, bB, cB, idxB);
+                Assert.That(posB.Count, Is.GreaterThan(posA.Count), "recovered fly resumes rendering cleanly");
+                AssertAllFinite(posB, aB, bB, cB);
+
+                // 4. NaN / Infinity scalar parameters (light, scale, history) never leak non-finite vertices.
+                var hBadParams = smoke.SpawnPlaced(new Vector3(1, 2, 0), float.NaN, float.PositiveInfinity, 123u, history: float.NaN, group: 0x15D);
+                smoke.UpdatePlaced(hBadParams, new Vector3(1.2f, 2.1f, 0f), 0.8f, float.NaN, 1f / 60f);
+                smoke.FlushForTest(camera, gamma: true);
+                smoke.SnapshotMeshForTest(posB, aB, bB, cB, idxB);
+                AssertAllFinite(posB, aB, bB, cB);
+            }
+            finally { smoke.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void DeathBurstMeshMatchesIndependentPyreFlightMathAndCoexistsWithPlacedFlies()
+        {
+            var go = new GameObject("PyreSmokeTests independent camera");
+            var smoke = new PyreSmoke(null);
+            try
+            {
+                var camera = go.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(new Vector3(0, 5, -75), Quaternion.identity);
+                Vector3 burstCentre = new Vector3(4, 2, 0);
+                const float burstRadius = 9f;
+                const uint burstSeed = 7777u;
+                const float burstTime0 = 0.25f;
+                const float dt = 1f / 60f;
+                var tick = new EffectContext(dt, 0, null, camera, true, null, Matrix4x4.identity);
+
+                // Independently compute expected primitives from PyreFlight for this exact burst.
+                float tEval = burstTime0 + dt;
+                int expectedVertices = tEval < PyreFlight.Flash ? 4 : 0;
+                int expectedIndices = tEval < PyreFlight.Flash ? 6 : 0;
+                int expectedLights = 0;
+                var expectedHeadCentres = new List<Vector3>();
+                var agesScratch = new float[PyreFlight.MaxSamples];
+                for (int i = 0; i < PyreSmoke.Flies; i++)
+                {
+                    float u = PyreFlight.Rand(burstSeed, (uint)i, 90) * 2 - 1;
+                    float phi = PyreFlight.Rand(burstSeed, (uint)i, 91) * 2 * Mathf.PI;
+                    float s = Mathf.Sqrt(1 - u * u);
+                    float r = burstRadius * 0.7f * Mathf.Pow(PyreFlight.Rand(burstSeed, (uint)i, 92), 0.33f);
+                    var start = burstCentre + r * new Vector3(s * Mathf.Cos(phi), u * 0.8f, s * Mathf.Sin(phi));
+                    var fly = PyreFlight.Make(burstCentre, burstRadius, start, burstSeed, i, PyreSmoke.Flies);
+                    float age = tEval - fly.Delay;
+                    if (age <= 0f) continue;
+                    int n = PyreFlight.TrailAges(age, fly.Life, agesScratch);
+                    if (n >= 2)
+                    {
+                        expectedVertices += 2 * n;
+                        expectedIndices += 6 * (n - 1);
+                    }
+                    if (PyreFlight.Light(fly, age) > 0f)
+                    {
+                        expectedVertices += 4;
+                        expectedIndices += 6;
+                        expectedLights++;
+                        expectedHeadCentres.Add(PyreFlight.Head(fly, burstCentre, burstRadius, age));
+                    }
+                }
+
+                smoke.Play(burstCentre, burstRadius, burstSeed, 0, burstTime0);
+                smoke.Tick(null, tick);
+                var pos = new List<Vector3>(); var a = new List<Vector4>(); var b = new List<Vector4>(); var c = new List<Vector2>(); var idx = new List<ushort>();
+                smoke.SnapshotMeshForTest(pos, a, b, c, idx);
+
+                Assert.That(smoke.Vertices, Is.EqualTo(expectedVertices), "exact vertex count from independent PyreFlight math");
+                Assert.That(smoke.Indices, Is.EqualTo(expectedIndices), "exact index count from independent PyreFlight math");
+                Assert.That(smoke.MostLights, Is.EqualTo(expectedLights));
+                // First quad is the flash (a.w == 2) centred at burstCentre.
+                Assert.That(a[0].w, Is.EqualTo(2f));
+                Vector3 flashCentre = (pos[0] + pos[1] + pos[2] + pos[3]) * 0.25f;
+                Assert.That(Vector3.Distance(flashCentre, burstCentre), Is.LessThan(1e-3f));
+
+                // Extract light quads (a.w == 1) and verify each matches its independent PyreFlight.Head position.
+                var foundHeads = new List<Vector3>();
+                for (int v = 0; v + 3 < pos.Count; v += 2)
+                {
+                    if (a[v].w == 1f)
+                    {
+                        foundHeads.Add((pos[v] + pos[v + 1] + pos[v + 2] + pos[v + 3]) * 0.25f);
+                        v += 2;
+                    }
+                }
+                Assert.That(foundHeads.Count, Is.EqualTo(expectedHeadCentres.Count));
+                for (int i = 0; i < expectedHeadCentres.Count; i++)
+                    Assert.That(Vector3.Distance(foundHeads[i], expectedHeadCentres[i]), Is.LessThan(1e-3f), $"light quad {i} matches PyreFlight.Head");
+
+                // Coexistence: spawn placed flies alongside the active death burst and tick both for several frames.
+                var h = smoke.SpawnPlaced(new Vector3(-15, 6, 0), 0.9f, 1.6f, 55u, group: 0x15D);
+                for (int step = 1; step <= 8; step++)
+                {
+                    smoke.Tick(null, tick);
+                    smoke.UpdatePlaced(h, new Vector3(-15f + step * 0.25f, 6f + step * 0.1f, 0f), 0.9f, 1.6f, dt);
+                    smoke.FlushForTest(camera, gamma: true);
+                }
+                Assert.That(smoke.Showing, Is.EqualTo(1), "burst stays active alongside placed flies");
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(1));
+                Assert.That(smoke.Started, Is.EqualTo(1), "placed flies do not alter Started");
+                smoke.ClearPlaced(0x15D);
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(0));
+                Assert.That(smoke.Showing, Is.EqualTo(1), "ClearPlaced preserves active burst");
+            }
+            finally { smoke.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void PlacedPoolFullEvictsPredictablyAndMaxLoadFitsInMeshBuffers()
+        {
+            var go = new GameObject("PyreSmokeTests pool full camera");
+            var smoke = new PyreSmoke(null);
+            try
+            {
+                var camera = go.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(new Vector3(0, 5, -90), Quaternion.identity);
+                var tick = new EffectContext(1f / 30f, 0, null, camera, true, null, Matrix4x4.identity);
+
+                var handles = new PyreSmoke.PlacedFlyHandle[PyreSmoke.MaxPlaced];
+                for (int i = 0; i < PyreSmoke.MaxPlaced; i++)
+                {
+                    int grp = i < 64 ? 1 : 2;
+                    handles[i] = smoke.SpawnPlaced(new Vector3(-30f + (i % 16) * 4f, (i / 16) * 2f, 0f), 0.85f, 1.4f, (uint)(1000 + i), history: 0.7f, group: grp);
+                    Assert.That(handles[i].IsValid, Is.True);
+                }
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(PyreSmoke.MaxPlaced));
+
+                // Age slot 5 (group 1) slightly more than others, and release slot 100 (group 2).
+                smoke.UpdatePlaced(handles[5], new Vector3(-10f, 0f, 0f), 0.85f, 1.4f, 0.5f);
+                smoke.ReleasePlaced(handles[100]);
+                smoke.Tick(null, tick);
+
+                // Spawning #129 must evict the releasing slot (100) first.
+                var h129 = smoke.SpawnPlaced(new Vector3(0, 10, 0), 0.9f, 1.5f, 9991u, history: 0.7f, group: 1);
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(PyreSmoke.MaxPlaced));
+                Assert.That(h129.Index, Is.EqualTo(handles[100].Index), "releasing slot evicted before active slots");
+                Assert.That(h129.Generation, Is.Not.EqualTo(handles[100].Generation));
+
+                // Spawning #130 for group 1 (no releasing slots left) must evict the oldest same-group slot (5).
+                var h130 = smoke.SpawnPlaced(new Vector3(2, 10, 0), 0.9f, 1.5f, 9992u, history: 0.7f, group: 1);
+                Assert.That(smoke.PlacedShowing, Is.EqualTo(PyreSmoke.MaxPlaced));
+                Assert.That(h130.Index, Is.EqualTo(handles[5].Index), "oldest same-group slot evicted when no releasing slots remain");
+                Assert.That(h130.Generation, Is.Not.EqualTo(handles[5].Generation));
+                handles[100] = h129;
+                handles[5] = h130;
+
+                // Worst-case combined load: 8 active full-trail death bursts + 128 active full-trail placed flies.
+                for (int k = 0; k < PyreSmoke.Bursts; k++)
+                    smoke.Play(new Vector3(k * 15f - 50f, -8f, 0f), 9f, (uint)(k * 7919 + 3), 0, 2.5f);
+                for (int step = 1; step <= 30; step++)
+                {
+                    smoke.Tick(null, tick);
+                    for (int i = 0; i < handles.Length; i++)
+                        smoke.UpdatePlaced(handles[i], new Vector3(-30f + (i % 16) * 4f + step * 0.1f, (i / 16) * 2f + step * 0.05f, 0f), 0.85f, 1.4f, 1f / 30f);
+                }
+                smoke.FlushForTest(camera, gamma: true);
+
+                Assert.That(smoke.Vertices, Is.GreaterThan(PyreSmoke.BurstMaxVertices / 2));
+                Assert.That(smoke.Vertices, Is.LessThanOrEqualTo(PyreSmoke.MaxVertices));
+                Assert.That(smoke.Indices, Is.LessThanOrEqualTo(PyreSmoke.MaxIndices));
+                Assert.That(smoke.Vertices, Is.LessThanOrEqualTo(65535));
+            }
+            finally { smoke.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void DeferredBuildRunsOncePerFrameIgnoresOtherCamerasAndSkipsUnchangedPause()
+        {
+            var mainGo = new GameObject("PyreSmokeTests main cam");
+            var otherGo = new GameObject("PyreSmokeTests other cam");
+            var smoke = new PyreSmoke(null);
+            var prevSandbox = PyreSmoke.SandboxCamera;
+            try
+            {
+                var mainCam = mainGo.AddComponent<Camera>();
+                mainCam.transform.SetPositionAndRotation(new Vector3(0, 5, -50), Quaternion.identity);
+                var otherCam = otherGo.AddComponent<Camera>();
+                otherCam.transform.SetPositionAndRotation(new Vector3(20, 10, -50), Quaternion.identity);
+                PyreSmoke.SandboxCamera = mainCam;
+
+                var runCtx = new EffectContext(1f / 60f, 0, null, mainCam, true, null, Matrix4x4.identity);
+                var pauseCtx = new EffectContext(0f, 0, null, mainCam, true, null, Matrix4x4.identity);
+
+                var h = smoke.SpawnPlaced(new Vector3(0, 5, 0), 0.9f, 1.5f, 77u, history: 0.7f, group: 0x15D);
+                for (int i = 1; i <= 5; i++)
+                {
+                    smoke.Tick(null, runCtx);
+                    smoke.UpdatePlaced(h, new Vector3(i * 0.2f, 5f + i * 0.1f, 0f), 0.9f, 1.5f, 1f / 60f);
+                    smoke.NotePlacedContext(mainCam, gamma: true);
+                }
+                Assert.That(smoke.Builds, Is.EqualTo(0), "deferred path does not build inside Tick while placed flies live");
+
+                // A secondary/capture camera must not trigger Build or clear the dirty flag.
+                smoke.EnqueueForTest(otherCam);
+                Assert.That(smoke.Builds, Is.EqualTo(0), "non-Classic/Sandbox camera must never build");
+
+                // Main camera triggers exactly one Build even if Enqueue fires twice in one frame.
+                smoke.EnqueueForTest(mainCam);
+                Assert.That(smoke.Builds, Is.EqualTo(1));
+                Assert.That(smoke.Indices, Is.GreaterThan(6));
+                smoke.EnqueueForTest(mainCam);
+                Assert.That(smoke.Builds, Is.EqualTo(1), "second Enqueue in same frame must not rebuild");
+
+                // Paused (dt == 0) with unchanged fly & stationary camera: Build is skipped while frozen mesh remains ready.
+                Vector3 pausedPos = new Vector3(5 * 0.2f, 5f + 5 * 0.1f, 0f);
+                int pausedIndices = smoke.Indices;
+                for (int i = 0; i < 6; i++)
+                {
+                    smoke.Tick(null, pauseCtx);
+                    smoke.UpdatePlaced(h, pausedPos, 0.9f, 1.5f, 0f);
+                    smoke.NotePlacedContext(mainCam, gamma: true);
+                    smoke.EnqueueForTest(mainCam);
+                }
+                Assert.That(smoke.Builds, Is.EqualTo(1), "unchanged paused frames skip redundant CPU mesh rebuilds");
+                Assert.That(smoke.Indices, Is.EqualTo(pausedIndices), "frozen mesh stays populated for drawing");
+
+                // Camera moves while still paused -> billboards must rebuild once, then skip again.
+                mainCam.transform.position = new Vector3(2, 5, -50);
+                smoke.Tick(null, pauseCtx);
+                smoke.UpdatePlaced(h, pausedPos, 0.9f, 1.5f, 0f);
+                smoke.NotePlacedContext(mainCam, gamma: true);
+                smoke.EnqueueForTest(mainCam);
+                Assert.That(smoke.Builds, Is.EqualTo(2), "camera move while paused triggers billboard rebuild");
+                smoke.Tick(null, pauseCtx);
+                smoke.UpdatePlaced(h, pausedPos, 0.9f, 1.5f, 0f);
+                smoke.NotePlacedContext(mainCam, gamma: true);
+                smoke.EnqueueForTest(mainCam);
+                Assert.That(smoke.Builds, Is.EqualTo(2), "once rebuilt for new paused camera pose, subsequent paused frames skip again");
+
+                // ClearPlaced leaves zero stale indices and never rebuilds an empty mesh.
+                smoke.ClearPlaced(0x15D);
+                smoke.EnqueueForTest(mainCam);
+                Assert.That(smoke.Indices, Is.EqualTo(0));
+                Assert.That(smoke.Builds, Is.EqualTo(2));
+            }
+            finally
+            {
+                PyreSmoke.SandboxCamera = prevSandbox;
+                smoke.Dispose();
+                UnityEngine.Object.DestroyImmediate(mainGo);
+                UnityEngine.Object.DestroyImmediate(otherGo);
+            }
+        }
+
         private static byte[] Words(params uint[] words)
         {
             var bytes = new byte[words.Length * 4];
