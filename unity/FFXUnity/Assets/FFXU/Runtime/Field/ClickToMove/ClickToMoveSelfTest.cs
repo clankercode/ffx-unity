@@ -189,6 +189,7 @@ namespace FFXU.Runtime.Field.ClickToMove
 
             // ---- Review stage C: clicks over FFXU and game UI never start a walk ------------------------------------
             {
+                yield return WaitCameraStill(4.0);
                 var cam0 = StateView3D.ClassicCamera!;
                 Vector2 uiScreen = default;
                 bool foundUi = FindVisibleFloorTarget(host, cam0, ctrl, ctrl.Nav, PlayerPos(host), 35f, 180f, requireDetour: false, maxDeltaY: 12f, out uiScreen, out _, out _)
@@ -213,8 +214,13 @@ namespace FFXU.Runtime.Field.ClickToMove
                     yield break;
                 }
                 // control: the same point walks with nothing open
+                int walksBefore = ctrl.WalksStarted;
                 yield return ClickScreen(uiScreen);
-                if (!ctrl.IsWalking) { Finish(false, $"review C: the control click didn't walk ({ctrl.DescribePointerGate(uiScreen)})"); yield break; }
+                if (!ctrl.IsWalking)
+                {
+                    Finish(false, $"review C: the control click didn't walk (walks {ctrl.WalksStarted - walksBefore}, last stop {ctrl.LastStopReason}; {ctrl.DescribePointerGate(uiScreen)})");
+                    yield break;
+                }
                 ctrl.StopWalk(WalkCancelReason.KeyInput);
                 yield return WaitFrames(3);
 
@@ -397,6 +403,9 @@ namespace FFXU.Runtime.Field.ClickToMove
             Debug.Log(FormattableString.Invariant($"ffx click-move test: stage 1 arrived (rem={remainFar:F1}u, clicksLeaked=0)"));
 
             // ---- Stage 2: Point behind a wall / corner detour -------------------------------------------------------
+            // The game's camera keeps turning after a walk; a point picked on a moving camera lands somewhere else
+            // (the review saw a dry pick become the lagoon floor two frames later), so wait for it to hold still.
+            yield return WaitCameraStill(4.0);
             cam = StateView3D.ClassicCamera!;
             bool foundTrueDetour = FindVisibleFloorTarget(host, cam, ctrl, ctrl.Nav, PlayerPos(host), 22f, 95f, requireDetour: true, maxDeltaY: 4f, out Vector2 detourScreen, out Vector3 detourWorld, out int detourWayCount);
             if (!foundTrueDetour)
@@ -410,11 +419,20 @@ namespace FFXU.Runtime.Field.ClickToMove
                     yield break;
                 }
             }
-            Debug.Log(FormattableString.Invariant($"ffx click-move test: stage 2 detour (trueDetour={foundTrueDetour}, waypoints={detourWayCount}) screen=({detourScreen.x:F0},{detourScreen.y:F0}) world={detourWorld:F1}"));
+            float detourLow = ctrl.Nav != null && ctrl.Nav.FindPath(PlayerPos(host), detourWorld, _scratchWay) ? LowestFloor(ctrl.Nav, PlayerPos(host), _scratchWay) : float.NaN;
+            Debug.Log(FormattableString.Invariant($"ffx click-move test: stage 2 detour (trueDetour={foundTrueDetour}, waypoints={detourWayCount}) screen=({detourScreen.x:F0},{detourScreen.y:F0}) world={detourWorld:F1} lowestFloor={detourLow:F1}"));
+            Vector3 detourNow = StateView3D.ClassicCamera!.WorldToScreenPoint(detourWorld);
+            detourScreen = new Vector2(detourNow.x, detourNow.y);
             yield return ClickScreen(detourScreen);
             if (!ctrl.IsWalking)
             {
                 Finish(false, "stage 2: detour click did not start a walk");
+                yield break;
+            }
+            if (HorizontalDist(ctrl.Destination, detourWorld) > 8f)
+            {
+                ctrl.StopWalk(WalkCancelReason.KeyInput);
+                Finish(false, FormattableString.Invariant($"stage 2: the click walked to {ctrl.Destination:F1}, not the picked {detourWorld:F1} (the camera moved)"));
                 yield break;
             }
             int startedWaypoints = ctrl.WaypointCount;
@@ -426,7 +444,7 @@ namespace FFXU.Runtime.Field.ClickToMove
             if (ctrl.LastStopReason != WalkCancelReason.Arrived || remainDetour > 10f)
             {
                 var w2 = host.View.Current;
-                Debug.Log(FormattableString.Invariant($"ffx click-move test: stage 2 stop state: player={PlayerPos(host):F1}, level={w2?.World.Level}, ctrl={w2?.World.PlayerControl}, battle={w2?.World.Battle}, paused={w2?.World.Paused}, mapChange={w2?.World.MapChange}, loading={w2?.World.SceneLoading}, messages={w2?.Messages.Count}"));
+                Debug.Log(FormattableString.Invariant($"ffx click-move test: stage 2 stop state: lastSeen={_lastSeenPos:F1}, player={PlayerPos(host):F1}, level={w2?.World.Level}, ctrl={w2?.World.PlayerControl}, battle={w2?.World.Battle}, paused={w2?.World.Paused}, mapChange={w2?.World.MapChange}, loading={w2?.World.SceneLoading}, messages={w2?.Messages.Count}"));
                 yield return CaptureShot("03b-detour-stopped.png");
                 Finish(false, $"stage 2: detour did not arrive (reason={ctrl.LastStopReason}, rem={remainDetour:F1})");
                 yield break;
@@ -694,6 +712,25 @@ namespace FFXU.Runtime.Field.ClickToMove
             InputSystem.QueueStateEvent(_mouse, new MouseState { position = screen });
         }
 
+        /// <summary>Waits (at most <paramref name="seconds"/>) until the game camera holds still for 10 frames.</summary>
+        private static IEnumerator WaitCameraStill(double seconds)
+        {
+            double end = Time.realtimeSinceStartupAsDouble + seconds;
+            int still = 0;
+            Vector3 lastPos = default, lastFwd = default;
+            while (still < 10 && Time.realtimeSinceStartupAsDouble < end)
+            {
+                yield return null;
+                var c = StateView3D.ClassicCamera;
+                if (c == null) continue;
+                Vector3 pos = c.transform.position, fwd = c.transform.forward;
+                bool same = (pos - lastPos).sqrMagnitude < 0.01f && Vector3.Dot(fwd, lastFwd) > 0.99995f;
+                still = same ? still + 1 : 0;
+                lastPos = pos;
+                lastFwd = fwd;
+            }
+        }
+
         private IEnumerator ClickScreen(Vector2 screen)
         {
             if (_mouse == null) yield break;
@@ -785,6 +822,14 @@ namespace FFXU.Runtime.Field.ClickToMove
                 }
                 if (sample != null && recorders != null) recorders.Record(sample);
                 Vector3 p = PlayerPos(host);
+                if (p != Vector3.zero) _lastSeenPos = p;
+                if (label == "stage2-detour" && Time.realtimeSinceStartupAsDouble >= _nextTrace)
+                {
+                    _nextTrace = Time.realtimeSinceStartupAsDouble + 0.5;
+                    var camT = StateView3D.ClassicCamera != null ? StateView3D.ClassicCamera.transform.forward : Vector3.zero;
+                    int wi = ctrl.WaypointIndex;
+                    Debug.Log(FormattableString.Invariant($"ffx click-move trace: p={p:F1} wp={wi}/{ctrl.WaypointCount} stick={GameInput.SyntheticStick:F2} camFwd={camT:F2} dest={ctrl.Destination:F1}"));
+                }
                 if (HorizontalDist(p, lastP) > 1.2f)
                 {
                     lastP = p;
@@ -832,6 +877,8 @@ namespace FFXU.Runtime.Field.ClickToMove
         // shader) and its extent. The walk mesh doesn't mark swim areas (the game's water level is script state,
         // Sg_SetSuimen), so a target whose path dips under it would make Tidus swim and the game take control.
         private float? _waterLevel;
+        private Vector3 _lastSeenPos;
+        private double _nextTrace;
         private Rect _waterArea;
 
         private void FindRoomWater()
@@ -862,6 +909,23 @@ namespace FFXU.Runtime.Field.ClickToMove
                 else _waterArea = Rect.MinMaxRect(Mathf.Min(_waterArea.xMin, r.xMin), Mathf.Min(_waterArea.yMin, r.yMin),
                     Mathf.Max(_waterArea.xMax, r.xMax), Mathf.Max(_waterArea.yMax, r.yMax));
             }
+        }
+
+        /// <summary>The lowest walk-mesh floor height under the path, sampled every 2 u.</summary>
+        private static float LowestFloor(WalkMeshNav nav, Vector3 start, List<Vector3> waypoints)
+        {
+            float low = float.PositiveInfinity;
+            Vector3 prev = start;
+            for (int i = 0; i < waypoints.Count; i++)
+            {
+                Vector3 next = waypoints[i];
+                int steps = Mathf.Max(1, Mathf.CeilToInt(HorizontalDist(prev, next) / 2f));
+                for (int k = 0; k <= steps; k++)
+                    if (nav.NearestOpenPoint(Vector3.Lerp(prev, next, k / (float)steps), 4f, out Vector3 f, out _))
+                        low = Mathf.Min(low, f.y);
+                prev = next;
+            }
+            return low;
         }
 
         /// <summary>True when the floor under any point of the path (sampled every 2 u) lies below the room's water.</summary>
