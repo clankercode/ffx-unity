@@ -35,7 +35,7 @@ namespace FFXU.Runtime
             _history.Add(Time.unscaledDeltaTime);
             if (FfxuKeys.PressedFree(GameHost.Instance, FfxuAction.FrameTimes)) ToggleFrameTimes();
             if (!_visible || _plot == null || _readout == null) return;
-            UI.SafeArea.SyncReference(_settings);
+            DevPanelScale.Apply(_settings, Screen.width, Screen.height);
             _plot.MarkDirtyRepaint();
             double now = Time.realtimeSinceStartupAsDouble;
             if (now < _nextText) return;
@@ -58,9 +58,7 @@ namespace FFXU.Runtime
         private void CreatePanel()
         {
             _settings = ScriptableObject.CreateInstance<PanelSettings>();
-            _settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
-            _settings.referenceResolution = UI.SafeArea.Reference(Screen.width, Screen.height);
-            _settings.screenMatchMode = PanelScreenMatchMode.Expand;
+            DevPanelScale.Apply(_settings, Screen.width, Screen.height);
             _settings.sortingOrder = 41;
             _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("StateOverlayTheme");
             var layer = new GameObject("Frame-time panel");
