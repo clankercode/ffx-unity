@@ -872,7 +872,7 @@ namespace FFXU.Runtime.UI.Battle
                         for (int i = 0; i < heldDraws.Count; i++)
                         {
                             var hd = heldDraws[i];
-                            if (hd.Renderer == null || !hd.Renderer.enabled || !hd.Renderer.gameObject.activeInHierarchy) continue;
+                            if (CachedDraws.Gone(hd.Renderer, hd.Material) || !hd.Renderer.enabled || !hd.Renderer.gameObject.activeInHierarchy) continue;
                             _cellDraws.Add(hd);
                             heldDrawCount++;
                         }
@@ -888,7 +888,7 @@ namespace FFXU.Runtime.UI.Battle
             for (int i = 0; i < draws.Count; i++)
             {
                 var d = draws[i];
-                if (d.Renderer == null || !d.Renderer.enabled || !d.Renderer.gameObject.activeInHierarchy) continue;
+                if (CachedDraws.Gone(d.Renderer, d.Material) || !d.Renderer.enabled || !d.Renderer.gameObject.activeInHierarchy) continue;
                 // lane B108: actors posed on HiddenLayer (culled/hidden by the game camera) are excluded from every
                 // Unity Camera's cullingMask, so force skinning matrix recalculation for them here; normally-drawn
                 // off-frustum skins already update via updateWhenOffscreen = true without per-draw recalculation.
