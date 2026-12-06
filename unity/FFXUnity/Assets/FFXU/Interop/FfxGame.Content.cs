@@ -28,6 +28,14 @@ namespace FFXU.Interop
             try { return ffxu_weapon_model(_game, record); }
             catch (EntryPointNotFoundException) { return 0; }
         }
+        private static bool _itemIconMissing;
+        /// <summary>Lane B121: an item's 2D menu icon index (sheet 0x3dc0) from <c>item.bin</c> byte +0x14; -1 if unavailable or not an item.</summary>
+        public int ItemIcon(int id)
+        {
+            if (_itemIconMissing || (id >> 12) != 2) return -1;
+            try { return ffxu_item_icon(_game, id); }
+            catch (EntryPointNotFoundException) { _itemIconMissing = true; return -1; }
+        }
         public string LocText(int index, string language) => ReadText((b, n) => ffxu_loc_text(_game, index, language, b, n));
         public string LocTextUtf8(int index, string language) => ReadText((b, n) => ffxu_loc_text_utf8(_game, index, language, b, n));
         public string LocalizedText(uint index, string language, bool flash) =>
@@ -109,7 +117,30 @@ namespace FFXU.Interop
         public int[] AudioEvents() => Words(Bytes(ffxu_audio_events(_game, out var b), b));
         public void SetAudioReplaced(int kind, int[] ids) => ffxu_set_audio_replaced(_game, kind, ids, (uint)ids.Length);
         public int[] AudioSeen(int kind) => Words(Bytes(ffxu_audio_seen(_game, kind, out var b), b));
-        public MovieEvent[] MovieEvents() => ParseArray<MovieEvent>(ReadText((b, n) => ffxu_movie_events(_game, b, n)));
+        public MovieEvent[] MovieEvents()
+        {
+            var pool = System.Buffers.ArrayPool<byte>.Shared;
+            var buffer = pool.Rent(1024);
+            try
+            {
+                while (true)
+                {
+                    buffer[0] = 0;
+                    int length = ffxu_movie_events(_game, buffer, (uint)buffer.Length);
+                    if (length < 0) throw new InvalidOperationException(ErrorText(buffer, "native text call failed"));
+                    if (length < buffer.Length)
+                    {
+                        if (length == 0 || (length == 2 && buffer[0] == (byte)'[' && buffer[1] == (byte)']'))
+                            return Array.Empty<MovieEvent>();
+                        return ParseArray<MovieEvent>(System.Text.Encoding.UTF8.GetString(buffer, 0, length));
+                    }
+                    var larger = pool.Rent(checked(length + 1));
+                    pool.Return(buffer);
+                    buffer = larger;
+                }
+            }
+            finally { pool.Return(buffer); }
+        }
         /// <summary>Asks for the skip of the manager's movie (its player and open <c>seq</c>, from
         /// <see cref="MovieEvent"/>); a request never applies to a later movie on the same player.</summary>
         public bool RequestMovieSkip(uint player, uint seq) => ffxu_request_movie_skip(_game, player, seq) != 0;
@@ -135,8 +166,229 @@ namespace FFXU.Interop
             return (r.waiting, r.finish_sent, r.ended, r.timed_out);
         }
         public void OpeningFinish() => ffxu_opening_finish(_game);
-        public (string Name, int Seq, long Draws)[] FlashMovies() => Array.ConvertAll(
-            ParseArray<FlashMovie>(ReadText((b, n) => ffxu_flash_movies(_game, b, n))), r => (r.name, r.seq, r.draws));
+        private byte[] _flashMoviesRaw = Array.Empty<byte>();
+        private int _flashMoviesRawLen = -1;
+        private (string Name, int Seq, long Draws)[] _flashMoviesCache = Array.Empty<(string, int, long)>();
+
+        private static readonly byte[] KFlashSeqKey = System.Text.Encoding.ASCII.GetBytes("seq");
+        private static readonly byte[] KFlashNameKey = System.Text.Encoding.ASCII.GetBytes("name");
+        private static readonly byte[] KChocoboSwf = System.Text.Encoding.ASCII.GetBytes("chocobo.swf");
+
+        /// <summary>
+        /// Scans active Flash movies for the highest sequence id and whether <c>chocobo.swf</c> appeared with
+        /// <c>seq &gt; afterSeq</c>, without allocating strings or JSON objects per poll.
+        /// </summary>
+        public int PollFlashMovies(int afterSeq, out int chocoboSeq)
+        {
+            chocoboSeq = 0;
+            var pool = System.Buffers.ArrayPool<byte>.Shared;
+            var buffer = pool.Rent(1024);
+            try
+            {
+                while (true)
+                {
+                    buffer[0] = 0;
+                    int length = ffxu_flash_movies(_game, buffer, (uint)buffer.Length);
+                    if (length < 0) throw new InvalidOperationException(ErrorText(buffer, "native text call failed"));
+                    if (length < buffer.Length)
+                        return ParseFlashMovies(buffer.AsSpan(0, length), afterSeq, out chocoboSeq);
+                    var larger = pool.Rent(checked(length + 1));
+                    pool.Return(buffer);
+                    buffer = larger;
+                }
+            }
+            finally { pool.Return(buffer); }
+        }
+
+        public static int ParseFlashMovies(ReadOnlySpan<byte> span, int afterSeq, out int chocoboSeq)
+        {
+            chocoboSeq = 0;
+            int newest = afterSeq;
+            int pos = 0;
+            while (pos < span.Length)
+            {
+                int objStart = NextUnquotedByte(span, pos, (byte)'{');
+                if (objStart < 0) break;
+                int objEnd = FindMatchingBrace(span, objStart);
+                if (objEnd < 0) break;
+                pos = objEnd + 1;
+
+                bool hasSeq = false;
+                int seq = 0;
+                bool isChocobo = false;
+                int p = objStart + 1;
+                while (p < objEnd)
+                {
+                    while (p < objEnd && (IsJsonSpace(span[p]) || span[p] == (byte)',')) p++;
+                    if (p >= objEnd) break;
+                    if (span[p] != (byte)'"') break;
+                    if (!ReadJsonString(span, objEnd, ref p, out var key)) break;
+                    while (p < objEnd && IsJsonSpace(span[p])) p++;
+                    if (p >= objEnd || span[p] != (byte)':') break;
+                    p++;
+                    while (p < objEnd && IsJsonSpace(span[p])) p++;
+                    if (p >= objEnd) break;
+
+                    if (key.SequenceEqual(KFlashSeqKey))
+                    {
+                        var tail = span.Slice(p, objEnd - p);
+                        if (System.Buffers.Text.Utf8Parser.TryParse(tail, out int parsedSeq, out int consumed)
+                            && consumed > 0
+                            && (p + consumed == objEnd || IsJsonValueEnd(span[p + consumed])))
+                        {
+                            hasSeq = true;
+                            seq = parsedSeq;
+                            p += consumed;
+                            continue;
+                        }
+                        break;
+                    }
+                    if (key.SequenceEqual(KFlashNameKey))
+                    {
+                        if (!ReadJsonString(span, objEnd, ref p, out var name)) break;
+                        isChocobo = name.SequenceEqual(KChocoboSwf);
+                        continue;
+                    }
+                    if (!SkipJsonValue(span, objEnd, ref p)) break;
+                }
+                if (hasSeq)
+                {
+                    if (seq > newest) newest = seq;
+                    if (seq > afterSeq && isChocobo) chocoboSeq = seq;
+                }
+            }
+            return newest;
+        }
+
+        private static int NextUnquotedByte(ReadOnlySpan<byte> span, int pos, byte target)
+        {
+            bool inStr = false;
+            for (int i = pos; i < span.Length; i++)
+            {
+                byte b = span[i];
+                if (inStr)
+                {
+                    if (b == (byte)'\\') { i++; continue; }
+                    if (b == (byte)'"') inStr = false;
+                }
+                else
+                {
+                    if (b == (byte)'"') inStr = true;
+                    else if (b == target) return i;
+                }
+            }
+            return -1;
+        }
+
+        private static int FindMatchingBrace(ReadOnlySpan<byte> span, int openIndex)
+        {
+            int depth = 0;
+            bool inStr = false;
+            for (int i = openIndex; i < span.Length; i++)
+            {
+                byte b = span[i];
+                if (inStr)
+                {
+                    if (b == (byte)'\\') { i++; continue; }
+                    if (b == (byte)'"') inStr = false;
+                }
+                else
+                {
+                    if (b == (byte)'"') inStr = true;
+                    else if (b == (byte)'{') depth++;
+                    else if (b == (byte)'}') { if (--depth == 0) return i; }
+                }
+            }
+            return -1;
+        }
+
+        private static bool ReadJsonString(ReadOnlySpan<byte> span, int limit, ref int pos, out ReadOnlySpan<byte> content)
+        {
+            content = default;
+            if (pos >= limit || span[pos] != (byte)'"') return false;
+            int start = ++pos;
+            while (pos < limit)
+            {
+                byte b = span[pos++];
+                if (b == (byte)'\\')
+                {
+                    if (pos >= limit) return false;
+                    pos++;
+                    continue;
+                }
+                if (b == (byte)'"')
+                {
+                    content = span.Slice(start, pos - 1 - start);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool SkipJsonValue(ReadOnlySpan<byte> span, int limit, ref int pos)
+        {
+            if (pos >= limit) return false;
+            byte b = span[pos];
+            if (b == (byte)'"') return ReadJsonString(span, limit, ref pos, out _);
+            if (b == (byte)'{' || b == (byte)'[')
+            {
+                byte open = b, close = b == (byte)'{' ? (byte)'}' : (byte)']';
+                int depth = 0;
+                bool inStr = false;
+                while (pos < limit)
+                {
+                    byte c = span[pos++];
+                    if (inStr)
+                    {
+                        if (c == (byte)'\\') { if (pos >= limit) return false; pos++; continue; }
+                        if (c == (byte)'"') inStr = false;
+                    }
+                    else
+                    {
+                        if (c == (byte)'"') inStr = true;
+                        else if (c == open) depth++;
+                        else if (c == close && --depth == 0) return true;
+                    }
+                }
+                return false;
+            }
+            while (pos < limit && span[pos] != (byte)',' && span[pos] != (byte)'}' && !IsJsonSpace(span[pos])) pos++;
+            return true;
+        }
+
+        public (string Name, int Seq, long Draws)[] FlashMovies()
+        {
+            var pool = System.Buffers.ArrayPool<byte>.Shared;
+            var buffer = pool.Rent(1024);
+            try
+            {
+                while (true)
+                {
+                    buffer[0] = 0;
+                    int length = ffxu_flash_movies(_game, buffer, (uint)buffer.Length);
+                    if (length < 0) throw new InvalidOperationException(ErrorText(buffer, "native text call failed"));
+                    if (length < buffer.Length)
+                    {
+                        if (length == _flashMoviesRawLen
+                            && buffer.AsSpan(0, length).SequenceEqual(_flashMoviesRaw.AsSpan(0, length)))
+                            return _flashMoviesCache;
+                        if (_flashMoviesRaw.Length < length) _flashMoviesRaw = new byte[Math.Max(length, 256)];
+                        if (length > 0) System.Buffer.BlockCopy(buffer, 0, _flashMoviesRaw, 0, length);
+                        _flashMoviesRawLen = length;
+                        if (length == 0 || (length == 2 && buffer[0] == (byte)'[' && buffer[1] == (byte)']'))
+                            return _flashMoviesCache = Array.Empty<(string, int, long)>();
+                        _flashMoviesCache = Array.ConvertAll(
+                            ParseArray<FlashMovie>(System.Text.Encoding.UTF8.GetString(buffer, 0, length)),
+                            r => (r.name, r.seq, r.draws));
+                        return _flashMoviesCache;
+                    }
+                    var larger = pool.Rent(checked(length + 1));
+                    pool.Return(buffer);
+                    buffer = larger;
+                }
+            }
+            finally { pool.Return(buffer); }
+        }
         public int FlashCallsPending() => (int)ffxu_flash_calls_pending(_game);
         public FlashCall[] FlashCalls() => Parse<FlashCallBatch>(ReadText((b, n) => ffxu_flash_calls(_game, b, n))).calls;
         public (float Width, float Height, float Fps, int Frames)? FlashInfo(string movie)

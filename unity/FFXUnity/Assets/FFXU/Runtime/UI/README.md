@@ -509,22 +509,31 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
   spoils give way. "Done" sends the game's Select
   and "Back" its Cancel, and each button names the key bound to it
   (`GameInput.BindingName`).
-- **3D spoils** (lane B107, `Battle/SpoilsModel.cs`, `Battle/SpoilsModelStage.cs`):
-  on by default in the Remastered look (Settings › Interface › "3D spoils";
-  `--spoils-3d=on|off` wins in both looks, and `on` shows them in Classic too),
+- **3D spoils** (lanes B107 / B121, `Battle/SpoilsModel.cs`, `Battle/SpoilsModelStage.cs`):
+  on by default in both the Remastered and Classic looks (Settings › Interface › "3D spoils";
+  `--spoils-3d=on|off` wins in both looks),
   dropped equipment in "Equipment won" renders as small, slowly turning 3D
   models (all 41 party weapon models `w001..w065` and 33 party armour models
   `w066..w098`, resolved at run time from `w_name.bin` via `ffxu_weapon_model`)
-  in a tray strictly below the gear text rows. Pending drops are pre-imported
+  in a tray strictly below the gear text rows (tiles under 64 px omit captions
+  so labels do not truncate). Pending drops are pre-imported
   during the battle victory sequence via `BattleView.SpoilModels`
   (`ffxu_battle_spoil_models`, a call of its own so the `ffxu_battle_view`
   bytes stay as other lanes extend them), loaded and instantiated
   asynchronously through `ClassicLibrary`, and drawn into one shared 4× MSAA
   render-texture atlas by a `CommandBuffer` on
   `RenderPipelineManager.beginContextRendering` (studio lighting matching
-  `LoadingView` and `BattlePortraits`). Closing the results screen, toggling
-  the setting off, or switching to Classic releases every render texture,
-  command buffer, and model instance.
+  `LoadingView` and `BattlePortraits`). Closing the results screen or toggling
+  the setting off releases every render texture, command buffer, and model
+  instance.
+- **2D item icons** (lane B121, `ItemIcons.cs`): item rows on the battle
+  results screen (`BattleEndView`), battle Items list (`BattleMenuView`), field
+  Items menu (`FieldMenuView`), item shops (`ShopView`), and Sphere Grid
+  Use-Sphere list (`SphereGridView`) draw the game's own 2D icons from
+  `menu_us/d3d11/icon.dds.phyre` (sheet `0x3dc0`, 17 icons per row of 15 × 18
+  logical texels over 256 × 128), mapped per item id from `item.bin` byte
+  `+0x14` via `ffxu_item_icon`. The atlas is decoded once asynchronously on a
+  worker thread and cached for the session (zero per-frame decode or allocation).
   - **Check:** `--selftest-drops-3d --devsave=7 --battle=8,0,4` with
     `--drops-3d-shots=DIR`, `--drops-3d-survey=DIR`, `--drops-3d-clip=DIR`,
     `--drops-3d-cost`, or `--drops-3d-leak=20` (fastest with `--speed=4`, about

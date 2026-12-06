@@ -178,7 +178,7 @@ namespace FFXU.Runtime.DebugTools
             _open = true;
             _whichOverride = string.IsNullOrWhiteSpace(which) ? null : which!.Trim();
             if (!_captured) { _captured = true; host.Capture(this, true); }
-            _layer!.BringToFront();
+            UiOrder.Forward(_layer!); // over another panel opened since; nothing when already on top
             Ui.Show(_layer, true);
             _lastPcLine = -1;
             _lastRenderedSeq = 0;
@@ -1375,7 +1375,7 @@ namespace FFXU.Runtime.DebugTools
             BuildBody(_layer);
             BuildFooter(_layer);
 
-            root.Add(_layer);
+            UiOrder.AddFront(root, _layer); // lane B123: a front layer, never moved behind
             _built = true;
             UpdateFollowButton();
             return true;
