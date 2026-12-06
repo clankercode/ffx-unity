@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Threading.Tasks;
+using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.RenderGraphModule;
@@ -121,14 +122,14 @@ namespace FFXU.Runtime.Saves
             {
                 AsyncGPUReadback.Request(_small, 0, TextureFormat.RGBA32, result =>
                 {
-                    byte[]? pixels = null;
+                    NativeArray<byte> copy = default;
                     try
                     {
                         if (!result.hasError && !_disposed)
                         {
                             var data = result.GetData<byte>();
-                            pixels = new byte[data.Length];
-                            data.CopyTo(pixels);
+                            copy = new NativeArray<byte>(data.Length, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+                            NativeArray<byte>.Copy(data, copy);
                         }
                     }
                     catch (Exception e) { Debug.LogWarning($"Could not read save thumbnail: {e.Message}"); }
@@ -137,9 +138,9 @@ namespace FFXU.Runtime.Saves
                         --_pending;
                         if (_disposed) ReleaseTexture();
                     }
-                    if (pixels == null) { completion.TrySetResult(null); return; }
-                    // Lane B129: PNG-encode off the main thread (as BugReports does) so post-open frames never hitch
-                    // inside EarlyUpdate.UpdateAsyncReadbackManager.
+                    if (!copy.IsCreated) { completion.TrySetResult(null); return; }
+                    // Lane B129: PNG-encode off the main thread from unmanaged memory so post-open frames never hitch
+                    // or allocate on the managed heap inside EarlyUpdate.UpdateAsyncReadbackManager.
                     _ = Task.Run(() =>
                     {
                         byte[]? png = null;
@@ -148,11 +149,13 @@ namespace FFXU.Runtime.Saves
                             // The camera picture's alpha isn't coverage: blended layers and glow leave it below 1, and
                             // the PNG showed those parts see-through (the owner's quicksaves, 2026-12-04). A thumbnail
                             // is opaque.
-                            Opaque(pixels);
-                            png = ImageConversion.EncodeArrayToPNG(pixels,
+                            Opaque(copy);
+                            using var encoded = ImageConversion.EncodeNativeArrayToPNG(copy,
                                 UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, Width, Height);
+                            png = encoded.ToArray();
                         }
                         catch (Exception e) { Debug.LogWarning($"Could not encode save thumbnail: {e.Message}"); }
+                        finally { copy.Dispose(); }
                         completion.TrySetResult(png);
                     });
                 });
@@ -194,6 +197,11 @@ namespace FFXU.Runtime.Saves
 
         /// <summary>Sets every pixel's alpha (RGBA32's fourth byte) to fully opaque.</summary>
         internal static void Opaque(byte[] rgba)
+        {
+            for (int i = 3; i < rgba.Length; i += 4) rgba[i] = 255;
+        }
+
+        internal static void Opaque(NativeArray<byte> rgba)
         {
             for (int i = 3; i < rgba.Length; i += 4) rgba[i] = 255;
         }
