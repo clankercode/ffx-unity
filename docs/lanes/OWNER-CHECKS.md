@@ -865,6 +865,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     rim against the sky? Too strong anywhere? It costs about 0.1 ms of GPU time.
     Result:
 
+124. **Water re-taken, and the mirror only where it shows** (lane B127 `water-2`; landed a316aa75; next build). The
+    water gallery (http://xsm:10435/ffxu/galleries.html, "water") has new pictures and clips taken after the depth
+    fixes: Clear and Clearer now see into the water, and Besaid's shore is soft. Your earlier notes there are kept.
+    The planar mirror is now skipped while the scene hides the water, for example under Luca's Number 5 Dock deck
+    (about 0.5 ms less main-thread work there). The "Reflection quality" row is gone: Low cost the same as High.
+    Turn the camera at Luca's docks and Besaid: does the reflection ever pop in late, flicker, or go black?
+    Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
