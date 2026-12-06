@@ -95,6 +95,21 @@ namespace FFXU.Runtime.SelfTests
                 case "esc":
                 case "settings":
                     yield return new WaitForSeconds(1);
+                    // lane B84 review: the menu's blur takes its still of the world when it opens, so the room must have
+                    // faded in first (devsave 7 can still be dark after 1 s; the menu itself then passes the lit check):
+                    // lit, and steady between two looks 0.25 s apart (no fade still running)
+                    float lastLit = -100;
+                    while (true)
+                    {
+                        yield return new WaitForEndOfFrame();
+                        var world = ScreenCapture.CaptureScreenshotAsTexture();
+                        float worldLit = Mean(world);
+                        Destroy(world);
+                        if (worldLit >= 6 && Mathf.Abs(worldLit - lastLit) < 1f) break;
+                        lastLit = worldLit;
+                        if (TimedOut()) { Finish(false, "the room never showed a picture before the Esc menu"); yield break; }
+                        yield return new WaitForSeconds(0.25f);
+                    }
                     if (Ui.Instance is not { } ui || host.Game is not { } game) { Finish(false, "no UI"); yield break; }
                     if (_scene == "settings") ui.Pause.OpenSettings();
                     else ui.Pause.Open(host, game, false);
