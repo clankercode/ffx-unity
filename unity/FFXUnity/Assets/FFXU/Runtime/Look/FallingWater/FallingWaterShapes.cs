@@ -59,10 +59,11 @@ namespace FFXU.Runtime.Looks.FallingWater
             /// </summary>
             public readonly List<Shape> Loop = new();
             public int LoopFilled;
+            public long LastLoopUpdate = -1;
             internal void Clear()
             {
                 Positions.Clear(); Uvs.Clear(); Colours.Clear(); Triangles.Clear(); Texture = ""; TextureObject = null;
-                Blend = Form = 0; AddressU = AddressV = 1; LoopFilled = 0;
+                Blend = Form = 0; AddressU = AddressV = 1; LoopFilled = 0; LastLoopUpdate = -1;
             }
         }
 
@@ -84,6 +85,7 @@ namespace FFXU.Runtime.Looks.FallingWater
         /// </summary>
         internal bool AddToLoop(Shape kept, Shape staged)
         {
+            if (kept.LoopFilled >= SettledAfter) return false;
             var frame = Take();
             frame.Positions.AddRange(staged.Positions); frame.Uvs.AddRange(staged.Uvs);
             frame.Colours.AddRange(staged.Colours); frame.Triangles.AddRange(staged.Triangles);
@@ -148,6 +150,7 @@ namespace FFXU.Runtime.Looks.FallingWater
 
         /// <summary>Bumps when a shape is added, chosen again or dropped (the look rebuilds its meshes).</summary>
         internal int Revision { get; private set; }
+        internal string? Level => _level;
         internal IReadOnlyCollection<Shape> All => _shapes.Values;
         internal int Count => _shapes.Count;
 
@@ -157,6 +160,7 @@ namespace FFXU.Runtime.Looks.FallingWater
             foreach (var s in _shapes.Values) Recycle(s);
             foreach (var s in _staging.Values) Recycle(s);
             _shapes.Clear(); _staging.Clear(); _history.Clear(); _rawUvs.Clear();
+            _level = null;
             _update = -1;
         }
 
@@ -193,9 +197,12 @@ namespace FFXU.Runtime.Looks.FallingWater
             s.Draws++;
             if (s.Texture.Length == 0 && d.Texture is { Length: > 0 } t) s.Texture = t;
             if (s.TextureObject == null && texture != null) s.TextureObject = texture;
-            if (!_rawUvs.TryGetValue(id, out var raw)) _rawUvs[id] = raw = new List<Vector2>(256);
             int end = Math.Min(d.First + d.Vertices, capture.VertexCount);
-            for (int k = d.First; k < end; k++) raw.Add(capture.Uvs[k]);
+            if (part == FallingWaterRules.Part.Sheet && (!_shapes.TryGetValue(id, out var existing) || existing.Measures < MeasuresKept))
+            {
+                if (!_rawUvs.TryGetValue(id, out var raw)) _rawUvs[id] = raw = new List<Vector2>(256);
+                for (int k = d.First; k < end; k++) raw.Add(capture.Uvs[k]);
+            }
             if (d.LineList) return;
             int baseIndex = s.Positions.Count;
             for (int k = d.First; k < end; k++)
@@ -239,8 +246,11 @@ namespace FFXU.Runtime.Looks.FallingWater
                 _shapes.TryGetValue(kv.Key, out var kept);
                 staged.Strength = StrengthOf(staged);
                 // a flipbook: every update goes into its loop, the empty ones too (the look draws the loop)
-                if (kept != null && kept.LastSeen != _update && staged.Part != FallingWaterRules.Part.Sheet && AddToLoop(kept, staged))
-                    Revision++;
+                if (kept != null && kept.LastLoopUpdate != _update && staged.Part != FallingWaterRules.Part.Sheet)
+                {
+                    kept.LastLoopUpdate = _update;
+                    if (AddToLoop(kept, staged)) Revision++;
+                }
                 if (staged.Triangles.Count == 0) continue;
                 // a texture still loading when the shape was kept: it is drawn once it is there
                 if (kept != null && kept.TextureObject == null && staged.TextureObject != null) { kept.TextureObject = staged.TextureObject; Revision++; }
@@ -258,13 +268,14 @@ namespace FFXU.Runtime.Looks.FallingWater
                 {
                     var fresh = Take();
                     fresh.Id = staged.Id; fresh.Effect = staged.Effect; fresh.Part = staged.Part; fresh.Texture = staged.Texture;
-                    fresh.TextureObject = staged.TextureObject ?? kept?.TextureObject; fresh.Blend = staged.Blend; fresh.Form = staged.Form; fresh.Strength = staged.Strength;
+                    fresh.TextureObject = staged.TextureObject != null ? staged.TextureObject : kept != null && kept.TextureObject != null ? kept.TextureObject : null;
+                    fresh.Blend = staged.Blend; fresh.Form = staged.Form; fresh.Strength = staged.Strength;
                     fresh.AddressU = staged.AddressU; fresh.AddressV = staged.AddressV;
                     fresh.Draws = staged.Draws; fresh.Offered = staged.Offered; fresh.OutOfRange = staged.OutOfRange; fresh.Unsound = staged.Unsound;
                     fresh.Positions.AddRange(staged.Positions); fresh.Uvs.AddRange(staged.Uvs);
                     fresh.Colours.AddRange(staged.Colours); fresh.Triangles.AddRange(staged.Triangles);
-                    if (kept != null) { fresh.Loop.AddRange(kept.Loop); fresh.LoopFilled = kept.LoopFilled; kept.Loop.Clear(); }
-                    else if (fresh.Part != FallingWaterRules.Part.Sheet) AddToLoop(fresh, staged);
+                    if (kept != null) { fresh.Loop.AddRange(kept.Loop); fresh.LoopFilled = kept.LoopFilled; fresh.LastLoopUpdate = kept.LastLoopUpdate; kept.Loop.Clear(); }
+                    else if (fresh.Part != FallingWaterRules.Part.Sheet) { AddToLoop(fresh, staged); fresh.LastLoopUpdate = _update; }
                     if (kept != null) { fresh.Seen = kept.Seen; fresh.Velocity = kept.Velocity; fresh.Measures = kept.Measures; Recycle(kept); }
                     fresh.Box = Box(fresh);
                     _shapes[kv.Key] = kept = fresh;
@@ -291,10 +302,12 @@ namespace FFXU.Runtime.Looks.FallingWater
         /// <summary>The UV scroll of an id's sheet: against the capture two updates before, when it has as many vertices.</summary>
         private void Measure(string id, Shape staged)
         {
+            if (staged.Part != FallingWaterRules.Part.Sheet) return;
+            if (_shapes.TryGetValue(id, out var kept) && kept.Measures >= MeasuresKept) { _history.Remove(id); return; }
             if (!_rawUvs.TryGetValue(id, out var raw) || raw.Count == 0) return;
             if (!_history.TryGetValue(id, out var h)) _history[id] = h = new List<(long, Vector2[], int)>(3);
             if (h.Count > 0 && h[h.Count - 1].Update == _update) return;
-            if (_shapes.TryGetValue(id, out var kept) && kept.Measures < MeasuresKept)
+            if (kept != null && kept.Measures < MeasuresKept)
                 foreach (var (u, uvs, n) in h)
                 {
                     if (u != _update - 2 || n != raw.Count) continue;
@@ -304,6 +317,7 @@ namespace FFXU.Runtime.Looks.FallingWater
                         kept.Measures++;
                     }
                 }
+            if (kept != null && kept.Measures >= MeasuresKept) { _history.Remove(id); return; }
             // keep the last three captures' UVs, reusing the oldest array
             Vector2[] keep = h.Count >= 3 ? h[0].Uvs : new Vector2[raw.Count];
             if (h.Count >= 3) h.RemoveAt(0);
