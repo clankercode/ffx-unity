@@ -257,6 +257,15 @@ namespace FFXU.Tests
             Assert.That(MapPrefetch.IsBenchOrShotArgs(new[] { "FFXUnity", "--shot=/tmp/a.png" }), Is.True);
             Assert.That(MapPrefetch.IsBenchOrShotArgs(new[] { "FFXUnity", "--map-bench=7" }), Is.True);
             Assert.That(MapPrefetch.IsBenchOrShotArgs(new[] { "FFXUnity", "--world-frame-times=x.csv" }), Is.True);
+            // Review: cost runs and other lanes' benches/shots (not only the --bench/--shot prefixes)
+            Assert.That(MapPrefetch.IsBenchOrShotArgs(new[] { "FFXUnity", "--host-cost" }), Is.True);
+            Assert.That(MapPrefetch.IsBenchOrShotArgs(new[] { "FFXUnity", "--fx-cost=out" }), Is.True);
+            Assert.That(MapPrefetch.IsBenchOrShotArgs(new[] { "FFXUnity", "--selftest-host-cost" }), Is.True);
+            Assert.That(MapPrefetch.IsBenchOrShotArgs(new[] { "FFXUnity", "--map-shots=dir" }), Is.True);
+            Assert.That(MapPrefetch.IsBenchOrShotArgs(new[] { "FFXUnity", "--look-shot=a.png" }), Is.True);
+            Assert.That(MapPrefetch.IsBenchOrShotArgs(new[] { "FFXUnity", "--intro-fire-bench" }), Is.True);
+            Assert.That(MapPrefetch.IsBenchOrShotArgs(new[] { "FFXUnity", "--load-hold-clip=clip" }), Is.False);
+            Assert.That(MapPrefetch.IsBenchOrShotArgs(new[] { "FFXUnity", "-logFile", "/tmp/shots/x.log" }), Is.False);
             Assert.That(MapPrefetch.IsBenchOrShotArgs(new[] { "FFXUnity", "--devsave=7", "--selftest-load-hold" }), Is.False);
             Assert.That(MapPrefetch.IsBenchOrShotArgs(new[] { "FFXUnity", "--loadpack=/tmp/save" }), Is.False);
         }

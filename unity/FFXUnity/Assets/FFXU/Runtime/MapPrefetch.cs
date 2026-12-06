@@ -27,19 +27,22 @@ namespace FFXU.Runtime
             || level.StartsWith("/btlmap/", StringComparison.Ordinal);
 
         /// <summary>
-        /// True for timing benchmarks and static reference shots, where speculative background exit imports would
-        /// add unrelated CPU load while timings are measured.
+        /// True for timing benchmarks, cost runs and reference shots, where speculative background exit imports would
+        /// add unrelated CPU load while timings are measured. Matched by the flag's name (<c>--bench</c>,
+        /// <c>--host-cost</c>, <c>--fx-cost</c>, <c>--map-shots</c>, <c>--look-shot</c>, <c>--world-frame-times</c>
+        /// and the many lanes' <c>--*-cost</c>/<c>--*-bench</c>/<c>--*-shots</c>), so a new bench needs no entry here.
         /// </summary>
         internal static bool IsBenchOrShotArgs(string[] args)
         {
             foreach (var arg in args)
             {
-                if (arg.StartsWith("--bench", StringComparison.Ordinal)
-                    || arg.StartsWith("--map-bench", StringComparison.Ordinal)
-                    || arg.StartsWith("--look-bench", StringComparison.Ordinal)
-                    || arg.StartsWith("--screen-bench", StringComparison.Ordinal)
-                    || arg.StartsWith("--world-frame-times", StringComparison.Ordinal)
-                    || arg.StartsWith("--shot", StringComparison.Ordinal))
+                if (!arg.StartsWith("--", StringComparison.Ordinal)) continue;
+                int end = arg.IndexOf('=');
+                string name = end < 0 ? arg.Substring(2) : arg.Substring(2, end - 2);
+                if (name.Contains("bench", StringComparison.Ordinal)
+                    || name.Contains("cost", StringComparison.Ordinal)
+                    || name.Contains("shot", StringComparison.Ordinal)
+                    || name.Contains("frame-times", StringComparison.Ordinal))
                     return true;
             }
             return false;
