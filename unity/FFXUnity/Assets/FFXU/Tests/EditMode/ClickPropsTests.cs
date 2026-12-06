@@ -1,9 +1,11 @@
 #nullable enable
+using System;
 using System.Collections.Generic;
 using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime.Field.ClickToMove;
 using NUnit.Framework;
+using UnityEngine;
 
 namespace FFXU.Tests.EditMode
 {
@@ -162,6 +164,48 @@ namespace FFXU.Tests.EditMode
             Assert.That(outline.Colour, Is.EqualTo(TalkHoverOutline.ColourFor(true)));
             outline.Clear();
             Assert.That(outline.HoveredSlot, Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void IntersectExpandedBounds_SeparateHolderAndPropAvoidsInflatedCorner()
+        {
+            var body = new Bounds(new Vector3(0f, 5f, 0f), new Vector3(4f, 10f, 4f));
+            var spear = new Bounds(new Vector3(12f, 14f, 0f), new Vector3(2f, 2f, 2f));
+            // Empty space at (12, 2, 0) would fall inside body.Encapsulate(spear), but misses both separate boxes
+            var emptyRay = new Ray(new Vector3(12f, 2f, -20f), Vector3.forward);
+            Assert.That(ClickToMoveMath.IntersectExpandedBounds(emptyRay, body, 2.5f, out _), Is.False);
+            Assert.That(ClickToMoveMath.IntersectExpandedBounds(emptyRay, spear, 2.5f, out _), Is.False);
+
+            // Ray straight at the spear hits with exact distance
+            var spearRay = new Ray(new Vector3(12f, 14f, -20f), Vector3.forward);
+            Assert.That(ClickToMoveMath.IntersectExpandedBounds(spearRay, spear, 2.5f, out float d), Is.True);
+            Assert.That(d, Is.EqualTo(17.75f).Within(0.05f));
+        }
+
+        [Test]
+        public void PropHelpers_AllocateZeroBytesPerCall()
+        {
+            var actors = new List<Actor> { A(0, -1, 0, player: true), A(3), A(7, 3, 5), A(9, 7, 5), A(4) };
+            var targets = new[] { Worker(10, 7), Worker(3, 3), Worker(4, 4) };
+            var held = new List<ushort>(8);
+            // Warm up JIT
+            ClickToMoveMath.HolderOf(actors, 9);
+            ClickToMoveMath.IsPropTarget(targets[0], actors);
+            ClickToMoveMath.TalkIndexForSlot(targets, targets.Length, actors, 9);
+            ClickToMoveMath.CollectHeldSlots(actors, 3, held);
+
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 64; i++)
+            {
+                ClickToMoveMath.HolderOf(actors, 9);
+                ClickToMoveMath.IsHeld(actors, 9);
+                ClickToMoveMath.IsPropTarget(targets[0], actors);
+                ClickToMoveMath.TalkIndexForSlot(targets, targets.Length, actors, 9);
+                held.Clear();
+                ClickToMoveMath.CollectHeldSlots(actors, 3, held);
+            }
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.That(bytes, Is.EqualTo(0), "hover/click prop math must allocate zero bytes per call");
         }
     }
 }

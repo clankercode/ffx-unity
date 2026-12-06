@@ -87,11 +87,22 @@ namespace FFXU.Runtime.Field.ClickToMove
         private int _lastPredictedWinner = -1;
         private bool _lastTalkHadDifferentWinner;
 
+        private readonly struct HeldProp
+        {
+            public readonly ushort PropSlot;
+            public readonly int HolderSlot;
+            public HeldProp(ushort propSlot, int holderSlot) { PropSlot = propSlot; HolderSlot = holderSlot; }
+        }
+
         // Hover & talk target cache (refreshed at most once per snapshot update when pointer moves or walking to talk)
         private readonly TalkTargetInfo[] _talkBuf = new TalkTargetInfo[TalkBufferCapacity];
         private int _talkCount;
         private uint _talkSnapshotUpdate = uint.MaxValue;
         private string _talkLevel = "";
+        private readonly List<HeldProp> _heldProps = new List<HeldProp>(16);
+        private uint _holderSnapshotUpdate = uint.MaxValue;
+        private string _holderLevel = "";
+        private int _playerSlot = -1;
         private readonly List<Renderer> _boundsScratch = new List<Renderer>(16);
         private int _hoveredIndex = -1;
         private uint _hoverSnapshotUpdate = uint.MaxValue;
@@ -913,13 +924,47 @@ namespace FFXU.Runtime.Field.ClickToMove
         private static IReadOnlyList<Actor> CurrentActors() =>
             GameHost.Instance?.View.Current?.Actors ?? (IReadOnlyList<Actor>)Array.Empty<Actor>();
 
+        private void EnsureHolders(Snapshot? s)
+        {
+            if (s == null)
+            {
+                _heldProps.Clear();
+                _playerSlot = -1;
+                _holderSnapshotUpdate = uint.MaxValue;
+                _holderLevel = "";
+                return;
+            }
+            if (_holderSnapshotUpdate == s.Update && _holderLevel == s.World.Level) return;
+            _holderSnapshotUpdate = s.Update;
+            _holderLevel = s.World.Level;
+            _heldProps.Clear();
+            _playerSlot = -1;
+            var actors = s.Actors;
+            for (int i = 0; i < actors.Count; i++)
+            {
+                var a = actors[i];
+                if (a.Player) _playerSlot = a.Slot;
+                if (a.Parent < 0) continue;
+                int holder = ClickToMoveMath.HolderOf(actors, a.Slot);
+                if (holder >= 0 && holder != a.Slot)
+                    _heldProps.Add(new HeldProp(a.Slot, holder));
+            }
+        }
+
+        private bool IsCachedHeldProp(int slot)
+        {
+            for (int i = 0; i < _heldProps.Count; i++)
+                if (_heldProps[i].PropSlot == slot) return true;
+            return false;
+        }
+
         private bool PickTalkTarget(Ray ray, out int bestIndex)
         {
             bestIndex = -1;
             float bestDist = float.PositiveInfinity;
             var world = StateView3D.Instance;
             bool props = !OldPropClick;
-            var actors = props ? CurrentActors() : Array.Empty<Actor>();
+            if (props) EnsureHolders(GameHost.Instance?.View.Current);
 
             for (int i = 0; i < _talkCount; i++)
             {
@@ -928,14 +973,17 @@ namespace FFXU.Runtime.Field.ClickToMove
                 float dist = float.PositiveInfinity;
                 // lane B99: a held prop's own worker is no target (the game keeps its place where the prop was made, not
                 // in the hand: the walk went there); the prop is picked as part of its holder below. Nor is the leader.
-                if (props && (ClickToMoveMath.IsPropTarget(t, actors) || (t.WorkerType == 1 && ClickToMoveMath.IsPlayerSlot(actors, t.ActorSlot)))) continue;
+                if (props && t.WorkerType == 1 && t.ActorSlot >= 0
+                    && (t.ActorSlot == _playerSlot || IsCachedHeldProp(t.ActorSlot)))
+                    continue;
 
                 if (t.WorkerType == 1)
                 {
-                    if (t.ActorSlot >= 0 && world != null && TryGetHolderBounds(world, (ushort)t.ActorSlot, actors, out Bounds b))
+                    if (t.ActorSlot >= 0 && world != null
+                        && TryHitHolderBounds(world, (ushort)t.ActorSlot, props, ray, out bool hitBounds, out float hitDist))
                     {
-                        b.Expand(2.5f);
-                        hit = b.IntersectRay(ray, out dist) && dist > 0f;
+                        hit = hitBounds;
+                        dist = hitDist;
                     }
                     else
                     {
@@ -967,19 +1015,37 @@ namespace FFXU.Runtime.Field.ClickToMove
         }
 
         /// <summary>
-        /// Lane B99: the bounds of the character in <paramref name="slot"/> with every prop it holds (from
-        /// <paramref name="actors"/>; none given: the character alone, as B70 did).
+        /// Lane B99: tests <paramref name="ray"/> against the character in <paramref name="slot"/> and each prop it
+        /// holds separately (expanded by 2.5 units each, nearest hit). Returns false only when neither the character nor
+        /// any held prop has visible renderers, so the caller can fall back to the sphere check.
         /// </summary>
-        private bool TryGetHolderBounds(StateView3D world, ushort slot, IReadOnlyList<Actor> actors, out Bounds combined)
+        private bool TryHitHolderBounds(StateView3D world, ushort slot, bool includeProps, Ray ray, out bool hit, out float dist)
         {
-            bool any = TryGetActorBounds(world, slot, out combined);
-            for (int i = 0; i < actors.Count; i++)
+            hit = false;
+            dist = float.PositiveInfinity;
+            bool any = false;
+            if (TryGetActorBounds(world, slot, out Bounds hb))
             {
-                var a = actors[i];
-                if (a.Parent < 0 || a.Slot == slot || ClickToMoveMath.HolderOf(actors, a.Slot) != slot) continue;
-                if (!TryGetActorBounds(world, a.Slot, out Bounds pb)) continue;
-                if (!any) { combined = pb; any = true; }
-                else combined.Encapsulate(pb);
+                any = true;
+                if (ClickToMoveMath.IntersectExpandedBounds(ray, hb, 2.5f, out float d) && d < dist)
+                {
+                    hit = true;
+                    dist = d;
+                }
+            }
+            if (includeProps)
+            {
+                for (int i = 0; i < _heldProps.Count; i++)
+                {
+                    if (_heldProps[i].HolderSlot != slot) continue;
+                    if (!TryGetActorBounds(world, _heldProps[i].PropSlot, out Bounds pb)) continue;
+                    any = true;
+                    if (ClickToMoveMath.IntersectExpandedBounds(ray, pb, 2.5f, out float d) && d < dist)
+                    {
+                        hit = true;
+                        dist = d;
+                    }
+                }
             }
             return any;
         }
@@ -1102,6 +1168,10 @@ namespace FFXU.Runtime.Field.ClickToMove
             _navLoadingMap = -1;
             _talkCount = 0;
             _talkSnapshotUpdate = uint.MaxValue;
+            _heldProps.Clear();
+            _holderSnapshotUpdate = uint.MaxValue;
+            _holderLevel = "";
+            _playerSlot = -1;
         }
 
         private void EnsureVisuals()
