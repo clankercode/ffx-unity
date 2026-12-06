@@ -40,6 +40,15 @@ namespace FFXU.Modding
         string BindKey(string modId, string modName, string name, string key, string label);
         /// <summary>Lane B91: the mod's key binds go (it stopped or reloads).</summary>
         void ReleaseKeys(string modId);
+        /// <summary>Lane B134 (API 3): reads a monster record as UTF-8 JSON (null when unavailable).</summary>
+        string ReadMonsterJson(int id);
+        /// <summary>Lane B134 (API 3): registers a live file override for <paramref name="archivePath"/> from a validated
+        /// file inside the mod's folder. Null on success, else error message.</summary>
+        string RegisterFileOverride(string modId, string archivePath, string hostPath);
+        /// <summary>Lane B134 (API 3): clears one live file override owned by <paramref name="modId"/>.</summary>
+        bool ClearFileOverride(string modId, string archivePath);
+        /// <summary>Lane B134 (API 3): clears every live file override owned by <paramref name="modId"/>.</summary>
+        void ClearFileOverrides(string modId);
     }
 
     /// <summary>
@@ -487,6 +496,7 @@ end";
             ui.Set("toast", DynValue.NewCallback((c, a) => { if (m.Manifest.Api >= 2) UiCall(m, "toast"); _services.Toast(m.Id, Clip(a.AsType(0, "toast", DataType.String).String, ToastLength), false); return DynValue.Nil; }, "toast"));
             BattlersTables(m); // lanes B91/B92: every mod
             if (m.Manifest.Api >= 2) Api2(m, ffxu, ui); // lane B91
+            if (m.Manifest.Api >= 3) Api3(m, ffxu); // lane B134
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -818,6 +828,7 @@ end";
             bool was = m.Running || m.Script != null;
             if (m.Script != null && m.Store != null) KeepStore(m);
             StopApi2(m);
+            StopApi3(m);
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
