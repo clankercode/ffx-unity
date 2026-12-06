@@ -335,6 +335,112 @@ namespace FFXU.Runtime.Field.ClickToMove
             return desired;
         }
 
+        /// <summary>Most links followed from a prop to its holder (a prop on a prop on a character).</summary>
+        public const int MaxHoldDepth = 8;
+
+        /// <summary>
+        /// Lane B99: the character a held prop belongs to. Follows <see cref="FFXU.Api.Actor.Parent"/> (a weapon or prop
+        /// bound to a holder's bone) up to <see cref="MaxHoldDepth"/> steps to the character that holds it all;
+        /// <paramref name="slot"/> itself when nothing holds it, -1 when the slot isn't in <paramref name="actors"/>.
+        /// A missing parent stops at the last slot found; a loop returns <paramref name="slot"/> so neither actor in a
+        /// corrupt cycle claims the other.
+        /// </summary>
+        public static int HolderOf(IReadOnlyList<FFXU.Api.Actor> actors, int slot)
+        {
+            if (actors == null || slot < 0) return -1;
+            FFXU.Api.Actor? cur = FindActor(actors, slot);
+            if (cur == null) return -1;
+            Span<int> seen = stackalloc int[MaxHoldDepth + 1];
+            seen[0] = slot;
+            int at = slot;
+            for (int step = 0; step < MaxHoldDepth; step++)
+            {
+                int parent = cur.Parent;
+                if (parent < 0 || parent == at) return at;
+                for (int k = 0; k <= step; k++)
+                    if (seen[k] == parent) return slot;
+                FFXU.Api.Actor? next = FindActor(actors, parent);
+                if (next == null) return at;
+                cur = next;
+                at = parent;
+                seen[step + 1] = at;
+            }
+            return at;
+        }
+
+        private static FFXU.Api.Actor? FindActor(IReadOnlyList<FFXU.Api.Actor> actors, int slot)
+        {
+            for (int i = 0; i < actors.Count; i++)
+                if (actors[i].Slot == slot) return actors[i];
+            return null;
+        }
+
+        /// <summary>Lane B99: whether the character in <paramref name="slot"/> is a prop someone holds.</summary>
+        public static bool IsHeld(IReadOnlyList<FFXU.Api.Actor> actors, int slot)
+        {
+            int holder = HolderOf(actors, slot);
+            return holder >= 0 && holder != slot;
+        }
+
+        /// <summary>Lane B99: whether the character in <paramref name="slot"/> is the party leader.</summary>
+        public static bool IsPlayerSlot(IReadOnlyList<FFXU.Api.Actor> actors, int slot) =>
+            actors != null && slot >= 0 && FindActor(actors, slot) is { Player: true };
+
+        /// <summary>
+        /// Lane B99: collects the slots of every prop held by <paramref name="holderSlot"/> (directly or through
+        /// intermediate props) into <paramref name="into"/> without clearing it.
+        /// </summary>
+        public static void CollectHeldSlots(IReadOnlyList<FFXU.Api.Actor> actors, int holderSlot, List<ushort> into)
+        {
+            if (actors == null || holderSlot < 0) return;
+            for (int i = 0; i < actors.Count; i++)
+            {
+                var a = actors[i];
+                if (a.Parent >= 0 && a.Slot != holderSlot && HolderOf(actors, a.Slot) == holderSlot)
+                    into.Add(a.Slot);
+            }
+        }
+
+        /// <summary>
+        /// Lane B99: which of <paramref name="targets"/> a click on the character in <paramref name="slot"/> talks to.
+        /// A held prop belongs to its holder: the holder's talk target, or -1 when the holder has none or is the party
+        /// leader (a prop's own worker is never the target: the game keeps its place where the prop was made, not in the
+        /// holder's hand). Returns the index into <paramref name="targets"/>.
+        /// </summary>
+        public static int TalkIndexForSlot(IReadOnlyList<TalkTargetInfo> targets, int count, IReadOnlyList<FFXU.Api.Actor> actors, int slot)
+        {
+            int holder = HolderOf(actors, slot);
+            if (holder < 0) holder = slot;
+            if (IsPlayerSlot(actors, holder)) return -1;
+            for (int i = 0; i < count && i < targets.Count; i++)
+                if (targets[i].WorkerType == 1 && targets[i].ActorSlot == holder) return i;
+            return -1;
+        }
+
+        /// <summary>
+        /// Lane B99: whether a talk target is a held prop's own worker (its actor is bound to a holder), which a click
+        /// never takes as a target: the prop goes with its holder (<see cref="TalkIndexForSlot"/>).
+        /// </summary>
+        public static bool IsPropTarget(in TalkTargetInfo target, IReadOnlyList<FFXU.Api.Actor> actors) =>
+            target.WorkerType == 1 && target.ActorSlot >= 0 && IsHeld(actors, target.ActorSlot);
+
+        /// <summary>
+        /// Tests <paramref name="ray"/> against <paramref name="bounds"/> expanded by <paramref name="expand"/> (total
+        /// size growth, as <see cref="Bounds.Expand(float)"/>), returning true with positive ray distance on hit.
+        /// Testing a holder and each held prop separately avoids an inflated combined AABB around long props.
+        /// </summary>
+        public static bool IntersectExpandedBounds(Ray ray, Bounds bounds, float expand, out float distance)
+        {
+            bounds.Expand(expand);
+            if (bounds.IntersectRay(ray, out float d) && d > 0f)
+            {
+                distance = d;
+                return true;
+            }
+            distance = float.PositiveInfinity;
+            return false;
+        }
+
         /// <summary>
         /// Ray-sphere intersection helper for picking a talkable target without renderer bounds.
         /// </summary>

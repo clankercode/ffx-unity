@@ -89,22 +89,31 @@ namespace FFXU.Runtime.Looks.Foliage
                 if (Late()) { Finish(false, $"timed out waiting for foliage ready ({Where(host)})"); yield break; }
                 double settle = Time.realtimeSinceStartupAsDouble + 3;
                 while (Time.realtimeSinceStartupAsDouble < settle) yield return null;
+                bool r12 = GameSettings.Flag("foliage-r12");
+                if (r12 && step == 0) yield return ProbeReadbackCheck();
                 string room = StateView3D.Instance!.MapLevel.Trim('/').Replace('/', '-');
                 bool besaid = room.Contains("bsil") || room.Contains("bsvr");
-                _report.AppendLine($"{room}: {foliage.Plants} plant part(s), {foliage.PlantTriangles} triangles [{foliage.Census}], "
-                    + $"{foliage.GroundParts} grassy ground part(s), {foliage.Blades} blade(s), "
-                    + $"flora [cover {foliage.CoverCount}, moss {foliage.MossMaterials}m, bushes {foliage.BushCount}, underwater {foliage.UnderwaterCount}, detail {foliage.DetailCount}, passFrames {foliage.FloraPassFrames}], "
-                    + $"water {(foliage.WaterLevel is { } w ? w.ToString("F1", CultureInfo.InvariantCulture) : "none")}, set up {foliage.SetupMs:F1} ms");
+                _report.AppendLine(
+                    FormattableString.Invariant($"{room}: {foliage.Plants} plant part(s), {foliage.PlantTriangles} triangles [{foliage.Census}], ")
+                    + FormattableString.Invariant($"{foliage.GroundParts} grassy ground part(s), {foliage.Blades} blade(s), ")
+                    + FormattableString.Invariant($"flora [cover {foliage.CoverCount}, moss {foliage.MossMaterials}m, bushes {foliage.BushCount}, underwater {foliage.UnderwaterCount}, detail {foliage.DetailCount}, passFrames {foliage.FloraPassFrames}], ")
+                    + FormattableString.Invariant($"r12 [wind {foliage.AreaWind.Preset} ({foliage.WindStrength:F2}/fl {foliage.WindFlutter:F2}/sp {foliage.WindSpeed:F2}), ")
+                    + FormattableString.Invariant($"path {foliage.PathMaterials}m ({foliage.PavedStoneMaterials}s/{foliage.OvergrownPathMaterials}o, bake {foliage.PathBakeMs:F1}ms), ")
+                    + FormattableString.Invariant($"joints {foliage.JointPlantCount} ({foliage.JointTuftCount}t/{foliage.JointMossCount}m/{foliage.JointFernCount}f, up {foliage.JointPlantsBuildMs:F2}ms), ")
+                    + FormattableString.Invariant($"vines {foliage.VineCount} ({foliage.HangingVineCount}h/{foliage.CatenaryVineCount}c/{foliage.ClimbingVineCount}cl, {foliage.VineTriangles}t, up {foliage.VinesBuildMs:F2}ms)], ")
+                    + FormattableString.Invariant($"water {(foliage.WaterLevel is { } w ? w.ToString("F1", CultureInfo.InvariantCulture) : "none")}, ")
+                    + FormattableString.Invariant($"set up {foliage.SetupMs:F1} ms (max {foliage.MaxSetupFrameMs:F1} ms/f over {foliage.SetupFrames}f, arrival {foliage.ArrivalMs:F1} ms)"));
                 if (GameSettings.Flag("foliage-audit")) _report.Append(foliage.AuditSummary());
                 if (besaid && foliage.Plants == 0) { ok = false; _report.AppendLine($"  FAIL: no plant recognised in {room}"); }
                 if (besaid && foliage.Plants >= 5 && foliage.MossMaterials == 0) { ok = false; _report.AppendLine($"  FAIL: no moss material in {room}"); }
                 if (foliage.WaterLevel != null && room.Contains("bsil0") && (room.EndsWith("bsil00") || room.EndsWith("bsil03")) && foliage.UnderwaterCount == 0)
                 { ok = false; _report.AppendLine($"  FAIL: no generated underwater flora in {room}"); }
                 if (foliage.Blades > 0 && foliage.CoverCount == 0) { ok = false; _report.AppendLine($"  FAIL: no ground cover in grassy room {room}"); }
-                if (foliage.CoverCount + foliage.BushCount + foliage.UnderwaterCount + foliage.DetailCount > 0 && foliage.FloraPassFrames == 0)
+                if (foliage.CoverCount + foliage.BushCount + foliage.UnderwaterCount + foliage.DetailCount + foliage.VineCount + foliage.JointPlantCount > 0 && foliage.FloraPassFrames == 0)
                 { ok = false; _report.AppendLine($"  FAIL: flora instanced pass did not draw in {room}"); }
                 yield return Pictures(host, foliage, $"{step:00}-{room}", r => ok &= r);
-                if (!GameSettings.Flag("foliage-no-views") && (foliage.Plants >= 5 || foliage.Blades > 0)) yield return Views(host, foliage, $"{step:00}-{room}");
+                if (!GameSettings.Flag("foliage-no-views") && (foliage.Plants >= 5 || foliage.Blades > 0 || foliage.VineCount > 0 || foliage.JointPlantCount > 0))
+                    yield return Views(host, foliage, $"{step:00}-{room}");
                 if (step >= rooms.Count) break;
                 yield return walker.Walk(host, rooms[step], Late);
                 // the lodge's door is a narrow walk: one more try from where it stopped (a stuck walk still fails)
@@ -117,8 +126,49 @@ namespace FFXU.Runtime.Looks.Foliage
                 step++;
             }
             if (GameSettings.Int("foliage-clip", 0) is int clip && clip > 0) yield return Clip(host, walker, clip, Late);
+            if (GameSettings.Int("foliage-orbit-clip", 0) is int orbitClip && orbitClip > 0) yield return OrbitClip(host, orbitClip, Late);
             if (GameSettings.Int("foliage-cost", 0) is int cost && cost > 0) yield return Cost(host, foliage, cost);
             Finish(ok, ok ? "pictures taken" : "see the report");
+        }
+
+        private IEnumerator ProbeReadbackCheck()
+        {
+            var tex = new Texture2D(4, 4, TextureFormat.RGBA32, false, true);
+            var px = new Color32[16];
+            for (int y = 0; y < 4; y++)
+            {
+                byte v = (byte)(y >= 2 ? 255 : 0);
+                for (int x = 0; x < 4; x++) px[y * 4 + x] = new Color32(v, v, v, 255);
+            }
+            tex.SetPixels32(px);
+            tex.Apply(false, false);
+            var rt = new RenderTexture(4, 4, 0, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm);
+            rt.Create();
+            var prev = RenderTexture.active;
+            Graphics.Blit(tex, rt);
+            var read = new Texture2D(4, 4, TextureFormat.RGBA32, false, true);
+            RenderTexture.active = rt;
+            read.ReadPixels(new Rect(0, 0, 4, 4), 0, 0, false);
+            RenderTexture.active = prev;
+            var rpx = read.GetPixels32();
+            int asyncR0 = -1, asyncR3 = -1;
+            bool done = false;
+            if (SystemInfo.supportsAsyncGPUReadback)
+            {
+                AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, req =>
+                {
+                    if (!req.hasError)
+                    {
+                        var d = req.GetData<Color32>();
+                        if (d.Length >= 16) { asyncR0 = d[0].r; asyncR3 = d[12].r; }
+                    }
+                    done = true;
+                });
+                double end = Time.realtimeSinceStartupAsDouble + 2.0;
+                while (!done && Time.realtimeSinceStartupAsDouble < end) yield return null;
+            }
+            _report.AppendLine($"  r12 probe-ycheck: uvStartsAtTop={SystemInfo.graphicsUVStartsAtTop} asyncRow0={asyncR0} asyncRow3={asyncR3} readPxRow0={rpx[0].r} readPxRow3={rpx[12].r}");
+            rt.Release(); Destroy(rt); Destroy(tex); Destroy(read);
         }
 
         private static void FlipRows(byte[] data, int stride, int rows)
@@ -150,37 +200,67 @@ namespace FFXU.Runtime.Looks.Foliage
             host.HoldPause(this, true);
             GameStateView.Frozen = true;
             for (int i = 0; i < 4; i++) yield return null;
-            foliage.Apply(false);
+            foliage.Apply(false, false, false);
             yield return null;
-            Texture2D? classic = null, look = null;
+            Texture2D? classic = null, look = null, beforeR12 = null, pathOnly = null;
             yield return Shot(Path.Combine(_dir, name + "-classic.png"), t => classic = t);
-            // the game's own plants upgraded, without the generated grass, then with it
-            bool grass = foliage.GrassOn;
-            foliage.Apply(true);
-            foliage.GrassOn = false;
-            yield return null;
-            yield return Shot(Path.Combine(_dir, name + "-plants.png"), t => Destroy(t));
-            foliage.GrassOn = grass;
-            yield return null;
-            yield return Shot(Path.Combine(_dir, name + "-foliage.png"), t => look = t);
-            long differ = 0;
-            if (classic != null && look != null)
+            if (GameSettings.Flag("foliage-r12"))
             {
-                var a = classic.GetPixels32(); var b = look.GetPixels32();
-                for (int i = 0; i < a.Length && i < b.Length; i++)
-                    if (Math.Abs(a[i].r - b[i].r) + Math.Abs(a[i].g - b[i].g) + Math.Abs(a[i].b - b[i].b) > 12) differ++;
+                foliage.Apply(true, false, false);
+                yield return null;
+                yield return Shot(Path.Combine(_dir, name + "-before-r12.png"), t => beforeR12 = t);
+                foliage.Apply(true, true, false);
+                yield return null;
+                yield return Shot(Path.Combine(_dir, name + "-path-only.png"), t => pathOnly = t);
+                foliage.Apply(true, true, true);
+                yield return null;
+                yield return Shot(Path.Combine(_dir, name + "-after-r12.png"), t => look = t);
+            }
+            else
+            {
+                // the game's own plants upgraded, without the generated grass, then with it
+                bool grass = foliage.GrassOn;
+                foliage.Apply(true);
+                foliage.GrassOn = false;
+                yield return null;
+                yield return Shot(Path.Combine(_dir, name + "-plants.png"), t => Destroy(t));
+                foliage.GrassOn = grass;
+                yield return null;
+                yield return Shot(Path.Combine(_dir, name + "-foliage.png"), t => look = t);
+            }
+            long differ = DiffPixels(classic, look);
+            if (beforeR12 != null && look != null)
+            {
+                long r12Diff = DiffPixels(beforeR12, look);
+                long pathDiff = DiffPixels(beforeR12, pathOnly);
+                _report.AppendLine($"  {name}: {r12Diff} pixel(s) differ after-r12 vs before-r12 ({pathDiff} from path detail alone)");
             }
             if (classic != null) Destroy(classic);
+            if (beforeR12 != null) Destroy(beforeR12);
+            if (pathOnly != null) Destroy(pathOnly);
             if (look != null) Destroy(look);
             _report.AppendLine($"  {name}: {differ} pixel(s) differ between the classic and the foliage look");
             // a room with a stray plant or two (the lodge: one, out of view) may show none of it
+            // R12's paving and vines may lie out of view (a hut's one stone floor behind the camera): noted, not failed
             bool expected = foliage.Plants >= 5 || foliage.Blades > 0;
             if (!expected && differ <= 200) _report.AppendLine("  (too few plants here to expect a difference in view)");
+            if (!expected && differ <= 200 && (foliage.PathMaterials > 0 || foliage.VineCount > 0))
+                _report.AppendLine("  (R12 paving or vines here, none in view)");
             verdict(differ > 200 || !expected);
             GameStateView.Frozen = false;
             host.HoldPause(this, false);
             if (turn != null && modes != null) modes.Ask(Cameras.CameraMode.Game);
             for (int i = 0; i < 10; i++) yield return null;
+        }
+
+        private static long DiffPixels(Texture2D? first, Texture2D? second)
+        {
+            if (first == null || second == null) return 0;
+            var a = first.GetPixels32(); var b = second.GetPixels32();
+            long differ = 0;
+            for (int i = 0; i < a.Length && i < b.Length; i++)
+                if (Math.Abs(a[i].r - b[i].r) + Math.Abs(a[i].g - b[i].g) + Math.Abs(a[i].b - b[i].b) > 12) differ++;
+            return differ;
         }
 
         private static IEnumerator Shot(string path, Action<Texture2D> done)
@@ -236,9 +316,19 @@ namespace FFXU.Runtime.Looks.Foliage
                     views.Add((new FoliageView { Name = tag, Eye = eye, Target = middle, Fov = 50 }, below));
                 else _report.AppendLine($"  {name}-{tag}: no clear view of the cluster at {middle:F0}");
             }
-            Add("plants", above, 60, 18, null);
-            if (water is { } level) Add("underwater", under, 60, 10, level);
-            Add("grass", foliage.GrassPoints, 50, 22, null);
+            bool r12 = GameSettings.Flag("foliage-r12");
+            if (r12)
+            {
+                Add("paving", foliage.JointPlantPoints, 35, 34, null);
+                Add("vines", foliage.VinePoints, 55, 12, null);
+                Add("plants", above, 60, 18, null);
+            }
+            else
+            {
+                Add("plants", above, 60, 18, null);
+                if (water is { } level) Add("underwater", under, 60, 10, level);
+                Add("grass", foliage.GrassPoints, 50, 22, null);
+            }
             int clip = GameSettings.Int("foliage-view-clip", 0);
             foreach (var (view, _) in views)
             {
@@ -249,23 +339,35 @@ namespace FFXU.Runtime.Looks.Foliage
                 host.HoldPause(this, true);
                 GameStateView.Frozen = true;
                 for (int i = 0; i < 4; i++) yield return null;
-                foliage.Apply(false);
+                foliage.Apply(false, false, false);
                 yield return null;
                 Texture2D? viewClassic = null;
                 yield return Shot(Path.Combine(_dir, shot + "-classic.png"), t => viewClassic = t);
                 bool grass = foliage.GrassOn;
                 bool wCov = foliage.CoverOn, wMos = foliage.MossOn, wBus = foliage.BushesOn, wUnd = foliage.UnderwaterOn, wDet = foliage.DetailOn;
-                // R6 baseline: game's plants + generated grass, without R9's new flora layers
-                foliage.GrassOn = grass;
-                foliage.SetFloraLayers(false, false, false, false, false);
-                foliage.Apply(true);
-                yield return null;
-                yield return Shot(Path.Combine(_dir, shot + "-r6.png"), t => Destroy(t));
-                // Full R9 flora look
-                foliage.SetFloraLayers(wCov, wMos, wBus, wUnd, wDet);
-                foliage.Apply(true);
-                yield return null;
-                yield return Shot(Path.Combine(_dir, shot + "-foliage.png"), t => Destroy(t));
+                if (r12)
+                {
+                    foliage.Apply(true, false, false);
+                    yield return null;
+                    yield return Shot(Path.Combine(_dir, shot + "-before-r12.png"), t => Destroy(t));
+                    foliage.Apply(true, true, true);
+                    yield return null;
+                    yield return Shot(Path.Combine(_dir, shot + "-after-r12.png"), t => Destroy(t));
+                }
+                else
+                {
+                    // R6 baseline: game's plants + generated grass, without R9's new flora layers
+                    foliage.GrassOn = grass;
+                    foliage.SetFloraLayers(false, false, false, false, false);
+                    foliage.Apply(true);
+                    yield return null;
+                    yield return Shot(Path.Combine(_dir, shot + "-r6.png"), t => Destroy(t));
+                    // Full R9 flora look
+                    foliage.SetFloraLayers(wCov, wMos, wBus, wUnd, wDet);
+                    foliage.Apply(true);
+                    yield return null;
+                    yield return Shot(Path.Combine(_dir, shot + "-foliage.png"), t => Destroy(t));
+                }
                 if (GameSettings.Flag("foliage-audit") && viewClassic != null)
                     yield return AuditView(foliage, shot, viewClassic);
                 if (viewClassic != null) Destroy(viewClassic);
@@ -303,6 +405,84 @@ namespace FFXU.Runtime.Looks.Foliage
 
         /// <summary>Every frame at a 60 fps cap for <paramref name="seconds"/>, while the leader walks back and forth.</summary>
         private IEnumerator Clip(GameHost host, RoomAnimTest walker, int seconds, Func<bool> late) => Record(host, "clip", seconds, true, late);
+
+        /// <summary>
+        /// Lane R12 (<c>--foliage-orbit-clip=S</c>): full-resolution 60 fps clip with the third-person camera orbiting
+        /// smoothly around the party leader so paving normal/parallax relief, joint plants, vines, and the still woods
+        /// canopy can be verified in motion.
+        /// </summary>
+        private IEnumerator OrbitClip(GameHost host, int seconds, Func<bool> late)
+        {
+            var modes = CameraModes.Instance;
+            float savedZoom = modes != null ? modes.Zoom : 1f;
+            if (modes != null)
+            {
+                modes.Ask(CameraMode.Third);
+                modes.Zoom = .72f;
+                for (int i = 0; i < 24; i++) yield return null;
+            }
+            string dir = Path.Combine(_dir, "orbit-clip");
+            _stopWriter = false;
+            Directory.CreateDirectory(dir);
+            int was = Application.targetFrameRate, vsync = QualitySettings.vSyncCount;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = 60;
+            var writer = new Thread(() =>
+            {
+                while (true)
+                {
+                    while (_pictures.TryDequeue(out var p))
+                    {
+                        var bytes = ImageConversion.EncodeArrayToJPG(p.Data, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, (uint)p.W, (uint)p.H, 0, 90);
+                        File.WriteAllBytes(p.Path, bytes);
+                        Interlocked.Decrement(ref _pending);
+                    }
+                    if (_stopWriter) break;
+                    Thread.Sleep(5);
+                }
+            }) { IsBackground = true };
+            writer.Start();
+
+            RenderTexture? rt = null;
+            int kept = 0;
+            double start = Time.realtimeSinceStartupAsDouble;
+            var dts = new List<double>();
+            while (Time.realtimeSinceStartupAsDouble - start < seconds && !late())
+            {
+                if (modes != null) modes.OrbitYaw += 18f * Mathf.Min(Time.unscaledDeltaTime, .05f);
+                yield return new WaitForEndOfFrame();
+                dts.Add(Time.unscaledDeltaTime * 1000);
+                int w = Screen.width, h = Screen.height;
+                if (rt == null || rt.width != w || rt.height != h)
+                {
+                    if (rt != null) { rt.Release(); Destroy(rt); }
+                    rt = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32);
+                }
+                ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
+                string path = Path.Combine(dir, $"{kept:0000}.jpg");
+                int rw = rt.width, rh = rt.height;
+                Interlocked.Increment(ref _pending);
+                AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, r =>
+                {
+                    if (r.hasError) { Interlocked.Decrement(ref _pending); return; }
+                    var data = r.GetData<byte>().ToArray();
+                    if (SystemInfo.graphicsUVStartsAtTop) FlipRows(data, rw * 4, rh);
+                    _pictures.Enqueue((path, data, rw, rh));
+                });
+                kept++;
+            }
+            double waitUntil = Time.realtimeSinceStartupAsDouble + 25;
+            while (Volatile.Read(ref _pending) > 0 && Time.realtimeSinceStartupAsDouble < waitUntil) yield return null;
+            _stopWriter = true;
+            writer.Join(5000);
+            if (rt != null) { rt.Release(); Destroy(rt); }
+            Application.targetFrameRate = was;
+            QualitySettings.vSyncCount = vsync;
+            if (modes != null) { modes.Zoom = savedZoom; modes.Ask(CameraMode.Game); }
+            dts.Sort();
+            double median = dts.Count > 0 ? dts[dts.Count / 2] : 0, p95 = Percentile(dts, .95);
+            _report.AppendLine(FormattableString.Invariant($"  orbit-clip: {kept} frames in {seconds} s ({Screen.width}x{Screen.height}), frame time median {median:F1} ms, p95 {p95:F1} ms (16.7 ms is 60 fps): {dir}"));
+        }
 
         /// <summary>
         /// Every frame at a 60 fps cap for <paramref name="seconds"/> into <c>DIR/<paramref name="name"/></c>: while
@@ -645,16 +825,25 @@ namespace FFXU.Runtime.Looks.Foliage
             var timings = new FrameTiming[1];
             bool wCov = foliage.CoverOn, wMos = foliage.MossOn, wBus = foliage.BushesOn, wUnd = foliage.UnderwaterOn, wDet = foliage.DetailOn;
             bool wGrass = foliage.GrassOn;
-            var phases = new (string Name, bool On, bool Grass, bool Cov, bool Mos, bool Bus, bool Und, bool Det)[]
-            {
-                ("off", false, false, false, false, false, false, false),
-                ("r6", true, true, false, false, false, false, false),
-                ("+cover", true, true, true, false, false, false, false),
-                ("+moss", true, true, true, true, false, false, false),
-                ("+bushes", true, true, true, true, true, false, false),
-                ("+underwater", true, true, true, true, true, true, false),
-                ("+detail", true, true, true, true, true, true, true),
-            };
+            bool r12 = GameSettings.Flag("foliage-r12");
+            var phases = r12
+                ? new (string Name, bool On, bool PathOn, bool VinesOn, bool Grass, bool Cov, bool Mos, bool Bus, bool Und, bool Det)[]
+                {
+                    ("classic",     false, false, false, false, false, false, false, false, false),
+                    ("before-r12",  true,  false, false, true,  true,  true,  true,  true,  true),
+                    ("+path-detail",true,  true,  false, true,  true,  true,  true,  true,  true),
+                    ("+vines",      true,  true,  true,  true,  true,  true,  true,  true,  true),
+                }
+                : new (string Name, bool On, bool PathOn, bool VinesOn, bool Grass, bool Cov, bool Mos, bool Bus, bool Und, bool Det)[]
+                {
+                    ("off",         false, false, false, false, false, false, false, false, false),
+                    ("r6",          true,  false, false, true,  false, false, false, false, false),
+                    ("+cover",      true,  false, false, true,  true,  false, false, false, false),
+                    ("+moss",       true,  false, false, true,  true,  true,  false, false, false),
+                    ("+bushes",     true,  false, false, true,  true,  true,  true,  false, false),
+                    ("+underwater", true,  false, false, true,  true,  true,  true,  true,  false),
+                    ("+detail",     true,  false, false, true,  true,  true,  true,  true,  true),
+                };
             var gpuS = new List<double>[phases.Length];
             var mainWorkS = new List<double>[phases.Length];
             var renderS = new List<double>[phases.Length];
@@ -671,7 +860,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     var ph = phases[k];
                     foliage.GrassOn = ph.Grass;
                     foliage.SetFloraLayers(ph.Cov, ph.Mos, ph.Bus, ph.Und, ph.Det);
-                    foliage.Apply(ph.On);
+                    foliage.Apply(ph.On, ph.PathOn, ph.VinesOn);
                     double until = Time.realtimeSinceStartupAsDouble + seconds;
                     int n = -30;
                     while (Time.realtimeSinceStartupAsDouble < until)
@@ -693,7 +882,7 @@ namespace FFXU.Runtime.Looks.Foliage
             }
             foliage.GrassOn = wGrass;
             foliage.SetFloraLayers(wCov, wMos, wBus, wUnd, wDet);
-            foliage.Apply(true);
+            foliage.Apply(true, true, true);
             if (gpu.Valid) gpu.Dispose();
             if (main.Valid) main.Dispose();
             if (render.Valid) render.Dispose();
@@ -702,19 +891,30 @@ namespace FFXU.Runtime.Looks.Foliage
             Application.targetFrameRate = was;
             QualitySettings.vSyncCount = vsync;
             _report.AppendLine(string.Format(CultureInfo.InvariantCulture,
-                "  cost ({0} s x2 rounds/phase, uncapped, {1}x{2}; plants={3}, blades={4}, cover={5}, moss={6}m, bushes={7}, underwater={8}, detail={9}):",
-                seconds, Screen.width, Screen.height, foliage.Plants, foliage.Blades, foliage.CoverCount, foliage.MossMaterials, foliage.BushCount, foliage.UnderwaterCount, foliage.DetailCount));
+                "  cost ({0} s x2 rounds/phase, uncapped, {1}x{2}; plants={3}, blades={4}, cover={5}, moss={6}m, bushes={7}, underwater={8}, detail={9}, path={10}m, joints={11}, vines={12}):",
+                seconds, Screen.width, Screen.height, foliage.Plants, foliage.Blades, foliage.CoverCount, foliage.MossMaterials, foliage.BushCount, foliage.UnderwaterCount, foliage.DetailCount,
+                foliage.PathMaterials, foliage.JointPlantCount, foliage.VineCount));
             for (int k = 0; k < phases.Length; k++)
             {
                 gpuS[k].Sort(); mainWorkS[k].Sort(); renderS[k].Sort(); gapS[k].Sort();
                 double dGpu = k > 0 ? Mean(gpuS[k]) - Mean(gpuS[k - 1]) : 0;
                 double dMain = k > 0 ? Mean(mainWorkS[k]) - Mean(mainWorkS[k - 1]) : 0;
                 _report.AppendLine(string.Format(CultureInfo.InvariantCulture,
-                    "    cost {0,-11}: main-work {1:F3} ms (p95 {2:F3}, d{3:+0.000;-0.000;0.000}), render {4:F3} ms (p95 {5:F3}), GPU {6:F3} ms (p95 {7:F3}, d{8:+0.000;-0.000;0.000}), gap {9:F2} ms (p95 {10:F2}), n={11}",
-                    phases[k].Name, Mean(mainWorkS[k]), Percentile(mainWorkS[k], .95), dMain,
-                    Mean(renderS[k]), Percentile(renderS[k], .95),
-                    Mean(gpuS[k]), Percentile(gpuS[k], .95), dGpu,
+                    "    cost {0,-12}: main-work {1:F3} ms (p95 {2:F3}, p99 {3:F3}, d{4:+0.000;-0.000;0.000}), render {5:F3} ms (p95 {6:F3}, p99 {7:F3}), GPU {8:F3} ms (p95 {9:F3}, p99 {10:F3}, d{11:+0.000;-0.000;0.000}), gap {12:F2} ms (p95 {13:F2}), n={14}",
+                    phases[k].Name,
+                    Mean(mainWorkS[k]), Percentile(mainWorkS[k], .95), Percentile(mainWorkS[k], .99), dMain,
+                    Mean(renderS[k]), Percentile(renderS[k], .95), Percentile(renderS[k], .99),
+                    Mean(gpuS[k]), Percentile(gpuS[k], .95), Percentile(gpuS[k], .99), dGpu,
                     Mean(gapS[k]), Percentile(gapS[k], .95), gapS[k].Count));
+            }
+            if (r12 && phases.Length >= 4)
+            {
+                double totalMain = Mean(mainWorkS[3]) - Mean(mainWorkS[1]);
+                double totalRender = Mean(renderS[3]) - Mean(renderS[1]);
+                double totalGpu = Mean(gpuS[3]) - Mean(gpuS[1]);
+                _report.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "    cost R12 total (+vines+path vs before-r12): main-work {0:+0.000;-0.000;0.000} ms, render {1:+0.000;-0.000;0.000} ms, GPU {2:+0.000;-0.000;0.000} ms",
+                    totalMain, totalRender, totalGpu));
             }
         }
 
