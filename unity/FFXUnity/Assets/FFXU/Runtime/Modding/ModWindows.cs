@@ -165,6 +165,11 @@ namespace FFXU.Modding
                 if (col == 1 && w.X != 0) st.marginLeft = w.X; else st.marginLeft = 0;
                 if (row == 1 && w.Y != 0) st.marginTop = w.Y; else st.marginTop = 0;
             }
+            else
+            {
+                st.translate = new Translate(Length.Percent(-50), Length.Percent(-100)); // centred over the head
+                st.marginLeft = 0; st.marginTop = 0;
+            }
             st.width = w.Width > 0 ? new StyleLength(w.Width) : auto;
             st.minWidth = w.Width > 0 ? auto : new StyleLength(160);
             st.height = w.Height > 0 ? new StyleLength(w.Height) : auto;
@@ -434,7 +439,6 @@ namespace FFXU.Modding
             }
             if (st.left.value.value != x) st.left = x;
             if (st.top.value.value != y) st.top = y;
-            st.translate = new Translate(Length.Percent(-50), Length.Percent(-100));
             return true;
         }
 
