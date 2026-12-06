@@ -162,8 +162,9 @@ update's end. Without lockstep the checkpoint replays every update since the las
 side still keeps its record (the last eight), so a frame the player skipped is still replayed in order; updates older
 than that are counted (`run.atelVm.updatesMissed`), and the bytes they changed then show up as taken (`outside`).
 
-`--shadow-plant=N` flips bit 0 of the first integer add (`14`) the C# VM runs from instruction N on, once: the replay
-must report it (`atelVm.ctrl.worker.local` or the stack slot it lands in) and `--shadow-strict` exits 1.
+`--shadow-plant=N` flips bit 0 of the first integer result the C# VM computes from two operands (logic `01`/`02`,
+arithmetic `03`-`05` and `12`-`18`, an integer compare `06`-`0f`, a bit test `10`/`11`) from instruction N on, once (a
+flipped compare also turns the jump that reads it): the replay must report it (`atelVm.ctrl.worker.local` or the stack slot it lands in) and `--shadow-strict` exits 1.
 
 Run totals (`run.atelVm.*`):
 - Calls and checks: `calls`, `callsMatched`, `callsMismatched`, `instructions`, `externalCalls`, `nativesReplayed`,

@@ -39,8 +39,9 @@ namespace FFXU.Game.Atel.Vm
         /// <summary>Natives completed (their result pushed).</summary>
         public long NativesFinished { get; private set; }
 
-        /// <summary>Debug-only planted mismatch: when not negative, the first integer add (<c>14</c>) run as instruction
-        /// number <see cref="PlantAt"/> or later gets its result's bit 0 flipped, once.</summary>
+        /// <summary>Debug-only planted mismatch: when not negative, the first integer result computed from two operands
+        /// (logic, arithmetic, integer compare, bit test) run as instruction number <see cref="PlantAt"/> or later gets
+        /// its bit 0 flipped, once.</summary>
         public long PlantAt { get; set; } = -1;
         /// <summary>Where the plant fired (worker, PC, the right and the flipped value), or null.</summary>
         public string? Planted { get; private set; }
@@ -617,6 +618,19 @@ namespace FFXU.Game.Atel.Vm
             M.W32(l + LevelLayout.Pc, unchecked(Code(w) + off));
         }
 
+        /// <summary>The planted mismatch (<see cref="PlantAt"/>): the first integer result the interpreter computes
+        /// from two operands (logic <c>01</c>/<c>02</c>, arithmetic <c>03</c>-<c>05</c>, <c>12</c>-<c>18</c>, an integer
+        /// compare <c>06</c>-<c>0f</c>, a bit test <c>10</c>/<c>11</c>) from instruction <see cref="PlantAt"/> on gets
+        /// bit 0 flipped, once. A flipped compare also turns the jump that reads it.</summary>
+        private uint Plant(Run r, byte op, uint a, uint b, uint v)
+        {
+            if (PlantAt < 0 || Instructions < PlantAt) return v;
+            Planted = $"worker {M.U16(r.W + WorkerLayout.Id)} pc {M.U32(r.L + LevelLayout.Pc):x8}: "
+                + $"op {op:x2}({a}, {b}) = {v}, planted {v ^ 1}";
+            PlantAt = -1;
+            return v ^ 1;
+        }
+
         private Next Execute(Run r, byte op, uint operand)
         {
             uint w = r.W, l = r.L, s = r.S;
@@ -628,13 +642,13 @@ namespace FFXU.Game.Atel.Vm
                 {
                     uint b = PopInt(s), a = PopInt(s);
                     bool v = op == 0x01 ? a != 0 || b != 0 : a != 0 && b != 0;
-                    PushInt(s, v ? 1u : 0u);
+                    PushInt(s, Plant(r, op, a, b, v ? 1u : 0u));
                     break;
                 }
                 case 0x03: case 0x04: case 0x05: case 0x12: case 0x13: case 0x18:
                 {
                     uint b = PopInt(s), a = PopInt(s);
-                    PushInt(s, X87.IntBinary(op, a, b));
+                    PushInt(s, Plant(r, op, a, b, X87.IntBinary(op, a, b)));
                     break;
                 }
                 case >= 0x06 and <= 0x0f:
@@ -643,7 +657,8 @@ namespace FFXU.Game.Atel.Vm
                     if (TopTwoInts(s))
                     {
                         uint b = PopInt(s), a = PopInt(s);
-                        v = X87.IntCompare(op, a, b);
+                        PushInt(s, Plant(r, op, a, b, X87.IntCompare(op, a, b) ? 1u : 0u));
+                        break;
                     }
                     else
                     {
@@ -656,22 +671,14 @@ namespace FFXU.Game.Atel.Vm
                 case 0x10: case 0x11:
                 {
                     uint b = PopInt(s), a = PopInt(s);
-                    PushInt(s, X87.BitTest(op, a, b) ? 1u : 0u);
+                    PushInt(s, Plant(r, op, a, b, X87.BitTest(op, a, b) ? 1u : 0u));
                     break;
                 }
                 case >= 0x14 and <= 0x17:
                     if (TopTwoInts(s))
                     {
                         uint b = PopInt(s), a = PopInt(s);
-                        uint v = X87.IntBinary(op, a, b);
-                        if (op == 0x14 && PlantAt >= 0 && Instructions >= PlantAt)
-                        {
-                            Planted = $"worker {M.U16(w + WorkerLayout.Id)} pc {M.U32(l + LevelLayout.Pc):x8}: "
-                                + $"add {a}+{b} = {v}, planted {v ^ 1}";
-                            v ^= 1;
-                            PlantAt = -1;
-                        }
-                        PushInt(s, v);
+                        PushInt(s, Plant(r, op, a, b, X87.IntBinary(op, a, b)));
                     }
                     else
                     {
