@@ -547,6 +547,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     Does anything get cut off, stretched, or land in the wrong place at your window shapes?
     Result:
 
+77. **The opening's pyreflies follow the game's own** (lane B79 `intro-pyreflies`; landed 89d67ac0; in the first
+    build after 061). In Remastered, the pyreflies in the opening (the Zanarkand campfire, before and after the cut,
+    and again after New Game) are now one soft, smoky pyrefly for each of the game's own: the same number in the
+    same places, moving the same way (5-6 near Brotherhood's hill, 1-2 far over the ruins, 3-4 after the cut), not a
+    cloud of bursts. Fiend deaths are unchanged. Watch the opening in Remastered and switch with F7: do they sit where
+    Classic's do, too many or too few, and do they look right?
+    Result:
+
 ## Done
 
 (None yet.)

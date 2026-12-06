@@ -645,9 +645,15 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
     RenderTexture per animation, freed on room change).
   - Cost: most of the GPU is the firelight pass, a 112-unit cube that covers the screen at the campfire with a depth
     load per pixel. Cheaper if needed: a light radius around 20, or a half-resolution light.
-  - Opening pyreflies density (the owner's call): 3 emitters (`znkd06-fp5` every 3.4 s, `fp6`/`fp17` every 4.6 s,
-    set in the `OpeningPyreflies` constructor), 12 lights a burst, about 58 alive at once. To tone down: intervals
-    about 7 and 9 s, or `fp5` only.
+  - Opening pyreflies density: done by lane B79 `intro-pyreflies` (landed 89d67ac0): one Remastered pyrefly for each
+    of the game's own (4-6 near, 1-2 far, 3-4 after the cut), following the game's cards.
+- **B79 intro-pyreflies follow-ups** (review 84934bee; survey in `Runtime/Effects/README.md`):
+  - The same 1:1 tracking for the other cheap field pyrefly emitters (174 programs across 26 maps: the rest of
+    `znkd06`, Zanarkand ruins and Dome, Farplane, Cavern of the Stolen Fayth, Macalania, Mushroom Rock, Bevelle,
+    Home, Inside Sin). Never match by the bare `14592_` texture stem (it repeats on unrelated fire and smoke).
+  - Mixed field programs (13) and battle overlays (62 `magic-*` and `et_battle.bin` part `0x58`) need per-draw
+    texture-filtered skipping in `EffectDrawView`, not whole-effect skips.
+  - Other looks, not wisps: Macalania's diamond motes, the Farplane's ribbons, the aurora curtains, Guadosalam's orbs.
   - A Settings › Graphics row for the fire (only `--fire=off` today).
 
 - **Strip the underwater screen texture; FFXU's own underwater effect instead** (owner, 2026-12-05). **Landed
