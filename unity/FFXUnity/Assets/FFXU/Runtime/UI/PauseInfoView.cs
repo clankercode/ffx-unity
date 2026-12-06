@@ -24,7 +24,8 @@ namespace FFXU.Runtime.UI
         private readonly Func<int, int, Texture?>? _draw;
         private bool _pending, _waiting, _hidden;
         private int _retries, _drawnWidth, _drawnHeight;
-        private float _drawnScale;
+        private int _placedWindowW = -1, _placedWindowH = -1, _placeChecks;
+        private float _drawnScale, _placedScale = -1f;
         private string _level = "", _drawnIn = "\0";
         private double _nextTry;
         /// <summary>For the checks: the last still's own main-thread time, in ms.</summary>
@@ -99,8 +100,36 @@ namespace FFXU.Runtime.UI
             if (!info.HasMap || info.Level != _drawnIn || _picture.image == null)
                 _picture.image = null; // in the same room the last still stays until this open's is drawn: no empty frame
             _hidden = options;
-            if (!options) Place();
+            if (!options)
+            {
+                Place();
+                _placedWindowW = Screen.width; _placedWindowH = Screen.height;
+                _placedScale = Ui.Instance?.PanelScale ?? 1f;
+                _placeChecks = 0;
+            }
             OptionsPanel.Move(_block, !options);
+        }
+
+        /// <summary>
+        /// Lane B129: keeps the off-screen rail block and map frame laid out whenever the window size or UI scale
+        /// changes while the Esc menu is closed, so <see cref="StillSize"/> reflects the real flex-shrunk frame size
+        /// before the next open and <see cref="Show"/> makes no layout changes on the open frame. Three compares when
+        /// unchanged (zero allocations).
+        /// </summary>
+        internal void SyncClosedLayout()
+        {
+            int w = Screen.width, h = Screen.height;
+            float scale = Ui.Instance?.PanelScale ?? 1f;
+            bool changed = w != _placedWindowW || h != _placedWindowH || Mathf.Abs(scale - _placedScale) >= 1e-4f;
+            if (changed)
+            {
+                _placedWindowW = w; _placedWindowH = h; _placedScale = scale;
+                _placeChecks = 3;
+            }
+            if (_placeChecks <= 0) return;
+            Ui.Show(_frame, true);
+            Place();
+            _placeChecks--;
         }
 
         /// <summary>The two lines of an open; <see cref="Waiting"/> while the place's name is still being read.</summary>
