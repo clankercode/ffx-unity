@@ -195,7 +195,7 @@ namespace FFXU.Runtime.Looks.Water
                         Progress($"x{speed}");
                     }
                     Log(FormattableString.Invariant($"x{speed}: mirror drawn in {drawn}/{frames} frames"));
-                    if (drawn < frames - 1 && Wanted(world)) { Finish(false, FormattableString.Invariant($"x{speed}: the mirror skipped frames")); yield break; }
+                    if (drawn < frames - 1 && MirrorWanted(world)) { Finish(false, FormattableString.Invariant($"x{speed}: the mirror skipped frames")); yield break; }
                 }
                 host.Game!.SetSpeed(1);
             }
@@ -227,7 +227,7 @@ namespace FFXU.Runtime.Looks.Water
         }
 
         /// <summary>Whether the eye is above the plane (the mirror is only drawn then).</summary>
-        private static bool Wanted(StateView3D world) =>
+        private static bool MirrorWanted(StateView3D world) =>
             StateView3D.ClassicCamera is { } c && WaterRuntime.Instance?.MirrorPlane is { } p && c.transform.position.y > p.Height + .5f;
 
         private static bool AllKeyed(WaterRuntime r) => r.KeyedMaterials == r.Materials;
@@ -243,7 +243,7 @@ namespace FFXU.Runtime.Looks.Water
         private static string? Mirrored(WaterRuntime r)
         {
             if (!AllKeyed(r)) return "a water material lacks the Remastered keyword";
-            if (r.MirrorFrame < Time.frameCount - 1 && StateView3D.Instance is { } w && Wanted(w)) return "the mirror did not draw";
+            if (r.MirrorFrame < Time.frameCount - 1 && StateView3D.Instance is { } w && MirrorWanted(w)) return "the mirror did not draw";
             if (r.MirroredHidden != r.MirroredParts) return "the game's mirrored parts are not all hidden";
             return null;
         }
