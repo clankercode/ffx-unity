@@ -80,7 +80,7 @@ end";
             internal readonly ModBudget Budget = new ModBudget();
             internal readonly List<DynValue>[] Handlers = new List<DynValue>[EventNames.Length];
             internal readonly Dictionary<string, DynValue> Required = new Dictionary<string, DynValue>(StringComparer.Ordinal);
-            internal Table State, Leader, PartyData, BattlersData;
+            internal Table State, Room, Leader, PartyData, BattlersData;
             internal readonly List<Table> Members = new List<Table>();
             internal readonly List<Table> BattlerTables = new List<Table>();
             internal readonly ModState Pushed = new ModState();
@@ -365,9 +365,11 @@ end";
             ffxu.Set("off", DynValue.NewCallback((c, a) => Off(m, a), "off"));
 
             m.State = new Table(script);
+            m.Room = new Table(script);
             m.Leader = new Table(script);
             m.PartyData = new Table(script);
             m.BattlersData = new Table(script);
+            m.State.Set("room", ReadOnly(m, m.Room, "ffxu.state.room"));
             m.State.Set("party", ReadOnly(m, m.PartyData, "ffxu.state.party"));
             m.State.Set("battlers", ReadOnly(m, m.BattlersData, "ffxu.state.battlers"));
             m.State.Set("leader", ReadOnly(m, m.Leader, "ffxu.state.leader"));
@@ -679,7 +681,7 @@ end";
             m.BattlerTables.Clear();
             m.Pushed.Party.Clear();
             m.Pushed.Battlers.Clear();
-            m.State = m.Leader = m.PartyData = m.BattlersData = null;
+            m.State = m.Room = m.Leader = m.PartyData = m.BattlersData = null;
             m.ReadOnly = null;
             m.Script = null;
             m.PushedOnce = false;
@@ -697,8 +699,27 @@ end";
             var p = m.Pushed;
             bool all = !m.PushedOnce;
             m.PushedOnce = true;
-            if (all || p.Map != s.Map) { p.Map = s.Map; m.State.Set("map", DynValue.NewNumber(s.Map)); }
-            if (all || !ReferenceEquals(p.MapName, s.MapName)) { p.MapName = s.MapName; m.State.Set("map_name", DynValue.NewString(s.MapName ?? "")); }
+            if (all || p.Map != s.Map)
+            {
+                p.Map = s.Map;
+                var mapVal = DynValue.NewNumber(s.Map);
+                m.State.Set("map", mapVal);
+                m.Room.Set("id", mapVal);
+            }
+            if (all || !string.Equals(p.MapName, s.MapName, StringComparison.Ordinal))
+            {
+                p.MapName = s.MapName;
+                var nameVal = DynValue.NewString(s.MapName ?? "");
+                m.State.Set("map_name", nameVal);
+                m.Room.Set("name", nameVal);
+            }
+            if (all || !string.Equals(p.Level, s.Level, StringComparison.Ordinal))
+            {
+                p.Level = s.Level;
+                string level = s.Level ?? "";
+                m.Room.Set("level", DynValue.NewString(level));
+                m.Room.Set("key", DynValue.NewString(ShortLevel(level)));
+            }
             if (all || p.Update != s.Update) { p.Update = s.Update; m.State.Set("update", DynValue.NewNumber(s.Update)); }
             if (all || p.GameTime != s.GameTime) { p.GameTime = s.GameTime; m.State.Set("game_time", DynValue.NewNumber(s.GameTime)); }
             if (all || p.Speed != s.Speed) { p.Speed = s.Speed; m.State.Set("speed", DynValue.NewNumber(s.Speed)); }
@@ -783,6 +804,16 @@ end";
             if (!all && was == now) return;
             was = now;
             m.State.Set(key, now ? DynValue.True : DynValue.False);
+        }
+
+        private static readonly char[] PathSeparators = { '/', '\\' };
+
+        private static string ShortLevel(string level)
+        {
+            if (string.IsNullOrWhiteSpace(level)) return "";
+            string trimmed = level.Trim().TrimEnd(PathSeparators);
+            int slash = trimmed.LastIndexOfAny(PathSeparators);
+            return slash >= 0 ? trimmed.Substring(slash + 1) : trimmed;
         }
     }
 }
