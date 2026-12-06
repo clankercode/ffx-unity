@@ -103,6 +103,7 @@ namespace FFXU.Runtime.UI
         internal int VisibleSpoilTiles => _lastPlan.VisibleCount;
         internal bool ModelsShown => Shown(_modelsTray);
         internal double FirstOpenMs { get; private set; }
+        internal double FirstOpenSpoilsMs { get; private set; }
         /// <summary>Survey-only mode (0 default/shipped; 1 shows 2D item category badges for the survey comparison shot).</summary>
         internal int SurveyItemOption;
         internal VisualElement ItemsColumn => _itemsColumn;
@@ -348,7 +349,10 @@ namespace FFXU.Runtime.UI
                 !_exchange || wonActive ? null : _otherSide);
             Ui.Show(_noGear, _gearNames.Count == 0);
             _lastText = text;
+            long spoilsStart = openingStart != 0 ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             SyncSpoilModels(e.GearSpoils);
+            if (spoilsStart != 0)
+                FirstOpenSpoilsMs = (System.Diagnostics.Stopwatch.GetTimestamp() - spoilsStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
 
             // the gear held: the six rows the game shows from its list's top
             _top = Math.Max(0, e.Top);
