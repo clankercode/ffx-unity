@@ -799,6 +799,21 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     village and temple, Kilika port and woods and the Mi'ihen road in Game and Third person, Shadows High and Low:
     are the shadows visible and grounded, with no flicker as you cross lit and dim areas?
     Result:
+115. **The Esc menu's map and a bug report key** (lane B111 `pause-info`; landed 6c3f6456; next build). You asked for
+    the room's map and where you are in the Esc menu's empty left panel, and an in-game bug report. Open Esc in a 3D
+    room, a 2D room and a battle: the left panel shows the room's map (3D rooms), the place, your play time and the
+    last save. Then press Insert anywhere (field, battle, a menu, a cutscene), type what went wrong and press
+    Ctrl+Enter: a toast says where it went (`reports/` in the data folder, one folder per report with a screenshot,
+    the map, a quick save, your last save, the game state and the log). Esc in the box throws it away. Does the
+    panel read well at your UI scale, and does anything you type reach the game? The Esc menu's first open is still
+    slow (lane B123).
+    Result:
+116. **60 fps movies, live FSR 3 (experimental)** (lane B119 `movie-fsr3`; landed cc86c4de; next build). You picked
+    "(b) a live FSR 3 trial". Settings › Graphics › Movies › "60 fps movies (experimental)", Remastered only, default
+    Off. Turn it on and watch two or three movies with talking (the opening, Wakka and Lulu at Besaid, a Sin attack):
+    is motion smoother with no smearing at cuts or on faces, and do the lips stay in time? It falls back to 30 fps
+    above ×1 speed. The gallery with matched clips is http://xsm:10435/ffxu/movie-fsr3/index.html.
+    Result:
 
 ## Done
 
