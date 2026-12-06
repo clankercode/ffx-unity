@@ -890,6 +890,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      CTB portraits, the spoils or a loading screen? (Release checks now fail on a repeated exception in a log.)
      Result:
 
+127. **Fires as bright as the game's own** (lane B131 `fire-looks`; landed e1ac6220; next build). Every Remastered
+     fire's strength, opacity, smoke and flicker now follow one rule from the game's own fire in that room, so Al
+     Bhed Home's and Bikanel's wreckage fires are faint smoky wisps again while Kilika's road braziers, Luca and
+     Guadosalam stay bright; Besaid's cloister antechamber shows its upper wall sconces again. Try: Al Bhed Home,
+     Bikanel, Kilika road, then F7 to Classic and back: do the fires match the game's? Known: the Kilika temple,
+     Besaid temple lanterns and Remiem's brazier are a little dimmer than the game's (next fire lane); and should
+     Remiem's fire stay blue-violet as in Classic (Remastered draws it orange)?
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
