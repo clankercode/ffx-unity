@@ -1878,11 +1878,12 @@ public sealed class IntroFireTests
             for (int i = 0; i < 14; i++)
                 Assert.That(buf[i].Base.y, Is.EqualTo(lockedYs[i + 1]), $"surviving torch {i + 1} kept exact locked base.y");
 
-            // MissCapturesToDrop grace & cap=16 eviction: fill all 16 slots, then drop fp4 and introduce fp99 in the same capture.
-            var fullIds = new List<string>(16);
-            var fullObs = new List<FireObservation>(16);
-            var fullTemplates = new List<FireSource>(16);
-            for (int i = 0; i < 16; i++)
+            // MissCapturesToDrop grace & cap eviction: fill all MaxDetected slots, then drop fp4 and introduce fp99 in the same capture.
+            int cap = FireDetector.MaxDetected;
+            var fullIds = new List<string>(cap);
+            var fullObs = new List<FireObservation>(cap);
+            var fullTemplates = new List<FireSource>(cap);
+            for (int i = 0; i < cap; i++)
             {
                 string fid = $"ptkl01-fp{i + 4}";
                 fullIds.Add(fid);
@@ -1897,7 +1898,7 @@ public sealed class IntroFireTests
             fullIds[0] = "ptkl01-fp99";
             fullTemplates[0] = new FireSource { Base = fullObs[0].Base, Radius = 2.5f, Height = 7.5f, Seed = FireDetector.HashId("ptkl01-fp99") };
             rt.Fire.UpdateExtraFires(fullIds, fullObs, fullTemplates);
-            Assert.That(rt.Fire.HasTracked("ptkl01-fp99"), Is.True, "newly detected fire evicts unseen slot at cap=16 instead of being dropped");
+            Assert.That(rt.Fire.HasTracked("ptkl01-fp99"), Is.True, "newly detected fire evicts unseen slot at cap instead of being dropped");
             // When under cap, a missed fire survives 2 missed captures and drops on the 3rd (MissCapturesToDrop = 3).
             fullIds.RemoveAt(0); fullObs.RemoveAt(0); fullTemplates.RemoveAt(0);
             rt.Fire.UpdateExtraFires(fullIds, fullObs, fullTemplates);
@@ -1907,8 +1908,8 @@ public sealed class IntroFireTests
             rt.Fire.UpdateExtraFires(fullIds, fullObs, fullTemplates);
             Assert.That(rt.Fire.HasTracked("ptkl01-fp99"), Is.False, "dropped after MissCapturesToDrop=3 misses");
 
-            // Room with >16 fires (18 fires): once 16 are owned, shifting draw order so fires 17-18 appear first
-            // must NOT churn the 16 owned anchors; and when an owned fire drops or is evicted, its classic card is
+            // Room with > MaxDetected fires (cap + 2): once cap are owned, shifting draw order so overflow fires appear
+            // first must NOT churn the owned anchors; and when an owned fire drops or is evicted, its classic card is
             // unhidden immediately rather than left invisible for HoldCaptures=30.
             rt.Fire.ResetAnchors();
             rt.StepDetection("/map/other/other00/", "/map/other/other00/", true, new EffectDrawView.Frame(), _ => null, nextRev++);
@@ -1937,32 +1938,33 @@ public sealed class IntroFireTests
                 mapId = i => copy[i];
                 return rf;
             }
-            var room18 = new List<string>(18);
-            for (int t = 0; t < 18; t++) room18.Add($"crowd-fp{t + 1}");
-            var fNormal = BuildRoom(room18, out var idNormal);
+            var roomOver = new List<string>(cap + 2);
+            for (int t = 0; t < cap + 2; t++) roomOver.Add($"crowd-fp{t + 1}");
+            string overflowId = $"crowd-fp{cap + 1}";
+            var fNormal = BuildRoom(roomOver, out var idNormal);
             rt.StepDetection("/map/crowd/crowd00/", "/map/crowd/crowd00/", true, fNormal, idNormal, nextRev++);
-            Assert.That(rt.HiddenCards, Is.EqualTo(16));
+            Assert.That(rt.HiddenCards, Is.EqualTo(cap));
             Assert.That(EffectReplacements.IsRegistered("crowd-fp1"), Is.True);
-            Assert.That(EffectReplacements.IsRegistered("crowd-fp17"), Is.False, "17th fire keeps its classic card");
+            Assert.That(EffectReplacements.IsRegistered(overflowId), Is.False, "overflow fire keeps its classic card");
 
-            // Reverse draw order so fp18 and fp17 come FIRST in the capture: owned fp1..fp16 must stay put.
-            var room18Rev = new List<string>(room18);
-            room18Rev.Reverse();
-            var fReversed = BuildRoom(room18Rev, out var idReversed);
+            // Reverse draw order so overflow fires come FIRST in the capture: owned fp1..fp{cap} must stay put.
+            var roomOverRev = new List<string>(roomOver);
+            roomOverRev.Reverse();
+            var fReversed = BuildRoom(roomOverRev, out var idReversed);
             rt.StepDetection("/map/crowd/crowd00/", "/map/crowd/crowd00/", true, fReversed, idReversed, nextRev++);
-            Assert.That(rt.HiddenCards, Is.EqualTo(16));
+            Assert.That(rt.HiddenCards, Is.EqualTo(cap));
             Assert.That(rt.Fire.HasTracked("crowd-fp1"), Is.True, "owned fire keeps slot when draw order reverses");
-            Assert.That(rt.Fire.HasTracked("crowd-fp17"), Is.False, "17th fire does not churn an owned fire");
-            Assert.That(EffectReplacements.IsRegistered("crowd-fp17"), Is.False);
+            Assert.That(rt.Fire.HasTracked(overflowId), Is.False, "overflow fire does not churn an owned fire");
+            Assert.That(EffectReplacements.IsRegistered(overflowId), Is.False);
 
-            // If fp1 disappears while fp17 is present, fp17 takes the slot and fp1's classic card is unhidden at once.
-            var roomNoFp1 = new List<string>(room18);
+            // If fp1 disappears while overflow fire is present, overflow takes the slot and fp1's classic card is unhidden at once.
+            var roomNoFp1 = new List<string>(roomOver);
             roomNoFp1.RemoveAt(0);
             var fNoFp1 = BuildRoom(roomNoFp1, out var idNoFp1);
             rt.StepDetection("/map/crowd/crowd00/", "/map/crowd/crowd00/", true, fNoFp1, idNoFp1, nextRev++);
-            Assert.That(rt.HiddenCards, Is.EqualTo(16));
-            Assert.That(rt.Fire.HasTracked("crowd-fp17"), Is.True, "newcomer takes freed slot");
-            Assert.That(EffectReplacements.IsRegistered("crowd-fp17"), Is.True);
+            Assert.That(rt.HiddenCards, Is.EqualTo(cap));
+            Assert.That(rt.Fire.HasTracked(overflowId), Is.True, "newcomer takes freed slot");
+            Assert.That(EffectReplacements.IsRegistered(overflowId), Is.True);
             Assert.That(rt.Fire.HasTracked("crowd-fp1"), Is.False, "evicted fp1 is no longer tracked");
             Assert.That(EffectReplacements.IsRegistered("crowd-fp1"), Is.False, "evicted fp1 classic card is restored immediately (not hidden 30 captures)");
         }
@@ -1974,5 +1976,366 @@ public sealed class IntroFireTests
             Object.DestroyImmediate(camGo);
             EffectReplacements.Reset();
         }
+    }
+
+    [Test]
+    public void FireDetectorHandlesKilikaTempleBraziersDeduplicatesHelpersAndRejectsGreenSconces()
+    {
+        var frame = new EffectDrawView.Frame();
+        var ids = new List<string>();
+
+        void AddQuads(string id, Vector3 center, float w, float h, int quads, Color col)
+        {
+            int first = frame.VertexCount;
+            int idxFirst = frame.IndexCount;
+            for (int q = 0; q < quads; q++)
+            {
+                float dx = quads > 1 ? ((q / (float)(quads - 1)) - 0.5f) * 0.2f : 0f;
+                int v = first + q * 4;
+                int ix = idxFirst + q * 6;
+                frame.Positions[v + 0] = center + new Vector3(-w * 0.5f + dx, 0f, 0f);
+                frame.Positions[v + 1] = center + new Vector3(w * 0.5f + dx, 0f, 0f);
+                frame.Positions[v + 2] = center + new Vector3(w * 0.5f + dx, h, 0f);
+                frame.Positions[v + 3] = center + new Vector3(-w * 0.5f + dx, h, 0f);
+                for (int k = 0; k < 4; k++) frame.Colours[v + k] = col;
+                frame.Indices[ix + 0] = q * 4 + 0; frame.Indices[ix + 1] = q * 4 + 1; frame.Indices[ix + 2] = q * 4 + 2;
+                frame.Indices[ix + 3] = q * 4 + 0; frame.Indices[ix + 4] = q * 4 + 2; frame.Indices[ix + 5] = q * 4 + 3;
+            }
+            frame.VertexCount += quads * 4;
+            frame.IndexCount += quads * 6;
+            frame.Draws.Add(new EffectDrawView.Draw
+            {
+                Pass = EffectDrawView.PassMain, Flags = 0xA, First = first, Vertices = quads * 4,
+                IndexFirst = idxFirst, IndexCount = quads * 6, BlendAt = -1
+            });
+            ids.Add(id);
+        }
+
+        var orange = new Color(0.84f, 0.52f, 0.14f, 0.5f);
+        var green = new Color(0.35f, 0.58f, 0.16f, 0.4f);
+
+        // 1. Co-located single-quad glow helper drawn BEFORE its multi-quad primary brazier -> only primary emitted.
+        AddQuads("klyt05-fp12", new Vector3(27f, -7f, -75f), 18.6f, 30.9f, 1, new Color(0.50f, 0.25f, 0.08f, 0.4f));
+        AddQuads("klyt05-fp5", new Vector3(26.8f, 6f, -74f), 14.0f, 20.4f, 12, orange);
+
+        // 2. Co-located intermittent spark burst on top of brazier (neutral draws + brief warm pulse) -> rejected.
+        AddQuads("klyt01-fp13", new Vector3(27.5f, 8f, -74.5f), 10f, 18f, 3, new Color(0.92f, 0.96f, 1.00f, 0.1f));
+        AddQuads("klyt01-fp13", new Vector3(27.5f, 8f, -74.5f), 10f, 18f, 1, orange);
+
+        // 3. Green wall sconce with 4 green draws + 1 momentarily warm draw -> rejected by bucket-wide hue check.
+        for (int g = 0; g < 4; g++)
+            AddQuads("klyt05-fp8", new Vector3(-50f, 52f, 125f), 12f, 24f, 3, green);
+        AddQuads("klyt05-fp8", new Vector3(-50f, 52f, 125f), 12f, 24f, 1, new Color(0.45f, 0.42f, 0.18f, 0.3f));
+
+        // 4. Giant arched niche flame (peaking at spanY=104, horiz=44, asp=2.36) + oversized 74x74 halo draw -> flame kept, halo ignored.
+        AddQuads("klyt03-fp9", new Vector3(132f, 99f, 9f), 44f, 104f, 12, orange);
+        AddQuads("klyt03-fp9", new Vector3(132f, 86f, 9f), 74f, 74f, 1, orange);
+
+        // 5. Large multi-draw brazier: tall core draw (asp=1.63) + wider particle plume (combined asp=0.95) -> kept.
+        AddQuads("klyt03-fp12", new Vector3(-50f, 105f, 155f), 20f, 32.6f, 3, orange);
+        AddQuads("klyt03-fp12", new Vector3(-50f, 105f, 155f), 52f, 49.4f, 16, orange);
+
+        // 6. Wide sunken horizontal fire pit (asp=0.33) -> rejected.
+        AddQuads("klyt03-fp16", new Vector3(0f, -29f, -30f), 49.5f, 16.5f, 12, orange);
+
+        // 7. Standalone near-invisible heat-shimmer flare (a=0.04, klyt01-fp13/14 even when its brazier is culled) -> rejected.
+        AddQuads("klyt01-fp14", new Vector3(95f, 120f, 260f), 14f, 28f, 6, new Color(0.50f, 0.25f, 0.02f, 0.04f));
+
+        // 8. Multi-draw faint shimmer where 1 sub-draw peaks above 0.08 while the bucket mean alpha is ~0.035 -> rejected.
+        AddQuads("klyt01-fp13b", new Vector3(140f, 120f, 260f), 14f, 28f, 16, new Color(0.50f, 0.25f, 0.02f, 0.03f));
+        AddQuads("klyt01-fp13b", new Vector3(140f, 120f, 260f), 14f, 28f, 1, new Color(0.75f, 0.40f, 0.05f, 0.12f));
+
+        var found = new List<FireSource>(FireDetector.MaxDetected);
+        var foundIds = new List<string>(FireDetector.MaxDetected);
+        FireDetector.DetectExtraFires(frame, i => ids[i], found, foundIds);
+
+        Assert.That(foundIds, Is.EquivalentTo(new[] { "klyt05-fp5", "klyt03-fp9", "klyt03-fp12" }),
+            "keeps primary brazier, giant niche flame, and multi-draw brazier; skips co-located glow helper, spark burst, green sconce, faint shimmer, and flat fire pit");
+        int nicheIdx = foundIds.IndexOf("klyt03-fp9");
+        Assert.That(found[nicheIdx].Height, Is.EqualTo(72f).Within(0.1f), "giant niche flame height clamped safely");
+        Assert.That(found[nicheIdx].Radius, Is.LessThanOrEqualTo(16f));
+        Assert.That(found[nicheIdx].LightReach, Is.LessThanOrEqualTo(FireReplacement.DetectedLightReachMax));
+    }
+
+    [Test]
+    public void FireRuntimeParksCulledFiresAcrossCameraPansWithoutDuplicateSetupsOrGhostBurn()
+    {
+        var go = new GameObject("parked-fire-test");
+        FireRuntime? rt = null;
+        bool? savedOverride = FireLook.Override;
+        bool savedLegacy = FireDetector.LegacyDetection;
+        try
+        {
+            EffectReplacements.Reset();
+            FireDetector.LegacyDetection = false;
+            FireLook.Override = true;
+            EffectReplacements.SetEnabled(FireLook.Setting, true);
+
+            rt = go.AddComponent<FireRuntime>();
+            rt.InitForTest();
+
+            EffectDrawView.Frame MakeQuadFrame(Vector3 basePos, Color col, string id, out System.Func<int, string?> idOf)
+            {
+                var f = new EffectDrawView.Frame();
+                int vf = 0, ix = 0;
+                f.Positions[vf + 0] = basePos + new Vector3(-3f, 0f, 0f);
+                f.Positions[vf + 1] = basePos + new Vector3(3f, 0f, 0f);
+                f.Positions[vf + 2] = basePos + new Vector3(3f, 14f, 0f);
+                f.Positions[vf + 3] = basePos + new Vector3(-3f, 14f, 0f);
+                for (int k = 0; k < 4; k++) f.Colours[vf + k] = col;
+                f.Indices[ix + 0] = 0; f.Indices[ix + 1] = 1; f.Indices[ix + 2] = 2;
+                f.Indices[ix + 3] = 0; f.Indices[ix + 4] = 2; f.Indices[ix + 5] = 3;
+                f.VertexCount = 4; f.IndexCount = 6;
+                f.Draws.Add(new EffectDrawView.Draw
+                {
+                    Pass = EffectDrawView.PassMain, Flags = 0xA, First = vf, Vertices = 4,
+                    IndexFirst = ix, IndexCount = 6, BlendAt = -1
+                });
+                idOf = _ => id;
+                return f;
+            }
+
+            var warm = new Color(0.95f, 0.50f, 0.08f, 0.45f);
+            var cool = new Color(0.10f, 0.35f, 0.95f, 0.45f);
+            var emptyFrame = new EffectDrawView.Frame();
+            System.Func<int, string?> emptyIdOf = _ => null;
+            var camGo = new GameObject("parked-fire-cam");
+            var cam = camGo.AddComponent<Camera>();
+            var ctx = new EffectContext(1f / 60f, 0.0, null, cam, true, null, Matrix4x4.identity);
+            var buf = new FireSource[4];
+            int rev = 1;
+            try
+            {
+                // 1. Settle brazier over 8 captures so its FireAnchor locks.
+                var fireFrame = MakeQuadFrame(new Vector3(50f, 10f, -20f), warm, "klyt03-fp2", out var fireIdOf);
+                for (int i = 0; i < 8; i++)
+                {
+                    rt.StepDetection("/map/klyt/klyt03/", "/map/klyt/klyt03/", true, fireFrame, fireIdOf, rev++, assumeMaster: true);
+                    rt.Fire!.Tick(null, ctx);
+                }
+
+                Assert.That(rt.RoomSetupCount, Is.EqualTo(1));
+                Assert.That(rt.RoomUniqueFireCount, Is.EqualTo(1));
+                Assert.That(rt.HiddenCards, Is.EqualTo(1));
+                Assert.That(rt.Fire!.ActiveFires, Is.EqualTo(1));
+                rt.Fire.CopyActiveSources(buf);
+                Vector3 lockedBase = buf[0].Base;
+
+                // 2. Game camera pans away for 50 captures (> HoldCaptures = 30): flame stops drawing after 3 captures (no ghost burn),
+                //    anchor stays parked, and hidden card stays registered while absent (0 draws).
+                for (int i = 0; i < 50; i++)
+                {
+                    rt.StepDetection("/map/klyt/klyt03/", "/map/klyt/klyt03/", true, emptyFrame, emptyIdOf, rev++, assumeMaster: true);
+                    rt.Fire.Tick(null, ctx);
+                }
+
+                Assert.That(rt.Fire.ActiveFires, Is.EqualTo(0), "culled fire stops drawing after grace period (no ghost burn)");
+                Assert.That(rt.Fire.HasTracked("klyt03-fp2"), Is.False);
+                Assert.That(rt.Fire.HasParked("klyt03-fp2"), Is.True, "settled anchor stays parked for the room visit");
+                Assert.That(rt.HiddenCards, Is.EqualTo(1), "hidden card stays registered while absent from capture");
+                Assert.That(rt.RoomSetupCount, Is.EqualTo(1));
+
+                // 3. Camera pans back (even with a 0.6u observation jitter): restores exact locked base with ZERO second set-up!
+                var jitteredFire = MakeQuadFrame(new Vector3(50.3f, 10.6f, -20f), warm, "klyt03-fp2", out var jitterIdOf);
+                rt.StepDetection("/map/klyt/klyt03/", "/map/klyt/klyt03/", true, jitteredFire, jitterIdOf, rev++, assumeMaster: true);
+                rt.Fire.Tick(null, ctx);
+
+                Assert.That(rt.Fire.ActiveFires, Is.EqualTo(1));
+                Assert.That(rt.Fire.HasTracked("klyt03-fp2"), Is.True);
+                Assert.That(rt.Fire.HasParked("klyt03-fp2"), Is.False);
+                Assert.That(rt.RoomSetupCount, Is.EqualTo(1), "returning parked fire must not trigger a second set-up");
+                Assert.That(rt.RoomUniqueFireCount, Is.EqualTo(1));
+                rt.Fire.CopyActiveSources(buf);
+                Assert.That(Vector3.Distance(buf[0].Base, lockedBase), Is.LessThan(0.1f), "parked anchor holds locked base instead of snapping 0.67u");
+
+                // 4. Park again, then emit cool non-fire draws on the same id -> hidden card releases and parked anchor is forgotten immediately.
+                for (int i = 0; i < 4; i++)
+                {
+                    rt.StepDetection("/map/klyt/klyt03/", "/map/klyt/klyt03/", true, emptyFrame, emptyIdOf, rev++, assumeMaster: true);
+                    rt.Fire.Tick(null, ctx);
+                }
+                Assert.That(rt.Fire.HasParked("klyt03-fp2"), Is.True);
+
+                var blueFrame = MakeQuadFrame(new Vector3(50f, 10f, -20f), cool, "klyt03-fp2", out var blueIdOf);
+                rt.StepDetection("/map/klyt/klyt03/", "/map/klyt/klyt03/", true, blueFrame, blueIdOf, rev++, assumeMaster: true);
+                Assert.That(rt.HiddenCards, Is.EqualTo(0), "non-fire draws under a parked id release the hidden card immediately");
+                Assert.That(rt.Fire.HasParked("klyt03-fp2"), Is.False, "non-fire draws forget the parked anchor");
+                Assert.That(EffectReplacements.IsRegistered("klyt03-fp2"), Is.False);
+
+                // 5. Leaving the room wipes parked anchors and resets room setup counters.
+                rt.StepDetection("/map/klyt/klyt05/", "/map/klyt/klyt05/", true, emptyFrame, emptyIdOf, rev++, assumeMaster: true);
+                Assert.That(rt.RoomSetupCount, Is.EqualTo(0));
+                Assert.That(rt.RoomUniqueFireCount, Is.EqualTo(0));
+            }
+            finally
+            {
+                Object.DestroyImmediate(camGo);
+            }
+        }
+        finally
+        {
+            FireDetector.LegacyDetection = savedLegacy;
+            FireLook.Override = savedOverride;
+            rt?.DisposeForTest();
+            Object.DestroyImmediate(go);
+            EffectReplacements.Reset();
+        }
+    }
+
+    [Test]
+    public void FireCatalogueReplacesKilikaGreatHallOneForOneAndFollowsLiveFpLifecycle()
+    {
+        var go = new GameObject("catalogue-fire-test");
+        var camGo = new GameObject("catalogue-fire-cam");
+        var cam = camGo.AddComponent<Camera>();
+        FireRuntime? rt = null;
+        bool? savedOverride = FireLook.Override;
+        bool savedLegacy = FireDetector.LegacyDetection;
+        try
+        {
+            EffectReplacements.Reset();
+            FireDetector.LegacyDetection = false;
+            FireLook.Override = true;
+            EffectReplacements.SetEnabled(FireLook.Setting, true);
+
+            // Catalogue covers whole game cleanly with unique (level, prog) entries and valid recipes.
+            Assert.That(FireCatalogue.RoomCount, Is.GreaterThanOrEqualTo(35));
+            Assert.That(FireCatalogue.LevelKeyOf("/map/klyt/klyt05/"), Is.EqualTo("klyt05"));
+            Assert.That(FireCatalogue.TryMatch("klyt05", 0, out var ringRule), Is.True);
+            Assert.That(ringRule.Type, Is.EqualTo(FireType.TempleBrazier));
+            Assert.That(FireCatalogue.TryMatch("klyt05", 1, out _), Is.False, "green wall sconce excluded");
+            Assert.That(FireCatalogue.TryMatch("klyt05", 3, out _), Is.False, "ring glow halo excluded (no doubling)");
+            Assert.That(FireCatalogue.TryMatch("znkd06", 0, out var heroRule), Is.True);
+            Assert.That(heroRule.Type, Is.EqualTo(FireType.HeroCampfire));
+
+            // FpEntry binary decode round-trip.
+            var raw = new byte[4 + 32];
+            System.BitConverter.GetBytes(1).CopyTo(raw, 0);
+            System.BitConverter.GetBytes((ushort)7).CopyTo(raw, 4);
+            System.BitConverter.GetBytes((ushort)3).CopyTo(raw, 6);
+            System.BitConverter.GetBytes((ushort)12).CopyTo(raw, 8);
+            System.BitConverter.GetBytes(FpEntry.FlagActive).CopyTo(raw, 10);
+            System.BitConverter.GetBytes(27.3f).CopyTo(raw, 12);
+            System.BitConverter.GetBytes(10.0f).CopyTo(raw, 16);
+            System.BitConverter.GetBytes(-74.6f).CopyTo(raw, 20);
+            System.BitConverter.GetBytes(0.5f).CopyTo(raw, 24);
+            System.BitConverter.GetBytes(0.5f).CopyTo(raw, 28);
+            System.BitConverter.GetBytes(0.5f).CopyTo(raw, 32);
+            var decoded = new List<FpEntry>();
+            Assert.That(FpEntry.Decode(raw, raw.Length, decoded), Is.EqualTo(1));
+            Assert.That(decoded[0].EntryIndex, Is.EqualTo(7));
+            Assert.That(decoded[0].ProgIndex, Is.EqualTo(3));
+            Assert.That(decoded[0].IsActive, Is.True);
+            Assert.That(decoded[0].Pos.x, Is.EqualTo(-27.3f).Within(1e-4f), "Gd.Space.Point converts Godot X to Unity X");
+
+            rt = go.AddComponent<FireRuntime>();
+            rt.InitForTest();
+            var ctx = new EffectContext(1f / 60f, 0.0, null, cam, true, null, Matrix4x4.identity);
+            var emptyFrame = new EffectDrawView.Frame();
+            System.Func<int, string?> emptyIdOf = _ => null;
+            var buf = new FireSource[32];
+
+            // Build exact klyt05 g_FpData table: 8 ring braziers (p0), 4 green sconces (p1/p2),
+            // 10 glow halos (p3/p4), 2 pedestal braziers (p5/p6), 1 spark (p7), 12 point lights (p11).
+            var klyt05 = new List<FpEntry>();
+            for (ushort i = 0; i < 8; i++)
+                klyt05.Add(new FpEntry { EntryIndex = i, ProgIndex = 0, StateFlags = FpEntry.FlagActive, Pos = new Vector3(i * 20f, 10f, -50f), Scale = new Vector3(0.5f, 0.5f, 0.5f) });
+            for (ushort i = 8; i < 12; i++)
+                klyt05.Add(new FpEntry { EntryIndex = i, ProgIndex = (ushort)(i < 10 ? 1 : 2), StateFlags = FpEntry.FlagActive, Pos = new Vector3(i * 15f, 50f, 125f), Scale = new Vector3(0.5f, 0.5f, 0.5f) });
+            for (ushort i = 12; i < 20; i++)
+                klyt05.Add(new FpEntry { EntryIndex = i, ProgIndex = 3, StateFlags = FpEntry.FlagActive, Pos = new Vector3((i - 12) * 20f, 7f, -50f), Scale = new Vector3(0.1f, 0.1f, 0.1f) });
+            klyt05.Add(new FpEntry { EntryIndex = 20, ProgIndex = 4, StateFlags = FpEntry.FlagActive, Pos = new Vector3(-37.4f, 9.6f, 55.5f), Scale = new Vector3(0.1f, 0.1f, 0.1f) });
+            klyt05.Add(new FpEntry { EntryIndex = 21, ProgIndex = 4, StateFlags = FpEntry.FlagActive, Pos = new Vector3(37.4f, 9.6f, 54.5f), Scale = new Vector3(0.1f, 0.1f, 0.1f) });
+            klyt05.Add(new FpEntry { EntryIndex = 22, ProgIndex = 5, StateFlags = FpEntry.FlagActive, Pos = new Vector3(-37.4f, 13f, 55.2f), Scale = new Vector3(0.8f, 0.8f, 0.8f) });
+            klyt05.Add(new FpEntry { EntryIndex = 23, ProgIndex = 6, StateFlags = FpEntry.FlagActive, Pos = new Vector3(37.4f, 13f, 55.2f), Scale = new Vector3(0.8f, 0.8f, 0.8f) });
+            klyt05.Add(new FpEntry { EntryIndex = 24, ProgIndex = 7, StateFlags = FpEntry.FlagActive, Pos = new Vector3(37.4f, 13f, 55.2f), Scale = new Vector3(0.8f, 0.8f, 0.8f) });
+
+            int rev = 1;
+            for (int f = 0; f < 40; f++)
+            {
+                rt.StepDetection("/map/klyt/klyt05/", "/map/klyt/klyt05/", true, emptyFrame, emptyIdOf, rev++, assumeMaster: true, fpEntries: klyt05);
+                rt.Fire!.Tick(null, ctx);
+            }
+
+            Assert.That(rt.Fire!.ActiveFires, Is.EqualTo(10), "exact 1-for-1: 8 ring + 2 pedestal braziers, 0 doubled from glow halos, 0 green sconces");
+            Assert.That(rt.HiddenCards, Is.EqualTo(10));
+            Assert.That(rt.RoomSetupCount, Is.EqualTo(10), "exact 1 setup per fire per visit across 40 captures");
+            Assert.That(rt.RoomUniqueFireCount, Is.EqualTo(10));
+            Assert.That(EffectReplacements.IsRegistered("klyt05-fp8"), Is.False, "green wall sconce stays Classic");
+            Assert.That(EffectReplacements.IsRegistered("klyt05-fp12"), Is.False, "ring glow halo not doubled");
+
+            // Hiding fp0 in g_FpDisp immediately drops it and releases its hidden card; moving fp22 moves its Remastered base immediately.
+            var e0 = klyt05[0]; e0.StateFlags = FpEntry.FlagHidden; klyt05[0] = e0;
+            var e22 = klyt05[22]; e22.Pos = new Vector3(-40f, 15f, 60f); e22.StateFlags = (ushort)(FpEntry.FlagActive | FpEntry.FlagPlacedByMatrix); klyt05[22] = e22;
+            rt.StepDetection("/map/klyt/klyt05/", "/map/klyt/klyt05/", true, emptyFrame, emptyIdOf, rev++, assumeMaster: true, fpEntries: klyt05);
+            rt.Fire.Tick(null, ctx);
+            Assert.That(rt.Fire.ActiveFires, Is.EqualTo(9), "hidden game fire extinguishes immediately");
+            Assert.That(EffectReplacements.IsRegistered("klyt05-fp0"), Is.False);
+            int n = rt.Fire.CopyActiveSources(buf);
+            bool foundMoved = false;
+            for (int i = 0; i < n; i++)
+                if (buf[i].Seed == FireDetector.HashId("klyt05-fp22"))
+                    foundMoved = Mathf.Abs(buf[i].Base.x - (-40f)) < 1e-4f && Mathf.Abs(buf[i].Base.z - 60f) < 1e-4f;
+            Assert.That(foundMoved, Is.True, "moving game fire moves its Remastered flame frame-for-frame");
+
+            // HideOnly companion layer (klyt09 prog=0 co-located with prog=1): hides both cards, spawns only 1 Remastered fire!
+            var klyt09 = new List<FpEntry>
+            {
+                new FpEntry { EntryIndex = 0, ProgIndex = 0, StateFlags = FpEntry.FlagActive, Pos = new Vector3(10f, 5f, 10f), Scale = new Vector3(0.3f, 0.3f, 0.3f) },
+                new FpEntry { EntryIndex = 1, ProgIndex = 1, StateFlags = FpEntry.FlagActive, Pos = new Vector3(10f, 5f, 10f), Scale = new Vector3(0.35f, 0.35f, 0.35f) },
+            };
+            rt.StepDetection("/map/klyt/klyt09/", "/map/klyt/klyt09/", true, emptyFrame, emptyIdOf, rev++, assumeMaster: true, fpEntries: klyt09);
+            rt.Fire.Tick(null, ctx);
+            Assert.That(rt.Fire.ActiveFires, Is.EqualTo(1), "HideOnly helper layer never spawns a second fire");
+            Assert.That(EffectReplacements.IsRegistered("klyt09-fp0"), Is.True, "HideOnly helper card is hidden");
+            Assert.That(EffectReplacements.IsRegistered("klyt09-fp1"), Is.True, "primary flame card is hidden");
+
+            // HeroCampfire (znkd06 prog=0) never duplicates into extra fires.
+            var znkd06 = new List<FpEntry>
+            {
+                new FpEntry { EntryIndex = 0, ProgIndex = 0, StateFlags = FpEntry.FlagActive, Pos = new Vector3(5f, 3f, 22f), Scale = new Vector3(0.3f, 0.3f, 0.3f) },
+            };
+            rt.StepDetection("/map/znkd/znkd06/", "/map/znkd/znkd06/", true, emptyFrame, emptyIdOf, rev++, assumeMaster: true, fpEntries: znkd06);
+            rt.Fire.Tick(null, ctx);
+            Assert.That(rt.Fire.ActiveFires, Is.EqualTo(0), "znkd06-fp0 stays on FireReplacement's dedicated CampfireKey path");
+
+            // Review: more live fires than fire slots: the ones past the cap keep the game's own card (never a hidden
+            // card with nothing drawn in its place).
+            var crowded = new List<FpEntry>();
+            for (ushort i = 0; i < FireDetector.MaxDetected + 2; i++)
+                crowded.Add(new FpEntry { EntryIndex = i, ProgIndex = 3, StateFlags = FpEntry.FlagActive, Pos = new Vector3(i * 10f, 0f, 0f), Scale = Vector3.one });
+            rt.StepDetection("/map/azit/azit03/", "/map/azit/azit03/", true, emptyFrame, emptyIdOf, rev++, assumeMaster: true, fpEntries: crowded);
+            rt.Fire.Tick(null, ctx);
+            Assert.That(rt.Fire.ActiveFires, Is.EqualTo(FireDetector.MaxDetected));
+            Assert.That(rt.HiddenCards, Is.EqualTo(FireDetector.MaxDetected), "one hidden card per drawn fire");
+            Assert.That(EffectReplacements.IsRegistered($"azit03-fp{FireDetector.MaxDetected}"), Is.False, "past the cap the game's card stays");
+        }
+        finally
+        {
+            FireDetector.LegacyDetection = savedLegacy;
+            FireLook.Override = savedOverride;
+            rt?.DisposeForTest();
+            Object.DestroyImmediate(go);
+            Object.DestroyImmediate(camGo);
+            EffectReplacements.Reset();
+        }
+    }
+
+    [Test]
+    public void FireCatalogueRulesAreUniqueAndEveryHelperLayerHasAPrimary()
+    {
+        var seen = new HashSet<(string, ushort)>();
+        var primaries = new HashSet<string>(System.StringComparer.Ordinal);
+        foreach (var r in FireCatalogue.Rules)
+        {
+            Assert.That(seen.Add((r.LevelKey, r.ProgIndex)), Is.True, $"{r.LevelKey} program {r.ProgIndex} is catalogued once");
+            Assert.That(r.Type, Is.Not.EqualTo(FireType.None), $"{r.LevelKey} program {r.ProgIndex} has a type");
+            Assert.That(FireCatalogue.RecipeOf(r.Type).BaseRadius, Is.GreaterThan(0f), $"{r.Type} has a recipe");
+            Assert.That(r.ExpectedCount, Is.GreaterThan(0), $"{r.LevelKey} program {r.ProgIndex} has its entry count");
+            if (!r.HideOnly) primaries.Add(r.LevelKey);
+        }
+        foreach (var r in FireCatalogue.Rules)
+            if (r.HideOnly)
+                Assert.That(primaries.Contains(r.LevelKey), Is.True, $"{r.LevelKey}'s helper layer {r.ProgIndex} sits on a catalogued fire");
     }
 }

@@ -465,6 +465,7 @@ namespace FFXU.Runtime.Looks.Foliage
         {
             public string Name;
             public bool IsClassicMap;
+            public bool IsWater;
             public bool AlphaTest;
             public float DstBlend;
             public float ZWrite;
@@ -486,6 +487,7 @@ namespace FFXU.Runtime.Looks.Foliage
             public Matrix4x4 ToWorld;
             public float LossyScaleY;
             public float MinY, MaxY;
+            public bool IsLevelWater;
             public int Layer;
             public uint RenderingLayers;
             public string RendererName = "";
@@ -681,7 +683,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     if (m != null && m.shader != null && m.shader.name == "FFXU/Classic/Water")
                     {
                         var b = p.Renderer.bounds;
-                        bool level = b.size.y < .05f * Mathf.Max(b.size.x, b.size.z);
+                        bool level = FloraUnderwater.IsLevelWaterBounds(b);
                         if (level) levelWaters.Add(b);
                         bool picked = level && (WaterLevel == null || b.max.y > WaterLevel);
                         if (picked) WaterLevel = b.max.y;
@@ -859,7 +861,8 @@ namespace FFXU.Runtime.Looks.Foliage
                     setup.MatIndexByRef[m] = mi;
                     setup.Materials.Add(m);
                     bool isClassicMap = m.shader != null && m.shader.name == "FFXU/Classic/Map";
-                    var info = new MaterialInfo { Name = m.name, IsClassicMap = isClassicMap, TextureIndex = -1, MaterialColour = Vector4.one };
+                    bool isWater = m.shader != null && m.shader.name == "FFXU/Classic/Water";
+                    var info = new MaterialInfo { Name = m.name, IsClassicMap = isClassicMap, IsWater = isWater, TextureIndex = -1, MaterialColour = Vector4.one };
                     if (isClassicMap)
                     {
                         info.AlphaTest = m.IsKeywordEnabled("FFX_ALPHA_TEST");
@@ -905,6 +908,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 LossyScaleY = r.transform.lossyScale.y,
                 MinY = bounds.min.y,
                 MaxY = bounds.max.y,
+                IsLevelWater = FloraUnderwater.IsLevelWaterBounds(bounds),
                 Layer = r.gameObject.layer,
                 RenderingLayers = r.renderingLayerMask,
                 RendererName = r.name,
@@ -1510,10 +1514,27 @@ namespace FFXU.Runtime.Looks.Foliage
                     output.TreeCanopies.Add(isl.Middle);
             }
 
-            // 5. Underwater flora (when room has water).
+            // 5. Underwater flora (when room has level water surfaces: test each seabed point against actual water triangles).
             ct.ThrowIfCancellationRequested();
             if (setup.WaterLevel is { } wl && seabedParts != null)
-                output.Underwater = FloraUnderwater.ComputeData(seabedParts, wl, setup.WaterArea, setup.High);
+            {
+                var waterSurface = new FloraUnderwater.WaterSurface();
+                for (int pi = 0; pi < setup.Parts.Count; pi++)
+                {
+                    var wp = setup.Parts[pi];
+                    if (!wp.IsLevelWater) continue;
+                    var wmd = wp.MeshData;
+                    int limit = Math.Min(wmd.SubmeshTris.Length, wp.MatIndices.Length);
+                    for (int s = 0; s < limit; s++)
+                    {
+                        int mi = wp.MatIndices[s];
+                        if (mi >= 0 && setup.MatInfos[mi].IsWater)
+                            waterSurface.AddMesh(wmd.Vertices, wmd.SubmeshTris[s], wp.ToWorld);
+                    }
+                }
+                if (waterSurface.HasTriangles)
+                    output.Underwater = FloraUnderwater.ComputeData(seabedParts, wl, setup.WaterArea, setup.High, waterSurface);
+            }
 
             // 6. Wall edge map (when room has grassy ground) and solid ground support (for grounded bushes/ferns).
             ct.ThrowIfCancellationRequested();

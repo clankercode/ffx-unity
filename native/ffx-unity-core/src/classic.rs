@@ -386,6 +386,17 @@ impl Classic {
         self.decode(language, &text)
     }
 
+    /// A piece of gear's 3D model id (`0x4001..0x4062`, weapon or armour) from
+    /// `w_name.bin` (`ffx_import::Importer::weapon_model`, lane B107); 0 when
+    /// unavailable.
+    #[must_use]
+    pub fn weapon_model(&self, name: u16, character: u8) -> u16 {
+        let Some(open) = lock(&self.open).clone() else {
+            return 0;
+        };
+        open.importer.weapon_model(name, character).unwrap_or(0)
+    }
+
     /// Line `index` of the localisation kit in `language`, decoded
     /// (`ffx_import::Importer::loc_text`).
     #[must_use]

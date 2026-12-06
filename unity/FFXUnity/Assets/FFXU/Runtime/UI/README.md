@@ -420,6 +420,26 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
   spoils give way. "Done" sends the game's Select
   and "Back" its Cancel, and each button names the key bound to it
   (`GameInput.BindingName`).
+- **3D spoils** (lane B107, `Battle/SpoilsModel.cs`, `Battle/SpoilsModelStage.cs`):
+  on by default in the Remastered look (Settings › Interface › "3D spoils";
+  `--spoils-3d=on|off` wins in both looks, and `on` shows them in Classic too),
+  dropped equipment in "Equipment won" renders as small, slowly turning 3D
+  models (all 41 party weapon models `w001..w065` and 33 party armour models
+  `w066..w098`, resolved at run time from `w_name.bin` via `ffxu_weapon_model`)
+  in a tray strictly below the gear text rows. Pending drops are pre-imported
+  during the battle victory sequence via `BattleView.SpoilModels`
+  (`ffxu_battle_spoil_models`, a call of its own so the `ffxu_battle_view`
+  bytes stay as other lanes extend them), loaded and instantiated
+  asynchronously through `ClassicLibrary`, and drawn into one shared 4× MSAA
+  render-texture atlas by a `CommandBuffer` on
+  `RenderPipelineManager.beginContextRendering` (studio lighting matching
+  `LoadingView` and `BattlePortraits`). Closing the results screen, toggling
+  the setting off, or switching to Classic releases every render texture,
+  command buffer, and model instance.
+  - **Check:** `--selftest-drops-3d --devsave=7 --battle=8,0,4` with
+    `--drops-3d-shots=DIR`, `--drops-3d-survey=DIR`, `--drops-3d-clip=DIR`,
+    `--drops-3d-cost`, or `--drops-3d-leak=20` (fastest with `--speed=4`, about
+    160 s; at ×1 the check allows 240 s plus 35 s per battle, so give the run 1000 s).
 - **A battle started from the F12 panel.** The open panel holds the player's
   keys, so it closes once a battle it asked for runs. A request that fails
   leaves it open with the reason, and one that gets no answer while the game's
@@ -491,3 +511,26 @@ Player check: `--selftest-msg-skip --msg-skip-worker=W [--msg-skip-warp=MAP,ENT]
 [--msg-skip-talks=N] [--msg-skip-first-ms=MS] [--msg-skip-press-ms=MS]
 [--msg-skip-double-ms=50 --msg-skip-double-talk=K] [--msg-skip-clip=DIR]
 [--message-skip=fast|classic] [--msg-trace]`.
+
+### Triangle-menu Formation page (`Formation/`, lane B117)
+
+FFX's Formation page (main menu option id 6) does not open a separate slot in
+`g_TkMenuMainActiveMask`; the mask keeps bit `0x2` (slot 1) while `TkMenuCtrlMain`
+runs in states `0x0a..=0x18` on `g_TkMenuMainRecord + 0x1c`. The native observer
+(`native/ffx-unity-core/src/formation.rs`, `ffxu_formation_state`, `"FXFM"` v1)
+reads `g_TkMenuPlayers`, `g_TkMenuPlayerPartyMask`, `g_TkMenuPlayerListMax`/
+`ListMax2`, `g_TkMenuMainSwapFrom`/`SwapTo`, per-row `ply_save + 0x2c` flags
+(`PlyJoin` bit 0, `PlyFix` bit 2, `PlyJoined` bit 4), and `g_TkMenuHelpMessage`
+only while Formation is open (lock-free, zero allocation while closed).
+
+`FieldMenuView` hosts `FormationView` (backed by `FormationModel` and
+`FormationDriver` + `ffxu-formation.uss`, both Remastered and Classic looks):
+active three on top, reserve below, each row showing name, HP/MP, and S.Lv,
+with pending first pick highlighted and story-locked (`PlyFix`) or absent
+(`!PlyJoin`) members greyed. Hover highlights via CSS only; mouse clicks walk
+the game's wrapping cursor with shortest-path Up/Down taps and Confirm, never
+writing party memory directly, and Back cancels a pending pick before closing
+the page.
+
+Player check: `--selftest-formation --devsave=N [--party=HEX]
+[--formation-shots=DIR] [--formation-cost=S]`.
