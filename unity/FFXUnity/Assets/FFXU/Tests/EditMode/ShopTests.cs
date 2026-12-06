@@ -411,7 +411,8 @@ namespace FFXU.Tests
             var s = SampleItemShop();
             ulong k1 = ShopModel.ChangeKey(s);
             s.Update += 10;
-            Assert.That(ShopModel.ChangeKey(s), Is.EqualTo(k1), "Update counter alone does not re-log");
+            s.Flags ^= ShopState.FlagInputReady | ShopState.FlagListScrolling;
+            Assert.That(ShopModel.ChangeKey(s), Is.EqualTo(k1), "Update counter and transient animation flags do not re-log");
             s.Gil = 465;
             Assert.That(ShopModel.ChangeKey(s), Is.Not.EqualTo(k1));
             Assert.That(ShopModel.DescribeChange(s, text), Does.Contain("gil=465"));

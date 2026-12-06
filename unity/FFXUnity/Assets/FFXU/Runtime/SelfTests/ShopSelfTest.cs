@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using FFXU.Api;
 using FFXU.Interop;
+using FFXU.Runtime.Field.ClickToMove;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.RoomMap;
 using FFXU.Runtime.UI;
@@ -160,6 +161,7 @@ namespace FFXU.Runtime.SelfTests
             if (_mode == "probe")
             {
                 LogActors(snap);
+                LogTalkTargets();
                 if (_actorId >= 0 || _npcPoint.HasValue)
                     yield return WalkToTarget(host, snap);
                 yield return OpenShop(host, ui, timeout);
@@ -467,9 +469,9 @@ namespace FFXU.Runtime.SelfTests
 
             if (!_skipSell)
             {
-                // Find the last sellable (unequipped) piece (usually the newly bought one).
+                // Find the first sellable (unequipped) piece near the top of the list so cursor travel stays fast.
                 int sellIdx = -1;
-                for (int i = shop.State.Sell.Count - 1; i >= 0; i--)
+                for (int i = 0; i < shop.State.Sell.Count; i++)
                     if (!shop.State.Sell[i].IsEmpty && shop.State.Sell[i].Sellable) { sellIdx = i; break; }
                 if (sellIdx >= 0)
                 {
@@ -596,8 +598,12 @@ namespace FFXU.Runtime.SelfTests
             if (_done) yield break;
             yield return WaitSeconds(0.3);
 
-            // Step down to row 1 then back up to row 0 with D-pad.
-            if (shop.State.Buy.Count >= 2)
+            // Pick the first affordable buyable item (step down/up to show D-pad navigation).
+            int buyIdx = 0;
+            for (int i = 0; i < shop.State.Buy.Count; i++)
+                if (shop.State.Buy[i].CanBuy) { buyIdx = i; break; }
+
+            if (shop.State.Buy.Count >= 2 && buyIdx == 0)
             {
                 yield return PadTap(GamepadButton.DpadDown);
                 yield return WaitUntil(() => shop.State.ListCursor == 1, "clip-pad dpad down");
@@ -609,12 +615,22 @@ namespace FFXU.Runtime.SelfTests
                 if (_done) yield break;
                 yield return WaitSeconds(0.3);
             }
+            else
+            {
+                while (shop.State.ListCursor < buyIdx)
+                {
+                    int next = shop.State.ListCursor + 1;
+                    yield return PadTap(GamepadButton.DpadDown);
+                    yield return WaitUntil(() => shop.State.ListCursor == next, "clip-pad step to buyIdx");
+                    if (_done) yield break;
+                }
+            }
 
             uint gilBefore = shop.State.Gil;
-            byte heldBefore = shop.State.Buy[0].Held;
-            int price = shop.State.Buy[0].Price;
+            byte heldBefore = shop.State.Buy[buyIdx].Held;
+            int price = shop.State.Buy[buyIdx].Price;
 
-            // Confirm row 0 -> BuyQty.
+            // Confirm selected row -> BuyQty.
             yield return PadTap(GamepadButton.South);
             yield return WaitUntil(() => shop.State.Page == ShopPage.BuyQty && shop.State.InputReady, "clip-pad BuyQty");
             if (_done) yield break;
@@ -639,7 +655,7 @@ namespace FFXU.Runtime.SelfTests
             CleanupPad();
 
             long gilDelta = (long)gilBefore - shop.State.Gil;
-            int heldDelta = shop.State.Buy[0].Held - heldBefore;
+            int heldDelta = shop.State.Buy[buyIdx].Held - heldBefore;
             if (gilDelta != price * wantQty || heldDelta != wantQty)
             { Finish(false, $"clip-pad mismatch: expected -{price * wantQty} gil / +{wantQty}, got -{gilDelta} / +{heldDelta}"); yield break; }
 
@@ -727,15 +743,27 @@ namespace FFXU.Runtime.SelfTests
 
         private IEnumerator WalkToTarget(GameHost host, Snapshot s0)
         {
-            Vector3 goal;
+            var ctrl = ClickToMoveController.Instance;
+            if (ctrl == null) { Finish(false, "ClickToMoveController not installed"); yield break; }
+
+            ctrl.WarmUpNow();
+            double navUntil = Time.realtimeSinceStartupAsDouble + 10.0;
+            while (!ctrl.HasNav && Time.realtimeSinceStartupAsDouble < navUntil) yield return null;
+            if (!ctrl.HasNav) { Finish(false, $"walk mesh failed to load for {s0.World.Level}"); yield break; }
+
+            // Refresh live talk targets after nav is warm.
+            ctrl.WarmUpNow();
+
+            int targetSlot = -1;
+            Vector3 goal = Vector3.zero;
             if (_actorId >= 0)
             {
                 bool found = false;
-                goal = Vector3.zero;
                 for (int i = 0; i < s0.Actors.Count; i++)
                 {
                     if (s0.Actors[i].Id == _actorId)
                     {
+                        targetSlot = s0.Actors[i].Slot;
                         goal = GameStateView.FieldPoint(s0.Actors[i].Position);
                         found = true;
                         break;
@@ -749,61 +777,73 @@ namespace FFXU.Runtime.SelfTests
             }
             else yield break;
 
-            var data = MapData.Parse(host.Game!.ClassicMapGameData(s0.World.Level), s0.World.Map);
-            if (data?.Walk == null || !PlayerAt(s0, out var start))
-            { Finish(false, $"{s0.World.Level} has no walkmesh or player"); yield break; }
-
-            var way = MapRoute.Find(data.Walk, start, goal);
-            if (way == null || way.Count == 0) way = new List<Vector3> { goal };
-            Debug.Log($"ffx selftest shop: walking from {start:F1} to {goal:F1} ({way.Count} pts)");
-
-            double progressed = Time.realtimeSinceStartupAsDouble;
-            float best = float.MaxValue;
-            while (host.View.Current is { } s && s.World.PlayerControl && s.Messages.Count == 0
-                && (s.Menus.MainMask & ShopState.ShopMask) == 0)
+            // Prefer ClickToMoveController's exact talk-target walk (walkmesh A* + funnel + heading + talk check).
+            bool hasTalk = false;
+            TalkTargetInfo bestTalk = default;
+            if (targetSlot >= 0)
             {
-                if (!PlayerAt(s, out var p)) break;
-                float dist = Flat(goal - p).magnitude;
-                if (dist < 12f)
+                for (int i = 0; i < ctrl.TalkTargetCount; i++)
                 {
-                    // Face toward NPC briefly, then stop.
-                    SetStickToward(goal - p);
-                    yield return WaitSeconds(0.15);
-                    break;
+                    var t = ctrl.GetTalkTarget(i);
+                    if (t.ActorSlot == targetSlot) { bestTalk = t; hasTalk = true; break; }
                 }
-                int near = 0;
-                float nearSq = float.MaxValue;
-                for (int i = 0; i < way.Count; i++)
+            }
+            if (!hasTalk)
+            {
+                float bestSq = 25f * 25f;
+                for (int i = 0; i < ctrl.TalkTargetCount; i++)
                 {
-                    float d = Flat(way[i] - p).sqrMagnitude;
-                    if (d < nearSq) { nearSq = d; near = i; }
+                    var t = ctrl.GetTalkTarget(i);
+                    Vector3 tp = MapData.World(t.PosX, t.PosY, t.PosZ);
+                    float d = Flat(tp - goal).sqrMagnitude;
+                    if (d < bestSq) { bestSq = d; bestTalk = t; hasTalk = true; }
                 }
-                float left = dist + (way.Count - 1 - near) * 1000f;
-                double now = Time.realtimeSinceStartupAsDouble;
-                if (left < best - 0.5f) { best = left; progressed = now; }
-                else if (now - progressed > StallSeconds)
-                {
-                    GameInput.SyntheticStick = Vector2.zero;
-                    Finish(false, $"walk to NPC stalled at {p:F1} (dist={dist:F1})");
-                    yield break;
-                }
-                Vector3 nextPt = way[Mathf.Min(near + 2, way.Count - 1)];
-                SetStickToward(nextPt - p);
+            }
+
+            PlayerAt(s0, out var startPos);
+            bool started;
+            if (hasTalk)
+            {
+                Debug.Log($"ffx selftest shop: click-to-talk walk from {startPos:F1} to worker={bestTalk.WorkerId} slot={bestTalk.ActorSlot} type={bestTalk.WorkerType} reach={bestTalk.Reach:F1}");
+                started = ctrl.StartWalkToTalkTarget(bestTalk);
+            }
+            else
+            {
+                Debug.Log($"ffx selftest shop: walkmesh walk from {startPos:F1} to {goal:F1}");
+                started = ctrl.StartWalkToWorldPoint(goal);
+            }
+            if (!started)
+            { Finish(false, $"ClickToMove could not route to {goal:F1} in {s0.World.Level}"); yield break; }
+
+            double walkDeadline = Time.realtimeSinceStartupAsDouble + 25.0;
+            while (ctrl.IsWalking)
+            {
+                var s = host.View.Current;
+                if (s != null && s.World.Map != s0.World.Map)
+                { Finish(false, $"walk left map {s0.World.Map} into map {s.World.Map} ({s.World.Level})"); yield break; }
+                if (Time.realtimeSinceStartupAsDouble > walkDeadline)
+                { ctrl.StopWalk(WalkCancelReason.Stuck); Finish(false, "walk to merchant timed out"); yield break; }
                 yield return null;
             }
-            GameInput.SyntheticStick = Vector2.zero;
-            yield return WaitSeconds(0.2);
+            var after = host.View.Current;
+            PlayerAt(after ?? s0, out var endPos);
+            Debug.Log($"ffx selftest shop: walk ended reason={ctrl.LastStopReason} map={after?.World.Map} pos={endPos:F1} msgs={after?.Messages.Count} confirms={ctrl.ConfirmsSent}");
+            if (after != null && after.World.Map != s0.World.Map)
+            { Finish(false, $"walk left map {s0.World.Map} into map {after.World.Map} ({after.World.Level})"); yield break; }
+            yield return WaitSeconds(0.25);
         }
 
-        private static void SetStickToward(Vector3 worldDelta)
+        private static void LogTalkTargets()
         {
-            Vector3 d = Flat(worldDelta);
-            if (d.sqrMagnitude < 1e-6f || StateView3D.ClassicCamera is not { } cam)
-            { GameInput.SyntheticStick = Vector2.zero; return; }
-            d.Normalize();
-            Vector3 fwd = Flat(cam.transform.forward).normalized;
-            Vector3 right = Flat(cam.transform.right).normalized;
-            GameInput.SyntheticStick = new Vector2(Vector3.Dot(d, right), Vector3.Dot(d, fwd)).normalized;
+            var ctrl = ClickToMoveController.Instance;
+            if (ctrl == null) return;
+            ctrl.WarmUpNow();
+            for (int i = 0; i < ctrl.TalkTargetCount; i++)
+            {
+                var t = ctrl.GetTalkTarget(i);
+                var p = MapData.World(t.PosX, t.PosY, t.PosZ);
+                Debug.Log($"ffx selftest shop: talk[{i}] worker={t.WorkerId} type={t.WorkerType} slot={t.ActorSlot} reach={t.Reach:F1} pos=({p.x:F1},{p.y:F1},{p.z:F1})");
+            }
         }
 
         private static void LogActors(Snapshot s)

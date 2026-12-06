@@ -386,6 +386,33 @@ namespace FFXU.Runtime.Field.ClickToMove
             return BeginFloorWalk(playerPos, worldGoal, goalTriHint, false, default);
         }
 
+        /// <summary>
+        /// Starts a click-to-talk walk to a specific live talk target (used by shop self-tests to approach a merchant cleanly).
+        /// </summary>
+        internal bool StartWalkToTalkTarget(TalkTargetInfo target)
+        {
+            var host = GameHost.Instance;
+            if (host == null || !host.Started || host.Game is not { } game || host.View.Current is not { } s) return false;
+            if (_nav == null) EnsureNav(game, s);
+            if (_nav == null || !TryFindPlayer(host.View, out var playerPos, out _)) return false;
+            Vector3 approach = ClickToMoveMath.ApproachPointForTalk(target, playerPos, _nav);
+            if (ClickToMoveMath.EvaluateTalkReach(target, playerPos, out Vector3 aimPoint, out _))
+            {
+                _talkAimPoint = aimPoint;
+                _hasTalkGoal = true;
+                _talkGoal = target;
+                _destination = aimPoint;
+                _waypoints.Clear();
+                _waypointIndex = 0;
+                _phase = Phase.TurningToTalk;
+                _turnStartTime = Time.realtimeSinceStartupAsDouble;
+                GameInput.SyntheticStick = Vector2.zero;
+                WalksStarted++;
+                return true;
+            }
+            return BeginFloorWalk(playerPos, approach, -1, true, target);
+        }
+
         /// <summary>Ensures the room's walk mesh and live talk targets are loaded (helper for self-tests).</summary>
         internal void WarmUpNow()
         {

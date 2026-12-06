@@ -40,7 +40,7 @@ namespace FFXU.Runtime.UI.Shop
         private readonly Button _qtyMinus10, _qtyMinus1, _qtyPlus1, _qtyPlus10, _qtyConfirm, _qtyCancel;
 
         // Confirm / Notice modal controls.
-        private readonly Label _dialogPrompt, _dialogSummary;
+        private readonly Label _dialogPrompt, _dialogSummary, _dialogHint;
         private readonly Button _dialogYes, _dialogNo;
 
         private readonly ShopState _state = new ShopState();
@@ -273,6 +273,7 @@ namespace FFXU.Runtime.UI.Shop
             _dialogCard.Add(dlgButtons);
             _dialogNo = MakeModalButton(dlgButtons, "shop-dialog-no", "No", () => OnDialogClick(false));
             _dialogYes = MakeModalButton(dlgButtons, "shop-dialog-yes", "Yes", () => OnDialogClick(true));
+            _dialogHint = Ui.Label(_dialogCard, "shop-modal-hint", "↑/↓ Select  ·  Enter Confirm  ·  Esc Cancel");
 
             Ui.Show(_qtyCard, false);
             Ui.Show(_dialogCard, false);
@@ -506,12 +507,14 @@ namespace FFXU.Runtime.UI.Shop
                     if (_dialogNo.text != _model.DialogNoLabel) _dialogNo.text = _model.DialogNoLabel;
                     _dialogYes.EnableInClassList("shop-modal-btn-selected", _model.DialogCursor == 0);
                     _dialogNo.EnableInClassList("shop-modal-btn-selected", _model.DialogCursor != 0);
+                    Ui.Text(_dialogHint, "↑/↓ Select  ·  Enter Confirm  ·  Esc Cancel");
                 }
                 else
                 {
                     Ui.Show(_dialogNo, false);
                     if (_dialogYes.text != "OK") _dialogYes.text = "OK";
                     _dialogYes.EnableInClassList("shop-modal-btn-selected", true);
+                    Ui.Text(_dialogHint, "Enter / Esc Close");
                 }
             }
         }
