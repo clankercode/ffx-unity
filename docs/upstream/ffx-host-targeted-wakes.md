@@ -76,6 +76,15 @@ a thread's waits were woken by a change, not by their slices.
 - `stop_wakes_every_wait`: event, wait-for-all, timed semaphore and section waits all end; `blocked` is clear.
 - `timeouts_still_time_out_while_other_handles_are_signalled`.
 
+The tests never judge after a fixed sleep alone: they poll (at most 5 s) until a thread blocks, sleeps again or ends.
+A waiter's 50 ms slice can take a handle before its wake does, so where that's allowed they assert at most one wake,
+not exactly one. Under load (four to six busy loops beside them, inside the 3-core cap), all 15 `sync` tests passed
+40 runs out of 40.
+
+Upstream's own `the_main_thread_entering_a_failed_threads_section_ends` sleeps 30 ms and assumes the thread it spawned
+has blocked by then. Under the same load it failed once in 200 runs on the **unpatched** code, and 0 in 200 with the
+patch. It's left unchanged here; a fix upstream would poll `blocked(5)` instead of sleeping.
+
 With all four carried patches applied (`.build/ffx-rust-patched/0bdfabe4005b-d3968d42ccb2`):
 - `cargo test -p ffx-host --no-default-features`: 165 lib tests passed (15 in `sync`), plus 9 integration tests; 0
   failed;
