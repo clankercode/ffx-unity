@@ -14,9 +14,39 @@ namespace FFXU.Runtime.UI
     /// </summary>
     internal sealed class BattleMenuView
     {
-        private readonly VisualElement _root, _panel, _helpBox;
-        private readonly Label _who, _title, _target, _help;
+        private readonly VisualElement _root, _panel, _helpBox, _whoRow, _reserveRoot;
+        private readonly Label _who, _partyBtn, _title, _target, _help;
         private int _specialsKey = -1;
+        // lane B85 (part 2): Party swap button state and reserve party list (Change window 0xa)
+        internal const int ChangeWindow = 0xa, SwapMainKey = 0x1e, SwapSideKey = 0x1f;
+        private int _swapKey = -1, _swapTapKey;
+        private double _partyClicked = -1;
+        internal static int PartyClicks;
+        internal Label PartyButton => _partyBtn;
+        internal bool PartyButtonShown { get; private set; }
+        internal bool PartyButtonEnabled { get; private set; }
+        internal string PartyButtonReason { get; private set; } = "";
+        internal bool ReserveOpen { get; private set; }
+        internal int ReserveRowCount { get; private set; }
+        internal Rect ReserveRowBound(int i) => (uint)i < (uint)_reserveRows.Count && i < ReserveRowCount ? _reserveRows[i].Root.worldBound : default;
+        internal int ReserveRowActor(int i) => (uint)i < (uint)_reserveRows.Count && i < ReserveRowCount ? _reserveRows[i].Actor : -1;
+        internal int ReserveReadyPortraits
+        {
+            get
+            {
+                int n = 0;
+                for (int i = 0; i < ReserveRowCount && i < _reserveRows.Count; i++)
+                    if (_reserveRows[i].PortraitReady) n++;
+                return n;
+            }
+        }
+        private readonly List<ReserveRow> _reserveRows = new();
+        private readonly List<int> _reserveSlots = new();
+        private readonly CursorIntent _reserveIntent = new();
+        private int _reserveCursor = -1, _reserveScope = -1, _reserveHovered = -1, _reserveAttempts, _reservePortraitsVersion = -1;
+        private double _reserveLastRequest;
+        private uint _reserveSentAt;
+        private bool _reserveWaiting;
         /// <summary>The left page's tab text: "Overdrive", "Trigger" or both ("" none).</summary>
         internal string Specials { get; private set; } = "";
         /// <summary>
@@ -70,9 +100,9 @@ namespace FFXU.Runtime.UI
         private const int MaxRows = 8;
         /// <summary>The lines of a list laid out in columns shown at once (the game shows three).</summary>
         private const int MaxGridLines = 5;
-        /// <summary>The command window's width for one column and for the game's grids (items, magic, skills).</summary>
-        private const float Width = 310, GridWidth = 600;
-        private int _columnsShown = -1;
+        /// <summary>The command window's width for one column, the reserve party list (0xa), and two-column grids.</summary>
+        private const float Width = 340, PartyListWidth = 388, GridWidth = 600;
+        private int _columnsShown = -1, _widthMode = -1;
         /// <summary>
         /// For the layout check: a made-up command list (two bytes an id, as the game's) and cursor shown instead of
         /// the game's. No developer save has a command list longer than the window.
@@ -149,9 +179,29 @@ namespace FFXU.Runtime.UI
             Ui.Text(_tab[(int)PageTab.Main], "Commands");
             Ui.Text(_tab[(int)PageTab.Right], "Equip  ▸");
             Ui.Show(_tabs, false);
-            _who = Ui.Label(_panel, "battle-who");
+            _whoRow = new VisualElement { name = "battle-who-row", pickingMode = PickingMode.Ignore };
+            _whoRow.AddToClassList("battle-who-row");
+            _whoRow.EnableInClassList("battle-tabs-classic", Looks.LiveLook.Classic);
+            _panel.Add(_whoRow);
+            _who = Ui.Label(_whoRow, "battle-who");
+            _partyBtn = Ui.Label(_whoRow, "battle-tab");
+            _partyBtn.name = "battle-party-btn";
+            _partyBtn.AddToClassList("battle-party-btn");
+            _partyBtn.pickingMode = PickingMode.Position;
+            _partyBtn.RegisterCallback<ClickEvent>(e =>
+            {
+                if (e.button != 0) return;
+                ClickParty();
+                e.StopPropagation();
+            });
+            Ui.Show(_partyBtn, false);
             _title = Ui.Label(_panel, "ui-title");
             _above = Ui.Label(_panel, "battle-more"); _commands = ui.Menu(_panel, "commands"); _below = Ui.Label(_panel, "battle-more");
+            _reserveRoot = new VisualElement { name = "battle-reserve", pickingMode = PickingMode.Ignore };
+            _reserveRoot.AddToClassList("reserve-list");
+            _reserveRoot.EnableInClassList("reserve-classic", Looks.LiveLook.Classic);
+            Ui.Show(_reserveRoot, false);
+            _panel.Add(_reserveRoot);
             _target = Ui.Label(_panel, "battle-target"); _targets = ui.Menu(_panel, "targets");
             _targets.Root.RegisterCallback<PointerLeaveEvent>(e => { if (e.pointerType == UnityEngine.UIElements.PointerType.mouse) _listHovered = -1; });
             // The help line in a box of its own above the window, two lines high whatever it says (lane B21): as the
@@ -191,6 +241,8 @@ namespace FFXU.Runtime.UI
                 // lane B67/B75: F7 in a battle: the tabs' and the Sensor's colours follow the look (skip hidden field repaints)
                 _lookRevision = Looks.LiveLook.Revision;
                 _tabs.EnableInClassList("battle-tabs-classic", Looks.LiveLook.Classic);
+                _whoRow.EnableInClassList("battle-tabs-classic", Looks.LiveLook.Classic);
+                _reserveRoot.EnableInClassList("reserve-classic", Looks.LiveLook.Classic);
                 _sensor.SetClassic(Looks.LiveLook.Classic);
             }
             _end.Render(s, text);
@@ -215,11 +267,13 @@ namespace FFXU.Runtime.UI
             Ui.Show(_panel, open);
             Ui.Show(_helpBox, open);
             _handsOpen = 0;
-            if (!open) { _gear.Hide(); return; }
+            if (!open) { _gear.Hide(); CloseReserve(); return; }
             string who = m.BattleCharacter < 0 ? "" : BattleHudView.Name(s, text, m.BattleCharacter);
             Ui.Show(_who, who.Length > 0);
             Ui.Text(_who, who);
             RenderTabs(m, targeting);
+            RenderPartyButton(m, targeting);
+            Ui.Show(_whoRow, who.Length > 0 || PartyButtonShown);
             // lane B28: the tabs say which page this is; the heading only says when a target is being picked
             Ui.Show(_title, targeting);
             Ui.Text(_title, targeting ? "Target" : "");
@@ -228,17 +282,39 @@ namespace FFXU.Runtime.UI
             // of entries and Right one, so the rows are drawn as that grid and the keys move over them as in the game.
             var list = BattleData.Shared.View.List;
             bool known = StagedIds == null && list.Open && list.Depth == m.BattleDepth && list.Count > 0;
+            bool reserveOpen = !targeting && known && list.Window == ChangeWindow;
             int total = StagedIds != null ? StagedIds.Length / 2 : known ? list.Count : m.BattleIds.Length / 2;
             int columns = StagedIds != null ? Math.Max(1, StagedColumns) : known ? Math.Max(1, list.Columns) : 1;
             int cursor = targeting ? -1 : StagedIds != null ? StagedCursor : known ? list.Cursor : m.BattleCursor;
             if (cursor >= total) cursor = total - 1;
-            if (columns != _columnsShown)
+            int widthMode = columns > 1 ? 2 : reserveOpen ? 1 : 0;
+            if (columns != _columnsShown || widthMode != _widthMode)
             {
                 _columnsShown = columns;
+                _widthMode = widthMode;
                 _commands.SetColumns(columns);
-                _panel.style.width = columns > 1 ? GridWidth : Width;
+                _panel.style.width = widthMode == 2 ? GridWidth : widthMode == 1 ? PartyListWidth : Width;
                 _panel.EnableInClassList("battle-grid", columns > 1);
             }
+            if (reserveOpen)
+            {
+                RenderReserveList(s, text, list, cursor, m.BattleDepth * 32 + m.BattleCharacter);
+                Ui.Show(_commands.Root, false);
+                Ui.Show(_above, false);
+                Ui.Show(_below, false);
+                AboveCount = BelowCount = 0;
+                Ui.Show(_target, false);
+                Ui.Show(_targets.Root, false);
+                _gear.Hide();
+                _sensor.ClearTargetHelp();
+                string rHelp = text.BattleHelp(s);
+                _helpBox.style.visibility = rHelp.Length > 0 ? Visibility.Visible : Visibility.Hidden;
+                Ui.Text(_help, rHelp);
+                PlaceHelp();
+                return;
+            }
+            CloseReserve();
+            Ui.Show(_commands.Root, true);
             // A window of the list around the game's cursor, whole lines at a time, so a long list never grows off the
             // screen. The window is part of the list's scope: a row asked for with the pointer is forgotten when the
             // list scrolls.
@@ -439,6 +515,378 @@ namespace FFXU.Runtime.UI
                 _tab[i].EnableInClassList("battle-tab-live", ClickKey((PageTab)i) != 0);
             }
             Ui.Show(_tabs, true);
+        }
+
+        /// <summary>Lane B85 (part 2): what the Party swap button shows and sends in a given battle menu state.</summary>
+        internal readonly struct SwapControl
+        {
+            internal readonly bool Show, Enabled, Active;
+            internal readonly string Text, Reason;
+            internal readonly int Key;
+            internal SwapControl(bool show, bool enabled, bool active, string text, string reason, int key)
+            { Show = show; Enabled = enabled; Active = active; Text = text; Reason = reason; Key = key; }
+        }
+
+        /// <summary>
+        /// Lane B85 (part 2): whether the Party button shows, greys with a reason, lights up (while 0xa is open), or
+        /// hides. Matches the game's own Change (0x3002) entry points: depth 0 (<c>TOBtlGetMainPad</c>, key A 0x1e)
+        /// and depth-1 side pages 0xc/0xd (<c>TOBtlGetSidePad</c>, key S/L1 0x1f).
+        /// </summary>
+        internal static SwapControl SwapState(bool targeting, int depth, int window, BattleView.SwapAvailability status)
+        {
+            if (targeting) return default;
+            if (depth >= 1 && window == ChangeWindow)
+                return new SwapControl(true, false, true, "Party", "", 0);
+            bool pageLevel = depth == 0 || (depth == 1 && (window == SpecialsWindow || window == RightWindow));
+            if (!pageLevel || status == BattleView.SwapAvailability.Unknown || status == BattleView.SwapAvailability.Unavailable)
+                return default;
+            int key = depth == 0 ? SwapMainKey : SwapSideKey;
+            switch (status)
+            {
+                case BattleView.SwapAvailability.Allowed:
+                    return new SwapControl(true, true, false, "Party", "", key);
+                case BattleView.SwapAvailability.NoReserve:
+                    return new SwapControl(true, false, false, "Party · no reserve", "no reserve", 0);
+                case BattleView.SwapAvailability.Forbidden:
+                    return new SwapControl(true, false, false, "Party · locked", "forbidden", 0);
+                case BattleView.SwapAvailability.AeonActive:
+                    return new SwapControl(true, false, false, "Party · aeon", "aeon active", 0);
+                default:
+                    return default;
+            }
+        }
+
+        internal void ClickParty()
+        {
+            if (_swapTapKey == 0) return;
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (now - _partyClicked < 0.35) return;
+            _partyClicked = now;
+            PartyClicks++;
+            GameHost.Instance?.TapUpdates(_swapTapKey, 2);
+        }
+
+        private void RenderPartyButton(Menus m, bool targeting)
+        {
+            var view = BattleData.Shared.View;
+            var list = view.List;
+            int depth = m.BattleDepth;
+            int window = list.Open && list.Depth == depth ? list.Window : 0;
+            var swap = SwapState(targeting, depth, window, view.SwapStatus);
+            _swapTapKey = swap.Key;
+            PartyButtonShown = swap.Show;
+            PartyButtonEnabled = swap.Enabled;
+            PartyButtonReason = swap.Reason;
+            int key = (swap.Show ? 1 : 0) | (swap.Enabled ? 2 : 0) | (swap.Active ? 4 : 0)
+                | ((int)view.SwapStatus + 2) << 3 | (window & 0xff) << 8 | Math.Clamp(depth, 0, 7) << 16 | (targeting ? 1 << 20 : 0);
+            if (key == _swapKey) return;
+            _swapKey = key;
+            Ui.Show(_partyBtn, swap.Show);
+            if (!swap.Show) return;
+            Ui.Text(_partyBtn, swap.Text);
+            _partyBtn.EnableInClassList("battle-tab-on", swap.Active);
+            _partyBtn.EnableInClassList("battle-tab-live", swap.Enabled);
+            _partyBtn.EnableInClassList("battle-tab-disabled", !swap.Enabled && !swap.Active);
+        }
+
+        private void CloseReserve()
+        {
+            if (ReserveOpen || _reserveSlots.Count > 0)
+            {
+                ReserveOpen = false;
+                ReserveRowCount = 0;
+                _reserveCursor = -1;
+                _reserveHovered = -1;
+                _reserveIntent.Clear();
+                _reserveSlots.Clear();
+                Ui.Show(_reserveRoot, false);
+                StateView3D.Instance?.SetPortraitReserveSlots(null);
+            }
+        }
+
+        private void RenderReserveList(Snapshot s, UiText text, CommandList list, int cursor, int scope)
+        {
+            ReserveOpen = true;
+            Ui.Show(_reserveRoot, true);
+            if (_reserveScope != scope)
+            {
+                _reserveScope = scope;
+                _reserveHovered = -1;
+                _reserveIntent.Clear();
+            }
+            _reserveCursor = cursor;
+            var view = BattleData.Shared.View;
+            var portraits = BattleHudView.Current?.Portraits;
+            _reserveSlots.Clear();
+            int count = Math.Min(list.Count, BattleView.MaxReserve);
+            ReserveRowCount = count;
+            for (int i = 0; i < count; i++)
+            {
+                if (i == _reserveRows.Count) _reserveRows.Add(new ReserveRow(_reserveRoot, i, portraits, SelectReserve, HoverReserve));
+                var cell = list.Cells[i];
+                if (cell.Blank) { Ui.Show(_reserveRows[i].Root, false); continue; }
+                int actor = cell.Id;
+                var rm = view.FindReserve(actor);
+                int hp = rm != null ? rm.Hp : 0, maxHp = rm != null ? rm.MaxHp : 0;
+                int mp = rm != null ? rm.Mp : 0, maxMp = rm != null ? rm.MaxMp : 0;
+                bool dead = rm != null && rm.Dead;
+                bool stone = rm != null && rm.Stone;
+                if (rm == null && (uint)actor < (uint)s.Save.Members.Count)
+                {
+                    var sm = s.Save.Members[actor];
+                    hp = (int)sm.Hp; maxHp = (int)sm.MaxHp; mp = (int)sm.Mp; maxMp = (int)sm.MaxMp;
+                    dead = hp <= 0;
+                }
+                int slot = rm != null && rm.Slot >= 0 ? rm.Slot : BattleHudView.ActorOf(s, actor)?.Slot ?? -1;
+                if (slot >= 0) _reserveSlots.Add(slot);
+                int portraitCell = portraits != null && actor >= 0 && actor < 8 ? portraits.AssignReserve(actor) : -1;
+                string name = BattleData.Shared.Name(s, text, actor);
+                _reserveRows[i].Show(actor, name, hp, maxHp, mp, maxMp, dead, stone, rm, text, i == cursor, cell.Locked, portraitCell);
+            }
+            for (int i = count; i < _reserveRows.Count; i++) Ui.Show(_reserveRows[i].Root, false);
+            if (portraits != null) _reservePortraitsVersion = portraits.Version;
+            StateView3D.Instance?.SetPortraitReserveSlots(_reserveSlots);
+        }
+
+        private void HoverReserve(int row)
+        {
+            if (_reserveHovered == row && (_reserveCursor == row || _reserveIntent.Target >= 0)) return;
+            _reserveHovered = row;
+            SelectReserve(row, false);
+        }
+
+        private void SelectReserve(int row, bool confirm)
+        {
+            if (!ReserveOpen || (uint)row >= (uint)ReserveRowCount || row >= _reserveRows.Count) return;
+            if (confirm && _reserveRows[row].Locked) confirm = false;
+            if (_reserveCursor < 0 || !confirm && _reserveIntent.ConfirmPending) return;
+            _reserveAttempts = 0;
+            _reserveLastRequest = Time.realtimeSinceStartupAsDouble;
+            _reserveIntent.Set(row, confirm);
+        }
+
+        private void WalkReserve()
+        {
+            if (!ReserveOpen || _reserveIntent.Target < 0) return;
+            var host = GameHost.Instance;
+            if (host == null || !PanelOpen) { _reserveIntent.Clear(); return; }
+            if (UnityEngine.InputSystem.Keyboard.current?.anyKey.wasPressedThisFrame == true
+                || UnityEngine.InputSystem.Gamepad.current is { } pad && GameInput.PressedPad(pad) != 0)
+            { _reserveIntent.Clear(); return; }
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (now - _reserveLastRequest > 2.0 || _reserveAttempts > 16) { _reserveIntent.Clear(); return; }
+            if (host.View.Current is not { } state) return;
+            if (_reserveWaiting && unchecked(state.Update - _reserveSentAt) < 5) return;
+            _reserveWaiting = false;
+            int scan = _reserveIntent.Next(_reserveCursor, false);
+            if (scan == 0) return;
+            _reserveAttempts++;
+            host.TapUpdates(scan, 2);
+            _reserveSentAt = state.Update;
+            _reserveWaiting = true;
+        }
+
+        private sealed class ReserveRow
+        {
+            internal readonly VisualElement Root;
+            internal int Actor { get; private set; } = -1;
+            internal bool Locked { get; private set; }
+            internal bool PortraitReady { get; private set; }
+            private readonly Label _mark, _initial, _name, _status, _hpVal, _mpVal;
+            private readonly VisualElement _hpStat, _hpFill, _mpFill;
+            private readonly PortraitElement _portrait;
+            private int _portraitCell = -1;
+            private int _shownHp = -1, _shownMaxHp = -1, _shownMp = -1, _shownMaxMp = -1, _shownFlags = -1;
+            private BattleHudView.HpState _hpState;
+            private bool _selected, _ko, _locked;
+            private int _touch = -1;
+            private string _statusLang = "";
+            private readonly List<byte[]> _statusSrc = new();
+            private string _statusText = "";
+
+            internal ReserveRow(VisualElement parent, int index, BattlePortraits portraits, Action<int, bool> select, Action<int> hover)
+            {
+                Root = new VisualElement { name = "reserve-row-" + index, pickingMode = PickingMode.Position };
+                Root.AddToClassList("reserve-row");
+                parent.Add(Root);
+
+                _mark = Ui.Label(Root, "reserve-cursor");
+
+                var avatar = new VisualElement { pickingMode = PickingMode.Ignore };
+                avatar.AddToClassList("reserve-avatar");
+                Root.Add(avatar);
+                var disc = new VisualElement { pickingMode = PickingMode.Ignore };
+                disc.AddToClassList("ctb-disc");
+                avatar.Add(disc);
+                _initial = Ui.Label(avatar, "reserve-initial");
+                if (portraits != null)
+                {
+                    _portrait = new PortraitElement(portraits);
+                    avatar.Add(_portrait);
+                }
+                var ring = new VisualElement { pickingMode = PickingMode.Ignore };
+                ring.AddToClassList("ctb-ring");
+                avatar.Add(ring);
+
+                var body = new VisualElement { pickingMode = PickingMode.Ignore };
+                body.AddToClassList("reserve-body");
+                Root.Add(body);
+
+                var top = new VisualElement { pickingMode = PickingMode.Ignore };
+                top.AddToClassList("reserve-top");
+                body.Add(top);
+                _name = Ui.Label(top, "reserve-name");
+                _status = Ui.Label(top, "reserve-status");
+
+                var stats = new VisualElement { pickingMode = PickingMode.Ignore };
+                stats.AddToClassList("reserve-stats");
+                body.Add(stats);
+
+                (_hpStat, _hpVal, _hpFill) = MakeStat(stats, "HP", "reserve-stat-hp", "party-value-hp", "party-fill-hp");
+                (_, _mpVal, _mpFill) = MakeStat(stats, "MP", "reserve-stat-mp", "party-value-mp", "reserve-fill-mp");
+
+                Root.RegisterCallback<PointerMoveEvent>(e =>
+                {
+                    if (e.pointerType == UnityEngine.UIElements.PointerType.mouse) hover(index);
+                });
+                Root.RegisterCallback<PointerDownEvent>(e =>
+                {
+                    if (e.pointerType == UnityEngine.UIElements.PointerType.touch && _touch < 0) _touch = e.pointerId;
+                });
+                Root.RegisterCallback<PointerCancelEvent>(_ => _touch = -1);
+                Root.RegisterCallback<PointerLeaveEvent>(e => { if (_touch == e.pointerId) _touch = -1; });
+                Root.RegisterCallback<PointerUpEvent>(e =>
+                {
+                    if (_touch < 0 || e.pointerId != _touch) return;
+                    _touch = -1;
+                    select(index, true);
+                    e.StopPropagation();
+                });
+                Root.RegisterCallback<ClickEvent>(e =>
+                {
+                    if (e.pointerType == UnityEngine.UIElements.PointerType.mouse && e.button == 0)
+                    {
+                        select(index, true);
+                        e.StopPropagation();
+                    }
+                });
+            }
+
+            private static (VisualElement Stat, Label Value, VisualElement Fill) MakeStat(VisualElement parent, string tag, string statCls, string valCls, string fillCls)
+            {
+                var stat = new VisualElement { pickingMode = PickingMode.Ignore };
+                stat.AddToClassList(statCls);
+                parent.Add(stat);
+                var head = new VisualElement { pickingMode = PickingMode.Ignore };
+                head.AddToClassList("reserve-stat-head");
+                stat.Add(head);
+                Ui.Label(head, "reserve-tag", tag);
+                var val = Ui.Label(head, "reserve-val");
+                val.AddToClassList(valCls);
+                var meter = new VisualElement { pickingMode = PickingMode.Ignore };
+                meter.AddToClassList("reserve-meter");
+                stat.Add(meter);
+                var fill = new VisualElement { pickingMode = PickingMode.Ignore };
+                fill.AddToClassList("reserve-fill");
+                fill.AddToClassList(fillCls);
+                meter.Add(fill);
+                return (stat, val, fill);
+            }
+
+            internal void Show(int actor, string name, int hp, int maxHp, int mp, int maxMp, bool dead, bool stone,
+                BattleView.ReserveMemberInfo rm, UiText text, bool selected, bool locked, int portraitCell)
+            {
+                Ui.Show(Root, true);
+                Actor = actor;
+                Locked = locked;
+                Ui.Text(_name, name);
+                Ui.Text(_initial, name.Length > 0 ? name.Substring(0, 1) : "");
+                if (selected != _selected)
+                {
+                    _selected = selected;
+                    Ui.Text(_mark, selected ? "▸" : "");
+                    Root.EnableInClassList("reserve-row-selected", selected);
+                }
+                if (locked != _locked)
+                {
+                    _locked = locked;
+                    Root.EnableInClassList("reserve-row-disabled", locked);
+                }
+                bool hpChanged = hp != _shownHp || maxHp != _shownMaxHp;
+                bool koChanged = dead != _ko;
+                if (hpChanged)
+                {
+                    _shownHp = hp; _shownMaxHp = maxHp;
+                    float ratio = maxHp <= 0 ? 0 : Mathf.Clamp01((float)hp / maxHp);
+                    _hpVal.text = hp + " / " + maxHp;
+                    _hpFill.style.width = Length.Percent(ratio * 100);
+                }
+                if (mp != _shownMp || maxMp != _shownMaxMp)
+                {
+                    _shownMp = mp; _shownMaxMp = maxMp;
+                    float ratio = maxMp <= 0 ? 0 : Mathf.Clamp01((float)mp / maxMp);
+                    _mpVal.text = mp + " / " + maxMp;
+                    _mpFill.style.width = Length.Percent(ratio * 100);
+                }
+                if (koChanged) { _ko = dead; Root.EnableInClassList("party-ko", dead); }
+                if (hpChanged || koChanged)
+                {
+                    var hpState = BattleHudView.ClassifyHp(hp, maxHp, dead);
+                    if (hpState != _hpState)
+                    {
+                        _hpState = hpState;
+                        _hpStat.EnableInClassList(BattleHudView.HpLowClass, hpState == BattleHudView.HpState.Low);
+                        _hpStat.EnableInClassList(BattleHudView.HpCriticalClass, hpState == BattleHudView.HpState.Critical);
+                    }
+                }
+                UpdateStatus(dead, stone, rm, text);
+                _portraitCell = portraitCell;
+                RefreshPortrait();
+            }
+
+            internal void RefreshPortrait()
+            {
+                bool ready = _portrait != null && _portraitCell >= 0 && _portrait.Show(_portraitCell);
+                PortraitReady = ready;
+                Ui.Show(_initial, !ready);
+            }
+
+            private void UpdateStatus(bool dead, bool stone, BattleView.ReserveMemberInfo rm, UiText text)
+            {
+                int flags = (dead ? 1 : 0) | (stone ? 2 : 0) | (rm != null ? rm.Flags : 0);
+                var list = rm?.Statuses;
+                bool same = flags == _shownFlags && ReferenceEquals(_statusLang, text.Language) && SameList(list, _statusSrc);
+                if (same) return;
+                _shownFlags = flags;
+                _statusLang = text.Language;
+                _statusSrc.Clear();
+                string joined = "";
+                if (dead) joined = "KO";
+                else if (stone) joined = "Petrified";
+                if (list != null)
+                {
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        _statusSrc.Add(list[i]);
+                        string s = text.Raw(list[i]);
+                        if (s.Length == 0) continue;
+                        if (joined.IndexOf(s, StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                        joined = joined.Length == 0 ? s : joined + " · " + s;
+                    }
+                }
+                _statusText = joined;
+                Ui.Text(_status, _statusText);
+                Ui.Show(_status, _statusText.Length > 0);
+            }
+
+            private static bool SameList(List<byte[]> a, List<byte[]> b)
+            {
+                int ac = a?.Count ?? 0;
+                if (ac != b.Count) return false;
+                for (int i = 0; i < ac; i++)
+                    if (!ReferenceEquals(a[i], b[i])) return false;
+                return true;
+            }
         }
 
         /// <summary>
@@ -709,15 +1157,31 @@ namespace FFXU.Runtime.UI
             _bodies.Clear(); _otherBodies.Clear(); _pickActors.Clear();
             BodyHovered = HoveredTarget = _ctbHovered = _listHovered = -1;
             _aim.Cancel();
+            CloseReserve();
         }
 
         /// <summary>The outline's pass unhooked and its material freed (the UI's teardown).</summary>
-        internal void Dispose() => _outline.Dispose();
+        internal void Dispose()
+        {
+            CloseReserve();
+            _outline.Dispose();
+        }
 
         internal void Place()
         {
             _end.Tick(Time.unscaledDeltaTime);
             if (PanelOpen) PlaceHelp();
+            if (ReserveOpen)
+            {
+                WalkReserve();
+                var portraits = BattleHudView.Current?.Portraits;
+                if (portraits != null && portraits.Version != _reservePortraitsVersion)
+                {
+                    _reservePortraitsVersion = portraits.Version;
+                    for (int i = 0; i < ReserveRowCount && i < _reserveRows.Count; i++)
+                        _reserveRows[i].RefreshPortrait();
+                }
+            }
             var camera = Ui.Camera;
             PickBodies(camera);
             WalkAim();

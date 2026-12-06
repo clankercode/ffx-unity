@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using FFXU.Api;
 
 namespace FFXU.Runtime.UI.Battle
@@ -221,7 +222,30 @@ namespace FFXU.Runtime.UI.Battle
     /// </summary>
     public sealed class BattleView
     {
-        public const int MaxBattlers = 31, MaxTurns = 32, MaxCharacters = 18, MaxGear = 200, MaxWindow = 16, NoActor = 0xff;
+        /// <summary>Lane B85: party swap availability from the game's own Change (0x3002) rules (header byte 51).</summary>
+        public enum SwapAvailability
+        {
+            Unknown = -1,
+            Allowed = 0,
+            NoReserve = 1,
+            Forbidden = 2,
+            AeonActive = 3,
+            Unavailable = 4,
+        }
+
+        /// <summary>Lane B85: a reserve party member eligible for Change (0xa), with live battle HP/MP/statuses.</summary>
+        public sealed class ReserveMemberInfo
+        {
+            public int Index, Flags, Limit, LimitMax, Slot = -1, Hp, MaxHp, Mp, MaxMp;
+            public readonly List<byte[]> Statuses = new List<byte[]>();
+            public bool Dead => (Flags & 1) != 0;
+            public bool Stone => (Flags & 2) != 0;
+            public bool Haste => (Flags & 4) != 0;
+            public bool Slow => (Flags & 8) != 0;
+            public bool LimitFull => LimitMax > 0 && Limit >= LimitMax;
+        }
+
+        public const int MaxBattlers = 31, MaxTurns = 32, MaxCharacters = 18, MaxGear = 200, MaxWindow = 16, MaxReserve = 7, NoActor = 0xff;
         public uint Update, PreviewTargets, ActingTargets, WindowTargets, OverkillAp;
         public bool InBattle, HasPreview, CtbHidden;
         public int PreviewActor = NoActor, PreviewRank, PreviewCommand = 0xffff;
@@ -247,6 +271,11 @@ namespace FFXU.Runtime.UI.Battle
         public readonly BattlerInfo[] Battlers = new BattlerInfo[MaxBattlers];
         public readonly TurnInfo[] Order = new TurnInfo[MaxTurns], Preview = new TurnInfo[MaxTurns];
         public readonly GrowthInfo[] Growth = new GrowthInfo[MaxCharacters];
+        /// <summary>Lane B85: party swap status for the choosing actor (header byte 51; Unknown from an older library).</summary>
+        public SwapAvailability SwapStatus = SwapAvailability.Unknown;
+        /// <summary>Lane B85: reserve party members available for Change (0xa) in the game's PARTY_EXTRA order.</summary>
+        public int ReserveCount;
+        public readonly ReserveMemberInfo[] Reserve = new ReserveMemberInfo[MaxReserve];
         /// <summary>The open command list (version 3 on; closed with an older library).</summary>
         public readonly CommandList List = new();
         /// <summary>Lane B80: the gear comparison while a Weapon or Armor list is open (version 4 on).</summary>
@@ -255,6 +284,7 @@ namespace FFXU.Runtime.UI.Battle
         public BattleView()
         {
             for (int i = 0; i < MaxBattlers; i++) Battlers[i] = new BattlerInfo();
+            for (int i = 0; i < MaxReserve; i++) Reserve[i] = new ReserveMemberInfo();
         }
 
         public void Clear()
@@ -262,10 +292,11 @@ namespace FFXU.Runtime.UI.Battle
             InBattle = HasPreview = CtbHidden = false;
             PreviewActor = ActingActor = NoActor;
             PreviewCommand = ActingCommand = 0xffff;
-            BattlerCount = TurnCount = Overkills = GearCount = WindowCount = 0;
+            BattlerCount = TurnCount = Overkills = GearCount = WindowCount = ReserveCount = 0;
             GearKana = false;
             Water = -1;
             CursorType = -1;
+            SwapStatus = SwapAvailability.Unknown;
             PreviewTargets = ActingTargets = WindowTargets = OverkillAp = 0;
             List.Clear();
             Compare.Clear();
@@ -275,6 +306,13 @@ namespace FFXU.Runtime.UI.Battle
         {
             for (int i = 0; i < BattlerCount; i++)
                 if (Battlers[i].Index == index) return Battlers[i];
+            return null;
+        }
+
+        public ReserveMemberInfo? FindReserve(int index)
+        {
+            for (int i = 0; i < ReserveCount; i++)
+                if (Reserve[i].Index == index) return Reserve[i];
             return null;
         }
 
@@ -322,6 +360,7 @@ namespace FFXU.Runtime.UI.Battle
             ActingTargets = U32(b, 24); ActingCommand = U16(b, 28); Overkills = U16(b, 32); OverkillAp = U32(b, 36);
             WindowTargets = U32(b, 44);
             CursorType = header >= 50 && (b[49] & 0x80) != 0 ? b[49] & 3 : -1;
+            SwapStatus = header >= 52 && (b[51] & 0x80) != 0 ? (SwapAvailability)(b[51] & 0x7f) : SwapAvailability.Unknown;
             BattlerCount = Math.Min(battlers, MaxBattlers);
             for (int i = 0; i < BattlerCount; i++)
             {
@@ -394,6 +433,67 @@ namespace FFXU.Runtime.UI.Battle
                 g.HasSelected = (b[at + 1] & 1) != 0; g.HasWorn = (b[at + 1] & 2) != 0; g.OnWorn = (b[at + 1] & 4) != 0;
                 Piece(b, at + 4, g.Selected);
                 Piece(b, at + 4 + pieceSize, g.Worn);
+                at += compareSize;
+            }
+            // lane B85: reserve party members follow the gear comparison block (header byte 71 = count)
+            int reserveTotal = version >= 4 && header >= 72 ? b[71] : 0;
+            ReserveCount = 0;
+            for (int r = 0; r < reserveTotal; r++)
+            {
+                if (at + 24 > length) { Clear(); return false; }
+                int statusCount = b[at + 6];
+                if (r < MaxReserve)
+                {
+                    var rm = Reserve[ReserveCount++];
+                    rm.Index = b[at]; rm.Flags = b[at + 1]; rm.Limit = b[at + 2]; rm.LimitMax = b[at + 3];
+                    rm.Slot = (short)U16(b, at + 4);
+                    rm.Hp = (int)U32(b, at + 8); rm.MaxHp = (int)U32(b, at + 12);
+                    rm.Mp = (int)U32(b, at + 16); rm.MaxMp = (int)U32(b, at + 20);
+                    at += 24;
+                    if (!ReadStatuses(b, length, ref at, statusCount, rm.Statuses)) { Clear(); return false; }
+                }
+                else
+                {
+                    at += 24;
+                    for (int si = 0; si < statusCount; si++)
+                    {
+                        if (at >= length) { Clear(); return false; }
+                        int n = b[at++];
+                        if (at + n > length) { Clear(); return false; }
+                        at += n;
+                    }
+                }
+            }
+            return true;
+        }
+
+        private static byte[] CopyBytesIfChanged(byte[] existing, byte[] src, int offset, int len)
+        {
+            if (len <= 0) return Array.Empty<byte>();
+            if (existing.Length == len)
+            {
+                bool same = true;
+                for (int i = 0; i < len; i++)
+                    if (existing[i] != src[offset + i]) { same = false; break; }
+                if (same) return existing;
+            }
+            var copy = new byte[len];
+            Buffer.BlockCopy(src, offset, copy, 0, len);
+            return copy;
+        }
+
+        private static bool ReadStatuses(byte[] b, int length, ref int at, int count, List<byte[]> dst)
+        {
+            if (count == 0) { dst.Clear(); return true; }
+            if (dst.Count > count) dst.RemoveRange(count, dst.Count - count);
+            for (int i = 0; i < count; i++)
+            {
+                if (at >= length) return false;
+                int n = b[at++];
+                if (at + n > length) return false;
+                if (i < dst.Count) dst[i] = CopyBytesIfChanged(dst[i], b, at, n);
+                else dst.Add(CopyBytesIfChanged(Array.Empty<byte>(), b, at, n));
+                at += n;
             }
             return true;
         }
