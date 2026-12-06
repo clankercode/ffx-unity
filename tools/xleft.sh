@@ -21,6 +21,8 @@
 #                                                1861x1024 on Vulkan/Wayland and 1861x1011 on --api glcore/XWayland
 #                                                (glcore title bar also takes 37 px) — pass -screen-fullscreen 1 after --
 #                                                for 1920x1080 or use --headless --size WxH so tmc grows KWin's display)
+#                                              its log is scanned for repeated exceptions (tools/log-scan.py, more than
+#                                                10 of one kind): a warning, or a failed run with FFXU_LOG_SCAN=fail
 #   tools/xleft.sh sweep all|N...              the developer-save sweep (tools/sweep.py) on the box; results back in
 #                                              .scratch/sweep/ (sync the player first)
 #   tools/xleft.sh fetch PATH...               copy files a run wrote back (PATH is STAMP/..., e.g. STAMP/data/x.png)
@@ -72,7 +74,7 @@ game=${FFXU_XLEFT_GAME:-$base/ffx-game}
 lane=$(basename -- "$root")
 remote=${FFXU_XLEFT_DIR:-$base/ffxu-runs/$lane}
 local_out=$root/.scratch/xleft
-usage() { sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 # A run uses whatever player the box has: say which build that is, and warn when this checkout has built a newer one
 # since its last sync (a lane once spent its GPU turn on the old player, 2026-12-04). Never stops the run.
 player_check() {
@@ -286,6 +288,13 @@ EOF
         rsync -a "$host:$remote/.scratch/$stamp/gpu-others.txt" "$local_out/$stamp.gpu-others.txt" 2>/dev/null || true
         printf 'Log: %s\n' "$local_out/$stamp.log"
         grep -m1 -E 'Renderer:|GfxDevice|Vulkan.*(device|Device)' "$local_out/$stamp.log" 2>/dev/null || true
+        # lane B130: an exception or error repeated more than 10 times in the run's log (tools/log-scan.py). It warns
+        # by default; FFXU_LOG_SCAN=fail turns a clean exit into 1 (the release checks run it that way), =off skips it
+        if [[ ${FFXU_LOG_SCAN:-warn} != off && -f $local_out/$stamp.log ]]; then
+            scan_rc=0
+            python3 -I "$root/tools/log-scan.py" --quiet "$local_out/$stamp.log" || scan_rc=$?
+            if [[ $scan_rc == 1 && ${FFXU_LOG_SCAN:-warn} == fail && $status == 0 ]]; then status=1; fi
+        fi
         exit $status ;;
     sweep)
         # The developer-save sweep (tools/sweep.py) on the box: the lane's synced player, the shared reference pictures
