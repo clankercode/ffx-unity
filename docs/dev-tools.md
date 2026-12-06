@@ -643,6 +643,33 @@ with what will be skipped and why, without building; `--full` runs every step. T
   copies `linux64/` without `*_BurstDebugInformation_DoNotShip` or `.scratch`, the newest earlier build's `ffx.sh`
   (or `FFXU_RELEASE_FFX_SH`), fills the README and CHANGES.md (in place too), and checks the result.
 
+## An IL2CPP player (lane B78, a trial)
+
+`FFXU_BACKEND=il2cpp tools/unity.sh build linux64` builds that one Linux player with IL2CPP (Release C++, Minimal
+managed stripping). The project stays Mono: `BuildChecks` sets the backend for the build and puts it back after, so
+other builds and `tools/release.sh` are unchanged. Set `FFXU_PLAYER_DIR` to keep it apart from the Mono player.
+
+- **Needs** the Linux IL2CPP module (`unity --non-interactive install-modules --editor-version 6000.3.29f1 -m
+  linux-il2cpp`) and Unity's pinned LLVM 15 and glibc 2.35 sysroot in its sysroot cache
+  (`~/.local/share/unity3d/cache/sysroots/llvm-linux-x64/15.0.6_…` and `linux-x86_64/2.35-134_…`). Those come only
+  from Unity's packages `com.unity.toolchain.linux-x86_64-linux` and `com.unity.sdk.linux-x86_64` 1.1.1, which need a
+  Hub sign-in and which a signed-in editor unpacks there; the project doesn't list them (they rewrote every lane's
+  manifest). `Il2CppHostToolchain.cs` points the build at the cached payloads, with the packages' linker flags, and
+  `unity.sh` stops with a message when they're missing. On this machine they are there (since 2026-12-06); a new build
+  machine needs the packages once (add both to a scratch project's manifest while signed in, open it, remove them).
+  `unity.sh` adds a `libxml2.so.2` link for that LLVM's `ld.lld` when the distribution has only a newer libxml2.
+- **Settings.** The editor saves `ProjectSettings.asset` with IL2CPP while it builds; `unity.sh` puts the file back
+  when the build ends, also after a crash, so the project stays Mono.
+- **Time.** The first build compiles the C++ for about 13 minutes; a rebuild with few changes takes under a minute.
+- **Out:** `GameAssembly.so` beside the player (needs glibc 2.34 or newer), and the symbols folder Unity writes
+  (`*_BackUpThisFolder_ButDontShipItWithYourGame`, 1.8 GB) moved to `$FFXU_PLAYER_DIR/linux64-il2cpp-symbols` so a sync
+  doesn't copy it.
+- **Run it** like any player: `FFXU_PLAYER_DIR=... tools/test-box.sh (not published) sync`, with `FFXU_XLEFT_DIR` naming another box
+  folder when a Mono player of the same checkout is synced too.
+- **Code that must stay IL2CPP-safe:** a delegate passed to native code is a static method marked
+  `[AOT.MonoPInvokeCallback]` (see `FfxGame.WithProgress`); `Assets/link.xml` keeps the assemblies that use reflection
+  (MoonSharp, Newtonsoft.Json, the FFXU assemblies) whole.
+
 ## GPU upscalers
 
 Settings › Graphics › Upscalers chooses a live GPU upscaler for full-screen movies and, when "Apply to" is set to "Movies and the game", for the game picture whenever Render scale is under 100% (UI always stays at full resolution). Kept upscalers: Off (bilinear), Lanczos, AMD FSR 1 (EASU + RCAS, default for movies at 80% sharpness), NVIDIA NIS, and Anime4K (Fast S / Quality M). Command-line overrides for one run: `--upscaler=off|bilinear|lanczos|fsr1|nis|anime4k|anime4k-s|anime4k-m`, `--upscaler-sharpness=0..1`, `--upscaler-variant=fast|quality`, and `--upscale-game` (or `--upscale-game=on|off`).
