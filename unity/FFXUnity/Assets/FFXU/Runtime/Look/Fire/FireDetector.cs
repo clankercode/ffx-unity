@@ -30,7 +30,12 @@ namespace FFXU.Runtime.Looks.Fire
         public bool Additive;
         public bool Warm;
         public bool Visible;
+        public bool MultiQuad;
         public bool OversizedHalo;
+        public bool DisplacedSingle;
+        public bool RelativeHalo;
+        public float DHoriz;
+        public float SpanY;
     }
 
     internal static class FireDetector
@@ -42,6 +47,7 @@ namespace FFXU.Runtime.Looks.Fire
         private static readonly Vector3[] MeasureP1 = new Vector3[MaxMeasureTris];
         private static readonly Vector3[] MeasureP2 = new Vector3[MaxMeasureTris];
         private static readonly float[] MeasureCx = new float[MaxMeasureTris];
+        private static readonly float[] MeasureCy = new float[MaxMeasureTris];
         private static readonly float[] MeasureCz = new float[MaxMeasureTris];
         private static readonly float[] MeasureSort = new float[MaxMeasureTris];
 
@@ -183,9 +189,10 @@ namespace FFXU.Runtime.Looks.Fire
         /// <summary>
         /// Lane B122: measures a catalogued fire's size and vertical base offset from its own Classic draws
         /// (<paramref name="targetId"/>, plus optional <paramref name="mirroredId"/> for mirrored dual-half emitters
-        /// such as <c>guad03 fp3/fp4</c>). Prefers visible warm additive flame draws (excluding alpha-blended rising
-        /// smoke and oversized square halos), trims outlier downwind sparks by median core distance, and computes a
-        /// camera-yaw-invariant horizontal diameter. Zero allocations.
+        /// such as <c>guad03 fp3/fp4</c>). Prefers multi-quad flame particle draws over single-quad glow/lens-flare
+        /// billboards (excluding dark smoke, camera-projected flares, oversized halos, and relative wide halos),
+        /// trims outlier downwind sparks by median core distance, and computes a camera-yaw-invariant horizontal
+        /// diameter. Zero allocations.
         /// </summary>
         internal static bool MeasureCataloguedFire(EffectDrawView.Frame frame, Func<int, string?> idOf,
             string targetId, Vector3 entryPos, out FireMeasuredSize measured, string? mirroredId = null)
@@ -194,9 +201,8 @@ namespace FFXU.Runtime.Looks.Fire
             int vertLimit = Math.Min(frame.Positions.Length, frame.Colours.Length);
             int drawCount = 0;
 
-            bool anyTier1 = false; // additive + visible + warm + !halo
-            bool anyTier2 = false; // additive + visible + !halo
-            bool anyTier3 = false; // additive
+            float minSingleAddHoriz = float.MaxValue;
+            float minSingleAnyHoriz = float.MaxValue;
 
             for (int i = 0; i < frame.Draws.Count && drawCount < MaxMeasureDraws; i++)
             {
@@ -253,9 +259,17 @@ namespace FFXU.Runtime.Looks.Fire
                 float spanY = dMax.y - dMin.y;
                 float spanZ = dMax.z - dMin.z;
                 float dHoriz = Mathf.Sqrt(spanX * spanX + spanZ * spanZ);
+                float dcx = (dMin.x + dMax.x) * 0.5f;
+                float dcz = (dMin.z + dMax.z) * 0.5f;
+                float offX = dcx - entryPos.x;
+                float offZ = dcz - entryPos.z;
+                float offXZ = Mathf.Sqrt(offX * offX + offZ * offZ);
+
                 bool visible = a >= 0.05f;
-                bool warm = r >= 0.20f && r > b * 1.20f && g <= r * 1.15f;
+                bool warm = r >= 0.30f && r > b * 1.20f && g <= r * 1.15f;
+                bool multiQuad = d.Vertices > 4;
                 bool halo = dHoriz > 64f && spanY < dHoriz * 1.10f;
+                bool displacedSingle = !multiQuad && offXZ > Mathf.Max(6f, dHoriz * 0.75f);
 
                 MeasureDraws[drawCount++] = new FireDrawStat
                 {
@@ -263,21 +277,58 @@ namespace FFXU.Runtime.Looks.Fire
                     Additive = additive,
                     Warm = warm,
                     Visible = visible,
+                    MultiQuad = multiQuad,
                     OversizedHalo = halo,
+                    DisplacedSingle = displacedSingle,
+                    RelativeHalo = false,
+                    DHoriz = dHoriz,
+                    SpanY = spanY,
                 };
-                if (additive)
+
+                if (!multiQuad && visible && !halo && !displacedSingle && dHoriz > 0.1f)
                 {
-                    anyTier3 = true;
-                    if (visible && !halo)
-                    {
-                        anyTier2 = true;
-                        if (warm) anyTier1 = true;
-                    }
+                    if (dHoriz < minSingleAnyHoriz) minSingleAnyHoriz = dHoriz;
+                    if (additive && dHoriz < minSingleAddHoriz) minSingleAddHoriz = dHoriz;
                 }
             }
             if (drawCount == 0) return false;
 
-            int tier = anyTier1 ? 1 : (anyTier2 ? 2 : (anyTier3 ? 3 : 4));
+            float singleRefHoriz = minSingleAddHoriz < float.MaxValue ? minSingleAddHoriz : minSingleAnyHoriz;
+            bool anyT1 = false; // multi-quad + additive + visible + warm + !halo
+            bool anyT2 = false; // multi-quad + visible + warm + !halo (e.g. alpha-blended multi-quad candles)
+            bool anyT3 = false; // multi-quad + additive + visible + !halo (neutral-tinted flame textures)
+            bool anyT4 = false; // single-quad + additive + visible + warm + !halo + !displaced + !relativeHalo
+            bool anyT5 = false; // single-quad + additive + visible + !halo + !displaced + !relativeHalo
+            bool anyT6 = false; // additive + !displaced
+
+            for (int di = 0; di < drawCount; di++)
+            {
+                var st = MeasureDraws[di];
+                if (!st.MultiQuad && singleRefHoriz < float.MaxValue
+                    && st.DHoriz > singleRefHoriz * 2.0f && st.SpanY < st.DHoriz * 1.35f)
+                {
+                    st.RelativeHalo = true;
+                    MeasureDraws[di] = st;
+                }
+
+                if (st.MultiQuad && st.Visible && !st.OversizedHalo)
+                {
+                    if (st.Additive && st.Warm) anyT1 = true;
+                    if (st.Warm) anyT2 = true;
+                    if (st.Additive) anyT3 = true;
+                }
+                if (st.Additive && !st.DisplacedSingle)
+                {
+                    anyT6 = true;
+                    if (st.Visible && !st.OversizedHalo && !st.RelativeHalo)
+                    {
+                        anyT5 = true;
+                        if (st.Warm) anyT4 = true;
+                    }
+                }
+            }
+
+            int tier = anyT1 ? 1 : (anyT2 ? 2 : (anyT3 ? 3 : (anyT4 ? 4 : (anyT5 ? 5 : (anyT6 ? 6 : 7)))));
             int triCount = 0;
 
             for (int di = 0; di < drawCount && triCount < MaxMeasureTris; di++)
@@ -285,9 +336,12 @@ namespace FFXU.Runtime.Looks.Fire
                 var st = MeasureDraws[di];
                 bool keep = tier switch
                 {
-                    1 => st.Additive && st.Visible && st.Warm && !st.OversizedHalo,
-                    2 => st.Additive && st.Visible && !st.OversizedHalo,
-                    3 => st.Additive,
+                    1 => st.MultiQuad && st.Additive && st.Visible && st.Warm && !st.OversizedHalo,
+                    2 => st.MultiQuad && st.Visible && st.Warm && !st.OversizedHalo,
+                    3 => st.MultiQuad && st.Additive && st.Visible && !st.OversizedHalo,
+                    4 => st.Additive && st.Visible && st.Warm && !st.OversizedHalo && !st.DisplacedSingle && !st.RelativeHalo,
+                    5 => st.Additive && st.Visible && !st.OversizedHalo && !st.DisplacedSingle && !st.RelativeHalo,
+                    6 => st.Additive && !st.DisplacedSingle,
                     _ => true,
                 };
                 if (!keep) continue;
@@ -311,6 +365,7 @@ namespace FFXU.Runtime.Looks.Fire
                         MeasureP1[triCount] = p1;
                         MeasureP2[triCount] = p2;
                         MeasureCx[triCount] = (p0.x + p1.x + p2.x) * (1f / 3f);
+                        MeasureCy[triCount] = (p0.y + p1.y + p2.y) * (1f / 3f);
                         MeasureCz[triCount] = (p0.z + p1.z + p2.z) * (1f / 3f);
                         triCount++;
                     }
@@ -318,13 +373,16 @@ namespace FFXU.Runtime.Looks.Fire
             }
             if (triCount == 0) return false;
 
-            // Trim downwind outlier sparks/puffs using median horizontal centroid & distance (for multi-quad plumes).
+            // Trim downwind outlier sparks/puffs using median horizontal & vertical core distance (for multi-quad plumes).
             float coreLimitSq = float.MaxValue;
-            float medX = 0f, medZ = 0f;
+            float coreLimitY = float.MaxValue;
+            float medX = 0f, medY = 0f, medZ = 0f;
             if (triCount > 4)
             {
                 Array.Copy(MeasureCx, MeasureSort, triCount);
                 medX = MedianInPlace(MeasureSort, triCount);
+                Array.Copy(MeasureCy, MeasureSort, triCount);
+                medY = MedianInPlace(MeasureSort, triCount);
                 Array.Copy(MeasureCz, MeasureSort, triCount);
                 medZ = MedianInPlace(MeasureSort, triCount);
                 for (int t = 0; t < triCount; t++)
@@ -334,8 +392,13 @@ namespace FFXU.Runtime.Looks.Fire
                     MeasureSort[t] = Mathf.Sqrt(dx * dx + dz * dz);
                 }
                 float medDist = MedianInPlace(MeasureSort, triCount);
-                float coreLimit = Mathf.Max(14f, medDist * 3.0f);
+                float coreLimit = Mathf.Max(2.5f, medDist * 2.5f);
                 coreLimitSq = coreLimit * coreLimit;
+
+                for (int t = 0; t < triCount; t++)
+                    MeasureSort[t] = Mathf.Abs(MeasureCy[t] - medY);
+                float medAbsY = MedianInPlace(MeasureSort, triCount);
+                coreLimitY = Mathf.Max(6.0f, medAbsY * 3.0f);
             }
 
             Vector3 min = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
@@ -347,7 +410,7 @@ namespace FFXU.Runtime.Looks.Fire
                 {
                     float dx = MeasureCx[t] - medX;
                     float dz = MeasureCz[t] - medZ;
-                    if (dx * dx + dz * dz > coreLimitSq) continue;
+                    if (dx * dx + dz * dz > coreLimitSq || Mathf.Abs(MeasureCy[t] - medY) > coreLimitY) continue;
                 }
                 min = Vector3.Min(min, Vector3.Min(MeasureP0[t], Vector3.Min(MeasureP1[t], MeasureP2[t])));
                 max = Vector3.Max(max, Vector3.Max(MeasureP0[t], Vector3.Max(MeasureP1[t], MeasureP2[t])));
@@ -364,7 +427,7 @@ namespace FFXU.Runtime.Looks.Fire
                 {
                     float dx = MeasureCx[t] - medX;
                     float dz = MeasureCz[t] - medZ;
-                    if (dx * dx + dz * dz > coreLimitSq) continue;
+                    if (dx * dx + dz * dz > coreLimitSq || Mathf.Abs(MeasureCy[t] - medY) > coreLimitY) continue;
                 }
                 UpdateMaxRadiusSq(MeasureP0[t], cx, cz, ref maxRSq);
                 UpdateMaxRadiusSq(MeasureP1[t], cx, cz, ref maxRSq);
@@ -374,6 +437,8 @@ namespace FFXU.Runtime.Looks.Fire
             float horiz = 2f * Mathf.Sqrt(maxRSq);
             float spanYVal = max.y - min.y;
             if (horiz < 0.05f && spanYVal < 0.05f) return false;
+            // Reject room-wide flat rings/floors (e.g. bsyt05 prog 1: 116u wide x 8u tall) so BuildSource keeps archetype fallback.
+            if (horiz > 30f && spanYVal < horiz * (1f / 3f)) return false;
             // Degenerate flat or needle draw fallback: keep reasonable aspect if one axis collapsed.
             if (horiz < 0.25f) horiz = spanYVal * 0.45f;
             if (spanYVal < 0.25f) spanYVal = horiz * 1.4f;

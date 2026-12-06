@@ -36,8 +36,9 @@ namespace FFXU.Runtime.Looks.Fire
         private readonly List<FpEntry> _fpEntries = new List<FpEntry>(64);
         private bool _hasFpEntries;
 
-        /// <summary>Lane B122: number of Classic-draw captures sampled per fire before locking its size for the visit.</summary>
-        internal const int MeasuredSettleSamples = 6;
+        /// <summary>Lane B122: number of Classic-draw captures sampled per fire before locking its size for the visit (~0.6s at 30 Hz so particle emitters reach steady-state height).</summary>
+        internal const int MeasuredSettleSamples = 18;
+        private const int MeasuredWindowSize = 9;
         private const int MeasuredPoolCapacity = 64;
 
         private sealed class MeasuredSlot
@@ -67,20 +68,23 @@ namespace FFXU.Runtime.Looks.Fire
                 RawHoriz[n] = s.RawHoriz;
                 RawSpanY[n] = s.RawSpanY;
                 RawMinY[n] = s.RawMinY;
+                // Median over the most recent MeasuredWindowSize samples (second half once settled, ignoring spawn ramp-up).
+                int start = SampleCount > MeasuredWindowSize ? SampleCount - MeasuredWindowSize : 0;
+                int count = SampleCount - start;
                 Current = new FireMeasuredSize
                 {
-                    Radius = MedianOf(Radius, SampleCount, scratch),
-                    Height = MedianOf(Height, SampleCount, scratch),
-                    OffsetY = MedianOf(OffsetY, SampleCount, scratch),
-                    RawHoriz = MedianOf(RawHoriz, SampleCount, scratch),
-                    RawSpanY = MedianOf(RawSpanY, SampleCount, scratch),
-                    RawMinY = MedianOf(RawMinY, SampleCount, scratch),
+                    Radius = MedianOf(Radius, start, count, scratch),
+                    Height = MedianOf(Height, start, count, scratch),
+                    OffsetY = MedianOf(OffsetY, start, count, scratch),
+                    RawHoriz = MedianOf(RawHoriz, start, count, scratch),
+                    RawSpanY = MedianOf(RawSpanY, start, count, scratch),
+                    RawMinY = MedianOf(RawMinY, start, count, scratch),
                 };
             }
 
-            private static float MedianOf(float[] src, int count, float[] scratch)
+            private static float MedianOf(float[] src, int start, int count, float[] scratch)
             {
-                for (int i = 0; i < count; i++) scratch[i] = src[i];
+                for (int i = 0; i < count; i++) scratch[i] = src[start + i];
                 return FireDetector.MedianInPlace(scratch, count);
             }
         }
@@ -382,15 +386,15 @@ namespace FFXU.Runtime.Looks.Fire
                         continue;
                     }
 
-                    // General mirrored-half rule (e.g. guad03 fireplace fp3/fp4): two active entries of the exact same
-                    // program sitting within 2.5u of each other are two halves of one single fire; hide both cards and
-                    // spawn one Remastered fire instead of doubling.
+                    // General mirrored-half / stacked-cluster rule (e.g. guad03 fireplace fp3/fp4, guad06 sconces):
+                    // active entries of the exact same program sitting within 3.0u of each other belong to one single
+                    // fire; hide all their cards and spawn one Remastered fire instead of doubling.
                     bool mirroredHalf = false;
                     for (int p = 0; p < i; p++)
                     {
                         var prev = fpEntries[p];
                         if (prev.ProgIndex == e.ProgIndex && prev.IsActive
-                            && (prev.Pos - e.Pos).sqrMagnitude < 2.5f * 2.5f)
+                            && (prev.Pos - e.Pos).sqrMagnitude < 3.0f * 3.0f)
                         {
                             mirroredHalf = true;
                             break;
@@ -411,7 +415,7 @@ namespace FFXU.Runtime.Looks.Fire
                     {
                         var next = fpEntries[q];
                         if (next.ProgIndex == e.ProgIndex && next.IsActive
-                            && (next.Pos - e.Pos).sqrMagnitude < 2.5f * 2.5f)
+                            && (next.Pos - e.Pos).sqrMagnitude < 3.0f * 3.0f)
                         {
                             mirroredId = CachedFpId(levelKey, next.EntryIndex);
                             break;
