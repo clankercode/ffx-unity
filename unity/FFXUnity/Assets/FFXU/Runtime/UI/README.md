@@ -298,8 +298,13 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
   `GroupRenderers`, and `BattleMenuView.PickBodies` adds separate per-weapon
   screen boxes so hovering or clicking a weapon picks its holder without
   inflating the body AABB. `--no-weapon-group` disables grouping for
-  before/after checks; `--selftest-weapon-group=battle|field` verifies avatars,
-  outlines, weapon hover, and A/B cost (`--wg-cost=S`, `--wg-both-looks`).
+  before/after checks; `--no-offscreen-portraits` disables posing camera-culled
+  CTB battlers on `HiddenLayer` (which keeps off-camera enemy and party avatars
+  animating without drawing into the main camera, shadows, outlines, or cloth);
+  `--old-midpoint-framing` restores B37's middle-80% crop (replaced by 2% trim,
+  99th-percentile top keep, and ≤84% height/width fill so big round bosses like
+  Sinspawn Geneaux show their top silhouette and outline).
+  `--selftest-weapon-group=battle|field|boss|offscreen` verifies all four.
 - **The command window** names who is choosing and lists the game's commands or
   targets with the game's own cursor. Under "Target" it names the one battler
   aimed at, or "All enemies" / "All allies". Lane B21:
