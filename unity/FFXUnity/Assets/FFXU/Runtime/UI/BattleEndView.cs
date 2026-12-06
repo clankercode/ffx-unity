@@ -73,6 +73,8 @@ namespace FFXU.Runtime.UI
         private SpoilsModelLayout.Plan _lastPlan;
         private bool _modelsEnabledLast;
         private int _modelsExtraShown = -1;
+        private int _itemIconAtlasVersion = -1;
+        private int _itemCountShown;
         private bool _open, _closing, _backdropOpen, _hadBackdropThisOpen, _exchange, _picked, _heldActive;
         private int _count, _side, _top, _lastTop, _aboveKey = -1, _belowKey = -1, _scrollTo = -1, _scrollTries;
         private uint _scrollSent;
@@ -350,6 +352,8 @@ namespace FFXU.Runtime.UI
             }
 
             int items = Math.Min(e.Items.Count, MaxItems);
+            _itemCountShown = items;
+            _itemIconAtlasVersion = ItemIcons.AtlasVersion;
             for (int i = 0; i < _items.Length; i++)
                 if (i < items) _items[i].Render(text, e.Items[i], SurveyItemOption);
                 else Ui.Show(_items[i].Root, false);
@@ -665,6 +669,11 @@ namespace FFXU.Runtime.UI
 
             bool wantModels = SpoilsModelRules.Active() && !SpoilsModelStage.SuppressRender;
             if (wantModels != _modelsEnabledLast) ApplySpoilModelsLayout();
+            if (_itemCountShown > 0 && _itemIconAtlasVersion != ItemIcons.AtlasVersion)
+            {
+                _itemIconAtlasVersion = ItemIcons.AtlasVersion;
+                for (int i = 0; i < _itemCountShown; i++) _items[i].RefreshIcon(SurveyItemOption);
+            }
             if (_modelsEnabledLast && _lastPlan.VisibleCount > 0)
             {
                 _modelsStage.Tick(dt, StateView3D.Instance?.Library, true);
@@ -1020,10 +1029,11 @@ namespace FFXU.Runtime.UI
             }
         }
 
-        /// <summary>An item won: its name and the count.</summary>
+        /// <summary>An item won: its 2D game icon, name and count.</summary>
         private sealed class ItemRow
         {
             internal readonly VisualElement Root;
+            private readonly ItemIconElement _icon;
             private readonly Label _badge, _name, _count;
             private string _language;
             private int _id = -1;
@@ -1031,12 +1041,18 @@ namespace FFXU.Runtime.UI
             internal ItemRow(VisualElement parent)
             {
                 Root = Box(parent, "br-item", PickingMode.Position);
+                _icon = new ItemIconElement();
+                _icon.AddToClassList("br-item-icon");
+                Root.Add(_icon);
                 _badge = Ui.Label(Root, "br-item-badge");
                 Ui.Show(_badge, false);
                 _name = Ui.Label(Root, "br-item-name");
                 _count = Ui.Label(Root, "br-item-count");
                 Ui.Show(Root, false);
             }
+
+            internal void RefreshIcon(int surveyOption) =>
+                _icon.SetIcon(surveyOption == 1 || _id < 0 ? -1 : ItemIcons.IconOf(_id));
 
             internal void Render(UiText text, ItemStack item, int surveyOption)
             {
@@ -1048,6 +1064,7 @@ namespace FFXU.Runtime.UI
                 }
                 bool badge = surveyOption == 1;
                 Ui.Show(_badge, badge);
+                _icon.SetIcon(badge ? -1 : ItemIcons.IconOf(item.Id));
                 if (badge)
                 {
                     int raw = item.Id & 0x0fff;

@@ -283,6 +283,16 @@ pub fn weapon_model_of(t: &ffx_kernel::Table, name: u16, character: u8) -> Optio
     (model != 0).then_some(model)
 }
 
+/// [`Importer::item_icon`] on a parsed `item` table: record `id & 0x0fff`'s
+/// byte `+0x14` (the 2D icon index on sheet `0x3dc0`, `MsGetRomItem` /
+/// `DrawCrossMenuIconItemName`, lane B121). `None` without the record or when
+/// the record is too short.
+#[must_use]
+pub fn item_icon_of(t: &ffx_kernel::Table, id: u16) -> Option<u8> {
+    let rec = t.record(id & 0x0fff)?;
+    rec.get(0x14).copied()
+}
+
 /// The player's archive, open.
 pub struct Importer {
     archive: ffx_vbf::Archive,
@@ -516,6 +526,19 @@ impl Importer {
     #[must_use]
     pub fn weapon_model(&self, name: u16, character: u8) -> Option<u16> {
         weapon_model_of(self.kernel_table("us", "w_name")?.as_ref(), name, character)
+    }
+
+    /// The 2D menu icon index (sheet `0x3dc0`, `menu_us/d3d11/icon.dds.phyre`,
+    /// 17 icons per row of 15 × 18 logical texels over 256 × 128) of an item
+    /// (`0x2000..=0x2fff`) from the US kernel's `item.bin` byte `+0x14`
+    /// (`MsGetRomItem` / `DrawCrossMenuIconItemName`, lane B121). `None` for
+    /// non-item ids or without the table/record.
+    #[must_use]
+    pub fn item_icon(&self, id: u16) -> Option<u8> {
+        if (id >> 12) != 2 {
+            return None;
+        }
+        item_icon_of(self.kernel_table("us", "item")?.as_ref(), id)
     }
 
     /// Line `index` of the remaster's localisation kit for `language`

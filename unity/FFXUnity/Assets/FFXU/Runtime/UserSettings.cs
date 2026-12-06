@@ -227,10 +227,9 @@ namespace FFXU.Runtime
         // Command line: --dev-panel-scale=75%|100%|125%|150% (or 0.75..1.5).
         public float DeveloperPanelScale = DevPanelScale.DefaultMultiplier;
 
-        // lane B107 (drops-3d): Settings › Interface › "3D spoils". True (the default): battle results show slowly
-        // turning 3D models for dropped equipment (weapons and armour) in Remastered; Classic keeps them off unless
-        // the command line says --spoils-3d=on, which wins in both looks.
-        // Command line: --spoils-3d=on|off.
+        // lane B107 / B121 (drops-3d / spoils-classic): Settings › Interface › "3D spoils". True (the default): battle
+        // results show slowly turning 3D models for dropped equipment (weapons and armour) in both Remastered and
+        // Classic. Command line: --spoils-3d=on|off (wins in both looks).
         public bool Spoils3D = true;
 
         // lane B119 (movie-fsr3): Settings › Graphics › Movies › "60 fps movies (experimental)". False (Off) by
