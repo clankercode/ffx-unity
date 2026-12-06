@@ -297,7 +297,7 @@ namespace FFXU.Tests
             Assert.That(view.Build(root), Is.True);
 
             var model = MakeSampleModel("ui-key");
-            view.OpenForTest(model, currentMap: 70);
+            view.OpenForTest(model, currentMap: 70, is3D: false);
             Assert.That(view.IsOpen, Is.True);
             Assert.That(view.CurrentMap, Is.EqualTo(70));
             Assert.That(Vector2.Distance(view.Pan, view.Layout.Positions[70]), Is.LessThan(0.01f), "centered on current room");
@@ -685,12 +685,12 @@ namespace FFXU.Tests
             string xboxSearch = RoomGraphNavigation.HintText(RoomGraphInputState.Search, PromptDevice.Xbox);
             Assert.That(xboxSearch, Does.Contain("A: jump").And.Contain("B: cancel"));
 
-            // Live view hint label reflects state & device transitions.
+            // Live view hint label reflects state, 2D/3D mode, & device transitions.
             _host = new GameObject("room-graph hint test");
             var view = _host.AddComponent<RoomGraphView>();
             var root = new VisualElement();
             Assert.That(view.Build(root), Is.True);
-            view.OpenForTest(MakeSampleModel("hint-key"), currentMap: 70);
+            view.OpenForTest(MakeSampleModel("hint-key"), currentMap: 70, is3D: false);
             view.SetPromptDeviceForTest(PromptDevice.Keyboard);
             Assert.That(view.HintLabel.text, Is.EqualTo(kbGraph));
 
@@ -698,10 +698,248 @@ namespace FFXU.Tests
             Assert.That(view.HintLabel.text, Is.EqualTo(xboxGraph));
 
             view.OpenCardForCursor();
-            Assert.That(view.HintLabel.text, Is.EqualTo(RoomGraphNavigation.HintText(RoomGraphInputState.Card, PromptDevice.Xbox, hasEntrancePicker: false)));
+            Assert.That(view.HintLabel.text, Is.EqualTo(RoomGraphNavigation.HintText(RoomGraphInputState.Card, PromptDevice.Xbox, hasEntrancePicker: false, is3D: false)));
 
             view.FocusSearch();
             Assert.That(view.HintLabel.text, Is.EqualTo(xboxSearch));
+
+            // 3D mode hints include orbit and Tab/LB switch to 2D.
+            string kb3d = RoomGraphNavigation.HintText(RoomGraphInputState.Graph, PromptDevice.Keyboard, hasEntrancePicker: false, is3D: true);
+            Assert.That(kb3d, Does.Contain("orbit").And.Contain("Tab: 2D"));
+            string xbox3d = RoomGraphNavigation.HintText(RoomGraphInputState.Graph, PromptDevice.Xbox, hasEntrancePicker: false, is3D: true);
+            Assert.That(xbox3d, Does.Contain("R-stick: orbit").And.Contain("LB: 2D"));
+            string ps3d = RoomGraphNavigation.HintText(RoomGraphInputState.Graph, PromptDevice.PlayStation, hasEntrancePicker: false, is3D: true);
+            Assert.That(ps3d, Does.Contain("R-stick: orbit").And.Contain("L1: 2D"));
+        }
+
+        // ---- 8. 3D layout, orbit camera, lock rules, and 3D/2D mode switching (lane B137) -------------------------------
+
+        [Test]
+        public void Layout3DPlacesEveryRoomWithoutOverlapAndPreservesSpiraGeography()
+        {
+            var rooms = new[]
+            {
+                new RoomNode(70,  "bsil0000", "/map/bsil/bsil00/", "bsil", "Besaid - Beach",       "besaid"),
+                new RoomNode(17,  "bsvr0000", "/map/bsvr/bsvr00/", "bsvr", "Besaid Village",       "besaid"),
+                new RoomNode(19,  "bsil0100", "/map/bsil/bsil01/", "bsil", "Besaid - Port",        "besaid"),
+                new RoomNode(20,  "bsil0200", "/map/bsil/bsil02/", "bsil", "Besaid - Valley",      "besaid"),
+                new RoomNode(21,  "bsil0300", "/map/bsil/bsil03/", "bsil", "Besaid - Promontory",  "besaid"),
+                new RoomNode(45,  "ptkl0000", "/map/ptkl/ptkl00/", "ptkl", "Kilika - Port",        "kilika"),
+                new RoomNode(46,  "klyt0000", "/map/klyt/klyt00/", "klyt", "Kilika Woods",         "kilika"),
+                new RoomNode(104, "luca0100", "/map/luca/luca01/", "luca", "Luca - Square",        "luca"),
+                new RoomNode(223, "nagi0000", "/map/nagi/nagi00/", "nagi", "Calm Lands",           "calm-lands"),
+                new RoomNode(244, "mtgz0000", "/map/mtgz/mtgz00/", "mtgz", "Mt. Gagazet",          "gagazet"),
+                new RoomNode(313, "zkrn0000", "/map/zkrn/zkrn00/", "zkrn", "Zanarkand Ruins",      "zanarkand"),
+                new RoomNode(194, "hiku0000", "/map/hiku/hiku00/", "hiku", "Airship - Bridge",     "airship"),
+            };
+            var exits = new Dictionary<int, IReadOnlyList<int>>
+            {
+                { 70,  new[] { 19, 20 } },
+                { 19,  new[] { 70, 45 } },
+                { 20,  new[] { 70, 21 } },
+                { 21,  new[] { 20, 17 } },
+                { 17,  new[] { 21 } },
+                { 45,  new[] { 46, 104 } },
+                { 46,  new[] { 45 } },
+                { 104, new[] { 223 } },
+                { 223, new[] { 244 } },
+                { 244, new[] { 313 } },
+                { 313, Array.Empty<int>() },
+                { 194, Array.Empty<int>() },
+            };
+            var model = RoomGraphData.BuildModel("3d-geo-key", "us", rooms, exits);
+            var layout2D = RoomGraphLayout.Compute(model);
+            var first = RoomGraphLayout3D.Compute(model, layout2D);
+            var second = RoomGraphLayout3D.Compute(model, layout2D);
+
+            // Bitwise deterministic and every room placed.
+            Assert.That(first.Positions.Count, Is.EqualTo(model.Rooms.Count));
+            foreach (var r in model.Rooms)
+            {
+                Assert.That(first.Positions.ContainsKey(r.Map), Is.True, $"room {r.Map} placed");
+                Assert.That(first.Positions[r.Map], Is.EqualTo(second.Positions[r.Map]), $"room {r.Map} deterministic");
+            }
+
+            // No two nodes sit on top of each other in 3D space.
+            for (int i = 0; i < model.Rooms.Count; i++)
+            {
+                Vector3 pi = first.Positions[model.Rooms[i].Map];
+                for (int j = i + 1; j < model.Rooms.Count; j++)
+                {
+                    Vector3 pj = first.Positions[model.Rooms[j].Map];
+                    Assert.That(Vector3.Distance(pi, pj), Is.GreaterThanOrEqualTo(RoomGraphLayout3D.MinNodeSeparation - 0.05f),
+                        $"rooms {model.Rooms[i].Map} and {model.Rooms[j].Map} must not overlap in 3D");
+                }
+            }
+
+            // Spira geography preserved (+X East, +Z North, +Y Elevation).
+            var besaid = first.RegionsById["besaid"];
+            var kilika = first.RegionsById["kilika"];
+            var luca = first.RegionsById["luca"];
+            var calm = first.RegionsById["calm-lands"];
+            var gagazet = first.RegionsById["gagazet"];
+            var zanarkand = first.RegionsById["zanarkand"];
+            var airship = first.RegionsById["airship"];
+
+            Assert.That(besaid.Center.x, Is.LessThan(kilika.Center.x), "Besaid is west of Kilika");
+            Assert.That(besaid.Center.z, Is.LessThan(kilika.Center.z), "Besaid is south of Kilika");
+            Assert.That(luca.Center.z, Is.GreaterThan(kilika.Center.z), "Luca is north of Kilika");
+            Assert.That(gagazet.Center.z, Is.GreaterThan(calm.Center.z), "Gagazet is north of Calm Lands");
+            Assert.That(zanarkand.Center.z, Is.GreaterThan(gagazet.Center.z), "Zanarkand is north of Gagazet");
+            Assert.That(gagazet.BaseY, Is.GreaterThan(besaid.BaseY), "Mt. Gagazet is higher than Besaid");
+            Assert.That(airship.BaseY, Is.GreaterThan(gagazet.BaseY), "Airship floats above the mountains");
+        }
+
+        [Test]
+        public void OrbitCameraFramesZoomLevelsClampsAnglesAndPicksProjectedRooms()
+        {
+            var model = MakeSampleModel("orbit-key");
+            var layout2D = RoomGraphLayout.Compute(model);
+            var layout3D = RoomGraphLayout3D.Compute(model, layout2D);
+            var cam = new RoomGraphOrbitCamera();
+            Vector2 viewSize = new Vector2(1920f, 1034f);
+
+            // FitWorld -> Spira overview zoom level.
+            cam.FitWorld(layout3D.WorldBounds, viewSize.x / viewSize.y, immediate: true);
+            Assert.That(cam.ZoomLevel, Is.EqualTo(RoomGraphZoomLevel.Spira));
+
+            // FocusRegion -> Region zoom level.
+            cam.FocusRegion(layout3D.RegionsById["besaid"], viewSize.x / viewSize.y, immediate: true);
+            Assert.That(cam.ZoomLevel, Is.EqualTo(RoomGraphZoomLevel.Region));
+
+            // FocusRoom -> Room zoom level, and the focused room projects to the center and hit-tests cleanly.
+            Vector3 roomPos = layout3D.Positions[70];
+            cam.FocusRoom(roomPos, RoomGraphOrbitCamera.DefaultRoomDistance, immediate: true);
+            Assert.That(cam.ZoomLevel, Is.EqualTo(RoomGraphZoomLevel.Room));
+            Assert.That(cam.WorldToCanvas(roomPos, viewSize, out Vector2 sp, out float depth), Is.True);
+            Assert.That(depth, Is.GreaterThan(1f));
+            Assert.That(Vector2.Distance(sp, viewSize * 0.5f), Is.LessThan(2f), "focused room projects to canvas center");
+            Assert.That(cam.FindRoomAtCanvasPos(layout3D, sp, viewSize), Is.EqualTo(70), "hit-test finds projected room");
+
+            // Pitch & zoom clamping.
+            cam.OrbitBy(45f, 500f);
+            cam.SnapImmediate();
+            Assert.That(cam.PitchDeg, Is.EqualTo(RoomGraphOrbitCamera.MaxPitchDeg).Within(0.01f));
+            cam.OrbitBy(0f, -500f);
+            cam.SnapImmediate();
+            Assert.That(cam.PitchDeg, Is.EqualTo(RoomGraphOrbitCamera.MinPitchDeg).Within(0.01f));
+            cam.ZoomByFactor(1000f);
+            cam.SnapImmediate();
+            Assert.That(cam.Distance, Is.EqualTo(RoomGraphOrbitCamera.MinDistance).Within(0.01f));
+        }
+
+        [Test]
+        public void LockRulesEvaluateConditionsVisitedAirshipAndRefusedAndRoundTripCache()
+        {
+            string catalogue = @"{
+                ""languages"": [""us""],
+                ""levels"": [
+                    {
+                        ""kind"": ""field"",
+                        ""level"": ""/map/bsil/bsil00/"",
+                        ""code"": ""bsil"",
+                        ""place"": { ""us"": ""Besaid - Beach"" },
+                        ""events"": [
+                            { ""name"": ""bsil0000"", ""map"": 70, ""place"": { ""us"": ""Besaid - Beach"" } },
+                            { ""name"": ""bsvr0000"", ""map"": 17, ""place"": { ""us"": ""Besaid Village"" } },
+                            { ""name"": ""ptkl0000"", ""map"": 139, ""place"": { ""us"": ""Kilika - Port"" } },
+                            { ""name"": ""luca0100"", ""map"": 104, ""place"": { ""us"": ""Luca - Square"" } }
+                        ]
+                    }
+                ]
+            }";
+            string exits = @"{
+                ""maps"": { ""70"": [17, 139, 104], ""17"": [70], ""139"": [], ""104"": [] },
+                ""entrances"": { ""70"": [0], ""17"": [0] },
+                ""conditions"": {
+                    ""70"": {
+                        ""17"": { ""kind"": ""always"" },
+                        ""139"": { ""kind"": ""story"", ""open"": [[200, 299]] },
+                        ""104"": { ""kind"": ""story_partial"", ""open"": [], ""possible"": [[400, 65535]] }
+                    },
+                    ""17"": {
+                        ""70"": { ""kind"": ""unknown"" }
+                    }
+                }
+            }";
+
+            var model = RoomGraphData.ParseCatalogueAndExits(catalogue, exits, "us", "v3|lang:us");
+            string path = RoomGraphData.CachePath(_tempDir);
+            RoomGraphData.SaveCache(path, model);
+            var reloaded = RoomGraphData.TryLoadCache(path, model.CacheKey);
+            Assert.That(reloaded, Is.Not.Null);
+
+            var live = new RoomGraphLiveState();
+            live.SetRefusedRooms(RoomGraphLiveState.ParseRefusedRoomsJson(@"{""104"":""room 104 refused in test""}"));
+            var save = RoomGraphSaveSnapshot.ParseJson(@"{
+                ""currentMap"": 70, ""lastMap"": 17, ""savedMap"": 70, ""savedLastMap"": 0,
+                ""lastSaveSphereMap"": 17, ""storyProgress"": 118, ""playTime"": 500,
+                ""airshipDestinations"": 1, ""affectionRooms"": [17, 70]
+            }");
+            live.ApplySaveSnapshot(save);
+
+            // Visit & refusal states.
+            Assert.That(live.VisitStateOf(70), Is.EqualTo(RoomVisitState.Current));
+            Assert.That(live.VisitStateOf(17), Is.EqualTo(RoomVisitState.Visited));
+            Assert.That(live.VisitStateOf(139), Is.EqualTo(RoomVisitState.Unrecorded));
+            Assert.That(live.IsRefused(104), Is.True);
+            Assert.That(live.RefusalOf(104), Does.Contain("refused in test"));
+            Assert.That(AirshipDestinationTable.HasRegionUnlock("baaj", live.AirshipDestinations), Is.True);
+            Assert.That(AirshipDestinationTable.HasRegionUnlock("omega", live.AirshipDestinations), Is.False);
+
+            // Exit lock states at story = 118:
+            // 70->17 Always => Open; 70->139 needs 200..299 => Locked; 70->104 needs >=400 (partial) => Locked; 17->70 Unknown => Unknown.
+            Assert.That(live.EvaluateExit(reloaded, 70, 17), Is.EqualTo(ExitLockState.Open));
+            Assert.That(live.EvaluateExit(reloaded, 70, 139), Is.EqualTo(ExitLockState.Locked));
+            Assert.That(live.EvaluateExit(reloaded, 70, 104), Is.EqualTo(ExitLockState.Locked));
+            Assert.That(live.EvaluateExit(reloaded, 17, 70), Is.EqualTo(ExitLockState.Unknown));
+            Assert.That(reloaded.GetExitCondition(70, 139).Describe(118), Does.Contain("Locked").And.Contain("200..299"));
+
+            // Advance story to 250: 70->139 becomes Open, 70->104 stays Locked.
+            live.NoteLiveWorld(70, 250);
+            Assert.That(live.EvaluateExit(reloaded, 70, 139), Is.EqualTo(ExitLockState.Open));
+            Assert.That(live.EvaluateExit(reloaded, 70, 104), Is.EqualTo(ExitLockState.Locked));
+
+            // Advance story to 450: 70->139 locks again (>299), 70->104 becomes Unknown (story OK, non-story flag unknown).
+            live.NoteLiveWorld(70, 450);
+            Assert.That(live.EvaluateExit(reloaded, 70, 139), Is.EqualTo(ExitLockState.Locked));
+            Assert.That(live.EvaluateExit(reloaded, 70, 104), Is.EqualTo(ExitLockState.Unknown));
+        }
+
+        [Test]
+        public void ViewDefaultsTo3DAndSwitchingTo2DPreservesSelectionAndOpenCard()
+        {
+            _host = new GameObject("room-graph 3d toggle test");
+            var view = _host.AddComponent<RoomGraphView>();
+            var root = new VisualElement();
+            Assert.That(view.Build(root), Is.True);
+
+            var model = MakeSampleModel("toggle-key");
+            view.OpenForTest(model, currentMap: 70, storyProgress: 118);
+
+            // 3D is the default view.
+            Assert.That(view.Is3DMode, Is.True);
+            Assert.That(view.Layout3D, Is.Not.Null);
+            Assert.That(view.CursorMap, Is.EqualTo(70));
+
+            // Pin details card on room 20, then switch to 2D and back to 3D: selection and card must persist.
+            view.SelectRoom(20);
+            Assert.That(view.SelectedMap, Is.EqualTo(20));
+            Assert.That(view.DetailsCardVisible, Is.True);
+
+            view.ToggleViewMode();
+            Assert.That(view.Is3DMode, Is.False);
+            Assert.That(view.SelectedMap, Is.EqualTo(20), "switching to 2D keeps selected room");
+            Assert.That(view.CursorMap, Is.EqualTo(20), "switching to 2D keeps cursor room");
+            Assert.That(view.DetailsCardVisible, Is.True, "switching to 2D keeps details card open");
+
+            view.ToggleViewMode();
+            Assert.That(view.Is3DMode, Is.True);
+            Assert.That(view.SelectedMap, Is.EqualTo(20), "switching back to 3D keeps selected room");
+            Assert.That(view.DetailsCardVisible, Is.True, "switching back to 3D keeps details card open");
+
+            view.Close();
+            Assert.That(view.IsOpen, Is.False);
         }
 
         // ---- Helpers ----------------------------------------------------------------------------------------------------
