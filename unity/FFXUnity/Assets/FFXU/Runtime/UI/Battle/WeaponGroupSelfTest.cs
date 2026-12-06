@@ -132,9 +132,10 @@ namespace FFXU.Runtime.UI.Battle
             while (CheckAlive())
             {
                 var s = host.View.Current;
-                if (s != null && s.World.Battle && BattleHudView.Current is { } hud && BattleData.Shared.View.InBattle)
+                if (s != null && s.World.Battle && BattleHudView.Current is { } hud && Ui.Instance is { } ui && BattleData.Shared.View.InBattle)
                 {
-                    if (s.Menus.BattleCommand is { Open: true } && hud.Portraits.InUseCount > 0 && hud.Portraits.Pending == 0)
+                    if (ui.Battle.Commands.Cursor >= 0 && hud.Bar.Rows > 0 && hud.Bar.Animating == 0
+                        && hud.Portraits.InUseCount > 0 && hud.Portraits.Pending == 0)
                     {
                         if (++settleFrames >= 30) break;
                     }
@@ -191,7 +192,9 @@ namespace FFXU.Runtime.UI.Battle
                 _groupRenderers.Clear();
                 world.GroupRenderers((ushort)b.Slot, snap.Actors, _groupRenderers);
                 int heldDraws = cell >= 0 ? portraits.HeldDrawCount(cell) : 0;
-                bool hasFrame = cell >= 0 && portraits.FramingOf(cell, out var fc, out float fr);
+                Vector3 fc = default;
+                float fr = 0f;
+                bool hasFrame = cell >= 0 && portraits.FramingOf(cell, out fc, out fr);
                 if (hasFrame) afterFraming[b.Index] = (fc, fr, heldDraws);
 
                 string actorModel = "";
