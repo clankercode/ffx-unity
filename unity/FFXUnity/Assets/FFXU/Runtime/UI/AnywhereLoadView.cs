@@ -354,13 +354,13 @@ namespace FFXU.Runtime.UI
             }
             if (entry.Damaged)
             {
-                row.Heading.text = $"{entry.Label}  ·  Damaged";
+                row.Heading.text = SaveRules.RowHeading(entry, "");
                 row.Subtitle.text = $"Cannot be loaded  ·  {SavedAt(entry)}";
                 return;
             }
-            row.Heading.text = $"{entry.Label}  ·  {Location(entry)}";
-            // a save with a name of its own still says what it is: "Save 2" or "Quick save"
-            string kind = entry.Stock ? entry.Named ? $"Save {entry.Id}  ·  " : "" : entry.Label != SaveLibrary.QuickLabel ? "Quick save  ·  " : "";
+            row.Heading.text = SaveRules.RowHeading(entry, Location(entry));
+            // a renamed numbered save (or a legacy quick save with no Q number) still says what it is
+            string kind = SaveRules.RowKindPrefix(entry);
             row.Subtitle.text = $"{kind}{PlayTime(entry)}  ·  {SavedAt(entry)}{(entry is { Stock: false, Kept: true } ? "  ·  Pinned" : "")}";
             if (_thumbnail?.Invoke(entry) is { } image) row.Picture.image = image;
             else if (_library != null) FillRowPicture(row, entry);
@@ -448,7 +448,9 @@ namespace FFXU.Runtime.UI
             if (entry == null || !Idle) return;
             if (entry.Damaged) { _status.text = DamagedText + ". It cannot be loaded."; return; }
             if (_menu && _loadReason.Length != 0) { _status.text = SaveRules.Refusal("Loading", _loadReason); return; }
-            string prompt = _menu && LoadPrompt != null ? LoadPrompt(entry) : "Load this save? Unsaved progress will be lost.";
+            string prompt = _menu && LoadPrompt != null ? LoadPrompt(entry)
+                : entry.ShortName.Length != 0 ? $"Load {SaveRules.DisplayName(entry)}? Unsaved progress will be lost."
+                : "Load this save? Unsaved progress will be lost.";
             Ask(prompt, "Load", () => Load?.Invoke(entry), acceptFirst: true);
         }
 
@@ -489,7 +491,8 @@ namespace FFXU.Runtime.UI
                 var copy = await Task.Run(() => library.KeepAsSave(entry));
                 if (generation != _generation) return;
                 _busy = false;
-                _afterReload = $"Kept as {(copy.Classic ? "Classic" : "Anywhere")} save {copy.Id}.";
+                string sourceName = entry.ShortName.Length != 0 ? entry.ShortName + " " : "";
+                _afterReload = $"Kept {sourceName}as {(copy.Classic ? "Classic" : "Anywhere")} save {copy.Id}.";
                 SwitchBook(copy.Classic, int.Parse(copy.Id, CultureInfo.InvariantCulture));
             }
             catch (Exception e) { if (generation == _generation) { _busy = false; _status.text = e.Message; UpdateActions(); } }
@@ -501,10 +504,12 @@ namespace FFXU.Runtime.UI
         private void RenameSelected()
         {
             if (!Idle || _library == null || Entry(_list.selectedIndex) is not { } entry || !CanRename(entry)) return;
-            Ask($"A new name for {entry.Label}:", "Rename", () =>
+            string target = SaveRules.DisplayName(entry);
+            string done = entry.ShortName.Length != 0 ? $"Renamed {entry.ShortName}." : "Renamed.";
+            Ask($"A new name for {target}:", "Rename", () =>
             {
                 string name = _name.value; // read here, on the main thread: the write runs on a worker
-                Write(entry, library => library.Rename(entry, name), "Renamed.");
+                Write(entry, library => library.Rename(entry, name), done);
             });
             _renaming = true; Highlight();
             _name.SetValueWithoutNotify(entry.Stock && !entry.Named || entry.Label == SaveLibrary.QuickLabel ? "" : entry.Label);
@@ -521,15 +526,19 @@ namespace FFXU.Runtime.UI
             if (delete)
             {
                 if (!CanDelete(entry) || entry.Stock && !_menu) return;
-                if (entry.Stock) Ask($"Delete {entry.Label}? It is removed from the list.", "Delete save",
-                    () => Write(entry, library => library.DeleteNumbered(entry), "Deleted."));
-                else Ask($"Delete {entry.Label}?", "Delete save", () => Write(entry, library => library.Delete(entry), "Deleted."));
+                string target = SaveRules.DisplayName(entry);
+                string deleted = entry.ShortName.Length != 0 ? $"Deleted {entry.ShortName}." : "Deleted.";
+                if (entry.Stock) Ask($"Delete {target}? It is removed from the list.", "Delete save",
+                    () => Write(entry, library => library.DeleteNumbered(entry), deleted));
+                else Ask($"Delete {target}?", "Delete save", () => Write(entry, library => library.Delete(entry), deleted));
             }
             else if (!entry.Stock)
             {
                 bool pin = !entry.Kept;
                 if (!pin && !_menu) return;
-                Write(entry, library => library.SetKept(entry, pin), pin ? "Pinned: it no longer rotates." : "Unpinned: it rotates with the other quick saves.");
+                string tag = entry.ShortName.Length != 0 ? " " + entry.ShortName : "";
+                Write(entry, library => library.SetKept(entry, pin),
+                    pin ? $"Pinned{tag}: it no longer rotates." : $"Unpinned{tag}: it rotates with the other quick saves.");
             }
         }
 
@@ -662,9 +671,8 @@ namespace FFXU.Runtime.UI
             return string.IsNullOrWhiteSpace(name) ? $"Location {place}" : name;
         }
 
-        /// <summary>"Anywhere quick save", "Classic autosave", "Anywhere save 2".</summary>
-        private static string Kind(SaveEntry entry) => (entry.Classic ? "Classic" : "Anywhere")
-            + (!entry.Stock ? " quick save" : entry.Id == "0" ? " autosave" : $" save {entry.Id}");
+        /// <summary>"Anywhere quick save Q-23", "Classic autosave", "Anywhere save 2".</summary>
+        private static string Kind(SaveEntry entry) => SaveRules.DetailKind(entry);
 
         private static string SavedAt(SaveEntry entry) => DateTimeOffset.TryParse(entry.saved, CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal, out var date) ? date.LocalDateTime.ToString("g") : "Unknown date";
@@ -683,7 +691,7 @@ namespace FFXU.Runtime.UI
             if (entry == null) { _details.text = ""; return; }
             if (entry.Damaged)
             {
-                _details.text = $"{entry.Label}\n{(entry.Classic ? "Classic" : "Anywhere")} · {SavedAt(entry)}\n{DamagedText}."
+                _details.text = $"{SaveRules.DisplayName(entry)}\n{(entry.Classic ? "Classic" : "Anywhere")} · {SavedAt(entry)}\n{DamagedText}."
                     + (entry.Id == "0" ? "\nThe game writes a new autosave when you enter the next area." : "\nSaving over it replaces it.");
                 return;
             }

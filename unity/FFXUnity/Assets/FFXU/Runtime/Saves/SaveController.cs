@@ -189,10 +189,12 @@ namespace FFXU.Runtime.Saves
                 if (write.IsCompletedSuccessfully)
                 {
                     LastPicture = _numberedWrite ? null : _png;
-                    Notice?.Invoke(_numberedWrite ? "Game saved." : "Saved here.");
+                    Notice?.Invoke(_numberedWrite ? "Game saved." : SaveRules.QuickSavedNotice(write.Result));
                     if (_numberedWrite) NumberedSaved?.Invoke();
                     else
                     {
+                        if (write.Result.ShortName.Length != 0)
+                            Debug.Log($"ffx: saves: quick save {write.Result.ShortName} ({write.Result.Id})");
                         if (_thenLoad != null) { _classic = _thenLoad.Classic; _read = _thenRead; }
                         _thenLoad = null; _thenRead = null;
                         QuickSaveDone?.Invoke(write.Result);

@@ -706,5 +706,148 @@ namespace FFXU.Tests.EditMode
             Assert.That(progress.Kind, Is.EqualTo(SaveRules.AutosaveKind));
             Assert.That(progress.Unsaved, Is.False);
         }
+
+        // ---- Quick save short names (lane B103) ----
+
+        [Test]
+        public void QuickSaveNumbersCountUpAndNeverRepeatAcrossRotationAndDeletion()
+        {
+            var library = new SaveLibrary(_root) { QuickSlots = 2 };
+            var q1 = library.Save(Save(1), "", null, SaveLibrary.QuickLabel, false);
+            var q2 = library.Save(Save(2), "", null, SaveLibrary.QuickLabel, false);
+            library.Rename(q2, "Before boss");
+            library.SetKept(library.ReadManagedEntries().Single(e => e.Id == q2.Id), true);
+            Assert.That(library.ReadManagedEntries().Single(e => e.Id == q2.Id).ShortName, Is.EqualTo("Q-2"), "rename and pin preserve Q-N");
+            library.SetKept(library.ReadManagedEntries().Single(e => e.Id == q2.Id), false);
+            var q3 = library.Save(Save(3), "", null, SaveLibrary.QuickLabel, false); // rotates out Q-1
+            var q4 = library.Save(Save(4), "", null, SaveRules.BeforeLoadingLabel("Save 1"), false, undo: true);
+            Assert.That(new[] { q1.ShortName, q2.ShortName, q3.ShortName, q4.ShortName },
+                Is.EqualTo(new[] { "Q-1", "Q-2", "Q-3", "Q-4" }));
+            Assert.That(library.ReadManagedEntries().Select(e => e.ShortName), Is.EqualTo(new[] { "Q-4", "Q-3", "Q-2" }));
+
+            // Delete every remaining quick save and reopen the library: numbers still never repeat.
+            foreach (var entry in library.ReadManagedEntries()) library.Delete(entry);
+            Assert.That(library.ReadManagedEntries(), Is.Empty);
+
+            var reopened = new SaveLibrary(_root) { QuickSlots = 2 };
+            var q5 = reopened.Save(Save(5), "", null, SaveLibrary.QuickLabel, false);
+            Assert.That(q5.sequence, Is.EqualTo(5));
+            Assert.That(q5.ShortName, Is.EqualTo("Q-5"));
+            string quickRoot = Path.Combine(Anywhere, "quick");
+            Assert.That(File.ReadAllText(Path.Combine(quickRoot, SaveLibrary.CounterFile)).Trim(), Is.EqualTo("5"));
+            Assert.That(Names(quickRoot).Where(n => n.StartsWith(".", StringComparison.Ordinal)), Is.Empty, "no temporary file left");
+        }
+
+        [Test]
+        public void OldQuickSavesWithoutCounterFileStartCounterFromHighestAndKeepTheirNumbers()
+        {
+            string quickRoot = Path.Combine(Anywhere, "quick");
+            Directory.CreateDirectory(quickRoot);
+            WriteLegacyQuick(quickRoot, 7, Save(7), SaveLibrary.QuickLabel);
+            WriteLegacyQuick(quickRoot, 23, Save(23), "Before boss");
+            Assert.That(File.Exists(Path.Combine(quickRoot, SaveLibrary.CounterFile)), Is.False);
+
+            var library = new SaveLibrary(_root);
+            var before = library.ReadManagedEntries();
+            Assert.That(before.Select(e => e.ShortName), Is.EqualTo(new[] { "Q-23", "Q-7" }));
+
+            var made = library.Save(Save(24), "", null, SaveLibrary.QuickLabel, false);
+            Assert.That(made.sequence, Is.EqualTo(24));
+            Assert.That(made.ShortName, Is.EqualTo("Q-24"));
+            Assert.That(library.ReadManagedEntries().Select(e => e.ShortName), Is.EqualTo(new[] { "Q-24", "Q-23", "Q-7" }));
+            Assert.That(File.ReadAllText(Path.Combine(quickRoot, SaveLibrary.CounterFile)).Trim(), Is.EqualTo("24"));
+
+            // Corrupted counter file falls back to the highest existing sequence and repairs itself.
+            File.WriteAllText(Path.Combine(quickRoot, SaveLibrary.CounterFile), "corrupt");
+            var repaired = library.Save(Save(25), "", null, SaveLibrary.QuickLabel, false);
+            Assert.That(repaired.ShortName, Is.EqualTo("Q-25"));
+            Assert.That(File.ReadAllText(Path.Combine(quickRoot, SaveLibrary.CounterFile)).Trim(), Is.EqualTo("25"));
+        }
+
+        [Test]
+        public void DeletingAllOldQuickSavesWithoutCounterFilePreservesHighestNumber()
+        {
+            string quickRoot = Path.Combine(Anywhere, "quick");
+            Directory.CreateDirectory(quickRoot);
+            WriteLegacyQuick(quickRoot, 12, Save(12), SaveLibrary.QuickLabel);
+            WriteLegacyQuick(quickRoot, 23, Save(23), SaveLibrary.QuickLabel);
+            Assert.That(File.Exists(Path.Combine(quickRoot, SaveLibrary.CounterFile)), Is.False);
+
+            var library = new SaveLibrary(_root);
+            foreach (var entry in library.ReadManagedEntries()) library.Delete(entry);
+            Assert.That(library.ReadManagedEntries(), Is.Empty);
+
+            var next = library.Save(Save(24), "", null, SaveLibrary.QuickLabel, false);
+            Assert.That(next.sequence, Is.EqualTo(24));
+            Assert.That(next.ShortName, Is.EqualTo("Q-24"));
+        }
+
+        private static void WriteLegacyQuick(string quickRoot, long sequence, byte[] bytes, string label)
+        {
+            string id = Guid.NewGuid().ToString("N");
+            string dir = Path.Combine(quickRoot, id);
+            Directory.CreateDirectory(dir);
+            File.WriteAllBytes(Path.Combine(dir, "ffx_001"), bytes);
+            var entry = new SaveEntry
+            {
+                id = id, label = label, sequence = sequence,
+                saved = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture),
+            };
+            File.WriteAllText(Path.Combine(dir, "save.json"), JsonUtility.ToJson(entry));
+        }
+
+        [Test]
+        public void QuickSaveNamesFormatListToastDetailsDialogsAndUndoSaves()
+        {
+            var unnamed = new SaveEntry { id = "0123456789abcdef0123456789abcdef", label = SaveLibrary.QuickLabel, sequence = 23 };
+            var renamed = new SaveEntry { id = "1123456789abcdef0123456789abcdef", label = "Before the trial", sequence = 24, kept = true };
+            var undo = new SaveEntry { id = "2123456789abcdef0123456789abcdef", label = "Before loading Save 1", sequence = 25, undo = true };
+            var legacy = new SaveEntry { id = "3123456789abcdef0123456789abcdef", label = "Old named", sequence = 0 };
+            var numbered = new SaveEntry { id = "2", label = "Save 2", Stock = true };
+            var namedNumbered = new SaveEntry { id = "3", label = "Kilika", Stock = true, Named = true };
+
+            Assert.That(unnamed.ShortName, Is.EqualTo("Q-23"));
+            Assert.That(undo.ShortName, Is.EqualTo("Q-25"));
+            Assert.That(legacy.ShortName, Is.Empty);
+            Assert.That(numbered.ShortName, Is.Empty);
+
+            // Load list headings and subtitle kind prefixes
+            Assert.That(SaveRules.RowHeading(unnamed, "Besaid - Village"), Is.EqualTo("Q-23  ·  Besaid - Village"));
+            Assert.That(SaveRules.RowKindPrefix(unnamed), Is.Empty);
+            Assert.That(SaveRules.RowHeading(renamed, "Besaid - Village"), Is.EqualTo("Q-24  ·  Before the trial"));
+            Assert.That(SaveRules.RowKindPrefix(renamed), Is.Empty, "no 'Quick save' in subtitle once heading has Q-24");
+            Assert.That(SaveRules.RowHeading(undo, "Besaid - Village"), Is.EqualTo("Q-25  ·  Before loading Save 1"));
+            Assert.That(SaveRules.RowKindPrefix(undo), Is.Empty);
+            Assert.That(SaveRules.RowHeading(legacy, "Besaid - Village"), Is.EqualTo("Old named  ·  Besaid - Village"));
+            Assert.That(SaveRules.RowKindPrefix(legacy), Is.EqualTo("Quick save  ·  "), "legacy save without Q number keeps Quick save in subtitle");
+            Assert.That(SaveRules.RowHeading(numbered, "Besaid - Village"), Is.EqualTo("Save 2  ·  Besaid - Village"));
+            Assert.That(SaveRules.RowKindPrefix(numbered), Is.Empty);
+            Assert.That(SaveRules.RowHeading(namedNumbered, "Kilika - Port"), Is.EqualTo("Kilika  ·  Kilika - Port"));
+            Assert.That(SaveRules.RowKindPrefix(namedNumbered), Is.EqualTo("Save 3  ·  "));
+
+            // Toast, details, dialogs, and undo labels
+            Assert.That(SaveRules.QuickSavedNotice(renamed), Is.EqualTo("Quick saved: Q-24"));
+            Assert.That(SaveRules.QuickSavedNotice(legacy), Is.EqualTo("Saved here."));
+            Assert.That(SaveRules.DetailKind(unnamed), Is.EqualTo("Anywhere quick save Q-23"));
+            Assert.That(SaveRules.DetailKind(numbered), Is.EqualTo("Anywhere save 2"));
+            Assert.That(SaveRules.DetailKind(Autosave), Is.EqualTo("Classic autosave"));
+            Assert.That(SaveRules.DisplayName(unnamed), Is.EqualTo("Q-23"));
+            Assert.That(SaveRules.DisplayName(renamed), Is.EqualTo("Q-24 (Before the trial)"));
+            Assert.That(SaveRules.PromptName(unnamed), Is.EqualTo("Q-23"));
+            Assert.That(SaveRules.PromptName(renamed), Is.EqualTo("Q-24 (Before the trial)"));
+            Assert.That(SaveRules.PromptName(numbered), Is.EqualTo("“Save 2”"));
+            Assert.That(SaveRules.PromptName(Autosave), Is.EqualTo("the autosave"));
+            Assert.That(SaveRules.BeforeLoadingLabel(unnamed), Is.EqualTo("Before loading Q-23"));
+            Assert.That(SaveRules.BeforeLoadingLabel(renamed), Is.EqualTo("Before loading Q-24 (Before the trial)"));
+            Assert.That(SaveRules.BeforeLoadingLabel(undo), Is.EqualTo("Before loading Q-25"));
+            Assert.That(SaveRules.BeforeLoadingLabel(numbered), Is.EqualTo("Before loading Save 2"));
+
+            // Non-menu Load screen confirmation names the quick save by Q number
+            var page = new AnywhereLoadView();
+            page.Present(new[] { unnamed, numbered }, menu: false);
+            page.Submit();
+            Assert.That(page.Confirming, Is.True);
+            Assert.That(page.Prompt, Is.EqualTo("Load Q-23? Unsaved progress will be lost."));
+        }
     }
 }
