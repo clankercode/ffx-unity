@@ -281,6 +281,13 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   Bisect with the bench on x-left (`--exclusive`, short), fix the cause for every FFXU panel that opens the same
   way (RULES: the class, not the instance), and add the bench to the release checks so it can't drift again.
   Lane B123 `menu-open` (brief `docs/lanes/briefs/B123-menu-open.md`), now that B111 has landed.
+  **Done by B123 `menu-open`, landed 3c165417** (owner check 121; agy Gemini 4 Neon review: land with follow-ups, 4
+  fixes: name entry and battle pops no longer jump over the bug report and toasts, the bench's pause edge is a
+  5-sample median, the precompile is skipped under IL2CPP, the release check retries once and warns on a busy x-boss).
+  Cause: `KeepMenuAbove` (build 025) rebuilt every page; `UiOrder` keeps one list of front layers and a rule test.
+  Cold open 3.0 ms, warm 2.3 ms on x-left (the 1 ms gate was dropped as a cost guide). Left, from
+  `.scratch/landed/menu-open/REVIEW.md`: (1) the map still's first draw on a cold open (5.6 ms on x-left); (2) the
+  first open after a UI-scale or window-size change reallocates the still and backdrop (about 17 ms).
 - **B111 `pause-info` follow-ups** (landed 6c3f6456, owner check 115; review `.scratch/landed/pause-info/REVIEW.md`):
   (1) filing a report's longest frame is 16.3 ms on Vulkan (31.7 ms on OpenGL) because the map's GPU read-back is
   asked for in the frame that draws it: ask on the next frame, as `ReadShots` does; (2) not run on IL2CPP yet
@@ -750,8 +757,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   - Other looks, not wisps: Macalania's diamond motes, the Farplane's ribbons, the aurora curtains, Guadosalam's orbs.
   - A Settings › Graphics row for the fire (only `--fire=off` today).
 - **B113 relief-strength follow-ups** (landed 60d67be7; review `.scratch/relief-strength/REVIEW.md`, owner check 112):
-  - `FloraJointPlants` still scatters grass and fern tufts indoors (56 in klyt10, 1209 in bsyt00). Gate them by
-    `RoomIndoorFactor` / `NaturalRoom` for every room, with a census.
+  - ~~`FloraJointPlants` still scatters grass and fern tufts indoors (56 in klyt10, 1209 in bsyt00).~~ Done by B126
+    `indoor-tufts` (landed 13c06381, owner check 122): one rule, `PathPavingRules.ComputeJointPlantDensityScale`
+    (natural room and `IndoorFactor` < 0.85); census 224 rooms, 113 → 13 with joint plants, 0 natural-outdoor
+    regressions. Follow-ups: `FloraVines.Clear()` doesn't reset `BuildMs` (R12); an EditMode assertion that
+    `FloraJointPlants.Clear()` resets `BuildMs`.
 - **B109 pyrefly-count follow-ups** (landed 77d3168e; review on `lane/pyrefly-count`, owner check 111):
   - Optional CPU polish: Burst-compile `PyreSmoke.Build`/`EmitRibbon`. At the 192-fly cap the main thread is
     8.67 ms mean but 10.68 / 12.48 ms p95/p99 on Mono.
@@ -1151,6 +1161,14 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     game's own vertex normals; or SSAO `Source: Depth` with depth after opaques), keeping Classic untouched, with a
     Settings row and the cost; or turn the feature off and save its cost;
   - general, not one room: one fix for every shader, checked in every room the sweep reaches.
+  **Done by B124 `ssao-normals`, landed 5dccfb80** (owner check 123; Opus-high review: land with follow-ups, 2
+  fixes: the 2D layer's depth-normal faced away from the camera, and the battle target pick now asks for depth under
+  MSAA). `DepthNormals` in all 16 shaders; SSAO `Source: Depth`, after opaques, intensity 0.55, radius 3.5; Settings
+  › Graphics › Ambient occlusion (On in Remastered, off in Classic); water reads URP's shared depth only while
+  Remastered water is on (`WaterDepthCopy` deleted). +0.108 ms GPU, main flat; the sweep 3/3; EditMode 1897/0/7.
+  Left, from `.scratch/landed/ssao-normals/REVIEW.md`: (1) `BattlePortraits.DrawCell` logs a null-material
+  exception in battles (older than B124); (2) `SsaoSelfTest` uses reflection, check it under IL2CPP; (3)
+  `--ao=low|high` both mean On; (4) `ClassicMap` gains 64 shader variants (build time only).
 - **B122 `fire-sizes` landed c39a08e9** (owner check 119; review `.scratch/landed/fire-sizes/REVIEW.md`): every
   catalogued fire is sized from its own Classic draws (no hand `scaleMul`/`offsetYMul`), `Fp_End` read, a native test
   over every `mapout.vpa` table. Follow-ups: (1) the Al Bhed Home and Bikanel wreckage fires are much brighter than

@@ -671,10 +671,16 @@ with what will be skipped and why, without building; `--full` runs every step. T
   back before the smoke checks. Waiting, it goes first: its PID and start time are in `.scratch/build.lock.next`, and
   other takers (`tools/shared.sh`) hold back while that process lives (a dead release's entry, or its PID reused, blocks
   nobody). A running job is never interrupted.
-- **Smoke checks, all at once**, each its own hidden run (`tools/xleft.sh run --headless --fresh --timeout 300`),
-  waited on by exact PID: the quick camera check (`--selftest-ops-cameras=quick`), Besaid's developer save 7 and
-  Swordplay in battle 6 on x-left (its three slots), and the walk after a load (`--selftest-resume-control`) on
-  x-boss. The release fails if any fails; each one's result line ends the log, and its output and player log are kept
+- **Smoke checks, all at once**, each its own hidden run (`tools/xleft.sh run --headless --fresh --timeout 300`, `120`
+  for `menu-open`), waited on by exact PID: the quick camera check (`--selftest-ops-cameras=quick`), Besaid's developer
+  save 7 and Swordplay in battle 6 on x-left (its three slots), and on x-boss the walk after a load
+  (`--selftest-resume-control`) and the Esc menu's open (`--selftest-pc-menu-bench`, lane B123: about 20 s beside the
+  walk, so it adds nothing to the release's time; its gate is `--pc-menu-gate-ms=6`, wider than the 1 ms x-left bench
+  gate because x-boss's hidden runs vary by a few ms, and far under the 14-33 ms of the regression it is there for; it
+  retries once on failure, prints the open/thread lines and what to inspect, and warns instead of blocking the release
+  when both tries fail only the open timing gate while x-boss is busy or held by ffx-multiplayer). The release fails if
+  any other check fails (or if `menu-open` crashes, times out, fails an idle heap/GC/UI gate, or fails twice on a quiet
+  x-boss); each one's result line ends the log, and its output and player log are kept
   in `.scratch/release-NNN/`. The boxes' run folder is `/data/shared/ffxu-runs/release-NNN`
   (`FFXU_RELEASE_BOX_DIR`), removed after a pass.
 - **Publish** needs `.scratch/release-NNN.ok` for the built commit (a passing build), refuses an existing folder,
@@ -869,5 +875,16 @@ The main thread reads the state in the frame of the key and writes no file: the 
 
 The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not listed before, each with its `report.md` header (the place, the mode, the build, the look and the text), and remembers them in `reports/.seen`. `--all` lists them again, `--dry` lists without remembering, `--new` prints the new folder names only, `--full` adds each whole report, `--saves` the copied saves' sizes, and folder names list those whatever their age. `--data` defaults to `$FFXU_DATA_DIR`.
 
+- `--selftest-pc-menu-bench --devsave=7 --language=en --assume-focus`: the Esc menu's own cost (lane B7, gated again by
+  B123). Opens it cold (the first Escape after boot) and warm, and gates each open on the menu's own share of its two
+  frames (`menu_ms`: the worse frame less the 60-frame median baseline before the press and the 5-sample median pause
+  edge, the rail's map still left out) at 1 ms, or `--pc-menu-gate-ms=N`; the idle windows gate heap growth and UI time.
+  Each open logs `ffx pc-menu open_cold|open_warm: ...` and
+  `..._threads: work0_ms work1_ms render0_ms render1_ms gpu0_ms gpu1_ms still=WxH` (the main thread less its waits, the
+  render thread and the GPU, from the profiler, plus the kept still's size), and the run ends with
+  `ffx selftest: PASS|FAIL (pc-menu-bench: ...)` naming any failing gates. `--pc-menu-alloc-trace` names the
+  player-loop systems over 0.5 ms in each open frame (`ffx pc-menu slow:`). `--pc-menu-ui-scale=S` or
+  `--pc-menu-window=WxH` changes the UI scale or the window before the cold open, which is then the first open after
+  that change. Judge it on x-left `--exclusive`.
 - `--selftest-bug-report [--bug-report-when=field|battle|menu|cutscene] [--battle=F,G,N] [--bug-report-text=…]`: opens the box where asked, four seconds after the player first has control (a room's first seconds are the look's set-up; `battle` asks for the battle itself: `--battle=F,G,N`, default 3,0,0, Besaid's ordinary one, because 8,0,4 is Yuna's scripted battle, whose command window waits on its intro; `menu` opens the game's field menu and presses half a second later, when it is drawn; `cutscene` wants a save that plays one, `--devsave=22` (Luca's movie and the scene after it): two seconds after its room's map is in, since a cutscene room's first second can be black), types the text, files the report as the player would, and ends the run with PASS or FAIL (FAIL too when the screenshot is dark outside a cutscene, or the report names another room than the key's frame) and a line (`ffx: selftest: bug report: …`) naming the folder's files, the place, the quick save and the cost: the key's frame, the box's first frame and the submit frame, and over the frames from the key to the toast the longest, mean and p95 of the main thread's work, the render thread and the GPU. It keeps a picture of the box, `bug-report-box-<when>.png`, in the data folder. With `--pc-menu-metrics --pc-menu-alloc-trace` it also logs `ffx pc-menu slow: report key|box|map ...`: the player loop's systems over 0.5 ms in the key's frame, the box's first and the map's, for finding where a heavy frame's work went.
 - The player build writes `ffxu-build.txt` (number, commit, whether the tree was clean) and the game logs it once at start: `ffx: build 069 (`a1b2c3d4`, release)` (a dev build's: `dev (`c6fb1356`, dev, with uncommitted changes)`).

@@ -354,6 +354,10 @@ namespace FFXU.Runtime.UI.Battle
         private void Enqueue(ScriptableRenderContext context, Camera camera)
         {
             if ((_aimed == 0 && _pickCount == 0) || camera == null || camera != StateView3D.ClassicCamera) return;
+            // lane B124 review: under MSAA the ID pass reads URP's resolved _CameraDepthTexture, which the pipeline no
+            // longer copies by default (only Remastered water or SSAO ask for it): ask for it whenever that read happens
+            _pass.ConfigureInput(_pickCount > 0 && Looks.AntiAliasing.AntiAliasingRuntime.MsaaSamples > 1
+                ? ScriptableRenderPassInput.Depth : ScriptableRenderPassInput.None);
             camera.GetUniversalAdditionalCameraData()?.scriptableRenderer?.EnqueuePass(_pass);
         }
 

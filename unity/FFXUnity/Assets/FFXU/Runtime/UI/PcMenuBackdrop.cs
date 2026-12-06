@@ -462,7 +462,7 @@ namespace FFXU.Runtime.UI
                 if (WantsCapture && _cameraEnabled && !_camera.enabled) _camera.enabled = true;
             }
             // (a screen added at the back since, the map's, goes in front of the still: under the dim like the rest)
-            if (_image.parent is { } root && root.IndexOf(_image) != 0) _image.SendToBack();
+            if (_image.parent is { } root && root.IndexOf(_image) != 0) _image.SendToBack(); // order: one image, only when a screen went behind it
         }
 
         /// <summary>Called each frame: finishes a warm-up, shows the still once captured, rests or wakes the camera.</summary>
