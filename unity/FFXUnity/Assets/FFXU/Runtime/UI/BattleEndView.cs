@@ -72,6 +72,7 @@ namespace FFXU.Runtime.UI
         private UiText _lastText;
         private SpoilsModelLayout.Plan _lastPlan;
         private bool _modelsEnabledLast;
+        private int _modelsExtraShown = -1;
         private bool _open, _closing, _backdropOpen, _hadBackdropThisOpen, _exchange, _picked, _heldActive;
         private int _count, _side, _top, _lastTop, _aboveKey = -1, _belowKey = -1, _scrollTo = -1, _scrollTries;
         private uint _scrollSent;
@@ -503,8 +504,10 @@ namespace FFXU.Runtime.UI
                 }
             }
             Ui.Show(_modelsMore, plan.ExtraCount > 0);
-            if (plan.ExtraCount > 0)
+            // this runs on every game update while the results are open: build the string only when the count changes
+            if (plan.ExtraCount > 0 && plan.ExtraCount != _modelsExtraShown)
                 Ui.Text(_modelsMore, "+" + plan.ExtraCount.ToString(Numbers) + " more");
+            _modelsExtraShown = plan.ExtraCount;
 
             _modelsStage.Sync(_spoilModels, plan.VisibleCount, StateView3D.Instance?.Library, true);
         }
@@ -514,6 +517,7 @@ namespace FFXU.Runtime.UI
             _spoilModels.Clear();
             _lastPlan = default;
             _modelsEnabledLast = false;
+            _modelsExtraShown = -1;
             Ui.Show(_modelsTray, false);
             for (int i = 0; i < _modelTiles.Length; i++) _modelTiles[i].Sync(-1);
             _modelsStage.Release();
