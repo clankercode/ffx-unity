@@ -40,16 +40,18 @@ namespace FFXU.Runtime.SelfTests
         private const int TalkScan = 0x2e;    // C
         private const int ConfirmScan = 0x1c; // Enter
         private const int CancelScan = 0x2d;  // X / Esc back
+        private const int UpScan = 0xc8;
         private const int DownScan = 0xd0;
         private const double StallSeconds = 5.0;
 
         private string _mode = "item";
         private string? _shotsDir;
         private string? _clipDir;
-        private int _choiceIndex;
+        private int[] _choices = new int[] { 0 };
         private int _warpMap = -1;
         private int _actorId = -1;
         private Vector3? _npcPoint;
+        private Vector3? _viaPoint;
         private bool _skipSell;
         private bool _scaleShot;
 
@@ -72,25 +74,37 @@ namespace FFXU.Runtime.SelfTests
             _mode = string.IsNullOrEmpty(m) ? "item" : m!.Trim().ToLowerInvariant();
             _shotsDir = ResolvePath(GameSettings.Arg("shop-shots"));
             _clipDir = ResolvePath(GameSettings.Arg("shop-clip"));
-            _choiceIndex = GameSettings.Int("shop-choice", 0);
+            _choices = ParseChoiceList(GameSettings.Arg("shop-choice"));
             _warpMap = GameSettings.Int("shop-warp", -1);
             _actorId = GameSettings.Int("shop-actor", -1);
             _skipSell = GameSettings.Flag("shop-no-sell");
             _scaleShot = GameSettings.Flag("shop-scale-shot");
-
-            string? npc = GameSettings.Arg("shop-npc");
-            if (!string.IsNullOrEmpty(npc))
-            {
-                var parts = npc!.Split(',');
-                if (parts.Length == 3
-                    && float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float x)
-                    && float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float y)
-                    && float.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float z))
-                {
-                    _npcPoint = new Vector3(x, y, z);
-                }
-            }
+            _npcPoint = ParseVec3(GameSettings.Arg("shop-npc"));
+            _viaPoint = ParseVec3(GameSettings.Arg("shop-via"));
             _started = Time.realtimeSinceStartupAsDouble;
+        }
+
+        private static int[] ParseChoiceList(string? raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return new int[] { 0 };
+            var parts = raw!.Split(',');
+            var list = new List<int>(parts.Length);
+            for (int i = 0; i < parts.Length; i++)
+                if (int.TryParse(parts[i].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) && v >= 0)
+                    list.Add(v);
+            return list.Count > 0 ? list.ToArray() : new int[] { 0 };
+        }
+
+        private static Vector3? ParseVec3(string? raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return null;
+            var parts = raw!.Split(',');
+            if (parts.Length == 3
+                && float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float x)
+                && float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float y)
+                && float.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float z))
+                return new Vector3(x, y, z);
+            return null;
         }
 
         private static string? ResolvePath(string? p)
@@ -162,6 +176,7 @@ namespace FFXU.Runtime.SelfTests
             {
                 LogActors(snap);
                 LogTalkTargets();
+                LogMapExits(host, snap);
                 if (_actorId >= 0 || _npcPoint.HasValue)
                     yield return WalkToTarget(host, snap);
                 yield return OpenShop(host, ui, timeout);
@@ -666,8 +681,10 @@ namespace FFXU.Runtime.SelfTests
         {
             double deadline = Math.Min(_started + timeout, Time.realtimeSinceStartupAsDouble + 25.0);
             double nextTap = 0;
-            bool pickedChoice = false;
-            bool loggedChoice = false;
+            bool choiceWasShown = false;
+            double choiceReadyAt = 0;
+            int choiceStep = 0;
+            string lastChoiceSig = "";
 
             while (!ui.Shop.Open || !ui.Shop.State.Ready)
             {
@@ -681,38 +698,57 @@ namespace FFXU.Runtime.SelfTests
                 var snap = host.View.Current;
                 if (snap == null) { yield return null; continue; }
 
-                // If a shopkeeper choice menu is showing, log its options and pick _choiceIndex.
+                // If a shopkeeper choice menu is showing, wait briefly for reveal then pick the step's choice.
                 var choices = ui.Messages.Choices;
                 if (choices != null && choices.Shown && choices.Cursor >= 0)
                 {
-                    if (!loggedChoice)
+                    var sb = new System.Text.StringBuilder();
+                    for (int i = 0; i < choices.ShownRows; i++)
+                        sb.Append($" [{i}]='{choices.RowText(i)}'");
+                    string sig = sb.ToString();
+                    if (!choiceWasShown || sig != lastChoiceSig)
                     {
-                        loggedChoice = true;
-                        var sb = new System.Text.StringBuilder();
-                        for (int i = 0; i < choices.ShownRows; i++)
-                            sb.Append($" [{i}]='{choices.RowText(i)}'");
-                        Debug.Log($"ffx selftest shop: talk choices:{sb}");
+                        if (choiceWasShown) choiceStep++;
+                        choiceWasShown = true;
+                        lastChoiceSig = sig;
+                        choiceReadyAt = now + 0.45;
+                        Debug.Log($"ffx selftest shop: talk choices (step {choiceStep}):{sig}");
                     }
-                    if (!pickedChoice && now >= nextTap)
+                    if (now >= choiceReadyAt && now >= nextTap)
                     {
-                        if (choices.Cursor < _choiceIndex)
+                        int want = choiceStep < _choices.Length ? _choices[choiceStep] : _choices[_choices.Length - 1];
+                        if (want >= choices.ShownRows) want = Math.Max(0, choices.ShownRows - 1);
+                        if (choices.Cursor < want)
                         {
                             host.TapUpdates(DownScan, 2);
                             nextTap = now + 0.25;
                         }
+                        else if (choices.Cursor > want)
+                        {
+                            host.TapUpdates(UpScan, 2);
+                            nextTap = now + 0.25;
+                        }
                         else
                         {
-                            pickedChoice = true;
                             host.TapUpdates(ConfirmScan, 2);
-                            nextTap = now + 0.35;
+                            nextTap = now + 0.55;
                         }
                     }
                 }
-                else if (now >= nextTap)
+                else
                 {
-                    // Talk to merchant or advance greeting text.
-                    host.TapUpdates(snap.Messages.Count > 0 ? ConfirmScan : TalkScan, 2);
-                    nextTap = now + 0.4;
+                    if (choiceWasShown)
+                    {
+                        choiceWasShown = false;
+                        lastChoiceSig = "";
+                        choiceStep++;
+                    }
+                    if (now >= nextTap)
+                    {
+                        // Talk to merchant or advance greeting text.
+                        host.TapUpdates(snap.Messages.Count > 0 ? ConfirmScan : TalkScan, 2);
+                        nextTap = now + 0.4;
+                    }
                 }
                 yield return null;
             }
@@ -753,6 +789,24 @@ namespace FFXU.Runtime.SelfTests
 
             // Refresh live talk targets after nav is warm.
             ctrl.WarmUpNow();
+
+            if (_viaPoint.HasValue)
+            {
+                Debug.Log($"ffx selftest shop: walking via {_viaPoint.Value:F1}");
+                if (!ctrl.StartWalkToWorldPoint(_viaPoint.Value))
+                { Finish(false, $"ClickToMove could not route to via point {_viaPoint.Value:F1}"); yield break; }
+                double viaDeadline = Time.realtimeSinceStartupAsDouble + 20.0;
+                while (ctrl.IsWalking)
+                {
+                    var s = host.View.Current;
+                    if (s != null && s.World.Map != s0.World.Map)
+                    { Finish(false, $"via walk left map {s0.World.Map} into map {s.World.Map} ({s.World.Level})"); yield break; }
+                    if (Time.realtimeSinceStartupAsDouble > viaDeadline)
+                    { ctrl.StopWalk(WalkCancelReason.Stuck); Finish(false, "via walk timed out"); yield break; }
+                    yield return null;
+                }
+                ctrl.WarmUpNow();
+            }
 
             int targetSlot = -1;
             Vector3 goal = Vector3.zero;
@@ -843,6 +897,18 @@ namespace FFXU.Runtime.SelfTests
                 var t = ctrl.GetTalkTarget(i);
                 var p = MapData.World(t.PosX, t.PosY, t.PosZ);
                 Debug.Log($"ffx selftest shop: talk[{i}] worker={t.WorkerId} type={t.WorkerType} slot={t.ActorSlot} reach={t.Reach:F1} pos=({p.x:F1},{p.y:F1},{p.z:F1})");
+            }
+        }
+
+        private static void LogMapExits(GameHost host, Snapshot s)
+        {
+            var data = MapData.Parse(host.Game!.ClassicMapGameData(s.World.Level), s.World.Map);
+            if (data == null) return;
+            for (int i = 0; i < data.Exits.Length; i++)
+            {
+                var ex = data.Exits[i];
+                string maps = ex.Maps != null ? string.Join(",", ex.Maps) : "";
+                Debug.Log($"ffx selftest shop: exit[{i}] A=({ex.A.x:F1},{ex.A.y:F1},{ex.A.z:F1}) B=({ex.B.x:F1},{ex.B.y:F1},{ex.B.z:F1}) maps=[{maps}]");
             }
         }
 
