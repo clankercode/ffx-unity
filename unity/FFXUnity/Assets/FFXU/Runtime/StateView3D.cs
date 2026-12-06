@@ -1151,6 +1151,8 @@ namespace FFXU.Runtime
             // lane B22: the parts the game hides, for the update drawn
             if (GameHost.Instance?.Game is { } game && view.Current is { } drawnState) _hidden.Read(game, view.Decoded, drawnState.Update);
             int magic = view.Current?.Effects.Magic ?? 0;
+            var snapActors = view.Current?.Actors;
+            var battleView = UI.Battle.BattleData.Shared.View;
             if (view.Current is { World: { Battle: false } } && _portraitSlots.Count > 0) _portraitSlots.Clear();
             _poseBatch.BeginFrame();
             float actorAlpha = view.Cut ? 1 : view.Alpha;
@@ -1206,7 +1208,7 @@ namespace FFXU.Runtime
                 bool shown = f.Shown || over is { KeepShown: true };
                 bool portraitOnly = !shown && !UI.Battle.BattlePortraits.OffscreenFreeze
                     && n.Instance != null && !HideCharacters
-                    && _portraitSlots.Contains(a.Slot)
+                    && IsPortraitSlot(a.Slot, a.Parent, snapActors, _portraitSlots, battleView)
                     && (GameStateView.CulledByGameCamera(a, magic) || GameStateView.HiddenByBattleCamera(a, magic));
                 bool active = (shown || portraitOnly) && n.Instance != null && !HideCharacters;
                 if (n.Instance != null)
@@ -1435,6 +1437,36 @@ namespace FFXU.Runtime
         internal void ClearPortraitSlots()
         {
             if (_portraitSlots.Count > 0) _portraitSlots.Clear();
+        }
+
+        /// <summary>
+        /// Lane B108: whether a non-drawn actor should stay posed on <see cref="HiddenLayer"/> for CTB avatars this
+        /// frame. For held weapons/props, evaluates the holder's current-frame drawn state directly so a camera cut away
+        /// from (or back to) a holder never blinks the weapon for 1 frame even when <see cref="StateView3D"/> runs before
+        /// <see cref="UI.BattleHudView"/>, while keeping hidden weapons on drawn holders (e.g. Wakka's thrown Blitzball)
+        /// deactivated immediately.
+        /// </summary>
+        internal static bool IsPortraitSlot(
+            ushort slot,
+            short parent,
+            IReadOnlyList<Actor>? snapActors,
+            HashSet<ushort> portraitSlots,
+            UI.Battle.BattleView? battle)
+        {
+            if (portraitSlots.Count == 0) return false;
+            if (!ActorGroup.Disabled && parent >= 0 && snapActors != null)
+            {
+                int holderSlot = ActorGroup.HolderOf(snapActors, slot, battle);
+                if (holderSlot >= 0 && holderSlot != slot)
+                {
+                    if (!portraitSlots.Contains((ushort)holderSlot)) return false;
+                    for (int i = 0; i < snapActors.Count; i++)
+                        if (snapActors[i].Slot == holderSlot)
+                            return !GameStateView.Drawn(snapActors[i]);
+                    return false;
+                }
+            }
+            return portraitSlots.Contains(slot);
         }
 
         /// <summary>
