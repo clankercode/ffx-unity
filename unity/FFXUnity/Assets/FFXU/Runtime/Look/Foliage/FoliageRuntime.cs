@@ -485,6 +485,7 @@ namespace FFXU.Runtime.Looks.Foliage
             public double PendingFrameMs;
             public double MainThreadMs;
             public double MaxFrameMs;
+            public string MaxFramePhase = "";
             public int Frames;
             public int Reads;
 
@@ -622,21 +623,24 @@ namespace FFXU.Runtime.Looks.Foliage
 
             if (setup.RawParts.Count > 0) TryStartFloor(setup);
 
-            // Advance across phases while within this frame's 2 ms budget (async wait phases return immediately).
+            // Advance across phases while within this frame's 2 ms budget (only chain a new phase if < 0.5 ms spent).
+            string phaseTag = setup.Phase.ToString();
             for (int guard = 0; guard < 8 && _setup == setup; guard++)
             {
-                double rem = budget - ElapsedMs();
-                if (guard > 0 && rem <= 0.15) break;
+                double spent = ElapsedMs();
+                double rem = budget - spent;
+                if (guard > 0 && spent >= 0.5) break;
 
                 switch (setup.Phase)
                 {
                     case SetupPhase.ExtractParts:
+                        phaseTag = "Extract";
                         if (!setup.Splitter.IsDone)
                             setup.Splitter.Step(Math.Max(0.1, rem));
                         if (!setup.Splitter.IsDone) goto DoneFrame;
                         if (setup.Parts.Count == 0)
                         {
-                            RecordFrameTime(setup, ElapsedMs());
+                            RecordFrameTime(setup, ElapsedMs(), phaseTag);
                             CompleteEmptySetup(setup);
                             return;
                         }
@@ -644,6 +648,7 @@ namespace FFXU.Runtime.Looks.Foliage
                         break;
 
                     case SetupPhase.ProbeTextures:
+                        phaseTag = "Probe";
                         if (!setup.Splitter.IsDone)
                             setup.Splitter.Step(Math.Max(0.1, rem));
                         if (!setup.Splitter.IsDone) goto DoneFrame;
@@ -651,16 +656,19 @@ namespace FFXU.Runtime.Looks.Foliage
                         break;
 
                     case SetupPhase.WaitGpuAndFloor:
+                        phaseTag = "Wait";
                         if (!CheckGpuAndFloorReady(setup)) goto DoneFrame;
                         LaunchWorker(setup);
                         goto DoneFrame;
 
                     case SetupPhase.WorkerCompute:
+                        phaseTag = "Worker";
                         if (setup.WorkerTask == null || !setup.WorkerTask.IsCompleted) goto DoneFrame;
                         if (!ConsumeWorkerResult(setup)) { CompleteEmptySetup(setup); goto DoneFrame; }
                         break;
 
                     case SetupPhase.CreateUnityAssets:
+                        phaseTag = "Assets";
                         if (!setup.Splitter.IsDone)
                             setup.Splitter.Step(Math.Max(0.1, rem));
                         if (!setup.Splitter.IsDone) goto DoneFrame;
@@ -668,22 +676,22 @@ namespace FFXU.Runtime.Looks.Foliage
                         break;
 
                     case SetupPhase.Reveal:
-                        RecordFrameTime(setup, ElapsedMs());
-                        RevealRoom(setup);
+                        phaseTag = "Reveal";
+                        RevealRoom(setup, frameStart, baseMs);
                         return;
                 }
             }
 
         DoneFrame:
             if (_setup == setup)
-                RecordFrameTime(setup, ElapsedMs());
+                RecordFrameTime(setup, ElapsedMs(), phaseTag);
         }
 
-        private static void RecordFrameTime(RoomSetup setup, double frameMs)
+        private static void RecordFrameTime(RoomSetup setup, double frameMs, string phaseTag)
         {
             setup.Frames++;
             setup.MainThreadMs += frameMs;
-            if (frameMs > setup.MaxFrameMs) setup.MaxFrameMs = frameMs;
+            if (frameMs > setup.MaxFrameMs) { setup.MaxFrameMs = frameMs; setup.MaxFramePhase = phaseTag; }
         }
 
         private static void ExtractPart(RoomSetup setup, int index)
@@ -1390,9 +1398,8 @@ namespace FFXU.Runtime.Looks.Foliage
             ArrivalMs = (Stopwatch.GetTimestamp() - setup.WallStart) * 1000.0 / Stopwatch.Frequency;
         }
 
-        private void RevealRoom(RoomSetup setup)
+        private void RevealRoom(RoomSetup setup, long frameStart, double baseMs)
         {
-            long revealStart = Stopwatch.GetTimestamp();
             var output = setup.Output!;
 
             // Commit material classifications, moss copies, ground list, islands, canopies, and swaps atomically.
@@ -1426,12 +1433,11 @@ namespace FFXU.Runtime.Looks.Foliage
             if (_shown) Apply(true);
             else _on = false;
 
-            double revealMs = (Stopwatch.GetTimestamp() - revealStart) * 1000.0 / Stopwatch.Frequency;
-            setup.MainThreadMs += revealMs;
-            if (revealMs > setup.MaxFrameMs) setup.MaxFrameMs = revealMs;
+            double totalFrameMs = baseMs + (Stopwatch.GetTimestamp() - frameStart) * 1000.0 / Stopwatch.Frequency;
+            RecordFrameTime(setup, totalFrameMs, "Reveal");
             SetupMs = setup.MainThreadMs;
             MaxSetupFrameMs = setup.MaxFrameMs;
-            SetupFrames = setup.Frames + 1;
+            SetupFrames = setup.Frames;
             ArrivalMs = (Stopwatch.GetTimestamp() - setup.WallStart) * 1000.0 / Stopwatch.Frequency;
 
             setup.DisposeStaged(keepCommitted: true);
@@ -1445,7 +1451,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 + $"underwater {(_underwater?.SeaGrassCount ?? 0)} seagrass + {(_underwater?.KelpCount ?? 0)} kelp + {(_underwater?.CoralCount ?? 0)} coral + {(_underwater?.MoteCount ?? 0)} motes, "
                 + $"{(_detail?.Flowers ?? 0)} flower(s) + {(_detail?.SeedHeads ?? 0)} seed(s) + {(_detail?.FallenLeaves ?? 0)} fallen leaf(s); "
                 + $"water {(WaterLevel is { } w ? w.ToString("F1") : "none")}; "
-                + $"set up in {SetupMs:F1} ms main-thread (max {MaxSetupFrameMs:F1} ms/frame over {SetupFrames} frame(s), visible in {ArrivalMs:F1} ms wall; walkField {walkMs:F1} ms, texture reads {setup.Reads})");
+                + $"set up in {SetupMs:F1} ms main-thread (max {MaxSetupFrameMs:F1} ms/frame [{setup.MaxFramePhase}] over {SetupFrames} frame(s), visible in {ArrivalMs:F1} ms wall; walkField {walkMs:F1} ms, texture reads {setup.Reads})");
         }
 
         /// <summary>
