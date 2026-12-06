@@ -25,6 +25,12 @@ namespace FFXU.Runtime.UI.Battle
         internal const int Settle = 5, Swaps = 2;
         /// <summary>The battler being walked to, -1 none.</summary>
         internal int Want { get; private set; } = -1;
+        /// <summary>
+        /// Lane B85 (part 1): latched true from a confirming click until the target pick closes or the action starts
+        /// (<see cref="PickClosed"/>) or the player overrides with keyboard/gamepad (<see cref="Cancel"/>). While true,
+        /// no hover, click, target list or CTB aim is sent to the game so moving the mouse cannot redirect the action.
+        /// </summary>
+        internal bool ConfirmLocked { get; private set; }
         private bool _confirm, _waiting, _swapTap, _backward;
         private int _taps, _last = -1, _swaps, _sideAt = -1;
         /// <summary>The layout learnt from an unexpected swap while the game's was not known (-1 none).</summary>
@@ -52,26 +58,37 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>The side a battler is on: 1 the monsters' (0x14 on), 0 the party's.</summary>
         internal static int SideOf(int actor) => actor >= 0x14 ? 1 : 0;
 
-        /// <summary>Aims at <paramref name="actor"/>; with <paramref name="confirm"/>, confirms on arrival.</summary>
+        /// <summary>Aims at <paramref name="actor"/>; with <paramref name="confirm"/>, confirms on arrival and locks aiming until the pick closes.</summary>
         internal void Aim(int actor, bool confirm, double now)
         {
-            if (actor < 0 || now - _confirmedAt < ConfirmGap) return;
+            if (actor < 0 || ConfirmLocked || now - _confirmedAt < ConfirmGap) return;
             if (Want == actor && (_confirm || !confirm)) return;
             // a click commits: a pointer passing over another battler while the click's walk runs doesn't take it
             // over (it would confirm the one passed over)
             if (Want >= 0 && _confirm && !confirm) return;
             if (Want != actor) { Replan(); _swaps = 0; _confirm = false; }
             Want = actor; _confirm |= confirm; _since = now;
+            if (_confirm) ConfirmLocked = true;
+        }
+
+        /// <summary>Locks aiming after a whole-side Confirm sent outside <see cref="Tick"/> until <see cref="PickClosed"/>.</summary>
+        internal void LockConfirm(double now)
+        {
+            Want = -1;
+            _confirm = false;
+            ConfirmLocked = true;
+            _confirmedAt = now;
         }
 
         /// <summary>Drops the walk (a key or pad press of the player's, the Esc menu). A tap already sent still settles.</summary>
-        internal void Cancel() { Want = -1; _confirm = false; }
+        internal void Cancel() { Want = -1; _confirm = false; ConfirmLocked = false; }
 
         /// <summary>
         /// The game's pick is shut (call it every frame it is, walking or not): a tap in flight ends with it, so the
-        /// next pick, which opens where the game says, isn't read as a side change that tap made.
+        /// next pick, which opens where the game says, isn't read as a side change that tap made, and the confirm lock
+        /// clears for the next turn.
         /// </summary>
-        internal void PickClosed() { _waiting = false; _swapTap = false; _sideAt = -1; }
+        internal void PickClosed() { _waiting = false; _swapTap = false; _sideAt = -1; Want = -1; _confirm = false; ConfirmLocked = false; }
 
         private void Replan() { _taps = 0; _last = -1; _backward = false; }
 
@@ -107,8 +124,9 @@ namespace FFXU.Runtime.UI.Battle
             if (character == Want || whole)
             {
                 bool confirm = _confirm;
-                Cancel();
+                Want = -1; _confirm = false;
                 if (!confirm) return 0;
+                ConfirmLocked = true;
                 _confirmedAt = now;
                 return CommandList.Confirm;
             }

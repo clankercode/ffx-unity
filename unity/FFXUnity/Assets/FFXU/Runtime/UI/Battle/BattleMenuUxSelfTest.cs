@@ -23,7 +23,7 @@ namespace FFXU.Runtime.UI.Battle
     /// </summary>
     internal sealed class BattleMenuUxSelfTest : MonoBehaviour
     {
-        private const int Confirm = 0x1c, Cancel = 0x2d, SwapMain = 0x1e, SwapSide = 0x1f;
+        private const int Confirm = 0x1c, Cancel = 0x2d, SwapMain = 0x1e, SwapSide = 0x1f, Defend = 0x2f;
         private const double Stall = 8;
 
         private string _mode = "";
@@ -39,11 +39,18 @@ namespace FFXU.Runtime.UI.Battle
         private readonly StringBuilder _summary = new();
         private BattleWalkCheck? _mouse;
         private bool _spedUp;
-        // Part 1 click / sin-fin / cost & Part 2 swap state
+        // Part 1 click / sin-fin / lock / cost & Part 2 swap state
         private int _p1Actor = -1, _p1InitialCursor = -1, _p1Chooser = -1, _p1Aims, _p1Confirms, _trackHoverActor = -1;
         private int _p2SwapIn = -1, _p2OldChooser = -1, _p2Rows, _p2PortraitsReady;
         private Rect _p2BasePanel;
         private Vector2 _p1Point;
+        private int _lockCureParty, _lockCureEnemy, _lockAttackEnemy, _lockAttackParty, _lockDriftPassed;
+        private int _lockSub, _lockChooser = -1, _lockWantActor = -1, _lockSweepStep;
+        private bool _lockExpectParty, _lockUsedDrift, _lockConfirmedSeen, _lockMenuDumped, _lockSawActing;
+        private uint _lockObservedMask;
+        private double _lockClickAt, _lockLogAt;
+        private Vector2 _lockWantPt;
+        private readonly List<Vector2> _lockSweepPts = new();
         private FrameClip? _clip;
         private bool _clipOn;
         private int _clipTail = -1;
@@ -134,7 +141,7 @@ namespace FFXU.Runtime.UI.Battle
             if (_captureWait > 0) { _captureWait--; return; }
 
             if (_mode == "before-69" || _mode == "before-52" || _mode == "outlines"
-                || _mode == "part1-click" || _mode == "part1-sin-fin" || _mode == "part1-cost"
+                || _mode == "part1-click" || _mode == "part1-sin-fin" || _mode == "part1-lock" || _mode == "part1-cost"
                 || _mode == "part2-swap" || _mode == "part2-disabled")
                 TickBefore(host, ui, s, now);
             else
@@ -162,6 +169,7 @@ namespace FFXU.Runtime.UI.Battle
                     {
                         if (!_dumped) { _dumped = true; DumpDiagnostics(s, data, ui); }
                         _mouse?.Move(ui.Battle, new Vector2(2, 2));
+                        if (_mode == "part1-lock") { _lockSub = 0; Go(70, now); return; }
                         if (_mode == "part2-swap") { _shotSub = 0; Go(40, now); return; }
                         if (_mode == "part2-disabled") { _shotSub = 0; Go(50, now); return; }
                         Go(1, now);
@@ -229,6 +237,7 @@ namespace FFXU.Runtime.UI.Battle
 
             if (_mode == "part1-click") { TickPart1Click(host, ui, s, data, now); return; }
             if (_mode == "part1-sin-fin") { TickPart1SinFin(host, ui, s, data, now); return; }
+            if (_mode == "part1-lock") { TickPart1Lock(host, ui, s, data, now); return; }
             if (_mode == "part1-cost") return;
             if (_mode == "part2-swap") { TickPart2Swap(host, ui, s, data, now); return; }
             if (_mode == "part2-disabled") { TickPart2Disabled(host, ui, s, data, now); return; }
@@ -975,6 +984,313 @@ namespace FFXU.Runtime.UI.Battle
                     return;
                 }
                 Finish(true, $"part2-disabled ({tag}): Party button greyed with reason '{view.PartyButtonReason}' (status={data.View.SwapStatus}, panel={_p2BasePanel.width:F0}x{_p2BasePanel.height:F0}), click ignored");
+            }
+        }
+
+        // ---- Part 1 confirm-lock live check (owner bug 2026-12-06 18:52) ----
+
+        private static int FindCommandRow(Snapshot s, BattleData data, CommandList list, string needle, out bool locked)
+        {
+            locked = false;
+            if (!list.Open || data.Text == null) return -1;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var c = list.Cells[i];
+                if (c.Blank) continue;
+                string name = BattleMenuView.RowName(s, data.Text, c.Id);
+                if (name.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    locked = c.Locked;
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        private static bool TryActorPanelPoint(BattleMenuView view, Rect panel, int actor, out Vector2 pt)
+        {
+            if (view.Outline.TryFindPanelPoint(actor, panel, out pt, out _)) return true;
+            foreach (var (a, b) in view.Bodies) if (a == actor) { pt = b.center; return true; }
+            foreach (var (a, b) in view.OtherBodies) if (a == actor) { pt = b.center; return true; }
+            pt = default;
+            return false;
+        }
+
+        private void TickPart1Lock(GameHost host, Ui ui, Snapshot s, BattleData data, double now)
+        {
+            var view = ui.Battle;
+            var m = s.Menus;
+            var t = m.BattleTarget;
+            var list = data.View.List;
+            int wantCures = GameSettings.Int("lock-cures", 10);
+            int wantAttacks = GameSettings.Int("lock-attacks", 3);
+
+            // Phase 70: navigate to Wht Magic -> Cure on Yuna's turn, or Attack on another party member's turn.
+            if (_phase == 70)
+            {
+                if (_lockCureParty >= wantCures && _lockAttackEnemy >= wantAttacks)
+                {
+                    Finish(true, $"part1-lock: Cure on party {_lockCureParty}/{_lockCureParty + _lockCureEnemy} (0 on enemies), " +
+                        $"Attack on enemy {_lockAttackEnemy}/{_lockAttackEnemy + _lockAttackParty} (0 on party), " +
+                        $"press-drift-release {_lockDriftPassed} ok");
+                    return;
+                }
+                if (data.View.ActingActor != BattleView.NoActor) { _phaseAt = now; return; }
+
+                if (t.Open && view.TargetOpen)
+                {
+                    _lockSub = 0;
+                    _lockWantActor = -1;
+                    _lockObservedMask = 0;
+                    _lockConfirmedSeen = false;
+                    _lockSawActing = false;
+                    Go(71, now);
+                    return;
+                }
+
+                if (m.BattleWindow == 0 || m.BattleIds.Length < 2) return;
+
+                // Wait 0.5s after menu opens so the game's window accepts keys cleanly
+                if (now - _phaseAt < 0.5) return;
+
+                if (now - _lockLogAt > 4.0)
+                {
+                    _lockLogAt = now;
+                    Debug.Log($"ffx battle-ux: part1-lock p70 chooser={m.BattleCharacter} depth={m.BattleDepth} cur={m.BattleCursor} listOpen={list.Open} listDepth={list.Depth} listCount={list.Count} tOpen={t.Open} cures={_lockCureParty} atks={_lockAttackEnemy}");
+                }
+
+                if (!_lockMenuDumped && list.Open && list.Depth == 0 && data.Text != null)
+                {
+                    _lockMenuDumped = true;
+                    var sb = new StringBuilder($"ffx battle-ux: part1-lock chooser={m.BattleCharacter} depth=0 cmds:");
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        var c = list.Cells[i];
+                        if (!c.Blank) sb.Append($" [{i}:{BattleMenuView.RowName(s, data.Text, c.Id)}{(c.Locked ? "(LOCKED)" : "")}]");
+                    }
+                    Debug.Log(sb.ToString());
+                }
+
+                // If Yuna (actor 1) is NOT in the active party on this turn and Attack is locked (e.g. Garuda tutorial),
+                // or if Yuna is choosing:
+                if (m.BattleCharacter == 1)
+                {
+                    if (m.BattleDepth == 0)
+                    {
+                        int wm = FindCommandRow(s, data, list, "Wht Magic", out bool wmLocked);
+                        if (wm < 0) wm = FindCommandRow(s, data, list, "White Magic", out wmLocked);
+                        if (wm < 0 || wmLocked)
+                        {
+                            if (now - _phaseAt > Stall)
+                                Finish(false, $"part1-lock: Yuna Wht Magic unavailable (row={wm}, locked={wmLocked})");
+                            return;
+                        }
+                        _lockExpectParty = true;
+                        _lockChooser = 1;
+                        int cur = list.Open && list.Depth == 0 ? list.Cursor : m.BattleCursor;
+                        if (cur != wm) Tap(host, s, cur < wm ? CommandList.Down : CommandList.Up, now, 0.3);
+                        else Tap(host, s, Confirm, now, 0.45);
+                        return;
+                    }
+                    if (m.BattleDepth >= 1 && list.Open && list.Depth == m.BattleDepth)
+                    {
+                        int cure = FindCommandRow(s, data, list, "Cure", out bool cureLocked);
+                        if (cure < 0 || cureLocked)
+                        {
+                            if (now - _phaseAt > Stall)
+                                Finish(false, $"part1-lock: Cure unavailable (row={cure}, locked={cureLocked}, depth={m.BattleDepth})");
+                            return;
+                        }
+                        _lockExpectParty = true;
+                        _lockChooser = 1;
+                        int cur = list.Cursor;
+                        int step = CommandList.Step(cur, cure, Math.Max(1, list.Columns), list.Count);
+                        if (step != 0) Tap(host, s, step, now, 0.3);
+                        else Tap(host, s, Confirm, now, 0.45);
+                        return;
+                    }
+                }
+                else
+                {
+                    // Another party member's turn: Attack until we have enough Attack checks (keeping the last fiend alive
+                    // until all 10 Cures finish), otherwise Defend (Triangle) to advance quickly back to Yuna.
+                    bool attackLocked = list.Open && list.Depth == 0 && list.Count > 0 && list.Cells[0].Locked;
+                    if (attackLocked)
+                    {
+                        Tap(host, s, Defend, now, 0.5);
+                        return;
+                    }
+                    bool wantMoreAttacks = _lockAttackEnemy < wantAttacks;
+                    if (!wantMoreAttacks)
+                    {
+                        Tap(host, s, Defend, now, 0.5);
+                        return;
+                    }
+                    _lockExpectParty = false;
+                    _lockChooser = m.BattleCharacter;
+                    if (m.BattleDepth > 0) { Tap(host, s, Cancel, now, 0.4); return; }
+                    int cur = list.Open && list.Depth == 0 ? list.Cursor : m.BattleCursor;
+                    if (cur != 0) Tap(host, s, CommandList.Up, now, 0.3);
+                    else Tap(host, s, Confirm, now, 0.45);
+                    return;
+                }
+                if (now - _phaseAt > 15)
+                    Finish(false, $"part1-lock: stuck in phase 70 (chooser={m.BattleCharacter}, depth={m.BattleDepth}, cures={_lockCureParty}, attacks={_lockAttackEnemy})");
+                return;
+            }
+
+            // Phase 71: target window open — aim wanted battler by mouse, confirming click (or press-drift-release),
+            // then sweep pointer across opposite-side bodies until the game executes the command.
+            if (_phase == 71)
+            {
+                if (data.View.ActingActor == _lockChooser && data.View.ActingTargets != 0)
+                    _lockObservedMask = data.View.ActingTargets;
+                if (view.ConfirmLocked) _lockConfirmedSeen = true;
+
+                var panel = view.Panel.panel?.visualTree.worldBound ?? new Rect(0, 0, Screen.width, Screen.height);
+
+                if (_lockSub == 0)
+                {
+                    if (!t.Open) { Go(70, now); return; }
+                    if (now - _phaseAt < 0.35) return;
+                    // Build intended target and opposite-side sweep targets
+                    var candidates = new List<int>();
+                    _lockSweepPts.Clear();
+                    foreach (var b in s.Battlers)
+                    {
+                        if (!b.Exists || b.Dead) continue;
+                        bool isParty = b.Index < BattlerInfo.FirstMonster;
+                        if (isParty == _lockExpectParty)
+                        {
+                            if (TryActorPanelPoint(view, panel, b.Index, out _)) candidates.Add(b.Index);
+                        }
+                        else
+                        {
+                            if (TryActorPanelPoint(view, panel, b.Index, out var oppPt)) _lockSweepPts.Add(oppPt);
+                        }
+                    }
+                    if (candidates.Count == 0 || _lockSweepPts.Count == 0)
+                    {
+                        if (now - _phaseAt > Stall)
+                            Finish(false, $"part1-lock: no target/sweep points (candidates={candidates.Count}, sweep={_lockSweepPts.Count})");
+                        return;
+                    }
+                    int idx = (_lockExpectParty ? _lockCureParty : _lockAttackEnemy) % candidates.Count;
+                    _lockWantActor = candidates[idx];
+                    TryActorPanelPoint(view, panel, _lockWantActor, out _lockWantPt);
+
+                    if (t.Character != _lockWantActor)
+                    {
+                        // Aim by mouse (first click aims without confirming)
+                        if (now >= _nextTap)
+                        {
+                            _mouse!.Click(view, _lockWantPt);
+                            _nextTap = now + 1.0;
+                        }
+                        if (now - _phaseAt > Stall)
+                            Finish(false, $"part1-lock: could not aim actor {_lockWantActor} by mouse (cursor={t.Character})");
+                        return;
+                    }
+                    _mouse!.MoveNow(view, _lockWantPt);
+                    _lockSub = 1;
+                    _phaseAt = now;
+                    return;
+                }
+
+                if (_lockSub == 1)
+                {
+                    if (!t.Open) { Go(72, now); return; }
+                    if (now - _phaseAt < 0.12) return;
+                    // Refresh exact points right before the confirming click
+                    if (TryActorPanelPoint(view, panel, _lockWantActor, out var freshPt)) _lockWantPt = freshPt;
+                    _lockUsedDrift = _lockExpectParty ? (_lockCureParty >= 7) : ((_lockAttackEnemy & 1) == 1);
+                    if (_lockUsedDrift)
+                        _mouse!.PressDriftRelease(view, _lockWantPt, _lockSweepPts[0]);
+                    else
+                        _mouse!.Click(view, _lockWantPt);
+                    _lockClickAt = now;
+                    _lockSweepStep = 0;
+                    _lockSub = 2;
+                    _phaseAt = now;
+                    return;
+                }
+
+                // _lockSub == 2: right after the confirming click, sweep pointer across opposite-side bodies until action starts
+                bool readyToSweep = _lockUsedDrift ? (now - _lockClickAt > 0.14) : (view.ConfirmLocked || now - _lockClickAt > 0.17);
+                if (readyToSweep && _lockSweepPts.Count > 0)
+                {
+                    var sp = _lockSweepPts[_lockSweepStep++ % _lockSweepPts.Count];
+                    _mouse!.MoveNow(view, sp);
+                    // While ConfirmLocked, even an explicit click on an opposite-side actor must return None and send nothing.
+                    if (view.ConfirmLocked && _lockSweepStep == 2)
+                    {
+                        int oppActor = _lockExpectParty ? BattlerInfo.FirstMonster : 0;
+                        if (view.ClickTarget(oppActor, fromBody: true) != BattleMenuView.TargetClickAction.None)
+                        {
+                            Finish(false, $"part1-lock: ClickTarget({oppActor}) was NOT blocked while ConfirmLocked!");
+                            return;
+                        }
+                    }
+                }
+
+                if (!t.Open || data.View.ActingActor == _lockChooser)
+                {
+                    if (data.View.ActingActor == _lockChooser) _lockSawActing = true;
+                    Go(72, now);
+                    return;
+                }
+                if (now - _phaseAt > Stall)
+                    Finish(false, $"part1-lock: confirming click did not execute action (want={_lockWantActor}, cursor={t.Character}, locked={view.ConfirmLocked}, drift={_lockUsedDrift})");
+                return;
+            }
+
+            // Phase 72: observe ActingTargets from COMMAND_CUE, verify ZERO cross-side leaks, wait for turn to finish
+            if (_phase == 72)
+            {
+                if (data.View.ActingActor == _lockChooser)
+                {
+                    _lockSawActing = true;
+                    if (data.View.ActingTargets != 0) _lockObservedMask = data.View.ActingTargets;
+                }
+                // Wait until the game finishes the action animation (saw ActingActor -> back to NoActor), or 3s fallback.
+                bool doneActing = data.View.ActingActor == BattleView.NoActor && !t.Open
+                    && ((_lockSawActing && now - _phaseAt > 0.25) || now - _phaseAt > 3.0);
+                if (!doneActing)
+                {
+                    if (now - _phaseAt > 15)
+                        Finish(false, $"part1-lock: timed out waiting for action to finish (acting={data.View.ActingActor}, mask=0x{_lockObservedMask:x})");
+                    return;
+                }
+                uint mask = _lockObservedMask != 0 ? _lockObservedMask : BattleMenuView.AimConfirmedMask;
+                bool hitParty = (mask & 0x00ffu) != 0;
+                bool hitEnemy = (mask & ~0x00ffu) != 0;
+                bool hitWanted = _lockWantActor >= 0 && _lockWantActor < 32 && (mask & (1u << _lockWantActor)) != 0;
+
+                if (_lockExpectParty)
+                {
+                    if (hitEnemy || !hitParty || !hitWanted)
+                    {
+                        _lockCureEnemy++;
+                        Finish(false, $"part1-lock: Cure #{_lockCureParty + 1} hit wrong target! mask=0x{mask:x} (want party {_lockWantActor}, locked={_lockConfirmedSeen}, drift={_lockUsedDrift})");
+                        return;
+                    }
+                    _lockCureParty++;
+                    if (_lockUsedDrift) _lockDriftPassed++;
+                    Debug.Log($"ffx battle-ux: part1-lock Cure {_lockCureParty}/{wantCures} landed on party {_lockWantActor} (mask=0x{mask:x}, locked={_lockConfirmedSeen}, drift={_lockUsedDrift})");
+                }
+                else
+                {
+                    if (hitParty || !hitEnemy || !hitWanted)
+                    {
+                        _lockAttackParty++;
+                        Finish(false, $"part1-lock: Attack #{_lockAttackEnemy + 1} hit wrong target! mask=0x{mask:x} (want enemy {_lockWantActor}, locked={_lockConfirmedSeen}, drift={_lockUsedDrift})");
+                        return;
+                    }
+                    _lockAttackEnemy++;
+                    if (_lockUsedDrift) _lockDriftPassed++;
+                    Debug.Log($"ffx battle-ux: part1-lock Attack {_lockAttackEnemy} landed on enemy {_lockWantActor} (mask=0x{mask:x}, locked={_lockConfirmedSeen}, drift={_lockUsedDrift})");
+                }
+                Go(70, now);
             }
         }
 
