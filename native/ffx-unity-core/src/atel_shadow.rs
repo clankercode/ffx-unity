@@ -97,6 +97,13 @@ pub fn register(table: &mut Table) {
     if !enabled() {
         return;
     }
+    {
+        let mut l = logs();
+        l.current.clear();
+        l.cut = false;
+        l.filed.clear();
+        l.held.clear();
+    }
     for (at, link) in [
         (SCRIPT_RUN, Link::Rust(on_script_run as _)),
         (DECODE_SIGNAL, Link::Rust(on_decode_signal as _)),
@@ -154,6 +161,21 @@ fn recording(e: &Exec) -> bool {
     e.is_main() && !INSIDE.get()
 }
 
+struct InsideGuard;
+
+impl InsideGuard {
+    fn enter() -> Self {
+        INSIDE.set(true);
+        Self
+    }
+}
+
+impl Drop for InsideGuard {
+    fn drop(&mut self) {
+        INSIDE.set(false);
+    }
+}
+
 fn on_script_run(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if !recording(e) {
         return next.call(e, args);
@@ -161,14 +183,13 @@ fn on_script_run(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let w = args.arg(Conv::Cdecl, 0);
     let mode = args.arg(Conv::Cdecl, 1);
     let callbacks = args.arg(Conv::Cdecl, 2);
-    INSIDE.set(true);
+    let _inside = InsideGuard::enter();
     let r = routed(e, || {
         let mut rec = Rec::new(RawMem { image: ffx_bridge::IMAGE_BASE });
         let v = rec.script_run(w, mode, callbacks);
         rec.flush_into_current();
         v
     });
-    INSIDE.set(false);
     Ret::eax(r)
 }
 
@@ -178,13 +199,12 @@ fn on_decode_signal(e: &mut Exec, args: &Args, next: Next) -> Ret {
     }
     let id = args.arg(Conv::Cdecl, 0);
     let lvl = args.arg(Conv::Cdecl, 1);
-    INSIDE.set(true);
+    let _inside = InsideGuard::enter();
     routed(e, || {
         let mut rec = Rec::new(RawMem { image: ffx_bridge::IMAGE_BASE });
         rec.decode_signal(id, lvl.cast_signed());
         rec.flush_into_current();
     });
-    INSIDE.set(false);
     Ret::VOID
 }
 
