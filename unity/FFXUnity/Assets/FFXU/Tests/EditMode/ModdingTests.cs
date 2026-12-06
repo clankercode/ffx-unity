@@ -451,14 +451,19 @@ ffxu.on('update', function()
   ffxu.log(table.concat(t, ',') .. ':' .. s)
 end)");
 
-            // the caps under test are depth caps: loading these 9 mods on a busy machine must not trip the 100 ms
-            // load budget first (coro-nest's 35 coroutine.create calls did, once, under load)
-            double loadBudget = ModHost.LoadBudgetMs;
+            // the caps under test are depth caps: on a busy machine the 100 ms load budget and the 4 ms event budget
+            // must not trip first (coro-nest's 35 coroutines tripped each once under load); the budgets have their own
+            // tests, which count steps
+            double loadBudget = ModHost.LoadBudgetMs, eventBudget = ModHost.EventBudgetMs;
             ModHost.LoadBudgetMs = 2000;
+            ModHost.EventBudgetMs = 2000;
             ModHost host;
-            try { host = Load(); }
-            finally { ModHost.LoadBudgetMs = loadBudget; }
-            host.Fire(ModEvent.Update);
+            try
+            {
+                host = Load();
+                host.Fire(ModEvent.Update);
+            }
+            finally { ModHost.LoadBudgetMs = loadBudget; ModHost.EventBudgetMs = eventBudget; }
 
             Assert.That(host.Find("sort-cmp").Running, Is.False);
             Assert.That(host.Find("sort-cmp").Error, Does.Contain("too deeply nested"));
