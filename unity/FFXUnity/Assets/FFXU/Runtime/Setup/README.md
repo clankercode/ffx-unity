@@ -77,10 +77,11 @@ on average between frames).
 `LoadingScreen` hosts `LoadingView` on its own panel (sort order 70: above the game's UI, below the
 welcome). It comes up when the game's area is not drawn yet (the next map imports) and the wait has
 passed half a second, so a quick room change never shows it; it fades in and out over a quarter
-second. It is FFXU's own screen: the Classic look does not change it, it never covers a movie or the
-welcome, and automated runs never show it (self-tests, benches, the sweep, any `--devsave` run and the
-other checks' pictures: `LoadingScreen.IsAutomated`). While it shows it holds the input, so Escape
-opens no PC menu behind it.
+second. It is FFXU's own screen: the Classic look does not change it, it never covers a movie, the
+welcome, or the battle results screen (or its closing fade), and returning from a battle arena back
+to the same field room never starts a wait (`LoadingWaitRule`, lane B106). Automated runs never show
+it (self-tests, benches, the sweep, any `--devsave` run and the other checks' pictures:
+`LoadingScreen.IsAutomated`). While it shows it holds the input, so Escape opens no PC menu behind it.
 
 - **The files.** In progress first, then the queue in the order it will be read, at the normal size;
   below, smaller and grey, the ones done this wait, newest first; each group ends with "and N more".
@@ -104,6 +105,14 @@ screen, its list and a showcase), then 7 again (the parked room: a quick change,
 quick change), fails if the list runs past its box, logs each wait, and ends with
 `ffx loading: PASS` or `FAIL`. With
 `--no-showcase` or `--no-loading-screen` it times the same waits for comparison.
+
+`--selftest-results-load-flash --devsave=7 --battle=6,0,0 --language=en --assume-focus` (lane B106,
+`ResultsLoadFlashTest.cs`) enables the loading screen on a developer-save run, fights
+`--rlf-battles=N` battles across `--rlf-speeds=1,4` and `--rlf-always1x=on|off|both` (or flees with
+`--rlf-mode=flee`), writes a per-frame CSV (`--rlf-log=FILE`), optionally records a 60 fps clip of
+battle #1 (`--rlf-clip=DIR`), and fails if the loading screen shows on any battle-end frame. With
+`--rlf-mode=room --rlf-room-jump=MAP` (cold `--fresh`) it verifies a real room change still shows
+the loading screen.
 
 On x-left's Radeon (2026-12-04): the first visit to `bsil06` takes 3.75 s with the showcase, 3.79 s
 with the list alone and 3.66 s with no screen (three runs each; the game's own reads take 2.2 s of

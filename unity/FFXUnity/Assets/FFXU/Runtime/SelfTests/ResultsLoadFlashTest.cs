@@ -271,6 +271,10 @@ namespace FFXU.Runtime.SelfTests
                             var list = data.View.List;
                             int press = 0;
                             if (s.Boosters.AutoBattle) { host.Tap(AutoBattleKey); nextTap = now + 0.3; }
+                            else if (m.BattleTarget.Open)
+                            {
+                                press = ConfirmKey;
+                            }
                             else if (m.BattleWindow != 0 && data.View.ActingActor == BattleView.NoActor)
                             {
                                 bool onRight = list.Open && BattleMenuView.TabFor(m.BattleDepth, list.Page) == BattleMenuView.PageTab.Right;
