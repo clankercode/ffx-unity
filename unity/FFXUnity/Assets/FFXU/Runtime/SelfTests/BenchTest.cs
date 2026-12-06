@@ -40,6 +40,7 @@ namespace FFXU.Runtime
         private bool _battleRequested, _walking, _done;
         private int _benchMap = -1, _warpMap = -1, _warpEntrance;
         private bool _warpRequested, _wantThird, _thirdAsked;
+        private double _warpReadySince = -1;
         private float _thirdYaw, _thirdZoom = 2.2f;
         private FfxGame? _game;
         private BenchSamples? _samples;
@@ -273,7 +274,11 @@ namespace FFXU.Runtime
             {
                 if (state.World.Map != _warpMap)
                 {
+                    if (_warpReadySince < 0) _warpReadySince = now;
+                    // Wait for the initial room's fade-in to clear (map_jump refuses while fade_active is set).
+                    if (now - _warpReadySince < 2.0) return;
                     if (!game.RequestMapJump(_warpMap, _warpEntrance)) { Fail($"bench warp to {_warpMap} refused: {game.LastError}"); return; }
+                    Debug.Log($"ffx bench: requested warp to map {_warpMap} entrance {_warpEntrance}");
                     _warpRequested = true;
                     return;
                 }
