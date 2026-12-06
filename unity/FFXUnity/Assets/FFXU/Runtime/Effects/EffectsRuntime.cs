@@ -52,7 +52,8 @@ namespace FFXU.Runtime.Effects
             Draw.Tick(host.Game, s, view.Decoded, world.TextureRequests, view.Cut ? 1 : view.Alpha, RunningSpeedNow.Of(host.Game), view.Span);
             Draw.SetBlendWeight();
             _remaster.Tick(host, world, s);
-            if (_capture != Draw.Revision)
+            // lane B93: the grid again when the underwater look takes or gives back its tint (a paused game too)
+            if (_capture != Draw.Revision || Distortion.Visible && Distortion.Untinted != Looks.Underwater.UnderwaterRuntime.NeutralGrid)
             {
                 _capture = Draw.Revision;
                 Fade.Tick(Draw.Capture); Distortion.Tick(Draw.Capture);

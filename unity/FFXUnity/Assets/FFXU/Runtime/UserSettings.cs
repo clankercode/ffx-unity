@@ -106,9 +106,10 @@ namespace FFXU.Runtime
         // draws none whatever this says). Command line: --shadows=off|low|high.
         public int Shadows = 2;
 
-        // Lane R8 (underwater): "Underwater: Off / On" on the Graphics page. On (the default): under water the Remastered
-        // look leaves out the game's full-screen underwater overlay and draws FFXU's own (Looks.Underwater); Off keeps the
-        // game's overlay. --look=classic keeps the game's overlay whatever this says. Command line: --underwater=off|on.
+        // Lanes R8 and B93 (underwater): "Underwater: Clear / Atmospheric / Off" on the Graphics page. Clear (On, the
+        // default): under water the Remastered look leaves out the game's underwater overlay and draws FFXU's own, clear
+        // in battle (Looks.Underwater); Atmospheric: a moodier one; Off keeps the game's overlay. --look=classic keeps the
+        // game's overlay whatever this says. Command line: --underwater=off|clear|atmospheric (on = clear).
         public Looks.Underwater.UnderwaterLook Underwater = Looks.Underwater.UnderwaterLook.On;
 
         // Lane R10 (falling-water): "Falling water: Classic / Remastered" on the Graphics page. Remastered (the default):
@@ -310,6 +311,8 @@ namespace FFXU.Runtime
             DeveloperPanelScale = DevPanelScale.ClampMultiplier(DeveloperPanelScale);
             QuickSlots = Mathf.Clamp(QuickSlots, 1, 99);
             Shadows = Mathf.Clamp(Shadows, 0, 2);
+            if (Underwater < Looks.Underwater.UnderwaterLook.Off || Underwater > Looks.Underwater.UnderwaterLook.Atmospheric)
+                Underwater = Looks.Underwater.UnderwaterLook.On;
             CutsceneWidth = Mathf.Clamp(CutsceneWidth, 0, 2);
             TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);
             VoiceLanguage = LanguageOverride(VoiceLanguage, "", VoiceLanguages);

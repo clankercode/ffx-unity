@@ -7,7 +7,10 @@ using UnityEngine;
 
 namespace FFXU.Tests.EditMode
 {
-    /// <summary>Lane R8: the underwater look's switch, what counts as the game's overlay, and the swim ripple's tint.</summary>
+    /// <summary>
+    /// Lanes R8 and B93: the underwater look's switch, what counts as the game's overlay (listed, and by kind), the
+    /// clear battle numbers, and the swim ripple's tint.
+    /// </summary>
     public sealed class UnderwaterTests
     {
         [TestCase("off", UnderwaterLook.Off)]
@@ -15,6 +18,8 @@ namespace FFXU.Tests.EditMode
         [TestCase("false", UnderwaterLook.Off)]
         [TestCase("on", UnderwaterLook.On)]
         [TestCase("true", UnderwaterLook.On)]
+        [TestCase("clear", UnderwaterLook.On)]
+        [TestCase("atmospheric", UnderwaterLook.Atmospheric)]
         public void TheFlagParses(string arg, UnderwaterLook expected) => Assert.AreEqual(expected, UnderwaterRuntime.Parse(arg));
 
         [TestCase(null)]
@@ -36,11 +41,120 @@ namespace FFXU.Tests.EditMode
         [TestCase("cdsp00_a-fp0", true)]
         [TestCase("cdsp00_a-fp1", true)]
         [TestCase("bjyt02-fp22", true)]
+        [TestCase("bsil03_a-fp1", true)]
+        [TestCase("mtgz07_a-fp0", true)]
+        [TestCase("stbv00_a-fp4", true)]
+        [TestCase("slik11-fp1", false)] // a field map's: found by kind under the game's flags, never wets a dry room
         [TestCase("bjyt02-fp23", false)] // Baaj's other effects (bubbles, light) stay the game's
         [TestCase("cdsp00_a-fp2", false)]
         [TestCase("magic-0176", false)]  // the Sahagin's own effect
         [TestCase(null, false)]
         public void OnlyTheListedOverlaysAreLeftOut(string id, bool overlay) => Assert.AreEqual(overlay, UnderwaterSense.IsOverlay(id));
+
+        // lane B93: the overlay by what it is
+        [TestCase("slik11-fp1", 0, 1f, true, true)]       // Echuilles' murk: a map effect over the whole view, in a wet battle
+        [TestCase("slik11-fp0", 0, 1f, true, true)]       // and its light
+        [TestCase("lchb08-fp3", 0, .5f, true, true)]      // Luca's Sahagin Chief light sheet, half the view
+        [TestCase("genk09-fp3", 0, 1f, false, false)]     // the same sheet with the flags dry: the game's own
+        [TestCase("slik11-fp1", 1, 1f, true, false)]      // the DTT pass is not the overlay's
+        [TestCase("slik11-fp1", 0, .2f, true, false)]     // a small draw: bubbles, motes
+        [TestCase("magic-0121", 0, 1f, true, false)]      // a spell covering the view is a spell
+        [TestCase(null, 0, 1f, true, false)]
+        public void TheOverlayIsFoundByKind(string id, int pass, float area, bool wet, bool overlay) =>
+            Assert.AreEqual(overlay, UnderwaterSense.ByKind(id, pass, area, wet));
+
+        [TestCase("slik11-fp0", true)]
+        [TestCase("cdsp00_a-fp12", true)]
+        [TestCase("magic-0176", false)]
+        [TestCase("slik11-fpx", false)]
+        [TestCase("-fp1", false)]
+        [TestCase("slik11-fp", false)]
+        public void AMapEffectIdIsLevelFpN(string id, bool map) => Assert.AreEqual(map, UnderwaterSense.IsMapEffect(id));
+
+        [Test]
+        public void AFoundOverlayIsKeptForItsRoomOnly()
+        {
+            var sense = new UnderwaterSense();
+            Assert.IsFalse(sense.Found("/map/slik/slik11/", "slik11-fp1"));
+            sense.Note("/map/slik/slik11/", "slik11-fp1", 1f, 240, "a/12800.dds");
+            Assert.IsTrue(sense.Found("/map/slik/slik11/", "slik11-fp1"), "kept while it fades or turns away");
+            Assert.IsFalse(sense.Found("/map/slik/slik11/", "slik11-fp2"));
+            Assert.IsFalse(sense.Found("/map/bsil/bsil00/", "slik11-fp1"), "a new room forgets it");
+            Assert.IsFalse(sense.Found("/map/slik/slik11/", "slik11-fp1"), "and coming back finds it again");
+        }
+
+        [Test]
+        public void TheSettingCyclesClearAtmosphericOff()
+        {
+            Assert.AreEqual(UnderwaterLook.Atmospheric, UnderwaterRuntime.Next(UnderwaterLook.On, 1));
+            Assert.AreEqual(UnderwaterLook.Off, UnderwaterRuntime.Next(UnderwaterLook.Atmospheric, 1));
+            Assert.AreEqual(UnderwaterLook.On, UnderwaterRuntime.Next(UnderwaterLook.Off, 1));
+            Assert.AreEqual(UnderwaterLook.Off, UnderwaterRuntime.Next(UnderwaterLook.On, -1));
+            Assert.AreEqual("Clear", UnderwaterRuntime.Name(UnderwaterLook.On));
+            Assert.AreEqual("Off (the game's)", UnderwaterRuntime.Name(UnderwaterLook.Off));
+            Assert.AreEqual(UnderwaterPreset.Clear, UnderwaterRuntime.PresetOf(UnderwaterLook.On));
+            Assert.AreEqual(UnderwaterPreset.Atmospheric, UnderwaterRuntime.PresetOf(UnderwaterLook.Atmospheric));
+        }
+
+        [Test]
+        public void AnOldSettingsFileKeepsItsMeaning()
+        {
+            // R8 saved Off as 0 and On as 1: On is now Clear
+            var back = JsonUtility.FromJson<UserSettings>("{\"Underwater\":1}");
+            Assert.AreEqual(UnderwaterLook.On, back.Underwater);
+            var off = JsonUtility.FromJson<UserSettings>("{\"Underwater\":0}");
+            Assert.AreEqual(UnderwaterLook.Off, off.Underwater);
+            var atmos = JsonUtility.FromJson<UserSettings>(JsonUtility.ToJson(new UserSettings { Underwater = UnderwaterLook.Atmospheric }));
+            Assert.AreEqual(UnderwaterLook.Atmospheric, atmos.Underwater);
+
+            // Pre-R8 file (no Underwater key) gets the default (Clear / On), and out-of-range values clamp to Clear
+            string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ffxu-uw-test-" + System.Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(dir);
+            try
+            {
+                string path = System.IO.Path.Combine(dir, "settings.json");
+                System.IO.File.WriteAllText(path, "{}");
+                Assert.AreEqual(UnderwaterLook.On, UserSettings.Load(dir).Underwater, "pre-R8 file defaults to Clear");
+
+                System.IO.File.WriteAllText(path, "{\"Underwater\":99}");
+                Assert.AreEqual(UnderwaterLook.On, UserSettings.Load(dir).Underwater, "out-of-range value clamps to Clear");
+
+                var saved = new UserSettings { Underwater = UnderwaterLook.Atmospheric };
+                saved.Save(dir);
+                Assert.AreEqual(UnderwaterLook.Atmospheric, UserSettings.Load(dir).Underwater, "saved Atmospheric round-trips");
+            }
+            finally { System.IO.Directory.Delete(dir, true); }
+        }
+
+        [Test]
+        public void ABattleStaysClear()
+        {
+            foreach (var preset in new[] { UnderwaterPreset.Clear, UnderwaterPreset.Atmospheric })
+            {
+                var p = UnderwaterParams.For(preset, battle: true);
+                // the battle camera sits 15-40 m from the fighters: no fog within 30 m, and never the whole water colour
+                Assert.GreaterOrEqual(p.FogStart, 300f, preset + ": no fog within the battle's distance");
+                Assert.Less(p.FogAmount, 1f, preset + ": the far water never fully takes the picture");
+                Assert.AreEqual(0f, p.WobbleAmplitude, preset + ": a battle is never bent (outlines, numbers, UI)");
+                Assert.Greater(p.Grade.r, .85f, preset + ": a light tint, not a dark wash");
+                Assert.Less(p.ShaftStrength, UnderwaterParams.Default.ShaftStrength, preset + ": subtle shafts");
+                Assert.Less(p.CausticStrength, UnderwaterParams.Default.CausticStrength, preset + ": soft caustics");
+                Assert.Greater(p.FogColour.g + p.FogColour.b, UnderwaterParams.Default.FogColour.g + UnderwaterParams.Default.FogColour.b,
+                    preset + ": a lighter water than R8's");
+            }
+            var r8 = UnderwaterParams.For(UnderwaterPreset.R8, battle: true);
+            Assert.AreEqual(UnderwaterParams.Default.FogStart, r8.FogStart, "R8 is the look as it landed");
+            Assert.AreEqual(UnderwaterParams.Default.WobbleAmplitude, r8.WobbleAmplitude);
+        }
+
+        [Test]
+        public void TheFieldBendsOnlyFarWaterAndOnlyWhenAtmospheric()
+        {
+            Assert.AreEqual(0f, UnderwaterParams.For(UnderwaterPreset.Clear, battle: false).WobbleAmplitude);
+            var a = UnderwaterParams.For(UnderwaterPreset.Atmospheric, battle: false);
+            Assert.Greater(a.WobbleAmplitude, 0f);
+            Assert.GreaterOrEqual(a.WobbleStart, 200f, "the near field (the party, the outlines) is never bent");
+        }
 
         [Test]
         public void TheSwimRippleIsAWhiteGridWithNoAlpha()
@@ -93,23 +207,190 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void TheGamesFlagsDecide()
         {
-            Assert.AreEqual("battle", UnderwaterSense.FromFlags(BattleView.WaterBattle, battle: true));
-            Assert.AreEqual("", UnderwaterSense.FromFlags(BattleView.WaterField, battle: true), "a fight on land after a swim");
-            Assert.AreEqual("field", UnderwaterSense.FromFlags(BattleView.WaterField | BattleView.WaterEvent, battle: false));
-            Assert.AreEqual("", UnderwaterSense.FromFlags(BattleView.WaterBattle, battle: false), "a stale battle flag");
-            Assert.AreEqual("", UnderwaterSense.FromFlags(BattleView.WaterMap, battle: false), "the map's byte alone (the camera may be above the water)");
-            Assert.AreEqual("", UnderwaterSense.FromFlags(0, battle: false));
-            Assert.AreEqual("", UnderwaterSense.FromFlags(-1, battle: false), "no flags: the fallback decides");
+            Assert.AreEqual("battle", UnderwaterSense.FromFlags(BattleView.WaterBattle, battle: true, drawn: false));
+            Assert.AreEqual("", UnderwaterSense.FromFlags(BattleView.WaterField, battle: true, drawn: true), "a fight on land after a swim");
+            Assert.AreEqual("field", UnderwaterSense.FromFlags(BattleView.WaterField | BattleView.WaterEvent, battle: false, drawn: true));
+            Assert.AreEqual("", UnderwaterSense.FromFlags(BattleView.WaterBattle, battle: false, drawn: true), "a stale battle flag");
+            Assert.AreEqual("", UnderwaterSense.FromFlags(BattleView.WaterMap, battle: false, drawn: true), "the map's byte alone (the camera may be above the water)");
+            Assert.AreEqual("", UnderwaterSense.FromFlags(0, battle: false, drawn: true));
+            Assert.AreEqual("", UnderwaterSense.FromFlags(-1, battle: false, drawn: true), "no flags: the fallback decides");
         }
 
         [Test]
         public void TheListCoversWhatTheFlagsMissAndTheGridNeverDoesWithFlags()
         {
-            Assert.AreEqual("field", UnderwaterSense.Decide(BattleView.WaterField, false, overlayShown: true, swimGrid: true));
-            Assert.AreEqual("overlay", UnderwaterSense.Decide(0, false, overlayShown: true, swimGrid: false), "Baaj: flags dry, overlay drawn");
-            Assert.AreEqual("", UnderwaterSense.Decide(0, false, overlayShown: false, swimGrid: true), "a hot room's haze with the flags there");
-            Assert.AreEqual("swim", UnderwaterSense.Decide(-1, false, overlayShown: false, swimGrid: true), "an older library");
-            Assert.AreEqual("battle", UnderwaterSense.Decide(BattleView.WaterBattle, true, overlayShown: false, swimGrid: false));
+            Assert.AreEqual("field", UnderwaterSense.Decide(BattleView.WaterField, false, overlayShown: true, swimGrid: true, grid: true));
+            Assert.AreEqual("overlay", UnderwaterSense.Decide(0, false, overlayShown: true, swimGrid: false, grid: false), "Baaj: flags dry, overlay drawn");
+            Assert.AreEqual("", UnderwaterSense.Decide(0, false, overlayShown: false, swimGrid: true, grid: true), "a hot room's haze with the flags there");
+            Assert.AreEqual("swim", UnderwaterSense.Decide(-1, false, overlayShown: false, swimGrid: true, grid: true), "an older library");
+            Assert.AreEqual("battle", UnderwaterSense.Decide(BattleView.WaterBattle, true, overlayShown: false, swimGrid: false, grid: false));
+        }
+
+        // lane B93, the owner (2026-12-06): Kilika's inn (map 152, ptkl14) and tavern showed the look. The probe read the
+        // field's flags wet there (bits 14: field, event, map), the same as Via Purifico's real water, with nothing of
+        // the game's under water drawn (no grid, no overlay)
+        private const int KilikaInnBits = BattleView.WaterField | BattleView.WaterEvent | BattleView.WaterMap;
+
+        [Test]
+        public void ADryRoomWithWetFlagsStaysDry()
+        {
+            Assert.AreEqual("", UnderwaterSense.Decide(KilikaInnBits, false, overlayShown: false, swimGrid: false, grid: false),
+                "Kilika's inn: the flags alone, nothing drawn");
+            Assert.AreEqual("", UnderwaterSense.FromFlags(KilikaInnBits, battle: false, drawn: false));
+        }
+
+        [Test]
+        public void ARoomOfOnly2DLayersKeepsItsOwnBigEffect()
+        {
+            // Kilika's tavern (map 151, ptkl08): bits 14, its own ptkl08-fp0 over half the view; never looked for by kind
+            Assert.IsFalse(UnderwaterSense.WetForKind(KilikaInnBits, battle: false, flatRoom: true, grid: false));
+            Assert.IsFalse(UnderwaterSense.WetForKind(KilikaInnBits, battle: false, flatRoom: true, grid: true));
+            // A dry 3D room with wet flags but no swim grid must also skip the kind search (no self-triggering)
+            Assert.IsFalse(UnderwaterSense.WetForKind(KilikaInnBits, battle: false, flatRoom: false, grid: false));
+            // Via Purifico's field (a 3D map, the same bits, with its swim grid drawn): its murk is looked for
+            Assert.IsTrue(UnderwaterSense.WetForKind(KilikaInnBits, battle: false, flatRoom: false, grid: true));
+            // a battle over a 2D room still counts its own flag without needing a grid
+            Assert.IsTrue(UnderwaterSense.WetForKind(BattleView.WaterBattle, battle: true, flatRoom: true, grid: false));
+            Assert.IsFalse(UnderwaterSense.WetForKind(0, battle: false, flatRoom: false, grid: true));
+        }
+
+        [Test]
+        public void HoldClearsOnRoomOrBattleTransitionAndNeverWets2DRooms()
+        {
+            var sense = new UnderwaterSense();
+            // Underwater battle at t = 10.0
+            sense.TickAt("/map/slik/slik11/", battle: true, BattleView.WaterBattle, listedOverlay: false, flatRoom: false, grid: false, swimGrid: false, now: 10.0);
+            Assert.IsTrue(sense.Under);
+            Assert.AreEqual("battle", sense.Why);
+
+            // Missing update in the SAME battle holds for <= Hold
+            sense.TickAt("/map/slik/slik11/", battle: true, 0, listedOverlay: false, flatRoom: false, grid: false, swimGrid: false, now: 10.1);
+            Assert.IsTrue(sense.Under, "same room/battle holds briefly across a missing sign");
+
+            // Leaving the battle to a dry room 0.05s later clears Hold immediately on frame 0
+            sense.TickAt("/map/slik/slik04/", battle: false, 0, listedOverlay: false, flatRoom: false, grid: false, swimGrid: false, now: 10.15);
+            Assert.IsFalse(sense.Under, "a new dry room must not inherit Hold from the underwater battle");
+            Assert.AreEqual("", sense.Why);
+            Assert.IsFalse(sense.WetByFlags);
+
+            // Transitioning from wet field (Via Purifico) to 2D Kilika tavern with bits 14 stays dry immediately
+            sense.TickAt("/map/stbv/stbv00/", battle: false, KilikaInnBits, listedOverlay: false, flatRoom: false, grid: true, swimGrid: false, now: 20.0);
+            Assert.IsTrue(sense.Under);
+            sense.TickAt("/map/ptkl/ptkl08/", battle: false, KilikaInnBits, listedOverlay: false, flatRoom: true, grid: false, swimGrid: false, now: 20.05);
+            Assert.IsFalse(sense.Under);
+            Assert.IsFalse(sense.WetByFlags);
+        }
+
+        [Test]
+        public void TheFieldIsWetWithTheGamesGridOrItsOverlay()
+        {
+            // Via Purifico's field (stbv00): the same bits, its grid tinted blue (0.89, 1.21, 1.50) and its murk
+            Assert.AreEqual("field", UnderwaterSense.Decide(KilikaInnBits, false, overlayShown: false, swimGrid: false, grid: true),
+                "the grid drawn, whatever its tint");
+            Assert.AreEqual("field", UnderwaterSense.Decide(KilikaInnBits, false, overlayShown: true, swimGrid: false, grid: false),
+                "an overlay drawn without the grid");
+            // a battle's flag needs nothing drawn: the formation says so
+            Assert.AreEqual("battle", UnderwaterSense.Decide(BattleView.WaterBattle | KilikaInnBits, true, false, false, false));
+        }
+
+        private static (EffectDrawView.Frame Frame, EffectDrawView.Draw Draw) QuadDraw(
+            params (float x0, float y0, float x1, float y1, float z)[] quads)
+        {
+            int v = quads.Length * 4, idx = quads.Length * 6;
+            var frame = new EffectDrawView.Frame { VertexCount = v, IndexCount = idx };
+            EffectDrawView.Grow(ref frame.Positions, v);
+            EffectDrawView.Grow(ref frame.Colours, v);
+            EffectDrawView.Grow(ref frame.Indices, idx);
+            for (int i = 0; i < quads.Length; i++)
+            {
+                var (x0, y0, x1, y1, z) = quads[i];
+                int bv = i * 4, bi = i * 6;
+                // clip-space identity maps [-1, 1] x [-1, 1] directly to viewport [0, 1] x [0, 1] when w = 1
+                frame.Positions[bv + 0] = new Vector3(x0 * 2f - 1f, y0 * 2f - 1f, z);
+                frame.Positions[bv + 1] = new Vector3(x1 * 2f - 1f, y0 * 2f - 1f, z);
+                frame.Positions[bv + 2] = new Vector3(x1 * 2f - 1f, y1 * 2f - 1f, z);
+                frame.Positions[bv + 3] = new Vector3(x0 * 2f - 1f, y1 * 2f - 1f, z);
+                for (int c = 0; c < 4; c++) frame.Colours[bv + c] = Color.white;
+                frame.Indices[bi + 0] = bv + 0; frame.Indices[bi + 1] = bv + 1; frame.Indices[bi + 2] = bv + 2;
+                frame.Indices[bi + 3] = bv + 0; frame.Indices[bi + 4] = bv + 2; frame.Indices[bi + 5] = bv + 3;
+            }
+            var draw = new EffectDrawView.Draw { Pass = EffectDrawView.PassMain, First = 0, Vertices = v, IndexFirst = 0, IndexCount = idx };
+            return (frame, draw);
+        }
+
+        [Test]
+        public void ViewShareMeasuresSummedTriangleAreaNotBoundingBox()
+        {
+            var id = Matrix4x4.identity;
+            // full-screen overlay sheet
+            var (fullFrame, fullDraw) = QuadDraw((0f, 0f, 1f, 1f, 0f));
+            Assert.AreEqual(1f, EffectDrawView.ViewShare(fullFrame, fullDraw, id), 1e-4f);
+
+            // half-screen light sheet (like lchb08-fp2..4)
+            var (halfFrame, halfDraw) = QuadDraw((0f, 0f, 0.5f, 1f, 0f));
+            Assert.AreEqual(0.5f, EffectDrawView.ViewShare(halfFrame, halfDraw, id), 1e-4f);
+
+            // oversized sheet extending past the viewport edges: clipped to [0, 1] x [0, 1]
+            var (overFrame, overDraw) = QuadDraw((-0.5f, -0.5f, 1.5f, 1.5f, 0f));
+            Assert.AreEqual(1f, EffectDrawView.ViewShare(overFrame, overDraw, id), 1e-4f);
+
+            // 100 small scattered bubbles spanning the whole screen: bounding box is ~1.0, actual triangle area is 0.04
+            var bubbles = new (float, float, float, float, float)[100];
+            for (int r = 0; r < 10; r++)
+                for (int c = 0; c < 10; c++)
+                {
+                    float x = c * 0.1f + 0.01f, y = r * 0.1f + 0.01f;
+                    bubbles[r * 10 + c] = (x, y, x + 0.02f, y + 0.02f, 0f);
+                }
+            var (bubbleFrame, bubbleDraw) = QuadDraw(bubbles);
+            float bubbleArea = EffectDrawView.ViewShare(bubbleFrame, bubbleDraw, id);
+            Assert.AreEqual(0.04f, bubbleArea, 1e-3f, "scattered small quads must not use bounding-box area");
+            Assert.IsFalse(UnderwaterSense.ByKind("stbv00-fp0", EffectDrawView.PassMain, bubbleArea, wet: true));
+
+            // line-list draw spans the whole screen but has zero area
+            var lineDraw = fullDraw;
+            lineDraw.LineList = true;
+            Assert.AreEqual(0f, EffectDrawView.ViewShare(fullFrame, lineDraw, id));
+        }
+
+        [Test]
+        public void ViewShareMatchesUnityCameraAndClipsBehindCamera()
+        {
+            var go = new GameObject("uw-test-cam");
+            try
+            {
+                var cam = go.AddComponent<Camera>();
+                cam.transform.position = Vector3.zero;
+                cam.transform.rotation = Quaternion.identity;
+                cam.fieldOfView = 90f;
+                cam.aspect = 1f;
+                cam.nearClipPlane = 0.5f;
+                cam.farClipPlane = 1000f;
+                var vp = cam.projectionMatrix * cam.worldToCameraMatrix;
+
+                // At z = 10 with 90 deg FOV and aspect 1, visible range is x, y in [-10, 10]
+                var frame = new EffectDrawView.Frame { VertexCount = 4, IndexCount = 6 };
+                EffectDrawView.Grow(ref frame.Positions, 4);
+                EffectDrawView.Grow(ref frame.Colours, 4);
+                EffectDrawView.Grow(ref frame.Indices, 6);
+                frame.Positions[0] = new Vector3(-10, -10, 10);
+                frame.Positions[1] = new Vector3(10, -10, 10);
+                frame.Positions[2] = new Vector3(10, 10, 10);
+                frame.Positions[3] = new Vector3(-10, 10, 10);
+                for (int i = 0; i < 4; i++) frame.Colours[i] = Color.white;
+                frame.Indices[0] = 0; frame.Indices[1] = 1; frame.Indices[2] = 2;
+                frame.Indices[3] = 0; frame.Indices[4] = 2; frame.Indices[5] = 3;
+                var draw = new EffectDrawView.Draw { Pass = EffectDrawView.PassMain, First = 0, Vertices = 4, IndexFirst = 0, IndexCount = 6 };
+                Assert.AreEqual(1f, EffectDrawView.ViewShare(frame, draw, vp), 1e-3f);
+
+                // Sheet passing behind the camera (z = -5 on bottom edge, z = 10 on top edge) still covers half+ of view
+                frame.Positions[0] = new Vector3(-20, -10, -5);
+                frame.Positions[1] = new Vector3(20, -10, -5);
+                frame.Positions[2] = new Vector3(20, 10, 10);
+                frame.Positions[3] = new Vector3(-20, 10, 10);
+                Assert.Greater(EffectDrawView.ViewShare(frame, draw, vp), 0.5f);
+            }
+            finally { Object.DestroyImmediate(go); }
         }
     }
 }
