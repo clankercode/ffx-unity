@@ -104,6 +104,10 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
     }
 
     float4 GrassDepthFrag(GrassVaryings i) : SV_Target { return 0; }
+    float4 GrassDepthNormalsFrag(GrassVaryings i) : SV_Target
+    {
+        return FfxuEncodeDepthNormal(i.world, float3(0, 1, 0));
+    }
     ENDHLSL
 
     SubShader
@@ -131,6 +135,19 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
             #pragma vertex GrassVert
             #pragma fragment GrassDepthFrag
             #pragma target 4.5
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "DepthNormals"
+            Tags { "LightMode"="DepthNormals" }
+            Cull Off
+            ZWrite On
+            HLSLPROGRAM
+            #pragma vertex GrassVert
+            #pragma fragment GrassDepthNormalsFrag
+            #pragma target 4.5
+            #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
             ENDHLSL
         }
     }

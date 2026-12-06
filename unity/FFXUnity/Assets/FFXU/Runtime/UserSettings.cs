@@ -126,6 +126,10 @@ namespace FFXU.Runtime
         // draws none whatever this says). Command line: --shadows=off|low|high.
         public int Shadows = 2;
 
+        // Lane B124 (ssao-normals): "Ambient occlusion: Off / On" on the Graphics page. Remastered only (--look=classic
+        // forces URP's SSAO feature off whatever this says). Command line: --ao=on|off (alias --ssao=on|off).
+        public bool AmbientOcclusion = Looks.AmbientOcclusion.AmbientOcclusionSettings.DefaultEnabled;
+
         // Lanes R8 and B93 (underwater): "Underwater: Clear / Atmospheric / Off" on the Graphics page. Clear (On, the
         // default): under water the Remastered look leaves out the game's underwater overlay and draws FFXU's own, clear
         // in battle (Looks.Underwater); Atmospheric: a moodier one; Off keeps the game's overlay. --look=classic keeps the
@@ -324,6 +328,7 @@ namespace FFXU.Runtime
             run.VSync = Switch(arg("vsync"), VSync);
             run.Ragdolls = Switch(arg("ragdolls"), Ragdolls);
             run.Shadows = (int)Looks.ShadowRule.Parse(arg("shadows"), (Looks.ShadowLevel)Shadows);
+            run.AmbientOcclusion = Looks.AmbientOcclusion.AmbientOcclusionSettings.Parse(arg("ao") ?? arg("ssao"), AmbientOcclusion);
             run.SmoothHands = Looks.ModelDetail.ModelDetailSettings.ParseSwitch(arg("smooth-hands"))
                 ?? Looks.ModelDetail.ModelDetailSettings.ParseSmoothModeSwitch(arg("model-smooth"))
                 ?? SmoothHands;
