@@ -450,12 +450,21 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 - **One list of self-ending flags** (B6's review, 2026-12-04). The flags that make a run end itself are listed three
   times: `Boot.SelfEndingFlags`, `FpsHud.AutomationPrefixes` and `GameHost.IsToolRun`. Have `FpsHud` and `GameHost`
   call `Boot.IsSelfEnding`. Small; it goes to the next lane that touches `Boot` or `FpsHud`.
+  **Done by B128 `selftest-stall`, landed 2ea01c3b** (`Boot.IsSelfEndingArg`, used by all three).
 
 - **The other self-checks that press still wait for their timeout** (B16 slice 2's review, 2026-12-04).
   `--selftest-ux` now fails 5 s after its step stops advancing and lists what it waited for. `--selftest-menu`,
   `--selftest-battle`, `--selftest-title` and `--selftest-speed` (`UiSelfTest`) still run to `--selftest-timeout`
   (100 s), against RULES.md's 5 s rule. Give them the same rule (`UxStalled` generalised by check). Small; the next
   lane that touches `UiSelfTest`.
+  **Done by B128 `selftest-stall`, landed 2ea01c3b** (test tooling, no owner check; review
+  `.scratch/landed/selftest-stall/REVIEW.md`): one stall rule for 48 self-tests (`SelfTestProgress`: a step and a
+  motion value, 5 s with neither changing fails, `--selftest-stall=S`), room loads restart the window (at most
+  60 s), boot and field waits share `BootStallSeconds` = 120 s, `--selftest-plant-stall` proves it fails in 5 s.
+  Left: (a) `--selftest-menu` fails 3/3 on x-left at phase 2 (the Down tap is never acted on: cursor at 0 for 90 s
+  with the menu shown and focus true; passes on x-boss); it predates B128 (the old code timed out at the same
+  place) and is the same family as `--selftest-ux` phase 2 (B98); (b) PcMenuBench and Display still use
+  `frameCount` as motion inside steps that have their own caps.
 - **The new-game choices step instead of fading** (owner, 2026-12-04, build 020: "when choosing sphere grid and
   music type: it feels like it lags when fading them in and out. fps graph says smooth 60 tho"). Likely cause, not
   yet confirmed: `MessageView.Render` draws a window at 65% opacity while the game opens or closes it (`State` 1
