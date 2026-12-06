@@ -74,6 +74,34 @@ interpolated alone kinks at the triangles' diagonal, a saw-tooth at every trail 
 `--no-game --fx-sandbox --fx-sandbox-smoke` (`FxSandbox`), replays a death with no game, with
 `--fx-sandbox-clip=N`, `--fx-sandbox-bursts=K`, `--fx-sandbox-depth=D` and `--fx-sandbox-follow=K`.
 
+**Placed pyreflies & other scenes (lane B79).** Beside the age-driven death bursts, `PyreSmoke` exposes a lazily
+allocated, zero-GC placed-fly pool (`MaxPlaced = 128`, generational `PlacedFlyHandle`: `SpawnPlaced`, `SeedPlacedTrail`,
+`UpdatePlaced`, `ReleasePlaced`, `ClearPlaced(group)`) that shares the same mesh, ribbon emitter (`EmitRibbon`) and
+untouched shader without altering death-burst telemetry (`Started`, `FromBody`, `Showing`) or the synchronous burst
+fast path when no placed flies live. While placed flies are active, `Build()` defers to `beginCameraRendering`
+(`ClassicCamera`/`SandboxCamera` only, once per frame, skipped while paused unless the camera or fly state changes) so
+callers registered after `PyreSmoke` incur zero frame lag. `Runtime/Look/Fire/OpeningPyreflies.cs` and
+`PyreflyCardTracker.cs` use this to replace the opening campfire scene's three emitters (`znkd06-fp5`, `-fp6`, `-fp17`)
+1:1 per native card, grouping each pyrefly's draws by `(ProgIdx, hi32 = (uint)(draw.Key >> 32))` with a velocity-predicted
+nearest-centre fallback, 1-capture grace, `GameStateView.Alpha` smoothing, and hard-cut clearing.
+
+Survey notes for follow-up pyrefly lanes (not yet enabled beyond `znkd06-fp5/fp6/fp17`):
+- **Never match by bare texture stem (`14592` false-positive warning):** texture stems are PS2 GS VRAM TBP addresses
+  that repeat across unrelated overlays; most overlays carrying TBP `14592` are fire, smoke or explosion sheets, not
+  pyreflies. Always gate on explicit registered `<map>-fp<n>` effect IDs (or full effect context), never bare stem alone.
+- **Cheap field-program reuse (174 pure emitters across 26 maps):** wisp pyreflies appear in two layouts of the same
+  greenish-gold art — map-local 8×4 sprite sheets (18 pure FPs across 5 maps, including 3 additional script-triggered
+  siblings on `znkd06` plus Zanarkand ruins/Bevelle/Macalania-area maps) and the shared battle-effect 8×2 sprite sheet
+  (156 pure FPs across 21 maps, notably the Farplane, Zanarkand Dome, Zanarkand ruins, Cavern of the Stolen Fayth,
+  Macalania Lake/Travel Agency, and Mushroom Rock aftermath). All 174 can reuse `PyreflyCardTracker` + `PyreSmoke`'s
+  placed-fly pool via `<map>-fp<n>` registration once the tracker's texture classifier accepts the 8×2 shared and
+  alternate map-local wisp stems and their companion head cores.
+- **Not cheap (needs per-draw texture-filtered skipping in `EffectDrawView` or distinct art):** 13 mixed field FPs and
+  62 `magic-*` battle overlays combine pyrefly wisps with 3D geometry/DTT/boss-effect draws in the same effect ID, so
+  skipping whole effect IDs would hide non-pyrefly visuals. Distinct ambient effects (Macalania Woods diamond motes,
+  Farplane backdrop ribbon meshes, scrolling aurora curtains, Guadosalam glow orbs) are not wisp cards and need
+  separate treatment.
+
 **A mod's replacement**, in short:
 
 ```csharp
