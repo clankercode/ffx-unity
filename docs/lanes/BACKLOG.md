@@ -800,8 +800,18 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
      too: not a regression.
   7. The bench's GC counter is invalid in this player flavour, so allocation per frame can't be measured with it.
 - **B107 drops-3d, owner 2026-12-06 22:05** ("3D spoils: also show them in Classic? Add the game's 2D item icons
-  beside items (option B)?": "Yes"): after B107 lands, a follow-up lane turns the turning 3D spoils on in Classic too
-  and draws the game's own 2D item icons beside item rows (read at run time from the player's game, never shipped).
+  beside items (option B)?": "Yes"): B107 landed 193e5775 (owner check 105). The follow-up lane turns the turning 3D
+  spoils on in Classic too and draws the game's own 2D item icons beside item rows (read at run time from the
+  player's game, never shipped). Classic is not one flag: `SpoilsModelRules.Enabled` and `Label`
+  (`SpoilsModel.cs:176-190`), the Settings row locked in Classic (`OptionsPanel.cs:341-343`), three tests, the README
+  and the brief. The same lane takes the review's other follow-ups (`.scratch/landed/drops-3d/REVIEW.md`):
+  1. The results screen allocates about 1.4 KB per rendered frame, spoils on or off (`BattleEndView` or the host's
+     frame); `--drops-3d-cost` measures it.
+  2. Captions cut short on tiles under 64 px (six members and six pieces at 16:9 give 52 px): shorter labels or none.
+  3. The resting-camera fallback never ran live (`SpoilsModelStage.cs:246-260`): delete it or force it once in the
+     self-test.
+  4. The layout test is a hand model of the panel (`Spoils3DTests.cs:116-191`) and missed the tray-over-rows bug:
+     test the real panel.
 - **Formation page in the Triangle menu**: lane B117 `formation` (`docs/lanes/briefs/B117-formation.md`), from 23:25.
 - **B91 lua-api-2** (1bf846c4), from its agy review (`.scratch/landed/lua-api-2/REVIEW.md`, 6 fixes):
   1. `ModWindows._images` keeps a mod's textures until the file changes or the host closes: evict them when a mod is
