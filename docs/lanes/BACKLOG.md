@@ -137,6 +137,14 @@ entry, move it into that lane's brief and delete it here.
 
 ## Battle UI
 
+- **B108 weapon-group follow-ups** (landed 7ba63910; review `.scratch/landed/weapon-group/REVIEW.md`, owner check
+  113):
+  - A held weapon the game hides (`+0x1d == 0`, e.g. Wakka's thrown Blitzball) can't be told from a camera-hidden
+    one (`0x12`) while its holder is also camera-hidden: expose `+0x1d` in the native snapshot.
+  - `HiddenLayer` skins with several submeshes recalculate skinning per `DrawRenderer` call
+    (`forceMatrixRecalculationPerRender`); ~0 ms today, recheck if a late fight hides many heavy battlers at once.
+  - `WeaponGroupSelfTest`'s hover step aims at a weapon's box without `--assume-focus`; under B85's pixel-ID picking
+    it should sample a drawn weapon pixel from `BattleTargetOutline`'s ID buffer.
 - **Sensor in battle** (owner, 2026-12-05 20:53: "implement sensor for battle"; "valefor has sensor so can test that
   at the same time", save 51). A character with Sensor (weapon auto-ability, flag `0x8000` in ffx-rust
   `crates/ffx-battle/src/gear.rs`; Valefor has it) sees a targeted fiend's HP and its help text when aiming, as in the

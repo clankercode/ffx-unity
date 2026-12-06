@@ -783,6 +783,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     trials, the Kilika and Besaid temple steps, Kilika woods and the Mi'ihen road: are the floors right now, and do
     carvings (the Kilika emblem) still stand out?
     Result:
+113. **Weapons belong to their holder** (lane B108 `weapon-group`; landed 7ba63910; next build). In battle, the
+    CTB avatars now draw each character's weapon in its current pose, inside the avatar's outline, and the face
+    stays framed as before (a long sword or lance is cut by the edge, not reframed). Target and hover outlines go
+    around the character and weapon as one shape, and hovering or clicking the weapon picks its holder (field hover
+    too). Off-camera battlers keep animating in their avatars, and round bosses such as Sinspawn Geneaux fit their
+    avatar with the outline. Fight with Auron, Kimahri and Lulu (long weapons) and Geneaux in Kilika woods: are the
+    avatars and outlines right?
+    Result:
 
 ## Done
 
