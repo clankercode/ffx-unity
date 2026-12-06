@@ -968,6 +968,17 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
      cloth, CTB portraits' head framing, effects that sample the body, the hand-back.
   Cost to check: retargeting every visible character every frame within the 100 fps budget (Burst jobs, no
   allocations). **Group with:** the speed/animation items (effect textures, 3D objects at speed).
+  **Spec (B132, 2026-12-07):** `docs/superpowers/specs/2026-12-07-animation-layer-design.md`. It recommends
+  canonical rigs with tool-made maps from the game's attachment points (250 of 259 people automatic) and a Burst
+  retarget at the drawn moment (2-7 µs a character); Classic stays `BoneDriver`. It proposes 10 lanes and lists 8
+  questions for the owner; the lanes wait for the owner's approval.
+  **Landed 3aceef3b** (docs only; agy Neon review: land with follow-ups, 5 spec fixes: missed bone readers such as
+  `ActorGroup`, `PortraitBody.Sample`, `LoopSubdivider` and the ragdoll get-up cycle; point counts; GPU lines and
+  the unfinished pose runs qualified; the clip-lag contradiction; lane gating on Q7/Q8, with a default on every
+  question; census, labelling and prototype re-run within 1-5%). Follow-ups: (a) the Echuilles battle bench
+  (save 9, `--battle=9,1,0`) fails "scene did not become ready", and `--selftest-pose` on saves 7 and 22 runs to
+  its 150 s limit on x-boss; (b) FFXU has no content-pack loader yet (design 11.2): decide before lane 7 whether it
+  is its own lane; (c) lane 1 must take left/right from the spec's table (4.5), not the throwaway `label.py`.
 
 ## Remaster look
 
