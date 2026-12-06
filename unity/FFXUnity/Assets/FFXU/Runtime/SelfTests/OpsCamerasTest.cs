@@ -212,7 +212,8 @@ namespace FFXU.Runtime
             // ---- 3. Free: the camera moves, the game is held ----
             _clip?.Start("free", 240);
             modes.Ask(CameraMode.Free);
-            yield return Frames(4);
+            yield return _input.WaitUntil(() => modes.Drawn == CameraMode.Free && Host.Game!.IsPaused, StallSeconds,
+                () => Progress("waiting for Free camera and game pause"));
             long held = State!.Update;
             var cam = StateView3D.ClassicCamera!;
             var from = cam.transform.position;
