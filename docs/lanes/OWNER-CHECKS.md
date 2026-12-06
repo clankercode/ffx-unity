@@ -562,6 +562,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     while, and restore: does everything pick up where it stopped, in sync, with no jump? Is the CPU use low while
     minimized? (Saved play time still counts while minimized; that's a follow-up.)
     Result:
+79. **Characters cost less to pose** (lane B77 `pose-cost`; landed 92730060; in the first build after 061). Nothing
+    should look different: characters, NPCs, cloth and moving map parts are posed as before, by a faster path (a
+    Burst job for the bones, and map parts that didn't move are skipped). Posing fell by 65-70% of its share of an
+    update; Classic Besaid 298 → 330 fps on x-left. Walk Besaid and Luca, watch a cutscene and fight a battle in both
+    looks: does any character, hair, cape or moving map part look wrong, stutter or freeze?
+    Result:
 
 ## Done
 
