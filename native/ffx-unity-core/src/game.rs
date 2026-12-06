@@ -881,6 +881,7 @@ fn run_game(
     crate::world_skip::register(&mut table); // lane N3: the game's world draw, which FFXU never shows
     crate::vfx_cull::register(&mut table); // lane B110: field-effect camera cull bypass for own cameras
     crate::hidden::register(&mut table); // lane B69: the draw's leaves skipped while minimized
+    crate::tex_audit::register(&mut table); // lane B112: only with FFXU_LOG_TEX_SIZES=1
     crate::atel_shadow::register(&mut table); // lane C2: only after ffxu_enable_atel_shadow
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,

@@ -33,6 +33,7 @@ namespace FFXU.Runtime
         internal Setup.LoadLog Log { get; } = new();
         /// <summary>Optional diagnostics hook for map load stages (null outside self-checks).</summary>
         internal static Action<string, string, string>? MapTrace;
+        private static readonly bool LogTexSizes = GameSettings.Flag("log-tex-sizes");
         public bool Open { get; }
         public (int Ready, int Failed, int Waiting) Counts => (_paths.Count, _errors.Count, _pending.Count);
 
@@ -137,8 +138,11 @@ namespace FFXU.Runtime
                 int loadedTextures = 0;
                 for (int i = 0; i < names.Length; i++)
                 {
-                    bool has = import.GetTexture(i) != null;
+                    var tex = import.GetTexture(i);
+                    bool has = tex != null;
                     if (has) loadedTextures++;
+                    if (has && LogTexSizes)
+                        Debug.Log($"ffxu tex-audit: unity classic {kind} {name} tex={names[i]} w={tex!.width} h={tex.height} mips={tex.mipmapCount}");
                     if (names[i] is { } n && Log.Unfinished("texture", n))
                         Log.Note("texture", n, has ? "done" : "failed");
                 }
