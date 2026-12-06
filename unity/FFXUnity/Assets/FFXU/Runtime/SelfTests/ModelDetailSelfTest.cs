@@ -271,7 +271,8 @@ namespace FFXU.Runtime
             UserSettings.Current.HighDetailFieldModels = true;
             ModelDetailSettings.NotifyChanged();
             double waitEnd = Time.realtimeSinceStartupAsDouble + 15.0;
-            while (Time.realtimeSinceStartupAsDouble < waitEnd && world.VisualModelName(tidus.Slot) != "c101")
+            while (Time.realtimeSinceStartupAsDouble < waitEnd
+                && (world.VisualModelName(tidus.Slot) != "c101" || world.ActorModel(tidus.Slot) == null))
                 yield return null;
             yield return null; yield return null;
             string visHigh = world.VisualModelName(tidus.Slot) ?? "";
