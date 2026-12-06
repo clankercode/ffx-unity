@@ -3,6 +3,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 project="$root/unity/FFXUnity"
 scratch="$root/.scratch"
+FFXU_LOCK_COMMAND="$0 $*"
 # shellcheck source=tools/shared.sh
 . "$root/tools/shared.sh"   # $shared: the main tree (the machine-wide Unity lock lives there)
 usage() {

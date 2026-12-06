@@ -13,6 +13,8 @@ set -euo pipefail
 root=$1
 cd "$root"
 . "$repo/tools/shared.sh"
+FFXU_LOCK_COMMAND='hold.sh fixture'
+export FFXU_LOCK_COMMAND
 take_build_lock
 take_unity_lock
 printf 'held\n' > "$tmp/held"
@@ -44,6 +46,7 @@ wait "$waiter"
 (( SECONDS - start >= 2 )) || { echo 'waiter did not wait for the holder'; exit 1; }
 grep -q 'current holders:' "$tmp/waiter.out" || { echo 'no holder report:'; cat "$tmp/waiter.out"; exit 1; }
 grep -q "$tmp/repo" "$tmp/waiter.out" || { echo 'holder worktree missing:'; cat "$tmp/waiter.out"; exit 1; }
+grep -q 'hold.sh fixture' "$tmp/waiter.out" || { echo 'holder command missing:'; cat "$tmp/waiter.out"; exit 1; }
 grep -q 'build.lock' "$tmp/build-lock.log"
 grep -q $'\tqueued\tbuild.lock\t' "$tmp/build-lock.log"
 grep -q $'\tacquired\tbuild.lock\t' "$tmp/build-lock.log"
