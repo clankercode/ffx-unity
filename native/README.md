@@ -163,6 +163,13 @@ headers are the reference for each function and its JSON fields.
   runs on a copy-on-write overlay: the game itself is not touched.
   `ffxu_battler_name` copies one battler's name, still in the game's encoding;
   decode it with `ffxu_decode_text`.
+- `ffxu_formation_state` ([`include/ffx_unity_formation.h`](include/ffx_unity_formation.h),
+  `src/formation.rs`, lane B117) copies the 192-byte `"FXFM"` v1 record of the
+  Triangle-menu Formation page (option menu id 6, `TkMenuCtrlMain` states
+  `0x0a..=0x18`) into a caller-supplied buffer: active/reserve counts, row order
+  (`g_TkMenuPlayers`), cursor and pending first pick (`g_TkMenuMainSwapFrom`/
+  `g_TkMenuMainSwapTo`), per-row `ply_save + 0x2c` join/fix flags, and help
+  bytes. Lock-free and zero-allocation while Formation is closed.
 
 Except for audio pull, call from Unity's main thread. Keep every held result
 read-only and copy it **before the next ABI call**. Strings are UTF-8; output

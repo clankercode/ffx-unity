@@ -425,6 +425,7 @@ impl Game {
         crate::hidden::reset();
         crate::vfx_cull::reset();
         crate::shop::reset();
+        crate::formation::reset();
         true
     }
 
@@ -903,6 +904,8 @@ fn run_game(
     crate::sensor::observe(s);
     // lane B102: active item/weapon shop state, stored before the snapshot it goes with is published
     crate::shop::observe(s);
+    // lane B117: Triangle-menu Formation page state, stored before the snapshot it goes with is published
+    crate::formation::observe(s);
     crate::snapshots::observe(s);
     crate::battle::observe(s);
     crate::texanim::observe(s); // lane B19: the frame each texture animation shows
