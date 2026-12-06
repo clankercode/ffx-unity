@@ -50,6 +50,7 @@ namespace FFXU.Runtime.Looks.Fire
 
         internal static void Install(FireRuntime runtime)
         {
+            if (!BuildFlavor.IsDev) return;
             string? dir = GameSettings.Arg("selftest-torch-bob");
             if (string.IsNullOrEmpty(dir)) return;
             var test = runtime.gameObject.AddComponent<TorchBobSelfTest>();
@@ -487,35 +488,37 @@ namespace FFXU.Runtime.Looks.Fire
         {
             output.Clear();
             var frame = draw.Capture;
+            int vertLimit = Math.Min(frame.Positions.Length, frame.Colours.Length);
             for (int i = 0; i < frame.Draws.Count; i++)
             {
                 var d = frame.Draws[i];
-                if (d.Pass != EffectDrawView.PassMain || d.LineList || d.Vertices < 4 || d.IndexCount < 6) continue;
+                if (d.Pass != EffectDrawView.PassMain || d.LineList || d.Vertices < 4 || d.IndexCount < 6 || d.First < 0 || d.IndexFirst < 0) continue;
                 string? id = draw.IdOf(i);
                 if (id == null || id.IndexOf("-fp", StringComparison.Ordinal) < 0) continue;
                 var look = EffectDrawView.LookOf(d, frame.Blends);
                 bool additive = (d.Flags & 2) != 0 || (look.Dst == BlendMode.One && look.Op == BlendOp.Add);
                 if (!additive) continue;
 
-                int end = Math.Min(d.First + d.Vertices, frame.Positions.Length);
                 Vector3 dMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
                 Vector3 dMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
                 float rSum = 0f, gSum = 0f, bSum = 0f;
                 int valid = 0;
-                for (int v = d.First; v < end; v++)
+                int idxEnd = Math.Min(d.IndexFirst + d.IndexCount, frame.Indices.Length);
+                for (int k = d.IndexFirst; k + 2 < idxEnd; k += 3)
                 {
-                    var p = frame.Positions[v];
-                    if (!EffectDrawView.ValidPoint(p)) continue;
-                    var c = frame.Colours[v];
-                    if (EffectDrawView.Unset(c)) continue;
-                    if (p.x < dMin.x) dMin.x = p.x;
-                    if (p.y < dMin.y) dMin.y = p.y;
-                    if (p.z < dMin.z) dMin.z = p.z;
-                    if (p.x > dMax.x) dMax.x = p.x;
-                    if (p.y > dMax.y) dMax.y = p.y;
-                    if (p.z > dMax.z) dMax.z = p.z;
-                    rSum += c.r; gSum += c.g; bSum += c.b;
-                    valid++;
+                    int i0 = frame.Indices[k], i1 = frame.Indices[k + 1], i2 = frame.Indices[k + 2];
+                    if (i0 == i1 || i1 == i2 || i0 == i2) continue;
+                    if ((uint)i0 >= (uint)d.Vertices || (uint)i1 >= (uint)d.Vertices || (uint)i2 >= (uint)d.Vertices) continue;
+                    int v0 = d.First + i0, v1 = d.First + i1, v2 = d.First + i2;
+                    if ((uint)v0 >= (uint)vertLimit || (uint)v1 >= (uint)vertLimit || (uint)v2 >= (uint)vertLimit) continue;
+                    var p0 = frame.Positions[v0]; var p1 = frame.Positions[v1]; var p2 = frame.Positions[v2];
+                    if (!EffectDrawView.ValidPoint(p0) || !EffectDrawView.ValidPoint(p1) || !EffectDrawView.ValidPoint(p2)) continue;
+                    if (Vector3.Cross(p1 - p0, p2 - p0).sqrMagnitude <= 1e-8f) continue;
+                    var c0 = frame.Colours[v0]; var c1 = frame.Colours[v1]; var c2 = frame.Colours[v2];
+                    if (EffectDrawView.Unset(c0) || EffectDrawView.Unset(c1) || EffectDrawView.Unset(c2)) continue;
+                    AccumulateRawVertex(p0, c0, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref valid);
+                    AccumulateRawVertex(p1, c1, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref valid);
+                    AccumulateRawVertex(p2, c2, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref valid);
                 }
                 if (valid < 3) continue;
                 float r = rSum / valid, g = gSum / valid, b = bSum / valid;
@@ -538,6 +541,20 @@ namespace FFXU.Runtime.Looks.Fire
                     output[idx] = bk;
                 }
             }
+        }
+
+        private static void AccumulateRawVertex(in Vector3 p, in Color c,
+            ref Vector3 dMin, ref Vector3 dMax,
+            ref float rSum, ref float gSum, ref float bSum, ref int valid)
+        {
+            if (p.x < dMin.x) dMin.x = p.x;
+            if (p.y < dMin.y) dMin.y = p.y;
+            if (p.z < dMin.z) dMin.z = p.z;
+            if (p.x > dMax.x) dMax.x = p.x;
+            if (p.y > dMax.y) dMax.y = p.y;
+            if (p.z > dMax.z) dMax.z = p.z;
+            rSum += c.r; gSum += c.g; bSum += c.b;
+            valid++;
         }
 
         private static void DumpCaptureDraws(EffectDrawView draw, string path, FFXU.Api.Snapshot snap)
