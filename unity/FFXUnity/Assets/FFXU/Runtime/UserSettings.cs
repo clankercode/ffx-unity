@@ -13,6 +13,22 @@ namespace FFXU.Runtime
     {
         private static UserSettings _current;
         public static UserSettings Current => _current ??= Load(Paths.Data);
+
+#if UNITY_EDITOR
+        /// <summary>
+        /// Set by the EditMode assembly's SetUpFixture. While set, <see cref="Save"/> refuses the machine's real data
+        /// folder and any other non-temp folder, so a test can never write the developer's settings.
+        /// </summary>
+        internal static bool RealDataGuard { get; set; }
+
+        /// <summary>Tests: forget the loaded settings and the automated-run flag (the next read starts from defaults).</summary>
+        internal static void ResetForTest()
+        {
+            _current = null;
+            _automated = null;
+        }
+#endif
+
         internal static UserSettings Effective() => Current.WithOverrides(GameSettings.Arg, GameSettings.Flag, Automated);
 
         /// <summary>
@@ -260,6 +276,9 @@ namespace FFXU.Runtime
 
         public void Save(string directory)
         {
+#if UNITY_EDITOR
+            GuardTestSave(directory);
+#endif
             Clamp();
             Directory.CreateDirectory(directory);
             string path = Path.Combine(directory, "settings.json");
@@ -268,6 +287,26 @@ namespace FFXU.Runtime
             if (File.Exists(path)) File.Replace(temporary, path, null);
             else File.Move(temporary, path);
         }
+
+#if UNITY_EDITOR
+        /// <summary>
+        /// Under the EditMode test runner (the assembly fixture sets <see cref="RealDataGuard"/>), a save must stay in a
+        /// temp folder. A test that reaches the real settings is the bug this lane fixed; fail loudly instead.
+        /// </summary>
+        private static void GuardTestSave(string directory)
+        {
+            if (!RealDataGuard) return;
+            if (!Paths.IsTemporary(Paths.Data))
+                throw new InvalidOperationException(
+                    "ffx: a test tried to save settings while Paths.Data is not a temp folder (" + Paths.Data + ")");
+            if (!string.IsNullOrWhiteSpace(directory) && Paths.IsInside(directory, Paths.RealData))
+                throw new InvalidOperationException(
+                    "ffx: a test tried to write the machine's real data folder (" + Paths.RealData + ")");
+            if (!Paths.IsTemporary(directory))
+                throw new InvalidOperationException(
+                    "ffx: a test tried to save settings outside a temp folder (" + directory + ")");
+        }
+#endif
 
         public UserSettings WithOverrides(Func<string, string> arg, Func<string, bool> flag, bool automated = false)
         {
