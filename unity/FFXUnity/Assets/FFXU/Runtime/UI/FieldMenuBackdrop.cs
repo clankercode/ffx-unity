@@ -11,22 +11,24 @@ namespace FFXU.Runtime.UI
     /// windows. The game's windows and text stay sharp on top. The Classic look keeps the game's plain menu.
     /// <para>
     /// The Esc menu opened over the field menu takes the backdrop over: this one stops and hides, so there is one
-    /// backdrop, not two stacked. Shops, name entry and the sphere grid's board are not the field menu and keep their
-    /// own look; the battle results screen (<see cref="BattleEndView"/>, lane B50) owns its own
-    /// <see cref="PcMenuBackdrop"/> over its captured frame and stays excluded here.
+    /// backdrop, not two stacked. Shops (slots 0xc and 0xd, lane B102) share this backdrop in the Remastered look.
+    /// Name entry and the sphere grid's board are not the field menu and keep their own look; the battle results
+    /// screen (<see cref="BattleEndView"/>, lane B50) owns its own <see cref="PcMenuBackdrop"/> over its captured
+    /// frame and stays excluded here.
     /// </para>
     /// </summary>
     internal sealed class FieldMenuBackdrop : System.IDisposable
     {
         /// <summary>
-        /// The menu slots (bits of <c>MainMask</c>, the game's active menu mask) that are not the field menu's: the
-        /// weapon and item shops (slots 0xc and 0xd, bits 0x1000 and 0x2000), name entry (0xe, 0x4000), the game's save
-        /// and load menus (0xf and 0x10, bits 0x8000 and 0x10000: menu modes 0x200000 and 0x100000), the battle results
-        /// (0x11, 0x20000), the sphere grid's board (0x13, 0x80000) and menu mode 0x800000's own slot (0x16, bit
-        /// 0x400000). Slots from ffx-rust's <c>tk_menu_main_open_mode</c>. Any of them up keeps the backdrop off, even
-        /// with a field menu bit beside it (menu mode 0x80000 registers the main window's slot 0 beside name entry's).
+        /// The menu slots (bits of <c>MainMask</c>, the game's active menu mask) that do not use the field menu
+        /// backdrop: name entry (0xe, 0x4000), the game's save and load menus (0xf and 0x10, bits 0x8000 and 0x10000:
+        /// menu modes 0x200000 and 0x100000), the battle results (0x11, 0x20000), the sphere grid's board (0x13,
+        /// 0x80000) and menu mode 0x800000's own slot (0x16, bit 0x400000). Slots from ffx-rust's
+        /// <c>tk_menu_main_open_mode</c>. Weapon and item shops (0xc and 0xd, bits 0x1000 and 0x2000, lane B102) use
+        /// this backdrop in Remastered look. Any excluded slot keeps the backdrop off, even with a field menu bit
+        /// beside it (menu mode 0x80000 registers the main window's slot 0 beside name entry's).
         /// </summary>
-        internal const uint OtherSlots = (1u << 0xc) | (1u << 0xd) | (1u << 0xe) | (1u << 0xf) | (1u << 0x10) | (1u << 0x11)
+        internal const uint OtherSlots = (1u << 0xe) | (1u << 0xf) | (1u << 0x10) | (1u << 0x11)
             | (1u << 0x13) | (1u << 0x16);
         private static readonly Translate OnScreen = new Translate(0, 0), OffScreen = new Translate(-100000, 0);
         private readonly VisualElement _layer;
