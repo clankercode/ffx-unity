@@ -13,15 +13,23 @@ core only knows the Mods page's rows and two settings.
 
 ## A mod on disk
 
-A mod is a folder in `<data>/mods/` (the data folder FFXU already uses; Settings › Mods › Mods folder opens it):
+A mod is a folder in `<data>/mods/` (the data folder FFXU already uses; Settings › Mods › Mods folder opens it).
+A mod may have Lua scripts, replacement game files under `files/`, or both:
 
 ```
 <data>/mods/hello-ffxu/
   mod.toml       what the mod is
-  main.lua       its entry script
+  main.lua       its entry script (optional when files/ is present)
+  files/         optional: game files by archive path (ffx_ps2/..., ffx_data/...)
   settings.toml  optional: the player's own settings for it
   lib/util.lua   optional: more scripts, for require("lib.util")
 ```
+
+Game files under `files/` are mounted at boot through ffx-rust's file mod hook (`ffx_host::mods::setup`), respecting the
+same on/off switches as Lua mods (Settings › Mods, `--no-mods`, `--mods`, `--mods-dir=`, and automated runs off by
+default). Files read on each map or battle load (monster files `battle/mon/_mNNN/mNNN.bin`, formation files
+`battle/btl/<field>_<id>/<field>_<id>.bin`, field scripts) apply on the next load; files read once at boot (`btl.bin`,
+kernel tables like `monster1.bin`–`3.bin`) take effect on the next start.
 
 `mod.toml` is a TOML subset: strings, whole numbers, decimals, true/false, arrays and `[tables]`. It has no inline
 tables, multi-line strings or `[[arrays of tables]]`.
@@ -30,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 2; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 3; a higher number is refused)
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
 keep_store = false       # optional (API 2): save ffxu.store beside settings.json, read at the next start
@@ -94,7 +102,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (2) |
+| `ffxu.api` | 1 | the API version this FFXU runs (3) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -284,6 +292,20 @@ end)
 won, fled and lost, the gil they brought and the last result, a Reset button, and in battle an HP bar over each enemy
 Sensor or Scan has shown. H shows or hides it. Its totals live in `ffxu.store` (`keep_store`), so editing its
 `main.lua` while the game runs reloads it with the counts intact. Turn it on in Settings › Mods.
+
+## API version 3
+
+`api = 3` in `mod.toml` (lane B134). Everything in API 1 and 2 stays; adds the read-only `ffxu.data` table so a
+hot-reloadable script or content pack can inspect monster data and register live file overrides within the sandbox.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.data.monster(id)` | read-only table for monster `id` (`0..1000`): `id`, `code`, `name`, `scan`, `model`, `stats`, `elements`, `statuses`, `spoils`; returns `nil, reason` if unavailable |
+| `ffxu.data.override_file(archive_path, relative_path)` | registers a live file override from a file inside the mod's own folder (symlinks escaping the folder and `..` are refused; 64 overrides per mod at most); returns `true`, or `false, reason` |
+| `ffxu.data.clear_override(archive_path)` | removes one live file override registered by this mod; returns `true` if one was removed |
+
+Live file overrides registered through `ffxu.data.override_file` apply on the next map or battle load (files read once at
+boot still require a restart) and are automatically cleared when the mod reloads, stops, or errors.
 
 ## Live reload
 

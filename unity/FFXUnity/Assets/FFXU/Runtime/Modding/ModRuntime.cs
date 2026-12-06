@@ -801,6 +801,25 @@ namespace FFXU.Modding
 
         public void ReleaseKeys(string modId) => ModKeys.Release(modId);
 
+        public string ReadMonsterJson(int id)
+        {
+            string gameDir = GameHost.Instance?.GameDirectory ?? Paths.Game;
+            if (string.IsNullOrEmpty(gameDir)) return null;
+            string lang = UserSettings.Effective().TextLanguage;
+            if (string.IsNullOrWhiteSpace(lang)) lang = "en";
+            try { return FfxGame.EditorMonsterGet(gameDir, Folder, lang, id); }
+            catch (Exception) { return null; }
+        }
+
+        public string RegisterFileOverride(string modId, string archivePath, string hostPath) =>
+            FfxGame.ModOverrideFile(modId, archivePath, hostPath);
+
+        public bool ClearFileOverride(string modId, string archivePath) =>
+            FfxGame.ModClearOverride(modId, archivePath);
+
+        public void ClearFileOverrides(string modId) =>
+            FfxGame.ModClearOwnerOverrides(modId);
+
         public string RequestSpeed(double speed)
         {
             if (GameHost.Instance?.Game is not { } game) return "the game is not running";
