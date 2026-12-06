@@ -1217,6 +1217,16 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Classic's faint smoky wisps: a softer `WreckageFire` look; (2) `bsyt05` program 1 (`fp2`) is a flat ring: decide
   hide-only or drop it from the catalogue; (3) warm-textured programs not in the catalogue to triage: `sins06` p0/8,
   `bika04` p13, `klyt09` p2, `klyt10` p13/14/28.
+  **(1)-(3) done by B131 `fire-looks`, landed e1ac6220** (owner check 127; Opus review: land with follow-ups, 1 fix:
+  the hero campfire's look settles once; `.scratch/landed/fire-looks/REVIEW.md`): one strength rule from each
+  fire's measured Classic draws (luminance error 0.320 → 0.070 over 61 rules, 248 fires); `bsyt05` p1-p3 dropped
+  (the wall sconces show again); all 7 warm programs excluded after a look in Classic. Left: (a) the rule reads
+  mean vertex colour, before the texture and stacked additive quads, so the Kilika temple (`klyt05`), Besaid
+  (`bsyt04`/`bsyt05`) and Remiem (`nagi06`, intensity 0.35) fires are now dimmer than the game, and the census
+  can't see it (it compares vertex colour with the shader profile): measure the screen instead; (b) the faint-wisp
+  smoke term adds smoke where Classic has none (`bjyt08`, `nagi06`): revisit after (a), still one rule; (c) owner:
+  should Remiem's fire stay blue-violet as in Classic (drawn orange now)?; (d) nit: `DetectExtraFires` guesses peak
+  (mean × 1.6) and flicker (0.08).
 - **Fires, after B110 `kilika-road` landed 665d66dc** (owner check 106; agy review: land with follow-ups, 5 fixes;
   `.scratch/landed/kilika-road/REVIEW.md`). Fires now follow the game's own fire table (`g_FpData`) one for one, but
   the catalogue is a hand-typed list: 78 rules in 41 rooms, 68 with their own `scaleMul` and 50 with their own

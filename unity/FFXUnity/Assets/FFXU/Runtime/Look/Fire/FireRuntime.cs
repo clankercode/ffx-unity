@@ -41,7 +41,11 @@ namespace FFXU.Runtime.Looks.Fire
         private const int MeasuredWindowSize = 9;
         private const int MeasuredPoolCapacity = 64;
 
-        private sealed class MeasuredSlot
+        /// <summary>
+        /// Lane B122/B131: one fire's settling Classic-draw samples (median of the latest window, locked after
+        /// <see cref="MeasuredSettleSamples"/>). Also used by <see cref="FireReplacement"/> for the hero campfire.
+        /// </summary>
+        internal sealed class MeasuredSlot
         {
             public readonly float[] Radius = new float[MeasuredSettleSamples];
             public readonly float[] Height = new float[MeasuredSettleSamples];
@@ -49,12 +53,25 @@ namespace FFXU.Runtime.Looks.Fire
             public readonly float[] RawHoriz = new float[MeasuredSettleSamples];
             public readonly float[] RawSpanY = new float[MeasuredSettleSamples];
             public readonly float[] RawMinY = new float[MeasuredSettleSamples];
+            public readonly float[] MeanLum = new float[MeasuredSettleSamples];
+            public readonly float[] PeakLum = new float[MeasuredSettleSamples];
+            public readonly float[] Opacity = new float[MeasuredSettleSamples];
+            public readonly float[] ColorR = new float[MeasuredSettleSamples];
+            public readonly float[] ColorG = new float[MeasuredSettleSamples];
+            public readonly float[] ColorB = new float[MeasuredSettleSamples];
+            public readonly float[] Warmth = new float[MeasuredSettleSamples];
+            public readonly float[] SmokeShare = new float[MeasuredSettleSamples];
+            public readonly float[] Aspect = new float[MeasuredSettleSamples];
+            public readonly float[] FlameQuads = new float[MeasuredSettleSamples];
+            public readonly float[] SmokeQuads = new float[MeasuredSettleSamples];
             public int SampleCount;
+            public bool AnyLook;
             public FireMeasuredSize Current;
 
             public void Reset()
             {
                 SampleCount = 0;
+                AnyLook = false;
                 Current = default;
             }
 
@@ -68,17 +85,49 @@ namespace FFXU.Runtime.Looks.Fire
                 RawHoriz[n] = s.RawHoriz;
                 RawSpanY[n] = s.RawSpanY;
                 RawMinY[n] = s.RawMinY;
+                if (s.HasLook) AnyLook = true;
+                MeanLum[n] = s.Look.MeanLum;
+                PeakLum[n] = s.Look.PeakLum;
+                Opacity[n] = s.Look.Opacity;
+                ColorR[n] = s.Look.ColorR;
+                ColorG[n] = s.Look.ColorG;
+                ColorB[n] = s.Look.ColorB;
+                Warmth[n] = s.Look.Warmth;
+                SmokeShare[n] = s.Look.SmokeShare;
+                Aspect[n] = s.Look.Aspect;
+                FlameQuads[n] = s.Look.FlameQuads;
+                SmokeQuads[n] = s.Look.SmokeQuads;
+
                 // Median over the most recent MeasuredWindowSize samples (second half once settled, ignoring spawn ramp-up).
                 int start = SampleCount > MeasuredWindowSize ? SampleCount - MeasuredWindowSize : 0;
                 int count = SampleCount - start;
+                float rawHorizMed = MedianOf(RawHoriz, start, count, scratch);
+                float rawSpanYMed = MedianOf(RawSpanY, start, count, scratch);
                 Current = new FireMeasuredSize
                 {
                     Radius = MedianOf(Radius, start, count, scratch),
                     Height = MedianOf(Height, start, count, scratch),
                     OffsetY = MedianOf(OffsetY, start, count, scratch),
-                    RawHoriz = MedianOf(RawHoriz, start, count, scratch),
-                    RawSpanY = MedianOf(RawSpanY, start, count, scratch),
+                    RawHoriz = rawHorizMed,
+                    RawSpanY = rawSpanYMed,
                     RawMinY = MedianOf(RawMinY, start, count, scratch),
+                    HasLook = AnyLook,
+                    Look = AnyLook ? new FireLookMetrics
+                    {
+                        MeanLum = MedianOf(MeanLum, start, count, scratch),
+                        PeakLum = MedianOf(PeakLum, start, count, scratch),
+                        Opacity = MedianOf(Opacity, start, count, scratch),
+                        ColorR = MedianOf(ColorR, start, count, scratch),
+                        ColorG = MedianOf(ColorG, start, count, scratch),
+                        ColorB = MedianOf(ColorB, start, count, scratch),
+                        Warmth = MedianOf(Warmth, start, count, scratch),
+                        SmokeShare = MedianOf(SmokeShare, start, count, scratch),
+                        Flicker = CoefficientOfVariation(MeanLum, start, count),
+                        HeightFlicker = CoefficientOfVariation(RawSpanY, start, count),
+                        Aspect = MedianOf(Aspect, start, count, scratch),
+                        FlameQuads = Mathf.RoundToInt(MedianOf(FlameQuads, start, count, scratch)),
+                        SmokeQuads = Mathf.RoundToInt(MedianOf(SmokeQuads, start, count, scratch)),
+                    } : default,
                 };
             }
 
@@ -86,6 +135,22 @@ namespace FFXU.Runtime.Looks.Fire
             {
                 for (int i = 0; i < count; i++) scratch[i] = src[start + i];
                 return FireDetector.MedianInPlace(scratch, count);
+            }
+
+            private static float CoefficientOfVariation(float[] src, int start, int count)
+            {
+                if (count < 2) return 0f;
+                float sum = 0f;
+                for (int i = 0; i < count; i++) sum += src[start + i];
+                float mean = sum / count;
+                if (mean <= 1e-4f) return 0f;
+                float varSum = 0f;
+                for (int i = 0; i < count; i++)
+                {
+                    float d = src[start + i] - mean;
+                    varSum += d * d;
+                }
+                return Mathf.Sqrt(varSum / count) / mean;
             }
         }
 
@@ -96,6 +161,8 @@ namespace FFXU.Runtime.Looks.Fire
             public float OffsetYPerSy;
             public float RawHorizPerSxz;
             public float RawSpanYPerSy;
+            public FireLookMetrics Look;
+            public bool HasLook;
             public bool Locked;
         }
 
@@ -471,6 +538,8 @@ namespace FFXU.Runtime.Looks.Fire
                         OffsetYPerSy = slot.Current.OffsetY / sY,
                         RawHorizPerSxz = slot.Current.RawHoriz / sXZ,
                         RawSpanYPerSy = slot.Current.RawSpanY / sY,
+                        Look = slot.Current.Look,
+                        HasLook = slot.Current.HasLook,
                         Locked = lockedNow,
                     };
                 }
@@ -494,6 +563,8 @@ namespace FFXU.Runtime.Looks.Fire
                     RawHoriz = prog.RawHorizPerSxz * sXZ,
                     RawSpanY = prog.RawSpanYPerSy * sY,
                     RawMinY = e.Pos.y + prog.OffsetYPerSy * sY,
+                    Look = prog.Look,
+                    HasLook = prog.HasLook,
                 };
                 return true;
             }
@@ -502,8 +573,8 @@ namespace FFXU.Runtime.Looks.Fire
             return false;
         }
 
-        /// <summary>Lane B122: reads the current Classic-draw measurement for <paramref name="entryIndex"/> (census/tests).</summary>
-        internal bool TryGetMeasuredSize(ushort entryIndex, out FireMeasuredSize size, out int samples)
+        /// <summary>Lane B122/B131: reads the current Classic-draw measurement for <paramref name="entryIndex"/> (with prog-sibling fallback for culled entries).</summary>
+        internal bool TryGetMeasuredSize(ushort entryIndex, out FireMeasuredSize size, out int samples, ushort progIndex = ushort.MaxValue, in FpEntry entry = default)
         {
             if (_measuredByEntry.TryGetValue(entryIndex, out int slotIdx))
             {
@@ -514,6 +585,24 @@ namespace FFXU.Runtime.Looks.Fire
                     samples = slot.SampleCount;
                     return true;
                 }
+            }
+            if (progIndex != ushort.MaxValue && _measuredByProg.TryGetValue(progIndex, out var prog))
+            {
+                float sXZ = Mathf.Max(0.02f, (Mathf.Abs(entry.Scale.x) + Mathf.Abs(entry.Scale.z)) * 0.5f);
+                float sY = Mathf.Max(0.02f, Mathf.Abs(entry.Scale.y));
+                size = new FireMeasuredSize
+                {
+                    Radius = prog.RadiusPerSxz * sXZ,
+                    Height = prog.HeightPerSy * sY,
+                    OffsetY = prog.OffsetYPerSy * sY,
+                    RawHoriz = prog.RawHorizPerSxz * sXZ,
+                    RawSpanY = prog.RawSpanYPerSy * sY,
+                    RawMinY = entry.Pos.y + prog.OffsetYPerSy * sY,
+                    Look = prog.Look,
+                    HasLook = prog.HasLook,
+                };
+                samples = 0;
+                return true;
             }
             size = default;
             samples = 0;
