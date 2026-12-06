@@ -110,9 +110,10 @@ _lock_drop_owner() {
 # covers jobs started before this logging existed. One process can hold a lock through several inherited fds:
 # list each PID once.
 print_lock_holders() {
-    local prefix=$1 now pid start acquired worktree command owner slot path seen=" "
+    local prefix=$1 now pid start acquired worktree command owner slot path seen=" " i
     now=$(date +%s)
-    for owner in "$shared/.scratch/${prefix}".*.owner; do
+    for ((i=1; i<=FFXU_BUILD_SLOTS; i++)); do
+        owner=$shared/.scratch/${prefix}.${i}.owner
         [[ -f $owner ]] || continue
         {
             read -r pid; read -r start; read -r acquired; read -r worktree; read -r command
@@ -124,8 +125,10 @@ print_lock_holders() {
     command -v lslocks >/dev/null 2>&1 || return 0
     while read -r pid path; do
         [[ $pid =~ ^[0-9]+$ && $path == "$shared/.scratch/${prefix}".* ]] || continue
+        slot=${path##*.}
+        [[ $slot =~ ^[0-9]+$ && $slot -le $FFXU_BUILD_SLOTS ]] || continue
         [[ $seen == *" $pid "* ]] && continue
-        slot=${path##*.}; owner=$shared/.scratch/${prefix}.${slot}.owner
+        owner=$shared/.scratch/${prefix}.${slot}.owner
         [[ -f $owner ]] && continue
         worktree=$(readlink -- "/proc/$pid/cwd" 2>/dev/null || printf '?')
         command=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | sed -E 's/(-accessToken|-hubSessionId)(=| )[^ ]+/\1\2[redacted]/g')
