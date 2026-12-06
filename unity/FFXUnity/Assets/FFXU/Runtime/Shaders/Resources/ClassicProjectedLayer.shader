@@ -56,6 +56,7 @@ Shader "FFXU/Classic/ProjectedLayer"
             #pragma vertex Vert
             #pragma fragment Frag
             #pragma target 3.5
+            #pragma multi_compile_fragment _ FFXU_SHADOWS // lane B114: real-time shadows on 3D projected layers (Remastered)
 
             #define FFX_PROJECTEDLAYER 1
             #include "../ClassicSurface.hlsl"
