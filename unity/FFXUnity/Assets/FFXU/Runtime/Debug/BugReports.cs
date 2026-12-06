@@ -629,7 +629,7 @@ namespace FFXU.Runtime
             _shown = true;
             _boxAt = Time.frameCount;
             Stage("box");
-            OptionsPanel.Move(_box!, true);
+            OptionsPanel.Move(_layer!, true);
             _layer!.pickingMode = PickingMode.Position;
             _input!.SetValueWithoutNotify("");
             _input.Focus();
@@ -658,7 +658,7 @@ namespace FFXU.Runtime
             _input.RegisterCallback<KeyDownEvent>(BoxKeys, TrickleDown.TrickleDown);
             _box.Add(_input);
             Ui.Label(_box, "pc-report-help", "[Ctrl+Enter] Save report      [Esc] Cancel");
-            OptionsPanel.Move(_box, false);
+            OptionsPanel.Move(_layer, false);
             return true;
         }
 
@@ -714,9 +714,12 @@ namespace FFXU.Runtime
 
         private void Release()
         {
-            if (_box != null) OptionsPanel.Move(_box, false);
+            if (_layer != null)
+            {
+                OptionsPanel.Move(_layer, false);
+                _layer.pickingMode = PickingMode.Ignore;
+            }
             _input?.Blur();
-            if (_layer != null) _layer.pickingMode = PickingMode.Ignore;
             if (GameHost.Instance is { } host)
             {
                 if (_held) host.HoldPause(PauseOwner, false);
