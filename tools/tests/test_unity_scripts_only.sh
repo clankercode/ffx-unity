@@ -71,6 +71,15 @@ status=0
 try_scripts_only_build > "$tmp/asset.out" || status=$?
 [[ $status == 75 && $scripts_only_reason == *'assets, asmdefs, packages or project settings changed'* ]]
 
+# A player built with FFXU_BACKEND=il2cpp (ProjectSettings stays Mono) is never taken for a Mono build.
+player_full_inputs_hash() { echo full; }
+FFXU_BACKEND=il2cpp write_player_build_state full scripts-new
+status=0
+try_scripts_only_build > "$tmp/il2cpp.out" || status=$?
+[[ $status == 75 && $scripts_only_reason == *'only the Mono backend'* ]]
+grep -q '^ffxu-backend il2cpp$' "$(player_state_file)"
+write_player_build_state full scripts-new
+
 # Real compiler errors are returned, not hidden by a fallback.
 player_full_inputs_hash() { echo full; }
 source_cs_hash() { echo scripts-newer; }
