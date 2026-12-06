@@ -31,6 +31,7 @@ namespace FFXU.Runtime.Setup
         private LoadingView? _view;
         private PanelSettings? _settings;
         private readonly ShowcaseMemory _memory = new();
+        private readonly LoadingWaitRule _waitRule = new();
         private bool _off;
         private int _nextNote;
         private Func<int, string>? _weaponOf;
@@ -115,8 +116,16 @@ namespace FFXU.Runtime.Setup
                 _nextNote = Time.frameCount + 30;
                 _memory.Note(snapshot.Actors, _weaponOf ??= Weapon);
             }
-            bool waiting = !shown && MapPrefetch.IsMapLevel(level) && SetupFlow.Instance is not { Covering: true }
-                && MovieView.Instance is not { PictureVisible: true };
+            bool resultsCovering = snapshot.Menus.BattleEnd.Open
+                || Ui.Instance?.Battle?.End is { Covering: true };
+            bool waiting = _waitRule.ShouldWait(
+                world.MapLevel,
+                level,
+                MapPrefetch.IsMapLevel(level),
+                snapshot.World.Battle,
+                resultsCovering,
+                SetupFlow.Instance is { Covering: true },
+                MovieView.Instance is { PictureVisible: true });
             // Build during play too, so the next showcase can be instantiated before a wait begins.
             if (_view == null) { if (!waiting && !shown) return; Build(); }
             _view!.Tick(waiting, Time.realtimeSinceStartupAsDouble, world.Library, _memory);
