@@ -63,6 +63,27 @@ namespace FFXU.Runtime.Looks.Fire
         internal const float MeasuredHeightFactor = 0.65f;
         /// <summary>Lane B122: vertical base inset as a fraction of Classic draw spanY (clears bottom billboard skirt).</summary>
         internal const float MeasuredBaseFraction = 0.18f;
+        // Lane B122: named thresholds for MeasureCataloguedFire (one shared rule across every room).
+        private const float MeasureMinAlpha = 0.05f;             // skips near-invisible heat shimmer / faded particles
+        private const float MeasureWarmMinR = 0.30f;             // rejects dark smoke and dim neutral puffs
+        private const float MeasureWarmRedOverBlue = 1.20f;      // warm orange/amber bias over blue
+        private const float MeasureWarmMaxGreenOverRed = 1.15f;  // excludes green/cyan flames and halos
+        private const float MeasureOversizedHaloMaxAspect = 1.10f; // single-quad glow wider than MaxFlameHoriz and squat
+        private const float MeasureFlatRingMinHoriz = 30f;       // room-wide flat ring/floor glow width floor
+        private const float MeasureFlatRingMaxAspect = 1f / 3f;  // room-wide flat ring/floor glow height/width cap
+        private const float MeasureDisplacedMinDist = 6f;        // single-quad camera-projected lens flare offset floor
+        private const float MeasureDisplacedHorizRatio = 0.75f;  // single-quad flare offset vs its own horizontal span
+        private const float MeasureRelativeHaloMinHoriz = 0.1f;  // ignores degenerate single-quad reference draws
+        private const float MeasureRelativeHaloRatio = 2.0f;     // wide ambient halo vs smallest co-located single-quad flame
+        private const float MeasureRelativeHaloMaxAspect = 1.35f; // ambient halo stays squatter than a tall flame column
+        private const float MeasureCoreMinXZ = 2.5f;             // minimum horizontal core radius when trimming sparks
+        private const float MeasureCoreMedRatioXZ = 2.5f;        // horizontal spark trim multiplier on median core distance
+        private const float MeasureCoreMinY = 6.0f;              // minimum vertical core half-span when trimming sparks
+        private const float MeasureCoreMedRatioY = 3.0f;         // vertical spark trim multiplier on median vertical distance
+        private const float MeasureMinValidSpan = 0.05f;         // rejects collapsed zero-size draws
+        private const float MeasureCollapsedAxis = 0.25f;        // edge-on quad axis floor before aspect fallback
+        private const float MeasureFallbackWidthRatio = 0.45f;   // width/height ratio if horizontal axis collapsed edge-on
+        private const float MeasureFallbackHeightRatio = 1.4f;   // height/width ratio if vertical axis collapsed flat
         /// <summary>
         /// The most fires taken in one room (lane B65: Kilika temple, klyt05; lane B97: Kilika dock, ptkl01, 15 torches;
         /// lane B110: raised to 32 so big rooms such as Kilika temple courtyard, klyt03, with 16 braziers never crowd
@@ -271,11 +292,12 @@ namespace FFXU.Runtime.Looks.Fire
                 float offZ = dcz - entryPos.z;
                 float offXZ = Mathf.Sqrt(offX * offX + offZ * offZ);
 
-                bool visible = a >= 0.05f;
-                bool warm = r >= 0.30f && r > b * 1.20f && g <= r * 1.15f;
+                bool visible = a >= MeasureMinAlpha;
+                bool warm = r >= MeasureWarmMinR && r > b * MeasureWarmRedOverBlue && g <= r * MeasureWarmMaxGreenOverRed;
                 bool multiQuad = d.Vertices > 4;
-                bool halo = dHoriz > 64f && spanY < dHoriz * 1.10f;
-                bool displacedSingle = !multiQuad && offXZ > Mathf.Max(6f, dHoriz * 0.75f);
+                bool halo = (!multiQuad && dHoriz > MaxFlameHoriz && spanY < dHoriz * MeasureOversizedHaloMaxAspect)
+                    || (dHoriz > MeasureFlatRingMinHoriz && spanY < dHoriz * MeasureFlatRingMaxAspect);
+                bool displacedSingle = !multiQuad && offXZ > Mathf.Max(MeasureDisplacedMinDist, dHoriz * MeasureDisplacedHorizRatio);
 
                 MeasureDraws[drawCount++] = new FireDrawStat
                 {
@@ -291,7 +313,7 @@ namespace FFXU.Runtime.Looks.Fire
                     SpanY = spanY,
                 };
 
-                if (!multiQuad && visible && !halo && !displacedSingle && dHoriz > 0.1f)
+                if (!multiQuad && visible && !halo && !displacedSingle && dHoriz > MeasureRelativeHaloMinHoriz)
                 {
                     if (dHoriz < minSingleAnyHoriz) minSingleAnyHoriz = dHoriz;
                     if (additive && dHoriz < minSingleAddHoriz) minSingleAddHoriz = dHoriz;
@@ -311,7 +333,7 @@ namespace FFXU.Runtime.Looks.Fire
             {
                 var st = MeasureDraws[di];
                 if (!st.MultiQuad && singleRefHoriz < float.MaxValue
-                    && st.DHoriz > singleRefHoriz * 2.0f && st.SpanY < st.DHoriz * 1.35f)
+                    && st.DHoriz > singleRefHoriz * MeasureRelativeHaloRatio && st.SpanY < st.DHoriz * MeasureRelativeHaloMaxAspect)
                 {
                     st.RelativeHalo = true;
                     MeasureDraws[di] = st;
@@ -376,6 +398,24 @@ namespace FFXU.Runtime.Looks.Fire
                         triCount++;
                     }
                 }
+                else if (!d.LineList && d.Vertices >= 3)
+                {
+                    int end = Math.Min(d.First + d.Vertices, vertLimit);
+                    for (int v = d.First; v + 2 < end && triCount < MaxMeasureTris; v += 3)
+                    {
+                        var p0 = frame.Positions[v]; var p1 = frame.Positions[v + 1]; var p2 = frame.Positions[v + 2];
+                        if (!ValidMeasurePoint(p0) || !ValidMeasurePoint(p1) || !ValidMeasurePoint(p2)) continue;
+                        if (Vector3.Cross(p1 - p0, p2 - p0).sqrMagnitude <= 1e-8f) continue;
+                        if (EffectDrawView.Unset(frame.Colours[v]) || EffectDrawView.Unset(frame.Colours[v + 1]) || EffectDrawView.Unset(frame.Colours[v + 2])) continue;
+                        MeasureP0[triCount] = p0;
+                        MeasureP1[triCount] = p1;
+                        MeasureP2[triCount] = p2;
+                        MeasureCx[triCount] = (p0.x + p1.x + p2.x) * (1f / 3f);
+                        MeasureCy[triCount] = (p0.y + p1.y + p2.y) * (1f / 3f);
+                        MeasureCz[triCount] = (p0.z + p1.z + p2.z) * (1f / 3f);
+                        triCount++;
+                    }
+                }
             }
             if (triCount == 0) return false;
 
@@ -398,13 +438,13 @@ namespace FFXU.Runtime.Looks.Fire
                     MeasureSort[t] = Mathf.Sqrt(dx * dx + dz * dz);
                 }
                 float medDist = MedianInPlace(MeasureSort, triCount);
-                float coreLimit = Mathf.Max(2.5f, medDist * 2.5f);
+                float coreLimit = Mathf.Max(MeasureCoreMinXZ, medDist * MeasureCoreMedRatioXZ);
                 coreLimitSq = coreLimit * coreLimit;
 
                 for (int t = 0; t < triCount; t++)
                     MeasureSort[t] = Mathf.Abs(MeasureCy[t] - medY);
                 float medAbsY = MedianInPlace(MeasureSort, triCount);
-                coreLimitY = Mathf.Max(6.0f, medAbsY * 3.0f);
+                coreLimitY = Mathf.Max(MeasureCoreMinY, medAbsY * MeasureCoreMedRatioY);
             }
 
             Vector3 min = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
@@ -442,12 +482,12 @@ namespace FFXU.Runtime.Looks.Fire
 
             float horiz = 2f * Mathf.Sqrt(maxRSq);
             float spanYVal = max.y - min.y;
-            if (horiz < 0.05f && spanYVal < 0.05f) return false;
-            // Reject room-wide flat rings/floors (e.g. bsyt05 prog 1: 116u wide x 8u tall) so BuildSource keeps archetype fallback.
-            if (horiz > 30f && spanYVal < horiz * (1f / 3f)) return false;
+            if (horiz < MeasureMinValidSpan && spanYVal < MeasureMinValidSpan) return false;
+            // Reject room-wide flat rings/floors so BuildSource keeps archetype fallback.
+            if (horiz > MeasureFlatRingMinHoriz && spanYVal < horiz * MeasureFlatRingMaxAspect) return false;
             // Degenerate flat or needle draw fallback: keep reasonable aspect if one axis collapsed.
-            if (horiz < 0.25f) horiz = spanYVal * 0.45f;
-            if (spanYVal < 0.25f) spanYVal = horiz * 1.4f;
+            if (horiz < MeasureCollapsedAxis) horiz = spanYVal * MeasureFallbackWidthRatio;
+            if (spanYVal < MeasureCollapsedAxis) spanYVal = horiz * MeasureFallbackHeightRatio;
 
             measured = new FireMeasuredSize
             {
