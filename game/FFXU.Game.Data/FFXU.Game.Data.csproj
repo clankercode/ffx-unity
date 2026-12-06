@@ -3,7 +3,12 @@
     <TargetFramework>netstandard2.1</TargetFramework>
     <LangVersion>9.0</LangVersion>
     <Nullable>enable</Nullable>
+    <!-- The sources live in the Unity project (one copy; Unity compiles them as the FFXU.Game.Data asmdef). -->
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../unity/FFXUnity/Assets/FFXU/Game/Data/**/*.cs" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../FFXU.Game.Atel/FFXU.Game.Atel.csproj" />
     <ProjectReference Include="../FFXU.Game.Archive/FFXU.Game.Archive.csproj" />

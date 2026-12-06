@@ -42,7 +42,7 @@ public static class ControlCodes {
             0x07 when a is >= 0x40 and <= 0xbf => Marker("tab", a - 0x40),
             0x09 when a < 0xc0 => Marker("wait", n),
             0x09 => Marker("scroll", a - 0xc0),
-            0x0a => FormattableString.Invariant($"{{color:{a:x2}}}"),
+            0x0a => "{color:" + a.ToString("x2", CultureInfo.InvariantCulture) + "}",
             0x0b => Marker("button", a),
             0x0e => Marker("icons", n),
             0x10 when a is >= 0x50 and <= 0x57 => Marker("counter", a - 0x4f),
@@ -52,12 +52,12 @@ public static class ControlCodes {
             0x16 or 0x17 => Marker("item", n),
             >= 0x19 and <= 0x22 => FormattableString.Invariant($"{{macro:{code - 0x13}:{n}}}"),
             0x23 => Marker("keyitem", n),
-            _ => FormattableString.Invariant($"{{{code:x2}:{a:x2}}}"),
+            _ => "{" + code.ToString("x2", CultureInfo.InvariantCulture) + ":" + a.ToString("x2", CultureInfo.InvariantCulture) + "}",
         };
     }
 
     private static string Marker(string name, int value) => FormattableString.Invariant($"{{{name}:{value}}}");
 
-    private static string Hex(byte code) => FormattableString.Invariant($"{{{code:x2}}}");
+    private static string Hex(byte code) => "{" + code.ToString("x2", CultureInfo.InvariantCulture) + "}";
 }
 }
