@@ -155,9 +155,10 @@ namespace FFXU.Runtime
                 int srcStride = checked(width * bpp);
                 var curr = new byte[srcStride];
                 var prev = new byte[srcStride];
-                bool hasTrnsGray = colorType == 0 && trnsOff >= 0 && trnsLen >= 2;
+                bool hasTrnsGray = colorType == 0 && trnsOff >= 0 && trnsLen == 2 && png[trnsOff] == 0;
                 byte trnsGray = hasTrnsGray ? png[trnsOff + 1] : (byte)0;
-                bool hasTrnsRgb = colorType == 2 && trnsOff >= 0 && trnsLen >= 6;
+                bool hasTrnsRgb = colorType == 2 && trnsOff >= 0 && trnsLen == 6
+                    && png[trnsOff] == 0 && png[trnsOff + 2] == 0 && png[trnsOff + 4] == 0;
                 byte trnsR = hasTrnsRgb ? png[trnsOff + 1] : (byte)0;
                 byte trnsG = hasTrnsRgb ? png[trnsOff + 3] : (byte)0;
                 byte trnsB = hasTrnsRgb ? png[trnsOff + 5] : (byte)0;

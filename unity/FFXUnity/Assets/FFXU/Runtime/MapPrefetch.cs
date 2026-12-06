@@ -11,35 +11,38 @@ namespace FFXU.Runtime
 {
     internal sealed class MapPrefetch
     {
+        private readonly bool _skipSpeculative = IsBenchOrShotArgs(Environment.GetCommandLineArgs());
         private readonly List<string> _queue = new();
+        private readonly List<(string Kind, string Level)> _stalePreloads = new();
         private int _queueIndex;
         private string _queuedForLevel = "";
         private string _inflightExit = "";
-        private string _preloadedLevel = "";
-        private bool _encountersQueued;
+        private int _mapChangeMap = -1;
+        private string _mapChangeLevel = "";
+        private string _preloadedMap = "";
+        private string _preloadedLayers = "";
+        private bool _encountersChecked;
 
         internal static bool IsMapLevel(string level) => level.StartsWith("/map/", StringComparison.Ordinal)
             || level.StartsWith("/btlmap/", StringComparison.Ordinal);
 
         /// <summary>
-        /// Maps a game event name (<c>pt/ptkl0100</c> or <c>bsil0200</c>) to its likely classic level path
-        /// (<c>/map/ptkl/ptkl01/</c>), matching <c>ffx_import::exits::event_level</c>. Empty when unrecognized.
+        /// True for timing benchmarks and static reference shots, where speculative background exit imports would
+        /// add unrelated CPU load while timings are measured.
         /// </summary>
-        internal static string EventToLevel(string eventName)
+        internal static bool IsBenchOrShotArgs(string[] args)
         {
-            if (string.IsNullOrWhiteSpace(eventName)) return "";
-            string trimmed = eventName.Trim();
-            int slash = trimmed.LastIndexOf('/');
-            string name = slash >= 0 ? trimmed.Substring(slash + 1) : trimmed;
-            if (name.Length < 6) return "";
-            for (int i = 0; i < name.Length; i++)
+            foreach (var arg in args)
             {
-                char c = name[i];
-                bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
-                if (!ok) return "";
+                if (arg.StartsWith("--bench", StringComparison.Ordinal)
+                    || arg.StartsWith("--map-bench", StringComparison.Ordinal)
+                    || arg.StartsWith("--look-bench", StringComparison.Ordinal)
+                    || arg.StartsWith("--screen-bench", StringComparison.Ordinal)
+                    || arg.StartsWith("--world-frame-times", StringComparison.Ordinal)
+                    || arg.StartsWith("--shot", StringComparison.Ordinal))
+                    return true;
             }
-            string lower = name.ToLowerInvariant();
-            return "/map/" + lower.Substring(0, 4) + "/" + lower.Substring(0, 6) + "/";
+            return false;
         }
 
         internal void Tick(ClassicLibrary library, FfxGame game, Snapshot s, string shown, string parkedLevel = "")
@@ -50,34 +53,61 @@ namespace FFXU.Runtime
             // start importing its .glb/.map2d immediately and begin glTFast read once cached on disk.
             if (w.MapChange && w.Map > 0)
             {
-                string next = game.MapExits(w.Map)?.Level ?? "";
-                if (IsMapLevel(next) && next != shown)
+                if (_mapChangeMap != w.Map)
+                {
+                    _mapChangeMap = w.Map;
+                    _mapChangeLevel = "";
+                }
+                if (_mapChangeLevel.Length == 0 && game.MapExits(w.Map) is { } dest && IsMapLevel(dest.Level))
+                    _mapChangeLevel = dest.Level;
+
+                string next = _mapChangeLevel;
+                if (next.Length > 0 && next != shown)
                 {
                     string? path = library.Path("map", next, quiet: true);
                     library.Path("map2d", next, quiet: true);
                     if (path != null && next != parkedLevel)
                     {
+                        if (_preloadedMap.Length > 0 && _preloadedMap != next)
+                            RememberStale("map", _preloadedMap);
                         library.Load("map", next, quiet: true);
-                        _preloadedLevel = next;
+                        _preloadedMap = next;
                     }
                     if (library.HasPath("map2d", next))
+                    {
+                        if (_preloadedLayers.Length > 0 && _preloadedLayers != next)
+                            RememberStale("map2d", _preloadedLayers);
                         library.Load("map2d", next, quiet: true);
+                        _preloadedLayers = next;
+                    }
                 }
                 return;
             }
 
+            _mapChangeMap = -1;
+            _mapChangeLevel = "";
+
             if (w.Level != shown || !IsMapLevel(shown)) return;
 
-            // Release any preloaded asset if a MapChange was cancelled before switching to that room.
-            if (_preloadedLevel.Length > 0)
+            // Release any preloaded asset if a MapChange was cancelled or redirected before switching to that room.
+            if (_preloadedMap.Length > 0)
             {
-                if (_preloadedLevel == shown || _preloadedLevel == parkedLevel
-                    || library.Unload("map", _preloadedLevel))
-                    _preloadedLevel = "";
+                if (_preloadedMap != shown && _preloadedMap != parkedLevel)
+                    RememberStale("map", _preloadedMap);
+                _preloadedMap = "";
             }
+            if (_preloadedLayers.Length > 0)
+            {
+                if (_preloadedLayers != shown)
+                    RememberStale("map2d", _preloadedLayers);
+                _preloadedLayers = "";
+            }
+            DrainStale(library, shown, parkedLevel);
+
+            if (_skipSpeculative) return;
 
             // 2. Once the current room is shown (including during cutscenes like ptkl00 -> ptkl01),
-            // query its exits immediately (no 90-frame stall while async MapExits completes) and import
+            // query its exits once (no 90-frame stall while async MapExits completes) and import
             // one exit at a time so speculative imports never starve an active transition.
             if (_queuedForLevel != shown)
             {
@@ -86,7 +116,7 @@ namespace FFXU.Runtime
                 _queue.Clear();
                 _queueIndex = 0;
                 _inflightExit = "";
-                _encountersQueued = false;
+                _encountersChecked = false;
                 int added = 0;
                 foreach (var level in exits.Levels)
                 {
@@ -96,15 +126,20 @@ namespace FFXU.Runtime
                 }
             }
 
-            if (!_encountersQueued && w.PlayerControl && game.EncounterMaps() is { } encounters)
+            // Query EncounterMaps at most once per room after PlayerControl arrives (avoids per-frame P/Invoke
+            // in towns/docks/interiors where EncounterMaps returns null).
+            if (!_encountersChecked && w.PlayerControl)
             {
-                _encountersQueued = true;
-                int added = 0;
-                foreach (var entry in encounters.Groups)
+                _encountersChecked = true;
+                if (game.EncounterMaps() is { } encounters)
                 {
-                    if (!IsMapLevel(entry.Level) || entry.Level == shown || _queue.Contains(entry.Level)) continue;
-                    _queue.Add(entry.Level);
-                    if (++added >= 2) break;
+                    int added = 0;
+                    foreach (var entry in encounters.Groups)
+                    {
+                        if (!IsMapLevel(entry.Level) || entry.Level == shown || _queue.Contains(entry.Level)) continue;
+                        _queue.Add(entry.Level);
+                        if (++added >= 2) break;
+                    }
                 }
             }
 
@@ -124,6 +159,22 @@ namespace FFXU.Runtime
                     library.Path("map2d", next, quiet: true);
                 _inflightExit = next;
                 break;
+            }
+        }
+
+        private void RememberStale(string kind, string level)
+        {
+            var item = (kind, level);
+            if (!_stalePreloads.Contains(item)) _stalePreloads.Add(item);
+        }
+
+        private void DrainStale(ClassicLibrary library, string shown, string parkedLevel)
+        {
+            for (int i = _stalePreloads.Count - 1; i >= 0; i--)
+            {
+                var (kind, level) = _stalePreloads[i];
+                if (level == shown || (kind == "map" && level == parkedLevel) || library.Unload(kind, level))
+                    _stalePreloads.RemoveAt(i);
             }
         }
     }

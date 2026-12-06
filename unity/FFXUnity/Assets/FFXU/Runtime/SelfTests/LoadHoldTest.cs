@@ -289,13 +289,13 @@ namespace FFXU.Runtime
             }
         }
 
-        private UnityEngine.UIElements.VisualElement? _openingCurtain;
+        private VisualElement? _openingCurtain;
 
         private bool IsOpeningCurtainShown()
         {
-            if (_openingCurtain == null && Ui.Instance != null && Ui.Instance.TryGetComponent<UnityEngine.UIElements.UIDocument>(out var doc))
-                _openingCurtain = doc.rootVisualElement?.Q<UnityEngine.UIElements.VisualElement>("opening");
-            return _openingCurtain != null && _openingCurtain.style.display.value != UnityEngine.UIElements.DisplayStyle.None;
+            if (_openingCurtain == null && Ui.Instance != null && Ui.Instance.TryGetComponent<UIDocument>(out var doc))
+                _openingCurtain = doc.rootVisualElement?.Q<VisualElement>("opening");
+            return _openingCurtain != null && _openingCurtain.style.display.value != DisplayStyle.None;
         }
 
         private void LogAudioState(GameHost host, string tag, double now, Snapshot s)
@@ -454,6 +454,8 @@ namespace FFXU.Runtime
                 ClassicLibrary.MapTrace = null;
             _stopEncoder = true;
             _wake.Set();
+            _encoder?.Join(1000);
+            _wake.Dispose();
             if (_rt != null) { _rt.Release(); Destroy(_rt); _rt = null; }
         }
     }

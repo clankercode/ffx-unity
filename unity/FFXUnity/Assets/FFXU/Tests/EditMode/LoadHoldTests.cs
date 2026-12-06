@@ -6,6 +6,7 @@ using System.IO.Compression;
 using FFXU.Runtime;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 
 namespace FFXU.Tests
 {
@@ -20,28 +21,28 @@ namespace FFXU.Tests
         {
             var hold = new RoomLoadHold();
 
-            // First snapshot after TkInitScene: ef=0, no actors placed yet -> wait one tick for setup.
+            // First snapshot after TkInitScene: eye=(0,0,0), no actors placed yet -> wait one tick for setup.
             Assert.That(hold.Step(Ptkl01, Ptkl00, isMapLevel: true, gameLoading: false,
-                roomInitialized: false, waitingForAssets: true, suppressed: false, now: 10.00),
+                roomInitialized: false, waitingForAssets: true, suppressed: false, update: 489, now: 10.00),
                 Is.EqualTo(RoomLoadHold.Decision.None));
             Assert.That(hold.Holding, Is.False);
 
-            // Next tick: room initialized (ef>0 / actors placed) while map still imports -> hold engages.
+            // Next tick: room initialized (camera/actors placed) while map still imports -> hold engages.
             Assert.That(hold.Step(Ptkl01, Ptkl00, isMapLevel: true, gameLoading: false,
-                roomInitialized: true, waitingForAssets: true, suppressed: false, now: 10.03),
+                roomInitialized: true, waitingForAssets: true, suppressed: false, update: 490, now: 10.03),
                 Is.EqualTo(RoomLoadHold.Decision.Hold));
             Assert.That(hold.Holding, Is.True);
             Assert.That(hold.HeldLevel, Is.EqualTo(Ptkl01));
 
             // Subsequent frames while map and characters finish loading -> stay held (no repeat Hold).
             Assert.That(hold.Step(Ptkl01, Ptkl00, isMapLevel: true, gameLoading: false,
-                roomInitialized: true, waitingForAssets: true, suppressed: false, now: 12.50),
+                roomInitialized: true, waitingForAssets: true, suppressed: false, update: 490, now: 12.50),
                 Is.EqualTo(RoomLoadHold.Decision.None));
             Assert.That(hold.Holding, Is.True);
 
             // First shown frame (shownLevel == targetLevel) -> release.
             Assert.That(hold.Step(Ptkl01, Ptkl01, isMapLevel: true, gameLoading: false,
-                roomInitialized: true, waitingForAssets: false, suppressed: false, now: 13.03),
+                roomInitialized: true, waitingForAssets: false, suppressed: false, update: 490, now: 13.03),
                 Is.EqualTo(RoomLoadHold.Decision.Release));
             Assert.That(hold.Holding, Is.False);
             Assert.That(hold.HeldLevel, Is.EqualTo(""));
@@ -55,7 +56,7 @@ namespace FFXU.Tests
 
             // UpdateMap revealed the parked/cached room on the first frame -> shownLevel already matches.
             Assert.That(hold.Step(Bsil00, Bsil00, isMapLevel: true, gameLoading: false,
-                roomInitialized: true, waitingForAssets: false, suppressed: false, now: 5.0),
+                roomInitialized: true, waitingForAssets: false, suppressed: false, update: 50, now: 5.0),
                 Is.EqualTo(RoomLoadHold.Decision.None));
             Assert.That(hold.Holding, Is.False);
             Assert.That(hold.LastHoldMs, Is.EqualTo(0.0));
@@ -68,32 +69,49 @@ namespace FFXU.Tests
 
             // Game still has MapChange / SceneLoading / CharactersLoading active -> do not freeze it.
             Assert.That(hold.Step(Ptkl01, Ptkl00, isMapLevel: true, gameLoading: true,
-                roomInitialized: true, waitingForAssets: true, suppressed: false, now: 1.0),
+                roomInitialized: true, waitingForAssets: true, suppressed: false, update: 10, now: 1.0),
                 Is.EqualTo(RoomLoadHold.Decision.None));
             Assert.That(hold.Holding, Is.False);
 
             // Map and placed actors are already ready; MayReveal is only waiting on settling -> do not freeze it.
             Assert.That(hold.Step(Ptkl01, Ptkl00, isMapLevel: true, gameLoading: false,
-                roomInitialized: true, waitingForAssets: false, suppressed: false, now: 1.1),
+                roomInitialized: true, waitingForAssets: false, suppressed: false, update: 11, now: 1.1),
                 Is.EqualTo(RoomLoadHold.Decision.None));
             Assert.That(hold.Holding, Is.False);
         }
 
         [Test]
-        public void FallbackHoldsAfterInitWaitIfRoomNeverSetsEventFrameOrActors()
+        public void SlowSingleSetupTickDoesNotPrematurelyHoldBeforeUpdateAdvances()
+        {
+            var hold = new RoomLoadHold();
+
+            // Enter at update 217 with eye=(0,0,0), 0 actors (like klyt00 whose setup tick takes ~283 ms).
+            Assert.That(hold.Step(Ptkl01, Ptkl00, isMapLevel: true, gameLoading: false,
+                roomInitialized: false, waitingForAssets: true, suppressed: false, update: 217, now: 20.00),
+                Is.EqualTo(RoomLoadHold.Decision.None));
+            // Still same update 217 after 300 ms -> must NOT park on eye=(0,0,0).
+            Assert.That(hold.Step(Ptkl01, Ptkl00, isMapLevel: true, gameLoading: false,
+                roomInitialized: false, waitingForAssets: true, suppressed: false, update: 217, now: 20.30),
+                Is.EqualTo(RoomLoadHold.Decision.None));
+            Assert.That(hold.Holding, Is.False);
+
+            // Once an update passes (2D-only room with no camera/actors) and InitWaitAfterTickSeconds elapsed -> holds.
+            Assert.That(hold.Step(Ptkl01, Ptkl00, isMapLevel: true, gameLoading: false,
+                roomInitialized: false, waitingForAssets: true, suppressed: false, update: 218, now: 20.32),
+                Is.EqualTo(RoomLoadHold.Decision.Hold));
+            Assert.That(hold.Holding, Is.True);
+        }
+
+        [Test]
+        public void FallbackHoldsAfterSameTickSafetyLimitIfRoomNeverAdvances()
         {
             var hold = new RoomLoadHold();
 
             Assert.That(hold.Step(Ptkl01, Ptkl00, isMapLevel: true, gameLoading: false,
-                roomInitialized: false, waitingForAssets: true, suppressed: false, now: 20.00),
+                roomInitialized: false, waitingForAssets: true, suppressed: false, update: 100, now: 30.00),
                 Is.EqualTo(RoomLoadHold.Decision.None));
             Assert.That(hold.Step(Ptkl01, Ptkl00, isMapLevel: true, gameLoading: false,
-                roomInitialized: false, waitingForAssets: true, suppressed: false, now: 20.10),
-                Is.EqualTo(RoomLoadHold.Decision.None));
-
-            // After InitWaitSeconds (0.15s), hold engages even for an empty room with ef=0.
-            Assert.That(hold.Step(Ptkl01, Ptkl00, isMapLevel: true, gameLoading: false,
-                roomInitialized: false, waitingForAssets: true, suppressed: false, now: 20.16),
+                roomInitialized: false, waitingForAssets: true, suppressed: false, update: 100, now: 30.51),
                 Is.EqualTo(RoomLoadHold.Decision.Hold));
             Assert.That(hold.Holding, Is.True);
         }
@@ -104,15 +122,15 @@ namespace FFXU.Tests
             var hold = new RoomLoadHold(limitSeconds: 5.0);
 
             Assert.That(hold.Step(Ptkl01, Ptkl00, isMapLevel: true, gameLoading: false,
-                roomInitialized: true, waitingForAssets: true, suppressed: false, now: 100.0),
+                roomInitialized: true, waitingForAssets: true, suppressed: false, update: 500, now: 100.0),
                 Is.EqualTo(RoomLoadHold.Decision.Hold));
             Assert.That(hold.Step(Ptkl01, Ptkl00, isMapLevel: true, gameLoading: false,
-                roomInitialized: true, waitingForAssets: true, suppressed: false, now: 104.9),
+                roomInitialized: true, waitingForAssets: true, suppressed: false, update: 500, now: 104.9),
                 Is.EqualTo(RoomLoadHold.Decision.None));
 
             // At the limit, release with TimedOutRelease so a broken room never hangs.
             Assert.That(hold.Step(Ptkl01, Ptkl00, isMapLevel: true, gameLoading: false,
-                roomInitialized: true, waitingForAssets: true, suppressed: false, now: 105.0),
+                roomInitialized: true, waitingForAssets: true, suppressed: false, update: 500, now: 105.0),
                 Is.EqualTo(RoomLoadHold.Decision.TimedOutRelease));
             Assert.That(hold.Holding, Is.False);
             Assert.That(hold.HasTimedOut, Is.True);
@@ -121,13 +139,13 @@ namespace FFXU.Tests
 
             // Same broken room must not re-hold.
             Assert.That(hold.Step(Ptkl01, Ptkl00, isMapLevel: true, gameLoading: false,
-                roomInitialized: true, waitingForAssets: true, suppressed: false, now: 106.0),
+                roomInitialized: true, waitingForAssets: true, suppressed: false, update: 510, now: 106.0),
                 Is.EqualTo(RoomLoadHold.Decision.None));
             Assert.That(hold.Holding, Is.False);
 
             // Moving to a different room clears the timeout and allows normal holding again.
             Assert.That(hold.Step(Bsil00, Ptkl01, isMapLevel: true, gameLoading: false,
-                roomInitialized: true, waitingForAssets: true, suppressed: false, now: 107.0),
+                roomInitialized: true, waitingForAssets: true, suppressed: false, update: 520, now: 107.0),
                 Is.EqualTo(RoomLoadHold.Decision.Hold));
             Assert.That(hold.Holding, Is.True);
             Assert.That(hold.HasTimedOut, Is.False);
@@ -139,18 +157,18 @@ namespace FFXU.Tests
             var hold = new RoomLoadHold();
 
             Assert.That(hold.Step(Ptkl01, Ptkl00, isMapLevel: true, gameLoading: false,
-                roomInitialized: true, waitingForAssets: true, suppressed: false, now: 1.0),
+                roomInitialized: true, waitingForAssets: true, suppressed: false, update: 10, now: 1.0),
                 Is.EqualTo(RoomLoadHold.Decision.Hold));
 
             // e.g. full-screen movie starts or setup overlay appears -> release immediately.
             Assert.That(hold.Step(Ptkl01, Ptkl00, isMapLevel: true, gameLoading: false,
-                roomInitialized: true, waitingForAssets: true, suppressed: true, now: 1.5),
+                roomInitialized: true, waitingForAssets: true, suppressed: true, update: 10, now: 1.5),
                 Is.EqualTo(RoomLoadHold.Decision.Release));
             Assert.That(hold.Holding, Is.False);
 
             // Stay unheld while suppressed.
             Assert.That(hold.Step(Ptkl01, Ptkl00, isMapLevel: true, gameLoading: false,
-                roomInitialized: true, waitingForAssets: true, suppressed: true, now: 2.0),
+                roomInitialized: true, waitingForAssets: true, suppressed: true, update: 12, now: 2.0),
                 Is.EqualTo(RoomLoadHold.Decision.None));
             Assert.That(hold.Holding, Is.False);
         }
@@ -168,8 +186,8 @@ namespace FFXU.Tests
 
             var roomPauseOwner = new PauseHolds.Owner("room load");
             var escPauseOwner = new PauseHolds.Owner("the Pause row");
-            var roomAudioOwner = new object();
-            var escAudioOwner = new object();
+            var roomAudioOwner = new PauseHolds.Owner("room load");
+            var escAudioOwner = new PauseHolds.Owner("the Pause row");
             var hold = new RoomLoadHold();
 
             void Apply(RoomLoadHold.Decision d)
@@ -189,7 +207,7 @@ namespace FFXU.Tests
             }
 
             // Room load engages both holds.
-            Apply(hold.Step(Ptkl01, Ptkl00, true, false, true, true, false, 10.0));
+            Apply(hold.Step(Ptkl01, Ptkl00, true, false, true, true, false, 490, 10.0));
             Assert.That(nativePaused, Is.True);
             Assert.That(listenerPaused, Is.True);
             Assert.That(nativeAudioPaused, Is.True);
@@ -200,7 +218,7 @@ namespace FFXU.Tests
             audio.Hold(escAudioOwner, true);
 
             // Room finishes and reveals -> room load releases its own holds, Esc hold stays active.
-            Apply(hold.Step(Ptkl01, Ptkl01, true, false, true, false, false, 11.0));
+            Apply(hold.Step(Ptkl01, Ptkl01, true, false, true, false, false, 490, 11.0));
             Assert.That(nativePaused, Is.True, "Esc hold keeps native pause active");
             Assert.That(listenerPaused, Is.True, "Esc hold keeps Unity listener paused");
             Assert.That(nativeAudioPaused, Is.True, "Esc hold keeps native audio paused");
@@ -215,18 +233,18 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void EventToLevelMapsEventNamesToClassicLevelPaths()
+        public void BenchAndShotFlagsDisableSpeculativePrefetchOnly()
         {
-            Assert.That(MapPrefetch.EventToLevel("pt/ptkl0100"), Is.EqualTo("/map/ptkl/ptkl01/"));
-            Assert.That(MapPrefetch.EventToLevel("bsil0200"), Is.EqualTo("/map/bsil/bsil02/"));
-            Assert.That(MapPrefetch.EventToLevel("KAMI0100"), Is.EqualTo("/map/kami/kami01/"));
-            Assert.That(MapPrefetch.EventToLevel("short"), Is.EqualTo(""));
-            Assert.That(MapPrefetch.EventToLevel("bad-name!"), Is.EqualTo(""));
-            Assert.That(MapPrefetch.EventToLevel(""), Is.EqualTo(""));
+            Assert.That(MapPrefetch.IsBenchOrShotArgs(new[] { "FFXUnity", "--bench=besaid" }), Is.True);
+            Assert.That(MapPrefetch.IsBenchOrShotArgs(new[] { "FFXUnity", "--shot=/tmp/a.png" }), Is.True);
+            Assert.That(MapPrefetch.IsBenchOrShotArgs(new[] { "FFXUnity", "--map-bench=7" }), Is.True);
+            Assert.That(MapPrefetch.IsBenchOrShotArgs(new[] { "FFXUnity", "--world-frame-times=x.csv" }), Is.True);
+            Assert.That(MapPrefetch.IsBenchOrShotArgs(new[] { "FFXUnity", "--devsave=7", "--selftest-load-hold" }), Is.False);
+            Assert.That(MapPrefetch.IsBenchOrShotArgs(new[] { "FFXUnity", "--loadpack=/tmp/save" }), Is.False);
         }
 
         [Test]
-        public void PngDecoderMatchesUnityImageConversionByteForByteOnEncodeToPng()
+        public void PngDecoderUploadsToMipmappedLinearTexture2DAndMatchesImageConversion()
         {
             const int w = 13, h = 9;
             var src = new Texture2D(w, h, TextureFormat.RGBA32, false, true);
@@ -250,20 +268,28 @@ namespace FFXU.Tests
             Assert.That(PngDecoder.TryDecodeRgbaBottomUp(png, out int dw, out int dh, out byte[] rgba), Is.True);
             Assert.That(dw, Is.EqualTo(w));
             Assert.That(dh, Is.EqualTo(h));
-            Assert.That(rgba.Length, Is.EqualTo(w * h * 4));
 
-            var refTex = new Texture2D(2, 2, TextureFormat.RGBA32, false, true);
-            Assert.That(ImageConversion.LoadImage(refTex, png, false), Is.True);
-            var refPixels = refTex.GetPixels32();
-            UnityEngine.Object.DestroyImmediate(refTex);
-
-            for (int i = 0; i < refPixels.Length; i++)
+            // Exercise the exact Texture2D mipmapped linear upload path used by ClassicTextureLoader.
+            var flags = TextureCreationFlags.DontUploadUponCreate | TextureCreationFlags.DontInitializePixels | TextureCreationFlags.MipChain;
+            var uploaded = new Texture2D(dw, dh, GraphicsFormat.R8G8B8A8_UNorm, flags);
+            var refTex = new Texture2D(2, 2, TextureFormat.RGBA32, true, true);
+            try
             {
-                int o = i * 4;
-                Assert.That(rgba[o], Is.EqualTo(refPixels[i].r), $"R mismatch at pixel {i}");
-                Assert.That(rgba[o + 1], Is.EqualTo(refPixels[i].g), $"G mismatch at pixel {i}");
-                Assert.That(rgba[o + 2], Is.EqualTo(refPixels[i].b), $"B mismatch at pixel {i}");
-                Assert.That(rgba[o + 3], Is.EqualTo(refPixels[i].a), $"A mismatch at pixel {i}");
+                uploaded.SetPixelData(rgba, 0);
+                uploaded.Apply(true, false);
+                Assert.That(uploaded.mipmapCount, Is.GreaterThan(1));
+
+                Assert.That(ImageConversion.LoadImage(refTex, png, false), Is.True);
+                var got = uploaded.GetPixels32(0);
+                var want = refTex.GetPixels32(0);
+                Assert.That(got.Length, Is.EqualTo(want.Length));
+                for (int i = 0; i < want.Length; i++)
+                    Assert.That(got[i], Is.EqualTo(want[i]), $"Pixel mismatch at {i}");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(uploaded);
+                UnityEngine.Object.DestroyImmediate(refTex);
             }
         }
 
@@ -271,16 +297,14 @@ namespace FFXU.Tests
         public void PngDecoderHandlesAllFiveFilterTypesAndMultiIdat()
         {
             const int w = 7, h = 5;
-            // Top-down RGBA pixels (5 rows, each encoded with a different PNG filter 0..4).
             byte[] topDown = new byte[w * h * 4];
             for (int i = 0; i < topDown.Length; i++) topDown[i] = (byte)((i * 53 + 17) & 0xFF);
 
-            byte[] png = BuildSyntheticRgbaPng(w, h, topDown, splitIdat: true);
+            byte[] png = BuildSyntheticPng(w, h, colorType: 6, bpp: 4, topDown, splitIdat: true);
             Assert.That(PngDecoder.TryDecodeRgbaBottomUp(png, out int dw, out int dh, out byte[] rgba), Is.True);
             Assert.That(dw, Is.EqualTo(w));
             Assert.That(dh, Is.EqualTo(h));
 
-            // Compare row by row (bottom-up output vs top-down source).
             int stride = w * 4;
             for (int y = 0; y < h; y++)
             {
@@ -292,15 +316,54 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void PngDecoderRejectsInvalidOrUnsupportedInputsCleanly()
+        public void PngDecoderHandlesGrayRgbIndexedAndGrayAlphaWithTransparency()
+        {
+            // Color type 0 (Gray) + tRNS (gray=42 transparent)
+            byte[] gray = { 10, 42, 200, 42 };
+            byte[] grayPng = BuildSyntheticPng(2, 2, 0, 1, gray, splitIdat: false, trns: new byte[] { 0, 42 });
+            Assert.That(PngDecoder.TryDecodeRgbaBottomUp(grayPng, out int gw, out int gh, out byte[] gOut), Is.True);
+            Assert.That((gw, gh), Is.EqualTo((2, 2)));
+            // Bottom row in Unity = top row y=1 of PNG: pixels (200, 42)
+            Assert.That(gOut[0..8], Is.EqualTo(new byte[] { 200, 200, 200, 255, 42, 42, 42, 0 }));
+            // Top row in Unity = top row y=0 of PNG: pixels (10, 42)
+            Assert.That(gOut[8..16], Is.EqualTo(new byte[] { 10, 10, 10, 255, 42, 42, 42, 0 }));
+
+            // Color type 2 (RGB) + tRNS (1,2,3 transparent)
+            byte[] rgb = { 1, 2, 3, 9, 8, 7 };
+            byte[] rgbPng = BuildSyntheticPng(2, 1, 2, 3, rgb, splitIdat: false, trns: new byte[] { 0, 1, 0, 2, 0, 3 });
+            Assert.That(PngDecoder.TryDecodeRgbaBottomUp(rgbPng, out _, out _, out byte[] rgbOut), Is.True);
+            Assert.That(rgbOut, Is.EqualTo(new byte[] { 1, 2, 3, 0, 9, 8, 7, 255 }));
+
+            // Color type 3 (Indexed) + PLTE + tRNS
+            byte[] idx = { 0, 1 };
+            byte[] plte = { 10, 20, 30, 40, 50, 60 };
+            byte[] idxPng = BuildSyntheticPng(2, 1, 3, 1, idx, splitIdat: false, plte: plte, trns: new byte[] { 77 });
+            Assert.That(PngDecoder.TryDecodeRgbaBottomUp(idxPng, out _, out _, out byte[] idxOut), Is.True);
+            Assert.That(idxOut, Is.EqualTo(new byte[] { 10, 20, 30, 77, 40, 50, 60, 255 }));
+
+            // Color type 4 (Gray + Alpha)
+            byte[] ga = { 100, 50, 220, 255 };
+            byte[] gaPng = BuildSyntheticPng(2, 1, 4, 2, ga, splitIdat: false);
+            Assert.That(PngDecoder.TryDecodeRgbaBottomUp(gaPng, out _, out _, out byte[] gaOut), Is.True);
+            Assert.That(gaOut, Is.EqualTo(new byte[] { 100, 100, 100, 50, 220, 220, 220, 255 }));
+        }
+
+        [Test]
+        public void PngDecoderRejectsInvalidOrTruncatedInputsCleanly()
         {
             Assert.That(PngDecoder.TryDecodeRgbaBottomUp(Array.Empty<byte>(), out _, out _, out _), Is.False);
             Assert.That(PngDecoder.TryDecodeRgbaBottomUp(new byte[40], out _, out _, out _), Is.False);
+            byte[] valid = BuildSyntheticPng(4, 4, 6, 4, new byte[4 * 4 * 4], splitIdat: false);
+            byte[] truncated = new byte[valid.Length - 16];
+            Array.Copy(valid, truncated, truncated.Length);
+            Assert.That(PngDecoder.TryDecodeRgbaBottomUp(truncated, out _, out _, out _), Is.False);
         }
 
-        private static byte[] BuildSyntheticRgbaPng(int w, int h, byte[] topDownRgba, bool splitIdat)
+        private static byte[] BuildSyntheticPng(
+            int w, int h, byte colorType, int bpp, byte[] topDown, bool splitIdat,
+            byte[]? plte = null, byte[]? trns = null)
         {
-            int stride = w * 4;
+            int stride = w * bpp;
             var raw = new byte[(stride + 1) * h];
             for (int y = 0; y < h; y++)
             {
@@ -311,10 +374,10 @@ namespace FFXU.Tests
                 int prevOff = (y - 1) * stride;
                 for (int i = 0; i < stride; i++)
                 {
-                    byte x = topDownRgba[srcOff + i];
-                    int a = i >= 4 ? topDownRgba[srcOff + i - 4] : 0;
-                    int b = y > 0 ? topDownRgba[prevOff + i] : 0;
-                    int c = (i >= 4 && y > 0) ? topDownRgba[prevOff + i - 4] : 0;
+                    byte x = topDown[srcOff + i];
+                    int a = i >= bpp ? topDown[srcOff + i - bpp] : 0;
+                    int b = y > 0 ? topDown[prevOff + i] : 0;
+                    int c = (i >= bpp && y > 0) ? topDown[prevOff + i - bpp] : 0;
                     int pred = filter switch
                     {
                         0 => 0,
@@ -333,8 +396,10 @@ namespace FFXU.Tests
             var ihdr = new byte[13];
             WriteU32BE(ihdr, 0, (uint)w);
             WriteU32BE(ihdr, 4, (uint)h);
-            ihdr[8] = 8; ihdr[9] = 6;
+            ihdr[8] = 8; ihdr[9] = colorType;
             WriteChunk(ms, "IHDR", ihdr, 0, ihdr.Length);
+            if (plte != null) WriteChunk(ms, "PLTE", plte, 0, plte.Length);
+            if (trns != null) WriteChunk(ms, "tRNS", trns, 0, trns.Length);
             if (splitIdat && zlib.Length > 10)
             {
                 int mid = zlib.Length / 2;
