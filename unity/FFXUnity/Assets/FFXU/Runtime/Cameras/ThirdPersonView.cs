@@ -1,10 +1,14 @@
-// FFXU (lane B41, third-person-view): the third-person camera's distance steps, the Free camera's field of view, and
+// FFXU (lanes B41, B104): the third-person camera's distance steps, the Free camera's field of view, and
 // what the see-through fade needs; pure, for the tests.
 #nullable enable
 using UnityEngine;
 
 namespace FFXU.Runtime.Cameras
 {
+    /// <summary>How much of the third-person view the see-through fade covers (lane B104): Small (~20%), Half the view
+    /// (~50%, default), Large (~75%).</summary>
+    public enum SeeThroughSize { Small, Half, Large }
+
     public static class ThirdPersonView
     {
         /// <summary>The third-person distance's limits (×, of the boom at zoom 1). The owner, 2026-12-05: "let the
@@ -30,25 +34,103 @@ namespace FFXU.Runtime.Cameras
         // ---- the see-through fade (SeeThrough.hlsl's SeeThroughKeep, the same arithmetic) ----------------------------
 
         /// <summary>What scenery in the way keeps of itself (the rest dropped in the screen-door pattern), the soft
-        /// edge's share of the radius, the capsule's radius and the margin short of the chest, in leader heights.</summary>
-        public const float SeeKeep = .25f, SeeEdge = .45f, SeeRadiusHeights = .6f, SeeMarginHeights = .45f;
+        /// edge's share of the radius, the margin short of the chest, and the floor guard (height slack and blend band
+        /// in leader heights, and the upward-normal ramp).</summary>
+        public const float SeeKeep = .25f, SeeEdge = .30f, SeeMarginHeights = .45f;
+        public const float SeeFloorHeights = .15f, SeeFloorBandHeights = .25f, SeeFloorUpMin = .45f, SeeFloorUpMax = .65f;
 
-        /// <summary>How much of a point stays drawn (1 outside the cone from <paramref name="from"/> to
-        /// <paramref name="to"/>, down to <see cref="SeeKeep"/> on its axis); as the shader computes it.</summary>
-        public static float SeeThroughKeep(Vector3 w, Vector3 from, Vector3 to, float radius, float margin, float keep = SeeKeep, float edgeShare = SeeEdge)
+        /// <summary>Operations-menu labels for <see cref="SeeThroughSize"/>.</summary>
+        public static readonly string[] SeeSizeNames = { "Small", "Half the view", "Large" };
+
+        /// <summary>Share of the visible screen area covered by the fade for <paramref name="size"/>.</summary>
+        public static float SeeScreenShare(SeeThroughSize size) => size switch
         {
+            SeeThroughSize.Small => .20f,
+            SeeThroughSize.Large => .75f,
+            _ => .50f,
+        };
+
+        /// <summary>NDC semi-axis of an aspect-matched ellipse covering <paramref name="screenShare"/> of the viewport
+        /// (area π r² / 4 = share, so r = sqrt(4 * share / π); 0 when off).</summary>
+        public static float SeeScreenRadius(float screenShare) =>
+            screenShare <= 0 ? 0 : Mathf.Sqrt(4f * screenShare / Mathf.PI);
+
+        /// <summary>The six shader vectors fed to <c>SeeThrough.hlsl</c> and evaluated by <see cref="SeeThroughKeep"/>.</summary>
+        public readonly struct SeeThroughFrame
+        {
+            public readonly Vector4 From, Right, Up, Fwd, Depth, Params;
+
+            public SeeThroughFrame(Vector4 from, Vector4 right, Vector4 up, Vector4 fwd, Vector4 depth, Vector4 @params)
+            {
+                From = from; Right = right; Up = up; Fwd = fwd; Depth = depth; Params = @params;
+            }
+
+            public static SeeThroughFrame Off => default;
+        }
+
+        /// <summary>Builds the per-camera see-through vectors for an aspect-matched on-screen ellipse centred on
+        /// <paramref name="chest"/>, stopping a margin short of it and keeping upward-facing floor near or below
+        /// <paramref name="feetY"/> whole.</summary>
+        public static SeeThroughFrame MakeSeeThrough(Vector3 eye, Vector3 right, Vector3 up, Vector3 forward,
+            float verticalFovDegrees, float aspect, Vector3 chest, float feetY, float leaderHeight, float screenShare,
+            float keep = SeeKeep, float edgeShare = SeeEdge)
+        {
+            float radius = SeeScreenRadius(screenShare);
+            if (radius <= 0 || leaderHeight <= 0 || verticalFovDegrees <= 0 || aspect <= 0) return SeeThroughFrame.Off;
+            var f = forward.normalized;
+            float zc = Vector3.Dot(chest - eye, f);
+            if (zc <= 1e-2f) return SeeThroughFrame.Off;
+            float tanY = Mathf.Tan(verticalFovDegrees * .5f * Mathf.Deg2Rad);
+            float tanX = tanY * aspect;
+            if (tanY <= 1e-5f || tanX <= 1e-5f) return SeeThroughFrame.Off;
+            var rx = right.normalized / tanX;
+            var uy = up.normalized / tanY;
+            var dChest = chest - eye;
+            float cx = Vector3.Dot(dChest, rx) / zc;
+            float cy = Vector3.Dot(dChest, uy) / zc;
+            float margin = leaderHeight * SeeMarginHeights;
+            float stop = zc - margin;
+            float floorY = feetY + leaderHeight * SeeFloorHeights;
+            float floorBand = leaderHeight * SeeFloorBandHeights;
+            return new SeeThroughFrame(
+                new Vector4(eye.x, eye.y, eye.z, radius),
+                new Vector4(rx.x, rx.y, rx.z, cx),
+                new Vector4(uy.x, uy.y, uy.z, cy),
+                new Vector4(f.x, f.y, f.z, stop),
+                new Vector4(margin, floorY, floorBand, 0),
+                new Vector4(keep, edgeShare, SeeFloorUpMin, SeeFloorUpMax));
+        }
+
+        /// <summary>How much of a point stays drawn (1 outside the on-screen ellipse, at or behind the leader less the
+        /// margin, or on upward-facing floor near or below the leader's feet; down to <see cref="SeeKeep"/> at the
+        /// centre); as the shader computes it.</summary>
+        public static float SeeThroughKeep(Vector3 w, Vector3 n, in SeeThroughFrame frame)
+        {
+            float radius = frame.From.w;
             if (radius <= 0) return 1;
-            var ab = to - from;
-            float len = Mathf.Max(ab.magnitude, 1e-2f);
-            margin = Mathf.Max(margin, 1e-2f);
-            float t = Vector3.Dot(w - from, ab) / (len * len);
-            float stop = 1 - margin / len;
-            if (t < 0 || t > stop) return 1;
-            float d = (from + ab * t - w).magnitude;
-            float r = radius * Mathf.Lerp(.25f, 1, Mathf.Clamp01(t / Mathf.Max(stop, 1e-3f)));
-            float edge = Mathf.Max(r * edgeShare, 1e-3f);
-            float inside = (1 - SmoothStep(r - edge, r, d)) * Mathf.Clamp01((stop - t) * len / margin);
-            return Mathf.Lerp(1, keep, inside);
+            var v = w - new Vector3(frame.From.x, frame.From.y, frame.From.z);
+            float z = Vector3.Dot(v, new Vector3(frame.Fwd.x, frame.Fwd.y, frame.Fwd.z));
+            float stop = frame.Fwd.w;
+            if (z <= 1e-3f || z >= stop) return 1;
+            var screen = new Vector2(
+                Vector3.Dot(v, new Vector3(frame.Right.x, frame.Right.y, frame.Right.z)),
+                Vector3.Dot(v, new Vector3(frame.Up.x, frame.Up.y, frame.Up.z))) / z;
+            float d = (screen - new Vector2(frame.Right.w, frame.Up.w)).magnitude;
+            if (d >= radius) return 1;
+            float edge = Mathf.Max(radius * frame.Params.y, 1e-3f);
+            float margin = Mathf.Max(frame.Depth.x, 1e-2f);
+            float inside = (1 - SmoothStep(radius - edge, radius, d)) * Mathf.Clamp01((stop - z) / margin);
+            float nLenSq = Vector3.Dot(n, n);
+            if (nLenSq > 1e-8f)
+            {
+                var nn = n / Mathf.Sqrt(nLenSq);
+                if (Vector3.Dot(nn, -v) < 0) nn = -nn;
+                float floorBand = Mathf.Max(frame.Depth.z, 1e-2f);
+                float floorKeep = SmoothStep(frame.Params.z, frame.Params.w, nn.y)
+                    * (1 - SmoothStep(frame.Depth.y, frame.Depth.y + floorBand, w.y));
+                inside *= 1 - floorKeep;
+            }
+            return Mathf.Lerp(1, frame.Params.x, inside);
         }
 
         private static float SmoothStep(float a, float b, float x)
