@@ -999,6 +999,14 @@ namespace FFXU.Runtime.Saves
                 if (SidecarExists(path)) System.IO.File.Replace(temp, path, null);
                 else System.IO.File.Move(temp, path);
             }
+            catch (IOException error)
+            {
+                Debug.LogWarning($"ffx: saves: could not write autosave record ({error.Message})");
+            }
+            catch (UnauthorizedAccessException error)
+            {
+                Debug.LogWarning($"ffx: saves: could not write autosave record ({error.Message})");
+            }
             finally { if (System.IO.File.Exists(temp)) System.IO.File.Delete(temp); }
         }
 

@@ -22,23 +22,36 @@ namespace FFXU.Runtime.Saves
         public const string Folder = "locks";
 
         /// <summary>An exclusive lock on <c>&lt;data&gt;/locks/&lt;name&gt;.lock</c>, waiting up to
-        /// <paramref name="timeout"/> for another process (or another thread of this one) to let go. Null when it
-        /// can't be had in that time. Dispose to let go.</summary>
+        /// <paramref name="timeout"/> for another process (or another thread of this one) to let go. Null when another
+        /// holder keeps it past <paramref name="timeout"/>. When the lock file itself cannot be created or opened
+        /// (read-only folder, unsupported filesystem), returns a no-op handle immediately rather than stalling saves.
+        /// Dispose to let go.</summary>
         public static IDisposable? Take(string data, string name, TimeSpan timeout)
         {
             var deadline = DateTime.UtcNow + timeout;
             for (;;)
             {
-                var held = TryTake(data, name);
+                var held = TryTake(data, name, out bool unavailable);
                 if (held != null) return held;
+                if (unavailable)
+                {
+                    if (Interlocked.Exchange(ref _warnedUnavailable, 1) == 0)
+                        UnityEngine.Debug.LogWarning($"ffx: saves: could not open lock '{name}' under '{data}'; continuing without cross-process lock");
+                    return NoOp.Instance;
+                }
                 if (DateTime.UtcNow >= deadline) return null;
                 Thread.Sleep(10);
             }
         }
 
+        private static int _warnedUnavailable;
+
         /// <summary>The lock if it is free now, else null (never waits).</summary>
-        public static IDisposable? TryTake(string data, string name)
+        public static IDisposable? TryTake(string data, string name) => TryTake(data, name, out _);
+
+        private static IDisposable? TryTake(string data, string name, out bool unavailable)
         {
+            unavailable = false;
             string folder = Path.Combine(Path.GetFullPath(data), Folder);
             try
             {
@@ -46,15 +59,21 @@ namespace FFXU.Runtime.Saves
                 string path = Path.Combine(folder, name + ".lock");
                 if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
                 {
-                    try { return Unix.TryTake(path); }
+                    try { return Unix.TryTake(path, out unavailable); }
                     catch (DllNotFoundException) { }
                     catch (EntryPointNotFoundException) { }
                 }
                 // Windows (and anything else): the system refuses a second open while this one is held
                 return new Held(new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
             }
-            catch (IOException) { return null; }
-            catch (UnauthorizedAccessException) { return null; }
+            catch (IOException e)
+            {
+                int code = e.HResult & 0xFFFF;
+                // Windows ERROR_SHARING_VIOLATION (0x20) / ERROR_LOCK_VIOLATION (0x21) mean contention; other IO errors mean unavailable.
+                unavailable = code != 0x20 && code != 0x21;
+                return null;
+            }
+            catch (UnauthorizedAccessException) { unavailable = true; return null; }
         }
 
         /// <summary>The lock that says "a game runs on this data folder", held for the life of the process.</summary>
@@ -70,8 +89,8 @@ namespace FFXU.Runtime.Saves
         {
             string full = Path.GetFullPath(data);
             if (_game != null && _gameData == full) return true;
-            var held = TryTake(full, "game");
-            if (held == null) return false;
+            var held = TryTake(full, "game", out bool unavailable);
+            if (held == null) return unavailable;
             _game?.Dispose();
             _game = held; _gameData = full;
             return true;
@@ -97,12 +116,19 @@ namespace FFXU.Runtime.Saves
             public void Dispose() { Interlocked.Exchange(ref _inner, null)?.Dispose(); }
         }
 
+        private sealed class NoOp : IDisposable
+        {
+            internal static readonly NoOp Instance = new();
+            public void Dispose() { }
+        }
+
         /// <summary><c>open</c> + <c>flock(LOCK_EX | LOCK_NB)</c> on a descriptor of our own (static P/Invokes,
         /// IL2CPP-safe). A flock belongs to the open file description, so two opens in one process exclude each other
         /// exactly as two processes do (what the tests use); closing the descriptor lets go.</summary>
         private static class Unix
         {
             private const int ORdWr = 2, OCreat = 0x40, OCloexec = 0x80000, LockEx = 2, LockNb = 4;
+            private const int EIntr = 4, EAgain = 11, EExist = 17;
             [DllImport("libc.so.6", EntryPoint = "open", SetLastError = true)]
             private static extern int open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags, int mode);
             [DllImport("libc.so.6", EntryPoint = "flock", SetLastError = true)]
@@ -114,7 +140,6 @@ namespace FFXU.Runtime.Saves
                 [MarshalAs(UnmanagedType.LPUTF8Str)] string to);
             [DllImport("libc.so.6", EntryPoint = "unlink", SetLastError = true)]
             private static extern int unlink([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
-            private const int EExist = 17;
 
             /// <summary>True when moved; false when hard links don't work here (the caller falls back). Throws when
             /// the target exists.</summary>
@@ -135,12 +160,22 @@ namespace FFXU.Runtime.Saves
                 return true;
             }
 
-            internal static IDisposable? TryTake(string path)
+            internal static IDisposable? TryTake(string path, out bool unavailable)
             {
+                unavailable = false;
                 int fd = open(path, ORdWr | OCreat | OCloexec, 420 /* 0644 */);
-                if (fd < 0) return null;
-                if (flock(fd, LockEx | LockNb) != 0) { close(fd); return null; }
-                return new Held(new Descriptor(fd));
+                if (fd < 0) { unavailable = true; return null; }
+                for (int tries = 0; tries < 4; tries++)
+                {
+                    if (flock(fd, LockEx | LockNb) == 0) return new Held(new Descriptor(fd));
+                    int err = Marshal.GetLastWin32Error();
+                    if (err == EIntr) continue;
+                    close(fd);
+                    unavailable = err != EAgain;
+                    return null;
+                }
+                close(fd);
+                return null;
             }
 
             private sealed class Descriptor : IDisposable
