@@ -371,7 +371,7 @@ namespace FFXU.Tests.EditMode
                     new BoneWeight { boneIndex0 = 0, weight0 = 1f },
                     new BoneWeight { boneIndex0 = 0, weight0 = 1f },
                     new BoneWeight { boneIndex0 = 0, weight0 = 1f },
-                    new BoneWeight { boneIndex0 = 1, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 0.5f, boneIndex1 = 1, weight1 = 0.5f },
                     new BoneWeight { boneIndex0 = 1, weight0 = 1f },
                     new BoneWeight { boneIndex0 = 2, weight0 = 1f },
                     new BoneWeight { boneIndex0 = 2, weight0 = 1f },
