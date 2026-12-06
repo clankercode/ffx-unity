@@ -253,8 +253,16 @@ namespace FFXU.Runtime.UI.Battle
                     StartCoroutine(RunCost(view, classic));
                     break;
 
-                // Phase 20: 20-battle leak check close & verify loop.
+                // Phase 20: 20-battle leak check close, wait 1 frame for Unity end-of-frame Object.Destroy, then verify.
                 case 20 when !end.Open && !view.Open:
+                    _shotFrame = _frame;
+                    _phase = 21;
+                    _entered = now;
+                    break;
+                case 20 when end.Open && now - _entered > 1.5 && now >= _nextTap:
+                    Tap(host, now, 0.4);
+                    break;
+                case 21 when _frame > _shotFrame + 1:
                 {
                     if (view.ModelsStage.HasRenderTarget || view.ModelsStage.ActiveInstanceCount != 0)
                     {
@@ -283,11 +291,11 @@ namespace FFXU.Runtime.UI.Battle
                     _entered = now;
                     break;
                 }
-                case 20 when end.Open && now - _entered > 1.5 && now >= _nextTap:
-                    Tap(host, now, 0.4);
-                    break;
 
                 // Phases 30..36: capture the 3 Step-1 survey item options + staged gear exchange with weapons & armour.
+                case 30 when now - _entered > 15.0:
+                    Finish(false, $"survey models timed out (ready={view.ModelsStage.ReadyCount}, tiles={view.VisibleSpoilTiles}, shown={view.ModelsShown})");
+                    break;
                 case 30 when now - _entered > 1.0 && view.ModelsStage.ReadyCount >= 3 && view.ModelsStage.AtlasDraws >= 4:
                     if (!view.SpoilsFit || !view.SpoilTilesClearText)
                     { Finish(false, $"survey opt A layout failed (fit={view.SpoilsFit}, clear={view.SpoilTilesClearText})"); break; }
@@ -326,6 +334,9 @@ namespace FFXU.Runtime.UI.Battle
                     StageExchange(s, view);
                     _entered = now;
                     _phase = 36;
+                    break;
+                case 36 when now - _entered > 15.0:
+                    Finish(false, $"staged exchange models timed out (open={view.ExchangeOpen}, ready={view.ModelsStage.ReadyCount}, tiles={view.VisibleSpoilTiles})");
                     break;
                 case 36 when now - _entered > 0.9 && view.ModelsStage.ReadyCount >= 2:
                     if (!view.ExchangeOpen || !view.SpoilsFit || !view.SpoilTilesClearText)
@@ -393,6 +404,7 @@ namespace FFXU.Runtime.UI.Battle
             var gpuWork = new[] { new List<double>(), new List<double>() };
             var frameGap = new[] { new List<double>(), new List<double>() };
 
+            long[] drawsDelta = new long[2];
             for (int round = 0; round < rounds; round++)
             {
                 for (int p = 0; p < 2; p++)
@@ -400,8 +412,24 @@ namespace FFXU.Runtime.UI.Battle
                     SpoilsModelStage.SuppressRender = p == 0;
                     QualitySettings.vSyncCount = 0;
                     Application.targetFrameRate = -1;
+                    // When turning 3D spoils back on, wait until models re-instantiate and actually draw before timing.
+                    double waitUntil = Time.realtimeSinceStartupAsDouble + 8.0;
+                    long beforeWarm = view.ModelsStage.AtlasDraws;
+                    if (p == 1)
+                    {
+                        while (Time.realtimeSinceStartupAsDouble < waitUntil
+                            && (view.ModelsStage.ReadyCount == 0 || view.ModelsStage.AtlasDraws <= beforeWarm))
+                            yield return null;
+                        if (view.ModelsStage.ReadyCount == 0 || view.ModelsStage.AtlasDraws <= beforeWarm)
+                        {
+                            SpoilsModelStage.SuppressRender = false;
+                            Finish(false, $"cost benchmark ON pass did not re-enable 3D spoils (tiles={view.VisibleSpoilTiles}, shown={view.ModelsShown}, ready={view.ModelsStage.ReadyCount}, draws={view.ModelsStage.AtlasDraws})");
+                            yield break;
+                        }
+                    }
                     yield return new WaitForSecondsRealtime(0.8f);
 
+                    long drawsStart = view.ModelsStage.AtlasDraws;
                     double until = Time.realtimeSinceStartupAsDouble + seconds;
                     while (Time.realtimeSinceStartupAsDouble < until)
                     {
@@ -419,7 +447,14 @@ namespace FFXU.Runtime.UI.Battle
                         if (gpu.Valid && gpu.Count > 0 && gpu.LastValue > 0)
                             gpuWork[p].Add(gpu.LastValue * 1e-6);
                     }
+                    drawsDelta[p] += view.ModelsStage.AtlasDraws - drawsStart;
                 }
+            }
+            if (drawsDelta[1] == 0)
+            {
+                SpoilsModelStage.SuppressRender = false;
+                Finish(false, "cost benchmark ON pass recorded 0 atlas draws");
+                yield break;
             }
 
             SpoilsModelStage.SuppressRender = false;
@@ -440,7 +475,7 @@ namespace FFXU.Runtime.UI.Battle
                 rStats[p] = Stats(renderWork[p]);
                 gStats[p] = Stats(gpuWork[p]);
                 fStats[p] = Stats(frameGap[p]);
-                Debug.Log($"ffx drops-3d: cost {names[p]} ({Screen.width}x{Screen.height}, {SystemInfo.graphicsDeviceName}, {SystemInfo.graphicsDeviceType}, models={view.SpoilModelCount}): "
+                Debug.Log($"ffx drops-3d: cost {names[p]} ({Screen.width}x{Screen.height}, {SystemInfo.graphicsDeviceName}, {SystemInfo.graphicsDeviceType}, models={view.SpoilModelCount}, tiles={view.VisibleSpoilTiles}, atlasDraws={drawsDelta[p]}): "
                     + $"main-work {Fmt(mStats[p])} ms, render {Fmt(rStats[p])} ms, gpu {Fmt(gStats[p])} ms, frame-gap {Fmt(fStats[p])} ms ({frameGap[p].Count} frames)");
             }
             _costSummary = $"cost {Screen.width}x{Screen.height} (firstOpen {F(_firstOpenMs)} ms): "

@@ -434,14 +434,15 @@ namespace FFXU.Runtime.UI
         private int LookupWeaponModel(long key)
         {
             if (_weaponModelIds.TryGetValue(key, out int id)) return id;
+            if (StateView3D.Instance?.Library is not { Open: true }) return 0;
             id = GameHost.Instance?.Game?.WeaponModel(key) ?? 0;
-            if (id != 0) _weaponModelIds[key] = id;
+            _weaponModelIds[key] = id;
             return id;
         }
 
         private void SyncSpoilModels(IReadOnlyList<GearSpoil> spoils)
         {
-            SpoilsModelResolver.Collect(spoils, _weaponModelLookup, _spoilLabelOf, _spoilModels);
+            SpoilsModelResolver.Collect(spoils, _weaponModelLookup, _spoilLabelOf, _spoilModels, BattleView.MaxSpoilModels);
             ApplySpoilModelsLayout();
         }
 
@@ -453,6 +454,7 @@ namespace FFXU.Runtime.UI
             {
                 _lastPlan = default;
                 Ui.Show(_modelsTray, false);
+                for (int i = 0; i < _modelTiles.Length; i++) _modelTiles[i].Sync(-1);
                 _modelsStage.Sync(_spoilModels, 0, StateView3D.Instance?.Library, false);
                 return;
             }
@@ -460,9 +462,13 @@ namespace FFXU.Runtime.UI
             float availW = _gearColumn.contentRect.width;
             float colBottom = _gearColumn.contentRect.yMax;
             float rowsBottom = _gear.Root.layout.yMax;
-            // Before the first layout pass, estimate cleanly from the column's known geometry so frame 0 starts async loads.
+            // .br-panel is height: auto (max-height: 100%), so when _modelsTray is hidden _gearColumn shrinks to its
+            // text rows. Add the panel's unused vertical room inside _root so re-enabling (F7, Settings, cost toggle)
+            // sees the true vertical space the column can expand into.
             bool measured = availW > 1f && colBottom > 1f && !float.IsNaN(rowsBottom);
-            float availH = measured ? colBottom - rowsBottom : (_exchange ? 110f : 180f);
+            float panelSlack = _root.contentRect.height > 1f && _panel.layout.height > 1f
+                ? Math.Max(0f, _root.contentRect.height - _panel.layout.height) : 0f;
+            float availH = measured ? (colBottom - rowsBottom) + panelSlack : (_exchange ? 110f : 180f);
             if (!measured) availW = _exchange ? 480f : 310f;
 
             var plan = SpoilsModelLayout.Compute(_spoilModels.Count, Math.Max(0f, availW - 1f), availH);
@@ -470,11 +476,16 @@ namespace FFXU.Runtime.UI
             if (plan.Empty)
             {
                 Ui.Show(_modelsTray, false);
+                for (int i = 0; i < _modelTiles.Length; i++) _modelTiles[i].Sync(-1);
                 _modelsStage.Sync(_spoilModels, 0, StateView3D.Instance?.Library, false);
                 return;
             }
 
             Ui.Show(_modelsTray, true);
+            // Cap grid width to plan.Columns so a 2x2 grid in a wide column (e.g. gear exchange) never wraps 3-across.
+            float gridMaxW = plan.Columns * plan.TileSize + (plan.Columns - 1) * SpoilsModelLayout.Gap + 0.5f;
+            if (Math.Abs(_modelsGrid.style.maxWidth.value.value - gridMaxW) > 0.25f)
+                _modelsGrid.style.maxWidth = gridMaxW;
             for (int i = 0; i < _modelTiles.Length; i++)
             {
                 if (i < plan.VisibleCount)
@@ -488,6 +499,7 @@ namespace FFXU.Runtime.UI
                 else
                 {
                     Ui.Show(_modelTiles[i].Root, false);
+                    _modelTiles[i].Sync(-1);
                 }
             }
             Ui.Show(_modelsMore, plan.ExtraCount > 0);
@@ -503,6 +515,7 @@ namespace FFXU.Runtime.UI
             _lastPlan = default;
             _modelsEnabledLast = false;
             Ui.Show(_modelsTray, false);
+            for (int i = 0; i < _modelTiles.Length; i++) _modelTiles[i].Sync(-1);
             _modelsStage.Release();
         }
 
@@ -1028,6 +1041,7 @@ namespace FFXU.Runtime.UI
             private readonly VisualElement _frame;
             private readonly SpoilModelElement _viewport;
             private readonly Label _caption;
+            private float _tileSize = -1f, _captionHeight = -1f, _marginRight = -1f, _marginBottom = -1f;
 
             internal SpoilTile(VisualElement parent, SpoilsModelStage stage)
             {
@@ -1042,13 +1056,17 @@ namespace FFXU.Runtime.UI
             internal void Configure(string label, float tileSize, float captionHeight, float marginRight, float marginBottom)
             {
                 Ui.Show(Root, true);
-                Root.style.width = tileSize;
-                Root.style.height = tileSize + captionHeight;
-                Root.style.marginRight = marginRight;
-                Root.style.marginBottom = marginBottom;
-                _frame.style.width = tileSize;
-                _frame.style.height = tileSize;
-                Ui.Show(_caption, captionHeight > 0f);
+                if (tileSize != _tileSize || captionHeight != _captionHeight)
+                {
+                    _tileSize = tileSize; _captionHeight = captionHeight;
+                    Root.style.width = tileSize;
+                    Root.style.height = tileSize + captionHeight;
+                    _frame.style.width = tileSize;
+                    _frame.style.height = tileSize;
+                    Ui.Show(_caption, captionHeight > 0f);
+                }
+                if (marginRight != _marginRight) { _marginRight = marginRight; Root.style.marginRight = marginRight; }
+                if (marginBottom != _marginBottom) { _marginBottom = marginBottom; Root.style.marginBottom = marginBottom; }
                 if (captionHeight > 0f) Ui.Text(_caption, label);
             }
 

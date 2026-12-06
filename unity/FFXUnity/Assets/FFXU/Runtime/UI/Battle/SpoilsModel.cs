@@ -151,8 +151,8 @@ namespace FFXU.Runtime.UI.Battle
         {
             string? raw = (arg ?? GameSettings.Arg)("spoils-3d");
             if (string.IsNullOrEmpty(raw)) return null;
-            if (raw is "on" or "On" or "ON" or "1") return true;
-            if (raw is "off" or "Off" or "OFF" or "0") return false;
+            if (raw is "on" or "On" or "ON") return true;
+            if (raw is "off" or "Off" or "OFF") return false;
             return bool.TryParse(raw, out bool parsed) ? parsed : (bool?)null;
         }
 
@@ -171,8 +171,8 @@ namespace FFXU.Runtime.UI.Battle
             bool classic = classicOverride ?? Looks.LiveLook.Classic;
             if (classic) return "Off (Classic look)";
             bool? over = CliOverride(arg);
-            if (over.HasValue) return (over.Value ? "On" : "Off") + " (this run)";
-            return prefs.Spoils3D ? "On" : "Off";
+            bool eff = over ?? prefs.Spoils3D;
+            return eff ? "On" : "Off";
         }
     }
 

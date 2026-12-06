@@ -112,7 +112,7 @@ namespace FFXU.Tests.EditMode
             Assert.That(SpoilsModelRules.Label(prefs, classicOverride: true, arg: _ => null), Is.EqualTo("Off (Classic look)"));
             Assert.That(SpoilsModelRules.Label(prefs, classicOverride: false, arg: _ => null), Is.EqualTo("On"));
             Assert.That(SpoilsModelRules.Label(prefs, classicOverride: false, arg: k => k == "spoils-3d" ? "off" : null),
-                Is.EqualTo("Off (this run)"));
+                Is.EqualTo("Off"));
 
             var overridden = prefs.WithOverrides(k => k == "spoils-3d" ? "off" : null, _ => false);
             Assert.That(overridden.Spoils3D, Is.False);
@@ -193,6 +193,40 @@ namespace FFXU.Tests.EditMode
                     rects[i] = inCol;
                 }
             }
+        }
+
+        [Test]
+        public void BattleViewParsesSpoilModelsAfterCompareBlock()
+        {
+            const int compareSize = 44, pieceSize = 20;
+            var bytes = new byte[72 + compareSize + 4];
+            bytes[0] = (byte)'F'; bytes[1] = (byte)'X'; bytes[2] = (byte)'B'; bytes[3] = (byte)'V';
+            bytes[4] = 4; bytes[6] = 72; bytes[12] = 1; bytes[40] = 72; bytes[43] = 8;
+            bytes[68] = 1; bytes[69] = compareSize; bytes[70] = pieceSize;
+            bytes[71] = 2; // 2 spoil models after the 44-byte compare block
+            int tail = 72 + compareSize;
+            bytes[tail] = 0x07; bytes[tail + 1] = 0x40;     // w007
+            bytes[tail + 2] = 0x46; bytes[tail + 3] = 0x40; // w070
+
+            var view = new BattleView();
+            Assert.That(view.Parse(bytes, bytes.Length), Is.True);
+            Assert.That(view.Compare.Open, Is.True);
+            Assert.That(view.SpoilModelCount, Is.EqualTo(2));
+            var pending = new List<string>();
+            Assert.That(SpoilsModelResolver.CollectPending(view, pending), Is.EqualTo(2));
+            Assert.That(pending, Is.EqualTo(new[] { "w007", "w070" }));
+        }
+
+        [Test]
+        public void LayoutCapsLongDropListsAndReportsExtraCount()
+        {
+            var planTall = SpoilsModelLayout.Compute(8, 310f, 300f);
+            Assert.That(planTall.VisibleCount, Is.EqualTo(SpoilsModelLayout.MaxSlots));
+            Assert.That(planTall.ExtraCount, Is.EqualTo(2));
+
+            var planTight = SpoilsModelLayout.Compute(8, 310f, 110f);
+            Assert.That(planTight.VisibleCount, Is.EqualTo(SpoilsModelLayout.MaxColumns));
+            Assert.That(planTight.ExtraCount, Is.EqualTo(5));
         }
 
         [Test]
