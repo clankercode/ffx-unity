@@ -14,6 +14,7 @@ namespace FFXU.Runtime
         private static UserSettings _current;
         public static UserSettings Current => _current ??= Load(Paths.Data);
 
+#if UNITY_EDITOR
         /// <summary>
         /// Set by the EditMode assembly's SetUpFixture. While set, <see cref="Save"/> refuses the machine's real data
         /// folder and any other non-temp folder, so a test can never write the developer's settings.
@@ -26,6 +27,7 @@ namespace FFXU.Runtime
             _current = null;
             _automated = null;
         }
+#endif
 
         internal static UserSettings Effective() => Current.WithOverrides(GameSettings.Arg, GameSettings.Flag, Automated);
 
@@ -267,7 +269,9 @@ namespace FFXU.Runtime
 
         public void Save(string directory)
         {
+#if UNITY_EDITOR
             GuardTestSave(directory);
+#endif
             Clamp();
             Directory.CreateDirectory(directory);
             string path = Path.Combine(directory, "settings.json");
@@ -277,6 +281,7 @@ namespace FFXU.Runtime
             else File.Move(temporary, path);
         }
 
+#if UNITY_EDITOR
         /// <summary>
         /// Under the EditMode test runner (the assembly fixture sets <see cref="RealDataGuard"/>), a save must stay in a
         /// temp folder. A test that reaches the real settings is the bug this lane fixed; fail loudly instead.
@@ -294,6 +299,7 @@ namespace FFXU.Runtime
                 throw new InvalidOperationException(
                     "ffx: a test tried to save settings outside a temp folder (" + directory + ")");
         }
+#endif
 
         public UserSettings WithOverrides(Func<string, string> arg, Func<string, bool> flag, bool automated = false)
         {

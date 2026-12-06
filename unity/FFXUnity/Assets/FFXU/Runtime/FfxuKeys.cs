@@ -316,6 +316,7 @@ namespace FFXU.Runtime
         /// <summary>The bindings changed (a rebind, a reset, a settings load): the lookups are rebuilt on the next read.</summary>
         internal static void Changed() => _version++;
 
+#if UNITY_EDITOR
         /// <summary>
         /// Tests: forget the run's cached key lookups and capture state, so the next read starts from the test data
         /// folder's bindings rather than a previous test's (or the machine's) rebinds.
@@ -328,6 +329,7 @@ namespace FFXU.Runtime
             for (int i = 0; i < ModeActions.Length; i++) ModeActions[i] = -1;
             ResetCaptureState();
         }
+#endif
 
         /// <summary>
         /// <c>--bind=id:Key[,id:Key]</c>: this run's rebinds over the saved ones, never saved (the self-check's way to
