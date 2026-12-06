@@ -78,12 +78,13 @@ namespace FFXU.Runtime.Looks.FrameGen
         {
             string? spikeDir = GameSettings.Arg("movie-fg-spike");
             bool runBench = GameSettings.Flag("movie-fg-bench");
+            bool runStress = GameSettings.Flag("movie-fg-stress");
             string? captureDir = GameSettings.Arg("movie-fg-capture");
             string? onlyExcerpt = GameSettings.Arg("movie-fg-excerpt");
             bool captureOffToo = GameSettings.Flag("movie-fg-capture-off");
             bool captureRaw = GameSettings.Flag("movie-fg-capture-raw");
 
-            if (string.IsNullOrEmpty(spikeDir) && !runBench && string.IsNullOrEmpty(captureDir))
+            if (string.IsNullOrEmpty(spikeDir) && !runBench && !runStress && string.IsNullOrEmpty(captureDir))
                 runBench = true;
 
             _stage = "wait-host";
@@ -149,6 +150,12 @@ namespace FFXU.Runtime.Looks.FrameGen
             if (!string.IsNullOrEmpty(spikeDir))
             {
                 yield return RunSpike(spikeDir!, selected, moviePaths);
+                if (_done) yield break;
+            }
+
+            if (runStress)
+            {
+                yield return RunStressAndEdgeCases(selected, moviePaths);
                 if (_done) yield break;
             }
 
@@ -308,6 +315,204 @@ namespace FFXU.Runtime.Looks.FrameGen
                 Finish(false, "MovieFrameGenerator retained GPU resources after ReleaseWorkingRts");
                 yield break;
             }
+        }
+
+        // -------------------------------------------------------------------
+        // 1b. Stress & edge cases: odd sizes, 640x480, 1920x1080, letterboxed cut guard,
+        //     and 20 consecutive movie create/ingest/generate/release cycles with flat memory.
+        // -------------------------------------------------------------------
+        private IEnumerator RunStressAndEdgeCases(List<ExcerptSpec> excerpts, Dictionary<string, string> moviePaths)
+        {
+            _stage = "stress-odd-sizes";
+            var sizes = new[] { (853, 481), (1281, 721), (640, 480), (1920, 1080) };
+            using (var fg = new MovieFrameGenerator())
+            {
+                foreach (var (w, h) in sizes)
+                {
+                    var t0 = MakeSyntheticFrame(w, h, shiftX: 0, bright: false, letterboxed: false);
+                    var t1 = MakeSyntheticFrame(w, h, shiftX: 6, bright: false, letterboxed: false);
+                    var tCut = MakeSyntheticFrame(w, h, shiftX: 0, bright: true, letterboxed: false);
+                    try
+                    {
+                        if (!fg.IngestSourceFrame(t0, isConsecutive: false))
+                        {
+                            Finish(false, $"IngestSourceFrame failed on {w}x{h} frame 0");
+                            yield break;
+                        }
+                        if (!fg.IngestSourceFrame(t1, isConsecutive: true))
+                        {
+                            Finish(false, $"IngestSourceFrame failed on {w}x{h} frame 1");
+                            yield break;
+                        }
+                        fg.TryReadLastScdForTest(out float scdMotion, out float madMotion, out bool cutMotion);
+                        var mid = fg.GenerateMidpoint(MovieFrameGenMode.Fsr3);
+                        if (mid == null || mid.width != w || mid.height != h)
+                        {
+                            Finish(false, $"GenerateMidpoint produced wrong output for {w}x{h}");
+                            yield break;
+                        }
+                        if (cutMotion)
+                        {
+                            Finish(false, $"False-positive cut on gentle motion at {w}x{h} (scd={scdMotion:F3} mad={madMotion:F3})");
+                            yield break;
+                        }
+                        // Hard cut: must trip SCD/MAD guard and repeat prev cleanly
+                        fg.IngestSourceFrame(tCut, isConsecutive: true);
+                        fg.TryReadLastScdForTest(out float scdCut, out float madCut, out bool cutFlag);
+                        fg.GenerateMidpoint(MovieFrameGenMode.Fsr3);
+                        if (!cutFlag)
+                        {
+                            Finish(false, $"Hard cut missed at {w}x{h} (scd={scdCut:F3} mad={madCut:F3})");
+                            yield break;
+                        }
+                        Debug.Log(FormattableString.Invariant(
+                            $"ffx: movie-fg-stress-size: {w}x{h} motion=(scd={scdMotion:F3},mad={madMotion:F3},cut={cutMotion}) cut=(scd={scdCut:F3},mad={madCut:F3},cut={cutFlag})"));
+                    }
+                    finally
+                    {
+                        Destroy(t0);
+                        Destroy(t1);
+                        Destroy(tCut);
+                    }
+                    yield return null;
+                }
+
+                // Letterboxed 2.35:1 inside 1280x720: verify hard cut still detected
+                var lb0 = MakeSyntheticFrame(1280, 720, shiftX: 0, bright: false, letterboxed: true);
+                var lbCut = MakeSyntheticFrame(1280, 720, shiftX: 0, bright: true, letterboxed: true);
+                try
+                {
+                    fg.IngestSourceFrame(lb0, isConsecutive: false);
+                    fg.IngestSourceFrame(lbCut, isConsecutive: true);
+                    fg.TryReadLastScdForTest(out float lbScd, out float lbMad, out bool lbIsCut);
+                    fg.GenerateMidpoint(MovieFrameGenMode.Fsr3);
+                    Debug.Log(FormattableString.Invariant(
+                        $"ffx: movie-fg-stress-letterbox: scd={lbScd:F3} mad={lbMad:F3} cut={lbIsCut}"));
+                    if (!lbIsCut)
+                    {
+                        Finish(false, $"Letterboxed hard cut missed (scd={lbScd:F3} mad={lbMad:F3})");
+                        yield break;
+                    }
+                }
+                finally
+                {
+                    Destroy(lb0);
+                    Destroy(lbCut);
+                }
+                fg.ReleaseWorkingRts();
+                if (fg.HasAllocatedResources)
+                {
+                    Finish(false, "HasAllocatedResources true after odd-size stress release");
+                    yield break;
+                }
+            }
+
+            // 20 movies in a row: allocate, play several real consecutive pairs, release, and check Unity GPU/native memory stays flat
+            _stage = "stress-20-movies";
+            GC.Collect();
+            yield return Resources.UnloadUnusedAssets();
+            yield return null;
+            long memBeforeRtCount = Resources.FindObjectsOfTypeAll<RenderTexture>().Length;
+            long memBeforeBytes = UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong();
+            long memAfter5Bytes = 0;
+
+            using var cycleFg = new MovieFrameGenerator();
+            for (int cycle = 0; cycle < 20; cycle++)
+            {
+                var ex = excerpts[cycle % excerpts.Count];
+                var vp = CreateVideoPlayer(moviePaths[ex.Movie]);
+                vp.Prepare();
+                double prepEnd = Time.realtimeSinceStartupAsDouble + 15.0;
+                while (!vp.isPrepared && Time.realtimeSinceStartupAsDouble < prepEnd) yield return null;
+                if (!vp.isPrepared) { Destroy(vp); Finish(false, $"stress cycle {cycle} prepare failed"); yield break; }
+
+                vp.Play();
+                long lastF = -1;
+                int genCount = 0;
+                double endT = Time.realtimeSinceStartupAsDouble + 8.0;
+                while (genCount < 3 && Time.realtimeSinceStartupAsDouble < endT)
+                {
+                    if (vp.texture != null && vp.frame >= 0 && vp.frame != lastF)
+                    {
+                        bool consec = lastF >= 0 && vp.frame == lastF + 1;
+                        cycleFg.IngestSourceFrame(vp.texture, consec);
+                        if (consec && cycleFg.GenerateMidpoint(MovieFrameGenMode.Fsr3) != null)
+                            genCount++;
+                        lastF = vp.frame;
+                    }
+                    yield return null;
+                }
+                vp.Stop();
+                Destroy(vp);
+                cycleFg.ReleaseWorkingRts();
+                if (cycleFg.HasAllocatedResources)
+                {
+                    Finish(false, $"stress cycle {cycle} retained resources after release");
+                    yield break;
+                }
+                if (cycle == 4)
+                {
+                    GC.Collect();
+                    yield return null;
+                    memAfter5Bytes = UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong();
+                }
+            }
+
+            GC.Collect();
+            yield return Resources.UnloadUnusedAssets();
+            yield return null;
+            long memAfter20RtCount = Resources.FindObjectsOfTypeAll<RenderTexture>().Length;
+            long memAfter20Bytes = UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong();
+            double delta5to20Mb = (memAfter20Bytes - memAfter5Bytes) / (1024.0 * 1024.0);
+            Debug.Log(FormattableString.Invariant(
+                $"ffx: movie-fg-stress-20: rt_before={memBeforeRtCount} rt_after={memAfter20RtCount} alloc_before={memBeforeBytes / (1024.0 * 1024.0):F1}MB alloc_after5={memAfter5Bytes / (1024.0 * 1024.0):F1}MB alloc_after20={memAfter20Bytes / (1024.0 * 1024.0):F1}MB delta_5_to_20={delta5to20Mb:F2}MB"));
+            if (memAfter20RtCount > memBeforeRtCount + 2)
+            {
+                Finish(false, $"RenderTexture leak over 20 movies: {memBeforeRtCount} -> {memAfter20RtCount}");
+                yield break;
+            }
+            if (delta5to20Mb > 16.0)
+            {
+                Finish(false, $"Memory grew by {delta5to20Mb:F1} MB between movie 5 and movie 20");
+                yield break;
+            }
+        }
+
+        private static Texture2D MakeSyntheticFrame(int w, int h, int shiftX, bool bright, bool letterboxed)
+        {
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false, false);
+            var px = new Color32[w * h];
+            int bar = letterboxed ? h / 7 : 0;
+            for (int y = 0; y < h; y++)
+            {
+                bool inBar = y < bar || y >= h - bar;
+                int row = y * w;
+                for (int x = 0; x < w; x++)
+                {
+                    if (inBar)
+                    {
+                        px[row + x] = new Color32(0, 0, 0, 255);
+                        continue;
+                    }
+                    if (bright)
+                    {
+                        byte v = (byte)(210 + ((x + y) & 31));
+                        px[row + x] = new Color32(v, (byte)(v - 10), (byte)(v - 20), 255);
+                    }
+                    else
+                    {
+                        int sx = x - shiftX;
+                        bool stripe = ((sx / 32) & 1) == 0;
+                        byte r = stripe ? (byte)64 : (byte)28;
+                        byte g = stripe ? (byte)80 : (byte)36;
+                        byte b = stripe ? (byte)96 : (byte)48;
+                        px[row + x] = new Color32(r, g, b, 255);
+                    }
+                }
+            }
+            tex.SetPixels32(px);
+            tex.Apply(false, false);
+            return tex;
         }
 
         // -------------------------------------------------------------------
@@ -476,10 +681,11 @@ namespace FFXU.Runtime.Looks.FrameGen
                     if (isNew && lastDecoderFrame >= 0 && vf > lastDecoderFrame + 1)
                         droppedSourceFrames += (int)(vf - lastDecoderFrame - 1);
 
+                    bool logCuts = GameSettings.Flag("movie-fg-log-cuts");
                     if (isNew && fgOn)
                     {
                         fg.IngestSourceFrame(vp.texture, consec);
-                        if (consec && fg.TryReadLastScdForTest(out float scdV, out float madV, out bool isCut) && isCut)
+                        if (logCuts && consec && fg.TryReadLastScdForTest(out float scdV, out float madV, out bool isCut) && isCut)
                         {
                             cutsDetected++;
                             if (cutsDetected <= 12)
