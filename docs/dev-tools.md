@@ -870,17 +870,19 @@ Each report is one folder under the data folder (`--data-dir`, else `FFXU_DATA_D
 - `quick-save/`: a quick save made with the report where the game allows one; elsewhere `report.md` says why not (a battle, a cutscene, a menu; Anywhere saves off).
 - `last-save/`: a copy of the save file written last (an autosave, a numbered slot or a quick save of either book), found before the report's own quick save.
 
-The main thread reads the state in the frame of the key and writes no file: the picture is taken into a render texture at the end of that frame and read back in the next (Unity's own `CaptureScreenshot` has the main thread wait for it: 30 ms at 1920×1080 on test-box); the box waits for that read-back, two or three frames after the key, so it is not in the picture, and one that comes back all dark (a hidden display's read-backs do at times) is taken again with the box still down, three times at most (then `report.md` says the picture is dark); the PNGs are encoded and everything else is done on workers (the folder's name is chosen there; the files are written under the saves lock while a save is copied), the room's map is drawn with the box up, in a frame of its own after the box's first, and the toast "Report saved: reports/…" comes when the last file is there. The game's place name is read on a worker when the room changes (`Ui.PlaceNow`, the Esc menu's rail uses it too).
+The main thread reads the state in the frame of the key and writes no file: the picture is taken into a render texture at the end of that frame and read back in the next (Unity's own `CaptureScreenshot` has the main thread wait for it: 30 ms at 1920×1080 on test-box); the box waits for that read-back, two or three frames after the key, so it is not in the picture, and one that comes back all dark (a hidden display's read-backs do at times) is taken again with the box still down, three times at most (then `report.md` says the picture is dark); the PNGs are encoded and everything else is done on workers (the folder's name is chosen there; the files are written under the saves lock while a save is copied), the room's map is drawn with the box up, in a frame of its own after the box's first, and read back asynchronously on the following frame (lane B129), and the toast "Report saved: reports/…" comes when the last file is there. The game's place name is read on a worker when the room changes (`Ui.PlaceNow`, the Esc menu's rail uses it too).
 
 The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not listed before, each with its `report.md` header (the place, the mode, the build, the look and the text), and remembers them in `reports/.seen`. `--all` lists them again, `--dry` lists without remembering, `--new` prints the new folder names only, `--full` adds each whole report, `--saves` the copied saves' sizes, and folder names list those whatever their age. `--data` defaults to `$FFXU_DATA_DIR`.
 
 - `--selftest-pc-menu-bench --devsave=7 --language=en --assume-focus`: the Esc menu's own cost (lane B7, gated again by
-  B123). Opens it cold (the first Escape after boot) and warm, and gates each open on the menu's own share of its two
+  B123, extended by B129). Opens it cold (the first Escape after boot), warm, and after a live UI-scale change
+  (`open_scaled`), then files an in-game bug report (`bug_report`). Gates each open on the menu's own share of its two
   frames (`menu_ms`: the worse frame less the 60-frame median baseline before the press and the 5-sample median pause
-  edge, the rail's map still left out) at 1 ms, or `--pc-menu-gate-ms=N`; the idle windows gate heap growth and UI time.
-  Each open logs `ffx pc-menu open_cold|open_warm: ...` and
-  `..._threads: work0_ms work1_ms render0_ms render1_ms gpu0_ms gpu1_ms still=WxH` (the main thread less its waits, the
-  render thread and the GPU, from the profiler, plus the kept still's size), and the run ends with
+  edge, the rail's map still left out) at 1 ms (or `--pc-menu-gate-ms=N`), on `still_ms` (≤ max(3, gate) ms), and on
+  `bug_report` longest frame (≤ max(15, 3 × gate) ms); the idle windows gate heap growth and UI time.
+  Each open logs `ffx pc-menu open_cold|open_warm|open_scaled: ...` and
+  `..._threads: work0_ms work1_ms render0_ms render1_ms gpu0_ms gpu1_ms still=WxH`, and `bug_report` logs main-thread,
+  render-thread and GPU mean/p95/p99 and longest frame. The run ends with
   `ffx selftest: PASS|FAIL (pc-menu-bench: ...)` naming any failing gates. `--pc-menu-alloc-trace` names the
   player-loop systems over 0.5 ms in each open frame (`ffx pc-menu slow:`). `--pc-menu-ui-scale=S` or
   `--pc-menu-window=WxH` changes the UI scale or the window before the cold open, which is then the first open after
