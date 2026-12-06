@@ -258,8 +258,9 @@ namespace FFXU.Runtime.UI.Battle
             for (int i = 0; i < activeBattlers.Count; i++)
             {
                 // Never gate on b.Shown (+0xdd2): lane B92 minions (e.g. Echuilles's Sinscales) clear +0xdd2 while
-                // still active in the CTB bar (activeBattlers already filters to live InUse CTB cells).
-                if (v.Find(activeBattlers[i]) is not { Slot: >= 0, Dead: false } b) continue;
+                // still active in the CTB bar. Gate on InOrder (+0xdd7 && !dead && !stone) so fled, ejected, benched,
+                // dead, or unspawned battlers hidden with msSetChrVisibleReq (0x12) are never posed on HiddenLayer.
+                if (v.Find(activeBattlers[i]) is not { Slot: >= 0, InOrder: true, Dead: false } b) continue;
                 ushort slot = (ushort)b.Slot;
                 into.Add(slot);
                 if (ActorGroup.Disabled) continue;
@@ -304,6 +305,14 @@ namespace FFXU.Runtime.UI.Battle
         internal static bool PortraitVisible(Actor actor, int magic) =>
             GameStateView.Drawn(actor)
             || (!OffscreenFreeze && (GameStateView.CulledByGameCamera(actor, magic) || GameStateView.HiddenByBattleCamera(actor, magic)));
+
+        /// <summary>
+        /// Lane B108: battler-aware portrait visibility. A normally drawn battler is always visible; a camera-hidden
+        /// (<c>0x12</c>/<c>0x28</c>) battler is visible only while active in the CTB turn order (<c>InOrder &amp;&amp; !Dead</c>),
+        /// so bench party members, fled/ejected battlers, and unspawned bosses are never posed or counted in <see cref="Sides"/>.
+        /// </summary>
+        internal static bool PortraitVisible(BattlerInfo b, Actor actor, int magic) =>
+            GameStateView.Drawn(actor) || (b.InOrder && !b.Dead && PortraitVisible(actor, magic));
 
         private void BeforeRendering(ScriptableRenderContext context, List<UnityEngine.Camera> cameras)
         {
@@ -671,7 +680,7 @@ namespace FFXU.Runtime.UI.Battle
                 if (o.Slot < 0 || o.Dead) continue;
                 foreach (var other in s.Actors)
                 {
-                    if (other.Slot != o.Slot || !PortraitVisible(other, s.Effects.Magic)) continue;
+                    if (other.Slot != o.Slot || !PortraitVisible(o, other, s.Effects.Magic)) continue;
                     if (o.Monster) { _foesAt += GameStateView.FieldPoint(other.Position); _foeCount++; }
                     else { _partyAt += GameStateView.FieldPoint(other.Position); _partyCount++; }
                     break;
@@ -716,7 +725,7 @@ namespace FFXU.Runtime.UI.Battle
             bool modelActive = hasModel && model!.Root.activeInHierarchy;
             Actor? actor = null;
             foreach (var a in s.Actors) if (a.Slot == b.Slot) { actor = a; break; }
-            bool actorVisible = actor != null && PortraitVisible(actor, s.Effects.Magic);
+            bool actorVisible = actor != null && PortraitVisible(b, actor, s.Effects.Magic);
             if (BlockReason(b, hasModel, modelActive, actor != null, actorVisible, true, 1.0) is { } preWhy)
                 return Skip(ref c, preWhy);
             bool culled = !GameStateView.Drawn(actor!);
