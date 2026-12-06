@@ -24,14 +24,14 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void TravelIsAgainstTheShaderVectorAndKeepsItsBearing()
         {
-            // the shader lights n by dot(L, n): L towards the light; light from the +x side, 60° up, travels to -x, down
-            var toward = ShadowRule.FromAngles(60, 270) * -1; // travel to -x means towards light is +x and up
+            // the shader lights n by dot(L, n): L towards the light; light from the +x side, 55° up, travels to -x, down
+            var toward = ShadowRule.FromAngles(55, 270) * -1; // travel to -x means towards light is +x and up
             var travel = ShadowRule.Travel(toward);
             Assert.That(travel.magnitude, Is.EqualTo(1).Within(1e-4f));
             Assert.That(travel.y, Is.LessThan(0), "travels downwards");
             Assert.That(travel.x, Is.LessThan(0), "away from the light's side");
             Assert.That(travel.z, Is.EqualTo(0).Within(1e-4f));
-            Assert.That(ShadowRule.Elevation(travel), Is.EqualTo(60).Within(.01f));
+            Assert.That(ShadowRule.Elevation(travel), Is.EqualTo(55).Within(.01f));
         }
 
         [Test]
@@ -77,11 +77,14 @@ namespace FFXU.Tests.EditMode
         {
             var ambient = new Vector3(.4f, .4f, .4f);
             Assert.That(ShadowRule.Strength(Vector3.zero, ambient), Is.EqualTo(0));
-            Assert.That(ShadowRule.Strength(new Vector3(.05f, .05f, .05f), Vector3.zero), Is.EqualTo(0), "at threshold: none");
+            Assert.That(ShadowRule.Strength(new Vector3(.05f, .05f, .05f), Vector3.zero), Is.EqualTo(0), "below key threshold: none");
             Assert.That(ShadowRule.Strength(new Vector3(.1f, .1f, .1f), ambient), Is.EqualTo(0).Within(1e-4f), "a weak key: none");
             Assert.That(ShadowRule.Strength(new Vector3(.9f, .9f, .9f), ambient), Is.EqualTo(ShadowRule.MaxStrength).Within(1e-3f), "a sunny room");
+            // dim / flat-lit room with a real key light keeps at least MinStrength (contact-shadow floor)
+            float dim = ShadowRule.Strength(new Vector3(.15f, .15f, .15f), ambient);
+            Assert.That(dim, Is.GreaterThanOrEqualTo(ShadowRule.MinStrength).And.LessThan(ShadowRule.MaxStrength));
             float mid = ShadowRule.Strength(new Vector3(.4f, .4f, .4f), ambient);
-            Assert.That(mid, Is.GreaterThan(0).And.LessThan(ShadowRule.MaxStrength));
+            Assert.That(mid, Is.GreaterThan(dim).And.LessThan(ShadowRule.MaxStrength));
             // RGB luminance weights: green contributes more than blue
             Assert.That(ShadowRule.Strength(new Vector3(0, .5f, 0), ambient), Is.GreaterThan(ShadowRule.Strength(new Vector3(0, 0, .5f), ambient)));
             // negative or non-finite inputs never produce NaN
@@ -89,6 +92,31 @@ namespace FFXU.Tests.EditMode
             Assert.That(ShadowRule.Strength(new Vector3(.5f, .5f, .5f), new Vector3(float.NaN, 0, 0)), Is.EqualTo(ShadowRule.MaxStrength).Within(1e-4f));
             Assert.That(ShadowRule.Strength(new Vector3(float.NaN, 1, 1), ambient), Is.EqualTo(0));
             Assert.That(ShadowRule.Strength(new Vector3(float.PositiveInfinity, 1, 1), ambient), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void FallbackChoosesBlobShadowsWhenNoClearKeyLightOrLayersOnly()
+        {
+            var dir = -ShadowRule.FromAngles(50, 30);
+            var amb = new Vector3(.4f, .4f, .4f);
+            Assert.IsTrue(ShadowRule.HasClearKeyLight(dir, new Vector3(.6f, .6f, .6f), amb));
+            Assert.IsTrue(ShadowRule.HasClearKeyLight(dir, new Vector3(.15f, .15f, .15f), amb), "dim key above share floor still clear");
+            Assert.IsFalse(ShadowRule.HasClearKeyLight(Vector3.zero, Vector3.one, amb), "zero direction: no clear key");
+            Assert.IsFalse(ShadowRule.HasClearKeyLight(new Vector3(float.NaN, 1, 0), Vector3.one, amb), "non-finite direction");
+            Assert.IsFalse(ShadowRule.HasClearKeyLight(dir, new Vector3(.08f, .08f, .08f), amb), "key luminance too faint");
+            Assert.IsFalse(ShadowRule.HasClearKeyLight(dir, new Vector3(.12f, .12f, .12f), new Vector3(.6f, .6f, .6f)), "key share too flat");
+
+            // Remastered High/Low: real-time when clear key + 3D floor + positive strength; blob fallback otherwise
+            Assert.IsFalse(ShadowRule.ShouldFallbackToGroundShadow(ShadowLevel.High, classic: false, hasClearKeyLight: true, layersOnly: false, strength: .45f));
+            Assert.IsFalse(ShadowRule.ShouldFallbackToGroundShadow(ShadowLevel.Low, classic: false, hasClearKeyLight: true, layersOnly: false, strength: .34f));
+            Assert.IsTrue(ShadowRule.ShouldFallbackToGroundShadow(ShadowLevel.High, classic: false, hasClearKeyLight: false, layersOnly: false, strength: .45f));
+            Assert.IsTrue(ShadowRule.ShouldFallbackToGroundShadow(ShadowLevel.Low, classic: false, hasClearKeyLight: true, layersOnly: true, strength: .55f));
+            Assert.IsTrue(ShadowRule.ShouldFallbackToGroundShadow(ShadowLevel.High, classic: false, hasClearKeyLight: true, layersOnly: false, strength: 0f));
+            Assert.IsTrue(ShadowRule.ShouldFallbackToGroundShadow(ShadowLevel.High, classic: false, hasClearKeyLight: true, layersOnly: false, strength: float.NaN));
+
+            // Classic and Shadows Off already use B57 directly, so the real-time fallback flag stays false
+            Assert.IsFalse(ShadowRule.ShouldFallbackToGroundShadow(ShadowLevel.High, classic: true, hasClearKeyLight: false, layersOnly: true, strength: 0f));
+            Assert.IsFalse(ShadowRule.ShouldFallbackToGroundShadow(ShadowLevel.Off, classic: false, hasClearKeyLight: false, layersOnly: true, strength: 0f));
         }
 
         [Test]
@@ -104,8 +132,8 @@ namespace FFXU.Tests.EditMode
                 Assert.That(ShadowRule.Elevation(l.Travel), Is.EqualTo(50).Within(.01f));
                 Assert.That(Mathf.Atan2(l.Travel.x, l.Travel.z) * Mathf.Rad2Deg, Is.EqualTo(10).Within(.05f), "the game's bearing kept");
 
-                var b = ShadowRule.For("/map/test/test98/", -ShadowRule.FromAngles(62, 10), Vector3.one, Vector3.zero);
-                Assert.That(ShadowRule.Elevation(b.Travel), Is.EqualTo(62).Within(.01f), "the game's elevation kept");
+                var b = ShadowRule.For("/map/test/test98/", -ShadowRule.FromAngles(58, 10), Vector3.one, Vector3.zero);
+                Assert.That(ShadowRule.Elevation(b.Travel), Is.EqualTo(58).Within(.01f), "the game's elevation kept");
                 Assert.That(Mathf.Atan2(b.Travel.x, b.Travel.z) * Mathf.Rad2Deg, Is.EqualTo(-45).Within(.05f));
                 Assert.That(b.Strength, Is.EqualTo(ShadowRule.MaxStrength).Within(1e-4f));
 
@@ -168,10 +196,14 @@ namespace FFXU.Tests.EditMode
             var high = ShadowSettings.For(ShadowLevel.High);
             Assert.AreEqual(1024, low.Resolution);
             Assert.AreEqual(2, low.Cascades);
-            Assert.AreEqual(500f, low.Distance);
+            Assert.AreEqual(400f, low.Distance);
+            Assert.That(low.Distance * low.Cascade2Split, Is.GreaterThanOrEqualTo(120f), "cascade 0 covers third-person zooms on Low");
             Assert.AreEqual(2048, high.Resolution);
             Assert.AreEqual(4, high.Cascades);
-            Assert.AreEqual(900f, high.Distance);
+            Assert.AreEqual(560f, high.Distance);
+            Assert.That(high.Distance * high.Cascade4Split.x, Is.GreaterThanOrEqualTo(120f), "cascade 0 covers third-person zooms on High");
+            Assert.That(high.DepthBias, Is.LessThan(0.25f), "calibrated for 7x7 soft PCF kernel without detaching feet");
+            Assert.That(high.NormalBias, Is.LessThan(0.25f), "calibrated for 7x7 soft PCF kernel without shrinking legs");
 
             Assert.IsFalse(ShadowSettings.ChangesPipeline(new UserSettings { Shadows = (int)ShadowLevel.Off }));
             Assert.IsTrue(ShadowSettings.ChangesPipeline(new UserSettings { Shadows = (int)ShadowLevel.Low }));
@@ -211,7 +243,7 @@ namespace FFXU.Tests.EditMode
         {
             // lane B65: Foliage/Flora swap FFXU/Classic/Map for their own copies on a room's first frame; switching
             // Shadows Off -> Low/High later re-runs ApplyMapCasters, which kept only the classic shader (bsvr00 21 -> 6)
-            foreach (var name in new[] { "ClassicMap", "FoliageMap", "FloraMossMap" })
+            foreach (var name in new[] { "ClassicMap", "FoliageMap", "FloraMossMap", "FloraPathMap" })
             {
                 var shader = Resources.Load<Shader>(name);
                 Assert.IsNotNull(shader, name);

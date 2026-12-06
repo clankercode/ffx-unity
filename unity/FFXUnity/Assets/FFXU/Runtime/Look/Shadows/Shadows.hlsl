@@ -36,16 +36,20 @@
         return lerp(s, 1, GetMainLightShadowFade(world));
     }
     /// <summary>
-    /// The map's receive term: a factor for the baked colour. Lit ground (bright baked colour) darkens by the room's
-    /// strength; ground the artists already shaded hardly changes; faces turned from the light are left alone (their
-    /// bake has the shade).
+    /// The map's receive term: a factor for the baked colour. ClassicSurface applies Curve(x) ~= 2.1*x - 0.038 after
+    /// this term, so pre-Curve luminance 0.04..0.26 spans dark indoor stone through daylight dirt while 0.45 is sunlit
+    /// sand. Keeping a contact-shadow floor (0.55) ensures characters stay grounded on shaded, indoor and dusk floors
+    /// without crushing near-black areas. Horizontal surfaces with downward normals (double-sided floors) still receive
+    /// downward shadows, while vertical back-facing walls keep their baked shade.
     /// </summary>
     float3 FfxuMapShadow(float3 baked, float3 world, float3 normal)
     {
         if (_FfxuShadow.y < .5 || _FfxuShadow.x <= 0) return 1;
         float lum = dot(baked, float3(.299, .587, .114));
-        float lit = smoothstep(.08, .45, lum);
-        float facing = dot(normal, normal) < 1e-8 ? 1 : saturate(dot(normalize(normal), _FfxuShadowToLight.xyz) * 4 + .5);
+        float lit = lerp(.55, 1.0, smoothstep(.04, .26, lum));
+        float3 n = dot(normal, normal) < 1e-8 ? _FfxuShadowToLight.xyz : normalize(normal);
+        if (n.y < -.5) n = -n;
+        float facing = saturate(dot(n, _FfxuShadowToLight.xyz) * 4 + .5);
         float k = _FfxuShadow.x * lit * facing * (1 - FfxuShadow(world));
         return 1 - k;
     }
