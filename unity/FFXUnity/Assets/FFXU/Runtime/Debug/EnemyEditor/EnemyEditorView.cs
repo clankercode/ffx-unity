@@ -332,7 +332,7 @@ namespace FFXU.Runtime.DebugTools
                 SetStatus("Already in a battle — finish or win it before starting another.");
                 return false;
             }
-            if (host.View.Current is { } cur && (cur.World.MapChange || !cur.World.PlayerControl || cur.World.Menu || cur.Menus.BattleEnd.Open))
+            if (host.View.Current is { } cur && (cur.World.MapChange || !cur.World.PlayerControl || cur.Menus.MainMask != 0 || cur.Menus.EscMenu || cur.Menus.BattleEnd.Open))
             {
                 SetStatus("Close menus/results and wait until the field is ready before starting a battle.");
                 return false;
