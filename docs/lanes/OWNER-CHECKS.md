@@ -497,6 +497,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     through a room change: you should keep walking on the other side.
     Result:
 
+71. **Atel breakpoints and a story-progress watch** (lane B73 `atel-breaks`; landed 127f74e1; in the first build
+    after 058). `~` › Atel scripts. Select a line and press B (or F9, pad Select/R3) to set a breakpoint on it: the
+    game pauses before that instruction runs, Step 1 goes on one instruction, Resume carries on. "Break on story
+    change" in the watch bar pauses when story progress changes (or becomes the value you type). F9 and R3 here must
+    not open frame times or the room map. Does it stop where you expect, and does the game carry on normally after
+    you clear the breakpoint?
+    Result:
+
 ## Done
 
 (None yet.)

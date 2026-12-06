@@ -84,7 +84,18 @@ entry, move it into that lane's brief and delete it here.
   - The controller chip counts live workers (80) where the script has 72; say which.
   - Light-grey default scrollbars; the visible rows' strings rebuilt every game update while open (small).
   - Step-until-moved as the self-test's default in battle.
-  - Next slice: breakpoints on story progress (`g_SaveData + 0x0bec` writes through storage 0) and on an instruction.
+  - **Breakpoints and a story-progress watch:** lane B73 `atel-breaks` (agy), **landed 127f74e1** (owner check 71;
+    Opus-high review fixed 2, each with a native test on the real interpreter: a breakpoint set while running could
+    be dropped by a stale room id before its `0x40` was written; a clear wrote -1/0/0/0 into ctrl `+0x64` instead of
+    the game's 16 bytes, now saved and restored, and a slot the game set itself is refused). Carried patch
+    `ffx-script-debug-hooks` (third in `docs/upstream/carried-patches.txt`): unarmed, each hook is one relaxed load;
+    unarmed work 4.06 vs 3.99 ms (058), armed and open 4.56 ms. Pause releases only the Atel view's own hold. Left:
+    - A save (or snapshot, autosave) taken while a breakpoint is set: not tested.
+    - Two watch writes in one game update show only the first.
+    - The self-test calls the breakpoint code directly; press B, F9 and pad Select/R3 through real input instead.
+    - The upstream write-up should say what ffx-rust would need to take the hooks.
+    - F9/R3 under the open Atel view stay away from frame times and the room map by B74's gate (read in code, not
+      run live): press them on a line in the next build.
 
 - **Lua mods with live reload** (REQUIREMENTS: "pluggable architecture"; the owner: "support lua mods or something
   like that which allows live reloading"; design section 11.0). Lane B62 `lua-mods` (Opus high, brief
