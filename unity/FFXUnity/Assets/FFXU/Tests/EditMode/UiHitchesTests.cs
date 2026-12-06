@@ -110,5 +110,22 @@ namespace FFXU.Tests.EditMode
             string mapSrc = File.ReadAllText(RuntimeFile(Path.Combine("Map", "MapView.cs")));
             Assert.That(mapSrc, Does.Contain("_stillLevel"), "KeepStill must track the room so a room change warms its still off the open frame");
         }
+
+        [Test]
+        public void HiddenRestoreNeverSleepsAndHoldsOrClearsEffectsUntilFreshCapture()
+        {
+            Assert.That(FFXU.Runtime.Effects.EffectDrawView.PlanRestore(restorePending: true, wasWaiting: false, levelChanged: false),
+                Is.EqualTo(FFXU.Runtime.Effects.EffectDrawView.RestoreAction.Hold), "same room holds last valid effects while restore is pending");
+            Assert.That(FFXU.Runtime.Effects.EffectDrawView.PlanRestore(restorePending: true, wasWaiting: false, levelChanged: true),
+                Is.EqualTo(FFXU.Runtime.Effects.EffectDrawView.RestoreAction.ClearForNewRoom), "new room clears old effects while restore is pending");
+            Assert.That(FFXU.Runtime.Effects.EffectDrawView.PlanRestore(restorePending: false, wasWaiting: true, levelChanged: false),
+                Is.EqualTo(FFXU.Runtime.Effects.EffectDrawView.RestoreAction.RefreshNow), "forces immediate decode once fresh VFX arrives");
+            Assert.That(FFXU.Runtime.Effects.EffectDrawView.PlanRestore(restorePending: false, wasWaiting: false, levelChanged: false),
+                Is.EqualTo(FFXU.Runtime.Effects.EffectDrawView.RestoreAction.Normal));
+
+            string hiddenRs = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "..", "native", "ffx-unity-core", "src", "hidden.rs"));
+            string src = File.ReadAllText(hiddenRs);
+            Assert.That(src, Does.Not.Contain("thread::sleep"), "hidden.rs must never sleep on Unity's main thread");
+        }
     }
 }
