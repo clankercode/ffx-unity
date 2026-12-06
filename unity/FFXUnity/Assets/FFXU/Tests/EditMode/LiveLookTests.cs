@@ -431,12 +431,14 @@ namespace FFXU.Tests
             var overdrive = new OverdriveScreens(safe);
             var camBar = new BattleCameraBar(safe, new BattleCameras());
 
+            var battleSnap = new Api.Snapshot();
+            battleSnap.World.Battle = true;
             for (int i = 0; i < 5; i++)
             {
                 LiveLook.Toggle("test"); // -> Classic
                 sensor.SetClassic(true);
-                overdrive.Render(null, new Api.Snapshot());
-                camBar.Render(new Api.Snapshot(), null, false);
+                overdrive.Render(null, battleSnap);
+                camBar.Render(battleSnap, null, false);
                 Assert.That(helpBox.ClassListContains("sensor-classic"), Is.True);
                 Assert.That(sensor.ScanPanel.ClassListContains("scan-classic"), Is.True);
                 Assert.That(overdrive.Swordplay.Root.ClassListContains("od-classic"), Is.True);
@@ -446,14 +448,136 @@ namespace FFXU.Tests
 
                 LiveLook.Toggle("test"); // -> Remastered
                 sensor.SetClassic(false);
-                overdrive.Render(null, new Api.Snapshot());
-                camBar.Render(new Api.Snapshot(), null, false);
+                overdrive.Render(null, battleSnap);
+                camBar.Render(battleSnap, null, false);
                 Assert.That(helpBox.ClassListContains("sensor-classic"), Is.False);
                 Assert.That(sensor.ScanPanel.ClassListContains("scan-classic"), Is.False);
                 Assert.That(overdrive.Swordplay.Root.ClassListContains("od-classic"), Is.False);
                 Assert.That(overdrive.Bushido.Root.ClassListContains("od-classic"), Is.False);
                 Assert.That(overdrive.Fury.Root.ClassListContains("od-classic"), Is.False);
                 Assert.That(camBar.Tool.ClassListContains("cam-classic"), Is.False);
+            }
+        }
+
+        [Test]
+        public void GameRowLabelHelpersFollowClassicAndOverrides()
+        {
+            var ragOn = new UserSettings { Ragdolls = true, ClassicPickups = false };
+            var ragOff = new UserSettings { Ragdolls = false, ClassicPickups = true };
+
+            // KO'd fighters
+            Assert.That(OptionsPanel.RagdollLabel(ragOn, classic: false), Is.EqualTo("Ragdoll"));
+            Assert.That(OptionsPanel.RagdollLabel(ragOff, classic: false), Is.EqualTo("Classic"));
+            Assert.That(OptionsPanel.RagdollLabel(ragOn, classic: true), Is.EqualTo("Classic (Classic look)"));
+            Assert.That(OptionsPanel.RagdollLabel(ragOff, classic: true), Is.EqualTo("Classic (Classic look)"));
+            Assert.That(OptionsPanel.RagdollLabel(ragOn, classic: true, forced: true), Is.EqualTo("Classic (Classic look)"));
+            Assert.That(OptionsPanel.RagdollLabel(ragOn, classic: false, forced: false), Is.EqualTo("Classic (this run)"));
+
+            // Item pickups
+            Assert.That(OptionsPanel.PickupsLabel(ragOn, classic: false), Is.EqualTo("Toast"));
+            Assert.That(OptionsPanel.PickupsLabel(ragOff, classic: false), Is.EqualTo("Classic message"));
+            Assert.That(OptionsPanel.PickupsLabel(ragOn, classic: true), Is.EqualTo("Classic message (Classic look)"));
+            Assert.That(OptionsPanel.PickupsLabel(ragOff, classic: true), Is.EqualTo("Classic message (Classic look)"));
+            Assert.That(OptionsPanel.PickupsLabel(ragOn, classic: true, forced: false), Is.EqualTo("Classic message (Classic look)"));
+            Assert.That(OptionsPanel.PickupsLabel(ragOn, classic: true, forced: true), Is.EqualTo("Toast (this run)"));
+            Assert.That(OptionsPanel.PickupsLabel(ragOn, classic: false, forced: false), Is.EqualTo("Classic message (this run)"));
+        }
+
+        [Test]
+        public void GameAndGraphicsRemasterRowsShowClassicLookGreyedAndUnchangeableInClassic()
+        {
+            Assume.That(PickupToasts.Forced, Is.Null, "no --pickups= in the EditMode runner");
+            Assume.That(OptionsPanel.ParseRagdollArg(GameSettings.Arg("ragdolls")), Is.Null, "no --ragdolls= in the EditMode runner");
+            var prefs = UserSettings.Current;
+            bool savedLook = prefs.ClassicLook, savedRag = prefs.Ragdolls, savedPickups = prefs.ClassicPickups;
+            GameObject host = null;
+            PauseView view = null;
+            try
+            {
+                LiveLook.ResetForTest(classic: false, pinned: false);
+                prefs.ClassicLook = false;
+                prefs.Ragdolls = true;
+                prefs.ClassicPickups = false;
+
+                host = new GameObject("Live look game rows test");
+                var ui = host.AddComponent<Ui>();
+                view = new PauseView(new VisualElement(), ui);
+                view.OpenForTest();
+                var options = view.Options;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.GamePage);
+
+                // Remastered: saved choices shown, enabled, not greyed.
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "KO'd fighters", out string ragRem), Is.True);
+                Assert.That(ragRem, Does.Contain("Ragdoll").And.Contain("‹"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, "KO'd fighters", out bool ragEn, out bool ragGrey), Is.True);
+                Assert.That(ragEn, Is.True);
+                Assert.That(ragGrey, Is.False);
+
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "Item pickups", out string pickRem), Is.True);
+                Assert.That(pickRem, Does.Contain("Toast").And.Contain("‹"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, "Item pickups", out bool pickEn, out bool pickGrey), Is.True);
+                Assert.That(pickEn, Is.True);
+                Assert.That(pickGrey, Is.False);
+
+                // Switch live to Classic: Game and Graphics remaster rows show "(Classic look)", greyed and unchangeable.
+                LiveLook.Toggle("test");
+                options.LookChanged(true);
+
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "KO'd fighters", out string ragCla), Is.True);
+                Assert.That(ragCla, Does.Contain("Classic (Classic look)").And.Not.Contain("‹"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, "KO'd fighters", out ragEn, out ragGrey), Is.True);
+                Assert.That(ragEn, Is.False);
+                Assert.That(ragGrey, Is.True);
+
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "Item pickups", out string pickCla), Is.True);
+                Assert.That(pickCla, Does.Contain("Classic message (Classic look)").And.Not.Contain("‹"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, "Item pickups", out pickEn, out pickGrey), Is.True);
+                Assert.That(pickEn, Is.False);
+                Assert.That(pickGrey, Is.True);
+
+                foreach (var gfxRow in new[] { "Pyreflies", "Foliage", "Shadows", "Underwater", "Anti-aliasing" })
+                {
+                    Assert.That(options.TryRowEnabledForTest(OptionsPanel.GraphicsPage, gfxRow, out bool gEn, out bool gGrey), Is.True, gfxRow);
+                    Assert.That(gEn, Is.False, $"{gfxRow} disabled in Classic");
+                    Assert.That(gGrey, Is.True, $"{gfxRow} greyed in Classic");
+                }
+
+                // Stepping in Classic must not mutate saved preferences.
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, "KO'd fighters", 1), Is.True);
+                Assert.That(prefs.Ragdolls, Is.True, "Classic blocks KO'd fighters mutation");
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, "Item pickups", 1), Is.True);
+                Assert.That(prefs.ClassicPickups, Is.False, "Classic blocks Item pickups mutation");
+
+                // Switch live back to Remastered: saved choices return, enabled and un-greyed.
+                LiveLook.Toggle("test");
+                options.LookChanged(false);
+
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "KO'd fighters", out string ragBack), Is.True);
+                Assert.That(ragBack, Does.Contain("Ragdoll").And.Contain("‹"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, "KO'd fighters", out ragEn, out ragGrey), Is.True);
+                Assert.That(ragEn, Is.True);
+                Assert.That(ragGrey, Is.False);
+
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "Item pickups", out string pickBack), Is.True);
+                Assert.That(pickBack, Does.Contain("Toast").And.Contain("‹"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, "Item pickups", out pickEn, out pickGrey), Is.True);
+                Assert.That(pickEn, Is.True);
+                Assert.That(pickGrey, Is.False);
+
+                // Stepping works again in Remastered.
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, "KO'd fighters", 1), Is.True);
+                Assert.That(prefs.Ragdolls, Is.False);
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, "Item pickups", 1), Is.True);
+                Assert.That(prefs.ClassicPickups, Is.True);
+            }
+            finally
+            {
+                prefs.ClassicLook = savedLook;
+                prefs.Ragdolls = savedRag;
+                prefs.ClassicPickups = savedPickups;
+                view?.Dispose();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
             }
         }
     }
