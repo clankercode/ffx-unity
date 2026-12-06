@@ -505,6 +505,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     you clear the breakpoint?
     Result:
 
+72. **Click to move and click to talk** (lane B70 `click-to-move`; landed 17e8a56f; in the first build after 058).
+    In the field, left-click (or tap) the ground: the leader walks there around walls and props. Hover a person or a
+    save sphere: it's outlined; click it to walk up and talk. A click over a menu (Esc, `~`, F12, the field menu)
+    doesn't walk, and nothing walks while you type in a text field. Your stick or keys take over at once. Try Besaid
+    village and a 2D room. Known: a click on the lagoon floor walks you into the water (the game takes over); clicking
+    an exit walks you out of the room. Does it go where you clicked, and does it ever talk to the wrong person?
+    Result:
+
 ## Done
 
 (None yet.)

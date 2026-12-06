@@ -429,6 +429,20 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## World and movies
 
+- **Click to move and click to talk** (lane B70 `click-to-move`, agy; brief `docs/lanes/briefs/B70-click-to-move.md`).
+  **Landed 17e8a56f** (owner check 72; Opus-high review fixed 1: a click-talk now presses Confirm only when the
+  game's own talk check picks the clicked worker, else it stops with TalkRefused; after merging B74, every click,
+  tap, hover and pending click goes through `FfxuKeys.HotkeysFree`, so nothing walks or talks under a view, a text
+  field or an unfocused window). Walk-mesh A* and funnel to a synthetic stick; native pad hotplug for every player;
+  controller 0.0012/0.094/0.143 ms idle/hover/walk, 0 B. Left:
+  - **Water:** a click on the lagoon floor walks Tidus into the water and the game takes control (the walk stops
+    safely). Refuse targets under the room's water level (`Sg_SetSuimen`, script state) or keep steering while
+    swimming.
+  - The slot-0 synthetic pad stays connected for the session: release it after idle, or document it.
+  - A refused talk could step closer or turn harder before giving up.
+  - Clicking an exit walks out of the room: document it, or refuse those clicks.
+  - A live touch-tap self-test; multi-finger and pad-cursor walking.
+
 - **Zanarkand sky, FFXU's own name entry, Ctrl+Shift+Right skip** (owner, 2026-12-04): given to ffx-unity-agy1 as
   lanes `znkd-sky`, `name-entry` and `cutscene-skip` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`).
 - **A movie Unity can't play, and the game won't let FFXU skip, stays black with its sound** (movie-speed,
