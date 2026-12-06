@@ -1465,7 +1465,7 @@ namespace FFXU.Runtime
             if (!ActorGroup.Disabled && actors != null)
             {
                 _groupSlots.Clear();
-                ActorGroup.CollectHeldSlots(actors, slot, _groupSlots);
+                ActorGroup.CollectHeldSlots(actors, slot, _groupSlots, UI.Battle.BattleData.Shared.View);
                 for (int i = 0; i < _groupSlots.Count; i++)
                     Renderers(_groupSlots[i], into);
             }

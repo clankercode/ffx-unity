@@ -269,7 +269,7 @@ namespace FFXU.Runtime.UI.Battle
                     if (s.Actors[a].Slot == slot) { holder = s.Actors[a]; break; }
                 // Only unhide held weapons onto HiddenLayer when the holder itself is camera-hidden/culled.
                 if (holder != null && !GameStateView.Drawn(holder))
-                    ActorGroup.CollectHeldSlots(s.Actors, b.Slot, into);
+                    ActorGroup.CollectHeldSlots(s.Actors, b.Slot, into, v);
             }
         }
 
@@ -780,7 +780,7 @@ namespace FFXU.Runtime.UI.Battle
             if (!ActorGroup.Disabled)
             {
                 _heldSlots.Clear();
-                ActorGroup.CollectHeldSlots(s.Actors, b.Slot, _heldSlots);
+                ActorGroup.CollectHeldSlots(s.Actors, b.Slot, _heldSlots, v);
                 if (_heldSlots.Count > 0)
                 {
                     _cellDraws.Clear();

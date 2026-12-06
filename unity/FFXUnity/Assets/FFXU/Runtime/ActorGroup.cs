@@ -29,11 +29,22 @@ namespace FFXU.Runtime
         /// stops at the last actor found; a cycle returns <paramref name="slot"/> symmetrically so neither actor claims
         /// the other.
         /// </summary>
-        public static int HolderOf(IReadOnlyList<Actor>? actors, int slot)
+        public static int HolderOf(IReadOnlyList<Actor>? actors, int slot) =>
+            HolderOf(actors, slot, null);
+
+        /// <summary>
+        /// Battle-aware variant of <see cref="HolderOf(IReadOnlyList{Actor}?, int)"/>: when <paramref name="battle"/>
+        /// is active, any slot that belongs to its own <see cref="UI.Battle.BattlerInfo"/> is treated as a root holder,
+        /// so a multi-part boss part or grabbed party member bound via <c>MsBindChrToChr</c> (<see cref="Actor.Parent"/>)
+        /// is never swallowed into another battler's group and keeps its own held weapons.
+        /// </summary>
+        public static int HolderOf(IReadOnlyList<Actor>? actors, int slot, UI.Battle.BattleView? battle)
         {
             if (actors == null || slot < 0) return -1;
             Actor? cur = FindActor(actors, slot);
             if (cur == null) return -1;
+            bool inBattle = battle is { InBattle: true };
+            if (inBattle && battle!.HasSlot(slot)) return slot;
             Span<int> seen = stackalloc int[MaxHoldDepth + 1];
             seen[0] = slot;
             int at = slot;
@@ -48,6 +59,7 @@ namespace FFXU.Runtime
                 cur = next;
                 at = parent;
                 seen[step + 1] = at;
+                if (inBattle && battle!.HasSlot(at)) return at;
             }
             return at;
         }
@@ -70,13 +82,20 @@ namespace FFXU.Runtime
         /// Appends the slots of every actor held by <paramref name="holderSlot"/> (directly or through intermediate
         /// held actors) to <paramref name="into"/> without clearing it. Allocation-free.
         /// </summary>
-        public static void CollectHeldSlots(IReadOnlyList<Actor>? actors, int holderSlot, List<ushort> into)
+        public static void CollectHeldSlots(IReadOnlyList<Actor>? actors, int holderSlot, List<ushort> into) =>
+            CollectHeldSlots(actors, holderSlot, into, null);
+
+        /// <summary>
+        /// Battle-aware variant of <see cref="CollectHeldSlots(IReadOnlyList{Actor}?, int, List{ushort})"/> that never
+        /// claims another <see cref="UI.Battle.BattlerInfo"/> (or that battler's weapons) as a held prop.
+        /// </summary>
+        public static void CollectHeldSlots(IReadOnlyList<Actor>? actors, int holderSlot, List<ushort> into, UI.Battle.BattleView? battle)
         {
             if (actors == null || holderSlot < 0) return;
             for (int i = 0; i < actors.Count; i++)
             {
                 var a = actors[i];
-                if (a.Parent >= 0 && a.Slot != holderSlot && HolderOf(actors, a.Slot) == holderSlot)
+                if (a.Parent >= 0 && a.Slot != holderSlot && HolderOf(actors, a.Slot, battle) == holderSlot)
                     into.Add(a.Slot);
             }
         }
