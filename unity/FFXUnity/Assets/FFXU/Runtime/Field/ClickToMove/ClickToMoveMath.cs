@@ -1,0 +1,394 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using FFXU.Interop;
+using FFXU.Runtime.Cameras;
+using FFXU.Runtime.RoomMap;
+using UnityEngine;
+
+namespace FFXU.Runtime.Field.ClickToMove
+{
+    /// <summary>Why an active click-to-move walk stopped.</summary>
+    public enum WalkCancelReason
+    {
+        None = 0,
+        Arrived,
+        KeyInput,
+        StickInput,
+        PadButton,
+        MenuOpened,
+        ControlLost,
+        RoomChanged,
+        Stuck,
+        Disabled,
+        CameraHeld,
+        /// <summary>At talk range the game's own check would pick another worker (or none): no Confirm was sent.</summary>
+        TalkRefused,
+    }
+
+    /// <summary>Snapshot of inputs checked each frame to decide whether an active walk must cancel.</summary>
+    public struct WalkCancelState
+    {
+        public bool Enabled;
+        public bool PlayerControl;
+        public bool MenuOpen;
+        public bool RoomChanged;
+        public bool CameraFree;
+        public bool RealKeyPressed;
+        public bool RealStickMoved;
+        public bool RealPadButtonPressed;
+        public bool StuckTimedOut;
+    }
+
+    /// <summary>
+    /// Pure arithmetic for click-to-move (lane B70): analog stick steering in the active camera's frame
+    /// (so <see cref="GameInput.Turn"/> rotates it cleanly into the game camera's frame for Game, Third,
+    /// and First person), cancel rules, and exact Atel talk-range / facing / priority evaluation.
+    /// </summary>
+    public static class ClickToMoveMath
+    {
+        /// <summary>Horizontal arrival radius (field/Unity units) for a plain floor destination.</summary>
+        public const float ArriveRadius = 3.5f;
+        /// <summary>Horizontal radius for advancing past an intermediate funnel corner.</summary>
+        public const float CornerRadius = 4.5f;
+        /// <summary>Minimum analog stick magnitude kept above the game's 0.2 deadzone while braking near arrival.</summary>
+        public const float MinStickMagnitude = 0.55f;
+        /// <summary>Seconds without meaningful horizontal progress before a walk stops as stuck.</summary>
+        public const double StuckSeconds = 1.1;
+        /// <summary>Horizontal movement (units) that resets the stuck timer.</summary>
+        public const float ProgressDistance = 1.5f;
+
+        /// <summary>
+        /// Evaluates cancel conditions in priority order; returns <see cref="WalkCancelReason.None"/> when the walk may continue.
+        /// </summary>
+        public static WalkCancelReason CheckCancel(in WalkCancelState s)
+        {
+            if (!s.Enabled) return WalkCancelReason.Disabled;
+            if (s.RoomChanged) return WalkCancelReason.RoomChanged;
+            if (s.CameraFree) return WalkCancelReason.CameraHeld;
+            if (s.MenuOpen) return WalkCancelReason.MenuOpened;
+            if (!s.PlayerControl) return WalkCancelReason.ControlLost;
+            if (s.RealKeyPressed) return WalkCancelReason.KeyInput;
+            if (s.RealStickMoved) return WalkCancelReason.StickInput;
+            if (s.RealPadButtonPressed) return WalkCancelReason.PadButton;
+            if (s.StuckTimedOut) return WalkCancelReason.Stuck;
+            return WalkCancelReason.None;
+        }
+
+        /// <summary>
+        /// Whether a mouse click (not touch) is allowed to start a walk under the current camera mode and lock state.
+        /// Free camera always holds the mouse; Third and First person hold it while locked for looking.
+        /// </summary>
+        public static bool PointerAllowedForCamera(CameraMode drawn, bool cursorLocked, bool isTouch)
+        {
+            if (drawn == CameraMode.Free) return false;
+            if (!isTouch && cursorLocked) return false;
+            return true;
+        }
+
+        /// <summary>
+        /// Computes the analog left-stick vector (x right, y forward, each in [-1, 1]) in the active view's frame
+        /// (<paramref name="viewForward"/>, <paramref name="viewRight"/>) to walk from <paramref name="playerPos"/>
+        /// toward <paramref name="waypoint"/>. <see cref="GameInput"/> applies <see cref="GameInput.Turn"/> afterwards,
+        /// so the same direction works in Game, Third person, and First person.
+        /// </summary>
+        public static Vector2 StickForWaypoint(
+            Vector3 playerPos,
+            Vector3 waypoint,
+            Vector2 viewForward,
+            Vector2 viewRight,
+            bool isFinalWaypoint,
+            float arriveRadius = ArriveRadius,
+            float slowRadius = 12f)
+        {
+            float dx = waypoint.x - playerPos.x;
+            float dz = waypoint.z - playerPos.z;
+            float distSq = dx * dx + dz * dz;
+            float stop = isFinalWaypoint ? arriveRadius : CornerRadius;
+            if (distSq <= stop * stop) return Vector2.zero;
+            float dist = Mathf.Sqrt(distSq);
+            return StickForDirection(new Vector2(dx / dist, dz / dist), dist, viewForward, viewRight, isFinalWaypoint, arriveRadius, slowRadius);
+        }
+
+        /// <summary>
+        /// Projects a unit horizontal world direction (<paramref name="dir"/>) at remaining distance
+        /// <paramref name="dist"/> into the active view's analog left-stick frame.
+        /// </summary>
+        public static Vector2 StickForDirection(
+            Vector2 dir,
+            float dist,
+            Vector2 viewForward,
+            Vector2 viewRight,
+            bool isFinalWaypoint,
+            float arriveRadius = ArriveRadius,
+            float slowRadius = 12f)
+        {
+            float stop = isFinalWaypoint ? arriveRadius : CornerRadius;
+            if (dist <= stop) return Vector2.zero;
+            if (dir.sqrMagnitude < 1e-6f || viewForward.sqrMagnitude < 1e-6f || viewRight.sqrMagnitude < 1e-6f) return Vector2.zero;
+
+            float sx = Vector2.Dot(dir, viewRight);
+            float sy = Vector2.Dot(dir, viewForward);
+            Vector2 stick = new Vector2(sx, sy);
+            float len = stick.magnitude;
+            if (len < 1e-5f) return Vector2.zero;
+            stick /= len;
+
+            float mag = 1f;
+            if (isFinalWaypoint && slowRadius > stop && dist < slowRadius)
+            {
+                float t = Mathf.Clamp01((dist - stop) / (slowRadius - stop));
+                mag = Mathf.Lerp(MinStickMagnitude, 1f, t);
+            }
+            return stick * mag;
+        }
+
+        /// <summary>
+        /// Smoothly deflects a unit horizontal walk direction (<paramref name="dir"/>) tangentially around a
+        /// standing actor at horizontal offset <paramref name="toObstacle"/> so the player steps around NPCs
+        /// standing on the open walk mesh instead of stalling against their collision cylinder.
+        /// </summary>
+        public static Vector2 DeflectAroundObstacle(Vector2 dir, float distToGoal, Vector2 toObstacle, float avoidRadius = 9.5f)
+        {
+            if (dir.sqrMagnitude < 1e-6f || avoidRadius <= 0f) return dir;
+            float proj = Vector2.Dot(toObstacle, dir);
+            float lookAhead = Mathf.Min(distToGoal, avoidRadius * 2.2f);
+            if (proj <= -1f || proj >= lookAhead) return dir;
+
+            Vector2 right = new Vector2(dir.y, -dir.x);
+            float lat = Vector2.Dot(toObstacle, right);
+            float absLat = Mathf.Abs(lat);
+            if (absLat >= avoidRadius) return dir;
+
+            float side = lat >= 0f ? -1f : 1f;
+            float proximity = 1f - Mathf.Clamp01(absLat / avoidRadius);
+            float longitudinal = 1f - Mathf.Clamp01(Mathf.Max(0f, proj) / (avoidRadius * 2.2f));
+            float weight = Mathf.Clamp01(proximity * (0.55f + 0.65f * longitudinal));
+            Vector2 steered = dir + right * (side * weight * 1.45f);
+            float len = steered.magnitude;
+            return len > 1e-5f ? steered / len : dir;
+        }
+
+        /// <summary>
+        /// The game's facing angle in radians (<c>atan2(dz, dx)</c>, matching <c>Math_YawPitchTo</c> and
+        /// <see cref="CameraMath.HeadingDirection"/>) from <paramref name="from"/> to <paramref name="to"/>.
+        /// </summary>
+        public static float GameHeadingTo(Vector3 from, Vector3 to) =>
+            Mathf.Atan2(to.z - from.z, to.x - from.x);
+
+        /// <summary>
+        /// Exact replica of <c>Math_FacingWithin</c> (<c>0x0088b780</c>): whether the direction from
+        /// <paramref name="fromXZ"/> to <paramref name="toXZ"/> lies strictly within <paramref name="tolRad"/>
+        /// of <paramref name="headingRad"/>.
+        /// </summary>
+        public static bool FacingWithin(float headingRad, float tolRad, Vector2 fromXZ, Vector2 toXZ)
+        {
+            if (float.IsNaN(headingRad) || float.IsNaN(tolRad) || tolRad <= 0f) return false;
+            float dx = toXZ.x - fromXZ.x;
+            float dz = toXZ.y - fromXZ.y;
+            float targetAngle;
+            if (Mathf.Abs(dx) == 0f) targetAngle = dz >= 0f ? Mathf.PI * 0.5f : -Mathf.PI * 0.5f;
+            else if (Mathf.Abs(dz) == 0f) targetAngle = dx >= 0f ? 0f : Mathf.PI;
+            else targetAngle = Mathf.Atan2(dz, dx);
+            float diff = Mathf.Abs(CameraMath.WrapRadians(targetAngle - headingRad));
+            return diff < tolRad;
+        }
+
+        /// <summary>
+        /// Evaluates the game's talk range and height-band check (<c>Atel_CheckTouchTalk</c>,
+        /// <c>Atel_CheckLineTouch</c>, <c>Atel_CheckBoxTrigger</c>) for <paramref name="target"/> against
+        /// <paramref name="playerUnityPos"/> (converted back to field space: y negated).
+        /// Outputs the nearest point on the target in Unity space, its competition distance squared
+        /// (as stored in <c>ctx + 0x1ec</c>), and whether the player is in talk reach.
+        /// </summary>
+        public static bool EvaluateTalkReach(
+            in TalkTargetInfo target,
+            Vector3 playerUnityPos,
+            out Vector3 nearestUnityPoint,
+            out float competitionDistSq)
+        {
+            Vector3 playerField = new Vector3(playerUnityPos.x, -playerUnityPos.y, playerUnityPos.z);
+            float reach = target.Reach;
+            float reachSq = reach * reach;
+            competitionDistSq = float.PositiveInfinity;
+
+            switch (target.WorkerType)
+            {
+                case 1:
+                {
+                    Vector3 p = new Vector3(target.PosX, target.PosY, target.PosZ);
+                    nearestUnityPoint = MapData.World(p.x, p.y, p.z);
+                    float dx = playerField.x - p.x;
+                    float dy = playerField.y - p.y;
+                    float dz = playerField.z - p.z;
+                    bool sphere = target.HeightBand < 0f;
+                    float lSq = sphere ? dx * dx + dy * dy + dz * dz : dx * dx + dz * dz;
+                    competitionDistSq = lSq;
+                    if (!(lSq < reachSq)) return false;
+                    if (!sphere && !(Mathf.Abs(dy) < target.HeightBand)) return false;
+                    return true;
+                }
+                case 2:
+                {
+                    Vector3 p = new Vector3(target.PosX, target.PosY, target.PosZ);
+                    Vector3 q = new Vector3(target.AuxX, target.AuxY, target.AuxZ);
+                    float pqx = q.x - p.x, pqz = q.z - p.z;
+                    float lenSq = pqx * pqx + pqz * pqz;
+                    float t = lenSq > 1e-6f ? Mathf.Clamp01(((playerField.x - p.x) * pqx + (playerField.z - p.z) * pqz) / lenSq) : 0f;
+                    Vector3 n = Vector3.Lerp(p, q, t);
+                    nearestUnityPoint = MapData.World(n.x, n.y, n.z);
+                    float dx = n.x - playerField.x;
+                    float dz = n.z - playerField.z;
+                    float lSq = dx * dx + dz * dz;
+                    bool inBand = target.HeightBand <= 0f || Mathf.Abs(playerField.y - n.y) <= target.HeightBand;
+                    competitionDistSq = reachSq; // Atel_CheckLineTouch writes reach^2 to ctx+0x1ec
+                    return lSq <= reachSq && inBand;
+                }
+                case 3:
+                {
+                    Vector3 p = new Vector3(target.PosX, target.PosY, target.PosZ);
+                    nearestUnityPoint = MapData.World(p.x, p.y, p.z);
+                    float hx = target.AuxX;
+                    float yaw = target.AuxY;
+                    float hz = target.AuxZ;
+                    float hy = target.HeightBand;
+                    float rx = playerField.x - p.x;
+                    float ry = playerField.y - p.y;
+                    float rz = playerField.z - p.z;
+                    float c = Mathf.Cos(-yaw), s = Mathf.Sin(-yaw);
+                    float bx = rx * c - rz * s;
+                    float bz = rz * c + rx * s;
+                    float cx = Mathf.Clamp(bx, -hx, hx);
+                    float cz = Mathf.Clamp(bz, -hz, hz);
+                    bool inside = bx > -hx && bx < hx && bz > -hz && bz < hz && (hy <= 0f || Mathf.Abs(ry) < hy);
+                    bool inBand = hy <= 0f || Mathf.Abs(ry) <= hy;
+                    float dx = bx - cx, dz = bz - cz;
+                    float lSq = dx * dx + dz * dz;
+                    competitionDistSq = reachSq; // Atel_CheckBoxTrigger writes reach^2 to ctx+0x1ec
+                    return inside || (inBand && lSq <= reachSq);
+                }
+                default:
+                    nearestUnityPoint = MapData.World(target.PosX, target.PosY, target.PosZ);
+                    return false;
+            }
+        }
+
+        /// <summary>
+        /// Simulates the game's talk-target winner (<c>ctx + 0x1e8</c>) across <paramref name="targets"/>
+        /// when the player stands at <paramref name="playerUnityPos"/> facing <paramref name="playerHeadingRad"/>.
+        /// Returns the winning worker id, or -1 when no target qualifies.
+        /// </summary>
+        public static int PredictTalkWinner(
+            IReadOnlyList<TalkTargetInfo> targets,
+            int count,
+            Vector3 playerUnityPos,
+            float playerHeadingRad) => PredictTalkWinnerCore(targets, count, playerUnityPos, playerHeadingRad);
+
+        /// <summary>
+        /// Whether a click-to-talk presses Confirm: only when the game's own talk check (<paramref name="predictedWinner"/>,
+        /// <see cref="PredictTalkWinner"/>) picks the clicked worker. Confirm starts whatever the game picks, so a tap with
+        /// another worker (or none) winning would talk to the wrong person or press Confirm into nothing.
+        /// </summary>
+        public static bool ConfirmTalk(int predictedWinner, int clickedWorker) => predictedWinner >= 0 && predictedWinner == clickedWorker;
+
+        private static int PredictTalkWinnerCore(
+            IReadOnlyList<TalkTargetInfo> targets,
+            int count,
+            Vector3 playerUnityPos,
+            float playerHeadingRad)
+        {
+            int bestWorker = -1;
+            float bestDistSq = float.PositiveInfinity;
+            Vector2 playerXZ = new Vector2(playerUnityPos.x, playerUnityPos.z);
+
+            for (int i = 0; i < count && i < targets.Count; i++)
+            {
+                var t = targets[i];
+                if (!EvaluateTalkReach(t, playerUnityPos, out Vector3 nearUnity, out float compSq)) continue;
+                if (bestWorker >= 0 && !(bestDistSq > compSq)) continue;
+                Vector2 targetXZ = new Vector2(nearUnity.x, nearUnity.z);
+                if (!FacingWithin(playerHeadingRad, t.AngleTol, playerXZ, targetXZ)) continue;
+                bestWorker = t.WorkerId;
+                bestDistSq = compSq;
+            }
+            return bestWorker;
+        }
+
+        /// <summary>
+        /// Computes an ideal walk destination in Unity space to talk to <paramref name="target"/> from
+        /// <paramref name="playerUnityPos"/>: stops comfortably inside <see cref="TalkTargetInfo.Reach"/>
+        /// on the player's side of the target, snapped to open floor when <paramref name="nav"/> is provided.
+        /// </summary>
+        public static Vector3 ApproachPointForTalk(in TalkTargetInfo target, Vector3 playerUnityPos, WalkMeshNav? nav)
+        {
+            EvaluateTalkReach(target, playerUnityPos, out Vector3 nearUnity, out _);
+            Vector3 fromTarget = playerUnityPos - nearUnity;
+            fromTarget.y = 0f;
+            float dist = fromTarget.magnitude;
+            float standDist = Mathf.Clamp(target.Reach * 0.55f, 3.5f, Mathf.Max(3.5f, target.Reach - 3f));
+            Vector3 desired = dist > standDist && dist > 1e-3f
+                ? nearUnity + (fromTarget / dist) * standDist
+                : playerUnityPos;
+            desired.y = nearUnity.y;
+            if (nav != null && nav.NearestOpenPoint(desired, Mathf.Max(target.Reach, 18f), out Vector3 open, out _))
+                return open;
+            return desired;
+        }
+
+        /// <summary>
+        /// Ray-sphere intersection helper for picking a talkable target without renderer bounds.
+        /// </summary>
+        public static bool RaySphere(Ray ray, Vector3 center, float radius, out float distance)
+        {
+            distance = 0f;
+            Vector3 oc = ray.origin - center;
+            float b = Vector3.Dot(oc, ray.direction);
+            float c = Vector3.Dot(oc, oc) - radius * radius;
+            float disc = b * b - c;
+            if (disc < 0f) return false;
+            float sqrt = Mathf.Sqrt(disc);
+            float t = -b - sqrt;
+            if (t <= 0f) t = -b + sqrt;
+            if (t <= 0f) return false;
+            distance = t;
+            return true;
+        }
+
+        /// <summary>
+        /// Ray-segment capsule intersection helper for picking a type-2 LineTrigger talk target.
+        /// </summary>
+        public static bool RayCapsuleSegment(Ray ray, Vector3 a, Vector3 b, float radius, out float distance)
+        {
+            distance = 0f;
+            Vector3 u = ray.direction;
+            Vector3 v = b - a;
+            Vector3 w = ray.origin - a;
+            float uu = Vector3.Dot(u, u);
+            float uv = Vector3.Dot(u, v);
+            float vv = Vector3.Dot(v, v);
+            float uw = Vector3.Dot(u, w);
+            float vw = Vector3.Dot(v, w);
+            float denom = uu * vv - uv * uv;
+            float sc, tc;
+            if (denom < 1e-6f)
+            {
+                sc = 0f;
+                tc = vv > 1e-6f ? Mathf.Clamp01(vw / vv) : 0f;
+            }
+            else
+            {
+                sc = (uv * vw - vv * uw) / denom;
+                tc = (uu * vw - uv * uw) / denom;
+                if (tc < 0f) { tc = 0f; sc = -uw / uu; }
+                else if (tc > 1f) { tc = 1f; sc = (uv - uw) / uu; }
+                if (sc < 0f) { sc = 0f; tc = vv > 1e-6f ? Mathf.Clamp01(vw / vv) : 0f; }
+            }
+            Vector3 pRay = ray.origin + u * sc;
+            Vector3 pSeg = a + v * tc;
+            if ((pRay - pSeg).sqrMagnitude > radius * radius) return false;
+            if (sc <= 0f) return false;
+            distance = sc;
+            return true;
+        }
+    }
+}

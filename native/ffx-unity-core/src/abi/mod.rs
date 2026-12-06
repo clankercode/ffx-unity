@@ -30,6 +30,7 @@ pub(crate) mod pickups; // lane B16 (pickup-toasts)
 pub(crate) mod saves;
 mod setup;
 mod sphere_grid; // lane B32 (sphere-grid)
+mod talk; // lane B70 (click-to-move)
 mod texanim; // lane B19 (room-animations)
 
 use std::ffi::{CStr, c_char};
