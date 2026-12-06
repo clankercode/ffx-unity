@@ -1,0 +1,526 @@
+// FFXU (lane B91, lua-api-2): draws the mods' windows (ffxu.ui.window) in FFXU's own UI, and takes their clicks.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using FFXU.Api;
+using FFXU.Runtime;
+using FFXU.Runtime.UI;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.UIElements;
+
+namespace FFXU.Modding
+{
+    /// <summary>
+    /// The mods' windows as UI Toolkit elements in FFXU's game UI document (its font, its <c>ui-panel</c> look), under
+    /// the menus: one layer over the safe area and one over the full window. Each frame it shows each window where its
+    /// <c>show</c> says, moves windows that follow a battler, and rebuilds only what changed (a window's layout when its
+    /// place or its elements' kinds changed; an element's content when the mod changed it). Buttons and lists take the
+    /// mouse; a window with <c>on_key</c> gets the keys pressed while the pointer is over it.
+    /// </summary>
+    internal sealed class ModWindows
+    {
+        private static readonly Color Back = new Color32(13, 36, 45, 235), Edge = new Color32(66, 106, 112, 255),
+            Top = new Color32(132, 200, 186, 255), TitleColor = new Color32(177, 220, 204, 255),
+            TextColor = new Color32(244, 245, 236, 255), Muted = new Color32(163, 173, 174, 255),
+            BarBack = new Color32(42, 74, 82, 255), BarFill = new Color32(132, 200, 186, 255),
+            Selected = new Color32(33, 70, 77, 255), SelectedText = new Color32(255, 225, 170, 255), Gold = new Color32(243, 199, 135, 255),
+            ButtonBack = new Color32(30, 62, 70, 255), ButtonHover = new Color32(39, 83, 91, 255);
+
+        private sealed class View
+        {
+            internal ModWindow Window;
+            internal VisualElement Root, Body;
+            internal Label Title;
+            internal readonly List<VisualElement> Items = new List<VisualElement>();
+            internal readonly List<ModItemKind> Kinds = new List<ModItemKind>();
+            internal bool Shown;
+        }
+
+        private readonly ModHost _host;
+        private readonly Dictionary<ModWindow, View> _views = new Dictionary<ModWindow, View>();
+        private readonly List<ModWindow> _gone = new List<ModWindow>();
+        private readonly Dictionary<string, Texture2D> _images = new Dictionary<string, Texture2D>(StringComparer.Ordinal);
+        private VisualElement _safe, _full;
+        private int _version = -1;
+        private bool _hidden;
+        private View _hover;
+
+        /// <summary>The windows shown now (for the self-test).</summary>
+        internal int Shown { get; private set; }
+
+        internal ModWindows(ModHost host) => _host = host;
+
+        private bool Attach()
+        {
+            if (_safe != null && _safe.panel != null) return true;
+            if (Ui.Instance is not { } ui || ui.GetComponent<UIDocument>() is not { } doc || doc.rootVisualElement is not { } root) return false;
+            if (ui.SafeArea is not { } safeArea || root.IndexOf(safeArea) is var at && at < 0) return false;
+            // over the HUD and the game's menus (in the safe area), under every screen FFXU adds after it (the Esc menu,
+            // the saves, the dialogs)
+            _full = new VisualElement { name = "mod-windows-full", pickingMode = PickingMode.Ignore };
+            _full.style.position = Position.Absolute;
+            _full.style.left = 0; _full.style.top = 0; _full.style.right = 0; _full.style.bottom = 0;
+            root.Insert(at + 1, _full);
+            _safe = new VisualElement { name = "mod-windows-safe", pickingMode = PickingMode.Ignore };
+            SafeArea.Attach(_safe, root);
+            root.Insert(at + 2, _safe);
+            foreach (var v in _views.Values) v.Root.RemoveFromHierarchy();
+            _views.Clear();
+            _version = -1;
+            return true;
+        }
+
+        /// <summary>Each frame: the windows' list, their place and what of them changed, then their visibility.</summary>
+        /// <param name="hidden">FFXU's overlays are hidden (the Esc menu, a movie, the map, a save screen, the name entry).</param>
+        internal void Tick(Snapshot s, bool hidden, bool battle, bool gameMenu)
+        {
+            if (!Attach()) return;
+            _hidden = hidden;
+            if (_version != _host.WindowsVersion) Relist();
+            int shown = 0;
+            var windows = _host.Windows;
+            for (int i = 0; i < windows.Count; i++)
+            {
+                var w = windows[i];
+                if (!_views.TryGetValue(w, out var v)) continue;
+                bool want = !hidden && Wanted(w.Show, battle, gameMenu);
+                if (want && w.LayoutDirty) Layout(v);
+                if (want && w.Dirty) Content(v);
+                if (want && w.Follow >= 0) want = Follow(v, s);
+                if (want != v.Shown) { v.Shown = want; v.Root.style.display = want ? DisplayStyle.Flex : DisplayStyle.None; SyncHover(); }
+                if (want) shown++;
+            }
+            Shown = shown;
+            Keys();
+        }
+
+        private static bool Wanted(ModShow show, bool battle, bool gameMenu) =>
+            gameMenu ? (show & ModShow.Menus) != 0 : battle ? (show & ModShow.Battle) != 0 : (show & ModShow.Field) != 0;
+
+        private void Relist()
+        {
+            _version = _host.WindowsVersion;
+            _gone.Clear();
+            foreach (var w in _views.Keys) if (!Contains(_host.Windows, w)) _gone.Add(w);
+            foreach (var w in _gone)
+            {
+                if (_hover != null && _hover.Window == w) { _hover = null; SyncHover(); }
+                _views[w].Root.RemoveFromHierarchy();
+                _views.Remove(w);
+            }
+            foreach (var w in _host.Windows)
+                if (!_views.ContainsKey(w))
+                {
+                    var v = new View { Window = w };
+                    v.Root = new VisualElement { pickingMode = PickingMode.Ignore };
+                    v.Root.AddToClassList("ui-panel");
+                    v.Root.style.position = Position.Absolute;
+                    v.Root.style.backgroundColor = Back;
+                    v.Root.style.paddingLeft = 14; v.Root.style.paddingRight = 14;
+                    v.Root.style.paddingTop = 8; v.Root.style.paddingBottom = 10;
+                    v.Root.style.display = DisplayStyle.None;
+                    v.Title = new Label { pickingMode = PickingMode.Ignore, enableRichText = false };
+                    v.Title.AddToClassList("ui-title");
+                    v.Title.style.fontSize = 16; v.Title.style.marginBottom = 4;
+                    v.Root.Add(v.Title);
+                    v.Body = new VisualElement { pickingMode = PickingMode.Ignore };
+                    v.Root.Add(v.Body);
+                    var root = v.Root;
+                    root.RegisterCallback<PointerEnterEvent>(_ => { _hover = v; SyncHover(); });
+                    root.RegisterCallback<PointerLeaveEvent>(_ => { if (_hover == v) { _hover = null; SyncHover(); } });
+                    _views[w] = v;
+                    w.LayoutDirty = true;
+                    w.Dirty = true;
+                }
+            // the windows' order: as opened (later ones over earlier ones)
+            foreach (var w in _host.Windows) if (_views.TryGetValue(w, out var v)) (w.Full ? _full : _safe).Add(v.Root);
+        }
+
+        private static bool Contains(IReadOnlyList<ModWindow> list, ModWindow w)
+        {
+            for (int i = 0; i < list.Count; i++) if (ReferenceEquals(list[i], w)) return true;
+            return false;
+        }
+
+        // ---- layout --------------------------------------------------------------------------------------------------
+
+        private void Layout(View v)
+        {
+            var w = v.Window;
+            w.LayoutDirty = false;
+            var layer = w.Full ? _full : _safe;
+            if (v.Root.parent != layer) layer.Add(v.Root);
+            var st = v.Root.style;
+            var auto = new StyleLength(StyleKeyword.Auto);
+            st.left = auto; st.right = auto; st.top = auto; st.bottom = auto;
+            st.translate = new Translate(0, 0);
+            const float margin = 16;
+            int col = (int)w.Anchor % 3, row = (int)w.Anchor / 3;
+            if (w.Follow < 0)
+            {
+                if (col == 0) st.left = margin + w.X; else if (col == 2) st.right = margin - w.X; else st.left = Length.Percent(50);
+                if (row == 0) st.top = margin + w.Y; else if (row == 2) st.bottom = margin - w.Y; else st.top = Length.Percent(50);
+                st.translate = new Translate(col == 1 ? Length.Percent(-50) : new Length(0), row == 1 ? Length.Percent(-50) : new Length(0));
+                if (col == 1 && w.X != 0) st.marginLeft = w.X; else st.marginLeft = 0;
+                if (row == 1 && w.Y != 0) st.marginTop = w.Y; else st.marginTop = 0;
+            }
+            else
+            {
+                st.translate = new Translate(Length.Percent(-50), Length.Percent(-100)); // centred over the head
+                st.marginLeft = 0; st.marginTop = 0;
+            }
+            st.width = w.Width > 0 ? new StyleLength(w.Width) : auto;
+            st.minWidth = w.Width > 0 ? auto : new StyleLength(160);
+            st.height = w.Height > 0 ? new StyleLength(w.Height) : auto;
+            st.overflow = Overflow.Hidden;
+            v.Title.text = w.Title;
+            v.Title.style.display = w.Title.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+            v.Root.pickingMode = w.Interactive ? PickingMode.Position : PickingMode.Ignore;
+            if (_hover == v) SyncHover();
+            // the elements: rebuilt where their kind changed, kept where it didn't
+            for (int i = 0; i < w.Count; i++)
+            {
+                var kind = w.Items[i].Kind;
+                if (i < v.Items.Count && v.Kinds[i] == kind) continue;
+                var e = Make(v, i, kind);
+                if (i < v.Items.Count) { v.Body.Insert(i, e); v.Items[i].RemoveFromHierarchy(); v.Items[i] = e; v.Kinds[i] = kind; }
+                else { v.Body.Add(e); v.Items.Add(e); v.Kinds.Add(kind); }
+                w.Items[i].Dirty = true;
+                w.Dirty = true;
+            }
+            while (v.Items.Count > w.Count)
+            {
+                int last = v.Items.Count - 1;
+                v.Items[last].RemoveFromHierarchy();
+                v.Items.RemoveAt(last);
+                v.Kinds.RemoveAt(last);
+            }
+        }
+
+        private VisualElement Make(View v, int index, ModItemKind kind)
+        {
+            switch (kind)
+            {
+                case ModItemKind.Row:
+                {
+                    var row = new VisualElement { pickingMode = PickingMode.Ignore };
+                    row.style.flexDirection = FlexDirection.Row;
+                    row.style.justifyContent = Justify.SpaceBetween;
+                    row.style.marginTop = 1; row.style.marginBottom = 1;
+                    var label = TextLabel(15, Muted);
+                    var value = TextLabel(15, TextColor);
+                    value.style.marginLeft = 16;
+                    value.style.unityTextAlign = TextAnchor.MiddleRight;
+                    row.Add(label); row.Add(value);
+                    return row;
+                }
+                case ModItemKind.Bar:
+                {
+                    var bar = new VisualElement { pickingMode = PickingMode.Ignore };
+                    bar.style.marginTop = 3; bar.style.marginBottom = 4;
+                    var head = new VisualElement { pickingMode = PickingMode.Ignore };
+                    head.style.flexDirection = FlexDirection.Row;
+                    head.style.justifyContent = Justify.SpaceBetween;
+                    head.Add(TextLabel(12, Top));
+                    head.Add(TextLabel(14, TextColor));
+                    bar.Add(head);
+                    var track = new VisualElement { pickingMode = PickingMode.Ignore };
+                    track.style.height = 5; track.style.backgroundColor = BarBack;
+                    Round(track, 2);
+                    var fill = new VisualElement { pickingMode = PickingMode.Ignore };
+                    fill.style.height = Length.Percent(100); fill.style.backgroundColor = BarFill;
+                    Round(fill, 2);
+                    track.Add(fill);
+                    bar.Add(track);
+                    return bar;
+                }
+                case ModItemKind.Image:
+                {
+                    var image = new Image { pickingMode = PickingMode.Ignore, scaleMode = ScaleMode.ScaleToFit };
+                    image.style.marginTop = 3; image.style.marginBottom = 3;
+                    return image;
+                }
+                case ModItemKind.Button:
+                {
+                    var button = new Button { focusable = false };
+                    button.style.marginTop = 3; button.style.marginBottom = 3;
+                    button.style.marginLeft = 0; button.style.marginRight = 0;
+                    button.style.backgroundColor = ButtonBack;
+                    button.style.color = TextColor;
+                    button.style.fontSize = 15;
+                    button.style.borderLeftWidth = 3; button.style.borderLeftColor = Top;
+                    button.style.borderRightWidth = 0; button.style.borderTopWidth = 0; button.style.borderBottomWidth = 0;
+                    button.style.paddingTop = 4; button.style.paddingBottom = 4;
+                    button.RegisterCallback<PointerEnterEvent>(_ => button.style.backgroundColor = ButtonHover);
+                    button.RegisterCallback<PointerLeaveEvent>(_ => button.style.backgroundColor = ButtonBack);
+                    var w = v.Window;
+                    button.clicked += () => Clicked(w, button, 0);
+                    return button;
+                }
+                case ModItemKind.List:
+                {
+                    var list = new VisualElement { pickingMode = PickingMode.Ignore };
+                    list.style.marginTop = 2; list.style.marginBottom = 2;
+                    return list;
+                }
+                case ModItemKind.Space:
+                {
+                    var space = new VisualElement { pickingMode = PickingMode.Ignore };
+                    return space;
+                }
+                default: return TextLabel(15, TextColor);
+            }
+        }
+
+        private static void Round(VisualElement e, float r)
+        {
+            e.style.borderTopLeftRadius = r; e.style.borderTopRightRadius = r;
+            e.style.borderBottomLeftRadius = r; e.style.borderBottomRightRadius = r;
+        }
+
+        private static Label TextLabel(int size, Color color)
+        {
+            var l = new Label { pickingMode = PickingMode.Ignore, enableRichText = false };
+            l.style.fontSize = size;
+            l.style.color = color;
+            l.style.whiteSpace = WhiteSpace.Normal;
+            l.style.marginLeft = 0; l.style.marginRight = 0; l.style.marginTop = 0; l.style.marginBottom = 0;
+            l.style.paddingLeft = 0; l.style.paddingRight = 0; l.style.paddingTop = 0; l.style.paddingBottom = 0;
+            return l;
+        }
+
+        /// <summary>A click on an element: its index in the window found from the element (it may have moved).</summary>
+        private void Clicked(ModWindow w, VisualElement e, int row)
+        {
+            if (!_views.TryGetValue(w, out var v)) return;
+            int index = v.Items.IndexOf(e);
+            if (index >= 0) _host.Click(w, index, row);
+        }
+
+        // ---- content -------------------------------------------------------------------------------------------------
+
+        private void Content(View v)
+        {
+            var w = v.Window;
+            w.Dirty = false;
+            for (int i = 0; i < w.Count && i < v.Items.Count; i++)
+            {
+                var item = w.Items[i];
+                if (!item.Dirty) continue;
+                item.Dirty = false;
+                var e = v.Items[i];
+                switch (item.Kind)
+                {
+                    case ModItemKind.Text:
+                    {
+                        var l = (Label)e;
+                        l.text = item.Text;
+                        l.style.fontSize = item.Size > 0 ? item.Size : 15;
+                        l.style.color = item.Color != 0 ? Rgba(item.Color) : TextColor;
+                        l.style.unityFontStyleAndWeight = item.Bold ? FontStyle.Bold : FontStyle.Normal;
+                        l.style.unityTextAlign = item.Align == 1 ? TextAnchor.UpperCenter : item.Align == 2 ? TextAnchor.UpperRight : TextAnchor.UpperLeft;
+                        break;
+                    }
+                    case ModItemKind.Row:
+                    {
+                        var label = (Label)e[0];
+                        var value = (Label)e[1];
+                        label.text = item.Text;
+                        value.text = item.Value;
+                        value.style.color = item.Color != 0 ? Rgba(item.Color) : TextColor;
+                        value.style.unityFontStyleAndWeight = item.Bold ? FontStyle.Bold : FontStyle.Normal;
+                        break;
+                    }
+                    case ModItemKind.Bar:
+                    {
+                        var head = e[0];
+                        ((Label)head[0]).text = item.Text;
+                        ((Label)head[1]).text = item.Value;
+                        head.style.display = item.Text.Length > 0 || item.Value.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+                        var track = e[1];
+                        track.style.height = item.Size > 0 ? item.Size : 5;
+                        var fill = track[0];
+                        fill.style.width = Length.Percent((float)(item.Number * 100));
+                        fill.style.backgroundColor = item.Color != 0 ? Rgba(item.Color) : BarFill;
+                        break;
+                    }
+                    case ModItemKind.Image:
+                    {
+                        var image = (Image)e;
+                        var tex = Picture(item.ImagePath);
+                        image.image = tex;
+                        float h = item.Size > 0 ? item.Size : tex != null ? Mathf.Min(tex.height, 128) : 0;
+                        float wdt = item.Width > 0 ? item.Width : tex != null && tex.height > 0 ? h * tex.width / tex.height : 0;
+                        image.style.height = h;
+                        image.style.width = wdt;
+                        break;
+                    }
+                    case ModItemKind.Button:
+                    {
+                        var b = (Button)e;
+                        b.text = item.Text;
+                        b.style.borderLeftColor = item.Color != 0 ? Rgba(item.Color) : Top;
+                        break;
+                    }
+                    case ModItemKind.List: List(v, e, item); break;
+                    case ModItemKind.Space: e.style.height = (float)item.Number; break;
+                }
+            }
+        }
+
+        private void List(View v, VisualElement list, ModItem item)
+        {
+            var w = v.Window;
+            while (list.childCount > item.Rows.Count) list.RemoveAt(list.childCount - 1);
+            while (list.childCount < item.Rows.Count)
+            {
+                int row = list.childCount + 1;
+                var b = new Button { focusable = false };
+                b.style.unityTextAlign = TextAnchor.MiddleLeft;
+                b.style.marginLeft = 0; b.style.marginRight = 0; b.style.marginTop = 0; b.style.marginBottom = 0;
+                b.style.paddingTop = 3; b.style.paddingBottom = 3; b.style.paddingLeft = 8;
+                b.style.borderLeftWidth = 3; b.style.borderRightWidth = 0; b.style.borderTopWidth = 0;
+                b.style.borderBottomWidth = 1; b.style.borderBottomColor = (Color)new Color32(52, 89, 96, 255);
+                b.style.fontSize = 15;
+                b.style.backgroundColor = new Color(0, 0, 0, 0);
+                b.RegisterCallback<PointerEnterEvent>(_ => { if (b.userData is not true) b.style.backgroundColor = ButtonHover; });
+                b.RegisterCallback<PointerLeaveEvent>(_ => { if (b.userData is not true) b.style.backgroundColor = new Color(0, 0, 0, 0); });
+                b.clicked += () => Clicked(w, list, row);
+                list.Add(b);
+            }
+            for (int i = 0; i < item.Rows.Count; i++)
+            {
+                var b = (Button)list[i];
+                bool selected = item.Selected == i + 1;
+                b.text = item.Rows[i];
+                b.userData = selected;
+                b.style.backgroundColor = selected ? Selected : new Color(0, 0, 0, 0);
+                b.style.borderLeftColor = selected ? Gold : new Color(0, 0, 0, 0);
+                b.style.color = selected ? SelectedText : TextColor;
+            }
+        }
+
+        private Texture2D Picture(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            long stamp;
+            try { stamp = File.GetLastWriteTimeUtc(path).Ticks; }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return null; }
+            string key = path + "|" + stamp;
+            if (_images.TryGetValue(key, out var tex) && tex != null) return tex;
+            byte[] png;
+            try { png = File.ReadAllBytes(path); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return null; }
+            if (png.Length > ModHost.ImageBytes || !ModHost.CheckPngHeader(png, png.Length, out _)) return null;
+            tex = new Texture2D(2, 2, TextureFormat.RGBA32, false) { name = "mod image", wrapMode = TextureWrapMode.Clamp };
+            if (!ImageConversion.LoadImage(tex, png, true) || tex.width > ModHost.MaxImagePixels || tex.height > ModHost.MaxImagePixels) { UnityEngine.Object.Destroy(tex); return null; }
+            // one picture per path: an edited file replaces the old one
+            foreach (var k in new List<string>(_images.Keys))
+                if (k.StartsWith(path + "|", StringComparison.Ordinal)) { UnityEngine.Object.Destroy(_images[k]); _images.Remove(k); }
+            _images[key] = tex;
+            return tex;
+        }
+
+        private static Color Rgba(uint c) => new Color32((byte)(c >> 24), (byte)(c >> 16), (byte)(c >> 8), (byte)c);
+
+        // ---- following a battler ---------------------------------------------------------------------------------------
+
+        private bool Follow(View v, Snapshot s)
+        {
+            var b = FindBattler(v.Window.Follow);
+            if (b is not { OnScreen: true } at || v.Root.parent is not { } layer || layer.layout.width <= 0) return false;
+            var st = v.Root.style;
+            float x = at.X * layer.layout.width + v.Window.X, y = at.Y * layer.layout.height + v.Window.Y;
+            if (v.Window.Full == false && _safe.parent is { } root && root.layout.width > 0)
+            {
+                // the battler's place is a fraction of the whole screen: the safe layer is inset
+                x = at.X * root.layout.width - _safe.layout.x + v.Window.X;
+                y = at.Y * root.layout.height - _safe.layout.y + v.Window.Y;
+            }
+            if (st.left.keyword != StyleKeyword.Undefined || st.left.value.value != x) st.left = x;
+            if (st.top.keyword != StyleKeyword.Undefined || st.top.value.value != y) st.top = y;
+            return true;
+        }
+
+        private ModBattler? FindBattler(int index)
+        {
+            var list = _host.State.Battlers;
+            for (int i = 0; i < list.Count; i++) if (list[i].Index == index) return list[i];
+            return null;
+        }
+
+        // ---- keys ---------------------------------------------------------------------------------------------------
+
+        private void Keys()
+        {
+            if (_hover == null || !_hover.Shown || !_hover.Window.WantsKeys || Keyboard.current is not { } k) return;
+            if (!k.anyKey.wasPressedThisFrame) return;
+            var w = _hover.Window;
+            foreach (var control in k.allKeys)
+            {
+                if (control == null || !control.wasPressedThisFrame) continue;
+                if (control.keyCode == Key.Escape) continue;
+                _host.WindowKey(w, control.keyCode.ToString());
+                if (!_views.ContainsKey(w)) return;
+            }
+        }
+
+        /// <summary>Where element <paramref name="index"/> of <paramref name="w"/> (row <paramref name="row"/> of a list,
+        /// 1-based) is drawn, in screen pixels from the bottom left as the Input System counts them; false when it isn't
+        /// drawn (for the self-test's clicks).</summary>
+        internal bool ScreenPoint(ModWindow w, int index, int row, out Vector2 at)
+        {
+            at = default;
+            if (!_views.TryGetValue(w, out var v) || !v.Shown || index < 0 || index >= v.Items.Count) return false;
+            VisualElement e = v.Items[index];
+            if (row > 0) { if (row > e.childCount) return false; e = e[row - 1]; }
+            if (e.panel == null) return false;
+            var bound = e.worldBound;
+            var root = e.panel.visualTree.worldBound;
+            if (bound.width < 1 || bound.height < 1 || root.width < 1 || root.height < 1) return false;
+            at = new Vector2(bound.center.x * Screen.width / root.width, Screen.height - bound.center.y * Screen.height / root.height);
+            return true;
+        }
+
+        /// <summary>What the game UI's panel picks at <paramref name="screen"/> (Input System pixels), for the self-test's
+        /// failure line: the element's name and classes, or "(nothing)".</summary>
+        internal string PickedAt(Vector2 screen)
+        {
+            if (_safe?.panel is not { } panel) return "(no panel)";
+            var at = RuntimePanelUtils.ScreenToPanel(panel, new Vector2(screen.x, Screen.height - screen.y));
+            var hit = panel.Pick(at);
+            if (hit == null) return $"(nothing at {at})";
+            var b = new System.Text.StringBuilder();
+            for (var e = hit; e != null && b.Length < 300; e = e.parent)
+            {
+                if (b.Length > 0) b.Append(" < ");
+                b.Append(e.GetType().Name);
+                if (!string.IsNullOrEmpty(e.name)) b.Append('#').Append(e.name);
+                foreach (var c in e.GetClasses()) { b.Append('.').Append(c); break; }
+            }
+            return $"{b} at {at}";
+        }
+
+        /// <summary>The title a window shows now, or null when it isn't drawn (for the self-test).</summary>
+        internal string Drawn(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown ? v.Title.text : null;
+
+        /// <summary>The pointer is over a window that takes it (click-to-move and the game leave the click alone).</summary>
+        internal bool PointerOver => _hover != null && _hover.Shown && _hover.Window.Interactive;
+
+        private void SyncHover() => ModKeys.PointerOverWindow = PointerOver;
+
+        internal void Dispose()
+        {
+            foreach (var v in _views.Values) v.Root.RemoveFromHierarchy();
+            _views.Clear();
+            _full?.RemoveFromHierarchy();
+            _safe?.RemoveFromHierarchy();
+            _full = _safe = null;
+            foreach (var t in _images.Values) if (t != null) UnityEngine.Object.Destroy(t);
+            _images.Clear();
+            _hover = null;
+            ModKeys.PointerOverWindow = false;
+        }
+    }
+}
