@@ -114,17 +114,56 @@ namespace FFXU.Runtime.Looks.FallingWater
         private void OnDestroy()
         {
             RenderPipelineManager.beginCameraRendering -= _enqueue;
+            ClearMeshes();
+            Shapes.Clear();
             CoreUtils.Destroy(_material);
             CoreUtils.Destroy(_sheets); CoreUtils.Destroy(_particles);
             if (Instance == this) Instance = null;
         }
 
+        private void ClearRoom()
+        {
+            if (Shapes.Count == 0 && Shapes.Level == null && SheetTriangles == 0 && Particles == 0 && _sheetParts.Count == 0)
+                return;
+            Shapes.Clear();
+            ClearMeshes();
+        }
+
+        private void ClearMeshes()
+        {
+            _sheets?.Clear();
+            _particles?.Clear();
+            _sheetParts.Clear();
+            _order.Clear();
+            _effectFrames.Clear();
+            foreach (var g in _groups.Values) g.Clear();
+            for (int i = 0; i < _blocks.Count; i++) _blocks[i].Clear();
+            SheetTriangles = 0;
+            Particles = 0;
+            _built = Shapes.Revision;
+        }
+
+        /// <summary>Whether the water's clock stands still: paused, under Esc, held, or during a room load.</summary>
+        internal static bool IsFrozen(bool paused, bool escMenu, bool viewFrozen, bool held, bool loading) =>
+            paused || escMenu || viewFrozen || held || loading;
+
         private void LateUpdate()
         {
             var host = GameHost.Instance;
             var s = host?.View?.Current;
-            if (s == null || host == null) return;
-            bool frozen = s.World.Paused || s.Menus.EscMenu || GameStateView.Frozen;
+            var world = StateView3D.Instance;
+            if (s == null || host == null || host.Game == null || string.IsNullOrEmpty(s.World.Level) || !MapPrefetch.IsMapLevel(s.World.Level))
+            {
+                ClearRoom();
+                return;
+            }
+            // Free the previous room's shapes, meshes and texture bindings as soon as the shown room moves on
+            // (including after F7 Classic -> leaving the room, or returning from a battle).
+            if (world != null && Shapes.Level != null && Shapes.Level != world.MapLevel)
+                ClearRoom();
+            bool loading = s.World.MapChange || s.World.SceneLoading || s.World.MapLoading
+                || world == null || world.MapLevel != s.World.Level;
+            bool frozen = IsFrozen(s.World.Paused, s.Menus.EscMenu, GameStateView.Frozen, host.PauseHolds.Held, loading);
             float dt = _game.Advance(s.Update, host.View.Cut ? 1 : host.View.Alpha, frozen);
             double now = Time.realtimeSinceStartupAsDouble;
             if (dt > 0) _lastAdvance = now;
@@ -202,6 +241,7 @@ namespace FFXU.Runtime.Looks.FallingWater
                 }
             double angle = xx + zz < 1e-6 ? 0 : .5 * Math.Atan2(2 * xz, xx - zz);
             f.Axis = new Vector2((float)Math.Cos(angle), (float)Math.Sin(angle));
+            if (f.Top < f.Bottom) f.Top = f.Bottom = 0;
             f.Height = Mathf.Max(f.Top - f.Bottom, 1);
             foreach (var s in shapes)
                 foreach (int i in s.Triangles)
@@ -210,7 +250,6 @@ namespace FFXU.Runtime.Looks.FallingWater
                     f.AcrossMin = Mathf.Min(f.AcrossMin, a); f.AcrossMax = Mathf.Max(f.AcrossMax, a);
                 }
             if (f.AcrossMin > f.AcrossMax) f.AcrossMin = f.AcrossMax = 0;
-            if (f.Top < f.Bottom) f.Top = f.Bottom = 0;
             f.Seed = shapes.Count > 0 ? Seed(shapes[0].Effect) : 0;
             return f;
         }
@@ -312,7 +351,11 @@ namespace FFXU.Runtime.Looks.FallingWater
             SheetTriangles = _t.Count / 3;
             var m = _sheets!;
             m.Clear();
-            if (_t.Count == 0) return;
+            if (_t.Count == 0)
+            {
+                for (int i = 0; i < _blocks.Count; i++) _blocks[i].Clear();
+                return;
+            }
             m.SetVertices(_p); m.SetColors(_c); m.SetUVs(0, _u0); m.SetUVs(1, _u1); m.SetUVs(2, _u2); m.SetUVs(3, _u3);
             m.indexFormat = _p.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
             m.subMeshCount = _sheetParts.Count;
@@ -325,6 +368,7 @@ namespace FFXU.Runtime.Looks.FallingWater
                 _blocks[i].Clear();
                 if (_sheetParts[i].Texture != null) _blocks[i].SetTexture(TexId, _sheetParts[i].Texture!);
             }
+            for (int i = _sheetParts.Count; i < _blocks.Count; i++) _blocks[i].Clear();
         }
 
         private void AddSheet(FallingWaterShapes.Shape s, FallingWaterShapes.Shape geometry, Frame f, Vector2 scroll, float share)
@@ -362,6 +406,9 @@ namespace FFXU.Runtime.Looks.FallingWater
                 if (shapes.Count == 0 || Only != null && !Only.Contains(kv.Key)) continue;
                 var (mist, foam) = Counts(shapes[0].Part);
                 if (mist + foam == 0) continue;
+                bool hasSheet = false;
+                foreach (var o in shapes) if (o.TextureObject != null && o.Triangles.Count > 0) { hasSheet = true; break; }
+                if (!hasSheet) continue;
                 var f = _effectFrames[kv.Key];
                 // where the water lands: the effect's lowest points
                 _low.Clear();
@@ -415,7 +462,8 @@ namespace FFXU.Runtime.Looks.FallingWater
 
         private void DrawFalls(RasterCommandBuffer cmd)
         {
-            for (int i = 0; i < _sheetParts.Count; i++) cmd.DrawMesh(_sheets!, Matrix4x4.identity, _material!, i, 0, _blocks[i]);
+            for (int i = 0; i < _sheetParts.Count; i++)
+                if (_sheetParts[i].Texture != null) cmd.DrawMesh(_sheets!, Matrix4x4.identity, _material!, i, 0, _blocks[i]);
             if (Particles > 0) cmd.DrawMesh(_particles!, Matrix4x4.identity, _material!, 0, 1);
             Drawn = Time.frameCount;
         }
