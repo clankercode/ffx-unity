@@ -112,14 +112,13 @@ def run(cmd: list[str]) -> None:
 
 
 def read_clip_meta(clip_dir: Path) -> tuple[bool, list[dict[str, str]]]:
-    """Returns (needs_vflip, rows) from frames.csv."""
+    """Returns (needs_vflip, rows) from frames.csv.
+    ImageConversion.EncodeNativeArrayToJPG writes right-side-up JPEGs from AsyncGPUReadback on Vulkan."""
     csv_path = clip_dir / "frames.csv"
     needs_vflip = False
     rows: list[dict[str, str]] = []
     with csv_path.open("r", encoding="utf-8") as f:
-        header_line = f.readline().strip()
-        if "rows_from_top=False" in header_line:
-            needs_vflip = True
+        _header_line = f.readline().strip()
         reader = csv.DictReader(f)
         for row in reader:
             if row.get("frame", "").isdigit():
