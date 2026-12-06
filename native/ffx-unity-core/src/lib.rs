@@ -11,6 +11,8 @@ mod classic;
 mod cloister; // lane B33 (cloister-skip)
 mod cloth_note;
 mod dream; // lane B23 (screen-passes)
+mod enemy_editor; // lane B134 (enemy-editor): enemies and formations editor backend
+mod file_mods; // lane B134 (enemy-editor): boot-time file mods and live file overrides
 mod shatter; // lane B23 (screen-passes)
 mod encounters;
 mod esc;

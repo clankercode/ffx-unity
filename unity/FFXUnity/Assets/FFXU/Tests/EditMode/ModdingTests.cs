@@ -50,6 +50,26 @@ namespace FFXU.Tests
                 foreach (var k in new List<string>(Keys.Keys)) if (k.StartsWith(modId + "/", StringComparison.Ordinal)) Keys.Remove(k);
             }
 
+            public readonly Dictionary<string, string> FileOverrides = new Dictionary<string, string>(StringComparer.Ordinal);
+            public readonly Dictionary<int, string> MonsterJson = new Dictionary<int, string>();
+
+            public string ReadMonsterJson(int id) => MonsterJson.TryGetValue(id, out var json) ? json : null;
+
+            public string RegisterFileOverride(string modId, string archivePath, string hostPath)
+            {
+                FileOverrides[modId + "|" + archivePath] = hostPath;
+                return null;
+            }
+
+            public bool ClearFileOverride(string modId, string archivePath) =>
+                FileOverrides.Remove(modId + "|" + archivePath);
+
+            public void ClearFileOverrides(string modId)
+            {
+                foreach (var k in new List<string>(FileOverrides.Keys))
+                    if (k.StartsWith(modId + "|", StringComparison.Ordinal)) FileOverrides.Remove(k);
+            }
+
             public List<string> Logs(string modId)
             {
                 var list = new List<string>();
@@ -156,7 +176,7 @@ namespace FFXU.Tests
         [TestCase("id = \"m\"\nversion = \"1\"\napi = 1\n", "name")]
         [TestCase("id = \"m\"\nname = \"x\"\napi = 1\n", "version")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\n", "api")]
-        [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 3\n", "API 3")]
+        [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 4\n", "API 4")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 0\n", "api")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = \"1\"\n", "api")]
         [TestCase("id = \"other\"\nname = \"x\"\nversion = \"1\"\napi = 1\n", "folder")]
@@ -708,7 +728,7 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
         public void AnErrorStopsOnlyItsMod()
         {
             Write("a-bad", "ffxu.on('update', function() error('boom') end) ffxu.ui.panel('Bad', 'x') ffxu.request.pause(true)");
-            Write("b-api2", "", Toml("b-api2", 3));
+            Write("b-api2", "", Toml("b-api2", 4));
             Write("c-syntax", "this is not lua");
             Write("d-good", "ffxu.on('update', function() ffxu.log('ok') end)");
             Write("e-nomain", null);
@@ -719,7 +739,7 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
             Assert.That(host.Find("a-bad").Error, Does.Contain("boom"));
             Assert.That(_services.Panels.ContainsKey("a-bad"), Is.False, "its panel went");
             Assert.That(_services.Calls, Does.Contain("pause False"), "its pause was let go");
-            Assert.That(host.Find("b-api2").Error, Does.Contain("API 3"));
+            Assert.That(host.Find("b-api2").Error, Does.Contain("API 4"));
             Assert.That(host.Find("c-syntax").Running, Is.False);
             Assert.That(host.Find("e-nomain").Error, Does.Contain("main.lua"));
             Assert.That(host.Find("d-good").Running, Is.True);
@@ -834,7 +854,7 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
             Assert.That(logs[1], Is.EqualTo("false"), "an API 1 mod can't take API 2 events");
             Assert.That(logs, Does.Contain("end 1 9.5"), "API 1 battle_end receives only seconds");
             Assert.That(_services.Panels["old"], Is.EqualTo("Old|still here"));
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(2));
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(3));
         }
 
         [Test]
@@ -1520,6 +1540,160 @@ ffxu.on('update', function() show('upd') end)");
                 if (host.Handles(ModEvent.Frame)) host.Fire(ModEvent.Frame, 0.016);
                 host.Fire(ModEvent.Update);
             }), Is.EqualTo(0));
+        }
+
+        // ---- API version 3 and file mods (lane B134) --------------------------------------------------------------
+
+        [Test]
+        public void Api3ReadsMonsterAndRegistersSandboxedFileOverrides()
+        {
+            _services.MonsterJson[1] =
+                "{\"id\":1,\"code\":\"m001\",\"model\":\"m001\",\"values\":{" +
+                "\"name\":\"Raldo\",\"scan\":\"Hard shell\",\"stats.hp\":240," +
+                "\"elements.weak\":1,\"statuses.poison\":20,\"spoils.gil\":42}}";
+            string modDir = Path.Combine(_dir, "pack-api3");
+            Directory.CreateDirectory(Path.Combine(modDir, "Overrides"));
+            File.WriteAllBytes(Path.Combine(modDir, "Overrides", "M001.bin"), new byte[] { 1, 2, 3, 4 });
+            Write("pack-api3",
+                "local m = ffxu.data.monster(1)\n" +
+                "ffxu.log('mon:' .. m.code .. ':' .. m.name .. ':' .. m.stats.hp .. ':' .. m.elements.weak .. ':' .. m.statuses.poison .. ':' .. m.spoils.gil)\n" +
+                "local ok_ro = pcall(function() m.stats.hp = 999 end)\n" +
+                "ffxu.log('ro:' .. tostring(ok_ro))\n" +
+                "local ok1, err1 = ffxu.data.override_file('ffx_ps2/ffx/master/jppc/battle/mon/_m001/m001.bin', 'Overrides/M001.bin')\n" +
+                "ffxu.log('ov1:' .. tostring(ok1))\n" +
+                "local ok2, err2 = ffxu.data.override_file('../escape.bin', 'Overrides/M001.bin')\n" +
+                "ffxu.log('ov_bad_arc:' .. tostring(ok2))\n" +
+                "local ok3, err3 = ffxu.data.override_file('ffx_ps2/a.bin', '../outside.bin')\n" +
+                "ffxu.log('ov_bad_rel:' .. tostring(ok3))\n" +
+                "local ok4 = ffxu.data.override_file('ffx_ps2/a.bin', '/etc/passwd')\n" +
+                "ffxu.log('ov_abs_rel:' .. tostring(ok4))\n" +
+                "local ok5 = ffxu.data.override_file('ffx_ps2/a\\0b.bin', 'Overrides/M001.bin')\n" +
+                "ffxu.log('ov_nul_arc:' .. tostring(ok5))\n" +
+                "local ok6 = ffxu.data.override_file('ffx_ps2/a.bin', 'Overrides/M001\\0.bin')\n" +
+                "ffxu.log('ov_nul_rel:' .. tostring(ok6))\n",
+                Toml("pack-api3", api: 3));
+
+            var host = Load();
+            var m = host.Find("pack-api3");
+            Assert.That(m.Running, Is.True, m.Error);
+            var logs = _services.Logs("pack-api3");
+            Assert.That(logs, Does.Contain("mon:m001:Raldo:240:1:20:42"));
+            Assert.That(logs, Does.Contain("ro:false"));
+            Assert.That(logs, Does.Contain("ov1:true"));
+            Assert.That(logs, Does.Contain("ov_bad_arc:false"));
+            Assert.That(logs, Does.Contain("ov_bad_rel:false"));
+            Assert.That(logs, Does.Contain("ov_abs_rel:false"));
+            Assert.That(logs, Does.Contain("ov_nul_arc:false"));
+            Assert.That(logs, Does.Contain("ov_nul_rel:false"));
+            Assert.That(_services.FileOverrides.ContainsKey("pack-api3|ffx_ps2/ffx/master/jppc/battle/mon/_m001/m001.bin"), Is.True);
+
+            // Unloading / stopping automatically clears the mod's file overrides
+            host.SetEnabled("pack-api3", false);
+            Assert.That(_services.FileOverrides.Count, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void Api3MonsterReadsAreChargedToTheBudget()
+        {
+            // review B134: each read parses the monster file and kernel tables natively; a loop of reads must use up the
+            // budget in steps (not only by the clock), so it is stopped however fast the box is
+            _services.MonsterJson[1] = "{\"id\":1,\"code\":\"m001\",\"values\":{\"name\":\"Raldo\",\"stats.hp\":240}}";
+            Write("monster-loop", "for i = 1, 100000 do ffxu.data.monster(1) end\nffxu.log('done')", Toml("monster-loop", api: 3));
+            var host = Load();
+            var m = host.Find("monster-loop");
+            Assert.That(m.Running, Is.False, "an endless loop of native reads is stopped");
+            Assert.That(m.Error, Does.Contain("budget"));
+            Assert.That(_services.Logs("monster-loop"), Does.Not.Contain("done"));
+            Assert.That(m.BudgetSteps, Is.GreaterThanOrEqualTo(ModHost.MonsterReadSteps));
+
+            // one read must not switch the budget off for the rest of the call (its read-only tables are made inside it)
+            Write("read-then-loop", "ffxu.on('update', function() ffxu.data.monster(1); while true do end end)", Toml("read-then-loop", api: 3));
+            host = Load();
+            host.Fire(ModEvent.Update);
+            var loop = host.Find("read-then-loop");
+            Assert.That(loop.Running, Is.False, "a loop after a monster read is still stopped");
+            Assert.That(loop.Error, Does.Contain("budget"));
+        }
+
+        [Test]
+        public void FileModManifestRejectsScriptEntryAndFutureApiAndSupportsDottedIds()
+        {
+            string dotted = Path.Combine(_dir, "dotted-folder");
+            Directory.CreateDirectory(Path.Combine(dotted, "files", "ffx_ps2"));
+            File.WriteAllText(Path.Combine(dotted, "mod.toml"), "id = \"com.example.hp-mod\"\nname = \"Dotted\"\nversion = \"1.0\"\n");
+            File.WriteAllBytes(Path.Combine(dotted, "files", "ffx_ps2", "m001.bin"), new byte[] { 1 });
+
+            string futureApi = Path.Combine(_dir, "future-api-file");
+            Directory.CreateDirectory(Path.Combine(futureApi, "files", "ffx_ps2"));
+            File.WriteAllText(Path.Combine(futureApi, "mod.toml"), "id = \"future-api-file\"\nname = \"Future\"\nversion = \"1.0\"\napi = 99\n");
+            File.WriteAllBytes(Path.Combine(futureApi, "files", "ffx_ps2", "m001.bin"), new byte[] { 1 });
+
+            string scriptEntry = Path.Combine(_dir, "missing-script-file");
+            Directory.CreateDirectory(Path.Combine(scriptEntry, "files", "ffx_ps2"));
+            File.WriteAllText(Path.Combine(scriptEntry, "mod.toml"), "id = \"missing-script-file\"\nname = \"Missing\"\nversion = \"1.0\"\napi = 2\nentry = \"main.lua\"\n");
+            File.WriteAllBytes(Path.Combine(scriptEntry, "files", "ffx_ps2", "m001.bin"), new byte[] { 1 });
+
+            var host = Load();
+            var dm = host.Find("dotted-folder");
+            Assert.That(dm, Is.Not.Null);
+            Assert.That(dm.Running, Is.True, dm.Error);
+            Assert.That(dm.HasFiles, Is.True);
+            Assert.That(dm.Manifest.Id, Is.EqualTo("com.example.hp-mod"));
+
+            var fm = host.Find("future-api-file");
+            Assert.That(fm, Is.Not.Null);
+            Assert.That(fm.Running, Is.False);
+            Assert.That(fm.Error, Does.Contain("API 99"));
+
+            var sm = host.Find("missing-script-file");
+            Assert.That(sm, Is.Not.Null);
+            Assert.That(sm.Running, Is.False);
+            Assert.That(sm.Error, Does.Contain("entry").Or.Contain("main.lua"));
+        }
+
+        [Test]
+        public void Api1AndApi2DoNotSeeApi3DataTable()
+        {
+            Write("api1-check", "ffxu.log('d1:' .. tostring(ffxu.data))", Toml("api1-check", api: 1));
+            Write("api2-check", "ffxu.log('d2:' .. tostring(ffxu.data))", Toml("api2-check", api: 2));
+            var host = Load();
+            Assert.That(host.Find("api1-check").Running, Is.True);
+            Assert.That(host.Find("api2-check").Running, Is.True);
+            Assert.That(_services.Logs("api1-check"), Does.Contain("d1:nil"));
+            Assert.That(_services.Logs("api2-check"), Does.Contain("d2:nil"));
+        }
+
+        [Test]
+        public void FileOnlyAndHybridModsLoadWithoutError()
+        {
+            // Pure file mod with mod.toml and files/ (no main.lua)
+            string fdir = Path.Combine(_dir, "my-file-mod");
+            Directory.CreateDirectory(Path.Combine(fdir, "files", "ffx_ps2"));
+            File.WriteAllText(Path.Combine(fdir, "mod.toml"), Toml("my-file-mod", api: 2));
+            File.WriteAllBytes(Path.Combine(fdir, "files", "ffx_ps2", "m001.bin"), new byte[] { 1, 2 });
+
+            // Hybrid mod (main.lua + files/)
+            string hdir = Path.Combine(_dir, "my-hybrid-mod");
+            Directory.CreateDirectory(Path.Combine(hdir, "files", "ffx_ps2"));
+            File.WriteAllText(Path.Combine(hdir, "mod.toml"), Toml("my-hybrid-mod", api: 2));
+            File.WriteAllText(Path.Combine(hdir, "main.lua"), "ffxu.log('hybrid-ok')");
+            File.WriteAllBytes(Path.Combine(hdir, "files", "ffx_ps2", "m002.bin"), new byte[] { 3, 4 });
+
+            var host = Load();
+            var fm = host.Find("my-file-mod");
+            Assert.That(fm.Error, Is.EqualTo(""));
+            Assert.That(fm.Running, Is.True);
+            Assert.That(fm.HasFiles, Is.True);
+            Assert.That(fm.HasScript, Is.False);
+            Assert.That(fm.FileCount, Is.EqualTo(1));
+
+            var hm = host.Find("my-hybrid-mod");
+            Assert.That(hm.Error, Is.EqualTo(""));
+            Assert.That(hm.Running, Is.True);
+            Assert.That(hm.HasFiles, Is.True);
+            Assert.That(hm.HasScript, Is.True);
+            Assert.That(hm.FileCount, Is.EqualTo(1));
+            Assert.That(_services.Logs("my-hybrid-mod"), Does.Contain("hybrid-ok"));
         }
     }
 }
