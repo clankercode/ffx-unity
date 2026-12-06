@@ -779,6 +779,42 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
     - choosing ×8 by hand during a skip still restores the earlier speed when the skip ends;
     - while the window is unfocused, ×8 keeps running with no taps until control returns.
 
+## Follow-ups from reviews landed 2026-12-06 evening (B92, B98, B100)
+
+- **B92 multipart-battle** (e66b331e): the dev battle-win in a forced-loss boss turns it into a win (dev only);
+  `--selftest-multipart` should skip scripted tutorial battles (Garuda 8,0,4) with a clear message, not a timeout.
+  B85 (FXBV layout, `CtbBar.Targetable`) and B91 (one `ffxu.state.battlers`) merge it in their lanes.
+- **B98 msg-skip** (20f994da): `MessageSkip.DecidePress` / `EffectiveLock*` / `WindowKind` are used only by
+  `MsgSkipTests`, so the tests check copies of the rule, not the live path: route the live code through them.
+  `--selftest-ux --devsave=7` stalls at the save-sphere choice on hidden x-boss (Fast and Classic alike).
+- **B100 kilika-flora** (37ac64f7), from its review (`.scratch/landed/kilika-flora/REVIEW.md`):
+  1. genk00 #91 (axis share .637, band share .136) still counts as a made floor: one real ground part gets no grass.
+  2. The town gate `IsNaturalRoom` now calls bika03, guad06, mcfr13, ptkl06, ptkl16, nagi00 (Calm Lands) and mcfr00
+     towns; check them with owner saves or a walk before changing the rule (RULES: fix the rule for every room).
+  3. R12's path detail leaves a hard-edged stippled patch on mihn00's ground in Remastered (developer save 32;
+     `--path-detail=off` removes it).
+  4. klyt00 room setup with the rules on: 51.5-62.1 ms main-thread work vs 38.6-41.3 ms off, in the room's first
+     0.6 s (once per room; cause not isolated).
+  5. `--shot` with `--loadpack` writes black pictures (release 067 player).
+  6. `--selftest-aspects --aspect-scene=battle --battle=8,0,4` fails ("the battle's command menu never came"), on 067
+     too: not a regression.
+  7. The bench's GC counter is invalid in this player flavour, so allocation per frame can't be measured with it.
+- **B107 drops-3d, owner 2026-12-06 22:05** ("3D spoils: also show them in Classic? Add the game's 2D item icons
+  beside items (option B)?": "Yes"): after B107 lands, a follow-up lane turns the turning 3D spoils on in Classic too
+  and draws the game's own 2D item icons beside item rows (read at run time from the player's game, never shipped).
+- **Formation page in the Triangle menu**: lane B117 `formation` (`docs/lanes/briefs/B117-formation.md`), from 23:25.
+- **B91 lua-api-2** (1bf846c4), from its agy review (`.scratch/landed/lua-api-2/REVIEW.md`, 6 fixes):
+  1. `ModWindows._images` keeps a mod's textures until the file changes or the host closes: evict them when a mod is
+     unloaded or stops using an image.
+  2. `ModHost.ReadWindow` changes an existing window in place while it parses, so a `pcall`-caught bad item leaves
+     earlier fields changed: parse into a copy, then swap.
+  3. `FfxuKeys.ModConflict` checks saved keys, not `--bind=` command-line overrides.
+- **tools/xleft.sh: windowed runs ignore `--size`** (found by B107's review, 2026-12-06 23:15): only the tmc and
+  headless branches pass `-screen-width/-screen-height`; a windowed x-left run always comes out at the desktop's
+  1861×1024, so "4:3 / 21:9 / 720p" pictures taken that way are mislabelled. Pass the size only when `--size` is given
+  (keep 1861×1024 as the default so cost numbers stay comparable), check what KWin does to a window larger than the
+  work area, and test on a scratch lock. Until then, take sized pictures with `run --headless --size WxH`.
+
 ## Waiting for the owner to recheck
 
 Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.md`, the list they work through.
