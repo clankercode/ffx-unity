@@ -1012,5 +1012,76 @@ namespace FFXU.Tests
                     Assert.That(taps, Is.EqualTo(CommandList.Distance(from, to, 2)), $"{from} to {to}");
                 }
         }
+
+        [TestCase(100, 100, false, "Normal")]
+        [TestCase(50, 100, false, "Normal")]
+        [TestCase(49, 100, false, "Low")]
+        [TestCase(26, 100, false, "Low")]
+        [TestCase(25, 100, false, "Critical")]
+        [TestCase(1, 100, false, "Critical")]
+        [TestCase(0, 100, false, "Critical")]
+        [TestCase(0, 100, true, "Ko")]
+        [TestCase(40, 100, true, "Ko")]
+        [TestCase(500, 999, false, "Normal")]
+        [TestCase(499, 999, false, "Low")]
+        [TestCase(250, 999, false, "Low")]
+        [TestCase(249, 999, false, "Critical")]
+        [TestCase(0, 0, false, "Critical")]
+        [TestCase(0, 0, true, "Ko")]
+        public void PartyHpThresholdsClassifyOrangeBelowHalfCriticalAtQuarterAndKoOverBoth(
+            int hp, int maxHp, bool dead, string expected)
+        {
+            var want = (FFXU.Runtime.UI.BattleHudView.HpState)Enum.Parse(typeof(FFXU.Runtime.UI.BattleHudView.HpState), expected);
+            Assert.That(FFXU.Runtime.UI.BattleHudView.ClassifyHp(hp, maxHp, dead), Is.EqualTo(want));
+        }
+
+        [Test]
+        public void PartyGaugeTogglesHpClassesOnCrossingAndKoClearsOrange()
+        {
+            var parent = new UnityEngine.UIElements.VisualElement();
+            var gauge = new FFXU.Runtime.UI.BattleHudView.Gauge(parent);
+            var battler = new Battler { Index = 0, Exists = true, MaxHp = 100, Mp = 10, MaxMp = 10 };
+
+            void Step(int hp, bool dead, FFXU.Runtime.UI.BattleHudView.HpState state, bool low, bool critical, bool ko)
+            {
+                battler.Hp = hp;
+                battler.Dead = dead;
+                gauge.Show("Tidus", battler, false, null);
+                Assert.That(gauge.HpStateShown, Is.EqualTo(state), $"hp={hp}, dead={dead}");
+                Assert.That(gauge.HasHpLowClass, Is.EqualTo(low), $"low class at hp={hp}, dead={dead}");
+                Assert.That(gauge.HasHpCriticalClass, Is.EqualTo(critical), $"critical class at hp={hp}, dead={dead}");
+                Assert.That(gauge.HasKoClass, Is.EqualTo(ko), $"ko class at hp={hp}, dead={dead}");
+                Assert.That(gauge.HasHpLowClass && gauge.HasHpCriticalClass, Is.False, "low and critical are mutually exclusive");
+            }
+
+            Step(100, false, FFXU.Runtime.UI.BattleHudView.HpState.Normal, false, false, false);
+            Step(50, false, FFXU.Runtime.UI.BattleHudView.HpState.Normal, false, false, false);
+            Step(49, false, FFXU.Runtime.UI.BattleHudView.HpState.Low, true, false, false);
+            Step(25, false, FFXU.Runtime.UI.BattleHudView.HpState.Critical, false, true, false);
+            Step(0, false, FFXU.Runtime.UI.BattleHudView.HpState.Critical, false, true, false);
+            Step(0, true, FFXU.Runtime.UI.BattleHudView.HpState.Ko, false, false, true);
+            // revived below half: KO clears and orange returns; healed to 50%: normal returns
+            Step(49, false, FFXU.Runtime.UI.BattleHudView.HpState.Low, true, false, false);
+            Step(50, false, FFXU.Runtime.UI.BattleHudView.HpState.Normal, false, false, false);
+            Step(100, false, FFXU.Runtime.UI.BattleHudView.HpState.Normal, false, false, false);
+            // KO from low HP without an HP change still clears orange
+            Step(40, false, FFXU.Runtime.UI.BattleHudView.HpState.Low, true, false, false);
+            Step(40, true, FFXU.Runtime.UI.BattleHudView.HpState.Ko, false, false, true);
+
+            // Both number and bar share the same colour per tier, and KO rules follow them in ffxu-battle.uss.
+            string uss = System.IO.File.ReadAllText("Assets/FFXU/Runtime/UI/Resources/ffxu-battle.uss");
+            int lowVal = uss.IndexOf(".party-hp-low .party-value-hp { color: #ffb044; }", StringComparison.Ordinal);
+            int lowFill = uss.IndexOf(".party-hp-low .party-fill-hp { background-color: #ffb044; }", StringComparison.Ordinal);
+            int critVal = uss.IndexOf(".party-hp-critical .party-value-hp { color: #ff9052; }", StringComparison.Ordinal);
+            int critFill = uss.IndexOf(".party-hp-critical .party-fill-hp { background-color: #ff9052; }", StringComparison.Ordinal);
+            int koVal = uss.IndexOf(".party-row.party-ko .party-value-hp { color: #ff9d8a; }", StringComparison.Ordinal);
+            int koFill = uss.IndexOf(".party-row.party-ko .party-fill-hp { background-color: #ff9d8a; }", StringComparison.Ordinal);
+            Assert.That(lowVal, Is.GreaterThanOrEqualTo(0));
+            Assert.That(lowFill, Is.GreaterThanOrEqualTo(0));
+            Assert.That(critVal, Is.GreaterThanOrEqualTo(0));
+            Assert.That(critFill, Is.GreaterThanOrEqualTo(0));
+            Assert.That(koVal, Is.GreaterThan(critVal), "KO number rule comes after low/critical");
+            Assert.That(koFill, Is.GreaterThan(critFill), "KO bar rule comes after low/critical");
+        }
     }
 }
