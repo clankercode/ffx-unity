@@ -616,8 +616,16 @@ namespace FFXU.Runtime.DebugTools
 
         private void ApplyMode()
         {
-            if (_enemiesPane != null) Ui.Show(_enemiesPane, _mode == Mode.Enemies);
-            if (_formationsPane != null) Ui.Show(_formationsPane, _mode == Mode.Formations);
+            if (_enemiesPane != null)
+            {
+                if (_mode != Mode.Enemies) BlurDescendant(_enemiesPane);
+                Ui.Show(_enemiesPane, _mode == Mode.Enemies);
+            }
+            if (_formationsPane != null)
+            {
+                if (_mode != Mode.Formations) BlurDescendant(_formationsPane);
+                Ui.Show(_formationsPane, _mode == Mode.Formations);
+            }
             if (_tabEnemiesBtn != null) StyleToggleButton(_tabEnemiesBtn, _mode == Mode.Enemies);
             if (_tabFormationsBtn != null) StyleToggleButton(_tabFormationsBtn, _mode == Mode.Formations);
             if (_mode == Mode.Formations && _fieldDetailDirty) { _fieldDetailDirty = false; RebuildFieldDetail(); }

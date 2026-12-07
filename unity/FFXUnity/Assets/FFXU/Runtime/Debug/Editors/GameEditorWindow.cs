@@ -72,9 +72,28 @@ namespace FFXU.Runtime.DebugTools
 
         protected virtual void OnDestroy()
         {
+            BlurDescendant(_layer);
             if (GameHost.Instance is { } host) host.Capture(this, false);
             _layer?.RemoveFromHierarchy();
             if (PcMenuRouting.EscapeClaimed == _claim) PcMenuRouting.EscapeClaimed = _previousClaim;
+        }
+
+        /// <summary>Blurs keyboard focus if it currently lives inside <paramref name="subtree"/>.</summary>
+        internal static void BlurDescendant(VisualElement? subtree)
+        {
+            if (subtree == null) return;
+            var focused = subtree.panel?.focusController?.focusedElement as VisualElement;
+            if (focused != null && (focused == subtree || subtree.Contains(focused)))
+                focused.Blur();
+        }
+
+        /// <summary>Shows or hides an editor layer: when hidden, blurs any focused child, disables the subtree so
+        /// hidden text fields can never take keyboard focus (B139), and sets <c>display: none</c>.</summary>
+        internal static void SetLayerVisible(VisualElement layer, bool visible)
+        {
+            if (!visible) BlurDescendant(layer);
+            layer.SetEnabled(visible);
+            Ui.Show(layer, visible);
         }
 
         /// <summary>Opens the window over the game: builds it the first time, then loads its data.</summary>
@@ -90,7 +109,7 @@ namespace FFXU.Runtime.DebugTools
             LastLoadTotalMs = 0;
             if (!_captured) { _captured = true; host.Capture(this, true); }
             UiOrder.Forward(_layer!);
-            Ui.Show(_layer!, true);
+            SetLayerVisible(_layer!, true);
             OnOpened();
             LastOpenMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
             Debug.Log($"ffx {LogName}: opened ({(cold ? "cold" : "warm")}, {LastOpenMs:F1} ms main thread) {OpenSummary()}");
@@ -103,7 +122,7 @@ namespace FFXU.Runtime.DebugTools
             _loadGen++;
             _pendingLoad = null;
             OnClosed();
-            if (_layer != null) Ui.Show(_layer, false);
+            if (_layer != null) SetLayerVisible(_layer, false);
             Debug.Log($"ffx {LogName}: closed");
         }
 
@@ -136,7 +155,7 @@ namespace FFXU.Runtime.DebugTools
             _statusLabel.style.whiteSpace = WhiteSpace.Normal;
             footer.Add(_statusLabel);
             _layer.Add(footer);
-            Ui.Show(_layer, false);
+            SetLayerVisible(_layer, false);
             _built = true;
             return true;
         }
