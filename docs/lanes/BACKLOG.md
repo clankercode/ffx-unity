@@ -1300,6 +1300,18 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   smoke term adds smoke where Classic has none (`bjyt08`, `nagi06`): revisit after (a), still one rule; (c) owner:
   should Remiem's fire stay blue-violet as in Classic (drawn orange now)?; (d) nit: `DetectExtraFires` guesses peak
   (mean × 1.6) and flicker (0.08).
+  **(a), (b), (d) done by B136 `fire-screen`, landed c1c6ac5f** (owner check 130; agy Gemini 4 Neon review: land with
+  follow-ups, 4 fix commits: polled read-back with a 120-frame timeout, Classic releases the probe, culled/empty fires
+  back off, merged probe submeshes; `.scratch/landed/fire-screen/REVIEW.md`): a one-off screen probe after entering a
+  room renders each fire's own Classic draws into small tiles, and one rule (`ScreenGainK`/`ScreenPeakGainK`, no
+  per-room numbers) sets strength from it; smoke only where the game's fire is smoky; `--fire-hue=game` (off) for
+  (c). Peak median |ln| 0.316 → 0.150; azit03 main p95 3.18 → 5.02 ms (the window; steady state 0.0002 ms/frame);
+  Fire 49/49, sweep 3/3. Left: (e) azit03 corridor (paired 1.31×), `bika04` `fp34`, `azit00/07`, `bsvr00` read
+  brighter than Classic: the probe renders unoccluded into an sRGB target while ClassicPost is depth-tested into
+  UNorm, and `WreckageFire` boxes overlap; fix the measure, not the constants; (f) `FfxuRemasterFire.shader`'s flame
+  ramp (`c3 = (1.0, 0.90, 0.62)`) reads pale at high `tempScale` and in daylight (`klyt01`); (g) census `table.py`
+  should pair fires (unpaired medians overstated klyt01 1.49× vs paired 1.00×); (h) the first probe frame costs
+  4.3 ms once (material creation + first `Queue`): pre-warm at room load or move analysis to a job; (c) still open.
 - **Fires, after B110 `kilika-road` landed 665d66dc** (owner check 106; agy review: land with follow-ups, 5 fixes;
   `.scratch/landed/kilika-road/REVIEW.md`). Fires now follow the game's own fire table (`g_FpData`) one for one, but
   the catalogue is a hand-typed list: 78 rules in 41 rooms, 68 with their own `scaleMul` and 50 with their own

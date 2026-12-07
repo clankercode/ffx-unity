@@ -40,6 +40,8 @@ namespace FFXU.Runtime.Looks.Fire
         private float _returnSeconds = 0.75f;
         private bool _legacy;
         private bool _done;
+        /// <summary>Lane B136: compare each fire's Classic and Remastered pixels on screen (off with --fire-census-no-screen).</summary>
+        private bool _screen = true;
         private readonly FireSource[] _srcBuf = new FireSource[1 + FireDetector.MaxDetected];
 
         internal static void Install(FireRuntime runtime)
@@ -100,6 +102,7 @@ namespace FFXU.Runtime.Looks.Fire
                 }
             }
             test._dumpDraws = GameSettings.Flag("fire-census-dump-draws");
+            test._screen = !GameSettings.Flag("fire-census-no-screen");
         }
 
         private static bool ParseInt(string s, out int v)
@@ -166,6 +169,12 @@ namespace FFXU.Runtime.Looks.Fire
                 sizesTsv.AppendLine("source\tmap\tlevel\tlevel_key\tentry_index\tprog_index\tfire_type\tscale_x\tscale_y\tscale_z\tpos_x\tpos_y\tpos_z\tsamples\traw_horiz\traw_span_y\traw_min_y\tradius\theight\toffset_y");
                 var looksTsv = new StringBuilder(16384);
                 looksTsv.AppendLine("source\tmap\tlevel_key\tentry_index\tprog_index\tfire_type\tsamples\tcl_mean_lum\tcl_peak_lum\tcl_opacity\tcl_r\tcl_g\tcl_b\tcl_warmth\tcl_smoke\tcl_flicker\tcl_hflicker\tcl_aspect\tcl_fquads\tcl_squads\trm_mean_lum\trm_peak_lum\trm_opacity\trm_r\trm_g\trm_b\trm_warmth\trm_smoke\trm_flicker\trm_aspect\trm_intensity\trm_alpha\trm_light\trm_embers");
+                var screenTsv = new StringBuilder(16384);
+                screenTsv.AppendLine("source\tmap\tlevel_key\tentry_index\tprog_index\tfire_type\trule\tbox_x\tbox_y\tbox_w\tbox_h"
+                    + "\tprobes\tprobe_frame0\tprobe_frame1\tpr_mean\tpr_peak\tpr_cover\tpr_op\tpr_smoke\tpr_grey\tpr_r\tpr_g\tpr_b\tpr_flicker"
+                    + "\tcl_mean\tcl_peak\tcl_cover\tcl_hue\tcl_sat\tcl_box_mean\tcl_box_peak\tcl_lit"
+                    + "\trm_mean\trm_peak\trm_cover\trm_hue\trm_sat\trm_box_mean\trm_box_peak\trm_lit"
+                    + "\tbg_box_mean\tpixels\trm_intensity\trm_alpha\trm_gain\trm_temp\trm_smoke\trm_tint");
                 var inspectLog = new StringBuilder(4096);
                 var drawDumpLog = new StringBuilder(8192);
                 byte[] inspectFpBuf = new byte[4096];
@@ -429,6 +438,11 @@ namespace FFXU.Runtime.Looks.Fire
                     }
                     if (spatialDoubles > doubled) doubled = spatialDoubles;
 
+                    // Lane B136: the screen comparison, Classic against Remastered, from one paused frame.
+                    if (_screen && expectedFires > 0 && host.View.Current is { } sS && sS.World.Level == level)
+                        yield return ScreenCompare(host, effects, fireRt, entry.Label, mapId, levelKey, fpEntries, expectedIds,
+                            wantShot, screenTsv, Late);
+
                     // Position accuracy check & optional Classic screenshot: briefly reveal Classic cards on fire/shot/inspect rooms.
                     int posChecked = 0, offPos = 0;
                     float maxPosErrRad = 0f;
@@ -555,6 +569,7 @@ namespace FFXU.Runtime.Looks.Fire
                 File.WriteAllText(Path.Combine(_outDir, "census.tsv"), tsv.ToString());
                 File.WriteAllText(Path.Combine(_outDir, "fire-sizes.tsv"), sizesTsv.ToString());
                 File.WriteAllText(Path.Combine(_outDir, "fire-looks.tsv"), looksTsv.ToString());
+                if (_screen) File.WriteAllText(Path.Combine(_outDir, "fire-screen.tsv"), screenTsv.ToString());
                 if (inspectLog.Length > 0)
                     File.WriteAllText(Path.Combine(_outDir, "fire-inspect.txt"), inspectLog.ToString());
                 if (drawDumpLog.Length > 0)
@@ -580,10 +595,186 @@ namespace FFXU.Runtime.Looks.Fire
             finally
             {
                 FireLook.Override = null;
+                FireReplacement.CensusHide = FireReplacement.CensusHideMode.None;
                 FireDetector.LegacyDetection = false;
                 CameraModes.ForceNoVfxCullBypass = false;
                 CameraModes.Instance?.Ask(CameraMode.Game);
             }
+        }
+
+        /// <summary>
+        /// Lane B136: waits for the room's fires to be measured on screen, pauses the game, and from that one frame
+        /// takes the room with no fire (twice, a few frames apart, to leave out pixels that move on their own), with
+        /// the Remastered fires and with the game's Classic fires. In a box around each fire it writes what each look
+        /// adds over the no-fire picture (mean and peak light, coverage, hue) with the fire's screen probe and the
+        /// rule's output. Classic and Remastered come from the same camera and the same frozen moment.
+        /// </summary>
+        private IEnumerator ScreenCompare(GameHost host, EffectsRuntime effects, FireRuntime fireRt, string label, int mapId,
+            string levelKey, IReadOnlyList<FpEntry> fpEntries, HashSet<string> expectedIds, bool wantShot, StringBuilder tsv,
+            Func<bool> late)
+        {
+            var draw = effects.Draw;
+            if (draw == null || host.Game == null) yield break;
+            // the fires' probes come back while the room plays (the catalogue only probes under the Remastered look)
+            double settle = Time.realtimeSinceStartupAsDouble + 3.0;
+            while (!late() && fireRt.ScreenUnsettled > 0 && Time.realtimeSinceStartupAsDouble < settle) yield return null;
+
+            bool paused = host.Game.SetPaused(true);
+            for (int i = 0; i < 6; i++) yield return null;
+            var camera = StateView3D.ClassicCamera;
+            if (camera == null) { if (paused) host.Game.SetPaused(false); yield break; }
+
+            // the boxes come from the game's own draws of each fire in the frozen capture
+            var boxes = MeasureClassicDrawBounds(draw, expectedIds);
+            int width = Screen.width, height = Screen.height;
+
+            // the Remastered fires; the room with their light but no flames (Remastered is compared with this, so
+            // the firelight on the ground is not counted as flame); the bare room twice (Classic is compared with
+            // it; pixels that differ between the two move on their own and are left out)
+            Color32[]? rem = null, lightOnly = null, none = null, none2 = null, cl = null;
+            yield return Grab(px => rem = px);
+            // the rule's outputs as drawn in that picture (the sources are gone while Classic is shown)
+            int activeNow = fireRt.Fire != null ? fireRt.Fire.CopyActiveSources(_srcBuf) : 0;
+            FireReplacement.CensusHide = FireReplacement.CensusHideMode.Flames;
+            for (int i = 0; i < 3; i++) yield return null;
+            yield return Grab(px => lightOnly = px);
+            FireReplacement.CensusHide = FireReplacement.CensusHideMode.All;
+            for (int i = 0; i < 3; i++) yield return null;
+            yield return Grab(px => none = px);
+            for (int i = 0; i < 3; i++) yield return null;
+            yield return Grab(px => none2 = px);
+            FireReplacement.CensusHide = FireReplacement.CensusHideMode.None;
+            FireLook.Override = false;
+            EffectReplacements.SetEnabled(FireLook.Setting, false);
+            draw.RequestRebuild();
+            for (int i = 0; i < 4; i++) yield return null;
+            yield return Grab(px => cl = px);
+            if (wantShot)
+            {
+                WritePng(Path.Combine(_outDir, $"screen-map{mapId}-{levelKey}-classic.png"), cl, width, height);
+                WritePng(Path.Combine(_outDir, $"screen-map{mapId}-{levelKey}-remastered.png"), rem, width, height);
+                WritePng(Path.Combine(_outDir, $"screen-map{mapId}-{levelKey}-nofire.png"), none, width, height);
+            }
+
+            // the fires back as they were, then the game runs on
+            FireLook.Override = null;
+            EffectReplacements.SetEnabled(FireLook.Setting, FireLook.On);
+            draw.RequestRebuild();
+            yield return null;
+            yield return null;
+            if (paused) host.Game.SetPaused(false);
+
+            if (rem == null || lightOnly == null || none == null || cl == null) yield break;
+            var moving = FireScreenCensus.MovingPixels(none, none2);
+            for (int i = 0; i < fpEntries.Count; i++)
+            {
+                var fe = fpEntries[i];
+                string fid = $"{levelKey}-fp{fe.EntryIndex}";
+                if (!expectedIds.Contains(fid) || !boxes.TryGetValue(fid, out var bb)) continue;
+                if (!FireCatalogue.TryMatch(levelKey, fe.ProgIndex, out var rule)) continue;
+                if (!ScreenBoxOf(camera, bb.Min, bb.Max, width, height, out var box)) continue;
+                var c = FireScreenCensus.Measure(cl, none, moving, width, box);
+                var r = FireScreenCensus.Measure(rem, lightOnly, moving, width, box);
+                fireRt.TryGetMeasuredSize(fe.EntryIndex, out var ms, out _, fe.ProgIndex, in fe);
+                fireRt.TryGetScreenProbes(fe.EntryIndex, out int probes, out int f0, out int f1);
+                var l = ms.Look;
+                FireSource fs = default;
+                uint seed = FireDetector.HashId(fid);
+                for (int k = 0; k < activeNow; k++) if (_srcBuf[k].Seed == seed) { fs = _srcBuf[k]; break; }
+                tsv.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "{0}\t{1}\t{2}\t{3}\t{4}\t{5}\t{6}\t{7}\t{8}\t{9}\t{10}\t{11}\t{12}\t{13}"
+                    + "\t{14:F3}\t{15:F3}\t{16:F3}\t{17:F3}\t{18:F3}\t{19:F3}\t{20:F3}\t{21:F3}\t{22:F3}\t{23:F3}"
+                    + "\t{24:F3}\t{25:F3}\t{26:F3}\t{27:F0}\t{28:F2}\t{29:F3}\t{30:F3}\t{31}"
+                    + "\t{32:F3}\t{33:F3}\t{34:F3}\t{35:F0}\t{36:F2}\t{37:F3}\t{38:F3}\t{39}"
+                    + "\t{40:F3}\t{41}\t{42:F3}\t{43:F3}\t{44:F3}\t{45:F3}\t{46:F3}\t{47:F3}",
+                    label, mapId, levelKey, fe.EntryIndex, fe.ProgIndex, rule.Type,
+                    FireCatalogue.UseB131Rule ? "b131" : (l.HasScreen ? "screen" : "vertex"),
+                    box.x, box.y, box.width, box.height, probes, f0, f1,
+                    l.ScreenMean, l.ScreenPeak, l.ScreenCoverage, l.ScreenOpacity, l.ScreenSmoke, l.ScreenGrey,
+                    l.ScreenR, l.ScreenG, l.ScreenB, l.ScreenFlicker,
+                    c.Mean, c.Peak, c.Coverage, c.Hue, c.Saturation, c.BoxMean, c.BoxPeak, c.Lit,
+                    r.Mean, r.Peak, r.Coverage, r.Hue, r.Saturation, r.BoxMean, r.BoxPeak, r.Lit,
+                    MeanSeen(none, width, box), c.Pixels, fs.Intensity, fs.Alpha, fs.Intensity * fs.Alpha, fs.TempScale,
+                    fs.SmokeShare, fs.TintAmount));
+            }
+        }
+
+        private static IEnumerator Grab(Action<Color32[]> into)
+        {
+            yield return new WaitForEndOfFrame();
+            var tex = ScreenCapture.CaptureScreenshotAsTexture();
+            into(tex.GetPixels32());
+            Destroy(tex);
+        }
+
+        private static void WritePng(string path, Color32[]? px, int width, int height)
+        {
+            if (px == null || px.Length != width * height) return;
+            var rgb = new Texture2D(width, height, TextureFormat.RGB24, false);
+            rgb.SetPixels32(px);
+            rgb.Apply();
+            File.WriteAllBytes(path, rgb.EncodeToPNG());
+            Destroy(rgb);
+        }
+
+        private static float MeanSeen(Color32[] px, int width, RectInt box)
+        {
+            double sum = 0;
+            int n = 0;
+            for (int y = box.yMin; y < box.yMax; y++)
+                for (int x = box.xMin; x < box.xMax; x++)
+                {
+                    int i = y * width + x;
+                    if ((uint)i >= (uint)px.Length) continue;
+                    sum += FireDetector.Luminance(px[i].r, px[i].g, px[i].b) / 255f;
+                    n++;
+                }
+            return n > 0 ? (float)(sum / n) : 0f;
+        }
+
+        /// <summary>The screenshot box (bottom-left origin) of a world box, scaled from the camera's pixels to the screen's.</summary>
+        private static bool ScreenBoxOf(Camera camera, Vector3 min, Vector3 max, int width, int height, out RectInt box)
+        {
+            box = default;
+            float sx = width / (float)Mathf.Max(1, camera.pixelWidth), sy = height / (float)Mathf.Max(1, camera.pixelHeight);
+            float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+            for (int c = 0; c < 8; c++)
+            {
+                var p = camera.WorldToScreenPoint(new Vector3((c & 1) == 0 ? min.x : max.x, (c & 2) == 0 ? min.y : max.y, (c & 4) == 0 ? min.z : max.z));
+                if (p.z <= 0.01f) return false;
+                x0 = Mathf.Min(x0, p.x * sx); x1 = Mathf.Max(x1, p.x * sx);
+                y0 = Mathf.Min(y0, p.y * sy); y1 = Mathf.Max(y1, p.y * sy);
+            }
+            float mx = (x1 - x0) * 0.1f, my = (y1 - y0) * 0.1f;
+            int ix0 = Mathf.Clamp(Mathf.FloorToInt(x0 - mx), 0, width), ix1 = Mathf.Clamp(Mathf.CeilToInt(x1 + mx), 0, width);
+            int iy0 = Mathf.Clamp(Mathf.FloorToInt(y0 - my), 0, height), iy1 = Mathf.Clamp(Mathf.CeilToInt(y1 + my), 0, height);
+            if (ix1 - ix0 < 4 || iy1 - iy0 < 4) return false;
+            box = new RectInt(ix0, iy0, ix1 - ix0, iy1 - iy0);
+            return true;
+        }
+
+        private static Dictionary<string, (Vector3 Min, Vector3 Max)> MeasureClassicDrawBounds(EffectDrawView draw, IEnumerable<string> targetIds)
+        {
+            var wanted = new HashSet<string>(targetIds, StringComparer.Ordinal);
+            var bounds = new Dictionary<string, (Vector3 Min, Vector3 Max)>(StringComparer.Ordinal);
+            var frame = draw.Capture;
+            int vertLimit = Math.Min(frame.VertexCount, frame.Positions.Length);
+            for (int i = 0; i < frame.Draws.Count; i++)
+            {
+                var d = frame.Draws[i];
+                if (d.Pass > EffectDrawView.PassDtt || d.Vertices == 0) continue;
+                string? id = draw.IdOf(i);
+                if (id == null || !wanted.Contains(id)) continue;
+                int end = Math.Min(d.First + d.Vertices, vertLimit);
+                for (int v = d.First; v < end; v++)
+                {
+                    var p = frame.Positions[v];
+                    if (!EffectDrawView.ValidPoint(p) || EffectDrawView.Unset(frame.Colours[v])) continue;
+                    if (Mathf.Abs(p.x) > 1e4f || Mathf.Abs(p.y) > 1e4f || Mathf.Abs(p.z) > 1e4f) continue;
+                    bounds[id] = bounds.TryGetValue(id, out var b) ? (Vector3.Min(b.Min, p), Vector3.Max(b.Max, p)) : (p, p);
+                }
+            }
+            return bounds;
         }
 
         private static Dictionary<string, Vector3> MeasureClassicDrawCenters(EffectDrawView draw, IEnumerable<string> targetIds)
