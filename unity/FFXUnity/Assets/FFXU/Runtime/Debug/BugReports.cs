@@ -145,10 +145,10 @@ namespace FFXU.Runtime
             /// </summary>
             internal BoxHold.Reading Start, End;
             /// <summary>
-            /// Read at the sample that reported the frame and at the one before it: the frame's tail and the next frame's head.
-            /// A frame without bounds takes its hold from them and from the next sample (<see cref="BoxHold.HoldMs"/>).
+            /// Review of B140: a frame without bounds (a run without <see cref="UI.PcMenuMeasurements"/>: normal play, the
+            /// report's own self-check) keeps its whole work. The readings a sample could take bound the next frame's head and
+            /// this one's tail, not this frame: a hold read there may be another frame's, and taking it out would hide work.
             /// </summary>
-            internal BoxHold.Reading From, To;
             internal bool Bounded => Start.Known && End.Known && End.Frame == Start.Frame + 1;
         }
         private readonly List<FrameCost> _frames = new(256);
@@ -178,7 +178,6 @@ namespace FFXU.Runtime
         private bool _traceHooked;
         // Lane B140: the kernel's files are opened by the first reading, taken in no measured frame
         private bool _read;
-        private BoxHold.Reading _lastSample;
 
         private const string SelfTestText = "Self-check of the bug report: nothing is wrong here. The dock flickers when the camera turns.";
         private const int TimeoutSeconds = 120;
@@ -1035,7 +1034,7 @@ namespace FFXU.Runtime
             }
             // the toast's own span: of a frame's time only the box's hold is taken out here (it is not a whole frame)
             _doneRawMs = Ms(Stopwatch.GetTimestamp() - t0);
-            double held = BoxHold.HoldMs(begun, BoxHold.Take(), default, _doneRawMs);
+            double held = BoxHold.HoldMs(begun, BoxHold.Take(), _doneRawMs);
             _doneMs = _doneRawMs - (held < BoxHold.LeastMs ? 0 : held);
             StopMeasuring();
             _state = State.Idle;
@@ -1108,8 +1107,6 @@ namespace FFXU.Runtime
             _frames.Clear(); _renderTimes.Clear(); _gpuTimes.Clear(); _heavy.Clear(); _stages.Clear();
             _keyFrameMs = -1; _longestMs = 0; _longestAt = 0; _doneRawMs = 0;
             _keyFrame = Time.frameCount;
-            // the key's frame began before this: a frame not read at its start is read from here (<see cref="FrameCost"/>)
-            _lastSample = BoxHold.Take();
             if (_trace)
             {
                 // before the first sample: the counters of the frames to come, read at each frame's start
@@ -1131,7 +1128,6 @@ namespace FFXU.Runtime
         private void Sample()
         {
             double present = Ms(_present), fps = Ms(_fps), render = Ms(_render), gpu = Ms(_gpu);
-            var now = BoxHold.Take();
             if (_main.Valid && _main.LastValue > 0)
             {
                 double work = Math.Max(0, _main.LastValue * 1e-6 - present - fps);
@@ -1139,7 +1135,7 @@ namespace FFXU.Runtime
                 UI.PcMenuMeasurements? loop = UI.PcMenuMeasurements.Current;
                 _frames.Add(new FrameCost
                 {
-                    Work = work, From = _lastSample, To = now,
+                    Work = work,
                     Start = loop != null ? loop.LastHold : default, End = loop != null ? loop.NowHold : default,
                 });
                 if (work > _longestMs) { _longestMs = work; _longestAt = rel; }
@@ -1147,7 +1143,6 @@ namespace FFXU.Runtime
                 if (_keyFrameMs < 0) _keyFrameMs = work;
                 if (_trace) ReportTrace.Sample(work, present, fps, render, gpu, FrameSystems(work));
             }
-            _lastSample = now;
             if (render > 0) _renderTimes.Add(render);
             if (gpu > 0) _gpuTimes.Add(gpu);
         }
@@ -1170,14 +1165,10 @@ namespace FFXU.Runtime
             var work = new List<double>(_frames.Count);
             double held = 0, raw = 0;
             int heldAt = 0, heldFrames = 0;
-            // the reading after the last frame: without bounds, the next sample's would have ended its last reading
-            BoxHold.Reading after = _frames.Count == 0 ? default : BoxHold.Take();
             for (int i = 0; i < _frames.Count; i++)
             {
                 FrameCost f = _frames[i];
-                double hold = f.Bounded
-                    ? BoxHold.HoldMs(f.Start, f.End, default, f.Work)
-                    : BoxHold.HoldMs(f.From, f.To, i + 1 < _frames.Count ? _frames[i + 1].To : after, f.Work);
+                double hold = f.Bounded ? BoxHold.HoldMs(f.Start, f.End, f.Work) : 0;
                 raw = Math.Max(raw, f.Work);
                 if (hold < BoxHold.LeastMs) hold = 0;
                 else
@@ -1364,26 +1355,39 @@ namespace FFXU.Runtime
     /// that much longer with no work in it. That, not the report, was the 20 ms bug-report frame of release 089: its main thread
     /// had 1-4 ms of CPU time in a 17-24 ms frame, waiting for job workers that were held too.
     /// <para>Two readings bound a span, and the kernel's own account says how much of it was a hold. The group's
-    /// <c>cpu.pressure</c> counts, summed over its processors, the time a task of the group was runnable and not running; the
-    /// calling thread's clock (<c>CLOCK_THREAD_CPUTIME_ID</c>) counts how long the main thread itself ran. The hold on a span is
-    /// the stall time, never more than the main thread's own time off a processor (<see cref="HoldMs"/>): work is never taken
-    /// below what the main thread ran, and a frame that worked (a collection, a blocking write) keeps all of it.</para>
-    /// <para>Linux only, from the main thread only (one buffer). Nothing here allocates after the first reading, which opens the
-    /// kernel's files: a reading is one clock call and one read of a sysfs file. Elsewhere, or without the file, a reading is not
-    /// <see cref="Reading.Known"/> and the hold is 0: the costs are then what they were.</para>
+    /// <c>cpu.pressure</c> "full" line counts the time every runnable task of the group was kept off a processor at once, which
+    /// is what a quota's hold is; the calling thread's clock (<c>CLOCK_THREAD_CPUTIME_ID</c>) counts how long the main thread
+    /// itself ran. The hold on a span is that stall, never more than the main thread's own time off a processor
+    /// (<see cref="HoldMs"/>): work is never taken below what the main thread ran, and a frame that worked (a collection, a
+    /// blocking write) keeps all of it.</para>
+    /// <para>Review of B140: not the "some" line. It counts time any one task of the group waited, also while the others ran:
+    /// a main thread waiting for job workers that do real work on fewer processors than they want is "some" stall for the
+    /// whole wait (measured on this kernel: frames of 16 ms of real job work, nothing held, came out at 1.3-2.4 ms with it,
+    /// and at their 16 ms with "full"). Under a quota's hold both lines grow alike.</para>
+    /// <para>Linux only, from the main thread only (one buffer), and only in a control group with a CPU quota (its own
+    /// <c>cpu.max</c> or a parent's): without one nothing can hold a frame that way, so no reading is taken at all and the hold
+    /// is exactly 0 (a player's own machine, Windows, macOS, a box without the files). Nothing here allocates after the first
+    /// reading, which finds the kernel's files: a reading is one clock call and one read of a sysfs file.</para>
     /// </summary>
     internal static class BoxHold
     {
         /// <summary>
-        /// A reading: the group's stall time so far in microseconds (<c>cpu.pressure</c>), the calling thread's CPU time so far
-        /// in nanoseconds, and the frame it was taken in.
+        /// A reading: the group's stall time so far in microseconds (<c>cpu.pressure</c>, "full"), the calling thread's CPU time
+        /// so far in nanoseconds, and the frame it was taken in.
         /// </summary>
         internal struct Reading
         {
             internal long StallUs, ThreadNs;
             internal int Frame;
-            /// <summary>The kernel's figures could be read (Linux, control groups of version 2 with pressure accounting).</summary>
+            /// <summary>The kernel's figures could be read (Linux, a CPU quota, control groups of version 2 with pressure
+            /// accounting).</summary>
             internal bool Known;
+            /// <summary>
+            /// The time around the reading that is in no measured span (ms): the reading's own, and what its caller does next
+            /// before its clock starts. A hold that lands there is in the stall's count and not in the span: it is not taken
+            /// out of the span (<see cref="HoldMs"/>).
+            /// </summary>
+            internal double OutsideMs;
         }
 
         /// <summary>
@@ -1410,32 +1414,26 @@ namespace FFXU.Runtime
         private static extern int CloseFile(int fd);
 
         private static string? _group; // the run's control group under /sys/fs/cgroup, or null when it cannot be read
+        private static string? _pressure; // its cpu.pressure, when the group or a parent has a CPU quota; else null
         private static int _tried; // 0 not yet, 1 yes, -1 not on this platform
         private static readonly byte[] _text = new byte[512];
 
         /// <summary>
         /// The kernel's figures now. From the main thread only. The first reading finds the control group's files
         /// (<c>/proc/self/cgroup</c> names the group): it allocates a little, so it is taken before any frame is measured.
+        /// Without a CPU quota on the group this returns at once with nothing read.
         /// </summary>
         internal static Reading Take()
         {
             var reading = new Reading { Frame = Time.frameCount };
             if (_tried == 0) Open();
-            if (_tried != 1) return reading;
+            if (_pressure == null) return reading;
+            long began = Stopwatch.GetTimestamp();
             if (ClockGetTime(ThreadClock, out Timespec now) == 0)
                 reading.ThreadNs = now.Seconds * 1_000_000_000L + now.Nanoseconds;
-            int n = Read(_group! + "/cpu.pressure", _text);
-            if (n < 0) return reading;
-            // "some avg10=0.00 avg60=0.00 avg300=0.00 total=123456": the first line's total, in microseconds
-            long total = -1;
-            for (int i = 0; i < n && total < 0;)
-            {
-                int end = LineEnd(i, n);
-                if (Same("some", i, end))
-                    for (int k = i; k < end; k++)
-                        if (Same("total=", k, end)) { total = Number(k + 6, end); break; }
-                i = end + 1;
-            }
+            int n = Read(_pressure, _text);
+            reading.OutsideMs = (Stopwatch.GetTimestamp() - began) * 1000d / Stopwatch.Frequency;
+            long total = n < 0 ? -1 : FullTotal(_text, n);
             if (total < 0) return reading;
             reading.StallUs = total;
             reading.Known = true;
@@ -1443,16 +1441,33 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
-        /// The hold on the span from <paramref name="from"/> to <paramref name="to"/> (ms): its stall time, or the larger of it
-        /// and the next span's when <paramref name="next"/> is given (readings not taken at frames' starts: the stall is then in
-        /// one of the two), and never more than the span's time (<paramref name="timeMs"/>, the main thread's work less its own
-        /// waits) less the main thread's CPU time in it. 0 where the kernel's figures could not be read.
+        /// The "full" line's total in a <c>cpu.pressure</c> file's first <paramref name="n"/> bytes, in microseconds
+        /// ("full avg10=0.00 avg60=0.00 avg300=0.00 total=123456"), or -1 when there is none.
         /// </summary>
-        internal static double HoldMs(Reading from, Reading to, Reading next, double timeMs)
+        internal static long FullTotal(byte[] text, int n)
+        {
+            for (int i = 0; i < n;)
+            {
+                int end = i;
+                while (end < n && text[end] != (byte)'\n') end++;
+                if (Same(text, "full ", i, end))
+                    for (int k = i; k < end; k++)
+                        if (Same(text, "total=", k, end)) return Number(text, k + 6, end);
+                i = end + 1;
+            }
+            return -1;
+        }
+
+        /// <summary>
+        /// The hold on the span from <paramref name="from"/> to <paramref name="to"/> (ms): the stall between the two readings
+        /// less the time around them that is in no span (<see cref="Reading.OutsideMs"/>: a hold that landed there is not the
+        /// span's), and never more than the span's time (<paramref name="timeMs"/>, the main thread's work less its own waits)
+        /// less the main thread's CPU time between the readings. 0 where the kernel's figures were not read.
+        /// </summary>
+        internal static double HoldMs(Reading from, Reading to, double timeMs)
         {
             if (!from.Known || !to.Known || to.StallUs < from.StallUs) return 0;
-            double stall = (to.StallUs - from.StallUs) / 1000d;
-            if (next.Known && next.StallUs >= to.StallUs) stall = Math.Max(stall, (next.StallUs - to.StallUs) / 1000d);
+            double stall = (to.StallUs - from.StallUs) / 1000d - from.OutsideMs - to.OutsideMs;
             if (to.ThreadNs > from.ThreadNs) timeMs -= (to.ThreadNs - from.ThreadNs) / 1e6;
             return Math.Max(0, Math.Min(stall, timeMs));
         }
@@ -1475,12 +1490,38 @@ namespace FFXU.Runtime
                     int at = line.IndexOf("::/", StringComparison.Ordinal);
                     if (at < 0) continue;
                     string group = "/sys/fs/cgroup" + line.Substring(at + 2);
-                    if (File.Exists(group + "/cpu.pressure")) { _group = group; return _group; }
+                    if (!File.Exists(group + "/cpu.pressure")) continue;
+                    _group = group;
+                    if (Limited("/sys/fs/cgroup", line.Substring(at + 2))) _pressure = group + "/cpu.pressure";
+                    return _group;
                 }
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
             _tried = -1;
             return null;
+        }
+
+        /// <summary>
+        /// Whether the group at <paramref name="path"/> under <paramref name="root"/>, or one of its parents, has a CPU quota:
+        /// a <c>cpu.max</c> whose first figure is not "max".
+        /// </summary>
+        internal static bool Limited(string root, string path)
+        {
+            string relative = path.Trim('/');
+            while (true)
+            {
+                string file = Path.Combine(root, relative, "cpu.max");
+                if (File.Exists(file))
+                {
+                    string text = File.ReadAllText(file).Trim();
+                    int space = text.IndexOf(' ');
+                    string quota = space < 0 ? text : text.Substring(0, space);
+                    if (quota.Length != 0 && quota != "max") return true;
+                }
+                if (relative.Length == 0) return false;
+                int slash = relative.LastIndexOf('/');
+                relative = slash < 0 ? "" : relative.Substring(0, slash);
+            }
         }
 
         /// <summary>A small text file read whole (at most the buffer's size), its bytes, or -1. The buffer is the caller's, for
@@ -1493,27 +1534,23 @@ namespace FFXU.Runtime
             finally { CloseFile(fd); }
         }
 
-        private static int LineEnd(int at, int end)
-        {
-            while (at < end && _text[at] != (byte)'\n') at++;
-            return at;
-        }
-        /// <summary>Whether the buffer holds <paramref name="text"/> from <paramref name="at"/> up to <paramref name="end"/> (exactly).</summary>
-        private static bool Same(string text, int at, int end)
+        /// <summary>Whether <paramref name="buffer"/> holds <paramref name="text"/> from <paramref name="at"/> on, before
+        /// <paramref name="end"/>.</summary>
+        private static bool Same(byte[] buffer, string text, int at, int end)
         {
             if (end - at < text.Length) return false;
-            for (int i = 0; i < text.Length; i++) if (_text[at + i] != text[i]) return false;
+            for (int i = 0; i < text.Length; i++) if (buffer[at + i] != text[i]) return false;
             return true;
         }
         /// <summary>The digits from <paramref name="at"/> up to <paramref name="end"/>: a negative number when there are none,
         /// or something else is among them.</summary>
-        private static long Number(int at, int end)
+        private static long Number(byte[] buffer, int at, int end)
         {
             if (at >= end) return -1;
             long value = 0;
             for (int k = at; k < end; k++)
             {
-                int digit = _text[k] - '0';
+                int digit = buffer[k] - '0';
                 if ((uint)digit > 9) return -1;
                 value = value * 10 + digit;
             }
@@ -1846,9 +1883,9 @@ namespace FFXU.Runtime
                         .Append(" involuntary, page faults +").Append(x.MinFlt - a.MinFlt).Append(" / +").Append(x.MajFlt - a.MajFlt);
                 else b.Append(", main-thread CPU not read on this platform");
                 if (x.Hold.Known && a.Hold.Known && x.Hold.StallUs >= a.Hold.StallUs)
-                    b.Append("; the box's hold ").Append(F(BoxHold.HoldMs(a.Hold, x.Hold, default, whole ? _work[r] : span), 2))
+                    b.Append("; the box's hold ").Append(F(BoxHold.HoldMs(a.Hold, x.Hold, whole ? _work[r] : span), 2))
                         .Append(" ms (the group's tasks stalled ").Append(F((x.Hold.StallUs - a.Hold.StallUs) / 1000d, 2))
-                        .Append(" ms, summed over its processors)");
+                        .Append(" ms with nothing of it running)");
                 if (x.GcKnown && a.GcKnown)
                     b.Append("; collector: ").Append(x.GcNo - a.GcNo).Append(" collections, ").Append(F((x.GcNs - a.GcNs) / 1e6, 2)).Append(" ms in them");
                 else b.Append("; collector: not read");

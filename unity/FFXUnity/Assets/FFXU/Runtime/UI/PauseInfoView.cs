@@ -225,11 +225,13 @@ namespace FFXU.Runtime.UI
                 _pending = true; _retries = 0; _nextTry = 0;
             }
             if (!laidOut || Time.realtimeSinceStartupAsDouble < _nextTry) return;
-            long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            // lane B140: the box's reading comes before the clock starts, so a hold while it is taken is not the draw's
+            // (review: nothing is read, and the hold is 0, without a CPU quota on the run)
             BoxHold.Reading heldFrom = BoxHold.Take();
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
             var texture = _draw?.Invoke(width, height);
             DrawMs = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000d / System.Diagnostics.Stopwatch.Frequency;
-            DrawHoldMs = BoxHold.HoldMs(heldFrom, BoxHold.Take(), default, DrawMs);
+            DrawHoldMs = BoxHold.HoldMs(heldFrom, BoxHold.Take(), DrawMs);
             if (texture == null)
             {
                 if (++_retries < Retries) { _nextTry = Time.realtimeSinceStartupAsDouble + RetrySeconds; return; }

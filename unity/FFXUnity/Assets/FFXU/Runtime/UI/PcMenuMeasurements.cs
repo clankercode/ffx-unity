@@ -268,12 +268,14 @@ namespace FFXU.Runtime.UI
             _hold = BoxHold.Take();
             FrameStarted?.Invoke();
             long now = Stopwatch.GetTimestamp();
+            // review of B140: all of this frame's start before its clock (the reading, the listeners) is in no frame's span
+            _hold.OutsideMs = (now - before) * 1000d / Stopwatch.Frequency;
             long heap = Profiler.GetMonoUsedSizeLong();
             if (_frame >= 0)
             {
                 // what this frame did before its own clock (the reading, the listeners) is not the last frame's time
                 double span = (now - _frameStart - (now - before)) * 1000d / Stopwatch.Frequency;
-                double held = BoxHold.HoldMs(_lastHold, _hold, default, span);
+                double held = BoxHold.HoldMs(_lastHold, _hold, span);
                 _lastHoldTicks = held < BoxHold.LeastMs ? 0 : (long)(held * Stopwatch.Frequency / 1000d);
                 _lastFrameTicks = now - _frameStart - (now - before) - _lastHoldTicks;
             }
