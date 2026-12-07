@@ -354,6 +354,47 @@ fn row_label(schema: &Schema, rec: &Map<String, Value>, summary: &str, id: u64) 
     }
 }
 
+/// Immutable archive table metadata cached once per language (avoids re-reading all 30 VBF tables
+/// on every warm open).
+struct TableMeta {
+    group: &'static str,
+    file: &'static str,
+    title: &'static str,
+    about: &'static str,
+    path: String,
+    records: usize,
+    shared: bool,
+}
+
+fn table_meta(ctx: &Ctx) -> std::sync::Arc<Vec<TableMeta>> {
+    let all = ctx.game.extra::<std::sync::Mutex<HashMap<&'static str, std::sync::Arc<Vec<TableMeta>>>>>(
+        "kernel_editor.tables",
+        |_| std::sync::Mutex::new(HashMap::new()),
+    );
+    let code = editor_mod::language_code(ctx.language);
+    let mut map = all.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    std::sync::Arc::clone(map.entry(code).or_insert_with(|| {
+        let mut list = Vec::new();
+        for (group, title, about, s) in catalogue() {
+            let path = s.path(ctx.language);
+            if !ctx.game.has(&path) {
+                continue;
+            }
+            let records = load(ctx, None, s).map(|t| t.ids().count()).unwrap_or(0);
+            list.push(TableMeta {
+                group,
+                file: s.file,
+                title,
+                about,
+                path,
+                records,
+                shared: s.is_shared(),
+            });
+        }
+        std::sync::Arc::new(list)
+    }))
+}
+
 /// The window's table list: groups with their tables, each with its record count and whether the
 /// editor mod has a copy.
 ///
@@ -361,21 +402,17 @@ fn row_label(schema: &Schema, rec: &Map<String, Value>, summary: &str, id: u64) 
 /// Fails when the game folder or the language's charset can't be read.
 pub fn tables(game_dir: &Path, mods_dir: &Path, language: &str) -> Result<Value, String> {
     editor_mod::with_game(game_dir, language, |ctx| {
+        let meta = table_meta(ctx);
         let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
-        for (group, title, about, s) in catalogue() {
-            let path = s.path(ctx.language);
-            if !ctx.game.has(&path) {
-                continue;
-            }
-            let count = load(ctx, None, s).map(|t| t.ids().count()).unwrap_or(0);
+        for m in meta.iter() {
             let entry = json!({
-                "table": s.file, "title": title, "about": about, "path": path, "records": count,
-                "shared": s.is_shared(), "modified": editor_mod::is_modified(mods_dir, &path),
+                "table": m.file, "title": m.title, "about": m.about, "path": m.path, "records": m.records,
+                "shared": m.shared, "modified": editor_mod::is_modified(mods_dir, &m.path),
                 "requires_restart": true,
             });
-            match groups.iter_mut().find(|(g, _)| g == group) {
+            match groups.iter_mut().find(|(g, _)| g == m.group) {
                 Some((_, list)) => list.push(entry),
-                None => groups.push((group.to_owned(), vec![entry])),
+                None => groups.push((m.group.to_owned(), vec![entry])),
             }
         }
         let groups: Vec<Value> = groups
@@ -436,8 +473,14 @@ fn find_record(records: Vec<Map<String, Value>>, id: u64, table: &str) -> Result
 
 fn record_in(ctx: &Ctx, mods_dir: &Path, s: &'static Schema, id: u64) -> Result<Value, String> {
     let overlay = editor_mod::overlay(mods_dir);
-    let mut values = find_record(exported(ctx, &load(ctx, overlay, s)?, s)?, id, s.file)?;
+    let path = s.path(ctx.language);
+    let modified = overlay.is_some() && editor_mod::is_modified(mods_dir, &path);
     let mut originals = find_record(exported(ctx, &load(ctx, None, s)?, s)?, id, s.file)?;
+    let mut values = if modified {
+        find_record(exported(ctx, &load(ctx, overlay, s)?, s)?, id, s.file)?
+    } else {
+        originals.clone()
+    };
     values.remove("id");
     originals.remove("id");
     let names = Names::of(ctx);

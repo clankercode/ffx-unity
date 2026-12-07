@@ -163,9 +163,9 @@ namespace FFXU.Runtime.DebugTools
             if (!DebugLauncher.Open) { Finish(false, "the ~ launcher did not open"); yield break; }
             if (!DebugLauncher.Instance!.Choose(id)) { Finish(false, $"no {id} entry on the launcher"); yield break; }
             t0 = Time.realtimeSinceStartupAsDouble;
-            while (window() is not { IsOpen: true } && Time.realtimeSinceStartupAsDouble - t0 < 10.0) yield return null;
-            if (window() is not { IsOpen: true } w) { Finish(false, $"{id} did not open"); yield break; }
-            Say($"{id} open: {(w.LastOpenCold ? "cold" : "warm")} {w.LastOpenMs.ToString("F1", CultureInfo.InvariantCulture)} ms main thread");
+            while (window() is not { IsOpen: true, IsLoading: false } && Time.realtimeSinceStartupAsDouble - t0 < 15.0) yield return null;
+            if (window() is not { IsOpen: true, IsLoading: false } w) { Finish(false, $"{id} did not finish opening"); yield break; }
+            Say($"{id} open: {(w.LastOpenCold ? "cold" : "warm")} open {w.LastOpenMs.ToString("F1", CultureInfo.InvariantCulture)} ms + apply {w.LastApplyMs.ToString("F1", CultureInfo.InvariantCulture)} ms main thread ({w.LastLoadTotalMs.ToString("F1", CultureInfo.InvariantCulture)} ms total)");
         }
 
         private static IEnumerator CloseWindow(GameEditorWindow w)

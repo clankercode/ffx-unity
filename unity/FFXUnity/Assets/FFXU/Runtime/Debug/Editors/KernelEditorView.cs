@@ -75,9 +75,57 @@ namespace FFXU.Runtime.DebugTools
 
         protected override void OnOpened()
         {
-            ReloadTables();
-            string table = _state.CurrentTable.Length > 0 ? _state.CurrentTable : _state.Tables.Count > 0 ? _state.Tables[0].Table : "";
-            if (table.Length > 0) SelectTable(table, _state.Current?.Table == table ? _state.Current.Id : (long?)null);
+            string gameDir = GameDir, modsDir = ModsDir, lang = LanguageCode;
+            string wantTable = _state.CurrentTable;
+            long? wantId = _state.Current?.Table == wantTable ? _state.Current.Id : (long?)null;
+            if (_detailHost != null && _state.Current == null)
+            {
+                _detailHost.Clear();
+                _detailHost.Add(EditorUi.MakeLabel("Loading…", 14, EditorUi.TextSub));
+            }
+            BeginAsyncLoad(() =>
+            {
+                var loaded = new KernelEditorState();
+                loaded.LoadTablesJson(Call(gameDir, modsDir, lang, new JObject { ["op"] = "kernel.tables" }));
+                string table = wantTable.Length > 0 && loaded.Table(wantTable) != null
+                    ? wantTable
+                    : loaded.Tables.Count > 0 ? loaded.Tables[0].Table : "";
+                if (table.Length > 0)
+                {
+                    loaded.CurrentTable = table;
+                    loaded.LoadRowsJson(Call(gameDir, modsDir, lang, new JObject { ["op"] = "kernel.rows", ["table"] = table }));
+                    long target = (wantTable == table && wantId.HasValue)
+                        ? wantId.Value
+                        : loaded.Rows.Count > 0 ? loaded.Rows[0].Id : -1;
+                    if (target >= 0)
+                        loaded.LoadRecordJson(Call(gameDir, modsDir, lang, new JObject { ["op"] = "kernel.record", ["table"] = table, ["id"] = target }));
+                }
+                return () =>
+                {
+                    _state.ModId = loaded.ModId;
+                    _state.ModFileCount = loaded.ModFileCount;
+                    _state.RestartNote = loaded.RestartNote;
+                    _state.Tables.Clear();
+                    _state.Tables.AddRange(loaded.Tables);
+                    _state.CurrentTable = loaded.CurrentTable;
+                    _state.Rows.Clear();
+                    _state.Rows.AddRange(loaded.Rows);
+                    _state.Current = loaded.Current;
+                    if (_modBadge != null) _modBadge.text = $"Mod: {_state.ModId} ({_state.ModFileCount} file{(_state.ModFileCount == 1 ? "" : "s")})";
+                    if (_restartNote != null) _restartNote.text = _state.RestartNote;
+                    RefreshTables();
+                    var info = _state.Table(_state.CurrentTable);
+                    if (_tableTitle != null) _tableTitle.text = info == null ? _state.CurrentTable : $"{info.Title}  ({info.Table}, {info.Records} records)";
+                    RefreshRows();
+                    for (int i = 0; i < _shownTables.Count; i++)
+                        if (_shownTables[i].Table == _state.CurrentTable) { _tablesList?.SetSelectionWithoutNotify(new[] { i }); break; }
+                    if (_state.Current != null)
+                        for (int i = 0; i < _shownRows.Count; i++)
+                            if (_shownRows[i].Id == _state.Current.Id) { _rowsList?.SetSelectionWithoutNotify(new[] { i }); _rowsList?.ScrollToItem(i); break; }
+                    RebuildDetail();
+                    SetStatus(DefaultStatus);
+                };
+            });
         }
 
         internal void ReloadTables()
