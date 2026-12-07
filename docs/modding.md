@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 3; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 4; a higher number is refused)
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
 keep_store = false       # optional (API 2): save ffxu.store beside settings.json, read at the next start
@@ -102,7 +102,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (3) |
+| `ffxu.api` | 1 | the API version this FFXU runs (4) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -307,6 +307,34 @@ hot-reloadable script or content pack can inspect monster data and register live
 Live file overrides registered through `ffxu.data.override_file` apply on the next map or battle load (files read once at
 boot still require a restart) and are automatically cleared when the mod reloads, stops, or errors.
 
+## API version 4
+
+`api = 4` in `mod.toml` (lane B138). Everything in API 1 to 3 stays; `ffxu.data` gains two reads of the game's tables
+as the game sees them, the editor mod (`ffxu-editor`, written by the Kernel tables and Text windows) and other mods'
+files included. Each read costs 2048 steps of the mod's budget (it parses one table natively), so a mod reads what it
+needs once, not every frame.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.data.kernel(table, id)` | read-only table of record `id` (`0..65535`) of kernel table `table` (`"item"`, `"command"`, `"monmagic1"` …, the names the Kernel tables window shows): each field by its schema key (`power`, `mp_cost` …) as a number, text fields as strings with tags; `nil, reason` when the table or record doesn't exist |
+| `ffxu.data.message(document, key)` | one line's text in the player's language, control codes as tags (`{01}`, `{c:41}`, `{raw:ff}`), or `nil, reason` |
+
+`document` is the id the Text window shows: `scene:<map>` (`scene:bsil0000`), `battle:<battle>` (`battle:bika00_10`),
+`menu:menumain`, `macro:macrodic` and `kernel:<name>_txt` (`kernel:btl_txt`). `key` is the line's key: a number for
+scene, battle and menu lines; `"slot.i"` (and `"slot.i.2"` for a second form) in the macro dictionary; `"id.n"`
+(`"0.0"`: record 0's first string) in kernel text.
+
+To change a table or a line, a mod ships the edited file in its folder and registers it with API 3's
+`ffxu.data.override_file`: the Kernel tables and Text windows save the same files into `ffxu-editor/files/`, so a
+saved edit is a file to copy. Scene and battle lines apply at the next load of that map or battle; kernel tables,
+menu, macro and kernel text are read when the game starts, so they need a restart.
+
+```lua
+local potion = ffxu.data.kernel("item", 0)
+ffxu.log(potion.name .. " power " .. potion.power)        -- Potion power 4
+ffxu.log(ffxu.data.message("scene:bsil0000", 0) or "?")
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -346,7 +374,7 @@ end)
 
 ## Checks
 
-- EditMode `ModdingTests`: API 2's windows (every element, the spec checks, changed-only marks, clicks), the UI budget,
+- EditMode `ModdingTests`: API 4's reads (read-only, charged, absent from API 3 mods); API 2's windows (every element, the spec checks, changed-only marks, clicks), the UI budget,
   images inside the folder, the store across reloads, its cap and its file, key binds and their refusals, the battlers
   (read-only, unscanned enemies hidden), API 2's events, bundled mods, an API 1 mod without API 2; and API 1's: the TOML
   subset, `mod.toml` (good, each missing field, a wrong api), the sandbox (each
