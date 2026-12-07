@@ -1148,12 +1148,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     devsave 68), the same with `--no-rooms-3d`: an older click-move bug, not this lane's.
   - B114's "screen-space floor cards get no shadow" item above is now covered in Remastered for the 78 rebuilt rooms;
     `slik04`, `swin04` and `hiku00` need a look in the next build.
-  - **Release 089 failed on this (not published):** the bug report's longest frame in `menu-open` (x-boss, devsave 7,
-    Besaid, a 3D room) went from 11.1 ms in 088 to 20.0 / 20.6 ms in 089 (both tries; gate 18 ms). Key, box, submit,
-    dump, map and mean times are unchanged, so one new heavy frame sits between the key and the toast; R13 is the
-    only code change since 088. Find it with `--selftest-bug-report --pc-menu-metrics --pc-menu-alloc-trace` (logs
-    `ffx pc-menu slow: report key|box|map`), on x-left `--exclusive` too, fix it, then build 089 again.
-    Logs: `.scratch/release-089/menu-open*.log`.
+  - Release 089's `menu-open` failed once on the bug report's longest frame (20.0 / 20.6 ms, gate 18 ms); 089 was
+    published by the owner's decision. Not R13's: four reruns of the same player passed (9.6, 8.9, 14.1, 8.7 ms, two
+    with the walk check alongside), and earlier builds swing the same way (085 23.2, 087 8.4, 088 11.1 ms). An
+    intermittent frame between the submit and the toast: lane B140 `bugreport-frame`.
 - **Classic: draw the game's blob shadows** (from R7's finding above). Read `SceneInputs.chars.dyn_geo` and draw
   its quads as the game does (texture, blend, depth bias), in Classic, and in Remastered while real-time shadows are
   Off. A fidelity task: check against the reference pictures (a character standing on Besaid beach, save 7).
