@@ -355,6 +355,14 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   saves 7 and 8). Kilika, Djose, Macalania, Bevelle and Zanarkand use the same rules and steps from ffx-wasm, unseen
   live: a save inside each unfinished cloister would check them. Their chests (Kilika, Djose, Macalania) aren't
   found yet, so choice 1 is greyed there; finding them is B33's stretch step 4.
+- **Kilika cloister: the skip against playing it by hand** (owner, 2026-12-07: "my saves 97 and 98 provide a
+  comparison of doing kilika cloister normally vs using the skip ... handle that later"). Slot 97 did the Kilika
+  Cloister of Trials by hand and slot 98 used FFXU's skip. Read-only copies (git-ignored, never commit them):
+  `.scratch/owner-2026-12-07/save97-kilika-cloister.bin` and `save98-kilika-cloister.bin`. Diff the two saves'
+  fields: story progress, cloister and pedestal state, treasure and chest flags, items (the prize and the
+  Destruction Sphere), key items, gil, sphere grid, play time. Anything that differs and isn't explained by the route
+  is a skip bug (B33/B38): fix it in the shared skip steps so every cloister gets it, and add a check that compares a
+  skipped save with a played one. Not started (paused); delete the copies once it's done.
 - **Third/First person and Free camera: things pop in and out by the game's camera, not ours** (owner, 2026-12-05
   late: "some items and npcs are culled based on where the game *thinks* the camera should be, rather than based on
   what the camera is actually seeing directly"). Cause: FFXU shows a character only when the game drew it
