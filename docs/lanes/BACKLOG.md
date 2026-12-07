@@ -92,6 +92,19 @@ entry, move it into that lane's brief and delete it here.
     - After B73 `atel-breaks` lands: run the Atel self-test and press F9 and R3 on a line (frame times and the room
       map must stay shut).
     - New `UIDocument`s with text fields must call `FfxuKeys.WatchTextFocus`; new hotkey readers use `PressedFree`.
+  - **The room graph in 3D, with locked/unlocked exits:** lane B137 `room-graph-3d` (Opus), **landed 429a4ffd**
+    (e8c96c8e; owner check 129; Opus-high review: land with follow-ups, 3 fixes: an exit guarded by something the scan
+    can't read (a trigger the room switches, request-only or function workers, `story_progress` read back after the
+    room wrote it) is Unknown, not Open (cache schema v4; 677 exits 339 always / 32 story / 12 partial / 294 unknown);
+    both layouts computed off the main thread (landing frame 8-15 ms); labels reuse their strings while orbiting).
+    3D Spira → region → room, Tab for 2D, 66 refused rooms crimson; region view main 6.87/9.28 ms vs 3.74 closed, cold
+    open 1112 ms, warm 3.11 ms; sweep 3/3. Review `.scratch/landed/room-graph-3d/REVIEW.md`. Left:
+    1. Model which scripts switch which triggers and which entries get requested, to turn Unknown exits into honest
+       Open or Locked.
+    2. The "visited" evidence (save `+0x4c`, `affection_room_flags`) is unverified: confirm it on a known save or drop
+       it.
+    3. Label layout costs about 3.1 ms in the region view.
+    4. The save read takes no lock: fine for a debug view; a player-facing reuse must lock.
 - **Atel scripts view: the running script and its workers, live** (REQUIREMENTS dev tools). Lane B68 `atel-view`
   (agy, brief `docs/lanes/briefs/B68-atel-view.md`). **Landed d3470ad** (owner check 67; Opus-high review fixed 3:
   rows from before a reopen were served (old room's PCs, false MOVED), the `0x…` search built a string per line (25.8
