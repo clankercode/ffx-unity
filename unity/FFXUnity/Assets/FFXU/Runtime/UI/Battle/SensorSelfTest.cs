@@ -11,7 +11,7 @@ namespace FFXU.Runtime.UI.Battle
     /// <summary>
     /// Lane B48's Sensor and Scan check:
     /// <list type="bullet">
-    /// <item><c>--selftest-sensor --devsave=12 --battle=34,0,0 --party=01000504ff020306</c>: aims at a fiend without
+    /// <item><c>--selftest-sensor --devsave=10 --battle=6,0,0 --party=01000504ff020306 --language=en</c>: aims at a fiend without
     /// Sensor (asserts no HP and no Sensor help), then summons Valefor and aims again (asserts HP and help show).</item>
     /// <item><c>--selftest-sensor=none --devsave=7 --battle=6,0,0</c>: aims without Sensor and asserts nothing shows.</item>
     /// <item><c>--selftest-sensor=on [--battle=here|--battle=F,G,N] [--sensor-walk]</c>: waits for a battle (for
