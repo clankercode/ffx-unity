@@ -52,6 +52,8 @@ namespace FFXU.Runtime
         /// The box is open, or was closed this frame: it owns the keys (Esc cancels it), so no other FFXU view acts on them.
         /// </summary>
         internal static bool Active => Instance != null && (Instance._state == State.Open || Time.frameCount <= Instance._shieldUntil);
+        /// <summary>True during the two-frame boot warm-up that briefly focuses the off-screen text field.</summary>
+        internal static bool Warming => Instance != null && Instance._warmUntil >= 0;
 
         internal bool Open => _state == State.Open;
         internal string TypedText => _input?.text ?? "";
@@ -423,12 +425,7 @@ namespace FFXU.Runtime
         /// into the hidden field, where it stayed, and every FFXU hotkey and click-to-move's hover and click were refused
         /// as typing (<see cref="FfxuKeys.TextFieldFocused"/>) until a click blurred it.
         /// </summary>
-        private void SetInputFocusable(bool focusable)
-        {
-            if (_input == null) return;
-            _input.focusable = focusable;
-            if (_input.Q(className: TextField.inputUssClassName) is { } inner) inner.focusable = focusable;
-        }
+        private void SetInputFocusable(bool focusable) => FfxuKeys.SetInputFocusable(_input, focusable);
 
         /// <summary>Everything but the text, the snapshot (dumped across frames while paused) and the saves.</summary>
         private BugReportData Gather(GameHost host, FfxGame game)

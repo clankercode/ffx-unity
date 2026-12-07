@@ -108,8 +108,7 @@ namespace FFXU.Runtime.UI
                 var scroll = new ScrollView();
                 scroll.AddToClassList("pc-settings-scroll");
                 scroll.AddToClassList("pc-page-fill");
-                scroll.focusable = false;
-                scroll.contentContainer.focusable = false;
+                FfxuKeys.DisableFocusRecursive(scroll);
                 scroll.usageHints = UsageHints.DynamicTransform;
                 _pages[i] = scroll; _rows[i] = new List<Row>();
                 _stack.Add(scroll); ShowPage(i, false);

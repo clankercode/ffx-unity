@@ -45,10 +45,11 @@ namespace FFXU.Runtime
         /// <summary>Presses of each scan code sent to the game so far (the operations check counts the backslash's).</summary>
         internal static readonly int[] PressesSent = new int[256];
         private static readonly bool[] WithholdPending = new bool[256];
+        private static bool _hasWithholdPending;
         private static bool _blockHeldPending;
         /// <summary>Keeps the player's <paramref name="scan"/> key from the game until it is let go (the press that
         /// completes the operations menu's double tap).</summary>
-        internal static void WithholdUntilReleased(int scan) { if ((uint)scan < 256) WithholdPending[scan] = true; }
+        internal static void WithholdUntilReleased(int scan) { if ((uint)scan < 256) { WithholdPending[scan] = true; _hasWithholdPending = true; } }
         /// <summary>Keeps every key, button and pad control held now from the game until it is let go (a menu that
         /// closes while the player still holds Enter or an arrow).</summary>
         internal static void BlockHeldInput() => _blockHeldPending = true;
@@ -363,6 +364,7 @@ namespace FFXU.Runtime
                             if (scan is > 1 and < 256) down[scan] = true;
                         }
                     }
+            if (_hasWithholdPending) { _hasWithholdPending = false; Array.Clear(WithholdPending, 0, WithholdPending.Length); }
             LastPollHadRealKey = anyRealKey;
             // lane B26: the player's own arrows (not the views' taps, merged below) turned into the game camera's frame
             if (Turn != TurnIdentity || OwnModeDrawn)
@@ -418,7 +420,7 @@ namespace FFXU.Runtime
         {
             if (Keyboard.current is { } k)
                 foreach (var key in k.allKeys)
-                    if (key.isPressed && ScanCode.Of(key.keyCode) is int scan) _blockedKeys[scan] = true;
+                    if (!OwnKey(key.keyCode) && key.isPressed && ScanCode.Of(key.keyCode) is int scan) _blockedKeys[scan] = true;
             var m = Mouse.current;
             _blockedMouse[0] = m?.leftButton.isPressed == true;
             _blockedMouse[1] = m?.rightButton.isPressed == true;
