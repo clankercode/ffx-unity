@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using FFXU.Api;
+using FFXU.Runtime.Rooms3D;
 using UnityEngine;
 
 namespace FFXU.Runtime
@@ -28,8 +29,19 @@ namespace FFXU.Runtime
         private ClassicLibrary.Instance? _readyModel, _model;
         private readonly List<(Renderer Renderer, int Scene, int Id, float Depth)> _layers = new();
         private readonly List<Renderer> _visible = new();
+        private readonly Dictionary<Renderer, Mesh> _meshes = new();
         private RoomSideFill? _sideFill;
         private int _map = -1;
+        // lane R13: the room rebuilt in 3D (Remastered; never made in a Classic-only run, so the sweep's frames are untouched)
+        private RebuiltRoom? _rebuilt;
+        private bool _rebuiltOrdered, _hasRoomPainting;
+        private Vector4 _lastRoomPainting;
+        private readonly List<Renderer> _farFirst = new();
+        private static readonly int RoomPaintingId = Shader.PropertyToID("_FfxuRoomPainting");
+        /// <summary>Lane R13: the room is drawn rebuilt in 3D this frame (planes and a walk-mesh floor, not flat layers).</summary>
+        internal bool RebuiltDrawing => _rebuilt?.Drawing == true;
+        /// <summary>Lane R13: the rebuild of the shown room (null: none, Classic-only, or not a 2D room).</summary>
+        internal RebuiltRoom? Rebuilt => _rebuilt;
         // lane B19: the shown layers' texture animations (null: this room's layers have none)
         private TextureAnimations? _animations;
         private ClassicLibrary? _lib;
@@ -46,8 +58,12 @@ namespace FFXU.Runtime
         internal static bool IsPending(string level, string ready, bool hasReadyModel, bool readyIsShown) =>
             level != ready || hasReadyModel && !readyIsShown;
         /// <summary>Lane B19: the layers' texture animations take the frames the game shows (nothing in a room without them).</summary>
-        internal void Animate(FFXU.Interop.FfxGame game, long decoded, long update, bool held) =>
-            _animations?.Tick(game, decoded, update, held, _lib?.TextureRequests);
+        internal void Animate(FFXU.Interop.FfxGame game, long decoded, long update, bool held)
+        {
+            if (_animations == null) return;
+            _animations.Tick(game, decoded, update, held, _lib?.TextureRequests);
+            _rebuilt?.SyncTextures();
+        }
         /// <summary>
         /// Horizontal clip-space scale for 2D layers at <paramref name="windowAspect"/>: <c>PaintingAspect / windowAspect</c>.
         /// Exactly 1 at 16:9, wider than 1 (cropping sides to match 3D) below 16:9, narrower than 1 above 16:9.
@@ -116,7 +132,32 @@ namespace FFXU.Runtime
             if (StateView3D.ClassicCamera is { } cam && cam.pixelHeight > 0) return cam.aspect;
             return Screen.height > 0 ? Screen.width / (float)Screen.height : PaintingAspect;
         }
-        internal void Dispose() { _animations?.Dispose(); _animations = null; _sideFill?.Dispose(); _sideFill = null; }
+        /// <summary>
+        /// Lane R13: makes the shown room's rebuild once its layers are shown (Remastered parts stay resident in a
+        /// switchable run; nothing is made when the run is Classic-only) and lets it decide whether it draws this frame.
+        /// </summary>
+        private void TickRebuilt(Snapshot s, GameStateView.CameraFrame c, float far)
+        {
+            if (_rebuilt == null)
+            {
+                if (_layers.Count == 0 || Looks.LiveLook.ClassicOnly || RebuildOff || _shown.Length == 0) return;
+                if (GameHost.Instance?.Game is not { } game) return;
+                var sources = new List<RebuiltRoom.Source>(_layers.Count);
+                foreach (var (r, scene, id, _) in _layers)
+                    if (_meshes.TryGetValue(r, out var mesh)) sources.Add(new RebuiltRoom.Source(r, mesh, scene, id));
+                _rebuilt = new RebuiltRoom(_shown, s.World.Map, sources, game);
+                _rebuiltOrdered = false;
+            }
+            _rebuilt.Tick(s, c, StateView3D.ClassicCamera, Looks.LiveLook.Classic, far);
+            if (_rebuilt.Built && !_rebuiltOrdered) { _rebuilt.Order(_farFirst); _rebuiltOrdered = true; }
+        }
+        /// <summary>Lane R13: <c>--no-rooms-3d</c> keeps every painted room flat (comparisons, a fallback).</summary>
+        internal static bool RebuildOff => GameSettings.Flag("no-rooms-3d");
+        internal void Dispose()
+        {
+            _animations?.Dispose(); _animations = null; _sideFill?.Dispose(); _sideFill = null;
+            _rebuilt?.Dispose(); _rebuilt = null; _hasRoomPainting = false;
+        }
         internal void Load(ClassicLibrary lib, Transform parent, string level, CancellationToken cancel)
         {
             _lib = lib;
@@ -144,10 +185,11 @@ namespace FFXU.Runtime
         internal void Show(string level)
         {
             if (level == _shown && (_readyModel == null || _readyModel == _model)) return;
+            _rebuilt?.Dispose(); _rebuilt = null; _rebuiltOrdered = false; _hasRoomPainting = false;
             if (_model != null) UnityEngine.Object.Destroy(_model.Root);
             // the materials are the import's and outlive the model: they get their own textures back
             _animations?.Dispose(); _animations = null;
-            _shown = level; _layers.Clear(); _map = -1;
+            _shown = level; _layers.Clear(); _meshes.Clear(); _map = -1;
             _model = level == _ready ? _readyModel : null;
             if (_model == null) { _sideFill?.SetInactive(); return; }
             _model.Root.SetActive(true);
@@ -160,8 +202,11 @@ namespace FFXU.Runtime
                 foreach (var mat in part.Renderer.sharedMaterials)
                     if (mat != null) ClassicMaterials.LayerVariant(mat, mat.name, GameHost.Instance?.Game);
                 _layers.Add((part.Renderer, int.Parse(match.Groups[1].Value), int.Parse(match.Groups[2].Value), part.Mesh.bounds.center.z));
+                _meshes[part.Renderer] = part.Mesh;
             }
             _layers.Sort((a,b) => b.Depth.CompareTo(a.Depth));
+            _farFirst.Clear();
+            foreach (var l in _layers) _farFirst.Add(l.Renderer);
             if (_lib != null) _animations = TextureAnimations.Load(_lib, "map2d", level);
         }
         internal void Tick(Snapshot s, float far, GameStateView.CameraFrame c)
@@ -174,6 +219,7 @@ namespace FFXU.Runtime
                 bool atc = Array.IndexOf(BlendedMaps, _map) < 0;
                 for (int i = 0; i < _layers.Count; i++)
                     foreach (var mat in _layers[i].Renderer.sharedMaterials) ClassicMaterials.LayerPass(mat, atc, 2501 + i);
+                _rebuilt?.SyncCuts();
             }
             float aspect = CurrentAspect();
             float scaleX = HorizontalScale(aspect);
@@ -182,6 +228,7 @@ namespace FFXU.Runtime
             Shader.SetGlobalFloat("_ffx_layer_scale_x", scaleX);
             Shader.SetGlobalVector("_ffx_layer_window", window);
             var live = s.Layers.Valid ? s.Layers : null;
+            TickRebuilt(s, c, far);
             _visible.Clear();
             foreach (var (r, scene, id, _) in _layers)
             {
@@ -190,7 +237,22 @@ namespace FFXU.Runtime
                     foreach (var e in live.Entries) if (e.Scene == scene && e.Id == id) shown = e.Shown;
                 bool on = shown && scene == (live?.Scene ?? 0) && (live?.Drawn ?? true);
                 r.enabled = on;
+                // lane R13: the rebuilt plane of this layer follows it (shown, picture); the flat one is then out of sight
+                _rebuilt?.Follow(r, on);
                 if (on) _visible.Add(r);
+            }
+            if (_rebuilt != null)
+            {
+                // lane R13: the rebuilt floor draws inside the painting only (B51's side fill draws outside it)
+                var (leftX, rightX) = PaintingBoundsNdcFromScale(scaleX, window.z);
+                var (bottom, top) = PaintingVerticalBoundsNdc(window);
+                var painting = new Vector4(leftX, rightX, bottom, top);
+                if (!_hasRoomPainting || painting != _lastRoomPainting)
+                {
+                    _lastRoomPainting = painting;
+                    _hasRoomPainting = true;
+                    Shader.SetGlobalVector(RoomPaintingId, painting);
+                }
             }
             if (_visible.Count > 0 && NeedsFill(aspect, window))
             {

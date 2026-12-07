@@ -29,9 +29,10 @@ Shader "FFXU/Classic/ProjectedLayer"
         _MultiTexBlend("Water texture blend", Float) = .128
         _HasCube("Has cube", Float) = 0
         _SceneTan("Projection half tangents", Vector) = (.5,.375,0,0)
-        _LayerRect("Layer pixel rectangle", Vector) = (0,0,512,448)
+        _LayerRect("Layer pixel rectangle (empty: the mesh's UVs)", Vector) = (0,0,512,448)
         _LayerUV("Layer UV rectangle", Vector) = (0,0,1,1)
         _MapPanY("Layer camera pan", Float) = 0
+        _ShadowReceive("Receives real-time shadows", Float) = 1
         [Enum(UnityEngine.Rendering.CullMode)] _Cull("Cull", Float) = 2
         [Enum(UnityEngine.Rendering.CompareFunction)] _ZTest("Depth test", Float) = 4
         [Toggle] _ZWrite("Depth write", Float) = 1
@@ -67,7 +68,7 @@ Shader "FFXU/Classic/ProjectedLayer"
             Tags { "LightMode"="DepthOnly" }
             Cull [_Cull]
             ZTest [_ZTest]
-            ZWrite On
+            ZWrite [_ZWrite] // lane R13: a plane that writes no depth in colour writes none in the prepass either
             ColorMask 0
             AlphaToMask [_AlphaToMask]
             HLSLPROGRAM

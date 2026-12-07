@@ -40,6 +40,8 @@ so Classic draws exactly what it drew before.
   term (`_ffx_light_colours[0]`), so a character in shade keeps the ambient and the two fill lights and never goes
   darker than the game's own unlit side.
 - Water, screen-aligned 2D layers, blended map films and effects receive nothing.
+- A painted 2D room rebuilt in 3D (lane R13, `Runtime/Rooms3D`) receives on its walk-mesh floor
+  (`FfxuRoomFloor`, multiplied into the painting); the room then counts as 3D, not 2D-layer-only.
 
 ### Casters
 
