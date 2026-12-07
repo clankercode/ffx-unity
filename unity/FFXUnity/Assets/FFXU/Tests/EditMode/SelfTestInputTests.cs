@@ -4,9 +4,11 @@ using System.Collections;
 using System.Collections.Generic;
 using FFXU.Runtime;
 using FFXU.Runtime.Operations;
+using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
@@ -346,6 +348,79 @@ namespace FFXU.Tests
             Assert.That(SelfTestInput.ShouldKeepWaiting(10.0, 10.0, 0.0), Is.False);
             Assert.That(SelfTestInput.ShouldKeepWaiting(10.0, 10.05, 0.05), Is.False);
             Assert.That(SelfTestInput.ShouldKeepWaiting(10.0, 10.04, 0.05), Is.True);
+        }
+
+        [Test]
+        public void PacedTapSurvivesGameThreadHitchWithoutDroppingPress()
+        {
+            var input = new GameInput();
+            input.TapUpdates(0xd0, 3);
+
+            // Frame 0 at update 100: tap starts.
+            Assert.That(input.StepPacedTap(0xd0, 100, 10.0, focused: true, paused: false), Is.True);
+            // Game thread hitches 0.60 s (longer than HoldCapBase + 3*HoldCapPerUpdate = 0.40 s) at the same update:
+            // tap MUST remain held so the game still samples it down when the hitch ends.
+            Assert.That(input.StepPacedTap(0xd0, 100, 10.60, focused: true, paused: false), Is.True);
+            // Once the game resumes and steps 3 updates, the tap releases cleanly.
+            Assert.That(input.StepPacedTap(0xd0, 101, 10.65, focused: true, paused: false), Is.True);
+            Assert.That(input.StepPacedTap(0xd0, 103, 10.70, focused: true, paused: false), Is.False);
+        }
+
+        [Test]
+        public void PacedTapReleasesPromptlyWhenGameIsPaused()
+        {
+            var input = new GameInput();
+            input.TapUpdates(0x30, 3);
+
+            Assert.That(input.StepPacedTap(0x30, 100, 10.0, focused: true, paused: true), Is.True);
+            Assert.That(input.StepPacedTap(0x30, 100, 10.20, focused: true, paused: true), Is.True);
+            // After HoldCapBase (0.25 s) while paused, release even though update did not move.
+            Assert.That(input.StepPacedTap(0x30, 100, 10.26, focused: true, paused: true), Is.False);
+        }
+
+        [Test]
+        public void PacedTapPreservesReleaseGapAcrossHitchBetweenTwoQueuedPresses()
+        {
+            var input = new GameInput();
+            input.TapUpdates(0xd0, 2);
+            input.TapUpdates(0xd0, 2);
+
+            Assert.That(input.StepPacedTap(0xd0, 50, 1.0, focused: true, paused: false), Is.True);
+            Assert.That(input.StepPacedTap(0xd0, 52, 1.05, focused: true, paused: false), Is.False);
+            // Hitch 0.25 s (> UpCap = 0.1 s) at update 52: second press MUST NOT start before game sees release.
+            Assert.That(input.StepPacedTap(0xd0, 52, 1.30, focused: true, paused: false), Is.False);
+            // Once update advances past _upUntil (54), second press starts cleanly.
+            Assert.That(input.StepPacedTap(0xd0, 54, 1.35, focused: true, paused: false), Is.True);
+        }
+
+        [Test]
+        public void ScanTapRetryPacesByUpdatesAndRealTimeAndRetriesWhilePaused()
+        {
+            var retry = new SelfTestInput.ScanTapRetry();
+
+            // First call in step 2 fires immediately.
+            Assert.That(retry.ShouldFire(2, 0xd0, 100, 10.0), Is.True);
+            // Fast 60 Hz menu: enough updates (15) but too little real time (0.25 s < 0.35 s) -> wait.
+            Assert.That(retry.ShouldFire(2, 0xd0, 115, 10.25), Is.False);
+            // Slow 18 Hz box: enough real time (0.40 s) but too few updates (7 < 12) -> wait.
+            Assert.That(retry.ShouldFire(2, 0xd0, 107, 10.40), Is.False);
+            // Both satisfied -> retry fires.
+            Assert.That(retry.ShouldFire(2, 0xd0, 112, 10.40), Is.True);
+            // New step fires immediately without waiting.
+            Assert.That(retry.ShouldFire(3, 0x1c, 113, 10.42), Is.True);
+            // Paused game (update unchanged): retries after PausedRetrySeconds.
+            Assert.That(retry.ShouldFire(3, 0x1c, 113, 10.80), Is.False);
+            Assert.That(retry.ShouldFire(3, 0x1c, 113, 11.05), Is.True);
+        }
+
+        [Test]
+        public void CreateHoverEventProducesMousePointerMoveEvent()
+        {
+            using var evt = SelfTestInput.CreateHoverEvent(new UnityEngine.Vector2(120f, 240f));
+            Assert.That(evt, Is.InstanceOf<PointerMoveEvent>());
+            Assert.That(evt.pointerType, Is.EqualTo(UnityEngine.UIElements.PointerType.mouse));
+            Assert.That(evt.position.x, Is.EqualTo(120f).Within(1e-3f));
+            Assert.That(evt.position.y, Is.EqualTo(240f).Within(1e-3f));
         }
     }
 }

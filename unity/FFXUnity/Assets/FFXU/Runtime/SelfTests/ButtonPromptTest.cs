@@ -166,9 +166,9 @@ namespace FFXU.Runtime.SelfTests
                         SelfTestProgress.Combine(Mathf.RoundToInt(p.x * 100), Mathf.RoundToInt(p.y * 100)),
                         Mathf.RoundToInt(p.z * 100));
             }
-            else
+            else if (s.Messages.Count > 0)
             {
-                step = $"button-prompt scene on map {s.World.Map}";
+                step = $"button-prompt message on map {s.World.Map}";
                 waiting = "a button prompt in a message window";
                 long state = s.Messages.Count;
                 foreach (var m in s.Messages)
@@ -176,6 +176,15 @@ namespace FFXU.Runtime.SelfTests
                         SelfTestProgress.Combine(m.Window, m.State + 257 * m.Mode + 65537 * m.Choice));
                 motion = state;
                 limit = 30;
+            }
+            else
+            {
+                // Cutscenes without messages (e.g. map 132 znkd06 opening campfire) run longer than 30 s; watch the
+                // script's EventFrame so a live cutscene keeps progressing while a frozen scene stalls in 15 s.
+                step = $"button-prompt scene on map {s.World.Map}";
+                waiting = "the scene to advance toward a button prompt";
+                motion = SelfTestProgress.Combine(s.World.Map, s.World.EventFrame);
+                limit = 15;
             }
 
             bool stalled = limit > 0

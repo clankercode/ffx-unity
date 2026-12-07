@@ -77,7 +77,7 @@ namespace FFXU.Runtime
                 }
                 else
                 {
-                    if (Directory.Exists(data) && Directory.GetFileSystemEntries(data).Length > 0)
+                    if (Directory.Exists(data) && HasUnexpectedDataEntries(Directory.GetFileSystemEntries(data)))
                     { Finish(false, "save phase requires an empty data folder"); return; }
                     Directory.CreateDirectory(data);
                     using var stamp = File.Open(marker, FileMode.CreateNew);
@@ -329,6 +329,21 @@ namespace FFXU.Runtime
             var root = button.panel.visualTree.worldBound;
             var p = button.worldBound.center;
             return new Vector2(p.x * Screen.width / root.width, Screen.height - p.y * Screen.height / root.height);
+        }
+
+        /// <summary>
+        /// True when a fresh save-phase data folder contains anything other than the shared <c>classic</c> asset
+        /// import cache linked by <c>tools/test-box.sh (not published) run</c>. Any save, documents, settings, or marker file still fails.
+        /// </summary>
+        internal static bool HasUnexpectedDataEntries(string[] entries)
+        {
+            for (int i = 0; i < entries.Length; i++)
+            {
+                string name = Path.GetFileName(entries[i].TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                if (!string.Equals(name, "classic", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
         }
 
         private bool HasManualSave()
