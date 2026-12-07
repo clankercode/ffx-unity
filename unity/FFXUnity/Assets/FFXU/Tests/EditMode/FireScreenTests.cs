@@ -263,4 +263,37 @@ public sealed class FireScreenTests
         Assert.That(violetHue, Is.InRange(230f, 270f));
         Assert.That(sat, Is.EqualTo(0.6f).Within(0.01f));
     }
+
+    [Test]
+    public void ProbeTimeoutAndResetRecoverFromStuckReadbackAndDisposeIsIdempotent()
+    {
+        var probe = new FireScreenProbe();
+        try
+        {
+            Assert.That(probe.Busy, Is.False);
+            Assert.That(FireScreenProbe.MaxTiles, Is.LessThanOrEqualTo(4), "batches stay small to bound per-frame work");
+
+            // A readback that never finishes must time out and unblock Busy
+            probe.SimulateReadingForTest(flightFrame: 100);
+            Assert.That(probe.Busy, Is.True);
+            probe.PollAt(100 + FireScreenProbe.ReadbackTimeoutFrames);
+            Assert.That(probe.Busy, Is.True, "still waiting at the timeout boundary");
+            Assert.That(probe.Failures, Is.EqualTo(0));
+            probe.PollAt(100 + FireScreenProbe.ReadbackTimeoutFrames + 1);
+            Assert.That(probe.Busy, Is.False, "timed-out readback clears Busy");
+            Assert.That(probe.Failures, Is.EqualTo(1));
+
+            // Room change Reset clears an in-flight readback without counting a failure
+            probe.SimulateReadingForTest(flightFrame: 300);
+            Assert.That(probe.Busy, Is.True);
+            probe.Reset();
+            Assert.That(probe.Busy, Is.False);
+            Assert.That(probe.Failures, Is.EqualTo(1));
+        }
+        finally
+        {
+            probe.Dispose();
+            probe.Dispose(); // idempotent and safe in EditMode
+        }
+    }
 }
