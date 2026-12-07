@@ -52,7 +52,7 @@ namespace FFXU.Runtime.UI.Battle
         private bool _finish, _winFirst, _useBattleWinShortcut, _hitAll, _loadpack, _shotBusy, _verifiedFirst, _checkedBattleWinResult, _sawFirstBattle, _leftFirstBattle, _capturedFirst, _aimedShotTaken, _actingShotTaken, _fastForward;
         private readonly List<int> _hitQueue = new List<int>();
         private string _dir = "", _label = "";
-        private double _started, _phaseAt, _readySince = -1, _nextTap, _progressAt, _lastProgressLog;
+        private double _started, _phaseAt, _readySince = -1, _nextTap, _progressAt, _lastProgressLog, _scriptedMsgSince = -1;
         private uint _lastUpdate, _lastTapUpdate;
         private string _summary = "";
 
@@ -84,6 +84,7 @@ namespace FFXU.Runtime.UI.Battle
         {
             _phase = next;
             _phaseAt = now;
+            _scriptedMsgSince = -1;
             Debug.Log($"ffx multipart: phase -> {next}");
         }
 
@@ -318,10 +319,21 @@ namespace FFXU.Runtime.UI.Battle
                     if (!WorldReady(s) || hud.Bar.Rows <= 0 || hud.Bar.Animating != 0
                         || (!alreadyTargeting && (!ui.Battle.PanelOpen || s.Menus.BattleDepth != 0)))
                     {
+                        if (WorldReady(s) && !alreadyTargeting && !ui.Battle.PanelOpen && SelfTestProgress.HasOpenMessage(s))
+                        {
+                            if (_scriptedMsgSince < 0) _scriptedMsgSince = now;
+                            else if (now - _scriptedMsgSince >= 5.0)
+                            {
+                                Finish(false, $"scripted tutorial battle in {s.World.Level} ({_label}): dialogue stayed open for 5 s with command menu closed; --selftest-multipart requires a non-tutorial battle");
+                                break;
+                            }
+                        }
+                        else _scriptedMsgSince = -1;
                         if (now - _phaseAt > 45.0)
                             Finish(false, $"battle never reached depth-0 menu with CTB (worldReady={WorldReady(s)}, panelOpen={ui.Battle.PanelOpen}, depth={s.Menus.BattleDepth}, rows={hud.Bar.Rows})");
                         break;
                     }
+                    _scriptedMsgSince = -1;
                     if (now - _phaseAt < 2.5) break;
                     if (hud.Portraits.Pending > 0 || hud.Portraits.Toning > 0)
                     {

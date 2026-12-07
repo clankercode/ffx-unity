@@ -5,6 +5,7 @@ using System.Collections;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.UIElements;
 
 namespace FFXU.Runtime
 {
@@ -353,6 +354,111 @@ namespace FFXU.Runtime
                 onFrame?.Invoke();
                 yield return null;
             } while (ShouldKeepWaiting(start, clock(), seconds));
+        }
+
+        /// <summary>Creates a mouse <see cref="PointerMoveEvent"/> at <paramref name="at"/> for synthetic UI hover.</summary>
+        internal static PointerMoveEvent CreateHoverEvent(Vector2 at)
+        {
+            var systemEvent = new Event
+            {
+                type = EventType.MouseMove,
+                button = 0,
+                mousePosition = at,
+            };
+            return PointerMoveEvent.GetPooled(systemEvent);
+        }
+
+        /// <summary>
+        /// Dispatches a synthetic pointer hover or click to a UI Toolkit <see cref="VisualElement"/>. Hover sends
+        /// <see cref="PointerMoveEvent"/> (matching <see cref="UI.MenuList"/>'s B21 move-only hover handler); touch
+        /// clicks send <see cref="PointerDownEvent"/> + <see cref="PointerUpEvent"/>; mouse clicks send
+        /// <see cref="ClickEvent"/>.
+        /// </summary>
+        public static void SendPointer(VisualElement element, bool click, string pointerType)
+        {
+            if (element == null) return;
+            var at = element.worldBound.center;
+            if (click)
+            {
+                if (pointerType == UnityEngine.UIElements.PointerType.touch)
+                {
+                    var touch = new Touch { fingerId = 0, phase = UnityEngine.TouchPhase.Began, tapCount = 1, position = at, rawPosition = at };
+                    using var down = PointerDownEvent.GetPooled(touch, default(EventModifiers));
+                    down.target = element;
+                    element.SendEvent(down);
+                    touch.phase = UnityEngine.TouchPhase.Ended;
+                    using var up = PointerUpEvent.GetPooled(touch, default(EventModifiers));
+                    up.target = element;
+                    element.SendEvent(up);
+                }
+                else
+                {
+                    var systemEvent = new Event { type = EventType.MouseUp, button = 0, mousePosition = at };
+                    using var evt = ClickEvent.GetPooled(systemEvent);
+                    evt.target = element;
+                    element.SendEvent(evt);
+                }
+            }
+            else
+            {
+                using var evt = CreateHoverEvent(at);
+                evt.target = element;
+                element.SendEvent(evt);
+            }
+        }
+
+        /// <summary>
+        /// Update-paced retry gate for self-tests that inject a DirectInput scan tap (via
+        /// <see cref="GameHost.TapUpdates"/>) or a UI pointer action and wait for the game to act on it. A single tap
+        /// can land while a menu is still fading in (for example <c>TkMenuCtrlMain</c>'s 28-tick fade or
+        /// <c>Pause_Update</c>'s fade-in) and be ignored; this helper re-fires only after both enough game updates and
+        /// enough real time have elapsed for the previous press + release to settle, or after
+        /// <see cref="PausedRetrySeconds"/> while the game is paused and updates are stopped. Bounded by the test's
+        /// <see cref="SelfTestProgress"/> stall rule.
+        /// </summary>
+        internal sealed class ScanTapRetry
+        {
+            public const uint DefaultRetryUpdates = 12;
+            public const double DefaultRetrySeconds = 0.35;
+            public const double PausedRetrySeconds = 0.6;
+
+            private bool _sent;
+            private int _step;
+            private int _scan;
+            private uint _lastUpdate;
+            private double _lastTime;
+
+            public void Reset() => _sent = false;
+
+            public bool ShouldFire(int step, int scan, uint update, double now,
+                uint retryUpdates = DefaultRetryUpdates, double retrySeconds = DefaultRetrySeconds)
+            {
+                if (!_sent || _step != step || _scan != scan || now < _lastTime)
+                {
+                    _sent = true;
+                    _step = step;
+                    _scan = scan;
+                    _lastUpdate = update;
+                    _lastTime = now;
+                    return true;
+                }
+                double elapsed = now - _lastTime;
+                uint deltaUpdates = unchecked(update - _lastUpdate);
+                bool ready = (deltaUpdates >= retryUpdates && elapsed >= retrySeconds)
+                    || (deltaUpdates == 0 && elapsed >= PausedRetrySeconds);
+                if (!ready) return false;
+                _lastUpdate = update;
+                _lastTime = now;
+                return true;
+            }
+
+            public bool TryTap(GameHost host, int step, int scan, uint update, double now,
+                int holdUpdates = 3, uint retryUpdates = DefaultRetryUpdates, double retrySeconds = DefaultRetrySeconds)
+            {
+                if (!ShouldFire(step, scan, update, now, retryUpdates, retrySeconds)) return false;
+                host.TapUpdates(scan, holdUpdates);
+                return true;
+            }
         }
 
         /// <summary>Releases and removes the virtual gamepad if one has been created.</summary>

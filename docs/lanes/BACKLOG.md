@@ -355,6 +355,14 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   saves 7 and 8). Kilika, Djose, Macalania, Bevelle and Zanarkand use the same rules and steps from ffx-wasm, unseen
   live: a save inside each unfinished cloister would check them. Their chests (Kilika, Djose, Macalania) aren't
   found yet, so choice 1 is greyed there; finding them is B33's stretch step 4.
+- **Kilika cloister: the skip against playing it by hand** (owner, 2026-12-07: "my saves 97 and 98 provide a
+  comparison of doing kilika cloister normally vs using the skip ... handle that later"). Slot 97 did the Kilika
+  Cloister of Trials by hand and slot 98 used FFXU's skip. Read-only copies (git-ignored, never commit them):
+  `.scratch/owner-2026-12-07/save97-kilika-cloister.bin` and `save98-kilika-cloister.bin`. Diff the two saves'
+  fields: story progress, cloister and pedestal state, treasure and chest flags, items (the prize and the
+  Destruction Sphere), key items, gil, sphere grid, play time. Anything that differs and isn't explained by the route
+  is a skip bug (B33/B38): fix it in the shared skip steps so every cloister gets it, and add a check that compares a
+  skipped save with a played one. Not started (paused); delete the copies once it's done.
 - **Third/First person and Free camera: things pop in and out by the game's camera, not ours** (owner, 2026-12-05
   late: "some items and npcs are culled based on where the game *thinks* the camera should be, rather than based on
   what the camera is actually seeing directly"). Cause: FFXU shows a character only when the game drew it
@@ -498,6 +506,20 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   6. Plain `--shot` on the title gives an all-black picture (predates the lane, same in 083).
   7. `--selftest-shop=weapon --devsave=55` fails before the shop opens: O'aka's talk never starts (predates the
      lane).
+- **Self-tests that fail for the wrong reason** (lane B135 `selftest-fails`). **Landed 2f324405** (8aee6fdd; Opus-high
+  review: land with follow-ups, 3 fixes; review `.scratch/landed/selftest-fails/REVIEW.md`). Taps survive hitches
+  (`SelfTestInput`), Echuilles bench, pose/multipart fail fast only on dialogue that waits for a press (a cutscene
+  that keeps playing fails after 3600 game updates), 5 census fixes. The review found a product bug from B111: the
+  bug-report box, built off screen at boot, kept a focusable text field, so an arrow key could move focus into it and
+  every FFXU hotkey and click-to-move were refused as typing until a click (fixed 92e48b2c: focusable only while the
+  box warms up or is open; likely the owner's B139 cloister bug, handed to that lane). Left:
+  1. The tap fix is not yet the class fix: only `UiSelfTest` uses `ScanTapRetry`/`SendPointer`; NameEntrySelfTest,
+     MessageFadeTest and MenuOverTest keep their own pointer copies, and 42 self-test files call `TapUpdates` with
+     no retry.
+  2. The census row for revive-targets needs `--devsave=12 --battle=34,0,0 --party=01000405ff020306`.
+  3. menu-open's 6 ms `open_warm` gate failed once on a busy x-boss (14.88 ms); release.sh's retry covers it.
+  4. Any UI built off screen ahead of time with a focusable text field needs the same focus rule (B139 is asked to
+     make it a shared rule).
   8. The pack and load-hold wait before a shot applies to every `--shot` run; harmless, worth a comment.
 - **The new-game choices step instead of fading** (owner, 2026-12-04, build 020: "when choosing sphere grid and
   music type: it feels like it lags when fading them in and out. fps graph says smooth 60 tho"). Likely cause, not
