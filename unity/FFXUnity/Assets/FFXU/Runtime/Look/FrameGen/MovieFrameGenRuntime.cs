@@ -57,7 +57,7 @@ namespace FFXU.Runtime.Looks.FrameGen
                 Changed?.Invoke(next);
         }
 
-        /// <summary>Display label for Settings › Graphics › Movies › "60 fps movies (experimental)".</summary>
+        /// <summary>Display label for Settings › Graphics › Movies › "60 fps movies".</summary>
         public static string Label(UserSettings settings, bool gpuSupported = true)
         {
             if (LiveLook.Classic) return "Off (classic look)";

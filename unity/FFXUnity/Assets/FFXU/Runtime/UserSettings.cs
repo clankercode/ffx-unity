@@ -235,10 +235,14 @@ namespace FFXU.Runtime
         // Classic. Command line: --spoils-3d=on|off (wins in both looks).
         public bool Spoils3D = true;
 
-        // lane B119 (movie-fsr3): Settings › Graphics › Movies › "60 fps movies (experimental)". False (Off) by
-        // default; Remastered only (Classic always plays the game's 30 fps exactly). Live AMD FSR 3 optical flow +
-        // frame interpolation at 720p before FSR 1 upscaling. Command line: --movie-fg=off|fsr3.
-        public bool MovieFrameGen;
+        // lane B119 (movie-fsr3): Settings › Graphics › Movies › "60 fps movies". On by default (the owner,
+        // 2026-12-07: "fsr3 should be on by default for movies (60fps + upscaling)"); Remastered only (Classic always
+        // plays the game's 30 fps exactly). Live AMD FSR 3 optical flow + frame interpolation at 720p before FSR 1
+        // upscaling. Command line: --movie-fg=off|fsr3.
+        public bool MovieFrameGen = true;
+        // 1 once MovieFrameGen defaults to On. A settings.json saved before has no such field (JsonUtility writes every
+        // field, so those files all hold the old default Off) and gets On once on load, like AntiAliasingVersion.
+        public int MovieFrameGenVersion = 1;
 
         /// <remarks>The opening plays by default in every build (the owner, 2026-12-04); a saved value still wins.</remarks>
         public static UserSettings Load(string directory)
@@ -251,12 +255,19 @@ namespace FFXU.Runtime
                 if (File.Exists(path))
                 {
                     settings.AntiAliasingVersion = 0;
+                    settings.MovieFrameGenVersion = 0;
                     JsonUtility.FromJsonOverwrite(File.ReadAllText(path), settings);
                     if (settings.AntiAliasingVersion < 1)
                     {
                         // lane B63: the row did nothing before, so a saved value was never a choice.
                         settings.AntiAliasing = (int)Looks.AntiAliasing.AntiAliasingSettings.DefaultMode;
                         settings.AntiAliasingVersion = 1;
+                    }
+                    if (settings.MovieFrameGenVersion < 1)
+                    {
+                        // A file from before the default changed: Off was the old default, so give it the new one once.
+                        settings.MovieFrameGen = true;
+                        settings.MovieFrameGenVersion = 1;
                     }
                 }
                 else if (File.Exists(legacyPath))
