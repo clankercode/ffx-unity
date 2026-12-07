@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Unity.Collections;
 using UnityEngine;
@@ -153,6 +154,8 @@ namespace FFXU.Runtime.Saves
                             using var encoded = ImageConversion.EncodeNativeArrayToPNG(copy,
                                 UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, Width, Height);
                             png = encoded.ToArray();
+                            // Lane B140: a toast that shows this picture gets these pixels, not a decode of the PNG
+                            if (png != null) KeepFrozen(png, copy.ToArray());
                         }
                         catch (Exception e) { Debug.LogWarning($"Could not encode save thumbnail: {e.Message}"); }
                         finally { copy.Dispose(); }
@@ -189,9 +192,52 @@ namespace FFXU.Runtime.Saves
             if (png == null || png.Length < 24 || png.Length > 1024 * 1024
                 || png[0] != 137 || png[1] != 80 || png[2] != 78 || png[3] != 71
                 || Dimension(png, 16) != Width || Dimension(png, 20) != Height) return null;
+            if (FrozenPixels(png) is { } pixels)
+            {
+                // Lane B140: the pixels the worker kept beside this PNG go up as they are. Decoding the PNG here cost the
+                // main thread 1.4-1.7 ms in every quick save's toast frame (the largest part of the frame after the save
+                // screen's refresh); this is a copy of 225 KB.
+                var kept = new Texture2D(Width, Height, TextureFormat.RGBA32, false);
+                kept.LoadRawTextureData(pixels);
+                kept.Apply(false, false);
+                return kept;
+            }
             var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
             if (ImageConversion.LoadImage(texture, png, false)) return texture;
             UnityEngine.Object.Destroy(texture);
+            return null;
+        }
+
+        /// <summary>A picture frozen in this run: its PNG and its pixels, as the worker had them (immutable once made).</summary>
+        private sealed class Frozen
+        {
+            internal Frozen(byte[] png, byte[] pixels) { Png = png; Pixels = pixels; }
+            internal readonly byte[] Png, Pixels;
+        }
+
+        // Lane B140: the two newest pictures, the newest first. Two, because a save may carry the menu's picture while a
+        // newer one of the field is taken behind it. Published whole by the worker, so the main thread reads a made one.
+        private static Frozen? _newest, _newest2;
+
+        /// <summary>
+        /// Lane B140: called by the worker that froze a picture, with the PNG it made and the picture's pixels (opaque, as
+        /// they were encoded). <see cref="Decode"/> finds them again by the PNG itself and uploads them instead of decoding.
+        /// The picture's byte array is its identity: every step from <see cref="Freeze"/> to the toast passes that one along.
+        /// </summary>
+        internal static void KeepFrozen(byte[] png, byte[] pixels)
+        {
+            Volatile.Write(ref _newest2, Volatile.Read(ref _newest));
+            Volatile.Write(ref _newest, new Frozen(png, pixels));
+        }
+
+        /// <summary>The pixels kept beside <paramref name="png"/> when it was frozen, or null for any other picture
+        /// (a save file's thumbnail read from disk): those are decoded.</summary>
+        internal static byte[]? FrozenPixels(byte[] png)
+        {
+            var newest = Volatile.Read(ref _newest);
+            if (newest != null && ReferenceEquals(newest.Png, png)) return newest.Pixels;
+            var newest2 = Volatile.Read(ref _newest2);
+            if (newest2 != null && ReferenceEquals(newest2.Png, png)) return newest2.Pixels;
             return null;
         }
 

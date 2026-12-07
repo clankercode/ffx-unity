@@ -763,7 +763,9 @@ namespace FFXU.Runtime.UI
         {
             _externalBusy = busy;
             if (status != null) _status.text = status;
-            UpdateActions();
+            // Lane B140: a view that is down has no actions to refresh (1.6-1.7 ms on every quick save's toast, the
+            // frame's largest cost after the picture); it refreshes them when it comes up (Open, OpenMenu)
+            if (_active) UpdateActions();
         }
 
         /// <summary>The game's controls on this screen (the owner, 2026-12-04: "I would like to be able to press 'c'

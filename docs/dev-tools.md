@@ -963,5 +963,18 @@ The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not lis
   player-loop systems over 0.5 ms in each open frame (`ffx pc-menu slow:`). `--pc-menu-ui-scale=S` or
   `--pc-menu-window=WxH` changes the UI scale or the window before the cold open, which is then the first open after
   that change. Judge it on test-box `--exclusive`.
+  Lane B140: these times are the main thread's work, not the box's. A hidden run sits in a control group with a CPU
+  quota of 4 cores (`tmc launch` on local-box, `systemd-run` for test-box's headless runs) while the player asks for 5-7,
+  so the kernel keeps every thread of it off the processors until a 100 ms period ends: 60-86 of the 120-130 periods
+  before a key were throttled, and a frame came out at 14-24 ms whose main thread ran 1-4 ms. The kernel's own account
+  (the "full" line of the group's `cpu.pressure`, time when nothing of the run could run, beside the main thread's
+  processor time) is the *box's hold*, taken out of every frame the gates measure (`PcMenuMeasurements.LastHoldMs`); a
+  frame is never cut below what its main thread ran. Not the "some" line: it also counts job workers waiting for a
+  processor while doing real work, and took real frames of job work down to a tenth (review of B140). Only a run whose
+  group (or a parent) has a CPU quota is read; elsewhere (test-box's windowed runs, a player's own machine, Windows,
+  macOS) nothing is read and the hold is 0. Frames outside the bench and `--pc-menu-metrics` keep their whole work. The lines
+  keep the profiler's figures too: `box_hold_ms` (the largest hold), `still_raw_ms` (the rail's still as the clock saw
+  it: `still_ms` is without the hold during its draw) and `raw_longest_ms` (the longest frame with it in). With `--pc-menu-alloc-trace` a bug report logs each frame from its key to its toast, `ffx report frame +N:
+  work … span … main-thread CPU … the box's hold …`, with the player loop's systems over 0.5 ms for a heavy frame.
 - `--selftest-bug-report [--bug-report-when=field|battle|menu|cutscene] [--battle=F,G,N] [--bug-report-text=…]`: opens the box where asked, four seconds after the player first has control (a room's first seconds are the look's set-up; `battle` asks for the battle itself: `--battle=F,G,N`, default 3,0,0, Besaid's ordinary one, because 8,0,4 is Yuna's scripted battle, whose command window waits on its intro; `menu` opens the game's field menu and presses half a second later, when it is drawn; `cutscene` wants a save that plays one, `--devsave=22` (Luca's movie and the scene after it): two seconds after its room's map is in, since a cutscene room's first second can be black), types the text, files the report as the player would, and ends the run with PASS or FAIL (FAIL too when the screenshot is dark outside a cutscene, or the report names another room than the key's frame) and a line (`ffx: selftest: bug report: …`) naming the folder's files, the place, the quick save and the cost: the key's frame, the box's first frame and the submit frame, and over the frames from the key to the toast the longest, mean and p95 of the main thread's work, the render thread and the GPU. It keeps a picture of the box, `bug-report-box-<when>.png`, in the data folder. With `--pc-menu-metrics --pc-menu-alloc-trace` it also logs `ffx pc-menu slow: report key|box|map ...`: the player loop's systems over 0.5 ms in the key's frame, the box's first and the map's, for finding where a heavy frame's work went.
 - The player build writes `ffxu-build.txt` (number, commit, whether the tree was clean) and the game logs it once at start: `ffx: build 069 (`a1b2c3d4`, release)` (a dev build's: `dev (`c6fb1356`, dev, with uncommitted changes)`).

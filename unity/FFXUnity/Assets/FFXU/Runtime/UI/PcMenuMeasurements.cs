@@ -61,9 +61,34 @@ namespace FFXU.Runtime.UI
         private long _allocatedAtStart;
 
         internal static PcMenuMeasurements Current { get; private set; }
+        /// <summary>
+        /// Lane B140: called at each frame's start (the first step of the player loop; null and free when nobody listens),
+        /// after the frame's reading of the box was taken (<see cref="NowHold"/>). With the trace on, a bug report's
+        /// per-frame lines take their counters there (<see cref="ReportTrace"/>): they need the frame's own bounds, not a
+        /// script's place in it.
+        /// </summary>
+        internal static Action? FrameStarted;
         internal bool Installed => _installed;
-        /// <summary>The last whole frame's CPU time (PlayerLoop start to start), in ms.</summary>
+        /// <summary>
+        /// The last whole frame's time (PlayerLoop start to start) in ms: not counting what this frame's own start did before
+        /// its clock (the listeners, the reading), and lane B140 without the box's hold on it (<see cref="LastHoldMs"/>).
+        /// </summary>
         internal double LastFrameMs => _lastFrameTicks * 1000d / Stopwatch.Frequency;
+        // Lane B140: the kernel's readings of the box (<see cref="BoxHold"/>), one at each frame's start, taken once for
+        // everything that asks: this frame's and the last frame's, and the hold that was taken out of the last frame
+        private BoxHold.Reading _hold, _lastHold;
+        private long _lastHoldTicks;
+        /// <summary>Lane B140: the reading at this frame's start (<see cref="BoxHold.Reading"/>).</summary>
+        internal BoxHold.Reading NowHold => _hold;
+        /// <summary>Lane B140: the reading at the last frame's start.</summary>
+        internal BoxHold.Reading LastHold => _lastHold;
+        /// <summary>
+        /// Lane B140: the box's hold on the last whole frame in ms (<see cref="BoxHold"/>): the time the player's threads were
+        /// kept off the processors, by the kernel's CPU quota on the run's control group or by the box's load. It is out of
+        /// <see cref="LastFrameMs"/>: that is the frame's own time, as RULES asks (work, not the gap). A hold under
+        /// <see cref="BoxHold.LeastMs"/> is noise and is left in.
+        /// </summary>
+        internal double LastHoldMs => _lastHoldTicks * 1000d / Stopwatch.Frequency;
         /// <summary>The last UI Toolkit panel phase, in ms.</summary>
         internal double LastPanelMs => _phaseTicks[UiPhase] * 1000d / Stopwatch.Frequency;
         internal bool GpuAvailable => _gpu.Valid;
@@ -169,20 +194,28 @@ namespace FFXU.Runtime.UI
         };
         /// <summary>With the trace on: the loop systems that took over 0.5 ms in the latest run of each (report time only).</summary>
         internal void LogSlowSystems(string name) { if (SlowSystems(name) is { } line) Debug.Log(line); }
-        /// <summary>The same line, not logged: taken inside a measured frame and logged after it.</summary>
-        internal string SlowSystems(string name)
+        /// <summary>
+        /// The same line, not logged: taken inside a measured frame and logged after it. <paramref name="minMs"/>: the threshold
+        /// (lane B140: a bug report's heavy frames list more of the frame than the menu's 0.5 ms).
+        /// </summary>
+        internal string SlowSystems(string name, double minMs = 0.5)
         {
             if (!_trace) return null;
             var line = new System.Text.StringBuilder("ffx pc-menu slow: ").Append(name);
             double tick = 1000d / Stopwatch.Frequency;
+            double systems = 0;
             for (int i = 0; i < _traceLastFrame.Length; i++)
-                if (_traceLastFrame[i] * tick > 0.5)
-                    line.Append(' ').Append(_traceNames[i]).Append('=').Append((_traceLastFrame[i] * tick).ToString("F2", CultureInfo.InvariantCulture));
+            {
+                if (_traceLastFrame[i] * tick <= minMs) continue;
+                systems += _traceLastFrame[i] * tick;
+                line.Append(' ').Append(_traceNames[i]).Append('=').Append((_traceLastFrame[i] * tick).ToString("F2", CultureInfo.InvariantCulture));
+            }
             for (int i = 0; i < _phaseLastFrame.Length; i++)
-                if (_phaseLastFrame[i] * tick > 0.5)
+                if (_phaseLastFrame[i] * tick > minMs)
                     line.Append(" [").Append(PhaseNames[i].Replace(' ', '_')).Append("]=").Append((_phaseLastFrame[i] * tick).ToString("F2", CultureInfo.InvariantCulture));
-            if (_renderLastFrame * tick > 0.5) line.Append(" (srp_render)=").Append((_renderLastFrame * tick).ToString("F2", CultureInfo.InvariantCulture));
-            return line.ToString();
+            if (_renderLastFrame * tick > minMs) line.Append(" (srp_render)=").Append((_renderLastFrame * tick).ToString("F2", CultureInfo.InvariantCulture));
+            // what the bracketed systems add up to, to compare with the frame: the rest was between them or not the thread's own
+            return line.Append(" (sum ").Append(systems.ToString("F2", CultureInfo.InvariantCulture)).Append(")").ToString();
         }
         // The previous whole frame's per-system and per-phase times, copied at each frame start.
         private long[] _traceLastFrame = Array.Empty<long>();
@@ -228,9 +261,24 @@ namespace FFXU.Runtime.UI
 
         private void FrameStart()
         {
+            long before = Stopwatch.GetTimestamp();
+            // Lane B140: the kernel's figures, read once here for everything that asks about the box (the reading opens
+            // its files the first time, in no measured frame)
+            _lastHold = _hold;
+            _hold = BoxHold.Take();
+            FrameStarted?.Invoke();
             long now = Stopwatch.GetTimestamp();
+            // review of B140: all of this frame's start before its clock (the reading, the listeners) is in no frame's span
+            _hold.OutsideMs = (now - before) * 1000d / Stopwatch.Frequency;
             long heap = Profiler.GetMonoUsedSizeLong();
-            if (_frame >= 0) _lastFrameTicks = now - _frameStart;
+            if (_frame >= 0)
+            {
+                // what this frame did before its own clock (the reading, the listeners) is not the last frame's time
+                double span = (now - _frameStart - (now - before)) * 1000d / Stopwatch.Frequency;
+                double held = BoxHold.HoldMs(_lastHold, _hold, span);
+                _lastHoldTicks = held < BoxHold.LeastMs ? 0 : (long)(held * Stopwatch.Frequency / 1000d);
+                _lastFrameTicks = now - _frameStart - (now - before) - _lastHoldTicks;
+            }
             if (_window && _frame >= 0)
             {
                 // Heap growth outside the bracketed phases (input, the native frame, other loop steps).

@@ -4,10 +4,13 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using FFXU.Api;
 using FFXU.Interop;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Saves;
 using FFXU.Runtime.UI;
 using Unity.Profiling;
@@ -17,6 +20,7 @@ using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
 using UnityEngine.UIElements;
 using Debug = UnityEngine.Debug; // with System.Diagnostics imported for Stopwatch
+using KeptPng = FFXU.Runtime.UI.BugReportFiles.KeptPng; // a report's picture off the managed heap (lane B140)
 
 // In FFXU.Runtime, like StateOverlay: a FFXU.Runtime.Debug namespace would shadow UnityEngine's Debug for the whole runtime.
 namespace FFXU.Runtime
@@ -97,15 +101,17 @@ namespace FFXU.Runtime
         private const double DumpBudgetMs = 1.5;
         private Task<SaveEntry?>? _quick;
         private Task<(string File, string Thumbnail, string Text)?>? _lastSave;
-        private Task<byte[]?>? _map;
+        private Task<KeptPng?>? _map;
         // Lane B129: map still read-back deferred to the frame after DrawStill (as ReadShots does), avoiding same-frame GPU flushes.
-        private (int Frame, RenderTexture Texture, TaskCompletionSource<byte[]?> Done)? _mapRead;
+        private (int Frame, RenderTexture Texture, TaskCompletionSource<KeptPng?> Done)? _mapRead;
         internal static bool MapReadPending => Instance != null && Instance._mapRead.HasValue;
         /// <summary>Lane B129: an asynchronous GPU read-back is requested only on a frame after the target was drawn.</summary>
         internal static bool ReadyForReadback(int drawnFrame, int nowFrame) => nowFrame > drawnFrame;
         // pictures of the screen: each asked for in one frame (into a render texture) and read back in the next
-        private readonly List<(int Frame, RenderTexture Texture, TaskCompletionSource<byte[]?> Asked, bool Before)> _shots = new(2);
-        private Task<byte[]?>? _shot, _boxShot;
+        private readonly List<(int Frame, RenderTexture Texture, TaskCompletionSource<KeptPng?> Asked, bool Before, bool Warm)> _shots = new(2);
+        /// <summary>Lane B140: whether this run's first picture, thrown away, was taken (<see cref="Capture"/>).</summary>
+        private bool _shotWarmed;
+        private Task<KeptPng?>? _shot, _boxShot;
 
         private VisualElement? _layer, _box;
         private TextField? _input;
@@ -117,15 +123,36 @@ namespace FFXU.Runtime
         private string _testWhen = "field", _testText = SelfTestText;
         private double _testAt, _startedAt, _beganAt, _battleAt, _nextTap, _fieldAt, _menuAt, _cutsceneAt;
 
-        // the costs, for the checks: per frame, the main thread's work (minus its waits), the render thread and the GPU
+        // the costs, for the checks: per frame, the main thread's time (less its waits and the box's hold on it), the render
+        // thread and the GPU
         private ProfilerRecorder _main, _present, _fps, _render, _gpu;
         private bool _measuring;
         /// <summary>
-        /// The PC menu's trace is on (<c>--pc-menu-metrics --pc-menu-alloc-trace</c>): the frame after each of the report's own
-        /// frames gets a line with the player loop's systems that were slow in it.
+        /// The trace is on (<c>--pc-menu-alloc-trace</c>, in a run with <see cref="UI.PcMenuMeasurements"/>: the PC-menu bench
+        /// or <c>--pc-menu-metrics</c>): from the key to the toast, one line per frame of the report (<see cref="ReportTrace"/>).
         /// </summary>
         private readonly bool _trace = GameSettings.Flag("pc-menu-alloc-trace");
-        private readonly List<double> _work = new(256), _renderTimes = new(256), _gpuTimes = new(256);
+        /// <summary>One measured frame: the profiler's figures for it and the readings around it (<see cref="BoxHold"/>).</summary>
+        private struct FrameCost
+        {
+            /// <summary>The main thread's time in the frame as the profiler counts it (<c>Main Thread</c>), less its waits: the
+            /// frame limiter's, the present wait's. The box's hold on it (<see cref="BoxHold"/>) is taken out in
+            /// <see cref="MakeCosts"/>.</summary>
+            internal double Work;
+            /// <summary>
+            /// Read at the frame's start and at the next frame's by <see cref="UI.PcMenuMeasurements"/> (the bench,
+            /// <c>--pc-menu-metrics</c>): the frame's own bounds (<see cref="Bounded"/>).
+            /// </summary>
+            internal BoxHold.Reading Start, End;
+            /// <summary>
+            /// Review of B140: a frame without bounds (a run without <see cref="UI.PcMenuMeasurements"/>: normal play, the
+            /// report's own self-check) keeps its whole work. The readings a sample could take bound the next frame's head and
+            /// this one's tail, not this frame: a hold read there may be another frame's, and taking it out would hide work.
+            /// </summary>
+            internal bool Bounded => Start.Known && End.Known && End.Frame == Start.Frame + 1;
+        }
+        private readonly List<FrameCost> _frames = new(256);
+        private readonly List<double> _renderTimes = new(256), _gpuTimes = new(256);
         private const double HeavyMs = 20;
         private readonly List<string> _heavy = new(16), _stages = new(8);
         private int _keyFrame;
@@ -135,27 +162,30 @@ namespace FFXU.Runtime
             if (_measuring) _stages.Add(what + " +" + (Time.frameCount - _keyFrame));
         }
         /// <summary>
-        /// The frame after the key's, the box's first and the map's: the player loop's systems that took more than 0.5 ms in it.
-        /// <see cref="PcMenuMeasurements.SlowSystems"/> holds the previous frame's, and nothing (null) without the trace.
+        /// Lane B140: the frames of the report that got their player-loop systems, for the per-frame lines
+        /// (<see cref="ReportTrace"/>): the key's, the box's first and the map's, and any frame whose work is over
+        /// <see cref="ReportTrace.HeavyMs"/>. <see cref="PcMenuMeasurements.SlowSystems"/> holds the previous frame's.
         /// </summary>
-        private void TraceFrames()
+        private string? FrameSystems(double work)
         {
-            int frame = Time.frameCount;
-            if (frame == _keyFrame + 1) Trace("key");
-            else if (_shown && frame == _boxAt + 1) Trace("box");
-            else if (_mapAt >= 0 && frame == _mapAt + 1) Trace("map");
+            if (!_trace || UI.PcMenuMeasurements.Current is not { } m) return null;
+            int rel = Time.frameCount - 1 - _keyFrame;
+            bool named = rel == 0 || (_shown && rel == _boxAt - _keyFrame) || (_mapAt >= 0 && rel == _mapAt - _keyFrame);
+            return named || work > ReportTrace.HeavyMs ? m.SlowSystems("report frame +" + rel, 0.2) : null;
         }
-        private void Trace(string what)
-        {
-            if (UI.PcMenuMeasurements.Current?.SlowSystems("report " + what) is { } line) Debug.Log(line);
-        }
-        private double _gatherMs, _dumpMs, _boxMs, _submitMs, _doneMs, _keyFrameMs = -1, _longestMs;
+        private double _gatherMs, _dumpMs, _boxMs, _submitMs, _doneMs, _keyFrameMs = -1, _longestMs, _doneRawMs;
         private int _longestAt;
+        private bool _traceHooked;
+        // Lane B140: the kernel's files are opened by the first reading, taken in no measured frame
+        private bool _read;
 
         private const string SelfTestText = "Self-check of the bug report: nothing is wrong here. The dock flickers when the camera turns.";
         private const int TimeoutSeconds = 120;
 
-        /// <summary>What filing the last report cost, in ms of work (not the gaps between frames).</summary>
+        /// <summary>
+        /// What filing the last report cost, in ms of work (not the gaps between frames: neither the profiler's waits nor, lane
+        /// B140, the box's hold on a frame, <see cref="BoxHold"/>).
+        /// </summary>
         internal readonly struct Costs
         {
             internal readonly double Gather, Dump, KeyFrame, Box, Submit, Done, Longest, Mean, P95, P99,
@@ -165,12 +195,21 @@ namespace FFXU.Runtime
             internal readonly double Begin;
             internal readonly string Heavy, Stages, Detail;
             internal readonly int Frames;
+            /// <summary>
+            /// Lane B140: the largest hold the box put on one frame of the report and which frame (counted from the key), with
+            /// how many frames were held; and the profiler's figures before the holds were taken out: its longest frame, and the
+            /// toast's own span. <see cref="Longest"/>, <see cref="Done"/>, the mean and the percentiles count without them.
+            /// </summary>
+            internal readonly double Held, RawLongest, DoneRaw;
+            internal readonly int HeldAt, HeldFrames;
 
             internal Costs(double gather, double dump, double keyFrame, double box, double submit, double done,
-                List<double> work, List<double> render, List<double> gpu, double wall, double begin, string heavy, string stages, string detail)
+                List<double> work, List<double> render, List<double> gpu, double wall, double begin, string heavy, string stages, string detail,
+                double held, int heldAt, int heldFrames, double rawLongest, double doneRaw)
             {
                 Gather = gather; Dump = dump; KeyFrame = keyFrame; Box = box; Submit = submit; Done = done; Wall = wall;
                 Begin = begin; Heavy = heavy; Stages = stages; Detail = detail;
+                Held = held; HeldAt = heldAt; HeldFrames = heldFrames; RawLongest = rawLongest; DoneRaw = doneRaw;
                 Frames = work.Count;
                 Percentiles(work, out Mean, out P95, out P99, out Longest);
                 Percentiles(render, out RenderMean, out RenderP95, out RenderP99, out RenderLongest);
@@ -192,11 +231,15 @@ namespace FFXU.Runtime
 
             internal string Line() => string.Format(CultureInfo.InvariantCulture,
                 "main-thread work: the key's frame {0:F2} ms (gathering {1:F2}, the snapshot dump {2:F2}), the box's first frame {3:F2} ms, " +
-                "the submit frame {4:F2} ms, the toast's frame {5:F2} ms; over the {6} frames from the key to the toast: longest {7:F2} ms, " +
+                "the submit frame {4:F2} ms, the toast's frame {5:F2} ms; over the {6} frames from the key to the toast: longest {7:F2} ms{20}, " +
                 "mean {8:F3}, p95 {9:F3}, p99 {10:F3}; render thread mean {11:F3}, p95 {12:F3}, p99 {13:F3}, longest {14:F2} ms; " +
                 "GPU mean {15:F3}, p95 {16:F3}, p99 {17:F3}, longest {18:F2} ms; {19:F0} ms from the key to the toast",
                 KeyFrame, Gather, Dump, Box, Submit, Done, Frames, Math.Max(Longest, Done), Mean, P95, P99,
-                RenderMean, RenderP95, RenderP99, RenderLongest, GpuMean, GpuP95, GpuP99, GpuLongest, Wall)
+                RenderMean, RenderP95, RenderP99, RenderLongest, GpuMean, GpuP95, GpuP99, GpuLongest, Wall,
+                Held < BoxHold.LeastMs ? "" : string.Format(CultureInfo.InvariantCulture,
+                    " (the profiler's {0:F2} ms: the box's hold of up to {1:F2} ms taken out of {2} frame{3}{4})",
+                    Math.Max(RawLongest, DoneRaw), Held, HeldFrames, HeldFrames == 1 ? "" : "s",
+                    DoneRaw - Done >= BoxHold.LeastMs ? string.Format(CultureInfo.InvariantCulture, ", {0:F2} of it from the toast's", DoneRaw - Done) : ""))
                 + string.Format(CultureInfo.InvariantCulture,
                     "; the key's own work in its frame {0:F2} ms ({3}); the stages, in frames after the key: {1}; frames over 20 ms of work (frame: ms): {2}",
                     Begin, Stages.Length == 0 ? "-" : Stages, Heavy.Length == 0 ? "none" : Heavy, Detail);
@@ -214,6 +257,12 @@ namespace FFXU.Runtime
 
         private void Update()
         {
+            if (!_read) { _read = true; BoxHold.Take(); }
+            using (new ReportTrace.Span("report.update")) UpdateCore();
+        }
+
+        private void UpdateCore()
+        {
             if (_measuring) Sample();
             if (_warmUntil >= 0 && Time.frameCount >= _warmUntil) EndWarm();
             if (_shots.Count != 0) ReadShots();
@@ -226,6 +275,10 @@ namespace FFXU.Runtime
                 return;
             }
             if (!_warmed) Warm(game);
+            // Lane B140: the first picture of a run is taken here, in the game's first frames (long anyway), and thrown
+            // away. Taken first at the key instead, the engine waited in its graphics jobs three frames later on the windowed
+            // test box: 5.3-10 ms of the report's fourth frame, with nothing of the report in it (<see cref="Capture"/>).
+            if (!_shotWarmed) { _shotWarmed = true; _ = Capture(warm: true); }
             if (_state == State.Idle)
             {
                 if (!SelfEnding && ReadKey(host))
@@ -239,7 +292,6 @@ namespace FFXU.Runtime
                 return;
             }
             if (_state != State.Open) return;
-            if (_trace) TraceFrames();
             if (!_shown)
             {
                 // The box waits for its screenshot's read-back, to stay out of the picture of the frame before it. A read-back
@@ -254,6 +306,7 @@ namespace FFXU.Runtime
                 else if (_shotBlank && _shotTries < ShotTries)
                 {
                     _shotRead = false; _shotTries++;
+                    Discard(_shot); // review of B140: the dark picture is not written; its bytes are freed
                     _shot = Capture(true);
                     Stage("shot again");
                     return;
@@ -322,7 +375,7 @@ namespace FFXU.Runtime
         {
             for (int i = _shots.Count - 1; i >= 0; i--)
             {
-                var (_, texture, asked, _) = _shots[i];
+                var (_, texture, asked, _, _) = _shots[i];
                 asked.TrySetResult(null);
                 RenderTexture.ReleaseTemporary(texture);
             }
@@ -380,9 +433,38 @@ namespace FFXU.Runtime
         private static bool _described;
         private static void Warm(FfxGame game)
         {
-            if (!_described) { _described = true; _ = Describe(game); }
+            if (!_described)
+            {
+                _described = true;
+                _ = Describe(game);
+                // Lane B140: Mono compiles a method on its first call, and the report's are first called in its own frames: the
+                // key's frame was 7.0-8.4 ms on the windowed test box before this, 5.1-5.4 after. They are compiled here,
+                // without being called, in the game's first frames (long anyway); IL2CPP compiles ahead and needs none of it.
+#if !ENABLE_IL2CPP
+                long began = Stopwatch.GetTimestamp();
+                int compiled = UI.PcMenuJit.CompileType(typeof(BugReports), null);
+                if (GameSettings.Flag("pc-menu-alloc-trace"))
+                    Debug.Log($"ffx report trace: {compiled} of the report's methods precompiled in {Ms(Stopwatch.GetTimestamp() - began):F1} ms");
+                _ = WarmWaits();
+#endif
+            }
             Instance?.WarmBox();
         }
+
+#if !ENABLE_IL2CPP
+        /// <summary>
+        /// Lane B140: the report's waits (<see cref="Wait{T}"/>) are compiled for each type they are awaited with, and the first
+        /// report of a run did that in its own frames: 6 ms of the frame after the submit for the quick save's entry alone
+        /// on the windowed test box, and 3 more where its last save and its pictures were awaited. The three are awaited
+        /// here once, with tasks that end a moment later (so the whole of a wait runs), in the game's first frames.
+        /// </summary>
+        private static async Task WarmWaits()
+        {
+            await Wait(Task.Run(() => { Thread.Sleep(2); return (SaveEntry?)null; }), 5);
+            await Wait(Task.Run(() => { Thread.Sleep(2); return ((string File, string Thumbnail, string Text)?)null; }), 5);
+            await Wait(Task.Run(() => { Thread.Sleep(2); return (KeptPng?)null; }), 5);
+        }
+#endif
 
         /// <summary>
         /// The box is built and its field focused here, while the game loads its first room, and not when the key first comes: a
@@ -526,20 +608,28 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
-        /// A picture of the screen as this frame draws it, as PNG on a task: the frame is copied into a render texture at
+        /// A picture of the screen as this frame draws it, as PNG on a task (kept off the managed heap, lane B140:
+        /// <see cref="KeptPng"/>): the frame is copied into a render texture at
         /// its end and read back from there in the next frame, then encoded on a worker. Unity's own CaptureScreenshot has
         /// the main thread wait for the picture (30 ms at 1920×1080 on the test box); this has it do nothing of that. The
         /// task ends with null when the graphics API gives no asynchronous read-back or the picture did not arrive.
         /// <paramref name="before"/>: the picture of the frame before the box, whose read-back says whether it is dark
         /// (<see cref="Blank"/>).
         /// </summary>
-        private Task<byte[]?> Capture(bool before = false)
+        /// <remarks>
+        /// Lane B140: <paramref name="warm"/> is the first picture of a run, taken once the game is up and thrown away. It
+        /// makes the engine's first full-screen capture and read-back (its first targets of the screen's size) ones that no
+        /// report pays for. On the windowed test box the key's own first picture cost a wait of 5.3-10 ms three frames
+        /// later, in the engine's graphics jobs (<c>PreLateUpdate.EndGraphicsJobsAfterScriptUpdate</c>), on the hidden box
+        /// none; with the warm picture that wait did not come again (B140's runs).
+        /// </remarks>
+        private Task<KeptPng?> Capture(bool before = false, bool warm = false)
         {
-            var asked = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var asked = new TaskCompletionSource<KeptPng?>(TaskCreationOptions.RunContinuationsAsynchronously);
             if (!SystemInfo.supportsAsyncGPUReadback) { asked.SetResult(null); return asked.Task; }
             var texture = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
             ScreenCapture.CaptureScreenshotIntoRenderTexture(texture);
-            _shots.Add((Time.frameCount, texture, asked, before));
+            _shots.Add((Time.frameCount, texture, asked, before, warm));
             return asked.Task;
         }
 
@@ -548,7 +638,7 @@ namespace FFXU.Runtime
         {
             for (int i = _shots.Count - 1; i >= 0; i--)
             {
-                var (frame, texture, asked, before) = _shots[i];
+                var (frame, texture, asked, before, warm) = _shots[i];
                 if (Time.frameCount <= frame) continue;
                 _shots.RemoveAt(i);
                 if (asked.Task.IsCompleted) { RenderTexture.ReleaseTemporary(texture); continue; } // dropped on the way (Esc)
@@ -556,7 +646,10 @@ namespace FFXU.Runtime
                 bool flip = SystemInfo.graphicsUVStartsAtTop;
                 AsyncGPUReadback.Request(texture, 0, TextureFormat.RGBA32, result =>
                 {
+                    ReportTrace.Mark("report: screenshot read back");
                     RenderTexture.ReleaseTemporary(texture);
+                    // the warm picture is read back for the reading only: nothing is kept of it
+                    if (warm) { asked.TrySetResult(null); return; }
                     bool current = before && asked.Task == _shot; // the picture of the frame before the box still waited for
                     if (result.hasError) { if (current) _shotRead = true; asked.TrySetResult(null); return; }
                     var data = result.GetData<byte>();
@@ -565,13 +658,15 @@ namespace FFXU.Runtime
                     // the managed Boehm GC heap on the main thread (which could trigger a 15-25 ms stop-the-world pause).
                     var copy = new NativeArray<byte>(data.Length, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
                     NativeArray<byte>.Copy(data, copy);
+                    ReportTrace.Mark("report: screenshot read back", end: true);
                     _ = Task.Run(() =>
                     {
-                        byte[]? png = null;
+                        KeptPng? png = null;
                         try { png = PrepareAndEncodePng(copy, width, height, flip); }
                         catch (Exception error) { Debug.LogWarning($"ffx: report: a picture was not encoded ({error.Message})"); }
                         finally { copy.Dispose(); }
-                        asked.TrySetResult(png);
+                        ReportTrace.Mark(before ? "report: screenshot encoded" : "report: box picture encoded");
+                        if (!asked.TrySetResult(png)) png?.Dispose(); // dropped on the way (Esc): nobody will write it
                     });
                 });
             }
@@ -593,7 +688,19 @@ namespace FFXU.Runtime
         private void DropShot()
         {
             foreach (var shot in _shots) if (shot.Asked.Task == _shot) shot.Asked.TrySetResult(null);
+            Discard(_shot);
             _shot = null;
+        }
+
+        /// <summary>
+        /// Lane B140: a picture that will not be written after all (the box went; it came too late): its bytes are freed
+        /// when its task has ended, at once if it already has.
+        /// </summary>
+        private static void Discard(Task<KeptPng?>? picture)
+        {
+            if (picture == null) return;
+            picture.ContinueWith((Task<KeptPng?> t) => t.Result?.Dispose(), CancellationToken.None,
+                TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
         }
 
         /// <summary>The monsters, the party, whose command window is open (whose turn it is) and every battler's turn counter.</summary>
@@ -624,15 +731,20 @@ namespace FFXU.Runtime
         /// The room map still, drawn now and queued for asynchronous GPU read-back on the next frame (<see cref="ReadMap"/>),
         /// then encoded as PNG on a worker; null (the task, and its result) when the room has no map (a 2D room, a battle).
         /// </summary>
-        private Task<byte[]?>? MapPicture()
+        private Task<KeptPng?>? MapPicture()
         {
             // At the rail's own size when it is known (it is from the first frame on): the Esc menu's rail keeps the
             // still's targets at that size, so none are made here, and the rail's still is still where it was.
             var (across, down) = RoomMap.MapView.StillSize?.Invoke() ?? (0, 0);
             if (across < 8 || down < 8) (across, down) = (MapWidth, MapWidth * 9 / 16);
-            var map = RoomMap.MapView.Instance?.DrawStill(across, down, UI.Ui.Instance?.PanelScale ?? 1f);
+            RoomMap.MapView? view = RoomMap.MapView.Instance;
+            RenderTexture? map;
+            using (new ReportTrace.Span("report: room map drawn"))
+            {
+                map = view?.DrawStill(across, down, UI.Ui.Instance?.PanelScale ?? 1f);
+            }
             if (map == null) return null;
-            var done = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var done = new TaskCompletionSource<KeptPng?>(TaskCreationOptions.RunContinuationsAsynchronously);
             if (!SystemInfo.supportsAsyncGPUReadback) { done.SetResult(null); return done.Task; }
             DropMapRead();
             _mapRead = (Time.frameCount, map, done);
@@ -654,17 +766,19 @@ namespace FFXU.Runtime
             int width = map.width, height = map.height;
             AsyncGPUReadback.Request(map, 0, TextureFormat.RGBA32, result =>
             {
+                ReportTrace.Mark("report: map read back");
                 if (result.hasError) { done.TrySetResult(null); return; }
                 var data = result.GetData<byte>();
                 var copy = new NativeArray<byte>(data.Length, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
                 NativeArray<byte>.Copy(data, copy);
                 _ = Task.Run(() =>
                 {
-                    byte[]? png = null;
+                    KeptPng? png = null;
                     try { png = PrepareAndEncodePng(copy, width, height, flip: false); }
                     catch (Exception error) { Debug.LogWarning($"ffx: report: the room map was not encoded ({error.Message})"); }
                     finally { copy.Dispose(); }
-                    done.TrySetResult(png);
+                    ReportTrace.Mark("report: map encoded");
+                    if (!done.TrySetResult(png)) png?.Dispose(); // the box went: nobody will write it
                 });
             });
         }
@@ -674,7 +788,7 @@ namespace FFXU.Runtime
         /// bottom-up), forces opaque alpha, and PNG-encodes from unmanaged memory on a worker thread without touching
         /// the managed GC heap for the full RGBA frame buffer.
         /// </summary>
-        internal static byte[] PrepareAndEncodePng(NativeArray<byte> pixels, int width, int height, bool flip)
+        internal static KeptPng PrepareAndEncodePng(NativeArray<byte> pixels, int width, int height, bool flip)
         {
             if (flip && height > 1)
             {
@@ -691,14 +805,23 @@ namespace FFXU.Runtime
                 }
             }
             for (int j = 3; j < pixels.Length; j += 4) pixels[j] = 255;
-            using var encoded = ImageConversion.EncodeNativeArrayToPNG(
+            var encoded = ImageConversion.EncodeNativeArrayToPNG(
                 pixels, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, (uint)width, (uint)height);
-            return encoded.ToArray();
+            // Lane B140: into an array that lasts until the report is written (the encoder's is a job's) and that is not the
+            // managed heap: 3.8 MB at 1920×1080 there were the larger half of a report's allocations in its own frames
+            try
+            {
+                var kept = new NativeArray<byte>(encoded.Length, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+                NativeArray<byte>.Copy(encoded, kept);
+                return new KeptPng(kept);
+            }
+            finally { encoded.Dispose(); }
         }
 
         private void Show()
         {
             long t0 = Stopwatch.GetTimestamp();
+            using var shown = new ReportTrace.Span("report: box shown");
             if (_box == null && !Build()) { Cancel(); return; }
             if (UI.Ui.Instance?.Pause?.Layer is { } menu) UI.UiOrder.Settle(menu);
             _shown = true;
@@ -758,6 +881,7 @@ namespace FFXU.Runtime
             long t0 = Stopwatch.GetTimestamp();
             var d = _data;
             if (_state != State.Open || d == null) return;
+            using var submitted = new ReportTrace.Span("report: submit");
             d.Text = _input?.text.Trim() ?? "";
             if (GameHost.Instance is { } dumpHost) TickSnapshotDump(dumpHost, 0);
             Stage("submit");
@@ -785,6 +909,8 @@ namespace FFXU.Runtime
             if (_selfTest != 0) { Fail("the box was cancelled"); return; }
             DropShot(); // the folder is made only when the report is written: nothing is on disk yet
             DropMapRead();
+            Discard(_map);
+            _map = null;
             Debug.Log("ffx: report: cancelled; nothing is kept");
         }
 
@@ -812,13 +938,16 @@ namespace FFXU.Runtime
             var d = _data;
             if (d == null) return;
             string folder = await Task.Run(() => NewFolder(d)); // nothing is made until the report is written
+            ReportTrace.Mark("report: folder named");
             string? error = null;
+            KeptPng? map = null, shot = null; // written below, and freed in any case
             try
             {
                 SaveEntry? quick = null;
                 if (_quick != null)
                 {
                     var (ok, entry) = await Wait(_quick, QuickSaveSeconds);
+                    ReportTrace.Mark("report: quick save awaited");
                     quick = ok ? entry : null;
                     d.QuickSave = quick == null
                         ? "not made: the save was refused or did not finish (the game's own notice said why)"
@@ -826,18 +955,26 @@ namespace FFXU.Runtime
                 }
                 (string File, string Thumbnail, string Text)? last = null;
                 if (_lastSave != null) { var (ok, value) = await Wait(_lastSave, FileSeconds); last = ok ? value : null; }
+                ReportTrace.Mark("report: last save awaited");
                 d.LastSave = last == null ? "none found in the data folder"
                     : last.Value.Text + $" (a copy is in {BugReportFiles.LastSaveFolderLabel})";
-                byte[]? map = null;
                 if (_map != null)
                 {
                     var (ok, png) = await Wait(_map, FileSeconds);
+                    ReportTrace.Mark("report: map awaited");
                     map = ok ? png : null;
+                    if (!ok) Discard(_map);
                     if (map == null) d.MapMissing = "the room has a map, but its picture did not arrive";
                 }
                 d.HasMap = map != null;
-                byte[]? shot = null;
-                if (folder.Length != 0 && _shot != null) { var (ok, png) = await Wait(_shot, FileSeconds); shot = ok ? png : null; }
+                if (folder.Length != 0 && _shot != null)
+                {
+                    var (ok, png) = await Wait(_shot, FileSeconds);
+                    shot = ok ? png : null;
+                    if (!ok) Discard(_shot);
+                }
+                else Discard(_shot); // review of B140: no folder, nothing written; its bytes are freed
+                ReportTrace.Mark("report: screenshot awaited");
                 d.HasScreenshot = shot != null;
                 d.ScreenshotBlank = shot != null && _shotBlank;
                 if (!d.Named && GameHost.Instance is { Game: { } again, View: { Current: { } now } } && UI.Ui.Instance is { } ui)
@@ -851,9 +988,18 @@ namespace FFXU.Runtime
                 if (quick != null) AddSave(copies, BugReportFiles.QuickSaveFolder, quick.File, quick.Thumbnail);
                 if (last != null) AddSave(copies, BugReportFiles.LastSaveFolder, last.Value.File, last.Value.Thumbnail);
                 string log = Application.consoleLogPath;
-                error = await Task.Run(() => BugReportFiles.Write(folder, d, copies, shot, log, map));
+            ReportTrace.Mark("report: report text ready");
+                error = await Task.Run(() =>
+                {
+                    ReportTrace.Mark("report: writing began");
+                    string? failure = BugReportFiles.Write(folder, d, copies, shot, log, map);
+                    ReportTrace.Mark("report: writing ended");
+                    return failure;
+                });
             }
             catch (Exception exception) { error = exception.Message; }
+            finally { map?.Dispose(); shot?.Dispose(); }
+            ReportTrace.Mark("report: files written");
             Done(folder, error);
         }
 
@@ -867,7 +1013,11 @@ namespace FFXU.Runtime
 
         private void Done(string folder, string? error)
         {
+            // Lane B140: the kernel's reading comes first. A quota's hold can land while it is taken (18.5 ms of one run's
+            // toast frame): taken after the clock started, that hold was the toast's own time, with nothing to take out.
+            var begun = BoxHold.Take();
             long t0 = Stopwatch.GetTimestamp();
+            using var done = new ReportTrace.Span("report: toast");
             Stage("toast");
             LastFolder = folder;
             LastError = error ?? "";
@@ -882,9 +1032,13 @@ namespace FFXU.Runtime
                 Debug.LogError($"ffx: report: {shown} could not be finished: {error}");
                 UI.Ui.Instance?.Notice("The report could not be saved: " + error);
             }
-            _doneMs = Ms(Stopwatch.GetTimestamp() - t0);
+            // the toast's own span: of a frame's time only the box's hold is taken out here (it is not a whole frame)
+            _doneRawMs = Ms(Stopwatch.GetTimestamp() - t0);
+            double held = BoxHold.HoldMs(begun, BoxHold.Take(), _doneRawMs);
+            _doneMs = _doneRawMs - (held < BoxHold.LeastMs ? 0 : held);
             StopMeasuring();
             _state = State.Idle;
+            if (_trace) ReportTrace.Dump(_keyFrame); // the lines are written now, after the last frame was measured
             if (_selfTest != 0) SelfTestDone();
         }
 
@@ -950,9 +1104,15 @@ namespace FFXU.Runtime
         private void StartMeasuring()
         {
             if (_measuring) StopMeasuring();
-            _work.Clear(); _renderTimes.Clear(); _gpuTimes.Clear(); _heavy.Clear(); _stages.Clear();
-            _keyFrameMs = -1; _longestMs = 0; _longestAt = 0;
+            _frames.Clear(); _renderTimes.Clear(); _gpuTimes.Clear(); _heavy.Clear(); _stages.Clear();
+            _keyFrameMs = -1; _longestMs = 0; _longestAt = 0; _doneRawMs = 0;
             _keyFrame = Time.frameCount;
+            if (_trace)
+            {
+                // before the first sample: the counters of the frames to come, read at each frame's start
+                if (!_traceHooked) { UI.PcMenuMeasurements.FrameStarted += ReportTrace.FrameStart; _traceHooked = true; }
+                ReportTrace.Begin(_keyFrame);
+            }
             _main = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread");
             _present = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
             _fps = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "WaitForTargetFPS");
@@ -961,39 +1121,68 @@ namespace FFXU.Runtime
             _measuring = true;
         }
 
-        /// <summary>One frame's figures (the profiler's are the last frame's): the main thread's work without its waits.</summary>
+        /// <summary>One frame's figures (the profiler's are the last frame's): the main thread's time less its waits, and the
+        /// readings around the frame for the box's hold on it (<see cref="MakeCosts"/>): those of the player loop's first step
+        /// when the run has <see cref="UI.PcMenuMeasurements"/>, else those taken here. With the trace on
+        /// (<see cref="ReportTrace"/>), the frame's systems are taken here for its line.</summary>
         private void Sample()
         {
+            double present = Ms(_present), fps = Ms(_fps), render = Ms(_render), gpu = Ms(_gpu);
             if (_main.Valid && _main.LastValue > 0)
             {
-                double work = _main.LastValue * 1e-6;
-                if (_present.Valid && _present.LastValue > 0) work -= _present.LastValue * 1e-6;
-                if (_fps.Valid && _fps.LastValue > 0) work -= _fps.LastValue * 1e-6;
-                work = Math.Max(0, work);
-                _work.Add(work);
-                if (work > _longestMs) { _longestMs = work; _longestAt = Time.frameCount - 1 - _keyFrame; }
-                if (work > HeavyMs)
+                double work = Math.Max(0, _main.LastValue * 1e-6 - present - fps);
+                int rel = Time.frameCount - 1 - _keyFrame;
+                UI.PcMenuMeasurements? loop = UI.PcMenuMeasurements.Current;
+                _frames.Add(new FrameCost
                 {
-                    int rel = Time.frameCount - 1 - _keyFrame;
-                    _heavy.Add("+" + rel + ": " + work.ToString("F0", CultureInfo.InvariantCulture));
-                    if (_trace) Trace("heavy +" + rel);
-                }
+                    Work = work,
+                    Start = loop != null ? loop.LastHold : default, End = loop != null ? loop.NowHold : default,
+                });
+                if (work > _longestMs) { _longestMs = work; _longestAt = rel; }
+                if (work > HeavyMs) _heavy.Add("+" + rel + ": " + work.ToString("F0", CultureInfo.InvariantCulture));
                 if (_keyFrameMs < 0) _keyFrameMs = work;
+                if (_trace) ReportTrace.Sample(work, present, fps, render, gpu, FrameSystems(work));
             }
-            if (_render.Valid && _render.LastValue > 0) _renderTimes.Add(_render.LastValue * 1e-6);
-            if (_gpu.Valid && _gpu.LastValue > 0) _gpuTimes.Add(_gpu.LastValue * 1e-6);
+            if (render > 0) _renderTimes.Add(render);
+            if (gpu > 0) _gpuTimes.Add(gpu);
         }
+        private static double Ms(ProfilerRecorder r) => r.Valid && r.LastValue > 0 ? r.LastValue * 1e-6 : 0;
 
         private void StopMeasuring()
         {
             if (!_measuring) return;
             _measuring = false;
             _main.Dispose(); _present.Dispose(); _fps.Dispose(); _render.Dispose(); _gpu.Dispose();
-            LastCosts = new Costs(_gatherMs, _dumpMs, Math.Max(_keyFrameMs, 0), _boxMs, _submitMs, _doneMs,
-                _work, _renderTimes, _gpuTimes, (Time.realtimeSinceStartupAsDouble - _beganAt) * 1000, _beginMs,
-                string.Join(", ", _heavy), string.Join(", ", _stages),
+            LastCosts = MakeCosts();
+        }
+
+        /// <summary>
+        /// The report's costs, once the last frame was measured: each frame's time without the box's hold on it
+        /// (<see cref="FrameCost"/>, <see cref="BoxHold.HoldMs"/>); the profiler's own figures are kept beside them.
+        /// </summary>
+        private Costs MakeCosts()
+        {
+            var work = new List<double>(_frames.Count);
+            double held = 0, raw = 0;
+            int heldAt = 0, heldFrames = 0;
+            for (int i = 0; i < _frames.Count; i++)
+            {
+                FrameCost f = _frames[i];
+                double hold = f.Bounded ? BoxHold.HoldMs(f.Start, f.End, f.Work) : 0;
+                raw = Math.Max(raw, f.Work);
+                if (hold < BoxHold.LeastMs) hold = 0;
+                else
+                {
+                    heldFrames++;
+                    if (hold > held) { held = hold; heldAt = i; }
+                }
+                work.Add(Math.Max(0, f.Work - hold));
+            }
+            return new Costs(_gatherMs, _dumpMs, Math.Max(_keyFrameMs, 0), _boxMs, _submitMs, _doneMs, work, _renderTimes, _gpuTimes,
+                (Time.realtimeSinceStartupAsDouble - _beganAt) * 1000, _beginMs, string.Join(", ", _heavy), string.Join(", ", _stages),
                 string.Format(CultureInfo.InvariantCulture, "the place's name {0:F2}, the actors {1:F2}, the snapshot dump {2:F2}, the hold {3:F2}; the room's map, drawn once the box is up, {4:F2}; the longest frame +{5} ({6:F2} ms)",
-                    _placeMs, _actorsMs, _dumpMs, _holdMs, _stillMs, _longestAt, _longestMs));
+                    _placeMs, _actorsMs, _dumpMs, _holdMs, _stillMs, _longestAt, _longestMs),
+                held, heldAt, heldFrames, raw, _doneRawMs);
         }
 
         // ---- the self-check -----------------------------------------------------------------------------------------------
@@ -1102,11 +1291,12 @@ namespace FFXU.Runtime
 
         private void SelfTestDone()
         {
-            if (_boxShot is { IsCompletedSuccessfully: true } box && box.Result != null)
+            if (_boxShot is { IsCompletedSuccessfully: true } box && box.Result is { } picture)
             {
-                try { File.WriteAllBytes(Path.Combine(Paths.Data, $"bug-report-box-{_testWhen}.png"), box.Result); }
+                try { picture.WriteTo(Path.Combine(Paths.Data, $"bug-report-box-{_testWhen}.png")); }
                 catch (IOException) { }
             }
+            Discard(_boxShot); // written or not, its bytes are freed
             _boxShot = null;
             var d = _data;
             bool ok = LastError.Length == 0 && d != null && d.HasScreenshot;
@@ -1155,5 +1345,573 @@ namespace FFXU.Runtime
             enabled = false;
             Application.Quit(1);
         }
+    }
+
+    /// <summary>
+    /// Lane B140: what the box took from a frame: the time the player's threads were kept off the processors. A run the tools
+    /// start sits in a control group with a CPU quota (400% on the hidden boxes), and the player asks for more (measured: 5-7
+    /// cores while the Besaid field runs uncapped, 2-3 of them in the engine's job workers), so most quota periods end with the
+    /// kernel holding every thread of the player until the next period begins, for 14-40 ms. Whichever frame is running then is
+    /// that much longer with no work in it. That, not the report, was the 20 ms bug-report frame of release 089: its main thread
+    /// had 1-4 ms of CPU time in a 17-24 ms frame, waiting for job workers that were held too.
+    /// <para>Two readings bound a span, and the kernel's own account says how much of it was a hold. The group's
+    /// <c>cpu.pressure</c> "full" line counts the time every runnable task of the group was kept off a processor at once, which
+    /// is what a quota's hold is; the calling thread's clock (<c>CLOCK_THREAD_CPUTIME_ID</c>) counts how long the main thread
+    /// itself ran. The hold on a span is that stall, never more than the main thread's own time off a processor
+    /// (<see cref="HoldMs"/>): work is never taken below what the main thread ran, and a frame that worked (a collection, a
+    /// blocking write) keeps all of it.</para>
+    /// <para>Review of B140: not the "some" line. It counts time any one task of the group waited, also while the others ran:
+    /// a main thread waiting for job workers that do real work on fewer processors than they want is "some" stall for the
+    /// whole wait (measured on this kernel: frames of 16 ms of real job work, nothing held, came out at 1.3-2.4 ms with it,
+    /// and at their 16 ms with "full"). Under a quota's hold both lines grow alike.</para>
+    /// <para>Linux only, from the main thread only (one buffer), and only in a control group with a CPU quota (its own
+    /// <c>cpu.max</c> or a parent's): without one nothing can hold a frame that way, so no reading is taken at all and the hold
+    /// is exactly 0 (a player's own machine, Windows, macOS, a box without the files). Nothing here allocates after the first
+    /// reading, which finds the kernel's files: a reading is one clock call and one read of a sysfs file.</para>
+    /// </summary>
+    internal static class BoxHold
+    {
+        /// <summary>
+        /// A reading: the group's stall time so far in microseconds (<c>cpu.pressure</c>, "full"), the calling thread's CPU time
+        /// so far in nanoseconds, and the frame it was taken in.
+        /// </summary>
+        internal struct Reading
+        {
+            internal long StallUs, ThreadNs;
+            internal int Frame;
+            /// <summary>The kernel's figures could be read (Linux, a CPU quota, control groups of version 2 with pressure
+            /// accounting).</summary>
+            internal bool Known;
+            /// <summary>
+            /// The time around the reading that is in no measured span (ms): the reading's own, and what its caller does next
+            /// before its clock starts. A hold that lands there is in the stall's count and not in the span: it is not taken
+            /// out of the span (<see cref="HoldMs"/>).
+            /// </summary>
+            internal double OutsideMs;
+        }
+
+        /// <summary>
+        /// A hold under this many ms is left in a frame's work. Between a quota's holds the run's threads wait a few hundredths
+        /// or tenths of a ms for a processor in any frame (measured: 0.00-0.29 ms), which the figures of a quiet box never had:
+        /// they stay as they were, and only a real hold is taken out.
+        /// </summary>
+        internal const double LeastMs = 1;
+
+        // Linux's struct timespec, and the clock of the calling thread's own CPU time (x86-64, aarch64)
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Timespec
+        {
+            public long Seconds, Nanoseconds;
+        }
+        private const int ThreadClock = 3, ReadOnly = 0;
+        [DllImport("libc.so.6", EntryPoint = "clock_gettime")]
+        private static extern int ClockGetTime(int clock, out Timespec time);
+        [DllImport("libc.so.6", EntryPoint = "open")]
+        private static extern int OpenFile(string path, int flags);
+        [DllImport("libc.so.6", EntryPoint = "read")]
+        private static extern IntPtr ReadFile(int fd, byte[] buffer, IntPtr count);
+        [DllImport("libc.so.6", EntryPoint = "close")]
+        private static extern int CloseFile(int fd);
+
+        private static string? _group; // the run's control group under /sys/fs/cgroup, or null when it cannot be read
+        private static string? _pressure; // its cpu.pressure, when the group or a parent has a CPU quota; else null
+        private static int _tried; // 0 not yet, 1 yes, -1 not on this platform
+        private static readonly byte[] _text = new byte[512];
+
+        /// <summary>
+        /// The kernel's figures now. From the main thread only. The first reading finds the control group's files
+        /// (<c>/proc/self/cgroup</c> names the group): it allocates a little, so it is taken before any frame is measured.
+        /// Without a CPU quota on the group this returns at once with nothing read.
+        /// </summary>
+        internal static Reading Take()
+        {
+            var reading = new Reading { Frame = Time.frameCount };
+            if (_tried == 0) Open();
+            if (_pressure == null) return reading;
+            long began = Stopwatch.GetTimestamp();
+            if (ClockGetTime(ThreadClock, out Timespec now) == 0)
+                reading.ThreadNs = now.Seconds * 1_000_000_000L + now.Nanoseconds;
+            int n = Read(_pressure, _text);
+            reading.OutsideMs = (Stopwatch.GetTimestamp() - began) * 1000d / Stopwatch.Frequency;
+            long total = n < 0 ? -1 : FullTotal(_text, n);
+            if (total < 0) return reading;
+            reading.StallUs = total;
+            reading.Known = true;
+            return reading;
+        }
+
+        /// <summary>
+        /// The "full" line's total in a <c>cpu.pressure</c> file's first <paramref name="n"/> bytes, in microseconds
+        /// ("full avg10=0.00 avg60=0.00 avg300=0.00 total=123456"), or -1 when there is none.
+        /// </summary>
+        internal static long FullTotal(byte[] text, int n)
+        {
+            for (int i = 0; i < n;)
+            {
+                int end = i;
+                while (end < n && text[end] != (byte)'\n') end++;
+                if (Same(text, "full ", i, end))
+                    for (int k = i; k < end; k++)
+                        if (Same(text, "total=", k, end)) return Number(text, k + 6, end);
+                i = end + 1;
+            }
+            return -1;
+        }
+
+        /// <summary>
+        /// The hold on the span from <paramref name="from"/> to <paramref name="to"/> (ms): the stall between the two readings
+        /// less the time around them that is in no span (<see cref="Reading.OutsideMs"/>: a hold that landed there is not the
+        /// span's), and never more than the span's time (<paramref name="timeMs"/>, the main thread's work less its own waits)
+        /// less the main thread's CPU time between the readings. 0 where the kernel's figures were not read.
+        /// </summary>
+        internal static double HoldMs(Reading from, Reading to, double timeMs)
+        {
+            if (!from.Known || !to.Known || to.StallUs < from.StallUs) return 0;
+            double stall = (to.StallUs - from.StallUs) / 1000d - from.OutsideMs - to.OutsideMs;
+            if (to.ThreadNs > from.ThreadNs) timeMs -= (to.ThreadNs - from.ThreadNs) / 1e6;
+            return Math.Max(0, Math.Min(stall, timeMs));
+        }
+
+        /// <summary>
+        /// The run's control group, <c>/sys/fs/cgroup/…</c> (control groups of version 2), or null: its <c>cpu.stat</c> and
+        /// <c>cpu.pressure</c> are read for the kernel's account of the run.
+        /// </summary>
+        internal static string? Group() => _tried == 0 ? Open() : _tried == 1 ? _group : null;
+
+        private static string? Open()
+        {
+            _tried = Application.platform is RuntimePlatform.LinuxPlayer or RuntimePlatform.LinuxEditor ? 1 : -1;
+            if (_tried != 1) return null;
+            try
+            {
+                // "0::/user.slice/…/run-1234.scope": the group's files are under /sys/fs/cgroup at that path
+                foreach (string line in File.ReadAllLines("/proc/self/cgroup"))
+                {
+                    int at = line.IndexOf("::/", StringComparison.Ordinal);
+                    if (at < 0) continue;
+                    string group = "/sys/fs/cgroup" + line.Substring(at + 2);
+                    if (!File.Exists(group + "/cpu.pressure")) continue;
+                    _group = group;
+                    if (Limited("/sys/fs/cgroup", line.Substring(at + 2))) _pressure = group + "/cpu.pressure";
+                    return _group;
+                }
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+            _tried = -1;
+            return null;
+        }
+
+        /// <summary>
+        /// Whether the group at <paramref name="path"/> under <paramref name="root"/>, or one of its parents, has a CPU quota:
+        /// a <c>cpu.max</c> whose first figure is not "max".
+        /// </summary>
+        internal static bool Limited(string root, string path)
+        {
+            string relative = path.Trim('/');
+            while (true)
+            {
+                string file = Path.Combine(root, relative, "cpu.max");
+                if (File.Exists(file))
+                {
+                    string text = File.ReadAllText(file).Trim();
+                    int space = text.IndexOf(' ');
+                    string quota = space < 0 ? text : text.Substring(0, space);
+                    if (quota.Length != 0 && quota != "max") return true;
+                }
+                if (relative.Length == 0) return false;
+                int slash = relative.LastIndexOf('/');
+                relative = slash < 0 ? "" : relative.Substring(0, slash);
+            }
+        }
+
+        /// <summary>A small text file read whole (at most the buffer's size), its bytes, or -1. The buffer is the caller's, for
+        /// the main thread only.</summary>
+        internal static int Read(string path, byte[] into)
+        {
+            int fd = OpenFile(path, ReadOnly);
+            if (fd < 0) return -1;
+            try { return (int)ReadFile(fd, into, (IntPtr)into.Length); }
+            finally { CloseFile(fd); }
+        }
+
+        /// <summary>Whether <paramref name="buffer"/> holds <paramref name="text"/> from <paramref name="at"/> on, before
+        /// <paramref name="end"/>.</summary>
+        private static bool Same(byte[] buffer, string text, int at, int end)
+        {
+            if (end - at < text.Length) return false;
+            for (int i = 0; i < text.Length; i++) if (buffer[at + i] != text[i]) return false;
+            return true;
+        }
+        /// <summary>The digits from <paramref name="at"/> up to <paramref name="end"/>: a negative number when there are none,
+        /// or something else is among them.</summary>
+        private static long Number(byte[] buffer, int at, int end)
+        {
+            if (at >= end) return -1;
+            long value = 0;
+            for (int k = at; k < end; k++)
+            {
+                int digit = buffer[k] - '0';
+                if ((uint)digit > 9) return -1;
+                value = value * 10 + digit;
+            }
+            return value;
+        }
+    }
+
+    /// <summary>
+    /// Lane B140 (diagnostic, <c>--pc-menu-alloc-trace</c>, in a run with <see cref="UI.PcMenuMeasurements"/>: the PC-menu bench
+    /// or <c>--pc-menu-metrics</c>): what each frame of a bug report was made of, from the key to the toast. One line per frame,
+    /// written once the toast is up: the main thread's work as the profiler counts it (<see cref="BugReports.Sample"/>) and, over
+    /// the same frame, the main thread's own CPU time (<see cref="BoxHold"/>) with what it waited for or was denied
+    /// (<c>getrusage</c> for the thread: voluntary and involuntary switches, page faults), the box's hold on it, the collector's
+    /// figures (Boehm's count of collections and the time it spent in its full ones, the bytes allocated), the run's control
+    /// group (its CPU time; with a CPU quota, how often the quota ran out) and FFXU's own marks (<see cref="Mark"/>): when each
+    /// of the report's stages ran in the frame and how long it took. A frame of the report that was heavy (<see cref="HeavyMs"/>,
+    /// and the key's, the box's first and the map's whatever their work) also lists the player loop's systems that took time in it.
+    /// <para>So the line tells a frame that worked from one that was held: a long frame whose CPU time is as long did work (its
+    /// systems say where), one with a collection in it paid the collector's pause, and one that is long with little CPU time and
+    /// a box hold as long was kept off the processors (the kernel's CPU quota on the run's control group, or the box's load:
+    /// what subtracting the profiler's waits cannot see).</para>
+    /// <para>Nothing here allocates while frames are measured: the figures go into fixed arrays and are written by
+    /// <see cref="Dump"/> after the toast. Off without the flag: <see cref="Mark"/> and <see cref="Span"/> then do nothing.</para>
+    /// </summary>
+    internal static class ReportTrace
+    {
+        /// <summary>A frame of the report whose work is over this gets the player loop's systems in its line.</summary>
+        internal const double HeavyMs = 8;
+        private const int MaxFrames = 1024, MaxMarks = 4096, RusageThread = 1;
+
+        /// <summary>Read at each frame's start: a frame's figures are the difference to the frame before it.</summary>
+        internal struct Counters
+        {
+            internal long Ticks;
+            /// <summary>The kernel's account of the box (<see cref="BoxHold"/>): the main thread's own CPU time and the run's
+            /// stall time so far.</summary>
+            internal BoxHold.Reading Hold;
+            /// <summary>Switches: voluntary (it waited for something) and involuntary (it was taken off the processor).</summary>
+            internal int Vcsw, Ivcsw;
+            internal long MinFlt, MajFlt;
+            /// <summary>Boehm's number of collections so far, and the nanoseconds it spent in its full ones.</summary>
+            internal ulong GcNo, GcNs;
+            internal bool GcKnown;
+            /// <summary>Every thread's managed allocations so far (<see cref="AllocCounter"/>).</summary>
+            internal long Alloc;
+            /// <summary>The whole player's CPU time so far (every thread), in microseconds.</summary>
+            internal long AllCpuUs;
+            /// <summary>The run's control group (a run started through the tools has a CPU quota): its CPU time so far, and the
+            /// kernel's throttling of it: how often the quota ran out and for how long all of the player's threads were then held
+            /// off the processors until the period ended.</summary>
+            internal long GroupCpuUs, ThrottledUs;
+            internal int Throttled, Periods;
+            internal bool GroupKnown;
+        }
+
+        // Linux x86-64's struct rusage as the kernel fills it (the C library's has unused room after it)
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RUsage
+        {
+            public long UtimeS, UtimeUs, StimeS, StimeUs, MaxRss, IxRss, IdRss, IsRss, MinFlt, MajFlt, NSwap, InBlock, OuBlock,
+                MsgSnd, MsgRcv, NSignals, NVcsw, Nivcsw;
+        }
+        [DllImport("libc.so.6", EntryPoint = "getrusage")]
+        private static extern int GetRUsage(int who, out RUsage usage);
+        private const int RusageSelf = 0;
+        private static string? _groupStat; // the control group's cpu.stat, or "" when it cannot be read
+        private static readonly byte[] _statText = new byte[1024];
+#if UNITY_EDITOR || !ENABLE_IL2CPP
+        // The Mono player's and the editor's collector (AllocCounter reads the same library). IL2CPP's Boehm is inside its own
+        // library: the collector's figures are not read there (the line says so).
+        [DllImport("libmonobdwgc-2.0.so", EntryPoint = "GC_get_gc_no")]
+        private static extern ulong GcNo();
+        [DllImport("libmonobdwgc-2.0.so", EntryPoint = "GC_get_full_gc_total_time")]
+        private static extern ulong GcFullNs();
+        [DllImport("libmonobdwgc-2.0.so", EntryPoint = "GC_get_heap_size")]
+        private static extern ulong GcHeapSize();
+        [DllImport("libmonobdwgc-2.0.so", EntryPoint = "GC_get_bytes_since_gc")]
+        private static extern ulong GcBytesSince();
+        [DllImport("libmonobdwgc-2.0.so", EntryPoint = "GC_get_min_bytes_allocd")]
+        private static extern ulong GcMinBytes();
+#endif
+        private static int _usage, _gc; // 0 not tried, 1 read, -1 not on this platform
+
+        private static readonly Counters[] _counters = new Counters[MaxFrames];
+        private static readonly double[] _work = new double[MaxFrames], _present = new double[MaxFrames], _fps = new double[MaxFrames],
+            _render = new double[MaxFrames], _gpu = new double[MaxFrames];
+        private static readonly string?[] _systems = new string?[MaxFrames];
+        private static int _frames;
+        private static int _active; // 1 from Begin to Dump: the only time marks and samples are kept
+        private static int _mainThread, _frame;
+
+        private struct TraceMark
+        {
+            internal long At;
+            internal int Frame, Name; // Name: index * 2, +1 for a span's end
+            internal bool Worker;
+        }
+        private static readonly TraceMark[] _marks = new TraceMark[MaxMarks];
+        private static int _marksUsed;
+        private static string[] _names = new string[64];
+        private static int _nameCount;
+        private static readonly object NameLock = new();
+
+        /// <summary>
+        /// A named point in the frame's work, with the time it came. Two with one name, <paramref name="end"/> false then true,
+        /// are a span (<see cref="Span"/>). May be called from a worker: the line shows those with <c>[w]</c>.
+        /// </summary>
+        internal static void Mark(string what, bool end = false)
+        {
+            if (Volatile.Read(ref _active) != 1) return;
+            int slot = Interlocked.Increment(ref _marksUsed) - 1;
+            if (slot < 0 || slot >= MaxMarks) return;
+            _marks[slot] = new TraceMark
+            {
+                At = Stopwatch.GetTimestamp(), Frame = Volatile.Read(ref _frame), Name = NameOf(what) * 2 + (end ? 1 : 0),
+                Worker = Environment.CurrentManagedThreadId != Volatile.Read(ref _mainThread),
+            };
+        }
+
+        /// <summary>The code it encloses, from its start to its end (<c>using (new ReportTrace.Span("name")) {...}</c>).</summary>
+        internal readonly struct Span : IDisposable
+        {
+            private readonly string _name;
+            internal Span(string name)
+            {
+                _name = name;
+                Mark(name);
+            }
+            public void Dispose() => Mark(_name, true);
+        }
+
+        private static int NameOf(string what)
+        {
+            var names = _names;
+            int n = Volatile.Read(ref _nameCount);
+            for (int i = 0; i < n; i++) if (names[i] == what) return i;
+            lock (NameLock)
+            {
+                n = _nameCount;
+                for (int i = 0; i < n; i++) if (_names[i] == what) return i;
+                if (n == _names.Length) { var bigger = new string[n * 2]; Array.Copy(_names, bigger, n); _names = bigger; }
+                _names[n] = what;
+                Volatile.Write(ref _nameCount, n + 1);
+                return n;
+            }
+        }
+
+        /// <summary>The key's frame: the report is being filed, and nothing is kept from before it.</summary>
+        internal static void Begin(int keyFrame)
+        {
+            _frames = 0; _marksUsed = 0;
+            Array.Clear(_systems, 0, MaxFrames);
+            _mainThread = Environment.CurrentManagedThreadId;
+            Volatile.Write(ref _frame, keyFrame);
+            Volatile.Write(ref _active, 1);
+        }
+
+        /// <summary>At each frame's start (the first step of the player loop, through <see cref="PcMenuMeasurements"/>).</summary>
+        internal static void FrameStart()
+        {
+            if (Volatile.Read(ref _active) != 1 || _frames >= MaxFrames) return;
+            // called from the loop's first step, right after PcMenuMeasurements took the frame's reading of the box
+            var c = new Counters { Ticks = Stopwatch.GetTimestamp(), Hold = UI.PcMenuMeasurements.Current?.NowHold ?? default, Alloc = AllocCounter.TotalBytes() };
+            ReadUsage(ref c);
+            ReadGc(ref c);
+            if (_usage == 1 && GetRUsage(RusageSelf, out RUsage all) == 0) c.AllCpuUs = (all.UtimeS + all.StimeS) * 1_000_000L + all.UtimeUs + all.StimeUs;
+            ReadGroup(ref c);
+            _counters[_frames++] = c;
+        }
+
+        /// <summary>The control group's figures, from its <c>cpu.stat</c> (<see cref="BoxHold.Group"/> names it).</summary>
+        private static void ReadGroup(ref Counters c)
+        {
+            if (_groupStat == null)
+            {
+                _groupStat = "";
+                string? group = BoxHold.Group();
+                if (group != null && File.Exists(group + "/cpu.stat")) _groupStat = group + "/cpu.stat";
+            }
+            if (_groupStat.Length == 0) return;
+            int n = BoxHold.Read(_groupStat, _statText);
+            if (n < 0) return;
+            long cpu = 0, throttledUs = 0;
+            int throttled = 0, periods = 0;
+            // usage_usec N, nr_periods N, nr_throttled N, throttled_usec N, then newer kernels' lines
+            for (int i = 0; i < n;)
+            {
+                int end = i;
+                while (end < n && _statText[end] != (byte)'\n') end++;
+                int colon = i;
+                while (colon < end && _statText[colon] != ' ') colon++;
+                long value = 0;
+                for (int k = colon + 1; k < end; k++)
+                {
+                    int digit = _statText[k] - '0';
+                    if ((uint)digit > 9) { value = -1; break; }
+                    value = value * 10 + digit;
+                }
+                if (value >= 0)
+                {
+                    if (Matches("usage_usec", i, colon)) cpu = value;
+                    else if (Matches("nr_periods", i, colon)) periods = (int)value;
+                    else if (Matches("nr_throttled", i, colon)) throttled = (int)value;
+                    else if (Matches("throttled_usec", i, colon)) throttledUs = value;
+                }
+                i = end + 1;
+            }
+            c.GroupCpuUs = cpu; c.Throttled = throttled; c.ThrottledUs = throttledUs; c.Periods = periods; c.GroupKnown = true;
+        }
+
+        private static bool Matches(string name, int at, int end)
+        {
+            if (end - at != name.Length) return false;
+            for (int i = 0; i < name.Length; i++) if (_statText[at + i] != name[i]) return false;
+            return true;
+        }
+
+        /// <summary>The frame that just ended, as the profiler counted it (<see cref="BugReports.Sample"/>), with its systems.</summary>
+        internal static void Sample(double work, double present, double fps, double render, double gpu, string? systems)
+        {
+            if (Volatile.Read(ref _active) != 1 || _frames == 0 || _frames >= MaxFrames) return;
+            // Sample comes after FrameStart in the same frame: counters[i] end the frame that work[i - 1] describes
+            int i = _frames - 1;
+            _work[i] = work; _present[i] = present; _fps[i] = fps; _render[i] = render; _gpu[i] = gpu;
+            _systems[i] = systems;
+            Volatile.Write(ref _frame, Time.frameCount);
+        }
+
+        private static void ReadUsage(ref Counters c)
+        {
+            if (_usage == 0)
+            {
+                try
+                {
+                    _usage = Application.platform is RuntimePlatform.LinuxPlayer or RuntimePlatform.LinuxEditor && GetRUsage(RusageThread, out _) == 0 ? 1 : -1;
+                }
+                catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException) { _usage = -1; }
+            }
+            if (_usage != 1) return;
+            if (GetRUsage(RusageThread, out RUsage r) != 0) return;
+            c.Vcsw = (int)r.NVcsw; c.Ivcsw = (int)r.Nivcsw;
+            c.MinFlt = r.MinFlt; c.MajFlt = r.MajFlt;
+        }
+
+        private static void ReadGc(ref Counters c)
+        {
+            if (_gc == 0)
+            {
+#if UNITY_EDITOR || !ENABLE_IL2CPP
+                try { GcNo(); GcFullNs(); _gc = 1; }
+                catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException) { _gc = -1; }
+#else
+                _gc = -1;
+#endif
+            }
+            if (_gc != 1) return;
+#if UNITY_EDITOR || !ENABLE_IL2CPP
+            c.GcNo = GcNo(); c.GcNs = GcFullNs(); c.GcKnown = true;
+#endif
+        }
+
+        /// <summary>
+        /// The lines, after the last frame was measured: one for the collector's state at the key, one per frame of the report
+        /// (the last: from its start to the toast), each with the marks that fell in it.
+        /// </summary>
+        internal static void Dump(int keyFrame)
+        {
+            Volatile.Write(ref _active, 0);
+            int frames = _frames, marks = Math.Min(Volatile.Read(ref _marksUsed), MaxMarks);
+            if (frames < 2) return;
+            var c = CultureInfo.InvariantCulture;
+            double tickMs = 1000d / Stopwatch.Frequency;
+            var b = new StringBuilder(1600);
+            b.Append("ffx report trace: key at frame ").Append(keyFrame).Append(", ").Append(frames - 1).Append(" frames to the toast;");
+#if UNITY_EDITOR || !ENABLE_IL2CPP
+            if (_gc == 1)
+            {
+                try
+                {
+                    b.Append(" at the key the collector's heap was ").Append(GcHeapSize() / 1024).Append(" KB, with ")
+                        .Append(GcBytesSince() / 1024).Append(" KB allocated since its last collection and its next due after ")
+                        .Append(GcMinBytes() / 1024).Append(" KB");
+                }
+                catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException) { }
+            }
+#endif
+            if (_counters[0].GroupKnown)
+            {
+                try
+                {
+                    string quota = File.ReadAllText(Path.Combine(Path.GetDirectoryName(_groupStat)!, "cpu.max")).Trim().Replace(' ', '/');
+                    b.Append("; the run's control group ").Append(Path.GetFileName(Path.GetDirectoryName(_groupStat)))
+                        .Append(": cpu.max ").Append(quota).Append(" (max/period, microseconds), ")
+                        .Append("periods so far ").Append(_counters[0].Periods).Append(", throttled so far ").Append(_counters[0].Throttled)
+                        .Append(" times for ").Append(F(_counters[0].ThrottledUs / 1000d, 0)).Append(" ms (the kernel sums it over its processors)");
+                }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+            }
+            Debug.Log(b.ToString());
+            // the toast's frame has no whole-frame figures (it ends at the toast): its span and marks end there
+            var end = new Counters { Ticks = Stopwatch.GetTimestamp(), Hold = BoxHold.Take() };
+            ReadUsage(ref end); ReadGc(ref end);
+            if (_usage == 1 && GetRUsage(RusageSelf, out RUsage allEnd) == 0)
+                end.AllCpuUs = (allEnd.UtimeS + allEnd.StimeS) * 1_000_000L + allEnd.UtimeUs + allEnd.StimeUs;
+            ReadGroup(ref end);
+            if (AllocCounter.Available) end.Alloc = AllocCounter.TotalBytes();
+            // by time: two threads' marks can come in out of order
+            for (int i = 1; i < marks; i++)
+            {
+                TraceMark m = _marks[i]; int j = i - 1;
+                while (j >= 0 && _marks[j].At > m.At) { _marks[j + 1] = _marks[j]; j--; }
+                _marks[j + 1] = m;
+            }
+            int mark = 0;
+            for (int r = 1; r < frames; r++)
+            {
+                bool whole = r < frames - 1;
+                Counters a = _counters[r - 1], x = whole ? _counters[r] : end;
+                double span = (x.Ticks - a.Ticks) * tickMs;
+                b.Clear();
+                if (whole)
+                    b.Append("ffx report frame +").Append(r).Append(": work ").Append(F(_work[r], 2)).Append(" ms (waits: present ")
+                        .Append(F(_present[r], 2)).Append(", frame limit ").Append(F(_fps[r], 2)).Append("; render thread ")
+                        .Append(F(_render[r], 2)).Append(", GPU ").Append(F(_gpu[r], 2)).Append("); span ");
+                else b.Append("ffx report frame +").Append(r).Append(" (the toast's frame, to the toast; no whole-frame figures): span ");
+                b.Append(F(span, 2)).Append(" ms");
+                if (x.Hold.ThreadNs > a.Hold.ThreadNs)
+                    b.Append(", main-thread CPU ").Append(F((x.Hold.ThreadNs - a.Hold.ThreadNs) / 1e6, 2))
+                        .Append(", switches ").Append(x.Vcsw - a.Vcsw).Append(" voluntary, ").Append(x.Ivcsw - a.Ivcsw)
+                        .Append(" involuntary, page faults +").Append(x.MinFlt - a.MinFlt).Append(" / +").Append(x.MajFlt - a.MajFlt);
+                else b.Append(", main-thread CPU not read on this platform");
+                if (x.Hold.Known && a.Hold.Known && x.Hold.StallUs >= a.Hold.StallUs)
+                    b.Append("; the box's hold ").Append(F(BoxHold.HoldMs(a.Hold, x.Hold, whole ? _work[r] : span), 2))
+                        .Append(" ms (the group's tasks stalled ").Append(F((x.Hold.StallUs - a.Hold.StallUs) / 1000d, 2))
+                        .Append(" ms with nothing of it running)");
+                if (x.GcKnown && a.GcKnown)
+                    b.Append("; collector: ").Append(x.GcNo - a.GcNo).Append(" collections, ").Append(F((x.GcNs - a.GcNs) / 1e6, 2)).Append(" ms in them");
+                else b.Append("; collector: not read");
+                if (x.Alloc >= 0 && a.Alloc >= 0) b.Append(", ").Append(F((x.Alloc - a.Alloc) / 1024d, 1)).Append(" KB allocated");
+                if (x.AllCpuUs >= a.AllCpuUs && span > 0)
+                    b.Append("; every thread's CPU ").Append(F((x.AllCpuUs - a.AllCpuUs) / 1000d, 2)).Append(" ms = ").Append(F((x.AllCpuUs - a.AllCpuUs) / 1000d / span, 2)).Append(" cores");
+                if (x.GroupKnown && a.GroupKnown)
+                    b.Append("; the control group: ").Append(F((x.GroupCpuUs - a.GroupCpuUs) / 1000d, 2)).Append(" ms of CPU")
+                        .Append(x.Periods != a.Periods ? " (a quota period ended in the frame)" : "").Append(", throttled ")
+                        .Append(x.Throttled - a.Throttled).Append(" times for ").Append(F((x.ThrottledUs - a.ThrottledUs) / 1000d, 2)).Append(" ms");
+                b.Append(';');
+                if (whole && _systems[r] is { } systems) b.Append(' ').Append(systems).Append(';');
+                while (mark < marks && _marks[mark].At < a.Ticks) mark++;
+                double lastMain = -1;
+                for (int i = mark; i < marks && _marks[i].At < x.Ticks; i++)
+                {
+                    TraceMark m = _marks[i];
+                    double at = (m.At - a.Ticks) * tickMs;
+                    b.Append(m.Worker ? " [w] " : " ").Append(_names[m.Name >> 1]).Append((m.Name & 1) != 0 ? " end" : "")
+                        .Append('@').Append(F(at, 2));
+                    if (!m.Worker) { if (lastMain >= 0) b.Append(" (+").Append(F(at - lastMain, 2)).Append(')'); lastMain = at; }
+                }
+                Debug.Log(b.ToString());
+            }
+        }
+
+        private static string F(double value, int digits) => value.ToString("F" + digits, CultureInfo.InvariantCulture);
     }
 }
