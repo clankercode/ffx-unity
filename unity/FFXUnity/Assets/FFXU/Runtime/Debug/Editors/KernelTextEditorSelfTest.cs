@@ -21,8 +21,8 @@ namespace FFXU.Runtime.DebugTools
     /// (worker 7) and checks the marker shows in the game's message window.</item>
     /// <item><c>revert</c>: Revert whole mod from the Text window, reloads, talks to Keepa again and checks the marker
     /// is gone and the Potion reads its archive power.</item>
-    /// <item><c>heal</c> (beside <c>--selftest-battle-ui --battle-ui-item</c>, with <c>--mods</c> so the editor mod is
-    /// read at start): logs each heal number of the battle and, at the end, checks one reads
+    /// <item><c>heal</c> (beside <c>--selftest-battle-ui --battle=8,0,0 --battle-ui-walk --battle-ui-item</c>, with
+    /// <c>--mods</c> so the editor mod is read at start): logs each heal number of the battle and, at the end, checks one reads
     /// <c>--kte-expect-heal</c>.</item>
     /// </list>
     /// Kernel tables are read once at the game's start, so the Potion edit shows in battle only in a later run; scene
