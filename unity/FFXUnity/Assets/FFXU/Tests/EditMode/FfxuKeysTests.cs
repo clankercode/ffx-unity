@@ -381,6 +381,35 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void DisableFocusRecursiveKeepsAListViewsFocusDelegate()
+        {
+            // A ListView's Focus() goes to its scroll view's content (delegatesFocus): turning that off left the save
+            // screens' list without focus, so Enter and the pad's South chose nothing (review of B139).
+            var list = new ListView();
+            var scroll = list.Q<ScrollView>();
+            FfxuKeys.DisableFocusRecursive(list);
+            Assert.That(list.focusable, Is.False, "the list itself is off until its owner turns it on");
+            Assert.That(scroll.contentContainer.focusable, Is.True, "the list's focus delegate stays focusable");
+            Assert.That(scroll.verticalScroller.slider.focusable, Is.False, "its scroll bars take no focus");
+            Assert.That(scroll.horizontalScroller.slider.focusable, Is.False);
+        }
+
+        [Test]
+        public void AScrolledFarDownListIsStillOnScreen()
+        {
+            // ScrollView scrolls by translating its content; a long list scrolled past 10000 px is not hidden.
+            var root = new VisualElement();
+            var scroll = new ScrollView();
+            var row = new Button();
+            scroll.Add(row);
+            root.Add(scroll);
+            scroll.contentContainer.style.translate = new Translate(0, -16000);
+            Assert.That(FfxuKeys.IsElementVisibleOnScreen(row), Is.True, "scrolled content counts as on screen");
+            OptionsPanel.Move(scroll, false);
+            Assert.That(FfxuKeys.IsElementVisibleOnScreen(row), Is.False, "a moved-away scroll view is still hidden");
+        }
+
+        [Test]
         public void HeldKeysAndPadButtonsAtCaptureReleaseStayBlockedUntilReleased()
         {
             try

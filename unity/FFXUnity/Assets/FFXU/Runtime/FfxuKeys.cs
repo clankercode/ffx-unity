@@ -547,6 +547,8 @@ namespace FFXU.Runtime
                     return false;
                 }
 
+                // a ScrollView scrolls by translating its content: a long list scrolled far down is still on screen
+                if (cur.ClassListContains(ScrollView.contentUssClassName)) continue;
                 var tr = cur.style.translate;
                 if (tr.keyword == StyleKeyword.Undefined)
                 {
@@ -599,6 +601,16 @@ namespace FFXU.Runtime
         {
             if (root == null) return;
             root.focusable = false;
+            // A ListView hands its focus to its scroll view's content (delegatesFocus). Leave that content focusable:
+            // with it off, Focus() on the list lands nowhere and Enter or the pad's South no longer chooses a row (the
+            // save screens' list). The list's own focusable stays the owner's switch; its scrollers are still turned off.
+            if (root is BaseVerticalCollectionView && root.Q<ScrollView>() is { } listScroll)
+            {
+                listScroll.focusable = false;
+                DisableFocusRecursive(listScroll.verticalScroller);
+                DisableFocusRecursive(listScroll.horizontalScroller);
+                return;
+            }
             int count = root.hierarchy.childCount;
             for (int i = 0; i < count; i++)
                 DisableFocusRecursive(root.hierarchy[i]);
