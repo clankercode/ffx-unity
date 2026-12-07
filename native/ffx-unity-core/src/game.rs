@@ -697,6 +697,14 @@ impl Game {
         })
     }
 
+    /// Live save-file fields for the room graph's visited, current, and airship-unlock indicators
+    /// (lane B137). Read on demand from `g_SaveData`; zero per-frame cost when the graph is closed.
+    pub(crate) fn room_graph_save_state(&self) -> Option<String> {
+        let shared = self.shared()?;
+        let state = crate::map_jump::read_save_state(shared.arena())?;
+        Some(crate::map_jump::save_state_to_json(&state))
+    }
+
     pub(crate) fn set_battle_party(&mut self, party: [u8; 8]) -> bool {
         self.enqueue(Job::Party(party))
     }
@@ -883,6 +891,7 @@ fn run_game(
     crate::hidden::register(&mut table); // lane B69: the draw's leaves skipped while minimized
     crate::tex_audit::register(&mut table); // lane B112: only with FFXU_LOG_TEX_SIZES=1
     crate::atel_shadow::register(&mut table); // lane C2: only after ffxu_enable_atel_shadow
+    let _ = crate::file_mods::setup_at_boot(&mut table); // lane B134: boot-time file mods + live overlay
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,
         Err(e) => return format!("boot: {e}"),

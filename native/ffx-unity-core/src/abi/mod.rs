@@ -6,6 +6,8 @@ mod classic;
 mod cloister; // lane B33 (cloister-skip)
 mod core;
 mod dream; // lane B23 (screen-passes)
+mod enemy_editor; // lane B134 (enemy-editor)
+mod mods; // lane B134 (enemy-editor)
 mod shatter; // lane B23 (screen-passes)
 pub(crate) mod diagnostics;
 #[cfg(test)]

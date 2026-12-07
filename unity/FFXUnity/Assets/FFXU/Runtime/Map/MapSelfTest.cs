@@ -587,7 +587,7 @@ namespace FFXU.Runtime.RoomMap
                 Stats(gpuSamples, out double gMean, out double gP95, out double gP99);
                 Stats(gapSamples, out double fMean, out double fP95, out double fP99);
                 gpuMs[p] = gMean;
-                double cpu = cost.Frames > 0 ? cost.Ticks * perTick / cost.Frames : 0, bytes = cost.Frames > 0 ? (double)cost.Bytes / cost.Frames : 0;
+                double cpu = cost.Frames > 0 ? cost.Ticks * perTick / cost.Frames : 0, bytes = cost.Bytes < 0 ? -1 : cost.Frames > 0 ? (double)cost.Bytes / cost.Frames : 0;
                 report.Append(string.Format(CultureInfo.InvariantCulture,
                     "    {{\"phase\": \"{0}\", \"gpu_ms\": {1:F4}, \"gpu_p95_ms\": {11:F4}, \"gpu_p99_ms\": {12:F4}, "
                     + "\"main_work_ms\": {13:F4}, \"main_work_p95_ms\": {14:F4}, \"main_work_p99_ms\": {15:F4}, "

@@ -31,6 +31,7 @@ namespace FFXU.Runtime.UI
         private (int Phase, int Page, int Parameter) _step = (-1, 0, 0);
         private double _stepSince, _wrongMapSince = -1;
         private readonly SelfTestProgress _stall = new("UiSelfTest");
+        private readonly SelfTestInput.ScanTapRetry _tapRetry = new();
 
         private void Awake()
         {
@@ -109,13 +110,20 @@ namespace FFXU.Runtime.UI
             switch (_phase)
             {
                 case 0 when FieldReady(s, now) && _frame > 30:
-                    Tap(host, 0x2f); Next(now); break;
-                case 1 when (s.Menus.MainMask & 2) != 0 && ui.Field.Choices.Cursor >= 0 && now - _entered > 0.45:
-                    Shot("field-menu"); Tap(host, 0xd0); Next(now); break;
-                case 2 when ui.Field.Choices.Cursor == 1 && now - _entered > 0.3:
-                    Tap(host, 0x1c); Next(now); break;
+                    Next(now); break;
+                case 1 when (s.Menus.MainMask & 2) != 0 && ui.Field.Choices.Cursor >= 0:
+                    Shot("field-menu"); Next(now); break;
+                case 1:
+                    _tapRetry.TryTap(host, 1, 0x2f, s.Update, now, 3); break;
+                case 2 when ui.Field.Choices.Cursor == 1:
+                    Next(now); break;
+                case 2 when (s.Menus.MainMask & 2) != 0:
+                    // TkMenuCtrlMain ignores input during its ~28-tick fade-in; retry until state 5 acts on Down.
+                    _tapRetry.TryTap(host, 2, 0xd0, s.Update, now, 3); break;
                 case 3 when (s.Menus.MainMask & 8) != 0 && s.Save.Items.Count > 0 && now - _entered > 0.35:
                     Shot("items"); Finish(true, $"the menu and the party; the item screen: {s.Save.Items.Count} item(s)"); break;
+                case 3 when (s.Menus.MainMask & 8) == 0 && ui.Field.Choices.Cursor == 1:
+                    _tapRetry.TryTap(host, 3, 0x1c, s.Update, now, 3); break;
             }
         }
 
@@ -264,14 +272,28 @@ namespace FFXU.Runtime.UI
             switch (_phase)
             {
                 case 0 when FieldReady(s, now) && _frame > 45:
-                    Tap(host, 0x1c); Next(now); break;
-                case 1 when choice?.Cursor == 0 && now - _entered > 0.55:
-                    Shot("choice-0"); Pointer(choice, 1, false, UnityEngine.UIElements.PointerType.mouse); Next(now); break;
-                case 2 when choice?.Cursor == 1 && now - _entered > 0.22:
-                    Shot("choice-1"); Pointer(choice, 0, false, UnityEngine.UIElements.PointerType.mouse); Next(now); break;
-                case 3 when choice?.Cursor == 0 && now - _entered > 0.22:
-                    Pointer(choice, 1, true, UnityEngine.UIElements.PointerType.touch); Next(now); break;
+                    Next(now); break;
+                case 1 when choice != null && choice.Drives && choice.Cursor == 0:
+                    Shot("choice-0"); Next(now); break;
+                case 1 when choice == null:
+                    _tapRetry.TryTap(host, 1, 0x1c, s.Update, now, 3); break;
+                case 2 when choice != null && choice.Drives && choice.Cursor == 1 && now - _entered > 0.22:
+                    Shot("choice-1"); Next(now); break;
+                case 2 when choice != null && choice.Drives && choice.Cursor != 1 && choice.Pending < 0:
+                    if (_tapRetry.ShouldFire(2, 1, s.Update, now))
+                        Pointer(choice, 1, false, UnityEngine.UIElements.PointerType.mouse);
+                    break;
+                case 3 when choice != null && choice.Drives && choice.Cursor == 0 && now - _entered > 0.22:
+                    Next(now); break;
+                case 3 when choice != null && choice.Drives && choice.Cursor != 0 && choice.Pending < 0:
+                    if (_tapRetry.ShouldFire(3, 0, s.Update, now))
+                        Pointer(choice, 0, false, UnityEngine.UIElements.PointerType.mouse);
+                    break;
                 // ---- The PC menu (lane B7's steps 4-16) ----
+                case 4 when choice != null && choice.Drives && choice.Pending < 0:
+                    if (_tapRetry.ShouldFire(4, 1, s.Update, now))
+                        Pointer(choice, 1, true, UnityEngine.UIElements.PointerType.touch);
+                    break;
                 case 4 when choice == null && s.World.PlayerControl && ui.Pause.Warm && now - _entered > 0.5
                     && UserSettings.Current.AutoHideCursor && UnityEngine.Cursor.visible:
                     // Escape waits for the idle hide, so phase 5 sees the menu show the cursor again (not one never hidden).
@@ -283,6 +305,7 @@ namespace FFXU.Runtime.UI
                     if (!_picked) { Finish(false, "the touch click did not pick option 1"); break; }
                     if (UserSettings.Current.AutoHideCursor) Debug.Log("ffx selftest: ok   the cursor hid in play before Escape");
                     Debug.Log("ffx selftest: ok   the confirm picks option 1 (picked seen: True); the choice closed");
+                    UnityEngine.InputSystem.InputSystem.settings.backgroundBehavior = UnityEngine.InputSystem.InputSettings.BackgroundBehavior.IgnoreFocus;
                     _uxKeyboard = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
                     _uxKeyboard.MakeCurrent();
                     _keysNone = new UnityEngine.InputSystem.LowLevel.KeyboardState();
@@ -392,48 +415,28 @@ namespace FFXU.Runtime.UI
                     Debug.Log("ffx selftest: ok   the cursor hides after the idle time in play");
                     _speed = -1; _phase = 20; _entered = now; break;
                 case >= 20 and < 23:
-                    if (SpeedStep(ui, host, now)) { _encounters = s.Boosters.Encounters; Tap(host, 0x3d); _phase = 17; _entered = now; }
+                    if (SpeedStep(ui, host, now)) { _encounters = s.Boosters.Encounters; _phase = 17; _entered = now; _tapRetry.Reset(); }
                     break;
                 case 17 when s.Boosters.Encounters != _encounters && now - _entered > 0.35:
-                    Shot("booster"); Tap(host, 0x30); Next(now); break;
+                    Shot("booster"); Next(now); break;
+                case 17 when s.Boosters.Encounters == _encounters:
+                    _tapRetry.TryTap(host, 17, 0x3d, s.Update, now, 3); break;
                 case 18 when s.World.Paused && now - _entered > 0.5:
-                    Shot("pause"); Tap(host, 0x30); Next(now); break;
+                    Shot("pause"); Next(now); break;
+                case 18 when !s.World.Paused:
+                    _tapRetry.TryTap(host, 18, 0x30, s.Update, now, 3); break;
                 case 19 when !s.World.Paused:
                     Finish(true, "mouse hover and touch pick through the game's cursor, ESC menu and options, parameter confirmations, booster and pause"); break;
-                case 19 when now - _entered >= 0.6:
+                case 19:
                     // Pause_Update only accepts a fresh Start edge after its fade-in.
-                    Tap(host, 0x30); _entered = now; break;
+                    _tapRetry.TryTap(host, 19, 0x30, s.Update, now, 3); break;
             }
         }
 
         private static void Pointer(MenuList list, int row, bool click, string pointerType)
         {
             var element = list.Root.Q("row-" + row);
-            if (element == null) return;
-            var at = element.worldBound.center;
-            var systemEvent = new Event { type = click ? EventType.MouseUp : EventType.MouseMove, button = 0, mousePosition = at };
-            if (click)
-            {
-                if (pointerType == UnityEngine.UIElements.PointerType.touch)
-                {
-                    var touch = new Touch { fingerId = 0, phase = TouchPhase.Began, tapCount = 1, position = at, rawPosition = at };
-                    using var down = PointerDownEvent.GetPooled(touch, default(EventModifiers));
-                    down.target = element; element.SendEvent(down);
-                    touch.phase = TouchPhase.Ended;
-                    using var up = PointerUpEvent.GetPooled(touch, default(EventModifiers));
-                    up.target = element; element.SendEvent(up);
-                }
-                else
-                {
-                    using var evt = ClickEvent.GetPooled(systemEvent);
-                    evt.target = element; element.SendEvent(evt);
-                }
-            }
-            else
-            {
-                using var evt = PointerEnterEvent.GetPooled(systemEvent);
-                evt.target = element; element.SendEvent(evt);
-            }
+            if (element != null) SelfTestInput.SendPointer(element, click, pointerType);
         }
 
         private bool FieldReady(Snapshot s, double now)
@@ -445,7 +448,7 @@ namespace FFXU.Runtime.UI
         private static void Tap(GameHost host, int scan) => host.TapUpdates(scan, 3);
         private static bool WorldReady(Snapshot s) => StateView3D.Instance is { } world && world.MapLevel == s.World.Level && world.Posed.Models > 0;
 
-        private void Next(double now) { _phase++; _entered = now; }
+        private void Next(double now) { _phase++; _entered = now; _tapRetry.Reset(); }
         /// <summary>
         /// The speed hotkeys' step (the keys are off in self-ending runs, so it calls the hotkeys' own step): one step
         /// up from the live speed, applied, saved and shown (the speed-notice picture), then one back, and the notice

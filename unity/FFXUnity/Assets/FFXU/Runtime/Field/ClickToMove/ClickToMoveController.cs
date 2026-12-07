@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime.Cameras;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.DebugTools;
 using FFXU.Runtime.Operations;
 using FFXU.Runtime.RoomMap;
@@ -202,11 +203,12 @@ namespace FFXU.Runtime.Field.ClickToMove
         private void LateUpdate()
         {
             if (!Measure) { Tick(); return; }
-            long bytes = GC.GetAllocatedBytesForCurrentThread();
+            long bytes = AllocCounter.TotalBytes();
             long ticks = System.Diagnostics.Stopwatch.GetTimestamp();
             Tick();
+            long allocated = AllocCounter.Since(bytes);
             Cost = (Cost.Frames + 1,
-                Cost.Bytes + (GC.GetAllocatedBytesForCurrentThread() - bytes),
+                Cost.Bytes < 0 || allocated < 0 ? -1 : Cost.Bytes + allocated,
                 Cost.Ticks + (System.Diagnostics.Stopwatch.GetTimestamp() - ticks));
         }
 

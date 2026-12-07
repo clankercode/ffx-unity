@@ -7,6 +7,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using FFXU.Api;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.UI.Battle.Overdrive;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -744,7 +745,7 @@ namespace FFXU.Runtime.UI.Battle
                 long t0 = System.Diagnostics.Stopwatch.GetTimestamp(), b0 = Allocated();
                 for (int i = 0; i < updates; i++) Update();
                 double took = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1e6 / System.Diagnostics.Stopwatch.Frequency / updates;
-                long allocated = Allocated() - b0;
+                long allocated = AllocCounter.Since(b0); // -1 when not measurable, never -1 - -1 = 0
                 if (took < best) best = took;
                 if (allocated >= 0 && allocated < least) least = allocated;
             }
@@ -754,27 +755,16 @@ namespace FFXU.Runtime.UI.Battle
             long f0 = System.Diagnostics.Stopwatch.GetTimestamp(), fb = Allocated();
             for (int i = 0; i < frames; i++) hud.CameraBar.Place(host);
             double perFrame = (System.Diagnostics.Stopwatch.GetTimestamp() - f0) * 1e6 / System.Diagnostics.Stopwatch.Frequency / frames;
-            long frameBytes = Allocated() - fb;
+            long frameBytes = AllocCounter.Since(fb);
             return FormattableString.Invariant(
                 $"{(on ? "on" : "off")} {best:F2} us per update ({Bytes(least < 0 ? -1 : (least + updates / 2) / updates)}), {perFrame:F3} us per frame ({Bytes(frameBytes < 0 ? -1 : (frameBytes + frames / 2) / frames)})");
         }
 
         private static string Bytes(long bytes) => bytes < 0 ? "n/a" : bytes.ToString(CultureInfo.InvariantCulture) + " B";
 
-        // Mono's GetAllocatedBytesForCurrentThread reads 0 in the players (it said "0 B" for a read that makes eleven
-        // objects). Boehm's running total of bytes allocated (every thread, never decreases) is exact where the
-        // player's Mono exports it (the Linux player does); -1 elsewhere, as Runtime/Look/LookTest.cs does.
-        private static bool _boehm = Application.platform == RuntimePlatform.LinuxPlayer;
-
-        [DllImport("libmonobdwgc-2.0.so", EntryPoint = "GC_get_total_bytes")]
-        private static extern UIntPtr BoehmTotalBytes();
-
-        private static long Allocated()
-        {
-            if (!_boehm) return -1;
-            try { return (long)BoehmTotalBytes(); }
-            catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { _boehm = false; return -1; }
-        }
+        // The one shared cumulative counter (B133): Boehm's running total in players, the editor's own in the editor;
+        // -1 where a build has no source.
+        private static long Allocated() => AllocCounter.TotalBytes();
 
         /// <summary>One of the frame's counters: the render thread's and the main thread's (Render), or the limiter's sleep (Internal).</summary>
         private static ProfilerRecorder Recorder(string name)

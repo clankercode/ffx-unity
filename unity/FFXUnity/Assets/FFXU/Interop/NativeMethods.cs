@@ -122,6 +122,14 @@ namespace FFXU.Interop
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_map_jump_check(IntPtr g, int map, int entrance, [Out] byte[] buf, uint cap);
 
+        /// <summary>Lane B137: static native map-jump refusal table as JSON {"map":"reason",...}.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_map_jump_refused_rooms([Out] byte[] buf, uint cap);
+
+        /// <summary>Lane B137: live g_SaveData fields for the room graph (visited/story/airship) as JSON.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_room_graph_save_state(IntPtr g, [Out] byte[] buf, uint cap);
+
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_request_results(IntPtr g, [Out] byte[] buf, uint cap);
 

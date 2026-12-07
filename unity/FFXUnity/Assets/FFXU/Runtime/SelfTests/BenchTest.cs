@@ -14,6 +14,7 @@ using Unity.Profiling.LowLevel.Unsafe;
 using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime.UI.Battle;
+using FFXU.Runtime.Allocation;
 using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -37,8 +38,8 @@ namespace FFXU.Runtime
         private double _windowSeconds = 10;
         private string _scene = "", _level = "";
         private readonly SelfTestProgress _stall = new("Bench");
-        private double _start, _ready = -1, _window = -1, _previous;
-        private bool _battleRequested, _walking, _done;
+        private double _start, _ready = -1, _window = -1, _previous, _noControlSince = -1, _battleAskedAt = -1;
+        private bool _battleRequested, _walking, _done, _explicitDevsave;
         private int _benchMap = -1, _warpMap = -1, _warpEntrance;
         private bool _warpRequested, _wantThird, _thirdAsked;
         private double _warpReadySince = -1;
@@ -47,7 +48,7 @@ namespace FFXU.Runtime
         private BenchSamples? _samples;
         private int _gc0, _gc1, _gc2, _mainCount, _drawCount, _gpuCount;
         private double _mainSum, _drawSum, _gpuSum;
-        private ProfilerRecorder _main, _draws, _gpu, _render, _gcAlloc, _presentWait;
+        private ProfilerRecorder _main, _draws, _gpu, _render, _presentWait;
         private double _loadStart;
         private PlayerLoopSystem _originalLoop;
         private bool _loopInstalled;
@@ -58,7 +59,7 @@ namespace FFXU.Runtime
         private readonly BenchSeries _work = new(BenchSamples.Capacity), _workLessPresent = new(BenchSamples.Capacity),
             _presentWaits = new(BenchSamples.Capacity), _renderMs = new(BenchSamples.Capacity), _gpuMs = new(BenchSamples.Capacity),
             _unityMain = new(BenchSamples.Capacity);
-        private double _gcAllocSum; private int _gcAllocCount; private long _allocStart;
+        private long _allocStart;
         private readonly FrameTiming[] _timingsBuffer = new FrameTiming[1];
         private readonly BenchSeries _workUpdate = new(BenchSamples.Capacity), _workBetween = new(BenchSamples.Capacity);
         private long _decodedSeen = -1;
@@ -186,6 +187,35 @@ namespace FFXU.Runtime
             internal int Samples;
         }
 
+        internal static int ResolveDevSave(string scene, int explicitDevsave) => scene switch
+        {
+            "luca" => 22,
+            "field" or "summon" => explicitDevsave,
+            "battle" => explicitDevsave > 0 ? explicitDevsave : 7,
+            _ => 7,
+        };
+
+        internal static int ResolveWantMap(string scene, bool explicitDevsave, int benchMap) => scene switch
+        {
+            "luca" => 267,
+            "field" or "summon" => benchMap,
+            "battle" when explicitDevsave => benchMap,
+            _ => 70,
+        };
+
+        /// <summary>
+        /// True when a requested battle scene has finished loading and posing its models. Does not require a
+        /// <c>/btlmap/</c> path: field-map boss battles such as Sinspawn Echuilles (<c>9,1,0</c> on <c>/map/slik/slik11/</c>)
+        /// fight on <c>/map/</c> levels while <c>World.Battle</c> is true.
+        /// </summary>
+        internal static bool IsBattleSceneReady(
+            bool battleRequested, bool inBattle, bool mapChange, bool mapLoading, bool sceneLoading, bool loadHolding,
+            string worldMapLevel, string stateLevel, int modelsPending, int posedModels) =>
+            battleRequested && inBattle && !mapChange && !mapLoading && !sceneLoading && !loadHolding
+            && !string.IsNullOrEmpty(stateLevel)
+            && string.Equals(worldMapLevel, stateLevel, StringComparison.Ordinal)
+            && modelsPending == 0 && posedModels > 0;
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
@@ -194,7 +224,9 @@ namespace FFXU.Runtime
             { Debug.LogError($"ffx bench: unknown scene '{scene}'"); Application.Quit(2); return; }
             var runner = new GameObject("Benchmark runner").AddComponent<BenchTest>();
             runner._scene = scene;
-            int devsave = scene switch { "luca" => 22, "field" or "summon" => GameSettings.Int("devsave", 0), _ => 7 };
+            int explicitDevsave = GameSettings.Int("devsave", 0);
+            runner._explicitDevsave = explicitDevsave > 0;
+            int devsave = ResolveDevSave(scene, explicitDevsave);
             if (devsave <= 0) { runner.Fail($"--bench={scene} needs --devsave=N"); return; }
             if (scene == "summon" && GameSettings.Arg("battle") == null) { runner.Fail("--bench=summon needs --battle=F,G,N"); return; }
             // Scene Awake has bound the host, but its Start has not run yet.
@@ -233,7 +265,6 @@ namespace FFXU.Runtime
             _draws = Recorder(ProfilerCategory.Render, "Draw Calls Count");
             _gpu = Recorder(ProfilerCategory.Render, "GPU Frame Time");
             _render = Recorder(ProfilerCategory.Render, "CPU Render Thread Frame Time");
-            _gcAlloc = Recorder(ProfilerCategory.Memory, "GC Allocated In Frame");
             _presentWait = Recorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
             _originalLoop = PlayerLoop.GetCurrentPlayerLoop();
             PlayerLoop.SetPlayerLoop(InstrumentLoop(_originalLoop, true));
@@ -249,7 +280,7 @@ namespace FFXU.Runtime
                 if (recorder.Valid) _timings.Add(new Timing { Name = desc.Name, Recorder = recorder });
             }
             Debug.Log($"ffx bench: {_scene}, {SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType}), " +
-                $"recorders main {_main.Valid}, render {_render.Valid}, gpu {_gpu.Valid}, gc {_gcAlloc.Valid}, present wait {_presentWait.Valid}, " +
+                $"recorders main {_main.Valid}, render {_render.Valid}, gpu {_gpu.Valid}, present wait {_presentWait.Valid}, " +
                 $"frame timing stats {FrameTimingManager.IsFeatureEnabled()}");
         }
 
@@ -271,7 +302,7 @@ namespace FFXU.Runtime
             { Fail(_stall.Message); return; }
             bool battle = _scene is "battle" or "summon";
             if (battle && AutoBattle && state.World.Battle) Fight(host, state, now);
-            int wantMap = _scene switch { "luca" => 267, "field" or "summon" => _benchMap, _ => 70 };
+            int wantMap = ResolveWantMap(_scene, _explicitDevsave, _benchMap);
             if (_warpMap >= 0 && !_warpRequested && !state.World.Battle && state.World.PlayerControl && !state.World.MapChange
                 && !game.IsPaused && !world.LoadHolding && world.MapLevel == state.World.Level)
             {
@@ -287,7 +318,9 @@ namespace FFXU.Runtime
                 }
                 _warpRequested = true;
             }
-            bool fieldReady = !state.World.Battle && (wantMap < 0 || state.World.Map == wantMap) && state.World.Level.Length > 0;
+            bool fieldReady = !state.World.Battle
+                && (wantMap < 0 ? !SelfTestProgress.IsTitleOrOpeningMap(state.World.Map) : state.World.Map == wantMap)
+                && state.World.Level.Length > 0;
             if (fieldReady && _wantThird && state.World.PlayerControl && Cameras.CameraModes.Instance is { } camModes)
             {
                 if (!_thirdAsked) { camModes.Ask(Cameras.CameraMode.Third); _thirdAsked = true; }
@@ -295,17 +328,41 @@ namespace FFXU.Runtime
                 camModes.Zoom = _thirdZoom;
                 if (camModes.Drawn != Cameras.CameraMode.Third) return;
             }
-            if (battle && !_battleRequested && fieldReady && state.World.PlayerControl)
+            if (battle && !_battleRequested && fieldReady)
             {
-                _battleRequested = RequestBattle(game);
-                if (!_battleRequested) Fail(game.LastError);
+                if (state.World.PlayerControl)
+                {
+                    _noControlSince = -1;
+                    _battleRequested = RequestBattle(game);
+                    _battleAskedAt = now;
+                    if (!_battleRequested) Fail(game.LastError);
+                    return;
+                }
+                bool settledNoControl = !state.World.MapChange && !world.LoadHolding
+                    && world.MapLevel == state.World.Level && world.ModelsPending == 0 && world.Posed.Models > 0
+                    && Media.MovieView.Instance is not { IsActive: true }
+                    && SelfTestProgress.WaitsForPlayer(state); // a cutscene still playing hands control back by itself
+                if (!settledNoControl) _noControlSince = -1;
+                else if (_noControlSince < 0) _noControlSince = now;
+                else if (now - _noControlSince >= 8.0)
+                {
+                    Fail($"dialogue waits for a press in {state.World.Level} (map {state.World.Map}) with no player control for 8 s; cannot start {_scene} benchmark (use a save with field control)");
+                    return;
+                }
+            }
+            if (battle && _battleRequested && !state.World.Battle && _battleAskedAt >= 0 && now - _battleAskedAt >= 30.0)
+            {
+                Fail($"requested battle did not start within 30 s from {state.World.Level}");
                 return;
             }
             if (_window < 0)
             {
-                bool ready = world.MapLevel == state.World.Level && world.ModelsPending == 0 && world.Posed.Models > 0
-                    && (battle ? _battleRequested && state.World.Battle && world.MapLevel.StartsWith("/btlmap/", StringComparison.Ordinal)
-                               : fieldReady && (_scene is "luca" or "field" || state.World.PlayerControl));
+                bool ready = battle
+                    ? IsBattleSceneReady(_battleRequested, state.World.Battle, state.World.MapChange,
+                        state.World.MapLoading, state.World.SceneLoading, world.LoadHolding,
+                        world.MapLevel, state.World.Level, world.ModelsPending, world.Posed.Models)
+                    : world.MapLevel == state.World.Level && world.ModelsPending == 0 && world.Posed.Models > 0
+                        && fieldReady && (_scene is "luca" or "field" || state.World.PlayerControl);
                 if (ready && _scene == "summon") ready = Summon(host, state, now);
                 if (!ready || state.World.Level != _level)
                 {
@@ -325,7 +382,7 @@ namespace FFXU.Runtime
                 BenchProbe.ClearSamples();
                 BenchProbe.On = true;
                 _gc0 = GC.CollectionCount(0); _gc1 = GC.CollectionCount(1); _gc2 = GC.CollectionCount(2);
-                _allocStart = GC.GetAllocatedBytesForCurrentThread();
+                _allocStart = AllocCounter.TotalBytes();
                 _decodedSeen = host.View.Decoded;
                 Debug.Log($"ffx bench: window starts in {state.World.Level} (map {state.World.Map}) at update {state.Update}");
                 if (_scene == "besaid-walk")
@@ -342,7 +399,6 @@ namespace FFXU.Runtime
             Read(_draws, ref _drawSum, ref _drawCount);
             Read(_gpu, ref _gpuSum, ref _gpuCount);
             if (_main.Valid && _main.Count > 0 && _main.LastValue > 0) _unityMain.Add(_main.LastValue * 1e-6);
-            if (_gcAlloc.Valid && _gcAlloc.Count > 0) { _gcAllocSum += _gcAlloc.LastValue; _gcAllocCount++; }
             // the render thread and the GPU: the profiler counters, else the frame timing manager (a few frames behind)
             double render = _render.Valid && _render.Count > 0 && _render.LastValue > 0 ? _render.LastValue * 1e-6 : -1;
             double gpu = _gpu.Valid && _gpu.Count > 0 && _gpu.LastValue > 0 ? _gpu.LastValue * 1e-6 : -1;
@@ -503,15 +559,11 @@ namespace FFXU.Runtime
             if (_gpuCount > 0) report.gpu_ms = _gpuSum / _gpuCount * 1e-6;
             else if (_gpuMs.Count > 0) report.gpu_ms = _gpuMs.Dist().mean;
             if (_drawCount > 0) report.draw_calls = _drawSum / _drawCount;
-            // the main thread's managed allocations over the window (the profiler's per-frame counter needs a development player;
-            // Mono stubs GetAllocatedBytesForCurrentThread() to 0, so leave -1 unavailable rather than reporting a fake 0 KB)
-            if (_gcAllocCount > 0) report.gc_alloc_kb_per_frame = _gcAllocSum / _gcAllocCount / 1024;
-            else if (report.frames > 0)
-            {
-                long allocEnd = GC.GetAllocatedBytesForCurrentThread();
-                if (_allocStart > 0 || allocEnd > 0)
-                    report.gc_alloc_kb_per_frame = Math.Max(0L, allocEnd - _allocStart) / 1024.0 / report.frames;
-            }
+            // The shared cumulative counter (B133): Boehm in the player, the editor's own in the editor. -1 where
+            // this build cannot count, so the report says so instead of a fake 0 KB.
+            long allocated = AllocCounter.Since(_allocStart);
+            if (allocated >= 0 && report.frames > 0)
+                report.gc_alloc_kb_per_frame = allocated / 1024.0 / report.frames;
             report.frame_gap = new BenchDist { samples = report.frames, mean = report.mean_ms, p50 = report.p50_ms, p99 = report.p99_ms, max = report.max_ms };
             report.main_work = _work.Dist();
             report.main_work_minus_present_wait = _workLessPresent.Dist();
@@ -535,10 +587,13 @@ namespace FFXU.Runtime
                 _done = true;
                 Debug.Log(string.Format(CultureInfo.InvariantCulture,
                     "ffx bench: PASS ({0:F1} fps, p99 {1:F2} ms; work {2:F2}/{3:F2}/{4:F2} ms, render {5:F2}/{6:F2}/{7:F2}, " +
-                    "gpu {8:F2}/{9:F2}/{10:F2} (mean/p95/p99); {11:F0} draws, {12:F1} KB GC a frame) {13}x{14} {15}",
+                    "gpu {8:F2}/{9:F2}/{10:F2} (mean/p95/p99); {11:F0} draws, {12}) {13}x{14} {15}",
                     report.fps, report.p99_ms, report.main_work_minus_present_wait.mean, report.main_work_minus_present_wait.p95,
                     report.main_work_minus_present_wait.p99, report.render_thread.mean, report.render_thread.p95, report.render_thread.p99,
-                    report.gpu_frame.mean, report.gpu_frame.p95, report.gpu_frame.p99, report.draw_calls, report.gc_alloc_kb_per_frame,
+                    report.gpu_frame.mean, report.gpu_frame.p95, report.gpu_frame.p99, report.draw_calls,
+                    report.gc_alloc_kb_per_frame >= 0
+                        ? string.Format(CultureInfo.InvariantCulture, "{0:F1} KB GC a frame", report.gc_alloc_kb_per_frame)
+                        : AllocCounter.NotMeasurable,
                     report.width, report.height, report.look));
                 Application.Quit(0);
             }
@@ -561,7 +616,7 @@ namespace FFXU.Runtime
             BenchProbe.On = false;
             BenchProbe.Reset();
             if (_loopInstalled) PlayerLoop.SetPlayerLoop(_originalLoop);
-            _main.Dispose(); _draws.Dispose(); _gpu.Dispose(); _render.Dispose(); _gcAlloc.Dispose(); _presentWait.Dispose();
+            _main.Dispose(); _draws.Dispose(); _gpu.Dispose(); _render.Dispose(); _presentWait.Dispose();
             foreach (var timing in _timings) timing.Recorder.Dispose();
         }
     }
