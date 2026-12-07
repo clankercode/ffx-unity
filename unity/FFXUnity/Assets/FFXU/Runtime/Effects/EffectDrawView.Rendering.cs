@@ -798,6 +798,30 @@ namespace FFXU.Runtime.Effects
             return true;
         }
 
+        /// <summary>
+        /// Lane B136: the material the Classic look draws capture draw <paramref name="draw"/> with (its texture, blend and
+        /// colour form), for drawing one fire's own draws alone (<see cref="Looks.Fire.FireScreenProbe"/>). Null while its
+        /// texture is still loading (the load is started or kept going here), and for draws the Classic look never draws
+        /// (no write mask, the frame copy, a textured draw without a texture).
+        /// </summary>
+        internal Material ProbeMaterial(int draw)
+        {
+            if ((uint)draw >= (uint)Capture.Draws.Count) return null;
+            var d = Capture.Draws[draw];
+            if (d.Pass > PassDtt || d.Texture == FrameBufferName) return null;
+            var state = LookOf(d, Capture.Blends);
+            if (state.Mask == 0) return null;
+            string textureKey = state.Textured ? d.Texture : "";
+            if (state.Textured && (textureKey.Length == 0 || textureKey == "NoTexture")) return null;
+            return MaterialFor(textureKey, state, false, Capture.Update, _atFetch);
+        }
+
+        /// <summary>
+        /// Lane B136, for the checks: draw the shown capture again on the next tick (a paused game too), so a
+        /// replacement switched on or off is seen without waiting for a new capture.
+        /// </summary>
+        internal void RequestRebuild() => _pending = true;
+
         internal bool HasPass(int pass)
         {
             foreach (var p in _parts) if (p.Pass == pass) return true;
