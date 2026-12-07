@@ -697,6 +697,14 @@ impl Game {
         })
     }
 
+    /// Live save-file fields for the room graph's visited, current, and airship-unlock indicators
+    /// (lane B137). Read on demand from `g_SaveData`; zero per-frame cost when the graph is closed.
+    pub(crate) fn room_graph_save_state(&self) -> Option<String> {
+        let shared = self.shared()?;
+        let state = crate::map_jump::read_save_state(shared.arena())?;
+        Some(crate::map_jump::save_state_to_json(&state))
+    }
+
     pub(crate) fn set_battle_party(&mut self, party: [u8; 8]) -> bool {
         self.enqueue(Job::Party(party))
     }

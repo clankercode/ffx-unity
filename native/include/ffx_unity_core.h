@@ -125,6 +125,10 @@ int32_t ffxu_request_map_jump(ffxu_game *g, int32_t map, int32_t entrance);
  * when a jump to (map, entrance) is allowed now, the UTF-8 byte length of the
  * refusal reason when refused, or -1 on error. */
 int32_t ffxu_map_jump_check(ffxu_game *g, int32_t map, int32_t entrance, char *buf, uint32_t cap);
+/* Lane B137: static native refusal table for room ids 0..401 as JSON {"3":"...",...}. */
+int32_t ffxu_map_jump_refused_rooms(char *buf, uint32_t cap);
+/* Lane B137: live g_SaveData fields for the room graph (visited/current/story/airship) as JSON. */
+int32_t ffxu_room_graph_save_state(ffxu_game *g, char *buf, uint32_t cap);
 /* Drains asynchronously completed requests; JSON array of strings. A sizing
  * probe/undersized buffer does not consume results. */
 int32_t ffxu_request_results(ffxu_game *g, char *buf, uint32_t cap);

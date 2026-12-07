@@ -160,26 +160,41 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void OldSettingsFileDefaultsToOffAndCliOverridesWithoutMutatingSaved()
+        public void OldSettingsFileDefaultsToOnOnceAndCliOverridesWithoutMutatingSaved()
         {
             string dir = Path.Combine(Path.GetTempPath(), "ffxu-movie-fg-test-" + Guid.NewGuid().ToString("N"));
             try
             {
                 Directory.CreateDirectory(dir);
+                Assert.That(new UserSettings().MovieFrameGen, Is.True, "a fresh install plays 60 fps movies (owner, 2026-12-07)");
+
                 // Simulate an older settings.json written before MovieFrameGen existed
                 File.WriteAllText(Path.Combine(dir, "settings.json"), "{\"FrameLimit\":60,\"ClassicLook\":false}");
-
                 var loaded = UserSettings.Load(dir);
-                Assert.That(loaded.MovieFrameGen, Is.False, "old settings file must default 60 fps movies to Off");
+                Assert.That(loaded.MovieFrameGen, Is.True, "old settings file gets the new default On");
+                Assert.That(loaded.MovieFrameGenVersion, Is.EqualTo(1));
 
-                // CLI --movie-fg=fsr3 enables for this run without changing saved object
-                var run = loaded.WithOverrides(k => k == "movie-fg" ? "fsr3" : null, _ => false);
-                Assert.That(run.MovieFrameGen, Is.True);
-                Assert.That(loaded.MovieFrameGen, Is.False);
+                // A file saved while the default was Off (field written, no version) also gets On once
+                File.WriteAllText(Path.Combine(dir, "settings.json"), "{\"FrameLimit\":60,\"MovieFrameGen\":false}");
+                Assert.That(UserSettings.Load(dir).MovieFrameGen, Is.True, "the old default Off was never a choice");
+
+                // CLI --movie-fg=off turns it off for this run without changing the saved object
+                var run = loaded.WithOverrides(k => k == "movie-fg" ? "off" : null, _ => false);
+                Assert.That(run.MovieFrameGen, Is.False);
+                Assert.That(loaded.MovieFrameGen, Is.True);
+
+                // Off chosen after the change is kept across a save and load
+                loaded.MovieFrameGen = false;
+                loaded.Save(dir);
+                var keptOff = UserSettings.Load(dir);
+                Assert.That(keptOff.MovieFrameGen, Is.False, "a player's own Off survives a reload");
+                var runOn = keptOff.WithOverrides(k => k == "movie-fg" ? "fsr3" : null, _ => false);
+                Assert.That(runOn.MovieFrameGen, Is.True);
+                Assert.That(keptOff.MovieFrameGen, Is.False);
 
                 // Round-trip save when toggled On
-                loaded.MovieFrameGen = true;
-                loaded.Save(dir);
+                keptOff.MovieFrameGen = true;
+                keptOff.Save(dir);
                 var reloaded = UserSettings.Load(dir);
                 Assert.That(reloaded.MovieFrameGen, Is.True);
 
@@ -233,29 +248,29 @@ namespace FFXU.Tests.EditMode
                 options.SetCategory(OptionsPanel.GraphicsPage);
 
                 // Compute unsupported: row is disabled, greyed out, shows "Off (unsupported)", and ignores input
-                Assert.That(options.TryRowTextForTest(OptionsPanel.GraphicsPage, "60 fps movies (experimental)", out string unsupText), Is.True);
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GraphicsPage, "60 fps movies", out string unsupText), Is.True);
                 Assert.That(unsupText, Does.Contain("Off (unsupported)").And.Not.Contain("‹"));
-                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GraphicsPage, "60 fps movies (experimental)", out bool en, out bool grey), Is.True);
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GraphicsPage, "60 fps movies", out bool en, out bool grey), Is.True);
                 Assert.That(en, Is.False);
                 Assert.That(grey, Is.True);
-                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "60 fps movies (experimental)", 1), Is.True);
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "60 fps movies", 1), Is.True);
                 Assert.That(prefs.MovieFrameGen, Is.False);
 
                 // Compute supported + Remastered: row enables and toggles cleanly
                 MovieFrameGenResources.SetSupportedForTest(true);
                 options.Show(null, null);
-                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GraphicsPage, "60 fps movies (experimental)", out en, out grey), Is.True);
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GraphicsPage, "60 fps movies", out en, out grey), Is.True);
                 Assert.That(en, Is.True);
                 Assert.That(grey, Is.False);
-                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "60 fps movies (experimental)", 1), Is.True);
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "60 fps movies", 1), Is.True);
                 Assert.That(prefs.MovieFrameGen, Is.True);
 
                 // Classic look: row greys out and shows "Off (classic look)"
                 LiveLook.Toggle("test");
                 options.LookChanged(true);
-                Assert.That(options.TryRowTextForTest(OptionsPanel.GraphicsPage, "60 fps movies (experimental)", out string classicText), Is.True);
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GraphicsPage, "60 fps movies", out string classicText), Is.True);
                 Assert.That(classicText, Does.Contain("Off (classic look)").And.Not.Contain("‹"));
-                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GraphicsPage, "60 fps movies (experimental)", out en, out grey), Is.True);
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GraphicsPage, "60 fps movies", out en, out grey), Is.True);
                 Assert.That(en, Is.False);
                 Assert.That(grey, Is.True);
             }
