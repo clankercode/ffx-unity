@@ -511,17 +511,21 @@ namespace FFXU.Runtime.UI.Cloister
 
         private IEnumerator CheckPadStart(GameHost host, Ui ui, string phase, Action<bool> onDone)
         {
-            yield return _input.TapPad(GamepadButton.Start);
+            // Match PauseView.cs:187's 0.22 s hold and UiSelfTest.cs:431's >0.5 s wait past Pause_Update fade-in.
+            yield return _input.TapPad(GamepadButton.Start, 0.22);
             yield return _input.WaitUntil(() => host.View.Current is { World: { Paused: true } }, 2.5);
             bool paused = host.View.Current is { World: { Paused: true } };
             Say($"{phase}: Start pause={paused}");
             bool unpaused = false;
             if (paused)
             {
-                yield return _input.WaitSeconds(0.2);
-                yield return _input.TapPad(GamepadButton.Start);
-                yield return _input.WaitUntil(() => host.View.Current is { World: { Paused: false } }, 2.5);
-                unpaused = host.View.Current is { World: { Paused: false } };
+                yield return _input.WaitSeconds(0.7);
+                for (int tries = 0; tries < 2 && !unpaused; tries++)
+                {
+                    yield return _input.TapPad(GamepadButton.Start, 0.22);
+                    yield return _input.WaitUntil(() => host.View.Current is { World: { Paused: false } }, 2.0);
+                    unpaused = host.View.Current is { World: { Paused: false } };
+                }
                 Say($"{phase}: Start unpause={unpaused}");
             }
             yield return _input.WaitSeconds(0.15);
