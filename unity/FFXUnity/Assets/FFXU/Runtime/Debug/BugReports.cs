@@ -307,6 +307,7 @@ namespace FFXU.Runtime
                 else if (_shotBlank && _shotTries < ShotTries)
                 {
                     _shotRead = false; _shotTries++;
+                    Discard(_shot); // review of B140: the dark picture is not written; its bytes are freed
                     _shot = Capture(true);
                     Stage("shot again");
                     return;
@@ -973,6 +974,7 @@ namespace FFXU.Runtime
                     shot = ok ? png : null;
                     if (!ok) Discard(_shot);
                 }
+                else Discard(_shot); // review of B140: no folder, nothing written; its bytes are freed
                 ReportTrace.Mark("report: screenshot awaited");
                 d.HasScreenshot = shot != null;
                 d.ScreenshotBlank = shot != null && _shotBlank;
