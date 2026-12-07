@@ -808,11 +808,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     panel read well at your UI scale, and does anything you type reach the game? The Esc menu's first open is still
     slow (lane B123).
     Result:
-116. **60 fps movies, live FSR 3 (experimental)** (lane B119 `movie-fsr3`; landed cc86c4de; next build). You picked
-    "(b) a live FSR 3 trial". Settings › Graphics › Movies › "60 fps movies (experimental)", Remastered only, default
-    Off. Turn it on and watch two or three movies with talking (the opening, Wakka and Lulu at Besaid, a Sin attack):
-    is motion smoother with no smearing at cuts or on faces, and do the lips stay in time? It falls back to 30 fps
-    above ×1 speed. The gallery with matched clips is http://xsm:10435/ffxu/movie-fsr3/index.html.
+116. **60 fps movies, live FSR 3** (lane B119 `movie-fsr3`; landed cc86c4de; on by default from the build after
+    085). You picked live FSR 3 for all four gallery clips and asked for it on by default (2026-12-07). Settings ›
+    Graphics › Movies › "60 fps movies", Remastered only, default On (settings saved before also switch to On once).
+    Watch two or three movies with talking (the opening, Wakka and Lulu at Besaid, a Sin attack): is motion smoother
+    with no smearing at cuts or on faces, and do the lips stay in time? It falls back to 30 fps above ×1 speed. The
+    gallery with matched clips is http://xsm:10435/ffxu/movie-fsr3/index.html.
     Result:
 
 117. **Smooth hands, and High-detail field models (experimental)** (lane B116 `hands-smooth`; landed 8796b7e1;
@@ -906,6 +907,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      game files too (Settings › Mods says which take effect at the next start), and Lua mods can read a monster
      (`ffxu.data.monster`). Try: raise a Besaid fiend's HP, Fight it, then Revert. Known: the kernel tables and
      text editors come next; a file replaced while the game reads it can still give a mismatched size.
+     Result:
+
+129. **The room graph in 3D** (lane B137 `room-graph-3d`; landed 429a4ffd; next build). Dev builds: `~` › Room graph
+     now opens in 3D on your room: all 329 rooms placed roughly as Spira lies, zooming smoothly from Spira to a
+     region to one room. Left-drag orbits, right or middle drag pans, the wheel zooms; the keys and pad from check 68
+     still work, and Tab switches to the old 2D view. Exits are coloured by what the scan can prove: always open,
+     opened by story progress, partly open, or unknown (about 294 of 677 are unknown, on purpose: it no longer guesses
+     Open when a room's own scripts could switch an exit off). Rooms the warp refuses are crimson, with the reason.
+     The first open reads the game files for about a second; later opens are instant. Try: open it in Besaid, zoom out
+     to Spira and back, warp somewhere through a card. Known: label layout costs about 3 ms while the region view is up.
      Result:
 
 ## Done

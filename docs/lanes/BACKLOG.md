@@ -92,6 +92,19 @@ entry, move it into that lane's brief and delete it here.
     - After B73 `atel-breaks` lands: run the Atel self-test and press F9 and R3 on a line (frame times and the room
       map must stay shut).
     - New `UIDocument`s with text fields must call `FfxuKeys.WatchTextFocus`; new hotkey readers use `PressedFree`.
+  - **The room graph in 3D, with locked/unlocked exits:** lane B137 `room-graph-3d` (Opus), **landed 429a4ffd**
+    (e8c96c8e; owner check 129; Opus-high review: land with follow-ups, 3 fixes: an exit guarded by something the scan
+    can't read (a trigger the room switches, request-only or function workers, `story_progress` read back after the
+    room wrote it) is Unknown, not Open (cache schema v4; 677 exits 339 always / 32 story / 12 partial / 294 unknown);
+    both layouts computed off the main thread (landing frame 8-15 ms); labels reuse their strings while orbiting).
+    3D Spira → region → room, Tab for 2D, 66 refused rooms crimson; region view main 6.87/9.28 ms vs 3.74 closed, cold
+    open 1112 ms, warm 3.11 ms; sweep 3/3. Review `.scratch/landed/room-graph-3d/REVIEW.md`. Left:
+    1. Model which scripts switch which triggers and which entries get requested, to turn Unknown exits into honest
+       Open or Locked.
+    2. The "visited" evidence (save `+0x4c`, `affection_room_flags`) is unverified: confirm it on a known save or drop
+       it.
+    3. Label layout costs about 3.1 ms in the region view.
+    4. The save read takes no lock: fine for a debug view; a player-facing reuse must lock.
 - **Atel scripts view: the running script and its workers, live** (REQUIREMENTS dev tools). Lane B68 `atel-view`
   (agy, brief `docs/lanes/briefs/B68-atel-view.md`). **Landed d3470ad** (owner check 67; Opus-high review fixed 3:
   rows from before a reopen were served (old room's PCs, false MOVED), the `0x…` search built a string per line (25.8
@@ -607,9 +620,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   - A live touch-tap self-test; multi-finger and pad-cursor walking.
 
 - **B119 `movie-fsr3` follow-ups** (landed cc86c4de, owner check 116; review
-  `.scratch/landed/movie-fsr3/REVIEW.md`): (1) the owner's pick in the gallery
-  `http://xsm:10435/ffxu/movie-fsr3/index.html` (live FSR 3, an offline RIFE cache, both or neither) decides whether
-  it stays experimental or becomes the default; (2) once the owner's silent AV1 movies go through the replacement
+  `.scratch/landed/movie-fsr3/REVIEW.md`): (1) **done**: the owner picked live FSR 3 for all four clips in the
+  gallery and "fsr3 should be on by default for movies (60fps + upscaling)" (2026-12-07 11:44). The lead made
+  `UserSettings.MovieFrameGen` default On, with a one-time `MovieFrameGenVersion` migration so settings saved
+  while Off was the default also get On. The row is now "60 fps movies" (Remastered only; FSR 1 already upscales
+  by default); (2) once the owner's silent AV1 movies go through the replacement
   path, try one 640×480 and one 1280×720 movie with `--movie-fg=fsr3`.
 
 - **B116 `hands-smooth` follow-ups** (landed 8796b7e1, owner check 117; review
@@ -1352,6 +1367,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   vector change). Behind `FFXMP_G5B_HOLD` (unset = no change). On: a shared battle holds Wakka's reel result for one
   ordered proposal (the owner proposes, the others park); deadline the turn timeout + 5 s, or 15 s with no turn
   limit, after which a game finishes its reels natively. Nothing to do until FFXU does overdrive minigames.
+  **Wire bit added** (batch 15, mod main e416c63): Pose caps2 (byte 39) bit 0x04 `SLOTS_HOLD` means this game holds
+  Wakka's Slots (hold on, hooks queued, no fault, not safe mode). Known caps2 bits are 0x07; others are sent 0 and
+  masked on receive. Peers park reels or arm the host no-input fallback only for a holder that sets 0x04, so a FFXU
+  client that never sets it gets the old behaviour. Vectors unchanged (e08d4cd9 / 9dedac64 / b44e2de1 / 534a6d76).
+  Not wire: early-end toasts; Blitz ch 10 invites refused outside Wander, from/to a watcher, a non-member or id 0;
+  Blitz answers Busy during a PvP duel. Their lanes pause after the current UX fix; no wire changes queued.
 - **Chat text: ZWJ policy** (exe-wasm-conversion, 2026-12-07; ffx-multiplayer `protocol.md` §6.2 step 4 and §6.3,
   live in the browser build). U+200D is kept only between emoji (78 Extended_Pictographic ranges, Unicode 15.1);
   player handles always drop it. A FFXU client that normalizes chat text must apply the same rule and pass

@@ -87,6 +87,110 @@ pub const ROOM_HANG_NO_FILE: &[u16] = &[
 /// Room 399 triggers a soft reset (`g_AtelResetRequest = 1`) instead of jumping.
 pub const ROOM_SOFT_RESET: u16 = 399;
 
+/// `g_SaveData` (`0x0112ca90`): live save state block (`upstream/ffx-rust/docs/formats/save.md`).
+pub const SAVE_DATA: u32 = 0x0112_ca90;
+/// `affection_room_flags` (`g_SaveData + 0x4c`, 20 × `u32`, 640 bits indexed by event room id).
+pub const SAVE_AFFECTION_ROOMS: u32 = SAVE_DATA + 0x4c;
+pub const SAVE_AFFECTION_WORDS: u32 = 20;
+/// `saved_current_room_id` (`u16`, `+0xba`), `saved_last_room_id` (`u16`, `+0xc2`),
+/// `play_time` (`u32`, `+0xbc`), `story_progress` (`u16`, `+0xbec`),
+/// `last_save_sphere_map` (`u32`, `+0xc54`), `unlocked_airship_destinations` (`u16`, `+0xc81`).
+pub const SAVE_SAVED_ROOM: u32 = SAVE_DATA + 0xba;
+pub const SAVE_PLAY_TIME: u32 = SAVE_DATA + 0xbc;
+pub const SAVE_SAVED_LAST_ROOM: u32 = SAVE_DATA + 0xc2;
+pub const SAVE_STORY_PROGRESS: u32 = SAVE_DATA + 0xbec;
+pub const SAVE_LAST_SPHERE_MAP: u32 = SAVE_DATA + 0xc54;
+pub const SAVE_AIRSHIP_DESTS: u32 = SAVE_DATA + 0xc81;
+
+/// Live save-file evidence for the room graph's visited, current, and airship-unlock indicators
+/// (lane B137). Read on demand only when the room graph opens or refreshes; zero per-frame cost.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RoomGraphSaveState {
+    pub current_map: u16,
+    pub last_map: u16,
+    pub saved_map: u16,
+    pub saved_last_map: u16,
+    pub last_save_sphere_map: u16,
+    pub story_progress: u16,
+    pub play_time: u32,
+    pub airship_destinations: u16,
+    pub affection_rooms: Vec<u16>,
+}
+
+/// Reads the live save's room-graph fields from `src` (mapped-page checked).
+#[must_use]
+pub fn read_save_state(src: &impl Source) -> Option<RoomGraphSaveState> {
+    let current_map = read_u16(src, SAVE_DATA)?;
+    let last_map = read_u16(src, SAVE_DATA + 2).unwrap_or(0);
+    let saved_map = read_u16(src, SAVE_SAVED_ROOM).unwrap_or(0);
+    let play_time = read_u32(src, SAVE_PLAY_TIME).unwrap_or(0);
+    let saved_last_map = read_u16(src, SAVE_SAVED_LAST_ROOM).unwrap_or(0);
+    let story_progress = read_u16(src, SAVE_STORY_PROGRESS).unwrap_or(0);
+    let sphere_raw = read_u32(src, SAVE_LAST_SPHERE_MAP).unwrap_or(0);
+    let last_save_sphere_map = u16::try_from(sphere_raw).unwrap_or(0);
+    let airship_destinations = read_u16(src, SAVE_AIRSHIP_DESTS).unwrap_or(0);
+
+    let mut affection_rooms = Vec::new();
+    for word_idx in 0..SAVE_AFFECTION_WORDS {
+        let Some(bits) = read_u32(src, SAVE_AFFECTION_ROOMS + word_idx * 4) else {
+            break;
+        };
+        if bits == 0 {
+            continue;
+        }
+        for bit in 0..32u32 {
+            if (bits & (1u32 << bit)) != 0
+                && let Ok(room) = u16::try_from(word_idx * 32 + bit)
+                && i32::from(room) < ROOM_COUNT
+            {
+                affection_rooms.push(room);
+            }
+        }
+    }
+
+    Some(RoomGraphSaveState {
+        current_map,
+        last_map,
+        saved_map,
+        saved_last_map,
+        last_save_sphere_map,
+        story_progress,
+        play_time,
+        airship_destinations,
+        affection_rooms,
+    })
+}
+
+/// Serializes `RoomGraphSaveState` to compact JSON for `ffxu_room_graph_save_state`.
+#[must_use]
+pub fn save_state_to_json(state: &RoomGraphSaveState) -> String {
+    serde_json::json!({
+        "currentMap": state.current_map,
+        "lastMap": state.last_map,
+        "savedMap": state.saved_map,
+        "savedLastMap": state.saved_last_map,
+        "lastSaveSphereMap": state.last_save_sphere_map,
+        "storyProgress": state.story_progress,
+        "playTime": state.play_time,
+        "airshipDestinations": state.airship_destinations,
+        "affectionRooms": state.affection_rooms,
+    })
+    .to_string()
+}
+
+/// JSON object mapping every statically refused room id (`0..ROOM_COUNT`) to its native refusal
+/// reason from [`check_target`]: single source of truth for the room graph's refused-room marks.
+#[must_use]
+pub fn refused_rooms_json() -> String {
+    let mut map = serde_json::Map::new();
+    for id in 0..ROOM_COUNT {
+        if let Err(reason) = check_target(id, 0) {
+            map.insert(id.to_string(), serde_json::Value::String(reason));
+        }
+    }
+    serde_json::Value::Object(map).to_string()
+}
+
 /// Snapshot of the live game state relevant to deciding whether a map jump is safe right now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GateState {
@@ -613,5 +717,91 @@ mod tests {
             unrefused_broken.is_empty(),
             "missing/non-EV events not on refusal list: {unrefused_broken:?}"
         );
+    }
+
+    #[test]
+    fn refused_rooms_json_matches_check_target_and_save_state_reads_fields() {
+        let json: serde_json::Value =
+            serde_json::from_str(&refused_rooms_json()).expect("valid refused json");
+        let obj = json.as_object().expect("json object");
+        assert_eq!(
+            obj.len(),
+            ROOM_CRASH_NO_NAME.len() + ROOM_HANG_NO_FILE.len() + 1,
+            "all 47 crash + 18 hang + 1 soft-reset rooms"
+        );
+        assert!(obj["3"].as_str().unwrap().contains("crashes"));
+        assert!(obj["186"].as_str().unwrap().contains("hangs"));
+        assert!(obj["399"].as_str().unwrap().contains("soft reset"));
+        assert!(!obj.contains_key("70"));
+
+        let mut m = MockMem::clear_field();
+        m.write_u16(SAVE_DATA, 70);
+        m.write_u16(SAVE_DATA + 2, 17);
+        m.write_u16(SAVE_SAVED_ROOM, 70);
+        m.write_u32(SAVE_PLAY_TIME, 1234);
+        m.write_u16(SAVE_SAVED_LAST_ROOM, 19);
+        m.write_u16(SAVE_STORY_PROGRESS, 118);
+        m.write_u32(SAVE_LAST_SPHERE_MAP, 17);
+        m.write_u16(SAVE_AIRSHIP_DESTS, 0b0000_0000_0101); // Baaj + Omega
+        // Set affection room flags for maps 17 and 70 (word 0 bit 17, word 2 bit 6).
+        for w in 0..SAVE_AFFECTION_WORDS {
+            m.write_u32(SAVE_AFFECTION_ROOMS + w * 4, 0);
+        }
+        m.write_u32(SAVE_AFFECTION_ROOMS, 1u32 << 17);
+        m.write_u32(SAVE_AFFECTION_ROOMS + 2 * 4, 1u32 << 6);
+
+        let st = read_save_state(&m).expect("save state read");
+        assert_eq!(st.current_map, 70);
+        assert_eq!(st.last_map, 17);
+        assert_eq!(st.saved_map, 70);
+        assert_eq!(st.saved_last_map, 19);
+        assert_eq!(st.last_save_sphere_map, 17);
+        assert_eq!(st.story_progress, 118);
+        assert_eq!(st.play_time, 1234);
+        assert_eq!(st.airship_destinations, 5);
+        assert_eq!(st.affection_rooms, vec![17, 70]);
+        let txt = save_state_to_json(&st);
+        assert!(txt.contains("\"storyProgress\":118"));
+        assert!(txt.contains("\"affectionRooms\":[17,70]"));
+    }
+
+    #[test]
+    fn exit_conditions_census_over_live_archive() {
+        let Some(game) = std::env::var_os("FFX_GAME_DIR") else {
+            return;
+        };
+        let imp = ffx_import::Importer::open(std::path::Path::new(&game)).expect("open archive");
+        let table = imp.map_table();
+        let (mut rooms, mut total, mut always, mut story, mut partial, mut unknown) =
+            (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+        let mut refused_in_catalogue = Vec::new();
+        for level in &table.levels {
+            for event in &level.events {
+                rooms += 1;
+                if check_target(i32::from(event.map), 0).is_err() {
+                    refused_in_catalogue.push(event.map);
+                }
+                if let Ok(bytes) = imp.read(&event.script)
+                    && let Ok(container) = ffx_script::Container::parse(bytes)
+                {
+                    let conds = ffx_import::exits::exit_conditions(&container.script);
+                    for cond in conds.values() {
+                        total += 1;
+                        match cond.kind_name() {
+                            "always" => always += 1,
+                            "story" => story += 1,
+                            "story_partial" => partial += 1,
+                            _ => unknown += 1,
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "ROOM-GRAPH EXIT CENSUS: rooms={rooms} exits={total} always={always} story={story} story_partial={partial} unknown={unknown} refused_in_catalogue={refused_in_catalogue:?}"
+        );
+        assert!(rooms >= 250, "expected >= 250 rooms, got {rooms}");
+        assert!(total >= 200, "expected >= 200 exits, got {total}");
+        assert!(always + story > 0, "expected analyzed open/story exits");
     }
 }
