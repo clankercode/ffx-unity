@@ -36,6 +36,8 @@ namespace FFXU.Runtime.Looks.Fire
             public Vector4 A;
             public Vector4 B;
             public Vector4 C;
+            // lane B136: (tint r, g, b, amount): the game fire's measured hue, 0 amount for the ramp's orange
+            public Vector4 D;
         }
 
         private static readonly int TimeId = Shader.PropertyToID("_FireTime");
@@ -124,12 +126,21 @@ namespace FFXU.Runtime.Looks.Fire
         private FireLookMetrics _campfireLook;
         private bool _hasCampfireLook;
         private int _sourceCount;
+        private Vector4 _tint;
         private int _vertexCount;
         private int _indexCount;
         private int _smokeVertexCount;
         private int _smokeIndexCount;
         private int _started;
         private double _clock;
+
+        internal enum CensusHideMode : byte { None, Flames, All }
+        /// <summary>
+        /// Lane B136, census only: the game's fire cards stay hidden and the Remastered flames and smoke
+        /// (<see cref="CensusHideMode.Flames"/>), or those and their light too (<see cref="CensusHideMode.All"/>),
+        /// are not drawn, so a screenshot shows the room with no fire: the census's backgrounds.
+        /// </summary>
+        internal static CensusHideMode CensusHide;
 
         internal int ActiveFires => _sourceCount;
         internal int Vertices => _vertexCount;
@@ -533,7 +544,8 @@ namespace FFXU.Runtime.Looks.Fire
                     new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3),
                     new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 4),
                     new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float32, 4),
-                    new VertexAttributeDescriptor(VertexAttribute.TexCoord2, VertexAttributeFormat.Float32, 4));
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord2, VertexAttributeFormat.Float32, 4),
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord3, VertexAttributeFormat.Float32, 4));
                 _mesh.SetIndexBufferParams(MaxIndices, IndexFormat.UInt16);
                 _mesh.subMeshCount = 1;
                 _mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e6f);
@@ -546,7 +558,8 @@ namespace FFXU.Runtime.Looks.Fire
                     new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3),
                     new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 4),
                     new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float32, 4),
-                    new VertexAttributeDescriptor(VertexAttribute.TexCoord2, VertexAttributeFormat.Float32, 4));
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord2, VertexAttributeFormat.Float32, 4),
+                    new VertexAttributeDescriptor(VertexAttribute.TexCoord3, VertexAttributeFormat.Float32, 4));
                 _smokeMesh.SetIndexBufferParams(MaxSmokeIndices, IndexFormat.UInt16);
                 _smokeMesh.subMeshCount = 1;
                 _smokeMesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e6f);
@@ -587,6 +600,9 @@ namespace FFXU.Runtime.Looks.Fire
                 int emberCount = s.HasLookStyle ? Mathf.Clamp(s.EmberCount, 0, EmbersPerFire) : EmbersPerFire;
                 float emberScale = s.HasLookStyle ? Mathf.Clamp(s.EmberScale, 0f, 1.5f) : 1.0f;
                 Vector4 cStyle = new Vector4(flickerAmp, flameTaper, turbulence, alpha);
+                _tint = s.HasLookStyle && s.TintAmount > 0f
+                    ? new Vector4(s.TintR, s.TintG, s.TintB, Mathf.Clamp01(s.TintAmount))
+                    : default;
 
                 // 0. Optional soft alpha-blended smoke wisps for smoky/faint-wisp Classic fires (Pass 2, drawn before flames).
                 if (smokeShare >= 0.05f)
@@ -703,10 +719,10 @@ namespace FFXU.Runtime.Looks.Fire
         {
             if (_vertexCount + 4 > MaxVertices || _indexCount + 6 > MaxIndices) return;
             int v = _vertexCount;
-            _vertices[v + 0] = new Vertex { Pos = baseCenter - right * halfWidth, A = new Vector4(-1f, 0f, a.z, a.w), B = b, C = c };
-            _vertices[v + 1] = new Vertex { Pos = baseCenter + right * halfWidth, A = new Vector4(1f, 0f, a.z, a.w), B = b, C = c };
-            _vertices[v + 2] = new Vertex { Pos = baseCenter + right * halfWidth + up * height, A = new Vector4(1f, 1f, a.z, a.w), B = b, C = c };
-            _vertices[v + 3] = new Vertex { Pos = baseCenter - right * halfWidth + up * height, A = new Vector4(-1f, 1f, a.z, a.w), B = b, C = c };
+            _vertices[v + 0] = new Vertex { Pos = baseCenter - right * halfWidth, A = new Vector4(-1f, 0f, a.z, a.w), B = b, C = c, D = _tint };
+            _vertices[v + 1] = new Vertex { Pos = baseCenter + right * halfWidth, A = new Vector4(1f, 0f, a.z, a.w), B = b, C = c, D = _tint };
+            _vertices[v + 2] = new Vertex { Pos = baseCenter + right * halfWidth + up * height, A = new Vector4(1f, 1f, a.z, a.w), B = b, C = c, D = _tint };
+            _vertices[v + 3] = new Vertex { Pos = baseCenter - right * halfWidth + up * height, A = new Vector4(-1f, 1f, a.z, a.w), B = b, C = c, D = _tint };
             EmitQuadIndices(v);
         }
 
@@ -714,10 +730,10 @@ namespace FFXU.Runtime.Looks.Fire
         {
             if (_vertexCount + 4 > MaxVertices || _indexCount + 6 > MaxIndices) return;
             int v = _vertexCount;
-            _vertices[v + 0] = new Vertex { Pos = center - right * halfW - up * halfH, A = new Vector4(-1f, -1f, a.z, a.w), B = b, C = c };
-            _vertices[v + 1] = new Vertex { Pos = center + right * halfW - up * halfH, A = new Vector4(1f, -1f, a.z, a.w), B = b, C = c };
-            _vertices[v + 2] = new Vertex { Pos = center + right * halfW + up * halfH, A = new Vector4(1f, 1f, a.z, a.w), B = b, C = c };
-            _vertices[v + 3] = new Vertex { Pos = center - right * halfW + up * halfH, A = new Vector4(-1f, 1f, a.z, a.w), B = b, C = c };
+            _vertices[v + 0] = new Vertex { Pos = center - right * halfW - up * halfH, A = new Vector4(-1f, -1f, a.z, a.w), B = b, C = c, D = _tint };
+            _vertices[v + 1] = new Vertex { Pos = center + right * halfW - up * halfH, A = new Vector4(1f, -1f, a.z, a.w), B = b, C = c, D = _tint };
+            _vertices[v + 2] = new Vertex { Pos = center + right * halfW + up * halfH, A = new Vector4(1f, 1f, a.z, a.w), B = b, C = c, D = _tint };
+            _vertices[v + 3] = new Vertex { Pos = center - right * halfW + up * halfH, A = new Vector4(-1f, 1f, a.z, a.w), B = b, C = c, D = _tint };
             EmitQuadIndices(v);
         }
 
@@ -725,10 +741,10 @@ namespace FFXU.Runtime.Looks.Fire
         {
             if (_smokeVertexCount + 4 > MaxSmokeVertices || _smokeIndexCount + 6 > MaxSmokeIndices) return;
             int v = _smokeVertexCount;
-            _smokeVertices[v + 0] = new Vertex { Pos = baseCenter - right * halfWidth, A = new Vector4(-1f, 0f, a.z, a.w), B = b, C = c };
-            _smokeVertices[v + 1] = new Vertex { Pos = baseCenter + right * halfWidth, A = new Vector4(1f, 0f, a.z, a.w), B = b, C = c };
-            _smokeVertices[v + 2] = new Vertex { Pos = baseCenter + right * halfWidth + up * height, A = new Vector4(1f, 1f, a.z, a.w), B = b, C = c };
-            _smokeVertices[v + 3] = new Vertex { Pos = baseCenter - right * halfWidth + up * height, A = new Vector4(-1f, 1f, a.z, a.w), B = b, C = c };
+            _smokeVertices[v + 0] = new Vertex { Pos = baseCenter - right * halfWidth, A = new Vector4(-1f, 0f, a.z, a.w), B = b, C = c, D = _tint };
+            _smokeVertices[v + 1] = new Vertex { Pos = baseCenter + right * halfWidth, A = new Vector4(1f, 0f, a.z, a.w), B = b, C = c, D = _tint };
+            _smokeVertices[v + 2] = new Vertex { Pos = baseCenter + right * halfWidth + up * height, A = new Vector4(1f, 1f, a.z, a.w), B = b, C = c, D = _tint };
+            _smokeVertices[v + 3] = new Vertex { Pos = baseCenter - right * halfWidth + up * height, A = new Vector4(-1f, 1f, a.z, a.w), B = b, C = c, D = _tint };
             _smokeIndices[_smokeIndexCount++] = (ushort)v;
             _smokeIndices[_smokeIndexCount++] = (ushort)(v + 1);
             _smokeIndices[_smokeIndexCount++] = (ushort)(v + 2);
@@ -931,11 +947,12 @@ namespace FFXU.Runtime.Looks.Fire
         private void Enqueue(ScriptableRenderContext context, Camera camera)
         {
             if (_sourceCount == 0 || _indexCount == 0 || camera == null || camera != StateView3D.ClassicCamera || !FireLook.On) return;
+            if (CensusHide == CensusHideMode.All) return;
             if (camera != _camera) { _camera = camera; _cameraData = camera.GetUniversalAdditionalCameraData(); }
             var renderer = _cameraData?.scriptableRenderer;
             if (renderer == null) return;
             renderer.EnqueuePass(_lightPass);
-            renderer.EnqueuePass(_flamePass);
+            if (CensusHide == CensusHideMode.None) renderer.EnqueuePass(_flamePass);
         }
 
         private void DrawLights(RasterCommandBuffer cmd)

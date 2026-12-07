@@ -14,6 +14,18 @@ namespace FFXU.Runtime.Looks.Fire
         /// <summary>Runtime override for self-tests and benchmarks (null: use <see cref="Forced"/> / settings).</summary>
         internal static bool? Override;
 
+        /// <summary>
+        /// Lane B136: whether Remastered fires take the hue the game's fire shows (Remiem's blue-violet brazier) or
+        /// stay the flame ramp's orange (the default, until the owner decides: OWNER-CHECKS 127).
+        /// <c>--fire-hue=game</c> turns it on, <c>--fire-hue=orange</c> off.
+        /// </summary>
+        internal static bool MeasuredHue = ParseHue(GameSettings.Arg("fire-hue"));
+
+        internal static bool ParseHue(string? arg) =>
+            arg != null && (arg.Equals("game", StringComparison.OrdinalIgnoreCase)
+                || arg.Equals("measured", StringComparison.OrdinalIgnoreCase)
+                || arg.Equals("on", StringComparison.OrdinalIgnoreCase));
+
         public static bool? Parse(string? arg)
         {
             if (string.IsNullOrEmpty(arg)) return null;
