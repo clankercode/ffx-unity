@@ -61,6 +61,13 @@ namespace FFXU.Runtime.UI
         private long _allocatedAtStart;
 
         internal static PcMenuMeasurements Current { get; private set; }
+        /// <summary>
+        /// Lane B140: called at each frame's start (the first step of the player loop; null and free when nobody listens). A bug
+        /// report's cost measurement reads the box's hold there (<see cref="BoxHold"/>), and with the trace on its
+        /// per-frame lines take their counters (<see cref="ReportTrace"/>): both need the frame's own bounds, not a
+        /// script's place in it.
+        /// </summary>
+        internal static Action? FrameStarted;
         internal bool Installed => _installed;
         /// <summary>The last whole frame's CPU time (PlayerLoop start to start), in ms.</summary>
         internal double LastFrameMs => _lastFrameTicks * 1000d / Stopwatch.Frequency;
@@ -169,20 +176,28 @@ namespace FFXU.Runtime.UI
         };
         /// <summary>With the trace on: the loop systems that took over 0.5 ms in the latest run of each (report time only).</summary>
         internal void LogSlowSystems(string name) { if (SlowSystems(name) is { } line) Debug.Log(line); }
-        /// <summary>The same line, not logged: taken inside a measured frame and logged after it.</summary>
-        internal string SlowSystems(string name)
+        /// <summary>
+        /// The same line, not logged: taken inside a measured frame and logged after it. <paramref name="minMs"/>: the threshold
+        /// (lane B140: a bug report's heavy frames list more of the frame than the menu's 0.5 ms).
+        /// </summary>
+        internal string SlowSystems(string name, double minMs = 0.5)
         {
             if (!_trace) return null;
             var line = new System.Text.StringBuilder("ffx pc-menu slow: ").Append(name);
             double tick = 1000d / Stopwatch.Frequency;
+            double systems = 0;
             for (int i = 0; i < _traceLastFrame.Length; i++)
-                if (_traceLastFrame[i] * tick > 0.5)
-                    line.Append(' ').Append(_traceNames[i]).Append('=').Append((_traceLastFrame[i] * tick).ToString("F2", CultureInfo.InvariantCulture));
+            {
+                if (_traceLastFrame[i] * tick <= minMs) continue;
+                systems += _traceLastFrame[i] * tick;
+                line.Append(' ').Append(_traceNames[i]).Append('=').Append((_traceLastFrame[i] * tick).ToString("F2", CultureInfo.InvariantCulture));
+            }
             for (int i = 0; i < _phaseLastFrame.Length; i++)
-                if (_phaseLastFrame[i] * tick > 0.5)
+                if (_phaseLastFrame[i] * tick > minMs)
                     line.Append(" [").Append(PhaseNames[i].Replace(' ', '_')).Append("]=").Append((_phaseLastFrame[i] * tick).ToString("F2", CultureInfo.InvariantCulture));
-            if (_renderLastFrame * tick > 0.5) line.Append(" (srp_render)=").Append((_renderLastFrame * tick).ToString("F2", CultureInfo.InvariantCulture));
-            return line.ToString();
+            if (_renderLastFrame * tick > minMs) line.Append(" (srp_render)=").Append((_renderLastFrame * tick).ToString("F2", CultureInfo.InvariantCulture));
+            // what the bracketed systems add up to, to compare with the frame: the rest was between them or not the thread's own
+            return line.Append(" (sum ").Append(systems.ToString("F2", CultureInfo.InvariantCulture)).Append(")").ToString();
         }
         // The previous whole frame's per-system and per-phase times, copied at each frame start.
         private long[] _traceLastFrame = Array.Empty<long>();
@@ -228,6 +243,7 @@ namespace FFXU.Runtime.UI
 
         private void FrameStart()
         {
+            FrameStarted?.Invoke();
             long now = Stopwatch.GetTimestamp();
             long heap = Profiler.GetMonoUsedSizeLong();
             if (_frame >= 0) _lastFrameTicks = now - _frameStart;
