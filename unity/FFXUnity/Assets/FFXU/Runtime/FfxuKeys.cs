@@ -452,15 +452,45 @@ namespace FFXU.Runtime
             return _assumeFocus;
         }
 
-        /// <summary>Registers a UI Toolkit document so <see cref="TextFieldFocused"/> sees any text field focused in it.</summary>
+        /// <summary>Registers a UI Toolkit document so <see cref="TextFieldFocused"/> sees any visible text field
+        /// focused in it and hidden/off-screen elements are blurred synchronously if UI Toolkit tries to focus them.</summary>
         internal static void WatchTextFocus(UIDocument? doc)
         {
-            if (doc != null && !WatchedDocs.Contains(doc)) WatchedDocs.Add(doc);
+            if (doc == null) return;
+            if (!WatchedDocs.Contains(doc)) WatchedDocs.Add(doc);
+            if (doc.rootVisualElement is { } root)
+            {
+                root.UnregisterCallback<FocusInEvent>(OnFocusIn, TrickleDown.TrickleDown);
+                root.RegisterCallback<FocusInEvent>(OnFocusIn, TrickleDown.TrickleDown);
+                root.UnregisterCallback<FocusEvent>(OnFocus, TrickleDown.TrickleDown);
+                root.RegisterCallback<FocusEvent>(OnFocus, TrickleDown.TrickleDown);
+            }
         }
 
         internal static void UnwatchTextFocus(UIDocument? doc)
         {
-            if (doc != null) WatchedDocs.Remove(doc);
+            if (doc == null) return;
+            if (doc.rootVisualElement is { } root)
+            {
+                root.UnregisterCallback<FocusInEvent>(OnFocusIn, TrickleDown.TrickleDown);
+                root.UnregisterCallback<FocusEvent>(OnFocus, TrickleDown.TrickleDown);
+            }
+            WatchedDocs.Remove(doc);
+        }
+
+        private static void OnFocusIn(FocusInEvent e) => RejectHiddenFocus(e);
+        private static void OnFocus(FocusEvent e) => RejectHiddenFocus(e);
+
+        internal static bool ShouldRejectFocus(VisualElement? element, bool warming) =>
+            !warming && element != null && !IsElementVisibleOnScreen(element);
+
+        private static void RejectHiddenFocus(EventBase e)
+        {
+            if (e.target is VisualElement ve && ShouldRejectFocus(ve, BugReports.Warming))
+            {
+                e.StopImmediatePropagation();
+                ve.Blur();
+            }
         }
 
         /// <summary>True when <paramref name="focused"/> is an editable UI Toolkit text field or lives inside one.</summary>
@@ -476,7 +506,135 @@ namespace FFXU.Runtime
             return false;
         }
 
-        /// <summary>True while any watched UI Toolkit panel has keyboard focus on an editable text field. Allocation 0.</summary>
+        /// <summary>True when <paramref name="element"/> is visible and on screen (not hidden by <c>display: none</c>,
+        /// <c>visibility: hidden</c>, zero opacity, off-screen translate, disabled state, or outside the panel bounds).
+        /// Pure and zero-allocation; safe to call on elements without a panel in EditMode tests.</summary>
+        internal static bool IsElementVisibleOnScreen(VisualElement? element)
+        {
+            if (element == null) return false;
+            var panel = element.panel;
+            if (panel != null && (!element.enabledInHierarchy || !element.canGrabFocus)) return false;
+            for (var cur = element; cur != null; cur = cur.parent)
+            {
+                if (!cur.visible) return false;
+                var disp = cur.style.display;
+                if (disp.keyword == StyleKeyword.Undefined)
+                {
+                    if (disp.value == DisplayStyle.None) return false;
+                }
+                else if (panel != null && cur.resolvedStyle.display == DisplayStyle.None)
+                {
+                    return false;
+                }
+
+                var vis = cur.style.visibility;
+                if (vis.keyword == StyleKeyword.Undefined)
+                {
+                    if (vis.value == Visibility.Hidden) return false;
+                }
+                else if (panel != null && cur.resolvedStyle.visibility == Visibility.Hidden)
+                {
+                    return false;
+                }
+
+                var op = cur.style.opacity;
+                if (op.keyword == StyleKeyword.Undefined)
+                {
+                    if (op.value <= 0f) return false;
+                }
+                else if (panel != null && cur.resolvedStyle.opacity <= 0f)
+                {
+                    return false;
+                }
+
+                // a ScrollView scrolls by translating its content: a long list scrolled far down is still on screen
+                if (cur.ClassListContains(ScrollView.contentUssClassName)) continue;
+                var tr = cur.style.translate;
+                if (tr.keyword == StyleKeyword.Undefined)
+                {
+                    var v = tr.value;
+                    if ((v.x.unit == LengthUnit.Pixel && Mathf.Abs(v.x.value) >= 10000f)
+                        || (v.y.unit == LengthUnit.Pixel && Mathf.Abs(v.y.value) >= 10000f))
+                        return false;
+                }
+                else if (panel != null)
+                {
+                    var rv = cur.resolvedStyle.translate;
+                    if (Mathf.Abs(rv.x) >= 10000f || Mathf.Abs(rv.y) >= 10000f)
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>True when <paramref name="focused"/> is an editable text input that is actually visible on screen.</summary>
+        internal static bool IsVisibleTextInput(Focusable? focused) =>
+            focused is VisualElement ve && IsTextInput(focused) && IsElementVisibleOnScreen(ve);
+
+        /// <summary>
+        /// Enables or disables keyboard focus on a UI Toolkit text input (the outer field, its <c>unity-text-input</c>
+        /// container, and its inner <see cref="TextElement"/>), blurring focus if it currently sits inside the field
+        /// when disabling. Ensures hidden pre-built fields can never grab or hold focus.
+        /// </summary>
+        internal static void SetInputFocusable(VisualElement? field, bool focusable)
+        {
+            if (field == null) return;
+            if (!focusable)
+            {
+                var focused = field.panel?.focusController?.focusedElement as VisualElement;
+                if (focused != null && (focused == field || field.Contains(focused))) focused.Blur();
+            }
+            field.focusable = focusable;
+            if (field.Q(className: TextInputBaseField<string>.inputUssClassName) is { } inner)
+            {
+                inner.focusable = focusable;
+                if (inner.Q<TextElement>() is { } textEl) textEl.focusable = focusable;
+            }
+        }
+
+        /// <summary>
+        /// Disables UI Toolkit focus on <paramref name="root"/> and every descendant in its visual hierarchy
+        /// (including internal <see cref="ScrollView"/> scroller sliders and <see cref="Slider"/> draggers),
+        /// so arrow-key navigation never moves focus into off-screen or non-focusable UI controls.
+        /// </summary>
+        internal static void DisableFocusRecursive(VisualElement? root)
+        {
+            if (root == null) return;
+            root.focusable = false;
+            // A ListView hands its focus to its scroll view's content (delegatesFocus). Leave that content focusable:
+            // with it off, Focus() on the list lands nowhere and Enter or the pad's South no longer chooses a row (the
+            // save screens' list). The list's own focusable stays the owner's switch; its scrollers are still turned off.
+            if (root is BaseVerticalCollectionView && root.Q<ScrollView>() is { } listScroll)
+            {
+                listScroll.focusable = false;
+                DisableFocusRecursive(listScroll.verticalScroller);
+                DisableFocusRecursive(listScroll.horizontalScroller);
+                return;
+            }
+            int count = root.hierarchy.childCount;
+            for (int i = 0; i < count; i++)
+                DisableFocusRecursive(root.hierarchy[i]);
+        }
+
+        /// <summary>
+        /// Blurs any element in a watched UI document that still holds keyboard focus while hidden or off screen
+        /// (skipping during the bug-report box's two-frame boot warm-up). Allocation 0.
+        /// </summary>
+        internal static void BlurHiddenFocus()
+        {
+            if (BugReports.Warming) return;
+            for (int i = WatchedDocs.Count - 1; i >= 0; i--)
+            {
+                var doc = WatchedDocs[i];
+                if (doc == null) { WatchedDocs.RemoveAt(i); continue; }
+                if (!doc.isActiveAndEnabled) continue;
+                var focused = doc.rootVisualElement?.panel?.focusController?.focusedElement;
+                if (focused is VisualElement ve && !IsElementVisibleOnScreen(ve))
+                    ve.Blur();
+            }
+        }
+
+        /// <summary>True while any watched UI Toolkit panel has keyboard focus on a visible, editable text field. Allocation 0.</summary>
         internal static bool TextFieldFocused()
         {
             if (TextFocusOverrideForTest != null) return TextFocusOverrideForTest();
@@ -486,7 +644,7 @@ namespace FFXU.Runtime
                 if (doc == null) { WatchedDocs.RemoveAt(i); continue; }
                 if (!doc.isActiveAndEnabled) continue;
                 var focused = doc.rootVisualElement?.panel?.focusController?.focusedElement;
-                if (focused != null && IsTextInput(focused)) return true;
+                if (focused != null && IsVisibleTextInput(focused)) return true;
             }
             return false;
         }
@@ -563,6 +721,7 @@ namespace FFXU.Runtime
 
         internal static void TickBlocked(Keyboard? k, Gamepad? p)
         {
+            BlurHiddenFocus();
             bool textFocused = TextFieldFocused();
             if (_wasTextFocused && !textFocused) BlockHeld(k, p);
             _wasTextFocused = textFocused;

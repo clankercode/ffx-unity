@@ -101,6 +101,7 @@ namespace FFXU.Runtime.UI
             _input.AddToClassList("name-entry-input");
             _input.RegisterValueChangedCallback(OnTextChanged);
             _input.RegisterCallback<KeyDownEvent>(OnInputKeyDown, TrickleDown.TrickleDown);
+            FfxuKeys.SetInputFocusable(_input, false);
             inputWrap.Add(_input);
 
             _overflowLabel = new Label("") { enableRichText = true, pickingMode = PickingMode.Ignore };
@@ -118,6 +119,7 @@ namespace FFXU.Runtime.UI
 
             _gridScroll = new ScrollView(ScrollViewMode.Vertical) { focusable = false };
             _gridScroll.AddToClassList("name-entry-grid-scroll");
+            FfxuKeys.DisableFocusRecursive(_gridScroll);
             _panel.Add(_gridScroll);
 
             _grid = new VisualElement();
@@ -228,6 +230,7 @@ namespace FFXU.Runtime.UI
             UpdateSelectionVisuals();
 
             Ui.Show(_overlay, true);
+            FfxuKeys.SetInputFocusable(_input, true);
             FocusInputEnd();
         }
 
@@ -237,7 +240,7 @@ namespace FFXU.Runtime.UI
             _activeSeq = 0;
             _session = null;
             _allowed = null;
-            _input.Blur();
+            FfxuKeys.SetInputFocusable(_input, false);
             Ui.Show(_overlay, false);
             if (keepReleaseGuard)
             {

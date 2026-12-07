@@ -225,6 +225,8 @@ namespace FFXU.Runtime.Setup
         private void Hide()
         {
             _active = false;
+            _card?.panel?.focusController?.focusedElement?.Blur();
+            _body?.Clear();
             Ui.Show(_horizon, false);
             Ui.Show(_card, false);
             _host.Capture(this, false);

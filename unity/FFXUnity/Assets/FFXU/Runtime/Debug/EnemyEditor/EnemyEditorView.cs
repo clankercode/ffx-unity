@@ -113,6 +113,8 @@ namespace FFXU.Runtime.DebugTools
 
         protected override void OnOpened()
         {
+            FfxuKeys.SetInputFocusable(_monsterSearchField, true);
+            FfxuKeys.SetInputFocusable(_fieldSearchField, true);
             _preview ??= new EnemyModelPreview();
             ApplyMode();
             string gameDir = GameDir, modsDir = ModsDir, lang = LanguageCode;
@@ -207,6 +209,10 @@ namespace FFXU.Runtime.DebugTools
             _preview?.Dispose();
             _preview = null;
             if (_previewImage != null) _previewImage.image = null;
+            FfxuKeys.SetInputFocusable(_monsterSearchField, false);
+            FfxuKeys.SetInputFocusable(_fieldSearchField, false);
+            FfxuKeys.DisableFocusRecursive(_monsterDetailHost);
+            FfxuKeys.DisableFocusRecursive(_fieldsDetailHost);
         }
 
         internal void SetModeForTest(bool formations)

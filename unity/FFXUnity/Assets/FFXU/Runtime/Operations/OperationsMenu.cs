@@ -200,6 +200,7 @@ namespace FFXU.Runtime.Operations
             _scroll.AddToClassList("ops-scroll");
             _scroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
             _scroll.RegisterCallback<GeometryChangedEvent>(_ => _shownCursor = -1);
+            FfxuKeys.DisableFocusRecursive(_scroll);
             content.Add(_scroll);
             _list = ui != null ? ui.Menu(_scroll, "operations-rows") : new MenuList(_scroll, "operations-rows", false);
             _status = Ui.Label(content, "ops-said");
