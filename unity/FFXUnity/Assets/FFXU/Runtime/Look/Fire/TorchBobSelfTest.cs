@@ -263,13 +263,32 @@ namespace FFXU.Runtime.Looks.Fire
             }
 
             // Settle so fire detection and hidden-card registration are established.
-            for (double t0 = Time.realtimeSinceStartupAsDouble; !Late() && Time.realtimeSinceStartupAsDouble - t0 < _settleSeconds;)
-                yield return null;
+            double probeWinWorstMain = 0;
+            int probeWinWorstFrame = -1;
+            int probeWinActiveFrames = 0;
+            using (var settleMain = _vfxCullCheck && _vfxCostSeconds > 0
+                ? ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Main Thread Frame Time", 1) : default)
+            using (var settleWait = _vfxCullCheck && _vfxCostSeconds > 0
+                ? ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Main Thread Present Wait Time", 1) : default)
+            {
+                for (double t0 = Time.realtimeSinceStartupAsDouble; !Late() && Time.realtimeSinceStartupAsDouble - t0 < _settleSeconds;)
+                {
+                    yield return null;
+                    if (_vfxCullCheck && _vfxCostSeconds > 0 && fireRt.ScreenProbeLastActiveFrame >= Time.frameCount - 1)
+                    {
+                        double m = settleMain.LastValue * 1e-6;
+                        double wt = settleWait.LastValue * 1e-6;
+                        double mw = Math.Max(0.0, m - Math.Max(0.0, wt));
+                        probeWinActiveFrames++;
+                        if (mw > probeWinWorstMain) { probeWinWorstMain = mw; probeWinWorstFrame = Time.frameCount; }
+                    }
+                }
+            }
             if (Late()) { Finish(false, "timed out settling"); yield break; }
 
             if (_vfxCullCheck)
             {
-                yield return RunVfxCullCheck(host, effects, fireRt, Late);
+                yield return RunVfxCullCheck(host, effects, fireRt, Late, probeWinWorstMain, probeWinWorstFrame, probeWinActiveFrames);
                 yield break;
             }
 
@@ -343,7 +362,8 @@ namespace FFXU.Runtime.Looks.Fire
             Finish(true, $"map={host.View.Current!.World.Map} level={host.View.Current.World.Level} phases={phases.Count} out={_outDir}");
         }
 
-        private IEnumerator RunVfxCullCheck(GameHost host, EffectsRuntime effects, FireRuntime fireRt, Func<bool> late)
+        private IEnumerator RunVfxCullCheck(GameHost host, EffectsRuntime effects, FireRuntime fireRt, Func<bool> late,
+            double probeWinWorstMain = 0, int probeWinWorstFrame = -1, int probeWinActiveFrames = 0)
         {
             var modes = CameraModes.Instance;
             if (modes == null || host.Game == null) { Finish(false, "CameraModes or Game unavailable"); yield break; }
@@ -465,6 +485,7 @@ namespace FFXU.Runtime.Looks.Fire
                         var renderMs = new List<double>(1024);
                         var gpuMs = new List<double>(1024);
                         ulong bc0 = game.FxCullBypassed;
+                        int pb0 = fireRt.ScreenProbeBatches;
                         double startT = Time.realtimeSinceStartupAsDouble;
                         while (!late() && Time.realtimeSinceStartupAsDouble - startT < _vfxCostSeconds)
                         {
@@ -480,14 +501,23 @@ namespace FFXU.Runtime.Looks.Fire
                         }
                         double elapsed = Math.Max(1e-3, Time.realtimeSinceStartupAsDouble - startT);
                         ulong bcDelta = game.FxCullBypassed - bc0;
+                        int pbDelta = fireRt.ScreenProbeBatches - pb0;
                         string costLine = string.Format(CultureInfo.InvariantCulture,
-                            "cost bypass={0}: n={1} mainWork={2} render={3} gpu={4} fires={5} draws={6} bypassed={7} ({8:F0}/s)",
+                            "cost bypass={0}: n={1} mainWork={2} render={3} gpu={4} fires={5} draws={6} bypassed={7} ({8:F0}/s) probeBatchesDelta={9}",
                             bypassOn ? "on" : "off", mainWork.Count,
                             FmtStats(mainWork), FmtStats(renderMs), FmtStats(gpuMs),
-                            fireRt.Fire!.ActiveFires, effects.Draw!.Capture.Draws.Count, bcDelta, bcDelta / elapsed);
+                            fireRt.Fire!.ActiveFires, effects.Draw!.Capture.Draws.Count, bcDelta, bcDelta / elapsed, pbDelta);
                         sb.AppendLine(costLine);
                         Debug.Log("ffxu vfx-cull: " + costLine);
                     }
+                    string probeLine = string.Format(CultureInfo.InvariantCulture,
+                        "probe: batches={0} probes={1} failures={2} workFrames={3} totalMs={4:F3} maxFrameMs={5:F3} (frame {6}) settleWorstMainMs={7:F3} (frame {8}, activeFrames={9})",
+                        fireRt.ScreenProbeBatches, fireRt.ScreenProbeCount, fireRt.ScreenProbeFailures,
+                        fireRt.ScreenProbeWorkFrames, fireRt.ScreenProbeTotalMs,
+                        fireRt.ScreenProbeMaxFrameMs, fireRt.ScreenProbeMaxFrame,
+                        probeWinWorstMain, probeWinWorstFrame, probeWinActiveFrames);
+                    sb.AppendLine(probeLine);
+                    Debug.Log("ffxu fire-screen-cost: " + probeLine);
                     QualitySettings.vSyncCount = prevVsync;
                     Application.targetFrameRate = prevRate;
                 }
