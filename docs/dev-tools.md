@@ -967,8 +967,12 @@ The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not lis
   quota of 4 cores (`tmc launch` on x-boss, `systemd-run` for x-left's headless runs) while the player asks for 5-7,
   so the kernel keeps every thread of it off the processors until a 100 ms period ends: 60-86 of the 120-130 periods
   before a key were throttled, and a frame came out at 14-24 ms whose main thread ran 1-4 ms. The kernel's own account
-  (`cpu.pressure` of the group, beside the main thread's processor time) is the *box's hold*, taken out of every frame
-  the gates measure (`PcMenuMeasurements.LastHoldMs`); a frame is never cut below what its main thread ran. The lines
+  (the "full" line of the group's `cpu.pressure`, time when nothing of the run could run, beside the main thread's
+  processor time) is the *box's hold*, taken out of every frame the gates measure (`PcMenuMeasurements.LastHoldMs`); a
+  frame is never cut below what its main thread ran. Not the "some" line: it also counts job workers waiting for a
+  processor while doing real work, and took real frames of job work down to a tenth (review of B140). Only a run whose
+  group (or a parent) has a CPU quota is read; elsewhere (x-left's windowed runs, a player's own machine, Windows,
+  macOS) nothing is read and the hold is 0. Frames outside the bench and `--pc-menu-metrics` keep their whole work. The lines
   keep the profiler's figures too: `box_hold_ms` (the largest hold), `still_raw_ms` (the rail's still as the clock saw
   it: `still_ms` is without the hold during its draw) and `raw_longest_ms` (the longest frame with it in). With `--pc-menu-alloc-trace` a bug report logs each frame from its key to its toast, `ffx report frame +N:
   work … span … main-thread CPU … the box's hold …`, with the player loop's systems over 0.5 ms for a heavy frame.

@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Text;
 using FFXU.Runtime;
 using NUnit.Framework;
 
@@ -22,7 +24,7 @@ namespace FFXU.Tests.EditMode
         {
             // release 089's frame, as the trace measured such a one: 20.58 ms long, the main thread running 4 ms of it, the rest
             // the kernel's hold on the run
-            double hold = BoxHold.HoldMs(After(1000, 500), After(1018, 504), default, 20.58);
+            double hold = BoxHold.HoldMs(After(1000, 500), After(1018, 504), 20.58);
             Assert.That(hold, Is.EqualTo(16.58).Within(1e-9), "the frame's time less what its main thread ran");
             Assert.That(20.58 - hold, Is.EqualTo(4).Within(1e-9), "what is left is what the main thread ran");
         }
@@ -31,10 +33,10 @@ namespace FFXU.Tests.EditMode
         public void AFrameThatWorkedKeepsItsWork()
         {
             // 10 ms of real work: a collection's pause and layout, with no thread of the run waiting for a processor
-            double hold = BoxHold.HoldMs(After(1000, 500), After(1000, 510), default, 10);
+            double hold = BoxHold.HoldMs(After(1000, 500), After(1000, 510), 10);
             Assert.That(hold, Is.EqualTo(0), "no stall, no hold");
             // the kernel's count ticks up a little in any frame: that is noise, under the floor that leaves it in the work
-            double noise = BoxHold.HoldMs(After(1000, 500), After(1000.02, 510), default, 10);
+            double noise = BoxHold.HoldMs(After(1000, 500), After(1000.02, 510), 10);
             Assert.That(noise, Is.LessThan(BoxHold.LeastMs));
         }
 
@@ -43,7 +45,7 @@ namespace FFXU.Tests.EditMode
         {
             // the kernel sums its stall count over the processors (several held workers on several of them): 30 "ms" of it in a
             // 20 ms frame whose main thread ran 3 ms. Only the 17 ms the main thread did not run are the box's.
-            double hold = BoxHold.HoldMs(After(1000, 500), After(1030, 503), default, 20);
+            double hold = BoxHold.HoldMs(After(1000, 500), After(1030, 503), 20);
             Assert.That(hold, Is.EqualTo(17).Within(1e-9));
         }
 
@@ -51,7 +53,7 @@ namespace FFXU.Tests.EditMode
         public void TheMainThreadRunningIsNeverTakenAsTheBoxSDoing()
         {
             // the main thread ran the whole frame while other threads of the run waited for a processor: the frame worked
-            double hold = BoxHold.HoldMs(After(1000, 500), After(1005, 503), default, 3);
+            double hold = BoxHold.HoldMs(After(1000, 500), After(1005, 503), 3);
             Assert.That(hold, Is.EqualTo(0), "nothing of the frame was the main thread's time off a processor");
         }
 
@@ -59,29 +61,69 @@ namespace FFXU.Tests.EditMode
         public void WithoutTheKernelSFiguresThereIsNoHold()
         {
             var unknown = new BoxHold.Reading { Frame = 9 };
-            Assert.That(BoxHold.HoldMs(unknown, After(1020, 504), default, 20.58), Is.EqualTo(0), "the start was not read");
-            Assert.That(BoxHold.HoldMs(After(1000, 500), unknown, default, 20.58), Is.EqualTo(0), "the end was not read");
-            Assert.That(BoxHold.HoldMs(After(1000, 500), After(1000, 504), unknown, 20.58), Is.EqualTo(0), "a next reading that was not read adds nothing");
+            Assert.That(BoxHold.HoldMs(unknown, After(1020, 504), 20.58), Is.EqualTo(0), "the start was not read");
+            Assert.That(BoxHold.HoldMs(After(1000, 500), unknown, 20.58), Is.EqualTo(0), "the end was not read");
         }
 
         [Test]
         public void AClockThatWentBackwardsIsNotAHold()
         {
-            Assert.That(BoxHold.HoldMs(After(1000, 500), After(990, 504), default, 20.58), Is.EqualTo(0), "the stall count went back");
+            Assert.That(BoxHold.HoldMs(After(1000, 500), After(990, 504), 20.58), Is.EqualTo(0), "the stall count went back");
             // the CPU clock alone going back: the stall is still bounded by the frame's whole time
-            Assert.That(BoxHold.HoldMs(After(1000, 500), After(1010, 400), default, 8), Is.EqualTo(8).Within(1e-9));
+            Assert.That(BoxHold.HoldMs(After(1000, 500), After(1010, 400), 8), Is.EqualTo(8).Within(1e-9));
         }
 
         [Test]
-        public void AFrameWithoutBoundsTakesItsStallFromItsOwnSpanOrTheNextOne()
+        public void AHoldWhileAReadingIsTakenIsNotTheSpan()
         {
-            // readings at the samples, not at the frames' starts: the hold fell in the next span (the frame's tail, after the
-            // sample that reported it)
-            double next = BoxHold.HoldMs(After(1000, 500), After(1000.5, 502), After(1019, 503), 20);
-            Assert.That(next, Is.EqualTo(18).Within(1e-9), "the larger of the two spans' stalls, less the main thread's 2 ms");
-            // and here in its own: the next span's stall is not added to it
-            double own = BoxHold.HoldMs(After(1000, 500), After(1018, 503), After(1018.5, 504), 20);
-            Assert.That(own, Is.EqualTo(17).Within(1e-9));
+            // review of B140: a quota's hold of 15 ms landed while the end reading was taken (it is in the stall's count, and
+            // the span's clock had stopped before it): the span keeps its 6 ms of work
+            var from = After(1000, 500);
+            var to = After(1015, 501);
+            to.OutsideMs = 15;
+            Assert.That(BoxHold.HoldMs(from, to, 6), Is.EqualTo(0));
+            // the same hold inside the span is taken out
+            Assert.That(BoxHold.HoldMs(from, After(1015, 501), 20), Is.EqualTo(15).Within(1e-9));
+        }
+
+        [Test]
+        public void JobWorkersWaitingForProcessorsAreNotAHold()
+        {
+            // review of B140: 4 job workers with 8 ms of real work each on 2 processors, the main thread waiting for them:
+            // a 16 ms frame of real work. The group's "some" line counts the workers' wait for a processor (measured: 13.6-14.7
+            // ms in such frames), the "full" line only time when nothing of the group ran (0.00-0.02 ms): the frame keeps it all
+            byte[] file = Encoding.ASCII.GetBytes(
+                "some avg10=40.00 avg60=10.00 avg300=2.00 total=1014710\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=1000020\n");
+            Assert.That(BoxHold.FullTotal(file, file.Length), Is.EqualTo(1000020), "the full line's total, not the some line's");
+            double hold = BoxHold.HoldMs(After(1000, 500), After(1000.02, 500.01), 16.05);
+            Assert.That(hold, Is.LessThan(BoxHold.LeastMs), "under the floor: the frame keeps its 16 ms");
+        }
+
+        [Test]
+        public void APressureFileWithoutAFullLineIsNotRead()
+        {
+            byte[] file = Encoding.ASCII.GetBytes("some avg10=0.00 avg60=0.00 avg300=0.00 total=1234\n");
+            Assert.That(BoxHold.FullTotal(file, file.Length), Is.EqualTo(-1));
+            byte[] bad = Encoding.ASCII.GetBytes("full avg10=0.00 total=12x4\n");
+            Assert.That(BoxHold.FullTotal(bad, bad.Length), Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void OnlyAGroupWithACpuQuotaIsRead()
+        {
+            // review of B140: without a quota on the run's group or a parent nothing can hold a frame that way, and nothing is read
+            string root = Path.Combine(Path.GetTempPath(), "ffxu-boxhold-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(root, "a", "b", "c"));
+                File.WriteAllText(Path.Combine(root, "a", "cpu.max"), "max 100000\n");
+                File.WriteAllText(Path.Combine(root, "a", "b", "cpu.max"), "max 100000\n");
+                Assert.That(BoxHold.Limited(root, "/a/b/c"), Is.False, "max all the way up");
+                File.WriteAllText(Path.Combine(root, "a", "cpu.max"), "400000 100000\n");
+                Assert.That(BoxHold.Limited(root, "/a/b/c"), Is.True, "a parent's 400%");
+                Assert.That(BoxHold.Limited(root, "/x"), Is.False, "a group with no cpu.max anywhere");
+            }
+            finally { Directory.Delete(root, true); }
         }
 
         [Test]
