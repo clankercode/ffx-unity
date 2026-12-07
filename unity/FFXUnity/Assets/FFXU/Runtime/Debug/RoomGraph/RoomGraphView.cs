@@ -386,6 +386,7 @@ namespace FFXU.Runtime.DebugTools
             _model = model;
             _layout = RoomGraphLayout.Compute(model);
             _layout3D = RoomGraphLayout3D.Compute(model, _layout);
+            ResetLabelTexts();
             _terrain3DReady = false;
             _loadedLanguage = model.Language;
             _currentMap = currentMap;
@@ -594,6 +595,7 @@ namespace FFXU.Runtime.DebugTools
                     _model = res.Model;
                     _layout = layout2D;
                     _layout3D = layout3D;
+                    ResetLabelTexts();
                     _terrain3DReady = false;
                     _loadedFromCache = res.FromCache;
                     _loadElapsedMs = res.ElapsedMs;
@@ -3409,9 +3411,7 @@ namespace FFXU.Runtime.DebugTools
                 if (sp.x < 8f || sp.x > viewSize.x - 8f || sp.y < 8f || sp.y > viewSize.y - 22f) continue;
 
                 bool priority = map == _currentMap || map == _selectedMap || map == _cursorMap || map == _hoveredMap;
-                string shortText = map == _currentMap
-                    ? $"★ {room.ShortName} (#{map})"
-                    : (room.ShortName.Length > 24 ? room.ShortName.Substring(0, 23) + "…" : room.ShortName);
+                string shortText = RoomLabelText(map, room.ShortName, map == _currentMap);
                 float estW = Mathf.Clamp(EstimateLabelWidth(shortText, roomFontSize) + 14f, 44f, 200f);
                 float estH = roomFontSize + 6f;
                 float lx = Mathf.Clamp(sp.x - estW * 0.5f, 4f, Mathf.Max(4f, viewSize.x - estW - 4f));
@@ -3481,9 +3481,7 @@ namespace FFXU.Runtime.DebugTools
                     continue;
                 }
 
-                string text = zoomLevel == RoomGraphZoomLevel.Spira
-                    ? reg.Info.Name
-                    : $"{reg.Info.Name} ({reg.RoomMaps.Count})";
+                string text = zoomLevel == RoomGraphZoomLevel.Spira ? reg.Info.Name : RegionCountText(i, reg);
                 float estW = Mathf.Clamp(EstimateLabelWidth(text, regionFont) + 24f, 48f, 210f);
                 float estH = regionFont + 6f;
                 float lx = Mathf.Clamp(sp.x - estW * 0.5f, 4f, Mathf.Max(4f, viewSize.x - estW - 4f));
@@ -3552,9 +3550,7 @@ namespace FFXU.Runtime.DebugTools
                 if (sp.x < 8f || sp.x > viewSize.x - 8f || sp.y < 8f || sp.y > viewSize.y - 28f) continue;
 
                 bool priority = map == _currentMap || map == _selectedMap || map == _cursorMap || map == _hoveredMap;
-                string shortText = map == _currentMap
-                    ? $"★ {room.ShortName} (#{map})"
-                    : (room.ShortName.Length > 24 ? room.ShortName.Substring(0, 23) + "…" : room.ShortName);
+                string shortText = RoomLabelText(map, room.ShortName, map == _currentMap);
                 float estW = Mathf.Clamp(EstimateLabelWidth(shortText, roomFontSize) + 14f, 44f, 200f);
                 float estH = roomFontSize + 6f;
                 float lx = Mathf.Clamp(sp.x - estW * 0.5f, 4f, Mathf.Max(4f, viewSize.x - estW - 4f));
@@ -3584,6 +3580,41 @@ namespace FFXU.Runtime.DebugTools
             }
 
             for (int i = used; i < _roomLabels.Count; i++) Ui.Show(_roomLabels[i], false);
+        }
+
+        // Label strings are made once per region/room, not per frame: the 3D labels re-sync every frame the camera
+        // moves (review B137: 20+ strings a frame while orbiting).
+        private string[] _regionCountTexts = Array.Empty<string>();
+        private readonly Dictionary<int, string> _roomLabelTexts = new Dictionary<int, string>();
+        private int _currentLabelMap = -1;
+        private string _currentLabelText = "";
+
+        private void ResetLabelTexts()
+        {
+            _regionCountTexts = Array.Empty<string>();
+            _roomLabelTexts.Clear();
+            _currentLabelMap = -1;
+        }
+
+        private string RegionCountText(int index, RegionPlatform3D reg)
+        {
+            if (_regionCountTexts.Length != _layout3D!.Regions.Count) _regionCountTexts = new string[_layout3D.Regions.Count];
+            return _regionCountTexts[index] ??= $"{reg.Info.Name} ({reg.RoomMaps.Count})";
+        }
+
+        private string RoomLabelText(int map, string shortName, bool current)
+        {
+            if (current)
+            {
+                if (map != _currentLabelMap) { _currentLabelMap = map; _currentLabelText = $"★ {shortName} (#{map})"; }
+                return _currentLabelText;
+            }
+            if (!_roomLabelTexts.TryGetValue(map, out string? text))
+            {
+                text = shortName.Length > 24 ? shortName.Substring(0, 23) + "…" : shortName;
+                _roomLabelTexts[map] = text;
+            }
+            return text;
         }
 
         private static float EstimateLabelWidth(string text, float fontSize)
