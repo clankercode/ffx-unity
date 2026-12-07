@@ -1,0 +1,340 @@
+// FFXU (lane R13, rooms-3d): plane placement, projective UVs, the scene projector, the game-data reader, scene and
+// layer changes, and the dressing hook.
+using System.Collections.Generic;
+using System.Threading;
+using FFXU.Api;
+using FFXU.Gd;
+using FFXU.Runtime;
+using FFXU.Runtime.Rooms3D;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests.EditMode
+{
+    public sealed class Rooms3DTests
+    {
+        // two 2D scenes on one map file: scene 0 and 1 with their cameras, walk pages 0 and 1, page 7 the far quad; a
+        // triangle of kind 14 that is not floor; and a 3D-map style camera block with a zero fov (not a scene camera)
+        private const string Json = @"{
+          ""level"": ""/map/test/test01/"", ""key"": ""test01"",
+          ""events"": [{""name"": ""test0100"", ""map"": 263, ""mapFile"": ""m/mapout.vpa"", ""script"": null}],
+          ""mapFiles"": {""m/mapout.vpa"": {
+            ""cameras"": [
+              {""scene"": 0, ""layers"": 3, ""eye"": [2.4, -10.86, -13.56], ""target"": [-0.45, 0.066, -0.19], ""up"": [0, -1, 0], ""fov"": 43.52, ""yOffset"": 0},
+              {""scene"": 1, ""layers"": 2, ""eye"": [0, -5, -20], ""target"": [0, -5, 0], ""up"": [0, -1, 0], ""fov"": 50, ""yOffset"": -7},
+              {""scene"": 2, ""layers"": 0, ""eye"": [0, 0, 0], ""target"": [0, 0, 0], ""up"": [0, -1, 0], ""fov"": 0, ""yOffset"": 0}
+            ],
+            ""walkMeshes"": [
+              {""page"": 7, ""vertices"": [-500,0,-500, 500,0,-500, 500,0,500], ""triangles"": [0,1,2,-1,-1,-1,0]},
+              {""page"": 0, ""vertices"": [-20,0,-20, 20,0,-20, 20,0,20, -20,0,20], ""triangles"": [0,1,2,-1,-1,-1,0, 0,2,3,-1,-1,-1,14]},
+              {""page"": 1, ""vertices"": [-10,0,0, 10,0,0, 0,0,10], ""triangles"": [0,1,2,-1,-1,-1,0]}
+            ]}}}";
+
+        [TearDown]
+        public void TearDown() => RoomDressing.ClearAll();
+
+        [Test]
+        public void ReaderTakesSceneCamerasAndWalkPagesInUnitySpace()
+        {
+            var data = RoomGameData.Parse(Json, 263)!;
+            Assert.That(data.Level, Is.EqualTo("/map/test/test01/"));
+            Assert.That(data.Cameras.Keys, Is.EquivalentTo(new[] { 0, 1 }), "the zeroed block sets no camera");
+            var c = data.Cameras[0];
+            // field (x, y, z) is Unity (x, -y, z); the block is a tenth of field units
+            Assert.That(c.Eye.x, Is.EqualTo(24f).Within(1e-4f));
+            Assert.That(c.Eye.y, Is.EqualTo(108.6f).Within(1e-3f));
+            Assert.That(c.Eye.z, Is.EqualTo(-135.6f).Within(1e-3f));
+            Assert.That(c.Up, Is.EqualTo(Vector3.up));
+            Assert.That(c.VerticalFov, Is.EqualTo(2f * Mathf.Atan(.75f * Mathf.Tan(43.52f * Mathf.Deg2Rad / 2))).Within(1e-6f));
+            Assert.That(data.Cameras[1].YOffset, Is.EqualTo(-7));
+            Assert.That(data.PageFor(0)!.Page, Is.EqualTo(0));
+            Assert.That(data.PageFor(1)!.Page, Is.EqualTo(1));
+            Assert.That(data.PageFor(5)!.Page, Is.EqualTo(0), "a scene without its own page stands on the lowest");
+            Assert.That(data.PageFor(0)!.Triangles.Length, Is.EqualTo(3), "kind 14 is not floor");
+            Assert.That(RoomGameData.Parse("", 1), Is.Null);
+            Assert.That(RoomGameData.Parse("{broken", 1), Is.Null);
+        }
+
+        [Test]
+        public void ProjectorRoundTripsEveryPixelAtEveryDepth()
+        {
+            var data = RoomGameData.Parse(Json, 263)!;
+            foreach (bool squeezed in new[] { true, false })
+            {
+                var p = RoomProjector.For(data.Cameras[0], squeezed, squeezed ? .03f : 0f);
+                foreach (var (x, y) in new[] { (0f, 0f), (512f, 448f), (256f, 224f), (37.5f, 401f), (480f, 12f) })
+                    foreach (float d in new[] { 10f, 123.5f, 930f })
+                    {
+                        var w = p.Unproject(x, y, d);
+                        var back = p.Project(w, out float depth);
+                        Assert.That(depth, Is.EqualTo(d).Within(d * 1e-5f));
+                        Assert.That(back.x, Is.EqualTo(x).Within(2e-3f), $"x at {x},{y} d {d} squeezed {squeezed}");
+                        Assert.That(back.y, Is.EqualTo(y).Within(2e-3f), $"y at {x},{y} d {d} squeezed {squeezed}");
+                    }
+            }
+        }
+
+        /// <summary>
+        /// The point an unprojected PS2 pixel lands on, seen through the game camera's projection (B51's
+        /// <see cref="MapLayers.Projection3D"/>), is the pixel the flat layer pass draws it at, at every window shape.
+        /// </summary>
+        [Test]
+        public void PlaneVerticesLandWhereTheFlatLayerDrawsThem()
+        {
+            var data = RoomGameData.Parse(Json, 263)!;
+            var sc = data.Cameras[0];
+            var rotation = RoomProjector.LookAt(sc.Eye, sc.Target, sc.Up);
+            foreach (bool squeezed in new[] { true, false })
+            {
+                float pan = squeezed ? .295f : 0f, mapPan = squeezed ? .02f : 0f;
+                float offsetY = squeezed ? .33333337f - 2f * (pan + mapPan) : 0f;
+                var cam = new GameStateView.CameraFrame(new Transform3D(new Basis(rotation), sc.Eye), sc.VerticalFov, 65536f,
+                    4f / 3f, squeezed, Vector2.zero, pan, offsetY);
+                var projector = RoomProjector.For(sc, squeezed, mapPan);
+                var view = Matrix4x4.TRS(sc.Eye, rotation, Vector3.one).inverse;
+                view = Matrix4x4.Scale(new Vector3(1, 1, -1)) * view;
+                foreach (float aspect in new[] { 16f / 9f, 4f / 3f, 2989f / 1343f, 32f / 9f, 1f })
+                {
+                    var proj = MapLayers.Projection3D(cam, aspect, .5f, 65536f);
+                    foreach (var (x, y) in new[] { (0f, 50f), (256f, 224f), (410f, 180f), (512f, 448f) })
+                    {
+                        var world = projector.Unproject(x, y, 140f);
+                        var clip = proj * (view * new Vector4(world.x, world.y, world.z, 1));
+                        var ndc = new Vector2(clip.x / clip.w, clip.y / clip.w);
+                        var flat = MapLayers.LayerToNdc(x, y, cam, aspect);
+                        Assert.That(ndc.x, Is.EqualTo(flat.x).Within(1e-4f), $"x {x},{y} aspect {aspect} squeezed {squeezed}");
+                        Assert.That(ndc.y, Is.EqualTo(flat.y).Within(1e-4f), $"y {x},{y} aspect {aspect} squeezed {squeezed}");
+                    }
+                }
+            }
+        }
+
+        [Test]
+        public void PlaneKeepsEveryVertexAtItsOwnDepthFacingTheCamera()
+        {
+            var data = RoomGameData.Parse(Json, 263)!;
+            var p = RoomProjector.For(data.Cameras[0], true, 0);
+            // a layer at two depths (luca04's scene0layer2 has 13.36 and 56.54): x is minus the pixel (glTF mirror)
+            var verts = new List<Vector3> { new Vector3(-10, 20, 13.36f), new Vector3(-300, 20, 13.36f), new Vector3(-300, 400, 56.54f) };
+            var outV = new List<Vector3>();
+            var outN = new List<Vector3>();
+            RoomGeometry.Plane(verts, p, 1e6f, outV, outN);
+            for (int i = 0; i < verts.Count; i++)
+            {
+                var px = p.Project(outV[i], out float d);
+                Assert.That(d, Is.EqualTo(10f * verts[i].z).Within(1e-2f));
+                Assert.That(px.x, Is.EqualTo(-verts[i].x).Within(2e-3f));
+                Assert.That(px.y, Is.EqualTo(verts[i].y).Within(2e-3f));
+                Assert.That(Vector3.Dot(outN[i], p.Forward), Is.EqualTo(-1f).Within(1e-5f));
+            }
+            // past the far plane a vertex is put just inside it, as the layer shader does
+            RoomGeometry.Plane(new List<Vector3> { new Vector3(-1, 1, 5000) }, p, 900f, outV, outN);
+            p.Project(outV[0], out float far);
+            Assert.That(far, Is.EqualTo(900f).Within(1e-2f));
+        }
+
+        /// <summary>The projective UVs reproduce each layer's own UVs exactly anywhere on a triangle seen from the scene
+        /// camera, also where its UVs are not affine in its pixels (the census's keystoned layers).</summary>
+        [Test]
+        public void ProjectiveUvsGiveTheLayersUvsFromTheSceneCamera()
+        {
+            var data = RoomGameData.Parse(Json, 263)!;
+            var p = RoomProjector.For(data.Cameras[0], true, 0);
+            var verts = new List<Vector3> { new Vector3(-20, 30, 12f), new Vector3(-400, 30, 50f), new Vector3(-220, 410, 30f) };
+            var uvs = new List<Vector2> { new Vector2(.1f, .9f), new Vector2(.8f, .85f), new Vector2(.45f, .05f) };
+            var world = new List<Vector3>();
+            var normals = new List<Vector3>();
+            RoomGeometry.Plane(verts, p, 1e6f, world, normals);
+            var a = new List<Vector2>();
+            var b = new List<Vector2>();
+            RoomGeometry.ProjectiveUvs(verts, uvs, 1e6f, a, b);
+            // a point inside the triangle, by barycentrics in screen space: the rasteriser interpolates a and b
+            // perspective-correctly, i.e. linearly in world space; the shader divides
+            var bary = new Vector3(.2f, .5f, .3f);
+            var w = world[0] * bary.x + world[1] * bary.y + world[2] * bary.z;
+            var ia = a[0] * bary.x + a[1] * bary.y + a[2] * bary.z;
+            var ib = b[0] * bary.x + b[1] * bary.y + b[2] * bary.z;
+            var uv = ia / ib.x;
+            // the same point's pixel, and the UV a flat layer would have there (affine in screen space)
+            var px = p.Project(w, out _);
+            var s0 = RoomGeometry.Pixel(verts[0]); var s1 = RoomGeometry.Pixel(verts[1]); var s2 = RoomGeometry.Pixel(verts[2]);
+            var (l0, l1, l2) = Barycentric(px, s0, s1, s2);
+            var flatUv = uvs[0] * l0 + uvs[1] * l1 + uvs[2] * l2;
+            Assert.That(uv.x, Is.EqualTo(flatUv.x).Within(1e-4f));
+            Assert.That(uv.y, Is.EqualTo(flatUv.y).Within(1e-4f));
+        }
+
+        private static (float, float, float) Barycentric(Vector2 p, Vector2 a, Vector2 b, Vector2 c)
+        {
+            var v0 = b - a; var v1 = c - a; var v2 = p - a;
+            float d = v0.x * v1.y - v1.x * v0.y;
+            float l1 = (v2.x * v1.y - v1.x * v2.y) / d;
+            float l2 = (v0.x * v2.y - v2.x * v0.y) / d;
+            return (1 - l1 - l2, l1, l2);
+        }
+
+        [Test]
+        public void FitFindsTheLayersPixelRectangleAndCornerUvs()
+        {
+            var verts = new List<Vector3> { new Vector3(-328, 40, 18), new Vector3(-430, 40, 18), new Vector3(-430, 232, 18), new Vector3(-328, 232, 18) };
+            var uvs = new List<Vector2> { new Vector2(0, 0), new Vector2(.5f, 0), new Vector2(.5f, .75f), new Vector2(0, .75f) };
+            var fit = RoomGeometry.Fit(verts, uvs);
+            Assert.That(fit.Valid);
+            Assert.That(fit.Rect, Is.EqualTo(new Vector4(328, 40, 430, 232)));
+            Assert.That(fit.Uv.x, Is.EqualTo(0).Within(1e-5f));
+            Assert.That(fit.Uv.z, Is.EqualTo(.5f).Within(1e-5f));
+            Assert.That(fit.Uv.w, Is.EqualTo(.75f).Within(1e-5f));
+            Assert.That(fit.Residual, Is.LessThan(1e-3f));
+        }
+
+        [Test]
+        public void FloorTurnsEveryWalkableTriangleUp()
+        {
+            var data = RoomGameData.Parse(Json, 263)!;
+            var v = new List<Vector3>(); var n = new List<Vector3>(); var t = new List<int>();
+            RoomGeometry.Floor(data.PageFor(0)!, v, n, t);
+            Assert.That(t.Count, Is.EqualTo(3));
+            foreach (var normal in n) Assert.That(normal.y, Is.GreaterThan(.99f));
+            var face = Vector3.Cross(v[1] - v[0], v[2] - v[0]);
+            Assert.That(face.y, Is.GreaterThan(0), "wound to its normal");
+        }
+
+        [Test]
+        public void TheRebuildDrawsOnlyWhileTheGameCameraIsTheScenes()
+        {
+            var data = RoomGameData.Parse(Json, 263)!;
+            var sc = data.Cameras[0];
+            var rot = RoomProjector.LookAt(sc.Eye, sc.Target, sc.Up);
+            Assert.That(RoomGeometry.Matches(RoomGeometry.Difference(sc.Eye, rot, sc.VerticalFov, sc)));
+            Assert.That(RoomGeometry.Matches(RoomGeometry.Difference(sc.Eye + Vector3.right, rot, sc.VerticalFov, sc)), Is.False);
+            Assert.That(RoomGeometry.Matches(RoomGeometry.Difference(sc.Eye, rot * Quaternion.Euler(0, 1, 0), sc.VerticalFov, sc)), Is.False);
+            Assert.That(RoomGeometry.Matches(RoomGeometry.Difference(sc.Eye, rot, sc.VerticalFov * 1.1f, sc)), Is.False);
+        }
+
+        /// <summary>
+        /// A rebuilt room made from two flat layers (scene 0 and 1) follows the game: the planes of the scene shown, only
+        /// the layers shown, the flat ones out of the camera's sight while the rebuild draws, everything back in Classic.
+        /// </summary>
+        [Test]
+        public void TheRebuildFollowsScenesShownLayersAndTheLook()
+        {
+            var objects = new List<Object>();
+            var flat0 = Flat("scene0layer0", 0, objects);
+            var flat1 = Flat("scene1layer0", 1, objects);
+            int baseLayer = flat0.Renderer.gameObject.layer;
+            var room = new RebuiltRoom("/map/test/test01/", 263, new[] { flat0, flat1 }, () => Json);
+            try
+            {
+                var s = new Snapshot();
+                s.World.Map = 263;
+                s.Camera.Valid = true;
+                s.Camera.Squeezed = true;
+                s.Layers.Valid = true;
+                s.Layers.Scene = 0;
+                var frame = FrameOf(RoomGameData.Parse(Json, 263)!.Cameras[0]);
+                double end = Time.realtimeSinceStartupAsDouble + 10;
+                RebuiltRoom.BuildBudgetMs = 1000;
+                while (!room.Built && Time.realtimeSinceStartupAsDouble < end)
+                {
+                    room.Tick(s, frame, null, false, 65536f);
+                    if (room.Loading) Thread.Sleep(5);
+                }
+                Assert.That(room.Built, room.Why);
+                room.Tick(s, frame, null, false, 65536f);
+                Assert.That(room.Drawing, room.Why);
+                Assert.That(room.Scene, Is.EqualTo(0));
+                Assert.That(room.FloorOf(0)!.enabled);
+                Assert.That(room.FloorOf(1)!.enabled, Is.False);
+                room.Follow(flat0.Renderer, true);
+                room.Follow(flat1.Renderer, false);
+                Assert.That(room.PlaneOf(flat0.Renderer)!.enabled);
+                Assert.That(room.PlaneOf(flat1.Renderer)!.enabled, Is.False);
+                Assert.That(flat0.Renderer.gameObject.layer, Is.EqualTo(RebuiltRoom.FlatLayer));
+                // a layer the game hides (MapPartHide): its plane goes too
+                room.Follow(flat0.Renderer, false);
+                Assert.That(room.PlaneOf(flat0.Renderer)!.enabled, Is.False);
+                // the 2D scene changes (SetMapIdPage): scene 1's camera and floor
+                s.Layers.Scene = 1;
+                var frame1 = FrameOf(RoomGameData.Parse(Json, 263)!.Cameras[1]);
+                room.Tick(s, frame1, null, false, 65536f);
+                Assert.That(room.Drawing, room.Why);
+                Assert.That(room.Scene, Is.EqualTo(1));
+                Assert.That(room.FloorOf(1)!.enabled);
+                Assert.That(room.FloorOf(0)!.enabled, Is.False);
+                // the camera leaves the scene's (a cutscene's own camera): the flat layers again
+                room.Tick(s, frame, null, false, 65536f);
+                Assert.That(room.Drawing, Is.False);
+                Assert.That(flat0.Renderer.gameObject.layer, Is.EqualTo(baseLayer));
+                // Classic: never the rebuild
+                room.Tick(s, frame1, null, true, 65536f);
+                Assert.That(room.Drawing, Is.False);
+                Assert.That(room.Why, Is.EqualTo("Classic look"));
+            }
+            finally
+            {
+                RebuiltRoom.BuildBudgetMs = 1.0;
+                room.Dispose();
+                foreach (var o in objects) Object.DestroyImmediate(o);
+            }
+        }
+
+        [Test]
+        public void ARegisteredMeshDressesItsLayer()
+        {
+            var objects = new List<Object>();
+            var mesh = new Mesh { name = "dressing" };
+            mesh.SetVertices(new[] { new Vector3(0, 0, 0), new Vector3(10, 0, 0), new Vector3(0, 10, 0) });
+            mesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+            objects.Add(mesh);
+            RoomDressing.Register("/map/test/test01/", 0, 0, mesh, "mod.a");
+            Assert.That(RoomDressing.Find("test01", 0, 0), Is.SameAs(mesh));
+            Assert.That(RoomDressing.Find("test01", 0, 1), Is.Null);
+            var flat0 = Flat("scene0layer0", 0, objects);
+            var room = new RebuiltRoom("/map/test/test01/", 263, new[] { flat0 }, () => Json);
+            try
+            {
+                var s = new Snapshot();
+                s.World.Map = 263; s.Camera.Valid = true; s.Camera.Squeezed = true; s.Layers.Valid = true;
+                var frame = FrameOf(RoomGameData.Parse(Json, 263)!.Cameras[0]);
+                RebuiltRoom.BuildBudgetMs = 1000;
+                double end = Time.realtimeSinceStartupAsDouble + 10;
+                while (!room.Built && Time.realtimeSinceStartupAsDouble < end) { room.Tick(s, frame, null, false, 65536f); if (room.Loading) Thread.Sleep(5); }
+                Assert.That(room.DressedCount, Is.EqualTo(1));
+                var plane = room.PlaneOf(flat0.Renderer)!;
+                var m = plane.sharedMaterial;
+                // the dressing's picture comes by the layer's rectangle from the scene camera (not the mesh's UVs)
+                Assert.That(m.GetVector("_LayerRect").z, Is.GreaterThan(m.GetVector("_LayerRect").x));
+                Assert.That(m.GetFloat("_ShadowReceive"), Is.EqualTo(1));
+            }
+            finally
+            {
+                RebuiltRoom.BuildBudgetMs = 1.0;
+                room.Dispose();
+                foreach (var o in objects) Object.DestroyImmediate(o);
+            }
+            Assert.That(RoomDressing.Clear("mod.a"), Is.EqualTo(1));
+            Assert.That(RoomDressing.Find("test01", 0, 0), Is.Null);
+        }
+
+        private static GameStateView.CameraFrame FrameOf(SceneCameraData sc) =>
+            new GameStateView.CameraFrame(new Transform3D(new Basis(RoomProjector.LookAt(sc.Eye, sc.Target, sc.Up)), sc.Eye),
+                sc.VerticalFov, 65536f, 4f / 3f, true, Vector2.zero, 0, .33333337f);
+
+        private static RebuiltRoom.Source Flat(string name, int scene, List<Object> objects)
+        {
+            var go = new GameObject(name);
+            objects.Add(go);
+            var mesh = new Mesh { name = name };
+            mesh.SetVertices(new[] { new Vector3(0, 0, 50), new Vector3(-512, 0, 50), new Vector3(-512, 448, 50), new Vector3(0, 448, 50) });
+            mesh.SetUVs(0, new[] { new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1) });
+            mesh.SetTriangles(new[] { 0, 1, 2, 0, 2, 3 }, 0);
+            objects.Add(mesh);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var r = go.AddComponent<MeshRenderer>();
+            var mat = new Material(Resources.Load<Shader>("ClassicLayer"));
+            objects.Add(mat);
+            r.sharedMaterial = mat;
+            return new RebuiltRoom.Source(r, mesh, scene, 0);
+        }
+    }
+}

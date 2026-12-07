@@ -90,7 +90,11 @@ namespace FFXU.Runtime
         /// The room is drawn from the game's 2D layers only, without a 3D map: a painted backdrop without depth, with
         /// B11's side fills beside it (Kilika's inn, ptkl14; lane B93: no underwater look there).
         /// </summary>
-        public bool LayersOnly => _map == null && _layers.HasLayers;
+        public bool LayersOnly => _map == null && _layers.HasLayers && !_layers.RebuiltDrawing;
+        /// <summary>Lane R13: the painted room is drawn rebuilt in 3D (planes at the layers' depths, the walk-mesh floor).</summary>
+        public bool RoomRebuilt => _layers.RebuiltDrawing;
+        /// <summary>Lane R13: the shown painted room's rebuild (for checks), or null.</summary>
+        internal Rooms3D.RebuiltRoom? RebuiltRoom => _layers.Rebuilt;
         /// <summary>Lane B26: the drawn room's parts (none while no room is drawn), for the third-person camera's
         /// view past the scenery.</summary>
         /// <summary>Lane B88: the shown map's sky renderers (<see cref="SkyToggle"/>), for the check.</summary>
@@ -186,6 +190,8 @@ namespace FFXU.Runtime
             // Layer 31 is the showcase and a character claimed for the next room. Skip it here: the loading
             // screen also clears it, but only after it has staged a model, and not at all with the screen off.
             _camera.cullingMask &= ~(1 << HiddenLayer);
+            // lane R13: a rebuilt painted room's flat layers wait here, out of sight (B51's side fill still captures them)
+            _camera.cullingMask &= ~(1 << Rooms3D.RebuiltRoom.FlatLayer);
             var additional = _camera.GetUniversalAdditionalCameraData();
             additional.renderPostProcessing = false;
             additional.requiresColorOption = CameraOverrideOption.On;
