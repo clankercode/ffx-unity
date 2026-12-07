@@ -54,9 +54,10 @@
     [--kte-power=N]` measures the frame's work with the windows closed, opens each from `~` cold and warm (main-thread
     ms logged), saves the Potion's power (default 10) and Keepa's Besaid Beach lines with a marker, reloads the save
     and checks Keepa's message shows the marker. `=revert` reverts the whole mod from the Text window and checks
-    Keepa's line and the Potion are the archive's again. `=heal` beside `--selftest-battle-ui --battle-ui-item
-    --battle-ui-stop-after-item --mods --mods-dir=DIR --kte-expect-heal=N` logs the battle's heal numbers and checks
-    one reads N (kernel edits need that second start).
+    Keepa's line and the Potion are the archive's again. `=heal` beside `--selftest-battle-ui --battle=8,0,0
+    --battle-ui-walk --battle-ui-item --mods --mods-dir=DIR --kte-expect-heal=N` logs the battle's heal numbers and
+    checks one reads N (kernel edits need that second start; the item step runs only after the walk, and
+    `--battle-ui-stop-after-item` would quit before the number shows).
 - **Camera modes** (the operations menu's first row; kept for the session only, so a launch starts in Game):
   - **Game**: the game's camera, as always.
   - **Free**: the game is held at its frame boundary and gets no input; WASD move, Q/E go down/up, the mouse looks, the wheel narrows or widens the field of view (20° to 100°, eased; lane B41; also the menu's "Free camera field of view" row; entering Free starts from the game's), Shift is ×4; on a pad the left stick moves, the right stick looks, the triggers go down/up and L3 is fast. Leaving Free lets the game go on from the update it was held at, with its own camera.
