@@ -38,6 +38,11 @@ namespace FFXU.Runtime.Looks.Fire
 
         /// <summary>Lane B122: number of Classic-draw captures sampled per fire before locking its size for the visit (~0.6s at 30 Hz so particle emitters reach steady-state height).</summary>
         internal const int MeasuredSettleSamples = 18;
+        /// <summary>
+        /// Lane B136: screen probes per fire per visit (FireScreenProbe), one per capture at most, then locked. Their
+        /// medians feed the strength rule; their spread is the fire's flicker.
+        /// </summary>
+        internal const int ScreenProbes = 6;
         private const int MeasuredWindowSize = 9;
         private const int MeasuredPoolCapacity = 64;
 
@@ -68,11 +73,102 @@ namespace FFXU.Runtime.Looks.Fire
             public bool AnyLook;
             public FireMeasuredSize Current;
 
+            // Lane B136: the fire's Classic draws probed on screen (FireScreenProbe), a few times while it settles.
+            public readonly float[] ScreenMean = new float[ScreenProbes];
+            public readonly float[] ScreenPeak = new float[ScreenProbes];
+            public readonly float[] ScreenCoverage = new float[ScreenProbes];
+            public readonly float[] ScreenOpacity = new float[ScreenProbes];
+            public readonly float[] ScreenSmoke = new float[ScreenProbes];
+            public readonly float[] ScreenGrey = new float[ScreenProbes];
+            public readonly float[] ScreenR = new float[ScreenProbes];
+            public readonly float[] ScreenG = new float[ScreenProbes];
+            public readonly float[] ScreenB = new float[ScreenProbes];
+            public readonly float[] ScreenTotal = new float[ScreenProbes];
+            public int ScreenCount;
+            public ushort ProgIndex;
+            public string? Id;
+            /// <summary>Capture revision of the last probe asked for (one probe per capture at most).</summary>
+            public int ProbeRevision = -1;
+            /// <summary>Capture revision of the last draw sample (a capture is sampled once, also when stepped again).</summary>
+            public int SampleRevision = -1;
+            /// <summary>Probes asked for and not back yet (at most one at a time).</summary>
+            public bool ScreenPending;
+            /// <summary><see cref="Time.frameCount"/> of the first and the last probe drawn, for the hitch report.</summary>
+            public int FirstProbeFrame, LastProbeFrame;
+            private FireLookMetrics _screen;
+
+            public bool ScreenLocked => ScreenCount >= ScreenProbes;
+
             public void Reset()
             {
                 SampleCount = 0;
                 AnyLook = false;
                 Current = default;
+                ScreenCount = 0;
+                ScreenPending = false;
+                ProbeRevision = -1;
+                SampleRevision = -1;
+                Id = null;
+                FirstProbeFrame = LastProbeFrame = 0;
+                _screen = default;
+            }
+
+            /// <summary>Lane B136: adds one screen probe; the look's screen fields are the medians of the probes so far.</summary>
+            public void AddScreen(in FireScreenSample s, float[] scratch)
+            {
+                ScreenPending = false;
+                if (ScreenCount >= ScreenProbes) return;
+                int n = ScreenCount++;
+                ScreenMean[n] = s.MeanLum;
+                ScreenPeak[n] = s.PeakLum;
+                ScreenCoverage[n] = s.Coverage;
+                ScreenOpacity[n] = s.Opacity;
+                ScreenSmoke[n] = s.SmokeShare;
+                ScreenGrey[n] = s.GreyShare;
+                ScreenR[n] = s.R;
+                ScreenG[n] = s.G;
+                ScreenB[n] = s.B;
+                ScreenTotal[n] = s.Total;
+                int c = ScreenCount;
+                _screen = new FireLookMetrics
+                {
+                    HasScreen = true,
+                    ScreenMean = MedianOf(ScreenMean, 0, c, scratch),
+                    ScreenPeak = MedianOf(ScreenPeak, 0, c, scratch),
+                    ScreenCoverage = MedianOf(ScreenCoverage, 0, c, scratch),
+                    ScreenOpacity = MedianOf(ScreenOpacity, 0, c, scratch),
+                    ScreenSmoke = MedianOf(ScreenSmoke, 0, c, scratch),
+                    ScreenGrey = MedianOf(ScreenGrey, 0, c, scratch),
+                    ScreenR = MedianOf(ScreenR, 0, c, scratch),
+                    ScreenG = MedianOf(ScreenG, 0, c, scratch),
+                    ScreenB = MedianOf(ScreenB, 0, c, scratch),
+                    ScreenFlicker = CoefficientOfVariation(ScreenTotal, 0, c),
+                    ScreenSamples = c,
+                };
+                ApplyScreen(ref Current);
+            }
+
+            private void ApplyScreen(ref FireMeasuredSize size)
+            {
+                if (!_screen.HasScreen) return;
+                size.HasLook = true;
+                CopyScreen(in _screen, ref size.Look);
+            }
+
+            internal static void CopyScreen(in FireLookMetrics from, ref FireLookMetrics to)
+            {
+                to.HasScreen = from.HasScreen;
+                to.ScreenMean = from.ScreenMean;
+                to.ScreenPeak = from.ScreenPeak;
+                to.ScreenCoverage = from.ScreenCoverage;
+                to.ScreenOpacity = from.ScreenOpacity;
+                to.ScreenSmoke = from.ScreenSmoke;
+                to.ScreenGrey = from.ScreenGrey;
+                to.ScreenR = from.ScreenR;
+                to.ScreenG = from.ScreenG;
+                to.ScreenB = from.ScreenB;
+                to.ScreenFlicker = from.ScreenFlicker;
+                to.ScreenSamples = from.ScreenSamples;
             }
 
             public void Add(in FireMeasuredSize s, float[] scratch)
@@ -129,6 +225,7 @@ namespace FFXU.Runtime.Looks.Fire
                         SmokeQuads = Mathf.RoundToInt(MedianOf(SmokeQuads, start, count, scratch)),
                     } : default,
                 };
+                ApplyScreen(ref Current);
             }
 
             private static float MedianOf(float[] src, int start, int count, float[] scratch)
@@ -171,6 +268,18 @@ namespace FFXU.Runtime.Looks.Fire
         private readonly Dictionary<ushort, NormalizedProgSize> _measuredByProg = new Dictionary<ushort, NormalizedProgSize>(16);
         private readonly float[] _medianScratch = new float[MeasuredSettleSamples];
         private int _measuredPoolUsed;
+        private int _stepRevision;
+        // Lane B136: the screen probe of the catalogued fires' Classic draws, and the room visit its results belong to.
+        private FireScreenProbe? _probe;
+        private int _probeGeneration;
+        private bool _probeResults;
+        /// <summary>Lane B136: start probing a fire on screen once its draws have settled this many captures.</summary>
+        internal const int ScreenProbeAfterSamples = 6;
+        /// <summary>Lane B136: off with <c>--no-fire-screen</c> (the vertex-colour rule then).</summary>
+        internal static bool ScreenProbeEnabled = !GameSettings.Flag("no-fire-screen");
+        internal int ScreenProbeBatches => _probe?.Batches ?? 0;
+        internal int ScreenProbeCount => _probe?.Probes ?? 0;
+        internal int ScreenProbeFailures => _probe?.Failures ?? 0;
         /// <summary>
         /// Review (B110): the plug-in reads the live table but has none for this update yet (the room's first frames).
         /// The catalogue waits for it instead of falling back to the old look-based detection for those frames.
@@ -301,6 +410,7 @@ namespace FFXU.Runtime.Looks.Fire
 
             if (Fire != null)
             {
+                TakeScreenProbes();
                 var host = GameHost.Instance;
                 var lvl = host?.View?.Current?.World.Level;
                 var fpList = FireEntriesFor(host, effects.Draw.Capture.Update, lvl, EffectReplacements.Master);
@@ -388,6 +498,9 @@ namespace FFXU.Runtime.Looks.Fire
                     _measuredByEntry.Clear();
                     _measuredByProg.Clear();
                     _measuredPoolUsed = 0;
+                    _probeGeneration++;
+                    _probe?.Reset();
+                    FireDetector.ForgetFlicker();
                 }
                 else Fire.SuspendExtraFires();
                 ReleaseAll();
@@ -435,6 +548,7 @@ namespace FFXU.Runtime.Looks.Fire
             _hideIds.Clear();
             _hideSet.Clear();
 
+            _stepRevision = revision;
             string levelKey = LevelKeyOf(level);
             if (FireCatalogue.HasRoom(levelKey))
             {
@@ -489,14 +603,80 @@ namespace FFXU.Runtime.Looks.Fire
                         }
                     }
 
-                    bool hasMeasured = ResolveMeasuredSize(in e, id, mirroredId, capture, idOf, out var measured);
+                    bool hasMeasured = ResolveMeasuredSize(in e, id, mirroredId, capture, idOf, out var measured, out int slotIdx);
+                    if (slotIdx >= 0) QueueScreenProbe(slotIdx, id, mirroredId, revision);
                     _detectedIds.Add(id);
                     _detected.Add(FireCatalogue.BuildSource(in e, in rule, id, in measured, hasMeasured));
                 }
             }
 
+            _probe?.Flush();
             Fire!.UpdateCataloguedFires(_detectedIds, _detected);
             SyncCataloguedHiddenCards(_hideIds, _hideSet, revision);
+        }
+
+        /// <summary>
+        /// Lane B136: asks for one screen probe of a settling fire's Classic draws (FireScreenProbe): once its draws
+        /// have settled <see cref="ScreenProbeAfterSamples"/> captures, one probe per capture, at most a batch's worth
+        /// a frame and one batch in flight, until <see cref="ScreenProbes"/> came back. Never in Classic (the
+        /// catalogue only steps under the Remastered fire look).
+        /// </summary>
+        private void QueueScreenProbe(int slotIdx, string id, string? mirroredId, int revision)
+        {
+            var slot = _measuredPool[slotIdx];
+            if (slot == null || slot.ScreenLocked) return;
+            // a probe whose batch failed or was dropped never comes back: ask again after a second
+            if (slot.ScreenPending && Time.frameCount - slot.LastProbeFrame > 60) slot.ScreenPending = false;
+            if (slot.ScreenPending || slot.ProbeRevision == revision) return;
+            if (slot.SampleCount < ScreenProbeAfterSamples || !ScreenProbeEnabled) return;
+            var view = EffectsRuntime.Instance?.Draw;
+            var camera = StateView3D.ClassicCamera;
+            if (view == null || camera == null) return;
+            if (_probe == null)
+            {
+                if (!FireScreenProbe.Supported) return;
+                _probe = new FireScreenProbe();
+            }
+            if (_probe.Busy || _probe.Queued >= FireScreenProbe.MaxTiles) return;
+            if (!_probe.Queue(view, GetIdOf(view), id, mirroredId, camera, slotIdx, _probeGeneration)) return;
+            slot.ScreenPending = true;
+            slot.ProbeRevision = revision;
+            slot.Id = id;
+            if (slot.FirstProbeFrame == 0) slot.FirstProbeFrame = Time.frameCount;
+            slot.LastProbeFrame = Time.frameCount;
+        }
+
+        /// <summary>Lane B136: hands the probes that came back to their fires (this room visit's only).</summary>
+        private void TakeScreenProbes()
+        {
+            if (_probe == null) return;
+            while (_probe.TryTake(out int key, out int generation, out var sample))
+            {
+                if (generation != _probeGeneration || (uint)key >= (uint)_measuredPoolUsed) continue;
+                var slot = _measuredPool[key];
+                if (slot == null) continue;
+                if (sample.LitPixels == 0 && sample.CoveredPixels == 0) { slot.ScreenPending = false; continue; }
+                slot.AddScreen(in sample, _medianScratch);
+                _probeResults = true;
+                if (_measuredByProg.TryGetValue(slot.ProgIndex, out var prog))
+                {
+                    MeasuredSlot.CopyScreen(in slot.Current.Look, ref prog.Look);
+                    prog.HasLook = true;
+                    _measuredByProg[slot.ProgIndex] = prog;
+                }
+                if (slot.ScreenLocked)
+                {
+                    var l = slot.Current.Look;
+                    Debug.Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "ffxu fire-screen: {0} measured in frames {1}-{2} ({3} probes): mean {4:F3} peak {5:F3} cover {6:F3} "
+                        + "op {7:F3} smoke {8:F3} grey {9:F3} hue {10:F2}/{11:F2}/{12:F2} flicker {13:F3}",
+                        slot.Id, slot.FirstProbeFrame, slot.LastProbeFrame, l.ScreenSamples, l.ScreenMean, l.ScreenPeak,
+                        l.ScreenCoverage, l.ScreenOpacity, l.ScreenSmoke, l.ScreenGrey, l.ScreenR, l.ScreenG, l.ScreenB,
+                        l.ScreenFlicker));
+                }
+            }
+            // a probe changed a fire's look: build the fires again from the capture shown (also while paused)
+            if (_probeResults) { _probeResults = false; _lastDetectRevision = -1; }
         }
 
         private string CachedFpId(string levelKey, ushort entryIndex)
@@ -507,10 +687,10 @@ namespace FFXU.Runtime.Looks.Fire
         }
 
         private bool ResolveMeasuredSize(in FpEntry e, string id, string? mirroredId,
-            EffectDrawView.Frame capture, Func<int, string?> idOf, out FireMeasuredSize size)
+            EffectDrawView.Frame capture, Func<int, string?> idOf, out FireMeasuredSize size, out int slotIdx)
         {
             MeasuredSlot? slot = null;
-            if (_measuredByEntry.TryGetValue(e.EntryIndex, out int slotIdx))
+            if (_measuredByEntry.TryGetValue(e.EntryIndex, out slotIdx))
             {
                 slot = _measuredPool[slotIdx];
             }
@@ -519,17 +699,21 @@ namespace FFXU.Runtime.Looks.Fire
                 slotIdx = _measuredPoolUsed++;
                 slot = _measuredPool[slotIdx] ?? (_measuredPool[slotIdx] = new MeasuredSlot());
                 slot.Reset();
+                slot.ProgIndex = e.ProgIndex;
                 _measuredByEntry[e.EntryIndex] = slotIdx;
             }
+            else slotIdx = -1;
 
-            if (slot != null && slot.SampleCount < MeasuredSettleSamples
+            if (slot != null && slot.SampleCount < MeasuredSettleSamples && slot.SampleRevision != _stepRevision
                 && FireDetector.MeasureCataloguedFire(capture, idOf, id, e.Pos, out var sample, mirroredId))
             {
+                slot.SampleRevision = _stepRevision;
                 slot.Add(in sample, _medianScratch);
                 float sXZ = Mathf.Max(0.02f, (Mathf.Abs(e.Scale.x) + Mathf.Abs(e.Scale.z)) * 0.5f);
                 float sY = Mathf.Max(0.02f, Mathf.Abs(e.Scale.y));
                 bool lockedNow = slot.SampleCount >= MeasuredSettleSamples;
-                if (!_measuredByProg.TryGetValue(e.ProgIndex, out var existing) || !existing.Locked || lockedNow)
+                if (!_measuredByProg.TryGetValue(e.ProgIndex, out var existing) || !existing.Locked || lockedNow
+                    || (slot.Current.Look.HasScreen && !existing.Look.HasScreen))
                 {
                     _measuredByProg[e.ProgIndex] = new NormalizedProgSize
                     {
@@ -574,6 +758,33 @@ namespace FFXU.Runtime.Looks.Fire
         }
 
         /// <summary>Lane B122/B131: reads the current Classic-draw measurement for <paramref name="entryIndex"/> (with prog-sibling fallback for culled entries).</summary>
+        /// <summary>
+        /// Lane B136, for the census: fires of this visit whose draws have settled but whose screen probes are not all
+        /// back yet.
+        /// </summary>
+        internal int ScreenUnsettled
+        {
+            get
+            {
+                if (!ScreenProbeEnabled || !FireScreenProbe.Supported) return 0;
+                int n = 0;
+                for (int i = 0; i < _measuredPoolUsed; i++)
+                    if (_measuredPool[i] is { } slot && slot.SampleCount >= ScreenProbeAfterSamples && !slot.ScreenLocked) n++;
+                return n;
+            }
+        }
+
+        /// <summary>Lane B136: the screen probes a fire got this visit and the frames they were drawn in.</summary>
+        internal bool TryGetScreenProbes(ushort entryIndex, out int probes, out int firstFrame, out int lastFrame)
+        {
+            probes = firstFrame = lastFrame = 0;
+            if (!_measuredByEntry.TryGetValue(entryIndex, out int slotIdx) || _measuredPool[slotIdx] is not { } slot) return false;
+            probes = slot.ScreenCount;
+            firstFrame = slot.FirstProbeFrame;
+            lastFrame = slot.LastProbeFrame;
+            return true;
+        }
+
         internal bool TryGetMeasuredSize(ushort entryIndex, out FireMeasuredSize size, out int samples, ushort progIndex = ushort.MaxValue, in FpEntry entry = default)
         {
             if (_measuredByEntry.TryGetValue(entryIndex, out int slotIdx))
@@ -742,6 +953,8 @@ namespace FFXU.Runtime.Looks.Fire
 
         internal void DisposeForTest()
         {
+            _probe?.Dispose();
+            _probe = null;
             ReleaseAll();
             Fire?.Dispose();
             Fire = null;
@@ -784,6 +997,8 @@ namespace FFXU.Runtime.Looks.Fire
             }
             Fire?.Dispose();
             Fire = null;
+            _probe?.Dispose();
+            _probe = null;
             Ui2d?.Dispose();
             Ui2d = null;
             if (Instance == this) Instance = null;
