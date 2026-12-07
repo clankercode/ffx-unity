@@ -947,6 +947,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      and use one in a fight; change one of Keepa's lines in Besaid and talk to Keepa; then Revert whole mod.
      Result:
 
+133. **Painted 2D rooms rebuilt in 3D** (lane R13 `rooms-3d`; landed 2c635894; next build). In Remastered, 78
+     painted rooms (806 layers) are rebuilt as layered 3D planes from the game's own camera, and the walk area is a
+     real floor, so characters get real-time shadows and contact shading in those rooms too. From the game's camera
+     a room should look the same as before; water, reflections and glow now read real depth. Classic and
+     `--no-rooms-3d` stay flat. Try: kami01 (developer save 52: the back door opening, the party behind the
+     counter), Luca's and Kilika's 2D rooms, Zanarkand's znkd12; F7 to Classic and back. Does each room look as
+     before, and do the shadows sit right on the floor? Known: the camera can't move far yet (about 0.2 units before
+     layers separate; a free-camera lane is next); the first 2D room of a run costs a few ms once.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

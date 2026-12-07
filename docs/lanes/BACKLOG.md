@@ -1128,6 +1128,26 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
     the distance with the zoom if anyone reports it.
   **Lane R7 `shadows` found** (2026-12-05): FFXU draws no blob shadows at all, in either look. The game's shadow
   quads go to `SceneInputs.chars.dyn_geo`, which nothing in FFXU reads. So Classic is missing the game's blobs today.
+- **Painted 2D rooms rebuilt in 3D** (REQUIREMENTS: every non-3D room converted to 3D). Lane R13 `rooms-3d` (Opus
+  high), **landed 2c635894** (owner check 133; agy Neon review: land with follow-ups, 6 fixes: teardown on quit no
+  longer throws and frees every mesh and material, no per-frame layer search or material reads once built, animated
+  layers in step, boot-time shader warm-up (first room 5.65 → 4.74 ms), two self-test races). In Remastered each
+  painted layer becomes a plane projected from its scene's camera and the walk mesh a floor that takes shadows and
+  SSAO; Classic and `--no-rooms-3d` stay flat. Census (`docs/rooms-3d-census.md`): 129 levels with a 2D model, 78
+  rebuilt (806 layers), 27 overlay levels without a scene camera kept flat, 24 empty; the VBF's other 17 2D models
+  are 4 battle stages and 13 field folders no event uses. From the game's camera the rebuilt room matches the flat
+  one (median 0.0014/255; znkd12 1.83 where water and reflections now read real depth). kami01 cost +0.46 ms main /
+  +0.40 ms GPU, about 81% / 61% of it the real-time shadows that now reach 2D rooms (static planes alone +0.09 /
+  +0.16). Review `.scratch/landed/rooms-3d/REVIEW.md`. Left:
+  - **Free camera in 2D rooms:** layers separate after about 0.2 world units of camera move; a lane for Third/First
+    person sway within each room's measured radius, then inpainting or authored layers for wider travel.
+  - **Lua dressing on API 5:** `ffxu.rooms.dress(room, scene, layer, "mesh.obj")`, cleared on reload.
+  - The first 2D room of a Mono run still pays about 4.7 ms (x-boss) / 7.2 ms (x-left `genk04`) of first-call JIT
+    and buffer set-up; check under IL2CPP, and add the two shaders to `LiveLookWarmup` if F7's first press needs it.
+  - Click-to-move self-test stage 1 walks into an exit trigger in small indoor rooms (`ptkl14` devsave 14, `hiku00`
+    devsave 68), the same with `--no-rooms-3d`: an older click-move bug, not this lane's.
+  - B114's "screen-space floor cards get no shadow" item above is now covered in Remastered for the 78 rebuilt rooms;
+    `slik04`, `swin04` and `hiku00` need a look in the next build.
 - **Classic: draw the game's blob shadows** (from R7's finding above). Read `SceneInputs.chars.dyn_geo` and draw
   its quads as the game does (texture, blend, depth bias), in Classic, and in Remastered while real-time shadows are
   Off. A fidelity task: check against the reference pictures (a character standing on Besaid beach, save 7).
