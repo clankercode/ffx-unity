@@ -83,7 +83,7 @@ namespace FFXU.Runtime.Rooms3D
         private readonly List<int> _triangles = new List<int>();
         private readonly List<Vector2> _uvA = new List<Vector2>(), _uvB = new List<Vector2>();
         private Material? _floorMaterial;
-        private Shader? _projected;
+        private static Shader? _projectedShader, _floorShader;
         private Task<RoomGameData?>? _loading;
         private RoomGameData? _data;
         private bool _squeezed, _drawing, _failed;
@@ -117,6 +117,15 @@ namespace FFXU.Runtime.Rooms3D
         internal MeshRenderer? PlaneOf(Renderer flat) => _byFlat.TryGetValue(flat, out var p) ? p.Renderer : null;
         /// <summary>The floor drawn for a 2D scene (tests), or null.</summary>
         internal MeshRenderer? FloorOf(int scene) => _floors.TryGetValue(scene, out var f) ? f.Renderer : null;
+
+        /// <summary>Pre-loads the two rebuild shaders once at boot so the first painted room pays no shader-load hitch.</summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void PrewarmShaders()
+        {
+            if (Looks.LiveLook.ClassicOnly || MapLayers.RebuildOff) return;
+            _projectedShader ??= Resources.Load<Shader>("ClassicProjectedLayer");
+            _floorShader ??= Resources.Load<Shader>("FfxuRoomFloor");
+        }
 
         internal RebuiltRoom(string level, int map, IReadOnlyList<Source> layers, FFXU.Interop.FfxGame game)
             : this(level, map, layers, () => game.ClassicMapGameData(level)) { }
@@ -277,8 +286,8 @@ namespace FFXU.Runtime.Rooms3D
         private void BuildSome()
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();
-            _projected ??= Resources.Load<Shader>("ClassicProjectedLayer");
-            if (_projected == null) { _failed = true; _pending.Clear(); Why = "the projected-layer shader is missing"; return; }
+            _projectedShader ??= Resources.Load<Shader>("ClassicProjectedLayer");
+            if (_projectedShader == null) { _failed = true; _pending.Clear(); Why = "the projected-layer shader is missing"; return; }
             while (_pending.Count > 0 && watch.Elapsed.TotalMilliseconds < BuildBudgetMs)
             {
                 var src = _pending[_pending.Count - 1];
@@ -375,7 +384,7 @@ namespace FFXU.Runtime.Rooms3D
             for (int k = 0; k < flats.Length; k++)
             {
                 var flat = flats[k];
-                var m = new Material(_projected) { name = "rebuilt " + (flat != null ? flat.name : "layer") };
+                var m = new Material(_projectedShader) { name = "rebuilt " + (flat != null ? flat.name : "layer") };
                 if (flat != null)
                 {
                     var tex = flat.GetTexture(TexId);
@@ -413,9 +422,9 @@ namespace FFXU.Runtime.Rooms3D
             if (_triangles.Count == 0) return;
             if (_floorMaterial == null)
             {
-                var shader = Resources.Load<Shader>("FfxuRoomFloor");
-                if (shader == null) return;
-                _floorMaterial = new Material(shader) { name = "rebuilt room floor", renderQueue = FloorQueue };
+                _floorShader ??= Resources.Load<Shader>("FfxuRoomFloor");
+                if (_floorShader == null) return;
+                _floorMaterial = new Material(_floorShader) { name = "rebuilt room floor", renderQueue = FloorQueue };
             }
             var mesh = new Mesh { name = $"rebuilt floor page {page.Page}" };
             mesh.indexFormat = _vertices.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
