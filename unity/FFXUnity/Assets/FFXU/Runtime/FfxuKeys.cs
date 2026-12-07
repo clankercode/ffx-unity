@@ -481,10 +481,12 @@ namespace FFXU.Runtime
         private static void OnFocusIn(FocusInEvent e) => RejectHiddenFocus(e);
         private static void OnFocus(FocusEvent e) => RejectHiddenFocus(e);
 
+        internal static bool ShouldRejectFocus(VisualElement? element, bool warming) =>
+            !warming && element != null && !IsElementVisibleOnScreen(element);
+
         private static void RejectHiddenFocus(EventBase e)
         {
-            if (BugReports.Warming) return;
-            if (e.target is VisualElement ve && !IsElementVisibleOnScreen(ve))
+            if (e.target is VisualElement ve && ShouldRejectFocus(ve, BugReports.Warming))
             {
                 e.StopImmediatePropagation();
                 ve.Blur();

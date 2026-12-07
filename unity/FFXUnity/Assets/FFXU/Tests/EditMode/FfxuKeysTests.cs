@@ -345,8 +345,11 @@ namespace FFXU.Tests
             OptionsPanel.Move(container, false);
             Assert.That(FfxuKeys.IsVisibleTextInput(tf), Is.False, "off-screen translated ancestor hides text field");
             Assert.That(FfxuKeys.IsVisibleTextInput(inner), Is.False, "off-screen translated ancestor hides inner input");
+            Assert.That(FfxuKeys.ShouldRejectFocus(tf, warming: false), Is.True, "FocusIn guard rejects off-screen field when not warming");
+            Assert.That(FfxuKeys.ShouldRejectFocus(tf, warming: true), Is.False, "FocusIn guard allows off-screen field during boot warm-up");
             OptionsPanel.Move(container, true);
             Assert.That(FfxuKeys.IsVisibleTextInput(tf), Is.True, "moved back on screen counts again");
+            Assert.That(FfxuKeys.ShouldRejectFocus(tf, warming: false), Is.False, "FocusIn guard allows visible on-screen field");
 
             // read-only field still rejected even when visible
             tf.isReadOnly = true;
