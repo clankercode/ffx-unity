@@ -178,12 +178,16 @@ float4 Frag(Varyings i):SV_Target {
 #endif
 #if FFXU_DEPTH_NORMALS
     #if FFX_PROJECTEDLAYER
+    // lane R13: an empty _LayerRect takes the mesh's projective UVs (a rebuilt room's plane: TEXCOORD0 (u d, v d),
+    // TEXCOORD1 (d, 0)); else the picture is projected from the scene camera by the layer's rectangle
+    if (_LayerRect.z>_LayerRect.x) {
     float3 pv=mul(_SceneView,float4(i.world,1)).xyz;
     clip(-pv.z-.001);
     float2 pndc=pv.xy/(-pv.z*_SceneTan.xy); pndc.y-=_MapPanY;
     float2 ppx=float2(256+256*pndc.x,224-224*pndc.y);
     float2 pt=(ppx-_LayerRect.xy)/max(_LayerRect.zw-_LayerRect.xy,.001);
     clip(min(pt,1-pt)); uv=lerp(_LayerUV.xy,_LayerUV.zw,pt);
+    } else uv=i.uv.xy/max(i.uv.z,1e-5); // (u d, v d) over d: perspective-correct, exact from the scene camera
     #endif
     #if FFX_LAYER || FFX_PROJECTEDLAYER
     if (_FfxuWaterMirror>.5) clip(-1);
@@ -200,12 +204,14 @@ float4 Frag(Varyings i):SV_Target {
     return FfxuEncodeDepthNormal(i.world, i.normal);
 #endif
 #if FFX_PROJECTEDLAYER
+    if (_LayerRect.z>_LayerRect.x) {
     float3 v=mul(_SceneView,float4(i.world,1)).xyz;
     clip(-v.z-.001);
     float2 ndc=v.xy/(-v.z*_SceneTan.xy); ndc.y-=_MapPanY;
     float2 px=float2(256+256*ndc.x,224-224*ndc.y);
     float2 t=(px-_LayerRect.xy)/max(_LayerRect.zw-_LayerRect.xy,.001);
     clip(min(t,1-t)); uv=lerp(_LayerUV.xy,_LayerUV.zw,t);
+    } else uv=i.uv.xy/max(i.uv.z,1e-5);
 #endif
     float4 c=SAMPLE_TEXTURE2D(_Tex,sampler_Tex,uv);
 #if FFX_ALPHA_TEST || FFX_CHARACTER
@@ -233,7 +239,7 @@ float4 Frag(Varyings i):SV_Target {
     c*=i.colour;
     #else
     c*=_VertexColour;
-    c.rgb*=FfxuMapShadow(c.rgb,i.world,i.normal);
+    if (_ShadowReceive>.5) c.rgb*=FfxuMapShadow(c.rgb,i.world,i.normal); // lane R13: only where asked (not on backdrops)
     #endif
     clip(c.a-_AlphaThreshold); return float4(OutputColour(c.rgb),c.a);
 #elif FFX_WATER && FFXU_WATER_CLEAR
