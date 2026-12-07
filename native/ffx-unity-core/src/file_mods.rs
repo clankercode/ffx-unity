@@ -305,14 +305,21 @@ pub fn register_live_overlay(table: &mut Table) {
     let _ = table.chain(CD_FILE_SIZE_PC, Link::Rust(cd_file_size));
 }
 
-/// Validates and normalizes an archive path (relative, forward slashes, ASCII lowercase, no `..`).
+/// Validates and normalizes an archive path (relative, forward slashes, ASCII lowercase, no `..`,
+/// `.`, NUL, drive letters or empty segments).
 pub fn safe_archive_path(path: &str) -> Result<String, String> {
+    if path.contains('\0') || path.contains(':') {
+        return Err(format!("archive path must be a plain relative path: {path}"));
+    }
     let norm = normalize(path.trim());
     if norm.is_empty() {
         return Err("archive path is empty".into());
     }
     if norm.len() > 260 {
         return Err("archive path is too long".into());
+    }
+    if norm.split('/').any(|s| s.is_empty() || s == "." || s == "..") {
+        return Err(format!("archive path must be a plain relative path: {path}"));
     }
     let p = Path::new(&norm);
     if p.components()
@@ -700,9 +707,18 @@ mod tests {
             safe_archive_path("\\FFX_PS2\\Ffx\\Master\\a.BIN").unwrap(),
             "ffx_ps2/ffx/master/a.bin"
         );
-        assert!(safe_archive_path("").is_err());
-        assert!(safe_archive_path("../secret.bin").is_err());
-        assert!(safe_archive_path("ffx_ps2/../etc/passwd").is_err());
+        for bad in [
+            "",
+            "../secret.bin",
+            "ffx_ps2/../etc/passwd",
+            "ffx_ps2/./a.bin",
+            "ffx_ps2//a.bin",
+            "ffx_ps2/a.bin/",
+            "C:\\Windows\\a.bin",
+            "ffx_ps2/a\0.bin",
+        ] {
+            assert!(safe_archive_path(bad).is_err(), "expected refusal for {bad:?}");
+        }
     }
 
     #[test]
