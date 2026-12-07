@@ -138,10 +138,10 @@ namespace FFXU.Runtime.UI.Cloister
             yield return _input.WaitSeconds(0.05);
         }
 
-        private static int CountHiddenFocusables(string tag, out string summary)
+        private static int CountUnexpectedHiddenFocusables(string tag, out string summary)
         {
             var sb = new StringBuilder();
-            int total = 0, hidden = 0;
+            int total = 0, unexpected = 0;
             foreach (var doc in UnityEngine.Object.FindObjectsByType<UIDocument>(FindObjectsSortMode.None))
             {
                 var root = doc.rootVisualElement;
@@ -151,16 +151,23 @@ namespace FFXU.Runtime.UI.Cloister
                     if (!el.canGrabFocus) return;
                     total++;
                     bool visible = FfxuKeys.IsElementVisibleOnScreen(el);
-                    if (!visible)
+                    if (!visible && !IsGuardedBugReportInput(el))
                     {
-                        hidden++;
+                        unexpected++;
                         sb.Append($"{doc.gameObject.name}:{el.GetType().Name}#{el.name}(disp={el.resolvedStyle.display},wb={el.worldBound}) ");
                     }
                 });
             }
-            summary = hidden == 0 ? "NONE" : sb.ToString();
-            Say($"[{tag}] focusable total={total}, hidden={hidden}: {summary}");
-            return hidden;
+            summary = unexpected == 0 ? "NONE" : sb.ToString();
+            Say($"[{tag}] focusable total={total}, unexpectedHidden={unexpected}: {summary}");
+            return unexpected;
+        }
+
+        private static bool IsGuardedBugReportInput(VisualElement el)
+        {
+            for (var cur = el; cur != null; cur = cur.parent)
+                if (cur.name == "pc-report-input") return true;
+            return false;
         }
 
         private static void Say(string msg) => Debug.Log($"ffx selftest cloister-manual: {msg}");
@@ -230,7 +237,7 @@ namespace FFXU.Runtime.UI.Cloister
 
             Say($"reached field map={host.View.Current!.World.Map} ({host.View.Current.World.Level})");
             DumpGates(host, ui, "field-ready");
-            int hiddenAtBoot = CountHiddenFocusables("field-ready", out string bootHidden);
+            int hiddenAtBoot = CountUnexpectedHiddenFocusables("field-ready", out string bootHidden);
             if (hiddenAtBoot > 0)
             {
                 Finish(false, $"hidden focusable controls present at field-ready ({hiddenAtBoot}): {bootHidden}");
@@ -309,8 +316,11 @@ namespace FFXU.Runtime.UI.Cloister
                 yield break;
             }
             yield return _input.WaitSeconds(0.25);
-            // Press LeftArrow / UpArrow in field: must NOT focus any hidden/off-screen UI Toolkit control.
+            // Press LeftArrow and Tab in field: must NOT focus any hidden/off-screen UI Toolkit control
+            // (including the pre-built off-screen pc-report-input guarded by FfxuKeys FocusInEvent/FocusEvent).
             yield return _input.Tap(Key.LeftArrow);
+            yield return _input.WaitSeconds(0.1);
+            yield return _input.Tap(Key.Tab);
             yield return _input.WaitSeconds(0.15);
             DumpGates(host, ui, "after-manual-and-left");
 
@@ -353,6 +363,8 @@ namespace FFXU.Runtime.UI.Cloister
             }
 
             yield return _input.Tap(Key.LeftArrow);
+            yield return _input.WaitSeconds(0.1);
+            yield return _input.Tap(Key.Tab);
             yield return _input.WaitSeconds(0.15);
             DumpGates(host, ui, "after-sphere-and-left");
 
@@ -423,6 +435,8 @@ namespace FFXU.Runtime.UI.Cloister
             if (_finished || !choiceDone) { onDone(false); yield break; }
 
             yield return _input.Tap(Key.LeftArrow);
+            yield return _input.WaitSeconds(0.1);
+            yield return _input.Tap(Key.Tab);
             yield return _input.WaitSeconds(0.15);
             DumpGates(host, ui, "after-ordinary-choice");
             if (!CheckFocusClean(host, ui, "after-ordinary-choice")) { onDone(false); yield break; }
@@ -438,7 +452,7 @@ namespace FFXU.Runtime.UI.Cloister
 
         private bool CheckFocusClean(GameHost host, Ui ui, string tag)
         {
-            int hidden = CountHiddenFocusables(tag, out string summary);
+            int hidden = CountUnexpectedHiddenFocusables(tag, out string summary);
             if (hidden > 0)
             {
                 Finish(false, $"{tag}: {hidden} hidden focusable control(s): {summary}");

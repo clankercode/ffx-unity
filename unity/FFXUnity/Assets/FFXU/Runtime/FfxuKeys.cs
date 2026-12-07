@@ -452,15 +452,43 @@ namespace FFXU.Runtime
             return _assumeFocus;
         }
 
-        /// <summary>Registers a UI Toolkit document so <see cref="TextFieldFocused"/> sees any text field focused in it.</summary>
+        /// <summary>Registers a UI Toolkit document so <see cref="TextFieldFocused"/> sees any visible text field
+        /// focused in it and hidden/off-screen elements are blurred synchronously if UI Toolkit tries to focus them.</summary>
         internal static void WatchTextFocus(UIDocument? doc)
         {
-            if (doc != null && !WatchedDocs.Contains(doc)) WatchedDocs.Add(doc);
+            if (doc == null) return;
+            if (!WatchedDocs.Contains(doc)) WatchedDocs.Add(doc);
+            if (doc.rootVisualElement is { } root)
+            {
+                root.UnregisterCallback<FocusInEvent>(OnFocusIn, TrickleDown.TrickleDown);
+                root.RegisterCallback<FocusInEvent>(OnFocusIn, TrickleDown.TrickleDown);
+                root.UnregisterCallback<FocusEvent>(OnFocus, TrickleDown.TrickleDown);
+                root.RegisterCallback<FocusEvent>(OnFocus, TrickleDown.TrickleDown);
+            }
         }
 
         internal static void UnwatchTextFocus(UIDocument? doc)
         {
-            if (doc != null) WatchedDocs.Remove(doc);
+            if (doc == null) return;
+            if (doc.rootVisualElement is { } root)
+            {
+                root.UnregisterCallback<FocusInEvent>(OnFocusIn, TrickleDown.TrickleDown);
+                root.UnregisterCallback<FocusEvent>(OnFocus, TrickleDown.TrickleDown);
+            }
+            WatchedDocs.Remove(doc);
+        }
+
+        private static void OnFocusIn(FocusInEvent e) => RejectHiddenFocus(e);
+        private static void OnFocus(FocusEvent e) => RejectHiddenFocus(e);
+
+        private static void RejectHiddenFocus(EventBase e)
+        {
+            if (BugReports.Warming) return;
+            if (e.target is VisualElement ve && !IsElementVisibleOnScreen(ve))
+            {
+                e.StopImmediatePropagation();
+                ve.Blur();
+            }
         }
 
         /// <summary>True when <paramref name="focused"/> is an editable UI Toolkit text field or lives inside one.</summary>
@@ -525,13 +553,12 @@ namespace FFXU.Runtime
                         || (v.y.unit == LengthUnit.Pixel && Mathf.Abs(v.y.value) >= 10000f))
                         return false;
                 }
-            }
-            if (panel != null)
-            {
-                var box = element.worldBound;
-                var tree = panel.visualTree.worldBound;
-                if (box.width > 0f && box.height > 0f && tree.width > 0f && tree.height > 0f && !box.Overlaps(tree))
-                    return false;
+                else if (panel != null)
+                {
+                    var rv = cur.resolvedStyle.translate;
+                    if (Mathf.Abs(rv.x) >= 10000f || Mathf.Abs(rv.y) >= 10000f)
+                        return false;
+                }
             }
             return true;
         }
