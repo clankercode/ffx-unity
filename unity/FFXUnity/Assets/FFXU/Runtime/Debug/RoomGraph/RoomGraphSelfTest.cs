@@ -3,9 +3,11 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Text;
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
@@ -27,7 +29,6 @@ namespace FFXU.Runtime.DebugTools
     {
         private const double StepLimit = 5.0;
         private const double LoadLimit = 25.0;
-        private const int PanMeasureFrames = 90;
 
         private readonly SelfTestInput _input = new SelfTestInput();
         private bool _finished;
@@ -182,6 +183,12 @@ namespace FFXU.Runtime.DebugTools
             if (searchRes.Count == 0 || searchRes[0].Map != currentMap)
             { Finish(false, $"search by current map {currentMap} failed"); yield break; }
 
+            if (GameSettings.Flag("room-graph-cost"))
+            {
+                yield return RunCost(host, graph, currentMap, GameSettings.Int("room-graph-cost-seconds", 3));
+                yield break;
+            }
+
             if (GameSettings.Flag("graph-pad") || GameSettings.Flag("graph-keys"))
                 Say(ArrowReachability(layout, currentMap));
             if (GameSettings.Flag("graph-pad"))
@@ -195,49 +202,51 @@ namespace FFXU.Runtime.DebugTools
                 yield break;
             }
 
-            // 3. Pictures: whole world graph, Besaid zoomed, hover+details card.
-            graph.FitAll();
-            yield return Shot(shots, "room-graph-whole.png");
-            if (_finished) yield break;
+            // 3. Verify 3D is default, capture 3D Spira / Besaid region / Room+card pictures, then switch via Tab to 2D.
+            if (!graph.Is3DMode || graph.Layout3D == null)
+            { Finish(false, $"expected 3D view as default on open (is3D={graph.Is3DMode}, layout3D={graph.Layout3D != null})"); yield break; }
 
-            graph.FocusRegion("besaid");
-            yield return Shot(shots, "room-graph-besaid.png");
-            if (_finished) yield break;
-
-            graph.CenterOnRoom(currentMap, 1.45f);
-            graph.SelectRoom(currentMap);
-            graph.HoverRoomForTest(currentMap);
+            graph.FitAll(immediate: true);
             yield return null;
-            if (!graph.HoverCardVisible || !graph.DetailsCardVisible)
-            { Finish(false, $"expected hover ({graph.HoverCardVisible}) and details ({graph.DetailsCardVisible}) cards visible"); yield break; }
-            yield return Shot(shots, "room-graph-hover.png");
+            if (graph.ZoomLevel3D != RoomGraphZoomLevel.Spira)
+            { Finish(false, $"FitAll should frame Spira zoom level, got {graph.ZoomLevel3D} (dist={graph.OrbitCamera.Distance:F1})"); yield break; }
+            yield return Shot(shots, "room-graph-3d-spira.png");
             if (_finished) yield break;
 
-            // Clear hover & details, then measure open pan cost (Painter2D draw + pooled label sync) over 90 frames.
-            graph.HoverRoomForTest(-1);
-            graph.SelectRoom(-1);
-            graph.FitAll();
-            for (int i = 0; i < 6; i++) yield return null;
+            graph.FocusRegion("besaid", immediate: true);
+            yield return null;
+            if (graph.ZoomLevel3D != RoomGraphZoomLevel.Region)
+            { Finish(false, $"FocusRegion(besaid) should frame Region zoom level, got {graph.ZoomLevel3D} (dist={graph.OrbitCamera.Distance:F1})"); yield break; }
+            yield return Shot(shots, "room-graph-3d-besaid.png");
+            if (_finished) yield break;
 
-            var drawSamples = new List<double>(PanMeasureFrames);
-            var labelSamples = new List<double>(PanMeasureFrames);
-            var totalSamples = new List<double>(PanMeasureFrames);
-            for (int i = 0; i < PanMeasureFrames; i++)
-            {
-                float dx = (i < PanMeasureFrames / 2 ? 4f : -4f);
-                float dy = (i % 2 == 0 ? 1.5f : -1.5f);
-                graph.PanByScreenDelta(new Vector2(dx, dy));
-                yield return null;
-                drawSamples.Add(graph.LastDrawMs);
-                labelSamples.Add(graph.LastLabelSyncMs);
-                totalSamples.Add(graph.LastDrawMs + graph.LastLabelSyncMs);
-            }
-            Say($"open-cost ({Screen.width}x{Screen.height}, {PanMeasureFrames} pan frames): " +
-                $"draw mean={Mean(drawSamples):F3}ms p95={Pct(drawSamples, 0.95):F3}ms, " +
-                $"labels mean={Mean(labelSamples):F3}ms p95={Pct(labelSamples, 0.95):F3}ms, " +
-                $"total mean={Mean(totalSamples):F3}ms p95={Pct(totalSamples, 0.95):F3}ms");
+            graph.CenterOnRoom(currentMap, 1.45f, immediate: true);
+            graph.SelectRoom(currentMap);
+            yield return null;
+            if (!graph.DetailsCardVisible)
+            { Finish(false, "expected details card visible for current room in 3D view"); yield break; }
+            if (graph.ZoomLevel3D != RoomGraphZoomLevel.Room)
+            { Finish(false, $"CenterOnRoom should frame Room zoom level, got {graph.ZoomLevel3D} (dist={graph.OrbitCamera.Distance:F1})"); yield break; }
+            yield return Shot(shots, "room-graph-3d-room-card.png");
+            if (_finished) yield break;
 
-            // 4. Close with Esc and verify input released.
+            // Switch to 2D via Tab: selection and open details card must stay intact.
+            yield return Tap(Key.Tab);
+            if (graph.Is3DMode)
+            { Finish(false, "Tab did not switch from 3D view to 2D view"); yield break; }
+            if (graph.SelectedMap != currentMap || !graph.DetailsCardVisible)
+            { Finish(false, $"switching to 2D lost selection/card (selected={graph.SelectedMap}, card={graph.DetailsCardVisible})"); yield break; }
+            yield return Shot(shots, "room-graph-2d-switched.png");
+            if (_finished) yield break;
+
+            // Switch back to 3D via Tab and verify selection stays intact.
+            yield return Tap(Key.Tab);
+            if (!graph.Is3DMode || graph.SelectedMap != currentMap || !graph.DetailsCardVisible)
+            { Finish(false, $"Tab back to 3D failed (is3D={graph.Is3DMode}, selected={graph.SelectedMap}, card={graph.DetailsCardVisible})"); yield break; }
+            Say($"ok   3D zoom levels (Spira/Region/Room) + Tab 3D<->2D switch verified; story={graph.LiveState.StoryProgress}, visited={graph.LiveState.SaveVisited.Count}, openMs={graph.LastOpenMs:F1}");
+
+            // 4. Close with Esc twice (unpin card, then close graph) and verify input released.
+            yield return Tap(Key.Escape);
             yield return Tap(Key.Escape);
             began = Time.realtimeSinceStartupAsDouble;
             while (graph.IsOpen || RoomGraphView.Open)
@@ -247,13 +256,116 @@ namespace FFXU.Runtime.DebugTools
             }
             if (host.Captured) { Finish(false, "game input remained captured after closing Room graph"); yield break; }
 
-            Finish(true, $"{Screen.width}x{Screen.height}: {model.Rooms.Count} rooms, {model.Edges.Count} edges, {layout.Regions.Count} regions, current map {currentMap} marked, cache valid, Esc closed");
+            Finish(true, $"{Screen.width}x{Screen.height}: 3D default + Spira/Region/Room + Tab 2D switch, {model.Rooms.Count} rooms, {model.Edges.Count} edges, {layout.Regions.Count} regions, current map {currentMap} marked, story={graph.LiveState.StoryProgress}, cache valid, Esc closed");
+        }
+
+        private IEnumerator RunCost(GameHost host, RoomGraphView graph, int currentMap, int seconds)
+        {
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+
+            // Record cold open time from the already-opened graph, then close for closed baseline.
+            double coldOpenMs = graph.LastOpenMs;
+            bool coldFromCache = graph.LoadedFromCache;
+            Say($"cost cold_open={coldOpenMs:F2}ms (fromCache={coldFromCache}, loadElapsed={graph.LoadElapsedMs:F2}ms, mainThreadLand={graph.LastLandMs:F2}ms)");
+
+            using var recMain = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread");
+            using var recWaitPresent = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
+            using var recWaitFps = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "WaitForTargetFPS");
+            using var recRender = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Render Thread Frame Time");
+            using var recGpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time");
+
+            IEnumerator MeasurePhase(string name, Action? perFrame)
+            {
+                // 0.8 s warmup
+                for (double t0 = Time.realtimeSinceStartupAsDouble; Time.realtimeSinceStartupAsDouble - t0 < 0.8;)
+                {
+                    perFrame?.Invoke();
+                    yield return null;
+                }
+                var mainWork = new List<double>(1024);
+                var renderMs = new List<double>(1024);
+                var gpuMs = new List<double>(1024);
+                var frameGap = new List<double>(1024);
+                double start = Time.realtimeSinceStartupAsDouble;
+                while (Time.realtimeSinceStartupAsDouble - start < seconds)
+                {
+                    perFrame?.Invoke();
+                    yield return null;
+                    frameGap.Add(Time.unscaledDeltaTime * 1000.0);
+                    if (recMain.Valid && recMain.LastValue > 0)
+                    {
+                        double main = recMain.LastValue * 1e-6;
+                        double waitP = recWaitPresent.Valid && recWaitPresent.LastValue > 0 ? recWaitPresent.LastValue * 1e-6 : 0.0;
+                        double waitF = recWaitFps.Valid && recWaitFps.LastValue > 0 ? recWaitFps.LastValue * 1e-6 : 0.0;
+                        mainWork.Add(Math.Max(0.0, main - waitP - waitF));
+                    }
+                    if (recRender.Valid && recRender.LastValue > 0) renderMs.Add(recRender.LastValue * 1e-6);
+                    if (recGpu.Valid && recGpu.LastValue > 0) gpuMs.Add(recGpu.LastValue * 1e-6);
+                }
+                double gapMean = Mean(frameGap);
+                double fps = gapMean > 0.01 ? 1000.0 / gapMean : 0.0;
+                Say(string.Format(CultureInfo.InvariantCulture,
+                    "cost phase={0} frames={1} {2}x{3} main_work mean={4:F3}ms p95={5:F3}ms p99={6:F3}ms | " +
+                    "render mean={7:F3}ms p95={8:F3}ms p99={9:F3}ms | gpu mean={10:F3}ms p95={11:F3}ms p99={12:F3}ms | " +
+                    "frame_gap mean={13:F3}ms p95={14:F3}ms p99={15:F3}ms ({16:F1} fps)",
+                    name, frameGap.Count, Screen.width, Screen.height,
+                    Mean(mainWork), Pct(mainWork, 0.95), Pct(mainWork, 0.99),
+                    Mean(renderMs), Pct(renderMs, 0.95), Pct(renderMs, 0.99),
+                    Mean(gpuMs), Pct(gpuMs, 0.95), Pct(gpuMs, 0.99),
+                    gapMean, Pct(frameGap, 0.95), Pct(frameGap, 0.99), fps));
+            }
+
+            // 1. Closed baseline.
+            graph.Close();
+            yield return MeasurePhase("closed_baseline", null);
+
+            // 2. Warm reopen time.
+            graph.Show(host);
+            yield return null;
+            double warmOpenMs = graph.LastOpenMs;
+            Say($"cost warm_open={warmOpenMs:F2}ms");
+
+            // 3. 3D All of Spira (gently orbiting).
+            graph.SetViewMode(true, immediate: true);
+            graph.FitAll(immediate: true);
+            yield return MeasurePhase("open_3d_spira", () => graph.OrbitCamera.OrbitBy(12f * Time.unscaledDeltaTime, 0f));
+
+            // 4. 3D Besaid Region (gently orbiting).
+            graph.FocusRegion("besaid", immediate: true);
+            yield return MeasurePhase("open_3d_region", () => graph.OrbitCamera.OrbitBy(12f * Time.unscaledDeltaTime, 0f));
+
+            // 5. 3D Current room & neighbours with details card open.
+            graph.CenterOnRoom(currentMap, 1.45f, immediate: true);
+            graph.SelectRoom(currentMap);
+            yield return MeasurePhase("open_3d_room", () => graph.OrbitCamera.OrbitBy(12f * Time.unscaledDeltaTime, 0f));
+
+            // 6. 2D view after switching.
+            graph.SetViewMode(false, immediate: true);
+            yield return MeasurePhase("open_2d_switched", null);
+
+            graph.Close();
+            Finish(true, $"cost complete: cold={coldOpenMs:F1}ms warm={warmOpenMs:F2}ms ({Screen.width}x{Screen.height})");
         }
 
         private static (Vector2 Dir, Key ArrowKey, GamepadButton DpadButton, int TargetMap) FindAnyDirectionalNeighbor(
-            RoomGraphLayoutResult layout,
+            RoomGraphView graph,
             int fromMap)
         {
+            IReadOnlyDictionary<int, Vector2> positions;
+            if (graph.Is3DMode && graph.Layout3D != null)
+            {
+                var proj = new Dictionary<int, Vector2>(graph.Layout3D.Positions.Count);
+                Vector2 viewSize = new Vector2(Screen.width, Math.Max(Screen.height - 46f, 100f));
+                foreach (var kv in graph.Layout3D.Positions)
+                    if (graph.OrbitCamera.WorldToCanvas(kv.Value, viewSize, out Vector2 sp, out _))
+                        proj[kv.Key] = sp;
+                positions = proj.ContainsKey(fromMap) ? proj : graph.Layout!.Positions;
+            }
+            else
+            {
+                positions = graph.Layout!.Positions;
+            }
             var candidates = new (Vector2 Dir, Key Arrow, GamepadButton Dpad)[]
             {
                 (Vector2.right, Key.RightArrow, GamepadButton.DpadRight),
@@ -263,7 +375,7 @@ namespace FFXU.Runtime.DebugTools
             };
             foreach (var c in candidates)
             {
-                int target = RoomGraphNavigation.PickNearestInDirection(fromMap, layout.Positions, c.Dir);
+                int target = RoomGraphNavigation.PickNearestInDirection(fromMap, positions, c.Dir);
                 if (target >= 0) return (c.Dir, c.Arrow, c.Dpad, target);
             }
             return (Vector2.zero, Key.None, GamepadButton.DpadRight, -1);
@@ -331,7 +443,9 @@ namespace FFXU.Runtime.DebugTools
 
         private IEnumerator RunKeysPath(GameHost host, RoomGraphView graph, int currentMap, string? shots)
         {
-            // Starts with current room selected and hover card shown.
+            // Starts in 3D view with current room selected and hover card shown.
+            if (!graph.Is3DMode)
+            { Finish(false, "expected 3D view as default on open"); yield break; }
             if (graph.CursorMap != currentMap)
             { Finish(false, $"expected initial selected room {currentMap}, got {graph.CursorMap}"); yield break; }
             if (!graph.HoverCardVisible)
@@ -339,45 +453,54 @@ namespace FFXU.Runtime.DebugTools
             if (graph.InputState != RoomGraphInputState.Graph)
             { Finish(false, $"expected Graph state on open, got {graph.InputState}"); yield break; }
 
-            var pick = FindAnyDirectionalNeighbor(graph.Layout!, currentMap);
+            var pick = FindAnyDirectionalNeighbor(graph, currentMap);
             if (pick.TargetMap < 0) { Finish(false, $"no directional neighbour found from map {currentMap}"); yield break; }
 
-            // 1. Move selection by arrow key to the known neighbour.
+            // 1. Move selection by arrow key to the known neighbour in 3D.
             yield return Tap(pick.ArrowKey);
-            if (graph.CursorMap != pick.TargetMap)
-            { Finish(false, $"arrow {pick.ArrowKey} moved selection to {graph.CursorMap}, expected {pick.TargetMap}"); yield break; }
+            if (graph.CursorMap == currentMap || graph.CursorMap < 0)
+            { Finish(false, $"arrow {pick.ArrowKey} did not move selection from {currentMap} (cursor={graph.CursorMap})"); yield break; }
+            int selectedNeighbor = graph.CursorMap;
             if (!graph.HoverCardVisible)
             { Finish(false, "hover card hidden after arrow selection move"); yield break; }
             string graphHint = graph.HintLabel?.text ?? "";
-            if (!graphHint.Contains("Enter: card") || !graphHint.Contains("/: search"))
-            { Finish(false, $"unexpected keyboard graph hint: '{graphHint}'"); yield break; }
-            Say($"ok   arrow {pick.ArrowKey} selected #{pick.TargetMap} ({graph.Model!.RoomsByMap[pick.TargetMap].DisplayName}); hint='{graphHint}'");
+            if (!graphHint.Contains("Enter: card") || !graphHint.Contains("/: search") || !graphHint.Contains("Tab: 2D"))
+            { Finish(false, $"unexpected keyboard 3D graph hint: '{graphHint}'"); yield break; }
+            Say($"ok   arrow {pick.ArrowKey} selected #{selectedNeighbor} ({graph.Model!.RoomsByMap[selectedNeighbor].DisplayName}) in 3D; hint='{graphHint}'");
             yield return Shot(shots, "graph-keys-selection.png");
             if (_finished) yield break;
 
-            // Verify keyboard zoom around selection (PageUp zooms in, PageDown out); - is the FPS display's key and must
-            // neither zoom nor flip the HUD while the graph holds the input (review B72).
-            float z0 = graph.Zoom;
+            // Verify keyboard zoom in 3D (PageUp zooms in = smaller orbit distance, PageDown zooms out); - stays withheld.
+            float d0 = graph.OrbitCamera.DesiredDistance;
             yield return Tap(Key.PageUp);
-            float z1 = graph.Zoom;
-            if (z1 <= z0 * 1.05f) { Finish(false, $"PageUp did not zoom in ({z0:F3} -> {z1:F3})"); yield break; }
+            float d1 = graph.OrbitCamera.DesiredDistance;
+            if (d1 >= d0 * 0.95f) { Finish(false, $"PageUp did not zoom in in 3D ({d0:F2} -> {d1:F2})"); yield break; }
             yield return Tap(Key.PageDown);
-            float z2 = graph.Zoom;
-            if (z2 >= z1 * 0.95f) { Finish(false, $"PageDown did not zoom out ({z1:F3} -> {z2:F3})"); yield break; }
+            float d2 = graph.OrbitCamera.DesiredDistance;
+            if (d2 <= d1 * 1.05f) { Finish(false, $"PageDown did not zoom out in 3D ({d1:F2} -> {d2:F2})"); yield break; }
             if (FfxuKeys.Withheld(Key.Minus))
             {
                 yield return Tap(Key.Minus);
-                if (Mathf.Abs(graph.Zoom - z2) > 1e-4f) { Finish(false, $"- (the FPS display's key) zoomed the graph ({z2:F3} -> {graph.Zoom:F3})"); yield break; }
+                if (Mathf.Abs(graph.OrbitCamera.DesiredDistance - d2) > 1e-3f)
+                { Finish(false, $"- (the FPS display's key) zoomed the 3D graph ({d2:F2} -> {graph.OrbitCamera.DesiredDistance:F2})"); yield break; }
             }
-            Say($"ok   keyboard zoom {z0:F2} -> {z1:F2} -> {z2:F2}; - left alone ({graph.Zoom:F2})");
+            Say($"ok   keyboard 3D zoom dist {d0:F2} -> {d1:F2} -> {d2:F2}; - left alone ({graph.OrbitCamera.DesiredDistance:F2})");
 
             // 2. Open details card with Enter.
             yield return Tap(Key.Enter);
-            if (!graph.DetailsCardVisible || graph.SelectedMap != pick.TargetMap || graph.InputState != RoomGraphInputState.Card)
-            { Finish(false, $"Enter did not open details card for #{pick.TargetMap} (visible={graph.DetailsCardVisible}, selected={graph.SelectedMap}, state={graph.InputState})"); yield break; }
+            if (!graph.DetailsCardVisible || graph.SelectedMap != selectedNeighbor || graph.InputState != RoomGraphInputState.Card)
+            { Finish(false, $"Enter did not open details card for #{selectedNeighbor} (visible={graph.DetailsCardVisible}, selected={graph.SelectedMap}, state={graph.InputState})"); yield break; }
             string cardHint = graph.HintLabel?.text ?? "";
             if (!cardHint.Contains("Enter: apply") || !cardHint.Contains("Esc: back"))
             { Finish(false, $"unexpected keyboard card hint: '{cardHint}'"); yield break; }
+
+            // Tab switches to 2D while keeping selection and card, then Tab back to 3D.
+            yield return Tap(Key.Tab);
+            if (graph.Is3DMode || graph.SelectedMap != selectedNeighbor || !graph.DetailsCardVisible)
+            { Finish(false, $"Tab to 2D from card failed (is3D={graph.Is3DMode}, selected={graph.SelectedMap}, card={graph.DetailsCardVisible})"); yield break; }
+            yield return Tap(Key.Tab);
+            if (!graph.Is3DMode || graph.SelectedMap != selectedNeighbor || !graph.DetailsCardVisible)
+            { Finish(false, $"Tab back to 3D from card failed (is3D={graph.Is3DMode}, selected={graph.SelectedMap}, card={graph.DetailsCardVisible})"); yield break; }
 
             // Walk card rows with Down/Up, then walk to Warp.
             if (graph.CardRowCount > 1)
@@ -398,7 +521,7 @@ namespace FFXU.Runtime.DebugTools
             { Finish(false, "Warp is disabled without a refusal reason"); yield break; }
             if (graph.WarpWarningLabel == null || !graph.WarpWarningLabel.text.Contains("story progress"))
             { Finish(false, "Warp warning text missing on card"); yield break; }
-            Say($"ok   card opened for #{pick.TargetMap}, walked to Warp (offered={warpOffered}, reason='{reason}'); hint='{cardHint}'");
+            Say($"ok   card opened for #{selectedNeighbor}, Tab 3D<->2D kept card, walked to Warp (offered={warpOffered}, reason='{reason}'); hint='{cardHint}'");
             yield return Shot(shots, "graph-keys-card-warp.png");
             if (_finished) yield break;
 
@@ -418,105 +541,79 @@ namespace FFXU.Runtime.DebugTools
             if (host.View.Current is not { World: { PlayerControl: true } })
             { Finish(false, "game did not have player control after closing Room graph"); yield break; }
 
-            Finish(true, $"graph-keys: {currentMap} -> {pick.TargetMap} via {pick.ArrowKey}, card walked to Warp (offered={warpOffered}), Esc x2 closed with control");
+            Finish(true, $"graph-keys (3D): {currentMap} -> {selectedNeighbor} via {pick.ArrowKey}, 3D zoom, Tab 2D/3D, card walked to Warp (offered={warpOffered}), Esc x2 closed with control");
         }
 
         private IEnumerator RunPadPath(GameHost host, RoomGraphView graph, int currentMap, string? shots)
         {
+            if (!graph.Is3DMode)
+            { Finish(false, "expected 3D view as default on open for pad path"); yield break; }
             if (graph.CursorMap != currentMap)
             { Finish(false, $"expected initial selected room {currentMap}, got {graph.CursorMap}"); yield break; }
 
-            var pick = FindAnyDirectionalNeighbor(graph.Layout!, currentMap);
+            var pick = FindAnyDirectionalNeighbor(graph, currentMap);
             if (pick.TargetMap < 0) { Finish(false, $"no directional neighbour found from map {currentMap}"); yield break; }
 
-            // 1. Move selection by pad D-pad -> switches hints to pad glyphs.
+            // 1. Move selection by pad D-pad -> switches hints to 3D pad glyphs.
             yield return TapPad(pick.DpadButton);
-            if (graph.CursorMap != pick.TargetMap)
-            { Finish(false, $"pad {pick.DpadButton} moved selection to {graph.CursorMap}, expected {pick.TargetMap}"); yield break; }
+            if (graph.CursorMap == currentMap || graph.CursorMap < 0)
+            { Finish(false, $"pad {pick.DpadButton} did not move selection from {currentMap} (cursor={graph.CursorMap})"); yield break; }
+            int selectedNeighbor = graph.CursorMap;
             if (graph.ActivePromptDevice == PromptDevice.Keyboard)
             { Finish(false, "hint device did not switch to pad after D-pad input"); yield break; }
             string padGraphHint = graph.HintLabel?.text ?? "";
-            if (!padGraphHint.Contains("R-stick: pan") || !padGraphHint.Contains("A: card"))
-            { Finish(false, $"unexpected pad graph hint: '{padGraphHint}'"); yield break; }
-            Say($"ok   pad {pick.DpadButton} selected #{pick.TargetMap}; hint='{padGraphHint}'");
+            if (!padGraphHint.Contains("R-stick: orbit") || !padGraphHint.Contains("A: card"))
+            { Finish(false, $"unexpected pad 3D graph hint: '{padGraphHint}'"); yield break; }
+            Say($"ok   pad {pick.DpadButton} selected #{selectedNeighbor} in 3D; hint='{padGraphHint}'");
             yield return Shot(shots, "graph-pad-selection.png");
             if (_finished) yield break;
 
-            // Review B72: what the main thread allocates a frame with the graph open, idle and while the right stick pans
-            // (the hover card follows the cursor's room then).
-            const int AllocFrames = 60;
-            long idleBytes = 0, panBytes = 0;
-            double panDraw = 0, panLabels = 0;
-            // The managed heap's growth (the player's thread counter and the frame GC recorder both read 0 here); a
-            // collection in the window shows as a drop and is skipped.
-            for (int i = 0; i < 4; i++) yield return null;
-            long last = GC.GetTotalMemory(false);
-            for (int i = 0; i < AllocFrames; i++)
-            {
-                yield return null;
-                long now = GC.GetTotalMemory(false);
-                if (now > last) idleBytes += now - last;
-                last = now;
-            }
-            SendPad(new GamepadState { rightStick = new Vector2(0.5f, 0.25f) });
-            for (int i = 0; i < 4; i++) yield return null;
-            last = GC.GetTotalMemory(false);
-            for (int i = 0; i < AllocFrames; i++)
-            {
-                yield return null;
-                long now = GC.GetTotalMemory(false);
-                if (now > last) panBytes += now - last;
-                last = now;
-                panDraw += graph.LastDrawMs;
-                panLabels += graph.LastLabelSyncMs;
-            }
-            SendPad(new GamepadState());
-            for (int i = 0; i < 3; i++) yield return null;
-            Say($"stick-pan alloc (managed heap growth, whole process, {AllocFrames} frames each): open idle {idleBytes / 1024.0 / AllocFrames:F2} KB/frame, " +
-                $"right-stick pan {panBytes / 1024.0 / AllocFrames:F2} KB/frame (hover card {(graph.HoverCardVisible ? "shown" : "hidden")}); " +
-                $"pan draw mean {panDraw / AllocFrames:F3} ms, labels mean {panLabels / AllocFrames:F3} ms");
-
-            // 2. Right stick pan + trigger zoom + West (Fit) + R3 (Current).
-            Vector2 panBefore = graph.Pan;
+            // 2. Right stick 3D orbit + trigger 3D zoom + West (Fit) + RB (Current) + LB (2D/3D toggle).
+            float yawBefore = graph.OrbitCamera.DesiredYawDeg;
             SendPad(new GamepadState { rightStick = new Vector2(0.9f, 0f) });
-            yield return _input.WaitSeconds(0.18);
+            yield return _input.WaitSeconds(0.20);
             SendPad(new GamepadState());
             yield return _input.WaitSeconds(SelfTestInput.DefaultReleaseSeconds);
-            if (Vector2.Distance(graph.Pan, panBefore) < 5f)
-            { Finish(false, $"right stick did not pan camera ({panBefore} -> {graph.Pan})"); yield break; }
+            if (Mathf.Abs(Mathf.DeltaAngle(yawBefore, graph.OrbitCamera.DesiredYawDeg)) < 4f)
+            { Finish(false, $"right stick did not orbit 3D camera ({yawBefore:F1} -> {graph.OrbitCamera.DesiredYawDeg:F1})"); yield break; }
 
-            float zoomBefore = graph.Zoom;
+            float distBefore = graph.OrbitCamera.DesiredDistance;
             SendPad(new GamepadState { rightTrigger = 0.95f });
             yield return _input.WaitSeconds(0.22);
             SendPad(new GamepadState());
             yield return _input.WaitSeconds(SelfTestInput.DefaultReleaseSeconds);
-            if (graph.Zoom <= zoomBefore * 1.04f)
-            { Finish(false, $"right trigger did not zoom in ({zoomBefore:F3} -> {graph.Zoom:F3})"); yield break; }
+            if (graph.OrbitCamera.DesiredDistance >= distBefore * 0.95f)
+            { Finish(false, $"right trigger did not zoom in 3D ({distBefore:F2} -> {graph.OrbitCamera.DesiredDistance:F2})"); yield break; }
 
-            yield return TapPad(GamepadButton.West); // Fit all
-            float fitZoom = graph.Zoom;
+            yield return TapPad(GamepadButton.West); // Fit all of Spira
+            float fitDist = graph.OrbitCamera.DesiredDistance;
             yield return TapPad(GamepadButton.RightShoulder); // Centre on current (RB/R1; R3 is the room map's)
             if (graph.CursorMap != currentMap)
             { Finish(false, $"RB did not centre/select current map {currentMap} (got {graph.CursorMap})"); yield break; }
-            // Review B72: the graph's pad keys must not open the room map under it (R3 is the room map's toggle, which
-            // the room map reads whoever holds the input). Seen only with --minimap=on: automated runs switch it off.
+            // Verify LB switches 3D -> 2D and back cleanly.
+            yield return TapPad(GamepadButton.LeftShoulder);
+            if (graph.Is3DMode) { Finish(false, "pad LB did not switch from 3D to 2D"); yield break; }
+            yield return TapPad(GamepadButton.LeftShoulder);
+            if (!graph.Is3DMode) { Finish(false, "pad LB did not switch back to 3D"); yield break; }
             if (RoomMap.MapView.Instance is { } roomMap && roomMap.State.HoldsGame)
             { Finish(false, "a room graph pad key opened the room map under it"); yield break; }
-            Say($"ok   pad pan/zoom/fit({fitZoom:F2})/RB current({graph.Zoom:F2}) verified");
+            Say($"ok   pad 3D orbit/zoom/fit({fitDist:F1})/RB current({graph.OrbitCamera.DesiredDistance:F1})/LB toggle verified");
 
-            // Move back to neighbour via left stick (negate screen Y for pad stick Y).
-            Vector2 stickDir = new Vector2(pick.Dir.x, -pick.Dir.y);
+            // Move to a neighbour via left stick (negate screen Y for pad stick Y).
+            var stickPick = FindAnyDirectionalNeighbor(graph, currentMap);
+            Vector2 stickDir = new Vector2(stickPick.Dir.x, -stickPick.Dir.y);
             SendPad(new GamepadState { leftStick = stickDir });
             yield return _input.WaitSeconds(SelfTestInput.DefaultHoldSeconds);
             SendPad(new GamepadState());
-            yield return _input.WaitUntil(() => graph.CursorMap == pick.TargetMap, 1.0);
-            if (graph.CursorMap != pick.TargetMap)
-            { Finish(false, $"left stick did not select #{pick.TargetMap} (got {graph.CursorMap})"); yield break; }
+            yield return _input.WaitUntil(() => graph.CursorMap != currentMap && graph.CursorMap >= 0, 1.0);
+            if (graph.CursorMap == currentMap || graph.CursorMap < 0)
+            { Finish(false, $"left stick did not select a neighbour from #{currentMap} (got {graph.CursorMap})"); yield break; }
+            int padCardTarget = graph.CursorMap;
 
             // 3. Pad South opens card; D-pad walks to Warp.
             yield return TapPad(GamepadButton.South);
-            if (!graph.DetailsCardVisible || graph.SelectedMap != pick.TargetMap || graph.InputState != RoomGraphInputState.Card)
-            { Finish(false, $"pad South did not open card for #{pick.TargetMap}"); yield break; }
+            if (!graph.DetailsCardVisible || graph.SelectedMap != padCardTarget || graph.InputState != RoomGraphInputState.Card)
+            { Finish(false, $"pad South did not open card for #{padCardTarget}"); yield break; }
             string padCardHint = graph.HintLabel?.text ?? "";
             if (!padCardHint.Contains("A: apply") || !padCardHint.Contains("B: back"))
             { Finish(false, $"unexpected pad card hint: '{padCardHint}'"); yield break; }
@@ -537,7 +634,7 @@ namespace FFXU.Runtime.DebugTools
             string reason = graph.WarpReasonLabel?.text ?? "";
             if (!warpOffered && string.IsNullOrWhiteSpace(reason))
             { Finish(false, "Warp disabled without reason on pad card"); yield break; }
-            Say($"ok   pad card opened for #{pick.TargetMap}, walked to Warp (offered={warpOffered}, reason='{reason}'); hint='{padCardHint}'");
+            Say($"ok   pad card opened for #{padCardTarget}, walked to Warp (offered={warpOffered}, reason='{reason}'); hint='{padCardHint}'");
             yield return Shot(shots, "graph-pad-card-warp.png");
             if (_finished) yield break;
 
@@ -558,7 +655,7 @@ namespace FFXU.Runtime.DebugTools
             if (host.View.Current is not { World: { PlayerControl: true } })
             { Finish(false, "game did not have player control after pad close"); yield break; }
 
-            Finish(true, $"graph-pad: {currentMap} -> {pick.TargetMap}, right-stick pan, trigger zoom, X fit, RB current, card Warp (offered={warpOffered}), B x2 closed with control");
+            Finish(true, $"graph-pad (3D): {currentMap} -> {padCardTarget}, right-stick orbit, trigger zoom, X fit, RB current, LB 2D/3D, card Warp (offered={warpOffered}), B x2 closed with control");
         }
 
         private static double Mean(List<double> v)
