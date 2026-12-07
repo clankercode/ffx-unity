@@ -65,8 +65,18 @@ namespace FFXU.Modding
             m.Budget.Charge(KernelReadSteps);
             string doc = a.AsType(0, "message", DataType.String).String;
             var keyArg = a[1];
-            string key = keyArg.Type == DataType.Number ? ((long)keyArg.Number).ToString(System.Globalization.CultureInfo.InvariantCulture)
-                : keyArg.Type == DataType.String ? keyArg.String : "";
+            string key;
+            if (keyArg.Type == DataType.Number)
+            {
+                double n = keyArg.Number;
+                if (double.IsNaN(n) || double.IsInfinity(n) || n < 0 || n > 0xffff_ffff || n != Math.Floor(n))
+                    return DynValue.NewTuple(DynValue.Nil, DynValue.NewString("key must be a whole number or line key such as 12 or '3.0'"));
+                key = ((long)n).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+            else if (keyArg.Type == DataType.String)
+                key = keyArg.String;
+            else
+                key = "";
             if (doc.Length == 0 || doc.Length > 64 || doc.IndexOf(':') <= 0 || !IsPlainName(doc.Replace(":", "")))
                 return DynValue.NewTuple(DynValue.Nil, DynValue.NewString("document must be an id such as 'scene:bsil0000'"));
             if (key.Length == 0 || key.Length > 16 || !IsPlainName(key.Replace(".", "")))
