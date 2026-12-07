@@ -258,6 +258,32 @@ pub unsafe extern "C" fn ffxu_map_jump_check(
         })
     }
 }
+/// Static native refusal map for all room ids `0..ROOM_COUNT` as JSON `{"3":"...",...}` (lane B137).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_map_jump_refused_rooms(buf: *mut c_char, cap: u32) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| unsafe {
+        write_text(buf, cap, &crate::map_jump::refused_rooms_json())
+    }))
+    .unwrap_or(-1)
+}
+/// Live save-file fields for the room graph (visited/current/story/airship destinations) as JSON
+/// (lane B137). Returns 0 when the game has not booted yet.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_room_graph_save_state(
+    g: *mut Game,
+    buf: *mut c_char,
+    cap: u32,
+) -> i32 {
+    if g.is_null() {
+        return unsafe { write_error(buf, cap, "no game handle") };
+    }
+    unsafe {
+        with_game(g, |g| {
+            let text = g.room_graph_save_state().unwrap_or_default();
+            write_text(buf, cap, &text)
+        })
+    }
+}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_request_results(g: *mut Game, buf: *mut c_char, cap: u32) -> i32 {
     if g.is_null() {
