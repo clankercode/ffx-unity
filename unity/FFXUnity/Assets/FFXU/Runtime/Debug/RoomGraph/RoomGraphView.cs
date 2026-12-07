@@ -116,12 +116,13 @@ namespace FFXU.Runtime.DebugTools
         private long _openStartedTicks;
         private double _lastOpenMs;
         private bool _lastOpenWasCold;
-        private Task<RoomGraphLoadResult>? _loadTask;
+        private Task<(RoomGraphLoadResult Res, RoomGraphLayoutResult Layout, RoomGraphLayout3DResult Layout3D)>? _loadTask;
         private CancellationTokenSource? _loadCts;
         private string _loadedLanguage = "";
         private string _loadError = "";
         private bool _loadedFromCache;
         private double _loadElapsedMs;
+        private double _lastLandMs;
 
         // Camera & interaction state.
         private Vector2 _pan;
@@ -216,6 +217,8 @@ namespace FFXU.Runtime.DebugTools
         internal string LoadError => _loadError;
         internal bool LoadedFromCache => _loadedFromCache;
         internal double LoadElapsedMs => _loadElapsedMs;
+        /// <summary>Main-thread time of the frame the cold load landed in (model, meshes, labels set up).</summary>
+        internal double LastLandMs => _lastLandMs;
         internal RoomGraphModel? Model => _model;
         internal RoomGraphLayoutResult? Layout => _layout;
         internal RoomGraphLayout3DResult? Layout3D => _layout3D;
@@ -522,7 +525,17 @@ namespace FFXU.Runtime.DebugTools
             _loadedLanguage = language;
             _loadError = "";
             ShowLoading("Loading room graph from game archive…");
-            _loadTask = RoomGraphData.LoadAsync(game, host.GameDirectory ?? Paths.Game, Paths.Data, language, _loadCts.Token);
+            // The layouts (2D boxes, 3D seed and force pass) are pure math: compute them on the load's worker thread so
+            // the frame the load lands in only builds meshes (review B137: they ran on the main thread there).
+            var token = _loadCts.Token;
+            _loadTask = RoomGraphData.LoadAsync(game, host.GameDirectory ?? Paths.Game, Paths.Data, language, token)
+                .ContinueWith(t =>
+                {
+                    var res = t.GetAwaiter().GetResult(); // rethrows a failed load as itself (shown as the error)
+                    token.ThrowIfCancellationRequested();
+                    var layout = RoomGraphLayout.Compute(res.Model);
+                    return (res, layout, RoomGraphLayout3D.Compute(res.Model, layout));
+                }, token, TaskContinuationOptions.None, TaskScheduler.Default);
         }
 
         private void ShowLoading(string message)
@@ -576,10 +589,11 @@ namespace FFXU.Runtime.DebugTools
                 _loadTask = null;
                 if (done.IsCompletedSuccessfully)
                 {
-                    var res = done.Result;
+                    long landT0 = Stopwatch.GetTimestamp();
+                    var (res, layout2D, layout3D) = done.Result;
                     _model = res.Model;
-                    _layout = RoomGraphLayout.Compute(_model);
-                    _layout3D = RoomGraphLayout3D.Compute(_model, _layout);
+                    _layout = layout2D;
+                    _layout3D = layout3D;
                     _terrain3DReady = false;
                     _loadedFromCache = res.FromCache;
                     _loadElapsedMs = res.ElapsedMs;
@@ -589,8 +603,10 @@ namespace FFXU.Runtime.DebugTools
                     CenterOnCurrentOrFit(immediate: true);
                     ResetSelectionOnOpen();
                     MarkDirty(labels: true, scene3D: true);
-                    _lastOpenMs = (Stopwatch.GetTimestamp() - _openStartedTicks) * 1000.0 / Stopwatch.Frequency;
-                    Debug.Log($"ffx room-graph: ready ({_model.Rooms.Count} rooms, {_model.Edges.Count} edges, {_layout.Regions.Count} regions; cache={res.FromCache}, load={res.ElapsedMs:F1} ms, cold_open={_lastOpenMs:F1} ms)");
+                    long landT1 = Stopwatch.GetTimestamp();
+                    _lastOpenMs = (landT1 - _openStartedTicks) * 1000.0 / Stopwatch.Frequency;
+                    _lastLandMs = (landT1 - landT0) * 1000.0 / Stopwatch.Frequency;
+                    Debug.Log($"ffx room-graph: ready ({_model.Rooms.Count} rooms, {_model.Edges.Count} edges, {_layout.Regions.Count} regions; cache={res.FromCache}, load={res.ElapsedMs:F1} ms, cold_open={_lastOpenMs:F1} ms, main-thread land={_lastLandMs:F2} ms)");
                 }
                 else if (!done.IsCanceled)
                 {
