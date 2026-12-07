@@ -267,7 +267,7 @@ namespace FFXU.Runtime.DebugTools
             // Record cold open time from the already-opened graph, then close for closed baseline.
             double coldOpenMs = graph.LastOpenMs;
             bool coldFromCache = graph.LoadedFromCache;
-            Say($"cost cold_open={coldOpenMs:F2}ms (fromCache={coldFromCache}, loadElapsed={graph.LoadElapsedMs:F2}ms)");
+            Say($"cost cold_open={coldOpenMs:F2}ms (fromCache={coldFromCache}, loadElapsed={graph.LoadElapsedMs:F2}ms, mainThreadLand={graph.LastLandMs:F2}ms)");
 
             using var recMain = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread");
             using var recWaitPresent = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
