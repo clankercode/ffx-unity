@@ -123,7 +123,9 @@ namespace FFXU.Tests.EditMode
             Assert.That(Path.GetFullPath(escaped), Does.StartWith(Path.GetFullPath(Path.Combine(_root, "reports")) + Path.DirectorySeparatorChar));
             var copies = new List<(string Subfolder, string Path)> { ("last-save", save), ("last-save", save + ".json"), ("last-save", save + ".png") };
             var shot = new byte[] { 137, 80, 78, 71, 13 };
-            Assert.That(BugReportFiles.Write(folder, d, copies, shot, null, new byte[] { 137, 80, 78, 71 }), Is.Null);
+            using (var picture = BugReportFiles.KeptPng.Of(shot))
+            using (var map = BugReportFiles.KeptPng.Of(new byte[] { 137, 80, 78, 71 }))
+                Assert.That(BugReportFiles.Write(folder, d, copies, picture, null, map), Is.Null);
 
             Assert.That(File.ReadAllBytes(Path.Combine(folder, "screenshot.png")), Is.EqualTo(shot), "the picture of the frame the box opened in");
             foreach (string file in new[] { "report.md", "snapshot.txt", "map.png", "last-save/ffx_003", "last-save/ffx_003.json" })
@@ -162,24 +164,144 @@ namespace FFXU.Tests.EditMode
             Assert.That(md, Does.Contain("no screenshot: the player's capture of the frame did not arrive"));
             string tail = File.ReadAllText(Path.Combine(folder, "player-log-tail.txt"));
             Assert.That(tail, Is.EqualTo("first\nsecond\nthird\nfourth\n".Replace("\r\n", "\n")));
-            Assert.That(BugReportFiles.Tail(log, 2, 64 * 1024), Is.EqualTo("third\nfourth\n"));
-            Assert.That(BugReportFiles.Tail(Path.Combine(_root, "none.log"), 2, 10), Is.Null);
+            Assert.That(TailText(log, 2, 64 * 1024, 6), Is.EqualTo("third\nfourth\n"), "the last two lines");
+            Assert.That(BugReportFiles.LogTail.Read(Path.Combine(_root, "none.log"), 2, 10), Is.Null, "there is no log");
             Assert.That(File.Exists(Path.Combine(folder, "snapshot.txt")), Is.False);
             Assert.That(md, Does.Contain("no map picture: the room has no map, or its map was not in yet"), "the folder's list says why there is no map");
 
             // one warning logged over and over is said once, where it first came; the other lines keep their order
             var log2 = new StringBuilder();
             for (int i = 0; i < 120; i++) log2.Append("Light.shadowResolution is compatible only with the Built-In Render Pipeline.\n").Append("ffx: line ").Append(i).Append('\n');
-            string once = BugReportFiles.Once(log2.ToString(), 6);
+            string log2Path = Path.Combine(_root, "Player-again.log");
+            File.WriteAllText(log2Path, log2.ToString());
+            string once = TailText(log2Path, 1500, 1024 * 1024, 6);
             Assert.That(once.Split('\n').Length, Is.EqualTo(121 + 1), "120 lines and the warning once, then the last newline");
             Assert.That(once, Does.StartWith("Light.shadowResolution is compatible only with the Built-In Render Pipeline. ... 119 more times\nffx: line 0\n"));
             Assert.That(once, Does.EndWith("ffx: line 119\n"));
-            Assert.That(BugReportFiles.Once("a\nb\na\nb\na\n", 6), Is.EqualTo("a\nb\na\nb\na\n"), "a line that comes less often is left as it is");
+            string few = Path.Combine(_root, "few.log");
+            File.WriteAllText(few, "a\nb\na\nb\na\n");
+            Assert.That(TailText(few, 1500, 1024 * 1024, 6), Is.EqualTo("a\nb\na\nb\na\n"), "a line that comes less often is left as it is");
 
             var battle = new BugReportData { Time = d.Time, MapMissing = "a battle has no room map" };
             string battleFolder = Path.Combine(_root, "battle");
             Assert.That(BugReportFiles.Write(battleFolder, battle, new List<(string, string)>(), null, null, null), Is.Null);
             Assert.That(File.ReadAllText(Path.Combine(battleFolder, "report.md")), Does.Contain("no map picture: a battle has no room map"));
+        }
+
+        // Lane B140: the tail as it was made before, with strings (what a report's file had): the measure of the one now.
+        private static string OldTail(string path, int lines, int bytes)
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            long length = stream.Length;
+            if (length == 0) return "";
+            var buffer = new byte[Math.Min(length, bytes)];
+            stream.Seek(-buffer.Length, SeekOrigin.End);
+            int read = 0;
+            while (read < buffer.Length)
+            {
+                int n = stream.Read(buffer, read, buffer.Length - read);
+                if (n <= 0) break;
+                read += n;
+            }
+            string text = Encoding.UTF8.GetString(buffer, 0, read);
+            if (read < length)
+            {
+                int first = text.IndexOf('\n');
+                text = first < 0 ? "" : text.Substring(first + 1);
+            }
+            string[] all = text.Replace("\r\n", "\n").Split('\n');
+            int count = all.Length;
+            if (count > 0 && all[count - 1].Length == 0) count--;
+            var kept = new List<string>(Math.Min(lines, count));
+            for (int i = Math.Max(0, count - lines); i < count; i++) kept.Add(all[i]);
+            return kept.Count == 0 ? "" : string.Join("\n", kept) + "\n";
+        }
+
+        private static string OldOnce(string tail, int repeat)
+        {
+            string[] lines = tail.Split('\n');
+            var counts = new Dictionary<string, int>();
+            foreach (string line in lines)
+            {
+                if (line.Length == 0) continue;
+                counts.TryGetValue(line, out int n);
+                counts[line] = n + 1;
+            }
+            var said = new Dictionary<string, int>();
+            var b = new StringBuilder(tail.Length + 128);
+            foreach (string line in lines)
+            {
+                if (line.Length == 0) continue;
+                if (counts[line] < repeat) { b.Append(line).Append('\n'); continue; }
+                said.TryGetValue(line, out int before);
+                said[line] = before + 1;
+                if (before == 0)
+                    b.Append(line).Append(" ... ").Append((counts[line] - 1).ToString("N0", System.Globalization.CultureInfo.InvariantCulture)).Append(" more times\n");
+            }
+            return b.ToString();
+        }
+
+        /// <summary>The tail as a report's file has it: the last <paramref name="lines"/> of the file's last
+        /// <paramref name="bytes"/>, lines that come <paramref name="repeat"/> times or more said once.</summary>
+        private static byte[] TailBytes(string path, int lines, int bytes, int repeat)
+        {
+            using var tail = BugReportFiles.LogTail.Read(path, lines, bytes);
+            Assert.That(tail, Is.Not.Null, path);
+            using var into = new MemoryStream();
+            tail!.WriteOnce(into, repeat);
+            return into.ToArray();
+        }
+
+        private static string TailText(string path, int lines, int bytes, int repeat) => Encoding.UTF8.GetString(TailBytes(path, lines, bytes, repeat));
+
+        [Test]
+        public void TheTailIsTheTextItWasWhenItWasStrings()
+        {
+            Directory.CreateDirectory(_root);
+            // the same bytes as before, over logs with every kind of line: short, long (past a window), repeated, empty, ended
+            // by a carriage return and a line feed, cut by the window, and without a line feed at the end
+            var random = new Random(20261207);
+            string[] starts = { "ffx: line", "Light.shadowResolution is compatible only with the Built-In Render Pipeline.", "é — 合", "", "x", "y" };
+            string path = Path.Combine(_root, "generated.log");
+            foreach (bool fed in new[] { true, false })
+            {
+                var text = new StringBuilder();
+                for (int i = 0; i < 2300; i++)
+                {
+                    if (i == 2299 && !fed) { text.Append("the last line, without its end"); break; }
+                    text.Append(i % 89 == 0 ? new string('L', 70 * 1024) : starts[random.Next(starts.Length)] + " " + random.Next(9));
+                    text.Append(random.Next(4) == 0 ? "\r\n" : "\n");
+                }
+                File.WriteAllText(path, text.ToString());
+                foreach (int lines in new[] { 1500, 2300, 7, 1 })
+                    foreach (int bytes in new[] { 1024 * 1024, 300000, 4096 })
+                        foreach (int repeat in new[] { 2, 6 })
+                        {
+                            string before = OldOnce(OldTail(path, lines, bytes), repeat);
+                            byte[] after = TailBytes(path, lines, bytes, repeat);
+                            Assert.That(after, Is.EqualTo(Encoding.UTF8.GetBytes(before)), $"lines {lines}, bytes {bytes}, repeat {repeat}, fed {fed}");
+                        }
+            }
+            string empty = Path.Combine(_root, "empty.log");
+            File.WriteAllBytes(empty, Array.Empty<byte>());
+            Assert.That(TailText(empty, 5, 100, 6), Is.EqualTo(OldOnce(OldTail(empty, 5, 100), 6)), "an empty log");
+        }
+
+        [Test]
+        public void APictureIsWrittenWholePastItsWindows()
+        {
+            Directory.CreateDirectory(_root);
+            var bytes = new byte[150_000];
+            for (int i = 0; i < bytes.Length; i++) bytes[i] = (byte)(i * 7 + i / 251);
+            string path = Path.Combine(_root, "picture.png");
+            using (var picture = BugReportFiles.KeptPng.Of(bytes))
+            {
+                Assert.That(picture.Length, Is.EqualTo(bytes.Length));
+                picture.WriteTo(path);
+                picture.Dispose();
+                picture.Dispose(); // once is enough: a picture is dropped on more than one road
+            }
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(bytes));
         }
 
         // ---- the key and the build ---------------------------------------------------------------------------------------
@@ -201,7 +323,8 @@ namespace FFXU.Tests.EditMode
 
             var d = new BugReportData { Time = new DateTime(2026, 12, 6, 12, 0, 0), ScreenshotBlank = true };
             string folder = Path.Combine(_root, "dark");
-            Assert.That(BugReportFiles.Write(folder, d, new List<(string, string)>(), new byte[] { 137, 80, 78, 71 }, null, null), Is.Null);
+            using (var picture = BugReportFiles.KeptPng.Of(new byte[] { 137, 80, 78, 71 }))
+                Assert.That(BugReportFiles.Write(folder, d, new List<(string, string)>(), picture, null, null), Is.Null);
             string files = File.ReadAllText(Path.Combine(folder, "report.md"));
             Assert.That(files, Does.Contain("`screenshot.png`: all dark"));
             Assert.That(files, Does.Not.Contain("the game as it was in the frame"));

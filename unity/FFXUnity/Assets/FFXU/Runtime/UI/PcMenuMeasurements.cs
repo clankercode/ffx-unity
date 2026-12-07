@@ -62,15 +62,33 @@ namespace FFXU.Runtime.UI
 
         internal static PcMenuMeasurements Current { get; private set; }
         /// <summary>
-        /// Lane B140: called at each frame's start (the first step of the player loop; null and free when nobody listens). A bug
-        /// report's cost measurement reads the box's hold there (<see cref="BoxHold"/>), and with the trace on its
-        /// per-frame lines take their counters (<see cref="ReportTrace"/>): both need the frame's own bounds, not a
+        /// Lane B140: called at each frame's start (the first step of the player loop; null and free when nobody listens),
+        /// after the frame's reading of the box was taken (<see cref="NowHold"/>). With the trace on, a bug report's
+        /// per-frame lines take their counters there (<see cref="ReportTrace"/>): they need the frame's own bounds, not a
         /// script's place in it.
         /// </summary>
         internal static Action? FrameStarted;
         internal bool Installed => _installed;
-        /// <summary>The last whole frame's CPU time (PlayerLoop start to start), in ms.</summary>
+        /// <summary>
+        /// The last whole frame's time (PlayerLoop start to start) in ms: not counting what this frame's own start did before
+        /// its clock (the listeners, the reading), and lane B140 without the box's hold on it (<see cref="LastHoldMs"/>).
+        /// </summary>
         internal double LastFrameMs => _lastFrameTicks * 1000d / Stopwatch.Frequency;
+        // Lane B140: the kernel's readings of the box (<see cref="BoxHold"/>), one at each frame's start, taken once for
+        // everything that asks: this frame's and the last frame's, and the hold that was taken out of the last frame
+        private BoxHold.Reading _hold, _lastHold;
+        private long _lastHoldTicks;
+        /// <summary>Lane B140: the reading at this frame's start (<see cref="BoxHold.Reading"/>).</summary>
+        internal BoxHold.Reading NowHold => _hold;
+        /// <summary>Lane B140: the reading at the last frame's start.</summary>
+        internal BoxHold.Reading LastHold => _lastHold;
+        /// <summary>
+        /// Lane B140: the box's hold on the last whole frame in ms (<see cref="BoxHold"/>): the time the player's threads were
+        /// kept off the processors, by the kernel's CPU quota on the run's control group or by the box's load. It is out of
+        /// <see cref="LastFrameMs"/>: that is the frame's own time, as RULES asks (work, not the gap). A hold under
+        /// <see cref="BoxHold.LeastMs"/> is noise and is left in.
+        /// </summary>
+        internal double LastHoldMs => _lastHoldTicks * 1000d / Stopwatch.Frequency;
         /// <summary>The last UI Toolkit panel phase, in ms.</summary>
         internal double LastPanelMs => _phaseTicks[UiPhase] * 1000d / Stopwatch.Frequency;
         internal bool GpuAvailable => _gpu.Valid;
@@ -243,10 +261,22 @@ namespace FFXU.Runtime.UI
 
         private void FrameStart()
         {
+            long before = Stopwatch.GetTimestamp();
+            // Lane B140: the kernel's figures, read once here for everything that asks about the box (the reading opens
+            // its files the first time, in no measured frame)
+            _lastHold = _hold;
+            _hold = BoxHold.Take();
             FrameStarted?.Invoke();
             long now = Stopwatch.GetTimestamp();
             long heap = Profiler.GetMonoUsedSizeLong();
-            if (_frame >= 0) _lastFrameTicks = now - _frameStart;
+            if (_frame >= 0)
+            {
+                // what this frame did before its own clock (the reading, the listeners) is not the last frame's time
+                double span = (now - _frameStart - (now - before)) * 1000d / Stopwatch.Frequency;
+                double held = BoxHold.HoldMs(_lastHold, _hold, default, span);
+                _lastHoldTicks = held < BoxHold.LeastMs ? 0 : (long)(held * Stopwatch.Frequency / 1000d);
+                _lastFrameTicks = now - _frameStart - (now - before) - _lastHoldTicks;
+            }
             if (_window && _frame >= 0)
             {
                 // Heap growth outside the bracketed phases (input, the native frame, other loop steps).
