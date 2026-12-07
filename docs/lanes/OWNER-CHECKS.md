@@ -919,6 +919,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      to Spira and back, warp somewhere through a card. Known: label layout costs about 3 ms while the region view is up.
      Result:
 
+130. **Fires matched to the game's brightness on screen** (lane B136 `fire-screen`; landed c1c6ac5f; next build).
+     Each Remastered fire's strength now comes from how bright the game's own fire looks on screen in that room (a
+     short probe just after you enter a room, then nothing), by one rule for every fire. Kilika's temple braziers,
+     Besaid's temple lanterns and Remiem's brazier are no longer dimmer than the game's. Smoke shows only where the
+     game's fire is smoky. Try: Kilika temple, Besaid temple, Remiem, Al Bhed Home, then F7 to Classic and back: does
+     each fire read about as bright as the game's? Known: Al Bhed Home's corridor and one Bikanel wreckage fire read
+     brighter than Classic; the flame colour turns pale against daylight (Kilika road). Remiem's stays orange until
+     you answer check 127; `--fire-hue=game` shows its blue-violet for one run.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
