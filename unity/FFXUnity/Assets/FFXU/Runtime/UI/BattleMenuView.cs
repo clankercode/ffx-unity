@@ -252,7 +252,12 @@ namespace FFXU.Runtime.UI
             BattleData.Shared.PickTarget = (actor, confirm) =>
             {
                 if (_handsOpen == 0) return;
-                if (!confirm) { _ctbHovered = actor; return; }
+                // confirm=false aims the cursor without confirming (used by battle self-tests; hover uses HoverTarget).
+                if (!confirm)
+                {
+                    if (_targetIds.Contains(actor)) Aim(actor, false);
+                    return;
+                }
                 ClickTarget(actor);
             };
             // "All enemies" / "All allies": the heading is a button too

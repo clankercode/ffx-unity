@@ -86,6 +86,7 @@ struct Open {
     recent: Mutex<RecentRing>,
     textures: Mutex<Vec<TextureDone>>,
     exits: Mutex<Exits>,
+    all_exits_json: OnceLock<String>,
     save_pictures: OnceLock<Option<save_picture::Pictures>>,
 }
 
@@ -273,6 +274,7 @@ impl Classic {
             recent: Mutex::default(),
             textures: Mutex::default(),
             exits: Mutex::default(),
+            all_exits_json: OnceLock::new(),
             save_pictures: OnceLock::new(),
         }));
         Ok(())
@@ -545,41 +547,87 @@ impl Classic {
     }
 
     /// Every field map in the map catalogue with its exits (the map numbers its event script
-    /// jumps to with constant arguments, without repeats) and the sorted unique entrance ids
-    /// targeted for each destination map:
-    /// `{"maps":{"70":[...],...},"entrances":{"70":[0,1,2],...}}`.
-    /// Read in one pass using each event's script path from `map_table()`, avoiding per-map
-    /// archive scans and thread spawns (lane B64; entrances added in lane B66). `None` without
-    /// the archive.
+    /// jumps to with constant arguments, without repeats), the sorted unique entrance ids
+    /// targeted for each destination map, and the per-exit `story_progress` condition derived
+    /// from each room's Atel script:
+    /// `{"maps":{"70":[...],...},"entrances":{"70":[0,1,2],...},"conditions":{"70":{"17":{"kind":"always"},...}}}`.
+    /// Cached per open archive so two-pass `ReadText` sizing never rescans the archive (lane B64/B66/B137).
+    /// `None` without the archive.
     #[must_use]
     pub fn all_map_exits(&self) -> Option<String> {
         let o = lock(&self.open).clone()?;
-        let table = o.importer.map_table();
-        let mut by_map = serde_json::Map::new();
-        let mut entrances_by_map: std::collections::BTreeMap<u16, std::collections::BTreeSet<u8>> =
-            std::collections::BTreeMap::new();
-        for level in &table.levels {
-            for event in &level.events {
-                let mut to: Vec<u16> = Vec::new();
-                if let Ok(bytes) = o.importer.read(&event.script)
-                    && let Ok(container) = ffx_script::Container::parse(bytes)
-                {
-                    for (m, e) in ffx_import::exits::exits(&container.script) {
-                        if !to.contains(&m) {
-                            to.push(m);
+        let cached = o.all_exits_json.get_or_init(|| {
+            let table = o.importer.map_table();
+            let mut by_map = serde_json::Map::new();
+            let mut by_cond = serde_json::Map::new();
+            let mut entrances_by_map: std::collections::BTreeMap<
+                u16,
+                std::collections::BTreeSet<u8>,
+            > = std::collections::BTreeMap::new();
+            for level in &table.levels {
+                for event in &level.events {
+                    let mut to: Vec<u16> = Vec::new();
+                    let mut cond_map = serde_json::Map::new();
+                    if let Ok(bytes) = o.importer.read(&event.script)
+                        && let Ok(container) = ffx_script::Container::parse(bytes)
+                    {
+                        for (m, e) in ffx_import::exits::exits(&container.script) {
+                            if !to.contains(&m) {
+                                to.push(m);
+                            }
+                            entrances_by_map.entry(m).or_default().insert(e);
                         }
-                        entrances_by_map.entry(m).or_default().insert(e);
+                        for (m, cond) in ffx_import::exits::exit_conditions(&container.script) {
+                            let kind = cond.kind_name();
+                            let val = match kind {
+                                "always" | "unknown" => serde_json::json!({"kind": kind}),
+                                "story" => {
+                                    let ranges: Vec<[u16; 2]> = cond
+                                        .open
+                                        .intervals()
+                                        .iter()
+                                        .map(|&(a, b)| [a, b])
+                                        .collect();
+                                    serde_json::json!({"kind": kind, "open": ranges})
+                                }
+                                _ => {
+                                    let open: Vec<[u16; 2]> = cond
+                                        .open
+                                        .intervals()
+                                        .iter()
+                                        .map(|&(a, b)| [a, b])
+                                        .collect();
+                                    let possible: Vec<[u16; 2]> = cond
+                                        .possible
+                                        .intervals()
+                                        .iter()
+                                        .map(|&(a, b)| [a, b])
+                                        .collect();
+                                    serde_json::json!({"kind": kind, "open": open, "possible": possible})
+                                }
+                            };
+                            cond_map.insert(m.to_string(), val);
+                        }
+                    }
+                    by_map.insert(event.map.to_string(), serde_json::json!(to));
+                    if !cond_map.is_empty() {
+                        by_cond.insert(event.map.to_string(), serde_json::Value::Object(cond_map));
                     }
                 }
-                by_map.insert(event.map.to_string(), serde_json::json!(to));
             }
-        }
-        let mut by_entrance = serde_json::Map::new();
-        for (m, set) in entrances_by_map {
-            let list: Vec<u8> = set.into_iter().collect();
-            by_entrance.insert(m.to_string(), serde_json::json!(list));
-        }
-        Some(serde_json::json!({"maps": by_map, "entrances": by_entrance}).to_string())
+            let mut by_entrance = serde_json::Map::new();
+            for (m, set) in entrances_by_map {
+                let list: Vec<u8> = set.into_iter().collect();
+                by_entrance.insert(m.to_string(), serde_json::json!(list));
+            }
+            serde_json::json!({
+                "maps": by_map,
+                "entrances": by_entrance,
+                "conditions": by_cond,
+            })
+            .to_string()
+        });
+        Some(cached.clone())
     }
 
     /// The map catalogue (`ffx_import::Importer::map_catalogue`) as JSON,

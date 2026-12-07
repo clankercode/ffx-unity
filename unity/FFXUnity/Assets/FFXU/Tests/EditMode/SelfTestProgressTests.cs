@@ -118,5 +118,73 @@ namespace FFXU.Tests
         {
             Assert.That(SelfTestProgress.ParseStallSeconds(raw), Is.EqualTo(expected).Within(1e-9));
         }
+
+        [Test]
+        public void BenchBattleRespectsExplicitDevSaveAndFieldMapBattles()
+        {
+            Assert.That(BenchTest.ResolveDevSave("battle", 0), Is.EqualTo(7));
+            Assert.That(BenchTest.ResolveDevSave("battle", 9), Is.EqualTo(9));
+            Assert.That(BenchTest.ResolveDevSave("luca", 9), Is.EqualTo(22));
+            Assert.That(BenchTest.ResolveDevSave("field", 52), Is.EqualTo(52));
+
+            Assert.That(BenchTest.ResolveWantMap("battle", explicitDevsave: false, benchMap: -1), Is.EqualTo(70));
+            Assert.That(BenchTest.ResolveWantMap("battle", explicitDevsave: true, benchMap: -1), Is.EqualTo(-1));
+            Assert.That(BenchTest.ResolveWantMap("battle", explicitDevsave: true, benchMap: 282), Is.EqualTo(282));
+
+            // Echuilles (9,1,0) fights on a /map/ level (/map/slik/slik11/), not /btlmap/.
+            Assert.That(BenchTest.IsBattleSceneReady(
+                battleRequested: true, inBattle: true, mapChange: false, mapLoading: false, sceneLoading: false,
+                loadHolding: false, worldMapLevel: "/map/slik/slik11/", stateLevel: "/map/slik/slik11/",
+                modelsPending: 0, posedModels: 6), Is.True);
+            // Still loading or map mismatch is not ready.
+            Assert.That(BenchTest.IsBattleSceneReady(
+                battleRequested: true, inBattle: true, mapChange: true, mapLoading: false, sceneLoading: false,
+                loadHolding: false, worldMapLevel: "/map/slik/slik11/", stateLevel: "/map/slik/slik11/",
+                modelsPending: 0, posedModels: 6), Is.False);
+            Assert.That(BenchTest.IsBattleSceneReady(
+                battleRequested: true, inBattle: true, mapChange: false, mapLoading: false, sceneLoading: false,
+                loadHolding: false, worldMapLevel: "/map/bsil/bsil00/", stateLevel: "/map/slik/slik11/",
+                modelsPending: 0, posedModels: 6), Is.False);
+        }
+
+        [Test]
+        public void WaitsForPlayerOnlyWhileAWindowWaitsForAPress()
+        {
+            static FFXU.Api.Snapshot With(params FFXU.Api.Message[] messages)
+            {
+                var s = new FFXU.Api.Snapshot();
+                s.Messages.AddRange(messages);
+                return s;
+            }
+            Assert.That(SelfTestProgress.WaitsForPlayer(With()), Is.False, "a cutscene with no window plays on");
+            Assert.That(SelfTestProgress.WaitsForPlayer(With(new FFXU.Api.Message { State = 2, Mode = 0, Choice = -1 })),
+                Is.False, "a window that closes by itself (no waiting bit) plays on");
+            Assert.That(SelfTestProgress.WaitsForPlayer(With(new FFXU.Api.Message { State = 1, Mode = 0x10, Choice = -1 })),
+                Is.False, "still opening");
+            Assert.That(SelfTestProgress.WaitsForPlayer(With(new FFXU.Api.Message { State = 2, Mode = 0x10, Choice = -1 })), Is.True);
+            Assert.That(SelfTestProgress.WaitsForPlayer(With(new FFXU.Api.Message { State = 2, Mode = 0x02, Choice = -1 })), Is.True);
+            Assert.That(SelfTestProgress.WaitsForPlayer(With(new FFXU.Api.Message { State = 2, Mode = 0, Choice = 0 })), Is.True);
+        }
+
+        [Test]
+        public void IdentifiesTitleAndOpeningMaps()
+        {
+            Assert.That(SelfTestProgress.IsTitleOrOpeningMap(0x17), Is.True);
+            Assert.That(SelfTestProgress.IsTitleOrOpeningMap(0x15c), Is.True);
+            Assert.That(SelfTestProgress.IsTitleOrOpeningMap(0x15d), Is.True);
+            Assert.That(SelfTestProgress.IsTitleOrOpeningMap(70), Is.False);
+            Assert.That(SelfTestProgress.IsTitleOrOpeningMap(267), Is.False);
+        }
+
+        [Test]
+        public void SavePhaseAllowsClassicCacheOnly()
+        {
+            Assert.That(SaveTest.HasUnexpectedDataEntries(System.Array.Empty<string>()), Is.False);
+            Assert.That(SaveTest.HasUnexpectedDataEntries(new[] { "/tmp/.scratch/run/data/classic" }), Is.False);
+            Assert.That(SaveTest.HasUnexpectedDataEntries(new[] { "/tmp/.scratch/run/data/classic/" }), Is.False);
+            Assert.That(SaveTest.HasUnexpectedDataEntries(new[] { "/tmp/.scratch/run/data/classic", "/tmp/.scratch/run/data/.save-selftest" }), Is.True);
+            Assert.That(SaveTest.HasUnexpectedDataEntries(new[] { "/tmp/.scratch/run/data/documents" }), Is.True);
+            Assert.That(SaveTest.HasUnexpectedDataEntries(new[] { "/tmp/.scratch/run/data/settings.json" }), Is.True);
+        }
     }
 }
