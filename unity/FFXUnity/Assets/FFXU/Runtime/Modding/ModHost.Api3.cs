@@ -26,6 +26,7 @@ namespace FFXU.Modding
             data.Set("monster", DynValue.NewCallback((c, a) => DataMonster(m, a), "monster"));
             data.Set("override_file", DynValue.NewCallback((c, a) => DataOverrideFile(m, a), "override_file"));
             data.Set("clear_override", DynValue.NewCallback((c, a) => DataClearOverride(m, a), "clear_override"));
+            if (m.Manifest.Api >= 4) Api4(m, data); // lane B138
             ffxu.Set("data", ReadOnly(m, data, "ffxu.data"));
         }
 

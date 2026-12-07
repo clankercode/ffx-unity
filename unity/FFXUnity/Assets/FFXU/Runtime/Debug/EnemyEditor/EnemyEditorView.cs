@@ -21,35 +21,33 @@ namespace FFXU.Runtime.DebugTools
     /// Closed: zero per-frame work and zero allocated preview GPU resources.
     /// </summary>
     [DefaultExecutionOrder(-1082)]
-    public sealed class EnemyEditorView : MonoBehaviour
+    public sealed class EnemyEditorView : GameEditorWindow
     {
         public static EnemyEditorView? Instance { get; private set; }
-        public static bool Open => Instance != null && (Instance._open || Instance._captured);
+        public static bool Open => Instance != null && Instance.Active;
 
         private enum Mode { Enemies, Formations }
 
-        // Palette harmonized with AtelView / RoomGraphView.
-        private static readonly Color BgColor = new Color32(0x0b, 0x1b, 0x24, 248);
-        private static readonly Color PanelBg = new Color32(0x0e, 0x23, 0x2e, 255);
-        private static readonly Color BarBg = new Color32(0x10, 0x2c, 0x38, 255);
-        private static readonly Color CardBg = new Color32(0x12, 0x2d, 0x3a, 255);
-        private static readonly Color InputBg = new Color32(0x09, 0x18, 0x20, 255);
-        private static readonly Color BorderColor = new Color32(0x3e, 0x6c, 0x73, 255);
-        private static readonly Color SubtleBorder = new Color32(0x21, 0x43, 0x4d, 255);
-        private static readonly Color ButtonBg = new Color32(0x1c, 0x41, 0x4b, 255);
-        private static readonly Color ButtonActiveBg = new Color32(0x2d, 0x5c, 0x4a, 255);
-        private static readonly Color ButtonDangerBg = new Color32(0x5b, 0x24, 0x24, 255);
-        private static readonly Color ButtonFightBg = new Color32(0x61, 0x4a, 0x1c, 255);
-        private static readonly Color RowSelectedBg = new Color32(0x19, 0x42, 0x50, 255);
-        private static readonly Color RowModBg = new Color(0.85f, 0.65f, 0.20f, 0.14f);
-        private static readonly Color TextCream = new Color32(0xf1, 0xe9, 0xcd, 255);
-        private static readonly Color TextSub = new Color32(0x9c, 0xcb, 0xc0, 255);
-        private static readonly Color TextDim = new Color32(0x63, 0x82, 0x8b, 255);
-        private static readonly Color TextGold = new Color32(0xff, 0xd8, 0x6b, 255);
-        private static readonly Color TextLit = new Color32(0x88, 0xf5, 0xc8, 255);
+        // The shared editor palette (EditorUi, lane B138).
+        private static readonly Color BgColor = EditorUi.BgColor;
+        private static readonly Color PanelBg = EditorUi.PanelBg;
+        private static readonly Color BarBg = EditorUi.BarBg;
+        private static readonly Color CardBg = EditorUi.CardBg;
+        private static readonly Color InputBg = EditorUi.InputBg;
+        private static readonly Color BorderColor = EditorUi.BorderColor;
+        private static readonly Color SubtleBorder = EditorUi.SubtleBorder;
+        private static readonly Color ButtonBg = EditorUi.ButtonBg;
+        private static readonly Color ButtonActiveBg = EditorUi.ButtonActiveBg;
+        private static readonly Color ButtonDangerBg = EditorUi.ButtonDangerBg;
+        private static readonly Color ButtonFightBg = EditorUi.ButtonFightBg;
+        private static readonly Color RowSelectedBg = EditorUi.RowSelectedBg;
+        private static readonly Color RowModBg = EditorUi.RowModBg;
+        private static readonly Color TextCream = EditorUi.TextCream;
+        private static readonly Color TextSub = EditorUi.TextSub;
+        private static readonly Color TextDim = EditorUi.TextDim;
+        private static readonly Color TextGold = EditorUi.TextGold;
+        private static readonly Color TextLit = EditorUi.TextLit;
 
-        private bool _open, _captured, _built;
-        private Func<bool>? _previousClaim, _claim;
         private Mode _mode = Mode.Enemies;
 
         private readonly EnemyEditorState _state = new EnemyEditorState();
@@ -58,11 +56,11 @@ namespace FFXU.Runtime.DebugTools
         private EnemyModelPreview? _preview;
 
         // UI Toolkit elements
-        private VisualElement? _layer, _enemiesPane, _formationsPane;
+        private VisualElement? _enemiesPane, _formationsPane;
         private VisualElement? _monsterDetailHost, _fieldsDetailHost;
         private Button? _tabEnemiesBtn, _tabFormationsBtn, _revertModBtn, _closeBtn;
         private Button? _onlyModBtn, _onlyCurMapBtn;
-        private Label? _modBadgeLabel, _statusLabel, _previewCaption, _monsterStatusPill;
+        private Label? _modBadgeLabel, _previewCaption, _monsterStatusPill;
         private TextField? _monsterSearchField, _fieldSearchField;
         private ListView? _monstersList, _fieldsList;
         private Image? _previewImage;
@@ -75,9 +73,7 @@ namespace FFXU.Runtime.DebugTools
         private int _draftFootsteps;
 
         // Inspection for tests / self-test
-        internal bool IsOpen => _open;
         internal EnemyEditorState State => _state;
-        internal string StatusText => _statusLabel?.text ?? "";
         internal bool PreviewReady => _preview != null && _preview.Ready;
         internal string ActiveModeName => _mode.ToString();
 
@@ -95,51 +91,40 @@ namespace FFXU.Runtime.DebugTools
             Instance?.Show(host);
         }
 
-        private void Awake()
+        protected override string LayerName => "enemy-editor-layer";
+        protected override string LogName => "enemy-editor";
+
+        protected override void Awake()
         {
             Instance = this;
-            _previousClaim = PcMenuRouting.EscapeClaimed;
-            _claim = () => Open || _previousClaim?.Invoke() == true;
-            PcMenuRouting.EscapeClaimed = _claim;
+            base.Awake();
         }
 
-        private void OnDestroy()
+        protected override void OnDestroy()
         {
             if (Instance == this) Instance = null;
             _preview?.Dispose();
             _preview = null;
-            if (GameHost.Instance is { } host) host.Capture(this, false);
-            _layer?.RemoveFromHierarchy();
-            if (PcMenuRouting.EscapeClaimed == _claim) PcMenuRouting.EscapeClaimed = _previousClaim;
+            base.OnDestroy();
         }
 
-        // ---- Open / Close ---------------------------------------------------------------------------------------
+        // ---- Open / Close (GameEditorWindow) ------------------------------------------------------------------------
 
-        internal void Show(GameHost host)
+        protected override void OnOpened()
         {
-            if (_open || Ui.Instance is not { } ui) return;
-            if (!_built && !Build(ui.GetComponent<UIDocument>()?.rootVisualElement)) return;
-            _open = true;
-            if (!_captured) { _captured = true; host.Capture(this, true); }
-            UiOrder.Forward(_layer!);
-            Ui.Show(_layer, true);
             _preview ??= new EnemyModelPreview();
-
             ReloadMonsters(selectId: _state.CurrentMonster?.Id);
             ReloadFields(selectCurrentMap: _state.CurrentField == null);
             ApplyMode();
-            Debug.Log($"ffx enemy-editor: opened (monsters={_state.Monsters.Count}, fields={_state.Fields.Count})");
         }
 
-        internal void Close()
+        protected override string OpenSummary() => $"(monsters={_state.Monsters.Count}, fields={_state.Fields.Count})";
+
+        protected override void OnClosed()
         {
-            if (!_open) return;
-            _open = false;
             _preview?.Dispose();
             _preview = null;
             if (_previewImage != null) _previewImage.image = null;
-            if (_layer != null) Ui.Show(_layer, false);
-            Debug.Log("ffx enemy-editor: closed");
         }
 
         internal void SetModeForTest(bool formations)
@@ -168,29 +153,8 @@ namespace FFXU.Runtime.DebugTools
             }
         }
 
-        private void Update()
+        protected override void TickOpen()
         {
-            // Zero per-frame work while closed.
-            if (!_open && !_captured) return;
-
-            var host = GameHost.Instance;
-            if (!_open)
-            {
-                var keys = Keyboard.current;
-                var pad = Gamepad.current;
-                var mouse = Mouse.current;
-                bool held = keys != null && (keys.escapeKey.isPressed || FfxuKeys.Held(keys, FfxuAction.DebugLauncher))
-                    || pad != null && pad.buttonEast.isPressed
-                    || mouse != null && mouse.leftButton.isPressed;
-                if (!held)
-                {
-                    _captured = false;
-                    host?.Capture(this, false);
-                    GameInput.BlockHeldInput();
-                }
-                return;
-            }
-
             if (_mode == Mode.Enemies && _preview != null)
             {
                 _preview.Tick(Time.unscaledDeltaTime, StateView3D.Instance?.Library, true);
@@ -213,28 +177,10 @@ namespace FFXU.Runtime.DebugTools
                     }
                 }
             }
-
-            var kb = Keyboard.current;
-            var focused = _layer?.panel?.focusController?.focusedElement;
-            bool typing = focused is TextField || (focused is VisualElement ve && ve.GetFirstAncestorOfType<TextField>() != null);
-            if (!typing && kb != null && (kb.escapeKey.wasPressedThisFrame || FfxuKeys.Pressed(kb, FfxuAction.DebugLauncher)))
-                Close();
-            else if (typing && kb != null && kb.escapeKey.wasPressedThisFrame)
-                focused?.Blur();
         }
 
         // ---- Paths & native data access -------------------------------------------------------------------------
 
-        private static string GameDir => GameHost.Instance?.GameDirectory ?? Paths.Game ?? "";
-        private static string ModsDir => FileModDiscovery.ResolveModsFolder(GameSettings.Arg);
-        private static string LanguageCode
-        {
-            get
-            {
-                string lang = UserSettings.Effective().TextLanguage;
-                return string.IsNullOrWhiteSpace(lang) ? "en" : lang;
-            }
-        }
         private static int LiveMapId => GameHost.Instance?.View.Current?.World.Map ?? -1;
 
         internal void ReloadMonsters(int? selectId = null)
@@ -456,36 +402,16 @@ namespace FFXU.Runtime.DebugTools
 
         // ---- UI Construction ------------------------------------------------------------------------------------
 
-        private bool Build(VisualElement? root)
+        protected override void BuildContent(VisualElement layer)
         {
-            if (root == null) return false;
-            _layer = new VisualElement { name = "enemy-editor-layer", pickingMode = PickingMode.Position };
-            _layer.style.position = Position.Absolute;
-            _layer.style.left = 0; _layer.style.right = 0; _layer.style.top = 0; _layer.style.bottom = 0;
-            _layer.style.backgroundColor = BgColor;
-            _layer.style.flexDirection = FlexDirection.Column;
-            _layer.style.paddingLeft = 14; _layer.style.paddingRight = 14;
-            _layer.style.paddingTop = 10; _layer.style.paddingBottom = 10;
-            UiOrder.AddFront(root, _layer);
-
-            // Top bar
-            var bar = MakeRow(BarBg, 40);
-            bar.style.paddingLeft = 12; bar.style.paddingRight = 10;
-            bar.style.borderBottomWidth = 1; bar.style.borderBottomColor = BorderColor;
-            bar.style.marginBottom = 8;
-            _layer.Add(bar);
-
-            var title = MakeLabel("Enemies & Formations Editor", 17, TextGold, bold: true);
-            title.style.marginRight = 16;
-            bar.Add(title);
+            var bar = MakeTopBar("Enemies & Formations Editor");
+            layer.Add(bar);
 
             _tabEnemiesBtn = MakeButton("Enemies", () => { _mode = Mode.Enemies; ApplyMode(); });
             _tabFormationsBtn = MakeButton("Formations & Encounters", () => { _mode = Mode.Formations; ApplyMode(); });
             bar.Add(_tabEnemiesBtn);
             bar.Add(_tabFormationsBtn);
-
-            var spacer = new VisualElement { style = { flexGrow = 1 } };
-            bar.Add(spacer);
+            bar.Add(new VisualElement { style = { flexGrow = 1 } });
 
             _modBadgeLabel = MakeLabel("Mod: ffxu-editor (0 files)", 13, TextSub);
             _modBadgeLabel.style.marginRight = 10;
@@ -495,30 +421,15 @@ namespace FFXU.Runtime.DebugTools
             _revertModBtn.style.marginRight = 8;
             bar.Add(_revertModBtn);
 
-            _closeBtn = MakeButton("× Close", Close);
+            _closeBtn = MakeCloseButton();
             bar.Add(_closeBtn);
 
-            // Body container
             var body = new VisualElement { style = { flexGrow = 1, flexDirection = FlexDirection.Row, minHeight = 0 } };
-            _layer.Add(body);
-
+            layer.Add(body);
             _enemiesPane = BuildEnemiesPane();
             _formationsPane = BuildFormationsPane();
             body.Add(_enemiesPane);
             body.Add(_formationsPane);
-
-            // Status bar
-            var footer = MakeRow(BarBg, 28);
-            footer.style.marginTop = 8;
-            footer.style.paddingLeft = 10; footer.style.paddingRight = 10;
-            footer.style.borderTopWidth = 1; footer.style.borderTopColor = SubtleBorder;
-            _statusLabel = MakeLabel("Edits save to <data>/mods/ffxu-editor/files/... — never the game folder.", 12, TextSub);
-            footer.Add(_statusLabel);
-            _layer.Add(footer);
-
-            Ui.Show(_layer, false);
-            _built = true;
-            return true;
         }
 
         private VisualElement BuildEnemiesPane()
@@ -631,11 +542,6 @@ namespace FFXU.Runtime.DebugTools
         {
             if (_modBadgeLabel != null)
                 _modBadgeLabel.text = $"Mod: {_state.ModId} ({_state.ModFileCount} file{(_state.ModFileCount == 1 ? "" : "s")})";
-        }
-
-        private void SetStatus(string text)
-        {
-            if (_statusLabel != null) _statusLabel.text = text;
         }
 
         private void RefreshMonstersList()
@@ -842,151 +748,13 @@ namespace FFXU.Runtime.DebugTools
         private void UpdateMonsterStatusPill(EnemyMonsterRecord rec)
         {
             if (_monsterStatusPill == null) return;
-            _monsterStatusPill.text = rec.IsDirty ? "UNSAVED" : rec.Modified ? "MODIFIED" : "ORIGINAL";
-            _monsterStatusPill.style.color = rec.IsDirty ? TextGold : rec.Modified ? TextLit : TextDim;
+            var (text, color) = EditorUi.StatusPill(rec);
+            _monsterStatusPill.text = text;
+            _monsterStatusPill.style.color = color;
         }
 
-        private VisualElement BuildFieldRow(EnemyMonsterRecord rec, EnemyFieldDef f)
-        {
-            bool changed = rec.IsChangedFromOriginal(f.Key);
-            var row = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center, paddingLeft = 8, paddingRight = 8, paddingTop = 5, paddingBottom = 5, borderBottomWidth = 1, borderBottomColor = SubtleBorder, backgroundColor = changed ? RowModBg : Color.clear } };
-
-            var left = new VisualElement { style = { width = 270, flexShrink = 0, marginRight = 8, flexDirection = FlexDirection.Column } };
-            string labelText = f.RequiresRestart ? f.Label + " (restart)" : f.Label;
-            var nameLabel = MakeLabel(labelText, 13, changed ? TextGold : TextCream, bold: changed);
-            left.Add(nameLabel);
-            if (!string.IsNullOrEmpty(f.Doc))
-            {
-                var doc = MakeLabel(f.Doc, 11, TextDim);
-                doc.style.whiteSpace = WhiteSpace.Normal;
-                left.Add(doc);
-            }
-            row.Add(left);
-
-            var origLabel = MakeLabel(changed ? "orig: " + rec.FormatValue(f, rec.GetOriginal(f.Key)) : "", 12, TextGold);
-            origLabel.style.minWidth = 120;
-            origLabel.style.marginLeft = 8;
-            origLabel.style.unityTextAlign = TextAnchor.MiddleRight;
-
-            var rf = MakeButton("↺", () =>
-            {
-                rec.RevertFieldToOriginal(f.Key);
-                RebuildMonsterDetail();
-            });
-            rf.tooltip = "Revert this field to original";
-            rf.style.marginLeft = 6;
-            rf.style.marginRight = 0;
-            rf.style.width = 28;
-            rf.style.visibility = changed ? Visibility.Visible : Visibility.Hidden;
-
-            void RefreshRowState()
-            {
-                bool ch = rec.IsChangedFromOriginal(f.Key);
-                row.style.backgroundColor = ch ? RowModBg : Color.clear;
-                nameLabel.style.color = ch ? TextGold : TextCream;
-                nameLabel.style.unityFontStyleAndWeight = ch ? FontStyle.Bold : FontStyle.Normal;
-                origLabel.text = ch ? "orig: " + rec.FormatValue(f, rec.GetOriginal(f.Key)) : "";
-                rf.style.visibility = ch ? Visibility.Visible : Visibility.Hidden;
-                UpdateMonsterStatusPill(rec);
-            }
-
-            var editorHost = new VisualElement { style = { flexGrow = 1, flexDirection = FlexDirection.Row, alignItems = Align.Center } };
-            if (f.Kind == "elem_mask")
-            {
-                int mask = (int)rec.GetLong(f.Key);
-                for (int b = 0; b < EnemyEditorState.ElementNames.Length; b++)
-                {
-                    int bit = EnemyEditorState.ElementBits[b];
-                    bool on = (mask & bit) != 0;
-                    Button? eb = null;
-                    eb = MakeButton(EnemyEditorState.ElementNames[b], () =>
-                    {
-                        int cur = (int)rec.GetLong(f.Key);
-                        int next = cur ^ bit;
-                        rec.SetDraft(f.Key, (long)next);
-                        StyleToggleButton(eb!, (next & bit) != 0);
-                        RefreshRowState();
-                    });
-                    StyleToggleButton(eb, on);
-                    eb.style.marginRight = 4;
-                    editorHost.Add(eb);
-                }
-            }
-            else if (f.Kind == "item")
-            {
-                int curVal = (int)rec.GetLong(f.Key);
-                var choices = new List<string>(rec.Items.Count);
-                int selIdx = 0;
-                for (int k = 0; k < rec.Items.Count; k++)
-                {
-                    choices.Add(rec.Items[k].Label);
-                    if (rec.Items[k].Value == curVal) selIdx = k;
-                }
-                if (choices.Count == 0) choices.Add("(none)");
-                var dd = new DropdownField(choices, selIdx) { style = { width = 220 } };
-                StyleDropdown(dd);
-                dd.RegisterValueChangedCallback(_ =>
-                {
-                    int idx = dd.index;
-                    if ((uint)idx < (uint)rec.Items.Count)
-                    {
-                        rec.SetDraft(f.Key, (long)rec.Items[idx].Value);
-                        RefreshRowState();
-                    }
-                });
-                editorHost.Add(dd);
-            }
-            else if (f.Kind == "text" || f.Kind == "textarea")
-            {
-                var tf = new TextField { value = rec.GetString(f.Key), multiline = f.Kind == "textarea" };
-                StyleTextField(tf);
-                tf.style.flexGrow = 1;
-                tf.style.minWidth = 220;
-                tf.RegisterValueChangedCallback(ev =>
-                {
-                    rec.SetDraft(f.Key, ev.newValue ?? "");
-                    RefreshRowState();
-                });
-                editorHost.Add(tf);
-            }
-            else
-            {
-                var tf = new TextField { value = rec.GetLong(f.Key).ToString(CultureInfo.InvariantCulture) };
-                StyleTextField(tf);
-                tf.style.width = 130;
-                tf.RegisterValueChangedCallback(ev =>
-                {
-                    if (long.TryParse(ev.newValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out long n))
-                    {
-                        if (n < f.Min) n = f.Min;
-                        if (n > f.Max) n = f.Max;
-                        rec.SetDraft(f.Key, n);
-                        RefreshRowState();
-                    }
-                });
-                tf.RegisterCallback<FocusOutEvent>(_ =>
-                {
-                    if (long.TryParse(tf.value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long n))
-                    {
-                        if (n < f.Min) n = f.Min;
-                        if (n > f.Max) n = f.Max;
-                        rec.SetDraft(f.Key, n);
-                        tf.SetValueWithoutNotify(n.ToString(CultureInfo.InvariantCulture));
-                        RefreshRowState();
-                    }
-                    else
-                    {
-                        tf.SetValueWithoutNotify(rec.GetLong(f.Key).ToString(CultureInfo.InvariantCulture));
-                    }
-                });
-                editorHost.Add(tf);
-            }
-            row.Add(editorHost);
-            row.Add(origLabel);
-            row.Add(rf);
-
-            return row;
-        }
+        private VisualElement BuildFieldRow(EnemyMonsterRecord rec, EditorField f) =>
+            EditorUi.FieldRow(rec, f, () => UpdateMonsterStatusPill(rec), RebuildMonsterDetail);
 
         // ---- Field & Formations Detail Builder ------------------------------------------------------------------
 
@@ -1188,7 +956,7 @@ namespace FFXU.Runtime.DebugTools
                     {
                         int idx = dd.index;
                         while (_draftSlots.Count <= s) _draftSlots.Add(null);
-                        _draftSlots[s] = idx <= 0 ? (int?)null : field.MonsterOptions[idx - 1].Value;
+                        _draftSlots[s] = idx <= 0 ? (int?)null : (int)field.MonsterOptions[idx - 1].Value;
                         RebuildFieldDetail();
                     });
                     srow.Add(dd);
@@ -1206,110 +974,15 @@ namespace FFXU.Runtime.DebugTools
             _fieldsDetailHost.Add(scroll);
         }
 
-        // ---- Small UI Helpers -----------------------------------------------------------------------------------
+        // ---- Small UI helpers: the shared ones (EditorUi, lane B138) ------------------------------------------
 
-        private static VisualElement MakeRow(Color bg, float height)
-        {
-            var r = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center, minHeight = height, flexShrink = 0 } };
-            if (bg.a > 0f) r.style.backgroundColor = bg;
-            return r;
-        }
-
-        private static Label MakeLabel(string text, int size, Color color, bool bold = false)
-        {
-            var l = new Label(text);
-            l.style.fontSize = size;
-            l.style.color = color;
-            l.style.unityFontStyleAndWeight = bold ? FontStyle.Bold : FontStyle.Normal;
-            l.style.paddingLeft = 0; l.style.paddingRight = 0;
-            l.style.paddingTop = 0; l.style.paddingBottom = 0;
-            return l;
-        }
-
-        private static Button MakeButton(string text, Action onClick, Color? bg = null)
-        {
-            var b = new Button(onClick) { text = text, focusable = false };
-            b.style.backgroundColor = bg ?? ButtonBg;
-            b.style.color = TextCream;
-            b.style.fontSize = 12;
-            b.style.height = 26;
-            b.style.paddingLeft = 10; b.style.paddingRight = 10;
-            b.style.marginLeft = 0; b.style.marginRight = 4;
-            SetBorder(b, BorderColor);
-            return b;
-        }
-
-        private static void StyleToggleButton(Button b, bool active)
-        {
-            b.style.backgroundColor = active ? ButtonActiveBg : ButtonBg;
-            b.style.color = active ? TextLit : TextCream;
-        }
-
-        private static TextField MakeTextField(string placeholder, Action<string> onChange)
-        {
-            var tf = new TextField();
-            StyleTextField(tf);
-            tf.textEdition.placeholder = placeholder;
-            tf.RegisterValueChangedCallback(ev => onChange(ev.newValue ?? ""));
-            return tf;
-        }
-
-        private static void StyleTextField(TextField tf)
-        {
-            tf.style.color = TextCream;
-            tf.style.fontSize = 13;
-            tf.style.marginLeft = 0;
-            tf.style.marginRight = 0;
-            var input = tf.Q(className: TextField.inputUssClassName);
-            if (input != null)
-            {
-                input.style.backgroundColor = InputBg;
-                input.style.color = TextCream;
-                input.style.fontSize = 13;
-                input.style.paddingLeft = 6;
-                input.style.paddingRight = 6;
-                input.style.paddingTop = 2;
-                input.style.paddingBottom = 2;
-                SetBorder(input, BorderColor);
-            }
-            var te = tf.Q<TextElement>();
-            if (te != null)
-            {
-                te.style.color = TextCream;
-                te.style.fontSize = 13;
-            }
-        }
-
-        private static void StyleDropdown(DropdownField dd)
-        {
-            dd.style.color = TextCream;
-            dd.style.fontSize = 12;
-            dd.style.marginLeft = 0;
-            dd.style.marginRight = 0;
-            var input = dd.Q(className: DropdownField.inputUssClassName);
-            if (input != null)
-            {
-                input.style.backgroundColor = InputBg;
-                input.style.color = TextCream;
-                input.style.fontSize = 12;
-                input.style.paddingLeft = 6;
-                input.style.paddingRight = 6;
-                SetBorder(input, BorderColor);
-            }
-            var te = dd.Q<TextElement>();
-            if (te != null)
-            {
-                te.style.color = TextCream;
-                te.style.fontSize = 12;
-            }
-        }
-
-        private static void SetBorder(VisualElement ve, Color c)
-        {
-            ve.style.borderLeftWidth = 1; ve.style.borderRightWidth = 1;
-            ve.style.borderTopWidth = 1; ve.style.borderBottomWidth = 1;
-            ve.style.borderLeftColor = c; ve.style.borderRightColor = c;
-            ve.style.borderTopColor = c; ve.style.borderBottomColor = c;
-        }
+        private static VisualElement MakeRow(Color bg, float height) => EditorUi.MakeRow(bg, height);
+        private static Label MakeLabel(string text, int size, Color color, bool bold = false) => EditorUi.MakeLabel(text, size, color, bold);
+        private static Button MakeButton(string text, Action onClick, Color? bg = null) => EditorUi.MakeButton(text, onClick, bg);
+        private static void StyleToggleButton(Button b, bool active) => EditorUi.StyleToggleButton(b, active);
+        private static TextField MakeTextField(string placeholder, Action<string> onChange) => EditorUi.MakeTextField(placeholder, onChange);
+        private static void StyleTextField(TextField tf) => EditorUi.StyleTextField(tf);
+        private static void StyleDropdown(DropdownField dd) => EditorUi.StyleDropdown(dd);
+        private static void SetBorder(VisualElement ve, Color c) => EditorUi.SetBorder(ve, c);
     }
 }
