@@ -125,13 +125,19 @@ namespace FFXU.Runtime.Rooms3D
                 return Math.Max(0, recMain.LastValue * 1e-6 - wp - wf);
             }
 
-            foreach (int map in maps)
+            for (int mi = 0; mi < maps.Count; mi++)
             {
-                // from the developer save each time: a warp from a 2D room may be refused or land mid-cutscene
-                if (!game.RequestDevSave(save)) { _failures.Add($"devsave {save}: {game.LastError}"); continue; }
-                yield return Settle(20, false, $"devsave before {map}");
+                int map = maps[mi];
+                // from the developer save before each subsequent map (the first map already settled on --devsave)
+                if (mi > 0)
+                {
+                    if (!game.RequestDevSave(save)) { _failures.Add($"devsave {save}: {game.LastError}"); continue; }
+                    yield return Frames(6, $"devsave trigger before {map}");
+                    yield return Settle(20, false, $"devsave before {map}");
+                }
                 Progress($"warp {map}");
-                if (!game.RequestMapJump(map, 0)) { Log($"map {map}: warp refused ({game.LastError})"); _rows.Add($"{map}\t-\t-\trefused"); continue; }
+                if (Host.View.Current?.World.Map != map && !game.RequestMapJump(map, 0))
+                { Log($"map {map}: warp refused ({game.LastError})"); _rows.Add($"{map}\t-\t-\trefused"); continue; }
                 double loadMax = 0;
                 int loadFrames = 0;
                 double end = Time.realtimeSinceStartupAsDouble + 25;
