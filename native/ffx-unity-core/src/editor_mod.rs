@@ -516,6 +516,54 @@ pub fn revert_all(game: &GameData, mods_dir: &Path) -> Result<usize, String> {
     Ok(files.len())
 }
 
+/// Encodes readable editor text with `charset`, validating tag syntax before encoding:
+/// - `{{` and `}}` encode literal braces;
+/// - every `{...}` control-code tag must be closed with `}` and contain no nested `{` (upstream
+///   `Charset::encode` stops at EOF on an unclosed `{` and accepts a lone `}`);
+/// - the encoded bytes must not contain `0x00` (`{raw:00}` would terminate the string early).
+///
+/// # Errors
+/// Fails on an unclosed `{`, an unmatched `}`, an unknown tag, a missing character, or `{raw:00}`.
+pub fn encode_text(charset: &Charset, text: &str) -> Result<Vec<u8>, String> {
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' if chars.peek() == Some(&'{') => {
+                chars.next();
+            }
+            '}' if chars.peek() == Some(&'}') => {
+                chars.next();
+            }
+            '}' => {
+                return Err("unmatched '}' (use '}}' for a literal brace)".into());
+            }
+            '{' => {
+                let mut closed = false;
+                let mut body = String::new();
+                for inner in chars.by_ref() {
+                    if inner == '}' {
+                        closed = true;
+                        break;
+                    }
+                    if inner == '{' {
+                        return Err(format!("unclosed control code tag '{{{body}'"));
+                    }
+                    body.push(inner);
+                }
+                if !closed {
+                    return Err(format!("unclosed control code tag '{{{body}'"));
+                }
+            }
+            _ => {}
+        }
+    }
+    let bytes = charset.encode(text).map_err(|e| e.to_string())?;
+    if bytes.contains(&0) {
+        return Err("control code {raw:00} (NUL byte) is not allowed in text".into());
+    }
+    Ok(bytes)
+}
+
 /// The record shape every editor window shows: current `values`, the archive's `originals`, the
 /// keys whose values differ, and the `fields` that say how to edit each key. `extra` adds the
 /// editor's own top-level members (id, code, battles, options …).
@@ -656,6 +704,30 @@ mod tests {
         assert_eq!(r["modified_keys"], json!(["b"]));
         assert_eq!(r["id"], 7);
         assert_eq!(r["fields"][0]["kind"], "int");
+    }
+
+    #[test]
+    fn encode_text_refuses_unclosed_lone_unknown_and_nul_tags() {
+        let mut table = String::from("0123456789 !-.{}ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
+        while table.chars().count() < 0x100 {
+            table.push('·');
+        }
+        let cs = Charset::from_table(table.as_bytes(), Language::English).unwrap();
+        assert_eq!(encode_text(&cs, "Hi{01}{0a:41}{{}}").unwrap().len(), 7);
+        for bad in [
+            "{01",
+            "Hi {0a:41",
+            "Hi {",
+            "Hi }",
+            "{01{02}}",
+            "{unknown}",
+            "{99}",
+            "{0a:zz}",
+            "{raw:00}",
+            "a{raw:00}b",
+        ] {
+            assert!(encode_text(&cs, bad).is_err(), "expected refusal for {bad:?}");
+        }
     }
 
     /// The editor mod on a temporary folder: first save writes `mod.toml`, a save of the

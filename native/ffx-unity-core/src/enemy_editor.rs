@@ -639,9 +639,7 @@ pub fn save_monster(
             let orig_kbytes = ctx.game.original(&kpath)?;
             let mut changed = false;
             for (field_idx, text) in texts {
-                let encoded = ctx
-                    .charset
-                    .encode(&text)
+                let encoded = editor_mod::encode_text(&ctx.charset, &text)
                     .map_err(|e| format!("encoding text: {e}"))?;
                 if table.string(id, field_idx) != Some(encoded.as_slice()) {
                     table
