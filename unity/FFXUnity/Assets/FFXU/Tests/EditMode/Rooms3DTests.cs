@@ -329,6 +329,37 @@ namespace FFXU.Tests.EditMode
             Assert.That(RoomDressing.Find("test01", 0, 0), Is.Null);
         }
 
+        [Test]
+        public void DisposeHandlesAlreadyDestroyedRenderersWithoutThrowing()
+        {
+            var objects = new List<Object>();
+            var flat0 = Flat("scene0layer0", 0, objects);
+            var room = new RebuiltRoom("/map/test/test01/", 263, new[] { flat0 }, () => Json);
+            try
+            {
+                var s = new Snapshot();
+                s.World.Map = 263; s.Camera.Valid = true; s.Camera.Squeezed = true; s.Layers.Valid = true;
+                var frame = FrameOf(RoomGameData.Parse(Json, 263)!.Cameras[0]);
+                RebuiltRoom.BuildBudgetMs = 1000;
+                double end = Time.realtimeSinceStartupAsDouble + 10;
+                while (!room.Built && Time.realtimeSinceStartupAsDouble < end) { room.Tick(s, frame, null, false, 65536f); if (room.Loading) Thread.Sleep(5); }
+                room.Tick(s, frame, null, false, 65536f);
+                Assert.That(room.Drawing, room.Why);
+                // simulate Unity destroying scene GameObjects before StateView3D.OnDestroy calls Dispose
+                var planeGo = room.PlaneOf(flat0.Renderer)!.gameObject;
+                var floorGo = room.FloorOf(0)!.gameObject;
+                Object.DestroyImmediate(flat0.Renderer.gameObject);
+                Object.DestroyImmediate(planeGo);
+                Object.DestroyImmediate(floorGo);
+                Assert.DoesNotThrow(() => room.Dispose());
+            }
+            finally
+            {
+                RebuiltRoom.BuildBudgetMs = 1.0;
+                foreach (var o in objects) if (o != null) Object.DestroyImmediate(o);
+            }
+        }
+
         private static GameStateView.CameraFrame FrameOf(SceneCameraData sc) =>
             new GameStateView.CameraFrame(new Transform3D(new Basis(RoomProjector.LookAt(sc.Eye, sc.Target, sc.Up)), sc.Eye),
                 sc.VerticalFov, 65536f, 4f / 3f, true, Vector2.zero, 0, .33333337f);
