@@ -936,7 +936,7 @@ Triangle-menu Formation (option menu id 6; `MainMask & 2` with `TkMenuCtrlMain` 
 
 **Insert** in the game (Settings › Controls › FFXU › Bug report; rebindable) opens a small box over whatever is up: the field, a battle, a game menu, a cutscene or the Esc menu (not while the game changes rooms or shows its title screens: a notice says so). The game is held while the box is open. Type what is wrong; **Ctrl+Enter** files the report, **Esc** leaves nothing behind. It is in dev and release builds alike: it only writes files under the data folder and sends nothing.
 
-Each report is one folder under the data folder (`--data-dir`, else `FFXU_DATA_DIR`, else Unity's `persistentDataPath`: `~/.config/unity3d/ffx-unity/F F X Unity/` on Linux), named by its time and its room, `reports/2026-12-06_1912_klyt01/` (a second report of the same minute gets `_2`):
+Each report is one folder under the data folder (`--data-dir`, else `FFXU_DATA_DIR`, else Unity's `persistentDataPath`: `~/.config/unity3d/ffx-unity/FFX Unity/` on Linux), named by its time and its room, `reports/2026-12-06_1912_klyt01/` (a second report of the same minute gets `_2`):
 
 - `report.md`: the text; the time; the build (number and commit, from the `ffxu-build.txt` the player build writes beside its executable; "unknown" without one); the look; the place (area, room, map number, room code, level); the mode (the field, a battle, a game menu, a cutscene, a movie); the leader's position and facing; the camera (mode, the camera drawn, the game's camera channel); the battle (every battler, whose command window is open); the game speed; the settings that matter.
 - `screenshot.png`: the game as it was in the frame the box opened in (the box is not in it), with the UI.
