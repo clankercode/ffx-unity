@@ -800,10 +800,7 @@ namespace FFXU.Modding
 
         public string ReadMonsterJson(int id)
         {
-            string gameDir = GameHost.Instance?.GameDirectory ?? Paths.Game;
-            if (string.IsNullOrEmpty(gameDir)) return null;
-            string lang = UserSettings.Effective().TextLanguage;
-            if (string.IsNullOrWhiteSpace(lang)) lang = "en";
+            if (!EditorReadContext(out string gameDir, out string lang)) return null;
             try { return FfxGame.EditorMonsterGet(gameDir, Folder, lang, id); }
             catch (Exception) { return null; }
         }
@@ -840,7 +837,8 @@ namespace FFXU.Modding
         {
             gameDir = GameHost.Instance?.GameDirectory ?? Paths.Game;
             lang = UserSettings.Effective().TextLanguage;
-            if (string.IsNullOrWhiteSpace(lang)) lang = "en";
+            if (string.IsNullOrWhiteSpace(lang))
+                lang = GameHost.Instance?.View.Current is { } snap ? MessageView.LanguageCode(snap.World.Language) : "en";
             return !string.IsNullOrEmpty(gameDir);
         }
 
