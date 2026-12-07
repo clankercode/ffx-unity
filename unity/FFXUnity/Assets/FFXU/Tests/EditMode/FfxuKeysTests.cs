@@ -312,6 +312,72 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void HiddenOrOffScreenTextInputsNeverCountAsVisibleTextInput()
+        {
+            var root = new VisualElement();
+            var container = new VisualElement();
+            var tf = new TextField();
+            container.Add(tf);
+            root.Add(container);
+
+            Assert.That(FfxuKeys.IsVisibleTextInput(tf), Is.True, "visible text field counts");
+            var inner = tf.Q(className: TextField.inputUssClassName);
+            Assert.That(FfxuKeys.IsVisibleTextInput(inner), Is.True, "visible inner text input counts");
+
+            // display: none on ancestor
+            container.style.display = DisplayStyle.None;
+            Assert.That(FfxuKeys.IsVisibleTextInput(tf), Is.False, "display:none ancestor hides text field");
+            Assert.That(FfxuKeys.IsVisibleTextInput(inner), Is.False, "display:none ancestor hides inner input");
+            container.style.display = DisplayStyle.Flex;
+            Assert.That(FfxuKeys.IsVisibleTextInput(tf), Is.True, "restored display:flex counts again");
+
+            // visibility: hidden on ancestor
+            container.style.visibility = Visibility.Hidden;
+            Assert.That(FfxuKeys.IsVisibleTextInput(tf), Is.False, "visibility:hidden ancestor hides text field");
+            container.style.visibility = Visibility.Visible;
+
+            // opacity: 0 on ancestor
+            container.style.opacity = 0f;
+            Assert.That(FfxuKeys.IsVisibleTextInput(tf), Is.False, "zero-opacity ancestor hides text field");
+            container.style.opacity = 1f;
+
+            // off-screen translate (OptionsPanel.Move / BugReports / PauseView)
+            OptionsPanel.Move(container, false);
+            Assert.That(FfxuKeys.IsVisibleTextInput(tf), Is.False, "off-screen translated ancestor hides text field");
+            Assert.That(FfxuKeys.IsVisibleTextInput(inner), Is.False, "off-screen translated ancestor hides inner input");
+            OptionsPanel.Move(container, true);
+            Assert.That(FfxuKeys.IsVisibleTextInput(tf), Is.True, "moved back on screen counts again");
+
+            // read-only field still rejected even when visible
+            tf.isReadOnly = true;
+            Assert.That(FfxuKeys.IsVisibleTextInput(tf), Is.False, "read-only field never counts");
+        }
+
+        [Test]
+        public void SetInputFocusableAndDisableFocusRecursiveClearNestedFocusables()
+        {
+            var tf = new TextField();
+            var inner = tf.Q(className: TextField.inputUssClassName);
+            var textEl = inner?.Q<TextElement>();
+
+            FfxuKeys.SetInputFocusable(tf, false);
+            Assert.That(tf.focusable, Is.False);
+            if (inner != null) Assert.That(inner.focusable, Is.False);
+            if (textEl != null) Assert.That(textEl.focusable, Is.False);
+
+            FfxuKeys.SetInputFocusable(tf, true);
+            Assert.That(tf.focusable, Is.True);
+            if (inner != null) Assert.That(inner.focusable, Is.True);
+            if (textEl != null) Assert.That(textEl.focusable, Is.True);
+
+            var scroll = new ScrollView();
+            FfxuKeys.DisableFocusRecursive(scroll);
+            Assert.That(scroll.focusable, Is.False);
+            Assert.That(scroll.verticalScroller.slider.focusable, Is.False);
+            Assert.That(scroll.horizontalScroller.slider.focusable, Is.False);
+        }
+
+        [Test]
         public void HeldKeysAndPadButtonsAtCaptureReleaseStayBlockedUntilReleased()
         {
             try

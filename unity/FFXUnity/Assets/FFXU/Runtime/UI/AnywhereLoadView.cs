@@ -100,6 +100,7 @@ namespace FFXU.Runtime.UI
             var details = new ScrollView(); details.AddToClassList("save-details"); _body.Add(details);
             // no key or pad moves this column: where a question shortens it, it clips rather than show a dead scroll bar
             details.verticalScrollerVisibility = ScrollerVisibility.Hidden;
+            FfxuKeys.DisableFocusRecursive(details);
             _picture.AddToClassList("save-picture"); details.Add(_picture);
             _picture.style.display = DisplayStyle.None;
             _details = Ui.Label(details, "ui-copy");
@@ -143,6 +144,7 @@ namespace FFXU.Runtime.UI
             _confirmation.Add(_prompt);
             _name.AddToClassList("save-name"); _confirmation.Add(_name);
             _name.style.display = DisplayStyle.None;
+            FfxuKeys.SetInputFocusable(_name, false);
             var confirmActions = Bar(); _confirmation.Add(confirmActions);
             _cancel = ActionButton(confirmActions, "Cancel", Cancel);
             _accept = ActionButton(confirmActions, "Confirm", Accept);
@@ -165,6 +167,8 @@ namespace FFXU.Runtime.UI
                 if (e.keyCode is KeyCode.UpArrow or KeyCode.DownArrow or KeyCode.LeftArrow or KeyCode.RightArrow)
                     e.StopPropagation();
             }, TrickleDown.TrickleDown);
+            FfxuKeys.DisableFocusRecursive(_list);
+            foreach (var button in this.Query<Button>().ToList()) button.focusable = false;
             style.display = DisplayStyle.None;
         }
 
@@ -515,6 +519,7 @@ namespace FFXU.Runtime.UI
             _renaming = true; Highlight();
             _name.SetValueWithoutNotify(entry.Stock && !entry.Named || entry.Label == SaveLibrary.QuickLabel ? "" : entry.Label);
             _name.style.display = DisplayStyle.Flex;
+            FfxuKeys.SetInputFocusable(_name, true);
             // a moment later: the key that chose Rename (C) must not be typed into the box as its first letter
             _name.schedule.Execute(() => { if (_renaming) _name.Focus(); }).StartingIn(80);
         }
@@ -748,7 +753,7 @@ namespace FFXU.Runtime.UI
             _confirmation.style.display = DisplayStyle.None;
             _cancel.clickable = null;
             _accept.clickable = null;
-            if (_renaming) { _renaming = false; _name.style.display = DisplayStyle.None; _name.Blur(); }
+            if (_renaming) { _renaming = false; _name.style.display = DisplayStyle.None; FfxuKeys.SetInputFocusable(_name, false); }
             Show(_actionBar, true); Show(_status, true);
             _list.SetEnabled(true);
             UpdateActions();
@@ -867,6 +872,11 @@ namespace FFXU.Runtime.UI
         {
             _active = false; _busy = false; _externalBusy = false; ResetRows();
             _afterReload = "";
+            if (panel?.focusController?.focusedElement is VisualElement focused && (focused == this || Contains(focused)))
+                focused.Blur();
+            _list.focusable = false;
+            FfxuKeys.SetInputFocusable(_name, false);
+            foreach (var button in this.Query<Button>().ToList()) button.focusable = false;
             style.display = DisplayStyle.None;
         }
 
