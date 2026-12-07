@@ -22,8 +22,9 @@ gd-ffx's R7b (`RebuiltRoom.cs`, MIT OR Apache-2.0).
   as 3D.
 - **Classic.** A Classic-only run (`LiveLook.ClassicOnly`, the sweep) never makes a rebuild. `--no-rooms-3d` keeps
   every painted room flat.
-- **Cost.** The game data parse off the main thread; planes are built at most 1 ms a frame
-  (`RebuiltRoom.BuildBudgetMs`), never on the frame the data arrive.
+- **Cost.** The game data parse off the main thread; planes, then each scene's floor, are built at most 1 ms a
+  frame (`RebuiltRoom.BuildBudgetMs`; one plane or floor can overrun it), never on the frame the data arrive.
+  Measured (`docs/rooms-3d-results.md`): kami01 +0.45 ms main, +0.42 ms GPU, render flat.
 - **Following the game.** Scene changes pick the scene's floor (the planes follow `MapLayers`' shown layers
   through `Follow`, which also syncs animated textures and cut-outs).
 
@@ -41,4 +42,5 @@ API 4 is taken by the kernel-text editor lane, and a Lua call needs a mesh file 
   floor, camera match, scenes/layers/look, dressing).
 - Player: `--selftest-rooms-3d --rooms-3d-maps=263,152,... [--rooms-3d-pictures] [--rooms-3d-look=263]
   [--rooms-3d-cost=S --rooms-3d-cost-map=263] [--hide-actors]`: rebuilt vs flat in one held frame per room
-  (`RebuiltRoom.ForceFlat`), `rooms.tsv` with the difference, build and load timings.
+  (`RebuiltRoom.ForceFlat`), `rooms.tsv` with the difference, build and load timings. Results:
+  `docs/rooms-3d-results.md`.
