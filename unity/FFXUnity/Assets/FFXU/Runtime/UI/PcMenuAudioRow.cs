@@ -56,6 +56,7 @@ namespace FFXU.Runtime.UI
             _value = new Label { enableRichText = false, pickingMode = PickingMode.Ignore };
             _value.AddToClassList("pc-audio-value");
             Root.Add(_value);
+            FfxuKeys.DisableFocusRecursive(Root);
             parent.Add(Root);
             Refresh();
         }

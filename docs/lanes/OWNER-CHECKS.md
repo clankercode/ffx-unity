@@ -929,6 +929,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      you answer check 127; `--fire-hue=game` shows its blue-violet for one run.
      Result:
 
+131. **Esc, M and Start no longer go dead after a sphere or choice window** (your bug, lane B139 `cloister-stuck`;
+     landed b8b67674; next build). Hidden FFXU panels (the bug report box, the Settings lists built off screen) took
+     the keyboard focus from an arrow key, and every FFXU hotkey then read as typing. One rule now refuses focus to
+     anything not on screen, for every panel. This also removes build 085's 23-24 ms frame after filing a bug report
+     (12 ms now). Try: in the Kilika cloister, use a sphere or choose "complete it manually", then press Esc, M and
+     the pad's Start while walking; also Enter or pad South on the title's Load page and on a save sphere's Save page.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
