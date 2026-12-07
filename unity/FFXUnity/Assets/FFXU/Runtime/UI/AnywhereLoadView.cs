@@ -167,7 +167,7 @@ namespace FFXU.Runtime.UI
                 if (e.keyCode is KeyCode.UpArrow or KeyCode.DownArrow or KeyCode.LeftArrow or KeyCode.RightArrow)
                     e.StopPropagation();
             }, TrickleDown.TrickleDown);
-            FfxuKeys.DisableFocusRecursive(_list);
+            FfxuKeys.DisableFocusRecursive(_list); // keeps the list's focus delegate: Enter and South still choose a row
             foreach (var button in this.Query<Button>().ToList()) button.focusable = false;
             style.display = DisplayStyle.None;
         }
