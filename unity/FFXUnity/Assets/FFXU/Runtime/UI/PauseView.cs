@@ -559,6 +559,8 @@ namespace FFXU.Runtime.UI
         internal double FirstTickMs => _firstTickTicks * 1000d / System.Diagnostics.Stopwatch.Frequency;
         /// <summary>Lane B111: the rail's room map still's own time at this open (frame +1's share of it), in ms.</summary>
         internal double InfoDrawMs => _info.DrawMs;
+        /// <summary>Lane B140: the box's hold in that time (not the still's work).</summary>
+        internal double InfoDrawHoldMs => _info.DrawHoldMs;
         internal string InfoTextForTest => _info.Text;
         internal bool InfoMapShown => _info.MapShown;
         internal UnityEngine.Texture? InfoMap => _info.Map;

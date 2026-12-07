@@ -36,6 +36,11 @@ namespace FFXU.Runtime.UI
         internal int LayoutRevision { get; private set; }
         /// <summary>For the checks: the last still's own main-thread time, in ms.</summary>
         internal double DrawMs { get; private set; }
+        /// <summary>
+        /// For the checks: the box's hold during that draw, in ms (lane B140: the kernel's account of the time the player's
+        /// threads were kept off the processors, <c>BoxHold</c>), which is in <see cref="DrawMs"/> and is not the still's work.
+        /// </summary>
+        internal double DrawHoldMs { get; private set; }
         /// <summary>For the checks: the still drawn at the last open (its pixel size), or null.</summary>
         internal Texture? Map { get; private set; }
 
@@ -104,6 +109,7 @@ namespace FFXU.Runtime.UI
             Ui.Show(_frame, info.HasMap);
             Map = null;
             DrawMs = 0;
+            DrawHoldMs = 0;
             _pending = info.HasMap;
             _level = info.Level;
             _retries = 0; _nextTry = 0;
@@ -219,9 +225,13 @@ namespace FFXU.Runtime.UI
                 _pending = true; _retries = 0; _nextTry = 0;
             }
             if (!laidOut || Time.realtimeSinceStartupAsDouble < _nextTry) return;
+            // lane B140: the box's reading comes before the clock starts, so a hold while it is taken is not the draw's
+            // (review: nothing is read, and the hold is 0, without a CPU quota on the run)
+            BoxHold.Reading heldFrom = BoxHold.Take();
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             var texture = _draw?.Invoke(width, height);
             DrawMs = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000d / System.Diagnostics.Stopwatch.Frequency;
+            DrawHoldMs = BoxHold.HoldMs(heldFrom, BoxHold.Take(), DrawMs);
             if (texture == null)
             {
                 if (++_retries < Retries) { _nextTry = Time.realtimeSinceStartupAsDouble + RetrySeconds; return; }

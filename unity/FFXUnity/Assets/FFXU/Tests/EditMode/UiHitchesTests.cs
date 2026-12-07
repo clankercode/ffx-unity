@@ -39,7 +39,7 @@ namespace FFXU.Tests.EditMode
         public void BugReportMapPictureDoesNotRequestReadbackInTheSameMethodAsDrawStill()
         {
             string source = File.ReadAllText(RuntimeFile(Path.Combine("Debug", "BugReports.cs")));
-            int start = source.IndexOf("private Task<byte[]?>? MapPicture()", StringComparison.Ordinal);
+            int start = source.IndexOf("private Task<KeptPng?>? MapPicture()", StringComparison.Ordinal);
             Assert.That(start, Is.GreaterThan(0), "MapPicture method should exist");
             int next = source.IndexOf("private void ReadMap()", start, StringComparison.Ordinal);
             Assert.That(next, Is.GreaterThan(start), "ReadMap method should follow MapPicture");
@@ -263,7 +263,7 @@ namespace FFXU.Tests.EditMode
                 render.Add(i * 0.02);
                 gpu.Add(i * 0.05);
             }
-            var costs = new BugReports.Costs(1.0, 2.0, 3.0, 0.5, 0.8, 0.2, work, render, gpu, 500, 1.5, "", "box +3", "detail");
+            var costs = new BugReports.Costs(1.0, 2.0, 3.0, 0.5, 0.8, 0.2, work, render, gpu, 500, 1.5, "", "box +3", "detail", 0, 0, 0, 10.0, 0.2);
             Assert.That(costs.Mean, Is.EqualTo(5.05).Within(0.01));
             Assert.That(costs.P95, Is.EqualTo(9.6).Within(0.01));
             Assert.That(costs.P99, Is.EqualTo(10.0).Within(0.01));
@@ -288,8 +288,10 @@ namespace FFXU.Tests.EditMode
                     0, 0, 255, 20,   0, 0, 255, 20,
                 };
                 pixels.CopyFrom(init);
-                byte[] png = System.Threading.Tasks.Task.Run(() => BugReports.PrepareAndEncodePng(pixels, 2, 2, flip: true))
+                using var kept = System.Threading.Tasks.Task.Run(() => BugReports.PrepareAndEncodePng(pixels, 2, 2, flip: true))
                     .GetAwaiter().GetResult();
+                var png = new byte[kept.Length];
+                NativeArray<byte>.Copy(kept.Bytes, png, png.Length);
                 Assert.That(png, Is.Not.Null.And.Length.GreaterThan(8));
                 // PNG magic signature
                 Assert.That(png[0], Is.EqualTo(0x89));
