@@ -653,7 +653,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   0 fingers on `c104`; broaden the wrist-descendant search so his fingers animate; (2) spring cloth for the swapped
   `c10x` models' wide sleeves and skirts (they stay in bind pose; `HighDetailClothDrape` covers strips and straps
   only); (3) `--md-room-leak`: take the baseline after one warm F7 cycle, so High-detail On does not count the
-  one-time `c001..c007` asset loads (+21 meshes) as drift.
+  one-time `c001..c007` asset loads (+21 meshes) as drift; (4) **owner bug (2026-12-07): high-detail models
+  sometimes look faceted**, as if their normals weren't smoothed. Check, for each model the High-detail setting
+  swaps in (`c10x`) and each mesh `LoopSubdivider` smooths: which faces keep hard normals (`NormalSmoother`'s
+  `SplitNormalPositions`, its backface cutoff on cards, UV-seam splits), whether the swapped models bring their own
+  flat-shaded normals, and whether skinning or the cloth drape replaces the smoothed normals. Fix the shared cause
+  for every model (RULES), with before/after close-ups of each party member in both looks.
 
 - **Zanarkand sky, FFXU's own name entry, Ctrl+Shift+Right skip** (owner, 2026-12-04): given to ffx-unity-agy1 as
   lanes `znkd-sky`, `name-entry` and `cutscene-skip` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`).
