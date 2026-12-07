@@ -486,6 +486,8 @@ namespace FFXU.Runtime.Looks.Fire
                         var gpuMs = new List<double>(1024);
                         ulong bc0 = game.FxCullBypassed;
                         int pb0 = fireRt.ScreenProbeBatches;
+                        int pw0 = fireRt.ScreenProbeWorkFrames;
+                        double pt0 = fireRt.ScreenProbeTotalMs;
                         double startT = Time.realtimeSinceStartupAsDouble;
                         while (!late() && Time.realtimeSinceStartupAsDouble - startT < _vfxCostSeconds)
                         {
@@ -502,19 +504,23 @@ namespace FFXU.Runtime.Looks.Fire
                         double elapsed = Math.Max(1e-3, Time.realtimeSinceStartupAsDouble - startT);
                         ulong bcDelta = game.FxCullBypassed - bc0;
                         int pbDelta = fireRt.ScreenProbeBatches - pb0;
+                        int pwDelta = fireRt.ScreenProbeWorkFrames - pw0;
+                        double ptDelta = fireRt.ScreenProbeTotalMs - pt0;
                         string costLine = string.Format(CultureInfo.InvariantCulture,
-                            "cost bypass={0}: n={1} mainWork={2} render={3} gpu={4} fires={5} draws={6} bypassed={7} ({8:F0}/s) probeBatchesDelta={9}",
+                            "cost bypass={0}: n={1} mainWork={2} render={3} gpu={4} fires={5} draws={6} bypassed={7} ({8:F0}/s) probeBatchesDelta={9} probeWorkFramesDelta={10} probeMsDelta={11:F3}",
                             bypassOn ? "on" : "off", mainWork.Count,
                             FmtStats(mainWork), FmtStats(renderMs), FmtStats(gpuMs),
-                            fireRt.Fire!.ActiveFires, effects.Draw!.Capture.Draws.Count, bcDelta, bcDelta / elapsed, pbDelta);
+                            fireRt.Fire!.ActiveFires, effects.Draw!.Capture.Draws.Count, bcDelta, bcDelta / elapsed,
+                            pbDelta, pwDelta, ptDelta);
                         sb.AppendLine(costLine);
                         Debug.Log("ffxu vfx-cull: " + costLine);
                     }
                     string probeLine = string.Format(CultureInfo.InvariantCulture,
-                        "probe: batches={0} probes={1} failures={2} workFrames={3} totalMs={4:F3} maxFrameMs={5:F3} (frame {6}) settleWorstMainMs={7:F3} (frame {8}, activeFrames={9})",
+                        "probe: batches={0} probes={1} failures={2} workFrames={3} totalMs={4:F3} maxFrameMs={5:F3} (frame {6}, ensure={7:F3} flush={8:F3} poll={9:F3}) settleWorstMainMs={10:F3} (frame {11}, activeFrames={12})",
                         fireRt.ScreenProbeBatches, fireRt.ScreenProbeCount, fireRt.ScreenProbeFailures,
                         fireRt.ScreenProbeWorkFrames, fireRt.ScreenProbeTotalMs,
                         fireRt.ScreenProbeMaxFrameMs, fireRt.ScreenProbeMaxFrame,
+                        fireRt.ScreenProbeMaxEnsureMs, fireRt.ScreenProbeMaxFlushMs, fireRt.ScreenProbeMaxPollMs,
                         probeWinWorstMain, probeWinWorstFrame, probeWinActiveFrames);
                     sb.AppendLine(probeLine);
                     Debug.Log("ffxu fire-screen-cost: " + probeLine);
