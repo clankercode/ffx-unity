@@ -20,6 +20,7 @@ using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
 using UnityEngine.UIElements;
 using Debug = UnityEngine.Debug; // with System.Diagnostics imported for Stopwatch
+using KeptPng = FFXU.Runtime.UI.BugReportFiles.KeptPng; // a report's picture off the managed heap (lane B140)
 
 // In FFXU.Runtime, like StateOverlay: a FFXU.Runtime.Debug namespace would shadow UnityEngine's Debug for the whole runtime.
 namespace FFXU.Runtime
@@ -100,15 +101,17 @@ namespace FFXU.Runtime
         private const double DumpBudgetMs = 1.5;
         private Task<SaveEntry?>? _quick;
         private Task<(string File, string Thumbnail, string Text)?>? _lastSave;
-        private Task<byte[]?>? _map;
+        private Task<KeptPng?>? _map;
         // Lane B129: map still read-back deferred to the frame after DrawStill (as ReadShots does), avoiding same-frame GPU flushes.
-        private (int Frame, RenderTexture Texture, TaskCompletionSource<byte[]?> Done)? _mapRead;
+        private (int Frame, RenderTexture Texture, TaskCompletionSource<KeptPng?> Done)? _mapRead;
         internal static bool MapReadPending => Instance != null && Instance._mapRead.HasValue;
         /// <summary>Lane B129: an asynchronous GPU read-back is requested only on a frame after the target was drawn.</summary>
         internal static bool ReadyForReadback(int drawnFrame, int nowFrame) => nowFrame > drawnFrame;
         // pictures of the screen: each asked for in one frame (into a render texture) and read back in the next
-        private readonly List<(int Frame, RenderTexture Texture, TaskCompletionSource<byte[]?> Asked, bool Before)> _shots = new(2);
-        private Task<byte[]?>? _shot, _boxShot;
+        private readonly List<(int Frame, RenderTexture Texture, TaskCompletionSource<KeptPng?> Asked, bool Before, bool Warm)> _shots = new(2);
+        /// <summary>Lane B140: whether this run's first picture, thrown away, was taken (<see cref="Capture"/>).</summary>
+        private bool _shotWarmed;
+        private Task<KeptPng?>? _shot, _boxShot;
 
         private VisualElement? _layer, _box;
         private TextField? _input;
@@ -137,8 +140,8 @@ namespace FFXU.Runtime
             /// <see cref="MakeCosts"/>.</summary>
             internal double Work;
             /// <summary>
-            /// Read at the frame's start and at the next frame's, in a run with the player loop's hook
-            /// (<see cref="UI.PcMenuMeasurements.FrameStarted"/>): the frame's own bounds (<see cref="Bounded"/>).
+            /// Read at the frame's start and at the next frame's by <see cref="UI.PcMenuMeasurements"/> (the bench,
+            /// <c>--pc-menu-metrics</c>): the frame's own bounds (<see cref="Bounded"/>).
             /// </summary>
             internal BoxHold.Reading Start, End;
             /// <summary>
@@ -172,10 +175,10 @@ namespace FFXU.Runtime
         }
         private double _gatherMs, _dumpMs, _boxMs, _submitMs, _doneMs, _keyFrameMs = -1, _longestMs, _doneRawMs;
         private int _longestAt;
-        // Lane B140: the player loop's hook is listened to from the first frame of a run that has it, so that the key's frame
-        // is read at its start like the others
-        private bool _hookTried, _hooked, _traceHooked, _read;
-        private BoxHold.Reading _frameStart, _lastFrameStart, _lastSample;
+        private bool _traceHooked;
+        // Lane B140: the kernel's files are opened by the first reading, taken in no measured frame
+        private bool _read;
+        private BoxHold.Reading _lastSample;
 
         private const string SelfTestText = "Self-check of the bug report: nothing is wrong here. The dock flickers when the camera turns.";
         private const int TimeoutSeconds = 120;
@@ -255,7 +258,7 @@ namespace FFXU.Runtime
 
         private void Update()
         {
-            if (!_hookTried) HookFrameStart();
+            if (!_read) { _read = true; BoxHold.Take(); }
             using (new ReportTrace.Span("report.update")) UpdateCore();
         }
 
@@ -273,6 +276,10 @@ namespace FFXU.Runtime
                 return;
             }
             if (!_warmed) Warm(game);
+            // Lane B140: the first picture of a run is taken here, in the game's first frames (long anyway), and thrown
+            // away. Taken first at the key instead, the engine waited in its graphics jobs three frames later on the windowed
+            // test box: 5.3-10 ms of the report's fourth frame, with nothing of the report in it (<see cref="Capture"/>).
+            if (!_shotWarmed) { _shotWarmed = true; _ = Capture(warm: true); }
             if (_state == State.Idle)
             {
                 if (!SelfEnding && ReadKey(host))
@@ -368,7 +375,7 @@ namespace FFXU.Runtime
         {
             for (int i = _shots.Count - 1; i >= 0; i--)
             {
-                var (_, texture, asked, _) = _shots[i];
+                var (_, texture, asked, _, _) = _shots[i];
                 asked.TrySetResult(null);
                 RenderTexture.ReleaseTemporary(texture);
             }
@@ -426,9 +433,38 @@ namespace FFXU.Runtime
         private static bool _described;
         private static void Warm(FfxGame game)
         {
-            if (!_described) { _described = true; _ = Describe(game); }
+            if (!_described)
+            {
+                _described = true;
+                _ = Describe(game);
+                // Lane B140: Mono compiles a method on its first call, and the report's are first called in its own frames: the
+                // key's frame was 7.0-8.4 ms on the windowed test box before this, 5.1-5.4 after. They are compiled here,
+                // without being called, in the game's first frames (long anyway); IL2CPP compiles ahead and needs none of it.
+#if !ENABLE_IL2CPP
+                long began = Stopwatch.GetTimestamp();
+                int compiled = UI.PcMenuJit.CompileType(typeof(BugReports), null);
+                if (GameSettings.Flag("pc-menu-alloc-trace"))
+                    Debug.Log($"ffx report trace: {compiled} of the report's methods precompiled in {Ms(Stopwatch.GetTimestamp() - began):F1} ms");
+                _ = WarmWaits();
+#endif
+            }
             Instance?.WarmBox();
         }
+
+#if !ENABLE_IL2CPP
+        /// <summary>
+        /// Lane B140: the report's waits (<see cref="Wait{T}"/>) are compiled for each type they are awaited with, and the first
+        /// report of a run did that in its own frames: 6 ms of the frame after the submit for the quick save's entry alone
+        /// on the windowed test box, and 3 more where its last save and its pictures were awaited. The three are awaited
+        /// here once, with tasks that end a moment later (so the whole of a wait runs), in the game's first frames.
+        /// </summary>
+        private static async Task WarmWaits()
+        {
+            await Wait(Task.Run(() => { Thread.Sleep(2); return (SaveEntry?)null; }), 5);
+            await Wait(Task.Run(() => { Thread.Sleep(2); return ((string File, string Thumbnail, string Text)?)null; }), 5);
+            await Wait(Task.Run(() => { Thread.Sleep(2); return (KeptPng?)null; }), 5);
+        }
+#endif
 
         /// <summary>
         /// The box is built and its field focused here, while the game loads its first room, and not when the key first comes: a
@@ -572,20 +608,28 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
-        /// A picture of the screen as this frame draws it, as PNG on a task: the frame is copied into a render texture at
+        /// A picture of the screen as this frame draws it, as PNG on a task (kept off the managed heap, lane B140:
+        /// <see cref="KeptPng"/>): the frame is copied into a render texture at
         /// its end and read back from there in the next frame, then encoded on a worker. Unity's own CaptureScreenshot has
         /// the main thread wait for the picture (30 ms at 1920×1080 on the test box); this has it do nothing of that. The
         /// task ends with null when the graphics API gives no asynchronous read-back or the picture did not arrive.
         /// <paramref name="before"/>: the picture of the frame before the box, whose read-back says whether it is dark
         /// (<see cref="Blank"/>).
         /// </summary>
-        private Task<byte[]?> Capture(bool before = false)
+        /// <remarks>
+        /// Lane B140: <paramref name="warm"/> is the first picture of a run, taken once the game is up and thrown away. It
+        /// makes the engine's first full-screen capture and read-back (its first targets of the screen's size) ones that no
+        /// report pays for. On the windowed test box the key's own first picture cost a wait of 5.3-10 ms three frames
+        /// later, in the engine's graphics jobs (<c>PreLateUpdate.EndGraphicsJobsAfterScriptUpdate</c>), on the hidden box
+        /// none; with the warm picture that wait did not come again (B140's runs).
+        /// </remarks>
+        private Task<KeptPng?> Capture(bool before = false, bool warm = false)
         {
-            var asked = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var asked = new TaskCompletionSource<KeptPng?>(TaskCreationOptions.RunContinuationsAsynchronously);
             if (!SystemInfo.supportsAsyncGPUReadback) { asked.SetResult(null); return asked.Task; }
             var texture = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
             ScreenCapture.CaptureScreenshotIntoRenderTexture(texture);
-            _shots.Add((Time.frameCount, texture, asked, before));
+            _shots.Add((Time.frameCount, texture, asked, before, warm));
             return asked.Task;
         }
 
@@ -594,7 +638,7 @@ namespace FFXU.Runtime
         {
             for (int i = _shots.Count - 1; i >= 0; i--)
             {
-                var (frame, texture, asked, before) = _shots[i];
+                var (frame, texture, asked, before, warm) = _shots[i];
                 if (Time.frameCount <= frame) continue;
                 _shots.RemoveAt(i);
                 if (asked.Task.IsCompleted) { RenderTexture.ReleaseTemporary(texture); continue; } // dropped on the way (Esc)
@@ -604,6 +648,8 @@ namespace FFXU.Runtime
                 {
                     ReportTrace.Mark("report: screenshot read back");
                     RenderTexture.ReleaseTemporary(texture);
+                    // the warm picture is read back for the reading only: nothing is kept of it
+                    if (warm) { asked.TrySetResult(null); return; }
                     bool current = before && asked.Task == _shot; // the picture of the frame before the box still waited for
                     if (result.hasError) { if (current) _shotRead = true; asked.TrySetResult(null); return; }
                     var data = result.GetData<byte>();
@@ -615,12 +661,12 @@ namespace FFXU.Runtime
                     ReportTrace.Mark("report: screenshot read back", end: true);
                     _ = Task.Run(() =>
                     {
-                        byte[]? png = null;
+                        KeptPng? png = null;
                         try { png = PrepareAndEncodePng(copy, width, height, flip); }
                         catch (Exception error) { Debug.LogWarning($"ffx: report: a picture was not encoded ({error.Message})"); }
                         finally { copy.Dispose(); }
                         ReportTrace.Mark(before ? "report: screenshot encoded" : "report: box picture encoded");
-                        asked.TrySetResult(png);
+                        if (!asked.TrySetResult(png)) png?.Dispose(); // dropped on the way (Esc): nobody will write it
                     });
                 });
             }
@@ -642,7 +688,19 @@ namespace FFXU.Runtime
         private void DropShot()
         {
             foreach (var shot in _shots) if (shot.Asked.Task == _shot) shot.Asked.TrySetResult(null);
+            Discard(_shot);
             _shot = null;
+        }
+
+        /// <summary>
+        /// Lane B140: a picture that will not be written after all (the box went; it came too late): its bytes are freed
+        /// when its task has ended, at once if it already has.
+        /// </summary>
+        private static void Discard(Task<KeptPng?>? picture)
+        {
+            if (picture == null) return;
+            picture.ContinueWith((Task<KeptPng?> t) => t.Result?.Dispose(), CancellationToken.None,
+                TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
         }
 
         /// <summary>The monsters, the party, whose command window is open (whose turn it is) and every battler's turn counter.</summary>
@@ -673,7 +731,7 @@ namespace FFXU.Runtime
         /// The room map still, drawn now and queued for asynchronous GPU read-back on the next frame (<see cref="ReadMap"/>),
         /// then encoded as PNG on a worker; null (the task, and its result) when the room has no map (a 2D room, a battle).
         /// </summary>
-        private Task<byte[]?>? MapPicture()
+        private Task<KeptPng?>? MapPicture()
         {
             // At the rail's own size when it is known (it is from the first frame on): the Esc menu's rail keeps the
             // still's targets at that size, so none are made here, and the rail's still is still where it was.
@@ -686,7 +744,7 @@ namespace FFXU.Runtime
                 map = view?.DrawStill(across, down, UI.Ui.Instance?.PanelScale ?? 1f);
             }
             if (map == null) return null;
-            var done = new TaskCompletionSource<byte[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var done = new TaskCompletionSource<KeptPng?>(TaskCreationOptions.RunContinuationsAsynchronously);
             if (!SystemInfo.supportsAsyncGPUReadback) { done.SetResult(null); return done.Task; }
             DropMapRead();
             _mapRead = (Time.frameCount, map, done);
@@ -715,12 +773,12 @@ namespace FFXU.Runtime
                 NativeArray<byte>.Copy(data, copy);
                 _ = Task.Run(() =>
                 {
-                    byte[]? png = null;
+                    KeptPng? png = null;
                     try { png = PrepareAndEncodePng(copy, width, height, flip: false); }
                     catch (Exception error) { Debug.LogWarning($"ffx: report: the room map was not encoded ({error.Message})"); }
                     finally { copy.Dispose(); }
                     ReportTrace.Mark("report: map encoded");
-                    done.TrySetResult(png);
+                    if (!done.TrySetResult(png)) png?.Dispose(); // the box went: nobody will write it
                 });
             });
         }
@@ -730,7 +788,7 @@ namespace FFXU.Runtime
         /// bottom-up), forces opaque alpha, and PNG-encodes from unmanaged memory on a worker thread without touching
         /// the managed GC heap for the full RGBA frame buffer.
         /// </summary>
-        internal static byte[] PrepareAndEncodePng(NativeArray<byte> pixels, int width, int height, bool flip)
+        internal static KeptPng PrepareAndEncodePng(NativeArray<byte> pixels, int width, int height, bool flip)
         {
             if (flip && height > 1)
             {
@@ -747,9 +805,17 @@ namespace FFXU.Runtime
                 }
             }
             for (int j = 3; j < pixels.Length; j += 4) pixels[j] = 255;
-            using var encoded = ImageConversion.EncodeNativeArrayToPNG(
+            var encoded = ImageConversion.EncodeNativeArrayToPNG(
                 pixels, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, (uint)width, (uint)height);
-            return encoded.ToArray();
+            // Lane B140: into an array that lasts until the report is written (the encoder's is a job's) and that is not the
+            // managed heap: 3.8 MB at 1920×1080 there were the larger half of a report's allocations in its own frames
+            try
+            {
+                var kept = new NativeArray<byte>(encoded.Length, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+                NativeArray<byte>.Copy(encoded, kept);
+                return new KeptPng(kept);
+            }
+            finally { encoded.Dispose(); }
         }
 
         private void Show()
@@ -843,6 +909,8 @@ namespace FFXU.Runtime
             if (_selfTest != 0) { Fail("the box was cancelled"); return; }
             DropShot(); // the folder is made only when the report is written: nothing is on disk yet
             DropMapRead();
+            Discard(_map);
+            _map = null;
             Debug.Log("ffx: report: cancelled; nothing is kept");
         }
 
@@ -872,6 +940,7 @@ namespace FFXU.Runtime
             string folder = await Task.Run(() => NewFolder(d)); // nothing is made until the report is written
             ReportTrace.Mark("report: folder named");
             string? error = null;
+            KeptPng? map = null, shot = null; // written below, and freed in any case
             try
             {
                 SaveEntry? quick = null;
@@ -889,17 +958,21 @@ namespace FFXU.Runtime
                 ReportTrace.Mark("report: last save awaited");
                 d.LastSave = last == null ? "none found in the data folder"
                     : last.Value.Text + $" (a copy is in {BugReportFiles.LastSaveFolderLabel})";
-                byte[]? map = null;
                 if (_map != null)
                 {
                     var (ok, png) = await Wait(_map, FileSeconds);
                     ReportTrace.Mark("report: map awaited");
                     map = ok ? png : null;
+                    if (!ok) Discard(_map);
                     if (map == null) d.MapMissing = "the room has a map, but its picture did not arrive";
                 }
                 d.HasMap = map != null;
-                byte[]? shot = null;
-                if (folder.Length != 0 && _shot != null) { var (ok, png) = await Wait(_shot, FileSeconds); shot = ok ? png : null; }
+                if (folder.Length != 0 && _shot != null)
+                {
+                    var (ok, png) = await Wait(_shot, FileSeconds);
+                    shot = ok ? png : null;
+                    if (!ok) Discard(_shot);
+                }
                 ReportTrace.Mark("report: screenshot awaited");
                 d.HasScreenshot = shot != null;
                 d.ScreenshotBlank = shot != null && _shotBlank;
@@ -924,6 +997,7 @@ namespace FFXU.Runtime
                 });
             }
             catch (Exception exception) { error = exception.Message; }
+            finally { map?.Dispose(); shot?.Dispose(); }
             ReportTrace.Mark("report: files written");
             Done(folder, error);
         }
@@ -938,8 +1012,10 @@ namespace FFXU.Runtime
 
         private void Done(string folder, string? error)
         {
-            long t0 = Stopwatch.GetTimestamp();
+            // Lane B140: the kernel's reading comes first. A quota's hold can land while it is taken (18.5 ms of one run's
+            // toast frame): taken after the clock started, that hold was the toast's own time, with nothing to take out.
             var begun = BoxHold.Take();
+            long t0 = Stopwatch.GetTimestamp();
             using var done = new ReportTrace.Span("report: toast");
             Stage("toast");
             LastFolder = folder;
@@ -1032,7 +1108,6 @@ namespace FFXU.Runtime
             _keyFrame = Time.frameCount;
             // the key's frame began before this: a frame not read at its start is read from here (<see cref="FrameCost"/>)
             _lastSample = BoxHold.Take();
-            if (!_hooked) HookFrameStart();
             if (_trace)
             {
                 // before the first sample: the counters of the frames to come, read at each frame's start
@@ -1047,32 +1122,9 @@ namespace FFXU.Runtime
             _measuring = true;
         }
 
-        /// <summary>
-        /// Lane B140: the player loop's hook of a run with <see cref="UI.PcMenuMeasurements"/> (the PC-menu bench,
-        /// <c>--pc-menu-metrics</c>) is listened to from the first frame on, so that every frame of a report, the key's too, is
-        /// read at its start (<see cref="FrameCost.Bounded"/>). Without the hook (a player's own run, the self-check alone) the
-        /// readings at the samples stand in. Called from the first frame and again when a report begins.
-        /// </summary>
-        private void HookFrameStart()
-        {
-            _hookTried = true;
-            if (!_hooked && UI.PcMenuMeasurements.Current != null)
-            {
-                UI.PcMenuMeasurements.FrameStarted += FrameStartRead;
-                _hooked = true;
-            }
-            // the first reading opens the kernel's files: it is taken here, outside every measured frame
-            if (!_read) { _frameStart = BoxHold.Take(); _read = true; }
-        }
-
-        private void FrameStartRead()
-        {
-            _lastFrameStart = _frameStart;
-            _frameStart = BoxHold.Take();
-        }
-
         /// <summary>One frame's figures (the profiler's are the last frame's): the main thread's time less its waits, and the
-        /// readings around the frame for the box's hold on it (<see cref="MakeCosts"/>). With the trace on
+        /// readings around the frame for the box's hold on it (<see cref="MakeCosts"/>): those of the player loop's first step
+        /// when the run has <see cref="UI.PcMenuMeasurements"/>, else those taken here. With the trace on
         /// (<see cref="ReportTrace"/>), the frame's systems are taken here for its line.</summary>
         private void Sample()
         {
@@ -1082,7 +1134,12 @@ namespace FFXU.Runtime
             {
                 double work = Math.Max(0, _main.LastValue * 1e-6 - present - fps);
                 int rel = Time.frameCount - 1 - _keyFrame;
-                _frames.Add(new FrameCost { Work = work, Start = _lastFrameStart, End = _frameStart, From = _lastSample, To = now });
+                UI.PcMenuMeasurements? loop = UI.PcMenuMeasurements.Current;
+                _frames.Add(new FrameCost
+                {
+                    Work = work, From = _lastSample, To = now,
+                    Start = loop != null ? loop.LastHold : default, End = loop != null ? loop.NowHold : default,
+                });
                 if (work > _longestMs) { _longestMs = work; _longestAt = rel; }
                 if (work > HeavyMs) _heavy.Add("+" + rel + ": " + work.ToString("F0", CultureInfo.InvariantCulture));
                 if (_keyFrameMs < 0) _keyFrameMs = work;
@@ -1241,11 +1298,12 @@ namespace FFXU.Runtime
 
         private void SelfTestDone()
         {
-            if (_boxShot is { IsCompletedSuccessfully: true } box && box.Result != null)
+            if (_boxShot is { IsCompletedSuccessfully: true } box && box.Result is { } picture)
             {
-                try { File.WriteAllBytes(Path.Combine(Paths.Data, $"bug-report-box-{_testWhen}.png"), box.Result); }
+                try { picture.WriteTo(Path.Combine(Paths.Data, $"bug-report-box-{_testWhen}.png")); }
                 catch (IOException) { }
             }
+            Discard(_boxShot); // written or not, its bytes are freed
             _boxShot = null;
             var d = _data;
             bool ok = LastError.Length == 0 && d != null && d.HasScreenshot;
@@ -1615,7 +1673,8 @@ namespace FFXU.Runtime
         internal static void FrameStart()
         {
             if (Volatile.Read(ref _active) != 1 || _frames >= MaxFrames) return;
-            var c = new Counters { Ticks = Stopwatch.GetTimestamp(), Hold = BoxHold.Take(), Alloc = AllocCounter.TotalBytes() };
+            // called from the loop's first step, right after PcMenuMeasurements took the frame's reading of the box
+            var c = new Counters { Ticks = Stopwatch.GetTimestamp(), Hold = UI.PcMenuMeasurements.Current?.NowHold ?? default, Alloc = AllocCounter.TotalBytes() };
             ReadUsage(ref c);
             ReadGc(ref c);
             if (_usage == 1 && GetRUsage(RusageSelf, out RUsage all) == 0) c.AllCpuUs = (all.UtimeS + all.StimeS) * 1_000_000L + all.UtimeUs + all.StimeUs;

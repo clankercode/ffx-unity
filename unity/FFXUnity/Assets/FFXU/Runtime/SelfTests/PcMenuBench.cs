@@ -50,11 +50,13 @@ namespace FFXU.Runtime
         private KeyboardState _none, _escape, _down, _up, _right, _left, _enter, _warmKey;
         private PcMenuMeasurements.Window _w;
         // Lane B123: the open frames as RULES asks (frame time is work, not the gap): the main thread less its waits, the
-        // render thread, the GPU; each the profiler's last finished frame, read in the frame after.
+        // render thread, the GPU; each the profiler's last finished frame, read in the frame after. Lane B140: the box's
+        // hold on that frame is out of the main thread's figure too, as it is out of the frame times the bench gates
+        // (PcMenuMeasurements.LastFrameMs).
         private ProfilerRecorder _main, _present, _fps, _render, _gpu;
-        private double _work0, _render0, _gpu0;
+        private double _work0, _render0, _gpu0, _openHold;
         private static double Ms(ProfilerRecorder r) => r.Valid && r.LastValue > 0 ? r.LastValue * 1e-6 : 0;
-        private double WorkMs => System.Math.Max(0, Ms(_main) - Ms(_present) - Ms(_fps));
+        private double WorkMs(PcMenuMeasurements m) => System.Math.Max(0, Ms(_main) - Ms(_present) - Ms(_fps) - m.LastHoldMs);
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -202,8 +204,8 @@ namespace FFXU.Runtime
                     // One frame after the open, LastFrameMs is the open frame itself (+0); one more, its first redraw (+1).
                     if (Time.frameCount - ui.Pause.OpenedAt == 1)
                     {
-                        _open0 = m.LastFrameMs; _panel0 = m.LastPanelMs;
-                        _work0 = WorkMs; _render0 = Ms(_render); _gpu0 = Ms(_gpu);
+                        _open0 = m.LastFrameMs; _panel0 = m.LastPanelMs; _openHold = m.LastHoldMs;
+                        _work0 = WorkMs(m); _render0 = Ms(_render); _gpu0 = Ms(_gpu);
                         // Kept, not logged: a log inside frame +1 would be counted in it.
                         _slow0 = m.SlowSystems(_step == Step.OpenCold ? "open_cold_frame0" : "open_warm_frame0");
                     }
@@ -307,8 +309,8 @@ namespace FFXU.Runtime
                     }
                     if (Time.frameCount - ui.Pause.OpenedAt == 1)
                     {
-                        _open0 = m.LastFrameMs; _panel0 = m.LastPanelMs;
-                        _work0 = WorkMs; _render0 = Ms(_render); _gpu0 = Ms(_gpu);
+                        _open0 = m.LastFrameMs; _panel0 = m.LastPanelMs; _openHold = m.LastHoldMs;
+                        _work0 = WorkMs(m); _render0 = Ms(_render); _gpu0 = Ms(_gpu);
                         _slow0 = m.SlowSystems("open_scaled_frame0");
                     }
                     if (Time.frameCount - ui.Pause.OpenedAt < 2) break;
@@ -385,10 +387,13 @@ namespace FFXU.Runtime
             // Frame +0 is the open frame (the press read, the tree shown); frame +1 its first full repaint. Both count.
             // The gate is the menu's own share: the open's rise over the baseline less the rise the same pause makes
             // with no menu (pause_edge: the world and effects views settling on a held game).
-            double frame1 = m.LastFrameMs, panel1 = m.LastPanelMs;
+            double frame1 = m.LastFrameMs, panel1 = m.LastPanelMs, hold = System.Math.Max(_openHold, m.LastHoldMs);
             // Lane B111: the rail's room map is drawn once, in frame +1. It is the rail's cost, not the menu's own: the gate
             // leaves it out of frame +1 and the line reports it (still_ms).
-            double still = ui.Pause.InfoDrawMs, frame1Without = System.Math.Max(0, frame1 - still);
+            // Lane B140: the box's hold during the still's draw is out of the still (still_raw_ms is the still as the clock saw
+            // it), as the holds on the two frames are out of them: frame +1 here is already without its hold.
+            double stillRaw = ui.Pause.InfoDrawMs, still = System.Math.Max(0, stillRaw - ui.Pause.InfoDrawHoldMs);
+            double frame1Without = System.Math.Max(0, frame1 - still);
             double worst = System.Math.Max(_open0, frame1Without), delta = worst - _baseline, menu = delta - _pauseEdge;
             var c = CultureInfo.InvariantCulture;
             bool menuOk = _open0 > 0 && menu <= GateMs;
@@ -397,12 +402,13 @@ namespace FFXU.Runtime
             _pass &= ok;
             if (!menuOk) _failures.Add(string.Format(c, "{0} menu_ms={1:F2}>{2:F1}", name, menu, GateMs));
             if (!stillOk) _failures.Add(string.Format(c, "{0} still_ms={1:F2}>{2:F1}", name, still, StillGateMs));
-            Debug.Log(string.Format(c, "ffx pc-menu {0}: frame0_ms={1:F3} frame1_ms={2:F3} baseline_ms={3:F3} delta_ms={4:F3} pause_edge_ms={5:F3} menu_ms={6:F3} panel0_ms={7:F3} panel1_ms={8:F3} open_call_ms={9:F3} first_tick_ms={10:F3} still_ms={11:F3} gate={12}",
-                name, _open0, frame1, _baseline, delta, _pauseEdge, menu, _panel0, panel1, ui.Pause.OpenCallMs, ui.Pause.FirstTickMs, still, ok ? "pass" : "fail"));
+            // lane B140: box_hold_ms is what the box took from the two frames (taken out before they were measured, and named here)
+            Debug.Log(string.Format(c, "ffx pc-menu {0}: frame0_ms={1:F3} frame1_ms={2:F3} baseline_ms={3:F3} delta_ms={4:F3} pause_edge_ms={5:F3} menu_ms={6:F3} panel0_ms={7:F3} panel1_ms={8:F3} open_call_ms={9:F3} first_tick_ms={10:F3} still_ms={11:F3} box_hold_ms={12:F3} gate={13} still_raw_ms={14:F3}",
+                name, _open0, frame1, _baseline, delta, _pauseEdge, menu, _panel0, panel1, ui.Pause.OpenCallMs, ui.Pause.FirstTickMs, still, hold, ok ? "pass" : "fail", stillRaw));
             // lane B123: the same two frames as the profiler counts them (main thread less its waits, render thread, GPU)
             var map = ui.Pause.InfoMap;
             Debug.Log(string.Format(c, "ffx pc-menu {0}_threads: work0_ms={1:F3} work1_ms={2:F3} render0_ms={3:F3} render1_ms={4:F3} gpu0_ms={5:F3} gpu1_ms={6:F3} still={7}x{8}",
-                name, _work0, WorkMs, _render0, Ms(_render), _gpu0, Ms(_gpu), map != null ? map.width : 0, map != null ? map.height : 0));
+                name, _work0, WorkMs(m), _render0, Ms(_render), _gpu0, Ms(_gpu), map != null ? map.width : 0, map != null ? map.height : 0));
             _open0 = _panel0 = 0;
         }
 

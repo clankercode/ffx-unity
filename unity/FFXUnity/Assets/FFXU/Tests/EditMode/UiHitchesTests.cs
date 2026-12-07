@@ -39,7 +39,7 @@ namespace FFXU.Tests.EditMode
         public void BugReportMapPictureDoesNotRequestReadbackInTheSameMethodAsDrawStill()
         {
             string source = File.ReadAllText(RuntimeFile(Path.Combine("Debug", "BugReports.cs")));
-            int start = source.IndexOf("private Task<byte[]?>? MapPicture()", StringComparison.Ordinal);
+            int start = source.IndexOf("private Task<KeptPng?>? MapPicture()", StringComparison.Ordinal);
             Assert.That(start, Is.GreaterThan(0), "MapPicture method should exist");
             int next = source.IndexOf("private void ReadMap()", start, StringComparison.Ordinal);
             Assert.That(next, Is.GreaterThan(start), "ReadMap method should follow MapPicture");
@@ -288,8 +288,10 @@ namespace FFXU.Tests.EditMode
                     0, 0, 255, 20,   0, 0, 255, 20,
                 };
                 pixels.CopyFrom(init);
-                byte[] png = System.Threading.Tasks.Task.Run(() => BugReports.PrepareAndEncodePng(pixels, 2, 2, flip: true))
+                using var kept = System.Threading.Tasks.Task.Run(() => BugReports.PrepareAndEncodePng(pixels, 2, 2, flip: true))
                     .GetAwaiter().GetResult();
+                var png = new byte[kept.Length];
+                NativeArray<byte>.Copy(kept.Bytes, png, png.Length);
                 Assert.That(png, Is.Not.Null.And.Length.GreaterThan(8));
                 // PNG magic signature
                 Assert.That(png[0], Is.EqualTo(0x89));

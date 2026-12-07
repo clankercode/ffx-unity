@@ -4,7 +4,9 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading;
 using FFXU.Runtime.Saves;
+using Unity.Collections;
 
 namespace FFXU.Runtime.UI
 {
@@ -259,65 +261,250 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// The last <paramref name="lines"/> lines of a text file, read from its last <paramref name="bytes"/> only (however
-        /// long it has grown; its first, cut line is dropped), or null without the file.
+        /// Lane B140: the log's last lines, read once into memory that is not the managed heap's and written from there
+        /// (<see cref="WriteOnce"/>). Before, the tail was made as strings three times over (the text, its lines, the text
+        /// again): a 1 MB tail put about 10 MB on the managed heap while a report was written, more than all the rest of the
+        /// report together, and so a collection fell into the report's frames on the windowed test box in every run: frames
+        /// of 14-25 ms with the main thread stopped. It is about 130 KB of scratch now. The bytes go as the file has them.
         /// </summary>
-        internal static string? Tail(string? path, int lines, int bytes)
+        internal sealed class LogTail : IDisposable
         {
-            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
-            using var stream = new FileStream(path!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            long length = stream.Length;
-            if (length == 0) return "";
-            var buffer = new byte[Math.Min(length, bytes)];
-            stream.Seek(-buffer.Length, SeekOrigin.End);
-            int read = 0;
-            while (read < buffer.Length)
+            private const int Window = 64 * 1024;
+            private const ulong Basis = 14695981039346656037UL, Prime = 1099511628211UL; // FNV-1a's
+            private readonly NativeArray<byte> _bytes; // the file's last bytes, read once
+            private readonly byte[] _from = new byte[Window], _other = new byte[Window]; // what goes through them, a window at a time
+            private int _size; // how many of the file's bytes were read, and whether the file has more before them
+            private bool _cut;
+            private Line[] _lines = Array.Empty<Line>();
+            private int _count;
+            // per line: the first line that says the same (−1: none before it), and at such a first line: how many lines say it
+            private int[] _firstOf = Array.Empty<int>(), _times = Array.Empty<int>();
+
+            /// <summary>A line of the tail: where it is among the bytes, how long, and a hash of its bytes.</summary>
+            private struct Line { internal int Start, Length; internal ulong Hash; }
+
+            private LogTail(int size) =>
+                _bytes = size == 0 ? default : new NativeArray<byte>(size, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+
+            /// <summary>
+            /// Reads the last <paramref name="bytes"/> of the file and finds its last <paramref name="lines"/> lines, each as
+            /// the file has it (a line feed ends a line and is not part of it, nor is a carriage return just before one).
+            /// Null without the file; an empty file is a tail with nothing in it.
+            /// </summary>
+            internal static LogTail? Read(string? path, int lines, int bytes)
             {
-                int n = stream.Read(buffer, read, buffer.Length - read);
-                if (n <= 0) break;
-                read += n;
+                if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+                using var stream = new FileStream(path!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                long length = stream.Length;
+                int size = (int)Math.Min(length, bytes);
+                var tail = new LogTail(size);
+                try
+                {
+                    tail.Read(stream, length, size);
+                    tail.Find(lines);
+                    return tail;
+                }
+                catch { tail.Dispose(); throw; }
             }
-            string text = Encoding.UTF8.GetString(buffer, 0, read);
-            if (read < length)
+
+            // The file's last bytes, from where they start. The log is being written while it is read: fewer bytes may come.
+            private void Read(FileStream stream, long length, int size)
             {
-                int first = text.IndexOf('\n');
-                text = first < 0 ? "" : text.Substring(first + 1);
+                if (size == 0) return;
+                stream.Seek(length - size, SeekOrigin.Begin);
+                int read = 0;
+                while (read < size)
+                {
+                    int n = stream.Read(_from, 0, Math.Min(Window, size - read));
+                    if (n <= 0) break;
+                    NativeArray<byte>.Copy(_from, 0, _bytes, read, n);
+                    read += n;
+                }
+                _size = read;
+                _cut = read < length;
             }
-            string[] all = text.Replace("\r\n", "\n").Split('\n');
-            int count = all.Length; // the last line ends with a newline: its empty successor is not a line
-            if (count > 0 && all[count - 1].Length == 0) count--;
-            var kept = new List<string>(Math.Min(lines, count));
-            for (int i = Math.Max(0, count - lines); i < count; i++) kept.Add(all[i]);
-            return kept.Count == 0 ? "" : string.Join("\n", kept) + "\n";
+
+            /// <summary>Where the tail's lines are: after its first, cut, line, the last <paramref name="lines"/> of the file's.</summary>
+            private void Find(int lines)
+            {
+                int start = 0, size = _size;
+                if (_cut)
+                {
+                    // the window cut the first line: it is dropped, to the line feed after it (there is none: nothing is kept)
+                    start = size;
+                    for (int at = 0; at < size && start == size; at += Window)
+                    {
+                        Bring(at, out int n);
+                        for (int i = 0; i < n; i++) if (_from[i] == (byte)'\n') { start = at + i + 1; break; }
+                    }
+                }
+                // how many lines are left, and so how many of their first ones are not kept
+                int feeds = 0;
+                for (int at = start; at < size; at += Window)
+                {
+                    Bring(at, out int n);
+                    for (int i = 0; i < n; i++) if (_from[i] == (byte)'\n') feeds++;
+                }
+                int all = feeds + (size > start && _bytes[size - 1] != (byte)'\n' ? 1 : 0); // a last line without its line feed
+                int skip = Math.Max(0, all - lines);
+                _lines = new Line[Math.Min(all, lines)];
+                int count = 0, lineStart = start;
+                ulong hash = Basis, beforeLast = Basis;
+                bool carriage = false;
+                for (int at = start; at < size; at += Window)
+                {
+                    Bring(at, out int n);
+                    for (int i = 0; i < n; i++)
+                    {
+                        byte b = _from[i];
+                        if (b == (byte)'\n')
+                        {
+                            if (skip > 0) skip--;
+                            else if (count < _lines.Length)
+                                _lines[count++] = new Line { Start = lineStart, Length = at + i - lineStart - (carriage ? 1 : 0), Hash = carriage ? beforeLast : hash };
+                            lineStart = at + i + 1;
+                            hash = Basis;
+                            carriage = false;
+                        }
+                        else
+                        {
+                            beforeLast = hash; // the line's hash without its last byte, for a carriage return that ends it
+                            hash = (hash ^ b) * Prime;
+                            carriage = b == (byte)'\r';
+                        }
+                    }
+                }
+                if (size > lineStart && skip == 0 && count < _lines.Length)
+                    _lines[count++] = new Line { Start = lineStart, Length = size - lineStart, Hash = hash };
+                _count = count;
+                // which lines say the same thing: by their hash, and when those are equal, by their bytes
+                _firstOf = new int[count];
+                _times = new int[count];
+                int width = 16; // the table's: a power of two, with room for twice the lines
+                while (width < count * 2) width *= 2;
+                var table = new int[width];
+                int mask = width - 1;
+                for (int i = 0; i < table.Length; i++) table[i] = -1;
+                for (int i = 0; i < count; i++)
+                {
+                    _firstOf[i] = -1;
+                    _times[i] = 1;
+                    if (_lines[i].Length == 0) continue;
+                    int slot = (int)(_lines[i].Hash & (ulong)mask);
+                    while (table[slot] >= 0)
+                    {
+                        if (Same(_lines[table[slot]], _lines[i])) { _firstOf[i] = table[slot]; _times[table[slot]]++; break; }
+                        slot = (slot + 1) & mask;
+                    }
+                    if (table[slot] < 0) table[slot] = i;
+                }
+            }
+
+            /// <summary>A window of the bytes from <paramref name="at"/>: to the window's end or to the last byte.</summary>
+            private void Bring(int at, out int n)
+            {
+                n = Math.Min(Window, _size - at);
+                NativeArray<byte>.Copy(_bytes, at, _from, 0, n);
+            }
+
+            /// <summary>Whether two lines have the same bytes: two windows at a time, so that a long line needs no buffer of its own.</summary>
+            private bool Same(Line a, Line b)
+            {
+                if (a.Length != b.Length) return false;
+                for (int at = 0; at < a.Length; at += Window)
+                {
+                    int n = Math.Min(Window, a.Length - at);
+                    NativeArray<byte>.Copy(_bytes, a.Start + at, _from, 0, n);
+                    NativeArray<byte>.Copy(_bytes, b.Start + at, _other, 0, n);
+                    for (int i = 0; i < n; i++) if (_from[i] != _other[i]) return false;
+                }
+                return true;
+            }
+
+            /// <summary>
+            /// The tail with every line that comes <paramref name="repeat"/> times or more said once, where it first comes, with
+            /// how many more times it came (" ... 379 more times"): one warning the engine logs each frame would otherwise be
+            /// the whole tail (the shadows log one 1,300 times in a run's first seconds). The other lines keep their order,
+            /// and an empty line is left out. Each is followed by a line feed, as it was written before.
+            /// </summary>
+            internal void WriteOnce(Stream into, int repeat)
+            {
+                for (int i = 0; i < _count; i++)
+                {
+                    var line = _lines[i];
+                    if (line.Length == 0) continue;
+                    int first = _firstOf[i] < 0 ? i : _firstOf[i];
+                    if (_times[first] >= repeat && first != i) continue; // it was said at its first
+                    Write(into, line.Start, line.Length);
+                    if (_times[first] >= repeat)
+                    {
+                        byte[] more = Encoding.ASCII.GetBytes(" ... " + (_times[first] - 1).ToString("N0", CultureInfo.InvariantCulture) + " more times");
+                        into.Write(more, 0, more.Length);
+                    }
+                    into.WriteByte((byte)'\n');
+                }
+            }
+
+            private void Write(Stream into, int start, int length)
+            {
+                for (int at = 0; at < length; at += Window)
+                {
+                    int n = Math.Min(Window, length - at);
+                    NativeArray<byte>.Copy(_bytes, start + at, _from, 0, n);
+                    into.Write(_from, 0, n);
+                }
+            }
+
+            public void Dispose()
+            {
+                if (_bytes.IsCreated) _bytes.Dispose();
+            }
         }
 
         /// <summary>
-        /// The tail with every line that comes <paramref name="repeat"/> times or more in it said once, where it first comes, with
-        /// how many more times it came (" ... 379 more times"): one warning the engine logs each frame would otherwise be the whole
-        /// tail (the shadows log one 1,300 times in a run's first seconds). The other lines keep their order.
+        /// Lane B140: a report's picture between its encoding and its writing, in memory that is not the managed heap's.
+        /// A 1920×1080 picture's PNG is 3.8 MB: as a managed array it was the larger half of what a report put on the heap
+        /// inside its own frames, and with the log's tail (<see cref="LogTail"/>) it brought the collector into them. The one
+        /// who holds it disposes it: <c>BugReports</c> does when the report is written or cancelled, or when a picture comes
+        /// too late to be written.
         /// </summary>
-        internal static string Once(string tail, int repeat)
+        internal sealed class KeptPng : IDisposable
         {
-            string[] lines = tail.Split('\n');
-            var counts = new Dictionary<string, int>();
-            foreach (string line in lines)
+            private NativeArray<byte> _bytes;
+            private int _disposed;
+
+            /// <summary>Takes the array over: it is this picture's now, and is disposed with it.</summary>
+            internal KeptPng(NativeArray<byte> bytes) => _bytes = bytes;
+
+            /// <summary>A picture given as bytes (the checks'): the same picture in the same memory.</summary>
+            internal static KeptPng Of(byte[] bytes)
             {
-                if (line.Length == 0) continue;
-                counts.TryGetValue(line, out int n);
-                counts[line] = n + 1;
+                var copy = new NativeArray<byte>(bytes.Length, Allocator.Persistent);
+                copy.CopyFrom(bytes);
+                return new KeptPng(copy);
             }
-            var said = new Dictionary<string, int>();
-            var b = new StringBuilder(tail.Length + 128);
-            foreach (string line in lines)
+
+            internal int Length => _bytes.Length;
+            internal NativeArray<byte> Bytes => _bytes;
+
+            /// <summary>Writes the picture to a new file, 64 KB at a time: nothing as large as it is on the managed heap.</summary>
+            internal void WriteTo(string path)
             {
-                if (line.Length == 0) continue;
-                if (counts[line] < repeat) { b.Append(line).Append('\n'); continue; }
-                said.TryGetValue(line, out int before);
-                said[line] = before + 1;
-                if (before == 0)
-                    b.Append(line).Append(" ... ").Append((counts[line] - 1).ToString("N0", CultureInfo.InvariantCulture)).Append(" more times\n");
+                using var file = new FileStream(path, FileMode.Create, FileAccess.Write);
+                var window = new byte[64 * 1024];
+                for (int at = 0; at < _bytes.Length; at += window.Length)
+                {
+                    int n = Math.Min(window.Length, _bytes.Length - at);
+                    NativeArray<byte>.Copy(_bytes, at, window, 0, n);
+                    file.Write(window, 0, n);
+                }
             }
-            return b.ToString();
+
+            /// <summary>Once, whoever calls it: a picture is dropped on more than one road (written, cancelled, too late).</summary>
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref _disposed, 1) == 0 && _bytes.IsCreated) _bytes.Dispose();
+            }
         }
 
         /// <summary>
@@ -326,7 +513,7 @@ namespace FFXU.Runtime.UI
         /// file was written, else why one of the report's own files could not be (a copy that vanished is only left out).
         /// </summary>
         internal static string? Write(string folder, BugReportData d, IReadOnlyList<(string Subfolder, string Path)> copies,
-            byte[]? screenshot, string? logPath, byte[]? map)
+            KeptPng? screenshot, string? logPath, KeptPng? map)
         {
             var files = d.Files;
             try
@@ -341,14 +528,22 @@ namespace FFXU.Runtime.UI
                     File.Copy(path, Path.Combine(to, name), true);
                     files.Add($"`{subfolder}/{name}`");
                 }
-                if (map != null) { File.WriteAllBytes(Path.Combine(folder, MapFile), map); files.Add(MapLine); }
+                if (map != null) { map.WriteTo(Path.Combine(folder, MapFile)); files.Add(MapLine); }
                 else files.Add("no map picture: " + d.MapMissing);
                 if (d.Snapshot.Length != 0) { File.WriteAllText(Path.Combine(folder, SnapshotFile), d.Snapshot); files.Add(SnapshotLine); }
-                string? tail = Tail(logPath, TailLines, TailBytes) is { } text ? Once(text, TailRepeat) : null;
-                if (tail != null) { File.WriteAllText(Path.Combine(folder, LogTailFile), tail); files.Add(LogLine); }
+                // the tail is read where it is kept and written from there: it is never a string
+                using (var tail = LogTail.Read(logPath, TailLines, TailBytes))
+                {
+                    if (tail != null)
+                    {
+                        using var file = new FileStream(Path.Combine(folder, LogTailFile), FileMode.Create, FileAccess.Write);
+                        tail.WriteOnce(file, TailRepeat);
+                        files.Add(LogLine);
+                    }
+                }
                 if (screenshot != null)
                 {
-                    File.WriteAllBytes(Path.Combine(folder, ScreenshotFile), screenshot);
+                    screenshot.WriteTo(Path.Combine(folder, ScreenshotFile));
                     files.Add(d.ScreenshotBlank ? DarkScreenshotLine : ScreenshotLine);
                 }
                 else files.Add("no screenshot: the player's capture of the frame did not arrive");
