@@ -360,6 +360,56 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+        [Test]
+        public void SyncTexturesSyncCutsAndMapPanGuardKeepPlanesInStep()
+        {
+            var objects = new List<Object>();
+            var flat0 = Flat("scene0layer0", 0, objects);
+            var texA = new Texture2D(2, 2);
+            var texB = new Texture2D(2, 2);
+            objects.Add(texA); objects.Add(texB);
+            flat0.Renderer.sharedMaterial.SetTexture("_Tex", texA);
+            var room = new RebuiltRoom("/map/test/test01/", 263, new[] { flat0 }, () => Json);
+            try
+            {
+                var s = new Snapshot();
+                s.World.Map = 263; s.Camera.Valid = true; s.Camera.Squeezed = true; s.Layers.Valid = true;
+                var frame = FrameOf(RoomGameData.Parse(Json, 263)!.Cameras[0]);
+                RebuiltRoom.BuildBudgetMs = 1000;
+                double end = Time.realtimeSinceStartupAsDouble + 10;
+                while (!room.Built && Time.realtimeSinceStartupAsDouble < end) { room.Tick(s, frame, null, false, 65536f); if (room.Loading) Thread.Sleep(5); }
+                room.Tick(s, frame, null, false, 65536f);
+                room.Follow(flat0.Renderer, true);
+                var plane = room.PlaneOf(flat0.Renderer)!;
+                Assert.That(plane.sharedMaterial.GetTexture("_Tex"), Is.SameAs(texA));
+                // animated texture swap picked up by SyncTextures
+                flat0.Renderer.sharedMaterial.SetTexture("_Tex", texB);
+                room.SyncTextures();
+                Assert.That(plane.sharedMaterial.GetTexture("_Tex"), Is.SameAs(texB));
+                // alpha cut update picked up by SyncCuts
+                flat0.Renderer.sharedMaterial.SetFloat("_AlphaThreshold", 0.5f);
+                room.SyncCuts();
+                Assert.That(plane.sharedMaterial.GetFloat("_AlphaThreshold"), Is.EqualTo(0.5f).Within(1e-5f));
+                // texture change while hidden (e.g. Classic F7 or MapPartHide) is picked up on re-show
+                room.Tick(s, frame, null, true, 65536f);
+                flat0.Renderer.sharedMaterial.SetTexture("_Tex", texA);
+                room.Tick(s, frame, null, false, 65536f);
+                room.Follow(flat0.Renderer, true);
+                Assert.That(plane.enabled);
+                Assert.That(plane.sharedMaterial.GetTexture("_Tex"), Is.SameAs(texA));
+                // MapPan drift falls back to flat so misaligned planes are never drawn
+                s.Camera.MapPan = 0.23f;
+                room.Tick(s, frame, null, false, 65536f);
+                Assert.That(room.Drawing, Is.False);
+            }
+            finally
+            {
+                RebuiltRoom.BuildBudgetMs = 1.0;
+                room.Dispose();
+                foreach (var o in objects) if (o != null) Object.DestroyImmediate(o);
+            }
+        }
+
         private static GameStateView.CameraFrame FrameOf(SceneCameraData sc) =>
             new GameStateView.CameraFrame(new Transform3D(new Basis(RoomProjector.LookAt(sc.Eye, sc.Target, sc.Up)), sc.Eye),
                 sc.VerticalFov, 65536f, 4f / 3f, true, Vector2.zero, 0, .33333337f);

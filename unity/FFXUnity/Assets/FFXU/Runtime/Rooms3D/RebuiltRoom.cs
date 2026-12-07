@@ -60,14 +60,19 @@ namespace FFXU.Runtime.Rooms3D
             public MeshRenderer Renderer = null!;
             public Mesh Mesh = null!;
             public Material[] Materials = Array.Empty<Material>();
-            /// <summary>The flat renderer's materials at build time (read each frame for the picture and the cut).</summary>
+            /// <summary>The flat renderer's materials at build time (synced on show, animation ticks, and map changes).</summary>
             public Material?[] FlatMaterials = Array.Empty<Material?>();
+            public Texture?[] Textures = Array.Empty<Texture?>();
+            public float[] Cuts = Array.Empty<float>();
             public int FlatLayer;
+            public bool Shown;
             /// <summary>Content's own mesh (the dressing hook): its picture projected from the scene camera by rectangle.</summary>
             public bool Dressed;
         }
 
         private readonly List<Plane> _planes = new List<Plane>();
+        private readonly Dictionary<Renderer, Plane> _byFlat = new Dictionary<Renderer, Plane>();
+        private readonly Dictionary<int, Quaternion> _sceneRotations = new Dictionary<int, Quaternion>();
         private readonly Dictionary<int, (GameObject Go, Mesh Mesh, MeshRenderer Renderer)> _floors =
             new Dictionary<int, (GameObject, Mesh, MeshRenderer)>();
         private readonly HashSet<int> _floorsTried = new HashSet<int>();
@@ -109,11 +114,7 @@ namespace FFXU.Runtime.Rooms3D
         /// <summary>The game data are still being read (tests wait on it).</summary>
         internal bool Loading => _loading != null && !_loading.IsCompleted;
         /// <summary>The plane made for a flat layer's renderer (tests), or null.</summary>
-        internal MeshRenderer? PlaneOf(Renderer flat)
-        {
-            foreach (var p in _planes) if (p.Flat.Renderer == flat) return p.Renderer;
-            return null;
-        }
+        internal MeshRenderer? PlaneOf(Renderer flat) => _byFlat.TryGetValue(flat, out var p) ? p.Renderer : null;
         /// <summary>The floor drawn for a 2D scene (tests), or null.</summary>
         internal MeshRenderer? FloorOf(int scene) => _floors.TryGetValue(scene, out var f) ? f.Renderer : null;
 
@@ -153,6 +154,9 @@ namespace FFXU.Runtime.Rooms3D
                     return;
                 }
                 _loading = null;
+                _sceneRotations.Clear();
+                foreach (var kv in _data.Cameras)
+                    _sceneRotations[kv.Key] = RoomProjector.LookAt(kv.Value.Eye, kv.Value.Target, kv.Value.Up);
                 _squeezed = s.Camera.Squeezed;
                 _mapPan = s.Camera.MapPan;
                 _farMax = far * .99f;
@@ -168,36 +172,68 @@ namespace FFXU.Runtime.Rooms3D
             if (ForceFlat) { SetDrawing(false, "flat forced (a check)"); return; }
             int scene = s.Layers.Valid ? s.Layers.Scene : 0;
             if (_data == null || !_data.Cameras.TryGetValue(scene, out var sc)) { SetDrawing(false, $"no camera for scene {scene}"); return; }
-            if (s.Camera.Squeezed != _squeezed) { SetDrawing(false, "the window's squeeze changed"); return; }
+            if (s.Camera.Squeezed != _squeezed || Mathf.Abs(s.Camera.MapPan - _mapPan) > 1e-4f)
+            { SetDrawing(false, "the window's squeeze or pan changed"); return; }
             // the planes were made with the scene camera: from any other view they would not be the painting
-            var d = RoomGeometry.Difference(c.Transform.Origin, c.Transform.Rotation, c.FovY, sc);
+            var rot = _sceneRotations.TryGetValue(scene, out var cached) ? cached : RoomProjector.LookAt(sc.Eye, sc.Target, sc.Up);
+            var d = (Vector3.Distance(c.Transform.Origin, sc.Eye), Quaternion.Angle(c.Transform.Rotation, rot),
+                Mathf.Abs(c.FovY - sc.VerticalFov) * Mathf.Rad2Deg);
             LastDifference = d;
             if (!RoomGeometry.Matches(d)) { SetDrawing(false, "the game's camera is not the scene's"); return; }
             if (scene != Scene) ShowScene(scene);
             SetDrawing(true, "");
         }
 
-        /// <summary>The plane of each flat layer follows the flat one's shown flag and picture (texture animations).</summary>
+        /// <summary>The plane of each flat layer follows the flat one's shown flag (O(1), zero C++ material reads at rest).</summary>
         public void Follow(Renderer flat, bool on)
         {
+            if (!_byFlat.TryGetValue(flat, out var p)) return;
+            bool show = on && _drawing;
+            if (p.Shown == show) return;
+            p.Shown = show;
+            if (p.Renderer != null) p.Renderer.enabled = show;
+            if (show) SyncPlane(p, syncCut: true);
+        }
+
+        /// <summary>Syncs animated textures on visible planes right after <see cref="TextureAnimations.Tick"/>.</summary>
+        public void SyncTextures()
+        {
+            if (!_drawing) return;
             for (int i = 0; i < _planes.Count; i++)
             {
                 var p = _planes[i];
-                if (p.Flat.Renderer != flat) continue;
-                bool show = on && _drawing;
-                if (p.Renderer.enabled != show) p.Renderer.enabled = show;
-                if (!show) return;
-                var mats = p.FlatMaterials;
-                for (int k = 0; k < p.Materials.Length && k < mats.Length; k++)
+                if (p.Shown) SyncPlane(p, syncCut: false);
+            }
+        }
+
+        /// <summary>Syncs alpha cut thresholds after <see cref="ClassicMaterials.LayerPass"/> updates a room's map pass.</summary>
+        public void SyncCuts()
+        {
+            for (int i = 0; i < _planes.Count; i++) SyncPlane(_planes[i], syncCut: true);
+        }
+
+        private static void SyncPlane(Plane p, bool syncCut)
+        {
+            var mats = p.FlatMaterials;
+            for (int k = 0; k < p.Materials.Length && k < mats.Length; k++)
+            {
+                var src = mats[k];
+                if (src == null) continue;
+                var tex = src.GetTexture(TexId);
+                if (!ReferenceEquals(p.Textures[k], tex))
                 {
-                    var src = mats[k];
-                    if (src == null) continue;
-                    var tex = src.GetTexture(TexId);
-                    if (p.Materials[k].GetTexture(TexId) != tex) p.Materials[k].SetTexture(TexId, tex);
-                    float cut = src.GetFloat(AlphaId);
-                    if (p.Materials[k].GetFloat(AlphaId) != cut) p.Materials[k].SetFloat(AlphaId, cut);
+                    p.Textures[k] = tex;
+                    p.Materials[k].SetTexture(TexId, tex);
                 }
-                return;
+                if (syncCut)
+                {
+                    float cut = src.GetFloat(AlphaId);
+                    if (p.Cuts[k] != cut)
+                    {
+                        p.Cuts[k] = cut;
+                        p.Materials[k].SetFloat(AlphaId, cut);
+                    }
+                }
             }
         }
 
@@ -205,9 +241,8 @@ namespace FFXU.Runtime.Rooms3D
         public void Order(IReadOnlyList<Renderer> farFirst)
         {
             for (int i = 0; i < farFirst.Count; i++)
-                foreach (var p in _planes)
-                    if (p.Flat.Renderer == farFirst[i])
-                        foreach (var m in p.Materials) m.renderQueue = PlaneQueue + i;
+                if (_byFlat.TryGetValue(farFirst[i], out var p))
+                    foreach (var m in p.Materials) m.renderQueue = PlaneQueue + i;
         }
 
         private void SetDrawing(bool on, string why)
@@ -217,7 +252,11 @@ namespace FFXU.Runtime.Rooms3D
             _drawing = on;
             foreach (var p in _planes)
             {
-                if (!on && p.Renderer != null) p.Renderer.enabled = false;
+                if (!on)
+                {
+                    p.Shown = false;
+                    if (p.Renderer != null) p.Renderer.enabled = false;
+                }
                 // the flat renderers leave the camera's sight while the planes draw (the side fill still captures them)
                 if (p.Flat.Renderer != null) p.Flat.Renderer.gameObject.layer = on ? FlatLayer : p.FlatLayer;
             }
@@ -248,7 +287,7 @@ namespace FFXU.Runtime.Rooms3D
                 if (!_data.Cameras.TryGetValue(src.Scene, out var cam)) continue;
                 var projector = RoomProjector.For(cam, _squeezed, _mapPan);
                 var plane = MakePlane(src, projector);
-                if (plane != null) _planes.Add(plane);
+                if (plane != null) { _planes.Add(plane); _byFlat[src.Renderer] = plane; }
             }
             if (_pending.Count == 0 && _data != null)
             {
@@ -331,19 +370,25 @@ namespace FFXU.Runtime.Rooms3D
             renderer.enabled = false;
             var flats = src.Renderer.sharedMaterials;
             var mats = new Material[flats.Length];
+            var textures = new Texture?[flats.Length];
+            var cuts = new float[flats.Length];
             for (int k = 0; k < flats.Length; k++)
             {
                 var flat = flats[k];
                 var m = new Material(_projected) { name = "rebuilt " + (flat != null ? flat.name : "layer") };
                 if (flat != null)
                 {
-                    m.SetTexture(TexId, flat.GetTexture(TexId));
+                    var tex = flat.GetTexture(TexId);
+                    float cut = flat.GetFloat(AlphaId);
+                    textures[k] = tex;
+                    cuts[k] = cut;
+                    m.SetTexture(TexId, tex);
                     m.SetVector(ColourId, flat.GetVector(ColourId));
                     m.SetVector(VertexColourId, Vector4.one);
                     m.SetFloat(SrcId, flat.GetFloat(SrcId));
                     m.SetFloat(DstId, flat.GetFloat(DstId));
                     m.SetFloat(ZWriteId, flat.GetFloat(ZWriteId));
-                    m.SetFloat(AlphaId, flat.GetFloat(AlphaId));
+                    m.SetFloat(AlphaId, cut);
                 }
                 m.SetFloat(CullId, (float)CullMode.Off);
                 m.SetFloat(ZTestId, (float)CompareFunction.LessEqual);
@@ -359,7 +404,7 @@ namespace FFXU.Runtime.Rooms3D
             }
             renderer.sharedMaterials = mats;
             return new Plane { Flat = src, Go = go, Renderer = renderer, Mesh = built, Materials = mats, FlatMaterials = flats,
-                FlatLayer = src.Renderer.gameObject.layer, Dressed = dressed };
+                Textures = textures, Cuts = cuts, FlatLayer = src.Renderer.gameObject.layer, Dressed = dressed };
         }
 
         private void MakeFloor(int scene, WalkPage page)
@@ -409,6 +454,8 @@ namespace FFXU.Runtime.Rooms3D
                 Kill(p.Mesh);
             }
             _planes.Clear();
+            _byFlat.Clear();
+            _sceneRotations.Clear();
             foreach (var f in _floors.Values) Kill(f.Mesh);
             _floors.Clear();
             _floorsTried.Clear();
