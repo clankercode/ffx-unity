@@ -112,4 +112,66 @@ mod tests {
         let msg = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().into_owned();
         assert!(msg.contains("request json"), "{msg}");
     }
+
+    /// Every mutating op through `ffxu_editor_call` refuses escapes in table/document names, empty
+    /// mods_dir, a mods_dir inside the game folder, and symlinked editor-mod folders. Needs the game.
+    #[test]
+    fn editor_call_refuses_path_escapes_and_null_mods_dir() {
+        let Some(game_dir) = crate::test_support::game_dir("abi::editors::editor_call_refuses_path_escapes_and_null_mods_dir") else {
+            return;
+        };
+        let root = std::env::temp_dir().join(format!("ffxu-abi-editors-escape-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mods = root.join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+
+        // Empty mods_dir refused on mutating ops (never writes ./ffxu-editor in CWD)
+        for req in [
+            json!({"op": "kernel.save", "table": "item", "id": 0, "changes": {"power": 10}}),
+            json!({"op": "kernel.revert", "table": "item", "id": 0}),
+            json!({"op": "kernel.revert_table", "table": "item"}),
+            json!({"op": "text.save", "id": "scene:bsil0000", "changes": [{"key": "0", "text": "hi"}]}),
+            json!({"op": "text.revert", "id": "scene:bsil0000", "key": ""}),
+            json!({"op": "mod.revert_all"}),
+        ] {
+            assert!(dispatch(&game_dir, Path::new(""), "en", &req).is_err(), "empty mods_dir must fail: {req}");
+        }
+
+        // Escape attempts in table / document names refused
+        for bad in ["../item", "/etc/passwd", "item\\..\\x", "C:item", "item\0", "item/sub"] {
+            assert!(dispatch(&game_dir, &mods, "en", &json!({"op": "kernel.save", "table": bad, "id": 0, "changes": {"power": 10}})).is_err());
+            assert!(dispatch(&game_dir, &mods, "en", &json!({"op": "kernel.revert_table", "table": bad})).is_err());
+        }
+        for bad in [
+            "scene:../etc",
+            "scene:/etc/passwd",
+            "scene:a\\b",
+            "scene:a\0b",
+            "battle:../x",
+            "kernel:../item",
+            "menu:../x",
+            "macro:../x",
+        ] {
+            assert!(dispatch(&game_dir, &mods, "en", &json!({"op": "text.save", "id": bad, "changes": []})).is_err());
+            assert!(dispatch(&game_dir, &mods, "en", &json!({"op": "text.revert", "id": bad, "key": ""})).is_err());
+        }
+
+        // Writing into game_dir refused
+        assert!(dispatch(&game_dir, &game_dir, "en", &json!({"op": "kernel.save", "table": "item", "id": 0, "changes": {"power": 10}})).is_err());
+
+        // Symlinked subdir under ffxu-editor/files/ refused on save & revert
+        #[cfg(unix)]
+        {
+            let outside = root.join("outside");
+            std::fs::create_dir_all(&outside).unwrap();
+            let files_dir = editor_mod::editor_files_dir(&mods);
+            std::fs::create_dir_all(&files_dir).unwrap();
+            std::os::unix::fs::symlink(&outside, files_dir.join("ffx_ps2")).unwrap();
+            assert!(dispatch(&game_dir, &mods, "en", &json!({"op": "kernel.save", "table": "item", "id": 0, "changes": {"power": 10}})).is_err());
+            assert!(dispatch(&game_dir, &mods, "en", &json!({"op": "kernel.revert_table", "table": "item"})).is_err());
+            assert!(std::fs::read_dir(&outside).unwrap().next().is_none(), "nothing written outside");
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

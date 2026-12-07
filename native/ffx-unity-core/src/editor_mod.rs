@@ -162,11 +162,15 @@ impl GameData {
     /// archive's.
     ///
     /// # Errors
-    /// Fails when neither has it.
+    /// Fails when neither has it, or when the editor mod path is invalid or symlinked.
     pub fn read(&self, mods_dir: Option<&Path>, path: &str) -> Result<Vec<u8>, String> {
-        if let Some(mods) = mods_dir {
-            let candidate = editor_files_dir(mods).join(safe_relative(path)?);
-            if candidate.is_file() {
+        if let Some(mods) = mods_dir.filter(|p| !p.as_os_str().is_empty()) {
+            let rel = safe_relative(path)?;
+            let mod_dir = editor_mod_dir(mods);
+            refuse_if_symlink(&mod_dir)?;
+            let files_dir = editor_files_dir(mods);
+            let candidate = check_no_symlinks_on_path(&files_dir, &rel)?;
+            if std::fs::symlink_metadata(&candidate).is_ok_and(|m| m.is_file()) {
                 return std::fs::read(&candidate).map_err(|e| format!("reading {}: {e}", candidate.display()));
             }
         }
@@ -183,16 +187,58 @@ pub fn read_archive(archive: &Archive, path: &str) -> Result<Vec<u8>, String> {
     archive.read(entry).map_err(|e| format!("reading {path}: {e}"))
 }
 
-/// An archive path as a relative path; refuses `..`, roots and drive letters.
+/// An archive path as a relative path; refuses `..`, `.`, roots, drive letters, backslashes, NUL
+/// bytes and empty segments.
 ///
 /// # Errors
-/// Fails on anything but plain parts.
+/// Fails on anything but plain `/`-separated relative segments.
 pub fn safe_relative(path: &str) -> Result<PathBuf, String> {
-    let rel = PathBuf::from(path);
-    if path.is_empty() || rel.components().any(|c| !matches!(c, Component::Normal(_))) {
+    if path.is_empty()
+        || path.contains('\0')
+        || path.contains('\\')
+        || path.contains(':')
+        || path.starts_with('/')
+        || path.ends_with('/')
+    {
+        return Err(format!("not a plain relative path: {path}"));
+    }
+    let mut rel = PathBuf::new();
+    for seg in path.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return Err(format!("not a plain relative path: {path}"));
+        }
+        rel.push(seg);
+    }
+    if rel.as_os_str().is_empty() || rel.components().any(|c| !matches!(c, Component::Normal(_))) {
         return Err(format!("not a plain relative path: {path}"));
     }
     Ok(rel)
+}
+
+fn require_mods_dir(mods_dir: &Path) -> Result<&Path, String> {
+    if mods_dir.as_os_str().is_empty() {
+        return Err("mods folder is empty".into());
+    }
+    Ok(mods_dir)
+}
+
+fn refuse_if_symlink(path: &Path) -> Result<(), String> {
+    if std::fs::symlink_metadata(path).is_ok_and(|md| md.file_type().is_symlink()) {
+        return Err(format!("refusing symbolic link: {}", path.display()));
+    }
+    Ok(())
+}
+
+/// Joins `rel` onto `base`, refusing if `base` or any existing component down to the target is a
+/// symbolic link.
+fn check_no_symlinks_on_path(base: &Path, rel: &Path) -> Result<PathBuf, String> {
+    refuse_if_symlink(base)?;
+    let mut cur = base.to_path_buf();
+    for comp in rel.components() {
+        cur.push(comp);
+        refuse_if_symlink(&cur)?;
+    }
+    Ok(cur)
 }
 
 /// The editor mod's folder (`<mods_dir>/ffxu-editor`).
@@ -210,13 +256,31 @@ pub fn editor_files_dir(mods_dir: &Path) -> PathBuf {
 /// Whether the editor mod holds its own copy of `path`.
 #[must_use]
 pub fn is_modified(mods_dir: &Path, path: &str) -> bool {
-    safe_relative(path).is_ok_and(|rel| editor_files_dir(mods_dir).join(rel).is_file())
+    if mods_dir.as_os_str().is_empty() {
+        return false;
+    }
+    let Ok(rel) = safe_relative(path) else {
+        return false;
+    };
+    let mod_dir = editor_mod_dir(mods_dir);
+    if refuse_if_symlink(&mod_dir).is_err() {
+        return false;
+    }
+    check_no_symlinks_on_path(&editor_files_dir(mods_dir), &rel)
+        .is_ok_and(|p| std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_file()))
 }
 
 /// The editor mod's folder for reads: `Some(mods_dir)` once the mod has files.
 #[must_use]
 pub fn overlay(mods_dir: &Path) -> Option<&Path> {
-    editor_files_dir(mods_dir).is_dir().then_some(mods_dir)
+    if mods_dir.as_os_str().is_empty() {
+        return None;
+    }
+    let mod_dir = editor_mod_dir(mods_dir);
+    let files_dir = editor_files_dir(mods_dir);
+    (std::fs::symlink_metadata(&mod_dir).is_ok_and(|m| m.is_dir())
+        && std::fs::symlink_metadata(&files_dir).is_ok_and(|m| m.is_dir()))
+    .then_some(mods_dir)
 }
 
 fn canonical_or_ancestor(path: &Path) -> PathBuf {
@@ -232,19 +296,32 @@ fn canonical_or_ancestor(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-/// Creates `<mods_dir>/ffxu-editor/files` and `mod.toml` on first save; refuses a mods folder
-/// inside the game folder.
-fn ensure_editor_mod(mods_dir: &Path, game_dir: &Path) -> Result<PathBuf, String> {
-    let mod_dir = editor_mod_dir(mods_dir);
-    if canonical_or_ancestor(&mod_dir).starts_with(canonical_or_ancestor(game_dir)) {
+fn check_not_in_game_dir(path: &Path, game_dir: &Path) -> Result<(), String> {
+    if canonical_or_ancestor(path).starts_with(canonical_or_ancestor(game_dir)) {
         return Err("refusing to write the editor mod inside the game folder".into());
     }
+    Ok(())
+}
+
+/// Creates `<mods_dir>/ffxu-editor/files` and `mod.toml` on first save; refuses an empty mods
+/// folder, symbolic links, or a mods folder inside the game folder.
+fn ensure_editor_mod(mods_dir: &Path, game_dir: &Path) -> Result<PathBuf, String> {
+    require_mods_dir(mods_dir)?;
+    let mod_dir = editor_mod_dir(mods_dir);
+    refuse_if_symlink(&mod_dir)?;
+    check_not_in_game_dir(&mod_dir, game_dir)?;
     let files_dir = mod_dir.join("files");
+    refuse_if_symlink(&files_dir)?;
+    check_not_in_game_dir(&files_dir, game_dir)?;
     std::fs::create_dir_all(&files_dir).map_err(|e| format!("creating {}: {e}", files_dir.display()))?;
+    refuse_if_symlink(&mod_dir)?;
+    refuse_if_symlink(&files_dir)?;
+    check_not_in_game_dir(&files_dir, game_dir)?;
     let manifest = mod_dir.join("mod.toml");
-    if !manifest.is_file() {
-        let toml = "id = \"ffxu-editor\"\nname = \"FFXU Editor\"\nversion = \"1.0.0\"\napi = 2\nenabled = true\n";
-        std::fs::write(&manifest, toml).map_err(|e| format!("writing {}: {e}", manifest.display()))?;
+    refuse_if_symlink(&manifest)?;
+    if !std::fs::symlink_metadata(&manifest).is_ok_and(|m| m.is_file()) {
+        let toml = b"id = \"ffxu-editor\"\nname = \"FFXU Editor\"\nversion = \"1.0.0\"\napi = 2\nenabled = true\n";
+        write_atomically(&manifest, toml)?;
     }
     Ok(files_dir)
 }
@@ -252,15 +329,32 @@ fn ensure_editor_mod(mods_dir: &Path, game_dir: &Path) -> Result<PathBuf, String
 /// Writes `bytes` to a temporary file beside `dest` and renames it over `dest`. The game's file
 /// thread may open or size `dest` through the live overlay at any moment: an in-place write
 /// (truncate, then write) would let it read an empty or half-written file, while a rename swaps
-/// the whole file at once (a handle already open keeps the old file).
+/// the whole file at once (a handle already open keeps the old file). Refuses symbolic links at
+/// `dest` or the temporary path.
 ///
 /// # Errors
-/// Fails when the temporary file can't be written or renamed.
+/// Fails when `dest` or the temporary file is a symbolic link, or can't be written or renamed.
 pub fn write_atomically(dest: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write as _;
+    refuse_if_symlink(dest)?;
     let mut tmp_name = dest.file_name().unwrap_or_default().to_os_string();
     tmp_name.push(".ffxu-tmp");
     let tmp = dest.with_file_name(tmp_name);
-    std::fs::write(&tmp, bytes).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
+    refuse_if_symlink(&tmp)?;
+    if std::fs::symlink_metadata(&tmp).is_ok_and(|m| m.is_file()) {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .map_err(|e| format!("creating {}: {e}", tmp.display()))?;
+    if let Err(e) = file.write_all(bytes) {
+        drop(file);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("writing {}: {e}", tmp.display()));
+    }
+    drop(file);
     std::fs::rename(&tmp, dest).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("replacing {}: {e}", dest.display())
@@ -288,16 +382,32 @@ impl Saved {
 /// load on.
 ///
 /// # Errors
-/// Fails on a path that is not plain, a mods folder in the game folder, or a failed write.
+/// Fails on a path that is not plain, an empty mods folder, a symbolic link, a mods folder in the
+/// game folder, or a failed write.
 pub fn save_file(game: &GameData, mods_dir: &Path, path: &str, bytes: &[u8]) -> Result<Saved, String> {
+    require_mods_dir(mods_dir)?;
+    let rel = safe_relative(path)?;
     if game.original(path).is_ok_and(|orig| orig == bytes) {
         revert_file(game, mods_dir, path)?;
         return Ok(Saved::Original);
     }
     let files_dir = ensure_editor_mod(mods_dir, &game.dir)?;
-    let dest = files_dir.join(safe_relative(path)?);
+    let dest = check_no_symlinks_on_path(&files_dir, &rel)?;
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("creating {}: {e}", parent.display()))?;
+    }
+    let dest = check_no_symlinks_on_path(&files_dir, &rel)?;
+    let canon_files = files_dir
+        .canonicalize()
+        .map_err(|e| format!("resolving {}: {e}", files_dir.display()))?;
+    if let Some(parent) = dest.parent() {
+        let canon_parent = parent
+            .canonicalize()
+            .map_err(|e| format!("resolving {}: {e}", parent.display()))?;
+        if !canon_parent.starts_with(&canon_files) {
+            return Err(format!("refusing to write outside the editor mod: {}", dest.display()));
+        }
+        check_not_in_game_dir(&canon_parent, &game.dir)?;
     }
     write_atomically(&dest, bytes)?;
     let _ = file_mods::set_editor_override(path, dest);
@@ -308,12 +418,27 @@ pub fn save_file(game: &GameData, mods_dir: &Path, path: &str, bytes: &[u8]) -> 
 /// to the archive's file. Whether there was one.
 ///
 /// # Errors
-/// Fails on a path that is not plain or a failed delete.
+/// Fails on a path that is not plain, an empty mods folder, a symbolic link, or a failed delete.
 pub fn revert_file(game: &GameData, mods_dir: &Path, path: &str) -> Result<bool, String> {
+    require_mods_dir(mods_dir)?;
+    let rel = safe_relative(path)?;
+    let mod_dir = editor_mod_dir(mods_dir);
+    refuse_if_symlink(&mod_dir)?;
     let files_dir = editor_files_dir(mods_dir);
-    let dest = files_dir.join(safe_relative(path)?);
-    let existed = dest.is_file();
+    let dest = check_no_symlinks_on_path(&files_dir, &rel)?;
+    let existed = std::fs::symlink_metadata(&dest).is_ok_and(|m| m.is_file());
     if existed {
+        let canon_files = files_dir
+            .canonicalize()
+            .map_err(|e| format!("resolving {}: {e}", files_dir.display()))?;
+        if let Some(parent) = dest.parent() {
+            let canon_parent = parent
+                .canonicalize()
+                .map_err(|e| format!("resolving {}: {e}", parent.display()))?;
+            if !canon_parent.starts_with(&canon_files) {
+                return Err(format!("refusing to delete outside the editor mod: {}", dest.display()));
+            }
+        }
         std::fs::remove_file(&dest).map_err(|e| format!("removing {}: {e}", dest.display()))?;
         prune_empty_parents(&dest, &files_dir);
     }
@@ -353,9 +478,15 @@ pub fn mod_files(mods_dir: &Path) -> Vec<String> {
             }
         }
     }
+    if mods_dir.as_os_str().is_empty() {
+        return Vec::new();
+    }
+    let mod_dir = editor_mod_dir(mods_dir);
     let files_dir = editor_files_dir(mods_dir);
     let mut out = Vec::new();
-    if files_dir.is_dir() {
+    if std::fs::symlink_metadata(&mod_dir).is_ok_and(|m| m.is_dir())
+        && std::fs::symlink_metadata(&files_dir).is_ok_and(|m| m.is_dir())
+    {
         walk(&files_dir, &files_dir, &mut out);
     }
     out.sort();
@@ -366,14 +497,20 @@ pub fn mod_files(mods_dir: &Path) -> Vec<String> {
 /// held. How many files it held.
 ///
 /// # Errors
-/// Fails when the folder can't be removed.
+/// Fails on an empty mods folder, a symlinked editor mod folder, or when the folder can't be
+/// removed.
 pub fn revert_all(game: &GameData, mods_dir: &Path) -> Result<usize, String> {
+    require_mods_dir(mods_dir)?;
+    let mod_dir = editor_mod_dir(mods_dir);
+    refuse_if_symlink(&mod_dir)?;
+    check_not_in_game_dir(&mod_dir, &game.dir)?;
+    let files_dir = editor_files_dir(mods_dir);
+    refuse_if_symlink(&files_dir)?;
     let files = mod_files(mods_dir);
     for rel in &files {
         file_mods::revert_editor_override(rel, game.original_size(rel));
     }
-    let mod_dir = editor_mod_dir(mods_dir);
-    if mod_dir.is_dir() {
+    if std::fs::symlink_metadata(&mod_dir).is_ok_and(|m| m.is_dir()) {
         std::fs::remove_dir_all(&mod_dir).map_err(|e| format!("removing {}: {e}", mod_dir.display()))?;
     }
     Ok(files.len())
@@ -430,9 +567,80 @@ mod tests {
     #[test]
     fn safe_relative_refuses_escapes() {
         assert!(safe_relative("ffx_ps2/a.bin").is_ok());
-        assert!(safe_relative("../a.bin").is_err());
-        assert!(safe_relative("/etc/passwd").is_err());
-        assert!(safe_relative("").is_err());
+        for bad in [
+            "",
+            "../a.bin",
+            "ffx_ps2/../etc/passwd",
+            "/etc/passwd",
+            "ffx_ps2/a.bin/",
+            "ffx_ps2//a.bin",
+            "ffx_ps2/./a.bin",
+            "./a.bin",
+            "..",
+            ".",
+            "ffx_ps2\\..\\a.bin",
+            "\\etc\\passwd",
+            "C:/Windows/a.bin",
+            "C:a.bin",
+            "ffx_ps2/a\0.bin",
+        ] {
+            assert!(safe_relative(bad).is_err(), "expected refusal for {bad:?}");
+        }
+    }
+
+    #[test]
+    fn write_atomically_and_mod_dir_refuse_symlinks_and_game_dir() {
+        let root = std::env::temp_dir().join(format!("ffxu-editor-mod-escape-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let game_dir = root.join("game");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&game_dir).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+
+        // Empty mods_dir refused
+        assert!(ensure_editor_mod(Path::new(""), &game_dir).is_err());
+        // Mods dir inside game folder refused
+        assert!(ensure_editor_mod(&game_dir, &game_dir).is_err());
+        assert!(ensure_editor_mod(&game_dir.join("sub"), &game_dir).is_err());
+
+        #[cfg(unix)]
+        {
+            // Symlinked ffxu-editor pointing outside or into game folder refused
+            let mods1 = root.join("mods1");
+            std::fs::create_dir_all(&mods1).unwrap();
+            std::os::unix::fs::symlink(&outside, editor_mod_dir(&mods1)).unwrap();
+            assert!(ensure_editor_mod(&mods1, &game_dir).is_err());
+            assert!(!outside.join("mod.toml").exists());
+
+            // Symlinked files/ pointing into game folder refused
+            let mods2 = root.join("mods2");
+            std::fs::create_dir_all(editor_mod_dir(&mods2)).unwrap();
+            std::os::unix::fs::symlink(&game_dir, editor_files_dir(&mods2)).unwrap();
+            assert!(ensure_editor_mod(&mods2, &game_dir).is_err());
+
+            // Symlinked subdir under files/ refused
+            let mods3 = root.join("mods3");
+            let files3 = ensure_editor_mod(&mods3, &game_dir).unwrap();
+            std::os::unix::fs::symlink(&outside, files3.join("ffx_ps2")).unwrap();
+            assert!(check_no_symlinks_on_path(&files3, &safe_relative("ffx_ps2/a.bin").unwrap()).is_err());
+
+            // Symlinked dest and symlinked .ffxu-tmp refused by write_atomically
+            let victim = outside.join("victim.bin");
+            std::fs::write(&victim, b"untouched").unwrap();
+            let link_dest = files3.join("link.bin");
+            std::os::unix::fs::symlink(&victim, &link_dest).unwrap();
+            assert!(write_atomically(&link_dest, b"pwned").is_err());
+            assert_eq!(std::fs::read(&victim).unwrap(), b"untouched");
+
+            let real_dest = files3.join("real.bin");
+            let link_tmp = files3.join("real.bin.ffxu-tmp");
+            std::os::unix::fs::symlink(&victim, &link_tmp).unwrap();
+            assert!(write_atomically(&real_dest, b"pwned").is_err());
+            assert_eq!(std::fs::read(&victim).unwrap(), b"untouched");
+            assert!(!real_dest.exists());
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
