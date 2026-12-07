@@ -51,12 +51,12 @@
     and control codes as tags (`{01}`, `{c:41}`, `{raw:ff}`) that save back byte-exact (a table that wouldn't is
     read-only). Scene and battle lines apply the next time that scene or battle loads; menu, macro and kernel text
     after a restart.
-  - `--selftest-kernel-text-editor=edit --devsave=7 --assume-focus [--mods-dir=DIR] [--kte-shots=DIR]
+  - `--selftest-kernel-text-editor=edit --devsave=7 --language=en --assume-focus [--mods-dir=DIR] [--kte-shots=DIR]
     [--kte-power=N]` measures the frame's work with the windows closed, opens each from `~` cold and warm (main-thread
     ms logged), saves the Potion's power (default 10) and Keepa's Besaid Beach lines with a marker, reloads the save
     and checks Keepa's message shows the marker. `=revert` reverts the whole mod from the Text window and checks
     Keepa's line and the Potion are the archive's again. `=heal` beside `--selftest-battle-ui --battle=8,0,0
-    --battle-ui-walk --battle-ui-item --mods --mods-dir=DIR --kte-expect-heal=N` logs the battle's heal numbers and
+    --language=en --battle-ui-walk --battle-ui-item --mods --mods-dir=DIR --kte-expect-heal=N` logs the battle's heal numbers and
     checks one reads N (kernel edits need that second start; the item step runs only after the walk, and
     `--battle-ui-stop-after-item` would quit before the number shows).
 - **Camera modes** (the operations menu's first row; kept for the session only, so a launch starts in Game):

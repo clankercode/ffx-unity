@@ -59,7 +59,10 @@ namespace FFXU.Runtime.DebugTools
             get
             {
                 string lang = UserSettings.Effective().TextLanguage;
-                return string.IsNullOrWhiteSpace(lang) ? "en" : lang;
+                if (!string.IsNullOrWhiteSpace(lang)) return lang;
+                if (GameHost.Instance?.View.Current is { } snap)
+                    return MessageView.LanguageCode(snap.World.Language);
+                return "en";
             }
         }
 
