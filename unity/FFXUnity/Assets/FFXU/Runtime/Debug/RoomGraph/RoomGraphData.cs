@@ -94,7 +94,7 @@ namespace FFXU.Runtime.DebugTools
         public override int GetHashCode() => HashCode.Combine(From, To, TwoWay, CrossRegion);
     }
 
-    /// <summary>The complete room graph dataset (rooms, merged edges, and cache identity).</summary>
+    /// <summary>The complete room graph dataset (rooms, merged edges, exit conditions, and cache identity).</summary>
     public sealed class RoomGraphModel
     {
         public string CacheKey { get; }
@@ -102,20 +102,27 @@ namespace FFXU.Runtime.DebugTools
         public IReadOnlyList<RoomNode> Rooms { get; }
         public IReadOnlyList<RoomEdge> Edges { get; }
         public IReadOnlyDictionary<int, RoomNode> RoomsByMap { get; }
+        public IReadOnlyDictionary<(int From, int To), ExitCondition> ExitConditions { get; }
 
         public RoomGraphModel(
             string cacheKey,
             string language,
             IReadOnlyList<RoomNode> rooms,
             IReadOnlyList<RoomEdge> edges,
-            IReadOnlyDictionary<int, RoomNode> roomsByMap)
+            IReadOnlyDictionary<int, RoomNode> roomsByMap,
+            IReadOnlyDictionary<(int From, int To), ExitCondition>? exitConditions = null)
         {
             CacheKey = cacheKey;
             Language = language;
             Rooms = rooms;
             Edges = edges;
             RoomsByMap = roomsByMap;
+            ExitConditions = exitConditions ?? new Dictionary<(int From, int To), ExitCondition>();
         }
+
+        /// <summary>Returns the analyzed Atel script condition for exit <paramref name="fromMap"/> → <paramref name="toMap"/>, or <see cref="ExitCondition.Unknown"/>.</summary>
+        public ExitCondition GetExitCondition(int fromMap, int toMap) =>
+            ExitConditions.TryGetValue((fromMap, toMap), out var cond) ? cond : ExitCondition.Unknown;
     }
 
     /// <summary>Result of loading the room graph (from disk cache or live game archive).</summary>
@@ -139,7 +146,7 @@ namespace FFXU.Runtime.DebugTools
     /// </summary>
     public static class RoomGraphData
     {
-        public const int SchemaVersion = 2;
+        public const int SchemaVersion = 4; // v4: B137 review: stricter exit conditions (exits.rs)
         private const int FallbackMaxInFlight = 4;
 
         /// <summary>Location of the JSON cache under the data folder.</summary>
@@ -186,14 +193,15 @@ namespace FFXU.Runtime.DebugTools
 
         /// <summary>
         /// Builds a <see cref="RoomGraphModel"/> from raw <see cref="RoomNode"/>s, raw exit map lists,
-        /// and optional known destination entrances per room.
+        /// optional known destination entrances per room, and optional per-exit story conditions.
         /// </summary>
         public static RoomGraphModel BuildModel(
             string cacheKey,
             string language,
             IEnumerable<RoomNode> rawRooms,
             IReadOnlyDictionary<int, IReadOnlyList<int>> rawExits,
-            IReadOnlyDictionary<int, IReadOnlyList<int>>? rawEntrances)
+            IReadOnlyDictionary<int, IReadOnlyList<int>>? rawEntrances,
+            IReadOnlyDictionary<(int From, int To), ExitCondition>? rawConditions = null)
         {
             var rooms = new List<RoomNode>();
             var byMap = new Dictionary<int, RoomNode>();
@@ -290,7 +298,14 @@ namespace FFXU.Runtime.DebugTools
                 return c != 0 ? c : x.To.CompareTo(y.To);
             });
 
-            return new RoomGraphModel(cacheKey, language, rooms, edges, byMap);
+            var conditions = new Dictionary<(int From, int To), ExitCondition>();
+            if (rawConditions != null)
+            {
+                foreach (var kv in rawConditions)
+                    if (byMap.ContainsKey(kv.Key.From)) conditions[kv.Key] = kv.Value;
+            }
+
+            return new RoomGraphModel(cacheKey, language, rooms, edges, byMap, conditions);
         }
 
         /// <summary>Parses <c>ClassicMapCatalogue</c> JSON and <c>ClassicAllMapExits</c> JSON into a graph model.</summary>
@@ -303,7 +318,8 @@ namespace FFXU.Runtime.DebugTools
             var rawRooms = ParseCatalogueRooms(catalogueJson, language);
             var rawExits = ParseExitsJson(exitsJson);
             var rawEntrances = ParseEntrancesJson(exitsJson);
-            return BuildModel(cacheKey, language, rawRooms, rawExits, rawEntrances);
+            var rawConditions = ParseConditionsJson(exitsJson);
+            return BuildModel(cacheKey, language, rawRooms, rawExits, rawEntrances, rawConditions);
         }
 
         /// <summary>Parses every field room from <c>ClassicMapCatalogue</c> JSON.</summary>
@@ -352,6 +368,28 @@ namespace FFXU.Runtime.DebugTools
         public static Dictionary<int, IReadOnlyList<int>> ParseEntrancesJson(string? exitsJson) =>
             ParseIntMapJson(exitsJson, "entrances");
 
+        /// <summary>Parses <c>{"conditions":{"70":{"17":{"kind":"always"},...}}}</c> from <c>ClassicAllMapExits</c> (lane B137).</summary>
+        public static Dictionary<(int From, int To), ExitCondition> ParseConditionsJson(string? exitsJson)
+        {
+            var result = new Dictionary<(int From, int To), ExitCondition>();
+            if (string.IsNullOrWhiteSpace(exitsJson)) return result;
+            JObject root;
+            try { root = JObject.Parse(exitsJson!); }
+            catch (JsonException) { return result; }
+            if (root["conditions"] is not JObject condsObj) return result;
+            foreach (var fromProp in condsObj.Properties())
+            {
+                if (!int.TryParse(fromProp.Name, out int fromMap)) continue;
+                if (fromProp.Value is not JObject targetsObj) continue;
+                foreach (var toProp in targetsObj.Properties())
+                {
+                    if (!int.TryParse(toProp.Name, out int toMap)) continue;
+                    result[(fromMap, toMap)] = ExitCondition.FromJson(toProp.Value as JObject);
+                }
+            }
+            return result;
+        }
+
         private static Dictionary<int, IReadOnlyList<int>> ParseIntMapJson(string? json, string key)
         {
             var result = new Dictionary<int, IReadOnlyList<int>>();
@@ -383,7 +421,24 @@ namespace FFXU.Runtime.DebugTools
                 foreach (int e in r.ExternalExits) exitsArr.Add(e);
                 var entArr = new JArray();
                 foreach (int e in r.Entrances) entArr.Add(e);
-                roomsArr.Add(new JObject
+                JObject? condObj = null;
+                foreach (int target in r.Exits)
+                {
+                    if (model.ExitConditions.TryGetValue((r.Map, target), out var cond))
+                    {
+                        condObj ??= new JObject();
+                        condObj[target.ToString()] = cond.ToJson();
+                    }
+                }
+                foreach (int target in r.ExternalExits)
+                {
+                    if (model.ExitConditions.TryGetValue((r.Map, target), out var cond))
+                    {
+                        condObj ??= new JObject();
+                        condObj[target.ToString()] = cond.ToJson();
+                    }
+                }
+                var roomObj = new JObject
                 {
                     ["map"] = r.Map,
                     ["event"] = r.EventName,
@@ -393,7 +448,9 @@ namespace FFXU.Runtime.DebugTools
                     ["region"] = r.RegionId,
                     ["exits"] = exitsArr,
                     ["entrances"] = entArr,
-                });
+                };
+                if (condObj != null) roomObj["conditions"] = condObj;
+                roomsArr.Add(roomObj);
             }
             var root = new JObject
             {
@@ -421,6 +478,7 @@ namespace FFXU.Runtime.DebugTools
             var rooms = new List<RoomNode>(roomsArr.Count);
             var rawExits = new Dictionary<int, IReadOnlyList<int>>(roomsArr.Count);
             var rawEntrances = new Dictionary<int, IReadOnlyList<int>>(roomsArr.Count);
+            var rawConditions = new Dictionary<(int From, int To), ExitCondition>();
             foreach (var token in roomsArr)
             {
                 if (token is not JObject o) continue;
@@ -444,9 +502,17 @@ namespace FFXU.Runtime.DebugTools
                         if (item.Type == JTokenType.Integer) ents.Add((int)item);
                     rawEntrances[map] = ents;
                 }
+                if (o["conditions"] is JObject condObj)
+                {
+                    foreach (var prop in condObj.Properties())
+                    {
+                        if (int.TryParse(prop.Name, out int toMap))
+                            rawConditions[(map, toMap)] = ExitCondition.FromJson(prop.Value as JObject);
+                    }
+                }
             }
             if (rooms.Count == 0) return null;
-            return BuildModel(key, lang, rooms, rawExits, rawEntrances);
+            return BuildModel(key, lang, rooms, rawExits, rawEntrances, rawConditions);
         }
 
         /// <summary>Tries to read and validate the on-disk cache.</summary>
@@ -514,11 +580,13 @@ namespace FFXU.Runtime.DebugTools
 
                 IReadOnlyDictionary<int, IReadOnlyList<int>> rawExits;
                 IReadOnlyDictionary<int, IReadOnlyList<int>>? rawEntrances = null;
+                IReadOnlyDictionary<(int From, int To), ExitCondition>? rawConditions = null;
                 string? batchExitsJson = game.ClassicAllMapExits();
                 if (!string.IsNullOrWhiteSpace(batchExitsJson))
                 {
                     rawExits = ParseExitsJson(batchExitsJson);
                     rawEntrances = ParseEntrancesJson(batchExitsJson);
+                    rawConditions = ParseConditionsJson(batchExitsJson);
                 }
                 else
                 {
@@ -527,7 +595,7 @@ namespace FFXU.Runtime.DebugTools
                     rawExits = ReadExitsQueued(game, rooms, cancellationToken);
                 }
 
-                var model = BuildModel(key, language, rooms, rawExits, rawEntrances);
+                var model = BuildModel(key, language, rooms, rawExits, rawEntrances, rawConditions);
                 try { SaveCache(cachePath, model); }
                 catch (Exception e) { Debug.LogWarning($"ffx room-graph: could not write cache ({e.Message})"); }
 
