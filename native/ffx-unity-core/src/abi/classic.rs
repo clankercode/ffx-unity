@@ -702,6 +702,7 @@ mod tests {
         use std::ffi::CString;
         use std::time::{Duration, Instant};
         let Some(game) = std::env::var_os("FFX_GAME_DIR") else {
+            crate::test_support::skipped("abi::classic::archive_abi_reads_besaid_and_tidus");
             return;
         };
         let cache = Path::new(env!("CARGO_MANIFEST_DIR"))

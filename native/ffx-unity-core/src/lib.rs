@@ -11,8 +11,13 @@ mod classic;
 mod cloister; // lane B33 (cloister-skip)
 mod cloth_note;
 mod dream; // lane B23 (screen-passes)
+mod editor_mod; // lane B138 (kernel-text-editor): the editor backend every editor shares
+mod kernel_editor; // lane B138 (kernel-text-editor)
+mod text_editor; // lane B138 (kernel-text-editor)
 mod enemy_editor; // lane B134 (enemy-editor): enemies and formations editor backend
 mod file_mods; // lane B134 (enemy-editor): boot-time file mods and live file overrides
+#[cfg(test)]
+mod test_support; // lane B138: game-gated tests print a SKIP line tools/native.sh counts
 mod shatter; // lane B23 (screen-passes)
 mod encounters;
 mod esc;

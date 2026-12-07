@@ -54,6 +54,23 @@ namespace FFXU.Tests
             public readonly Dictionary<int, string> MonsterJson = new Dictionary<int, string>();
 
             public string ReadMonsterJson(int id) => MonsterJson.TryGetValue(id, out var json) ? json : null;
+            public readonly Dictionary<string, string> KernelJson = new Dictionary<string, string>(StringComparer.Ordinal);
+            public readonly Dictionary<string, string> Messages = new Dictionary<string, string>(StringComparer.Ordinal);
+            public readonly List<string> EditorReads = new List<string>();
+
+            public string ReadKernelJson(string table, int id, out string error)
+            {
+                EditorReads.Add($"kernel {table} {id}");
+                error = KernelJson.ContainsKey(table + "/" + id) ? null : $"{table} has no record {id}";
+                return KernelJson.TryGetValue(table + "/" + id, out var json) ? json : null;
+            }
+
+            public string ReadMessage(string document, string key, out string error)
+            {
+                EditorReads.Add($"message {document} {key}");
+                error = Messages.ContainsKey(document + "#" + key) ? null : $"{document} has no line {key}";
+                return Messages.TryGetValue(document + "#" + key, out var text) ? text : null;
+            }
 
             public string RegisterFileOverride(string modId, string archivePath, string hostPath)
             {
@@ -176,7 +193,7 @@ namespace FFXU.Tests
         [TestCase("id = \"m\"\nversion = \"1\"\napi = 1\n", "name")]
         [TestCase("id = \"m\"\nname = \"x\"\napi = 1\n", "version")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\n", "api")]
-        [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 4\n", "API 4")]
+        [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 5\n", "API 5")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 0\n", "api")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = \"1\"\n", "api")]
         [TestCase("id = \"other\"\nname = \"x\"\nversion = \"1\"\napi = 1\n", "folder")]
@@ -728,7 +745,7 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
         public void AnErrorStopsOnlyItsMod()
         {
             Write("a-bad", "ffxu.on('update', function() error('boom') end) ffxu.ui.panel('Bad', 'x') ffxu.request.pause(true)");
-            Write("b-api2", "", Toml("b-api2", 4));
+            Write("b-api2", "", Toml("b-api2", 5));
             Write("c-syntax", "this is not lua");
             Write("d-good", "ffxu.on('update', function() ffxu.log('ok') end)");
             Write("e-nomain", null);
@@ -739,7 +756,7 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
             Assert.That(host.Find("a-bad").Error, Does.Contain("boom"));
             Assert.That(_services.Panels.ContainsKey("a-bad"), Is.False, "its panel went");
             Assert.That(_services.Calls, Does.Contain("pause False"), "its pause was let go");
-            Assert.That(host.Find("b-api2").Error, Does.Contain("API 4"));
+            Assert.That(host.Find("b-api2").Error, Does.Contain("API 5"));
             Assert.That(host.Find("c-syntax").Running, Is.False);
             Assert.That(host.Find("e-nomain").Error, Does.Contain("main.lua"));
             Assert.That(host.Find("d-good").Running, Is.True);
@@ -854,7 +871,7 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
             Assert.That(logs[1], Is.EqualTo("false"), "an API 1 mod can't take API 2 events");
             Assert.That(logs, Does.Contain("end 1 9.5"), "API 1 battle_end receives only seconds");
             Assert.That(_services.Panels["old"], Is.EqualTo("Old|still here"));
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(3));
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(4));
         }
 
         [Test]
@@ -1649,6 +1666,68 @@ ffxu.on('update', function() show('upd') end)");
             Assert.That(sm, Is.Not.Null);
             Assert.That(sm.Running, Is.False);
             Assert.That(sm.Error, Does.Contain("entry").Or.Contain("main.lua"));
+        }
+
+        // ---- API version 4: kernel records and messages (lane B138) ----------------------------------------------
+
+        [Test]
+        public void Api4ReadsKernelRecordsAndMessagesReadOnly()
+        {
+            _services.KernelJson["item/0"] = "{\"id\":0,\"name\":\"Potion\",\"power\":11,\"mp_cost\":0}";
+            _services.Messages["scene:bsil0000#3"] = "{c:01}Wakka{01}Hey!";
+            Write("pack-api4",
+                "local p = ffxu.data.kernel('item', 0)\n" +
+                "ffxu.log('item:' .. p.name .. ':' .. p.power)\n" +
+                "ffxu.log('ro:' .. tostring(pcall(function() p.power = 99 end)))\n" +
+                "local none, why = ffxu.data.kernel('item', 9999)\n" +
+                "ffxu.log('missing:' .. tostring(none) .. ':' .. why)\n" +
+                "ffxu.log('badtable:' .. tostring((ffxu.data.kernel('../item', 0))))\n" +
+                "ffxu.log('badid:' .. tostring((ffxu.data.kernel('item', -1))))\n" +
+                "ffxu.log('msg:' .. ffxu.data.message('scene:bsil0000', 3))\n" +
+                "ffxu.log('msgmissing:' .. tostring((ffxu.data.message('scene:bsil0000', 4))))\n" +
+                "ffxu.log('baddoc:' .. tostring((ffxu.data.message('/etc/passwd', 1))))\n" +
+                "ffxu.log('badkeyfrac:' .. tostring((ffxu.data.message('scene:bsil0000', 1.5))))\n" +
+                "ffxu.log('badkeyneg:' .. tostring((ffxu.data.message('scene:bsil0000', -1))))\n" +
+                "ffxu.log('badkeynan:' .. tostring((ffxu.data.message('scene:bsil0000', 0/0))))\n" +
+                "ffxu.log('monster:' .. type(ffxu.data.monster))\n",
+                Toml("pack-api4", api: 4));
+            var host = Load();
+            var m = host.Find("pack-api4");
+            Assert.That(m.Running, Is.True, m.Error);
+            var logs = _services.Logs("pack-api4");
+            Assert.That(logs, Does.Contain("item:Potion:11"));
+            Assert.That(logs, Does.Contain("ro:false"));
+            Assert.That(logs, Does.Contain("missing:nil:item has no record 9999"));
+            Assert.That(logs, Does.Contain("badtable:nil"));
+            Assert.That(logs, Does.Contain("badid:nil"));
+            Assert.That(logs, Does.Contain("msg:{c:01}Wakka{01}Hey!"));
+            Assert.That(logs, Does.Contain("msgmissing:nil"));
+            Assert.That(logs, Does.Contain("baddoc:nil"));
+            Assert.That(logs, Does.Contain("badkeyfrac:nil"));
+            Assert.That(logs, Does.Contain("badkeyneg:nil"));
+            Assert.That(logs, Does.Contain("badkeynan:nil"));
+            Assert.That(logs, Does.Contain("monster:function"), "API 4 keeps API 3's reads");
+            // the refused calls never reached the game
+            Assert.That(_services.EditorReads, Is.EqualTo(new[] { "kernel item 0", "kernel item 9999", "message scene:bsil0000 3", "message scene:bsil0000 4" }));
+        }
+
+        [Test]
+        public void Api4ReadsAreChargedAndApi3DoesNotSeeThem()
+        {
+            _services.KernelJson["item/0"] = "{\"id\":0,\"name\":\"Potion\"}";
+            Write("kernel-loop", "for i = 1, 100000 do ffxu.data.kernel('item', 0) end\nffxu.log('done')", Toml("kernel-loop", api: 4));
+            Write("kernel-after", "local p = ffxu.data.kernel('item', 0)\nwhile true do end", Toml("kernel-after", api: 4));
+            Write("api3-kernel", "ffxu.log('k3:' .. tostring(ffxu.data.kernel) .. ':' .. tostring(ffxu.data.message))", Toml("api3-kernel", api: 3));
+            var host = Load();
+            var loop = host.Find("kernel-loop");
+            Assert.That(loop.Running, Is.False, "an endless loop of kernel reads is stopped");
+            Assert.That(loop.Error, Does.Contain("budget"));
+            Assert.That(loop.BudgetSteps, Is.GreaterThanOrEqualTo(ModHost.KernelReadSteps));
+            var after = host.Find("kernel-after");
+            Assert.That(after.Running, Is.False, "a loop after one kernel read is still stopped by the budget");
+            Assert.That(after.Error, Does.Contain("budget"));
+            Assert.That(host.Find("api3-kernel").Running, Is.True);
+            Assert.That(_services.Logs("api3-kernel"), Does.Contain("k3:nil:nil"));
         }
 
         [Test]

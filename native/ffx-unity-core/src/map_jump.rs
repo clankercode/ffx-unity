@@ -693,6 +693,7 @@ mod tests {
     #[test]
     fn refusal_lists_cover_all_missing_and_empty_events_in_archive() {
         let Some(game) = std::env::var_os("FFX_GAME_DIR") else {
+            crate::test_support::skipped("map_jump::refusal_lists_cover_all_missing_and_empty_events_in_archive");
             return;
         };
         let imp = ffx_import::Importer::open(std::path::Path::new(&game)).expect("open archive");
@@ -767,6 +768,7 @@ mod tests {
     #[test]
     fn exit_conditions_census_over_live_archive() {
         let Some(game) = std::env::var_os("FFX_GAME_DIR") else {
+            crate::test_support::skipped("map_jump::exit_conditions_census_over_live_archive");
             return;
         };
         let imp = ffx_import::Importer::open(std::path::Path::new(&game)).expect("open archive");
