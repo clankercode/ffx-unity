@@ -207,6 +207,22 @@ keeps pictures, `--fire-census-dwell|pan|return=S` sets the phases. In Third, Fi
 effect culling against its camera is bypassed (`native/ffx-unity-core/src/vfx_cull.rs`); `--no-vfx-cull-bypass` keeps
 it for A/B runs, and `--torch-bob-vfx-cull-check` / `--torch-bob-vfx-cost=S` measure it.
 
+**What each fire shows on screen (lane B136).** Remastered fire strength comes from what the game's fire draws, not
+from its vertex colours. `Look/Fire/FireScreenProbe.cs` renders each catalogued fire's own Classic draws, with the
+game's materials, into a 48 px tile, once over black (the light it adds) and once over grey (opacity, darkening, grey
+smoke), and reads both back without waiting (`AsyncGPUReadback`). Each fire gets six probes once its slot settles, at
+most one batch of two fires per frame and one batch in flight; the medians lock for the visit (log line
+`ffxu fire-screen:` gives the frames). `FireCatalogue.ApplyStrengthRule` is one rule over these numbers; smoke is
+added only where the game's fire darkens or shows grey. `--no-fire-screen` turns the probe off (the vertex rule then),
+`--fire-rule=b131` keeps B131's rule (with its faint-wisp smoke guess) for before/after runs from one build, and
+`--fire-hue=game` tints Remastered flames toward the hue the game's fire shows (orange stays the default,
+OWNER-CHECKS 127). The census adds a screen comparison (off with `--fire-census-no-screen`): from one paused frame it
+grabs Remastered, Remastered firelight only, the bare room twice (pixels that move on their own are left out) and
+Classic, and writes `DIR/fire-screen.tsv`: per fire, the probe numbers (`pr_*`), Classic (`cl_*`) and Remastered
+(`rm_*`) added light mean / 95th percentile, coverage, hue and saturation in the fire's box, and the rule's outputs.
+Classic is compared with the bare room, Remastered with its firelight-only picture, so lit ground is not counted as
+flame. `--fire-census-shot-levels=klyt05,...` keeps `screen-map*-{classic,remastered,nofire}.png` per room.
+
 ## Live look check
 
 F7 (or Settings › Graphics › Look) switches the whole game between the Classic and the Remastered look while playing

@@ -40,6 +40,11 @@ namespace FFXU.Runtime.Looks.Fire
         public int EmberCount;
         /// <summary>True when look/style fields were populated by <see cref="FireCatalogue.ApplyStrengthRule"/>.</summary>
         public bool HasLookStyle;
+        /// <summary>
+        /// Lane B136: the game fire's measured hue (largest channel 1) and how far the flames take it on (0: the flame
+        /// ramp's orange). Non-zero only when <see cref="FireLook.MeasuredHue"/> asks for it.
+        /// </summary>
+        public float TintR, TintG, TintB, TintAmount;
     }
 
     /// <summary>Per-draw summary used by <see cref="MeasureCataloguedFire"/> (zero allocation).</summary>
@@ -151,6 +156,45 @@ namespace FFXU.Runtime.Looks.Fire
             public float AllA;
             public int AllVerts;
             public bool Own;
+            /// <summary>Lane B136: the brightest vertex's light as the Classic look draws it (form, 2x, blend).</summary>
+            public float PeakLum;
+        }
+
+        /// <summary>
+        /// Lane B136: each detected fire's light across captures (running mean and variance), so its flicker is
+        /// measured as the catalogued fires' is, not guessed. Kept for the room; cleared with <see cref="ForgetFlicker"/>.
+        /// </summary>
+        private struct FlickerTrack
+        {
+            public float Mean;
+            public float Var;
+            public int Count;
+        }
+        private static readonly Dictionary<string, FlickerTrack> Flickers = new Dictionary<string, FlickerTrack>(MaxDetected, StringComparer.Ordinal);
+        /// <summary>Captures the running flicker averages over (about the catalogued fires' settle window).</summary>
+        internal const int FlickerWindow = 9;
+
+        /// <summary>Lane B136: forgets the detected fires' flicker history (a new room).</summary>
+        internal static void ForgetFlicker() => Flickers.Clear();
+
+        /// <summary>
+        /// Lane B136: adds one capture's light <paramref name="lum"/> of fire <paramref name="id"/> and returns its
+        /// flicker so far (coefficient of variation; 0 until two captures were seen).
+        /// </summary>
+        internal static float TrackFlicker(string id, float lum)
+        {
+            Flickers.TryGetValue(id, out var f);
+            if (f.Count == 0) { f.Mean = lum; f.Var = 0f; }
+            else
+            {
+                float w = 1f / Mathf.Min(f.Count + 1, FlickerWindow);
+                float d = lum - f.Mean;
+                f.Mean += w * d;
+                f.Var = (1f - w) * (f.Var + w * d * d);
+            }
+            f.Count++;
+            if (Flickers.Count < 256 || Flickers.ContainsKey(id)) Flickers[id] = f;
+            return f.Count >= 2 && f.Mean > 1e-4f ? Mathf.Sqrt(Mathf.Max(0f, f.Var)) / f.Mean : 0f;
         }
 
         private static readonly Bucket[] Buckets = new Bucket[BucketCapacity];
@@ -850,7 +894,7 @@ namespace FFXU.Runtime.Looks.Fire
 
                 Vector3 dMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
                 Vector3 dMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
-                float rSum = 0f, gSum = 0f, bSum = 0f, aSum = 0f;
+                float rSum = 0f, gSum = 0f, bSum = 0f, aSum = 0f, drawPeak = 0f;
                 int valid = 0;
                 int idxEnd = Math.Min(d.IndexFirst + d.IndexCount, frame.Indices.Length);
                 for (int k = d.IndexFirst; k + 2 < idxEnd; k += 3)
@@ -868,6 +912,10 @@ namespace FFXU.Runtime.Looks.Fire
                     AccumulateDrawVertex(p0, c0, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref aSum, ref valid);
                     AccumulateDrawVertex(p1, c1, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref aSum, ref valid);
                     AccumulateDrawVertex(p2, c2, ref dMin, ref dMax, ref rSum, ref gSum, ref bSum, ref aSum, ref valid);
+                    // lane B136: the brightest vertex as the Classic look draws it (the catalogued fires' peak measure)
+                    // (two-argument Max: the params overload allocates an array each call)
+                    drawPeak = Mathf.Max(drawPeak, Mathf.Max(EmittedLuminance(c0, look),
+                        Mathf.Max(EmittedLuminance(c1, look), EmittedLuminance(c2, look))));
                 }
                 if (valid < 3) continue;
 
@@ -897,6 +945,7 @@ namespace FFXU.Runtime.Looks.Fire
                 bk.AllA += aSum;
                 bk.AllVerts += valid;
                 bk.Own |= isOwn;
+                if (drawPeak > bk.PeakLum) bk.PeakLum = drawPeak;
 
                 bool legacy = LegacyDetection;
                 float r = rSum / valid, g = gSum / valid, b = bSum / valid, a = aSum / valid;
@@ -1044,17 +1093,19 @@ namespace FFXU.Runtime.Looks.Fire
                 float meanG = Mathf.Clamp01((bk.AllG / bk.AllVerts) * 2f);
                 float meanB = Mathf.Clamp01((bk.AllB / bk.AllVerts) * 2f);
                 float meanL = Luminance(meanR * meanA, meanG * meanA, meanB * meanA);
+                // lane B136 (B131 review nit): peak and flicker measured, as the catalogued fires' are, not guessed
+                // (mean × 1.6 and a fixed 0.08)
                 var detLook = new FireLookMetrics
                 {
                     MeanLum = meanL,
-                    PeakLum = Mathf.Clamp01(meanL * 1.6f),
+                    PeakLum = Mathf.Clamp01(Mathf.Max(meanL, bk.PeakLum)),
                     Opacity = meanA,
                     ColorR = meanR,
                     ColorG = meanG,
                     ColorB = meanB,
                     Warmth = WarmthOf(meanR, meanG, meanB),
                     SmokeShare = 0f,
-                    Flicker = 0.08f,
+                    Flicker = TrackFlicker(bk.Id, meanL),
                     Aspect = horiz > 1e-3f ? spanY / horiz : 1.4f,
                     FlameQuads = Math.Max(1, bk.WarmVerts / 6),
                 };
@@ -1065,6 +1116,13 @@ namespace FFXU.Runtime.Looks.Fire
             }
             // the buckets hold strings the capture owns: let them go
             for (int k = 0; k < bucketCount; k++) Buckets[k].Id = null!;
+        }
+
+        /// <summary>Lane B136: a vertex's light as the Classic look draws it (form, PS2 2x, source blend).</summary>
+        internal static float EmittedLuminance(in Color c, in EffectDrawView.Look look)
+        {
+            EffectiveClassicColor(c, look, out _, out _, out _, out _, out float er, out float eg, out float eb);
+            return Luminance(er, eg, eb);
         }
 
         private static bool BucketPrecedes(in Bucket a, in Bucket b, bool legacy)

@@ -35,6 +35,8 @@ Shader "FFXU/Look/RemasterFire"
                 float4 b : TEXCOORD1;
                 // c: (flickerAmp, flameTaper, turbulence, alpha)
                 float4 c : TEXCOORD2;
+                // d (lane B136): the game fire's measured hue (rgb, largest channel 1) and how far to take it on
+                float4 d : TEXCOORD3;
             };
 
             struct VOut
@@ -43,6 +45,7 @@ Shader "FFXU/Look/RemasterFire"
                 float4 a : TEXCOORD0;
                 float4 b : TEXCOORD1;
                 float4 c : TEXCOORD2;
+                float4 d : TEXCOORD3;
             };
 
             VOut Vert(VIn v)
@@ -52,7 +55,19 @@ Shader "FFXU/Look/RemasterFire"
                 o.a = v.a;
                 o.b = v.b;
                 o.c = v.c;
+                o.d = v.d;
                 return o;
+            }
+
+            // Lane B136: the flame's colour taken towards the game fire's hue by d.w, keeping its brightness (the
+            // ramp's orange stays where d.w is 0, the default)
+            float3 Tint(float3 col, float4 d)
+            {
+                if (d.w <= 0.0) return col;
+                float lum = dot(col, float3(0.2126, 0.7152, 0.0722));
+                float3 hue = max(d.rgb, 0.0);
+                float hueLum = max(dot(hue, float3(0.2126, 0.7152, 0.0722)), 0.05);
+                return lerp(col, hue * (lum / hueLum), saturate(d.w));
             }
 
             uint Hash3(uint3 p)
@@ -200,6 +215,7 @@ Shader "FFXU/Look/RemasterFire"
                 float3 col = kind < 0.5 ? EvalFlame(i.a, i.b, i.c)
                            : kind < 1.5 ? EvalEmber(i.a, i.b)
                            : EvalCoalGlow(i.a, i.b, i.c);
+                col = Tint(col, i.d);
                 // Soft-clip so overlapping additive tongues build rich glowing volume instead of hard flat white.
                 col = 1.0 - exp(-col * 1.15);
                 if (_FireGamma < 0.5) col = pow(max(col, 0.0), 2.2);
