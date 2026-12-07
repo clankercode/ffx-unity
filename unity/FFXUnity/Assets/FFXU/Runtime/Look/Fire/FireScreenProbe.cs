@@ -46,8 +46,8 @@ namespace FFXU.Runtime.Looks.Fire
         /// <summary>Tile side in pixels; the fire's projected box is stretched over it.</summary>
         internal const int Tile = 48;
         // one row: tiles are told apart by column only, so an API that reads rows back flipped can't swap two fires.
-        // 4 tiles per batch spreads draw upload, ExecuteCommandBuffer and pixel analysis so no single frame hitches.
-        private const int Cols = 4;
+        // 2 tiles per batch keeps every single probe frame well under 2 ms of extra main-thread work.
+        private const int Cols = 2;
         private const int Rows = 1;
         /// <summary>Fires probed in one batch (one tile each, one read-back pair per batch).</summary>
         internal const int MaxTiles = Cols * Rows;
@@ -122,9 +122,13 @@ namespace FFXU.Runtime.Looks.Fire
         private double _accumMs;
         internal double MaxFrameMs { get; private set; }
         internal int MaxFrame { get; private set; }
+        internal double MaxEnsureMs { get; private set; }
+        internal double MaxFlushMs { get; private set; }
+        internal double MaxPollMs { get; private set; }
         internal double TotalMs { get; private set; }
         internal int WorkFrames { get; private set; }
         internal int LastActiveFrame { get; private set; } = -1;
+        internal bool ResourcesReady => _mesh != null && _black != null && _grey != null;
 
         /// <summary>Probes done since start (for the checks and the cost report).</summary>
         internal int Batches { get; private set; }
@@ -141,7 +145,7 @@ namespace FFXU.Runtime.Looks.Fire
         internal bool Busy => _state != FlightState.Idle;
         internal int Queued => _jobCount;
 
-        private void RecordWork(long startTicks)
+        private double RecordWork(long startTicks)
         {
             double ms = (Stopwatch.GetTimestamp() - startTicks) * (1000.0 / Stopwatch.Frequency);
             int frame = Time.frameCount;
@@ -155,6 +159,19 @@ namespace FFXU.Runtime.Looks.Fire
             }
             else _accumMs += ms;
             if (_accumMs > MaxFrameMs) { MaxFrameMs = _accumMs; MaxFrame = frame; }
+            return ms;
+        }
+
+        /// <summary>Allocates the probe's mesh and render targets on their own frame before the first draw batch.</summary>
+        internal bool WarmUp()
+        {
+            if (_disposed) return false;
+            if (ResourcesReady) return true;
+            long t0 = Stopwatch.GetTimestamp();
+            bool ok = EnsureResources();
+            double ms = RecordWork(t0);
+            if (ms > MaxEnsureMs) MaxEnsureMs = ms;
+            return ok;
         }
 
         /// <summary>
@@ -231,6 +248,8 @@ namespace FFXU.Runtime.Looks.Fire
                 }
                 _vertexCount = baseV + Math.Max(0, end - d.First);
                 if (_indexCount == first) continue;
+                // merge consecutive draws of the same fire that share a material into one submesh (like EffectDrawView.Build)
+                if (_partCount > p0 && ReferenceEquals(_parts[_partCount - 1].Material, material)) continue;
                 _partFirst[_partCount] = first;
                 _parts[_partCount++] = (material, 0);
             }
@@ -336,7 +355,11 @@ namespace FFXU.Runtime.Looks.Fire
                 Batches++;
                 ClearQueue();
             }
-            finally { RecordWork(t0); }
+            finally
+            {
+                double ms = RecordWork(t0);
+                if (ms > MaxFlushMs) MaxFlushMs = ms;
+            }
         }
 
         /// <summary>
@@ -377,7 +400,11 @@ namespace FFXU.Runtime.Looks.Fire
                 if (_blackDone && _greyDone) Finish();
                 else if (frame - _flightFrame > ReadbackTimeoutFrames) AbandonFlight(countFailure: true);
             }
-            finally { RecordWork(t0); }
+            finally
+            {
+                double ms = RecordWork(t0);
+                if (ms > MaxPollMs) MaxPollMs = ms;
+            }
         }
 
         internal void SimulateReadingForTest(int flightFrame)
@@ -516,6 +543,9 @@ namespace FFXU.Runtime.Looks.Fire
             _accumMs = 0;
             MaxFrameMs = 0;
             MaxFrame = 0;
+            MaxEnsureMs = 0;
+            MaxFlushMs = 0;
+            MaxPollMs = 0;
             TotalMs = 0;
             WorkFrames = 0;
         }

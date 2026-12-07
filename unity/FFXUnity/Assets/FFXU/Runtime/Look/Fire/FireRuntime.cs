@@ -92,6 +92,9 @@ namespace FFXU.Runtime.Looks.Fire
             public string? Id;
             /// <summary>Capture revision of the last probe asked for (one probe per capture at most).</summary>
             public int ProbeRevision = -1;
+            /// <summary>Review (B136): backoff after rejected queues (behind camera / no draws); reset when camera moves.</summary>
+            public int ProbeMisses;
+            public int NextProbeRevision = -1;
             /// <summary>Capture revision of the last draw sample (a capture is sampled once, also when stepped again).</summary>
             public int SampleRevision = -1;
             /// <summary>Probes asked for and not back yet (at most one at a time).</summary>
@@ -112,6 +115,8 @@ namespace FFXU.Runtime.Looks.Fire
                 ScreenEmptyCount = 0;
                 ScreenPending = false;
                 ProbeRevision = -1;
+                ProbeMisses = 0;
+                NextProbeRevision = -1;
                 SampleRevision = -1;
                 Id = null;
                 FirstProbeFrame = LastProbeFrame = 0;
@@ -286,6 +291,9 @@ namespace FFXU.Runtime.Looks.Fire
         private FireScreenProbe? _probe;
         private int _probeGeneration;
         private bool _probeResults;
+        private Vector3 _probeCamPos;
+        private Vector3 _probeCamFwd;
+        private bool _hasProbeCam;
         /// <summary>Lane B136: start probing a fire on screen once its draws have settled this many captures.</summary>
         internal const int ScreenProbeAfterSamples = 6;
         /// <summary>Lane B136: off with <c>--no-fire-screen</c> (the vertex-colour rule then).</summary>
@@ -295,6 +303,9 @@ namespace FFXU.Runtime.Looks.Fire
         internal int ScreenProbeFailures => _probe?.Failures ?? 0;
         internal double ScreenProbeMaxFrameMs => _probe?.MaxFrameMs ?? 0;
         internal int ScreenProbeMaxFrame => _probe?.MaxFrame ?? 0;
+        internal double ScreenProbeMaxEnsureMs => _probe?.MaxEnsureMs ?? 0;
+        internal double ScreenProbeMaxFlushMs => _probe?.MaxFlushMs ?? 0;
+        internal double ScreenProbeMaxPollMs => _probe?.MaxPollMs ?? 0;
         internal double ScreenProbeTotalMs => _probe?.TotalMs ?? 0;
         internal int ScreenProbeWorkFrames => _probe?.WorkFrames ?? 0;
         internal int ScreenProbeLastActiveFrame => _probe?.LastActiveFrame ?? -1;
@@ -533,6 +544,7 @@ namespace FFXU.Runtime.Looks.Fire
                     _measuredByEntry.Clear();
                     _measuredByProg.Clear();
                     _measuredPoolUsed = 0;
+                    _hasProbeCam = false;
                     _probeGeneration++;
                     if (!FireLook.On || !master) ReleaseProbe();
                     else _probe?.Reset();
@@ -589,6 +601,21 @@ namespace FFXU.Runtime.Looks.Fire
             _hideSet.Clear();
 
             _stepRevision = revision;
+            // if the camera moved or turned noticeably, clear queue-reject backoff so newly visible fires probe at once
+            var probeCam = StateView3D.ClassicCamera;
+            if (probeCam != null)
+            {
+                var ct = probeCam.transform;
+                Vector3 cp = ct.position, cf = ct.forward;
+                if (!_hasProbeCam || (cp - _probeCamPos).sqrMagnitude > 4f || Vector3.Dot(cf, _probeCamFwd) < 0.995f)
+                {
+                    _probeCamPos = cp;
+                    _probeCamFwd = cf;
+                    _hasProbeCam = true;
+                    for (int m = 0; m < _measuredPoolUsed; m++)
+                        if (_measuredPool[m] is { } ms) { ms.ProbeMisses = 0; ms.NextProbeRevision = -1; }
+                }
+            }
             string levelKey = LevelKeyOf(level);
             if (FireCatalogue.HasRoom(levelKey))
             {
@@ -667,7 +694,7 @@ namespace FFXU.Runtime.Looks.Fire
             if (slot == null || slot.ScreenDone) return;
             // a probe whose batch timed out or was dropped never comes back: ask again after the timeout window
             if (slot.ScreenPending && Time.frameCount - slot.LastProbeFrame > FireScreenProbe.ReadbackTimeoutFrames) slot.ScreenPending = false;
-            if (slot.ScreenPending || slot.ProbeRevision == revision) return;
+            if (slot.ScreenPending || slot.ProbeRevision == revision || revision < slot.NextProbeRevision) return;
             if (slot.SampleCount < ScreenProbeAfterSamples || !ScreenProbeEnabled) return;
             var view = EffectsRuntime.Instance?.Draw;
             var camera = StateView3D.ClassicCamera;
@@ -677,25 +704,40 @@ namespace FFXU.Runtime.Looks.Fire
             float margin = Mathf.Max(slot.Current.Radius, slot.Current.Height) + 8f;
             if (Vector3.Dot(pos - camT.position, camT.forward) < -margin)
             {
-                slot.ProbeRevision = revision;
+                BackoffProbe(slot, revision);
                 return;
             }
             if (_probe == null)
             {
                 if (!FireScreenProbe.Supported) return;
                 _probe = new FireScreenProbe();
+                // allocate mesh and render targets on this frame; start drawing batches on the next frame
+                _probe.WarmUp();
+                return;
             }
+            if (!_probe.ResourcesReady) { _probe.WarmUp(); return; }
             if (_probe.Busy || _probe.Queued >= FireScreenProbe.MaxTiles) return;
             if (!_probe.Queue(view, GetIdOf(view), id, mirroredId, camera, slotIdx, _probeGeneration))
             {
-                slot.ProbeRevision = revision;
+                BackoffProbe(slot, revision);
                 return;
             }
+            slot.ProbeMisses = 0;
+            slot.NextProbeRevision = -1;
             slot.ScreenPending = true;
             slot.ProbeRevision = revision;
             slot.Id = id;
             if (slot.FirstProbeFrame == 0) slot.FirstProbeFrame = Time.frameCount;
             slot.LastProbeFrame = Time.frameCount;
+        }
+
+        private static void BackoffProbe(MeasuredSlot slot, int revision)
+        {
+            slot.ProbeRevision = revision;
+            if (slot.ProbeMisses < 8) slot.ProbeMisses++;
+            // exponential backoff up to ~60 captures (~2s at 30 Hz); cleared as soon as the camera moves or turns
+            int wait = Math.Min(60, 1 << Math.Min(6, slot.ProbeMisses));
+            slot.NextProbeRevision = revision + wait;
         }
 
         /// <summary>Lane B136: hands the probes that came back to their fires (this room visit's only).</summary>

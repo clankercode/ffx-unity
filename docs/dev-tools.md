@@ -189,7 +189,7 @@ it for A/B runs, and `--torch-bob-vfx-cull-check` / `--torch-bob-vfx-cost=S` mea
 from its vertex colours. `Look/Fire/FireScreenProbe.cs` renders each catalogued fire's own Classic draws, with the
 game's materials, into a 48 px tile, once over black (the light it adds) and once over grey (opacity, darkening, grey
 smoke), and reads both back without waiting (`AsyncGPUReadback`). Each fire gets six probes once its slot settles, at
-most one batch of four fires per frame and one batch in flight; the medians lock for the visit (log line
+most one batch of two fires per frame and one batch in flight; the medians lock for the visit (log line
 `ffxu fire-screen:` gives the frames). `FireCatalogue.ApplyStrengthRule` is one rule over these numbers; smoke is
 added only where the game's fire darkens or shows grey. `--no-fire-screen` turns the probe off (the vertex rule then),
 `--fire-rule=b131` keeps B131's rule (with its faint-wisp smoke guess) for before/after runs from one build, and
