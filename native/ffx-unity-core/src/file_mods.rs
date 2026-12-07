@@ -98,18 +98,49 @@ static LIVE_OVERRIDES: LazyLock<RwLock<HashMap<String, LiveSlot>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
 /// Lane B138 (the B134 size/open race): the bytes a size call answered for, per archive path.
-/// The game sizes a PS2 file (`CDfileSize_PC`) and opens it later; an editor save or a Lua
-/// override landing in between used to give it the new file with the old size. A size call now
-/// reads the override once and pins those bytes; the open that follows serves exactly them.
+/// The game sizes a PS2 file (`CDfileSize_PC`) and opens it later; an editor save, revert or Lua
+/// override landing in between used to give it a different file than the size came from. A size
+/// call reads the override once and pins those bytes (bounded in count, total bytes and age); the
+/// open that follows consumes the pin and serves exactly those bytes, even if the override was
+/// replaced or reverted in between.
 struct Pin {
+    owner: String,
     bytes: Arc<Vec<u8>>,
     at: Instant,
 }
 
 static PINS: LazyLock<Mutex<HashMap<String, Pin>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static HAS_PINS: AtomicBool = AtomicBool::new(false);
 static PIN_FILES: AtomicU64 = AtomicU64::new(0);
+/// Temporary pin copies whose unlink failed (e.g. open handle on Windows); retried on later opens
+/// and at boot.
+static PENDING_UNLINKS: LazyLock<Mutex<Vec<PathBuf>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 /// A pin the game never opened is dropped after this long.
-const PIN_TTL: Duration = Duration::from_secs(30);
+const PIN_TTL: Duration = Duration::from_secs(10);
+/// Upper bounds on unconsumed pins held in memory at once.
+const PIN_MAX_ENTRIES: usize = 16;
+const PIN_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+fn prune_pins(pins: &mut HashMap<String, Pin>, reserve_bytes: usize) {
+    pins.retain(|_, p| p.at.elapsed() < PIN_TTL);
+    loop {
+        let total: usize = pins.values().map(|p| p.bytes.len()).sum();
+        if pins.len() < PIN_MAX_ENTRIES && total.saturating_add(reserve_bytes) <= PIN_MAX_BYTES {
+            break;
+        }
+        let Some(oldest) = pins.iter().min_by_key(|(_, p)| p.at).map(|(k, _)| k.clone()) else {
+            break;
+        };
+        pins.remove(&oldest);
+    }
+}
+
+fn sweep_pending_unlinks() {
+    let mut pending = PENDING_UNLINKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    pending.retain(|p| std::fs::remove_file(p).is_err() && p.exists());
+}
 
 /// Configures boot-time file mods (called from Unity before `ffxu_start`).
 pub fn configure(roots: Vec<PathBuf>, enabled_ids: Vec<String>, allow_live_overlay: bool) {
@@ -209,6 +240,8 @@ pub fn setup_at_boot(table: &mut Table) -> BootSummary {
     }
     HAS_LIVE_ENTRIES.store(false, Ordering::Release);
     PINS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+    HAS_PINS.store(false, Ordering::Release);
+    sweep_pending_unlinks();
 
     let cfg = BOOT_CONFIG
         .lock()
@@ -488,54 +521,64 @@ fn live_size(key: &str) -> Option<u64> {
     let (active, reverted) = {
         let map = LIVE_OVERRIDES.read().ok()?;
         let slot = map.get(key)?;
-        (slot.active_file().map(|(_, p)| p.to_path_buf()), slot.reverted_size)
+        (
+            slot.active_file().map(|(o, p)| (o.to_owned(), p.to_path_buf())),
+            slot.reverted_size,
+        )
     };
-    let Some(path) = active else {
+    let Some((owner, path)) = active else {
         return reverted;
     };
     // one read: an atomic save (rename) gives either the whole old file or the whole new one
     let bytes = std::fs::read(&path).ok()?;
     let len = bytes.len() as u64;
     let mut pins = PINS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    pins.retain(|_, p| p.at.elapsed() < PIN_TTL);
-    pins.insert(
-        key.to_owned(),
-        Pin {
-            bytes: Arc::new(bytes),
-            at: Instant::now(),
-        },
-    );
+    pins.remove(key);
+    if bytes.len() <= PIN_MAX_BYTES {
+        prune_pins(&mut pins, bytes.len());
+        pins.insert(
+            key.to_owned(),
+            Pin {
+                owner,
+                bytes: Arc::new(bytes),
+                at: Instant::now(),
+            },
+        );
+    } else {
+        pins.retain(|_, p| p.at.elapsed() < PIN_TTL);
+    }
+    HAS_PINS.store(!pins.is_empty(), Ordering::Release);
     Some(len)
 }
 
 /// What an open of archive path `key` should read: the owner, the host file, and whether that
 /// file is a one-use copy of pinned bytes the caller deletes once it has a handle (the open after
-/// a size call serves the bytes the size came from, whatever was saved since).
+/// a size call serves the bytes the size came from, even if the override was replaced or reverted
+/// since).
 fn live_open(key: &str) -> Option<(String, PathBuf, bool)> {
-    let owner = {
-        let map = LIVE_OVERRIDES.read().ok()?;
-        let slot = map.get(key)?;
-        let (owner, path) = slot.active_file()?;
-        (owner.to_owned(), path.to_path_buf())
+    sweep_pending_unlinks();
+    let pin = {
+        let mut pins = PINS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        pins.retain(|_, p| p.at.elapsed() < PIN_TTL);
+        let p = pins.remove(key);
+        HAS_PINS.store(!pins.is_empty(), Ordering::Release);
+        p
     };
-    let pin = PINS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(key)
-        .filter(|p| p.at.elapsed() < PIN_TTL);
-    let Some(pin) = pin else {
-        return Some((owner.0, owner.1, false));
-    };
-    let n = PIN_FILES.fetch_add(1, Ordering::Relaxed);
-    let copy = std::env::temp_dir().join(format!("ffxu-live-{}-{n}.bin", std::process::id()));
-    match std::fs::write(&copy, pin.bytes.as_slice()) {
-        Ok(()) => Some((owner.0, copy, true)),
-        Err(_) => Some((owner.0, owner.1, false)),
+    if let Some(pin) = pin {
+        let n = PIN_FILES.fetch_add(1, Ordering::Relaxed);
+        let copy = std::env::temp_dir().join(format!("ffxu-live-{}-{n}.bin", std::process::id()));
+        if std::fs::write(&copy, pin.bytes.as_slice()).is_ok() {
+            return Some((pin.owner, copy, true));
+        }
     }
+    let map = LIVE_OVERRIDES.read().ok()?;
+    let slot = map.get(key)?;
+    let (owner, path) = slot.active_file()?;
+    Some((owner.to_owned(), path.to_path_buf(), false))
 }
 
 fn open_file(e: &mut Exec, args: &Args, next: Next) -> Ret {
-    if !HAS_LIVE_ENTRIES.load(Ordering::Relaxed) {
+    if !HAS_LIVE_ENTRIES.load(Ordering::Acquire) && !HAS_PINS.load(Ordering::Acquire) {
         return next.call(e, args);
     }
     let file = args.ecx;
@@ -557,9 +600,11 @@ fn open_file(e: &mut Exec, args: &Args, next: Next) -> Ret {
                 .lock()
                 .ok()
                 .and_then(|mut f| f.open_host(&host_path));
-            if one_use {
-                // the handle keeps the copy's bytes; the name goes at once
-                let _ = std::fs::remove_file(&host_path);
+            if one_use && std::fs::remove_file(&host_path).is_err() {
+                // On Unix unlink succeeds while open; on Windows retry once the game closes it.
+                if let Ok(mut pending) = PENDING_UNLINKS.lock() {
+                    pending.push(host_path.clone());
+                }
             }
             if let Some(h) = handle {
                 eprintln!("ffx mods: {key} from {owner} (live)");
@@ -575,7 +620,7 @@ fn open_file(e: &mut Exec, args: &Args, next: Next) -> Ret {
 }
 
 fn cd_file_size(e: &mut Exec, args: &Args, next: Next) -> Ret {
-    if !HAS_LIVE_ENTRIES.load(Ordering::Relaxed) {
+    if !HAS_LIVE_ENTRIES.load(Ordering::Acquire) {
         return next.call(e, args);
     }
     let number = args.stack.first().copied().unwrap_or(0);
@@ -811,6 +856,34 @@ mod tests {
 
         revert_editor_override(key, None);
         assert!(live_open(key).is_none());
+
+        // Revert between size and open still serves the sized bytes and drains HAS_PINS
+        set_editor_override(key, file.clone()).unwrap();
+        assert_eq!(live_size(key), Some(300));
+        assert!(HAS_PINS.load(Ordering::Acquire));
+        revert_editor_override(key, None);
+        let (owner, served, one_use) = live_open(key).unwrap();
+        assert_eq!(owner, "ffxu-editor");
+        assert!(one_use);
+        assert_eq!(std::fs::read(&served).unwrap().len(), 300);
+        std::fs::remove_file(&served).unwrap();
+        assert!(!HAS_PINS.load(Ordering::Acquire));
+        assert!(live_open(key).is_none());
+
+        // Pin table stays bounded by PIN_MAX_ENTRIES when sized files are never opened
+        for i in 0..(PIN_MAX_ENTRIES + 5) {
+            let k = format!("ffx_ps2/ffx/master/jppc/battle/mon/_m{i:03}/m{i:03}.bin");
+            set_editor_override(&k, file.clone()).unwrap();
+            assert_eq!(live_size(&k), Some(300));
+            revert_editor_override(&k, None);
+        }
+        {
+            let mut pins = PINS.lock().unwrap();
+            assert!(pins.len() <= PIN_MAX_ENTRIES, "pins exceeded cap: {}", pins.len());
+            pins.clear();
+            HAS_PINS.store(false, Ordering::Release);
+        }
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
