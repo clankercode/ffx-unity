@@ -13,10 +13,16 @@ airship-unlock, and warp-refusal state. Dev builds only (`BuildFlavor.IsDev`), o
   exits, known entrance numbers, and analyzed Atel `story_progress` exit conditions via `FfxGame.ClassicAllMapExits()`
   (`ffxu_classic_all_map_exits`, cached once per open archive) off the main thread. Merges reciprocal exits (`A↔B`)
   into one two-way edge and keeps one-way exits (`A→B`) directed. Caches the result as JSON under
-  `<Paths.Data>/debug/room-graph.json` (schema v3), keyed by `FFX_Data.vbf` and `FFX.exe` sizes/timestamps and language.
+  `<Paths.Data>/debug/room-graph.json` (schema v4), keyed by `FFX_Data.vbf` and `FFX.exe` sizes/timestamps and language.
 - `RoomGraphLockState.cs` — Live lock, visit, airship-unlock, and warp-refusal evaluator shared by both 3D and 2D views:
   - Evaluates each exit's Atel script `story_progress` (`g_SaveData + 0x0bec`, Storage 0 `+0x0a00`) interval condition
     against the live save's `story_progress` into **Open**, **Locked**, or **Unknown** (never guessed).
+    `native/ffx-import/src/exits.rs` claims **Open** only for a path from an entry that runs unasked (a worker's init
+    and main, or the trigger entries of a trigger nothing can switch off) through story checks alone. A trigger its own
+    or another worker's code can disarm (`0x0035`, `0x0056`/`0x005c`, `0x0132`, opcode `79`), an entry run only on
+    request (`req*`, type 0 and type 4 workers), a branching init, or a worker that writes `story_progress` itself
+    stays Unknown, keeping only the story bounds it proves (Locked outside them). Live census (329 rooms, 677 exits):
+    339 always, 32 story, 12 partial, 294 unknown.
   - Reads live save evidence via `ffxu_room_graph_save_state` (`current_room_id`, `last_room_id`, `saved_current_room_id`,
     `saved_last_room_id`, `last_save_sphere_map`, `affection_room_flags` bitfield at `+0x4c`, and
     `unlocked_airship_destinations` at `+0xc81`) plus session-visited rooms (reset on save reload).
