@@ -532,7 +532,15 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   2. The census row for revive-targets needs `--devsave=12 --battle=34,0,0 --party=01000405ff020306`.
   3. menu-open's 6 ms `open_warm` gate failed once on a busy x-boss (14.88 ms); release.sh's retry covers it.
   4. Any UI built off screen ahead of time with a focusable text field needs the same focus rule (B139 is asked to
-     make it a shared rule).
+     make it a shared rule). **Done by B139 `cloister-stuck`, landed b8b67674** (owner bug, owner check 131; Opus-high
+     review: land with follow-ups, 1 fix 24352c5c: `DisableFocusRecursive` kept a ListView's focus delegate off, so
+     Enter/pad South chose nothing on the save screens, and scrolled lists past 10000 px counted as off screen;
+     `.scratch/landed/cloister-stuck/REVIEW.md`). One panel-wide rule (`FfxuKeys.WatchTextFocus`, `BlurHiddenFocus`)
+     refuses focus to anything not visible on screen; `GameInput.BlockHeld` skips FFXU's own keys; bug-report bench
+     longest 23-24 → 12.2 ms. Left: (a) add `--selftest-saves --selftest-save-input` to the release checks or the
+     input lanes' set (the lane's own self-tests never opened a save screen); (b) live typing checks for name entry
+     and the enemy editor's search fields (EditMode only); (c) `DisableFocusRecursive` is broad: any composite
+     control with a focus delegate (`TextField`) needs the same care: a per-type list, or rely on the panel rule.
   8. The pack and load-hold wait before a shot applies to every `--shot` run; harmless, worth a comment.
 - **The new-game choices step instead of fading** (owner, 2026-12-04, build 020: "when choosing sphere grid and
   music type: it feels like it lags when fading them in and out. fps graph says smooth 60 tho"). Likely cause, not
@@ -620,9 +628,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   - A live touch-tap self-test; multi-finger and pad-cursor walking.
 
 - **B119 `movie-fsr3` follow-ups** (landed cc86c4de, owner check 116; review
-  `.scratch/landed/movie-fsr3/REVIEW.md`): (1) the owner's pick in the gallery
-  `http://xsm:10435/ffxu/movie-fsr3/index.html` (live FSR 3, an offline RIFE cache, both or neither) decides whether
-  it stays experimental or becomes the default; (2) once the owner's silent AV1 movies go through the replacement
+  `.scratch/landed/movie-fsr3/REVIEW.md`): (1) **done**: the owner picked live FSR 3 for all four clips in the
+  gallery and "fsr3 should be on by default for movies (60fps + upscaling)" (2026-12-07 11:44). The lead made
+  `UserSettings.MovieFrameGen` default On, with a one-time `MovieFrameGenVersion` migration so settings saved
+  while Off was the default also get On. The row is now "60 fps movies" (Remastered only; FSR 1 already upscales
+  by default); (2) once the owner's silent AV1 movies go through the replacement
   path, try one 640×480 and one 1280×720 movie with `--movie-fg=fsr3`.
 
 - **B116 `hands-smooth` follow-ups** (landed 8796b7e1, owner check 117; review
@@ -1298,6 +1308,18 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   smoke term adds smoke where Classic has none (`bjyt08`, `nagi06`): revisit after (a), still one rule; (c) owner:
   should Remiem's fire stay blue-violet as in Classic (drawn orange now)?; (d) nit: `DetectExtraFires` guesses peak
   (mean × 1.6) and flicker (0.08).
+  **(a), (b), (d) done by B136 `fire-screen`, landed c1c6ac5f** (owner check 130; agy Gemini 4 Neon review: land with
+  follow-ups, 4 fix commits: polled read-back with a 120-frame timeout, Classic releases the probe, culled/empty fires
+  back off, merged probe submeshes; `.scratch/landed/fire-screen/REVIEW.md`): a one-off screen probe after entering a
+  room renders each fire's own Classic draws into small tiles, and one rule (`ScreenGainK`/`ScreenPeakGainK`, no
+  per-room numbers) sets strength from it; smoke only where the game's fire is smoky; `--fire-hue=game` (off) for
+  (c). Peak median |ln| 0.316 → 0.150; azit03 main p95 3.18 → 5.02 ms (the window; steady state 0.0002 ms/frame);
+  Fire 49/49, sweep 3/3. Left: (e) azit03 corridor (paired 1.31×), `bika04` `fp34`, `azit00/07`, `bsvr00` read
+  brighter than Classic: the probe renders unoccluded into an sRGB target while ClassicPost is depth-tested into
+  UNorm, and `WreckageFire` boxes overlap; fix the measure, not the constants; (f) `FfxuRemasterFire.shader`'s flame
+  ramp (`c3 = (1.0, 0.90, 0.62)`) reads pale at high `tempScale` and in daylight (`klyt01`); (g) census `table.py`
+  should pair fires (unpaired medians overstated klyt01 1.49× vs paired 1.00×); (h) the first probe frame costs
+  4.3 ms once (material creation + first `Queue`): pre-warm at room load or move analysis to a job; (c) still open.
 - **Fires, after B110 `kilika-road` landed 665d66dc** (owner check 106; agy review: land with follow-ups, 5 fixes;
   `.scratch/landed/kilika-road/REVIEW.md`). Fires now follow the game's own fire table (`g_FpData`) one for one, but
   the catalogue is a hand-typed list: 78 rules in 41 rooms, 68 with their own `scaleMul` and 50 with their own

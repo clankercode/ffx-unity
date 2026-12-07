@@ -808,11 +808,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     panel read well at your UI scale, and does anything you type reach the game? The Esc menu's first open is still
     slow (lane B123).
     Result:
-116. **60 fps movies, live FSR 3 (experimental)** (lane B119 `movie-fsr3`; landed cc86c4de; next build). You picked
-    "(b) a live FSR 3 trial". Settings › Graphics › Movies › "60 fps movies (experimental)", Remastered only, default
-    Off. Turn it on and watch two or three movies with talking (the opening, Wakka and Lulu at Besaid, a Sin attack):
-    is motion smoother with no smearing at cuts or on faces, and do the lips stay in time? It falls back to 30 fps
-    above ×1 speed. The gallery with matched clips is http://xsm:10435/ffxu/movie-fsr3/index.html.
+116. **60 fps movies, live FSR 3** (lane B119 `movie-fsr3`; landed cc86c4de; on by default from the build after
+    085). You picked live FSR 3 for all four gallery clips and asked for it on by default (2026-12-07). Settings ›
+    Graphics › Movies › "60 fps movies", Remastered only, default On (settings saved before also switch to On once).
+    Watch two or three movies with talking (the opening, Wakka and Lulu at Besaid, a Sin attack): is motion smoother
+    with no smearing at cuts or on faces, and do the lips stay in time? It falls back to 30 fps above ×1 speed. The
+    gallery with matched clips is http://xsm:10435/ffxu/movie-fsr3/index.html.
     Result:
 
 117. **Smooth hands, and High-detail field models (experimental)** (lane B116 `hands-smooth`; landed 8796b7e1;
@@ -916,6 +917,24 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Open when a room's own scripts could switch an exit off). Rooms the warp refuses are crimson, with the reason.
      The first open reads the game files for about a second; later opens are instant. Try: open it in Besaid, zoom out
      to Spira and back, warp somewhere through a card. Known: label layout costs about 3 ms while the region view is up.
+     Result:
+
+130. **Fires matched to the game's brightness on screen** (lane B136 `fire-screen`; landed c1c6ac5f; next build).
+     Each Remastered fire's strength now comes from how bright the game's own fire looks on screen in that room (a
+     short probe just after you enter a room, then nothing), by one rule for every fire. Kilika's temple braziers,
+     Besaid's temple lanterns and Remiem's brazier are no longer dimmer than the game's. Smoke shows only where the
+     game's fire is smoky. Try: Kilika temple, Besaid temple, Remiem, Al Bhed Home, then F7 to Classic and back: does
+     each fire read about as bright as the game's? Known: Al Bhed Home's corridor and one Bikanel wreckage fire read
+     brighter than Classic; the flame colour turns pale against daylight (Kilika road). Remiem's stays orange until
+     you answer check 127; `--fire-hue=game` shows its blue-violet for one run.
+     Result:
+
+131. **Esc, M and Start no longer go dead after a sphere or choice window** (your bug, lane B139 `cloister-stuck`;
+     landed b8b67674; next build). Hidden FFXU panels (the bug report box, the Settings lists built off screen) took
+     the keyboard focus from an arrow key, and every FFXU hotkey then read as typing. One rule now refuses focus to
+     anything not on screen, for every panel. This also removes build 085's 23-24 ms frame after filing a bug report
+     (12 ms now). Try: in the Kilika cloister, use a sphere or choose "complete it manually", then press Esc, M and
+     the pad's Start while walking; also Enter or pad South on the title's Load page and on a save sphere's Save page.
      Result:
 
 ## Done

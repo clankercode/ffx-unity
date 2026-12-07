@@ -342,6 +342,7 @@ namespace FFXU.Runtime.DebugTools
             _scroll = new ScrollView(ScrollViewMode.Vertical) { name = "test-helper-scroll" };
             _scroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
             _scroll.style.flexShrink = 1; _scroll.style.minHeight = 0;
+            FfxuKeys.DisableFocusRecursive(_scroll);
             content.Add(_scroll);
             _rows = new VisualElement { name = "test-helper-rows", pickingMode = PickingMode.Ignore };
             _scroll.Add(_rows);

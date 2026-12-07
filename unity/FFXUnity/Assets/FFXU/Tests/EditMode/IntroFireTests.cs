@@ -2840,8 +2840,18 @@ public sealed class IntroFireTests
         Assert.That(faintSrc.TempScale, Is.LessThan(strongSrc.TempScale * 0.75f));
         Assert.That(faintSrc.LightPower, Is.LessThan(strongSrc.LightPower * 0.65f));
         Assert.That(faintSrc.EmberCount, Is.LessThan(strongSrc.EmberCount));
-        Assert.That(faintSrc.SmokeShare, Is.GreaterThan(0.05f), "faint diffuse multi-quad wisp produces smoke wisps");
+        // lane B136: no smoke is guessed from a fire being faint (the game drew none for bjyt08 or nagi06); B131's
+        // faint-wisp guess stays only behind --fire-rule=b131, for the census's before columns
+        Assert.That(faintSrc.SmokeShare, Is.EqualTo(0f), "a faint fire with no smoke draws gets no smoke");
+        var b131Faint = new FireSource();
+        FireCatalogue.ApplyStrengthRule(ref b131Faint, in faintMeasured.Look, FireCatalogue.RecipeOf(FireType.TempleBrazier),
+            measuredHue: false, b131: true);
+        Assert.That(b131Faint.SmokeShare, Is.GreaterThan(0.05f), "B131's rule kept for the before census");
         Assert.That(strongSrc.SmokeShare, Is.EqualTo(0f), "strong bright brazier emits zero smoke");
+        var smokyMeasured = faintMeasured;
+        smokyMeasured.Look.SmokeShare = 0.35f;
+        var smokySrc = FireCatalogue.BuildSource(in entry, in brazierRule, "test-smoky", in smokyMeasured, hasMeasured: true);
+        Assert.That(smokySrc.SmokeShare, Is.EqualTo(0.35f).Within(0.001f), "smoke from the fire's own smoke draws");
 
         // Remastered measurement matches the ordering: faint fire stays faint & warm orange, strong fire stays bright.
         var rmFaint = FireReplacement.MeasureRemasteredFire(in faintSrc);
@@ -2864,7 +2874,7 @@ public sealed class IntroFireTests
         var fire = new FireReplacement();
         try
         {
-            fire.BuildForTest(faintSrc, cam, 1f / 60f, gamma: true);
+            fire.BuildForTest(smokySrc, cam, 1f / 60f, gamma: true);
             Assert.That(fire.SmokeVertices, Is.GreaterThan(0), "smoky fire emits Pass 2 smoke mesh");
             Assert.That(fire.SmokeIndices, Is.GreaterThan(0));
             int faintVerts = fire.Vertices;
