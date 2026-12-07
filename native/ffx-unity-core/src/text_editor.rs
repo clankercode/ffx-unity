@@ -461,16 +461,24 @@ fn read_doc(ctx_game: &GameData, mods: Option<&Path>, d: &DocId, lang: Language)
     parse_exact(d.kind, &d.name, &ctx_game.read(mods, &path)?)
 }
 
+fn read_doc_only(ctx_game: &GameData, mods: Option<&Path>, d: &DocId, lang: Language) -> Result<Doc, String> {
+    let path = d.path(lang);
+    Doc::parse(d.kind, &d.name, &ctx_game.read(mods, &path)?)
+}
+
 fn document_in(ctx: &Ctx, mods_dir: &Path, d: &DocId) -> Result<Value, String> {
     let overlay = editor_mod::overlay(mods_dir);
-    let (cur, _) = read_doc(ctx.game, overlay, d, ctx.language)?;
+    let path = d.path(ctx.language);
+    let is_mod = overlay.is_some() && editor_mod::is_modified(mods_dir, &path);
     let (orig, exact) = read_doc(ctx.game, None, d, ctx.language)?;
+    let cur_owned = if is_mod { Some(read_doc_only(ctx.game, overlay, d, ctx.language)?) } else { None };
+    let cur = cur_owned.as_ref().unwrap_or(&orig);
     let mut others: Vec<(Language, Arc<ffx_text::Charset>, Doc)> = Vec::new();
     for l in languages(ctx.game) {
         if l == ctx.language {
             continue;
         }
-        let (Some(cs), Ok((doc, _))) = (ctx.game.charset(l), read_doc(ctx.game, overlay, d, l)) else { continue };
+        let (Some(cs), Ok(doc)) = (ctx.game.charset(l), read_doc_only(ctx.game, overlay, d, l)) else { continue };
         others.push((l, cs, doc));
     }
     let lines: Vec<Value> = cur
@@ -478,7 +486,11 @@ fn document_in(ctx: &Ctx, mods_dir: &Path, d: &DocId) -> Result<Value, String> {
         .into_iter()
         .map(|(key, b)| {
             let text = b.map(|b| ctx.charset.decode(b));
-            let original = orig.line(&key).flatten().map(|b| ctx.charset.decode(b));
+            let original = if is_mod {
+                orig.line(&key).flatten().map(|b| ctx.charset.decode(b))
+            } else {
+                text.clone()
+            };
             let mut texts = serde_json::Map::new();
             for (l, cs, doc) in &others {
                 if let Some(Some(b)) = doc.line(&key) {
@@ -486,7 +498,10 @@ fn document_in(ctx: &Ctx, mods_dir: &Path, d: &DocId) -> Result<Value, String> {
                 }
             }
             // a line whose readable form does not encode back to its bytes changes when edited
-            let lossy = b.is_some_and(|b| ctx.charset.encode(&ctx.charset.decode(b)).ok().as_deref() != Some(b));
+            let lossy = match (b, &text) {
+                (Some(raw), Some(decoded)) => ctx.charset.encode(decoded).ok().as_deref() != Some(raw),
+                _ => false,
+            };
             json!({
                 "key": key, "text": text, "original": original, "modified": text != original,
                 "others": texts, "fallback": b.is_none(), "lossy": lossy,
@@ -494,12 +509,11 @@ fn document_in(ctx: &Ctx, mods_dir: &Path, d: &DocId) -> Result<Value, String> {
         })
         .collect();
     let langs: Vec<&str> = std::iter::once(ctx.language).chain(others.iter().map(|o| o.0)).map(editor_mod::language_code).collect();
-    let path = d.path(ctx.language);
     Ok(json!({
         "id": d.id(), "kind": d.kind.name(), "label": d.name, "path": path,
         "language": editor_mod::language_code(ctx.language), "languages": langs,
         "applies": d.kind.applies(), "live": d.kind.live(), "read_only": !exact,
-        "modified": editor_mod::is_modified(mods_dir, &path), "lines": lines,
+        "modified": is_mod, "lines": lines,
     }))
 }
 

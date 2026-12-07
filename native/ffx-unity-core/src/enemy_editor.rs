@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use ffx_battle::{ENCOUNTER_TABLE, EncounterTable, FormationFile, formation_path};
 use ffx_kernel::record::hex;
@@ -113,18 +113,26 @@ fn load_kernel(ctx: &Ctx, mods: Option<&Path>, schema: &'static Schema) -> Resul
     Table::parse(&bytes).map_err(|e| format!("kernel {}: {e}", schema.file))
 }
 
-/// Item options `[(0x2000 + id, name)]` for the drop/steal/bribe pickers.
-fn item_options(ctx: &Ctx) -> Vec<(u64, String)> {
-    let mut out = vec![(0, "(none)".to_owned())];
-    let Ok(table) = kernel_schema("item").and_then(|s| load_kernel(ctx, None, s)) else {
-        return out;
-    };
-    for id in table.ids() {
-        let label = ctx.charset.decode(table.string(id, 0).unwrap_or_default());
-        let label = if label.is_empty() { format!("Item {id}") } else { label };
-        out.push((0x2000 + u64::from(id), label));
-    }
-    out
+/// Item options `[(0x2000 + id, name)]` for the drop/steal/bribe pickers, cached once per language.
+fn item_options(ctx: &Ctx) -> Arc<Vec<(u64, String)>> {
+    let all = ctx
+        .game
+        .extra::<Mutex<HashMap<&'static str, Arc<Vec<(u64, String)>>>>>("enemy_editor.items", |_| {
+            Mutex::new(HashMap::new())
+        });
+    let code = editor_mod::language_code(ctx.language);
+    let mut map = all.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    Arc::clone(map.entry(code).or_insert_with(|| {
+        let mut out = vec![(0, "(none)".to_owned())];
+        if let Ok(table) = kernel_schema("item").and_then(|s| load_kernel(ctx, None, s)) {
+            for id in table.ids() {
+                let label = ctx.charset.decode(table.string(id, 0).unwrap_or_default());
+                let label = if label.is_empty() { format!("Item {id}") } else { label };
+                out.push((0x2000 + u64::from(id), label));
+            }
+        }
+        Arc::new(out)
+    }))
 }
 
 fn build_battle_index(archive: &ffx_vbf::Archive) -> HashMap<u16, Vec<BattleRef>> {
@@ -405,12 +413,15 @@ pub fn list_monsters(game_dir: &Path, mods_dir: &Path, language: &str) -> Result
         let files_dir = editor_files_dir(mods_dir);
         let overlay = editor_mod::overlay(mods_dir);
         let mod_files = editor_mod::mod_files(mods_dir);
+        let battles_map = battles(ctx.game);
         let mut rows = Vec::new();
 
         for name in MONSTER_TABLES {
             let schema = kernel_schema(name)?;
             let orig_table = load_kernel(ctx, None, schema)?;
-            let cur_table = load_kernel(ctx, overlay, schema)?;
+            let kmod = overlay.is_some() && editor_mod::is_modified(mods_dir, &schema.path(ctx.language));
+            let cur_owned = if kmod { Some(load_kernel(ctx, overlay, schema)?) } else { None };
+            let cur_table = cur_owned.as_ref().unwrap_or(&orig_table);
             for id in orig_table.ids() {
                 let path = archive_path(id);
                 if ctx.game.archive.find(&path).is_none() {
@@ -423,7 +434,7 @@ pub fn list_monsters(game_dir: &Path, mods_dir: &Path, language: &str) -> Result
                     u32::from_le_bytes(r[0x14..0x18].try_into().expect("4 bytes"))
                 });
                 let mod_file_path = files_dir.join(&path);
-                let modified_file = mod_file_path.is_file();
+                let modified_file = overlay.is_some() && mod_file_path.is_file();
                 let cur_hp = if modified_file {
                     std::fs::read(&mod_file_path)
                         .ok()
@@ -437,9 +448,9 @@ pub fn list_monsters(game_dir: &Path, mods_dir: &Path, language: &str) -> Result
                 } else {
                     orig_hp
                 };
-                let modified_text = cur_table.string(id, 0) != orig_table.string(id, 0)
-                    || cur_table.string(id, 3) != orig_table.string(id, 3);
-                let battles_map = battles(ctx.game);
+                let modified_text = kmod
+                    && (cur_table.string(id, 0) != orig_table.string(id, 0)
+                        || cur_table.string(id, 3) != orig_table.string(id, 3));
                 let battles: Vec<Value> = battles_map
                     .get(&id)
                     .map(|list| list.iter().take(12).map(BattleRef::json).collect())
@@ -482,13 +493,35 @@ pub fn get_monster(
 
         let orig_file = MonsterFile::parse(ctx.game.original(&path)?)
             .map_err(|e| format!("parsing original {path}: {e}"))?;
-        let cur_file = MonsterFile::parse(ctx.game.read(overlay, &path)?)
-            .map_err(|e| format!("parsing {path}: {e}"))?;
-        let (_, orig_kernel) = kernel_table_for_monster(ctx, None, id)?;
-        let (_, cur_kernel) = kernel_table_for_monster(ctx, overlay, id)?;
+        let (table_name, orig_kernel) = kernel_table_for_monster(ctx, None, id)?;
+        let kpath = kernel_schema(table_name)?.path(ctx.language);
+        let mon_mod = overlay.is_some() && editor_mod::is_modified(mods_dir, &path);
+        let kmod = overlay.is_some() && editor_mod::is_modified(mods_dir, &kpath);
 
         let originals = extract_monster_values(ctx, &orig_file, &orig_kernel, id)?;
-        let values = extract_monster_values(ctx, &cur_file, &cur_kernel, id)?;
+        let values = if mon_mod || kmod {
+            let cur_file_owned = if mon_mod {
+                Some(
+                    MonsterFile::parse(ctx.game.read(overlay, &path)?)
+                        .map_err(|e| format!("parsing {path}: {e}"))?,
+                )
+            } else {
+                None
+            };
+            let cur_kernel_owned = if kmod {
+                Some(load_kernel(ctx, overlay, kernel_schema(table_name)?)?)
+            } else {
+                None
+            };
+            extract_monster_values(
+                ctx,
+                cur_file_owned.as_ref().unwrap_or(&orig_file),
+                cur_kernel_owned.as_ref().unwrap_or(&orig_kernel),
+                id,
+            )?
+        } else {
+            originals.clone()
+        };
         let battles: Vec<Value> = battles(ctx.game)
             .get(&id)
             .map(|list| list.iter().map(BattleRef::json).collect())

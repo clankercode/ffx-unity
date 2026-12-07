@@ -186,9 +186,10 @@ namespace FFXU.Runtime.DebugTools
             if (!DebugLauncher.Instance!.Choose("enemy-editor")) { Finish(false, "enemy-editor entry missing from DebugLauncher"); yield break; }
 
             t0 = Time.realtimeSinceStartupAsDouble;
-            while (!EnemyEditorView.Open && Time.realtimeSinceStartupAsDouble - t0 < 5.0) yield return null;
+            while ((!EnemyEditorView.Open || EnemyEditorView.Instance?.IsLoading == true) && Time.realtimeSinceStartupAsDouble - t0 < 15.0) yield return null;
             var ed = EnemyEditorView.Instance;
-            if (ed == null || !ed.IsOpen) { Finish(false, "EnemyEditorView did not open"); yield break; }
+            if (ed == null || !ed.IsOpen || ed.IsLoading) { Finish(false, "EnemyEditorView did not finish opening"); yield break; }
+            Say($"enemy-editor open: {(ed.LastOpenCold ? "cold" : "warm")} open {ed.LastOpenMs:F1} ms + apply {ed.LastApplyMs:F1} ms main thread ({ed.LastLoadTotalMs:F1} ms total)");
             if (ed.State.Monsters.Count < 300) { Finish(false, $"expected >= 300 monsters, got {ed.State.Monsters.Count}"); yield break; }
             if (ed.State.Fields.Count < 20) { Finish(false, $"expected >= 20 battle fields, got {ed.State.Fields.Count}"); yield break; }
 
@@ -307,6 +308,9 @@ namespace FFXU.Runtime.DebugTools
 
             // 7. Re-open editor on the field, Revert Whole Mod, verify folder deleted, Fight it again -> original HP restored!
             ed.Show(host);
+            t0 = Time.realtimeSinceStartupAsDouble;
+            while (ed.IsLoading && Time.realtimeSinceStartupAsDouble - t0 < 10.0) yield return null;
+            Say($"enemy-editor reopen: {(ed.LastOpenCold ? "cold" : "warm")} open {ed.LastOpenMs:F1} ms + apply {ed.LastApplyMs:F1} ms main thread ({ed.LastLoadTotalMs:F1} ms total)");
             for (int i = 0; i < 4; i++) yield return null;
             if (!ed.RevertWholeMod()) { Finish(false, "RevertWholeMod failed: " + ed.StatusText); yield break; }
             if (File.Exists(modToml)) { Finish(false, "ffxu-editor/mod.toml still exists after RevertWholeMod"); yield break; }

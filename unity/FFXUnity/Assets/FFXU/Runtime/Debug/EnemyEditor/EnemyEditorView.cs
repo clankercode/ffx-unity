@@ -49,6 +49,7 @@ namespace FFXU.Runtime.DebugTools
         private static readonly Color TextLit = EditorUi.TextLit;
 
         private Mode _mode = Mode.Enemies;
+        private bool _monsterDetailDirty, _fieldDetailDirty;
 
         private readonly EnemyEditorState _state = new EnemyEditorState();
         private readonly List<EnemyListRow> _filteredMonsters = new List<EnemyListRow>();
@@ -113,9 +114,90 @@ namespace FFXU.Runtime.DebugTools
         protected override void OnOpened()
         {
             _preview ??= new EnemyModelPreview();
-            ReloadMonsters(selectId: _state.CurrentMonster?.Id);
-            ReloadFields(selectCurrentMap: _state.CurrentField == null);
             ApplyMode();
+            string gameDir = GameDir, modsDir = ModsDir, lang = LanguageCode;
+            if (string.IsNullOrEmpty(gameDir)) { SetStatus("Game directory unavailable."); return; }
+            int liveMap = LiveMapId;
+            int? wantMonster = _state.CurrentMonster?.Id;
+            int? wantField = _state.CurrentField?.Id;
+            bool selectCurrentMap = _state.CurrentField == null;
+            string mSearch = _state.MonsterSearch, fSearch = _state.FieldSearch;
+            bool onlyMod = _state.OnlyModifiedMonsters, onlyCur = _state.OnlyCurrentMap;
+            if (_monsterDetailHost != null && _state.CurrentMonster == null)
+            {
+                _monsterDetailHost.Clear();
+                _monsterDetailHost.Add(MakeLabel("Loading…", 14, TextSub));
+            }
+            BeginAsyncLoad(() =>
+            {
+                var loaded = new EnemyEditorState
+                {
+                    MonsterSearch = mSearch,
+                    OnlyModifiedMonsters = onlyMod,
+                    FieldSearch = fSearch,
+                    OnlyCurrentMap = onlyCur,
+                };
+                loaded.LoadMonstersListJson(FfxGame.EditorMonstersList(gameDir, modsDir, lang));
+                var filteredM = loaded.FilterMonsters();
+                int mTarget = wantMonster ?? (filteredM.Count > 0 ? filteredM[0].Id : -1);
+                if (mTarget >= 0)
+                    loaded.LoadMonsterRecordJson(FfxGame.EditorMonsterGet(gameDir, modsDir, lang, mTarget));
+
+                loaded.LoadFieldsListJson(FfxGame.EditorFieldsList(gameDir, modsDir, lang, liveMap));
+                var filteredF = loaded.FilterFields();
+                int fTarget = wantField
+                    ?? (selectCurrentMap && loaded.CurrentMapFields.Count > 0 ? loaded.CurrentMapFields[0]
+                    : filteredF.Count > 0 ? filteredF[0].Id : -1);
+                if (fTarget >= 0)
+                    loaded.LoadFieldDetailJson(FfxGame.EditorFieldGet(gameDir, modsDir, lang, fTarget));
+
+                return () =>
+                {
+                    _state.ModId = loaded.ModId;
+                    _state.ModFileCount = loaded.ModFileCount;
+                    _state.Monsters.Clear();
+                    _state.Monsters.AddRange(loaded.Monsters);
+                    _state.CurrentMonster = loaded.CurrentMonster;
+                    _state.SelectedBattleIndex = 0;
+
+                    _state.BtlModified = loaded.BtlModified;
+                    _state.CurrentMap = loaded.CurrentMap;
+                    _state.CurrentMapFields.Clear();
+                    _state.CurrentMapFields.AddRange(loaded.CurrentMapFields);
+                    _state.Fields.Clear();
+                    _state.Fields.AddRange(loaded.Fields);
+                    _state.CurrentField = loaded.CurrentField;
+
+                    UpdateModBadge();
+                    RefreshMonstersList();
+                    if (_state.CurrentMonster != null && _monstersList != null)
+                        for (int i = 0; i < _filteredMonsters.Count; i++)
+                            if (_filteredMonsters[i].Id == _state.CurrentMonster.Id)
+                            { _monstersList.SetSelectionWithoutNotify(new[] { i }); _monstersList.ScrollToItem(i); break; }
+                    _preview?.SetModel(_state.CurrentMonster?.Model ?? "");
+
+                    RefreshFieldsList();
+                    if (_state.CurrentField != null && _fieldsList != null)
+                        for (int i = 0; i < _filteredFields.Count; i++)
+                            if (_filteredFields[i].Id == _state.CurrentField.Id)
+                            { _fieldsList.SetSelectionWithoutNotify(new[] { i }); _fieldsList.ScrollToItem(i); break; }
+                    SyncGroupDraft();
+
+                    if (_mode == Mode.Enemies)
+                    {
+                        _monsterDetailDirty = false;
+                        _fieldDetailDirty = true;
+                        RebuildMonsterDetail();
+                    }
+                    else
+                    {
+                        _fieldDetailDirty = false;
+                        _monsterDetailDirty = true;
+                        RebuildFieldDetail();
+                    }
+                    SetStatus(DefaultStatus);
+                };
+            });
         }
 
         protected override string OpenSummary() => $"(monsters={_state.Monsters.Count}, fields={_state.Fields.Count})";
@@ -209,6 +291,7 @@ namespace FFXU.Runtime.DebugTools
                 var rec = _state.LoadMonsterRecordJson(json);
                 _preview?.SetModel(rec.Model);
                 _monstersList?.RefreshItems();
+                _monsterDetailDirty = false;
                 RebuildMonsterDetail();
             }
             catch (Exception e) { SetStatus($"Load m{id:000} failed: {e.Message}"); }
@@ -318,6 +401,7 @@ namespace FFXU.Runtime.DebugTools
                 _state.LoadFieldDetailJson(json);
                 SyncGroupDraft();
                 _fieldsList?.RefreshItems();
+                _fieldDetailDirty = false;
                 RebuildFieldDetail();
             }
             catch (Exception e) { SetStatus($"Load field {fieldId} failed: {e.Message}"); }
@@ -536,6 +620,8 @@ namespace FFXU.Runtime.DebugTools
             if (_formationsPane != null) Ui.Show(_formationsPane, _mode == Mode.Formations);
             if (_tabEnemiesBtn != null) StyleToggleButton(_tabEnemiesBtn, _mode == Mode.Enemies);
             if (_tabFormationsBtn != null) StyleToggleButton(_tabFormationsBtn, _mode == Mode.Formations);
+            if (_mode == Mode.Formations && _fieldDetailDirty) { _fieldDetailDirty = false; RebuildFieldDetail(); }
+            else if (_mode == Mode.Enemies && _monsterDetailDirty) { _monsterDetailDirty = false; RebuildMonsterDetail(); }
         }
 
         private void UpdateModBadge()

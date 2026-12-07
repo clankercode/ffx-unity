@@ -81,9 +81,43 @@ namespace FFXU.Runtime.DebugTools
 
         protected override void OnOpened()
         {
-            ReloadDocuments();
-            string id = _state.Current?.Id ?? (_shownDocs.Count > 0 ? _shownDocs[0].Id : "");
-            if (id.Length > 0) OpenDocument(id);
+            string gameDir = GameDir, modsDir = ModsDir, lang = LanguageCode;
+            string wantId = _state.Current?.Id ?? "";
+            string kindFilter = _state.KindFilter, docFilter = _state.DocFilter;
+            bool onlyMod = _state.OnlyModified;
+            if (_docTitle != null && _state.Current == null) _docTitle.text = "Loading…";
+            BeginAsyncLoad(() =>
+            {
+                var loaded = new TextEditorState { KindFilter = kindFilter, DocFilter = docFilter, OnlyModified = onlyMod };
+                loaded.LoadDocumentsJson(Call(gameDir, modsDir, lang, new JObject { ["op"] = "text.documents" }));
+                var filtered = loaded.FilterDocuments();
+                string id = wantId.Length > 0 ? wantId
+                    : filtered.Count > 0 ? filtered[0].Id
+                    : loaded.Documents.Count > 0 ? loaded.Documents[0].Id : "";
+                if (id.Length > 0)
+                    loaded.LoadDocumentJson(Call(gameDir, modsDir, lang, new JObject { ["op"] = "text.document", ["id"] = id }));
+                return () =>
+                {
+                    _state.ModId = loaded.ModId;
+                    _state.ModFileCount = loaded.ModFileCount;
+                    _state.Language = loaded.Language;
+                    _state.Languages.Clear();
+                    _state.Languages.AddRange(loaded.Languages);
+                    _state.Documents.Clear();
+                    _state.Documents.AddRange(loaded.Documents);
+                    _state.Current = loaded.Current;
+                    _state.LineFilter = "";
+                    _lineFilter?.SetValueWithoutNotify("");
+                    if (_modBadge != null) _modBadge.text = $"Mod: {_state.ModId} ({_state.ModFileCount} file{(_state.ModFileCount == 1 ? "" : "s")})";
+                    if (_languageLabel != null) _languageLabel.text = $"Editing: {_state.Language} · shown beside: {string.Join(" ", OtherLanguages())}";
+                    RefreshOtherPicker();
+                    RefreshDocs();
+                    RefreshDocHeader();
+                    RefreshLines();
+                    _docsList?.RefreshItems();
+                    SetStatus(DefaultStatus);
+                };
+            });
         }
 
         internal void ReloadDocuments()

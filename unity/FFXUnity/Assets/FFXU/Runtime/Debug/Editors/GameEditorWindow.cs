@@ -5,6 +5,7 @@
 #nullable enable
 using System;
 using System.Diagnostics;
+using System.Threading.Tasks;
 using FFXU.Interop;
 using FFXU.Runtime.UI;
 using UnityEngine;
@@ -25,6 +26,10 @@ namespace FFXU.Runtime.DebugTools
         private Func<bool>? _previousClaim, _claim;
         private VisualElement? _layer;
         private Label? _statusLabel;
+        private int _loadGen, _pendingLoadGen;
+        private Task<Action?>? _pendingLoad;
+        private long _loadStartTicks;
+        private bool _loadCold;
 
         /// <summary>The layer's name on the UI root (unique per window).</summary>
         protected abstract string LayerName { get; }
@@ -36,9 +41,15 @@ namespace FFXU.Runtime.DebugTools
         public bool Active => _open || _captured;
         protected VisualElement? Layer => _layer;
         internal string StatusText => _statusLabel?.text ?? "";
-        /// <summary>Main-thread milliseconds the last open took (build when cold, plus loading its data).</summary>
+        /// <summary>Main-thread milliseconds the last open took (build when cold, plus starting the load).</summary>
         internal double LastOpenMs { get; private set; }
+        /// <summary>Main-thread milliseconds applying the async open load's parsed result took.</summary>
+        internal double LastApplyMs { get; private set; }
+        /// <summary>Total wall-clock milliseconds from open start until the async open load finished applying.</summary>
+        internal double LastLoadTotalMs { get; private set; }
         internal bool LastOpenCold { get; private set; }
+        /// <summary>True while an async open load is running on a worker thread.</summary>
+        internal bool IsLoading => _pendingLoad != null;
 
         /// <summary>The game folder, the folder that holds <c>ffxu-editor/</c>, and the player's text language.</summary>
         protected static string GameDir => GameHost.Instance?.GameDirectory ?? Paths.Game ?? "";
@@ -74,12 +85,14 @@ namespace FFXU.Runtime.DebugTools
             bool cold = !_built;
             if (!_built && !Build(ui.GetComponent<UIDocument>()?.rootVisualElement)) return;
             _open = true;
+            LastOpenCold = cold;
+            LastApplyMs = 0;
+            LastLoadTotalMs = 0;
             if (!_captured) { _captured = true; host.Capture(this, true); }
             UiOrder.Forward(_layer!);
             Ui.Show(_layer!, true);
             OnOpened();
             LastOpenMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
-            LastOpenCold = cold;
             Debug.Log($"ffx {LogName}: opened ({(cold ? "cold" : "warm")}, {LastOpenMs:F1} ms main thread) {OpenSummary()}");
         }
 
@@ -87,9 +100,27 @@ namespace FFXU.Runtime.DebugTools
         {
             if (!_open) return;
             _open = false;
+            _loadGen++;
+            _pendingLoad = null;
             OnClosed();
             if (_layer != null) Ui.Show(_layer, false);
             Debug.Log($"ffx {LogName}: closed");
+        }
+
+        /// <summary>Runs native reads and JSON parsing on a worker thread while the window already shows
+        /// "Loading…", then applies the returned UI update on the main thread if the window is still open.</summary>
+        protected void BeginAsyncLoad(Func<Action> backgroundWork)
+        {
+            int gen = ++_loadGen;
+            _pendingLoadGen = gen;
+            _loadStartTicks = Stopwatch.GetTimestamp();
+            _loadCold = LastOpenCold;
+            SetStatus("Loading…");
+            _pendingLoad = Task.Run<Action?>(() =>
+            {
+                try { return backgroundWork(); }
+                catch (Exception e) { return (Action)(() => SetStatus("Load failed: " + e.Message)); }
+            });
         }
 
         private bool Build(VisualElement? root)
@@ -151,6 +182,20 @@ namespace FFXU.Runtime.DebugTools
                 return;
             }
 
+            if (_pendingLoad is { IsCompleted: true } task)
+            {
+                int gen = _pendingLoadGen;
+                _pendingLoad = null;
+                if (gen == _loadGen && task.IsCompletedSuccessfully && task.Result is { } apply)
+                {
+                    long a0 = Stopwatch.GetTimestamp();
+                    apply();
+                    LastApplyMs = (Stopwatch.GetTimestamp() - a0) * 1000.0 / Stopwatch.Frequency;
+                    LastLoadTotalMs = (Stopwatch.GetTimestamp() - _loadStartTicks) * 1000.0 / Stopwatch.Frequency;
+                    Debug.Log($"ffx {LogName}: ready ({(_loadCold ? "cold" : "warm")}, open {LastOpenMs:F1} ms + apply {LastApplyMs:F1} ms main thread, {LastLoadTotalMs:F1} ms total) {OpenSummary()}");
+                }
+            }
+
             TickOpen();
 
             var kb = Keyboard.current;
@@ -165,6 +210,10 @@ namespace FFXU.Runtime.DebugTools
         /// <summary>One editor request through the shared backend (<c>ffxu_editor_call</c>) for the player's language.</summary>
         protected static string Call(Newtonsoft.Json.Linq.JObject request) =>
             FfxGame.EditorCall(GameDir, ModsDir, LanguageCode, request);
+
+        /// <summary>Thread-safe editor request with paths already captured on the main thread.</summary>
+        protected static string Call(string gameDir, string modsDir, string language, Newtonsoft.Json.Linq.JObject request) =>
+            FfxGame.EditorCall(gameDir, modsDir, language, request);
 
         /// <summary>The top bar: a title, then whatever the window adds, a spacer, the mod badge and Close.</summary>
         protected VisualElement MakeTopBar(string title)
