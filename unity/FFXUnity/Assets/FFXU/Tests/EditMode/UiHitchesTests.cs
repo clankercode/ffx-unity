@@ -263,7 +263,7 @@ namespace FFXU.Tests.EditMode
                 render.Add(i * 0.02);
                 gpu.Add(i * 0.05);
             }
-            var costs = new BugReports.Costs(1.0, 2.0, 3.0, 0.5, 0.8, 0.2, work, render, gpu, 500, 1.5, "", "box +3", "detail");
+            var costs = new BugReports.Costs(1.0, 2.0, 3.0, 0.5, 0.8, 0.2, work, render, gpu, 500, 1.5, "", "box +3", "detail", 0, 0, 0, 10.0, 0.2);
             Assert.That(costs.Mean, Is.EqualTo(5.05).Within(0.01));
             Assert.That(costs.P95, Is.EqualTo(9.6).Within(0.01));
             Assert.That(costs.P99, Is.EqualTo(10.0).Within(0.01));
