@@ -310,9 +310,8 @@ boot still require a restart) and are automatically cleared when the mod reloads
 ## API version 4
 
 `api = 4` in `mod.toml` (lane B138). Everything in API 1 to 3 stays; `ffxu.data` gains two reads of the game's tables
-as the game sees them, the editor mod (`ffxu-editor`, written by the Kernel tables and Text windows) and other mods'
-files included. Each read costs 2048 steps of the mod's budget (it parses one table natively), so a mod reads what it
-needs once, not every frame.
+as the game sees them, the editor mod (`ffxu-editor`, written by the Kernel tables and Text windows) included. Each read
+costs 2048 steps of the mod's budget (it parses one table natively), so a mod reads what it needs once, not every frame.
 
 | Name | What it does |
 | --- | --- |

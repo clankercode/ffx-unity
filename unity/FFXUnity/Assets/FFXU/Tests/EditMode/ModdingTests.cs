@@ -1686,6 +1686,9 @@ ffxu.on('update', function() show('upd') end)");
                 "ffxu.log('msg:' .. ffxu.data.message('scene:bsil0000', 3))\n" +
                 "ffxu.log('msgmissing:' .. tostring((ffxu.data.message('scene:bsil0000', 4))))\n" +
                 "ffxu.log('baddoc:' .. tostring((ffxu.data.message('/etc/passwd', 1))))\n" +
+                "ffxu.log('badkeyfrac:' .. tostring((ffxu.data.message('scene:bsil0000', 1.5))))\n" +
+                "ffxu.log('badkeyneg:' .. tostring((ffxu.data.message('scene:bsil0000', -1))))\n" +
+                "ffxu.log('badkeynan:' .. tostring((ffxu.data.message('scene:bsil0000', 0/0))))\n" +
                 "ffxu.log('monster:' .. type(ffxu.data.monster))\n",
                 Toml("pack-api4", api: 4));
             var host = Load();
@@ -1700,6 +1703,9 @@ ffxu.on('update', function() show('upd') end)");
             Assert.That(logs, Does.Contain("msg:{c:01}Wakka{01}Hey!"));
             Assert.That(logs, Does.Contain("msgmissing:nil"));
             Assert.That(logs, Does.Contain("baddoc:nil"));
+            Assert.That(logs, Does.Contain("badkeyfrac:nil"));
+            Assert.That(logs, Does.Contain("badkeyneg:nil"));
+            Assert.That(logs, Does.Contain("badkeynan:nil"));
             Assert.That(logs, Does.Contain("monster:function"), "API 4 keeps API 3's reads");
             // the refused calls never reached the game
             Assert.That(_services.EditorReads, Is.EqualTo(new[] { "kernel item 0", "kernel item 9999", "message scene:bsil0000 3", "message scene:bsil0000 4" }));
@@ -1710,12 +1716,16 @@ ffxu.on('update', function() show('upd') end)");
         {
             _services.KernelJson["item/0"] = "{\"id\":0,\"name\":\"Potion\"}";
             Write("kernel-loop", "for i = 1, 100000 do ffxu.data.kernel('item', 0) end\nffxu.log('done')", Toml("kernel-loop", api: 4));
+            Write("kernel-after", "local p = ffxu.data.kernel('item', 0)\nwhile true do end", Toml("kernel-after", api: 4));
             Write("api3-kernel", "ffxu.log('k3:' .. tostring(ffxu.data.kernel) .. ':' .. tostring(ffxu.data.message))", Toml("api3-kernel", api: 3));
             var host = Load();
             var loop = host.Find("kernel-loop");
             Assert.That(loop.Running, Is.False, "an endless loop of kernel reads is stopped");
             Assert.That(loop.Error, Does.Contain("budget"));
             Assert.That(loop.BudgetSteps, Is.GreaterThanOrEqualTo(ModHost.KernelReadSteps));
+            var after = host.Find("kernel-after");
+            Assert.That(after.Running, Is.False, "a loop after one kernel read is still stopped by the budget");
+            Assert.That(after.Error, Does.Contain("budget"));
             Assert.That(host.Find("api3-kernel").Running, Is.True);
             Assert.That(_services.Logs("api3-kernel"), Does.Contain("k3:nil:nil"));
         }
