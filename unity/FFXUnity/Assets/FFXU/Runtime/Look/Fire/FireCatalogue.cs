@@ -467,9 +467,9 @@ namespace FFXU.Runtime.Looks.Fire
         /// seen = 1 - exp(-k·gain). <see cref="ApplyScreenRule"/> inverts it to give each fire the gain whose flames
         /// show the light the game's own draws showed.
         /// </summary>
-        internal const float ScreenGainK = 1.6f;
+        internal const float ScreenGainK = 1.885f;
         /// <summary>Lane B136: the 95th-percentile light per unit of gain, fitted the same way.</summary>
-        internal const float ScreenPeakGainK = 3.2f;
+        internal const float ScreenPeakGainK = 3.392f;
 
         /// <summary>
         /// Lane B136: the rule from what the game's fire shows on screen (<see cref="FireScreenProbe"/>): its light
