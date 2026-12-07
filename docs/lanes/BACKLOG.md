@@ -1156,7 +1156,16 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   - Release 089's `menu-open` failed once on the bug report's longest frame (20.0 / 20.6 ms, gate 18 ms); 089 was
     published by the owner's decision. Not R13's: four reruns of the same player passed (9.6, 8.9, 14.1, 8.7 ms, two
     with the walk check alongside), and earlier builds swing the same way (085 23.2, 087 8.4, 088 11.1 ms). An
-    intermittent frame between the submit and the toast: lane B140 `bugreport-frame`.
+    intermittent frame between the submit and the toast: lane B140 `bugreport-frame`. **Landed 1dd9d4a4** (B140,
+    dcd74d6d; Opus-high review: land with follow-ups, 2 fixes: the hold reads `cpu.pressure` "full" only, never "some"
+    (which hid real job work), and only under a `cpu.max` quota, so a player's own machine reads nothing; dark or
+    unwritten screenshots freed). Causes: x-boss's 400% CPU quota held whole frames; the quick save's toast frame
+    re-decoded its thumbnail and refreshed a closed view; the report's PNGs and ~10 MB log tail on the managed heap
+    caused a collection in every x-left run; first-call JIT. Report files unchanged (checked against 089's).
+    Longest frame: x-left 10.6-25.2 → 8.0-14.3 ms raw; x-boss 5.1-11.3 ms without the hold (1 of 6 review runs
+    failed at 24.3 ms; the release check's retry passes). Follow-ups: (a) that x-boss 24.3 ms frame had no "full"
+    stall: real work or a missed hold? Trace more x-boss runs; (b) x-left's save-toast frame (+23/+24) is still
+    7.4-14.3 ms; (c) hidden runs share one 400% quota between the check and the walk check (`xleft.sh`).
 - **Classic: draw the game's blob shadows** (from R7's finding above). Read `SceneInputs.chars.dyn_geo` and draw
   its quads as the game does (texture, blend, depth bias), in Classic, and in Remastered while real-time shadows are
   Off. A fidelity task: check against the reference pictures (a character standing on Besaid beach, save 7).
