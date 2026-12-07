@@ -146,6 +146,7 @@ namespace FFXU.Runtime.Rooms3D
                 if (_data == null || _data.Cameras.Count == 0)
                 {
                     _failed = true;
+                    _pending.Clear();
                     SetDrawing(false, _data == null ? "no game data" : "no scene camera (an overlay room)");
                     Debug.Log($"ffx rooms-3d: {Level}: not rebuilt ({Why})");
                     _loading = null;
@@ -216,12 +217,12 @@ namespace FFXU.Runtime.Rooms3D
             _drawing = on;
             foreach (var p in _planes)
             {
-                if (!on) p.Renderer.enabled = false;
+                if (!on && p.Renderer != null) p.Renderer.enabled = false;
                 // the flat renderers leave the camera's sight while the planes draw (the side fill still captures them)
-                var go = p.Flat.Renderer.gameObject;
-                go.layer = on ? FlatLayer : p.FlatLayer;
+                if (p.Flat.Renderer != null) p.Flat.Renderer.gameObject.layer = on ? FlatLayer : p.FlatLayer;
             }
-            foreach (var f in _floors.Values) f.Renderer.enabled = on && f.Go.name.EndsWith("#" + Scene, StringComparison.Ordinal);
+            foreach (var kv in _floors)
+                if (kv.Value.Renderer != null) kv.Value.Renderer.enabled = on && kv.Key == Scene;
             Debug.Log(on ? $"ffx rooms-3d: {Level}: rebuilt room drawn (scene {Scene}, {_planes.Count} planes, {DressedCount} dressed, built in {BuildMs:F1} ms)"
                 : $"ffx rooms-3d: {Level}: flat layers drawn ({why})");
         }
@@ -229,7 +230,8 @@ namespace FFXU.Runtime.Rooms3D
         private void ShowScene(int scene)
         {
             Scene = scene;
-            foreach (var f in _floors.Values) f.Renderer.enabled = _drawing && f.Go.name.EndsWith("#" + scene, StringComparison.Ordinal);
+            foreach (var kv in _floors)
+                if (kv.Value.Renderer != null) kv.Value.Renderer.enabled = _drawing && kv.Key == scene;
         }
 
         /// <summary>Builds planes for at most ~1 ms a frame, then the floors.</summary>
@@ -237,7 +239,7 @@ namespace FFXU.Runtime.Rooms3D
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();
             _projected ??= Resources.Load<Shader>("ClassicProjectedLayer");
-            if (_projected == null) { _failed = true; Why = "the projected-layer shader is missing"; return; }
+            if (_projected == null) { _failed = true; _pending.Clear(); Why = "the projected-layer shader is missing"; return; }
             while (_pending.Count > 0 && watch.Elapsed.TotalMilliseconds < BuildBudgetMs)
             {
                 var src = _pending[_pending.Count - 1];
@@ -399,6 +401,7 @@ namespace FFXU.Runtime.Rooms3D
         public void Dispose()
         {
             SetDrawing(false, "disposed");
+            _pending.Clear();
             foreach (var p in _planes)
             {
                 if (p.Flat.Renderer != null) p.Flat.Renderer.gameObject.layer = p.FlatLayer;
@@ -408,7 +411,9 @@ namespace FFXU.Runtime.Rooms3D
             _planes.Clear();
             foreach (var f in _floors.Values) Kill(f.Mesh);
             _floors.Clear();
+            _floorsTried.Clear();
             if (_floorMaterial != null) Kill(_floorMaterial);
+            _floorMaterial = null;
             if (_root != null) Kill(_root.gameObject);
         }
     }
