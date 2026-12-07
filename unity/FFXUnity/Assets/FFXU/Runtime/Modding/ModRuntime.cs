@@ -7,6 +7,7 @@ using System.IO;
 using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
 using UnityEngine;
@@ -105,9 +106,10 @@ namespace FFXU.Modding
         public readonly List<string> Toasts = new List<string>();
         /// <summary>The main-thread time of this component per frame, the last frame (stopwatch ticks), for the cost run.</summary>
         public long LastFrameTicks { get; private set; }
-        /// <summary>Bytes this component allocated on the main thread the last frame (-1 where the runtime can't say).</summary>
+        /// <summary>Bytes allocated while this component ticked the last frame (-1 where the runtime can't say).
+        /// In players the shared counter is the process-wide Boehm total; in the editor it is this thread's.
+        /// </summary>
         public long LastFrameBytes { get; private set; } = -1;
-        private static bool _bytesWork = true;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -152,7 +154,7 @@ namespace FFXU.Modding
             try { Tick(); }
             catch (Exception e) { Debug.LogException(e); }
             LastFrameTicks = Stopwatch.GetTimestamp() - began;
-            LastFrameBytes = bytes < 0 ? -1 : Bytes() - bytes;
+            LastFrameBytes = AllocCounter.Since(bytes);
         }
 
         private void Tick()
@@ -214,12 +216,7 @@ namespace FFXU.Modding
             _windows?.Tick(s, WindowsHidden(s), _state.Battle, mainMenu);
         }
 
-        private static long Bytes()
-        {
-            if (!_bytesWork) return -1;
-            try { return GC.GetAllocatedBytesForCurrentThread(); }
-            catch (Exception e) when (e is NotImplementedException || e is NotSupportedException || e is PlatformNotSupportedException) { _bytesWork = false; return -1; }
-        }
+        private static long Bytes() => AllocCounter.TotalBytes();
 
         private void TurnOn()
         {
@@ -801,6 +798,25 @@ namespace FFXU.Modding
 
         public void ReleaseKeys(string modId) => ModKeys.Release(modId);
 
+        public string ReadMonsterJson(int id)
+        {
+            string gameDir = GameHost.Instance?.GameDirectory ?? Paths.Game;
+            if (string.IsNullOrEmpty(gameDir)) return null;
+            string lang = UserSettings.Effective().TextLanguage;
+            if (string.IsNullOrWhiteSpace(lang)) lang = "en";
+            try { return FfxGame.EditorMonsterGet(gameDir, Folder, lang, id); }
+            catch (Exception) { return null; }
+        }
+
+        public string RegisterFileOverride(string modId, string archivePath, string hostPath) =>
+            FfxGame.ModOverrideFile(modId, archivePath, hostPath);
+
+        public bool ClearFileOverride(string modId, string archivePath) =>
+            FfxGame.ModClearOverride(modId, archivePath);
+
+        public void ClearFileOverrides(string modId) =>
+            FfxGame.ModClearOwnerOverrides(modId);
+
         public string RequestSpeed(double speed)
         {
             if (GameHost.Instance?.Game is not { } game) return "the game is not running";
@@ -860,10 +876,21 @@ namespace FFXU.Modding
             {
                 var mod = m;
                 string id = m.Id;
+                // review B134: a mod's game files are mounted once at boot (FileModDiscovery), so the switch says when its
+                // files differ from what the game reads now; the texts are made once per page, not per frame
+                bool mounted = Runtime.FileModDiscovery.MountedAtBoot(id);
+                string onFiles = mounted ? $"On · {m.FileCount} files" : $"On · {m.FileCount} files next start";
+                string offFiles = mounted ? $"Off · {m.FileCount} files until restart" : $"Off ({m.FileCount} files)";
                 rows.Add(new ModsPage.Row
                 {
-                    Name = $"{m.Name}  {m.Version}",
-                    Read = () => mod.Error.Length != 0 ? "Error" : mod.Enabled ? (mod.Running ? "On" : "On · next start") : "Off",
+                    Name = string.IsNullOrEmpty(m.Version) ? m.Name : $"{m.Name}  {m.Version}",
+                    Read = () =>
+                    {
+                        if (mod.Error.Length != 0) return "Error";
+                        if (!mod.Enabled) return mod.HasFiles ? offFiles : "Off";
+                        if (mod.HasFiles && (!mod.HasScript || mod.Running)) return onFiles;
+                        return mod.Running ? "On" : "On · next start";
+                    },
                     Change = _ => Toggle(id),
                     Note = () =>
                     {

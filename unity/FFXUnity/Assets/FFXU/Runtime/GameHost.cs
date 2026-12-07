@@ -212,6 +212,8 @@ namespace FFXU.Runtime
                     if (BuildFlavor.IsDev && GameSettings.Flag("atel-stall")) FfxGame.EnableAtelStallCheck();
                     // lane C2: the shadow replays the game's Atel interpreter, recorded from the boot on (docs/shadow.md)
                     if (GameSettings.Flag("shadow") && !FfxGame.EnableAtelShadow()) Debug.LogWarning("ffx shadow: the plug-in has no Atel record");
+                    // lane B134: boot-time file mods (ffx_host::mods::setup) + live overlay hooks
+                    FileModDiscovery.ConfigureBeforeStart(preferences);
                     if (!Game.Start(gameDir, Paths.Documents)) return Fail(Game.LastError);
                     Game.SetSpeed(preferences.Speed);
                     GameDirectory = gameDir;
@@ -291,7 +293,8 @@ namespace FFXU.Runtime
                 FfxuKeys.TickBlocked();
                 UI.Ui.Instance?.Pause?.ReadOpenInput(this, game);
                 if (!_focused && KeyPressedHere()) SetFocused(true, "a key was pressed in the window");
-                _input.Poll(game, _focused || StartupPackPending, StartupPackPending || _captors.Count != 0, View.Current?.Update ?? -1L);
+                bool paused = game.IsPaused || (View.Current?.World.Paused ?? false);
+                _input.Poll(game, _focused || StartupPackPending, StartupPackPending || _captors.Count != 0, View.Current?.Update ?? -1L, paused);
                 if (!StartupPackPending) _selfTest?.Tick(this);
             }
             catch (Exception e) { Fail(e.Message); }

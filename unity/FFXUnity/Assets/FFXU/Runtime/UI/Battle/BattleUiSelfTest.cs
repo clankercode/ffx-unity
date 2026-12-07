@@ -4,6 +4,7 @@ using System.Collections;
 using System.Diagnostics;
 using System.IO;
 using FFXU.Api;
+using FFXU.Runtime.Allocation;
 using Unity.Profiling;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
@@ -79,11 +80,12 @@ namespace FFXU.Runtime.UI.Battle
         // the cost measurement
         private int _segment = -1, _n;
         private double _gpuSum, _mainSum, _frameSum;
-        private long _allocSum, _ownTicks, _ownAlloc;
+        private long _allocSum, _ownTicks, _ownAlloc, _allocLast;
+        private bool _allocKnown;
         private readonly double[] _gpu = new double[2], _main = new double[2], _frameMs = new double[2], _alloc = new double[2];
         private readonly int[] _segments = new int[2];
         private double _own, _ownBytes;
-        private ProfilerRecorder _gpuRecorder, _mainRecorder, _allocRecorder;
+        private ProfilerRecorder _gpuRecorder, _mainRecorder;
         private readonly FrameTiming[] _timings = new FrameTiming[1];
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -126,7 +128,7 @@ namespace FFXU.Runtime.UI.Battle
         {
             _walk?.Release();
             if (_clipTexture != null) { _clipTexture.Release(); Destroy(_clipTexture); }
-            _gpuRecorder.Dispose(); _mainRecorder.Dispose(); _allocRecorder.Dispose();
+            _gpuRecorder.Dispose(); _mainRecorder.Dispose();
         }
 
         private void LateUpdate()
@@ -806,7 +808,8 @@ namespace FFXU.Runtime.UI.Battle
             Application.targetFrameRate = 60;
             _gpuRecorder = Recorder(ProfilerCategory.Render, "GPU Frame Time");
             _mainRecorder = Recorder(ProfilerCategory.Internal, "Main Thread");
-            _allocRecorder = Recorder(ProfilerCategory.Memory, "GC Allocated In Frame");
+            _allocKnown = AllocCounter.Available;
+            _allocLast = AllocCounter.TotalBytes();
             _segment = -1;
             Debug.Log($"ffx battle-ui: cost on {SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType}), {Screen.width}x{Screen.height}");
         }
@@ -824,11 +827,13 @@ namespace FFXU.Runtime.UI.Battle
                 if (_segment >= 0 && _n > 0)
                 {
                     int on = _segment % 2 == 0 ? 1 : 0;
-                    _gpu[on] += _gpuSum / _n; _main[on] += _mainSum / _n; _frameMs[on] += _frameSum / _n; _alloc[on] += (double)_allocSum / _n;
+                    _gpu[on] += _gpuSum / _n; _main[on] += _mainSum / _n; _frameMs[on] += _frameSum / _n;
+                    _alloc[on] += _allocKnown ? (double)_allocSum / _n : 0;
                     _segments[on]++;
                     if (on == 1) { _own += (double)_ownTicks / Stopwatch.Frequency * 1000 / _n; _ownBytes += (double)_ownAlloc / _n; }
                     Debug.Log($"ffx battle-ui: cost segment {_segment} (bar {(on == 1 ? "on" : "off")}): {_n} frames, GPU {_gpuSum / _n:F3} ms, main thread {_mainSum / _n:F3} ms"
-                        + (on == 1 ? $", the bar's own code {(double)_ownTicks / Stopwatch.Frequency * 1000 / _n:F4} ms and {(double)_ownAlloc / _n:F1} B a frame"
+                        + (on == 1 ? $", the bar's own code {(double)_ownTicks / Stopwatch.Frequency * 1000 / _n:F4} ms and "
+                            + (_allocKnown ? $"{(double)_ownAlloc / _n:F1} B a frame" : AllocCounter.NotMeasurable)
                             + $" (rows {Ms(BattleHudView.RenderTicks, _n)}, motion {Ms(BattleHudView.TickTicks, _n)}, avatars {Ms(BattlePortraits.Ticks, _n)} of which the draw hand-over {Ms(BattlePortraits.ExecuteTicks, _n)};"
                             + $" {(hud.Portraits.Drawn - _drawnAt) / (double)_n:F2} avatar(s) drawn a frame for {hud.Bar.Rows} rows, texture {hud.Portraits.Width}x{hud.Portraits.Height})" : ""));
                 }
@@ -839,7 +844,10 @@ namespace FFXU.Runtime.UI.Battle
                     int a = Math.Max(1, _segments[1]), b = Math.Max(1, _segments[0]);
                     Debug.Log($"ffx battle-ui: COST per frame at 60 fps, {Screen.width}x{Screen.height}: GPU {_gpu[1] / a - _gpu[0] / b:F3} ms (frame {_gpu[1] / a:F3} with, {_gpu[0] / b:F3} without); "
                         + $"main thread {_main[1] / a - _main[0] / b:F3} ms (frame {_main[1] / a:F3} with, {_main[0] / b:F3} without); "
-                        + $"the bar's own code {_own / a:F4} ms, {_ownBytes / a:F1} B allocated; frame allocations {_alloc[1] / a:F0} B with, {_alloc[0] / b:F0} B without");
+                        + $"the bar's own code {_own / a:F4} ms, " + (_allocKnown ? $"{_ownBytes / a:F1} B allocated" : AllocCounter.NotMeasurable) + "; "
+                        + (_allocKnown
+                            ? $"frame allocations {_alloc[1] / a:F0} B with, {_alloc[0] / b:F0} B without"
+                            : AllocCounter.NotMeasurable));
                     Application.targetFrameRate = -1;
                     // --battle-ui-stop-after-cost: the cost is the whole proof (a long battle need not be fought out, and
                     // a run that ends on its timeout reads as a hang)
@@ -854,13 +862,13 @@ namespace FFXU.Runtime.UI.Battle
                 hud.BarEnabled = _segment % 2 == 0;
                 BattleHudView.Measure = BattlePortraits.Measure = hud.BarEnabled;
                 Zero(hud);
-                _segmentAt = now; _n = -30; _gpuSum = _mainSum = _frameSum = 0; _allocSum = 0;
+                _segmentAt = now; _n = -30; _gpuSum = _mainSum = _frameSum = 0; _allocSum = 0; _allocLast = AllocCounter.TotalBytes();
                 return;
             }
             // the first half second of a segment settles
             if (++_n <= 0)
             {
-                if (_n == 0) { Zero(hud); _gpuSum = _mainSum = _frameSum = 0; _allocSum = 0; }
+                if (_n == 0) { Zero(hud); _gpuSum = _mainSum = _frameSum = 0; _allocSum = 0; _allocLast = AllocCounter.TotalBytes(); }
                 return;
             }
             double gpu = _gpuRecorder.Valid && _gpuRecorder.LastValue > 0 ? _gpuRecorder.LastValue * 1e-6 : 0;
@@ -871,7 +879,13 @@ namespace FFXU.Runtime.UI.Battle
             }
             _gpuSum += gpu;
             if (_mainRecorder.Valid) _mainSum += _mainRecorder.LastValue * 1e-6;
-            if (_allocRecorder.Valid) _allocSum += _allocRecorder.LastValue;
+            if (_allocKnown)
+            {
+                long allocNow = AllocCounter.TotalBytes();
+                if (allocNow >= _allocLast) _allocSum += allocNow - _allocLast;
+                else _allocKnown = false;
+                _allocLast = allocNow;
+            }
             _frameSum += Time.unscaledDeltaTime * 1000;
             _ownTicks = BattleHudView.MeasuredTicks + BattlePortraits.Ticks; _ownAlloc = BattleHudView.MeasuredBytes + BattlePortraits.Bytes;
         }

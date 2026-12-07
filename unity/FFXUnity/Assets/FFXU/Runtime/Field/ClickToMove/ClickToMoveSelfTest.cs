@@ -136,7 +136,10 @@ namespace FFXU.Runtime.Field.ClickToMove
                 $"ffx click-move cost idle: frames={idleCost.Frames}, ctrlBytes={idleCost.Bytes}, ctrlRays={idleRays}, ctrlMean={idleSelfMs:F4} ms; {idleStats.Format()}"));
             if (idleCost.Bytes != 0)
             {
-                Finish(false, $"idle allocated {idleCost.Bytes} bytes over {idleCost.Frames} frames (must be 0)");
+                // B133 review: -1 is "not measurable in this build"; the zero gate cannot pass on it, so say so
+                Finish(false, idleCost.Bytes < 0
+                    ? $"idle allocation over {idleCost.Frames} frames: {FFXU.Runtime.Allocation.AllocCounter.NotMeasurable} (the check needs 0)"
+                    : $"idle allocated {idleCost.Bytes} bytes over {idleCost.Frames} frames (must be 0)");
                 yield break;
             }
             if (idleRays != 0)
@@ -626,12 +629,12 @@ namespace FFXU.Runtime.Field.ClickToMove
 
             if (ctrl.HoveredTalkWorker != talkTarget.WorkerId)
             {
-                Debug.Log($"ffx click-move test: stage 5 hover got worker={ctrl.HoveredTalkWorker} (expected {talkTarget.WorkerId})");
+                Debug.Log($"ffx click-move test: stage 5 hover got worker={ctrl.HoveredTalkWorker} (expected {talkTarget.WorkerId}; {ctrl.DescribePointerGate(talkScreen)}; focus: {FocusedElements()})");
             }
             yield return CaptureShot("08-talk-hover.png");
             Debug.Log($"ffx click-move test: stage 5 hover outline frames drawn={ctrl.HoverOutlineFrames - outlineBefore}");
 
-            int confirmsBefore = ctrl.ConfirmsSent;
+            int confirmsBefore = ctrl.ConfirmsSent, walksBeforeTalk = ctrl.WalksStarted;
             yield return ClickScreen(talkScreen);
 
             double talkDeadline = Time.realtimeSinceStartupAsDouble + 25.0;
@@ -654,7 +657,7 @@ namespace FFXU.Runtime.Field.ClickToMove
                 }
                 else if (Time.realtimeSinceStartupAsDouble - lastMoved > StallSeconds)
                 {
-                    Finish(false, $"stage 5: stalled walking to talk target worker {talkTarget.WorkerId} at {p:F1} (stop={ctrl.LastStopReason})");
+                    Finish(false, $"stage 5: stalled walking to talk target worker {talkTarget.WorkerId} at {p:F1} (stop={ctrl.LastStopReason}, walks={ctrl.WalksStarted - walksBeforeTalk}; {ctrl.DescribePointerGate(talkScreen)})");
                     yield break;
                 }
                 if (!ctrl.IsWalking && ctrl.ConfirmsSent > confirmsBefore && Time.realtimeSinceStartupAsDouble - lastMoved > 1.5)
@@ -753,6 +756,22 @@ namespace FFXU.Runtime.Field.ClickToMove
             }
             if (gameGetsIt && sent == 0) { onError($"review C: the click under the {what} didn't reach the game"); yield break; }
             Debug.Log($"ffx click-move review: click under the {what}: no walk, presses to the game {sent}");
+        }
+
+        /// <summary>Review diagnostic: the focused element of every live UI document (name, type, its document).</summary>
+        private static string FocusedElements()
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var doc in UnityEngine.Object.FindObjectsByType<UnityEngine.UIElements.UIDocument>(FindObjectsSortMode.None))
+            {
+                var f = doc.rootVisualElement?.panel?.focusController?.focusedElement as UnityEngine.UIElements.VisualElement;
+                if (f == null) continue;
+                var chain = new System.Text.StringBuilder();
+                for (var cur = f; cur != null && chain.Length < 200; cur = cur.parent)
+                    chain.Append(cur.GetType().Name).Append('#').Append(cur.name).Append(cur.resolvedStyle.display == UnityEngine.UIElements.DisplayStyle.None ? "(none)" : "").Append('<');
+                sb.Append(doc.gameObject.name).Append(doc.isActiveAndEnabled ? "" : "(off)").Append(": ").Append(chain).Append("; ");
+            }
+            return sb.Length == 0 ? "none" : sb.ToString();
         }
 
         private static IEnumerator WaitFrames(int n)
@@ -1100,6 +1119,13 @@ namespace FFXU.Runtime.Field.ClickToMove
                 if (sp.z <= 1f || sp.x < w * 0.08f || sp.x > w * 0.92f || sp.y < h * 0.10f || sp.y > h * 0.90f)
                     continue;
 
+                // Match PickTalkTarget's rules (e.g. lane B99 skips held props and the player leader) so stage 5 only
+                // hovers and clicks targets that are actually pickable at this screen point.
+                Vector2 screenPt = new Vector2(sp.x, sp.y);
+                if (!ctrl.PickTalkForTest(cam.ScreenPointToRay(screenPt), out TalkTargetInfo picked)
+                    || picked.WorkerId != t.WorkerId)
+                    continue;
+
                 Vector3 approach = ClickToMoveMath.ApproachPointForTalk(t, playerPos, ctrl.Nav);
                 if (ctrl.Nav != null && !ctrl.Nav.FindPath(playerPos, approach, _scratchWay)) continue;
                 float dist = HorizontalDist(playerPos, approach);
@@ -1111,7 +1137,7 @@ namespace FFXU.Runtime.Field.ClickToMove
                 {
                     bestScore = score;
                     bestTarget = t;
-                    bestScreen = new Vector2(sp.x, sp.y);
+                    bestScreen = screenPt;
                 }
             }
             return bestScore > float.NegativeInfinity;

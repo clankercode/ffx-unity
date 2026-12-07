@@ -92,6 +92,19 @@ entry, move it into that lane's brief and delete it here.
     - After B73 `atel-breaks` lands: run the Atel self-test and press F9 and R3 on a line (frame times and the room
       map must stay shut).
     - New `UIDocument`s with text fields must call `FfxuKeys.WatchTextFocus`; new hotkey readers use `PressedFree`.
+  - **The room graph in 3D, with locked/unlocked exits:** lane B137 `room-graph-3d` (Opus), **landed 429a4ffd**
+    (e8c96c8e; owner check 129; Opus-high review: land with follow-ups, 3 fixes: an exit guarded by something the scan
+    can't read (a trigger the room switches, request-only or function workers, `story_progress` read back after the
+    room wrote it) is Unknown, not Open (cache schema v4; 677 exits 339 always / 32 story / 12 partial / 294 unknown);
+    both layouts computed off the main thread (landing frame 8-15 ms); labels reuse their strings while orbiting).
+    3D Spira → region → room, Tab for 2D, 66 refused rooms crimson; region view main 6.87/9.28 ms vs 3.74 closed, cold
+    open 1112 ms, warm 3.11 ms; sweep 3/3. Review `.scratch/landed/room-graph-3d/REVIEW.md`. Left:
+    1. Model which scripts switch which triggers and which entries get requested, to turn Unknown exits into honest
+       Open or Locked.
+    2. The "visited" evidence (save `+0x4c`, `affection_room_flags`) is unverified: confirm it on a known save or drop
+       it.
+    3. Label layout costs about 3.1 ms in the region view.
+    4. The save read takes no lock: fine for a debug view; a player-facing reuse must lock.
 - **Atel scripts view: the running script and its workers, live** (REQUIREMENTS dev tools). Lane B68 `atel-view`
   (agy, brief `docs/lanes/briefs/B68-atel-view.md`). **Landed d3470ad** (owner check 67; Opus-high review fixed 3:
   rows from before a reopen were served (old room's PCs, false MOVED), the `0x…` search built a string per line (25.8
@@ -115,6 +128,21 @@ entry, move it into that lane's brief and delete it here.
     - F9/R3 under the open Atel view stay away from frame times and the room map by B74's gate (read in code, not
       run live): press them on a line in the next build.
 
+- **Editors: enemies and formations, on file mods** (REQUIREMENTS: "Full Atel/Script/Story/Plot/Enemies/etc
+  editor"; the owner's order: Atel, then enemies and formations, then kernel tables and text, then story and plot).
+  Lane B134 `enemy-editor` (agy, brief `docs/lanes/briefs/B134-enemy-editor.md`). **Landed 225efd5b** (owner check
+  128; Opus-high review: land with follow-ups, 4 fixes: `ffxu.data.monster` kept the Lua step budget on, editor
+  saves replace files atomically, file mods with symbolic links refused, Settings › Mods says when file changes
+  need a restart). FFXU mounts file mods at boot and serves live overrides; `~` › Enemies editor (361 monsters, 96
+  battle fields, Fight it); Lua API v3. Left:
+  - A file that changes size between the game's size call and its open gives a mismatched size: a per-path
+    generation, or the size from the opened handle.
+  - `tools/native.sh test` doesn't set `FFX_GAME_DIR`, so game-gated native tests pass without running in lanes and
+    releases (and the EditMode native round-trip is skipped): set it from `find-game.sh` and print a SKIP count.
+  - Upstream ffx-host's `FileIndex` walk follows symbolic links: write it up in `docs/upstream/`.
+  - Dev builds keep the live overlay hook with mods off (for the editor): the owner's call if "mods off = no hook"
+    should hold in dev builds too.
+  - Next editors: kernel tables and text, then story and plot.
 - **Lua mods with live reload** (REQUIREMENTS: "pluggable architecture"; the owner: "support lua mods or something
   like that which allows live reloading"; design section 11.0). Lane B62 `lua-mods` (Opus high, brief
   `docs/lanes/briefs/B62-lua-mods.md`, 2026-12-06 02:33): MoonSharp, `<data>/mods/<id>/mod.toml`, a sandboxed API v1
@@ -340,6 +368,14 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   saves 7 and 8). Kilika, Djose, Macalania, Bevelle and Zanarkand use the same rules and steps from ffx-wasm, unseen
   live: a save inside each unfinished cloister would check them. Their chests (Kilika, Djose, Macalania) aren't
   found yet, so choice 1 is greyed there; finding them is B33's stretch step 4.
+- **Kilika cloister: the skip against playing it by hand** (owner, 2026-12-07: "my saves 97 and 98 provide a
+  comparison of doing kilika cloister normally vs using the skip ... handle that later"). Slot 97 did the Kilika
+  Cloister of Trials by hand and slot 98 used FFXU's skip. Read-only copies (git-ignored, never commit them):
+  `.scratch/owner-2026-12-07/save97-kilika-cloister.bin` and `save98-kilika-cloister.bin`. Diff the two saves'
+  fields: story progress, cloister and pedestal state, treasure and chest flags, items (the prize and the
+  Destruction Sphere), key items, gil, sphere grid, play time. Anything that differs and isn't explained by the route
+  is a skip bug (B33/B38): fix it in the shared skip steps so every cloister gets it, and add a check that compares a
+  skipped save with a played one. Not started (paused); delete the copies once it's done.
 - **Third/First person and Free camera: things pop in and out by the game's camera, not ours** (owner, 2026-12-05
   late: "some items and npcs are culled based on where the game *thinks* the camera should be, rather than based on
   what the camera is actually seeing directly"). Cause: FFXU shows a character only when the game drew it
@@ -465,6 +501,39 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   with the menu shown and focus true; passes on x-boss); it predates B128 (the old code timed out at the same
   place) and is the same family as `--selftest-ux` phase 2 (B98); (b) PcMenuBench and Display still use
   `frameCount` as motion inside steps that have their own caps.
+- **One allocation counter for every check** (B100's review follow-up 7: the bench's GC counter is invalid in
+  non-development players). Lane B133 `alloc-counter` (Kiro, brief `docs/lanes/briefs/B133-alloc-counter.md`).
+  **Landed 02ff1346** (test tooling, no owner check; Opus-high review: land with follow-ups, 3 fixes: the ragdoll
+  "nothing allocated" gate failed open on unmeasured frames, `--shot --loadpack` ends under B128's stall rule
+  instead of the self-test timeout, three reports no longer print -1 as a byte count; review
+  `.scratch/landed/alloc-counter/REVIEW.md`). `Runtime/Debug/AllocCounter.cs`: a cumulative total or -1 ("not
+  measurable", never a fake 0), Boehm in the editor and Mono, linked Boehm in IL2CPP (planted 8 MiB read as
+  8,388,656 B in both); about 4 ns a call, no allocation; 24 users moved onto it. Left:
+  1. `--selftest-ragdolls` now fails on a real 1,968 B allocation in the first falling frame (the old gate couldn't
+     see it): remove the allocation, or allow one warm-up frame.
+  2. IL2CPP on Windows and macOS: the static link to `GC_get_total_bytes` is unverified; check it in the first
+     Windows IL2CPP build.
+  3. `AllocCounter`'s `GameAssembly.so` fallback is dead code: remove it and its comment.
+  4. `FxSelfTest`'s allocation gate passes when nothing can be measured (Linux always has a source).
+  5. `ModRuntime` and `EffectsRuntime` read the counter every frame in release players (about 8 ns); gate them.
+  6. Plain `--shot` on the title gives an all-black picture (predates the lane, same in 083).
+  7. `--selftest-shop=weapon --devsave=55` fails before the shop opens: O'aka's talk never starts (predates the
+     lane).
+- **Self-tests that fail for the wrong reason** (lane B135 `selftest-fails`). **Landed 2f324405** (8aee6fdd; Opus-high
+  review: land with follow-ups, 3 fixes; review `.scratch/landed/selftest-fails/REVIEW.md`). Taps survive hitches
+  (`SelfTestInput`), Echuilles bench, pose/multipart fail fast only on dialogue that waits for a press (a cutscene
+  that keeps playing fails after 3600 game updates), 5 census fixes. The review found a product bug from B111: the
+  bug-report box, built off screen at boot, kept a focusable text field, so an arrow key could move focus into it and
+  every FFXU hotkey and click-to-move were refused as typing until a click (fixed 92e48b2c: focusable only while the
+  box warms up or is open; likely the owner's B139 cloister bug, handed to that lane). Left:
+  1. The tap fix is not yet the class fix: only `UiSelfTest` uses `ScanTapRetry`/`SendPointer`; NameEntrySelfTest,
+     MessageFadeTest and MenuOverTest keep their own pointer copies, and 42 self-test files call `TapUpdates` with
+     no retry.
+  2. The census row for revive-targets needs `--devsave=12 --battle=34,0,0 --party=01000405ff020306`.
+  3. menu-open's 6 ms `open_warm` gate failed once on a busy x-boss (14.88 ms); release.sh's retry covers it.
+  4. Any UI built off screen ahead of time with a focusable text field needs the same focus rule (B139 is asked to
+     make it a shared rule).
+  8. The pack and load-hold wait before a shot applies to every `--shot` run; harmless, worth a comment.
 - **The new-game choices step instead of fading** (owner, 2026-12-04, build 020: "when choosing sphere grid and
   music type: it feels like it lags when fading them in and out. fps graph says smooth 60 tho"). Likely cause, not
   yet confirmed: `MessageView.Render` draws a window at 65% opacity while the game opens or closes it (`State` 1
@@ -873,10 +942,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
      the band-pass relief bake (owner check 112).
   4. klyt00 room setup with the rules on: 51.5-62.1 ms main-thread work vs 38.6-41.3 ms off, in the room's first
      0.6 s (once per room; cause not isolated).
-  5. `--shot` with `--loadpack` writes black pictures (release 067 player).
+  5. `--shot` with `--loadpack` writes black pictures (release 067 player). Done by B133 `alloc-counter` (landed
+     02ff1346): the shot waits for the loaded room (bsil00 98.5% non-black).
   6. `--selftest-aspects --aspect-scene=battle --battle=8,0,4` fails ("the battle's command menu never came"), on 067
      too: not a regression.
   7. The bench's GC counter is invalid in this player flavour, so allocation per frame can't be measured with it.
+     Done by B133 `alloc-counter` (landed 02ff1346): one counter, `AllocCounter`, for every check.
 - **B107 drops-3d, owner 2026-12-06 22:05** ("3D spoils: also show them in Classic? Add the game's 2D item icons
   beside items (option B)?": "Yes"): B107 landed 193e5775 (owner check 105). The follow-up lane turns the turning 3D
   spoils on in Classic too and draws the game's own 2D item icons beside item rows (read at run time from the
@@ -1217,6 +1288,16 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Classic's faint smoky wisps: a softer `WreckageFire` look; (2) `bsyt05` program 1 (`fp2`) is a flat ring: decide
   hide-only or drop it from the catalogue; (3) warm-textured programs not in the catalogue to triage: `sins06` p0/8,
   `bika04` p13, `klyt09` p2, `klyt10` p13/14/28.
+  **(1)-(3) done by B131 `fire-looks`, landed e1ac6220** (owner check 127; Opus review: land with follow-ups, 1 fix:
+  the hero campfire's look settles once; `.scratch/landed/fire-looks/REVIEW.md`): one strength rule from each
+  fire's measured Classic draws (luminance error 0.320 → 0.070 over 61 rules, 248 fires); `bsyt05` p1-p3 dropped
+  (the wall sconces show again); all 7 warm programs excluded after a look in Classic. Left: (a) the rule reads
+  mean vertex colour, before the texture and stacked additive quads, so the Kilika temple (`klyt05`), Besaid
+  (`bsyt04`/`bsyt05`) and Remiem (`nagi06`, intensity 0.35) fires are now dimmer than the game, and the census
+  can't see it (it compares vertex colour with the shader profile): measure the screen instead; (b) the faint-wisp
+  smoke term adds smoke where Classic has none (`bjyt08`, `nagi06`): revisit after (a), still one rule; (c) owner:
+  should Remiem's fire stay blue-violet as in Classic (drawn orange now)?; (d) nit: `DetectExtraFires` guesses peak
+  (mean × 1.6) and flicker (0.08).
 - **Fires, after B110 `kilika-road` landed 665d66dc** (owner check 106; agy review: land with follow-ups, 5 fixes;
   `.scratch/landed/kilika-road/REVIEW.md`). Fires now follow the game's own fire table (`g_FpData`) one for one, but
   the catalogue is a hand-typed list: 78 rules in 41 rooms, 68 with their own `scaleMul` and 50 with their own
@@ -1284,6 +1365,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   vector change). Behind `FFXMP_G5B_HOLD` (unset = no change). On: a shared battle holds Wakka's reel result for one
   ordered proposal (the owner proposes, the others park); deadline the turn timeout + 5 s, or 15 s with no turn
   limit, after which a game finishes its reels natively. Nothing to do until FFXU does overdrive minigames.
+  **Wire bit added** (batch 15, mod main e416c63): Pose caps2 (byte 39) bit 0x04 `SLOTS_HOLD` means this game holds
+  Wakka's Slots (hold on, hooks queued, no fault, not safe mode). Known caps2 bits are 0x07; others are sent 0 and
+  masked on receive. Peers park reels or arm the host no-input fallback only for a holder that sets 0x04, so a FFXU
+  client that never sets it gets the old behaviour. Vectors unchanged (e08d4cd9 / 9dedac64 / b44e2de1 / 534a6d76).
+  Not wire: early-end toasts; Blitz ch 10 invites refused outside Wander, from/to a watcher, a non-member or id 0;
+  Blitz answers Busy during a PvP duel. Their lanes pause after the current UX fix; no wire changes queued.
 - **Chat text: ZWJ policy** (exe-wasm-conversion, 2026-12-07; ffx-multiplayer `protocol.md` §6.2 step 4 and §6.3,
   live in the browser build). U+200D is kept only between emoji (78 Extended_Pictographic ranges, Unicode 15.1);
   player handles always drop it. A FFXU client that normalizes chat text must apply the same rule and pass

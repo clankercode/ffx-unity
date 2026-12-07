@@ -890,6 +890,34 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      CTB portraits, the spoils or a loading screen? (Release checks now fail on a repeated exception in a log.)
      Result:
 
+127. **Fires as bright as the game's own** (lane B131 `fire-looks`; landed e1ac6220; next build). Every Remastered
+     fire's strength, opacity, smoke and flicker now follow one rule from the game's own fire in that room, so Al
+     Bhed Home's and Bikanel's wreckage fires are faint smoky wisps again while Kilika's road braziers, Luca and
+     Guadosalam stay bright; Besaid's cloister antechamber shows its upper wall sconces again. Try: Al Bhed Home,
+     Bikanel, Kilika road, then F7 to Classic and back: do the fires match the game's? Known: the Kilika temple,
+     Besaid temple lanterns and Remiem's brazier are a little dimmer than the game's (next fire lane); and should
+     Remiem's fire stay blue-violet as in Classic (Remastered draws it orange)?
+     Result:
+
+128. **An enemies and formations editor, and file mods** (lane B134 `enemy-editor`; landed 225efd5b; next build). Dev
+     builds: `~` › Enemies editor lists all 361 monsters (stats, a turning 3D model) and the 96 battle fields with
+     their formations; edit a value, Save, and the next battle uses it (**Fight it** starts one). Saves go to your
+     own mods folder (`<data>/mods/ffxu-editor/`), never the game folder; Revert removes them. Mods can now replace
+     game files too (Settings › Mods says which take effect at the next start), and Lua mods can read a monster
+     (`ffxu.data.monster`). Try: raise a Besaid fiend's HP, Fight it, then Revert. Known: the kernel tables and
+     text editors come next; a file replaced while the game reads it can still give a mismatched size.
+     Result:
+
+129. **The room graph in 3D** (lane B137 `room-graph-3d`; landed 429a4ffd; next build). Dev builds: `~` › Room graph
+     now opens in 3D on your room: all 329 rooms placed roughly as Spira lies, zooming smoothly from Spira to a
+     region to one room. Left-drag orbits, right or middle drag pans, the wheel zooms; the keys and pad from check 68
+     still work, and Tab switches to the old 2D view. Exits are coloured by what the scan can prove: always open,
+     opened by story progress, partly open, or unknown (about 294 of 677 are unknown, on purpose: it no longer guesses
+     Open when a room's own scripts could switch an exit off). Rooms the warp refuses are crimson, with the reason.
+     The first open reads the game files for about a second; later opens are instant. Try: open it in Besaid, zoom out
+     to Spira and back, warp somewhere through a card. Known: label layout costs about 3 ms while the region view is up.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

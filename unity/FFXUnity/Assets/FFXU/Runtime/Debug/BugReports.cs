@@ -401,6 +401,7 @@ namespace FFXU.Runtime
             }
             _warmed = true;
             _warmFocus = _input!.panel.focusController.focusedElement;
+            SetInputFocusable(true);
             _input.Focus();
             _warmUntil = frame + 2;
         }
@@ -412,7 +413,21 @@ namespace FFXU.Runtime
             var had = _warmFocus;
             _warmFocus = null;
             _input!.Blur();
+            SetInputFocusable(false);
             if (had is VisualElement { panel: not null }) had.Focus(); // still in its panel: it gets the focus back
+        }
+
+        /// <summary>
+        /// The box stays built off screen between reports (moved by translate, so still laid out and focusable). Its
+        /// field takes focus only while the box warms up or is open: otherwise an arrow key's navigation moved the focus
+        /// into the hidden field, where it stayed, and every FFXU hotkey and click-to-move's hover and click were refused
+        /// as typing (<see cref="FfxuKeys.TextFieldFocused"/>) until a click blurred it.
+        /// </summary>
+        private void SetInputFocusable(bool focusable)
+        {
+            if (_input == null) return;
+            _input.focusable = focusable;
+            if (_input.Q(className: TextField.inputUssClassName) is { } inner) inner.focusable = focusable;
         }
 
         /// <summary>Everything but the text, the snapshot (dumped across frames while paused) and the saves.</summary>
@@ -705,6 +720,7 @@ namespace FFXU.Runtime
             OptionsPanel.Move(_layer!, true);
             _layer!.pickingMode = PickingMode.Position;
             _input!.SetValueWithoutNotify("");
+            SetInputFocusable(true);
             _input.Focus();
             _boxMs = Ms(Stopwatch.GetTimestamp() - t0);
         }
@@ -730,6 +746,7 @@ namespace FFXU.Runtime
             _input.style.height = 116;
             _input.RegisterCallback<KeyDownEvent>(BoxKeys, TrickleDown.TrickleDown);
             _box.Add(_input);
+            SetInputFocusable(false);
             Ui.Label(_box, "pc-report-help", "[Ctrl+Enter] Save report      [Esc] Cancel");
             OptionsPanel.Move(_layer, false);
             return true;
@@ -794,6 +811,7 @@ namespace FFXU.Runtime
                 _layer.pickingMode = PickingMode.Ignore;
             }
             _input?.Blur();
+            SetInputFocusable(false);
             if (GameHost.Instance is { } host)
             {
                 if (_held) host.HoldPause(PauseOwner, false);

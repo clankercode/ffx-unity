@@ -279,7 +279,8 @@ namespace FFXU.Runtime.DebugTools
             if (!graph.Model.RoomsByMap.ContainsKey(secondMap))
             { Finish(false, $"second target (map {secondMap}) missing from graph"); yield break; }
 
-            graph.CenterOnRoom(BesaidVillageMap, 1.45f);
+            if (!graph.Is3DMode) { Finish(false, "expected Room graph to open in 3D view by default"); yield break; }
+            graph.CenterOnRoom(BesaidVillageMap, 1.45f, immediate: true);
             graph.SelectRoom(BesaidVillageMap);
             yield return WaitForWarpButton(graph);
             if (!graph.DetailsCardVisible) { Finish(false, "details card did not open for map 17"); yield break; }
