@@ -172,10 +172,16 @@ mod tests {
     #[test]
     fn a_movie_import_says_why_it_failed() {
         let mut buf = [0 as c_char; 256];
-        let n = unsafe { ffxu_import_movie(c"lci_us".as_ptr(), buf.as_mut_ptr(), 256) };
+        // Use a nonexistent movie name: when FFX_GAME_DIR is set (tools/native.sh test),
+        // abi::classic::tests::archive_abi_reads_besaid_and_tidus may open the global classic
+        // library in parallel. Either way the import fails with -1 and writes why into buf.
+        let n = unsafe { ffxu_import_movie(c"no_such_movie_ffxu".as_ptr(), buf.as_mut_ptr(), 256) };
         assert_eq!(n, -1);
-        let why = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) };
-        assert_eq!(why.to_str().unwrap(), "the classic library is not open");
+        let why = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }.to_str().unwrap();
+        assert!(
+            why == "the classic library is not open" || why.contains("no_such_movie_ffxu"),
+            "unexpected failure reason: {why}"
+        );
         let n = unsafe { ffxu_import_movie(std::ptr::null(), buf.as_mut_ptr(), 256) };
         assert_eq!(n, -1);
     }

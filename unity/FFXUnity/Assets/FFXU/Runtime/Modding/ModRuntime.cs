@@ -800,12 +800,46 @@ namespace FFXU.Modding
 
         public string ReadMonsterJson(int id)
         {
-            string gameDir = GameHost.Instance?.GameDirectory ?? Paths.Game;
-            if (string.IsNullOrEmpty(gameDir)) return null;
-            string lang = UserSettings.Effective().TextLanguage;
-            if (string.IsNullOrWhiteSpace(lang)) lang = "en";
+            if (!EditorReadContext(out string gameDir, out string lang)) return null;
             try { return FfxGame.EditorMonsterGet(gameDir, Folder, lang, id); }
             catch (Exception) { return null; }
+        }
+
+        public string ReadKernelJson(string table, int id, out string error)
+        {
+            error = null;
+            if (!EditorReadContext(out string gameDir, out string lang)) { error = "the game folder is unknown"; return null; }
+            try
+            {
+                var req = new Newtonsoft.Json.Linq.JObject { ["op"] = "kernel.values", ["table"] = table, ["id"] = id };
+                return FfxGame.EditorCall(gameDir, Folder, lang, req);
+            }
+            catch (Exception e) { error = e.Message; return null; }
+        }
+
+        public string ReadMessage(string document, string key, out string error)
+        {
+            error = null;
+            if (!EditorReadContext(out string gameDir, out string lang)) { error = "the game folder is unknown"; return null; }
+            try
+            {
+                var req = new Newtonsoft.Json.Linq.JObject { ["op"] = "text.line", ["id"] = document, ["key"] = key };
+                var answer = Newtonsoft.Json.Linq.JObject.Parse(FfxGame.EditorCall(gameDir, Folder, lang, req));
+                string text = answer.Value<string>("text");
+                if (text == null) error = $"{document} has no text at line {key}";
+                return text;
+            }
+            catch (Exception e) { error = e.Message; return null; }
+        }
+
+        /// <summary>The game folder and the player's text language for the read-only editor ops (lane B138).</summary>
+        private static bool EditorReadContext(out string gameDir, out string lang)
+        {
+            gameDir = GameHost.Instance?.GameDirectory ?? Paths.Game;
+            lang = UserSettings.Effective().TextLanguage;
+            if (string.IsNullOrWhiteSpace(lang))
+                lang = GameHost.Instance?.View.Current is { } snap ? MessageView.LanguageCode(snap.World.Language) : "en";
+            return !string.IsNullOrEmpty(gameDir);
         }
 
         public string RegisterFileOverride(string modId, string archivePath, string hostPath) =>

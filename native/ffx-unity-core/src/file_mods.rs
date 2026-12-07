@@ -18,8 +18,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{LazyLock, Mutex, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use ffx_bridge::Mem as _;
 use ffx_host::exec::{Exec, Next};
@@ -95,6 +96,51 @@ static BOOT_EDITOR_FILES: LazyLock<RwLock<HashSet<String>>> =
     LazyLock::new(|| RwLock::new(HashSet::new()));
 static LIVE_OVERRIDES: LazyLock<RwLock<HashMap<String, LiveSlot>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
+
+/// Lane B138 (the B134 size/open race): the bytes a size call answered for, per archive path.
+/// The game sizes a PS2 file (`CDfileSize_PC`) and opens it later; an editor save, revert or Lua
+/// override landing in between used to give it a different file than the size came from. A size
+/// call reads the override once and pins those bytes (bounded in count, total bytes and age); the
+/// open that follows consumes the pin and serves exactly those bytes, even if the override was
+/// replaced or reverted in between.
+struct Pin {
+    owner: String,
+    bytes: Arc<Vec<u8>>,
+    at: Instant,
+}
+
+static PINS: LazyLock<Mutex<HashMap<String, Pin>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static HAS_PINS: AtomicBool = AtomicBool::new(false);
+static PIN_FILES: AtomicU64 = AtomicU64::new(0);
+/// Temporary pin copies whose unlink failed (e.g. open handle on Windows); retried on later opens
+/// and at boot.
+static PENDING_UNLINKS: LazyLock<Mutex<Vec<PathBuf>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+/// A pin the game never opened is dropped after this long.
+const PIN_TTL: Duration = Duration::from_secs(10);
+/// Upper bounds on unconsumed pins held in memory at once.
+const PIN_MAX_ENTRIES: usize = 16;
+const PIN_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+fn prune_pins(pins: &mut HashMap<String, Pin>, reserve_bytes: usize) {
+    pins.retain(|_, p| p.at.elapsed() < PIN_TTL);
+    loop {
+        let total: usize = pins.values().map(|p| p.bytes.len()).sum();
+        if pins.len() < PIN_MAX_ENTRIES && total.saturating_add(reserve_bytes) <= PIN_MAX_BYTES {
+            break;
+        }
+        let Some(oldest) = pins.iter().min_by_key(|(_, p)| p.at).map(|(k, _)| k.clone()) else {
+            break;
+        };
+        pins.remove(&oldest);
+    }
+}
+
+fn sweep_pending_unlinks() {
+    let mut pending = PENDING_UNLINKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    pending.retain(|p| std::fs::remove_file(p).is_err() && p.exists());
+}
 
 /// Configures boot-time file mods (called from Unity before `ffxu_start`).
 pub fn configure(roots: Vec<PathBuf>, enabled_ids: Vec<String>, allow_live_overlay: bool) {
@@ -193,6 +239,9 @@ pub fn setup_at_boot(table: &mut Table) -> BootSummary {
         boot_ed.clear();
     }
     HAS_LIVE_ENTRIES.store(false, Ordering::Release);
+    PINS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+    HAS_PINS.store(false, Ordering::Release);
+    sweep_pending_unlinks();
 
     let cfg = BOOT_CONFIG
         .lock()
@@ -212,14 +261,14 @@ pub fn setup_at_boot(table: &mut Table) -> BootSummary {
             .filter_map(|id| found.iter().find(|m| &m.id == id).cloned())
             .collect();
         let combined = FileIndex::build(&selected_mods);
-        if let Some(ed_mod) = selected_mods.iter().find(|m| m.id == crate::enemy_editor::EDITOR_MOD_ID) {
+        if let Some(ed_mod) = selected_mods.iter().find(|m| m.id == crate::editor_mod::EDITOR_MOD_ID) {
             let ed_index = FileIndex::build(std::slice::from_ref(ed_mod));
             if let Ok(mut boot_ed) = BOOT_EDITOR_FILES.write() {
                 for key in walk_mod_keys(ed_mod) {
                     if ed_index.get(&key).is_some()
                         && combined
                             .get(&key)
-                            .is_some_and(|mf| mf.owner == crate::enemy_editor::EDITOR_MOD_ID)
+                            .is_some_and(|mf| mf.owner == crate::editor_mod::EDITOR_MOD_ID)
                     {
                         boot_ed.insert(key);
                     }
@@ -289,14 +338,21 @@ pub fn register_live_overlay(table: &mut Table) {
     let _ = table.chain(CD_FILE_SIZE_PC, Link::Rust(cd_file_size));
 }
 
-/// Validates and normalizes an archive path (relative, forward slashes, ASCII lowercase, no `..`).
+/// Validates and normalizes an archive path (relative, forward slashes, ASCII lowercase, no `..`,
+/// `.`, NUL, drive letters or empty segments).
 pub fn safe_archive_path(path: &str) -> Result<String, String> {
+    if path.contains('\0') || path.contains(':') {
+        return Err(format!("archive path must be a plain relative path: {path}"));
+    }
     let norm = normalize(path.trim());
     if norm.is_empty() {
         return Err("archive path is empty".into());
     }
     if norm.len() > 260 {
         return Err("archive path is too long".into());
+    }
+    if norm.split('/').any(|s| s.is_empty() || s == "." || s == "..") {
+        return Err(format!("archive path must be a plain relative path: {path}"));
     }
     let p = Path::new(&norm);
     if p.components()
@@ -458,8 +514,71 @@ fn c_string(e: &Exec, at: u32) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
+/// The live override's size for archive path `key` (`None` when it has none), and the bytes it
+/// was read from pinned for the open that follows (see [`Pin`]). A reverted boot-mod file answers
+/// the archive's size.
+fn live_size(key: &str) -> Option<u64> {
+    let (active, reverted) = {
+        let map = LIVE_OVERRIDES.read().ok()?;
+        let slot = map.get(key)?;
+        (
+            slot.active_file().map(|(o, p)| (o.to_owned(), p.to_path_buf())),
+            slot.reverted_size,
+        )
+    };
+    let Some((owner, path)) = active else {
+        return reverted;
+    };
+    // one read: an atomic save (rename) gives either the whole old file or the whole new one
+    let bytes = std::fs::read(&path).ok()?;
+    let len = bytes.len() as u64;
+    let mut pins = PINS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    pins.remove(key);
+    if bytes.len() <= PIN_MAX_BYTES {
+        prune_pins(&mut pins, bytes.len());
+        pins.insert(
+            key.to_owned(),
+            Pin {
+                owner,
+                bytes: Arc::new(bytes),
+                at: Instant::now(),
+            },
+        );
+    } else {
+        pins.retain(|_, p| p.at.elapsed() < PIN_TTL);
+    }
+    HAS_PINS.store(!pins.is_empty(), Ordering::Release);
+    Some(len)
+}
+
+/// What an open of archive path `key` should read: the owner, the host file, and whether that
+/// file is a one-use copy of pinned bytes the caller deletes once it has a handle (the open after
+/// a size call serves the bytes the size came from, even if the override was replaced or reverted
+/// since).
+fn live_open(key: &str) -> Option<(String, PathBuf, bool)> {
+    sweep_pending_unlinks();
+    let pin = {
+        let mut pins = PINS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        pins.retain(|_, p| p.at.elapsed() < PIN_TTL);
+        let p = pins.remove(key);
+        HAS_PINS.store(!pins.is_empty(), Ordering::Release);
+        p
+    };
+    if let Some(pin) = pin {
+        let n = PIN_FILES.fetch_add(1, Ordering::Relaxed);
+        let copy = std::env::temp_dir().join(format!("ffxu-live-{}-{n}.bin", std::process::id()));
+        if std::fs::write(&copy, pin.bytes.as_slice()).is_ok() {
+            return Some((pin.owner, copy, true));
+        }
+    }
+    let map = LIVE_OVERRIDES.read().ok()?;
+    let slot = map.get(key)?;
+    let (owner, path) = slot.active_file()?;
+    Some((owner.to_owned(), path.to_path_buf(), false))
+}
+
 fn open_file(e: &mut Exec, args: &Args, next: Next) -> Ret {
-    if !HAS_LIVE_ENTRIES.load(Ordering::Relaxed) {
+    if !HAS_LIVE_ENTRIES.load(Ordering::Acquire) && !HAS_PINS.load(Ordering::Acquire) {
         return next.call(e, args);
     }
     let file = args.ecx;
@@ -474,20 +593,19 @@ fn open_file(e: &mut Exec, args: &Args, next: Next) -> Ret {
         };
         let full = normalize(&c_string(e, path));
         let key = full.get(root..).unwrap_or(&full);
-        let active: Option<(String, PathBuf)> = LIVE_OVERRIDES
-            .read()
-            .ok()
-            .and_then(|map| {
-                map.get(key)
-                    .and_then(|slot| slot.active_file().map(|(o, p)| (o.to_owned(), p.to_path_buf())))
-            });
-        if let Some((owner, host_path)) = active {
+        if let Some((owner, host_path, one_use)) = live_open(key) {
             let handle = e
                 .shared()
                 .files
                 .lock()
                 .ok()
                 .and_then(|mut f| f.open_host(&host_path));
+            if one_use && std::fs::remove_file(&host_path).is_err() {
+                // On Unix unlink succeeds while open; on Windows retry once the game closes it.
+                if let Ok(mut pending) = PENDING_UNLINKS.lock() {
+                    pending.push(host_path.clone());
+                }
+            }
             if let Some(h) = handle {
                 eprintln!("ffx mods: {key} from {owner} (live)");
                 let mut mem = e.mem();
@@ -502,7 +620,7 @@ fn open_file(e: &mut Exec, args: &Args, next: Next) -> Ret {
 }
 
 fn cd_file_size(e: &mut Exec, args: &Args, next: Next) -> Ret {
-    if !HAS_LIVE_ENTRIES.load(Ordering::Relaxed) {
+    if !HAS_LIVE_ENTRIES.load(Ordering::Acquire) {
         return next.call(e, args);
     }
     let number = args.stack.first().copied().unwrap_or(0);
@@ -520,14 +638,7 @@ fn cd_file_size(e: &mut Exec, args: &Args, next: Next) -> Ret {
             .strip_prefix("host0:")
             .or_else(|| path.strip_prefix("cdrom0:"))?;
         let key = format!("ffx_ps2/{}", rest.trim_start_matches('/'));
-        let resolved_size: Option<u64> = LIVE_OVERRIDES.read().ok().and_then(|map| {
-            let slot = map.get(&key)?;
-            if let Some((_, p)) = slot.active_file() {
-                return std::fs::metadata(p).ok().map(|m| m.len());
-            }
-            slot.reverted_size
-        });
-        u32::try_from(resolved_size?.next_multiple_of(16)).ok()
+        u32::try_from(live_size(&key)?.next_multiple_of(16)).ok()
     })();
     match size {
         Some(s) => Ret::eax(s),
@@ -641,9 +752,18 @@ mod tests {
             safe_archive_path("\\FFX_PS2\\Ffx\\Master\\a.BIN").unwrap(),
             "ffx_ps2/ffx/master/a.bin"
         );
-        assert!(safe_archive_path("").is_err());
-        assert!(safe_archive_path("../secret.bin").is_err());
-        assert!(safe_archive_path("ffx_ps2/../etc/passwd").is_err());
+        for bad in [
+            "",
+            "../secret.bin",
+            "ffx_ps2/../etc/passwd",
+            "ffx_ps2/./a.bin",
+            "ffx_ps2//a.bin",
+            "ffx_ps2/a.bin/",
+            "C:\\Windows\\a.bin",
+            "ffx_ps2/a\0.bin",
+        ] {
+            assert!(safe_archive_path(bad).is_err(), "expected refusal for {bad:?}");
+        }
     }
 
     #[test]
@@ -692,6 +812,76 @@ mod tests {
         {
             let map = LIVE_OVERRIDES.read().unwrap();
             assert!(!map.contains_key(key));
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Lane B138: a save between the game's size call and its open (an atomic rename to a file
+    /// of another size) must not give the open other bytes than the size was taken from.
+    #[test]
+    fn open_after_size_serves_the_sized_bytes_across_a_save() {
+        let dir = std::env::temp_dir().join(format!("ffxu-pin-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("m998.bin");
+        write_file(&file, &[1u8; 100]);
+        let key = "ffx_ps2/ffx/master/jppc/battle/mon/_m998/m998.bin";
+        set_editor_override(key, file.clone()).unwrap();
+
+        // the game sizes the file, then the editor saves a larger one over it
+        assert_eq!(live_size(key), Some(100));
+        let tmp = dir.join("m998.bin.ffxu-tmp");
+        std::fs::write(&tmp, [2u8; 300]).unwrap();
+        std::fs::rename(&tmp, &file).unwrap();
+
+        // the open reads the 100 bytes it was sized for, from a one-use copy
+        let (owner, served, one_use) = live_open(key).unwrap();
+        assert_eq!(owner, "ffxu-editor");
+        assert!(one_use);
+        assert_eq!(std::fs::read(&served).unwrap(), vec![1u8; 100]);
+        std::fs::remove_file(&served).unwrap();
+
+        // without a size call first, the open reads the file as it is now
+        let (_, served, one_use) = live_open(key).unwrap();
+        assert!(!one_use);
+        assert_eq!(served, file);
+        assert_eq!(std::fs::metadata(&served).unwrap().len(), 300);
+
+        // the next size and open agree again on the new file
+        assert_eq!(live_size(key), Some(300));
+        let (_, served, one_use) = live_open(key).unwrap();
+        assert!(one_use);
+        assert_eq!(std::fs::read(&served).unwrap().len(), 300);
+        std::fs::remove_file(&served).unwrap();
+
+        revert_editor_override(key, None);
+        assert!(live_open(key).is_none());
+
+        // Revert between size and open still serves the sized bytes and drains HAS_PINS
+        set_editor_override(key, file.clone()).unwrap();
+        assert_eq!(live_size(key), Some(300));
+        assert!(HAS_PINS.load(Ordering::Acquire));
+        revert_editor_override(key, None);
+        let (owner, served, one_use) = live_open(key).unwrap();
+        assert_eq!(owner, "ffxu-editor");
+        assert!(one_use);
+        assert_eq!(std::fs::read(&served).unwrap().len(), 300);
+        std::fs::remove_file(&served).unwrap();
+        assert!(!HAS_PINS.load(Ordering::Acquire));
+        assert!(live_open(key).is_none());
+
+        // Pin table stays bounded by PIN_MAX_ENTRIES when sized files are never opened
+        for i in 0..(PIN_MAX_ENTRIES + 5) {
+            let k = format!("ffx_ps2/ffx/master/jppc/battle/mon/_m{i:03}/m{i:03}.bin");
+            set_editor_override(&k, file.clone()).unwrap();
+            assert_eq!(live_size(&k), Some(300));
+            revert_editor_override(&k, None);
+        }
+        {
+            let mut pins = PINS.lock().unwrap();
+            assert!(pins.len() <= PIN_MAX_ENTRIES, "pins exceeded cap: {}", pins.len());
+            pins.clear();
+            HAS_PINS.store(false, Ordering::Release);
         }
 
         let _ = std::fs::remove_dir_all(&dir);
