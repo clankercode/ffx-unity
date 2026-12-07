@@ -269,9 +269,22 @@ namespace FFXU.Tests.EditMode
                 room.Tick(s, frame1, null, true, 65536f);
                 Assert.That(room.Drawing, Is.False);
                 Assert.That(room.Why, Is.EqualTo("Classic look"));
+                // the checks' switch: flat layers in the same frame, the rebuild back when it is let go
+                room.Tick(s, frame1, null, false, 65536f);
+                Assert.That(room.Drawing, room.Why);
+                RebuiltRoom.ForceFlat = true;
+                room.Tick(s, frame1, null, false, 65536f);
+                Assert.That(room.Drawing, Is.False);
+                Assert.That(flat1.Renderer.gameObject.layer, Is.EqualTo(baseLayer));
+                RebuiltRoom.ForceFlat = false;
+                room.Tick(s, frame1, null, false, 65536f);
+                Assert.That(room.Drawing, room.Why);
+                Assert.That(room.BuildFrames, Is.GreaterThan(0));
+                Assert.That(room.BuildStepMaxMs, Is.LessThanOrEqualTo(room.BuildMs + 1e-9));
             }
             finally
             {
+                RebuiltRoom.ForceFlat = false;
                 RebuiltRoom.BuildBudgetMs = 1.0;
                 room.Dispose();
                 foreach (var o in objects) Object.DestroyImmediate(o);
