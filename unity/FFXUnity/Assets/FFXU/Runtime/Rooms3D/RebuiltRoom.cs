@@ -70,6 +70,7 @@ namespace FFXU.Runtime.Rooms3D
         private readonly List<Plane> _planes = new List<Plane>();
         private readonly Dictionary<int, (GameObject Go, Mesh Mesh, MeshRenderer Renderer)> _floors =
             new Dictionary<int, (GameObject, Mesh, MeshRenderer)>();
+        private readonly HashSet<int> _floorsTried = new HashSet<int>();
         private readonly Transform _root;
         private readonly List<Source> _pending = new List<Source>();
         private readonly List<Vector3> _vertices = new List<Vector3>(), _normals = new List<Vector3>(), _planeVertices = new List<Vector3>();
@@ -249,13 +250,25 @@ namespace FFXU.Runtime.Rooms3D
             }
             if (_pending.Count == 0 && _data != null)
             {
+                // floors one at a time inside the same budget: a room with several scenes (and its first floor's
+                // shader load) must not land on the frame that just built planes
                 foreach (var scene in _data.Cameras.Keys)
-                    if (!_floors.ContainsKey(scene) && _data.PageFor(scene) is { } page) MakeFloor(scene, page);
+                {
+                    if (_floors.ContainsKey(scene) || _floorsTried.Contains(scene)) continue;
+                    if (watch.Elapsed.TotalMilliseconds >= BuildBudgetMs) { Finish(watch); return; }
+                    _floorsTried.Add(scene);
+                    if (_data.PageFor(scene) is { } page) MakeFloor(scene, page);
+                }
                 Built = true;
                 int dressed = 0;
                 foreach (var p in _planes) if (p.Dressed) dressed++;
                 DressedCount = dressed;
             }
+            Finish(watch);
+        }
+
+        private void Finish(System.Diagnostics.Stopwatch watch)
+        {
             double ms = watch.Elapsed.TotalMilliseconds;
             BuildMs += ms;
             BuildFrames++;
