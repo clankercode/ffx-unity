@@ -36,6 +36,27 @@
 - **Enemies & Formations editor** (lane B134; `~` › **Enemies editor**, dev builds only, `Runtime/Debug/EnemyEditor/README.md`): full-screen editor over `ffx-monster`, `ffx-kernel`, and `ffx-battle` with a turning 3D monster model preview (`EnemyModelPreview`), original values shown beside edited values, per-field / per-monster / whole-mod revert, battle-field/group/formation editing, and a **Fight it** button (`RequestBattle`). Saves exclusively into `<data>/mods/ffxu-editor/files/...` (creating `mod.toml` on first save), never the game folder. Monster files (`mNNN.bin`) and formation files apply immediately on the next battle via the live overlay hook; boot-read files (`btl.bin`, kernel `monster1`–`3` text) take effect on next start.
   - `--selftest-file-mod-hp --devsave=7 --battle=3,0,0 [--expect-enemy-hp=N] [--mods --mods-dir=PATH | --no-mods]` proves boot-time file mods replace monster files when mods are on and leave them untouched when mods are off or in automated runs.
   - `--selftest-enemy-editor --devsave=7 --assume-focus --mute [--enemy-editor-shots=DIR]` opens `Enemies editor` via `~`, captures list/record/3D-preview/formations/edited screenshots, saves an HP edit, fights battle `8,0,0` (Besaid Beach, devsave 7's current map) via **Fight it** and verifies live HP changed, wins the battle, deletes the mod via **Revert Whole Mod**, fights again and verifies original HP restored.
+- **Kernel tables and Text** (lane B138; `~` › **Kernel tables** and **Text**, dev builds only): two more windows on
+  the Enemies editor's base (`Runtime/Debug/Editors/GameEditorWindow.cs`: built at the first open, nothing per frame
+  while closed, Esc or `~` closes) and its backend (one JSON call, `ffxu_editor_call`, `native/ffx-unity-core/src/
+  {kernel_editor,text_editor,editor_mod}.rs`). Both save only into `<data>/mods/ffxu-editor/files/...`.
+  - **Kernel tables**: every table of `ffx_kernel`'s schema, grouped as ffx-studio groups them; a filter over tables,
+    a search over rows (id, name, any text of the record), an Edited toggle; each field with its meaning, references
+    shown by name (an item, a command, a status), the archive's value beside an edited one, Save / Revert record /
+    Revert table, and unknown bytes behind a toggle. The game reads every kernel table once at start
+    (`MsBattleInit`), so the window says each edit applies after a restart.
+  - **Text**: every message table of the player's language (scene and battle messages, `menumain`, the macro
+    dictionary, the kernel's `*_txt` tables), with a search over all of them, the other languages beside each line,
+    and control codes as tags (`{01}`, `{c:41}`, `{raw:ff}`) that save back byte-exact (a table that wouldn't is
+    read-only). Scene and battle lines apply the next time that scene or battle loads; menu, macro and kernel text
+    after a restart.
+  - `--selftest-kernel-text-editor=edit --devsave=7 --assume-focus [--mods-dir=DIR] [--kte-shots=DIR]
+    [--kte-power=N]` measures the frame's work with the windows closed, opens each from `~` cold and warm (main-thread
+    ms logged), saves the Potion's power (default 10) and Keepa's Besaid Beach lines with a marker, reloads the save
+    and checks Keepa's message shows the marker. `=revert` reverts the whole mod from the Text window and checks
+    Keepa's line and the Potion are the archive's again. `=heal` beside `--selftest-battle-ui --battle-ui-item
+    --battle-ui-stop-after-item --mods --mods-dir=DIR --kte-expect-heal=N` logs the battle's heal numbers and checks
+    one reads N (kernel edits need that second start).
 - **Camera modes** (the operations menu's first row; kept for the session only, so a launch starts in Game):
   - **Game**: the game's camera, as always.
   - **Free**: the game is held at its frame boundary and gets no input; WASD move, Q/E go down/up, the mouse looks, the wheel narrows or widens the field of view (20° to 100°, eased; lane B41; also the menu's "Free camera field of view" row; entering Free starts from the game's), Shift is ×4; on a pad the left stick moves, the right stick looks, the triggers go down/up and L3 is fast. Leaving Free lets the game go on from the update it was held at, with its own camera.
