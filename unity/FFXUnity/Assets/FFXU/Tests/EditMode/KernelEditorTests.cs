@@ -8,6 +8,7 @@ using FFXU.Interop;
 using FFXU.Runtime;
 using FFXU.Runtime.DebugTools;
 using NUnit.Framework;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
@@ -96,6 +97,30 @@ namespace FFXU.Tests
             state.Search = "";
             state.OnlyModified = true;
             Assert.That(state.FilterRows().ConvertAll(r => r.Id), Is.EqualTo(new long[] { 0 }));
+        }
+
+        [Test]
+        public void HiddenEditorLayerDisablesFocusOnTextFields()
+        {
+            var layer = new VisualElement();
+            var search = EditorUi.MakeTextField("search", _ => { });
+            layer.Add(search);
+            var rec = new KernelEditorState().LoadRecordJson(RecordJson);
+            EditorUi.AddFields(layer, rec, "All", false, () => { }, () => { });
+
+            GameEditorWindow.SetLayerVisible(layer, false);
+            Assert.That(layer.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(search.enabledInHierarchy, Is.False);
+            Assert.That(search.canGrabFocus, Is.False);
+            foreach (var tf in layer.Query<TextField>().ToList())
+            {
+                Assert.That(tf.enabledInHierarchy, Is.False);
+                Assert.That(tf.canGrabFocus, Is.False);
+            }
+
+            GameEditorWindow.SetLayerVisible(layer, true);
+            Assert.That(layer.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(search.enabledInHierarchy, Is.True);
         }
 
         /// <summary>The whole loop through the C ABI on the real archive: a Potion power edit saves into a temporary

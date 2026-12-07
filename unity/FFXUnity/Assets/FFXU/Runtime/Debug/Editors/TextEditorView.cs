@@ -381,8 +381,8 @@ namespace FFXU.Runtime.DebugTools
         private void SetHitsShown(bool hits)
         {
             _showHits = hits;
-            if (Layer?.Q("docs-pane") is { } docs) Ui.Show(docs, !hits);
-            if (Layer?.Q("hits-pane") is { } h) Ui.Show(h, hits);
+            if (Layer?.Q("docs-pane") is { } docs) { if (hits) BlurDescendant(docs); Ui.Show(docs, !hits); }
+            if (Layer?.Q("hits-pane") is { } h) { if (!hits) BlurDescendant(h); Ui.Show(h, hits); }
             if (Layer?.Q<Button>("docs-tab") is { } d) EditorUi.StyleToggleButton(d, !hits);
             if (_hitsBtn != null) EditorUi.StyleToggleButton(_hitsBtn, hits);
         }
