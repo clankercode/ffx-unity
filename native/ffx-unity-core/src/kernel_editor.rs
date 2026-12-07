@@ -484,6 +484,11 @@ fn apply(ctx: &Ctx, mods_dir: &Path, s: &'static Schema, id: u64, changes: &Map<
     rec.insert("id".into(), toml::Value::Integer(i64::try_from(id).map_err(|e| e.to_string())?));
     for (k, v) in changes {
         if k != "id" {
+            if s.strings.contains(&k.as_str())
+                && let Some(text) = v.as_str()
+            {
+                editor_mod::encode_text(&ctx.charset, text).map_err(|e| format!("{k}: {e}"))?;
+            }
             rec.insert(k.clone(), to_toml(v).ok_or_else(|| format!("{k}: unsupported value"))?);
         }
     }
@@ -628,6 +633,11 @@ mod tests {
         let back = revert(&game_dir, &mods, "en", "item", 0).unwrap();
         assert_eq!(back["record"]["modified"], false);
         assert!(editor_mod::mod_files(&mods).is_empty(), "a revert to the archive's values left a file");
+        // Malformed text tags are refused without writing
+        for bad in ["{01", "{unknown}", "bad}", "{raw:00}"] {
+            assert!(save(&game_dir, &mods, "en", "item", 0, &json!({"name": bad})).is_err(), "expected refusal for {bad:?}");
+            assert!(editor_mod::mod_files(&mods).is_empty(), "refused tag {bad:?} must not write a file");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 }

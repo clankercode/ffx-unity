@@ -616,7 +616,7 @@ pub fn save(game_dir: &Path, mods_dir: &Path, language: &str, id: &str, changes:
             if now.is_some_and(|b| ctx.charset.decode(b) == text) {
                 continue;
             }
-            let bytes = ctx.charset.encode(text).map_err(|e| format!("line {key}: {e}"))?;
+            let bytes = editor_mod::encode_text(&ctx.charset, text).map_err(|e| format!("line {key}: {e}"))?;
             list.push((key.to_owned(), Some(bytes)));
         }
         let saved = apply(ctx, mods_dir, &d, &list)?;
@@ -787,6 +787,13 @@ mod tests {
         assert_eq!(hits["hits"][0]["document"], "scene:bsil0000");
         revert(&game_dir, &mods, "en", "scene:bsil0000", key).unwrap();
         assert!(editor_mod::mod_files(&mods).is_empty(), "a line revert to the archive's text left a file");
+
+        // Malformed control-code tags (unknown, unclosed brace, lone brace, NUL) are refused and write nothing
+        for bad in ["{nope}", "{01", "{0a:41", "hi }", "{01{02}}", "{raw:00}"] {
+            let err = save(&game_dir, &mods, "en", "scene:bsil0000", &json!([{"key": key, "text": bad}])).unwrap_err();
+            assert!(!err.is_empty(), "expected error message for {bad:?}");
+            assert!(editor_mod::mod_files(&mods).is_empty(), "refused tag {bad:?} must not write a file");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
