@@ -34,7 +34,8 @@ namespace FFXU.Runtime
         private int _map = -1;
         // lane R13: the room rebuilt in 3D (Remastered; never made in a Classic-only run, so the sweep's frames are untouched)
         private RebuiltRoom? _rebuilt;
-        private bool _rebuiltOrdered;
+        private bool _rebuiltOrdered, _hasRoomPainting;
+        private Vector4 _lastRoomPainting;
         private readonly List<Renderer> _farFirst = new();
         private static readonly int RoomPaintingId = Shader.PropertyToID("_FfxuRoomPainting");
         /// <summary>Lane R13: the room is drawn rebuilt in 3D this frame (planes and a walk-mesh floor, not flat layers).</summary>
@@ -57,8 +58,12 @@ namespace FFXU.Runtime
         internal static bool IsPending(string level, string ready, bool hasReadyModel, bool readyIsShown) =>
             level != ready || hasReadyModel && !readyIsShown;
         /// <summary>Lane B19: the layers' texture animations take the frames the game shows (nothing in a room without them).</summary>
-        internal void Animate(FFXU.Interop.FfxGame game, long decoded, long update, bool held) =>
-            _animations?.Tick(game, decoded, update, held, _lib?.TextureRequests);
+        internal void Animate(FFXU.Interop.FfxGame game, long decoded, long update, bool held)
+        {
+            if (_animations == null) return;
+            _animations.Tick(game, decoded, update, held, _lib?.TextureRequests);
+            _rebuilt?.SyncTextures();
+        }
         /// <summary>
         /// Horizontal clip-space scale for 2D layers at <paramref name="windowAspect"/>: <c>PaintingAspect / windowAspect</c>.
         /// Exactly 1 at 16:9, wider than 1 (cropping sides to match 3D) below 16:9, narrower than 1 above 16:9.
@@ -151,7 +156,7 @@ namespace FFXU.Runtime
         internal void Dispose()
         {
             _animations?.Dispose(); _animations = null; _sideFill?.Dispose(); _sideFill = null;
-            _rebuilt?.Dispose(); _rebuilt = null;
+            _rebuilt?.Dispose(); _rebuilt = null; _hasRoomPainting = false;
         }
         internal void Load(ClassicLibrary lib, Transform parent, string level, CancellationToken cancel)
         {
@@ -180,7 +185,7 @@ namespace FFXU.Runtime
         internal void Show(string level)
         {
             if (level == _shown && (_readyModel == null || _readyModel == _model)) return;
-            _rebuilt?.Dispose(); _rebuilt = null; _rebuiltOrdered = false;
+            _rebuilt?.Dispose(); _rebuilt = null; _rebuiltOrdered = false; _hasRoomPainting = false;
             if (_model != null) UnityEngine.Object.Destroy(_model.Root);
             // the materials are the import's and outlive the model: they get their own textures back
             _animations?.Dispose(); _animations = null;
@@ -214,6 +219,7 @@ namespace FFXU.Runtime
                 bool atc = Array.IndexOf(BlendedMaps, _map) < 0;
                 for (int i = 0; i < _layers.Count; i++)
                     foreach (var mat in _layers[i].Renderer.sharedMaterials) ClassicMaterials.LayerPass(mat, atc, 2501 + i);
+                _rebuilt?.SyncCuts();
             }
             float aspect = CurrentAspect();
             float scaleX = HorizontalScale(aspect);
@@ -240,7 +246,13 @@ namespace FFXU.Runtime
                 // lane R13: the rebuilt floor draws inside the painting only (B51's side fill draws outside it)
                 var (leftX, rightX) = PaintingBoundsNdcFromScale(scaleX, window.z);
                 var (bottom, top) = PaintingVerticalBoundsNdc(window);
-                Shader.SetGlobalVector(RoomPaintingId, new Vector4(leftX, rightX, bottom, top));
+                var painting = new Vector4(leftX, rightX, bottom, top);
+                if (!_hasRoomPainting || painting != _lastRoomPainting)
+                {
+                    _lastRoomPainting = painting;
+                    _hasRoomPainting = true;
+                    Shader.SetGlobalVector(RoomPaintingId, painting);
+                }
             }
             if (_visible.Count > 0 && NeedsFill(aspect, window))
             {
